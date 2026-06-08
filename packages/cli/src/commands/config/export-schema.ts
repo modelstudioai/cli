@@ -7,7 +7,7 @@ import { ExitCode } from "bailian-cli-core";
 /**
  * Commands that are infrastructure/auth-related and not suitable as Agent tools.
  */
-const SKIP_PREFIXES = ["auth ", "config ", "update"];
+const SKIP_PREFIXES = ["auth ", "config ", "update", "doctor"];
 
 export default defineCommand({
   name: "config export-schema",

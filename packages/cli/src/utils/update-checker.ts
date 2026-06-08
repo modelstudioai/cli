@@ -13,7 +13,7 @@ const FETCH_TIMEOUT_MS = 3000;
  * Simple semver comparison: returns true if a > b.
  * Supports standard x.y.z format.
  */
-function isNewerVersion(a: string, b: string): boolean {
+export function isNewerVersion(a: string, b: string): boolean {
   const pa = a.split(".").map(Number);
   const pb = b.split(".").map(Number);
   for (let i = 0; i < 3; i++) {

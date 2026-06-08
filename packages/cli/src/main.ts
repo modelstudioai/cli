@@ -63,6 +63,7 @@ const NO_AUTH_SETUP = [
   ["mcp", "list"],
   ["mcp", "tools"],
   ["mcp", "call"],
+  ["doctor"],
 ];
 
 async function main() {

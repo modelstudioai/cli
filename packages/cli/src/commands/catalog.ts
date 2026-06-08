@@ -39,6 +39,7 @@ import usageFree from "./usage/free.ts";
 import pipelineRun from "./pipeline/run.ts";
 import pipelineValidate from "./pipeline/validate.ts";
 import advisorRecommend from "./advisor/recommend.ts";
+import doctor from "./doctor/doctor.ts";
 
 /** Command registry map (no dependency on registry.ts — safe for build-time import). */
 export const commands: Record<string, Command> = {
@@ -80,5 +81,6 @@ export const commands: Record<string, Command> = {
   "config set": configSet,
   "config export-schema": configExportSchema,
   "advisor recommend": advisorRecommend,
+  doctor: doctor,
   update: update,
 };
