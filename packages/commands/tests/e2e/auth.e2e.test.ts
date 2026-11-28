@@ -61,25 +61,25 @@ afterAll(async () => {
 });
 
 describe("e2e: auth", () => {
-  test("auth 父命令暴露 aliyun 登录且保留既有子命令", async () => {
+  test("auth 分组帮助保留既有子命令且不再暴露旧 aliyun 根入口", async () => {
     const result = await runCommandHelp(AUTH_ROUTES, ["auth", "--help"]);
     expect(result.exitCode, result.stderr).toBe(0);
-    for (const flag of [
-      "--login",
-      "--authorization-url",
-      "--modelstudio-host",
-      "--console-gateway",
-    ])
-      expect(result.stderr).toContain(flag);
     for (const command of ["auth login", "auth status", "auth logout"])
       expect(result.stderr).toContain(command);
+    expect(result.stderr).not.toContain("--login");
+  });
+
+  test("旧入口 auth --login aliyun 已移除，按用法错误退出", async () => {
+    const result = await runCommandE2e(AUTH_ROUTES, ["auth", "--login", "aliyun"]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe("");
   });
 
   test("aliyun dry-run 仅返回配置计划与缺少的端点", async () => {
     const result = await runCommandInProcess(AUTH_ROUTES, [
       "auth",
-      "--login",
-      "aliyun",
+      "login",
+      "--oauth",
       "--dry-run",
       "--output",
       "json",
@@ -106,8 +106,8 @@ describe("e2e: auth", () => {
   test("aliyun 首次登录未给授权地址时在授权前失败", async () => {
     const result = await runCommandInProcess(AUTH_ROUTES, [
       "auth",
-      "--login",
-      "aliyun",
+      "login",
+      "--oauth",
       "--output",
       "json",
     ]);
@@ -144,6 +144,111 @@ describe("e2e: auth", () => {
     expect(stderr).toMatch(/Choose exactly one login mode/);
   });
 
+  test.each([["--api-key", "sk-e2e-placeholder"], ["--console"], ["--open-api"]])(
+    "auth login --oauth 与其它模式互斥 (%s)",
+    async (...extra) => {
+      const { stderr, exitCode } = await runCommandE2e(AUTH_ROUTES, [
+        "auth",
+        "login",
+        "--oauth",
+        ...extra,
+      ]);
+      expect(exitCode).toBe(2);
+      expect(stderr).toMatch(/Choose exactly one login mode/);
+    },
+  );
+
+  test.each([
+    ["--client-id", "test-client"],
+    ["--scope", "openid"],
+    ["--oauth-base-url", "https://oauth.example"],
+    ["--authorization-url", "https://signin.example/oauth2/v1/auth"],
+    ["--modelstudio-host", "modelstudio.example"],
+    ["--console-gateway", "https://console.example"],
+    ["--bailiancontrol-host", "control.example"],
+  ])("OAuth 专属参数脱离 --oauth 报用法错误 (%s)", async (...extra) => {
+    const { stderr, exitCode } = await runCommandE2e(AUTH_ROUTES, ["auth", "login", ...extra]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/only with --oauth/);
+  });
+
+  test("auth login --oauth 允许 --console-region 与 --console-site，dry-run 按显式地域落计划", async () => {
+    const result = await runCommandInProcess(AUTH_ROUTES, [
+      "auth",
+      "login",
+      "--oauth",
+      "--console-region",
+      "ap-southeast-1",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    const data = parseStdoutJson<{
+      plan: { console_region: string; modelstudio_host: string; console_gateway: string };
+    }>(result.stdout);
+    expect(data.plan.console_region).toBe("ap-southeast-1");
+    expect(data.plan.modelstudio_host).toBe("modelstudio.ap-southeast-1.aliyuncs.com");
+    expect(data.plan.console_gateway).toBe("https://modelstudio-cs.console.aliyun.com");
+  });
+
+  test("国际站线上 OAuth 未开放：--oauth --console-site international 阻断", async () => {
+    const result = await runCommandInProcess(
+      AUTH_ROUTES,
+      [
+        "auth",
+        "login",
+        "--oauth",
+        "--console-site",
+        "international",
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      { BAILIAN_PRE: "0" },
+    );
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("International production OAuth login is not available yet");
+    expect(result.stderr).toContain("国际站线上 OAuth 登录尚未开放");
+  });
+
+  test("国际预发端点未确认：live 阻断，dry-run 离线列出缺失端点", async () => {
+    const live = await runCommandInProcess(
+      AUTH_ROUTES,
+      ["auth", "login", "--oauth", "--console-site", "international", "--output", "json"],
+      { BAILIAN_PRE: "1" },
+    );
+    expect(live.exitCode).toBe(2);
+    expect(live.stderr).toContain("International pre-release endpoints are not confirmed yet");
+
+    const dryRun = await runCommandInProcess(
+      AUTH_ROUTES,
+      [
+        "auth",
+        "login",
+        "--oauth",
+        "--console-site",
+        "international",
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      { BAILIAN_PRE: "1" },
+    );
+    expect(dryRun.exitCode, dryRun.stderr).toBe(0);
+    const data = parseStdoutJson<{
+      environment: string;
+      plan: { client_id: string; console_region: string; console_site: string };
+      missing: string[];
+    }>(dryRun.stdout);
+    expect(data.environment).toBe("pre");
+    expect(data.plan.client_id).toBe("4102369295402391842");
+    expect(data.plan.console_region).toBe("ap-southeast-1");
+    expect(data.plan.console_site).toBe("international");
+    expect(data.missing).toEqual(["--authorization-url", "BAILIAN_PRE_CONSOLE_GATEWAY"]);
+  });
+
   test("auth login 模式专属参数不能脱离对应模式", async () => {
     const openApiFlagOnly = await runCommandE2e(AUTH_ROUTES, [
       "auth",
@@ -174,7 +279,7 @@ describe("e2e: auth", () => {
     ]);
     expect(consoleSiteWithoutConsole.exitCode).toBe(2);
     expect(consoleSiteWithoutConsole.stderr).toMatch(
-      /Use --console-site with --console or --open-api/,
+      /Use --console-site with --console, --open-api, or --oauth/,
     );
   });
 

@@ -838,6 +838,47 @@ describe("Console cache and endpoint isolation", () => {
     expect(transport).not.toHaveBeenCalled();
   });
 
+  test("international Profile 匹配国际 Console 目标，站点进入配置指纹", async () => {
+    const intlProfile = profile({
+      console_site: "international",
+      console_region: "ap-southeast-1",
+    });
+    const instance = await setup({ file: { aliyun_oauth: intlProfile } });
+    const target = { region: "ap-southeast-1", site: "international" as const };
+    expect(instance.provider.resolveConsoleTarget(target)).toEqual({
+      ...target,
+      gateway: intlProfile.console_gateway,
+    });
+    expect(() => instance.provider.resolveConsoleTarget(TARGET)).toThrow(UsageError);
+    expect(oauthConfigurationFingerprint(intlProfile)).not.toBe(
+      oauthConfigurationFingerprint(profile()),
+    );
+  });
+
+  test("console_site 变更后旧指纹会话失效，需要重新登录", async () => {
+    const instance = await setup();
+    await instance.provider.saveConsoleCredential({
+      ...TARGET,
+      token: "fixture-console-token",
+      method: "aliyun-oauth",
+      sessionRef: REFERENCE,
+      configurationFingerprint: oauthConfigurationFingerprint(profile()),
+      source: "config",
+    });
+    await writeConfigFile({
+      aliyun_oauth: profile({
+        console_site: "international",
+        console_region: "ap-southeast-1",
+      }),
+    });
+    await expect(
+      instance.provider.getConsoleCredential({
+        region: "ap-southeast-1",
+        site: "international",
+      }),
+    ).rejects.toBeInstanceOf(CredentialError);
+  });
+
   test("cache keys distinguish gateway, region, site and switchAgent including zero", () => {
     const targets = [
       TARGET,
