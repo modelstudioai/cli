@@ -78,15 +78,15 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 ### 阿里云 OAuth 登录与续期
 
-- `bl auth --login aliyun` 是可执行的 `auth` 父命令，保留既有 `auth login/status/logout` 子命令；不在 runtime 改写 argv。
+- OAuth 入口是 `bl auth login --oauth [--console-site <domestic|international>] [--console-region <region>]`，与 `--api-key` / `--console` / `--open-api` 并列为第四种登录模式；7 个 OAuth 专属 flag（`--client-id` / `--scope` / `--oauth-base-url` / `--authorization-url` / `--modelstudio-host` / `--console-gateway` / `--bailiancontrol-host`）定义在 `auth/aliyun-flags.ts`，脱离 `--oauth` 报用法错误。旧 `bl auth --login aliyun` 根入口已移除（仅 beta 存在过，无 stable 兼容负担）；`aliyun.ts` 只保留 `runAliyunOAuthLogin` 与 loginPlan，不再是 defineCommand。
 - 默认 OAuth 回调仅监听 `127.0.0.1` 随机端口的 `/oauth/callback` 路径，授权请求与换票使用同一 `redirect_uri`。IAM 登记 `http://127.0.0.1:12345/oauth/callback`；NativeApp 忽略回环端口，但协议、主机和路径必须一致，不保留根路径兼容。
 - OAuth 的 `--no-browser` 显式选择跨设备手动授权：固定使用已登记的 `http://127.0.0.1:12345/oauth/callback`，不启服务器，在原进程粘贴完整回调 URL；校验地址、唯一且匹配的 state、唯一非空 code，拒绝 userinfo、fragment、非法查询编码、解码后包含控制字符的查询与其它登录会话。有可关闭回显的 TTY 时隐藏输入，非 TTY 提示上游终端可能回显；不保存输入历史。错误输入可重试但不重新生成 state/PKCE；有效 state 的授权拒绝、EOF、超长输入、Ctrl+C、Ctrl+Z 或超时结束登录。与默认流共用换票、落盘及取消处理，不自动降级、不提供设备码流程，不改变 `auth login --console --no-browser` 的本机回调语义。
-- 线上首次登录必须显式配置正式 OAuth 应用 ID 和授权 URL，之后可复用选中 Profile；端点维持显式参数 > Profile > 默认地址。预发模式由 `bl` 入口解析 `BAILIAN_PRE` 后传入 core/runtime，使用独立配置路径和已确认的国内端点，不读线上控制面凭据、不隐式回退、不改 hosts/代理。Console 浏览器登录与 Bearer 网关须分别确认后显式配置；未确认的预发管理接口必须联网前阻断。MCP 管理和云端 Skill 沿用 API Key 与工作空间路由，不切换到预发。模型域来源和 `kscli` 不受开关影响。
+- 线上首次登录必须显式配置正式 OAuth 应用 ID 和授权 URL，之后可复用选中 Profile（仅同 site 复用）；端点维持显式参数 > Profile > 默认地址。`--console-region` 只决定写入 config.json 的 `console_region` 与控制台路由（REGION_GATEWAYS 四组合齐全），缺省按 site 推导（domestic→cn-beijing，international→ap-southeast-1），显式值自由覆盖、不做 site×region 配对拒绝；OAuth 前三跳（signin/token/exchange）端点仅由 site 决定。预发模式由 `bl` 入口解析 `BAILIAN_PRE` 后传入 core/runtime，使用独立配置路径和按 site 分组的端点常量（`control-plane.ts` 的 `PRE_DOMESTIC_GROUP` / `PRE_INTL_GROUP`），不读线上控制面凭据、不隐式回退、不改 hosts/代理。国际预发 IAM 应用已获批（client ID 内置 `PRE_INTL_ALIYUN_CLI_CLIENT_ID`），其余端点占位 undefined：未确认时 live 抛 `unconfirmedIntlPreError()` 双语阻断、dry-run 计入 missing，零网络零写盘；**禁止猜测域名**，确认后填常量组即解锁（独立 commit）。国际线上应用未申请，`international × online` 硬阻断（dry-run 同样报错）。Console 浏览器登录与 Bearer 网关须分别确认后显式配置；未确认的预发管理接口必须联网前阻断。MCP 管理和云端 Skill 沿用 API Key 与工作空间路由，不切换到预发。模型域来源和 `kscli` 不受开关影响。
 - `aliyun_oauth` 仅保存端点、client_id/scope、会话引用、域激活状态及到期元数据；OAuth AT 不覆盖旧的 Console `access_token`。凭据存于配置目录下独立的 `oauth/<session_ref>.json` 明文文件，绑定会话引用，不写入主配置。Unix 校验目录 `0700` 和文件 `0600` 及所有者，Windows 校验私有 ACL；拒绝非普通文件及链接，使用同目录唯一临时文件、fsync 和原子替换。旧加密会话不迁移，需要重新登录。
 - 同一个异步 OpenAPI provider 负责 OAuth AT/RT→STS，Console 换票与 OpenAPI 签名前复用。优先级保持 flag > 百炼 env > 所选 file（静态或 OAuth）> 阿里云 env；临时来源不落盘。`describe/stored` 只读元数据，不读取凭据文件；静态 dry-run 不调用 OAuth，框架更新/遥测仍遵循原设置。
 - `/v1/exchange` 接受完整的 PascalCase 或 camelCase STS 字段，不跨两套字段拼接。两种格式均校验非空字符串凭据及未来到期时间，不输出原始响应体。
 - RT 刷新开始前保存 pending 状态；新 RT 必须安全持久化后才能继续 STS/业务请求。刷新结果不确定时不重放旧 RT；没有返回新 RT 时保留旧值。会话锁跨进程协调，配置写入使用文件锁、唯一临时文件与原子替换。
-- 会话文件绑定端点/client/scope 指纹，公开元数据被改动时须重新登录，不能把旧 RT 发往新端点；Console 缓存按 gateway/region/site/switchAgent 隔离。Console token 仍保持原业务请求成功后才保存的规则。
+- 会话文件绑定端点/client/scope/**site** 指纹（`oauthConfigurationFingerprint` 含 `console_site ?? "domestic"`），公开元数据被改动时须重新登录，不能把旧 RT 发往新端点；存量 beta 会话因指纹加入 site 一次性失效需重登（CHANGELOG 已注明）。Console 缓存按 gateway/region/site/switchAgent 隔离。Console token 仍保持原业务请求成功后才保存的规则。
 - `workspace init` 是 OpenAPI 与 Console 混合命令，以 `auth: "openapi"` 校验主凭据，两类调用均经过同一个 Client；纯 Console Gateway 命令仍声明 `auth: "console"`。`auth generate-access-token` 也复用所选 OpenAPI 凭据，不再要求手工重复输入已登录的凭据。
 - 完整退出或 `--aliyun` 撤销 RT 并删除安全缓存；部分 `--console`/`--open-api` 仅停用对应域。删除有 OAuth 会话的 Profile 前必须先退出 OAuth，避免遗留无法撤销的安全缓存。重新登录替换本地引用，不把本地替换描述为服务端旧授权已撤销。
 
@@ -189,6 +189,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 ### E. 测试
 
 - [ ] `packages/commands/tests/e2e/auth.e2e.test.ts` 增加新方式的 happy / failure 路径；浏览器回调契约在 `packages/commands/tests/login-console.test.ts` 覆盖
+- [ ] e2e harness 与产品入口对齐解析 `BAILIAN_PRE`（`harness/identity.ts` 的 `E2E_HARNESS_CLI_OPTIONS`，subprocess 与 in-process 两条路径共用）；预发用例不得只在单测注入 `deps.settings.preControlPlane` 而绕过 harness 验证
 - [ ] mask token 的输出格式不变(避免泄漏)
 - [ ] 如调整 resolver 优先级，补 core/runtime 单测覆盖对应凭证链；AK/SK 为 flag > 百炼 env > file > 阿里云 env，并验证不跨来源拼接
 

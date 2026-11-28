@@ -192,32 +192,34 @@ Synchronous Batch Chat is non-streaming; explicit realtime/international/Token P
 
 ### Aliyun OAuth
 
-`bl auth --login aliyun` uses authorization code + PKCE, exchanges OAuth credentials for STS, and uses STS to obtain the Bailian Console token and sign OpenAPI requests. For a first online login, provide the confirmed production application ID and authorization URL:
+`bl auth login --oauth` uses authorization code + PKCE, exchanges OAuth credentials for STS, and uses STS to obtain the Bailian Console token and sign OpenAPI requests. `--console-site <domestic|international>` selects the site (default `domestic`). For a first domestic online login, provide the confirmed production application ID and authorization URL:
 
 ```bash
-bl auth --login aliyun --config aliyun \
+bl auth login --oauth --config aliyun \
   --client-id <PRODUCTION_APPLICATION_ID> \
   --authorization-url <CONFIRMED_AUTHORIZATION_URL>
 ```
 
 Register `http://127.0.0.1:12345/oauth/callback` as the IAM redirect URI. NativeApp loopback callbacks allow a random port, but the scheme, host and path must match. The CLI accepts only `/oauth/callback`, not the root path or an extra trailing `/`.
 
-Online endpoints resolve in the order explicit flags > selected Profile > defaults. Later logins can reuse the saved application ID and endpoints. `--dry-run` previews the plan without opening a browser, reading credential files or exchanging credentials.
+Online endpoints resolve in the order explicit flags > selected Profile > defaults. Later logins can reuse the saved application ID and endpoints. `--dry-run` previews the plan without opening a browser, reading credential files or exchanging credentials. `--console-region <cn-beijing|ap-southeast-1>` only sets the `console_region` saved to config.json and the Console routing; the OAuth authorization/token/exchange endpoints follow the site alone. It defaults to `cn-beijing` for domestic and `ap-southeast-1` for international.
 
-For SSH, containers or other environments without a browser, add `--no-browser`. Open the generated link on a computer or phone, authorize, then paste the entire redirected URL (including `code` and `state`) back into the same CLI session. The callback is `http://127.0.0.1:12345/oauth/callback`; no port is opened and the browser's connection error is expected. Input is hidden only when the CLI can disable echo on a terminal; otherwise it warns that the callback URL may be visible. For interactive SSH, use `ssh -t user@host 'bl auth --login aliyun --no-browser'`; in Docker, allocate a TTY with `docker exec -it`. The CLI does not save the URL in input history. This is interactive cross-device authorization, not device-code login or unattended CI authentication.
+International site: `bl auth login --oauth --console-site international`. The international pre-release IAM application is approved and its client ID is built in, but the remaining pre-release endpoints are not confirmed yet, so login stays blocked until they are filled in; `--dry-run` lists the missing items offline. International production login is not available yet because the production application has not been approved.
+
+For SSH, containers or other environments without a browser, add `--no-browser`. Open the generated link on a computer or phone, authorize, then paste the entire redirected URL (including `code` and `state`) back into the same CLI session. The callback is `http://127.0.0.1:12345/oauth/callback`; no port is opened and the browser's connection error is expected. Input is hidden only when the CLI can disable echo on a terminal; otherwise it warns that the callback URL may be visible. For interactive SSH, use `ssh -t user@host 'bl auth login --oauth --no-browser'`; in Docker, allocate a TTY with `docker exec -it`. The CLI does not save the URL in input history. This is interactive cross-device authorization, not device-code login or unattended CI authentication.
 
 ```bash
-bl auth --login aliyun --config aliyun --no-browser
+bl auth login --oauth --config aliyun --no-browser
 ```
 
 The example reuses an already configured OAuth Profile; first online login still requires `--client-id` and `--authorization-url`.
 
 #### Domestic pre-release control plane
 
-Set `BAILIAN_PRE=1` (or `true`) to select the domestic `cn-beijing` control plane. Unset, empty, `0` or `false` selects the online environment. Pre-release Profiles live under a separate `pre/` config directory and do not inherit online Console credentials or general AK/SK environment variables. DashScope inference keeps its existing connection and Profile selection.
+Set `BAILIAN_PRE=1` (or `true`) to select the pre-release control plane: domestic `cn-beijing`, or international `ap-southeast-1` with `--console-site international` (blocked until the international endpoint group is confirmed). Unset, empty, `0` or `false` selects the online environment. Pre-release Profiles live under a separate `pre/` config directory and do not inherit online Console credentials or general AK/SK environment variables. DashScope inference keeps its existing connection and Profile selection.
 
 ```bash
-BAILIAN_PRE=1 bl auth --login aliyun --dry-run
+BAILIAN_PRE=1 bl auth login --oauth --dry-run
 BAILIAN_PRE=1 bl auth status
 ```
 
