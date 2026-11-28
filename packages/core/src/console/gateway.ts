@@ -44,6 +44,11 @@ function resolveGateway(region: string, site: ConsoleSite): ConsoleGatewayInfo {
   return REGION_GATEWAYS[region]?.[site] ?? REGION_GATEWAYS["cn-beijing"]![site];
 }
 
+/** Region default follows the site; an explicit --console-region may override it. */
+export function defaultConsoleRegion(site: ConsoleSite): string {
+  return site === "international" ? "ap-southeast-1" : "cn-beijing";
+}
+
 export function resolveConsoleGatewayOrigin(
   region: string,
   site: ConsoleSite,

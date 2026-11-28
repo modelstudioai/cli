@@ -8,6 +8,7 @@ export type {
 export {
   anonymousConsoleCall,
   callConsoleGateway,
+  defaultConsoleRegion,
   effectiveConsoleGatewayConfig,
   resolveConsoleGatewayOrigin,
 } from "./gateway.ts";

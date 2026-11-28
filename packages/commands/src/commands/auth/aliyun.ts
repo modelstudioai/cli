@@ -10,27 +10,37 @@ import {
   PRE_ALIYUN_AUTHORIZATION_URL,
   PRE_ALIYUN_OAUTH_BASE_URL,
   PRE_BAILIAN_CONTROL_HOST,
+  PRE_INTL_ALIYUN_AUTHORIZATION_URL,
+  PRE_INTL_ALIYUN_CLI_CLIENT_ID,
+  PRE_INTL_ALIYUN_OAUTH_BASE_URL,
+  PRE_INTL_BAILIAN_CONTROL_HOST,
+  PRE_INTL_MODEL_STUDIO_HOST,
   PRE_MODEL_STUDIO_HOST,
   UsageError,
   aliyunAuthorizationUrl,
   consoleCredentialKey,
   createOAuthProofKey,
-  defineCommand,
+  defaultConsoleRegion,
   exchangeAliyunCode,
   exchangeAliyunSts,
   generateCLIAccessToken,
+  intlPreEndpointsConfirmed,
   normalizeOAuthUrl,
   normalizeOpenApiHost,
   parseAliyunCallback,
+  profileSite,
   requirePreConsoleGateway,
   resolveConsoleGatewayOrigin,
   resolveModelStudioHost,
   revokeAliyunTokens,
+  unconfirmedIntlPreError,
   validateConsoleAccessToken,
+  validatePreConsoleRegion,
   type AliyunOAuthProfile,
   type AliyunOAuthSession,
   type AuthStore,
   type CommandOutput,
+  type ConsoleSite,
   type Identity,
   type LocalizedText,
   type Settings,
@@ -58,6 +68,7 @@ export interface AliyunOAuthLoginOptions {
   modelstudioHost?: string;
   consoleGateway?: string;
   bailiancontrolHost?: string;
+  consoleSite?: ConsoleSite;
   consoleRegion?: string;
   noBrowser?: boolean;
   callbackTimeoutMs?: number;
@@ -68,7 +79,6 @@ type LoginProfile = Omit<AliyunOAuthProfile, "session_ref">;
 const CALLBACK_TIMEOUT_MS = 15 * 60 * 1000;
 const OAUTH_CALLBACK_PATH = "/oauth/callback";
 const DEFAULT_MODEL_STUDIO_HOST = resolveModelStudioHost("cn-beijing")!;
-const DEFAULT_CONSOLE_GATEWAY = resolveConsoleGatewayOrigin("cn-beijing", "domestic");
 
 function localize(deps: AliyunOAuthLoginDeps, text: LocalizedText): string {
   return deps.localize ? deps.localize(text) : typeof text === "string" ? text : text["en-US"];
@@ -100,61 +110,91 @@ function loginPlan(
   previous?: AliyunOAuthProfile,
 ) {
   const pre = settings.preControlPlane;
+  const site: ConsoleSite =
+    options.consoleSite ?? previous?.console_site ?? settings.consoleSite ?? "domestic";
+  // Saved metadata only applies to the same site; switching sites starts fresh.
+  const saved = previous && profileSite(previous) === site ? previous : undefined;
   const clientId =
-    options.clientId ?? previous?.client_id ?? (pre ? ALIYUN_CLI_CLIENT_ID : undefined);
-  const scope = nonempty(options.scope ?? previous?.scope ?? ALIYUN_CLI_SCOPE, "--scope");
+    options.clientId ??
+    saved?.client_id ??
+    (pre
+      ? site === "international"
+        ? PRE_INTL_ALIYUN_CLI_CLIENT_ID
+        : ALIYUN_CLI_CLIENT_ID
+      : undefined);
+  const scope = nonempty(options.scope ?? saved?.scope ?? ALIYUN_CLI_SCOPE, "--scope");
   const region = nonempty(
     options.consoleRegion ??
       (pre && settings.consoleRegion) ??
-      previous?.console_region ??
-      "cn-beijing",
+      saved?.console_region ??
+      defaultConsoleRegion(site),
     "--console-region",
   );
-  if (region !== "cn-beijing" || (pre && previous && previous.console_region !== "cn-beijing")) {
-    throw new UsageError(
-      "Aliyun OAuth currently supports only cn-beijing. / 阿里云 OAuth 目前仅支持 cn-beijing。",
-    );
-  }
   const normalizedClientId = clientId === undefined ? undefined : nonempty(clientId, "--client-id");
-  const domains = { console_region: region, console_enabled: true, openapi_enabled: true };
+  const domains = {
+    console_region: region,
+    ...(site === "international" ? { console_site: site } : {}),
+    console_enabled: true,
+    openapi_enabled: true,
+  };
   if (pre) {
-    const target = { region, site: settings.consoleSite ?? "domestic" };
+    validatePreConsoleRegion({ region, site });
+    if (saved) validatePreConsoleRegion({ region: saved.console_region, site });
+    const intlPending = site === "international" && !intlPreEndpointsConfirmed();
+    // Live login must stop until the server side confirms the intl endpoints;
+    // dry-run stays offline and reports them as missing instead.
+    if (intlPending && !settings.dryRun) throw unconfirmedIntlPreError();
+    const trusted =
+      site === "international"
+        ? {
+            authorizationUrl: PRE_INTL_ALIYUN_AUTHORIZATION_URL,
+            oauthBaseUrl: PRE_INTL_ALIYUN_OAUTH_BASE_URL,
+            modelstudioHost: PRE_INTL_MODEL_STUDIO_HOST,
+            bailiancontrolHost: PRE_INTL_BAILIAN_CONTROL_HOST,
+          }
+        : {
+            authorizationUrl: PRE_ALIYUN_AUTHORIZATION_URL,
+            oauthBaseUrl: PRE_ALIYUN_OAUTH_BASE_URL,
+            modelstudioHost: PRE_MODEL_STUDIO_HOST,
+            bailiancontrolHost: PRE_BAILIAN_CONTROL_HOST,
+          };
+    const target = { region, site };
     const gateway =
-      settings.dryRun && !pre.consoleGateway && target.site === "domestic"
+      intlPending || (settings.dryRun && !pre.consoleGateway)
         ? undefined
         : requirePreConsoleGateway(pre, target);
     const normalizeOrigin = (value: string) => normalizeOAuthUrl(value, true);
     trustedPreEndpoint(
       options.authorizationUrl,
-      previous?.authorization_url,
-      PRE_ALIYUN_AUTHORIZATION_URL,
+      saved?.authorization_url,
+      trusted.authorizationUrl,
       "--authorization-url",
       normalizeOAuthUrl,
     );
     trustedPreEndpoint(
       options.oauthBaseUrl,
-      previous?.oauth_base_url,
-      PRE_ALIYUN_OAUTH_BASE_URL,
+      saved?.oauth_base_url,
+      trusted.oauthBaseUrl,
       "--oauth-base-url",
       normalizeOrigin,
     );
     trustedPreEndpoint(
       options.modelstudioHost,
-      previous?.modelstudio_host,
-      PRE_MODEL_STUDIO_HOST,
+      saved?.modelstudio_host,
+      trusted.modelstudioHost,
       "--modelstudio-host",
       normalizeOpenApiHost,
     );
     trustedPreEndpoint(
       options.bailiancontrolHost,
-      previous?.bailiancontrol_host,
-      PRE_BAILIAN_CONTROL_HOST,
+      saved?.bailiancontrol_host,
+      trusted.bailiancontrolHost,
       "--bailiancontrol-host",
       normalizeOpenApiHost,
     );
     trustedPreEndpoint(
       options.consoleGateway,
-      previous?.console_gateway,
+      saved?.console_gateway,
       gateway,
       "--console-gateway",
       normalizeOrigin,
@@ -162,25 +202,33 @@ function loginPlan(
     return {
       client_id: normalizedClientId,
       scope,
-      oauth_base_url: PRE_ALIYUN_OAUTH_BASE_URL,
-      authorization_url: PRE_ALIYUN_AUTHORIZATION_URL,
-      modelstudio_host: PRE_MODEL_STUDIO_HOST,
+      oauth_base_url: trusted.oauthBaseUrl,
+      authorization_url: trusted.authorizationUrl,
+      modelstudio_host: trusted.modelstudioHost,
       console_gateway: gateway,
-      bailiancontrol_host: PRE_BAILIAN_CONTROL_HOST,
+      bailiancontrol_host: trusted.bailiancontrolHost,
       ...domains,
     };
   }
-  const authorizationUrl = options.authorizationUrl ?? previous?.authorization_url;
+  if (site === "international") {
+    throw new UsageError(
+      "International production OAuth login is not available yet; the production application has not been approved. / 国际站线上 OAuth 登录尚未开放（线上应用未申请）。",
+    );
+  }
+  const authorizationUrl = options.authorizationUrl ?? saved?.authorization_url;
   const modelstudioHost =
-    options.modelstudioHost ?? previous?.modelstudio_host ?? DEFAULT_MODEL_STUDIO_HOST;
+    options.modelstudioHost ??
+    saved?.modelstudio_host ??
+    resolveModelStudioHost(region) ??
+    DEFAULT_MODEL_STUDIO_HOST;
   const consoleGateway =
-    options.consoleGateway ?? previous?.console_gateway ?? DEFAULT_CONSOLE_GATEWAY;
-  const bailiancontrolHost = options.bailiancontrolHost ?? previous?.bailiancontrol_host;
+    options.consoleGateway ?? saved?.console_gateway ?? resolveConsoleGatewayOrigin(region, site);
+  const bailiancontrolHost = options.bailiancontrolHost ?? saved?.bailiancontrol_host;
   return {
     client_id: normalizedClientId,
     scope,
     oauth_base_url: normalizeOAuthUrl(
-      options.oauthBaseUrl ?? previous?.oauth_base_url ?? ALIYUN_OAUTH_BASE_URL,
+      options.oauthBaseUrl ?? saved?.oauth_base_url ?? ALIYUN_OAUTH_BASE_URL,
       true,
     ),
     authorization_url:
@@ -666,7 +714,10 @@ export async function runAliyunOAuthLogin(
     ...plan,
     client_id: plan.client_id,
     authorization_url: plan.authorization_url,
-    // The live preflight above requires a configured gateway; only dry-run may omit it.
+    // Live preflight above requires confirmed endpoints and a configured gateway;
+    // only dry-run may omit them.
+    oauth_base_url: plan.oauth_base_url!,
+    modelstudio_host: plan.modelstudio_host!,
     console_gateway: plan.console_gateway!,
   };
   const cancellation = new AbortController();
@@ -695,8 +746,8 @@ export async function runAliyunOAuthLogin(
     assertActive(signal, deps);
     const settings: Settings = {
       ...deps.settings,
-      consoleRegion: "cn-beijing",
-      consoleSite: "domestic",
+      consoleRegion: profile.console_region,
+      consoleSite: profileSite(profile),
       consoleSwitchAgent: undefined,
     };
     const { cliAccessToken } = await generateCLIAccessToken({
@@ -712,8 +763,8 @@ export async function runAliyunOAuthLogin(
     secrets.push(cliAccessToken);
     assertActive(signal, deps);
     const target = {
-      region: "cn-beijing",
-      site: "domestic" as const,
+      region: profile.console_region,
+      site: profileSite(profile),
       gateway: profile.console_gateway,
     };
     await validateConsoleAccessToken({ ...target, token: cliAccessToken }, settings, { signal });
@@ -749,122 +800,3 @@ export async function runAliyunOAuthLogin(
     process.off("SIGTERM", onSignal);
   }
 }
-
-export default defineCommand({
-  description: { "en-US": "Authenticate with Aliyun OAuth", "zh-CN": "通过阿里云 OAuth 登录" },
-  auth: "none",
-  usageArgs:
-    "--login aliyun [--client-id <id>] [--authorization-url <url>] [--modelstudio-host <hostname>] [--console-gateway <origin>] [--no-browser]",
-  exampleArgs: [
-    "--login aliyun --client-id <id> --authorization-url <url>",
-    "--login aliyun --client-id <id> --authorization-url <url> --no-browser",
-    "--login aliyun --client-id <id> --authorization-url <url> --modelstudio-host <hostname> --console-gateway <origin>",
-  ],
-  flags: {
-    login: {
-      type: "string",
-      required: true,
-      choices: ["aliyun"] as const,
-      valueHint: "<aliyun>",
-      description: { "en-US": "Login method: aliyun", "zh-CN": "登录方式：aliyun" },
-    },
-    clientId: {
-      type: "string",
-      valueHint: "<id>",
-      description: {
-        "en-US": "OAuth client ID; required for the first login outside pre-release",
-        "zh-CN": "OAuth 客户端 ID；非预发环境首次登录必须提供",
-      },
-    },
-    scope: {
-      type: "string",
-      valueHint: "<scope>",
-      description: {
-        "en-US": `OAuth scope (default: ${ALIYUN_CLI_SCOPE})`,
-        "zh-CN": `OAuth 授权范围（默认：${ALIYUN_CLI_SCOPE}）`,
-      },
-    },
-    oauthBaseUrl: {
-      type: "string",
-      valueHint: "<origin>",
-      description: {
-        "en-US": `OAuth token service origin (production default: ${ALIYUN_OAUTH_BASE_URL})`,
-        "zh-CN": `OAuth 令牌服务源站（线上默认：${ALIYUN_OAUTH_BASE_URL}）`,
-      },
-    },
-    authorizationUrl: {
-      type: "string",
-      valueHint: "<url>",
-      description: {
-        "en-US": "Explicit authorization URL; required for the first login outside pre-release",
-        "zh-CN": "显式授权地址；非预发环境首次登录必须提供",
-      },
-    },
-    modelstudioHost: {
-      type: "string",
-      valueHint: "<hostname>",
-      description: {
-        "en-US": `Model Studio POP hostname override (production default: ${DEFAULT_MODEL_STUDIO_HOST})`,
-        "zh-CN": `Model Studio POP 主机名覆盖（线上默认：${DEFAULT_MODEL_STUDIO_HOST}）`,
-      },
-    },
-    consoleGateway: {
-      type: "string",
-      valueHint: "<origin>",
-      description: {
-        "en-US": `Console gateway origin override (production default: ${DEFAULT_CONSOLE_GATEWAY})`,
-        "zh-CN": `控制台网关源站覆盖（线上默认：${DEFAULT_CONSOLE_GATEWAY}）`,
-      },
-    },
-    bailiancontrolHost: {
-      type: "string",
-      valueHint: "<hostname>",
-      description: {
-        "en-US": "Optional Bailian Control OpenAPI hostname",
-        "zh-CN": "可选 Bailian Control OpenAPI 主机名",
-      },
-    },
-    consoleRegion: {
-      type: "string",
-      choices: ["cn-beijing"] as const,
-      valueHint: "<cn-beijing>",
-      description: {
-        "en-US": "Console region (only cn-beijing; default: cn-beijing)",
-        "zh-CN": "控制台地域（仅支持 cn-beijing；默认：cn-beijing）",
-      },
-    },
-    noBrowser: {
-      type: "switch",
-      description: {
-        "en-US": "Authorize on another device and paste the full callback URL; no local listener",
-        "zh-CN": "在其它设备授权后粘贴完整回调 URL；不监听本地端口",
-      },
-    },
-  },
-  notes: [
-    {
-      "en-US":
-        "Outside pre-release, first login requires an explicit client ID and a confirmed authorization URL. In pre-release, endpoint overrides must match the trusted endpoints, and the CLI gateway must be configured. With --no-browser, paste the complete callback URL into this login session; this is not device authorization.",
-      "zh-CN":
-        "非预发环境首次登录需要显式指定客户端 ID 和已确认的授权地址。预发端点覆盖必须与可信端点一致，并且必须配置 CLI 网关。使用 --no-browser 时须在本次登录会话中粘贴完整回调 URL；这不是设备授权。",
-    },
-    {
-      "en-US":
-        "Register http://127.0.0.1:12345/oauth/callback as the IAM redirect URI. NativeApp loopback ports may vary; scheme, host and path must match.",
-      "zh-CN":
-        "IAM 重定向 URI 登记为 http://127.0.0.1:12345/oauth/callback。NativeApp 回环端口可随机，协议、主机和路径必须一致。",
-    },
-  ],
-  async run(ctx) {
-    await runAliyunOAuthLogin(
-      {
-        identity: ctx.identity,
-        settings: ctx.settings,
-        authStore: ctx.authStore,
-        output: ctx.output,
-        localize: ctx.localize,
-      },
-      ctx.flags,
-    );
-  },
-});

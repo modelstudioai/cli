@@ -1,7 +1,6 @@
 import type { AnyCommand } from "bailian-cli-core";
 import { deprecatedCommand } from "./deprecated.ts";
 import {
-  authRoot,
   authLogin,
   authStatus,
   authLogout,
@@ -413,7 +412,6 @@ import {
 // (no side effects) so tools like generate-reference.ts can import it without
 // starting the CLI.
 export const commands: Record<string, AnyCommand> = {
-  auth: authRoot,
   "auth login": authLogin,
   "auth status": authStatus,
   "auth logout": authLogout,

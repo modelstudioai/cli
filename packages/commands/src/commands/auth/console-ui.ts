@@ -1,5 +1,6 @@
 import {
   maskToken,
+  profileSite,
   type AuthStore,
   type CommandOutput,
   type Identity,
@@ -82,7 +83,9 @@ export function makeAuthUiBridge(ctx: {
         region:
           a.console?.region ??
           (a.aliyunOAuth?.console_enabled ? a.aliyunOAuth.console_region : undefined),
-        site: a.console?.site ?? (a.aliyunOAuth?.console_enabled ? "domestic" : undefined),
+        site:
+          a.console?.site ??
+          (a.aliyunOAuth?.console_enabled ? profileSite(a.aliyunOAuth) : undefined),
         masked,
       };
     },

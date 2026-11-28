@@ -4,6 +4,7 @@ import {
   formatCommand,
   formatText,
   maskToken,
+  profileSite,
 } from "bailian-cli-core";
 import { API_KEY_PAGE } from "bailian-cli-runtime";
 
@@ -48,7 +49,7 @@ export default defineCommand({
             source: "config",
             method: "aliyun",
             region: auth.aliyunOAuth.console_region,
-            site: "domestic",
+            site: profileSite(auth.aliyunOAuth),
           }
         : undefined;
     const openapi = auth.openapi

@@ -14,6 +14,8 @@ import {
   type Settings,
 } from "bailian-cli-core";
 import { persistApiKey, validateApiKey } from "./login-api-key.ts";
+import { runAliyunOAuthLogin } from "./aliyun.ts";
+import { ALIYUN_OAUTH_LOGIN_FLAGS } from "./aliyun-flags.ts";
 import {
   resolveConsoleLoginTarget,
   runConsoleLogin,
@@ -21,7 +23,8 @@ import {
 } from "./login-console.ts";
 import { resolveAkskGuideUrl, runOpenApiGuide } from "./login-openapi-guide.ts";
 
-const LOGIN_MODE_HINT = "Choose exactly one login mode: --api-key, --console, or --open-api";
+const LOGIN_MODE_HINT =
+  "Choose exactly one login mode: --api-key, --console, --open-api, or --oauth. / 请恰好选择一种登录方式：--api-key、--console、--open-api 或 --oauth。";
 
 function hasValue(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -59,12 +62,13 @@ function previewPreLogin(
 export default defineCommand({
   description: {
     "en-US":
-      "Authenticate with API key, console browser login, or OpenAPI AK/SK (credentials can coexist)",
-    "zh-CN": "使用 API Key、控制台浏览器登录或 OpenAPI AK/SK 进行认证（多种凭证可共存）",
+      "Authenticate with API key, console browser login, OpenAPI AK/SK, or Aliyun OAuth (credentials can coexist)",
+    "zh-CN":
+      "使用 API Key、控制台浏览器登录、OpenAPI AK/SK 或阿里云 OAuth 进行认证（多种凭证可共存）",
   },
   auth: "none",
   usageArgs:
-    "--api-key <key> | --console [--no-browser | --token-stdin --console-region <region>] | --open-api [--no-browser] [--console-site <site>] [--access-key-id <id> --access-key-secret <secret>]",
+    "--api-key <key> | --console [--no-browser | --token-stdin --console-region <region>] | --open-api [--no-browser] [--console-site <site>] [--access-key-id <id> --access-key-secret <secret>] | --oauth [--console-site <site>] [--console-region <region>] [--no-browser]",
   flags: {
     apiKey: {
       type: "string",
@@ -95,8 +99,9 @@ export default defineCommand({
       type: "switch",
       description: {
         "en-US":
-          "With --console or --open-api (setup guide), print the URL without opening a browser",
-        "zh-CN": "与 --console 或 --open-api（配置引导）一起使用，只打印地址，不自动打开浏览器",
+          "With --console or --open-api (setup guide), print the URL without opening a browser; with --oauth, authorize on another device and paste the full callback URL (no local listener)",
+        "zh-CN":
+          "与 --console 或 --open-api（配置引导）一起使用，只打印地址，不自动打开浏览器；与 --oauth 一起使用，在其它设备授权后粘贴完整回调 URL，不监听本地端口",
       },
     },
     tokenStdin: {
@@ -130,6 +135,16 @@ export default defineCommand({
           "打开 AccessKey 配置引导；同时提供 --access-key-id 与 --access-key-secret 时则校验并保存",
       },
     },
+    oauth: {
+      type: "switch",
+      description: {
+        "en-US":
+          "Sign in with Aliyun OAuth (domestic by default; use --console-site international for the international site). Exchanges a 30-day console session with automatic renewal",
+        "zh-CN":
+          "通过阿里云 OAuth 登录（默认中国站；国际站使用 --console-site international）。换取 30 天控制台会话并自动续期",
+      },
+    },
+    ...ALIYUN_OAUTH_LOGIN_FLAGS,
     accessKeyId: {
       type: "string",
       valueHint: "<id>",
@@ -156,22 +171,41 @@ export default defineCommand({
     "--open-api --no-browser --console-site international",
     "--open-api --access-key-id LTAIxxxxx --access-key-secret xxxxx",
     "--open-api --access-key-id LTAIxxxxx --access-key-secret xxxxx --console-site international",
+    "--oauth",
+    "--oauth --console-site international",
+    "--oauth --no-browser",
+  ],
+  notes: [
+    {
+      "en-US":
+        "With --oauth outside pre-release, first login requires an explicit client ID and a confirmed authorization URL. In pre-release, endpoint overrides must match the trusted endpoints, and the CLI gateway must be configured. With --no-browser, paste the complete callback URL into this login session; this is not device authorization.",
+      "zh-CN":
+        "--oauth 在非预发环境首次登录需要显式指定客户端 ID 和已确认的授权地址。预发端点覆盖必须与可信端点一致，并且必须配置 CLI 网关。使用 --no-browser 时须在本次登录会话中粘贴完整回调 URL；这不是设备授权。",
+    },
+    {
+      "en-US":
+        "Register http://127.0.0.1:12345/oauth/callback as the IAM redirect URI. NativeApp loopback ports may vary; scheme, host and path must match.",
+      "zh-CN":
+        "IAM 重定向 URI 登记为 http://127.0.0.1:12345/oauth/callback。NativeApp 回环端口可随机，协议、主机和路径必须一致。",
+    },
   ],
   validate: (flags) => {
     const apiKeyMode = hasValue(flags.apiKey);
     const consoleMode = flags.console === true;
     const openApiMode = flags.openApi === true;
+    const oauthMode = flags.oauth === true;
     const openApiHasId = hasValue(flags.accessKeyId);
     const openApiHasSecret = hasValue(flags.accessKeySecret);
     const openApiPersist = openApiMode && openApiHasId && openApiHasSecret;
 
-    if (flags.tokenStdin || hasValue(flags.consoleRegion)) {
-      if (!consoleMode) {
-        return "Use --token-stdin and --console-region only with --console. / --token-stdin 和 --console-region 只能与 --console 一起使用。";
-      }
+    if (flags.tokenStdin && !consoleMode) {
+      return "Use --token-stdin only with --console. / --token-stdin 只能与 --console 一起使用。";
     }
-    if (flags.noBrowser && !consoleMode && !openApiMode) {
-      return "Use --no-browser with --console or --open-api. / --no-browser 只能与 --console 或 --open-api 一起使用。";
+    if (hasValue(flags.consoleRegion) && !consoleMode && !oauthMode) {
+      return "Use --console-region only with --console or --oauth. / --console-region 只能与 --console 或 --oauth 一起使用。";
+    }
+    if (flags.noBrowser && !consoleMode && !openApiMode && !oauthMode) {
+      return "Use --no-browser with --console, --open-api, or --oauth. / --no-browser 只能与 --console、--open-api 或 --oauth 一起使用。";
     }
     if (flags.noBrowser && flags.tokenStdin) {
       return "Choose either --no-browser or --token-stdin. / --no-browser 与 --token-stdin 不能同时使用。";
@@ -179,8 +213,8 @@ export default defineCommand({
     if (flags.tokenStdin && !hasValue(flags.consoleRegion)) {
       return "Provide --console-region with --token-stdin. / 使用 --token-stdin 时必须指定 --console-region。";
     }
-    if (!flags.tokenStdin && hasValue(flags.consoleRegion)) {
-      return "Use --console-region only with --console --token-stdin. / --console-region 只能与 --console --token-stdin 一起使用。";
+    if (!flags.tokenStdin && !oauthMode && hasValue(flags.consoleRegion)) {
+      return "Use --console-region only with --console --token-stdin or --oauth. / --console-region 只能与 --console --token-stdin 或 --oauth 一起使用。";
     }
 
     // Mode-specific options must not imply a login mode by themselves; this keeps
@@ -188,8 +222,25 @@ export default defineCommand({
     if (!apiKeyMode && hasValue(flags.baseUrl)) {
       return "Use --base-url only with --api-key";
     }
-    if (hasValue(flags.consoleSite) && !consoleMode && !openApiMode) {
-      return "Use --console-site with --console or --open-api. / --console-site 只能与 --console 或 --open-api 一起使用。";
+    if (hasValue(flags.consoleSite) && !consoleMode && !openApiMode && !oauthMode) {
+      return "Use --console-site with --console, --open-api, or --oauth. / --console-site 只能与 --console、--open-api 或 --oauth 一起使用。";
+    }
+    const oauthOnlyFlags = [
+      ["clientId", "--client-id"],
+      ["scope", "--scope"],
+      ["oauthBaseUrl", "--oauth-base-url"],
+      ["authorizationUrl", "--authorization-url"],
+      ["modelstudioHost", "--modelstudio-host"],
+      ["consoleGateway", "--console-gateway"],
+      ["bailiancontrolHost", "--bailiancontrol-host"],
+    ] as const;
+    for (const [flagName, flagLabel] of oauthOnlyFlags) {
+      if (!oauthMode && hasValue(flags[flagName])) {
+        return `Use ${flagLabel} only with --oauth. / ${flagLabel} 只能与 --oauth 一起使用。`;
+      }
+    }
+    if (oauthMode && (flags.tokenStdin || hasValue(flags.baseUrl))) {
+      return "--oauth cannot be combined with --token-stdin or --base-url. / --oauth 不能与 --token-stdin 或 --base-url 同时使用。";
     }
     if (!openApiMode && (openApiHasId || openApiHasSecret)) {
       return "Use --open-api with --access-key-id and --access-key-secret";
@@ -200,7 +251,7 @@ export default defineCommand({
 
     // Login writes one credential domain per invocation. Multi-mode inputs such
     // as `--console --api-key` are rejected instead of partly applying one path.
-    const modeCount = [apiKeyMode, consoleMode, openApiMode].filter(Boolean).length;
+    const modeCount = [apiKeyMode, consoleMode, openApiMode, oauthMode].filter(Boolean).length;
     if (modeCount !== 1) return LOGIN_MODE_HINT;
 
     // AK/SK are a credential pair. Persist only what the user typed; guide when neither half is set.
@@ -234,6 +285,25 @@ export default defineCommand({
       );
     const key = flags.apiKey;
     const baseUrl = flags.baseUrl ? normalizeModelBaseUrl(flags.baseUrl) : undefined;
+
+    if (flags.oauth) {
+      await runAliyunOAuthLogin(deps, {
+        clientId: flags.clientId,
+        scope: flags.scope,
+        oauthBaseUrl: flags.oauthBaseUrl,
+        authorizationUrl: flags.authorizationUrl,
+        modelstudioHost: flags.modelstudioHost,
+        consoleGateway: flags.consoleGateway,
+        bailiancontrolHost: flags.bailiancontrolHost,
+        // Explicit Console site wins over the selected Profile; the whole exchange uses it.
+        consoleSite: (flags.consoleSite || settings.consoleSite || "domestic") as
+          | "domestic"
+          | "international",
+        consoleRegion: flags.consoleRegion,
+        noBrowser: flags.noBrowser,
+      });
+      return;
+    }
 
     if (flags.console) {
       // Explicit Console site wins over the selected Profile; all requests use this target.
@@ -330,9 +400,9 @@ export default defineCommand({
           throw new BailianError(
             ctx.localize({
               "en-US":
-                "The AccessKey browser guide is only available online. In pre-release, provide --access-key-id and --access-key-secret, or use auth --login aliyun.",
+                "The AccessKey browser guide is only available online. In pre-release, provide --access-key-id and --access-key-secret, or use auth login --oauth.",
               "zh-CN":
-                "AccessKey 浏览器引导仅支持线上。预发请提供 --access-key-id 和 --access-key-secret，或使用 auth --login aliyun。",
+                "AccessKey 浏览器引导仅支持线上。预发请提供 --access-key-id 和 --access-key-secret，或使用 auth login --oauth。",
             }),
             ExitCode.USAGE,
           );

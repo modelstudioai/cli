@@ -3,7 +3,11 @@ import type { Identity, Settings } from "../config/schema.ts";
 import { validatePreConsoleScope } from "../config/control-plane.ts";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
-import { callConsoleGateway, type ConsoleGatewayTarget } from "../console/gateway.ts";
+import {
+  callConsoleGateway,
+  defaultConsoleRegion,
+  type ConsoleGatewayTarget,
+} from "../console/gateway.ts";
 import { readConfigFile, mutateConfigFile } from "../config/loader.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { Client } from "../client/client.ts";
@@ -31,8 +35,10 @@ export function resolveCLIAccessTokenTarget(
   baseUrl: string,
 ): Omit<ConsoleGatewayTarget, "token"> {
   if (settings.preControlPlane) {
-    validatePreConsoleScope({ region: settings.consoleRegion, site: settings.consoleSite });
-    return { region: "cn-beijing", site: "domestic", switchAgent: settings.consoleSwitchAgent };
+    const site = settings.consoleSite ?? "domestic";
+    const region = settings.consoleRegion ?? defaultConsoleRegion(site);
+    validatePreConsoleScope({ region, site });
+    return { region, site, switchAgent: settings.consoleSwitchAgent };
   }
   let region = settings.consoleRegion;
   if (!region) {

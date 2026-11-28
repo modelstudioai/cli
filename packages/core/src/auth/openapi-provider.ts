@@ -13,6 +13,7 @@ import { withFileLock } from "../utils/file-lock.ts";
 import { resolveOpenApi } from "./resolver.ts";
 import { createOAuthSecretStore, type OAuthSecretStore } from "./secure-store.ts";
 import { exchangeAliyunSts, refreshAliyunTokens, type AliyunOAuthDeps } from "./aliyun-oauth.ts";
+import { profileSite } from "./aliyun-config.ts";
 import type {
   AliyunOAuthProfile,
   AliyunOAuthSession,
@@ -37,6 +38,7 @@ export function oauthConfigurationFingerprint(
         profile.bailiancontrol_host ?? null,
         profile.console_gateway,
         profile.console_region,
+        profile.console_site ?? "domestic",
       ]),
     )
     .digest("hex");
@@ -285,7 +287,7 @@ export function createOpenApiCredentialProvider(
     const gateway = pre ? requirePreConsoleGateway(pre, target) : profile.console_gateway;
     if (
       target.region !== profile.console_region ||
-      target.site !== "domestic" ||
+      target.site !== profileSite(profile) ||
       gateway !== profile.console_gateway ||
       (target.gateway !== undefined && target.gateway !== profile.console_gateway)
     )

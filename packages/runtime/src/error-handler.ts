@@ -60,7 +60,7 @@ export function aliyunRecoveryHint(
   configName?: string,
   localize: Localize = english,
 ): string {
-  const command = recoveryCommand(commandPrefix, "auth --login aliyun", configName);
+  const command = recoveryCommand(commandPrefix, "auth login --oauth", configName);
   return localize({
     "en-US": `Run \`${command}\` to sign in to Aliyun again.`,
     "zh-CN": `请运行 \`${command}\` 重新登录阿里云。`,

@@ -7,58 +7,14 @@ Index: [index.md](index.md)
 
 ## Commands in this group
 
-| Command                         | Authentication | Description                                                                                  |
-| ------------------------------- | -------------- | -------------------------------------------------------------------------------------------- |
-| `bl auth`                       | No Auth        | Authenticate with Aliyun OAuth                                                               |
-| `bl auth generate-access-token` | AK/SK          | Generate a CLI access token using OpenAPI credentials                                        |
-| `bl auth login`                 | No Auth        | Authenticate with API key, console browser login, or OpenAPI AK/SK (credentials can coexist) |
-| `bl auth logout`                | No Auth        | Clear stored credentials; full logout also clears the model Base URL                         |
-| `bl auth status`                | No Auth        | Show current authentication state                                                            |
+| Command                         | Authentication | Description                                                                                                |
+| ------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------- |
+| `bl auth generate-access-token` | AK/SK          | Generate a CLI access token using OpenAPI credentials                                                      |
+| `bl auth login`                 | No Auth        | Authenticate with API key, console browser login, OpenAPI AK/SK, or Aliyun OAuth (credentials can coexist) |
+| `bl auth logout`                | No Auth        | Clear stored credentials; full logout also clears the model Base URL                                       |
+| `bl auth status`                | No Auth        | Show current authentication state                                                                          |
 
 ## Command details
-
-### `bl auth`
-
-| Field              | Value                                                                                                                                               |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `auth`                                                                                                                                              |
-| **Description**    | Authenticate with Aliyun OAuth                                                                                                                      |
-| **Authentication** | No Auth                                                                                                                                             |
-| **Usage**          | `bl auth --login aliyun [--client-id <id>] [--authorization-url <url>] [--modelstudio-host <hostname>] [--console-gateway <origin>] [--no-browser]` |
-
-#### Flags
-
-| Flag                               | Type   | Required | Description                                                                                  |
-| ---------------------------------- | ------ | -------- | -------------------------------------------------------------------------------------------- |
-| `--login <aliyun>`                 | string | yes      | Login method: aliyun                                                                         |
-| `--client-id <id>`                 | string | no       | OAuth client ID; required for the first login outside pre-release                            |
-| `--scope <scope>`                  | string | no       | OAuth scope (default: openid /internal/bailian/cli)                                          |
-| `--oauth-base-url <origin>`        | string | no       | OAuth token service origin (production default: https://oauth.aliyun.com)                    |
-| `--authorization-url <url>`        | string | no       | Explicit authorization URL; required for the first login outside pre-release                 |
-| `--modelstudio-host <hostname>`    | string | no       | Model Studio POP hostname override (production default: modelstudio.cn-beijing.aliyuncs.com) |
-| `--console-gateway <origin>`       | string | no       | Console gateway origin override (production default: https://bailian-cs.console.aliyun.com)  |
-| `--bailiancontrol-host <hostname>` | string | no       | Optional Bailian Control OpenAPI hostname                                                    |
-| `--console-region <cn-beijing>`    | string | no       | Console region (only cn-beijing; default: cn-beijing)                                        |
-| `--no-browser`                     | switch | no       | Authorize on another device and paste the full callback URL; no local listener               |
-
-#### Notes
-
-- Outside pre-release, first login requires an explicit client ID and a confirmed authorization URL. In pre-release, endpoint overrides must match the trusted endpoints, and the CLI gateway must be configured. With --no-browser, paste the complete callback URL into this login session; this is not device authorization.
-- Register http://127.0.0.1:12345/oauth/callback as the IAM redirect URI. NativeApp loopback ports may vary; scheme, host and path must match.
-
-#### Examples
-
-```bash
-bl auth --login aliyun --client-id <id> --authorization-url <url>
-```
-
-```bash
-bl auth --login aliyun --client-id <id> --authorization-url <url> --no-browser
-```
-
-```bash
-bl auth --login aliyun --client-id <id> --authorization-url <url> --modelstudio-host <hostname> --console-gateway <origin>
-```
 
 ### `bl auth generate-access-token`
 
@@ -89,12 +45,12 @@ bl auth generate-access-token --access-key-id LTAIxxxxx --access-key-secret xxxx
 
 ### `bl auth login`
 
-| Field              | Value                                                                                                                                                                                                           |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `auth login`                                                                                                                                                                                                    |
-| **Description**    | Authenticate with API key, console browser login, or OpenAPI AK/SK (credentials can coexist)                                                                                                                    |
-| **Authentication** | No Auth                                                                                                                                                                                                         |
-| **Usage**          | `bl auth login --api-key <key> \| --console [--no-browser \| --token-stdin --console-region <region>] \| --open-api [--no-browser] [--console-site <site>] [--access-key-id <id> --access-key-secret <secret>]` |
+| Field              | Value                                                                                                                                                                                                                                                                                         |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `auth login`                                                                                                                                                                                                                                                                                  |
+| **Description**    | Authenticate with API key, console browser login, OpenAPI AK/SK, or Aliyun OAuth (credentials can coexist)                                                                                                                                                                                    |
+| **Authentication** | No Auth                                                                                                                                                                                                                                                                                       |
+| **Usage**          | `bl auth login --api-key <key> \| --console [--no-browser \| --token-stdin --console-region <region>] \| --open-api [--no-browser] [--console-site <site>] [--access-key-id <id> --access-key-secret <secret>] \| --oauth [--console-site <site>] [--console-region <region>] [--no-browser]` |
 
 #### Flags
 
@@ -103,13 +59,26 @@ bl auth generate-access-token --access-key-id LTAIxxxxx --access-key-secret xxxx
 | `--api-key <key>`                               | string | no       | Model API key to validate and store                                                                                                                                                                   |
 | `--base-url <url>`                              | string | no       | Model API base URL to validate and store with --api-key                                                                                                                                               |
 | `--console`                                     | switch | no       | Sign in via browser (China by default; use --console-site international for the international site). Outside pre-release, creates an ordinary API key if needed; subscription plans require --api-key |
-| `--no-browser`                                  | switch | no       | With --console or --open-api (setup guide), print the URL without opening a browser                                                                                                                   |
+| `--no-browser`                                  | switch | no       | With --console or --open-api (setup guide), print the URL without opening a browser; with --oauth, authorize on another device and paste the full callback URL (no local listener)                    |
 | `--token-stdin`                                 | switch | no       | With --console, read one raw access token from piped stdin and validate before saving; requires --console-region, no browser or local server                                                          |
 | `--console-region <cn-beijing\|ap-southeast-1>` | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                                                                                                                                              |
 | `--console-site <domestic\|international>`      | string | no       | Console site: domestic, international                                                                                                                                                                 |
 | `--open-api`                                    | switch | no       | Open the AccessKey setup guide, or save keys when --access-key-id and --access-key-secret are both set                                                                                                |
+| `--oauth`                                       | switch | no       | Sign in with Aliyun OAuth (domestic by default; use --console-site international for the international site). Exchanges a 30-day console session with automatic renewal                               |
+| `--client-id <id>`                              | string | no       | OAuth client ID; required for the first login outside pre-release                                                                                                                                     |
+| `--scope <scope>`                               | string | no       | OAuth scope (default: openid /internal/bailian/cli)                                                                                                                                                   |
+| `--oauth-base-url <origin>`                     | string | no       | OAuth token service origin (production default: https://oauth.aliyun.com)                                                                                                                             |
+| `--authorization-url <url>`                     | string | no       | Explicit authorization URL; required for the first login outside pre-release                                                                                                                          |
+| `--modelstudio-host <hostname>`                 | string | no       | Model Studio POP hostname override (domestic production default: modelstudio.cn-beijing.aliyuncs.com)                                                                                                 |
+| `--console-gateway <origin>`                    | string | no       | Console gateway origin override (domestic production default: https://bailian-cs.console.aliyun.com)                                                                                                  |
+| `--bailiancontrol-host <hostname>`              | string | no       | Optional Bailian Control OpenAPI hostname                                                                                                                                                             |
 | `--access-key-id <id>`                          | string | no       | Alibaba Cloud Access Key ID to store                                                                                                                                                                  |
 | `--access-key-secret <secret>`                  | string | no       | Alibaba Cloud Access Key Secret to store                                                                                                                                                              |
+
+#### Notes
+
+- With --oauth outside pre-release, first login requires an explicit client ID and a confirmed authorization URL. In pre-release, endpoint overrides must match the trusted endpoints, and the CLI gateway must be configured. With --no-browser, paste the complete callback URL into this login session; this is not device authorization.
+- Register http://127.0.0.1:12345/oauth/callback as the IAM redirect URI. NativeApp loopback ports may vary; scheme, host and path must match.
 
 #### Examples
 
@@ -143,6 +112,18 @@ bl auth login --open-api --access-key-id LTAIxxxxx --access-key-secret xxxxx
 
 ```bash
 bl auth login --open-api --access-key-id LTAIxxxxx --access-key-secret xxxxx --console-site international
+```
+
+```bash
+bl auth login --oauth
+```
+
+```bash
+bl auth login --oauth --console-site international
+```
+
+```bash
+bl auth login --oauth --no-browser
 ```
 
 ### `bl auth logout`

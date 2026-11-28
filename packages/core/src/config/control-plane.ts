@@ -1,4 +1,4 @@
-import { normalizeOAuthUrl } from "../auth/aliyun-config.ts";
+import { normalizeOAuthUrl, profileSite } from "../auth/aliyun-config.ts";
 import type { AliyunOAuthProfile } from "../auth/aliyun-types.ts";
 import { UsageError } from "../errors/base.ts";
 
@@ -9,6 +9,64 @@ export const PRE_BAILIAN_CONTROL_HOST = "bailiancontrol-pre.aliyuncs.com";
 
 const PRE_CONSOLE_ORIGIN = "https://pre-bailian.console.aliyun.com";
 const PRE_CONSOLE_GATEWAY = "https://pre-bailian-cs.console.aliyun.com";
+
+// International pre-release endpoints stay undefined until the server side
+// confirms them; never derive them from the domestic naming pattern.
+export const PRE_INTL_ALIYUN_AUTHORIZATION_URL: string | undefined = undefined;
+export const PRE_INTL_ALIYUN_OAUTH_BASE_URL: string | undefined = undefined;
+export const PRE_INTL_MODEL_STUDIO_HOST: string | undefined = undefined;
+export const PRE_INTL_BAILIAN_CONTROL_HOST: string | undefined = undefined;
+const PRE_INTL_CONSOLE_ORIGIN: string | undefined = undefined;
+const PRE_INTL_CONSOLE_GATEWAY: string | undefined = undefined;
+
+export const PRE_INTL_ALIYUN_CLI_CLIENT_ID = "4102369295402391842";
+
+interface PreSiteGroup {
+  region: string;
+  authorizationUrl: string | undefined;
+  oauthBaseUrl: string | undefined;
+  modelStudioHost: string | undefined;
+  bailiancontrolHost: string | undefined;
+  consoleOrigin: string | undefined;
+  consoleGateway: string | undefined;
+}
+
+const PRE_DOMESTIC_GROUP: PreSiteGroup = {
+  region: "cn-beijing",
+  authorizationUrl: PRE_ALIYUN_AUTHORIZATION_URL,
+  oauthBaseUrl: PRE_ALIYUN_OAUTH_BASE_URL,
+  modelStudioHost: PRE_MODEL_STUDIO_HOST,
+  bailiancontrolHost: PRE_BAILIAN_CONTROL_HOST,
+  consoleOrigin: PRE_CONSOLE_ORIGIN,
+  consoleGateway: PRE_CONSOLE_GATEWAY,
+};
+
+const PRE_INTL_GROUP: PreSiteGroup = {
+  region: "ap-southeast-1",
+  authorizationUrl: PRE_INTL_ALIYUN_AUTHORIZATION_URL,
+  oauthBaseUrl: PRE_INTL_ALIYUN_OAUTH_BASE_URL,
+  modelStudioHost: PRE_INTL_MODEL_STUDIO_HOST,
+  bailiancontrolHost: PRE_INTL_BAILIAN_CONTROL_HOST,
+  consoleOrigin: PRE_INTL_CONSOLE_ORIGIN,
+  consoleGateway: PRE_INTL_CONSOLE_GATEWAY,
+};
+
+export function intlPreEndpointsConfirmed(): boolean {
+  return (
+    PRE_INTL_GROUP.authorizationUrl !== undefined &&
+    PRE_INTL_GROUP.oauthBaseUrl !== undefined &&
+    PRE_INTL_GROUP.modelStudioHost !== undefined &&
+    PRE_INTL_GROUP.bailiancontrolHost !== undefined &&
+    PRE_INTL_GROUP.consoleOrigin !== undefined &&
+    PRE_INTL_GROUP.consoleGateway !== undefined
+  );
+}
+
+export function unconfirmedIntlPreError(): UsageError {
+  return new UsageError(
+    "International pre-release endpoints are not confirmed yet. / 国际站预发端点尚未确认，暂不可用。",
+  );
+}
 
 export interface PreControlPlane {
   consoleOrigin?: string;
@@ -34,41 +92,64 @@ export function resolvePreControlPlane(env: NodeJS.ProcessEnv): PreControlPlane 
   return settings;
 }
 
-export function validatePreConsoleScope(target: { region?: string; site?: string }): void {
-  if (
-    (target.region !== undefined && target.region !== "cn-beijing") ||
-    (target.site !== undefined && target.site !== "domestic")
-  ) {
+/** Site×region combination check only; does not require confirmed intl endpoints. */
+export function validatePreConsoleRegion(target: { region?: string; site?: string }): void {
+  const site = target.site ?? "domestic";
+  const group =
+    site === "international"
+      ? PRE_INTL_GROUP
+      : site === "domestic"
+        ? PRE_DOMESTIC_GROUP
+        : undefined;
+  if (!group || (target.region !== undefined && target.region !== group.region)) {
     throw new UsageError(
-      "The pre-release control plane supports only the domestic cn-beijing site. / 预发控制面当前仅支持国内站 cn-beijing。",
+      "The pre-release control plane supports domestic cn-beijing and international ap-southeast-1 only. / 预发控制面仅支持国内站 cn-beijing 与国际站 ap-southeast-1。",
     );
   }
+}
+
+export function validatePreConsoleScope(target: { region?: string; site?: string }): void {
+  validatePreConsoleRegion(target);
+  if ((target.site ?? "domestic") === "international" && !intlPreEndpointsConfirmed()) {
+    throw unconfirmedIntlPreError();
+  }
+}
+
+function requirePreEndpoint(
+  pre: PreControlPlane,
+  target: { region?: string; site?: string },
+  kind: "consoleOrigin" | "consoleGateway",
+): string {
+  validatePreConsoleScope(target);
+  const group = target.site === "international" ? PRE_INTL_GROUP : PRE_DOMESTIC_GROUP;
+  const trusted = group[kind];
+  const configured = pre[kind];
+  if (trusted === undefined || configured !== trusted) {
+    const flag =
+      kind === "consoleOrigin" ? "BAILIAN_PRE_CONSOLE_ORIGIN" : "BAILIAN_PRE_CONSOLE_GATEWAY";
+    const subject = kind === "consoleOrigin" ? "Console login origin" : "CLI gateway";
+    const subjectZh = kind === "consoleOrigin" ? "控制台登录源站" : "CLI 网关";
+    const siteLabel = target.site === "international" ? "international" : "domestic";
+    const siteLabelZh = target.site === "international" ? "国际站" : "国内站";
+    throw new UsageError(
+      `Set ${flag} to the confirmed ${siteLabel} pre-release ${subject}. / 请将 ${flag} 设为已确认的${siteLabelZh}预发${subjectZh}。`,
+    );
+  }
+  return configured;
 }
 
 export function requirePreConsoleOrigin(
   pre: PreControlPlane,
   target: { region?: string; site?: string },
 ): string {
-  validatePreConsoleScope(target);
-  if (pre.consoleOrigin !== PRE_CONSOLE_ORIGIN) {
-    throw new UsageError(
-      "Set BAILIAN_PRE_CONSOLE_ORIGIN to the confirmed domestic pre-release Console login origin. / 请将 BAILIAN_PRE_CONSOLE_ORIGIN 设为已确认的国内预发控制台登录源站。",
-    );
-  }
-  return pre.consoleOrigin;
+  return requirePreEndpoint(pre, target, "consoleOrigin");
 }
 
 export function requirePreConsoleGateway(
   pre: PreControlPlane,
   target: { region?: string; site?: string },
 ): string {
-  validatePreConsoleScope(target);
-  if (pre.consoleGateway !== PRE_CONSOLE_GATEWAY) {
-    throw new UsageError(
-      "Set BAILIAN_PRE_CONSOLE_GATEWAY to the confirmed domestic pre-release CLI gateway. / 请将 BAILIAN_PRE_CONSOLE_GATEWAY 设为已确认的国内预发 CLI 网关。",
-    );
-  }
-  return pre.consoleGateway;
+  return requirePreEndpoint(pre, target, "consoleGateway");
 }
 
 export function resolvePreOpenApiHost(host: string): string {
@@ -82,6 +163,15 @@ export function resolvePreOpenApiHost(host: string): string {
     case PRE_BAILIAN_CONTROL_HOST:
       return PRE_BAILIAN_CONTROL_HOST;
     default:
+      if (
+        PRE_INTL_MODEL_STUDIO_HOST !== undefined &&
+        (host === "modelstudio.ap-southeast-1.aliyuncs.com" || host === PRE_INTL_MODEL_STUDIO_HOST)
+      ) {
+        return PRE_INTL_MODEL_STUDIO_HOST;
+      }
+      if (PRE_INTL_BAILIAN_CONTROL_HOST !== undefined && host === PRE_INTL_BAILIAN_CONTROL_HOST) {
+        return PRE_INTL_BAILIAN_CONTROL_HOST;
+      }
       throw new UsageError(
         "This OpenAPI endpoint is not available in the pre-release control plane. / 此 OpenAPI 端点在预发控制面不可用。",
       );
@@ -89,14 +179,16 @@ export function resolvePreOpenApiHost(host: string): string {
 }
 
 export function validatePreAliyunProfile(profile: Omit<AliyunOAuthProfile, "session_ref">): void {
-  validatePreConsoleScope({ region: profile.console_region });
+  const site = profileSite(profile);
+  validatePreConsoleScope({ region: profile.console_region, site });
+  const group = site === "international" ? PRE_INTL_GROUP : PRE_DOMESTIC_GROUP;
   if (
-    profile.authorization_url !== PRE_ALIYUN_AUTHORIZATION_URL ||
-    profile.oauth_base_url !== PRE_ALIYUN_OAUTH_BASE_URL ||
-    profile.modelstudio_host !== PRE_MODEL_STUDIO_HOST ||
+    profile.authorization_url !== group.authorizationUrl ||
+    profile.oauth_base_url !== group.oauthBaseUrl ||
+    profile.modelstudio_host !== group.modelStudioHost ||
     (profile.bailiancontrol_host !== undefined &&
-      profile.bailiancontrol_host !== PRE_BAILIAN_CONTROL_HOST) ||
-    profile.console_gateway !== PRE_CONSOLE_GATEWAY
+      profile.bailiancontrol_host !== group.bailiancontrolHost) ||
+    profile.console_gateway !== group.consoleGateway
   ) {
     throw new UsageError(
       "Aliyun OAuth profile endpoints do not match the pre-release control plane. / 阿里云 OAuth 配置端点与预发控制面不匹配。",

@@ -1,4 +1,5 @@
 import type { ConsoleCredential, OpenApiCredential } from "./types.ts";
+import type { ConsoleSite } from "../console/gateway.ts";
 
 export interface AliyunOAuthProfile {
   client_id: string;
@@ -9,6 +10,7 @@ export interface AliyunOAuthProfile {
   bailiancontrol_host?: string;
   console_gateway: string;
   console_region: string;
+  console_site?: ConsoleSite;
   session_ref: string;
   console_enabled: boolean;
   openapi_enabled: boolean;

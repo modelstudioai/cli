@@ -12,6 +12,7 @@ import {
   assertOAuthConfiguration,
 } from "./openapi-provider.ts";
 import { revokeAliyunTokens, type AliyunOAuthDeps } from "./aliyun-oauth.ts";
+import { profileSite } from "./aliyun-config.ts";
 import type { AliyunOAuthProfile, AliyunOAuthSession } from "./aliyun-types.ts";
 import { CredentialError } from "../errors/credential.ts";
 import { getConfigPath } from "../config/paths.ts";
@@ -185,7 +186,7 @@ export function makeAuthStore(
                 ...current,
                 aliyun_oauth: metadata,
                 console_region: profile.console_region,
-                console_site: "domestic",
+                console_site: profileSite(profile),
                 console_switch_agent: undefined,
               };
             },

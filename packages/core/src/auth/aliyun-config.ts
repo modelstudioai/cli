@@ -1,9 +1,15 @@
 import { UsageError } from "../errors/base.ts";
 import type { AliyunOAuthProfile } from "./aliyun-types.ts";
+import type { ConsoleSite } from "../console/gateway.ts";
 
 export const ALIYUN_CLI_CLIENT_ID = "4001958595402383681";
 export const ALIYUN_CLI_SCOPE = "openid /internal/bailian/cli";
 export const ALIYUN_OAUTH_BASE_URL = "https://oauth.aliyun.com";
+
+/** Profiles saved before international support carry no console_site; they are domestic. */
+export function profileSite(profile: Pick<AliyunOAuthProfile, "console_site">): ConsoleSite {
+  return profile.console_site ?? "domestic";
+}
 
 export function normalizeOAuthUrl(value: string, originOnly = false): string {
   let url: URL;
@@ -97,6 +103,11 @@ export function parseAliyunOAuthProfile(raw: unknown): AliyunOAuthProfile {
     if (typeof profile.bailiancontrol_host !== "string")
       throw new UsageError("Invalid bailiancontrol_host. / bailiancontrol_host 无效。");
     result.bailiancontrol_host = normalizeOpenApiHost(profile.bailiancontrol_host);
+  }
+  if (profile.console_site !== undefined) {
+    if (profile.console_site !== "domestic" && profile.console_site !== "international")
+      throw new UsageError("Invalid aliyun_oauth.console_site. / aliyun_oauth.console_site 无效。");
+    result.console_site = profile.console_site;
   }
   for (const field of ["access_token_expires_at", "sts_expires_at"] as const) {
     const value = profile[field];
