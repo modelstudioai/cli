@@ -8,7 +8,9 @@ import {
   ALIYUN_CLI_SCOPE,
   ALIYUN_OAUTH_BASE_URL,
   PRE_ALIYUN_OAUTH_BASE_URL,
+  PRE_INTL_ALIYUN_AUTHORIZATION_URL,
   PRE_INTL_ALIYUN_CLI_CLIENT_ID,
+  PRE_INTL_ALIYUN_OAUTH_BASE_URL,
   PRE_MODEL_STUDIO_HOST,
   PRE_BAILIAN_CONTROL_HOST,
   BailianError,
@@ -1405,7 +1407,7 @@ test("国际预发 dry-run 离线计入缺失端点，给出内置 clientId 与 
   expect(await probe.outcome).toBeUndefined();
   const data = JSON.parse(probe.stdout.join(""));
   expect(data.environment).toBe("pre");
-  expect(data.missing).toEqual(["--authorization-url", "BAILIAN_PRE_CONSOLE_GATEWAY"]);
+  expect(data.missing).toEqual(["BAILIAN_PRE_CONSOLE_GATEWAY"]);
   expect(data.plan).toMatchObject({
     client_id: PRE_INTL_ALIYUN_CLI_CLIENT_ID,
     scope: ALIYUN_CLI_SCOPE,
@@ -1414,8 +1416,8 @@ test("国际预发 dry-run 离线计入缺失端点，给出内置 clientId 与 
     console_enabled: true,
     openapi_enabled: true,
   });
-  expect(data.plan.authorization_url).toBeUndefined();
-  expect(data.plan.oauth_base_url).toBeUndefined();
+  expect(data.plan.authorization_url).toBe(PRE_INTL_ALIYUN_AUTHORIZATION_URL);
+  expect(data.plan.oauth_base_url).toBe(PRE_INTL_ALIYUN_OAUTH_BASE_URL);
   expect(data.plan.modelstudio_host).toBeUndefined();
   expect(data.plan.console_gateway).toBeUndefined();
   expect(probe.describe).not.toHaveBeenCalled();

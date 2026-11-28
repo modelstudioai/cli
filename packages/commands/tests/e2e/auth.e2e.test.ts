@@ -239,14 +239,22 @@ describe("e2e: auth", () => {
     expect(dryRun.exitCode, dryRun.stderr).toBe(0);
     const data = parseStdoutJson<{
       environment: string;
-      plan: { client_id: string; console_region: string; console_site: string };
+      plan: {
+        client_id: string;
+        console_region: string;
+        console_site: string;
+        authorization_url: string;
+        oauth_base_url: string;
+      };
       missing: string[];
     }>(dryRun.stdout);
     expect(data.environment).toBe("pre");
     expect(data.plan.client_id).toBe("4102369295402391842");
     expect(data.plan.console_region).toBe("ap-southeast-1");
     expect(data.plan.console_site).toBe("international");
-    expect(data.missing).toEqual(["--authorization-url", "BAILIAN_PRE_CONSOLE_GATEWAY"]);
+    expect(data.plan.authorization_url).toBe("https://signin.alibabacloud.com/oauth2/v1/auth");
+    expect(data.plan.oauth_base_url).toBe("https://pre-ims-oauth-intl-share.aliyun-inc.com");
+    expect(data.missing).toEqual(["BAILIAN_PRE_CONSOLE_GATEWAY"]);
   });
 
   test("auth login 模式专属参数不能脱离对应模式", async () => {

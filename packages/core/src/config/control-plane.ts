@@ -10,14 +10,20 @@ export const PRE_BAILIAN_CONTROL_HOST = "bailiancontrol-pre.aliyuncs.com";
 const PRE_CONSOLE_ORIGIN = "https://pre-bailian.console.aliyun.com";
 const PRE_CONSOLE_GATEWAY = "https://pre-bailian-cs.console.aliyun.com";
 
-// International pre-release endpoints stay undefined until the server side
-// confirms them; never derive them from the domestic naming pattern.
-export const PRE_INTL_ALIYUN_AUTHORIZATION_URL: string | undefined = undefined;
-export const PRE_INTL_ALIYUN_OAUTH_BASE_URL: string | undefined = undefined;
+// signin/oauth come from the IMS open docs (系统应用申请 / EndPoint); console
+// origin/gateway match inner-console-call's pre.singapore route. The two
+// OpenAPI hosts stay undefined until the server side confirms them; never
+// derive them from the domestic naming pattern.
+export const PRE_INTL_ALIYUN_AUTHORIZATION_URL: string | undefined =
+  "https://signin.alibabacloud.com/oauth2/v1/auth";
+export const PRE_INTL_ALIYUN_OAUTH_BASE_URL: string | undefined =
+  "https://pre-ims-oauth-intl-share.aliyun-inc.com";
 export const PRE_INTL_MODEL_STUDIO_HOST: string | undefined = undefined;
 export const PRE_INTL_BAILIAN_CONTROL_HOST: string | undefined = undefined;
-const PRE_INTL_CONSOLE_ORIGIN: string | undefined = undefined;
-const PRE_INTL_CONSOLE_GATEWAY: string | undefined = undefined;
+const PRE_INTL_CONSOLE_ORIGIN: string | undefined =
+  "https://pre-modelstudio.console.alibabacloud.com";
+const PRE_INTL_CONSOLE_GATEWAY: string | undefined =
+  "https://pre-bailian-singapore-cs.alibabacloud.com";
 
 export const PRE_INTL_ALIYUN_CLI_CLIENT_ID = "4102369295402391842";
 
