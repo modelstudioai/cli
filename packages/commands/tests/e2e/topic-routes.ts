@@ -26,6 +26,14 @@ export const TEXT_TRANSLATE_ROUTES: E2eRouteExports = {
   "text chat": "textChat",
 };
 
+export const EMBEDDING_ROUTES: E2eRouteExports = {
+  "embedding create": "embeddingCreate",
+};
+
+export const RERANK_ROUTES: E2eRouteExports = {
+  rerank: "rerank",
+};
+
 export const BATCH_ROUTES: E2eRouteExports = {
   "batch convert": "batchConvert",
   "batch create": "batchCreate",

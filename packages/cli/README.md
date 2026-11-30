@@ -24,6 +24,7 @@ _Built for AI Agents. Every command works as a structured tool call._
 ## Features
 
 - **Model generation** — Full-modality generation across text, image, video, and speech, with editing and reference-based generation
+- **Embeddings & rerank** — Create text / multimodal vectors (`bl embedding create`) and score candidate documents (`bl rerank`)
 - **Asset understanding** — Parse and ask questions about images, documents, audio, and long videos
 - **App orchestration** — Call Managed Agents, agents, and workflows published on Aliyun Model Studio, wired to knowledge bases, memory, web search, and MCP tools; create, update, publish, copy, and delete agents/workflows, and edit workflow canvases from the CLI
 - **Workspace connectors** — Discover tools with `bl connector tools --query`, inspect a selected account's schema with `bl connector schema`, and execute a tool with `bl connector call`.

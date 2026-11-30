@@ -179,6 +179,89 @@ export interface ResponsesStreamEvent {
   [key: string]: unknown;
 }
 
+// ---- Text embeddings (OpenAI Compatible) ----
+
+export interface TextEmbeddingRequest {
+  model: string;
+  input: string[];
+  dimensions?: number;
+  encoding_format?: "float" | "base64";
+}
+
+export interface TextEmbeddingResponse {
+  object?: string;
+  data: Array<{
+    object?: string;
+    embedding: number[];
+    index: number;
+  }>;
+  model?: string;
+  usage?: Record<string, unknown>;
+  request_id?: string;
+}
+
+// ---- Multimodal embeddings (DashScope native) ----
+
+export type MultimodalEmbeddingContent = { text: string } | { image: string } | { video: string };
+
+export interface MultimodalEmbeddingRequest {
+  model: string;
+  input: {
+    contents: MultimodalEmbeddingContent[];
+  };
+  parameters?: {
+    dimension?: number;
+    enable_fusion?: boolean;
+  };
+}
+
+export interface MultimodalEmbeddingResponse {
+  output: {
+    embeddings: Array<{
+      embedding: number[];
+      index?: number;
+      type?: string;
+    }>;
+  };
+  usage?: Record<string, unknown>;
+  request_id?: string;
+}
+
+// ---- Rerank (DashScope native) ----
+
+export type RerankDocumentInput = string | { text: string } | { image: string } | { video: string };
+
+export type RerankQueryInput = string | { image: string };
+
+export interface RerankRequest {
+  model: string;
+  input: {
+    query: RerankQueryInput;
+    documents: RerankDocumentInput[];
+  };
+  parameters?: {
+    top_n?: number;
+    return_documents?: boolean;
+    instruct?: string;
+    /** qwen3-vl video frame sampling rate in (0, 5]. */
+    fps?: number;
+  };
+}
+
+export interface RerankResultItem {
+  index: number;
+  relevance_score: number;
+  document?: unknown;
+}
+
+export interface RerankResponse {
+  output: {
+    results: RerankResultItem[];
+  };
+  usage?: Record<string, unknown>;
+  request_id?: string;
+}
+
 // ---- Image (DashScope) ----
 
 export interface DashScopeImageRequest {

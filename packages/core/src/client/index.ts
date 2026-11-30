@@ -3,6 +3,9 @@ export {
   parsexEndpoint,
   appCompletionPath,
   chatPath,
+  embeddingPath,
+  multimodalEmbeddingPath,
+  rerankPath,
   imagePath,
   imageSyncPath,
   multimodalGenerationPath,
@@ -67,6 +70,23 @@ export {
   type ImageInputStyle,
   type ImageSizeProfile,
 } from "./image-routes.ts";
+export {
+  assertEmbeddingDimensions,
+  assertEmbeddingFusion,
+  assertEmbeddingInputCounts,
+  DEFAULT_MULTIMODAL_EMBEDDING_MODEL,
+  DEFAULT_TEXT_EMBEDDING_MODEL,
+  EmbeddingRouteError,
+  listEmbeddingModels,
+  LOCAL_IMAGE_PENDING_ENCODE,
+  lookupEmbeddingModel,
+  resolveEmbeddingRoute,
+  type EmbeddingApiKind,
+  type EmbeddingFusionMode,
+  type EmbeddingModelSpec,
+  type EmbeddingRoute,
+  type ResolveEmbeddingRouteInput,
+} from "./embedding-routes.ts";
 export {
   buildAsrContextMessages,
   buildAsrFlashRequest,
