@@ -203,7 +203,7 @@ IAM 重定向 URI 应登记为 `http://127.0.0.1:12345/oauth/callback`。NativeA
 
 线上端点按显式参数 > 所选 Profile > 默认地址解析；之后可以复用已保存的应用 ID 和端点。`--dry-run` 仅展示计划，不打开浏览器、不读凭据文件、不换票。`--console-region <cn-beijing|ap-southeast-1>` 只决定写入 config.json 的 `console_region` 与控制台路由；OAuth 授权/换票端点仅由站点决定。缺省按站点推导：国内 `cn-beijing`，国际 `ap-southeast-1`。
 
-国际站：`bl auth login --oauth --console-site international`。国际预发 IAM 应用已获批，client ID 已内置；其余预发端点尚未确认，确认填入前登录保持阻断，`--dry-run` 可离线列出缺失项。国际站线上应用未申请，线上登录尚未开放。
+国际站：`bl auth login --oauth --console-site international`。国际预发 IAM 应用已获批，client ID 已内置，预发端点已全部确认，预发登录方式与国内一致。国际站线上应用未申请，线上登录尚未开放。
 
 SSH、容器等无法打开浏览器的环境可加 `--no-browser`：在电脑或手机上打开本次生成的链接并授权，再把地址栏中完整的回调 URL（含 `code` 和 `state`）粘回同一个 CLI 会话。回调地址为 `http://127.0.0.1:12345/oauth/callback`，不监听端口，浏览器提示连接失败是正常现象。只有 CLI 能关闭终端回显时才隐藏输入，否则会提醒回调 URL 可能被显示。通过 SSH 交互登录时，用 `ssh -t user@host 'bl auth login --oauth --no-browser'`；在 Docker 里，用 `docker exec -it` 分配 TTY。CLI 不会把回调 URL 保存到输入历史。这仍需人工授权，不是设备码登录或无人值守的 CI 鉴权。
 
@@ -215,7 +215,7 @@ bl auth login --oauth --config aliyun --no-browser
 
 #### 国内预发控制面
 
-用 `BAILIAN_PRE=1`（也接受 `true`）切换预发控制面：国内 `cn-beijing`，或配合 `--console-site international` 使用国际 `ap-southeast-1`（国际端点组确认前保持阻断）；未设置、空值、`0` 或 `false` 使用线上。预发 Profile 独立保存在配置目录下的 `pre/`，不会复用线上控制台凭据或通用 AK/SK 环境变量。DashScope 推理的连接和 Profile 选择不变。
+用 `BAILIAN_PRE=1`（也接受 `true`）切换预发控制面：国内 `cn-beijing`，或配合 `--console-site international` 使用国际 `ap-southeast-1`；未设置、空值、`0` 或 `false` 使用线上。预发 Profile 独立保存在配置目录下的 `pre/`，不会复用线上控制台凭据或通用 AK/SK 环境变量。DashScope 推理的连接和 Profile 选择不变。
 
 ```bash
 BAILIAN_PRE=1 bl auth login --oauth --dry-run

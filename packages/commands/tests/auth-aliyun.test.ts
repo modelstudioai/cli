@@ -11,6 +11,8 @@ import {
   PRE_INTL_ALIYUN_AUTHORIZATION_URL,
   PRE_INTL_ALIYUN_CLI_CLIENT_ID,
   PRE_INTL_ALIYUN_OAUTH_BASE_URL,
+  PRE_INTL_MODEL_STUDIO_HOST,
+  PRE_INTL_BAILIAN_CONTROL_HOST,
   PRE_MODEL_STUDIO_HOST,
   PRE_BAILIAN_CONTROL_HOST,
   BailianError,
@@ -47,6 +49,7 @@ const DEFAULT_ENDPOINTS = {
   consoleGateway: "https://bailian-cs.console.aliyun.com",
 };
 const PRE_CONSOLE_GATEWAY = "https://pre-bailian-cs.console.aliyun.com";
+const PRE_INTL_CONSOLE_GATEWAY = "https://pre-bailian-singapore-cs.alibabacloud.com";
 const SECRETS = {
   code: "test-authorization-code-secret",
   accessToken: "test-oauth-access-token-secret",
@@ -118,7 +121,9 @@ beforeEach(() => {
     const url = new URL(input instanceof Request ? input.url : input.toString());
     requests.push({ url, init });
     const isOAuth =
-      [ENDPOINTS.oauthBaseUrl, PRE_ALIYUN_OAUTH_BASE_URL].includes(url.origin) && !url.search;
+      [ENDPOINTS.oauthBaseUrl, PRE_ALIYUN_OAUTH_BASE_URL, PRE_INTL_ALIYUN_OAUTH_BASE_URL].includes(
+        url.origin,
+      ) && !url.search;
     if (isOAuth && url.pathname === "/v1/revoke") {
       return new Response(null, { status: revokeFails ? 503 : 200 });
     }
@@ -126,15 +131,21 @@ beforeEach(() => {
     if (isOAuth && url.pathname === "/v1/token") stage = "token";
     else if (isOAuth && url.pathname === "/v1/exchange") stage = "sts";
     else if (
-      [ENDPOINTS.modelstudioHost, DEFAULT_ENDPOINTS.modelstudioHost, PRE_MODEL_STUDIO_HOST].some(
-        (hostname) => url.href === `https://${hostname}/modelstudio/cli/generateAccessToken`,
-      )
+      [
+        ENDPOINTS.modelstudioHost,
+        DEFAULT_ENDPOINTS.modelstudioHost,
+        PRE_MODEL_STUDIO_HOST,
+        PRE_INTL_MODEL_STUDIO_HOST,
+      ].some((hostname) => url.href === `https://${hostname}/modelstudio/cli/generateAccessToken`)
     )
       stage = "generate";
     else if (
-      [ENDPOINTS.consoleGateway, DEFAULT_ENDPOINTS.consoleGateway, PRE_CONSOLE_GATEWAY].includes(
-        url.origin,
-      ) &&
+      [
+        ENDPOINTS.consoleGateway,
+        DEFAULT_ENDPOINTS.consoleGateway,
+        PRE_CONSOLE_GATEWAY,
+        PRE_INTL_CONSOLE_GATEWAY,
+      ].includes(url.origin) &&
       url.pathname === "/cli/api.json"
     )
       stage = "gateway";
@@ -1383,7 +1394,7 @@ test.each([false, true])(
   },
 );
 
-test("国际预发端点未确认时 live 阻断，零监听零请求零落盘", async () => {
+test("国际预发 live 缺网关时阻断，零监听零请求零落盘", async () => {
   const listen = vi.spyOn(http.Server.prototype, "listen");
   const probe = launch(
     { consoleSite: "international" },
@@ -1391,7 +1402,9 @@ test("国际预发端点未确认时 live 阻断，零监听零请求零落盘",
   );
   expect(await probe.outcome).toMatchObject({
     exitCode: ExitCode.USAGE,
-    message: expect.stringContaining("International pre-release endpoints are not confirmed yet"),
+    message: expect.stringContaining(
+      "Set BAILIAN_PRE_CONSOLE_GATEWAY to the confirmed international pre-release CLI gateway",
+    ),
   });
   expect(listen).not.toHaveBeenCalled();
   expect(probe.browser).not.toHaveBeenCalled();
@@ -1399,7 +1412,34 @@ test("国际预发端点未确认时 live 阻断，零监听零请求零落盘",
   expect(probe.save).not.toHaveBeenCalled();
 });
 
-test("国际预发 dry-run 离线计入缺失端点，给出内置 clientId 与 ap-southeast-1", async () => {
+test("国际预发 OAuth 登录绑定国际预设端点，不请求国内或线上网关", async () => {
+  const probe = launch(
+    { consoleSite: "international" },
+    { omitEndpoints: true, preControlPlane: { consoleGateway: PRE_INTL_CONSOLE_GATEWAY } },
+  );
+  const { authUrl } = await finish(probe);
+  expect(new URL(authUrl).origin).toBe(new URL(PRE_INTL_ALIYUN_AUTHORIZATION_URL!).origin);
+  expect(requests.map(({ url }) => url.origin)).toEqual([
+    PRE_INTL_ALIYUN_OAUTH_BASE_URL,
+    PRE_INTL_ALIYUN_OAUTH_BASE_URL,
+    `https://${PRE_INTL_MODEL_STUDIO_HOST}`,
+    PRE_INTL_CONSOLE_GATEWAY,
+  ]);
+  expect(probe.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      client_id: PRE_INTL_ALIYUN_CLI_CLIENT_ID,
+      console_site: "international",
+      console_region: "ap-southeast-1",
+      modelstudio_host: PRE_INTL_MODEL_STUDIO_HOST,
+      console_gateway: PRE_INTL_CONSOLE_GATEWAY,
+      bailiancontrol_host: PRE_INTL_BAILIAN_CONTROL_HOST,
+    }),
+    expect.any(Object),
+  );
+  assertNoSecrets(probe);
+});
+
+test("国际预发 dry-run 离线计入缺失网关，给出内置 clientId 与 ap-southeast-1", async () => {
   const probe = launch(
     { consoleSite: "international" },
     { dryRun: true, omitEndpoints: true, preControlPlane: {} },
@@ -1418,9 +1458,27 @@ test("国际预发 dry-run 离线计入缺失端点，给出内置 clientId 与 
   });
   expect(data.plan.authorization_url).toBe(PRE_INTL_ALIYUN_AUTHORIZATION_URL);
   expect(data.plan.oauth_base_url).toBe(PRE_INTL_ALIYUN_OAUTH_BASE_URL);
-  expect(data.plan.modelstudio_host).toBeUndefined();
+  expect(data.plan.modelstudio_host).toBe(PRE_INTL_MODEL_STUDIO_HOST);
+  expect(data.plan.bailiancontrol_host).toBe(PRE_INTL_BAILIAN_CONTROL_HOST);
   expect(data.plan.console_gateway).toBeUndefined();
   expect(probe.describe).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(probe.save).not.toHaveBeenCalled();
+});
+
+test("国际预发 dry-run 配齐可信网关后 missing 为空", async () => {
+  const probe = launch(
+    { consoleSite: "international" },
+    {
+      dryRun: true,
+      omitEndpoints: true,
+      preControlPlane: { consoleGateway: PRE_INTL_CONSOLE_GATEWAY },
+    },
+  );
+  expect(await probe.outcome).toBeUndefined();
+  const data = JSON.parse(probe.stdout.join(""));
+  expect(data.missing).toEqual([]);
+  expect(data.plan.console_gateway).toBe(PRE_INTL_CONSOLE_GATEWAY);
   expect(fetchMock).not.toHaveBeenCalled();
   expect(probe.save).not.toHaveBeenCalled();
 });

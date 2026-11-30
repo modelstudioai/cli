@@ -213,29 +213,28 @@ describe("e2e: auth", () => {
     expect(result.stderr).toContain("国际站线上 OAuth 登录尚未开放");
   });
 
-  test("国际预发端点未确认：live 阻断，dry-run 离线列出缺失端点", async () => {
+  test("国际预发：缺网关 live 阻断，dry-run 离线列出缺失项，配齐网关后 missing 为空", async () => {
     const live = await runCommandInProcess(
       AUTH_ROUTES,
       ["auth", "login", "--oauth", "--console-site", "international", "--output", "json"],
       { BAILIAN_PRE: "1" },
     );
     expect(live.exitCode).toBe(2);
-    expect(live.stderr).toContain("International pre-release endpoints are not confirmed yet");
-
-    const dryRun = await runCommandInProcess(
-      AUTH_ROUTES,
-      [
-        "auth",
-        "login",
-        "--oauth",
-        "--console-site",
-        "international",
-        "--dry-run",
-        "--output",
-        "json",
-      ],
-      { BAILIAN_PRE: "1" },
+    expect(live.stderr).toContain(
+      "Set BAILIAN_PRE_CONSOLE_GATEWAY to the confirmed international pre-release CLI gateway",
     );
+
+    const dryRunArgs = [
+      "auth",
+      "login",
+      "--oauth",
+      "--console-site",
+      "international",
+      "--dry-run",
+      "--output",
+      "json",
+    ];
+    const dryRun = await runCommandInProcess(AUTH_ROUTES, dryRunArgs, { BAILIAN_PRE: "1" });
     expect(dryRun.exitCode, dryRun.stderr).toBe(0);
     const data = parseStdoutJson<{
       environment: string;
@@ -245,6 +244,9 @@ describe("e2e: auth", () => {
         console_site: string;
         authorization_url: string;
         oauth_base_url: string;
+        modelstudio_host: string;
+        bailiancontrol_host: string;
+        console_gateway?: string;
       };
       missing: string[];
     }>(dryRun.stdout);
@@ -254,7 +256,24 @@ describe("e2e: auth", () => {
     expect(data.plan.console_site).toBe("international");
     expect(data.plan.authorization_url).toBe("https://signin.alibabacloud.com/oauth2/v1/auth");
     expect(data.plan.oauth_base_url).toBe("https://pre-ims-oauth-intl-share.aliyun-inc.com");
+    expect(data.plan.modelstudio_host).toBe("modelstudio-pre.ap-southeast-1.aliyuncs.com");
+    expect(data.plan.bailiancontrol_host).toBe("bailiancontrol-pre.ap-southeast-1.aliyuncs.com");
+    expect(data.plan.console_gateway).toBeUndefined();
     expect(data.missing).toEqual(["BAILIAN_PRE_CONSOLE_GATEWAY"]);
+
+    const complete = await runCommandInProcess(AUTH_ROUTES, dryRunArgs, {
+      BAILIAN_PRE: "1",
+      BAILIAN_PRE_CONSOLE_GATEWAY: "https://pre-bailian-singapore-cs.alibabacloud.com",
+    });
+    expect(complete.exitCode, complete.stderr).toBe(0);
+    const completeData = parseStdoutJson<{
+      plan: { console_gateway: string };
+      missing: string[];
+    }>(complete.stdout);
+    expect(completeData.plan.console_gateway).toBe(
+      "https://pre-bailian-singapore-cs.alibabacloud.com",
+    );
+    expect(completeData.missing).toEqual([]);
   });
 
   test("auth login 模式专属参数不能脱离对应模式", async () => {

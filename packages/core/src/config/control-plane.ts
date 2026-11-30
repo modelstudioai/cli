@@ -11,15 +11,18 @@ const PRE_CONSOLE_ORIGIN = "https://pre-bailian.console.aliyun.com";
 const PRE_CONSOLE_GATEWAY = "https://pre-bailian-cs.console.aliyun.com";
 
 // signin/oauth come from the IMS open docs (系统应用申请 / EndPoint); console
-// origin/gateway match inner-console-call's pre.singapore route. The two
-// OpenAPI hosts stay undefined until the server side confirms them; never
-// derive them from the domestic naming pattern.
+// origin/gateway match inner-console-call's pre.singapore route; the two
+// OpenAPI hosts were confirmed by the server side on 2026-11-30. OpenAPI
+// hosts are region-templated and site-independent; only console routing
+// distinguishes sites.
 export const PRE_INTL_ALIYUN_AUTHORIZATION_URL: string | undefined =
   "https://signin.alibabacloud.com/oauth2/v1/auth";
 export const PRE_INTL_ALIYUN_OAUTH_BASE_URL: string | undefined =
   "https://pre-ims-oauth-intl-share.aliyun-inc.com";
-export const PRE_INTL_MODEL_STUDIO_HOST: string | undefined = undefined;
-export const PRE_INTL_BAILIAN_CONTROL_HOST: string | undefined = undefined;
+export const PRE_INTL_MODEL_STUDIO_HOST: string | undefined =
+  "modelstudio-pre.ap-southeast-1.aliyuncs.com";
+export const PRE_INTL_BAILIAN_CONTROL_HOST: string | undefined =
+  "bailiancontrol-pre.ap-southeast-1.aliyuncs.com";
 const PRE_INTL_CONSOLE_ORIGIN: string | undefined =
   "https://pre-modelstudio.console.alibabacloud.com";
 const PRE_INTL_CONSOLE_GATEWAY: string | undefined =
@@ -93,9 +96,23 @@ export function resolvePreControlPlane(env: NodeJS.ProcessEnv): PreControlPlane 
     ...(consoleOrigin ? { consoleOrigin: normalizeOAuthUrl(consoleOrigin, true) } : {}),
     ...(consoleGateway ? { consoleGateway: normalizeOAuthUrl(consoleGateway, true) } : {}),
   };
-  if (settings.consoleOrigin) requirePreConsoleOrigin(settings, {});
-  if (settings.consoleGateway) requirePreConsoleGateway(settings, {});
+  // The site is unknown at env-parse time; accept either confirmed group here
+  // and let requirePreEndpoint enforce the site×value match per command.
+  if (settings.consoleOrigin) requireConfirmedPreValue(settings.consoleOrigin, "consoleOrigin");
+  if (settings.consoleGateway) requireConfirmedPreValue(settings.consoleGateway, "consoleGateway");
   return settings;
+}
+
+function requireConfirmedPreValue(
+  configured: string,
+  kind: "consoleOrigin" | "consoleGateway",
+): void {
+  if (configured === PRE_DOMESTIC_GROUP[kind] || configured === PRE_INTL_GROUP[kind]) return;
+  const flag =
+    kind === "consoleOrigin" ? "BAILIAN_PRE_CONSOLE_ORIGIN" : "BAILIAN_PRE_CONSOLE_GATEWAY";
+  throw new UsageError(
+    `${flag} must match a confirmed pre-release endpoint. / ${flag} 必须与已确认的预发端点一致。`,
+  );
 }
 
 /** Site×region combination check only; does not require confirmed intl endpoints. */
@@ -175,7 +192,11 @@ export function resolvePreOpenApiHost(host: string): string {
       ) {
         return PRE_INTL_MODEL_STUDIO_HOST;
       }
-      if (PRE_INTL_BAILIAN_CONTROL_HOST !== undefined && host === PRE_INTL_BAILIAN_CONTROL_HOST) {
+      if (
+        PRE_INTL_BAILIAN_CONTROL_HOST !== undefined &&
+        (host === "bailiancontrol.ap-southeast-1.aliyuncs.com" ||
+          host === PRE_INTL_BAILIAN_CONTROL_HOST)
+      ) {
         return PRE_INTL_BAILIAN_CONTROL_HOST;
       }
       throw new UsageError(

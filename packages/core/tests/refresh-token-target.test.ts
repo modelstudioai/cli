@@ -20,10 +20,10 @@ test("预发显式国内地域放行，跨地域组合拒绝", () => {
   ).toThrow(UsageError);
 });
 
-test("预发国际站端点未确认时阻断，错误地域组合优先拒绝", () => {
-  expect(() =>
+test("预发国际站按 ap-southeast-1 解析，错误地域组合拒绝", () => {
+  expect(
     resolveCLIAccessTokenTarget({ consoleSite: "international", preControlPlane: {} }, BASE_URL),
-  ).toThrow("International pre-release endpoints are not confirmed yet");
+  ).toEqual({ region: "ap-southeast-1", site: "international" });
   expect(() =>
     resolveCLIAccessTokenTarget(
       { consoleSite: "international", consoleRegion: "cn-beijing", preControlPlane: {} },
