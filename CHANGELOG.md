@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.12.0] - 2026-11-27
+
+### Added
+
+- **Video · audio-driven talking head**: New `bl video retalk` drives a talking-head video with audio using fixed model `videoretalk` (Beijing only). Accepts video/audio URLs, local files, or `oss://` inputs; supports optional `--ref-image`, `--face-threshold` (120–200, requires `--ref-image`), `--video-extension`, `--async`, `--download`, and `--poll-interval`. Wait mode raises lower `--timeout` values to 600s. Usage: `bl video retalk --video ./face.mp4 --audio ./speech.wav --download out.mp4`.
+- **Video · preset style transform**: New `bl video style` restyles a public video URL with fixed model `video-style-transform` (Beijing only). Supports 8 preset styles (`--style` 0–7, default 0), `--fps` 15–25, `--animate-emotion`, `--min-len` 540/720, and `--super-resolution`; local paths and `oss://` are not supported. Wait mode raises lower `--timeout` values to 600s. Usage: `bl video style --video https://example.com/clip.mp4 --style 0 --download styled.mp4`.
+- **Video · task result URL**: `bl video task get` now returns `output_video_url` when present, and `bl video download` can download from it, so style-transform tasks can be queried and downloaded by task ID.
+- **Speech synthesis · Qwen-Audio 3.1 voice catalogs**: `bl speech synthesize --list-voices` now includes built-in catalogs for `qwen-audio-3.1-tts-flash` and `qwen-audio-3.1-tts-plus`; the flash catalog is curated and the output `voice_list_url` points to the official full list.
+
+### Changed
+
+- **Speech synthesis · default TTS model (BREAKING)**: The built-in default for `bl speech synthesize` and pipeline `speech/synthesize` changes from `cosyvoice-v3-flash` to `qwen-audio-3.1-tts-flash`. CLI `--model` and Profile `default_speech_model` still take precedence; pipeline steps must set `input.model` explicitly. CosyVoice voice IDs are model-specific: keep old voices by adding `--model cosyvoice-v3-flash` or setting `default_speech_model`, or switch to matching 3.1 IDs such as `longanlingxin_v3.1`. Token Plan profiles keep `qwen-audio-3.0-tts-plus`; do not select 3.1 TTS models for Token Plan.
+- **Async tasks · error recovery hints (BREAKING)**: Wait-mode timeout/interrupt/terminal errors now preserve the original error message and put `task_id` plus recovery guidance in `hint`; timeout messages no longer embed `task_id`. Scripts that parse `task_id` from the error message must read `hint` or use the task ID returned at submission. Affected shared wait paths include `bl video retalk`, `bl video style`, `bl image translate`, and `bl omni translate`.
+
+### Fixed
+
+- **Async tasks · polling deadline**: Polling no longer sleeps past the remaining `--timeout` deadline; the final wait is capped so timeout behavior stays within the configured budget.
+
 ## [2.11.2] - 2026-11-24
 
 ### Added

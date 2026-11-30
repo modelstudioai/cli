@@ -6,6 +6,24 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.12.0] - 2026-11-27
+
+### 新增
+
+- **视频 · 音频驱动口型**：新增 `bl video retalk`，使用固定模型 `videoretalk`（仅北京）用音频驱动人像口型视频。支持视频/音频 URL、本地文件或 `oss://` 输入；可选 `--ref-image`、`--face-threshold`（120–200，需与 `--ref-image` 联用）、`--video-extension`、`--async`、`--download` 和 `--poll-interval`。等待模式会将更小的 `--timeout` 抬高到 600 秒。用法：`bl video retalk --video ./face.mp4 --audio ./speech.wav --download out.mp4`。
+- **视频 · 预设风格重绘**：新增 `bl video style`，使用固定模型 `video-style-transform`（仅北京）按预设风格重绘公网视频 URL。支持 8 种预设风格（`--style` 0–7，默认 0）、`--fps` 15–25、`--animate-emotion`、`--min-len` 540/720 和 `--super-resolution`；不支持本地路径和 `oss://`。等待模式会将更小的 `--timeout` 抬高到 600 秒。用法：`bl video style --video https://example.com/clip.mp4 --style 0 --download styled.mp4`。
+- **视频 · 任务结果地址**：`bl video task get` 现在会返回服务端提供的 `output_video_url`，`bl video download` 也可从该字段下载，因此风格重绘任务可以按 task ID 查询和下载。
+- **语音合成 · Qwen-Audio 3.1 音色目录**：`bl speech synthesize --list-voices` 现在内置 `qwen-audio-3.1-tts-flash` 和 `qwen-audio-3.1-tts-plus` 音色目录；flash 目录为精选列表，输出中的 `voice_list_url` 指向官方完整列表。
+
+### 变更
+
+- **语音合成 · 默认 TTS 模型（BREAKING）**：`bl speech synthesize` 和 pipeline `speech/synthesize` 的内置默认模型从 `cosyvoice-v3-flash` 改为 `qwen-audio-3.1-tts-flash`。CLI 的 `--model` 和 Profile `default_speech_model` 仍优先；pipeline 步骤需显式设置 `input.model`。CosyVoice 音色 ID 与模型绑定：继续使用旧音色请显式加 `--model cosyvoice-v3-flash` 或设置 `default_speech_model`，或改用匹配的 3.1 音色（如 `longanlingxin_v3.1`）。Token Plan Profile 仍使用 `qwen-audio-3.0-tts-plus`；不要为 Token Plan 选择 3.1 TTS 模型。
+- **异步任务 · 错误恢复提示（BREAKING）**：等待模式超时/中断/终态错误现在保留原始错误消息，并把 `task_id` 和恢复指引放入 `hint`；超时消息不再内嵌 `task_id`。依赖从错误消息解析 `task_id` 的脚本需改读 `hint`，或使用提交时返回的 task ID。受影响的共享等待路径包括 `bl video retalk`、`bl video style`、`bl image translate` 和 `bl omni translate`。
+
+### 修复
+
+- **异步任务 · 轮询截止时间**：轮询不再睡眠超过剩余 `--timeout` 截止时间；最后一次等待会被截断，使超时行为保持在配置预算内。
+
 ## [2.11.2] - 2026-11-24
 
 ### 新增
