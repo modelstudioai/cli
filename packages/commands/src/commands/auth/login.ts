@@ -139,9 +139,9 @@ export default defineCommand({
       type: "switch",
       description: {
         "en-US":
-          "Sign in with Aliyun OAuth (domestic by default; use --console-site international for the international site). Exchanges a 30-day console session with automatic renewal",
+          "Sign in with Aliyun OAuth (domestic by default; use --console-site international for the international site). Exchanges a console session with automatic renewal",
         "zh-CN":
-          "通过阿里云 OAuth 登录（默认中国站；国际站使用 --console-site international）。换取 30 天控制台会话并自动续期",
+          "通过阿里云 OAuth 登录（默认中国站；国际站使用 --console-site international）。换取控制台会话并自动续期",
       },
     },
     ...ALIYUN_OAUTH_LOGIN_FLAGS,

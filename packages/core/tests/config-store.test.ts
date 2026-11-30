@@ -495,6 +495,46 @@ test("ConfigStore:命名 config 与默认配置隔离且写入保留其它 block
   });
 });
 
+test("aliyun_oauth 块损坏时 logout/config 写入可恢复,常规读取仍报错", async () => {
+  await inTempConfigDir(async () => {
+    const corrupted = { client_id: "4001958595402383681", session_ref: "not-a-uuid" };
+    writeFileSync(getConfigPath(), JSON.stringify({ api_key: "sk-1", aliyun_oauth: corrupted }));
+    expect(() => readConfigFile()).toThrow("aliyun_oauth");
+
+    const store = makeAuthStore({ flags: {}, file: {}, env: {} });
+    expect(store.stored()).toMatchObject({ apiKey: true, aliyunOAuth: true });
+
+    // 无关 config 写入保留损坏块原样,不被严格解析卡死。
+    await makeConfigStore().write({ output: "json" });
+    expect(JSON.parse(readFileSync(getConfigPath(), "utf8")).aliyun_oauth).toEqual(corrupted);
+
+    // console 域退出只停用对应域,损坏块保留。
+    expect(await store.logout("console")).toBe(true);
+    expect(JSON.parse(readFileSync(getConfigPath(), "utf8")).aliyun_oauth).toMatchObject({
+      ...corrupted,
+      console_enabled: false,
+    });
+
+    // --aliyun 退出移除损坏块;无有效会话即无 revoke(缺 oauthDeps 也不会抛)。
+    expect(await store.logout("aliyun")).toBe(true);
+    const after = JSON.parse(readFileSync(getConfigPath(), "utf8"));
+    expect(after.aliyun_oauth).toBeUndefined();
+    expect(after.api_key).toBe("sk-1");
+  });
+});
+
+test("aliyun_oauth 为非对象垃圾时容错读取丢弃,logout 可清除", async () => {
+  await inTempConfigDir(async () => {
+    writeFileSync(getConfigPath(), JSON.stringify({ api_key: "sk-1", aliyun_oauth: "garbage" }));
+    const store = makeAuthStore({ flags: {}, file: {}, env: {} });
+    expect(store.stored().aliyunOAuth).toBeUndefined();
+    expect(await store.logout("all")).toBe(true);
+    const after = JSON.parse(readFileSync(getConfigPath(), "utf8"));
+    expect(after.aliyun_oauth).toBeUndefined();
+    expect(after.api_key).toBeUndefined();
+  });
+});
+
 test("AuthStore:login/logout 只影响当前命名 config", async () => {
   await inTempConfigDir(async () => {
     await writeConfigFile({ api_key: "sk-default", access_token: "tok-default" });

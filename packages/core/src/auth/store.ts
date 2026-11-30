@@ -12,7 +12,7 @@ import {
   assertOAuthConfiguration,
 } from "./openapi-provider.ts";
 import { revokeAliyunTokens, type AliyunOAuthDeps } from "./aliyun-oauth.ts";
-import { profileSite } from "./aliyun-config.ts";
+import { profileSite, parseAliyunOAuthProfile } from "./aliyun-config.ts";
 import type { AliyunOAuthProfile, AliyunOAuthSession } from "./aliyun-types.ts";
 import { CredentialError } from "../errors/credential.ts";
 import { getConfigPath } from "../config/paths.ts";
@@ -101,6 +101,18 @@ export function makeAuthStore(
   const configurationPath = sources.configPath ?? getConfigPath(pre);
   const directory = options.directory ?? dirname(configurationPath);
   const readBoundConfig = (name = configName) => readConfigFile(name, configurationPath);
+  // Recovery reads/writes tolerate a corrupted aliyun_oauth block so logout and
+  // re-login stay usable; normal reads stay strict to surface the corruption.
+  const readRecoverableConfig = () =>
+    readConfigFile(configName, configurationPath, { tolerateInvalidOAuth: true });
+  const strictOAuthProfile = (value: unknown): AliyunOAuthProfile | undefined => {
+    if (value === undefined) return undefined;
+    try {
+      return parseAliyunOAuthProfile(value);
+    } catch {
+      return undefined;
+    }
+  };
   let secretStore = options.store;
   const getSecretStore = () => (secretStore ??= createOAuthSecretStore(directory));
   return {
@@ -110,7 +122,7 @@ export function makeAuthStore(
     // held, so behavior is unchanged.
     describe: () => describeAuthState({ ...sources, file: readBoundConfig() }),
     stored() {
-      const file = readBoundConfig();
+      const file = readRecoverableConfig();
       return {
         apiKey: !!file.api_key,
         console: !!(file.access_token || file.aliyun_oauth?.console_enabled),
@@ -155,7 +167,7 @@ export function makeAuthStore(
           return existing as ConfigFile;
         },
         targetConfigName,
-        { activate: shouldActivate, path: configurationPath },
+        { activate: shouldActivate, path: configurationPath, tolerateInvalidOAuth: true },
       );
     },
     async loginAliyun(profile, session) {
@@ -181,7 +193,7 @@ export function makeAuthStore(
         try {
           await mutateConfigFile(
             (current) => {
-              previous = current.aliyun_oauth;
+              previous = strictOAuthProfile(current.aliyun_oauth);
               return {
                 ...current,
                 aliyun_oauth: metadata,
@@ -191,7 +203,7 @@ export function makeAuthStore(
               };
             },
             configName,
-            { activate: activateAfterLogin, path: configurationPath },
+            { activate: activateAfterLogin, path: configurationPath, tolerateInvalidOAuth: true },
           );
         } catch (error) {
           await getSecretStore()
@@ -217,8 +229,9 @@ export function makeAuthStore(
       }
     },
     async logout(scope) {
-      const profile = readBoundConfig().aliyun_oauth;
-      const reference = profile?.session_ref;
+      const profile = readRecoverableConfig().aliyun_oauth;
+      const validProfile = strictOAuthProfile(profile);
+      const reference = validProfile?.session_ref;
       const removeOAuth = scope === "all" || scope === "aliyun";
       const keys =
         pre && scope === "all"
@@ -232,8 +245,19 @@ export function makeAuthStore(
       const clearConfig = () =>
         mutateConfigFile(
           (current) => {
-            if (current.aliyun_oauth?.session_ref !== reference) throw changedSession();
-            if (!reference && !keys.some((key) => current[key] !== undefined)) return undefined;
+            if (validProfile) {
+              if (current.aliyun_oauth?.session_ref !== reference) throw changedSession();
+            } else if (strictOAuthProfile(current.aliyun_oauth)) {
+              throw changedSession();
+            }
+            const invalidOAuthPresent =
+              current.aliyun_oauth !== undefined && !strictOAuthProfile(current.aliyun_oauth);
+            if (
+              !reference &&
+              !invalidOAuthPresent &&
+              !keys.some((key) => current[key] !== undefined)
+            )
+              return undefined;
             const existing = { ...current };
             for (const key of keys) delete existing[key];
             if (removeOAuth) delete existing.aliyun_oauth;
@@ -246,32 +270,44 @@ export function makeAuthStore(
             return existing;
           },
           configName,
-          { path: configurationPath },
+          { path: configurationPath, tolerateInvalidOAuth: true },
         );
       if (!profile || scope === "openapi") return clearConfig();
-      return withFileLock(oauthSessionLockPath(directory, profile.session_ref), async () => {
-        const current = readBoundConfig().aliyun_oauth;
-        if (current?.session_ref !== profile.session_ref) throw changedSession();
-        if (pre) validatePreAliyunProfile(current);
-        const raw = await getSecretStore().read(profile.session_ref);
+      if (!validProfile) {
+        // A corrupted profile cannot be revoked; drop its secret by raw reference.
+        const rawReference =
+          typeof profile.session_ref === "string" ? profile.session_ref : undefined;
+        if (removeOAuth && rawReference)
+          await getSecretStore()
+            .remove(rawReference)
+            .catch(() => {});
+        return clearConfig();
+      }
+      const sessionReference = validProfile.session_ref;
+      return withFileLock(oauthSessionLockPath(directory, sessionReference), async () => {
+        const current = readRecoverableConfig().aliyun_oauth;
+        if (current?.session_ref !== sessionReference) throw changedSession();
+        const currentValid = strictOAuthProfile(current);
+        if (pre && currentValid) validatePreAliyunProfile(currentValid);
+        const raw = await getSecretStore().read(sessionReference);
         if (removeOAuth) {
-          if (raw) {
+          if (raw && currentValid) {
             const session = parseOAuthSession(raw);
-            assertOAuthConfiguration(current, session);
+            assertOAuthConfiguration(currentValid, session);
             if (session.refreshToken) {
               if (!oauthDeps)
                 throw new CredentialError(
                   "missing-aliyun-session",
                   "OAuth logout requires OAuth transport dependencies. / OAuth 退出需要 OAuth 传输配置。",
                 );
-              await revokeAliyunTokens(current, session.refreshToken, oauthDeps);
+              await revokeAliyunTokens(currentValid, session.refreshToken, oauthDeps);
             }
           }
-          await getSecretStore().remove(profile.session_ref);
+          await getSecretStore().remove(sessionReference);
         } else if (raw) {
           const session = parseOAuthSession(raw);
           await getSecretStore().write(
-            profile.session_ref,
+            sessionReference,
             JSON.stringify({ ...session, consoleTokens: {} }),
           );
         }

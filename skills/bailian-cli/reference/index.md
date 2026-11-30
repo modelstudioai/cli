@@ -145,7 +145,7 @@ Use this index for the skill-scoped quick index and global flags.
 | `bl usage stats`                 | Console                         | Query model usage statistics                                                                                       | [usage.md](usage.md)           |
 | `bl usage summary`               | Console                         | Show a unified usage summary: free-tier quota and recent usage overview                                            | [usage.md](usage.md)           |
 | `bl usage token-plan`            | Console                         | Show Token Plan quota usage                                                                                        | [usage.md](usage.md)           |
-| `bl workspace init`              | AK/SK                           | Initialize Bailian workspace and activate postpaid services                                                        | [workspace.md](workspace.md)   |
+| `bl workspace init`              | No Auth                         | Initialize Bailian workspace and activate postpaid services                                                        | [workspace.md](workspace.md)   |
 | `bl workspace list`              | Console                         | List all workspaces                                                                                                | [workspace.md](workspace.md)   |
 
 ## By group

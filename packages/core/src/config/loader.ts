@@ -126,9 +126,13 @@ function readRawConfigBlock(raw: Record<string, unknown>, configName?: string): 
   return isConfigBlock(block) ? block : {};
 }
 
-export function readConfigFile(configName?: string, path = getConfigPath()): ConfigFile {
+export function readConfigFile(
+  configName?: string,
+  path = getConfigPath(),
+  options: { tolerateInvalidOAuth?: boolean } = {},
+): ConfigFile {
   const raw = readRawConfigObject(path);
-  return parseConfigFile(readRawConfigBlock(raw, configName));
+  return parseConfigFile(readRawConfigBlock(raw, configName), options);
 }
 
 /** 写入所选 Profile；登录流程可在同一次原子写入中将显式 Profile 设为激活项。 */
@@ -143,14 +147,18 @@ export async function writeConfigFile(
 export async function mutateConfigFile(
   update: (current: ConfigFile) => ConfigFile | undefined,
   configName?: string,
-  options: { activate?: boolean; path?: string } = {},
+  options: { activate?: boolean; path?: string; tolerateInvalidOAuth?: boolean } = {},
 ): Promise<boolean> {
   const path = options.path ?? getConfigPath();
   if (configName === CONTROL_ENVIRONMENT_KEY) normalizeConfigName(configName);
   await ensureConfigDir(dirname(path));
   return withFileLock(`${path}.lock`, async () => {
     const raw = readRawConfigObject(path);
-    const next = update(parseConfigFile(readRawConfigBlock(raw, configName)));
+    const next = update(
+      parseConfigFile(readRawConfigBlock(raw, configName), {
+        tolerateInvalidOAuth: options.tolerateInvalidOAuth,
+      }),
+    );
     if (next === undefined) return false;
     if (Object.hasOwn(next, CONTROL_ENVIRONMENT_KEY)) {
       throw new BailianError(

@@ -47,7 +47,7 @@ export function makeConfigStore(
           return existing as ConfigFile;
         },
         configName,
-        { path: configurationPath },
+        { path: configurationPath, tolerateInvalidOAuth: true },
       );
     },
     async unset(keys) {
@@ -58,7 +58,7 @@ export function makeConfigStore(
           return existing;
         },
         configName,
-        { path: configurationPath },
+        { path: configurationPath, tolerateInvalidOAuth: true },
       );
     },
     profiles: () => readConfigProfiles(configurationPath),
