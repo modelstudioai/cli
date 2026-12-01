@@ -75,7 +75,7 @@ describe("e2e: auth", () => {
     expect(result.stdout).toBe("");
   });
 
-  test("aliyun dry-run 仅返回配置计划与缺少的端点", async () => {
+  test("aliyun dry-run 零参数返回内置线上计划", async () => {
     const result = await runCommandInProcess(AUTH_ROUTES, [
       "auth",
       "login",
@@ -90,32 +90,44 @@ describe("e2e: auth", () => {
       plan: {
         client_id: string;
         scope: string;
+        authorization_url: string;
+        oauth_base_url: string;
         modelstudio_host: string;
         console_gateway: string;
       };
       missing: string[];
     }>(result.stdout);
     expect(data.method).toBe("aliyun");
-    expect(data.plan.client_id).toBeUndefined();
+    expect(data.plan.client_id).toBe("4001958595402383681");
     expect(data.plan.scope).toBe("openid /internal/bailian/cli");
+    expect(data.plan.authorization_url).toBe("https://signin.aliyun.com/oauth2/v1/auth");
+    expect(data.plan.oauth_base_url).toBe("https://oauth.aliyun.com");
     expect(data.plan.modelstudio_host).toBe("modelstudio.cn-beijing.aliyuncs.com");
     expect(data.plan.console_gateway).toBe("https://bailian-cs.console.aliyun.com");
-    expect(data.missing).toEqual(["--authorization-url", "--client-id"]);
+    expect(data.missing).toEqual([]);
   });
 
-  test("aliyun 首次登录未给授权地址时在授权前失败", async () => {
+  test("aliyun dry-run 显式授权地址与客户端 ID 覆盖内置默认", async () => {
     const result = await runCommandInProcess(AUTH_ROUTES, [
       "auth",
       "login",
       "--oauth",
+      "--client-id",
+      "override-client",
+      "--authorization-url",
+      "https://signin.example/oauth2/v1/auth",
+      "--dry-run",
       "--output",
       "json",
     ]);
-    expect(result.exitCode).toBe(2);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("--authorization-url");
-    expect(result.stderr).not.toContain("--modelstudio-host");
-    expect(result.stderr).not.toContain("--console-gateway");
+    expect(result.exitCode, result.stderr).toBe(0);
+    const data = parseStdoutJson<{
+      plan: { client_id: string; authorization_url: string };
+      missing: string[];
+    }>(result.stdout);
+    expect(data.plan.client_id).toBe("override-client");
+    expect(data.plan.authorization_url).toBe("https://signin.example/oauth2/v1/auth");
+    expect(data.missing).toEqual([]);
   });
 
   test("auth login --help 正常退出", async () => {
@@ -192,7 +204,7 @@ describe("e2e: auth", () => {
     expect(data.plan.console_gateway).toBe("https://modelstudio-cs.console.aliyun.com");
   });
 
-  test("国际站线上 OAuth 未开放：--oauth --console-site international 阻断", async () => {
+  test("国际站线上 OAuth：--oauth --console-site international dry-run 给出内置线上端点", async () => {
     const result = await runCommandInProcess(
       AUTH_ROUTES,
       [
@@ -207,10 +219,27 @@ describe("e2e: auth", () => {
       ],
       { BAILIAN_PRE: "0" },
     );
-    expect(result.exitCode).toBe(2);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("International production OAuth login is not available yet");
-    expect(result.stderr).toContain("国际站线上 OAuth 登录尚未开放");
+    expect(result.exitCode, result.stderr).toBe(0);
+    const data = parseStdoutJson<{
+      plan: {
+        client_id: string;
+        console_region: string;
+        console_site: string;
+        authorization_url: string;
+        oauth_base_url: string;
+        modelstudio_host: string;
+        console_gateway: string;
+      };
+      missing: string[];
+    }>(result.stdout);
+    expect(data.plan.client_id).toBe("4102369295402391842");
+    expect(data.plan.console_region).toBe("ap-southeast-1");
+    expect(data.plan.console_site).toBe("international");
+    expect(data.plan.authorization_url).toBe("https://signin.alibabacloud.com/oauth2/v1/auth");
+    expect(data.plan.oauth_base_url).toBe("https://oauth.alibabacloud.com");
+    expect(data.plan.modelstudio_host).toBe("modelstudio.ap-southeast-1.aliyuncs.com");
+    expect(data.plan.console_gateway).toBe("https://bailian-singapore-cs.alibabacloud.com");
+    expect(data.missing).toEqual([]);
   });
 
   test("国际预发：缺网关 live 阻断，dry-run 离线列出缺失项，配齐网关后 missing 为空", async () => {

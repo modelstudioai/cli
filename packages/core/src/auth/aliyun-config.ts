@@ -2,9 +2,14 @@ import { UsageError } from "../errors/base.ts";
 import type { AliyunOAuthProfile } from "./aliyun-types.ts";
 import type { ConsoleSite } from "../console/gateway.ts";
 
+// The IAM applications are promoted pre-release → online, so both stages share one client ID per site.
 export const ALIYUN_CLI_CLIENT_ID = "4001958595402383681";
+export const INTL_ALIYUN_CLI_CLIENT_ID = "4102369295402391842";
 export const ALIYUN_CLI_SCOPE = "openid /internal/bailian/cli";
 export const ALIYUN_OAUTH_BASE_URL = "https://oauth.aliyun.com";
+export const INTL_ALIYUN_OAUTH_BASE_URL = "https://oauth.alibabacloud.com";
+export const ALIYUN_AUTHORIZATION_URL = "https://signin.aliyun.com/oauth2/v1/auth";
+export const INTL_ALIYUN_AUTHORIZATION_URL = "https://signin.alibabacloud.com/oauth2/v1/auth";
 
 /** Profiles saved before international support carry no console_site; they are domestic. */
 export function profileSite(profile: Pick<AliyunOAuthProfile, "console_site">): ConsoleSite {

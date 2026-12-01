@@ -1,4 +1,8 @@
-import { normalizeOAuthUrl, profileSite } from "../auth/aliyun-config.ts";
+import {
+  INTL_ALIYUN_CLI_CLIENT_ID,
+  normalizeOAuthUrl,
+  profileSite,
+} from "../auth/aliyun-config.ts";
 import type { AliyunOAuthProfile } from "../auth/aliyun-types.ts";
 import { UsageError } from "../errors/base.ts";
 
@@ -28,7 +32,7 @@ const PRE_INTL_CONSOLE_ORIGIN: string | undefined =
 const PRE_INTL_CONSOLE_GATEWAY: string | undefined =
   "https://pre-bailian-singapore-cs.alibabacloud.com";
 
-export const PRE_INTL_ALIYUN_CLI_CLIENT_ID = "4102369295402391842";
+export const PRE_INTL_ALIYUN_CLI_CLIENT_ID = INTL_ALIYUN_CLI_CLIENT_ID;
 
 interface PreSiteGroup {
   region: string;

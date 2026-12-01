@@ -4,9 +4,13 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import {
+  ALIYUN_AUTHORIZATION_URL,
   ALIYUN_CLI_CLIENT_ID,
   ALIYUN_CLI_SCOPE,
   ALIYUN_OAUTH_BASE_URL,
+  INTL_ALIYUN_AUTHORIZATION_URL,
+  INTL_ALIYUN_CLI_CLIENT_ID,
+  INTL_ALIYUN_OAUTH_BASE_URL,
   PRE_ALIYUN_OAUTH_BASE_URL,
   PRE_INTL_ALIYUN_AUTHORIZATION_URL,
   PRE_INTL_ALIYUN_CLI_CLIENT_ID,
@@ -47,6 +51,10 @@ const ENDPOINTS = {
 const DEFAULT_ENDPOINTS = {
   modelstudioHost: "modelstudio.cn-beijing.aliyuncs.com",
   consoleGateway: "https://bailian-cs.console.aliyun.com",
+};
+const INTL_DEFAULT_ENDPOINTS = {
+  modelstudioHost: "modelstudio.ap-southeast-1.aliyuncs.com",
+  consoleGateway: "https://bailian-singapore-cs.alibabacloud.com",
 };
 const PRE_CONSOLE_GATEWAY = "https://pre-bailian-cs.console.aliyun.com";
 const PRE_INTL_CONSOLE_GATEWAY = "https://pre-bailian-singapore-cs.alibabacloud.com";
@@ -121,9 +129,13 @@ beforeEach(() => {
     const url = new URL(input instanceof Request ? input.url : input.toString());
     requests.push({ url, init });
     const isOAuth =
-      [ENDPOINTS.oauthBaseUrl, PRE_ALIYUN_OAUTH_BASE_URL, PRE_INTL_ALIYUN_OAUTH_BASE_URL].includes(
-        url.origin,
-      ) && !url.search;
+      [
+        ENDPOINTS.oauthBaseUrl,
+        ALIYUN_OAUTH_BASE_URL,
+        INTL_ALIYUN_OAUTH_BASE_URL,
+        PRE_ALIYUN_OAUTH_BASE_URL,
+        PRE_INTL_ALIYUN_OAUTH_BASE_URL,
+      ].includes(url.origin) && !url.search;
     if (isOAuth && url.pathname === "/v1/revoke") {
       return new Response(null, { status: revokeFails ? 503 : 200 });
     }
@@ -134,6 +146,7 @@ beforeEach(() => {
       [
         ENDPOINTS.modelstudioHost,
         DEFAULT_ENDPOINTS.modelstudioHost,
+        INTL_DEFAULT_ENDPOINTS.modelstudioHost,
         PRE_MODEL_STUDIO_HOST,
         PRE_INTL_MODEL_STUDIO_HOST,
       ].some((hostname) => url.href === `https://${hostname}/modelstudio/cli/generateAccessToken`)
@@ -143,6 +156,7 @@ beforeEach(() => {
       [
         ENDPOINTS.consoleGateway,
         DEFAULT_ENDPOINTS.consoleGateway,
+        INTL_DEFAULT_ENDPOINTS.consoleGateway,
         PRE_CONSOLE_GATEWAY,
         PRE_INTL_CONSOLE_GATEWAY,
       ].includes(url.origin) &&
@@ -287,7 +301,6 @@ function launch(
     ? AbortSignal.any([controller.signal, options.signal])
     : controller.signal;
   const resolvedOptions = {
-    ...(settingsOptions.preControlPlane ? {} : { clientId: ALIYUN_CLI_CLIENT_ID }),
     ...(settingsOptions.omitEndpoints ? {} : ENDPOINTS),
     callbackTimeoutMs: 1000,
     ...options,
@@ -1190,14 +1203,31 @@ test.each([
   expect(probe.save).not.toHaveBeenCalled();
 });
 
-test("首次登录缺授权地址在监听和请求前拒绝", async () => {
-  const listen = vi.spyOn(http.Server.prototype, "listen");
-  const probe = launch({ authorizationUrl: undefined });
-  expect(await probe.outcome).toMatchObject({ exitCode: ExitCode.USAGE });
-  expect(listen).not.toHaveBeenCalled();
-  expect(fetchMock).not.toHaveBeenCalled();
-  expect(probe.browser).not.toHaveBeenCalled();
-  expect(probe.save).not.toHaveBeenCalled();
+test("线上首次登录零参数使用内置默认端点完成全链路", async () => {
+  const probe = launch({}, { omitEndpoints: true });
+  const { authUrl } = await finish(probe);
+  const authorization = new URL(authUrl);
+  expect(authorization.origin).toBe(new URL(ALIYUN_AUTHORIZATION_URL).origin);
+  expect(authorization.searchParams.get("client_id")).toBe(ALIYUN_CLI_CLIENT_ID);
+  expect(requests.map(({ url }) => url.origin)).toEqual([
+    ALIYUN_OAUTH_BASE_URL,
+    ALIYUN_OAUTH_BASE_URL,
+    `https://${DEFAULT_ENDPOINTS.modelstudioHost}`,
+    DEFAULT_ENDPOINTS.consoleGateway,
+  ]);
+  expect(probe.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      client_id: ALIYUN_CLI_CLIENT_ID,
+      authorization_url: ALIYUN_AUTHORIZATION_URL,
+      oauth_base_url: ALIYUN_OAUTH_BASE_URL,
+      modelstudio_host: DEFAULT_ENDPOINTS.modelstudioHost,
+      console_gateway: DEFAULT_ENDPOINTS.consoleGateway,
+      console_region: "cn-beijing",
+    }),
+    expect.any(Object),
+  );
+  assertNoSecrets(probe);
+  assertSignalCleanup(probe);
 });
 
 test.each([
@@ -1260,7 +1290,10 @@ test.each([true, false])(
     const data = JSON.parse(probe.stdout.join(""));
     expect(data.method).toBe("aliyun");
     expect(data.no_browser).toBe(omitEndpoints);
-    expect(data.missing).toEqual(omitEndpoints ? ["--authorization-url"] : []);
+    expect(data.missing).toEqual([]);
+    expect(data.plan.authorization_url).toBe(
+      omitEndpoints ? ALIYUN_AUTHORIZATION_URL : ENDPOINTS.authorizationUrl,
+    );
     expect(data.plan.modelstudio_host).toBe(
       omitEndpoints ? DEFAULT_ENDPOINTS.modelstudioHost : ENDPOINTS.modelstudioHost,
     );
@@ -1393,21 +1426,53 @@ test("国内线上 dry-run plan 保持既有字段形状（回归基线）", asy
   expect(probe.save).not.toHaveBeenCalled();
 });
 
-test.each([false, true])(
-  "国际站线上 OAuth 尚未开放，live 与 dry-run 均阻断 (%s)",
-  async (dryRun) => {
-    const listen = vi.spyOn(http.Server.prototype, "listen");
-    const probe = launch({ consoleSite: "international" }, { dryRun });
-    expect(await probe.outcome).toMatchObject({
-      exitCode: ExitCode.USAGE,
-      message: expect.stringContaining("International production OAuth login is not available yet"),
-    });
-    expect(listen).not.toHaveBeenCalled();
-    expect(probe.browser).not.toHaveBeenCalled();
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(probe.save).not.toHaveBeenCalled();
-  },
-);
+test("国际站线上 dry-run 零参数给出内置端点与 ap-southeast-1", async () => {
+  const probe = launch({ consoleSite: "international" }, { dryRun: true, omitEndpoints: true });
+  expect(await probe.outcome).toBeUndefined();
+  const data = JSON.parse(probe.stdout.join(""));
+  expect(data.missing).toEqual([]);
+  expect(data.plan).toEqual({
+    client_id: INTL_ALIYUN_CLI_CLIENT_ID,
+    scope: ALIYUN_CLI_SCOPE,
+    oauth_base_url: INTL_ALIYUN_OAUTH_BASE_URL,
+    authorization_url: INTL_ALIYUN_AUTHORIZATION_URL,
+    modelstudio_host: INTL_DEFAULT_ENDPOINTS.modelstudioHost,
+    console_gateway: INTL_DEFAULT_ENDPOINTS.consoleGateway,
+    console_region: "ap-southeast-1",
+    console_site: "international",
+    console_enabled: true,
+    openapi_enabled: true,
+  });
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(probe.save).not.toHaveBeenCalled();
+});
+
+test("国际站线上 OAuth 登录绑定国际线上端点，不请求国内或预发网关", async () => {
+  const probe = launch({ consoleSite: "international" }, { omitEndpoints: true });
+  const { authUrl } = await finish(probe);
+  expect(new URL(authUrl).origin).toBe(new URL(INTL_ALIYUN_AUTHORIZATION_URL).origin);
+  expect(new URL(authUrl).searchParams.get("client_id")).toBe(INTL_ALIYUN_CLI_CLIENT_ID);
+  expect(requests.map(({ url }) => url.origin)).toEqual([
+    INTL_ALIYUN_OAUTH_BASE_URL,
+    INTL_ALIYUN_OAUTH_BASE_URL,
+    `https://${INTL_DEFAULT_ENDPOINTS.modelstudioHost}`,
+    INTL_DEFAULT_ENDPOINTS.consoleGateway,
+  ]);
+  expect(probe.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      client_id: INTL_ALIYUN_CLI_CLIENT_ID,
+      authorization_url: INTL_ALIYUN_AUTHORIZATION_URL,
+      oauth_base_url: INTL_ALIYUN_OAUTH_BASE_URL,
+      console_site: "international",
+      console_region: "ap-southeast-1",
+      modelstudio_host: INTL_DEFAULT_ENDPOINTS.modelstudioHost,
+      console_gateway: INTL_DEFAULT_ENDPOINTS.consoleGateway,
+    }),
+    expect.any(Object),
+  );
+  assertNoSecrets(probe);
+  assertSignalCleanup(probe);
+});
 
 test("国际预发 live 缺网关时阻断，零监听零请求零落盘", async () => {
   const listen = vi.spyOn(http.Server.prototype, "listen");
@@ -1543,7 +1608,7 @@ test("线上国内显式地域覆盖落盘与网关路由，OAuth 换票端点�
   assertNoSecrets(probe);
 });
 
-test("跨站点重登不复用旧站点 Profile，按全新登录要求显式端点", async () => {
+test("跨站点重登不复用旧站点 Profile，按全新登录使用内置默认", async () => {
   const previous: AliyunOAuthProfile = {
     client_id: "intl-stored-client",
     scope: "openid",
@@ -1557,14 +1622,17 @@ test("跨站点重登不复用旧站点 Profile，按全新登录要求显式端
     console_enabled: true,
     openapi_enabled: true,
   };
-  const listen = vi.spyOn(http.Server.prototype, "listen");
-  const probe = launch(
-    { consoleSite: "domestic", clientId: undefined, authorizationUrl: undefined },
-    { omitEndpoints: true, previous },
-  );
-  expect(await probe.outcome).toMatchObject({ exitCode: ExitCode.USAGE });
+  const probe = launch({ consoleSite: "domestic" }, { omitEndpoints: true, previous });
+  const { authUrl } = await finish(probe);
+  expect(new URL(authUrl).searchParams.get("client_id")).toBe(ALIYUN_CLI_CLIENT_ID);
   expect(probe.describe).toHaveBeenCalledTimes(1);
-  expect(listen).not.toHaveBeenCalled();
-  expect(fetchMock).not.toHaveBeenCalled();
-  expect(probe.save).not.toHaveBeenCalled();
+  const [profile] = probe.save.mock.calls[0]!;
+  expect(profile).toMatchObject({
+    client_id: ALIYUN_CLI_CLIENT_ID,
+    authorization_url: ALIYUN_AUTHORIZATION_URL,
+    oauth_base_url: ALIYUN_OAUTH_BASE_URL,
+    console_region: "cn-beijing",
+  });
+  expect(profile).not.toHaveProperty("console_site");
+  assertNoSecrets(probe);
 });

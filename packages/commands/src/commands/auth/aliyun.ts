@@ -2,16 +2,19 @@ import http from "node:http";
 import { createInterface } from "node:readline";
 import { PassThrough, type Readable } from "node:stream";
 import {
+  ALIYUN_AUTHORIZATION_URL,
   ALIYUN_CLI_CLIENT_ID,
   ALIYUN_CLI_SCOPE,
   ALIYUN_OAUTH_BASE_URL,
   BailianError,
   ExitCode,
+  INTL_ALIYUN_AUTHORIZATION_URL,
+  INTL_ALIYUN_CLI_CLIENT_ID,
+  INTL_ALIYUN_OAUTH_BASE_URL,
   PRE_ALIYUN_AUTHORIZATION_URL,
   PRE_ALIYUN_OAUTH_BASE_URL,
   PRE_BAILIAN_CONTROL_HOST,
   PRE_INTL_ALIYUN_AUTHORIZATION_URL,
-  PRE_INTL_ALIYUN_CLI_CLIENT_ID,
   PRE_INTL_ALIYUN_OAUTH_BASE_URL,
   PRE_INTL_BAILIAN_CONTROL_HOST,
   PRE_INTL_MODEL_STUDIO_HOST,
@@ -117,11 +120,7 @@ function loginPlan(
   const clientId =
     options.clientId ??
     saved?.client_id ??
-    (pre
-      ? site === "international"
-        ? PRE_INTL_ALIYUN_CLI_CLIENT_ID
-        : ALIYUN_CLI_CLIENT_ID
-      : undefined);
+    (site === "international" ? INTL_ALIYUN_CLI_CLIENT_ID : ALIYUN_CLI_CLIENT_ID);
   const scope = nonempty(options.scope ?? saved?.scope ?? ALIYUN_CLI_SCOPE, "--scope");
   const region = nonempty(
     options.consoleRegion ??
@@ -130,7 +129,7 @@ function loginPlan(
       defaultConsoleRegion(site),
     "--console-region",
   );
-  const normalizedClientId = clientId === undefined ? undefined : nonempty(clientId, "--client-id");
+  const normalizedClientId = nonempty(clientId, "--client-id");
   const domains = {
     console_region: region,
     ...(site === "international" ? { console_site: site } : {}),
@@ -214,12 +213,10 @@ function loginPlan(
       ...domains,
     };
   }
-  if (site === "international") {
-    throw new UsageError(
-      "International production OAuth login is not available yet; the production application has not been approved. / 国际站线上 OAuth 登录尚未开放（线上应用未申请）。",
-    );
-  }
-  const authorizationUrl = options.authorizationUrl ?? saved?.authorization_url;
+  const authorizationUrl =
+    options.authorizationUrl ??
+    saved?.authorization_url ??
+    (site === "international" ? INTL_ALIYUN_AUTHORIZATION_URL : ALIYUN_AUTHORIZATION_URL);
   const modelstudioHost =
     options.modelstudioHost ??
     saved?.modelstudio_host ??
@@ -232,11 +229,12 @@ function loginPlan(
     client_id: normalizedClientId,
     scope,
     oauth_base_url: normalizeOAuthUrl(
-      options.oauthBaseUrl ?? saved?.oauth_base_url ?? ALIYUN_OAUTH_BASE_URL,
+      options.oauthBaseUrl ??
+        saved?.oauth_base_url ??
+        (site === "international" ? INTL_ALIYUN_OAUTH_BASE_URL : ALIYUN_OAUTH_BASE_URL),
       true,
     ),
-    authorization_url:
-      authorizationUrl === undefined ? undefined : normalizeOAuthUrl(authorizationUrl),
+    authorization_url: normalizeOAuthUrl(authorizationUrl),
     modelstudio_host: normalizeOpenApiHost(modelstudioHost),
     console_gateway: normalizeOAuthUrl(consoleGateway, true),
     ...(bailiancontrolHost === undefined
@@ -655,12 +653,10 @@ export async function runAliyunOAuthLogin(
   );
   const missing = [
     ...(!plan.authorization_url ? ["--authorization-url"] : []),
-    ...(!plan.client_id ? ["--client-id"] : []),
     ...(!plan.console_gateway ? ["BAILIAN_PRE_CONSOLE_GATEWAY"] : []),
   ];
   const config = deps.settings.configName ?? "default";
   if (dryRun) {
-    const missingClientId = missing.includes("--client-id");
     const unverifiedGateway = !!options.consoleGateway && !plan.console_gateway;
     const unverifiedNote = unverifiedGateway
       ? localize(deps, {
@@ -692,29 +688,12 @@ export async function runAliyunOAuthLogin(
       },
       {
         text: localize(deps, {
-          "en-US": `Would authorize Aliyun OAuth ${options.noBrowser ? "by pasting the callback URL without listening on a port" : "with a random loopback port"}, exchange STS, validate Console access and save the session. ${missingClientId ? "Missing required options" : "Missing endpoints"}: ${missing.join(", ") || "none"}.${preEndpoints}${unverifiedNote}`,
-          "zh-CN": `将${options.noBrowser ? "通过粘贴回调 URL（不监听端口）" : "通过随机回环端口"}完成阿里云 OAuth 授权、置换 STS、校验控制台并保存会话。${missingClientId ? "缺少必填选项" : "缺少端点"}：${missing.join("、") || "无"}。${preEndpoints}${unverifiedNote}`,
+          "en-US": `Would authorize Aliyun OAuth ${options.noBrowser ? "by pasting the callback URL without listening on a port" : "with a random loopback port"}, exchange STS, validate Console access and save the session. Missing endpoints: ${missing.join(", ") || "none"}.${preEndpoints}${unverifiedNote}`,
+          "zh-CN": `将${options.noBrowser ? "通过粘贴回调 URL（不监听端口）" : "通过随机回环端口"}完成阿里云 OAuth 授权、置换 STS、校验控制台并保存会话。缺少端点：${missing.join("、") || "无"}。${preEndpoints}${unverifiedNote}`,
         }),
       },
     );
     return;
-  }
-  if (!plan.client_id) {
-    throw new UsageError(
-      localize(deps, {
-        "en-US": `Provide ${missing.join(" and ")} for the first login outside the pre-release control plane.`,
-        "zh-CN": `非预发控制面首次登录请提供 ${missing.join(" 和 ")}。`,
-      }),
-    );
-  }
-  if (!plan.authorization_url) {
-    throw new UsageError(
-      localize(deps, {
-        "en-US":
-          "Provide --authorization-url for the first login; the authorization endpoint will not be guessed.",
-        "zh-CN": "首次登录请提供 --authorization-url；不会猜测授权地址。",
-      }),
-    );
   }
   if (
     options.callbackTimeoutMs !== undefined &&
@@ -725,7 +704,7 @@ export async function runAliyunOAuthLogin(
   const profile: LoginProfile = {
     ...plan,
     client_id: plan.client_id,
-    authorization_url: plan.authorization_url,
+    authorization_url: plan.authorization_url!,
     // Live preflight above requires confirmed endpoints and a configured gateway;
     // only dry-run may omit them.
     oauth_base_url: plan.oauth_base_url!,

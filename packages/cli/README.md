@@ -193,19 +193,17 @@ Synchronous Batch Chat is non-streaming; explicit realtime/international/Token P
 
 ### Aliyun OAuth
 
-`bl auth login --oauth` uses authorization code + PKCE, exchanges OAuth credentials for STS, and uses STS to obtain the Bailian Console token and sign OpenAPI requests. `--console-site <domestic|international>` selects the site (default `domestic`). For a first domestic online login, provide the confirmed production application ID and authorization URL:
+`bl auth login --oauth` uses authorization code + PKCE, exchanges OAuth credentials for STS, and uses STS to obtain the Bailian Console token and sign OpenAPI requests. `--console-site <domestic|international>` selects the site (default `domestic`). The official IAM application ID and the authorization/token endpoints are built in for both sites, so a first online login needs no endpoint flags:
 
 ```bash
-bl auth login --oauth --config aliyun \
-  --client-id <PRODUCTION_APPLICATION_ID> \
-  --authorization-url <CONFIRMED_AUTHORIZATION_URL>
+bl auth login --oauth --config aliyun
 ```
 
 Register `http://127.0.0.1:12345/oauth/callback` as the IAM redirect URI. NativeApp loopback callbacks allow a random port, but the scheme, host and path must match. The CLI accepts only `/oauth/callback`, not the root path or an extra trailing `/`.
 
 Online endpoints resolve in the order explicit flags > selected Profile > defaults. Later logins can reuse the saved application ID and endpoints. `--dry-run` previews the plan without opening a browser, reading credential files or exchanging credentials. `--console-region <cn-beijing|ap-southeast-1>` only sets the `console_region` saved to config.json and the Console routing; the OAuth authorization/token/exchange endpoints follow the site alone. It defaults to `cn-beijing` for domestic and `ap-southeast-1` for international.
 
-International site: `bl auth login --oauth --console-site international`. The international pre-release IAM application is approved, its client ID is built in, and all pre-release endpoints are confirmed, so pre-release login works like the domestic one. International production login is not available yet because the production application has not been approved.
+International site: `bl auth login --oauth --console-site international`. The international IAM application is approved for both pre-release and production with its client ID built in; online login automatically uses the international signin/oauth domains, and pre-release login works like the domestic one.
 
 For SSH, containers or other environments without a browser, add `--no-browser`. Open the generated link on a computer or phone, authorize, then paste the entire redirected URL (including `code` and `state`) back into the same CLI session. The callback is `http://127.0.0.1:12345/oauth/callback`; no port is opened and the browser's connection error is expected. Input is hidden only when the CLI can disable echo on a terminal; otherwise it warns that the callback URL may be visible. For interactive SSH, use `ssh -t user@host 'bl auth login --oauth --no-browser'`; in Docker, allocate a TTY with `docker exec -it`. The CLI does not save the URL in input history. This is interactive cross-device authorization, not device-code login or unattended CI authentication.
 
@@ -213,7 +211,7 @@ For SSH, containers or other environments without a browser, add `--no-browser`.
 bl auth login --oauth --config aliyun --no-browser
 ```
 
-The example reuses an already configured OAuth Profile; first online login still requires `--client-id` and `--authorization-url`.
+The example works for a first login too; `--client-id` and `--authorization-url` are optional overrides of the built-in defaults.
 
 #### Domestic pre-release control plane
 
