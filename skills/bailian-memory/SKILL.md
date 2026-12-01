@@ -1,7 +1,7 @@
 ---
 name: bailian-memory
 metadata:
-  version: "2.14.1"
+  version: "2.15.0"
   requires:
     bins: ["bl"]
 description: >-

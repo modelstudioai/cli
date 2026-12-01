@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.15.0] - 2026-12-01
+
+### Added
+
+- Find workspace connector tools and authorized accounts with `bl connector tools --query`. Use `bl connector schema` to inspect the selected tool’s inputs and `bl connector call` to run it on the selected account.
+
 ## [2.14.1] - 2026-12-01
 
 ### Added
