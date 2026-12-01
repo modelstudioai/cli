@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.16.0] - 2026-12-01
+
+> Aliyun OAuth login: `bl auth login --oauth` exchanges a browser authorization for an auto-renewing console session.
+
+### Added
+
+- **Aliyun OAuth login**: `bl auth login --oauth` signs in with an Aliyun account (China site by default; `--console-site international` for the international site) and keeps the console session and OpenAPI credentials renewed automatically. OAuth credentials coexist with API key, console and AK/SK credentials.
+  - `--no-browser` prints the authorization URL for another device; paste the full callback URL back to finish login without a local port listener.
+
+### Changed
+
+- **`bl auth generate-access-token`**: AK/SK flags are now optional — the command reuses saved OpenAPI credentials (including OAuth-managed sessions); `--access-key-id` / `--access-key-secret` are only needed when no credentials are stored.
+- **`bl auth status`**: reports the Aliyun OAuth session and OAuth-managed console/OpenAPI credentials.
+
+### Fixed
+
+- **Token Plan international routing**: `bl token-plan` commands recognize the international Model Studio endpoint (`modelstudio.ap-southeast-1.aliyuncs.com`) and route to the intl OpenAPI host instead of misrouting by region preset.
+
 ## [2.15.0] - 2026-12-01
 
 ### Added
