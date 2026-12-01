@@ -112,6 +112,8 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 
 在 macOS 或 Linux 的交互式终端中运行 `bl managed-agent tui`。使用 `--agent <id>` 为指定 Agent 创建会话，使用 `--session <id>` 恢复当前 Workspace 中的已有会话。省略参数可以在界面内选择或创建。`--project <path>` 指定已批准 Bash 命令的工作目录，默认使用当前目录。
 
+会话里一条工具记录同时显示调用和结果摘要。点击工具行查看该次调用的输入和完整输出，或按 `Ctrl+O` 一次展开或收起全部工具详情。
+
 通过 TUI 创建的 Agent 会声明本机 Function。Agent 可发现 `~/.agents/skills` 中的 Skill。共享 `SKILL.md` 正文或执行 Bash 前，界面会显示请求并等待批准。Bash 以当前用户权限运行。
 
 可以在 `~/.agents/skills/readme-audit/SKILL.md` 放一个 Skill，frontmatter 设置 `name: readme-audit` 和 `description: 检查本地 README 的行数`，正文写「请求使用本机 Bash 执行 `wc -l < README.md`」。通过 TUI 创建 Agent 后，输入「用 readme-audit 查当前项目的 README 行数」，依次批准共享 Skill 和执行 Bash。Agent 会用回填的行数回答。

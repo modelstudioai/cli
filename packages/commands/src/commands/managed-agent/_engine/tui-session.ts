@@ -6,7 +6,7 @@ interface SessionView {
   event(event: ManagedEvent): void;
   status(status: string): void;
   error(error: unknown): void;
-  approve: (request: ToolApproval) => Promise<boolean>;
+  approve: (request: ToolApproval, callId: string) => Promise<boolean>;
 }
 
 export class ManagedTuiSession {
@@ -150,7 +150,7 @@ export class ManagedTuiSession {
           action.arguments,
           this.project,
           this.signal,
-          this.view.approve,
+          (request) => this.view.approve(request, callId),
         );
         this.receipts.set(callId, result);
       }

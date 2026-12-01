@@ -113,6 +113,8 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 
 Run `bl managed-agent tui` in an interactive terminal on macOS or Linux. Use `--agent <id>` to open a conversation for an Agent, or `--session <id>` to resume a cloud session in the current workspace. Omit both to choose or create an Agent or session in the UI. `--project <path>` sets the working directory for approved Bash commands and defaults to the current directory.
 
+Each tool call and its result share one row in the conversation. Click a tool row to see its input and full output, or press `Ctrl+O` to expand or collapse all tool details.
+
 Agents created in the TUI declare local Functions. They can discover Skills in `~/.agents/skills`. The TUI asks before sharing the contents of a `SKILL.md` or executing a Bash command. Bash runs with the current user's permissions.
 
 For an example, put a Skill at `~/.agents/skills/readme-audit/SKILL.md` with `name: readme-audit` and `description: Count lines in the local README` in its frontmatter. In the body, tell the Agent to request local Bash with `wc -l < README.md`. Create an Agent in the TUI and ask it to count the project's README lines with `readme-audit`. Approve sharing the Skill and running the command to get an answer based on the local output.

@@ -21,6 +21,7 @@ export interface ManagedEvent {
   type: string;
   role?: string;
   status?: string;
+  is_error?: boolean;
   content?: Array<{
     type?: string;
     text?: string;

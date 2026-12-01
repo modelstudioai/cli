@@ -9,11 +9,72 @@ import {
   localTuiTools,
   runLocalTuiTool,
 } from "../src/commands/managed-agent/_engine/tui-tools.ts";
+import {
+  compactToolText,
+  formatToolDetails,
+  projectTranscriptEvent,
+  readToolArgument,
+} from "../src/commands/managed-agent/_engine/tui-transcript.ts";
 
 function jsonBody(body: unknown): unknown {
   if (typeof body !== "string") throw new Error("Expected a JSON request body");
   return JSON.parse(body);
 }
+
+test("uses the MA call ID for a Tool row and retains a failed output from a separate event", () => {
+  const result = projectTranscriptEvent({
+    id: "event-result",
+    type: "function_call_output",
+    is_error: true,
+    content: [{ type: "data", data: { call_id: "call-demo", output: "Denied" } }],
+  });
+  const call = projectTranscriptEvent({
+    id: "event-call",
+    type: "function_call",
+    content: [
+      {
+        type: "data",
+        data: {
+          call_id: "call-demo",
+          name: "local_bash",
+          arguments: '{"command":"wc -l < README.md"}',
+        },
+      },
+    ],
+  });
+
+  expect({ ...result, ...call }).toEqual({
+    id: "call-demo",
+    type: "tool",
+    name: "local_bash",
+    arguments: '{"command":"wc -l < README.md"}',
+    output: "Denied",
+    isError: true,
+  });
+});
+
+test("keeps conversation messages separate from service events and preserves streaming Markdown", () => {
+  expect(projectTranscriptEvent({ id: "status", type: "session_status" })).toBeUndefined();
+  expect(
+    projectTranscriptEvent({
+      id: "answer",
+      type: "message",
+      role: "assistant",
+      status: "in_progress",
+      content: [{ type: "text", text: "## Next step\nContinue." }],
+    }),
+  ).toEqual({
+    id: "answer",
+    type: "message",
+    role: "assistant",
+    streaming: true,
+    text: "## Next step\nContinue.",
+  });
+  expect(readToolArgument('{"name":"readme-audit"}', "name")).toBe("readme-audit");
+  expect(readToolArgument('{"name":', "name")).toBeUndefined();
+  expect(compactToolText("one\ntwo three", 8)).toBe("one two…");
+  expect(formatToolDetails("---\nname: demo\n---")).toBe("---\nname: demo\n---");
+});
 
 test("creates a MA Agent and sends Function output on the original Session using the documented shape", async () => {
   const transport = vi
