@@ -6,6 +6,12 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.15.0] - 2026-12-01
+
+### 新增
+
+- 使用 `bl connector tools --query` 查找工作空间中的连接器工具和已授权账号。用 `bl connector schema` 查看所选工具的入参，再用 `bl connector call` 在所选账号上执行该工具。
+
 ## [2.14.1] - 2026-12-01
 
 ### 新增
