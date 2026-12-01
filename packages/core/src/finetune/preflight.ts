@@ -148,7 +148,8 @@ export type FineTuneHyperParameterIssueCode =
   | "invalid_type"
   | "not_supported"
   | "out_of_range"
-  | "invalid_step";
+  | "invalid_step"
+  | "not_power_of_two";
 
 export interface FineTuneHyperParameterIssue {
   parameter: string;
@@ -169,9 +170,15 @@ function isStepAligned(value: number, origin: number, step: number): boolean {
   return Math.abs(quotient - Math.round(quotient)) < 1e-9;
 }
 
+export interface FineTuneHyperParameterValidationOptions {
+  /** Apply the platform integer-batch rule only in training scopes known to use it. */
+  integerBatchSizePowerOfTwo?: boolean;
+}
+
 export function validateFineTuneHyperParameterOverrides(
   schema: FineTuneParamHyperParam[],
   overrides: Record<string, unknown>,
+  options: FineTuneHyperParameterValidationOptions = {},
 ): FineTuneHyperParameterIssue[] {
   const definitions = new Map(
     schema.flatMap((parameter) => (parameter.name ? [[parameter.name, parameter] as const] : [])),
@@ -254,6 +261,21 @@ export function validateFineTuneHyperParameterOverrides(
           code: "invalid_step",
           expected: `step ${definition.step} from ${minimum ?? 0}`,
         });
+        continue;
+      }
+
+      if (
+        parameter === "batch_size" &&
+        options.integerBatchSizePowerOfTwo === true &&
+        definition.type === "intInputNumber" &&
+        (numeric <= 0 || !Number.isInteger(Math.log2(numeric)))
+      ) {
+        issues.push({
+          parameter,
+          value,
+          code: "not_power_of_two",
+          expected: "a positive power of two",
+        });
       }
       continue;
     }
@@ -275,10 +297,30 @@ export function validateFineTuneHyperParameterOverrides(
   return issues;
 }
 
+export type FineTuneSchemaValueSource = "schema_default" | "schema_recommend";
+
+export interface FineTuneSchemaNumericValue {
+  value: number;
+  source: FineTuneSchemaValueSource;
+}
+
+/** Resolve a numeric schema value without confusing a recommendation with a default. */
+export function resolveFineTuneHyperParameterDefaultNumber(
+  schema: FineTuneParamHyperParam[],
+  parameter: string,
+): FineTuneSchemaNumericValue | undefined {
+  const definition = schema.find((candidate) => candidate.name === parameter);
+  const defaultValue = numericValue(definition?.defaultValue);
+  if (defaultValue !== undefined) return { value: defaultValue, source: "schema_default" };
+  const recommendedValue = numericValue(definition?.recommend_value);
+  if (recommendedValue !== undefined)
+    return { value: recommendedValue, source: "schema_recommend" };
+  return undefined;
+}
+
 export function getFineTuneHyperParameterDefaultNumber(
   schema: FineTuneParamHyperParam[],
   parameter: string,
 ): number | undefined {
-  const definition = schema.find((candidate) => candidate.name === parameter);
-  return numericValue(definition?.defaultValue ?? definition?.recommend_value);
+  return resolveFineTuneHyperParameterDefaultNumber(schema, parameter)?.value;
 }

@@ -10,6 +10,7 @@ import {
   type Client,
   type CommandContext,
   type FlagsDef,
+  type LocalizedText,
   type Settings,
 } from "bailian-cli-core";
 
@@ -126,6 +127,29 @@ export async function listConsoleWorkspaces(client: Client): Promise<ConsoleWork
   );
 }
 
+/** Hint only lists the first few accessible IDs so a large tenant cannot flood stderr. */
+const WORKSPACE_HINT_LIST_LIMIT = 10;
+
+/** 把请求的 workspaceId、命中数和可见空间一并写进 hint，避免用户只看到一句笼统的失败。 */
+function workspaceMismatchHint(detail: {
+  workspaceId: string;
+  matches: number;
+  workspaces: ConsoleWorkspaceInfo[];
+}): LocalizedText {
+  const listed = detail.workspaces
+    .slice(0, WORKSPACE_HINT_LIST_LIMIT)
+    .map((workspace) => workspace.workspaceId);
+  const overflow = detail.workspaces.length - listed.length;
+  const visible =
+    listed.length === 0
+      ? "(none)"
+      : `${listed.join(", ")}${overflow > 0 ? `, ... (+${overflow} more)` : ""}`;
+  return {
+    "en-US": `Requested workspace: ${detail.workspaceId}; matched ${detail.matches} of ${detail.workspaces.length} accessible workspace(s): ${visible}. Check --workspace-id and access permissions (console account, --console-region/--console-site). No business request was sent.`,
+    "zh-CN": `请求的工作空间：${detail.workspaceId}；命中 ${detail.matches} 个，可访问 ${detail.workspaces.length} 个：${visible}。请核对 --workspace-id 以及访问权限（Console 登录账号、--console-region/--console-site）。未发送业务请求。`,
+  };
+}
+
 /** workspaceId 是资源标识，tenantId 是同一空间的 Console switchAgent；只覆盖本次请求。 */
 export async function resolveConsoleWorkspaceAgent(
   ctx: Pick<CommandContext, "client" | "settings" | "localize">,
@@ -142,11 +166,7 @@ export async function resolveConsoleWorkspaceAgent(
         "zh-CN": "无法从可访问的工作空间列表中唯一解析请求的工作空间。",
       }),
       ExitCode.GENERAL,
-      ctx.localize({
-        "en-US":
-          "Check --workspace-id and access permissions in the selected console region/site. No business request was sent.",
-        "zh-CN": "请核对 --workspace-id 及所选控制台地域/站点的访问权限。未发送业务请求。",
-      }),
+      ctx.localize(workspaceMismatchHint({ workspaceId, matches: matches.length, workspaces })),
     );
   }
   const tenantId = matches[0].tenantId;

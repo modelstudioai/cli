@@ -258,8 +258,9 @@ export interface GetFineTuneResponse {
 
 /**
  * GET /api/v1/fine-tunes/fine-tunes-params 的 `output.hyper_params[]` 元素。
- * `defaultValue` 是服务端保留的兼容字段名（与 recommend_value 同值），不改名为
- * default_value。`visibility` / `required` 等其他可选字段不在此依赖，缺失不算失败。
+ * 保留服务端字段名。`defaultValue` 表示默认值，`recommend_value` 只表示推荐值；
+ * 推荐值被用于请求时必须单独标记，不能视为任务实际生效的默认值。
+ * `visibility` / `required` 等其他可选字段不在此依赖，缺失不算失败。
  */
 export interface FineTuneParamHyperParam {
   name?: string;

@@ -12,6 +12,7 @@ import {
   readFirstInstallReportAttempts,
 } from "./first-install.ts";
 import { flushTelemetry, localSink, remoteSink } from "./sink.ts";
+import type { TelemetrySiteResolution } from "./site.ts";
 
 const GLOBAL_FLAG_KEYS = new Set([
   "apiKey",
@@ -166,6 +167,11 @@ export interface TrackingDeps {
   authMethod?: AuthRequirement;
   /** From `readCaller(process.env)` in telemetryStage. */
   caller: CallerAttribution;
+  /**
+   * Lazy site resolution invoked in `finally` so Client.url() callback origins
+   * and authStage Client replacement are visible.
+   */
+  resolveSite?: () => TelemetrySiteResolution;
 }
 
 export async function trackCommandExecution(
@@ -185,6 +191,7 @@ export async function trackCommandExecution(
   let exitCode: number | undefined;
   let httpStatus: number | undefined;
   let requestId: string | undefined;
+  let apiCode: string | undefined;
 
   try {
     await fn();
@@ -195,6 +202,7 @@ export async function trackCommandExecution(
       exitCode = err.exitCode;
       httpStatus = err.api?.httpStatus;
       requestId = err.api?.requestId;
+      apiCode = err.api?.apiCode;
     } else if (err instanceof Error) {
       errorMessage = err.message;
     }
@@ -202,18 +210,34 @@ export async function trackCommandExecution(
   } finally {
     const durationMs = Math.round(performance.now() - start);
     const install = readCommandInstallAttribution(deps.identity);
+    let siteResolution: TelemetrySiteResolution = {
+      site: "domestic",
+      siteReason: "default-fallback",
+    };
+    try {
+      if (deps.resolveSite) siteResolution = deps.resolveSite();
+    } catch {
+      // Site resolution must never mask command errors or block telemetry.
+    }
 
     const event = createTrackingEvent({
       command: commandPath.join(" "),
       durationMs,
       success,
-      error: success ? undefined : { message: errorMessage, exitCode, httpStatus, requestId },
+      error: success
+        ? undefined
+        : { message: errorMessage, exitCode, httpStatus, requestId, apiCode },
       identity: deps.identity,
       authMethod: deps.authMethod,
       params: extractParams(flags),
       caller: deps.caller,
       install,
       bizFrom: normalizeBizFrom(deps.settings.bizFrom),
+      site: siteResolution.site,
+      siteReason: siteResolution.siteReason,
+      // Read from settings, not flags: `--dry-run` is a global flag, so it
+      // never reaches `extractParams` (global flags are skipped there).
+      dryRun: deps.settings.dryRun,
     });
 
     // The install day is reported when install succeeds, not from this command.

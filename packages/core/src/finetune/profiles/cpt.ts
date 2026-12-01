@@ -1,13 +1,12 @@
 /**
  * `cpt` profile — Continual Pre-Training (full-parameter).
  * Maps to the server's `cpt` training type. CPT record schema.
- * CPT allows larger files (300 MB) compared to SFT/DPO (200 MB).
+ * Shares the 300 MB fine-tune upload cap with every text schema.
  */
 import type { TrainingProfile, DataModality } from "./types.ts";
 import type { ValidateOpts, ValidationResult } from "../../dataset/validate/types.ts";
 import { validateDataset } from "../../dataset/validate/registry.ts";
 import { resolveTextHyperParameters } from "./common.ts";
-import { MAX_CPT_BYTES } from "../../dataset/validate/common.ts";
 
 export const cptProfile: TrainingProfile = {
   clientTrainingType: "cpt",
@@ -19,7 +18,7 @@ export const cptProfile: TrainingProfile = {
     _modality: DataModality,
     opts: ValidateOpts,
   ): Promise<ValidationResult> {
-    return validateDataset(filePath, { ...opts, schema: "cpt", maxBytes: MAX_CPT_BYTES });
+    return validateDataset(filePath, { ...opts, schema: "cpt" });
   },
 
   resolveHyperParameters(

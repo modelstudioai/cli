@@ -115,6 +115,25 @@ function buildDatasetEntries(
   return entries;
 }
 
+function numericHyperParameter(value: unknown): number | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (typeof value !== "string" || value.trim() === "") return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/** Prompt tokens must leave room for generated responses in ordinary RL. */
+function validateRlPromptLength(spec: RlJobSpec): void {
+  const hyperParameters = spec.training?.hyper_parameters;
+  const promptLength = numericHyperParameter(hyperParameters?.max_prompt_length);
+  const maxLength = numericHyperParameter(hyperParameters?.max_length);
+  if (promptLength === undefined || maxLength === undefined || promptLength < maxLength) return;
+  throw new UsageError(
+    `max_prompt_length (${promptLength}) must be smaller than max_length (${maxLength}). / max_prompt_length（${promptLength}）必须小于 max_length（${maxLength}）。`,
+    "Reduce max_prompt_length or increase max_length to reserve space for generated responses. / 请减小 max_prompt_length 或增大 max_length，为生成回答预留长度。",
+  );
+}
+
 /**
  * Merge CLI params over an optional YAML document into a single SDK spec.
  * Enforces model presence and the RL/OPD type constraints.
@@ -290,6 +309,7 @@ export function resolveTrainingSpec(params: RlRunParams, yamlText?: string): IRe
       );
     }
     if (!spec.training.type) spec.training.type = "reinforcement";
+    validateRlPromptLength(spec);
   }
 
   if (!spec.model?.name) {
