@@ -12,7 +12,7 @@
  *   2. Import it here and append to `REGISTRY`.
  * That's it. Nothing else in this folder needs to change.
  */
-import { extname } from "path";
+import { basename, extname } from "path";
 import { BailianError } from "../../errors/base.ts";
 import { ExitCode } from "../../errors/codes.ts";
 import { jsonlValidator } from "./jsonl.ts";
@@ -29,9 +29,9 @@ export function pickValidator(filePath: string): ValidatorSpec {
   if (!v) {
     const supported = REGISTRY.flatMap((s) => s.extensions).join(", ");
     throw new BailianError(
-      `Unsupported dataset format "${ext || "(none)"}". Supported: ${supported}`,
+      `Unsupported dataset format "${ext || "(none)"}" for "${basename(filePath)}". Supported: ${supported}`,
       ExitCode.USAGE,
-      `Convert your data to one of the supported formats and re-run.`,
+      "Convert your data to one of the supported formats and re-run. / 请将数据转换为支持的格式后重试。",
     );
   }
   return v;

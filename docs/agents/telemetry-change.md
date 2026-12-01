@@ -100,7 +100,7 @@ source-config 只用于百炼 / DashScope API 侧消费，不发送到通用网�
 - `callerType`（必填：`agent` | `script` | `unknown`）
 - `callerName`：`agent` 与 `script` 时发送（缺省/非法 → `"unknown"`）；`skillName` / `skillVersion` 仅 `agent` 时可选发送
 - `bizFrom`：全局 `--biz-from` 声明的业务来源（可选）；经 `normalizeBizFrom` 归一化（缺省省略，空白/非法 → `"unknown"`），与 `callerName` 独立；映射到 AEM `c6` 专用扁平列
-- 失败时的 `errorMessage`、`exitCode`、`httpStatus`、`requestId`
+- 失败时的 `errorMessage`、`exitCode`、`httpStatus`、`requestId`，以及服务端业务错码 `apiCode`（来自 `BailianError.api.apiCode`，例如上传 HTTP 200 但 `failed_uploads[].code` 非空；随 `ext` 上报，不进 `c1`—`c6`）
 - 安全 allowlist 过滤后的 `params`
 - 仅 `npmPackage=bailian-cli`：已有合法 `~/.bailian/install.json` 时，命令事件带 `installChannel`，不带安装日，也不发 `first_install`。新用户的 `first_installed_at` 在安装成功写盘后单独发一条事件名 `first_install` 的事件，`ext` 里是 `firstInstalledAt`、`installChannel`、`timestamp`（上报时刻）和 `cliVersion`。每个安装日只入队一次，次数记在 `~/.bailian/first-install-reported.json`；远端入队失败不计入，也不改由后续命令补发。`DO_NOT_TRACK=1` 和配置 `telemetry: false` 都不写文件、不发事件，与普通命令同一个开关。没有安装日的老用户不发 `first_install`。命令不创建、不修补 `install.json`。`kscli` 不读这份文件。bootstrap 事件也不读取它
 
@@ -209,17 +209,17 @@ mmstat 网关对任何 POST 都返回 `200` + GIF，端点或 pid 写错不会�
 
 AEM 映射：
 
-| AEM 字段   | 内容                                                                                                                                                                                                                        |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| event name | 命令路径                                                                                                                                                                                                                    |
-| `et`       | `EXP`                                                                                                                                                                                                                       |
-| `ext`      | 除 `command`、`params` 外的结构化事件字段，含 `commandPrefix`、`callerType`、`site`、可选 `siteReason`、可选 `dryRun`（仅 `--dry-run` 时为 `true`）、失败时的 `exitCode`，以及读到的 `installChannel`。安装日不在命令事件里 |
-| `c1`       | allowlist 参数                                                                                                                                                                                                              |
-| `c2`       | `success` / `failure`                                                                                                                                                                                                       |
-| `c3`       | HTTP status                                                                                                                                                                                                                 |
-| `c4`       | 错误文案，最多 500 字符                                                                                                                                                                                                     |
-| `c5`       | request ID                                                                                                                                                                                                                  |
-| `c6`       | `bizFrom` 业务来源（全局 `--biz-from`，归一化标量；专用扁平列，直接筛选/分组）                                                                                                                                              |
+| AEM 字段   | 内容                                                                                                                                                                                                                                         |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| event name | 命令路径                                                                                                                                                                                                                                     |
+| `et`       | `EXP`                                                                                                                                                                                                                                        |
+| `ext`      | 除 `command`、`params` 外的结构化事件字段，含 `commandPrefix`、`callerType`、`site`、可选 `siteReason`、可选 `dryRun`（仅 `--dry-run` 时为 `true`）、失败时的 `exitCode` 与可选 `apiCode`，以及读到的 `installChannel`。安装日不在命令事件里 |
+| `c1`       | allowlist 参数                                                                                                                                                                                                                               |
+| `c2`       | `success` / `failure`                                                                                                                                                                                                                        |
+| `c3`       | HTTP status                                                                                                                                                                                                                                  |
+| `c4`       | 错误文案，最多 500 字符                                                                                                                                                                                                                      |
+| `c5`       | request ID                                                                                                                                                                                                                                   |
+| `c6`       | `bizFrom` 业务来源（全局 `--biz-from`，归一化标量；专用扁平列，直接筛选/分组）                                                                                                                                                               |
 
 `siteReason` 为粗粒度枚举（`product-domestic` / `product-international` / `positive-domestic` / `positive-international` / `default-fallback` / `unknown-host`），**禁止**带原始 host。`product-*` 表示归属来自产品声明，`positive-*` 表示来自用户配置信号，两者不能混算。漏判量化用国内站 `siteReason` 兜底类占比；不要用「国内 pid 出现 `site=international`」做告警（国际事件不会进国内 pid）。
 

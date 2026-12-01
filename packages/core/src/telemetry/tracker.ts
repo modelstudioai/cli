@@ -191,6 +191,7 @@ export async function trackCommandExecution(
   let exitCode: number | undefined;
   let httpStatus: number | undefined;
   let requestId: string | undefined;
+  let apiCode: string | undefined;
 
   try {
     await fn();
@@ -201,6 +202,7 @@ export async function trackCommandExecution(
       exitCode = err.exitCode;
       httpStatus = err.api?.httpStatus;
       requestId = err.api?.requestId;
+      apiCode = err.api?.apiCode;
     } else if (err instanceof Error) {
       errorMessage = err.message;
     }
@@ -222,7 +224,9 @@ export async function trackCommandExecution(
       command: commandPath.join(" "),
       durationMs,
       success,
-      error: success ? undefined : { message: errorMessage, exitCode, httpStatus, requestId },
+      error: success
+        ? undefined
+        : { message: errorMessage, exitCode, httpStatus, requestId, apiCode },
       identity: deps.identity,
       authMethod: deps.authMethod,
       params: extractParams(flags),

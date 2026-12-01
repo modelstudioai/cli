@@ -22,6 +22,8 @@ import { extname } from "path";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import { openZipAndFindEntry } from "./validate/zip.ts";
+import { resolveDatasetMaxBytes } from "./validate/common.ts";
+import type { DatasetSchema } from "./validate/types.ts";
 import type { DataModality } from "../finetune/profiles/types.ts";
 
 /**
@@ -44,6 +46,35 @@ export async function detectModality(filePath: string): Promise<DataModality> {
     `Cannot inspect file with extension "${ext}". Expected .jsonl or .zip.`,
     ExitCode.USAGE,
   );
+}
+
+/** Map a detected media modality onto the record schema that owns its size cap. */
+function mediaSchemaFromModality(modality: DataModality): DatasetSchema | undefined {
+  if (modality === "audio") return "tts";
+  if (modality === "image" || modality === "image-i2i") return "image";
+  if (modality === "video" || modality === "video-kf2v") return "video";
+  return undefined;
+}
+
+/**
+ * Size cap for a dataset file. `--schema` wins. Without it a ZIP is sniffed
+ * from its first `data.jsonl` record (one entry read, not the whole archive)
+ * so image/video archives get the 1 GB cap and audio archives stay at the
+ * 300 MB fine-tune cap. Anything that cannot be sniffed falls back to the
+ * conservative cap — the validator then reports the real structural problem
+ * instead of a misleading size error.
+ */
+export async function resolveDatasetMaxBytesForFile(
+  schema: DatasetSchema | undefined,
+  filePath: string,
+): Promise<number> {
+  if (schema) return resolveDatasetMaxBytes(schema);
+  if (extname(filePath).toLowerCase() !== ".zip") return resolveDatasetMaxBytes(undefined);
+  try {
+    return resolveDatasetMaxBytes(mediaSchemaFromModality(await detectModality(filePath)));
+  } catch {
+    return resolveDatasetMaxBytes(undefined);
+  }
 }
 
 /**

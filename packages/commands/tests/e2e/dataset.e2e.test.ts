@@ -217,8 +217,8 @@ describe.skipIf(!isDashScopeE2EReady())("e2e: dataset (offline)", () => {
     expect(data.schema).toBe("dpo");
   });
 
-  test("dataset upload --schema image --no-validate --dry-run 采用 2GB 媒体上限", async () => {
-    // image schema raises the upload cap to 2 GiB (vs 300 MB for text).
+  test("dataset upload --schema image --no-validate --dry-run 采用 1GB 媒体上限", async () => {
+    // image schema raises the upload cap to 1 GiB (vs 300 MB for text).
     // --no-validate keeps this offline (the jsonl fixture is not a real zip).
     const file = join(e2eFixturesDir, ".dataset-valid.jsonl");
     const { stdout, stderr, exitCode } = await runCommandE2e(DATASET_ROUTES, [
@@ -237,10 +237,13 @@ describe.skipIf(!isDashScopeE2EReady())("e2e: dataset (offline)", () => {
     const data = parseStdoutJson<{ action: string; schema: string; max_bytes: number }>(stdout);
     expect(data.action).toBe("dataset.upload");
     expect(data.schema).toBe("image");
-    expect(data.max_bytes).toBe(2 * 1024 * 1024 * 1024);
+    expect(data.max_bytes).toBe(1024 * 1024 * 1024);
   });
 
-  test.each(["tts", "image"])("dataset upload --dry-run 接受媒体 schema %s", async (schema) => {
+  test.each([
+    ["tts", 300 * 1024 * 1024],
+    ["image", 1024 * 1024 * 1024],
+  ])("dataset upload --dry-run 接受媒体 schema %s 并采用对应上限", async (schema, maxBytes) => {
     const file = join(e2eFixturesDir, ".dataset-valid.jsonl");
     const { stdout, stderr, exitCode } = await runCommandE2e(DATASET_ROUTES, [
       "dataset",
@@ -255,9 +258,15 @@ describe.skipIf(!isDashScopeE2EReady())("e2e: dataset (offline)", () => {
       "json",
     ]);
     expect(exitCode, stderr).toBe(0);
-    const data = parseStdoutJson<{ action: string; schema: string }>(stdout);
+    const data = parseStdoutJson<{
+      action: string;
+      schema: string;
+      max_bytes: number;
+    }>(stdout);
     expect(data.action).toBe("dataset.upload");
     expect(data.schema).toBe(schema);
+    // tts shares the 300 MB fine-tune cap; only image/video ZIPs get 1 GiB.
+    expect(data.max_bytes).toBe(maxBytes);
   });
 
   test("dataset validate --schema video 接受视频 schema（按记录结构校验）", async () => {
@@ -279,7 +288,7 @@ describe.skipIf(!isDashScopeE2EReady())("e2e: dataset (offline)", () => {
     expect(`${stdout}\n${stderr}`).toMatch(/first_frame_path/);
   });
 
-  test("dataset upload --schema video --no-validate --dry-run 采用 2GB 媒体上限", async () => {
+  test("dataset upload --schema video --no-validate --dry-run 采用 1GB 媒体上限", async () => {
     const file = join(e2eFixturesDir, ".dataset-valid.jsonl");
     const { stdout, stderr, exitCode } = await runCommandE2e(DATASET_ROUTES, [
       "dataset",
@@ -297,7 +306,7 @@ describe.skipIf(!isDashScopeE2EReady())("e2e: dataset (offline)", () => {
     const data = parseStdoutJson<{ action: string; schema: string; max_bytes: number }>(stdout);
     expect(data.action).toBe("dataset.upload");
     expect(data.schema).toBe("video");
-    expect(data.max_bytes).toBe(2 * 1024 * 1024 * 1024);
+    expect(data.max_bytes).toBe(1024 * 1024 * 1024);
   });
 
   test("dataset delete --dry-run 发出结构化动作", async () => {

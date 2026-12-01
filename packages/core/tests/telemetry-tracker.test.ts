@@ -115,6 +115,33 @@ test("derives event version and prefix from identity", () => {
   });
 });
 
+test("server business apiCode rides along with httpStatus and requestId on failure", async () => {
+  sinkMocks.localSink.mockClear();
+  await expect(
+    trackCommandExecution(
+      { identity, settings: { telemetry: true } as Settings, caller: unknownCaller },
+      ["dataset", "upload"],
+      {},
+      async () => {
+        throw new BailianError("Out of space", ExitCode.GENERAL, undefined, {
+          api: { httpStatus: 200, apiCode: "BadRequest.TooLarge", requestId: "req-quota" },
+        });
+      },
+    ),
+  ).rejects.toThrow("Out of space");
+  const event = asCommand(sinkMocks.localSink.mock.calls[0]![0]);
+  expect(event).toMatchObject({
+    success: false,
+    exitCode: ExitCode.GENERAL,
+    httpStatus: 200,
+    requestId: "req-quota",
+    apiCode: "BadRequest.TooLarge",
+  });
+  // apiCode is an ext field, not a dedicated c-column (c1-c6 are taken).
+  expect(buildRemoteAemOptions(event).ext).toMatchObject({ apiCode: "BadRequest.TooLarge" });
+  expect(buildRemoteAemOptions(event)).not.toHaveProperty("c7");
+});
+
 test("resolveSite runs in finally and attaches site fields", async () => {
   sinkMocks.localSink.mockClear();
   sinkMocks.remoteSink.mockClear();

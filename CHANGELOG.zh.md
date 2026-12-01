@@ -6,6 +6,24 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.14.1] - 2026-12-01
+
+### 新增
+
+- **超参来源**：`bl finetune <modality> create` 输出新增 `parameter_sources`，逐个超参标明取值来源：用户指定、参数配置默认值或推荐值、训练选项默认值、训练 Profile 默认值。
+- **`bl finetune price` 估价参数**：新增 `--batch-size` 与 `--max-length`，使估价与计划创建任务参数一致；结果新增估价所用的 `hyper_parameters`。
+
+### 变更
+
+- **数据集上传上限**：文本、CPT、decision、TTS 微调数据集上限改为 300 MB（原 200 MB）；图像、视频 ZIP 改为 1 GB（原 2 GB），与官方上传规则对齐。未传 `--schema` 时，从 ZIP 内第一条 `data.jsonl` 记录识别内容，图像、视频 ZIP 自动采用 1 GB；识别失败时请传 `--schema image|video`。适用于 `bl dataset upload` 与 `bl dataset validate`。
+- **`batch_size` 2 的幂校验**：参数配置声明为整数输入时，`bl finetune text create` 会拒绝不是正的 2 的幂的 `batch_size`。
+- **RL `max_prompt_length`**：`bl finetune rl run` 在合并 YAML 与 `--hp` 后校验 `max_prompt_length >= max_length` 并拒绝；`--dry-run` 同样生效。
+- **Console 工作空间提示**：`--workspace-id` 未匹配到可访问工作空间时，错误提示会列出请求的 ID、命中数量及最多 10 个可访问的工作空间 ID。
+
+### 修复
+
+- **数据集上传报错**：服务端返回 `failed_uploads` 时，`bl dataset upload` 会报出被拒文件、服务端错误码与被拒数量；未返回文件 ID 时列出响应字段结构。超限报错给出精确的文件大小与上限；不支持的格式会带出文件名。
+
 ## [2.14.0] - 2026-11-27
 
 ### 新增

@@ -43,15 +43,31 @@ const PRICE_FLAGS = {
       "zh-CN": "训练轮数（默认：3）",
     },
   },
+  batchSize: {
+    type: "number",
+    valueHint: "<n>",
+    description: {
+      "en-US": "Batch size used for estimation (default: 16); match the planned create request",
+      "zh-CN": "估价使用的批大小（默认：16）；应与计划创建任务的参数一致",
+    },
+  },
+  maxLength: {
+    type: "number",
+    valueHint: "<n>",
+    description: {
+      "en-US":
+        "Maximum sequence length used for estimation (default: 8192); match the planned create request",
+      "zh-CN": "估价使用的最大序列长度（默认：8192）；应与计划创建任务的参数一致",
+    },
+  },
 } satisfies FlagsDef;
 
 const SUPPORTED_TRAINING_TYPES = ["sft", "dpo", "cpt"];
 
-// Fixed hyper-parameters used for estimation. Only n_epochs materially affects
-// the estimate; the rest are held at representative defaults (not exposed as
-// flags to keep the command surface minimal).
-const ESTIMATE_BATCH_SIZE = 16;
-const ESTIMATE_MAX_LENGTH = 8192;
+// Defaults are used only when the corresponding flag is omitted. Callers can
+// align all three cost-driving values with `finetune <modality> create`.
+const DEFAULT_BATCH_SIZE = 16;
+const DEFAULT_MAX_LENGTH = 8192;
 const DEFAULT_N_EPOCHS = 3;
 
 export default defineCommand({
@@ -61,12 +77,13 @@ export default defineCommand({
     "zh-CN": "估算微调任务的训练费用（按 Token 计费）",
   },
   auth: "console",
-  usageArgs: "--base-model <model> --datasets <ids> [--training-type <type>] [--n-epochs <n>]",
+  usageArgs:
+    "--base-model <model> --datasets <ids> [--training-type <type>] [--n-epochs <n>] [--batch-size <n>] [--max-length <n>]",
   flags: PRICE_FLAGS,
   exampleArgs: [
     "--base-model qwen3-8b --datasets file-ft-xxx",
-    "--base-model qwen3-8b --datasets file-ft-xxx,file-ft-yyy --n-epochs 2",
-    "--base-model qwen3-8b --datasets file-ft-xxx --training-type cpt",
+    "--base-model qwen3-8b --datasets file-ft-xxx,file-ft-yyy --n-epochs 2 --batch-size 32 --max-length 4096",
+    "--base-model qwen3-8b --datasets file-ft-xxx --training-type cpt --batch-size 16 --max-length 16384",
   ],
   notes: [
     {
@@ -81,8 +98,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Hyper-parameters other than --n-epochs are fixed at representative defaults for estimation.",
-      "zh-CN": "除 --n-epochs 外，其他超参数会使用具有代表性的固定默认值进行估算。",
+        "Pass the same --n-epochs, --batch-size and --max-length as the planned create request. Other hyper-parameters use fixed estimation defaults; mixed-data coverage is determined by the server response.",
+      "zh-CN":
+        "请传入与计划创建任务相同的 --n-epochs、--batch-size 和 --max-length。其他超参使用固定估价默认值；混训用量是否已覆盖以服务端回执为准。",
     },
   ],
   async run(ctx) {
@@ -93,7 +111,12 @@ export default defineCommand({
       .map((datasetId) => datasetId.trim())
       .filter(Boolean);
     const trainingType = (flags.trainingType ?? "sft").toLowerCase();
-    const nEpochs = flags.nEpochs ?? DEFAULT_N_EPOCHS;
+    const hyperParams = {
+      nEpochs: flags.nEpochs ?? DEFAULT_N_EPOCHS,
+      batchSize: flags.batchSize ?? DEFAULT_BATCH_SIZE,
+      maxLength: flags.maxLength ?? DEFAULT_MAX_LENGTH,
+    };
+    const nEpochs = hyperParams.nEpochs;
 
     if (!SUPPORTED_TRAINING_TYPES.includes(trainingType)) {
       throw new BailianError(
@@ -112,6 +135,8 @@ export default defineCommand({
         datasets: datasetIds,
         trainingType,
         nEpochs,
+        batchSize: hyperParams.batchSize,
+        maxLength: hyperParams.maxLength,
       };
       ctx.output.result(
         resultData1,
@@ -135,12 +160,8 @@ export default defineCommand({
     // Per-epoch token estimate (min/max range).
     const estimate =
       trainingType === "cpt"
-        ? await estimateCptTokens(ctx.client, model, datasetIds.join(","), nEpochs)
-        : await estimateSftDpoTokens(ctx.client, datasetIds, {
-            nEpochs,
-            batchSize: ESTIMATE_BATCH_SIZE,
-            maxLength: ESTIMATE_MAX_LENGTH,
-          });
+        ? await estimateCptTokens(ctx.client, model, datasetIds.join(","), hyperParams)
+        : await estimateSftDpoTokens(ctx.client, datasetIds, hyperParams);
 
     const minPerEpoch = estimate.estimatedDatasetConsumedTokensMinPerEpoch ?? 0;
     const maxPerEpoch = estimate.estimatedDatasetConsumedTokensMaxPerEpoch ?? 0;
@@ -157,6 +178,11 @@ export default defineCommand({
       model,
       training_type: trainingType,
       n_epochs: nEpochs,
+      hyper_parameters: {
+        n_epochs: hyperParams.nEpochs,
+        batch_size: hyperParams.batchSize,
+        max_length: hyperParams.maxLength,
+      },
       unit_price: unitPrice,
       price_unit: priceInfo.priceUnit ?? "千Token",
       estimated_tokens: { min: minTokens, max: maxTokens },

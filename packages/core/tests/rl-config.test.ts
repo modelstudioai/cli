@@ -235,6 +235,36 @@ describe("resolveTrainingSpec type constraints", () => {
   test("base model is required", () => {
     expect(() => resolveTrainingSpec({})).toThrow(/base model is required/);
   });
+
+  test("RL requires max_prompt_length to be smaller than max_length after merging", () => {
+    const yamlText = `
+model:
+  name: m
+training:
+  hyper_parameters:
+    max_prompt_length: 4096
+    max_length: 4096
+`;
+    expect(() => resolveTrainingSpec({ model: "m" }, yamlText)).toThrow(
+      /max_prompt_length.*must be smaller than max_length/,
+    );
+    expect(() =>
+      resolveTrainingSpec(
+        { model: "m", hp: ["max_prompt_length=8192", "max_length=4096"] },
+        yamlText,
+      ),
+    ).toThrow(/max_prompt_length \(8192\).*max_length \(4096\)/);
+  });
+
+  test("RL accepts a shorter prompt limit and leaves missing length checks to the server", () => {
+    expect(
+      resolveTrainingSpec({
+        model: "m",
+        hp: ["max_prompt_length=4095", "max_length=4096"],
+      }).spec.training?.hyper_parameters,
+    ).toEqual({ max_prompt_length: 4095, max_length: 4096 });
+    expect(() => resolveTrainingSpec({ model: "m", hp: ["max_prompt_length=4096"] })).not.toThrow();
+  });
 });
 
 describe("buildTaskYaml path rewriting", () => {

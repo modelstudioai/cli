@@ -5,6 +5,7 @@ import {
   INSUFFICIENT_SAMPLES_CODE,
   preflightBatchSizeGate,
   preflightDecisionSampleGate,
+  resolveFineTuneHyperParameterDefaultNumber,
   validateFineTuneHyperParameterOverrides,
   type FineTuneParamHyperParam,
 } from "../src/index.ts";
@@ -212,9 +213,55 @@ describe("validateFineTuneHyperParameterOverrides", () => {
     ]);
   });
 
-  test("uses defaultValue before recommend_value for numeric service defaults", () => {
+  test("applies the power-of-two rule only to integer batch sizes in an enabled scope", () => {
+    const integerBatchSchema: FineTuneParamHyperParam[] = [
+      {
+        name: "batch_size",
+        type: "intInputNumber",
+        data_range: ["8", "64"],
+        step: 8,
+        editable: true,
+      },
+    ];
+    expect(
+      validateFineTuneHyperParameterOverrides(
+        integerBatchSchema,
+        { batch_size: 24 },
+        { integerBatchSizePowerOfTwo: true },
+      ),
+    ).toEqual([
+      expect.objectContaining({ code: "not_power_of_two", expected: "a positive power of two" }),
+    ]);
+    expect(
+      validateFineTuneHyperParameterOverrides(
+        integerBatchSchema,
+        { batch_size: 16 },
+        { integerBatchSizePowerOfTwo: true },
+      ),
+    ).toEqual([]);
+    expect(validateFineTuneHyperParameterOverrides(integerBatchSchema, { batch_size: 24 })).toEqual(
+      [],
+    );
+    expect(
+      validateFineTuneHyperParameterOverrides(
+        schema,
+        { batch_size: 40 },
+        { integerBatchSizePowerOfTwo: true },
+      ),
+    ).toEqual([]);
+  });
+
+  test("uses defaultValue before recommend_value and preserves the value source", () => {
+    expect(resolveFineTuneHyperParameterDefaultNumber(schema, "batch_size")).toEqual({
+      value: 32,
+      source: "schema_default",
+    });
+    expect(resolveFineTuneHyperParameterDefaultNumber(schema, "fallback_default")).toEqual({
+      value: 7,
+      source: "schema_recommend",
+    });
     expect(getFineTuneHyperParameterDefaultNumber(schema, "batch_size")).toBe(32);
     expect(getFineTuneHyperParameterDefaultNumber(schema, "fallback_default")).toBe(7);
-    expect(getFineTuneHyperParameterDefaultNumber(schema, "missing")).toBeUndefined();
+    expect(resolveFineTuneHyperParameterDefaultNumber(schema, "missing")).toBeUndefined();
   });
 });
