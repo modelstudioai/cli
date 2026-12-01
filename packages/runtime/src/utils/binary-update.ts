@@ -1,9 +1,11 @@
 import { httpTransport } from "bailian-cli-core";
 import {
+  access,
   chmod,
   copyFile,
   lstat,
   mkdir,
+  mkdtemp,
   readdir,
   readlink,
   rename,
@@ -11,6 +13,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
+import { constants } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
@@ -183,6 +186,50 @@ function sha256(buffer: Buffer): string {
 
 function binaryFileName(): string {
   return process.platform === "win32" ? "bl.exe" : "bl";
+}
+
+/** Cache the matching native CLI for an npm invocation without changing the user's installation. */
+export async function getNativeCliRuntime(
+  targetVersion: string,
+  onDownload: () => void,
+): Promise<string> {
+  if (!isValidUpdateTargetVersion(targetVersion)) throw new Error("Invalid native CLI version.");
+  const version = normalizeBinaryVersion(targetVersion);
+  const installed = join(getBinaryVersionsDir(), version, binaryFileName());
+  if (
+    await access(installed, constants.X_OK).then(
+      () => true,
+      () => false,
+    )
+  )
+    return installed;
+
+  const runtimeDirectory = join(getBinaryShareRoot(), "native-runtime", version);
+  const executable = join(runtimeDirectory, binaryFileName());
+  if (
+    await access(executable, constants.X_OK).then(
+      () => true,
+      () => false,
+    )
+  )
+    return executable;
+  onDownload();
+  const { zipName, innerName, url, expectedSha } = await resolveBinaryDownloadSpec(version);
+  if (!expectedSha) throw new Error("No release checksum available for " + zipName);
+  await mkdir(runtimeDirectory, { recursive: true, mode: 0o700 });
+  const staging = await mkdtemp(join(runtimeDirectory, ".download-"));
+  try {
+    const archive = join(staging, zipName);
+    const buffer = await downloadToFile(url, archive);
+    if (sha256(buffer) !== expectedSha) throw new Error("Checksum mismatch for " + zipName);
+    const binary = join(staging, binaryFileName());
+    await extractZipEntryToFile(archive, binary, innerName);
+    await chmod(binary, 0o700);
+    await rename(binary, executable);
+    return executable;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 }
 
 function aliasFileName(): string {

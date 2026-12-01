@@ -23,6 +23,10 @@ catalog:
   yauzl: ^3.4.0
 
 catalogMode: prefer
+supportedArchitectures:
+  os: [current, darwin, linux]
+  cpu: [current, x64, arm64]
+  libc: [current, glibc]
 overrides:
   vite: "catalog:"
   vitest: "catalog:"

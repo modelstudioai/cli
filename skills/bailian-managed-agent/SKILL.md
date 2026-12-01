@@ -57,16 +57,17 @@ for explicit confirmation before re-running with `--yes`.
 
 ## Directory projects, Workbench, and local versions
 
-| Intent                                  | Command                                                |
-| --------------------------------------- | ------------------------------------------------------ |
-| Create or convert a directory project   | `bl managed-agent project init`                        |
-| Validate and Build directory source     | `bl managed-agent project validate` / `build`          |
-| Publish the current immutable Build     | `bl managed-agent project publish --yes`               |
-| Launch project resource editing         | `bl managed-agent project workbench`                   |
-| Launch one Agent Session Preview        | `bl managed-agent playground --agent <id>`             |
-| Enable/disable project versions         | `bl managed-agent project version enable` / `disable`  |
-| Inspect local version state and history | `bl managed-agent project version status` / `list`     |
-| Preview or restore project source       | `bl managed-agent project version preview` / `restore` |
+| Intent                                             | Command                                                |
+| -------------------------------------------------- | ------------------------------------------------------ |
+| Create or convert a directory project              | `bl managed-agent project init`                        |
+| Validate and Build directory source                | `bl managed-agent project validate` / `build`          |
+| Publish the current immutable Build                | `bl managed-agent project publish --yes`               |
+| Launch project resource editing                    | `bl managed-agent project workbench`                   |
+| Launch one Agent Session Preview                   | `bl managed-agent playground --agent <id>`             |
+| Open the terminal UI for an Agent or cloud Session | `bl managed-agent tui [--agent <id>] [--session <id>]` |
+| Enable/disable project versions                    | `bl managed-agent project version enable` / `disable`  |
+| Inspect local version state and history            | `bl managed-agent project version status` / `list`     |
+| Preview or restore project source                  | `bl managed-agent project version preview` / `restore` |
 
 - Bailian CLI and Workbench use the same `.openagentpack/versions/project` store and enable switch. Git is not required.
 - Directory projects always use Bailian. `project.json` does not declare a Provider; Build supplies the Bailian Provider configuration automatically.

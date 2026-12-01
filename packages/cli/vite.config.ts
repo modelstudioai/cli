@@ -8,6 +8,7 @@ export default defineConfig({
     hookTimeout: 60_000,
   },
   pack: {
+    define: { "process.env.BAILIAN_TUI_NATIVE": "undefined" },
     entry: {
       bailian: "src/main.ts",
     },

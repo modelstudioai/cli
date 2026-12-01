@@ -49,6 +49,7 @@
     "yaml": "catalog:"
   },
   "devDependencies": {
+    "@opentui/core": "0.9.12",
     "@types/node": "catalog:",
     "@typescript/native-preview": "7.0.0-dev.20260328.1",
     "e2e": "workspace:*",

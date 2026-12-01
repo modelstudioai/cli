@@ -109,6 +109,16 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 
 > No Node.js required. The installer automatically installs Bailian Skills.
 
+## Managed Agent terminal UI
+
+Run `bl managed-agent tui` in an interactive terminal on macOS or Linux. Use `--agent <id>` to open a conversation for an Agent, or `--session <id>` to resume a cloud session in the current workspace. Omit both to choose or create an Agent or session in the UI. `--project <path>` sets the working directory for approved Bash commands and defaults to the current directory.
+
+Agents created in the TUI declare local Functions. They can discover Skills in `~/.agents/skills`. The TUI asks before sharing the contents of a `SKILL.md` or executing a Bash command. Bash runs with the current user's permissions.
+
+For an example, put a Skill at `~/.agents/skills/readme-audit/SKILL.md` with `name: readme-audit` and `description: Count lines in the local README` in its frontmatter. In the body, tell the Agent to request local Bash with `wc -l < README.md`. Create an Agent in the TUI and ask it to count the project's README lines with `readme-audit`. Approve sharing the Skill and running the command to get an answer based on the local output.
+
+For source development, run `pnpm install` and then `pnpm bl managed-agent tui --workspace-id <id>`. This command runs OpenTUI using Bun 1.3.14. Use `--base-url <AgentStudio URL>` to test a specific endpoint. The published npm package automatically downloads and verifies the matching official runtime on first use.
+
 ## Quick Start
 
 Once installed, just describe your task to your AI Agent — no need to assemble commands by hand.

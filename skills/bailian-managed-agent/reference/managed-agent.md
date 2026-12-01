@@ -86,6 +86,7 @@ Index: [index.md](index.md)
 | `bl managed-agent state list`                   | No Auth        | List resources tracked in agents state                                       |
 | `bl managed-agent state rm`                     | No Auth        | Remove a resource from state without destroying it remotely                  |
 | `bl managed-agent state show`                   | No Auth        | Show details of a resource in agents state                                   |
+| `bl managed-agent tui`                          | API Key        | Open the terminal UI for Managed Agents                                      |
 | `bl managed-agent validate`                     | No Auth        | Validate an agents.yaml configuration (offline)                              |
 | `bl managed-agent vault create`                 | API Key        | Declare and create one empty Managed Agent Vault through a scoped YAML apply |
 | `bl managed-agent vault credential create`      | API Key        | Append and create one environment-variable Credential in a tracked Vault     |
@@ -2872,6 +2873,45 @@ bl managed-agent state rm --address bailian.agent.assistant --yes
 
 ```bash
 bl managed-agent state show --address bailian.agent.assistant
+```
+
+### `bl managed-agent tui`
+
+| Field              | Value                                                                                           |
+| ------------------ | ----------------------------------------------------------------------------------------------- |
+| **Name**           | `managed-agent tui`                                                                             |
+| **Description**    | Open the terminal UI for Managed Agents                                                         |
+| **Authentication** | API Key                                                                                         |
+| **Usage**          | `bl managed-agent tui [--agent <id>] [--session <id>] [--project <path>] [--workspace-id <id>]` |
+
+#### Flags
+
+| Flag                  | Type   | Required | Description                                                                     |
+| --------------------- | ------ | -------- | ------------------------------------------------------------------------------- |
+| `--agent <id>`        | string | no       | Cloud Agent ID                                                                  |
+| `--session <id>`      | string | no       | Cloud Session ID to resume                                                      |
+| `--project <path>`    | string | no       | Local working directory for approved Bash commands (default: current directory) |
+| `--workspace-id <id>` | string | no       | Bailian workspace ID                                                            |
+| `--api-key <key>`     | string | no       | API key                                                                         |
+| `--base-url <url>`    | string | no       | API base URL                                                                    |
+
+#### Notes
+
+- Requires a macOS or Linux terminal. With no arguments, select or create an Agent or Session.
+- TUI-created Agents declare local Functions. Bash execution and sharing a Skill require approval.
+
+#### Examples
+
+```bash
+bl managed-agent tui
+```
+
+```bash
+bl managed-agent tui --agent agent_123
+```
+
+```bash
+bl managed-agent tui --session sess_123 --project .
 ```
 
 ### `bl managed-agent validate`

@@ -97,6 +97,7 @@ export {
   getBinaryCurrentPath,
   getBinaryShareRoot,
   getBinaryVersionsDir,
+  getNativeCliRuntime,
   isValidUpdateTargetVersion,
   normalizeBinaryVersion,
   performBinaryUpdate,

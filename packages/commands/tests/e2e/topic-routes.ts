@@ -505,6 +505,7 @@ export const MANAGED_AGENT_ROUTES: E2eRouteExports = {
   "managed-agent apply": "managedAgentApply",
   "managed-agent destroy": "managedAgentDestroy",
   "managed-agent playground": "managedAgentPlayground",
+  "managed-agent tui": "managedAgentTui",
   "managed-agent project init": "managedAgentProjectInit",
   "managed-agent project validate": "managedAgentProjectValidate",
   "managed-agent project build": "managedAgentProjectBuild",

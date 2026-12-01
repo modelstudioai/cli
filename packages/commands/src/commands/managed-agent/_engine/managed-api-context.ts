@@ -34,8 +34,8 @@ export function resolveManagedApiBaseUrl(host: ManagedApiHost): string {
   }
 }
 
-/** Delegate the authStage-resolved credential to the SDK in memory only. */
-export function buildManagedApiContext(host: ManagedApiHost) {
+/** Return the connection already resolved by the command's auth middleware. */
+export function resolveManagedApiConnection(host: ManagedApiHost) {
   const credential = host.client.exportApiCredential();
   if (!credential?.token.trim()) {
     throw new BailianError(
@@ -44,14 +44,23 @@ export function buildManagedApiContext(host: ManagedApiHost) {
       "Pass --api-key, set DASHSCOPE_API_KEY, or log in with auth login --api-key <key>. / 请传入 --api-key、设置 DASHSCOPE_API_KEY，或使用 auth login --api-key <key> 登录。",
     );
   }
-  const baseUrl = resolveManagedApiBaseUrl(host);
+  return {
+    apiKey: credential.token,
+    baseUrl: resolveManagedApiBaseUrl(host),
+    workspaceId: host.flags.workspaceId ?? host.settings.workspaceId,
+  };
+}
+
+/** Delegate the authStage-resolved credential to the SDK in memory only. */
+export function buildManagedApiContext(host: ManagedApiHost) {
+  const { apiKey, baseUrl, workspaceId } = resolveManagedApiConnection(host);
   installSdkTransport();
   return createManagedApiContext({
     providers: {
       bailian: {
-        api_key: credential.token,
+        api_key: apiKey,
         base_url: baseUrl,
-        workspace_id: host.flags.workspaceId ?? host.settings.workspaceId,
+        workspace_id: workspaceId,
       },
     },
   });

@@ -54,6 +54,10 @@ export function bunCompileArguments(entry, outfile, target) {
     "--define",
     'process.env.BAILIAN_COMPILED="1"',
     "--define",
+    'process.env.BAILIAN_TUI_NATIVE="' + (target.includes("windows") ? "0" : "1") + '"',
+    "--define",
+    'process.env.OPENTUI_LIBC="glibc"',
+    "--define",
     'process.env.NODE_ENV="production"',
   ];
 }

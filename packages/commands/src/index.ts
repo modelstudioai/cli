@@ -297,6 +297,7 @@ export { default as managedAgentPlan } from "./commands/managed-agent/plan.ts";
 export { default as managedAgentApply } from "./commands/managed-agent/apply.ts";
 export { default as managedAgentDestroy } from "./commands/managed-agent/destroy.ts";
 export { managedAgentPlayground } from "./commands/managed-agent/workbench.ts";
+export { default as managedAgentTui } from "./commands/managed-agent/tui.ts";
 export {
   managedAgentProjectBuild,
   managedAgentProjectInit,
