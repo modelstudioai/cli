@@ -2,7 +2,67 @@ import { afterAll, describe, expect, test } from "vite-plus/test";
 import { mkdirSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
-import { validateDataset, parseDatasetSchemaFlag } from "../src/index.ts";
+import {
+  validateDataset,
+  parseDatasetSchemaFlag,
+  pickValidator,
+  resolveDatasetMaxBytes,
+  resolveDatasetMaxBytesForFile,
+} from "../src/index.ts";
+
+/** Minimal ZIP writer (stored entries only) so tests can build archives yauzl can open. */
+function buildStoredZip(files: Record<string, string>): Buffer {
+  const crcTable = Array.from({ length: 256 }, (_, index) => {
+    let value = index;
+    for (let bit = 0; bit < 8; bit++) {
+      value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    }
+    return value >>> 0;
+  });
+  const crc32 = (data: Buffer): number => {
+    let crc = 0xffffffff;
+    for (const byte of data) crc = crcTable[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+  for (const [name, content] of Object.entries(files)) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const data = Buffer.from(content, "utf8");
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4); // version needed
+    local.writeUInt16LE(0, 8); // method: stored
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    localParts.push(local, nameBuf, data);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4); // version made by
+    central.writeUInt16LE(20, 6); // version needed
+    central.writeUInt16LE(0, 10); // method: stored
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centralParts.push(central, nameBuf);
+    offset += local.length + nameBuf.length + data.length;
+  }
+  const centralDir = Buffer.concat(centralParts);
+  const entryCount = Object.keys(files).length;
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entryCount, 8);
+  eocd.writeUInt16LE(entryCount, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localParts, centralDir, eocd]);
+}
 
 const tmp = join(tmpdir(), `bl-dpo-test-${process.pid}`);
 mkdirSync(tmp, { recursive: true });
@@ -872,5 +932,61 @@ describe("parseDatasetSchemaFlag", () => {
 
   test("unrecognized throws", () => {
     expect(() => parseDatasetSchemaFlag("sft")).toThrow(/Unsupported --schema/);
+  });
+});
+
+describe("dataset size caps (file upload API: fine-tune 300MB, image/video zip 1GB)", () => {
+  test("text-like schemas share 300MB; only image/video get 1GB; auto-detect stays conservative", () => {
+    const textCap = 300 * 1024 * 1024;
+    for (const schema of ["chatml", "dpo", "cpt", "decision", "tts", undefined] as const) {
+      expect(resolveDatasetMaxBytes(schema)).toBe(textCap);
+    }
+    expect(resolveDatasetMaxBytes("image")).toBe(1024 * 1024 * 1024);
+    expect(resolveDatasetMaxBytes("video")).toBe(1024 * 1024 * 1024);
+  });
+
+  test("oversized file reports exact bytes, cap and the --schema-dependent hint", async () => {
+    const p = file("tiny.jsonl", [SFT_OK]);
+    await expect(validateDataset(p, { maxBytes: 10 })).rejects.toThrow(
+      /^File too large: tiny\.jsonl is \d+ bytes \(0\.00MB\), exceeding the 0\.00MB dataset upload cap \(10 bytes\)\.$/,
+    );
+    await expect(validateDataset(p, { maxBytes: 10 })).rejects.toMatchObject({
+      hint: expect.stringContaining("image / video ZIPs 1 GB"),
+    });
+  });
+
+  test("unsupported format names the file so telemetry can point at the culprit", () => {
+    // A dotfile such as `.size-probe` has no extension: extname() returns "".
+    expect(() => pickValidator("/tmp/.size-probe")).toThrow(
+      'Unsupported dataset format "(none)" for ".size-probe". Supported: .jsonl, .zip',
+    );
+  });
+
+  test("zip without --schema is sniffed from its first data.jsonl record", async () => {
+    const textCap = 300 * 1024 * 1024;
+    const gigabyte = 1024 * 1024 * 1024;
+    const imageZip = join(tmp, "sniff-image.zip");
+    writeFileSync(imageZip, buildStoredZip({ "data.jsonl": '{"img_path":"1.png","text":"cat"}' }));
+    const videoZip = join(tmp, "sniff-video.zip");
+    writeFileSync(
+      videoZip,
+      buildStoredZip({ "data.jsonl": '{"first_frame_path":"1.jpg","video_path":"1.mp4"}' }),
+    );
+    const audioZip = join(tmp, "sniff-audio.zip");
+    writeFileSync(
+      audioZip,
+      buildStoredZip({ "data.jsonl": '{"wav_fn":"train/1.wav","text":"hi"}' }),
+    );
+    const brokenZip = join(tmp, "sniff-broken.zip");
+    writeFileSync(brokenZip, "not-a-real-zip");
+
+    expect(await resolveDatasetMaxBytesForFile(undefined, imageZip)).toBe(gigabyte);
+    expect(await resolveDatasetMaxBytesForFile(undefined, videoZip)).toBe(gigabyte);
+    // Audio archives stay at the fine-tune cap even though they are ZIPs.
+    expect(await resolveDatasetMaxBytesForFile(undefined, audioZip)).toBe(textCap);
+    // Unreadable archive → conservative cap; the validator reports the real error.
+    expect(await resolveDatasetMaxBytesForFile(undefined, brokenZip)).toBe(textCap);
+    // An explicit --schema still wins over the content.
+    expect(await resolveDatasetMaxBytesForFile("tts", imageZip)).toBe(textCap);
   });
 });

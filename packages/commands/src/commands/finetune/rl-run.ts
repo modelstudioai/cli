@@ -32,6 +32,12 @@ export default defineCommand({
         "在隔离沙箱内执行。请先用 `finetune runtime prepare` 准备运行时，或传入 --install-runtime。",
     },
     {
+      "en-US":
+        "max_prompt_length must be smaller than max_length so generated responses have room. This is checked after merging YAML and --hp, including during --dry-run.",
+      "zh-CN":
+        "max_prompt_length 必须小于 max_length，为生成回答预留长度。该规则在合并 YAML 与 --hp 后检查，--dry-run 同样生效。",
+    },
+    {
       "en-US": "Timing out with --watch stops waiting only; it does not cancel the cloud job.",
       "zh-CN": "--watch 超时仅停止等待，不会取消云端任务。",
     },

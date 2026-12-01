@@ -153,6 +153,7 @@ export const sftLoraProfile: TrainingProfile = {
     if (modality === "audio") {
       // ZIP validation: structure check + JSONL content via tts schema.
       // The zip validator internally calls jsonlValidator for data.jsonl.
+      // Audio ZIPs share the 300 MB fine-tune upload cap (default maxBytes).
       return validateDataset(filePath, { ...opts, schema: "tts" });
     }
     if (isImage(modality)) {

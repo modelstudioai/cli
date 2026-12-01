@@ -414,7 +414,9 @@ async function invoke(scenario: Scenario, display: Display = { format: "json" })
   return { stdout, stderr, stdoutAtError, thrown, exitCode, client };
 }
 
-function diagnostics(stderr: string): Array<{ debug?: unknown; error: { message: string } }> {
+function diagnostics(
+  stderr: string,
+): Array<{ debug?: unknown; error: { message: string; hint?: string } }> {
   return stderr.trim()
     ? stderr
         .trimEnd()
@@ -515,6 +517,17 @@ for (const scenario of scenarios) {
       expect(calls[0]!.cornerstone.switchAgent).toBe(111);
       expect(diagnostics(result.stderr)).toHaveLength(1);
       expect(diagnostics(result.stderr)[0]!.error.message).toContain("Cannot uniquely resolve");
+      // The hint names the requested ID and the accessible list so the user can
+      // tell "wrong account" from "wrong ID" without re-running with --verbose.
+      const hint = diagnostics(result.stderr)[0]!.error.hint;
+      expect(hint).toContain("Requested workspace: fixture-workspace");
+      const accessible =
+        matches === "none" ? ["fixture-unrelated"] : ["fixture-workspace", "fixture-workspace"];
+      expect(hint).toContain(
+        `matched ${matches === "none" ? 0 : 2} of ${accessible.length} accessible workspace(s)`,
+      );
+      expect(hint).toContain(`: ${accessible.join(", ")}.`);
+      expect(hint).not.toContain("765432");
     },
   );
 

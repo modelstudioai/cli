@@ -87,19 +87,30 @@ export async function uploadDataset(
   const failedUploads = body.data?.failed_uploads;
   if (Array.isArray(failedUploads) && failedUploads.length > 0) {
     const first = failedUploads[0] ?? {};
+    // 服务端 message 原样透传，不翻译；被拒文件数、文件名和错误码放进 hint，
+    // 埋点里的 apiCode 则由 err.api.apiCode 携带。
+    const rejectedLabel = failedUploads.length > 1 ? `${failedUploads.length} files` : "the file";
+    const rejectedFile = first.file_name ?? first.name;
     throw new BailianError(
       first.message ??
         "Upload failed without a service message. / 上传失败，服务端未提供错误消息。",
       ExitCode.GENERAL,
-      undefined,
+      `The server accepted the request but rejected ${rejectedLabel}${rejectedFile ? ` (${rejectedFile})` : ""}. Code: ${first.code ?? "(none)"}. Inspect stored files and quota before retrying. / 服务端已接收请求但拒绝了${failedUploads.length > 1 ? ` ${failedUploads.length} 个文件` : "该文件"}${rejectedFile ? `（${rejectedFile}）` : ""}。错误码：${first.code ?? "(none)"}。请先检查已存储文件与配额后再重试。`,
       {
         api: { httpStatus: 200, apiCode: first.code, requestId: body.request_id },
         rawResponse: JSON.stringify(body),
       },
     );
   }
+  // 没有 failed_uploads 时服务端没给任何原因，把响应的顶层结构写进 message，
+  // 让本地 JSONL / AEM 里的失败能直接看出服务端到底返回了什么形状。
+  const dataKeys =
+    body.data && typeof body.data === "object"
+      ? Object.keys(body.data as Record<string, unknown>).join(";")
+      : "(none)";
+  const bodyKeys = Object.keys(body).join(";");
   throw new BailianError(
-    `Upload response for ${fileName} has no usable file ID. / ${fileName} 的上传响应缺少可用文件 ID。`,
+    `Upload response for ${fileName} has no usable file ID (keys: ${bodyKeys}; data: ${dataKeys}). / ${fileName} 的上传响应缺少可用文件 ID（字段：${bodyKeys}；data：${dataKeys}）。`,
     ExitCode.GENERAL,
     "Success cannot be verified; inspect the file list before retrying. / 无法验证上传成功，请先检查文件列表，再决定是否重试。",
     { api: { httpStatus: 200, requestId: body.request_id }, rawResponse: JSON.stringify(body) },

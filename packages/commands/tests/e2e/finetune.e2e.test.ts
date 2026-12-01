@@ -20,11 +20,43 @@ let lastSchemaQuery: URLSearchParams | null = null;
 
 /** Vision-only dynamic-option base mirroring qwen3.6-plus-base-2026-04-02. */
 const DYNAMIC_OPTION_MODEL = "qwen3.6-plus-base-2026-04-02";
+const INTEGER_BATCH_MODEL = "integer-batch-model";
 
 function parameterSchema(
   inputModel: string,
   hyperParametersRaw: string | null,
 ): Array<Record<string, unknown>> {
+  if (inputModel === INTEGER_BATCH_MODEL) {
+    return [
+      {
+        name: "batch_size",
+        type: "intInputNumber",
+        data_range: ["8", "64"],
+        step: 8,
+        editable: true,
+        defaultValue: "16",
+      },
+      { name: "n_epochs", type: "number", editable: true, defaultValue: "3" },
+      {
+        name: "max_length",
+        type: "intInputNumber",
+        editable: true,
+        defaultValue: "4096",
+      },
+    ];
+  }
+  if (inputModel === "recommend-only-model") {
+    return [
+      { name: "batch_size", type: "number", editable: true, recommend_value: "16" },
+      { name: "n_epochs", type: "number", editable: true, recommend_value: "4" },
+      {
+        name: "max_length",
+        type: "intInputNumber",
+        editable: true,
+        recommend_value: "4096",
+      },
+    ];
+  }
   if (inputModel === DYNAMIC_OPTION_MODEL) {
     // Mirror the platform: dynamic-option models return an empty schema unless
     // hyper_parameters carries a legal option context (modality fixed vision).
@@ -280,6 +312,7 @@ describe("e2e: finetune (schema-gated)", () => {
         training_type: string;
         hyper_parameters: Record<string, unknown>;
       };
+      parameter_sources: Record<string, string>;
     }>(stdout);
     expect(data.action).toBe("finetune.create");
     expect(data.body.model).toBe("qwen3-8b");
@@ -292,6 +325,121 @@ describe("e2e: finetune (schema-gated)", () => {
       n_epochs: 3,
       batch_size: 8,
       max_length: 32768,
+    });
+    expect(data.parameter_sources).toEqual({
+      n_epochs: "schema_default",
+      batch_size: "schema_default",
+      max_length: "schema_default",
+    });
+  });
+
+  test("finetune create dry-run 将推荐值明确标为 schema_recommend", async () => {
+    const { stdout, stderr, exitCode } = await runSchemaCommand([
+      "finetune",
+      "text",
+      "create",
+      "--base-model",
+      "recommend-only-model",
+      "--datasets",
+      "file-aaa",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      body: { hyper_parameters: Record<string, unknown> };
+      parameter_sources: Record<string, string>;
+    }>(stdout);
+    expect(data.body.hyper_parameters).toEqual({
+      n_epochs: 4,
+      batch_size: 16,
+      max_length: 4096,
+    });
+    expect(data.parameter_sources).toEqual({
+      n_epochs: "schema_recommend",
+      batch_size: "schema_recommend",
+      max_length: "schema_recommend",
+    });
+  });
+
+  test("finetune create 对整数批大小 Schema 拒绝非 2 的幂", async () => {
+    const { stderr, exitCode } = await runSchemaCommand([
+      "finetune",
+      "text",
+      "create",
+      "--base-model",
+      INTEGER_BATCH_MODEL,
+      "--datasets",
+      "file-aaa",
+      "--batch-size",
+      "24",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/power of two|2 的幂/);
+  });
+
+  test("finetune create 接受整数批大小 Schema 中的 2 的幂", async () => {
+    const { stdout, stderr, exitCode } = await runSchemaCommand([
+      "finetune",
+      "text",
+      "create",
+      "--base-model",
+      INTEGER_BATCH_MODEL,
+      "--datasets",
+      "file-aaa",
+      "--batch-size",
+      "32",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(parseStdoutJson(stdout)).toMatchObject({
+      body: { hyper_parameters: { batch_size: 32 } },
+      parameter_sources: { batch_size: "user" },
+    });
+  });
+
+  test("finetune price --help 展示与创建对齐的估价超参", async () => {
+    const { stderr, exitCode } = await runCommandHelp(FINETUNE_ROUTES, [
+      "finetune",
+      "price",
+      "--help",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(stderr).toMatch(/--n-epochs/);
+    expect(stderr).toMatch(/--batch-size/);
+    expect(stderr).toMatch(/--max-length/);
+  });
+
+  test("finetune price --dry-run 预览完整估价超参", async () => {
+    const { stdout, stderr, exitCode } = await runSchemaCommand([
+      "finetune",
+      "price",
+      "--base-model",
+      "qwen3-8b",
+      "--datasets",
+      "file-aaa",
+      "--n-epochs",
+      "2",
+      "--batch-size",
+      "32",
+      "--max-length",
+      "4096",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(parseStdoutJson(stdout)).toMatchObject({
+      action: "finetune.price",
+      nEpochs: 2,
+      batchSize: 32,
+      maxLength: 4096,
     });
   });
 

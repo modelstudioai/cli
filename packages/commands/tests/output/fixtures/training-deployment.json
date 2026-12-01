@@ -616,12 +616,12 @@
     ]
   },
   "dataset upload preview": {
-    "stdout": "{\n  \"action\": \"dataset.upload\",\n  \"file\": \"/tmp/output-training-fixture.jsonl\",\n  \"purpose\": \"fine-tune\",\n  \"max_bytes\": 209715200,\n  \"validate\": false,\n  \"schema\": \"auto\"\n}\n",
+    "stdout": "{\n  \"action\": \"dataset.upload\",\n  \"file\": \"/tmp/output-training-fixture.jsonl\",\n  \"purpose\": \"fine-tune\",\n  \"max_bytes\": 314572800,\n  \"validate\": false,\n  \"schema\": \"auto\"\n}\n",
     "data": {
       "action": "dataset.upload",
       "file": "/tmp/output-training-fixture.jsonl",
       "purpose": "fine-tune",
-      "max_bytes": 209715200,
+      "max_bytes": 314572800,
       "validate": false,
       "schema": "auto"
     },
@@ -637,13 +637,15 @@
     "requests": []
   },
   "training price preview": {
-    "stdout": "{\n  \"action\": \"finetune.price\",\n  \"model\": \"qwen-fixture\",\n  \"datasets\": [\n    \"file-fixture\"\n  ],\n  \"trainingType\": \"sft\",\n  \"nEpochs\": 3\n}\n",
+    "stdout": "{\n  \"action\": \"finetune.price\",\n  \"model\": \"qwen-fixture\",\n  \"datasets\": [\n    \"file-fixture\"\n  ],\n  \"trainingType\": \"sft\",\n  \"nEpochs\": 3,\n  \"batchSize\": 16,\n  \"maxLength\": 8192\n}\n",
     "data": {
       "action": "finetune.price",
       "model": "qwen-fixture",
       "datasets": ["file-fixture"],
       "trainingType": "sft",
-      "nEpochs": 3
+      "nEpochs": 3,
+      "batchSize": 16,
+      "maxLength": 8192
     },
     "requests": []
   },
@@ -744,7 +746,7 @@
     "requests": []
   },
   "text training create preview": {
-    "stdout": "{\n  \"action\": \"finetune.create\",\n  \"body\": {\n    \"model\": \"qwen2.5-7b-instruct\",\n    \"training_file_ids\": [\n      \"file-fixture\"\n    ],\n    \"training_type\": \"efficient_sft\",\n    \"hyper_parameters\": {\n      \"batch_size\": 4,\n      \"n_epochs\": 3\n    }\n  }\n}\n",
+    "stdout": "{\n  \"action\": \"finetune.create\",\n  \"body\": {\n    \"model\": \"qwen2.5-7b-instruct\",\n    \"training_file_ids\": [\n      \"file-fixture\"\n    ],\n    \"training_type\": \"efficient_sft\",\n    \"hyper_parameters\": {\n      \"batch_size\": 4,\n      \"n_epochs\": 3\n    }\n  },\n  \"parameter_sources\": {\n    \"batch_size\": \"user\",\n    \"n_epochs\": \"schema_default\"\n  }\n}\n",
     "data": {
       "action": "finetune.create",
       "body": {
@@ -755,6 +757,10 @@
           "batch_size": 4,
           "n_epochs": 3
         }
+      },
+      "parameter_sources": {
+        "batch_size": "user",
+        "n_epochs": "schema_default"
       }
     },
     "requests": [
@@ -766,7 +772,7 @@
     ]
   },
   "audio training create preview": {
-    "stdout": "{\n  \"action\": \"finetune.create\",\n  \"body\": {\n    \"model\": \"cosyvoice-v3.5\",\n    \"training_file_ids\": [\n      \"file-fixture\"\n    ],\n    \"training_type\": \"efficient_sft\",\n    \"hyper_parameters\": {\n      \"lm_max_epoch\": 60,\n      \"lm_step\": 5,\n      \"lm_num\": 3,\n      \"lm_batch_size\": 1000,\n      \"fm_max_epoch\": 100,\n      \"fm_step\": 10,\n      \"fm_num\": 3,\n      \"fm_batch_size\": 2000\n    }\n  }\n}\n",
+    "stdout": "{\n  \"action\": \"finetune.create\",\n  \"body\": {\n    \"model\": \"cosyvoice-v3.5\",\n    \"training_file_ids\": [\n      \"file-fixture\"\n    ],\n    \"training_type\": \"efficient_sft\",\n    \"hyper_parameters\": {\n      \"lm_max_epoch\": 60,\n      \"lm_step\": 5,\n      \"lm_num\": 3,\n      \"lm_batch_size\": 1000,\n      \"fm_max_epoch\": 100,\n      \"fm_step\": 10,\n      \"fm_num\": 3,\n      \"fm_batch_size\": 2000\n    }\n  },\n  \"parameter_sources\": {\n    \"lm_max_epoch\": \"profile_default\",\n    \"lm_step\": \"profile_default\",\n    \"lm_num\": \"profile_default\",\n    \"lm_batch_size\": \"profile_default\",\n    \"fm_max_epoch\": \"profile_default\",\n    \"fm_step\": \"profile_default\",\n    \"fm_num\": \"profile_default\",\n    \"fm_batch_size\": \"profile_default\"\n  }\n}\n",
     "data": {
       "action": "finetune.create",
       "body": {
@@ -783,6 +789,16 @@
           "fm_num": 3,
           "fm_batch_size": 2000
         }
+      },
+      "parameter_sources": {
+        "lm_max_epoch": "profile_default",
+        "lm_step": "profile_default",
+        "lm_num": "profile_default",
+        "lm_batch_size": "profile_default",
+        "fm_max_epoch": "profile_default",
+        "fm_step": "profile_default",
+        "fm_num": "profile_default",
+        "fm_batch_size": "profile_default"
       }
     },
     "requests": [
@@ -794,7 +810,7 @@
     ]
   },
   "image training create preview": {
-    "stdout": "{\n  \"action\": \"finetune.create\",\n  \"body\": {\n    \"model\": \"wan2.7\",\n    \"training_file_ids\": [\n      \"file-fixture\"\n    ],\n    \"training_type\": \"efficient_sft\",\n    \"hyper_parameters\": {\n      \"learning_rate\": \"3e-5\",\n      \"max_steps\": 800,\n      \"eval_steps\": 200,\n      \"max_token_length\": \"1k\",\n      \"gradient_clip\": 0.5,\n      \"weight_decay\": 0.02,\n      \"max_pixels\": \"2k\",\n      \"val_img_size\": \"2k\",\n      \"generation_type\": \"t2i\",\n      \"lora_rank\": 32,\n      \"save_total_limit\": 10,\n      \"split\": 0.9\n    }\n  }\n}\n",
+    "stdout": "{\n  \"action\": \"finetune.create\",\n  \"body\": {\n    \"model\": \"wan2.7\",\n    \"training_file_ids\": [\n      \"file-fixture\"\n    ],\n    \"training_type\": \"efficient_sft\",\n    \"hyper_parameters\": {\n      \"learning_rate\": \"3e-5\",\n      \"max_steps\": 800,\n      \"eval_steps\": 200,\n      \"max_token_length\": \"1k\",\n      \"gradient_clip\": 0.5,\n      \"weight_decay\": 0.02,\n      \"max_pixels\": \"2k\",\n      \"val_img_size\": \"2k\",\n      \"generation_type\": \"t2i\",\n      \"lora_rank\": 32,\n      \"save_total_limit\": 10,\n      \"split\": 0.9\n    }\n  },\n  \"parameter_sources\": {\n    \"learning_rate\": \"profile_default\",\n    \"max_steps\": \"profile_default\",\n    \"eval_steps\": \"profile_default\",\n    \"max_token_length\": \"profile_default\",\n    \"gradient_clip\": \"profile_default\",\n    \"weight_decay\": \"profile_default\",\n    \"max_pixels\": \"profile_default\",\n    \"val_img_size\": \"profile_default\",\n    \"generation_type\": \"profile_default\",\n    \"lora_rank\": \"profile_default\",\n    \"save_total_limit\": \"profile_default\",\n    \"split\": \"profile_default\"\n  }\n}\n",
     "data": {
       "action": "finetune.create",
       "body": {
@@ -815,6 +831,20 @@
           "save_total_limit": 10,
           "split": 0.9
         }
+      },
+      "parameter_sources": {
+        "learning_rate": "profile_default",
+        "max_steps": "profile_default",
+        "eval_steps": "profile_default",
+        "max_token_length": "profile_default",
+        "gradient_clip": "profile_default",
+        "weight_decay": "profile_default",
+        "max_pixels": "profile_default",
+        "val_img_size": "profile_default",
+        "generation_type": "profile_default",
+        "lora_rank": "profile_default",
+        "save_total_limit": "profile_default",
+        "split": "profile_default"
       }
     },
     "requests": [
@@ -826,7 +856,7 @@
     ]
   },
   "video training create preview": {
-    "stdout": "{\n  \"action\": \"finetune.create\",\n  \"body\": {\n    \"model\": \"wan2.6-i2v\",\n    \"training_file_ids\": [\n      \"file-fixture\"\n    ],\n    \"training_type\": \"efficient_sft\",\n    \"hyper_parameters\": {\n      \"n_epochs\": 50,\n      \"learning_rate\": \"2e-5\",\n      \"split\": 0.5,\n      \"max_split_val_dataset_sample\": 5,\n      \"eval_epochs\": 20,\n      \"save_total_limit\": 10,\n      \"lora_rank\": 32,\n      \"lora_alpha\": 32,\n      \"batch_size\": 4,\n      \"max_pixels\": 262144\n    }\n  }\n}\n",
+    "stdout": "{\n  \"action\": \"finetune.create\",\n  \"body\": {\n    \"model\": \"wan2.6-i2v\",\n    \"training_file_ids\": [\n      \"file-fixture\"\n    ],\n    \"training_type\": \"efficient_sft\",\n    \"hyper_parameters\": {\n      \"n_epochs\": 50,\n      \"learning_rate\": \"2e-5\",\n      \"split\": 0.5,\n      \"max_split_val_dataset_sample\": 5,\n      \"eval_epochs\": 20,\n      \"save_total_limit\": 10,\n      \"lora_rank\": 32,\n      \"lora_alpha\": 32,\n      \"batch_size\": 4,\n      \"max_pixels\": 262144\n    }\n  },\n  \"parameter_sources\": {\n    \"n_epochs\": \"profile_default\",\n    \"learning_rate\": \"profile_default\",\n    \"split\": \"profile_default\",\n    \"max_split_val_dataset_sample\": \"profile_default\",\n    \"eval_epochs\": \"profile_default\",\n    \"save_total_limit\": \"profile_default\",\n    \"lora_rank\": \"profile_default\",\n    \"lora_alpha\": \"profile_default\",\n    \"batch_size\": \"user\",\n    \"max_pixels\": \"profile_default\"\n  }\n}\n",
     "data": {
       "action": "finetune.create",
       "body": {
@@ -845,6 +875,18 @@
           "batch_size": 4,
           "max_pixels": 262144
         }
+      },
+      "parameter_sources": {
+        "n_epochs": "profile_default",
+        "learning_rate": "profile_default",
+        "split": "profile_default",
+        "max_split_val_dataset_sample": "profile_default",
+        "eval_epochs": "profile_default",
+        "save_total_limit": "profile_default",
+        "lora_rank": "profile_default",
+        "lora_alpha": "profile_default",
+        "batch_size": "user",
+        "max_pixels": "profile_default"
       }
     },
     "requests": [

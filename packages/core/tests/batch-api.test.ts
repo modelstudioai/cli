@@ -136,6 +136,7 @@ describe("Batch 请求接缝", () => {
     ).rejects.toMatchObject({
       message: "服务原始消息",
       exitCode: 1,
+      hint: expect.stringContaining("Code: ServiceCode"),
       api: { httpStatus: 200, apiCode: "ServiceCode", requestId: "req-one" },
     });
   });
@@ -145,7 +146,11 @@ describe("Batch 请求接缝", () => {
       .mockResolvedValue(Response.json({ request_id: "req-one" }));
     await expect(
       uploadDataset(client(), { filePath: "input.jsonl", fileBlob: new Blob(["test"]) }),
-    ).rejects.toMatchObject({ exitCode: 1, hint: expect.stringMatching(/inspect the file list/) });
+    ).rejects.toMatchObject({
+      exitCode: 1,
+      message: expect.stringContaining("(keys: request_id; data: (none))"),
+      hint: expect.stringMatching(/inspect the file list/),
+    });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
   test.each([400, 404, 429, 500])("Batch HTTP %s 错误原样透传而不换端点重试", async (status) => {

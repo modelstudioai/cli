@@ -220,6 +220,27 @@ describe("e2e: finetune rl/opd offline contracts", () => {
     expect(data.watch).toBe(false);
   });
 
+  test("rl run dry-run rejects prompts that leave no generation length (2)", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
+      "finetune",
+      "rl",
+      "run",
+      "--model",
+      "qwen3.5-9b",
+      "--hp",
+      "max_prompt_length=4096",
+      "--hp",
+      "max_length=4096",
+      "--dry-run",
+      ...DUMMY_KEY,
+      "--output",
+      "json",
+    ]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/max_prompt_length/);
+    expect(stderr).toMatch(/max_length/);
+  });
+
   test("opd run without --yes requires confirmation (7)", async () => {
     const { stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
       "finetune",

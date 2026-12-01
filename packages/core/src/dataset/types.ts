@@ -77,7 +77,9 @@ export interface DatasetUploadResponse {
     failed_uploads?: Array<{
       code?: string;
       message?: string;
+      /** The upload API doc example uses `name`; accept both spellings. */
       file_name?: string;
+      name?: string;
     }>;
   };
 }

@@ -410,6 +410,7 @@ export const FINETUNE_ROUTES: E2eRouteExports = {
   "finetune watch": "finetuneWatch",
   "finetune capability": "finetuneCapability",
   "finetune params": "finetuneParams",
+  "finetune price": "finetunePrice",
   "finetune train-options": "finetuneTrainOptions",
   "finetune preset-datasets": "finetunePresetDatasets",
   "finetune metrics": "finetuneMetrics",

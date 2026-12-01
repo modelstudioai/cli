@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.14.1] - 2026-12-01
+
+### Added
+
+- **Hyper-parameter provenance**: `bl finetune <modality> create` output adds `parameter_sources`, reporting for every hyper-parameter whether it came from the user, the parameter schema default or recommended value, a train option default, or the training profile.
+- **`bl finetune price` cost inputs**: new `--batch-size` and `--max-length` flags align the estimate with the planned create request; the result reports the `hyper_parameters` used for the estimate.
+
+### Changed
+
+- **Dataset upload caps**: fine-tune datasets (text, CPT, decision, TTS) now accept files up to 300 MB (was 200 MB); image and video ZIPs accept up to 1 GB (was 2 GB), matching the official upload rules. Without `--schema`, ZIP archives are inspected from their first `data.jsonl` record so image and video archives get the 1 GB cap automatically; pass `--schema image|video` when detection fails. Applies to `bl dataset upload` and `bl dataset validate`.
+- **`batch_size` power of two**: `bl finetune text create` rejects a `batch_size` that is not a positive power of two when the parameter schema declares an integer input.
+- **RL `max_prompt_length`**: `bl finetune rl run` rejects `max_prompt_length >= max_length` after merging the YAML spec and `--hp`; `--dry-run` runs the same check.
+- **Console workspace hint**: when `--workspace-id` does not match an accessible workspace, the error hint lists the requested ID, the match count and up to 10 accessible workspace IDs.
+
+### Fixed
+
+- **Dataset upload errors**: `bl dataset upload` now reports the rejected file, server code and rejected count when the server returns `failed_uploads`, and lists the response key layout when no file ID is returned. Oversize errors report the exact file size and cap; unsupported formats name the file.
+
 ## [2.14.0] - 2026-11-27
 
 ### Added

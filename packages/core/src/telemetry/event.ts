@@ -14,6 +14,8 @@ export interface TrackingEvent {
   exitCode?: number;
   httpStatus?: number;
   requestId?: string;
+  /** Business error code from the server body (HTTP 200 + error payload cases). */
+  apiCode?: string;
   cliVersion: string;
   commandPrefix: string;
   nodeVersion: string;
@@ -56,7 +58,13 @@ export function createTrackingEvent(opts: {
   command: string;
   durationMs: number;
   success: boolean;
-  error?: { message?: string; exitCode?: number; httpStatus?: number; requestId?: string };
+  error?: {
+    message?: string;
+    exitCode?: number;
+    httpStatus?: number;
+    requestId?: string;
+    apiCode?: string;
+  };
   identity: Identity;
   authMethod?: AuthRequirement;
   params?: Record<string, unknown>;
@@ -102,6 +110,7 @@ export function createTrackingEvent(opts: {
     if (opts.error.exitCode !== undefined) event.exitCode = opts.error.exitCode;
     if (opts.error.httpStatus !== undefined) event.httpStatus = opts.error.httpStatus;
     if (opts.error.requestId) event.requestId = opts.error.requestId;
+    if (opts.error.apiCode) event.apiCode = opts.error.apiCode;
   }
 
   if (opts.params && Object.keys(opts.params).length > 0) {

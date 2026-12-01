@@ -1286,31 +1286,33 @@ bl finetune preset-datasets --base-model qwen3-8b --dry-run
 
 ### `bl finetune price`
 
-| Field              | Value                                                                                               |
-| ------------------ | --------------------------------------------------------------------------------------------------- |
-| **Name**           | `finetune price`                                                                                    |
-| **Description**    | Estimate the training cost for a fine-tune job (token billing)                                      |
-| **Authentication** | Console                                                                                             |
-| **Usage**          | `bl finetune price --base-model <model> --datasets <ids> [--training-type <type>] [--n-epochs <n>]` |
+| Field              | Value                                                                                                                                     |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `finetune price`                                                                                                                          |
+| **Description**    | Estimate the training cost for a fine-tune job (token billing)                                                                            |
+| **Authentication** | Console                                                                                                                                   |
+| **Usage**          | `bl finetune price --base-model <model> --datasets <ids> [--training-type <type>] [--n-epochs <n>] [--batch-size <n>] [--max-length <n>]` |
 
 #### Flags
 
-| Flag                           | Type   | Required | Description                                                        |
-| ------------------------------ | ------ | -------- | ------------------------------------------------------------------ |
-| `--base-model <model>`         | string | yes      | Base model to fine-tune (e.g. qwen3-8b; not the output model name) |
-| `--datasets <ids>`             | string | yes      | Training dataset file IDs, comma-separated (required)              |
-| `--training-type <type>`       | string | no       | Training type: sft \| dpo \| cpt (default: sft)                    |
-| `--n-epochs <n>`               | number | no       | Number of training epochs (default: 3)                             |
-| `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)           |
-| `--console-site <site>`        | string | no       | Console site: domestic, international                              |
-| `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                              |
-| `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                           |
+| Flag                           | Type   | Required | Description                                                                                   |
+| ------------------------------ | ------ | -------- | --------------------------------------------------------------------------------------------- |
+| `--base-model <model>`         | string | yes      | Base model to fine-tune (e.g. qwen3-8b; not the output model name)                            |
+| `--datasets <ids>`             | string | yes      | Training dataset file IDs, comma-separated (required)                                         |
+| `--training-type <type>`       | string | no       | Training type: sft \| dpo \| cpt (default: sft)                                               |
+| `--n-epochs <n>`               | number | no       | Number of training epochs (default: 3)                                                        |
+| `--batch-size <n>`             | number | no       | Batch size used for estimation (default: 16); match the planned create request                |
+| `--max-length <n>`             | number | no       | Maximum sequence length used for estimation (default: 8192); match the planned create request |
+| `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                                      |
+| `--console-site <site>`        | string | no       | Console site: domestic, international                                                         |
+| `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                                                         |
+| `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                                      |
 
 #### Notes
 
 - Estimate only — the server computes token usage from the datasets; final cost is subject to the bill.
 - Covers token billing for sft / dpo / cpt. Training-unit (MTU) billing is not supported by this command.
-- Hyper-parameters other than --n-epochs are fixed at representative defaults for estimation.
+- Pass the same --n-epochs, --batch-size and --max-length as the planned create request. Other hyper-parameters use fixed estimation defaults; mixed-data coverage is determined by the server response.
 
 #### Examples
 
@@ -1319,11 +1321,11 @@ bl finetune price --base-model qwen3-8b --datasets file-ft-xxx
 ```
 
 ```bash
-bl finetune price --base-model qwen3-8b --datasets file-ft-xxx,file-ft-yyy --n-epochs 2
+bl finetune price --base-model qwen3-8b --datasets file-ft-xxx,file-ft-yyy --n-epochs 2 --batch-size 32 --max-length 4096
 ```
 
 ```bash
-bl finetune price --base-model qwen3-8b --datasets file-ft-xxx --training-type cpt
+bl finetune price --base-model qwen3-8b --datasets file-ft-xxx --training-type cpt --batch-size 16 --max-length 16384
 ```
 
 ### `bl finetune rl authorize`
@@ -1582,6 +1584,7 @@ bl finetune rl logs --job-id rl-xxx --offset 0 --lines 100
 #### Notes
 
 - Runs inside an isolated sandbox. Prepare the runtime first with `finetune runtime prepare`, or pass --install-runtime.
+- max_prompt_length must be smaller than max_length so generated responses have room. This is checked after merging YAML and --hp, including during --dry-run.
 - Timing out with --watch stops waiting only; it does not cancel the cloud job.
 
 #### Examples
@@ -1811,7 +1814,7 @@ bl finetune runtime prepare --dry-run
 - --datasets / --validations accept either file-ids (from `dataset upload`) or local paths. Local paths are validated and uploaded first, then their file-ids are submitted — a one-step upload-and-train.
 - Training-type values use the `<method>` / `<method>-lora` convention: sft (full) | sft-lora (LoRA) | dpo (full) | dpo-lora (LoRA) | cpt. These map to the server's training_type at the interface boundary, so the rest of the CLI never sees the raw server strings.
 - Before submitting (non dry-run) the job, the model's training capability is checked via listFoundationModels (no console login required); an unsupported training type fails fast with the list the model actually supports.
-- Before upload, the command queries the selected model and training type's parameter schema. Explicit overrides must satisfy its editability, type, enum, range, and step constraints. The create API requires n_epochs, batch_size and max_length: an omitted one is filled from the schema's default (query it with the finetune params command); every other omitted value uses the platform default.
+- Before upload, the command queries the selected model and training type's parameter schema. Explicit overrides must satisfy its editability, type, enum, range, and step constraints. When the schema declares batch_size as intInputNumber, text creation also requires a positive power of two. The create API requires n_epochs, batch_size and max_length: an omitted one is filled from the schema's default or explicitly marked recommendation; every other omitted value uses the platform default. Dry-run includes parameter_sources so user, schema default, schema recommendation and profile-default values remain distinguishable.
 - Learning rate is forwarded as a string to avoid JSON-number precision loss.
 - Pre-submit gate: if the training dataset's sample count is not greater than batch_size, the job is rejected before upload or quota consumption (the platform would otherwise fail ~10 min in, after data processing).
 - --modality / --reasoning-mode are training options forwarded as hyper_parameters entries, independent of the dataset format fixed by the subcommand. Models with dynamic train options require them to resolve the parameter schema (e.g. a vision-only CPT base needs --modality vision); models without dynamic options reject them. Invalid combinations are rejected by the server and surfaced as-is.

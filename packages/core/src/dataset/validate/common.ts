@@ -6,33 +6,41 @@
  * and we get one place to tune limits if the platform changes them.
  */
 import { existsSync, statSync } from "fs";
-import { extname } from "path";
+import { basename, extname } from "path";
 import { BailianError } from "../../errors/base.ts";
 import { ExitCode } from "../../errors/codes.ts";
 import type { DatasetSchema, ValidationIssue, ValidationStats } from "./types.ts";
 
 /**
- * The platform caps SFT/DPO text dataset uploads at 200MB per file.
- * `bl dataset upload` enforces this client-side so users learn early.
- * CPT uses 300MB (see MAX_CPT_BYTES); API general upload is also 300MB.
+ * Single-file cap for every `purpose=fine-tune` upload (SFT / DPO / CPT /
+ * decision / TTS alike): 300 MB per the file upload API. The 200 MB figure in
+ * the tuning-data guide is the console limit; this CLI uploads via the API.
  */
-export const MAX_DATASET_BYTES = 200 * 1024 * 1024;
+export const MAX_DATASET_BYTES = 300 * 1024 * 1024;
 
 /**
- * CPT text dataset size cap — 300 MB per the platform docs.
- * CPT requires at least 50M tokens; larger files are expected.
+ * Image / video generation training ZIP cap — 1 GB per the file upload API and
+ * the Wan fine-tuning guides. Used by `bl dataset upload` for media schemas and
+ * by the `sft-lora` training profile for image / video validation. (The 2 GB
+ * figure in the tuning-data guide applies to multimodal *evaluation* sets only.)
  */
-export const MAX_CPT_BYTES = 300 * 1024 * 1024;
-
-/** 决策模型训练数据单文件上限，按平台文档为 300MB。 */
-export const MAX_DECISION_DATASET_BYTES = 300 * 1024 * 1024;
+export const MAX_MEDIA_ZIP_BYTES = 1024 * 1024 * 1024;
 
 /**
- * Image / video ZIP size cap — 2 GB per the platform docs. Used by
- * `bl dataset upload` for media schemas and by the `sft-lora` training
- * profile for image / video validation.
+ * Cap for a given record schema. Text-like schemas (chatml / dpo / cpt /
+ * decision / tts) share the fine-tune purpose cap; only image / video ZIPs get
+ * the larger media cap. Shared by `dataset upload` and `dataset validate` so
+ * both commands reject the same files.
  */
-export const MAX_MEDIA_ZIP_BYTES = 2 * 1024 * 1024 * 1024;
+export function resolveDatasetMaxBytes(schema: DatasetSchema | undefined): number {
+  return schema === "image" || schema === "video" ? MAX_MEDIA_ZIP_BYTES : MAX_DATASET_BYTES;
+}
+
+/** Human-readable size with enough precision to never round back to the cap. */
+function formatSizeLabel(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)}GB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)}MB`;
+}
 
 export interface PreflightResult {
   bytes: number;
@@ -56,11 +64,10 @@ export function preflight(filePath: string, maxBytes = MAX_DATASET_BYTES): Prefl
     throw new BailianError(`File is empty: ${filePath}`, ExitCode.USAGE);
   }
   if (stat.size > maxBytes) {
-    const mb = (stat.size / (1024 * 1024)).toFixed(1);
-    const cap = (maxBytes / (1024 * 1024)).toFixed(0);
     throw new BailianError(
-      `File too large: ${mb}MB exceeds the ${cap}MB dataset upload cap.`,
+      `File too large: ${basename(filePath)} is ${stat.size} bytes (${formatSizeLabel(stat.size)}), exceeding the ${formatSizeLabel(maxBytes)} dataset upload cap (${maxBytes} bytes).`,
       ExitCode.USAGE,
+      "Caps follow --schema or, for ZIPs without --schema, the detected content: text / CPT / decision / TTS files 300 MB, image / video ZIPs 1 GB. Split the file; if an image/video ZIP was not detected, pass --schema image|video. / 上限随 --schema 而定，未传 --schema 的 ZIP 按识别内容判定：文本 / CPT / decision / TTS 为 300 MB，图像 / 视频 ZIP 为 1 GB。请拆分文件；若图像 / 视频 ZIP 未被识别，请补传 --schema image|video。",
     );
   }
   return {
