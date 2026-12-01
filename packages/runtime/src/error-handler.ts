@@ -74,7 +74,7 @@ export function consoleRecoveryHint(
   localize: Localize = english,
 ): string {
   if (aliyun) return aliyunRecoveryHint(commandPrefix, configName, localize);
-  return `Run \`${recoveryCommand(commandPrefix, "auth login --console", configName)}\` to sign in or refresh your console session.`;
+  return `Run \`${recoveryCommand(commandPrefix, "auth login --oauth", configName)}\` to sign in or refresh your console session.`;
 }
 
 /** Native DashScope code for free-tier-only exhaustion (not TPS/TPM insufficient_quota). */
@@ -153,10 +153,17 @@ export function errorHint(
               "zh-CN": "请使用管理此配置的 CLI 重新登录阿里云。",
             });
       case "missing-api-key":
-        hint = `Set DASHSCOPE_API_KEY, pass --api-key, or run \`${recoveryCommand(commandPrefix, "auth login", configName)}\`.`;
-        break;
+        // OAuth does not provision inference keys; prefer explicit API key setup.
+        return [
+          `Set DASHSCOPE_API_KEY, pass --api-key, or run \`${recoveryCommand(commandPrefix, "auth login --api-key <your-key>", configName)}\`.`,
+          recoveryCommand(commandPrefix, "auth status", configName),
+          localize({
+            "en-US": `Get API Key: ${API_KEY_PAGE}`,
+            "zh-CN": `获取 API Key：${API_KEY_PAGE}`,
+          }),
+        ].join("\n");
       case "missing-console-token":
-        return `Run \`${recoveryCommand(commandPrefix, "auth login --console", configName)}\`.`;
+        return `Run \`${recoveryCommand(commandPrefix, "auth login --oauth", configName)}\`.`;
       case "expired-console-session":
         return consoleRecoveryHint(commandPrefix, configName);
       case "missing-openapi-pair":
@@ -204,7 +211,9 @@ export function errorHint(
   if (
     hint &&
     [
+      "auth login --oauth",
       "auth login --console",
+      "auth login --api-key",
       "auth login --open-api",
       "--access-key-id",
       "ALIBABA_CLOUD_ACCESS_KEY_",

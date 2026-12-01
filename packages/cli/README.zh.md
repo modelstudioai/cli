@@ -190,7 +190,7 @@ bl text chat --batch --model qwen-plus --message "你好" --timeout 3600
 
 ## 认证方式
 
-### 阿里云 OAuth
+### 阿里云 OAuth（推荐）
 
 `bl auth login --oauth` 使用授权码与 PKCE 获取 OAuth 凭据，再置换 STS；STS 同时用于获取百炼 Console token 和签名调用 OpenAPI。`--console-site <domestic|international>` 选择站点（缺省 `domestic`）。正式 IAM 应用 ID 与授权/换票端点已按站点内置，线上首次登录无需任何端点参数：
 
@@ -225,7 +225,7 @@ BAILIAN_PRE=1 bl auth status
 
 阿里云 OAuth 凭据以**明文**存放在配置目录下独立的 `oauth/<session_ref>.json` 中，不写入主配置。文件采用原子写入；Unix 上目录和文件分别为 `0700` 和 `0600`，Windows 要求私有 ACL。不使用钥匙串或系统凭据服务，请勿共享或备份到不受保护的位置。旧加密会话不迁移，需要重新登录。Console 与 OpenAPI 共享 OAuth/STS 续期。`auth status` 仅展示当前配置，不在线验证或刷新；完整 `auth logout` 或 `auth logout --aliyun` 会撤销 RT，部分 `--console`/`--open-api` 退出仅停用对应域。OAuth 登录保留已有模型 API Key，不创建推理密钥、不初始化工作空间、不改 hosts/代理，也不自动开通付费服务。
 
-### 控制台浏览器登录（推荐）
+### 控制台浏览器登录（兼容）
 
 控制台能力命令（模型列表、应用列表、工作空间、用量查询、限流提额、控制台直调）可使用此浏览器登录或上面的阿里云 OAuth。非预发环境下，浏览器登录可按需创建普通 API Key。Token Plan 等订阅计划推理不能使用 `--console`，请使用下面的 API Key 登录方式。
 
@@ -285,13 +285,19 @@ bl auth login --api-key <API_KEY>
 
 ### 阿里云 OpenAPI AK/SK
 
-Token Plan 的席位与成员管理及控制台换票需要 OpenAPI 凭据，可使用阿里云 AccessKey/STS 或阿里云 OAuth 会话。线上可运行配置引导，或前往 [RAM 控制台](https://ram.console.aliyun.com/manage/ak) 获取 AccessKey。预发不提供浏览器引导，请显式提供预发 AccessKey 或使用阿里云 OAuth。
+Token Plan 的席位与成员管理及控制台换票需要 OpenAPI 凭据，可使用阿里云 AccessKey/STS 或阿里云 OAuth 会话。线上可运行配置引导（`bl auth login --open-api`），打开控制台引导页（[中国站](https://bailian.console.aliyun.com/aksk-guide) / [国际站](https://modelstudio.console.alibabacloud.com/aksk-guide)），或前往 [RAM 控制台](https://ram.console.aliyun.com/manage/ak) 获取 AccessKey。预发不提供浏览器引导，请显式提供预发 AccessKey 或使用阿里云 OAuth。无人值守的管控场景可通过环境变量注入 `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET`（或 `ALIBABA_CLOUD_*`）；本机无浏览器时的交互式 OAuth 使用 `bl auth login --oauth --no-browser`，在其它设备授权后粘回完整回调 URL。
 
 > 建议：创建 RAM 子账号并授予最小权限，避免使用主账号 AK/SK。
 
 ```bash
-# 打开引导页（按照引导完成操作后，回到命令行粘贴 AccessKey）
+# 打开引导页（会打印引导地址与可粘贴的后续配置命令）
 bl auth login --open-api
+
+# 只打印引导地址与后续命令，不自动打开浏览器
+bl auth login --open-api --no-browser
+
+# 国际站引导页
+bl auth login --open-api --console-site international --no-browser
 
 # 若已有 AccessKey，直接配置
 bl auth login --open-api --access-key-id LTAI5t... --access-key-secret ...
@@ -335,12 +341,13 @@ bl update
 
 Memory 用户文档：[能力矩阵](https://github.com/modelstudioai/cli/blob/main/docs/memory/cli-matrix.md) · [命令指南](https://github.com/modelstudioai/cli/blob/main/docs/memory/memory-cli-guide.md)。
 
-| 资源                    | 地址                                                                                                |
-| :---------------------- | :-------------------------------------------------------------------------------------------------- |
-| 阿里云百炼 CLI 官方主页 | https://bailian.console.aliyun.com/cli?spm=a2ty07.github                                            |
-| DashScope API 文档      | https://help.aliyun.com/zh/model-studio/                                                            |
-| 通义千问模型列表        | https://help.aliyun.com/zh/model-studio/getting-started/models                                      |
-| 阿里云百炼控制台        | https://bailian.console.aliyun.com/?spm=a2ty07.github                                               |
-| 获取 API Key            | https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key                   |
-| 获取 Token Plan API Key | https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview |
-| 获取 AccessKey          | https://ram.console.aliyun.com/manage/ak                                                            |
+| 资源                       | 地址                                                                                                |
+| :------------------------- | :-------------------------------------------------------------------------------------------------- |
+| 阿里云百炼 CLI 官方主页    | https://bailian.console.aliyun.com/cli?spm=a2ty07.github                                            |
+| DashScope API 文档         | https://help.aliyun.com/zh/model-studio/                                                            |
+| 通义千问模型列表           | https://help.aliyun.com/zh/model-studio/getting-started/models                                      |
+| 阿里云百炼控制台           | https://bailian.console.aliyun.com/?spm=a2ty07.github                                               |
+| 获取 API Key               | https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key                   |
+| 获取 Token Plan API Key    | https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview |
+| 获取 AccessKey（配置引导） | https://bailian.console.aliyun.com/aksk-guide                                                       |
+| 获取 AccessKey（RAM）      | https://ram.console.aliyun.com/manage/ak                                                            |

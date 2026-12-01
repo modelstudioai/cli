@@ -140,6 +140,8 @@ describe("e2e: auth", () => {
     expect(stderr).toContain("--no-browser");
     expect(stderr).toContain("--token-stdin");
     expect(stderr).toContain("--console-region");
+    expect(stderr).toContain("bl auth login --oauth\n");
+    expect(stderr).not.toContain("bl auth login --oauth --console-site domestic");
     expect(stderr).toContain("bl auth login --console\n");
     expect(stderr).not.toContain("bl auth login --console --console-site domestic");
   });

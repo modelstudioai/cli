@@ -7,6 +7,7 @@ import {
   type LocalizedText,
   type Settings,
 } from "bailian-cli-core";
+import { runAliyunOAuthLogin } from "./aliyun.ts";
 import { runConsoleLogin, resolveConsoleOrigin } from "./login-console.ts";
 
 /** Read-only auth snapshot the config UI account widget renders. bl stores no
@@ -15,6 +16,8 @@ import { runConsoleLogin, resolveConsoleOrigin } from "./login-console.ts";
 export interface AuthUiStatus {
   authenticated: boolean;
   methods: { apiKey: boolean; console: boolean; openapi: boolean };
+  /** Model API key state, shown separately from console / OAuth login. */
+  modelApiKey: { configured: boolean; masked?: string };
   primary: "console" | "apiKey" | "openapi" | null;
   environment?: "pre";
   region?: string;
@@ -30,7 +33,9 @@ export interface AuthUiStatus {
  */
 export interface AuthUiBridge {
   status(): AuthUiStatus;
-  /** Start browser-based console login (fire-and-forget; UI polls status). */
+  /** Start Aliyun OAuth login (fire-and-forget; UI polls status). */
+  startOAuthLogin(): void;
+  /** Start console browser login (compatible fallback; UI polls status). */
   startConsoleLogin(): void;
   /** Log out of the bound profile; pre-release leaves model credentials intact. */
   logout(): Promise<boolean>;
@@ -41,13 +46,23 @@ export function makeAuthUiBridge(ctx: {
   identity: Identity;
   settings: Settings;
   authStore: AuthStore;
-  output: Pick<CommandOutput, "info" | "warning" | "debug">;
+  output: Pick<CommandOutput, "info" | "warning" | "debug" | "result">;
   localize?: (text: LocalizedText) => string;
 }): AuthUiBridge {
   const { identity, settings, authStore, localize, output } = ctx;
   const pre = settings.preControlPlane !== undefined;
-  const warnLoginFailure = (error: unknown) => {
+  const warnLoginFailure = (kind: "oauth" | "console", error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
+    if (kind === "oauth") {
+      output.warning({
+        message: {
+          "en-US": `OAuth login failed: ${message}. Try console browser login (compatible) or auth login --api-key.`,
+          "zh-CN": `OAuth 登录失败：${message}。可改用控制台浏览器登录（兼容）或 auth login --api-key。`,
+        },
+        code: "OAUTH_LOGIN_FAILED",
+      });
+      return;
+    }
     output.warning({
       message: {
         "en-US": `Console login failed: ${message}`,
@@ -78,6 +93,10 @@ export function makeAuthUiBridge(ctx: {
       return {
         authenticated: methods.apiKey || methods.console || methods.openapi,
         methods,
+        modelApiKey: {
+          configured: methods.apiKey,
+          ...(a.apiKey ? { masked: maskToken(a.apiKey.token) } : {}),
+        },
         primary,
         ...(pre ? { environment: "pre" as const } : {}),
         region:
@@ -89,6 +108,22 @@ export function makeAuthUiBridge(ctx: {
         masked,
       };
     },
+    startOAuthLogin() {
+      // Keep launch Profile and environment bound for the entire callback. The UI only polls for completion.
+      try {
+        void runAliyunOAuthLogin({
+          identity,
+          settings,
+          authStore,
+          localize,
+          output,
+        }).catch((error) => warnLoginFailure("oauth", error));
+      } catch (error) {
+        // Endpoint preflight failures are synchronous; never tell the UI login was started.
+        warnLoginFailure("oauth", error);
+        throw error;
+      }
+    },
     startConsoleLogin() {
       const origin = pre ? undefined : resolveConsoleOrigin(authStore.describe().console?.site);
       // Keep launch Profile and environment bound for the entire callback. The UI only polls for completion.
@@ -99,10 +134,10 @@ export function makeAuthUiBridge(ctx: {
           {
             needApiKey: !pre && !authStore.stored().apiKey,
           },
-        ).catch(warnLoginFailure);
+        ).catch((error) => warnLoginFailure("console", error));
       } catch (error) {
         // Endpoint preflight failures are synchronous; never tell the UI login was started.
-        warnLoginFailure(error);
+        warnLoginFailure("console", error);
         throw error;
       }
     },

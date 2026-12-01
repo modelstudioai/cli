@@ -160,7 +160,7 @@ Available on OpenAPI-domain commands (AK/SK auth); also listed per command below
 
 ## Notes
 
-- Console commands (`app list`, `usage free`, `console call`) require `bl auth login --console`.
+- Console commands (`app list`, `usage free`, `console call`) need console credentials: preferred `bl auth login --oauth`; compatible `bl auth login --console`.
 - Most API commands use `DASHSCOPE_API_KEY` or `bl auth login --api-key`.
 - Token Plan commands use OpenAPI AK/SK via `bl auth login --open-api` or `ALIBABA_CLOUD_ACCESS_KEY_ID` / `ALIBABA_CLOUD_ACCESS_KEY_SECRET`.
 - Default output: **text** unless explicitly set to `json` with `--output`, `DASHSCOPE_OUTPUT`, or config.

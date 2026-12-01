@@ -70,6 +70,7 @@ export default defineCommand({
     const environmentLine = pre
       ? localize({ "en-US": "Control plane: pre-release", "zh-CN": "控制面：预发" })
       : undefined;
+    const oauthLogin = formatCommand(identity, "auth login --oauth");
     const apiKeyLogin = formatCommand(identity, "auth login --api-key <key>");
     const consoleLogin = formatCommand(identity, "auth login --console");
     const openApiGuide = formatCommand(identity, "auth login --open-api");
@@ -83,8 +84,8 @@ export default defineCommand({
                 "zh-CN": `模型命令使用独立凭证。要配置模型 API Key，请运行 ${apiKeyLogin}`,
               }
             : {
-                "en-US": `No model API key is configured. Model commands need: ${consoleLogin}, or ${apiKeyLogin}`,
-                "zh-CN": `尚未配置模型 API Key。模型命令需要：${consoleLogin}，或 ${apiKeyLogin}`,
+                "en-US": `No model API key is configured. Recommended: ${apiKeyLogin}. OAuth (${oauthLogin}) does not create a model API key.`,
+                "zh-CN": `尚未配置模型 API Key。推荐：${apiKeyLogin}。OAuth（${oauthLogin}）不会创建推理 Key。`,
               },
         );
     const openApiHint = openapi
@@ -110,8 +111,9 @@ export default defineCommand({
         config_file: configFile,
         message: "Not authenticated.",
         hint: [
+          `Aliyun OAuth:       ${oauthLogin} (recommended)`,
           `API key (model):   ${apiKeyLogin} or DASHSCOPE_API_KEY`,
-          `Console gateway:   ${consoleLogin}`,
+          `Console gateway:   ${consoleLogin} (compatible)`,
           `OpenAPI (AK/SK):   ${pre ? openApiLogin : `${openApiGuide} (browser guide; or paste --access-key-id / --access-key-secret)`}`,
           `Get API Key: ${API_KEY_PAGE}`,
         ].join("\n"),
@@ -166,7 +168,7 @@ export default defineCommand({
       );
     } else {
       lines.push(
-        `  Console gateway:  not configured (run ${formatCommand(identity, "auth login --console")})`,
+        `  Console gateway:  not configured (recommended: ${oauthLogin}; compatible: ${consoleLogin})`,
       );
     }
     if (openapi) {

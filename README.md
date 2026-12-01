@@ -191,7 +191,7 @@ Synchronous Batch Chat is non-streaming; explicit realtime/international/Token P
 
 ## Authentication
 
-### Aliyun OAuth
+### Aliyun OAuth (Recommended)
 
 `bl auth login --oauth` uses authorization code + PKCE, exchanges OAuth credentials for STS, and uses STS to obtain the Bailian Console token and sign OpenAPI requests. `--console-site <domestic|international>` selects the site (default `domestic`). The official IAM application ID and the authorization/token endpoints are built in for both sites, so a first online login needs no endpoint flags:
 
@@ -226,7 +226,7 @@ Supported OAuth and OpenAPI routes are selected automatically. Confirm the pre-r
 
 Aliyun OAuth credentials are stored as **plaintext** in a separate `oauth/<session_ref>.json` file under the CLI config directory, not in the main config. Writes are atomic; the cache directory and files use `0700` and `0600` on Unix, and Windows requires private ACLs. No Keychain or system credential service is used. Keep this directory private and out of shared backups. Sign in again if you used the previous encrypted format; it is not migrated. OAuth refresh and STS renewal are shared across Console and OpenAPI calls. `auth status` only describes configured credentials; it does not validate or refresh them. Full `auth logout` or `auth logout --aliyun` revokes the RT; partial `--console`/`--open-api` logout disables only that domain. OAuth login preserves existing API keys and does not provision inference keys, initialize workspaces, modify hosts/proxies, or activate paid services.
 
-### Console Browser Login (Recommended)
+### Console Browser Login (Compatible)
 
 Console capability commands (model list, flow-agent list, workspace, usage queries, rate-limit increases, direct console calls) can use this browser login or Aliyun OAuth above. Browser login can create an ordinary API key when needed outside pre-release. Token Plan and other subscription plans cannot use `--console` for inference; use the API Key login below.
 
@@ -286,13 +286,19 @@ Get an ordinary key from the [DashScope Console](https://bailian.console.aliyun.
 
 ### Alibaba Cloud OpenAPI AK/SK
 
-Token Plan seat and member management and Console token refresh require OpenAPI credentials: Alibaba Cloud AccessKey/STS credentials or an Aliyun OAuth session. Online, run the AccessKey setup guide or get keys from the [RAM Console](https://ram.console.aliyun.com/manage/ak). The browser guide is not available in pre-release; use explicit pre-release AccessKey credentials or Aliyun OAuth instead.
+Token Plan seat and member management and Console token refresh require OpenAPI credentials: Alibaba Cloud AccessKey/STS credentials or an Aliyun OAuth session. Online, run the AccessKey setup guide (`bl auth login --open-api`), open the console guide pages ([China](https://bailian.console.aliyun.com/aksk-guide) / [International](https://modelstudio.console.alibabacloud.com/aksk-guide)), or get keys from the [RAM Console](https://ram.console.aliyun.com/manage/ak). The browser guide is not available in pre-release; use explicit pre-release AccessKey credentials or Aliyun OAuth instead. For unattended control-plane use without a browser, inject `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET` (or `ALIBABA_CLOUD_*`); for interactive OAuth on a headless host, use `bl auth login --oauth --no-browser` and paste the full callback URL from another device.
 
 > Recommended: create a RAM sub-account with minimum privileges instead of using the root account's AK/SK.
 
 ```bash
-# Open the setup guide (when finished, paste your AccessKey back in the terminal)
+# Open the setup guide (prints the guide URL and a paste-ready follow-up command)
 bl auth login --open-api
+
+# Print the guide URL and follow-up command without opening a browser
+bl auth login --open-api --no-browser
+
+# International guide page
+bl auth login --open-api --console-site international --no-browser
 
 # If you already have an AccessKey, configure it directly
 bl auth login --open-api --access-key-id LTAI5t... --access-key-secret ...
@@ -344,4 +350,5 @@ Memory documentation (Chinese): [capability matrix](https://github.com/modelstud
 | Aliyun Model Studio Console  | https://bailian.console.aliyun.com/?spm=a2ty07.github                                               |
 | Get API Key                  | https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key                   |
 | Get Token Plan API Key       | https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview |
-| Get AccessKey                | https://ram.console.aliyun.com/manage/ak                                                            |
+| Get AccessKey (setup guide)  | https://bailian.console.aliyun.com/aksk-guide                                                       |
+| Get AccessKey (RAM)          | https://ram.console.aliyun.com/manage/ak                                                            |

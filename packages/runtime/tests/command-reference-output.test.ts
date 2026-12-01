@@ -48,7 +48,7 @@ test.each(["text", "json"] as const)(
     const result = render(error, format);
     expect(result.exitCode).toBe(ExitCode.AUTH);
     const hint = format === "json" ? JSON.parse(result.stderr).error.hint : result.stderr;
-    expect(hint).toContain("Run `aliyun bl auth login --console`.");
+    expect(hint).toContain("Run `aliyun bl auth login --oauth`.");
     expect(hint).not.toContain("auth status");
     expect(hint).not.toContain("--api-key");
     if (format === "json") expect(result.stderr.trim().split("\n")).toHaveLength(1);
@@ -122,7 +122,8 @@ test.each(["bl", "aliyun bl"])(
       return JSON.parse(stderr).error.hint as string;
     });
     expect(hints).toHaveLength(5);
-    expect(hints[0]).toContain(`or run \`${commandPrefix} auth login\`.`);
+    expect(hints[0]).toContain(`or run \`${commandPrefix} auth login --api-key <your-key>\`.`);
+    expect(hints[0]).not.toContain("auth login --oauth");
     expect(hints[0]).toContain(`${commandPrefix} auth status`);
     expect(hints[0]).toContain("Get API Key:");
     expect(hints[1]).toContain(
@@ -270,7 +271,7 @@ test("Console errors carry complete hints before ordinary business wrapping", as
         }
         expect(failure).toBeDefined();
         expect(failure!.hint).toBe(
-          "Run `aliyun bl auth login --console` to sign in or refresh your console session.",
+          "Run `aliyun bl auth login --oauth` to sign in or refresh your console session.",
         );
         const wrapped = new BailianError(
           failure!.message,
@@ -280,7 +281,7 @@ test("Console errors carry complete hints before ordinary business wrapping", as
         );
         const result = render(wrapped, "json");
         const hint = JSON.parse(result.stderr).error.hint;
-        expect(hint).toContain("aliyun bl auth login --console");
+        expect(hint).toContain("aliyun bl auth login --oauth");
         expect(hint).toContain("Partial result retained.");
         expect(hint).not.toContain("auth status");
         expect(JSON.stringify(wrapped)).not.toContain("{{commandPrefix}}");

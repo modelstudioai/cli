@@ -417,6 +417,7 @@ export function createConfigUiServer(
             : {
                 authenticated: false,
                 methods: { apiKey: false, console: false, openapi: false },
+                modelApiKey: { configured: false },
                 primary: null,
               },
         );
@@ -429,8 +430,11 @@ export function createConfigUiServer(
           return;
         }
         try {
-          authBridge.startConsoleLogin();
-          sendJson(res, 200, { started: true });
+          const body = JSON.parse((await readBody(req)) || "{}") as { method?: string };
+          const loginMethod = body.method === "console" ? "console" : "oauth";
+          if (loginMethod === "console") authBridge.startConsoleLogin();
+          else authBridge.startOAuthLogin();
+          sendJson(res, 200, { started: true, method: loginMethod });
         } catch (err) {
           sendJson(res, 400, { error: errMessage(err) });
         }
@@ -722,7 +726,7 @@ export default defineCommand({
           "GET /api/agent     -> one agent's config detail (secrets masked)",
           "POST /api/agent/open -> open one agent's config file with the OS default app",
           "GET /api/auth/status -> current auth state",
-          "POST /api/auth/login -> start console login (opens browser)",
+          "POST /api/auth/login -> start Aliyun OAuth login (opens browser)",
           "POST /api/auth/logout -> clear all stored credentials",
           "GET /api/assets   -> list generated assets",
           "GET /api/asset/file -> stream one asset file",
