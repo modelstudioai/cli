@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -102,6 +102,8 @@ describe("e2e: embedding create", () => {
     expect(stderr).toMatch(/Embedding dimensions|向量维度/);
     expect(stderr).toMatch(/text-embedding-v4/);
     expect(stderr).toMatch(/qwen3-vl-embedding/);
+    expect(stderr).toMatch(/tongyi-embedding-vision-plus/);
+    expect(stderr).toMatch(/Beijing-only|仅北京/);
   });
 
   test("missing inputs → 2", async () => {
@@ -145,7 +147,7 @@ describe("e2e: embedding create", () => {
     expect(stderr).toMatch(/does not accept|--image/);
   });
 
-  test("unknown model → 2", async () => {
+  test("unknown model → 2 and lists supported IDs", async () => {
     const { stderr, exitCode } = await runCommandInProcess(
       EMBEDDING_ROUTES,
       ["embedding", "create", "--model", "no-such-embed", "--text", "a", "--dry-run", "--quiet"],
@@ -153,9 +155,11 @@ describe("e2e: embedding create", () => {
     );
     expect(exitCode).toBe(2);
     expect(stderr).toMatch(/Unknown embedding model|未知向量模型/);
+    expect(stderr).toMatch(/text-embedding-v4/);
+    expect(stderr).toMatch(/qwen3-vl-embedding/);
   });
 
-  test("fuse on text model → 2; fuse=false preserved for qwen3", async () => {
+  test("fuse on text model → 2; fuse=false preserved for qwen3; always models omit enable_fusion", async () => {
     const rejected = await runCommandInProcess(
       EMBEDDING_ROUTES,
       ["embedding", "create", "--text", "a", "--fuse", "true", "--dry-run", "--quiet"],
@@ -186,6 +190,69 @@ describe("e2e: embedding create", () => {
       request?: { parameters?: { enable_fusion?: boolean } };
     }>(ok.stdout);
     expect(data.request?.parameters?.enable_fusion).toBe(false);
+
+    const alwaysFuse = await runCommandInProcess(
+      EMBEDDING_ROUTES,
+      [
+        "embedding",
+        "create",
+        "--model",
+        "qwen2.5-vl-embedding",
+        "--text",
+        "a",
+        "--fuse",
+        "true",
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e-placeholder" }),
+    );
+    expect(alwaysFuse.exitCode, alwaysFuse.stderr).toBe(0);
+    const alwaysData = parseStdoutJson<{
+      request?: { parameters?: { enable_fusion?: boolean } };
+    }>(alwaysFuse.stdout);
+    expect(alwaysData.request?.parameters?.enable_fusion).toBeUndefined();
+  });
+
+  test("preserves --text whitespace; dry-run validates missing local images", async () => {
+    const spaced = await runCommandInProcess(
+      EMBEDDING_ROUTES,
+      ["embedding", "create", "--text", "  hello  ", "--dry-run", "--output", "json"],
+      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e-placeholder" }),
+    );
+    expect(spaced.exitCode, spaced.stderr).toBe(0);
+    expect(
+      parseStdoutJson<{ request?: { input?: string[] } }>(spaced.stdout).request?.input,
+    ).toEqual(["  hello  "]);
+
+    const missing = await runCommandInProcess(
+      EMBEDDING_ROUTES,
+      [
+        "embedding",
+        "create",
+        "--model",
+        "qwen3-vl-embedding",
+        "--image",
+        join(isolatedDirectory, "nope.png"),
+        "--dry-run",
+        "--quiet",
+      ],
+      isolatedEnv(),
+    );
+    expect(missing.exitCode).toBe(2);
+    expect(missing.stderr).toMatch(/not found|找不到/);
+  });
+
+  test("tongyi snapshot input caps reject oversized batches", async () => {
+    const args = ["embedding", "create", "--model", "tongyi-embedding-vision-plus-2026-03-06"];
+    for (let index = 0; index < 21; index += 1) {
+      args.push("--text", `t${index}`);
+    }
+    args.push("--dry-run", "--quiet");
+    const { stderr, exitCode } = await runCommandInProcess(EMBEDDING_ROUTES, args, isolatedEnv());
+    expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/at most 20|最多接受 20/);
   });
 
   test("dry-run text uses dimensions; multimodal uses dimension", async () => {
@@ -427,20 +494,29 @@ describe("e2e: embedding create", () => {
     expect(stderr).toMatch(/boom-embedding/);
   });
 
-  test("--out writes full response without saved; text summarizes", async () => {
-    const { origin } = await startServer((_request, response) => {
+  test("--out writes full response; JSON stdout is summary-only", async () => {
+    let callCount = 0;
+    const { origin, requests } = await startServer((_request, response) => {
+      callCount += 1;
       response.writeHead(200, { "Content-Type": "application/json" });
+      // Compatible text APIs often return `id` instead of `request_id`.
+      const identity =
+        callCount === 1
+          ? { id: "emb-id-1" }
+          : callCount === 2
+            ? { id: "emb-id-2" }
+            : { request_id: "save-1" };
       response.end(
         JSON.stringify({
           data: [{ embedding: Array.from({ length: 8 }, (_, index) => index), index: 0 }],
           usage: { total_tokens: 1 },
-          request_id: "save-1",
+          ...identity,
         }),
       );
     });
     const outDir = makeE2eOutputDir("embedding-create-out");
     const outPath = join(outDir, "vectors.json");
-    const { stdout, stderr, exitCode } = await runCommandE2e(
+    const textMode = await runCommandE2e(
       EMBEDDING_ROUTES,
       [
         "embedding",
@@ -458,15 +534,114 @@ describe("e2e: embedding create", () => {
       ],
       isolatedEnv(),
     );
-    expect(exitCode, stderr).toBe(0);
-    expect(stdout).toMatch(/model: text-embedding-v4/);
-    expect(stdout).toMatch(/count: 1/);
-    expect(stdout).toMatch(/dimensions: 8/);
-    expect(stdout).toMatch(/saved:/);
-    expect(stdout).not.toMatch(/0,1,2,3,4,5,6,7/);
-    const saved = JSON.parse(readFileSync(outPath, "utf8")) as Record<string, unknown>;
+    expect(textMode.exitCode, textMode.stderr).toBe(0);
+    expect(textMode.stdout).toMatch(/model: text-embedding-v4/);
+    expect(textMode.stdout).toMatch(/count: 1/);
+    expect(textMode.stdout).toMatch(/dimensions: 8/);
+    expect(textMode.stdout).toMatch(/saved:/);
+    expect(textMode.stdout).not.toMatch(/0,1,2,3,4,5,6,7/);
+    const saved = JSON.parse(readFileSync(outPath, "utf8")) as {
+      request_id?: string;
+      data?: Array<{ embedding?: number[] }>;
+      saved?: unknown;
+    };
     expect(saved).not.toHaveProperty("saved");
-    expect(saved.request_id).toBe("save-1");
+    expect(saved).toMatchObject({ id: "emb-id-1" });
+    expect(saved.data?.[0]?.embedding).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+
+    const jsonMode = await runCommandInProcess(
+      EMBEDDING_ROUTES,
+      [
+        "embedding",
+        "create",
+        "--text",
+        "hello",
+        "--api-key",
+        "sk-e2e",
+        "--base-url",
+        origin,
+        "--out",
+        join(outDir, "vectors-json.json"),
+        "--output",
+        "json",
+        "--quiet",
+      ],
+      isolatedEnv(),
+    );
+    expect(jsonMode.exitCode, jsonMode.stderr).toBe(0);
+    const summary = parseStdoutJson<{
+      model?: string;
+      count?: number;
+      dimensions?: number;
+      usage?: unknown;
+      request_id?: string;
+      saved?: string;
+      data?: unknown;
+      embedding?: unknown;
+    }>(jsonMode.stdout);
+    expect(summary).toMatchObject({
+      model: "text-embedding-v4",
+      count: 1,
+      dimensions: 8,
+      request_id: "emb-id-2",
+    });
+    expect(summary.saved).toMatch(/vectors-json\.json$/);
+    expect(summary).not.toHaveProperty("data");
+    expect(JSON.stringify(summary)).not.toMatch(/"embedding"/);
+
+    const blocker = join(isolatedDirectory, "afile");
+    writeFileSync(blocker, "not-a-dir");
+    const badOut = await runCommandInProcess(
+      EMBEDDING_ROUTES,
+      [
+        "embedding",
+        "create",
+        "--text",
+        "hello",
+        "--api-key",
+        "sk-e2e",
+        "--base-url",
+        origin,
+        "--out",
+        join(blocker, "x.json"),
+        "--quiet",
+      ],
+      isolatedEnv(),
+    );
+    expect(badOut.exitCode).toBe(2);
+    expect(badOut.stderr).toMatch(/parent path is not a directory|父路径不是目录/);
+    expect(requests).toHaveLength(2);
+
+    const readonlyPath = join(outDir, "readonly.json");
+    writeFileSync(readonlyPath, "x");
+    chmodSync(readonlyPath, 0o444);
+    const writeFail = await runCommandInProcess(
+      EMBEDDING_ROUTES,
+      [
+        "embedding",
+        "create",
+        "--text",
+        "hello",
+        "--api-key",
+        "sk-e2e",
+        "--base-url",
+        origin,
+        "--out",
+        readonlyPath,
+        "--output",
+        "json",
+        "--quiet",
+      ],
+      isolatedEnv(),
+    );
+    expect(writeFail.exitCode, writeFail.stderr).toBe(0);
+    expect(writeFail.stderr).toMatch(/Failed to write --out|写入 --out 失败/);
+    const fallback = parseStdoutJson<{ data?: unknown[]; request_id?: string; id?: string }>(
+      writeFail.stdout,
+    );
+    expect(fallback.request_id ?? fallback.id).toBe("save-1");
+    expect(fallback.data).toHaveLength(1);
+    expect(requests).toHaveLength(3);
   });
 
   test("missing image file → 2 via subprocess", async () => {

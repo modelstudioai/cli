@@ -77,6 +77,7 @@ export {
   DEFAULT_MULTIMODAL_EMBEDDING_MODEL,
   DEFAULT_TEXT_EMBEDDING_MODEL,
   EmbeddingRouteError,
+  INTL_MULTIMODAL_EMBEDDING_MODEL,
   listEmbeddingModels,
   LOCAL_IMAGE_PENDING_ENCODE,
   lookupEmbeddingModel,
@@ -87,6 +88,29 @@ export {
   type EmbeddingRoute,
   type ResolveEmbeddingRouteInput,
 } from "./embedding-routes.ts";
+export {
+  looksLikeEmbeddingModelUnavailable,
+  qwen3VlIntlHint,
+  rethrowWithQwen3VlRegionHint,
+  shouldAttachQwen3VlIntlHint,
+} from "./embedding-region-hint.ts";
+export { looksLikeModelUnavailable } from "./model-unavailable.ts";
+export {
+  DEFAULT_RERANK_MODEL,
+  MULTIMODAL_RERANK_MODEL,
+  TEXT_RERANK_FALLBACK_MODEL,
+  listRerankModels,
+  lookupRerankModel,
+  resolveRerankModel,
+  RerankRouteError,
+  type RerankModelKind,
+  type RerankModelSpec,
+} from "./rerank-routes.ts";
+export {
+  qwen3VlRerankUnavailableHint,
+  rethrowWithQwen3VlRerankUnavailableHint,
+  shouldAttachQwen3VlRerankUnavailableHint,
+} from "./rerank-region-hint.ts";
 export {
   buildAsrContextMessages,
   buildAsrFlashRequest,

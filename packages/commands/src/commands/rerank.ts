@@ -1,74 +1,30 @@
 import { dirname, isAbsolute, resolve as resolvePath } from "node:path";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
   BailianError,
   ExitCode,
+  DEFAULT_RERANK_MODEL,
   defineCommand,
-  imageFileToDataUri,
-  LOCAL_IMAGE_PENDING_ENCODE,
+  isDataUri,
+  isLocalMediaPath,
   redactDataUri,
   rerankPath,
+  resolveImageMediaInput,
+  resolveRerankModel,
+  rethrowWithQwen3VlRerankUnavailableHint,
+  RerankRouteError,
+  assertPublicHttpUrl,
   stripUndefined,
+  throwUsage,
   type FlagsDef,
   type LocalizedText,
   type RerankDocumentInput,
+  type RerankModelSpec,
   type RerankQueryInput,
   type RerankRequest,
   type RerankResponse,
   type RerankResultItem,
 } from "bailian-cli-core";
-
-const DEFAULT_MODEL = "qwen3-rerank";
-
-type RerankModelKind = "text" | "vl";
-
-interface RerankModelSpec {
-  model: string;
-  kind: RerankModelKind;
-  maxDocuments: number;
-  maxTextDocuments?: number;
-  maxImageDocuments?: number;
-  maxVideoDocuments?: number;
-  supportsInstruct: boolean;
-  /** Local image byte limit for Data URI encoding. */
-  maxImageBytes: number;
-}
-
-const RERANK_MODELS: readonly RerankModelSpec[] = [
-  {
-    model: "qwen3-rerank",
-    kind: "text",
-    maxDocuments: 500,
-    supportsInstruct: true,
-    maxImageBytes: 0,
-  },
-  {
-    model: "gte-rerank-v2",
-    kind: "text",
-    maxDocuments: 500,
-    supportsInstruct: false,
-    maxImageBytes: 0,
-  },
-  {
-    model: "qwen3.7-text-rerank",
-    kind: "text",
-    maxDocuments: 500,
-    supportsInstruct: true,
-    maxImageBytes: 0,
-  },
-  {
-    model: "qwen3-vl-rerank",
-    kind: "vl",
-    maxDocuments: Number.POSITIVE_INFINITY,
-    maxTextDocuments: 100,
-    maxImageDocuments: 40,
-    maxVideoDocuments: 4,
-    supportsInstruct: true,
-    maxImageBytes: 10 * 1024 * 1024,
-  },
-];
-
-const RERANK_MODEL_BY_ID = new Map(RERANK_MODELS.map((spec) => [spec.model, spec]));
 
 const RERANK_FLAGS = {
   query: {
@@ -150,36 +106,15 @@ const RERANK_FLAGS = {
   },
 } satisfies FlagsDef;
 
-function usageError(localize: (text: LocalizedText) => string, text: LocalizedText): never {
-  throw new BailianError(localize(text), ExitCode.USAGE);
-}
-
-function isHttpUrl(value: string): boolean {
-  return /^https?:\/\//i.test(value);
-}
-
-function isDataUri(value: string): boolean {
-  return /^data:/i.test(value);
-}
-
-function isLocalPathCandidate(value: string): boolean {
-  if (isHttpUrl(value) || isDataUri(value) || value.startsWith("oss://")) return false;
-  return true;
-}
-
-function lookupModel(model: string, localize: (text: LocalizedText) => string): RerankModelSpec {
-  const spec = RERANK_MODEL_BY_ID.get(model);
-  if (!spec) {
-    usageError(localize, {
-      "en-US": `Unknown rerank model "${model}". Supported: ${RERANK_MODELS.map((item) => item.model).join(", ")}.`,
-      "zh-CN": `未知重排序模型 "${model}"。支持：${RERANK_MODELS.map((item) => item.model).join(", ")}。`,
-    });
-  }
-  return spec;
+function routeError(localize: (text: LocalizedText) => string, error: RerankRouteError): never {
+  throw new BailianError(
+    localize({ "en-US": error.message, "zh-CN": error.zhMessage }),
+    ExitCode.USAGE,
+  );
 }
 
 function resolveImageRelativeTo(image: string, baseDir: string | undefined): string {
-  if (!isLocalPathCandidate(image)) return image;
+  if (!isLocalMediaPath(image)) return image;
   if (isAbsolute(image) || baseDir === undefined) return image;
   return resolvePath(baseDir, image);
 }
@@ -194,43 +129,20 @@ function resolveImageValue(
   },
 ): string {
   const resolved = resolveImageRelativeTo(image, options.baseDir);
-  if (isDataUri(resolved)) {
-    return options.dryRun ? redactDataUri(resolved) : resolved;
-  }
-  if (isHttpUrl(resolved)) return resolved;
-  if (resolved.startsWith("oss://")) {
-    usageError(options.localize, {
+  return resolveImageMediaInput(resolved, {
+    maxImageBytes: options.maxImageBytes,
+    dryRun: options.dryRun,
+    localize: options.localize,
+    ossUnsupported: {
       "en-US":
         "oss:// media URLs are not supported for rerank. Use a public HTTP(S) URL, Data URI, or local image path.",
       "zh-CN": "rerank 不支持 oss:// 媒体 URL。请使用公网 HTTP(S) URL、Data URI 或本地图片路径。",
-    });
-  }
-  if (options.dryRun) return LOCAL_IMAGE_PENDING_ENCODE;
-  if (!existsSync(resolved)) {
-    usageError(options.localize, {
-      "en-US": `Image file not found: ${resolved}`,
-      "zh-CN": `找不到图片文件：${resolved}`,
-    });
-  }
-  const stats = statSync(resolved);
-  if (!stats.isFile()) {
-    usageError(options.localize, {
-      "en-US": `Not a file: ${resolved}`,
-      "zh-CN": `不是文件：${resolved}`,
-    });
-  }
-  if (options.maxImageBytes > 0 && stats.size > options.maxImageBytes) {
-    usageError(options.localize, {
-      "en-US": `Local image exceeds the ${Math.round(options.maxImageBytes / (1024 * 1024))} MB limit (${resolved}). Prefer a public HTTP(S) URL.`,
-      "zh-CN": `本地图片超过 ${Math.round(options.maxImageBytes / (1024 * 1024))} MB 上限（${resolved}）。请优先使用公网 HTTP(S) URL。`,
-    });
-  }
-  return imageFileToDataUri(resolved);
+    },
+  });
 }
 
 function assertVideoUrl(video: string, localize: (text: LocalizedText) => string): string {
-  if (isHttpUrl(video)) return video;
-  usageError(localize, {
+  return assertPublicHttpUrl(video, localize, {
     "en-US": `Video document must be a public HTTP(S) URL (got "${video}"). Local video paths are not supported.`,
     "zh-CN": `视频文档必须是公网 HTTP(S) URL（收到 "${video}"）。不支持本地视频路径。`,
   });
@@ -238,7 +150,7 @@ function assertVideoUrl(video: string, localize: (text: LocalizedText) => string
 
 function parseDocumentsFile(filePath: string, localize: (text: LocalizedText) => string): unknown {
   if (!existsSync(filePath)) {
-    usageError(localize, {
+    throwUsage(localize, {
       "en-US": `Documents file not found: ${filePath}`,
       "zh-CN": `找不到候选文档文件：${filePath}`,
     });
@@ -248,7 +160,7 @@ function parseDocumentsFile(filePath: string, localize: (text: LocalizedText) =>
     raw = readFileSync(filePath, "utf8");
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    usageError(localize, {
+    throwUsage(localize, {
       "en-US": `Failed to read documents file "${filePath}": ${reason}`,
       "zh-CN": `读取候选文档文件 "${filePath}" 失败：${reason}`,
     });
@@ -257,7 +169,7 @@ function parseDocumentsFile(filePath: string, localize: (text: LocalizedText) =>
     return JSON.parse(raw);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    usageError(localize, {
+    throwUsage(localize, {
       "en-US": `Documents file is not valid JSON: ${reason}`,
       "zh-CN": `候选文档文件不是合法 JSON：${reason}`,
     });
@@ -271,7 +183,7 @@ function normalizeDocumentEntry(
 ): RerankDocumentInput {
   if (typeof entry === "string") {
     if (!entry.trim()) {
-      usageError(localize, {
+      throwUsage(localize, {
         "en-US": `Document[${index}] must be a non-empty string.`,
         "zh-CN": `Document[${index}] 必须为非空字符串。`,
       });
@@ -279,7 +191,7 @@ function normalizeDocumentEntry(
     return entry;
   }
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-    usageError(localize, {
+    throwUsage(localize, {
       "en-US": `Document[${index}] must be a string or an object with exactly one of text/image/video.`,
       "zh-CN": `Document[${index}] 必须是字符串，或仅含 text/image/video 之一的对象。`,
     });
@@ -287,7 +199,7 @@ function normalizeDocumentEntry(
   const record = entry as Record<string, unknown>;
   const keys = ["text", "image", "video"].filter((key) => record[key] !== undefined);
   if (keys.length !== 1) {
-    usageError(localize, {
+    throwUsage(localize, {
       "en-US": `Document[${index}] must contain exactly one of text/image/video.`,
       "zh-CN": `Document[${index}] 必须且只能包含 text/image/video 之一。`,
     });
@@ -295,7 +207,7 @@ function normalizeDocumentEntry(
   const key = keys[0]!;
   const value = record[key];
   if (typeof value !== "string" || !value.trim()) {
-    usageError(localize, {
+    throwUsage(localize, {
       "en-US": `Document[${index}].${key} must be a non-empty string.`,
       "zh-CN": `Document[${index}].${key} 必须为非空字符串。`,
     });
@@ -327,38 +239,38 @@ function assertDocumentLimits(
   localize: (text: LocalizedText) => string,
 ): void {
   if (documents.length === 0) {
-    usageError(localize, {
+    throwUsage(localize, {
       "en-US": "Provide at least one candidate document.",
       "zh-CN": "请至少提供一条候选文档。",
     });
   }
   if (documents.length > spec.maxDocuments) {
-    usageError(localize, {
+    throwUsage(localize, {
       "en-US": `Model "${spec.model}" accepts at most ${spec.maxDocuments} documents; got ${documents.length}.`,
       "zh-CN": `模型 "${spec.model}" 最多接受 ${spec.maxDocuments} 条候选；当前为 ${documents.length}。`,
     });
   }
   const counts = countModalities(documents);
   if (spec.kind === "text" && (counts.image > 0 || counts.video > 0)) {
-    usageError(localize, {
+    throwUsage(localize, {
       "en-US": `Model "${spec.model}" only accepts text documents. Use qwen3-vl-rerank for image/video candidates.`,
       "zh-CN": `模型 "${spec.model}" 仅接受文本文档。图/视频候选请使用 qwen3-vl-rerank。`,
     });
   }
   if (spec.maxTextDocuments !== undefined && counts.text > spec.maxTextDocuments) {
-    usageError(localize, {
+    throwUsage(localize, {
       "en-US": `Model "${spec.model}" accepts at most ${spec.maxTextDocuments} text documents; got ${counts.text}.`,
       "zh-CN": `模型 "${spec.model}" 最多接受 ${spec.maxTextDocuments} 条文本文档；当前为 ${counts.text}。`,
     });
   }
   if (spec.maxImageDocuments !== undefined && counts.image > spec.maxImageDocuments) {
-    usageError(localize, {
+    throwUsage(localize, {
       "en-US": `Model "${spec.model}" accepts at most ${spec.maxImageDocuments} image documents; got ${counts.image}.`,
       "zh-CN": `模型 "${spec.model}" 最多接受 ${spec.maxImageDocuments} 张图片文档；当前为 ${counts.image}。`,
     });
   }
   if (spec.maxVideoDocuments !== undefined && counts.video > spec.maxVideoDocuments) {
-    usageError(localize, {
+    throwUsage(localize, {
       "en-US": `Model "${spec.model}" accepts at most ${spec.maxVideoDocuments} video documents; got ${counts.video}.`,
       "zh-CN": `模型 "${spec.model}" 最多接受 ${spec.maxVideoDocuments} 个视频文档；当前为 ${counts.video}。`,
     });
@@ -413,11 +325,23 @@ function summarizeDocument(document: unknown): string {
   return JSON.stringify(document);
 }
 
-function formatTextResults(results: RerankResultItem[]): string {
+function formatTextResults(
+  results: RerankResultItem[],
+  localDocuments?: RerankDocumentInput[],
+): string {
   if (results.length === 0) return "No results.";
   return results
     .map((item) => {
-      const documentSummary = summarizeDocument(item.document);
+      const fromServer = summarizeDocument(item.document);
+      const fromLocal =
+        !fromServer &&
+        localDocuments !== undefined &&
+        Number.isInteger(item.index) &&
+        item.index >= 0 &&
+        item.index < localDocuments.length
+          ? summarizeDocument(localDocuments[item.index])
+          : "";
+      const documentSummary = fromServer || fromLocal;
       const suffix = documentSummary ? `  ${documentSummary}` : "";
       return `#${item.index}  score=${item.relevance_score}${suffix}`;
     })
@@ -450,9 +374,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "relevance_score is comparable only within one request; this CLI never re-sorts or merges scores across batches. Paths in --documents-file are resolved relative to that file's directory; --query-image uses the process cwd. Local video is unsupported. Billed per call (up to 500 candidates). For knowledge-base retrieval / server-side hybrid ranking use knowledge commands, not rerank.",
+        "relevance_score is comparable only within one request; this CLI never re-sorts or merges scores across batches. Text mode previews documents from local inputs when the server omits them. Paths in --documents-file are resolved relative to that file's directory; --query-image uses the process cwd. If qwen3-vl-rerank is unavailable on the current endpoint, text rerank can fall back to qwen3-rerank. Local video is unsupported. Billed per call (up to 500 candidates). For knowledge-base retrieval / server-side hybrid ranking use knowledge commands, not rerank.",
       "zh-CN":
-        "relevance_score 仅可在单次请求内比较；CLI 不会二次排序或跨批合并分数。--documents-file 内相对路径相对该文件目录解析；--query-image 相对进程 cwd。不支持本地视频。按调用计费（最多 500 候选）。建库 / 召回 / 服务侧混排请用 knowledge 命令，不要用 rerank。",
+        "relevance_score 仅可在单次请求内比较；CLI 不会二次排序或跨批合并分数。text 模式在服务端未返回文档时用本地输入做预览。--documents-file 内相对路径相对该文件目录解析；--query-image 相对进程 cwd。若当前端点未提供 qwen3-vl-rerank，文本重排可改用 qwen3-rerank。不支持本地视频。按调用计费（最多 500 候选）。建库 / 召回 / 服务侧混排请用 knowledge 命令，不要用 rerank。",
     },
   ],
   validate: (flags) => {
@@ -490,19 +414,31 @@ export default defineCommand({
   async run(ctx) {
     const { settings, flags } = ctx;
     const localize = ctx.localize;
-    const model = ((flags.model as string | undefined) || DEFAULT_MODEL).trim();
-    const spec = lookupModel(model, localize);
+    const model = ((flags.model as string | undefined) || DEFAULT_RERANK_MODEL).trim();
+    let spec: RerankModelSpec;
+    try {
+      spec = resolveRerankModel(model);
+    } catch (error) {
+      if (error instanceof RerankRouteError) routeError(localize, error);
+      throw error;
+    }
 
     const queryText = flags.query as string | undefined;
     const queryImage = flags.queryImage as string | undefined;
     if (queryText !== undefined && !queryText.trim()) {
-      usageError(localize, {
+      throwUsage(localize, {
         "en-US": "--query must be a non-empty string.",
         "zh-CN": "--query 必须为非空字符串。",
       });
     }
+    if (queryImage !== undefined && !queryImage.trim()) {
+      throwUsage(localize, {
+        "en-US": "--query-image must be a non-empty string.",
+        "zh-CN": "--query-image 必须为非空字符串。",
+      });
+    }
     if (queryImage !== undefined && spec.kind !== "vl") {
-      usageError(localize, {
+      throwUsage(localize, {
         "en-US": `--query-image is only supported by qwen3-vl-rerank (got "${model}").`,
         "zh-CN": `--query-image 仅 qwen3-vl-rerank 支持（当前为 "${model}"）。`,
       });
@@ -510,8 +446,8 @@ export default defineCommand({
 
     const topN = flags.topN as number | undefined;
     if (topN !== undefined) {
-      if (!Number.isInteger(topN) || topN <= 0 || !Number.isFinite(topN)) {
-        usageError(localize, {
+      if (!Number.isInteger(topN) || topN <= 0) {
+        throwUsage(localize, {
           "en-US": "--top-n must be a positive integer.",
           "zh-CN": "--top-n 必须为正整数。",
         });
@@ -521,13 +457,13 @@ export default defineCommand({
     const instruct = flags.instruct as string | undefined;
     if (instruct !== undefined) {
       if (!instruct.trim()) {
-        usageError(localize, {
+        throwUsage(localize, {
           "en-US": "--instruct must be a non-empty string.",
           "zh-CN": "--instruct 必须为非空字符串。",
         });
       }
       if (!spec.supportsInstruct) {
-        usageError(localize, {
+        throwUsage(localize, {
           "en-US": `Model "${model}" does not support --instruct.`,
           "zh-CN": `模型 "${model}" 不支持 --instruct。`,
         });
@@ -537,13 +473,13 @@ export default defineCommand({
     const fps = flags.fps as number | undefined;
     if (fps !== undefined) {
       if (spec.kind !== "vl") {
-        usageError(localize, {
+        throwUsage(localize, {
           "en-US": `--fps is only supported by qwen3-vl-rerank (got "${model}").`,
           "zh-CN": `--fps 仅 qwen3-vl-rerank 支持（当前为 "${model}"）。`,
         });
       }
-      if (!(fps > 0 && fps <= 5) || !Number.isFinite(fps)) {
-        usageError(localize, {
+      if (!(fps > 0 && fps <= 5)) {
+        throwUsage(localize, {
           "en-US": "--fps must be in (0, 5].",
           "zh-CN": "--fps 必须在 (0, 5] 范围内。",
         });
@@ -556,7 +492,7 @@ export default defineCommand({
       const filePath = flags.documentsFile as string;
       const parsed = parseDocumentsFile(filePath, localize);
       if (!Array.isArray(parsed) || parsed.length === 0) {
-        usageError(localize, {
+        throwUsage(localize, {
           "en-US": "Documents file must be a non-empty JSON array.",
           "zh-CN": "候选文档文件必须是非空 JSON 数组。",
         });
@@ -567,7 +503,7 @@ export default defineCommand({
       const documentFlags = flags.document as string[] | undefined;
       documents = (documentFlags ?? []).map((value, index) => {
         if (!value.trim()) {
-          usageError(localize, {
+          throwUsage(localize, {
             "en-US": `--document[${index}] must be a non-empty string.`,
             "zh-CN": `--document[${index}] 必须为非空字符串。`,
           });
@@ -596,12 +532,26 @@ export default defineCommand({
         }),
       };
     } else {
-      query = queryText!.trim();
+      // Preserve original query text; emptiness was checked above via trim().
+      query = queryText!;
+    }
+
+    const returnDocuments = flags.returnDocuments as boolean | undefined;
+    if (model === "qwen3.7-text-rerank" && returnDocuments === true) {
+      ctx.output.warning({
+        code: "RERANK_RETURN_DOCUMENTS_UNCONFIRMED",
+        message: {
+          "en-US":
+            'Model "qwen3.7-text-rerank" may not support return_documents; the server response is authoritative. Text mode previews use local inputs.',
+          "zh-CN":
+            '模型 "qwen3.7-text-rerank" 可能不支持 return_documents；以服务端响应为准。text 模式会用本地输入做预览。',
+        },
+      });
     }
 
     const parameters = stripUndefined({
       top_n: topN,
-      return_documents: flags.returnDocuments as boolean | undefined,
+      return_documents: returnDocuments,
       instruct: instruct?.trim(),
       fps,
     });
@@ -621,16 +571,24 @@ export default defineCommand({
       return;
     }
 
-    const response = await ctx.client.requestJson<RerankResponse>({
-      path: rerankPath(),
-      method: "POST",
-      body: request,
-    });
+    let response: RerankResponse;
+    try {
+      response = await ctx.client.requestJson<RerankResponse>({
+        path: rerankPath(),
+        method: "POST",
+        body: request,
+      });
+    } catch (error) {
+      rethrowWithQwen3VlRerankUnavailableHint(error, {
+        model,
+        localize,
+      });
+    }
 
     const results = response.output?.results ?? [];
     ctx.output.result(
       response,
-      settings.output === "text" ? { text: formatTextResults(results) } : undefined,
+      settings.output === "text" ? { text: formatTextResults(results, documents) } : undefined,
     );
   },
 });

@@ -1,4 +1,7 @@
+import { LOCAL_IMAGE_PENDING_ENCODE } from "../files/media-input.ts";
 import { embeddingPath, multimodalEmbeddingPath } from "./endpoints.ts";
+
+export { LOCAL_IMAGE_PENDING_ENCODE };
 
 /** Compatible text vs native multimodal embedding protocols. */
 export type EmbeddingApiKind = "compatible-text" | "native-multimodal";
@@ -128,13 +131,16 @@ const EMBEDDING_MODELS: readonly EmbeddingModelSpec[] = [
     fusion: "none",
   },
   {
+    // Snapshot docs: total ≤20 elements, images ≤64, videos ≤8; image size ≤10MB.
+    // Same-object multimodal fusion is a different protocol; this CLI keeps independent mode only.
     model: "tongyi-embedding-vision-plus-2026-03-06",
     kind: "native-multimodal",
     dimensions: [1152, 1024, 512, 256, 128, 64],
-    maxTexts: Number.POSITIVE_INFINITY,
-    maxImages: Number.POSITIVE_INFINITY,
-    maxVideos: Number.POSITIVE_INFINITY,
-    maxImageBytes: 3 * MB,
+    maxTexts: 20,
+    maxImages: 64,
+    maxVideos: 8,
+    maxTotal: 20,
+    maxImageBytes: 10 * MB,
     fusion: "none",
   },
   {
@@ -148,13 +154,15 @@ const EMBEDDING_MODELS: readonly EmbeddingModelSpec[] = [
     fusion: "none",
   },
   {
+    // Same caps as plus-2026-03-06; fusion remains independent-only for current flags.
     model: "tongyi-embedding-vision-flash-2026-03-06",
     kind: "native-multimodal",
     dimensions: [768, 512, 256, 128, 64],
-    maxTexts: Number.POSITIVE_INFINITY,
-    maxImages: Number.POSITIVE_INFINITY,
-    maxVideos: Number.POSITIVE_INFINITY,
-    maxImageBytes: 3 * MB,
+    maxTexts: 20,
+    maxImages: 64,
+    maxVideos: 8,
+    maxTotal: 20,
+    maxImageBytes: 10 * MB,
     fusion: "none",
   },
   {
@@ -175,9 +183,8 @@ const MODEL_BY_ID = new Map(EMBEDDING_MODELS.map((spec) => [spec.model, spec]));
 
 export const DEFAULT_TEXT_EMBEDDING_MODEL = "text-embedding-v4";
 export const DEFAULT_MULTIMODAL_EMBEDDING_MODEL = "qwen3-vl-embedding";
-
-/** Dry-run placeholder for a local image that has not been encoded yet. */
-export const LOCAL_IMAGE_PENDING_ENCODE = "<local-image:pending-encode>";
+/** Intl-friendly multimodal fallback when Beijing-only defaults are unavailable. */
+export const INTL_MULTIMODAL_EMBEDDING_MODEL = "tongyi-embedding-vision-plus";
 
 /** Look up a known embedding model; unknown IDs return undefined (no prefix guessing). */
 export function lookupEmbeddingModel(model: string): EmbeddingModelSpec | undefined {
@@ -209,9 +216,10 @@ export function resolveEmbeddingRoute(input: ResolveEmbeddingRouteInput): Embedd
     (input.hasMedia ? DEFAULT_MULTIMODAL_EMBEDDING_MODEL : DEFAULT_TEXT_EMBEDDING_MODEL);
   const spec = lookupEmbeddingModel(model);
   if (!spec) {
+    const supported = EMBEDDING_MODELS.map((item) => item.model).join(", ");
     throw new EmbeddingRouteError(
-      `Unknown embedding model "${model}". Add it to the local embedding route table or use a known model ID.`,
-      `未知向量模型 "${model}"。请使用已知模型 ID，或将其补充到本地路由表。`,
+      `Unknown embedding model "${model}". Supported: ${supported}.`,
+      `未知向量模型 "${model}"。支持：${supported}。`,
     );
   }
   if (spec.kind === "compatible-text" && input.hasMedia) {
@@ -242,7 +250,7 @@ export function assertEmbeddingDimensions(
   dimensions: number | undefined,
 ): void {
   if (dimensions === undefined) return;
-  if (!Number.isInteger(dimensions) || dimensions <= 0 || !Number.isFinite(dimensions)) {
+  if (!Number.isInteger(dimensions) || dimensions <= 0) {
     throw new EmbeddingRouteError(
       "--dimensions must be a positive integer.",
       "--dimensions 必须为正整数。",

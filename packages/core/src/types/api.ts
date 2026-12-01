@@ -197,6 +197,8 @@ export interface TextEmbeddingResponse {
   }>;
   model?: string;
   usage?: Record<string, unknown>;
+  /** OpenAI-compatible responses often use `id` instead of `request_id`. */
+  id?: string;
   request_id?: string;
 }
 

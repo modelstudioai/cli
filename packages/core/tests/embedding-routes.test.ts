@@ -37,9 +37,9 @@ test("text model with media is rejected", () => {
   );
 });
 
-test("unknown model is rejected without prefix guessing", () => {
+test("unknown model is rejected without prefix guessing and lists supported IDs", () => {
   expect(() => resolveEmbeddingRoute({ model: "text-embedding-v9", hasMedia: false })).toThrow(
-    /Unknown embedding model/,
+    /Unknown embedding model[\s\S]*Supported:[\s\S]*text-embedding-v4/,
   );
   expect(lookupEmbeddingModel("text-embedding")).toBeUndefined();
 });
@@ -131,4 +131,35 @@ test("input count limits", () => {
   expect(() => assertEmbeddingInputCounts(qwen25, { texts: 2, images: 0, videos: 0 })).toThrow(
     /at most 1 text/,
   );
+
+  for (const model of [
+    "tongyi-embedding-vision-plus-2026-03-06",
+    "tongyi-embedding-vision-flash-2026-03-06",
+  ]) {
+    const snapshot = lookupEmbeddingModel(model)!;
+    expect(snapshot.maxTexts).toBe(20);
+    expect(snapshot.maxImages).toBe(64);
+    expect(snapshot.maxVideos).toBe(8);
+    expect(snapshot.maxTotal).toBe(20);
+    expect(snapshot.maxImageBytes).toBe(10 * 1024 * 1024);
+    expect(() =>
+      assertEmbeddingInputCounts(snapshot, { texts: 20, images: 0, videos: 0 }),
+    ).not.toThrow();
+    expect(() => assertEmbeddingInputCounts(snapshot, { texts: 21, images: 0, videos: 0 })).toThrow(
+      /at most 20/,
+    );
+    expect(() => assertEmbeddingInputCounts(snapshot, { texts: 0, images: 65, videos: 0 })).toThrow(
+      /at most 64 image/,
+    );
+    expect(() => assertEmbeddingInputCounts(snapshot, { texts: 0, images: 0, videos: 9 })).toThrow(
+      /at most 8 video/,
+    );
+  }
+
+  const undatedPlus = lookupEmbeddingModel("tongyi-embedding-vision-plus")!;
+  expect(undatedPlus.maxTexts).toBe(Number.POSITIVE_INFINITY);
+  expect(undatedPlus.maxImageBytes).toBe(3 * 1024 * 1024);
+  expect(() =>
+    assertEmbeddingInputCounts(undatedPlus, { texts: 30, images: 0, videos: 0 }),
+  ).not.toThrow();
 });

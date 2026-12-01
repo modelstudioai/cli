@@ -96,6 +96,7 @@ describe("e2e: rerank", () => {
     expect(stderr).toMatch(/qwen3-rerank/);
     expect(stderr).toMatch(/--top-n/);
     expect(stderr).toMatch(/--return-documents/);
+    expect(stderr).toMatch(/unavailable on the current endpoint|当前端点未提供 qwen3-vl-rerank/);
   });
 
   test("missing query / documents / conflicts → 2", async () => {
@@ -142,6 +143,24 @@ describe("e2e: rerank", () => {
     );
     expect(blank.exitCode).toBe(2);
     expect(blank.stderr).toMatch(/non-empty|非空/);
+
+    const blankImage = await runCommandInProcess(
+      RERANK_ROUTES,
+      [
+        "rerank",
+        "--model",
+        "qwen3-vl-rerank",
+        "--query-image",
+        "  ",
+        "--document",
+        "a",
+        "--dry-run",
+        "--quiet",
+      ],
+      isolatedEnv(),
+    );
+    expect(blankImage.exitCode).toBe(2);
+    expect(blankImage.stderr).toMatch(/--query-image must be a non-empty|必须为非空/);
 
     const emptyFile = join(isolatedDirectory, "empty.json");
     writeFileSync(emptyFile, "[]");
@@ -314,6 +333,82 @@ describe("e2e: rerank", () => {
     );
     expect(localVideo.exitCode).toBe(2);
     expect(localVideo.stderr).toMatch(/HTTP\(S\)|本地视频/);
+
+    writeFileSync(
+      join(isolatedDirectory, "missing-image.json"),
+      JSON.stringify([{ image: "./missing.png" }]),
+    );
+    const missingImage = await runCommandInProcess(
+      RERANK_ROUTES,
+      [
+        "rerank",
+        "--model",
+        "qwen3-vl-rerank",
+        "--query",
+        "q",
+        "--documents-file",
+        join(isolatedDirectory, "missing-image.json"),
+        "--dry-run",
+        "--quiet",
+      ],
+      isolatedEnv(),
+    );
+    expect(missingImage.exitCode).toBe(2);
+    expect(missingImage.stderr).toMatch(/not found|找不到/);
+  });
+
+  test("qwen3-vl-rerank rejects mixed total over 100 locally", async () => {
+    const docs = [
+      ...Array.from({ length: 61 }, (_, index) => ({ text: `t${index}` })),
+      ...Array.from({ length: 40 }, () => ({ image: "https://example.com/a.png" })),
+    ];
+    const docsFile = join(isolatedDirectory, "over-total.json");
+    writeFileSync(docsFile, JSON.stringify(docs));
+    const overTotal = await runCommandInProcess(
+      RERANK_ROUTES,
+      [
+        "rerank",
+        "--model",
+        "qwen3-vl-rerank",
+        "--query",
+        "q",
+        "--documents-file",
+        docsFile,
+        "--dry-run",
+        "--quiet",
+      ],
+      isolatedEnv(),
+    );
+    expect(overTotal.exitCode).toBe(2);
+    expect(overTotal.stderr).toMatch(/at most 100 documents|最多接受 100/);
+
+    const okDocs = [
+      ...Array.from({ length: 60 }, (_, index) => ({ text: `t${index}` })),
+      ...Array.from({ length: 40 }, () => ({ image: "https://example.com/a.png" })),
+    ];
+    const okFile = join(isolatedDirectory, "total-100.json");
+    writeFileSync(okFile, JSON.stringify(okDocs));
+    const ok = await runCommandInProcess(
+      RERANK_ROUTES,
+      [
+        "rerank",
+        "--model",
+        "qwen3-vl-rerank",
+        "--query",
+        "q",
+        "--documents-file",
+        okFile,
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e" }),
+    );
+    expect(ok.exitCode, ok.stderr).toBe(0);
+    expect(
+      parseStdoutJson<{ request?: { input?: { documents?: unknown[] } } }>(ok.stdout).request?.input
+        ?.documents,
+    ).toHaveLength(100);
   });
 
   test("fps bounds and text-model media rejection", async () => {
@@ -457,6 +552,72 @@ describe("e2e: rerank", () => {
     expect(textMode.exitCode, textMode.stderr).toBe(0);
     expect(textMode.stdout).toMatch(/#1/);
     expect(textMode.stdout).toMatch(/#0/);
+    expect(textMode.stdout).toMatch(/霓虹街道与夜空/);
+  });
+
+  test("text mode backfills local document preview; qwen3.7 return-documents warns", async () => {
+    const { origin, requests } = await startServer((_request, response) => {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(
+        JSON.stringify({
+          output: {
+            results: [
+              { index: 1, relevance_score: 0.9 },
+              { index: 0, relevance_score: 0.1 },
+            ],
+          },
+          usage: { total_tokens: 3 },
+          request_id: "rerank-local-preview",
+        }),
+      );
+    });
+
+    const preview = await runCommandInProcess(
+      RERANK_ROUTES,
+      [
+        "rerank",
+        "--query",
+        "  city  ",
+        "--document",
+        "白天的田野",
+        "--document",
+        "霓虹街道与夜空",
+        "--api-key",
+        "sk-e2e",
+        "--base-url",
+        origin,
+        "--output",
+        "text",
+      ],
+      isolatedEnv(),
+    );
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    expect(preview.stdout).toMatch(/#1\s+score=0\.9\s+霓虹街道与夜空/);
+    expect(preview.stdout).toMatch(/#0\s+score=0\.1\s+白天的田野/);
+    expect(requests[0]?.body).toMatchObject({
+      input: { query: "  city  " },
+    });
+
+    const warned = await runCommandInProcess(
+      RERANK_ROUTES,
+      [
+        "rerank",
+        "--model",
+        "qwen3.7-text-rerank",
+        "--query",
+        "q",
+        "--document",
+        "a",
+        "--return-documents",
+        "true",
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      isolatedEnv({ DASHSCOPE_API_KEY: "sk-e2e" }),
+    );
+    expect(warned.exitCode, warned.stderr).toBe(0);
+    expect(warned.stderr).toMatch(/return_documents|本地输入做预览/);
   });
 
   test("server error passed through; missing file subprocess", async () => {

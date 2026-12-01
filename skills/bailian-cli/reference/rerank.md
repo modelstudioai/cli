@@ -40,7 +40,7 @@ Index: [index.md](index.md)
 
 #### Notes
 
-- relevance_score is comparable only within one request; this CLI never re-sorts or merges scores across batches. Paths in --documents-file are resolved relative to that file's directory; --query-image uses the process cwd. Local video is unsupported. Billed per call (up to 500 candidates). For knowledge-base retrieval / server-side hybrid ranking use knowledge commands, not rerank.
+- relevance_score is comparable only within one request; this CLI never re-sorts or merges scores across batches. Text mode previews documents from local inputs when the server omits them. Paths in --documents-file are resolved relative to that file's directory; --query-image uses the process cwd. If qwen3-vl-rerank is unavailable on the current endpoint, text rerank can fall back to qwen3-rerank. Local video is unsupported. Billed per call (up to 500 candidates). For knowledge-base retrieval / server-side hybrid ranking use knowledge commands, not rerank.
 
 #### Examples
 
