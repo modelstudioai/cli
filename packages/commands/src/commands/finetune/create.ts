@@ -9,6 +9,7 @@ import {
   preflightBatchSizeGate,
   validateFineTuneHyperParameterOverrides,
   getFineTuneHyperParameterDefaultNumber,
+  resolveFineTuneHyperParameterDefaultNumber,
   DEFAULT_TRAINING_TYPE,
   preflightDecisionSampleGate,
   readDecisionQuestionSignature,
@@ -27,6 +28,7 @@ import {
   type FineTuneHyperParameterIssue,
   type DataModality,
   type FineTuneParamHyperParam,
+  type FineTuneSchemaValueSource,
   type FlagsDef,
   type LocalizedText,
   type ParsedFlags,
@@ -237,12 +239,17 @@ const COST_REQUIRED_HYPER_PARAMETERS = ["n_epochs", "batch_size", "max_length"] 
 function applySchemaDefaultHyperParameters(
   hp: FineTuneHyperParameters,
   parameterSchema: FineTuneParamHyperParam[],
-): void {
+): Record<string, FineTuneSchemaValueSource> {
+  const sources: Record<string, FineTuneSchemaValueSource> = {};
   for (const parameterName of COST_REQUIRED_HYPER_PARAMETERS) {
     if (hp[parameterName] !== undefined) continue;
-    const defaultValue = getFineTuneHyperParameterDefaultNumber(parameterSchema, parameterName);
-    if (defaultValue !== undefined) hp[parameterName] = defaultValue;
+    const resolved = resolveFineTuneHyperParameterDefaultNumber(parameterSchema, parameterName);
+    if (resolved !== undefined) {
+      hp[parameterName] = resolved.value;
+      sources[parameterName] = resolved.source;
+    }
   }
+  return sources;
 }
 
 export function formatHyperParameterIssue(
@@ -280,6 +287,11 @@ export function formatHyperParameterIssue(
       return context.localize({
         "en-US": `${issue.parameter}=${value} must follow ${issue.expected}.`,
         "zh-CN": `${issue.parameter}=${value} 必须满足 ${issue.expected}。`,
+      });
+    case "not_power_of_two":
+      return context.localize({
+        "en-US": `${issue.parameter}=${value} must be a positive power of two (for example 16 or 32).`,
+        "zh-CN": `${issue.parameter}=${value} 必须是正的 2 的幂（例如 16 或 32）。`,
       });
   }
 }
@@ -697,9 +709,9 @@ const TEXT_NOTES = [
   },
   {
     "en-US":
-      "Before upload, the command queries the selected model and training type's parameter schema. Explicit overrides must satisfy its editability, type, enum, range, and step constraints. The create API requires n_epochs, batch_size and max_length: an omitted one is filled from the schema's default (query it with the finetune params command); every other omitted value uses the platform default.",
+      "Before upload, the command queries the selected model and training type's parameter schema. Explicit overrides must satisfy its editability, type, enum, range, and step constraints. When the schema declares batch_size as intInputNumber, text creation also requires a positive power of two. The create API requires n_epochs, batch_size and max_length: an omitted one is filled from the schema's default or explicitly marked recommendation; every other omitted value uses the platform default. Dry-run includes parameter_sources so user, schema default, schema recommendation and profile-default values remain distinguishable.",
     "zh-CN":
-      "上传前会查询所选模型和训练类型的参数配置。显式覆盖值必须满足可编辑性、类型、枚举、范围和步长约束。创建任务 API 要求 n_epochs、batch_size、max_length 必填：未指定时按参数配置中的默认值补齐（可用 finetune params 命令查询）；其余未指定项使用平台默认值。",
+      "上传前会查询所选模型和训练类型的参数配置。显式覆盖值必须满足可编辑性、类型、枚举、范围和步长约束；当配置将 batch_size 声明为 intInputNumber 时，文本创建还要求它是正的 2 的幂。创建任务 API 要求 n_epochs、batch_size、max_length 必填：未指定时按参数配置中的默认值或明确标记的推荐值补齐；其余未指定项使用平台默认值。dry-run 包含 parameter_sources，用于区分用户覆盖、配置默认值、配置推荐值和 Profile 默认值。",
   },
   {
     "en-US": "Learning rate is forwarded as a string to avoid JSON-number precision loss.",
@@ -870,6 +882,8 @@ async function runCreate<F extends FlagsDef>(
     modality,
     flags as Record<string, unknown>,
   ) as FineTuneHyperParameters;
+  let schemaParameterSources: Record<string, FineTuneSchemaValueSource> = {};
+  const trainOptionDefaultNames = new Set<string>();
 
   if (commandModality === "text") {
     const extraParameters: Record<string, string> = {
@@ -959,6 +973,7 @@ async function runCreate<F extends FlagsDef>(
     );
     for (const [optionName, optionValue] of Object.entries(resolved.context)) {
       hp[optionName] = optionValue;
+      if (userTrainOptions[optionName] === undefined) trainOptionDefaultNames.add(optionName);
     }
   }
 
@@ -996,6 +1011,7 @@ async function runCreate<F extends FlagsDef>(
   const overrideIssues = validateFineTuneHyperParameterOverrides(
     parameterSchema,
     explicitHyperParameterOverrides(commandModality, flags),
+    { integerBatchSizePowerOfTwo: commandModality === "text" },
   );
   if (overrideIssues.length > 0) {
     throw new BailianError(
@@ -1011,7 +1027,7 @@ async function runCreate<F extends FlagsDef>(
   // Runs after override validation so an invalid explicit value still fails
   // first, and before the dry-run snapshot so the preview shows what is sent.
   if (commandModality === "text") {
-    applySchemaDefaultHyperParameters(hp, parameterSchema);
+    schemaParameterSources = applySchemaDefaultHyperParameters(hp, parameterSchema);
   }
 
   if (
@@ -1145,14 +1161,32 @@ async function runCreate<F extends FlagsDef>(
   if (suffix) body.finetuned_output_suffix = suffix;
 
   if (settings.dryRun) {
+    const explicitNames = new Set(
+      Object.keys(explicitHyperParameterOverrides(commandModality, flags)),
+    );
+    if (commandModality === "text") {
+      if (flags.dataAugmentation !== undefined || flags.augmentationTypes !== undefined)
+        explicitNames.add("data_augmentation");
+      if (flags.augmentationTypes !== undefined) explicitNames.add("augmentation_types");
+      if (flags.augmentationRatio !== undefined) explicitNames.add("augmentation_ratio");
+    }
+    const parameterSources = Object.fromEntries(
+      Object.keys(hp).map((parameterName) => [
+        parameterName,
+        explicitNames.has(parameterName)
+          ? "user"
+          : (schemaParameterSources[parameterName] ??
+            (trainOptionDefaultNames.has(parameterName)
+              ? "train_option_default"
+              : "profile_default")),
+      ]),
+    );
     const pending = [
       ...training.localPaths.map((path) => ({ field: "datasets", path })),
       ...(validation?.localPaths ?? []).map((path) => ({ field: "validations", path })),
     ];
-    const resultData1 =
-      pending.length > 0
-        ? { action: "finetune.create", body, pending_uploads: pending }
-        : { action: "finetune.create", body };
+    const preview = { action: "finetune.create", body, parameter_sources: parameterSources };
+    const resultData1 = pending.length > 0 ? { ...preview, pending_uploads: pending } : preview;
     ctx.output.result(
       resultData1,
       ctx.settings.output === "text" ? { text: JSON.stringify(resultData1, null, 2) } : undefined,

@@ -5,10 +5,7 @@ import {
   validateDataset,
   parseDatasetSchemaFlag,
   formatIssue,
-  MAX_DATASET_BYTES,
-  MAX_CPT_BYTES,
-  MAX_DECISION_DATASET_BYTES,
-  MAX_MEDIA_ZIP_BYTES,
+  resolveDatasetMaxBytesForFile,
   BailianError,
   ExitCode,
   type FlagsDef,
@@ -20,9 +17,9 @@ const UPLOAD_FLAGS = {
     valueHint: "<path>",
     description: {
       "en-US":
-        "Local dataset file (.jsonl or .zip; ≤200MB SFT/DPO, ≤300MB CPT/decision, ≤2GB media zip)",
+        "Local dataset file (.jsonl or .zip; ≤300MB text/CPT/decision/TTS, ≤1GB image/video zip)",
       "zh-CN":
-        "本地数据集文件（.jsonl 或 .zip；SFT/DPO 不超过 200MB，CPT/决策模型不超过 300MB，媒体 ZIP 不超过 2GB）",
+        "本地数据集文件（.jsonl 或 .zip；文本/CPT/决策/TTS 不超过 300MB，图像/视频 ZIP 不超过 1GB）",
     },
     required: true,
   },
@@ -94,9 +91,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Upload cap: 200MB SFT/DPO text, 300MB CPT/decision data, 2GB media zip. For decision files over 200MB, pass --schema decision so the correct cap is applied. Upload uses the OpenAI-compatible /compatible-mode/v1/files endpoint so the purpose tag is persisted.",
+        "Upload cap: 300MB for text, CPT, decision and TTS data; 1GB for image/video ZIPs. Without --schema, ZIP archives are sniffed from their first data.jsonl record so image/video ZIPs get 1GB automatically; pass --schema only to override. Upload uses the OpenAI-compatible /compatible-mode/v1/files endpoint so the purpose tag is persisted.",
       "zh-CN":
-        "上传上限：SFT/DPO 文本 200MB、CPT/决策模型数据 300MB、媒体 ZIP 2GB。决策数据超过 200MB 时请显式传入 --schema decision，以应用正确上限。上传使用 OpenAI 兼容的 /compatible-mode/v1/files 接口，以确保持久化 purpose 标签。",
+        "上传上限：文本、CPT、决策与 TTS 数据 300MB；图像/视频 ZIP 1GB。未指定 --schema 时会读取 ZIP 内 data.jsonl 的首条记录自动识别，图像/视频 ZIP 自动适用 1GB；仅在需要覆盖时传 --schema。上传使用 OpenAI 兼容的 /compatible-mode/v1/files 接口，以确保持久化 purpose 标签。",
     },
   ],
   async run(ctx) {
@@ -104,15 +101,9 @@ export default defineCommand({
     const filePath = flags.file;
     const purpose = flags.purpose || "fine-tune";
     const schema = parseDatasetSchemaFlag(flags.schema);
-    // 大小上限按平台数据类型区分；自动识别仍采用保守的文本上限，避免放宽已有格式。
-    const isMediaSchema = schema === "image" || schema === "video";
-    const maxBytes = isMediaSchema
-      ? MAX_MEDIA_ZIP_BYTES
-      : schema === "decision"
-        ? MAX_DECISION_DATASET_BYTES
-        : schema === "cpt"
-          ? MAX_CPT_BYTES
-          : MAX_DATASET_BYTES;
+    // 大小上限按 --schema 区分：图像/视频 ZIP 1GB，其余文本类 300MB；未传 --schema 时先嗅探 ZIP 内容。
+    // 与 dataset validate 共用同一解析。
+    const maxBytes = await resolveDatasetMaxBytesForFile(schema, filePath);
 
     if (!flags.noValidate) {
       const result = await validateDataset(filePath, {

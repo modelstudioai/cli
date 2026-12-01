@@ -2,7 +2,7 @@ import {
   defineCommand,
   validateDataset,
   parseDatasetSchemaFlag,
-  MAX_DECISION_DATASET_BYTES,
+  resolveDatasetMaxBytesForFile,
   BailianError,
   ExitCode,
   type FlagsDef,
@@ -82,6 +82,12 @@ export default defineCommand({
       "zh-CN":
         "ZIP 归档（.zip）除逐条检查记录内容外，还会执行结构验证（存在 data.jsonl、媒体引用可解析）。使用 --full-validate 对每一行执行 JSON.parse。",
     },
+    {
+      "en-US":
+        "Size cap follows --schema, same as dataset upload: 300MB for text, CPT, decision and TTS data; 1GB for image/video ZIPs. Without --schema, ZIP archives are sniffed from their first data.jsonl record so image/video ZIPs get 1GB automatically.",
+      "zh-CN":
+        "大小上限与 dataset upload 一致，随 --schema 而定：文本、CPT、决策与 TTS 数据 300MB；图像/视频 ZIP 1GB。未指定 --schema 时会读取 ZIP 内 data.jsonl 的首条记录自动识别，图像/视频 ZIP 自动适用 1GB。",
+    },
   ],
   async run(ctx) {
     const { settings, flags } = ctx;
@@ -104,7 +110,8 @@ export default defineCommand({
     const result = await validateDataset(filePath, {
       fullValidate: flags.fullValidate,
       schema,
-      maxBytes: schema === "decision" ? MAX_DECISION_DATASET_BYTES : undefined,
+      // 与 dataset upload 共用上限解析，避免两命令对同一文件结论不一致。
+      maxBytes: await resolveDatasetMaxBytesForFile(schema, filePath),
     });
 
     ctx.output.result(
