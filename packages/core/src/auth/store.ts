@@ -11,7 +11,7 @@ import {
   oauthConfigurationFingerprint,
   assertOAuthConfiguration,
 } from "./openapi-provider.ts";
-import { revokeAliyunTokens, type AliyunOAuthDeps } from "./aliyun-oauth.ts";
+import { oauthLockTimeout, revokeAliyunTokens, type AliyunOAuthDeps } from "./aliyun-oauth.ts";
 import { profileSite, parseAliyunOAuthProfile } from "./aliyun-config.ts";
 import type { AliyunOAuthProfile, AliyunOAuthSession } from "./aliyun-types.ts";
 import { CredentialError } from "../errors/credential.ts";
@@ -213,10 +213,39 @@ export function makeAuthStore(
         }
       });
       if (previous) {
+        const previousProfile = previous;
         const referenceToRemove = previous.session_ref;
         try {
-          await withFileLock(oauthSessionLockPath(directory, referenceToRemove), () =>
-            getSecretStore().remove(referenceToRemove),
+          await withFileLock(
+            oauthSessionLockPath(directory, referenceToRemove),
+            async () => {
+              // The old refresh token stays valid on the server for its full
+              // lifetime unless revoked; failure here must not block the new login.
+              if (oauthDeps) {
+                try {
+                  const raw = await getSecretStore().read(referenceToRemove);
+                  const previousSession = raw ? parseOAuthSession(raw) : undefined;
+                  if (previousSession?.refreshToken) {
+                    assertOAuthConfiguration(previousProfile, previousSession);
+                    await revokeAliyunTokens(
+                      previousProfile,
+                      previousSession.refreshToken,
+                      oauthDeps,
+                    );
+                  }
+                } catch {
+                  oauthDeps.warning?.({
+                    message: {
+                      "en-US":
+                        "Signed in, but the previous refresh token could not be revoked; it remains valid on the server until it expires.",
+                      "zh-CN": "登录成功，但未能撤销之前的刷新令牌；它在服务端到期前仍然有效。",
+                    },
+                  });
+                }
+              }
+              await getSecretStore().remove(referenceToRemove);
+            },
+            oauthLockTimeout(oauthDeps?.timeout),
           );
         } catch {
           oauthDeps?.warning?.({
@@ -284,35 +313,51 @@ export function makeAuthStore(
         return clearConfig();
       }
       const sessionReference = validProfile.session_ref;
-      return withFileLock(oauthSessionLockPath(directory, sessionReference), async () => {
-        const current = readRecoverableConfig().aliyun_oauth;
-        if (current?.session_ref !== sessionReference) throw changedSession();
-        const currentValid = strictOAuthProfile(current);
-        if (pre && currentValid) validatePreAliyunProfile(currentValid);
-        const raw = await getSecretStore().read(sessionReference);
-        if (removeOAuth) {
-          if (raw && currentValid) {
-            const session = parseOAuthSession(raw);
-            assertOAuthConfiguration(currentValid, session);
-            if (session.refreshToken) {
-              if (!oauthDeps)
-                throw new CredentialError(
-                  "missing-aliyun-session",
-                  "OAuth logout requires OAuth transport dependencies. / OAuth 退出需要 OAuth 传输配置。",
-                );
-              await revokeAliyunTokens(currentValid, session.refreshToken, oauthDeps);
+      return withFileLock(
+        oauthSessionLockPath(directory, sessionReference),
+        async () => {
+          const current = readRecoverableConfig().aliyun_oauth;
+          if (current?.session_ref !== sessionReference) throw changedSession();
+          const currentValid = strictOAuthProfile(current);
+          if (pre && currentValid) validatePreAliyunProfile(currentValid);
+          const raw = await getSecretStore().read(sessionReference);
+          if (removeOAuth) {
+            if (raw && currentValid) {
+              const session = parseOAuthSession(raw);
+              assertOAuthConfiguration(currentValid, session);
+              if (session.refreshToken) {
+                if (!oauthDeps)
+                  throw new CredentialError(
+                    "missing-aliyun-session",
+                    "OAuth logout requires OAuth transport dependencies. / OAuth 退出需要 OAuth 传输配置。",
+                  );
+                // Local sign-out must work offline; a failed revoke only leaves the
+                // server-side token alive until it expires, so warn instead of blocking.
+                try {
+                  await revokeAliyunTokens(currentValid, session.refreshToken, oauthDeps);
+                } catch {
+                  oauthDeps.warning?.({
+                    message: {
+                      "en-US":
+                        "Signed out locally, but the refresh token could not be revoked; it remains valid on the server until it expires.",
+                      "zh-CN": "已在本地退出，但未能撤销刷新令牌；它在服务端到期前仍然有效。",
+                    },
+                  });
+                }
+              }
             }
+            await getSecretStore().remove(sessionReference);
+          } else if (raw) {
+            const session = parseOAuthSession(raw);
+            await getSecretStore().write(
+              sessionReference,
+              JSON.stringify({ ...session, consoleTokens: {} }),
+            );
           }
-          await getSecretStore().remove(sessionReference);
-        } else if (raw) {
-          const session = parseOAuthSession(raw);
-          await getSecretStore().write(
-            sessionReference,
-            JSON.stringify({ ...session, consoleTokens: {} }),
-          );
-        }
-        return clearConfig();
-      });
+          return clearConfig();
+        },
+        oauthLockTimeout(oauthDeps?.timeout),
+      );
     },
     get path() {
       return configurationPath;

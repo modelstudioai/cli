@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import files, { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   afterEach,
@@ -19,6 +19,7 @@ import {
   consoleCredentialKey,
   createOpenApiCredentialProvider,
   oauthConfigurationFingerprint,
+  oauthSessionLockPath,
 } from "../src/auth/openapi-provider.ts";
 import type { OAuthSecretStore } from "../src/auth/secure-store.ts";
 import { makeAuthStore } from "../src/auth/store.ts";
@@ -26,7 +27,17 @@ import type { ConsoleCredential } from "../src/auth/types.ts";
 import { Client } from "../src/client/client.ts";
 import { httpTransport } from "../src/client/transport.ts";
 import { anonymousConsoleCall } from "../src/console/gateway.ts";
-import { PRE_MODEL_STUDIO_HOST, resolvePreControlPlane } from "../src/config/control-plane.ts";
+import {
+  PRE_ALIYUN_AUTHORIZATION_URL,
+  PRE_ALIYUN_OAUTH_BASE_URL,
+  PRE_BAILIAN_CONTROL_HOST,
+  PRE_INTL_ALIYUN_AUTHORIZATION_URL,
+  PRE_INTL_ALIYUN_OAUTH_BASE_URL,
+  PRE_INTL_BAILIAN_CONTROL_HOST,
+  PRE_INTL_MODEL_STUDIO_HOST,
+  PRE_MODEL_STUDIO_HOST,
+  resolvePreControlPlane,
+} from "../src/config/control-plane.ts";
 import { getConfigPath } from "../src/config/paths.ts";
 import {
   activateConfigProfile,
@@ -39,7 +50,7 @@ import {
   type ResolutionSources,
 } from "../src/config/loader.ts";
 import type { ConfigFile } from "../src/config/schema.ts";
-import { BailianError, UsageError } from "../src/errors/base.ts";
+import { UsageError } from "../src/errors/base.ts";
 import { CredentialError } from "../src/errors/credential.ts";
 import { withFileLock } from "../src/utils/file-lock.ts";
 import { enterIsolatedHome, type IsolatedHomeHandle } from "./helpers/isolation.ts";
@@ -310,6 +321,95 @@ describe("pre-release control-plane isolation", () => {
     expect(endpoint).toBe(`https://${PRE_MODEL_STUDIO_HOST}/readonly`);
     expect(new Headers(init?.headers).get("authorization")).toContain("Credential=fixture-pre-ak");
     expect(init?.redirect).toBe("error");
+  });
+});
+
+describe("pre-release site-aware OpenAPI routing", () => {
+  const intlProfile = () =>
+    profile({
+      authorization_url: PRE_INTL_ALIYUN_AUTHORIZATION_URL!,
+      oauth_base_url: PRE_INTL_ALIYUN_OAUTH_BASE_URL!,
+      modelstudio_host: PRE_INTL_MODEL_STUDIO_HOST!,
+      bailiancontrol_host: PRE_INTL_BAILIAN_CONTROL_HOST!,
+      console_gateway: "https://pre-bailian-singapore-cs.alibabacloud.com",
+      console_region: "ap-southeast-1",
+      console_site: "international",
+    });
+  const domesticProfile = () =>
+    profile({
+      authorization_url: PRE_ALIYUN_AUTHORIZATION_URL,
+      oauth_base_url: PRE_ALIYUN_OAUTH_BASE_URL,
+      modelstudio_host: PRE_MODEL_STUDIO_HOST,
+      bailiancontrol_host: PRE_BAILIAN_CONTROL_HOST,
+      console_gateway: "https://pre-bailian-cs.console.aliyun.com",
+      console_region: "cn-beijing",
+    });
+
+  async function setupPreOAuth(profileValue: AliyunOAuthProfile) {
+    const sources = buildSources({}, undefined, resolvePreControlPlane({ BAILIAN_PRE: "1" })!);
+    const fake = memoryStore();
+    const storage = { store: fake.store, directory: dirname(sources.configPath!) };
+    const auth = makeAuthStore(sources, deps, storage);
+    await auth.loginAliyun(profileValue, session({ sts: sts() }));
+    const liveSources: ResolutionSources = {
+      ...sources,
+      file: readConfigFile(sources.configName, sources.configPath),
+    };
+    return {
+      ...fake,
+      sources: liveSources,
+      auth,
+      provider: createOpenApiCredentialProvider(liveSources, deps, storage),
+    };
+  }
+
+  test("intl OAuth profile maps default-site guesses to the intl pre hosts", async () => {
+    const instance = await setupPreOAuth(intlProfile());
+    expect(instance.provider.resolveHost("modelstudio.cn-beijing.aliyuncs.com")).toBe(
+      PRE_INTL_MODEL_STUDIO_HOST,
+    );
+    expect(instance.provider.resolveHost("modelstudio.aliyuncs.com")).toBe(
+      PRE_INTL_MODEL_STUDIO_HOST,
+    );
+    expect(instance.provider.resolveHost(PRE_MODEL_STUDIO_HOST)).toBe(PRE_INTL_MODEL_STUDIO_HOST);
+    expect(instance.provider.resolveHost("bailiancontrol.cn-beijing.aliyuncs.com")).toBe(
+      PRE_INTL_BAILIAN_CONTROL_HOST,
+    );
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  test("signs intl pre OpenAPI requests against the intl host end to end", async () => {
+    const instance = await setupPreOAuth(intlProfile());
+    const client = new Client({
+      identity: deps.identity,
+      baseUrl: `https://${PRE_INTL_MODEL_STUDIO_HOST}`,
+      settings: buildSettings(instance.sources),
+      openApiProvider: instance.provider,
+    });
+    transport.mockResolvedValueOnce(json({ Success: true }));
+    await expect(
+      client.openApiJson({
+        host: "modelstudio.cn-beijing.aliyuncs.com",
+        path: "/readonly",
+        action: "ListFixture",
+        version: "2026-01-01",
+        method: "GET",
+      }),
+    ).resolves.toEqual({ Success: true });
+    const [endpoint, init] = transport.mock.calls[0]!;
+    expect(endpoint).toBe(`https://${PRE_INTL_MODEL_STUDIO_HOST}/readonly`);
+    expect(new Headers(init?.headers).get("authorization")).toContain("Credential=fixture-sts-id");
+  });
+
+  test("domestic OAuth profile keeps domestic pre hosts even for intl guesses", async () => {
+    const instance = await setupPreOAuth(domesticProfile());
+    expect(instance.provider.resolveHost("modelstudio.ap-southeast-1.aliyuncs.com")).toBe(
+      PRE_MODEL_STUDIO_HOST,
+    );
+    expect(instance.provider.resolveHost("bailiancontrol.ap-southeast-1.aliyuncs.com")).toBe(
+      PRE_BAILIAN_CONTROL_HOST,
+    );
+    expect(transport).not.toHaveBeenCalled();
   });
 });
 
@@ -1113,11 +1213,16 @@ describe("Console retry identity pinning", () => {
           });
         return expired();
       });
+      // Relogin best-effort revokes the previous RT as a second transport call.
+      const revokeCalls = replacement === "new OAuth session" ? 1 : 0;
+      if (revokeCalls) transport.mockResolvedValueOnce(new Response(null, { status: 204 }));
       await expect(instance.client.console("fixture.readOnly", {})).rejects.toBeInstanceOf(
         CredentialError,
       );
-      expect(transport).toHaveBeenCalledTimes(1);
-      expect(instance.store.read.mock.calls).toEqual([[REFERENCE]]);
+      expect(transport).toHaveBeenCalledTimes(1 + revokeCalls);
+      expect(instance.store.read.mock.calls).toEqual(
+        Array.from({ length: 1 + revokeCalls }, () => [REFERENCE]),
+      );
     },
   );
 
@@ -1145,6 +1250,11 @@ describe("Console retry identity pinning", () => {
         firstStarted.resolve();
         return firstResponse.promise;
       })
+      .mockImplementationOnce(async (input) =>
+        endpointUrl(input).endsWith("/v1/revoke")
+          ? new Response(null, { status: 204 })
+          : json(success),
+      )
       .mockResolvedValueOnce(json(success));
     const pending = expect(instance.client.console("fixture.firstRead", {})).rejects.toMatchObject({
       reason: "changed-openapi-identity",
@@ -1163,7 +1273,7 @@ describe("Console retry identity pinning", () => {
       firstResponse.resolve(expired());
       await pending;
     }
-    expect(transport).toHaveBeenCalledTimes(2);
+    expect(transport).toHaveBeenCalledTimes(3);
   });
 
   test("exchanges once and replays normally within the same OAuth session", async () => {
@@ -1217,6 +1327,44 @@ describe("credential and configuration lock recovery", () => {
       await expect(readdir(path)).rejects.toMatchObject({ code: "ENOENT" });
     },
   );
+
+  test("a refresh waiter outlasts a slow lock holder when the operation timeout is large", async () => {
+    vi.useFakeTimers();
+    try {
+      deps.timeout = 300;
+      const instance = await setup({ oauthSession: session() });
+      transport.mockResolvedValue(stsResponse());
+      const entered = deferred<void>();
+      const release = deferred<void>();
+      const holder = withFileLock(
+        oauthSessionLockPath(isolation.configDir, REFERENCE),
+        async () => {
+          entered.resolve();
+          await release.promise;
+        },
+      );
+      await entered.promise;
+      let settled = false;
+      const outcome = instance.provider.getCredential().then(
+        (credential) => {
+          settled = true;
+          return credential;
+        },
+        (error: unknown) => {
+          settled = true;
+          throw error;
+        },
+      );
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(settled).toBe(false);
+      release.resolve();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect((await outcome).accessKeyId).toBe(sts().accessKeyId);
+      await holder;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("Profile references, login and domain-specific logout", () => {
@@ -1317,9 +1465,10 @@ describe("Profile references, login and domain-specific logout", () => {
     expect(await instance.auth.logout("openapi")).toBe(true);
   });
 
-  test("relogin uses a new reference and invalidates credentials held by the old provider", async () => {
+  test("relogin revokes the previous refresh token, uses a new reference and invalidates old credentials", async () => {
     const instance = await setup({ oauthSession: session({ sts: sts() }) });
     const previous = await instance.provider.getCredential();
+    transport.mockResolvedValue(new Response(null, { status: 204 }));
     await instance.auth.loginAliyun(
       profile(),
       session({
@@ -1328,6 +1477,9 @@ describe("Profile references, login and domain-specific logout", () => {
         sts: { ...sts(), accessKeyId: "fixture-new-sts-id" },
       }),
     );
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(new URL(endpointUrl(transport.mock.calls[0]![0])).pathname).toBe("/v1/revoke");
+    expect(formBody(transport.mock.calls[0]![1]).get("token")).toBe(REFRESH);
     const nextReference = readConfigFile().aliyun_oauth!.session_ref;
     expect(nextReference).not.toBe(REFERENCE);
     expect(instance.values.has(REFERENCE)).toBe(false);
@@ -1337,7 +1489,34 @@ describe("Profile references, login and domain-specific logout", () => {
     const next = await instance.provider.getCredential();
     expect(next.sessionRef).toBe(nextReference);
     expect(next.accessKeyId).toBe("fixture-new-sts-id");
-    expect(transport).not.toHaveBeenCalled();
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  test("relogin warns when the previous refresh token cannot be revoked and still removes the old session", async () => {
+    const warning = vi.fn();
+    deps.warning = warning;
+    const instance = await setup({ oauthSession: session({ sts: sts() }) });
+    transport.mockResolvedValue(
+      json({ error: "temporarily_unavailable", error_description: "fixture-revoke-error" }, 503),
+    );
+    await instance.auth.loginAliyun(
+      profile(),
+      session({
+        accessToken: ROTATED_ACCESS,
+        refreshToken: ROTATED_REFRESH,
+        sts: { ...sts(), accessKeyId: "fixture-new-sts-id" },
+      }),
+    );
+    expect(warning).toHaveBeenCalledTimes(1);
+    expect(warning.mock.calls[0]![0].message["en-US"]).toContain("could not be revoked");
+    expect(warning.mock.calls[0]![0].message["zh-CN"]).toContain("未能撤销之前的刷新令牌");
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(new URL(endpointUrl(transport.mock.calls[0]![0])).pathname).toBe("/v1/revoke");
+    expect(instance.values.has(REFERENCE)).toBe(false);
+    const nextReference = readConfigFile().aliyun_oauth!.session_ref;
+    expect(nextReference).not.toBe(REFERENCE);
+    expect(instance.values.has(nextReference)).toBe(true);
+    expect((await instance.provider.getCredential()).accessKeyId).toBe("fixture-new-sts-id");
   });
 
   test("provider is pinned to its selected profile even when active profile changes", async () => {
@@ -1382,23 +1561,21 @@ describe("Profile references, login and domain-specific logout", () => {
     expect(readConfigFile().api_key).toBe(MODEL_KEY);
   });
 
-  test("failed revoke preserves retryable local state; successful OAuth logout preserves model API key", async () => {
+  test("failed revoke still signs out locally with a warning; OAuth logout preserves model API key", async () => {
+    const warning = vi.fn();
+    deps.warning = warning;
     const instance = await setup({
       file: { aliyun_oauth: profile(), api_key: MODEL_KEY, base_url: "https://model.example.test" },
       oauthSession: session({ sts: sts() }),
     });
     const credential = await instance.provider.getCredential();
-    const before = await configText();
-    const secretBefore = instance.values.get(REFERENCE);
     transport.mockResolvedValue(
       json({ error: "temporarily_unavailable", error_description: "fixture-revoke-error" }, 503),
     );
-    await expect(instance.auth.logout("aliyun")).rejects.toBeInstanceOf(BailianError);
-    expect(await configText()).toBe(before);
-    expect(instance.values.get(REFERENCE)).toBe(secretBefore);
-    expect(instance.store.remove).not.toHaveBeenCalled();
-    transport.mockResolvedValue(new Response(null, { status: 204 }));
     expect(await instance.auth.logout("aliyun")).toBe(true);
+    expect(warning).toHaveBeenCalledTimes(1);
+    expect(warning.mock.calls[0]![0].message["en-US"]).toContain("could not be revoked");
+    expect(warning.mock.calls[0]![0].message["zh-CN"]).toContain("已在本地退出");
     expect(readConfigFile()).toMatchObject({
       api_key: MODEL_KEY,
       base_url: "https://model.example.test",
@@ -1410,7 +1587,7 @@ describe("Profile references, login and domain-specific logout", () => {
     );
     await expect(instance.provider.getCredential()).rejects.toBeInstanceOf(CredentialError);
     expect(await instance.auth.logout("aliyun")).toBe(false);
-    expect(transport).toHaveBeenCalledTimes(2);
+    expect(transport).toHaveBeenCalledTimes(1);
   });
 
   test.each(["console", "openapi"] as const)(
@@ -1664,6 +1841,7 @@ describe("OAuth credential binding regressions", () => {
       sessionRef: REFERENCE,
       configurationFingerprint: oauthConfigurationFingerprint(profile()),
     };
+    transport.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await instance.auth.loginAliyun(
       profile(),
       session({
@@ -1680,7 +1858,8 @@ describe("OAuth credential binding regressions", () => {
     await instance.provider.saveConsoleCredential(oldCredential);
     expect(instance.values.get(nextReference)).toBe(before);
     expect((await instance.provider.getConsoleCredential(TARGET))?.token).toBe("new-console");
-    expect(transport).not.toHaveBeenCalled();
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(new URL(endpointUrl(transport.mock.calls[0]![0])).pathname).toBe("/v1/revoke");
   });
 
   test("endpoint changes during STS exchange stop the caller and preserve new metadata", async () => {

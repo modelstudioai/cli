@@ -276,6 +276,85 @@ describe("e2e: auth", () => {
     expect(completeData.missing).toEqual([]);
   });
 
+  test("国际预发：--open-api dry-run 预览按站点展示国际预发 OpenAPI host", async () => {
+    const result = await runCommandInProcess(
+      AUTH_ROUTES,
+      [
+        "auth",
+        "login",
+        "--open-api",
+        "--access-key-id",
+        "fixture-ak",
+        "--access-key-secret",
+        "fixture-sk",
+        "--console-site",
+        "international",
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      { BAILIAN_PRE: "1" },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    const data = parseStdoutJson<{
+      environment: string;
+      endpoints: { modelstudio_host?: string };
+      missing: string[];
+    }>(result.stdout);
+    expect(data.environment).toBe("pre");
+    expect(data.endpoints.modelstudio_host).toBe("modelstudio-pre.ap-southeast-1.aliyuncs.com");
+    expect(data.missing).toEqual(["BAILIAN_PRE_CONSOLE_GATEWAY"]);
+  });
+
+  test("预发 dry-run 缺网关时显式 --console-gateway 标未校验而非拒绝", async () => {
+    const result = await runCommandInProcess(
+      AUTH_ROUTES,
+      [
+        "auth",
+        "login",
+        "--oauth",
+        "--console-gateway",
+        "https://pre-bailian-cs.console.aliyun.com",
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      { BAILIAN_PRE: "1" },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    const data = parseStdoutJson<{
+      plan: { console_gateway?: string };
+      missing: string[];
+      unverified?: string[];
+    }>(result.stdout);
+    expect(data.plan.console_gateway).toBeUndefined();
+    expect(data.missing).toEqual(["BAILIAN_PRE_CONSOLE_GATEWAY"]);
+    expect(data.unverified).toEqual(["--console-gateway"]);
+  });
+
+  test("预发 dry-run 配齐网关后显式 --console-gateway 仍须匹配可信值", async () => {
+    const result = await runCommandInProcess(
+      AUTH_ROUTES,
+      [
+        "auth",
+        "login",
+        "--oauth",
+        "--console-gateway",
+        "https://evil.example.com",
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      {
+        BAILIAN_PRE: "1",
+        BAILIAN_PRE_CONSOLE_GATEWAY: "https://pre-bailian-cs.console.aliyun.com",
+      },
+    );
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("--console-gateway");
+  });
+
   test("auth login 模式专属参数不能脱离对应模式", async () => {
     const openApiFlagOnly = await runCommandE2e(AUTH_ROUTES, [
       "auth",

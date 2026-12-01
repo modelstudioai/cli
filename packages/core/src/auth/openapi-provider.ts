@@ -12,7 +12,12 @@ import { UsageError, BailianError } from "../errors/base.ts";
 import { withFileLock } from "../utils/file-lock.ts";
 import { resolveOpenApi } from "./resolver.ts";
 import { createOAuthSecretStore, type OAuthSecretStore } from "./secure-store.ts";
-import { exchangeAliyunSts, refreshAliyunTokens, type AliyunOAuthDeps } from "./aliyun-oauth.ts";
+import {
+  exchangeAliyunSts,
+  oauthLockTimeout,
+  refreshAliyunTokens,
+  type AliyunOAuthDeps,
+} from "./aliyun-oauth.ts";
 import { profileSite } from "./aliyun-config.ts";
 import type {
   AliyunOAuthProfile,
@@ -318,21 +323,24 @@ export function createOpenApiCredentialProvider(
     resolveHost(host, credential, purpose = "openapi") {
       const profile = selectedOAuth(currentSources(), purpose);
       assertOAuthRouteBinding(profile, credential);
-      if (pre) return resolvePreOpenApiHost(host);
-      if (!profile || (credential && credential.method !== "aliyun-oauth")) return host;
-      if (
-        /^modelstudio(?:\.[a-z0-9-]+)?\.aliyuncs\.com$/u.test(host) ||
-        host === profile.modelstudio_host
-      )
-        return profile.modelstudio_host;
-      if (/^bailiancontrol(?:\.[a-z0-9-]+)?\.aliyuncs\.com$/u.test(host)) {
-        if (!profile.bailiancontrol_host)
-          throw new UsageError(
-            "Configure --bailiancontrol-host when signing in before calling BailianControl with this OAuth profile. / 使用此 OAuth 配置调用 BailianControl 前，请在登录时配置 --bailiancontrol-host。",
-          );
-        return profile.bailiancontrol_host;
+      let mapped = host;
+      if (profile && (!credential || credential.method === "aliyun-oauth")) {
+        if (
+          /^modelstudio(?:-pre)?(?:\.[a-z0-9-]+)?\.aliyuncs\.com$/u.test(host) ||
+          host === profile.modelstudio_host
+        )
+          mapped = profile.modelstudio_host;
+        else if (/^bailiancontrol(?:-pre)?(?:\.[a-z0-9-]+)?\.aliyuncs\.com$/u.test(host)) {
+          if (!profile.bailiancontrol_host)
+            throw new UsageError(
+              "Configure --bailiancontrol-host when signing in before calling BailianControl with this OAuth profile. / 使用此 OAuth 配置调用 BailianControl 前，请在登录时配置 --bailiancontrol-host。",
+            );
+          mapped = profile.bailiancontrol_host;
+        }
       }
-      return host;
+      // The profile's site decides the pre-release identity; callers may pass a
+      // default-site guess (e.g. token-plan derives hosts from the base URL).
+      return pre ? resolvePreOpenApiHost(mapped) : mapped;
     },
     async getCredential(purpose = "openapi") {
       const current = currentSources();
@@ -410,6 +418,7 @@ export function createOpenApiCredentialProvider(
           assertReference(profile, purpose);
           return credentialFrom(profile, session);
         },
+        oauthLockTimeout(deps.timeout),
       );
       pending.set(profile.session_ref, exchange);
       try {
@@ -460,29 +469,33 @@ export function createOpenApiCredentialProvider(
       )
         return;
       validateTarget(profile, credential);
-      await withFileLock(oauthSessionLockPath(directory, profile.session_ref), async () => {
-        const current = currentSources().file.aliyun_oauth;
-        if (
-          !current ||
-          current.session_ref !== credential.sessionRef ||
-          !current.console_enabled ||
-          credential.configurationFingerprint !== oauthConfigurationFingerprint(current)
-        )
-          return;
-        const session = parseOAuthSession(await getStore().read(profile.session_ref));
-        assertOAuthConfiguration(profile, session);
-        const key = consoleCredentialKey({ ...credential, gateway: profile.console_gateway });
-        await save(profile, {
-          ...session,
-          consoleTokens: {
-            ...session.consoleTokens,
-            [key]: {
-              token: credential.token,
-              ...(credential.expiresAt !== undefined ? { expiresAt: credential.expiresAt } : {}),
+      await withFileLock(
+        oauthSessionLockPath(directory, profile.session_ref),
+        async () => {
+          const current = currentSources().file.aliyun_oauth;
+          if (
+            !current ||
+            current.session_ref !== credential.sessionRef ||
+            !current.console_enabled ||
+            credential.configurationFingerprint !== oauthConfigurationFingerprint(current)
+          )
+            return;
+          const session = parseOAuthSession(await getStore().read(profile.session_ref));
+          assertOAuthConfiguration(profile, session);
+          const key = consoleCredentialKey({ ...credential, gateway: profile.console_gateway });
+          await save(profile, {
+            ...session,
+            consoleTokens: {
+              ...session.consoleTokens,
+              [key]: {
+                token: credential.token,
+                ...(credential.expiresAt !== undefined ? { expiresAt: credential.expiresAt } : {}),
+              },
             },
-          },
-        });
-      });
+          });
+        },
+        oauthLockTimeout(deps.timeout),
+      );
     },
   };
 }

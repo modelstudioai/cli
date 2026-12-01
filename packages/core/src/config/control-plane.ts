@@ -175,6 +175,18 @@ export function requirePreConsoleGateway(
   return requirePreEndpoint(pre, target, "consoleGateway");
 }
 
+/** Site-aware pre-release OpenAPI hosts for previews; undefined means unconfirmed. */
+export function preOpenApiHostsForSite(site: string | undefined): {
+  modelstudioHost: string | undefined;
+  bailiancontrolHost: string | undefined;
+} {
+  const group = site === "international" ? PRE_INTL_GROUP : PRE_DOMESTIC_GROUP;
+  return {
+    modelstudioHost: group.modelStudioHost,
+    bailiancontrolHost: group.bailiancontrolHost,
+  };
+}
+
 export function resolvePreOpenApiHost(host: string): string {
   switch (host) {
     case "modelstudio.aliyuncs.com":

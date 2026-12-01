@@ -1,6 +1,7 @@
 import {
   formatCommand,
   REGIONS,
+  PRE_INTL_MODEL_STUDIO_HOST,
   buildAcsCanonicalQuery,
   type Client,
   type AcsQueryParams,
@@ -52,6 +53,14 @@ function resolveRegion(baseUrl: string): Region {
   for (const [region, url] of Object.entries(REGIONS) as Array<[Region, string]>) {
     if (baseUrl === url || baseUrl.startsWith(`${url}/`)) return region;
   }
+  // OAuth login persists the ModelStudio host as the base URL; pre-release
+  // hosts are not REGIONS presets, so recognize the intl site explicitly.
+  const hostname = URL.canParse(baseUrl) ? new URL(baseUrl).hostname : baseUrl;
+  if (
+    hostname === "modelstudio.ap-southeast-1.aliyuncs.com" ||
+    (PRE_INTL_MODEL_STUDIO_HOST !== undefined && hostname === PRE_INTL_MODEL_STUDIO_HOST)
+  )
+    return "intl";
   return "cn";
 }
 

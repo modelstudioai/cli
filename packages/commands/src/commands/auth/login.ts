@@ -8,7 +8,7 @@ import {
   validateConsoleAccessToken,
   getModelProfilePreset,
   normalizeModelBaseUrl,
-  PRE_MODEL_STUDIO_HOST,
+  preOpenApiHostsForSite,
   requirePreConsoleGateway,
   requirePreConsoleOrigin,
   type Settings,
@@ -44,10 +44,12 @@ function previewPreLogin(
     if (pre.consoleOrigin) origin = requirePreConsoleOrigin(pre, target);
     else missing.push("BAILIAN_PRE_CONSOLE_ORIGIN");
   }
+  const openApiHost =
+    mode === "openapi" ? preOpenApiHostsForSite(target.site).modelstudioHost : undefined;
   const endpoints = {
     ...(origin ? { console_origin: origin } : {}),
     ...(gateway ? { console_gateway: gateway } : {}),
-    ...(mode === "openapi" ? { modelstudio_host: PRE_MODEL_STUDIO_HOST } : {}),
+    ...(openApiHost ? { modelstudio_host: openApiHost } : {}),
   };
   const addresses = Object.values(endpoints).join(", ");
   return {

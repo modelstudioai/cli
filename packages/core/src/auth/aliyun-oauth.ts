@@ -16,6 +16,15 @@ export interface AliyunOAuthDeps extends Pick<HttpDeps, "identity" | "debug"> {
   recoveryHint?: string;
 }
 
+/**
+ * A session-lock holder may run the refresh chain (two sequential exchanges,
+ * each bounded by the operation timeout) under the lock; waiters must outlast
+ * it instead of failing at the default 30s.
+ */
+export function oauthLockTimeout(timeoutSeconds: number | undefined): number {
+  return Math.max(30_000, (timeoutSeconds ?? 30) * 2000 + 5_000);
+}
+
 export function createOAuthProofKey(): { state: string; verifier: string; challenge: string } {
   const verifier = randomBytes(32).toString("base64url");
   return {
@@ -60,6 +69,18 @@ export function parseAliyunCallback(url: URL, state: string): string {
   return codes[0];
 }
 
+/** Redact raw, percent-encoded and form-encoded secret forms from service errors. */
+function redactSecrets(message: string, secrets: string[]): string {
+  let redacted = message;
+  for (const secret of secrets.flatMap((value) => [
+    value,
+    encodeURIComponent(value),
+    new URLSearchParams({ value }).toString().slice(6),
+  ]))
+    if (secret) redacted = redacted.replaceAll(secret, "[REDACTED]");
+  return redacted;
+}
+
 async function postOAuth(
   profile: Pick<AliyunOAuthProfile, "oauth_base_url">,
   path: string,
@@ -96,12 +117,7 @@ async function postOAuth(
     const errorMessage =
       data.error_description ?? data.Message ?? data.message ?? data.error ?? response.statusText;
     let message = typeof errorMessage === "string" ? errorMessage : JSON.stringify(errorMessage)!;
-    for (const secret of secrets.flatMap((value) => [
-      value,
-      encodeURIComponent(value),
-      new URLSearchParams({ value }).toString().slice(6),
-    ]))
-      if (secret) message = message.replaceAll(secret, "[REDACTED]");
+    message = redactSecrets(message, secrets);
     const apiCode = data.error ?? data.Code;
     const requestId = data.requestId ?? data.RequestId ?? response.headers.get("x-request-id");
     throw new BailianError(message, ExitCode.GENERAL, undefined, {
@@ -295,7 +311,7 @@ export async function revokeAliyunTokens(
     const apiCode = data.error ?? data.Code;
     const requestId = data.requestId ?? data.RequestId ?? response.headers.get("x-request-id");
     throw new BailianError(
-      message.replaceAll(refreshToken, "[REDACTED]") || `HTTP ${response.status}`,
+      redactSecrets(message, [refreshToken]) || `HTTP ${response.status}`,
       ExitCode.GENERAL,
       undefined,
       {

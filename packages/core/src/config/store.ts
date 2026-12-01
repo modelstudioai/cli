@@ -41,8 +41,7 @@ export function makeConfigStore(
           const existing = { ...current } as Record<string, unknown>;
           for (const [key, value] of Object.entries(patch)) {
             if (value === undefined) delete existing[key];
-            else
-              existing[key] = key === "base_url" ? normalizeModelBaseUrl(value as string) : value;
+            else existing[key] = key === "base_url" ? normalizeModelBaseUrl(value) : value;
           }
           return existing as ConfigFile;
         },

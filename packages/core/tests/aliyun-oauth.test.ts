@@ -13,6 +13,7 @@ import {
   createOAuthProofKey,
   exchangeAliyunCode,
   exchangeAliyunSts,
+  oauthLockTimeout,
   parseAliyunCallback,
   refreshAliyunTokens,
   revokeAliyunTokens,
@@ -297,6 +298,13 @@ describe("Aliyun OAuth token and STS wire protocol", () => {
     });
     expectNoSecrets();
   });
+
+  test("session-lock wait budget covers two serial exchanges and keeps a 30s floor", () => {
+    expect(oauthLockTimeout(300)).toBe(605_000);
+    expect(oauthLockTimeout(30)).toBe(65_000);
+    expect(oauthLockTimeout(5)).toBe(30_000);
+    expect(oauthLockTimeout(undefined)).toBe(65_000);
+  });
 });
 
 describe("token, scope and expiry validation", () => {
@@ -525,5 +533,24 @@ describe("OAuth failures preserve API context without credentials", () => {
       requestId: "fixture-revoke-request",
     });
     expectNoSecrets(error);
+  });
+
+  test("revoke failure redacts percent-encoded and form-encoded RT reflections", async () => {
+    const encodedRefresh = "fixture-refresh+with&encoding /";
+    const percentEncoded = encodeURIComponent(encodedRefresh);
+    const formEncoded = new URLSearchParams({ value: encodedRefresh }).toString().slice(6);
+    expect(new Set([encodedRefresh, percentEncoded, formEncoded]).size).toBe(3);
+    transport.mockResolvedValue(
+      response(
+        {
+          error: "temporarily_unavailable",
+          error_description: `Cannot revoke ${encodedRefresh} | ${percentEncoded} | ${formEncoded}`,
+        },
+        503,
+      ),
+    );
+    const error = await caughtError(revokeAliyunTokens(PROFILE, encodedRefresh, deps));
+    expect(error.message).toBe("Cannot revoke [REDACTED] | [REDACTED] | [REDACTED]");
+    expect(JSON.stringify(error.toJSON())).not.toContain(encodedRefresh);
   });
 });

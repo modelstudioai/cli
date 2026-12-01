@@ -5,8 +5,7 @@ import {
   generateCLIAccessToken,
   callConsoleGateway,
   effectiveConsoleGatewayConfig,
-  PRE_BAILIAN_CONTROL_HOST,
-  PRE_MODEL_STUDIO_HOST,
+  preOpenApiHostsForSite,
   requirePreConsoleGateway,
   createBailianControlUser,
   listBailianControlWorkspaces,
@@ -97,13 +96,16 @@ export default defineCommand({
       const preGateway = pre?.consoleGateway
         ? requirePreConsoleGateway(pre, consoleTarget)
         : undefined;
+      const preHosts = preOpenApiHostsForSite(consoleTarget.site);
       ctx.output.result({
         ...(pre
           ? {
               environment: "pre",
               endpoints: {
-                modelstudio_host: PRE_MODEL_STUDIO_HOST,
-                bailiancontrol_host: PRE_BAILIAN_CONTROL_HOST,
+                ...(preHosts.modelstudioHost ? { modelstudio_host: preHosts.modelstudioHost } : {}),
+                ...(preHosts.bailiancontrolHost
+                  ? { bailiancontrol_host: preHosts.bailiancontrolHost }
+                  : {}),
                 ...(preGateway ? { console_gateway: preGateway } : {}),
               },
               missing: preGateway ? [] : ["BAILIAN_PRE_CONSOLE_GATEWAY"],

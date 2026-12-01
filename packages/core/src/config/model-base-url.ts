@@ -6,7 +6,8 @@ import { ExitCode } from "../errors/codes.ts";
  * CLI endpoints append their own API paths, so user-provided paths, query
  * parameters, and fragments must not remain in the stored or resolved base URL.
  */
-export function normalizeModelBaseUrl(input: string): string {
+export function normalizeModelBaseUrl(input: unknown): string {
+  if (typeof input !== "string") throw invalidModelBaseUrl(input);
   const trimmed = input.trim();
   let parsed: URL;
   try {
@@ -22,9 +23,9 @@ export function normalizeModelBaseUrl(input: string): string {
   return parsed.origin;
 }
 
-function invalidModelBaseUrl(input: string): BailianError {
+function invalidModelBaseUrl(input: unknown): BailianError {
   return new BailianError(
-    `Invalid model base URL "${input}".`,
+    `Invalid model base URL "${String(input)}".`,
     ExitCode.USAGE,
     "Use an absolute http(s) URL.",
   );

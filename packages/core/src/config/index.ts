@@ -68,6 +68,7 @@ export {
   requirePreConsoleOrigin,
   resolvePreControlPlane,
   resolvePreOpenApiHost,
+  preOpenApiHostsForSite,
   validatePreConsoleScope,
   validatePreConsoleRegion,
   intlPreEndpointsConfirmed,

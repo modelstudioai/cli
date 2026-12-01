@@ -192,13 +192,17 @@ function loginPlan(
       "--bailiancontrol-host",
       normalizeOpenApiHost,
     );
-    trustedPreEndpoint(
-      options.consoleGateway,
-      saved?.console_gateway,
-      gateway,
-      "--console-gateway",
-      normalizeOrigin,
-    );
+    // Without the env gateway (dry-run only), there is no trusted value to
+    // check against; the preview reports the explicit flag as unverified
+    // instead of rejecting every value against undefined.
+    if (gateway !== undefined)
+      trustedPreEndpoint(
+        options.consoleGateway,
+        saved?.console_gateway,
+        gateway,
+        "--console-gateway",
+        normalizeOrigin,
+      );
     return {
       client_id: normalizedClientId,
       scope,
@@ -657,6 +661,13 @@ export async function runAliyunOAuthLogin(
   const config = deps.settings.configName ?? "default";
   if (dryRun) {
     const missingClientId = missing.includes("--client-id");
+    const unverifiedGateway = !!options.consoleGateway && !plan.console_gateway;
+    const unverifiedNote = unverifiedGateway
+      ? localize(deps, {
+          "en-US": " Explicit --console-gateway is unverified without BAILIAN_PRE_CONSOLE_GATEWAY.",
+          "zh-CN": "缺少 BAILIAN_PRE_CONSOLE_GATEWAY，显式 --console-gateway 未校验。",
+        })
+      : "";
     const preEndpoints = preControlPlane
       ? `\n${localize(deps, { "en-US": "Pre-release endpoints", "zh-CN": "预发端点" })}: ${[
           plan.authorization_url,
@@ -677,11 +688,12 @@ export async function runAliyunOAuthLogin(
         ...(preControlPlane ? { environment: "pre" } : {}),
         plan,
         missing,
+        ...(unverifiedGateway ? { unverified: ["--console-gateway"] } : {}),
       },
       {
         text: localize(deps, {
-          "en-US": `Would authorize Aliyun OAuth ${options.noBrowser ? "by pasting the callback URL without listening on a port" : "with a random loopback port"}, exchange STS, validate Console access and save the session. ${missingClientId ? "Missing required options" : "Missing endpoints"}: ${missing.join(", ") || "none"}.${preEndpoints}`,
-          "zh-CN": `将${options.noBrowser ? "通过粘贴回调 URL（不监听端口）" : "通过随机回环端口"}完成阿里云 OAuth 授权、置换 STS、校验控制台并保存会话。${missingClientId ? "缺少必填选项" : "缺少端点"}：${missing.join("、") || "无"}。${preEndpoints}`,
+          "en-US": `Would authorize Aliyun OAuth ${options.noBrowser ? "by pasting the callback URL without listening on a port" : "with a random loopback port"}, exchange STS, validate Console access and save the session. ${missingClientId ? "Missing required options" : "Missing endpoints"}: ${missing.join(", ") || "none"}.${preEndpoints}${unverifiedNote}`,
+          "zh-CN": `将${options.noBrowser ? "通过粘贴回调 URL（不监听端口）" : "通过随机回环端口"}完成阿里云 OAuth 授权、置换 STS、校验控制台并保存会话。${missingClientId ? "缺少必填选项" : "缺少端点"}：${missing.join("、") || "无"}。${preEndpoints}${unverifiedNote}`,
         }),
       },
     );

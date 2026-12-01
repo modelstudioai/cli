@@ -653,6 +653,21 @@ test("粘贴无效回调仅重试本次会话，不换票、不回显原文", as
   assertNoSecrets(probe, [callback.href]);
 });
 
+test("恰好低于 16KB 上限的无效行按无效回调重试，换行重置计数后仍可成功", async () => {
+  const input = new PassThrough();
+  const probe = launch({ noBrowser: true }, { stdin: input });
+  const callback = callbackUrl(await probe.authUrl);
+  input.write("x".repeat(16 * 1024 - 1) + "\n");
+  expect(probe.stderr.join("")).toContain("Invalid OAuth callback address");
+  expect(probe.stderr.join("")).not.toContain("too long");
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(probe.save).not.toHaveBeenCalled();
+  input.end(callback.href + "\n");
+  expect(await probe.outcome).toBeUndefined();
+  expect(new URLSearchParams(stringBody(requests[0]!.init.body)).get("code")).toBe(SECRETS.code);
+  assertNoSecrets(probe, [callback.href]);
+});
+
 test.each(process.platform === "win32" ? ["Ctrl+C"] : ["Ctrl+C", "Ctrl+Z"])(
   "TTY 输入不回显且 %s 取消并清理 raw mode",
   async (key) => {

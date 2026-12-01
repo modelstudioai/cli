@@ -352,15 +352,10 @@ export class Client {
     const { settings, openApiProvider } = this.deps;
     if (settings.preControlPlane) {
       validatePreConsoleScope({ region: settings.consoleRegion, site: settings.consoleSite });
-      const expected = resolvePreOpenApiHost(host);
-      const resolved = openApiProvider?.resolveHost(host, credential) ?? expected;
-      if (resolvePreOpenApiHost(resolved) !== expected) {
-        throw new CredentialError(
-          "changed-openapi-identity",
-          "The OpenAPI endpoint does not match the pre-release route. / OpenAPI 端点与预发路由不匹配。",
-        );
-      }
-      return expected;
+      // The provider maps the host through the OAuth profile's site first; the
+      // input host may be a default-site guess, so it cannot anchor the identity.
+      const resolved = openApiProvider?.resolveHost(host, credential) ?? host;
+      return resolvePreOpenApiHost(resolved);
     }
     return openApiProvider?.resolveHost(host, credential) ?? host;
   }
