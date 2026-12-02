@@ -1,7 +1,7 @@
 ---
 name: bailian-cli
 metadata:
-  version: "2.14.1"
+  version: "2.15.0"
   requires:
     bins: ["bl"]
 description: >-
@@ -91,6 +91,7 @@ Use this table only after the decision table in [`bailian-protocol`](../bailian-
 | SDK sample code for calling a model                   | `bl model code`                                                                                                | `--sdk openai\|dashscope`, `--lang`; text output is the snippet alone, safe to redirect                                                                                        |
 | Install / list / update / remove registry skills      | `bl skill add` / `list` / `update` / `remove`                                                                  | OSS `--name`, cloud `--code`. `add --all` installs the registry. `update --all` updates installed OSS skills. Filter by `--agent` / `--scope`. [Reference](reference/skill.md) |
 | Find cloud skills or inspect local installation paths | `bl skill search` / `bl skill get`                                                                             | Search the cloud with a Bailian API key. Pass the returned `skill_code` to `get --code`. Use `get --name` for an OSS skill.                                                    |
+| Find and run a workspace connector tool               | `bl connector tools --query` → `schema` → `call`                                                               | Use the discovered toolRef and authorized instanceId. Pass the returned traceId to both subsequent commands.                                                                   |
 | Inspect activated MCP servers, details or tools       | `bl mcp list` / `get` / `tools` / `call`                                                                       | —                                                                                                                                                                              |
 | Find MCP tools by task or inspect a server's tools    | `bl mcp tool search` / `bl mcp tool list`                                                                      | Search with `--query` or list with `--server`. Both operations may trigger OneKey activation. Preview with `--dry-run`.                                                        |
 | Call a tool by server code and tool name              | `bl mcp tool call` / `bl mcp call`                                                                             | Use `--server` and `--tool` for OpenAPI, or `--target <server.tool>` for an MCP session.                                                                                       |
