@@ -63,6 +63,7 @@ export interface ChatRequest {
   enable_thinking?: boolean;
   thinking_budget?: number;
   enable_search?: boolean;
+  enable_code_interpreter?: boolean;
   modalities?: string[];
   audio?: { voice: string; format?: string };
   stream_options?: { include_usage?: boolean };
@@ -132,9 +133,19 @@ export interface StreamChunk {
 
 // ---- Responses (OpenAI Compatible) ----
 
+/** Responses multimodal content parts (distinct from Chat Completions image_url parts). */
+export type ResponsesInputContent =
+  | { type: "input_text"; text: string }
+  | { type: "input_image"; image_url: string };
+
+export interface ResponsesInputMessage {
+  role: "system" | "user" | "assistant";
+  content: string | ResponsesInputContent[];
+}
+
 export interface ResponsesRequest {
   model: string;
-  input: ChatMessage[];
+  input: string | Array<ChatMessage | ResponsesInputMessage>;
   max_output_tokens?: number;
   temperature?: number;
   top_p?: number;
