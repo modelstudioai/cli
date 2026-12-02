@@ -1,0 +1,48 @@
+# Memory 管控命令设计
+
+2026-12-02 · 待实现 · 配套文档见[命令规格与验收](management-spec.md)。
+
+## 使用场景
+
+开发者已有百炼 API Key 和 workspace ID。今天，`bl memory add` 可以接收库 ID 和项目 ID，但开发者得先从别处找到它们。本次迭代让同一位开发者在 CLI 中完成三件事：建库并配置抽取规则、将规则用于写入、按库查看记忆分布并找到要排查的用户。
+
+| 用户要做的事                           | 产品入口                                                    | 资源范围                        |
+| -------------------------------------- | ----------------------------------------------------------- | ------------------------------- |
+| 建库、命名、查看库内容量及管理生命周期 | `bl memory library`，包含 create、list、get、update、delete | workspace 下的库                |
+| 配置观察记忆或技能记忆的抽取行为       | `bl memory rule`，包含 create、list、get、update、delete    | 库下的抽取项目 `memory_project` |
+| 按最近更新时间浏览或定位用户           | `bl memory entity`，包含 list、get                          | 库下的实体，当前类型为 user     |
+
+## 命名与资源关系
+
+- 新增资源使用 `list` 查询集合，使用 `get` 按 ID 查询单项。已有 `memory profile show` 展示模板，`memory profile get` 读取用户画像，两条命令各有含义。
+- 面向用户的资源名为 `rule`。一条规则对应一个抽取项目，参数沿用 `--project-id`，JSON 保留服务端的 `project_id`，创建结果可直接传给 `memory add`。
+- 新库自带默认观察规则。库和规则的 `is_default` 供展示与脚本筛选，默认项由服务端决定。没有库 ID 时，规则命令和实体列表沿用服务端的默认库语义；精确查实体则需要显式提供库 ID。
+- 库的当前规模随详情按需读取。一次 `library get --statistics` 同时得到库信息和四项计数，避免客户端遍历实体估算。工作空间维度的存储量、调用量和时间趋势留待后续确认开放范围。
+- 本期交付以上 12 个入口。画像模板删除属于现有 API Key 能力。独立事件查询、实体清理和画像值治理另行评估。
+
+## 从配置到排查
+
+以下为拟交付的调用方式。示例假设 workspace 已配置，后续命令中的 ID 取自上一步的返回值。
+
+```sh
+bl memory library create --name travel
+bl memory rule create --library-id lib_example --name preferences --memory-type observation \
+  --instruction-type custom --custom-instruction '提取用户明确表达的旅行偏好'
+bl memory add --library-id lib_example --project-id project_example \
+  --user-id traveler_example --messages '[{"role":"user","content":"我旅行时喜欢坐火车。"}]'
+bl memory library get --library-id lib_example --statistics
+bl memory entity list --library-id lib_example --keyword traveler
+bl memory entity get --library-id lib_example --entity-id traveler_example
+bl memory list --library-id lib_example --user-id traveler_example
+```
+
+## 接入现有 CLI
+
+1. 在 `packages/core/src/client/endpoints.ts` 增加 Memory 路径构造，复用 `memoryEndpoint(workspaceId, path)` 定位 workspace，动态路径段编码一次。集合、详情和可选统计字段按服务端 JSON 建模。
+2. 在 `packages/commands/src/commands/memory/` 定义命令，声明 `auth: "apiKey"`。复用现有 workspace、库作用域、query 构造器以及注入的 HTTP client。每次调用直接发送规格中的单个业务请求。PATCH 使用调用方显式给出的值，保留空字符串和 false 的语义。
+3. 通过 `packages/commands/src/index.ts` 导出，在 `packages/cli/src/commands.ts` 注册产品路径。help、风险说明和文本输出同时提供中英文。随实现同步 Memory 手册与 `bailian-memory` 自动生成的命令参考。
+4. 两个 delete 复用 runtime 的高风险确认和 dry-run。删库提示列出级联对象，删规则提示说明会清理该项目下可删除的记忆节点。已知删库有服务端白名单，CLI 按服务端响应呈现权限结果。
+
+## 联调边界
+
+接口契约已覆盖这 12 个命令。发布前需要在生产 workspace 专属网关验证普通 API Key 的路由，分别记录删库获准与受限账号的表现。用临时资源验证删除语义。单库统计以库详情的返回为准，实体列表里的单项计数可能缺失。命令规格给出了这两类返回各自的验收方式。
