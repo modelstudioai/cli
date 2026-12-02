@@ -82,8 +82,9 @@ const CREATE_FLAGS = {
     valueHint: "<path>",
     description: {
       "en-US":
-        "Save the full server response JSON to a file; JSON stdout then prints a summary only",
-      "zh-CN": "将完整服务端响应 JSON 保存到文件；此时 JSON stdout 仅输出摘要",
+        "Save the full server response JSON to a file. Text/JSON stdout then print a summary only; if the write fails, the same full response JSON is printed to stdout instead",
+      "zh-CN":
+        "将完整服务端响应 JSON 保存到文件。此时 text/JSON stdout 仅输出摘要；若写盘失败，改为将同一份完整响应 JSON 输出到 stdout",
     },
   },
 } satisfies FlagsDef;
@@ -266,11 +267,21 @@ function emitEmbeddingResult(
       ctx.output.warning({
         code: "EMBEDDING_OUT_WRITE_FAILED",
         message: {
-          "en-US": `Failed to write --out (${writeResult.error}); printing the response to stdout instead.`,
-          "zh-CN": `写入 --out 失败（${writeResult.error}）；改为将响应输出到 stdout。`,
+          "en-US": `Failed to write --out (${writeResult.error}); printing the full response JSON to stdout instead.`,
+          "zh-CN": `写入 --out 失败（${writeResult.error}）；改为将完整响应 JSON 输出到 stdout。`,
         },
       });
     }
+  }
+
+  // --out write failed: emit the same JSON body that would have been saved.
+  if (options.outPath && !useSummary) {
+    const jsonText = JSON.stringify(options.response, null, 2);
+    ctx.output.result(
+      options.response,
+      ctx.settings.output === "text" ? { text: jsonText } : undefined,
+    );
+    return;
   }
 
   const result = useSummary
@@ -285,14 +296,19 @@ function emitEmbeddingResult(
       })
     : options.response;
 
-  const text = formatTextSummary({
-    model: options.model,
-    count,
-    dimensions,
-    fusion: options.fusion,
-    saved,
-  });
-  ctx.output.result(result, ctx.settings.output === "text" ? { text } : undefined);
+  const textPresentation =
+    ctx.settings.output === "text"
+      ? {
+          text: formatTextSummary({
+            model: options.model,
+            count,
+            dimensions,
+            fusion: options.fusion,
+            saved,
+          }),
+        }
+      : undefined;
+  ctx.output.result(result, textPresentation);
 }
 
 export default defineCommand({
@@ -318,9 +334,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Content order is fixed as text → image → video across flags (repeatable flags keep their own order). Multiple inputs do not imply fusion — use --fuse with qwen3-vl-embedding. Text embeddings use the OpenAI-compatible API in this release (no text_type / instruct / sparse). Dated tongyi-*-2026-03-06 snapshots stay independent-only here. Default multimodal model qwen3-vl-embedding is Beijing-only; on international endpoints use --model tongyi-embedding-vision-plus. With --out, JSON stdout prints a summary only; --dry-run never writes --out. Local video is unsupported; prefer public HTTP(S) URLs for large images. Billed per call; this command does not auto-batch. For knowledge-base indexing / retrieval use knowledge commands, not embedding create.",
+        "Content order is fixed as text → image → video across flags (repeatable flags keep their own order). Multiple inputs do not imply fusion — use --fuse with qwen3-vl-embedding. Text embeddings use the OpenAI-compatible API in this release (no text_type / instruct / sparse). Dated tongyi-*-2026-03-06 snapshots stay independent-only here. Default multimodal model qwen3-vl-embedding is Beijing-only; on international endpoints use --model tongyi-embedding-vision-plus. Default text stdout prints a summary only (model/count/dimensions); full vectors require --output json or --out. With --out, text/JSON stdout stay summary-only after a successful write; if the write fails, the same full response JSON is printed to stdout instead. --dry-run never writes --out. Local video is unsupported; prefer public HTTP(S) URLs for large images. Billed per call; this command does not auto-batch. For knowledge-base indexing / retrieval use knowledge commands, not embedding create.",
       "zh-CN":
-        "跨 flag 的内容顺序固定为 text → image → video（可重复 flag 保留各自顺序）。多输入不等于融合向量——qwen3-vl-embedding 请用 --fuse。本版文本向量走 OpenAI 兼容接口（不支持 text_type / instruct / 稀疏向量）。tongyi-*-2026-03-06 快照版在此仅支持独立模式。默认多模态模型 qwen3-vl-embedding 仅北京可用；国际站请用 --model tongyi-embedding-vision-plus。传 --out 时 JSON stdout 只输出摘要；--dry-run 不会写入 --out。不支持本地视频；大图优先公网 HTTP(S) URL。按调用计费，不会自动分批。建库 / 召回请用 knowledge 命令，不要用 embedding create。",
+        "跨 flag 的内容顺序固定为 text → image → video（可重复 flag 保留各自顺序）。多输入不等于融合向量——qwen3-vl-embedding 请用 --fuse。本版文本向量走 OpenAI 兼容接口（不支持 text_type / instruct / 稀疏向量）。tongyi-*-2026-03-06 快照版在此仅支持独立模式。默认多模态模型 qwen3-vl-embedding 仅北京可用；国际站请用 --model tongyi-embedding-vision-plus。默认 text stdout 只输出摘要（model/count/dimensions）；完整向量需 --output json 或 --out。传 --out 且写盘成功时，text/JSON stdout 仍只输出摘要；写盘失败则改为将同一份完整响应 JSON 输出到 stdout。--dry-run 不会写入 --out。不支持本地视频；大图优先公网 HTTP(S) URL。按调用计费，不会自动分批。建库 / 召回请用 knowledge 命令，不要用 embedding create。",
     },
   ],
   validate: (flags) => {

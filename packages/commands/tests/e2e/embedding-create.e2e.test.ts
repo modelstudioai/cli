@@ -104,6 +104,8 @@ describe("e2e: embedding create", () => {
     expect(stderr).toMatch(/qwen3-vl-embedding/);
     expect(stderr).toMatch(/tongyi-embedding-vision-plus/);
     expect(stderr).toMatch(/Beijing-only|仅北京/);
+    expect(stderr).toMatch(/summary only|仅输出摘要/);
+    expect(stderr).toMatch(/write fails|写盘失败/);
   });
 
   test("missing inputs → 2", async () => {
@@ -642,6 +644,73 @@ describe("e2e: embedding create", () => {
     expect(fallback.request_id ?? fallback.id).toBe("save-1");
     expect(fallback.data).toHaveLength(1);
     expect(requests).toHaveLength(3);
+
+    const writeFailText = await runCommandInProcess(
+      EMBEDDING_ROUTES,
+      [
+        "embedding",
+        "create",
+        "--text",
+        "hello",
+        "--api-key",
+        "sk-e2e",
+        "--base-url",
+        origin,
+        "--out",
+        readonlyPath,
+        "--output",
+        "text",
+        "--quiet",
+      ],
+      isolatedEnv(),
+    );
+    expect(writeFailText.exitCode, writeFailText.stderr).toBe(0);
+    expect(writeFailText.stderr).toMatch(/Failed to write --out|写入 --out 失败/);
+    expect(writeFailText.stderr).toMatch(/full response JSON|完整响应 JSON/);
+    const textFallback = parseStdoutJson<{
+      data?: Array<{ embedding?: number[] }>;
+      request_id?: string;
+      id?: string;
+    }>(writeFailText.stdout);
+    expect(textFallback.request_id ?? textFallback.id).toBe("save-1");
+    expect(textFallback.data?.[0]?.embedding).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(requests).toHaveLength(4);
+  });
+
+  test("without --out, default text stdout stays summary-only", async () => {
+    const { origin } = await startServer((_request, response) => {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(
+        JSON.stringify({
+          data: [{ embedding: Array.from({ length: 8 }, (_, index) => index), index: 0 }],
+          usage: { total_tokens: 1 },
+          request_id: "summary-only",
+        }),
+      );
+    });
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      EMBEDDING_ROUTES,
+      [
+        "embedding",
+        "create",
+        "--text",
+        "hello",
+        "--api-key",
+        "sk-e2e",
+        "--base-url",
+        origin,
+        "--output",
+        "text",
+        "--quiet",
+      ],
+      isolatedEnv(),
+    );
+    expect(exitCode, stderr).toBe(0);
+    expect(stdout).toMatch(/model: text-embedding-v4/);
+    expect(stdout).toMatch(/count: 1/);
+    expect(stdout).toMatch(/dimensions: 8/);
+    expect(stdout).not.toMatch(/0,\s*1,\s*2,\s*3,\s*4,\s*5,\s*6,\s*7/);
+    expect(stdout).not.toMatch(/"embedding"/);
   });
 
   test("missing image file → 2 via subprocess", async () => {
