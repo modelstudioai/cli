@@ -60,3 +60,4 @@ packages/cli/scene/**/outputs/
 # Internal planning and QA handoff documents stay outside the public repository
 /docs/superpowers/
 /docs/testing/
+/research/

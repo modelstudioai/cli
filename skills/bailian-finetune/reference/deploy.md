@@ -29,6 +29,7 @@ Index: [index.md](index.md)
 | `bl deploy operation wait`              | API Key        | Wait for a capacity operation and refresh confirmed capacity                      |
 | `bl deploy overflow`                    | API Key        | Set the overflow strategy for a throughput reservation ModelCode                  |
 | `bl deploy pause`                       | Console        | Pause a running model deployment (stops billing for mu/ptu)                       |
+| `bl deploy price`                       | Console        | Estimate Console deployment pricing (lora / cu / ptu / ptu-v2 / mu / tpm-mu)      |
 | `bl deploy resume`                      | Console        | Resume a paused model deployment (brings service back online)                     |
 | `bl deploy router create`               | API Key        | Create a postpaid model router                                                    |
 | `bl deploy router delete`               | API Key        | Delete a model router                                                             |
@@ -874,6 +875,75 @@ bl deploy pause --deployed-model dep-... --skip-precheck
 
 ```bash
 bl deploy pause --deployed-model dep-... --dry-run
+```
+
+### `bl deploy price`
+
+| Field              | Value                                                                                                          |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `deploy price`                                                                                                 |
+| **Description**    | Estimate Console deployment pricing (lora / cu / ptu / ptu-v2 / mu / tpm-mu)                                   |
+| **Authentication** | Console                                                                                                        |
+| **Usage**          | `bl deploy price --model <id> --plan <lora\|cu\|ptu\|ptu-v2\|mu\|tpm-mu> [--billing <pre\|post>] [plan flags]` |
+
+#### Flags
+
+| Flag                                         | Type   | Required | Description                                                                                                                                                                                           |
+| -------------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--model <id>`                               | string | yes      | Deployable model id (same id space as `deploy <modality> create --model`)                                                                                                                             |
+| `--plan <lora\|cu\|ptu\|ptu-v2\|mu\|tpm-mu>` | string | yes      | Pricing plan, required (no auto-pick): lora \| cu \| ptu \| ptu-v2 \| mu \| tpm-mu. "ptu" = console reserved-throughput v1; "ptu-v2" = console ptu_v2 (the chain `deploy create --plan ptu` targets). |
+| `--billing <pre\|post>`                      | string | no       | Billing method. Default: post (pre for tpm-mu). lora/cu/ptu(v1) quotes are postpaid-only.                                                                                                             |
+| `--input-tpm <k>`                            | number | no       | Input throughput in kTPM (tpm-mu / ptu-v2)                                                                                                                                                            |
+| `--output-tpm <k>`                           | number | no       | Output throughput in kTPM (tpm-mu / ptu-v2)                                                                                                                                                           |
+| `--thinking-output-tpm <k>`                  | number | no       | Thinking-mode output throughput in kTPM (ptu-v2, optional third quota)                                                                                                                                |
+| `--duration-months <n>`                      | number | no       | Prepaid duration in months (tpm-mu / mu, default: 1)                                                                                                                                                  |
+| `--service-site <code>`                      | string | no       | Service deployment region code (tpm-mu). Default: the plan detail's default service site, then the region mapping.                                                                                    |
+| `--video`                                    | switch | no       | Quote by concurrency instead of TPM (tpm-mu video templates)                                                                                                                                          |
+| `--concurrency <n>`                          | number | no       | Concurrency quota (tpm-mu --video; ptu-v1 --recommend for image/video)                                                                                                                                |
+| `--spec <code>`                              | string | no       | Model-unit spec code (mu). Default: resolved from the plan detail/template roles.                                                                                                                     |
+| `--units <n>`                                | number | no       | Number of model units (mu)                                                                                                                                                                            |
+| `--pricing-cycle <day\|hour>`                | string | no       | ptu-v2 prepaid cycle: day (default) or hour, the console's fixed 8-hour off-peak window                                                                                                               |
+| `--duration <n>`                             | number | no       | ptu-v2 prepaid duration: days for cycle day (1–30); cycle hour is fixed at 8                                                                                                                          |
+| `--auto-renew`                               | switch | no       | Enable auto-renewal (ptu-v2 prepaid, day cycle only)                                                                                                                                                  |
+| `--auto-renewal-duration <n>`                | number | no       | Auto-renewal duration (required when --auto-renew is set)                                                                                                                                             |
+| `--service-tier <tier>`                      | string | no       | ptu-v2 service tier (default: ptu_fast; must be in the plan's supported tiers)                                                                                                                        |
+| `--capacity <n>`                             | number | no       | Instance count for the postpaid quote (cu: instances × capacityStep; ptu-v1: capacity)                                                                                                                |
+| `--recommend`                                | switch | no       | Recommend ptu-v1 capacity via the ptu calculator (needs --input-tokens/--output-tokens or --concurrency)                                                                                              |
+| `--input-tokens <n>`                         | number | no       | Consumed input tokens (ptu-v1 --recommend)                                                                                                                                                            |
+| `--output-tokens <n>`                        | number | no       | Consumed output tokens (ptu-v1 --recommend)                                                                                                                                                           |
+| `--console-region <region>`                  | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                                                                                                                                              |
+| `--console-site <site>`                      | string | no       | Console site: domestic, international                                                                                                                                                                 |
+| `--console-switch-agent <uid>`               | number | no       | Switch agent UID for delegated access                                                                                                                                                                 |
+| `--workspace-id <id>`                        | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                                                                                                                                              |
+
+#### Notes
+
+- Quotes mirror the console dedicated-deployment form: plan details, service sites and quota constraints come from listSupportDeployedModel. "ptu" here is the console's reserved-throughput v1 (postpaid by capacity); "ptu-v2" is the console ptu_v2 order quote targeted by `deploy create --plan ptu`.
+- tpm-mu quotes send kTPM as-is; ptu-v2 quotes convert to TPM (×1000). Both chains are intentional and must not be swapped. tpm-mu runs the console's validateDeployParams gate first: invalid combinations (10110421) are rejected, every other failure only warns and still quotes — as the console does.
+- cu prepaid and CR_PAY do not produce order quotes: they deduct from purchased resource pools (no extra charge). This command rejects a cu prepaid quote and only notes the CR_PAY semantics.
+- service_site is a deployment-region dimension orthogonal to the console site — it never derives from --console-site; commodity codes do.
+- A selected workspace is resolved to its Console identity before business requests, overriding --console-switch-agent for this invocation only. Resolution failure stops the query; dry-run only previews this step.
+
+#### Examples
+
+```bash
+bl deploy price --model qwen3-14b --plan lora
+```
+
+```bash
+bl deploy price --model qwen3-14b --plan tpm-mu --input-tpm 5 --output-tpm 2 --billing pre --duration-months 1
+```
+
+```bash
+bl deploy price --model qwen3-14b --plan ptu-v2 --input-tpm 10 --output-tpm 5 --billing pre --duration 7
+```
+
+```bash
+bl deploy price --model qwen3-14b --plan mu --spec mu.spec --units 2
+```
+
+```bash
+bl deploy price --model qwen3-14b --plan ptu --capacity 3 --recommend --input-tokens 1000000 --output-tokens 300000
 ```
 
 ### `bl deploy resume`
