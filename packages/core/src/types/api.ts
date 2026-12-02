@@ -411,6 +411,76 @@ export type MemoryPlanVersion = "pro" | "lite";
 /** 记忆节点类型：observation 事实记忆 / skill 技能记忆。 */
 export type MemoryType = "observation" | "skill";
 
+export interface MemoryLibraryUpdate {
+  name?: string;
+  description?: string;
+}
+
+export interface MemoryLibraryCreate extends MemoryLibraryUpdate {
+  name: string;
+}
+
+export interface MemoryLibrary extends MemoryLibraryCreate {
+  memory_library_id: string;
+  is_default: boolean;
+  observation_count?: number;
+  skill_count?: number;
+  memory_entity_count?: number;
+  user_profile_count?: number;
+}
+
+export interface MemoryRuleUpdate extends MemoryLibraryUpdate {
+  memory_library_id?: string;
+  plan_version?: MemoryPlanVersion;
+  extract_scene?: MemoryExtractScene;
+  support_multi_modal?: boolean;
+  instruction_type?: "default" | "custom" | "";
+  custom_instruction?: string;
+  expired_in_days?: number;
+  auto_refresh?: boolean;
+}
+
+export interface MemoryRuleCreate extends MemoryRuleUpdate {
+  name: string;
+  memory_type?: MemoryType;
+}
+
+export interface MemoryRule extends MemoryRuleUpdate {
+  project_id: string;
+  memory_library_id: string;
+  name: string;
+  memory_type: MemoryType;
+  is_default: boolean;
+}
+
+export interface MemoryEntity {
+  memory_library_id: string;
+  entity_id: string;
+  type: string;
+  observation_count?: number;
+  skill_count?: number;
+  profile_count?: number;
+  created_time?: string;
+  updated_time?: string;
+}
+
+export interface MemoryPage {
+  request_id: string;
+  page_num: number;
+  page_size: number;
+  total: number;
+}
+
+export interface MemoryLibraryList extends MemoryPage {
+  memory_libraries: MemoryLibrary[];
+}
+export interface MemoryRuleList extends MemoryPage {
+  memory_projects: MemoryRule[];
+}
+export interface MemoryEntityList extends MemoryPage {
+  memory_entities: MemoryEntity[];
+}
+
 export interface MemoryAddRequest {
   user_id: string;
   messages?: MemoryMessage[];

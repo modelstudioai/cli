@@ -299,7 +299,7 @@ Scan the QR code to join the Aliyun Model Studio CLI DingTalk user group for usa
 
 ## Links
 
-Memory documentation (Chinese): [capability matrix](https://github.com/modelstudioai/cli/blob/main/docs/memory/cli-matrix.md) · [command guide](https://github.com/modelstudioai/cli/blob/main/docs/memory/memory-cli-guide.md).
+Use `bl memory library` and `bl memory rule` to manage application memory, and `bl memory entity` to look up users. Memory documentation (Chinese): [capability matrix](https://github.com/modelstudioai/cli/blob/main/docs/memory/cli-matrix.md) · [command guide](https://github.com/modelstudioai/cli/blob/main/docs/memory/memory-cli-guide.md).
 
 | Resource                     | URL                                                                                                 |
 | :--------------------------- | :-------------------------------------------------------------------------------------------------- |

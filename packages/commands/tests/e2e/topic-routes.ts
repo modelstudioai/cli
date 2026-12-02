@@ -53,6 +53,21 @@ export const CONFIG_ROUTES: E2eRouteExports = {
   "config agent": "configAgent",
 };
 
+export const MEMORY_MANAGEMENT_ROUTES: E2eRouteExports = {
+  "memory library create": "memoryLibraryCreate",
+  "memory library list": "memoryLibraryList",
+  "memory library get": "memoryLibraryGet",
+  "memory library update": "memoryLibraryUpdate",
+  "memory library delete": "memoryLibraryDelete",
+  "memory rule create": "memoryRuleCreate",
+  "memory rule list": "memoryRuleList",
+  "memory rule get": "memoryRuleGet",
+  "memory rule update": "memoryRuleUpdate",
+  "memory rule delete": "memoryRuleDelete",
+  "memory entity list": "memoryEntityList",
+  "memory entity get": "memoryEntityGet",
+};
+
 export const MEMORY_ADD_ROUTES: E2eRouteExports = {
   "memory add": "memoryAdd",
 };

@@ -171,6 +171,18 @@ try {
     "profile update",
     "profile delete",
     "profile get",
+    "library create",
+    "library list",
+    "library get",
+    "library update",
+    "library delete",
+    "rule create",
+    "rule list",
+    "rule get",
+    "rule update",
+    "rule delete",
+    "entity list",
+    "entity get",
   ];
   for (const path of paths) cli(["memory", ...path.split(" "), "--help"]);
   cli(["memory", "add", "--dry-run"], 2);
@@ -178,6 +190,8 @@ try {
   for (const args of [
     ["delete", "--node-id", "synthetic"],
     ["profile", "delete", "--schema-id", "synthetic"],
+    ["library", "delete", "--library-id", "synthetic"],
+    ["rule", "delete", "--library-id", "synthetic", "--project-id", "synthetic"],
   ]) {
     cli(["memory", ...args, "--workspace-id", "ws_smoke", "--output", "json"], 7);
     const dry = JSON.parse(

@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CommandRegistry } from "bailian-cli-runtime";
+import { captureRegistryHelp } from "e2e/registry-smoke";
 import { validateSkillDir } from "bailian-cli-core";
 import { expect, test } from "vite-plus/test";
 import { parse } from "yaml";
@@ -9,6 +11,30 @@ import { commands } from "../src/commands.ts";
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const memorySkillDirectory = join(repositoryRoot, "skills/bailian-memory");
 
+test.each(["en-US", "zh-CN"] as const)(
+  "product registry exposes the twelve management commands with %s help",
+  (language) => {
+    const registry = new CommandRegistry(commands, "bl", {
+      language,
+      localize: (message) => (typeof message === "string" ? message : message[language]),
+    });
+    for (const [resource, actions] of Object.entries({
+      library: ["create", "list", "get", "update", "delete"],
+      rule: ["create", "list", "get", "update", "delete"],
+      entity: ["list", "get"],
+    })) {
+      for (const action of actions) {
+        const path = ["memory", resource, action];
+        expect(commands[path.join(" ")]?.auth).toBe("apiKey");
+        const help = captureRegistryHelp(registry, path);
+        expect(help).toContain("bl " + path.join(" "));
+        expect(help).toContain("--workspace-id");
+        if (action === "create")
+          expect(help).toContain(language === "zh-CN" ? "建议填写" : "recommended");
+      }
+    }
+  },
+);
 test("Memory is a valid standalone skill aligned with the CLI version", () => {
   const metadata = validateSkillDir(memorySkillDirectory, "bailian-memory");
   expect(metadata.name).toBe("bailian-memory");

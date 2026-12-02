@@ -155,7 +155,7 @@ describe.skipIf(<ready>)("e2e: <topic>（DashScope …）", () => {
 
 ## Journey 层（用户旅程全链路）
 
-- Memory 主干：`packages/commands/tests/e2e/memory/journeys`（J1–J5 CLI）与 `packages/bailian-memo-dsh/tests/journeys`（J6–J8 受控宿主）；严格入口 `node tools/test-memory-journeys.mjs`。默认库只要求 Key/Workspace，缺环境或跳过必跑项不能当作通过。真实 Agent 会话验收与受控宿主分开报告。
+- Memory 主干：`packages/commands/tests/e2e/memory/journeys`（J1–J5 默认范围、J9–J12 管控旅程）与 `packages/bailian-memo-dsh/tests/journeys`（J6–J8 受控宿主）；严格入口 `node tools/test-memory-journeys.mjs`。默认库只要求 Key/Workspace，缺环境或跳过必跑项不能当作通过。若测试空间仅允许控制台删库，显式设置 `BAILIAN_MEMORY_JOURNEY_CONSOLE_CLEANUP=1`，在测试返回 `403 PermissionDenied` 后按 evidence 内的唯一库名与 ID 删除本次临时库。清理阶段最多等待 180 秒，通过 CLI 轮询确认该库消失。J12 的业务删库失败仍计为失败。真实 Agent 会话验收与受控宿主分开报告。
 
 - **定位**：命令 E2E 验单命令契约；journey 验“用户带着目标跨命令走通回路”，结构性断言不在 journey 重复
 - **闭环断言**：fixture 埋独特标记词，以“标记词能否被召回”判定回路闭合；硬断言 fail，软断言 `recordSoft` 落报告人工复核

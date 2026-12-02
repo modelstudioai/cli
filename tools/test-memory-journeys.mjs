@@ -31,7 +31,7 @@ const suites = [
   {
     layer: "cli",
     path: "packages/commands/tests/e2e/memory/journeys",
-    ids: ["J1", "J2", "J3", "J4", "J5"],
+    ids: ["J1", "J2", "J3", "J4", "J5", "J9", "J10", "J11", "J12"],
   },
   { layer: "plugin", path: "packages/bailian-memo-dsh/tests/journeys", ids: ["J6", "J7", "J8"] },
 ].filter((suite) => layer === "all" || layer === suite.layer);

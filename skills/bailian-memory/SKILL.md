@@ -84,6 +84,12 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-m
 
 所有业务调用显式传绑定的 `--workspace-id` 并使用 `--output json`。其余参数、返回值、风险以 [生成参考](reference/memory.md) 或 `bl memory <command> --help` 为准，勿猜 flag。用安全参数数组或正确的 shell 引用传 JSON，用户文本不能作为命令代码执行。
 
+## 应用资源管理
+
+用户指定库或规则 ID 时沿用该 ID。需要选择资源时，用 `memory library list` 和 `memory rule list --library-id <id>` 浏览候选，结合名称和描述判断用途。用相应的 `get` 核对范围与配置，仍有多个合适候选时请用户选择。
+
+创建时若用途已知，建议为库填写业务用途和数据范围，为规则填写适用输入和要抽取的内容。将创建返回的库 ID 和项目 ID 用于后续写入、列举与检索。用 `library get --statistics` 查看库规模，`entity list/get` 定位用户。删除遵循共享确认协议，库和规则的 ID 均须显式填写。
+
 ## 用户控制与反馈
 
 - 日常自动检索和抽取尽量安静；用户明确要求记住、纠正、查看或忘记时反馈实际结果。可按用户偏好提示每次保存，不改变保存范围。
