@@ -1,0 +1,176 @@
+import { defineCommand, type ParsedFlags } from "bailian-cli-core";
+import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import {
+  callModelStudioOpenApi,
+  prepareModelStudioRequest,
+  resolveModelStudioRegionId,
+  toModelStudioQueryParams,
+} from "../shared/modelstudio-openapi.ts";
+import {
+  BILLING_COMMON_QUERY_FLAGS,
+  BILLING_GROUP_BY_CLI_TO_CODE,
+  billingActionPath,
+  mapBillingGroupBy,
+  resolveBillingQuery,
+} from "./query.ts";
+
+const OVERVIEW_FLAGS = {
+  groupBy: {
+    type: "string",
+    valueHint: "<dimension>",
+    choices: Object.keys(BILLING_GROUP_BY_CLI_TO_CODE),
+    description: {
+      "en-US": "Single grouping dimension (default: fee-type)",
+      "zh-CN": "单一分组维度（默认：fee-type）",
+    },
+  },
+  topNum: {
+    type: "string",
+    valueHint: "<n>",
+    description: {
+      "en-US": "Top N groups (default: 10, max: 10)",
+      "zh-CN": "返回分组数（默认：10，最大：10）",
+    },
+  },
+  zeroFilter: {
+    type: "switch",
+    description: {
+      "en-US": "Filter out zero-amount groups when set",
+      "zh-CN": "传入时过滤 0 金额分组",
+    },
+  },
+  billMonth: {
+    type: "string",
+    valueHint: "<YYYY-MM>",
+    description: {
+      "en-US": "Billing month mode (YYYY-MM). Alternative to --start/--end/--days",
+      "zh-CN": "账期月份模式（YYYY-MM）。与 --start/--end/--days 二选一",
+    },
+  },
+  ...BILLING_COMMON_QUERY_FLAGS,
+} as const;
+
+type OverviewFlags = ParsedFlags<typeof OVERVIEW_FLAGS>;
+
+interface OverviewData {
+  currency?: string;
+  totalAmount?: string;
+  pretaxAmount?: string;
+  taxAmount?: string;
+  groups?: Array<{
+    key?: string;
+    name?: string;
+    amount?: string;
+    percentage?: string;
+    articleCodes?: string[];
+  }>;
+}
+
+export default defineCommand({
+  description: {
+    "en-US": "Query billing overview totals and grouped amounts",
+    "zh-CN": "查询费用概览总额与分组金额",
+  },
+  auth: "openapi",
+  usageArgs: "[--group-by <dimension>] [--top-num <n>] [--bill-month <YYYY-MM>] [query flags]",
+  flags: OVERVIEW_FLAGS,
+  exampleArgs: [
+    "--days 7 --group-by fee-type",
+    "--days 7 --group-by base-model --top-num 10",
+    "--bill-month 2026-09 --group-by maas-type",
+  ],
+  async run(ctx) {
+    const { settings, flags } = ctx;
+    const query = resolveBillingQuery({
+      flags: flags as OverviewFlags,
+      language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
+      billMonth: flags.billMonth,
+    });
+    const groupByCode = mapBillingGroupBy(flags.groupBy, "FEE_TYPE");
+    const topNum = Math.min(Number(flags.topNum || 10), 10);
+    const regionId = resolveModelStudioRegionId({
+      baseUrl: ctx.client.baseUrl,
+      regionOverride: query.regionOverride,
+    });
+
+    const body: Record<string, unknown> = {
+      locale: query.locale,
+      regionId,
+      groupBy: [{ code: groupByCode }],
+      topNum,
+      zeroFilter: Boolean(flags.zeroFilter),
+    };
+    if (query.billMonth) {
+      body.billMonth = query.billMonth;
+    } else {
+      body.granularity = query.granularity;
+      body.timePeriod = query.timePeriod;
+    }
+    if (query.filter) body.filter = query.filter;
+
+    if (settings.dryRun) {
+      const path = billingActionPath("GetBillingOverview");
+      const prepared = prepareModelStudioRequest({
+        baseUrl: ctx.client.baseUrl,
+        path,
+        regionOverride: query.regionOverride,
+        queryParams: toModelStudioQueryParams(body),
+      });
+      ctx.output.result({
+        action: "GetBillingOverview",
+        method: "GET",
+        endpoint: prepared.endpoint,
+        query: body,
+        regionId: prepared.regionId,
+      });
+      return;
+    }
+
+    const data = await callModelStudioOpenApi<OverviewData>({
+      client: ctx.client,
+      baseUrl: ctx.client.baseUrl,
+      action: "GetBillingOverview",
+      path: billingActionPath("GetBillingOverview"),
+      method: "GET",
+      body,
+      regionOverride: query.regionOverride,
+    });
+
+    const color = ansi(process.stdout);
+    const lines: string[] = [
+      `${color.dim("Currency:")} ${data.currency ?? "-"}`,
+      `${color.dim("Total:")} ${data.totalAmount ?? "-"}`,
+      `${color.dim("Pretax:")} ${data.pretaxAmount ?? "-"}`,
+      `${color.dim("Tax:")} ${data.taxAmount ?? "-"}`,
+      "",
+    ];
+    const groups = data.groups ?? [];
+    if (groups.length === 0) {
+      lines.push("No billing groups found.");
+    } else {
+      const headers = ["Key", "Name", "Amount", "Share"];
+      const rows = groups.map((group) => [
+        group.key || "-",
+        group.name || "-",
+        group.amount || "-",
+        group.percentage || "-",
+      ]);
+      const widths = headers.map((header, col) =>
+        Math.max(displayWidth(header), ...rows.map((row) => displayWidth(row[col]))),
+      );
+      lines.push(headers.map((header, col) => color.bold(padEnd(header, widths[col]))).join("  "));
+      for (const row of rows) {
+        lines.push(row.map((cell, col) => padEnd(cell, widths[col])).join("  "));
+      }
+    }
+
+    ctx.output.result(
+      {
+        period: query.billMonth ? { billMonth: query.billMonth } : query.timePeriod,
+        groupBy: groupByCode,
+        ...data,
+      },
+      settings.output === "text" ? { text: lines.join("\n") } : undefined,
+    );
+  },
+});

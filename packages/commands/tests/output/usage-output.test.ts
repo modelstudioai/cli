@@ -80,34 +80,61 @@ const cases: Scenario[] = [
   {
     name: "usage stats",
     command: commands.usageStats,
-    flags: { days: "7" },
+    flags: { start: "2026-09-01", end: "2026-09-07", granularity: "day" },
     want: {
-      period: { start: "2026-01-01", end: "2026-01-08", days: 7 },
-      modelsCalled: 1,
-      successfulCalls: 3,
-      usages: [],
+      period: { start: "2026-09-01", end: "2026-09-07" },
+      requestedPeriod: { start: "2026-09-01", end: "2026-09-07" },
+      adjusted: false,
+      successfulCalls: "3",
+      modelsCalled: null,
+      metrics: [
+        {
+          metricCode: "MODEL_USAGE_CALL_COUNT",
+          metricName: "Successful Calls",
+          value: "3",
+          unit: "times",
+          groups: [],
+        },
+      ],
     },
     text: "Successful Calls",
   },
   {
     name: "usage summary",
     command: commands.usageSummary,
-    flags: { days: "7" },
+    flags: { start: "2026-09-01", end: "2026-09-07", granularity: "day" },
     want: {
-      period: { start: "2026-01-01", end: "2026-01-08", days: 7 },
-      freeTier: [
-        {
-          model: "qwen-test",
-          type: "Text",
-          remaining: 750,
-          total: 1000,
-          remainingPercent: 75,
-          expires: null,
-        },
-      ],
-      usage: { modelsCalled: 1, successfulCalls: 3, usages: [] },
+      period: { start: "2026-09-01", end: "2026-09-07" },
+      requestedPeriod: { start: "2026-09-01", end: "2026-09-07" },
+      adjusted: false,
+      freeTier: {
+        total: 1,
+        shown: 1,
+        items: [
+          {
+            model: "qwen-test",
+            type: "Text",
+            remaining: 750,
+            total: 1000,
+            remainingPercent: 75,
+            autoStop: true,
+          },
+        ],
+      },
+      usage: {
+        successfulCalls: "3",
+        metrics: [
+          {
+            metricCode: "MODEL_USAGE_CALL_COUNT",
+            metricName: "Successful Calls",
+            value: "3",
+            unit: "times",
+            groups: [],
+          },
+        ],
+      },
     },
-    text: "Usage Summary",
+    text: "Model Usage Overview",
   },
   {
     name: "usage token-plan",
@@ -227,7 +254,21 @@ let alreadyOff = false;
 let emptyModelList = false;
 let batchResult: unknown = batch;
 let batchHandler: ((api: string, data: Record<string, unknown>) => unknown) | undefined;
-let overviewResult: unknown = stat;
+const modelUsageOverviewResponse = {
+  success: true,
+  data: {
+    metrics: [
+      {
+        metricCode: "MODEL_USAGE_CALL_COUNT",
+        metricName: "Successful Calls",
+        value: "3",
+        unit: "times",
+        groups: [],
+      },
+    ],
+  },
+};
+let overviewResult: unknown = modelUsageOverviewResponse;
 let modelRows: unknown[] = [
   { model: "qwen-test", callSuccessCount: 3, usage: { input_tokens: 2 } },
 ];
@@ -244,7 +285,7 @@ afterEach(() => {
   emptyModelList = false;
   batchResult = batch;
   batchHandler = undefined;
-  overviewResult = stat;
+  overviewResult = modelUsageOverviewResponse;
   modelRows = [{ model: "qwen-test", callSuccessCount: 3, usage: { input_tokens: 2 } }];
 });
 async function invoke(
@@ -293,7 +334,13 @@ async function invoke(
     baseUrl: REGIONS.cn,
     console: async (api: string, data: Record<string, unknown>) => {
       calls.push({ api, data: structuredClone(data) });
-      if (failure) throw new BailianError("Original console failure", ExitCode.GENERAL);
+      if (failure) {
+        // usage summary probes console free-tier first; AUTH lets it fall through to OpenAPI.
+        if (scenario.name === "usage summary") {
+          throw new BailianError("Original console failure", ExitCode.AUTH);
+        }
+        throw new BailianError("Original console failure", ExitCode.GENERAL);
+      }
       if (api === MODEL_LIST_API)
         return emptyModelList
           ? { list: [], total: 0 }
@@ -349,6 +396,33 @@ async function invoke(
       openCalls.push(structuredClone(options));
       if (failure) throw new BailianError("Original OpenAPI failure", ExitCode.GENERAL);
       return structuredClone(scenario.response);
+    },
+    openApiJson: async (options: Record<string, unknown>) => {
+      openCalls.push(structuredClone(options));
+      if (failure) throw new BailianError("Original OpenAPI failure", ExitCode.GENERAL);
+      const path = typeof options.path === "string" ? options.path : "";
+      if (
+        options.action === "GetModelUsageOverview" ||
+        path.includes("GetModelUsageOverview") ||
+        path.includes("/modelstudio/model-usage/overview")
+      ) {
+        return structuredClone(overviewResult);
+      }
+      if (
+        options.action === "ListModelUsageSummary" ||
+        path.includes("ListModelUsageSummary") ||
+        path.includes("/modelstudio/model-usage/summary")
+      ) {
+        return {
+          success: true,
+          data: {
+            list: structuredClone(modelRows),
+            totalCount: modelRows.length,
+          },
+        };
+      }
+      if (scenario.response !== undefined) return structuredClone(scenario.response);
+      return structuredClone(modelUsageOverviewResponse);
     },
   };
   let exitCode = 0;
@@ -543,69 +617,94 @@ test("OpenAPI parameters and one-time key disclosure stay unchanged", async () =
 });
 
 test.each(["text", "json"] as const)(
-  "per-model stats keep duplicate filtering, parameters and result in %s",
+  "per-model stats keep OpenAPI filter params and result in %s",
   async (format) => {
     modelRows = [
       {
-        model: "qwen-test",
-        callSuccessCount: 3,
-        usages: [{ key: "input_token", value: 4 }],
-        usage: { input_token: 6, output_token: 2 },
+        dimensions: [{ code: "MODEL_NAME", value: "qwen-test" }],
+        attributes: [{ code: "MODEL_CATEGORY", value: "Text", name: "Text" }],
+        metrics: [
+          { metricCode: "MODEL_USAGE_CALL_COUNT", value: "3" },
+          { metricCode: "TOKEN", value: "8" },
+        ],
       },
     ];
     const result = await invoke(
       {
         ...cases[2]!,
-        flags: { model: " qwen-test, qwen-other,qwen-test ", days: "14", type: "Text" },
+        flags: {
+          model: " qwen-test, qwen-other,qwen-test ",
+          start: "2026-09-01",
+          end: "2026-09-07",
+          type: "Text",
+        },
       },
       { format, quiet: true },
     );
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.strayOut + result.strayErr).toBe("");
-    expect(calls.map((call) => call.data.reqDTO)).toEqual(
-      ["qwen-test", "qwen-other"].map((model) => ({
-        startTime: now - 14 * 86400000,
-        endTime: now,
-        modelCallSource: "Online",
-        filterWorkspaceId: "ws-test",
-        maxResults: 50,
-        skip: 0,
-        sortField: "success_count",
-        sortOrder: "DESC",
-        obsModelType: "Text",
-        model,
-      })),
-    );
+    expect(openCalls[0]).toMatchObject({
+      action: "ListModelUsageSummary",
+      method: "GET",
+      path: "/modelstudio/model-usage/summary",
+    });
+    const queryParams = openCalls[0]?.queryParams as Record<string, string>;
+    expect(JSON.parse(queryParams.filter)).toMatchObject({
+      dimensions: expect.arrayContaining([
+        expect.objectContaining({
+          code: "MODEL_NAME",
+          values: ["qwen-test", "qwen-other"],
+        }),
+        expect.objectContaining({
+          code: "MODEL_CATEGORY",
+          values: ["Text"],
+        }),
+      ]),
+    });
     if (format === "json")
-      expect(JSON.parse(result.stdout)).toEqual({
-        period: { start: "2025-12-25", end: "2026-01-08", days: 14 },
-        items: Array.from({ length: 2 }, () => ({
-          model: "qwen-test",
-          successfulCalls: 3,
-          input_token: 6,
-          output_token: 2,
-        })),
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        period: { start: "2026-09-01", end: "2026-09-07" },
+        totalCount: 1,
+        items: [
+          {
+            model: "qwen-test",
+            modelCategory: "Text",
+            metrics: [
+              { metricCode: "MODEL_USAGE_CALL_COUNT", value: "3" },
+              { metricCode: "TOKEN", value: "8" },
+            ],
+          },
+        ],
       });
-    else expect(result.stdout).toContain("Total: 2 models");
+    else {
+      expect(result.stdout).toContain("qwen-test");
+      expect(result.stdout).toContain("Total: 1");
+    }
   },
 );
 test.each(["text", "json"] as const)(
   "empty stats views remain successful in %s",
   async (format) => {
-    overviewResult = {};
+    overviewResult = { success: true, data: { metrics: [] } };
     const overview = await invoke(cases[2]!, { format, quiet: true });
     expect(overview.exitCode, overview.stderr).toBe(0);
     expect(overview.strayOut + overview.strayErr).toBe("");
     if (format === "json")
       expect(JSON.parse(overview.stdout)).toEqual({
-        period: { start: "2026-01-01", end: "2026-01-08", days: 7 },
-        modelsCalled: 0,
-        successfulCalls: 0,
+        period: { start: "2026-09-01", end: "2026-09-07" },
+        requestedPeriod: { start: "2026-09-01", end: "2026-09-07" },
+        adjusted: false,
+        successfulCalls: null,
+        modelsCalled: null,
+        metrics: [],
       });
-    else expect(overview.stdout).toBe("No usage data found.\n");
+    else {
+      expect(overview.stdout).toContain("Time Range: 2026-09-01 ~ 2026-09-07");
+      expect(overview.stdout).toContain("No usage data found.");
+    }
     modelRows = [];
     const model = await invoke(
-      { ...cases[2]!, flags: { model: "qwen-test" } },
+      { ...cases[2]!, flags: { model: "qwen-test", start: "2026-09-01", end: "2026-09-07" } },
       { format, quiet: true },
     );
     expect(model.exitCode, model.stderr).toBe(0);

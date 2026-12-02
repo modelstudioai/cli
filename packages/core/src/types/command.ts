@@ -252,7 +252,11 @@ export function credentialFlagDefs(cmd: {
     return cmd.optionalConsole ? { ...MODEL_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS } : MODEL_AUTH_FLAGS;
   }
   if (cmd.auth === "console") return CONSOLE_AUTH_FLAGS;
-  if (cmd.auth === "openapi") return OPENAPI_AUTH_FLAGS;
+  if (cmd.auth === "openapi") {
+    return cmd.optionalConsole
+      ? { ...OPENAPI_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS }
+      : OPENAPI_AUTH_FLAGS;
+  }
   return {};
 }
 
@@ -354,11 +358,11 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   /** A public source can optionally use an available key to resolve authenticated dependencies. */
   requiresApiKey?: (flags: ParsedFlags<F>) => boolean | "optional";
   /**
-   * Best-effort secondary console credential for `auth: "apiKey"` commands.
-   * When true, the runtime additionally resolves the console credential and
-   * injects it when available; a missing/expired console session never blocks
-   * the command. Console-domain flags become visible so the precheck target can
-   * be selected explicitly.
+   * Best-effort secondary console credential for `auth: "apiKey"` or
+   * `auth: "openapi"` commands. When true, the runtime additionally resolves
+   * the console credential and injects it when available; a missing/expired
+   * console session never blocks the command. Console-domain flags become
+   * visible so the precheck target can be selected explicitly.
    */
   optionalConsole?: boolean;
   /**

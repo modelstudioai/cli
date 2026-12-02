@@ -352,8 +352,17 @@ export const USAGE_ROUTES: E2eRouteExports = {
   "usage free": "usageFree",
   "usage freetier": "usageFreetier",
   "usage stats": "usageStats",
+  "usage summary": "usageSummary",
+  "usage trend": "usageTrend",
+  "usage dimensions": "usageDimensions",
+  "usage detail": "usageDetail",
   "usage token-plan": "usageTokenPlan",
   "usage coding-plan": "usageCodingPlan",
+  "billing overview": "billingOverview",
+  "billing trend": "billingTrend",
+  "billing details": "billingDetails",
+  "billing breakdown": "billingBreakdown",
+  "billing dimensions": "billingDimensions",
 };
 
 export const DEPLOY_ROUTES: E2eRouteExports = {

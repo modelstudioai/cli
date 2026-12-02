@@ -1,0 +1,132 @@
+import { describe, expect, test } from "vite-plus/test";
+import {
+  MODEL_USAGE_AVAILABLE_FROM,
+  buildUsageFilterDimensions,
+  mapUsageDimension,
+  mapUsageMetric,
+  resolveUsageTimePeriod,
+} from "../src/commands/usage/model-usage-query.ts";
+import {
+  buildBillingFilterDimensions,
+  mapBillingGroupBy,
+  resolveBillingQuery,
+} from "../src/commands/billing/query.ts";
+import {
+  resolveModelStudioRegionId,
+  toModelStudioQueryParams,
+} from "../src/commands/shared/modelstudio-openapi.ts";
+
+describe("model usage query helpers", () => {
+  test("maps metric and dimension aliases", () => {
+    expect(mapUsageMetric("token")).toBe("TOKEN");
+    expect(mapUsageMetric("call-count")).toBe("MODEL_USAGE_CALL_COUNT");
+    expect(mapUsageDimension("api-key-id")).toBe("API_KEY_ID");
+    expect(mapUsageDimension("model")).toBe("MODEL_NAME");
+  });
+
+  test("defaults inference type to online and keeps workspace explicit-only", () => {
+    const dimensions = buildUsageFilterDimensions({
+      flags: {
+        model: "qwen-plus,qwen-max",
+        apiKeyId: "key-1",
+      },
+    });
+    expect(dimensions).toEqual([
+      { code: "MODEL_NAME", values: ["qwen-plus", "qwen-max"], selectType: "IN" },
+      { code: "API_KEY_ID", values: ["key-1"], selectType: "IN" },
+      { code: "INFERENCE_TYPE", values: ["online"], selectType: "IN" },
+    ]);
+  });
+
+  test("clamps relative windows that cross the availability floor", () => {
+    // Freeze "now" far enough after the floor that a 30-day lookback still crosses it.
+    const originalNow = Date.now;
+    Date.now = () => Date.parse("2026-09-15T12:00:00");
+    try {
+      const resolved = resolveUsageTimePeriod({
+        flags: { days: "30", granularity: "day" },
+      });
+      expect(resolved.adjusted).toBe(true);
+      expect(resolved.timePeriod.start.startsWith(MODEL_USAGE_AVAILABLE_FROM)).toBe(true);
+    } finally {
+      Date.now = originalNow;
+    }
+  });
+
+  test("rejects explicit windows entirely before availability", () => {
+    expect(() =>
+      resolveUsageTimePeriod({
+        flags: {
+          start: "2026-08-01",
+          end: "2026-08-31",
+          granularity: "day",
+        },
+      }),
+    ).toThrow(/2026-09-01/);
+  });
+});
+
+describe("billing query helpers", () => {
+  test("maps group-by and lets explicit flags override defaults", () => {
+    expect(mapBillingGroupBy("fee-type", "BASE_MODEL")).toBe("FEE_TYPE");
+    const dimensions = buildBillingFilterDimensions({
+      flags: { feeType: "subscription" },
+      defaults: [{ code: "FEE_TYPE", values: ["billing"], selectType: "IN" }],
+    });
+    expect(dimensions).toEqual([{ code: "FEE_TYPE", values: ["subscription"], selectType: "IN" }]);
+  });
+
+  test("bill-month mode skips start/end and keeps MONTH granularity", () => {
+    const query = resolveBillingQuery({
+      flags: {},
+      billMonth: "2026-09",
+    });
+    expect(query.billMonth).toBe("2026-09");
+    expect(query.granularity).toBe("MONTH");
+    expect(query.timePeriod).toEqual({ start: "2026-09", end: "2026-09" });
+  });
+
+  test("billing time ranges ignore the model-usage availability floor", () => {
+    const query = resolveBillingQuery({
+      flags: {
+        start: "2026-08-01",
+        end: "2026-08-31",
+        granularity: "day",
+      },
+    });
+    expect(query.timePeriod).toEqual({ start: "2026-08-01", end: "2026-08-31" });
+    expect(query.adjusted).toBe(false);
+  });
+});
+
+describe("modelstudio openapi helpers", () => {
+  test("resolves region from dashscope base url and override", () => {
+    expect(resolveModelStudioRegionId({ baseUrl: "https://dashscope.aliyuncs.com" })).toBe(
+      "cn-beijing",
+    );
+    expect(
+      resolveModelStudioRegionId({
+        baseUrl: "https://dashscope-intl.aliyuncs.com",
+      }),
+    ).toBe("ap-southeast-1");
+    expect(
+      resolveModelStudioRegionId({
+        baseUrl: "https://dashscope.aliyuncs.com",
+        regionOverride: "cn-hangzhou",
+      }),
+    ).toBe("cn-hangzhou");
+  });
+
+  test("json-shrinks nested query objects", () => {
+    const params = toModelStudioQueryParams({
+      locale: "zh-CN",
+      zeroFilter: true,
+      groupBy: [{ code: "FEE_TYPE" }],
+      timePeriod: { start: "2026-09-01", end: "2026-09-07" },
+    });
+    expect(params.locale).toBe("zh-CN");
+    expect(params.zeroFilter).toBe("true");
+    expect(params.groupBy).toBe(JSON.stringify([{ code: "FEE_TYPE" }]));
+    expect(params.timePeriod).toBe(JSON.stringify({ start: "2026-09-01", end: "2026-09-07" }));
+  });
+});

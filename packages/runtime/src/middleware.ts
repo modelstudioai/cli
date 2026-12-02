@@ -294,6 +294,16 @@ export const authStage: Middleware = async (ctx, next) => {
       if (!settings.dryRun || command.prepare) throw err;
     }
     ctx.client = new Client({ ...base, openApiCred: cred });
+    // Optional console precheck for hybrid commands (e.g. usage summary):
+    // inject console credential when available, but never block OpenAPI flow.
+    if (command.optionalConsole) {
+      try {
+        const consoleCred = resolveConsole(sources);
+        ctx.client = new Client({ ...base, openApiCred: cred, consoleCred });
+      } catch {
+        // Best-effort only — OpenAPI flow continues without console.
+      }
+    }
   }
   const defaultOrigin = command.defaultApiBaseUrl;
   if (defaultOrigin) ctx.client = ctx.client.withDefaultBaseUrl(() => defaultOrigin(ctx));

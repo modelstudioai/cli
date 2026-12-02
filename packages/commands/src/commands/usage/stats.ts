@@ -1,294 +1,310 @@
-import { formatCommand } from "bailian-cli-core";
-import { defineCommand, BailianError, ExitCode } from "bailian-cli-core";
-import { ansi } from "bailian-cli-runtime";
-import { displayWidth, padEnd } from "bailian-cli-runtime";
+import { defineCommand, type ParsedFlags } from "bailian-cli-core";
+import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
 import {
-  LIST_API,
-  OVERVIEW_API,
-  USAGE_KEY_LABELS,
-  extractListData,
-  extractOverviewData,
-  formatDate,
-  pollTelemetryApi,
-  requireWorkspaceId,
-  resolveUsageMap,
-  type ModelStatisticItem,
-  type OverviewStatistic,
-} from "./shared.ts";
-import { formatNumber } from "../shared/format.ts";
+  callModelStudioOpenApi,
+  prepareModelStudioRequest,
+  toModelStudioQueryParams,
+} from "../shared/modelstudio-openapi.ts";
+import {
+  USAGE_COMMON_QUERY_FLAGS,
+  USAGE_WORKSPACE_FLAG,
+  findMetric,
+  resolveUsageQuery,
+  usageActionPath,
+  type ModelUsageOverviewData,
+  type ModelUsageSummaryData,
+  type ModelUsageSummaryRow,
+} from "./model-usage-query.ts";
 
-interface UsageLabel {
-  en: string;
-  unit?: string;
-}
+const STATS_FLAGS = {
+  model: {
+    type: "string",
+    valueHint: "<code,...>",
+    description: {
+      "en-US": "Model code(s), comma-separated. When set, returns per-model details",
+      "zh-CN": "模型 Code，逗号分隔；指定后返回分模型明细",
+    },
+  },
+  type: {
+    type: "string",
+    valueHint: "<type>",
+    description: {
+      "en-US": "Model category filter (maps to MODEL_CATEGORY)",
+      "zh-CN": "模型分类筛选（映射 MODEL_CATEGORY）",
+    },
+  },
+  details: {
+    type: "switch",
+    description: {
+      "en-US": "Show per-model detail rows for the current filters",
+      "zh-CN": "按当前筛选返回分模型明细",
+    },
+  },
+  maxResults: {
+    type: "string",
+    valueHint: "<n>",
+    description: {
+      "en-US": "Page size for detail list (default: 20)",
+      "zh-CN": "明细分页大小（默认：20）",
+    },
+  },
+  nextToken: {
+    type: "string",
+    valueHint: "<token>",
+    description: {
+      "en-US": "Continuation token from a previous detail page",
+      "zh-CN": "上一页明细返回的续页标记",
+    },
+  },
+  ...USAGE_COMMON_QUERY_FLAGS,
+  ...USAGE_WORKSPACE_FLAG,
+} as const;
 
-function formatLabel(label: UsageLabel): string {
-  const unitSuffix = label.unit ? ` [${label.unit}]` : "";
-  return `${label.en}${unitSuffix}`;
-}
+type StatsFlags = ParsedFlags<typeof STATS_FLAGS>;
 
-function renderOverview(
-  stat: OverviewStatistic,
-  startTime: number,
-  endTime: number,
-  days: number,
-): string {
-  const textChunks: string[] = [];
-
+function renderOverviewText(opts: {
+  period: { start: string; end: string };
+  adjusted: boolean;
+  requestedPeriod: { start: string; end: string };
+  data: ModelUsageOverviewData;
+}): string {
   const color = ansi(process.stdout);
-
-  textChunks.push(
-    `${color.dim("Time Range Period:")} ${formatDate(startTime)} ~ ${formatDate(endTime)} ${color.dim(`(${days} days)`)}\n\n`,
-  );
-
-  const rows: [string, string][] = [
-    ["Models Called", formatNumber(stat.modelCount ?? 0)],
-    ["Successful Calls", formatNumber(stat.callSuccessCount ?? 0)],
-  ];
-
-  for (const usage of stat.usages ?? []) {
-    const label = USAGE_KEY_LABELS[usage.key];
-    const text = label ? formatLabel(label) : usage.key;
-    rows.push([text, formatNumber(usage.value)]);
+  const lines: string[] = [];
+  lines.push(`${color.dim("Time Range:")} ${opts.period.start} ~ ${opts.period.end}`);
+  if (opts.adjusted) {
+    lines.push(
+      color.dim(
+        `Adjusted from requested ${opts.requestedPeriod.start} ~ ${opts.requestedPeriod.end} (model usage available from 2026-09-01)`,
+      ),
+    );
   }
+  lines.push("");
 
+  const rows: Array<[string, string]> = [];
+  for (const metric of opts.data.metrics ?? []) {
+    const label = metric.metricName || metric.metricCode || "-";
+    const unit = metric.unit ? ` [${metric.unit}]` : "";
+    const value = metric.value == null ? "-" : metric.value;
+    rows.push([`${label}${unit}`, value]);
+  }
+  if (rows.length === 0) {
+    lines.push("No usage data found.");
+    return lines.join("\n");
+  }
   const maxLabel = Math.max(...rows.map(([label]) => displayWidth(label)));
   for (const [label, value] of rows) {
-    textChunks.push(`${color.bold(padEnd(label, maxLabel + 2))}${value}\n`);
+    lines.push(`${color.bold(padEnd(label, maxLabel + 2))}${value}`);
   }
-
-  return textChunks.join("").replace(/\n$/, "");
+  return lines.join("\n");
 }
 
-function renderModelTable(
-  items: ModelStatisticItem[],
-  startTime: number,
-  endTime: number,
-  days: number,
-): string {
-  const textChunks: string[] = [];
+function rowModelCode(row: ModelUsageSummaryRow): string {
+  const dimension = row.dimensions?.find((item) => item.code === "MODEL_NAME");
+  return dimension?.value || dimension?.name || "-";
+}
 
+function rowModelCategory(row: ModelUsageSummaryRow): string {
+  const attribute = row.attributes?.find((item) => item.code === "MODEL_CATEGORY");
+  return attribute?.name || attribute?.value || "-";
+}
+
+function renderDetailsText(opts: {
+  period: { start: string; end: string };
+  data: ModelUsageSummaryData;
+  nextToken?: string;
+}): string {
   const color = ansi(process.stdout);
+  const lines: string[] = [];
+  lines.push(`${color.dim("Time Range:")} ${opts.period.start} ~ ${opts.period.end}\n`);
 
-  textChunks.push(
-    `${color.dim("Time Range Period:")} ${formatDate(startTime)} ~ ${formatDate(endTime)} ${color.dim(`(${days} days)`)}\n\n`,
-  );
-
-  if (items.length === 0) {
-    textChunks.push("No usage data found.\n");
-    return textChunks.join("").replace(/\n$/, "");
+  const list = opts.data.list ?? [];
+  if (list.length === 0) {
+    lines.push("No usage data found.");
+    return lines.join("\n");
   }
 
-  const usageKeys = new Set<string>();
-  const itemUsages = items.map((item) => {
-    const usage = resolveUsageMap(item);
-    for (const key of Object.keys(usage)) usageKeys.add(key);
-    return usage;
-  });
-
-  const orderedKeys = [...usageKeys].sort((keyA, keyB) => {
-    const order = [
-      "total_token",
-      "input_token",
-      "output_token",
-      "input_token_cache",
-      "image_number",
-      "video_duration",
-      "content_duration",
-      "tts_text_number",
+  const headers = ["Model", "Category", "Calls", "Token", "Tool Calls"];
+  const rows = list.map((row) => {
+    const metrics = row.metrics ?? [];
+    return [
+      rowModelCode(row),
+      rowModelCategory(row),
+      findMetric(metrics, "MODEL_USAGE_CALL_COUNT")?.value ?? "-",
+      findMetric(metrics, "TOKEN")?.value ?? "-",
+      findMetric(metrics, "TOOL_CALL_COUNT")?.value ?? "-",
     ];
-    const idxA = order.indexOf(keyA);
-    const idxB = order.indexOf(keyB);
-    return (idxA === -1 ? 999 : idxA) - (idxB === -1 ? 999 : idxB);
   });
-
-  const headers = ["Model", "Calls", ...orderedKeys.map((key) => USAGE_KEY_LABELS[key]?.en ?? key)];
-  const rows = items.map((item, idx) => [
-    item.model,
-    formatNumber(item.callSuccessCount ?? 0),
-    ...orderedKeys.map((key) => {
-      const val = itemUsages[idx][key];
-      return val != null ? formatNumber(val) : "-";
-    }),
-  ]);
-
-  const widths = headers.map((label, col) =>
-    Math.max(displayWidth(label), ...rows.map((row) => displayWidth(row[col]))),
+  const widths = headers.map((header, col) =>
+    Math.max(displayWidth(header), ...rows.map((row) => displayWidth(row[col]))),
   );
-
-  const headerLine = headers.map((label, col) => color.bold(padEnd(label, widths[col]))).join("  ");
-  const separator = widths.map((width) => color.dim("─".repeat(width))).join("──");
-
-  textChunks.push(headerLine + "\n");
-  textChunks.push(separator + "\n");
-
+  lines.push(headers.map((header, col) => color.bold(padEnd(header, widths[col]))).join("  "));
+  lines.push(widths.map((width) => color.dim("─".repeat(width))).join("──"));
   for (const row of rows) {
-    const cells = row.map((cell, col) => padEnd(cell, widths[col]));
-    textChunks.push(cells.join("  ") + "\n");
+    lines.push(row.map((cell, col) => padEnd(cell, widths[col])).join("  "));
   }
-
-  textChunks.push(color.dim(`\nTotal: ${items.length} models`) + "\n");
-
-  return textChunks.join("").replace(/\n$/, "");
+  lines.push(color.dim(`\nTotal: ${opts.data.totalCount ?? list.length}`));
+  if (opts.nextToken) {
+    lines.push(color.dim(`Next page: --next-token ${opts.nextToken}`));
+  }
+  return lines.join("\n");
 }
 
 export default defineCommand({
-  description: { "en-US": "Query model usage statistics", "zh-CN": "查询模型用量统计" },
-  auth: "console",
-  usageArgs: "[--model <model>] [--days <days>] [flags]",
-  flags: {
-    model: {
-      type: "string",
-      valueHint: "<model>",
-      description: {
-        "en-US": "Model name(s), comma-separated; omit for overview",
-        "zh-CN": "模型名称，多个名称以逗号分隔；省略时查看概览",
-      },
-    },
-    days: {
-      type: "string",
-      valueHint: "<days>",
-      description: { "en-US": "Number of days (default: 7)", "zh-CN": "天数（默认：7）" },
-    },
-    type: {
-      type: "string",
-      valueHint: "<type>",
-      description: {
-        "en-US": "Model type: Text, Vision, Multimodal, Audio, Embedding",
-        "zh-CN": "模型类型：Text、Vision、Multimodal、Audio、Embedding",
-      },
-    },
+  description: {
+    "en-US": "Query model usage overview and optional per-model details",
+    "zh-CN": "查询模型用量概览与可选分模型明细",
   },
+  auth: "openapi",
+  usageArgs:
+    "[--model <code,...>] [--details] [--max-results <n>] [--next-token <token>] [query flags]",
+  flags: STATS_FLAGS,
   exampleArgs: [
     "",
     "--days 30",
     "--model qwen-turbo",
-    "--model qwen-turbo --days 7",
-    "--model qwen3.6-plus,deepseek-v4-pro",
-    "--type Text --days 14",
-    "--output json",
+    "--details --max-results 20",
+    "--details --next-token '<token>'",
+    "--workspace-id '<workspace-id>' --api-key-id '<id>' --details --output json",
   ],
   async run(ctx) {
-    const { identity, settings, flags } = ctx;
-    const modelFlag = flags.model || undefined;
-    const daysFlag = Number(flags.days) || 7;
-    const typeFlag = flags.type || undefined;
-    const format = settings.output;
+    const { settings, flags } = ctx;
+    const query = resolveUsageQuery({
+      flags: flags as StatsFlags,
+      language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
+    });
+    const wantDetails = Boolean(flags.details || flags.model);
 
-    const workspaceId = requireWorkspaceId(settings, formatCommand(identity));
-
-    const endTime = Date.now();
-    const startTime = endTime - daysFlag * 24 * 60 * 60 * 1000;
-
-    if (modelFlag) {
-      const models = [
-        ...new Set(
-          modelFlag
-            .split(",")
-            .map((name) => name.trim())
-            .filter(Boolean),
-        ),
-      ];
-
-      const baseReqDTO: Record<string, unknown> = {
-        startTime,
-        endTime,
-        modelCallSource: "Online",
-        filterWorkspaceId: workspaceId,
-        maxResults: 50,
-        skip: 0,
-        sortField: "success_count",
-        sortOrder: "DESC",
+    if (wantDetails) {
+      const maxResults = Number(flags.maxResults || 20);
+      const body: Record<string, unknown> = {
+        locale: query.locale,
+        granularity: query.granularity,
+        timePeriod: query.timePeriod,
+        groupBy: [{ code: "MODEL_NAME" }],
+        maxResults,
+        zeroFilter: true,
       };
-      if (typeFlag) baseReqDTO.obsModelType = typeFlag;
+      if (query.filter) body.filter = query.filter;
+      if (flags.nextToken) body.nextToken = flags.nextToken;
 
       if (settings.dryRun) {
+        const prepared = prepareModelStudioRequest({
+          baseUrl: ctx.client.baseUrl,
+          path: usageActionPath("ListModelUsageSummary"),
+          regionOverride: query.regionOverride,
+          queryParams: toModelStudioQueryParams(body),
+        });
         ctx.output.result({
-          api: LIST_API,
-          data: { reqDTO: { ...baseReqDTO, model: models.join(",") } },
+          action: "ListModelUsageSummary",
+          method: "GET",
+          endpoint: prepared.endpoint,
+          query: body,
+          regionId: prepared.regionId,
         });
         return;
       }
 
-      const results = await Promise.all(
-        models.map((model) => pollTelemetryApi(ctx.client, LIST_API, { ...baseReqDTO, model })),
-      );
-
-      const allItems: ModelStatisticItem[] = [];
-      for (const result of results) {
-        if (!result) continue;
-        const listData = extractListData(result);
-        allItems.push(...listData.list);
-      }
-
-      const items = allItems.map((item) => {
-        const usage = resolveUsageMap(item);
-        const clean: Record<string, unknown> = {
-          model: item.model,
-          successfulCalls: item.callSuccessCount ?? 0,
-        };
-        for (const [key, val] of Object.entries(usage)) {
-          clean[key] = val;
-        }
-        return clean;
+      const data = await callModelStudioOpenApi<ModelUsageSummaryData>({
+        client: ctx.client,
+        baseUrl: ctx.client.baseUrl,
+        action: "ListModelUsageSummary",
+        path: usageActionPath("ListModelUsageSummary"),
+        method: "GET",
+        body,
+        regionOverride: query.regionOverride,
       });
-      ctx.output.result(
-        {
-          period: { start: formatDate(startTime), end: formatDate(endTime), days: daysFlag },
-          items,
-        },
-        format === "text"
-          ? { text: renderModelTable(allItems, startTime, endTime, daysFlag) }
-          : undefined,
-      );
-    } else {
-      const reqDTO: Record<string, unknown> = {
-        startTime,
-        endTime,
-        modelCallSource: "Online",
-        filterWorkspaceId: workspaceId,
+
+      const payload = {
+        period: query.timePeriod,
+        requestedPeriod: query.requestedPeriod,
+        adjusted: query.adjusted,
+        totalCount: data.totalCount ?? data.list?.length ?? 0,
+        maxResults: data.maxResults ?? maxResults,
+        nextToken: data.nextToken,
+        items: (data.list ?? []).map((row) => ({
+          model: rowModelCode(row),
+          modelCategory: rowModelCategory(row),
+          metrics: row.metrics ?? [],
+          dimensions: row.dimensions ?? [],
+          attributes: row.attributes ?? [],
+        })),
       };
-      if (typeFlag) reqDTO.obsModelType = typeFlag;
-
-      if (settings.dryRun) {
-        ctx.output.result({ api: OVERVIEW_API, data: { reqDTO } });
-        return;
-      }
-
-      const result = await pollTelemetryApi(ctx.client, OVERVIEW_API, reqDTO);
-      if (!result) {
-        throw new BailianError("Request timed out.", ExitCode.TIMEOUT);
-      }
-
-      const stat = extractOverviewData(result);
 
       ctx.output.result(
-        {
-          period: { start: formatDate(startTime), end: formatDate(endTime), days: daysFlag },
-          modelsCalled: stat?.modelCount ?? 0,
-          successfulCalls: stat?.callSuccessCount ?? 0,
-          ...(stat
-            ? {
-                usages: (stat.usages ?? []).map((usage) => ({
-                  key: usage.key,
-                  value: usage.value,
-                  unit: usage.unit,
-                  label: USAGE_KEY_LABELS[usage.key]?.en ?? usage.key,
-                })),
-              }
-            : {}),
-        },
-        format === "text"
+        payload,
+        settings.output === "text"
           ? {
-              text: stat
-                ? renderOverview(stat, startTime, endTime, daysFlag)
-                : ctx.localize({
-                    "en-US": "No usage data found.",
-                    "zh-CN": "未找到用量数据。",
-                  }),
+              text: renderDetailsText({
+                period: query.timePeriod,
+                data,
+                nextToken: data.nextToken,
+              }),
             }
           : undefined,
       );
+      return;
     }
+
+    const body: Record<string, unknown> = {
+      locale: query.locale,
+      granularity: query.granularity,
+      timePeriod: query.timePeriod,
+      groupBy: [{ code: "MODEL_NAME" }],
+      topNum: 20,
+      zeroFilter: true,
+    };
+    if (query.filter) body.filter = query.filter;
+
+    if (settings.dryRun) {
+      const prepared = prepareModelStudioRequest({
+        baseUrl: ctx.client.baseUrl,
+        path: usageActionPath("GetModelUsageOverview"),
+        regionOverride: query.regionOverride,
+        queryParams: toModelStudioQueryParams(body),
+      });
+      ctx.output.result({
+        action: "GetModelUsageOverview",
+        method: "GET",
+        endpoint: prepared.endpoint,
+        query: body,
+        regionId: prepared.regionId,
+      });
+      return;
+    }
+
+    const data = await callModelStudioOpenApi<ModelUsageOverviewData>({
+      client: ctx.client,
+      baseUrl: ctx.client.baseUrl,
+      action: "GetModelUsageOverview",
+      path: usageActionPath("GetModelUsageOverview"),
+      method: "GET",
+      body,
+      regionOverride: query.regionOverride,
+    });
+
+    const callMetric = findMetric(data.metrics, "MODEL_USAGE_CALL_COUNT");
+    const payload = {
+      period: query.timePeriod,
+      requestedPeriod: query.requestedPeriod,
+      adjusted: query.adjusted,
+      // Compatibility aliases for previous JSON consumers.
+      successfulCalls: callMetric?.value ?? null,
+      modelsCalled: null,
+      metrics: data.metrics ?? [],
+    };
+
+    ctx.output.result(
+      payload,
+      settings.output === "text"
+        ? {
+            text: renderOverviewText({
+              period: query.timePeriod,
+              adjusted: query.adjusted,
+              requestedPeriod: query.requestedPeriod,
+              data,
+            }),
+          }
+        : undefined,
+    );
   },
 });

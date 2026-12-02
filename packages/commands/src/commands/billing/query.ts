@@ -1,0 +1,383 @@
+import {
+  BailianError,
+  ExitCode,
+  type FlagsDef,
+  type Language,
+  type ParsedFlags,
+} from "bailian-cli-core";
+import { resolveModelStudioLocale } from "../shared/modelstudio-openapi.ts";
+import {
+  USAGE_COMMON_QUERY_FLAGS,
+  USAGE_WORKSPACE_FLAG,
+  parseUsageGranularity,
+  resolveUsageTimePeriod,
+  type UsageCommonQueryFlags,
+  type UsageGranularity,
+  type UsageTimePeriod,
+} from "../usage/model-usage-query.ts";
+
+export type BillingDimensionCode =
+  | "MAAS_TYPE"
+  | "MODEL_NAME"
+  | "BASE_MODEL"
+  | "API_KEY_ID"
+  | "WORKSPACE_ID"
+  | "BUSINESS_REGION"
+  | "SERVICE_SITE"
+  | "AMOUNT_TYPE"
+  | "INFERENCE_TYPE"
+  | "MODEL_CATEGORY"
+  | "FEE_TYPE"
+  | "CHARGE_TYPE"
+  | "CALL_SOURCE"
+  | "ARTICLE_CODE"
+  | "RES_CODE"
+  | "LINE_ITEM_CATEGORY"
+  | "LINE_ITEM_TYPE"
+  | "SUBSCRIPTION_TYPE";
+
+export const BILLING_GROUP_BY_CLI_TO_CODE: Record<string, BillingDimensionCode> = {
+  "fee-type": "FEE_TYPE",
+  "base-model": "BASE_MODEL",
+  "model-category": "MODEL_CATEGORY",
+  "api-key": "API_KEY_ID",
+  "maas-type": "MAAS_TYPE",
+  workspace: "WORKSPACE_ID",
+  "service-site": "SERVICE_SITE",
+  "business-region": "BUSINESS_REGION",
+  "article-code": "ARTICLE_CODE",
+  "res-code": "RES_CODE",
+  "line-item-category": "LINE_ITEM_CATEGORY",
+  "line-item-type": "LINE_ITEM_TYPE",
+  "subscription-type": "SUBSCRIPTION_TYPE",
+  "amount-type": "AMOUNT_TYPE",
+};
+
+export const BILLING_DIMENSION_CLI_TO_CODE: Record<string, BillingDimensionCode> = {
+  "maas-type": "MAAS_TYPE",
+  model: "MODEL_NAME",
+  "base-model": "BASE_MODEL",
+  "api-key-id": "API_KEY_ID",
+  workspace: "WORKSPACE_ID",
+  "business-region": "BUSINESS_REGION",
+  "service-site": "SERVICE_SITE",
+  "amount-type": "AMOUNT_TYPE",
+  "inference-type": "INFERENCE_TYPE",
+  "model-category": "MODEL_CATEGORY",
+  "fee-type": "FEE_TYPE",
+  "charge-type": "CHARGE_TYPE",
+  "call-source": "CALL_SOURCE",
+  "article-code": "ARTICLE_CODE",
+  "res-code": "RES_CODE",
+  "line-item-category": "LINE_ITEM_CATEGORY",
+  "line-item-type": "LINE_ITEM_TYPE",
+  "subscription-type": "SUBSCRIPTION_TYPE",
+};
+
+const SUPPORTED_MAAS_TYPES = new Set(["inference", "training"]);
+
+export const BILLING_COMMON_QUERY_FLAGS = {
+  ...USAGE_COMMON_QUERY_FLAGS,
+  ...USAGE_WORKSPACE_FLAG,
+  apiKeyId: {
+    type: "string",
+    valueHint: "<id,...>",
+    description: {
+      "en-US":
+        "API Key ID filter (comma-separated). Discover via: billing dimensions --dimension api-key-id",
+      "zh-CN": "按 API Key ID 筛选（逗号分隔）。候选：billing dimensions --dimension api-key-id",
+    },
+  },
+  businessRegion: {
+    type: "string",
+    valueHint: "<code,...>",
+    description: {
+      "en-US":
+        "Business region filter. Discover via: billing dimensions --dimension business-region",
+      "zh-CN": "业务地域筛选。候选：billing dimensions --dimension business-region",
+    },
+  },
+  serviceSite: {
+    type: "string",
+    valueHint: "<code,...>",
+    description: {
+      "en-US": "Service site filter. Discover via: billing dimensions --dimension service-site",
+      "zh-CN": "服务区域筛选。候选：billing dimensions --dimension service-site",
+    },
+  },
+  callSource: {
+    type: "string",
+    valueHint: "<code,...>",
+    description: {
+      "en-US": "Call source filter. Discover via: billing dimensions --dimension call-source",
+      "zh-CN": "调用来源筛选。候选：billing dimensions --dimension call-source",
+    },
+  },
+  model: {
+    type: "string",
+    valueHint: "<code,...>",
+    description: {
+      "en-US": "Model code filter (MODEL_NAME). Discover via: billing dimensions --dimension model",
+      "zh-CN": "模型 Code 筛选（MODEL_NAME）。候选：billing dimensions --dimension model",
+    },
+  },
+  baseModel: {
+    type: "string",
+    valueHint: "<code,...>",
+    description: {
+      "en-US": "Base model filter. Discover via: billing dimensions --dimension base-model",
+      "zh-CN": "基础模型筛选。候选：billing dimensions --dimension base-model",
+    },
+  },
+  modelCategory: {
+    type: "string",
+    valueHint: "<code,...>",
+    description: {
+      "en-US": "Model category filter. Discover via: billing dimensions --dimension model-category",
+      "zh-CN": "模型分类筛选。候选：billing dimensions --dimension model-category",
+    },
+  },
+  feeType: {
+    type: "string",
+    valueHint: "<type>",
+    choices: ["billing", "subscription"],
+    description: {
+      "en-US": "Fee type filter (billing / subscription)",
+      "zh-CN": "费用类型筛选（billing / subscription）",
+    },
+  },
+  chargeType: {
+    type: "string",
+    valueHint: "<type>",
+    choices: ["postpaid", "prepaid"],
+    description: {
+      "en-US": "Charge type filter (postpaid / prepaid)",
+      "zh-CN": "付费类型筛选（postpaid / prepaid）",
+    },
+  },
+  maasType: {
+    type: "string",
+    valueHint: "<type>",
+    choices: ["inference", "training"],
+    description: {
+      "en-US": "MaaS type filter (inference / training)",
+      "zh-CN": "MaaS 类型筛选（inference / training）",
+    },
+  },
+  amountType: {
+    type: "string",
+    valueHint: "<code,...>",
+    description: {
+      "en-US": "Amount type filter. Discover via: billing dimensions --dimension amount-type",
+      "zh-CN": "规格/用量类型筛选。候选：billing dimensions --dimension amount-type",
+    },
+  },
+  articleCode: {
+    type: "string",
+    valueHint: "<code,...>",
+    description: {
+      "en-US": "Article code filter. Discover via: billing dimensions --dimension article-code",
+      "zh-CN": "商品 Code 筛选。候选：billing dimensions --dimension article-code",
+    },
+  },
+  resCode: {
+    type: "string",
+    valueHint: "<code,...>",
+    description: {
+      "en-US": "Billing item filter. Discover via: billing dimensions --dimension res-code",
+      "zh-CN": "计费项筛选。候选：billing dimensions --dimension res-code",
+    },
+  },
+} satisfies FlagsDef;
+
+export type BillingCommonQueryFlags = ParsedFlags<typeof BILLING_COMMON_QUERY_FLAGS>;
+
+export interface BillingFilterDimension {
+  code: BillingDimensionCode;
+  values: string[];
+  selectType: "IN" | "NOT";
+}
+
+export interface ResolvedBillingQuery {
+  locale: "zh-CN" | "en-US";
+  granularity: UsageGranularity;
+  timePeriod: UsageTimePeriod;
+  requestedPeriod: UsageTimePeriod;
+  adjusted: boolean;
+  filter?: { dimensions: BillingFilterDimension[] };
+  regionOverride?: string;
+  regionId: string;
+}
+
+function parseCsv(value?: string): string[] {
+  if (!value) return [];
+  return [
+    ...new Set(
+      value
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
+export function mapBillingGroupBy(
+  cli: string | undefined,
+  fallback: BillingDimensionCode,
+): BillingDimensionCode {
+  if (!cli) return fallback;
+  const code = BILLING_GROUP_BY_CLI_TO_CODE[cli.toLowerCase()];
+  if (!code) {
+    throw new BailianError(
+      `Invalid --group-by "${cli}". Use: ${Object.keys(BILLING_GROUP_BY_CLI_TO_CODE).join(", ")}`,
+      ExitCode.USAGE,
+    );
+  }
+  return code;
+}
+
+export function mapBillingDimension(cli: string): BillingDimensionCode {
+  const code = BILLING_DIMENSION_CLI_TO_CODE[cli.toLowerCase()];
+  if (!code) {
+    throw new BailianError(
+      `Invalid --dimension "${cli}". Use: ${Object.keys(BILLING_DIMENSION_CLI_TO_CODE).join(", ")}`,
+      ExitCode.USAGE,
+    );
+  }
+  return code;
+}
+
+export function buildBillingFilterDimensions(opts: {
+  flags: BillingCommonQueryFlags;
+  extra?: BillingFilterDimension[];
+  defaults?: BillingFilterDimension[];
+}): BillingFilterDimension[] {
+  const dimensions: BillingFilterDimension[] = [];
+  const push = (code: BillingDimensionCode, values: string[], selectType: "IN" | "NOT" = "IN") => {
+    if (values.length === 0) return;
+    const existingIndex = dimensions.findIndex((item) => item.code === code);
+    const next = { code, values, selectType };
+    if (existingIndex >= 0) {
+      dimensions[existingIndex] = next;
+      return;
+    }
+    dimensions.push(next);
+  };
+
+  for (const item of opts.defaults ?? []) {
+    push(item.code, item.values, item.selectType);
+  }
+
+  push("MODEL_NAME", parseCsv(opts.flags.model));
+  push("BASE_MODEL", parseCsv(opts.flags.baseModel));
+  push("MODEL_CATEGORY", parseCsv(opts.flags.modelCategory));
+  push("API_KEY_ID", parseCsv(opts.flags.apiKeyId));
+  push("WORKSPACE_ID", parseCsv(opts.flags.workspaceId));
+  push("BUSINESS_REGION", parseCsv(opts.flags.businessRegion));
+  push("SERVICE_SITE", parseCsv(opts.flags.serviceSite));
+  push("CALL_SOURCE", parseCsv(opts.flags.callSource));
+  push("AMOUNT_TYPE", parseCsv(opts.flags.amountType));
+  push("ARTICLE_CODE", parseCsv(opts.flags.articleCode));
+  push("RES_CODE", parseCsv(opts.flags.resCode));
+
+  if (opts.flags.feeType) push("FEE_TYPE", [opts.flags.feeType]);
+  if (opts.flags.chargeType) push("CHARGE_TYPE", [opts.flags.chargeType]);
+  if (opts.flags.maasType) {
+    if (!SUPPORTED_MAAS_TYPES.has(opts.flags.maasType)) {
+      throw new BailianError(
+        `Unsupported --maas-type "${opts.flags.maasType}". Supported: inference, training.`,
+        ExitCode.USAGE,
+      );
+    }
+    push("MAAS_TYPE", [opts.flags.maasType]);
+  }
+  if (opts.flags.inferenceType) push("INFERENCE_TYPE", [opts.flags.inferenceType]);
+
+  if (opts.extra) {
+    for (const item of opts.extra) {
+      push(item.code, item.values, item.selectType);
+    }
+  }
+  return dimensions;
+}
+
+export function resolveBillingQuery(opts: {
+  flags: BillingCommonQueryFlags;
+  language?: Language;
+  defaultDays?: number;
+  defaults?: BillingFilterDimension[];
+  extra?: BillingFilterDimension[];
+  /** Prefer billMonth over start/end/days when provided by caller. */
+  billMonth?: string;
+}): ResolvedBillingQuery & { billMonth?: string } {
+  if (opts.billMonth) {
+    if (!/^\d{4}-\d{2}$/.test(opts.billMonth)) {
+      throw new BailianError("--bill-month must be YYYY-MM.", ExitCode.USAGE);
+    }
+    const dimensions = buildBillingFilterDimensions({
+      flags: opts.flags,
+      defaults: opts.defaults,
+      extra: opts.extra,
+    });
+    const period = { start: opts.billMonth, end: opts.billMonth };
+    return {
+      locale: resolveModelStudioLocale(opts.language),
+      granularity: "MONTH",
+      timePeriod: period,
+      requestedPeriod: period,
+      adjusted: false,
+      filter: dimensions.length > 0 ? { dimensions } : undefined,
+      regionOverride: opts.flags.regionId,
+      regionId: opts.flags.regionId || "",
+      billMonth: opts.billMonth,
+    };
+  }
+
+  const time = resolveUsageTimePeriod({
+    flags: opts.flags as UsageCommonQueryFlags,
+    defaultDays: opts.defaultDays,
+    skipAvailabilityClamp: true,
+  });
+  const dimensions = buildBillingFilterDimensions({
+    flags: opts.flags,
+    defaults: opts.defaults,
+    extra: opts.extra,
+  });
+
+  return {
+    locale: resolveModelStudioLocale(opts.language),
+    granularity: time.granularity,
+    timePeriod: time.timePeriod,
+    requestedPeriod: time.requestedPeriod,
+    adjusted: false,
+    filter: dimensions.length > 0 ? { dimensions } : undefined,
+    regionOverride: opts.flags.regionId,
+    regionId: opts.flags.regionId || "",
+  };
+}
+
+export function billingActionPath(
+  action:
+    | "GetBillingOverview"
+    | "GetBillingTrend"
+    | "ListBillingDetails"
+    | "ListBillingDimensionValues"
+    | "GetBillingUsageBreakdown",
+): string {
+  switch (action) {
+    case "GetBillingOverview":
+      return "/modelstudio/billing/overview";
+    case "GetBillingTrend":
+      return "/modelstudio/billing/trend";
+    case "ListBillingDetails":
+      return "/modelstudio/billing/details";
+    case "ListBillingDimensionValues":
+      return "/modelstudio/billing/dimension-values";
+    case "GetBillingUsageBreakdown":
+      return "/modelstudio/billing/usage-breakdown";
+  }
+}
+
+export function parseBillingGranularity(raw?: string): UsageGranularity {
+  return parseUsageGranularity(raw);
+}
