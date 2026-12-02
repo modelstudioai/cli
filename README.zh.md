@@ -112,9 +112,11 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 
 在 macOS 或 Linux 的交互式终端中运行 `bl managed-agent tui`。使用 `--agent <id>` 为指定 Agent 创建会话，使用 `--session <id>` 恢复当前 Workspace 中的已有会话。省略参数可以在界面内选择或创建。`--project <path>` 指定已批准 Bash 命令的工作目录，默认使用当前目录。
 
-会话里一条工具记录同时显示调用和结果摘要。点击工具行查看该次调用的输入和完整输出，或按 `Ctrl+O` 一次展开或收起全部工具详情。
+会话里一条记录同时显示工具调用和结果，支持内置工具、Function 与 MCP。MA 返回的思考过程和子 Agent 线程默认折叠。点击记录查看详情，或按 `Ctrl+O` 一次展开或收起。Agent 交付文件后，展开文件行可查看 `/download <file-id>`。文件保存到当前项目，已有同名文件时会报错。
 
-通过 TUI 创建的 Agent 会声明本机 Function。Agent 可发现 `~/.agents/skills` 中的 Skill。共享 `SKILL.md` 正文或执行 Bash 前，界面会显示请求并等待批准。Bash 以当前用户权限运行。
+在底部输入框按 `Enter` 或点击「发送」。按 `Ctrl+J` 换行，输入框会随输入或粘贴的内容增高。翻看历史时会提示有新输出，按 `Ctrl+End` 回到最新消息。生成中可按 `Esc` 请求中断本轮。审批工具时可用 `PgUp` 和 `PgDn` 查看较长的命令。
+
+通过 TUI 创建的 Agent 会声明 `dsh_pc_read`、`dsh_pc_write`、`dsh_pc_edit`、`dsh_pc_glob`、`dsh_pc_grep` 和 `dsh_pc_bash`，也可发现 `~/.agents/skills` 中的 Skill。操作本机文件、共享 `SKILL.md` 正文或执行 Bash 前，界面会显示请求并等待批准。内容搜索使用 `rg`，Bash 以当前用户权限运行。MA 云端工具审批使用独立的审批提示。
 
 可以在 `~/.agents/skills/readme-audit/SKILL.md` 放一个 Skill，frontmatter 设置 `name: readme-audit` 和 `description: 检查本地 README 的行数`，正文写「请求使用本机 Bash 执行 `wc -l < README.md`」。通过 TUI 创建 Agent 后，输入「用 readme-audit 查当前项目的 README 行数」，依次批准共享 Skill 和执行 Bash。Agent 会用回填的行数回答。
 

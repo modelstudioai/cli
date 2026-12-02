@@ -1,9 +1,13 @@
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { httpTransport } from "bailian-cli-core";
 import { expect, test, vi } from "vite-plus/test";
-import { ManagedTuiApi } from "../src/commands/managed-agent/_engine/tui-api.ts";
+import {
+  eventThread,
+  ManagedTuiApi,
+  type ManagedEvent,
+} from "../src/commands/managed-agent/_engine/tui-api.ts";
 import {
   discoverLocalSkills,
   localTuiTools,
@@ -14,6 +18,7 @@ import {
   formatToolDetails,
   projectTranscriptEvent,
   readToolArgument,
+  transcriptFiles,
 } from "../src/commands/managed-agent/_engine/tui-transcript.ts";
 
 function jsonBody(body: unknown): unknown {
@@ -99,7 +104,12 @@ test("creates a MA Agent and sends Function output on the original Session using
       tools: [
         { type: "function", name: "list_local_skills" },
         { type: "function", name: "load_local_skill" },
-        { type: "function", name: "local_bash" },
+        { type: "function", name: "dsh_pc_read" },
+        { type: "function", name: "dsh_pc_write" },
+        { type: "function", name: "dsh_pc_edit" },
+        { type: "function", name: "dsh_pc_glob" },
+        { type: "function", name: "dsh_pc_grep" },
+        { type: "function", name: "dsh_pc_bash" },
       ],
     });
     expect(jsonBody(sessionRequest?.[1]?.body)).toEqual({
@@ -122,6 +132,195 @@ test("creates a MA Agent and sends Function output on the original Session using
     transport.mockRestore();
   }
 });
+
+test("normalizes MA message deltas and terminal snapshots under one ID", async () => {
+  const frames = [
+    {
+      object: "message",
+      id: "event-message",
+      type: "message",
+      role: "assistant",
+      status: "in_progress",
+      content: [],
+    },
+    {
+      object: "content",
+      msg_id: "event-message",
+      index: 0,
+      type: "text",
+      text: "你好",
+      delta: true,
+    },
+    {
+      object: "message",
+      id: "event-message",
+      type: "message",
+      role: "assistant",
+      status: "completed",
+      content: [{ type: "text", text: "你好，完成。" }],
+    },
+  ];
+  const transport = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(
+      async () =>
+        new Response(frames.map((frame) => "data: " + JSON.stringify(frame)).join("\r\n\r\n")),
+    );
+  try {
+    const api = new ManagedTuiApi("https://example.test", "fixture");
+    const seen: ManagedEvent[] = [];
+    for await (const event of api.stream("session", new AbortController().signal)) seen.push(event);
+    expect(
+      seen.some((event) => event.status === "in_progress" && event.content?.[0]?.text === "你好"),
+    ).toBe(true);
+    expect(seen.every((event) => event.id === "event-message")).toBe(true);
+    expect(seen.at(-1)).toMatchObject({ status: "completed", content: [{ text: "你好，完成。" }] });
+    const target = transport.mock.calls[0]?.[0];
+    expect(typeof target).toBe("string");
+    expect(new URL(target as string).searchParams.getAll("event_deltas[]")).toEqual([
+      "message",
+      "reasoning",
+    ]);
+  } finally {
+    transport.mockRestore();
+  }
+});
+
+test("maps MA MCP updates, Reasoning, sub-thread text and artifact metadata", () => {
+  expect(
+    eventThread({ type: "message", metadata: { session_thread_id: "thrd_main" } }),
+  ).toBeUndefined();
+  expect(
+    eventThread({
+      type: "thread_created",
+      content: [{ type: "data", data: { session_thread_id: "sthr_child" } }],
+    }),
+  ).toBe("sthr_child");
+  const call = projectTranscriptEvent({
+    id: "call_event",
+    type: "mcp_call",
+    metadata: { session_thread_id: "sthr_child" },
+    content: [
+      { type: "data", data: { call_id: "same", name: "read", arguments: { path: "README.md" } } },
+    ],
+  });
+  const output = projectTranscriptEvent({
+    id: "result",
+    type: "mcp_call_output",
+    metadata: { session_thread_id: "sthr_child" },
+    content: [{ type: "data", data: { call_id: "same", output: ["line"] } }],
+  });
+  expect(call?.id).toBe(output?.id);
+  expect(call?.id).not.toBe("same");
+  expect(output).toMatchObject({ type: "tool", output: '[\n  "line"\n]' });
+  expect(
+    projectTranscriptEvent({ id: "think", type: "reasoning", content: [{ text: "step" }] }),
+  ).toMatchObject({ type: "reasoning", text: "step" });
+  expect(
+    projectTranscriptEvent({
+      id: "child",
+      type: "thread_message_received",
+      content: [{ text: "reply" }],
+    }),
+  ).toMatchObject({ role: "assistant", text: "reply" });
+  expect(
+    transcriptFiles({
+      type: "tool_call_output",
+      metadata: { artifacts: [{ file_id: "file_1", filename: "report.txt" }] },
+    }),
+  ).toMatchObject([{ id: "file_1", filename: "report.txt" }]);
+});
+
+test("posts cloud approval with its child thread and interruption as an MA event", async () => {
+  const transport = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(async () => new Response("{}"));
+  try {
+    const api = new ManagedTuiApi("https://example.test", "fixture");
+    const decision = { batch_id: "batch", call_id: "call", result: "deny" as const };
+    await api.submitApproval("session", decision, "sthr_child", new AbortController().signal);
+    await api.interrupt("session", new AbortController().signal);
+    expect(jsonBody(transport.mock.calls[0]?.[1]?.body)).toEqual({
+      input: [
+        {
+          type: "tool_approval_response",
+          role: "user",
+          session_thread_id: "sthr_child",
+          content: [{ type: "data", data: decision }],
+        },
+      ],
+    });
+    expect(jsonBody(transport.mock.calls[1]?.[1]?.body)).toEqual({
+      input: [{ type: "interrupt" }],
+    });
+  } finally {
+    transport.mockRestore();
+  }
+});
+
+test("downloads a MA file by its ID without overwriting a local file", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "bl-tui-download-"));
+  const transport = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(async () => new Response("artifact"));
+  try {
+    const api = new ManagedTuiApi("https://example.test", "fixture");
+    const signal = new AbortController().signal;
+    const path = await api.downloadFile("file_1", "../report.txt", directory, signal);
+    expect(path).toBe(join(directory, "report.txt"));
+    expect(await readFile(path, "utf8")).toBe("artifact");
+    await expect(api.downloadFile("file_1", "report.txt", directory, signal)).rejects.toMatchObject(
+      { code: "EEXIST" },
+    );
+  } finally {
+    transport.mockRestore();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform === "win32")(
+  "runs DSH PC File Functions after approval and keeps the project boundary",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "bl-tui-dsh-"));
+    try {
+      const project = await realpath(directory);
+      const signal = new AbortController().signal;
+      const approve = vi.fn(async () => true);
+      const call = (name: string, args: object) =>
+        runLocalTuiTool(name, JSON.stringify(args), project, signal, approve);
+      expect(
+        await call("dsh_pc_write", { file_path: "README.md", content: "before\n" }),
+      ).toMatchObject({ isError: false });
+      expect(
+        await call("dsh_pc_edit", {
+          file_path: "README.md",
+          old_string: "before",
+          new_string: "$& after",
+        }),
+      ).toMatchObject({ isError: false });
+      expect(await call("dsh_pc_read", { file_path: "README.md", offset: 1, limit: 1 })).toEqual({
+        isError: false,
+        output: "1\t$& after",
+      });
+      expect(await call("dsh_pc_glob", { pattern: "*.md" })).toMatchObject({
+        isError: false,
+        output: "README.md",
+      });
+      expect(await call("dsh_pc_read", { file_path: "../outside.md" })).toMatchObject({
+        isError: true,
+      });
+      expect(
+        await call("dsh_pc_bash", {
+          command: "wc -l < README.md",
+          workdir: project,
+          timeoutMs: 5000,
+        }),
+      ).toMatchObject({ isError: false, output: expect.stringMatching(/\b1\s*$/) });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 test.skipIf(process.platform === "win32")(
   "discovers installed Skills and skips links outside configured Skill roots",
@@ -160,7 +359,7 @@ test.skipIf(process.platform === "win32")(
       const approved = await runLocalTuiTool("local_bash", args, project, signal, approval);
       expect(approval).toHaveBeenCalledWith({
         tool: "local_bash",
-        details: project + "\n$ wc -l < README.md",
+        details: (await realpath(project)) + "\n$ wc -l < README.md",
       });
       expect(approved.isError).toBe(false);
       expect(approved.output.trim()).toMatch(/\b3$/);

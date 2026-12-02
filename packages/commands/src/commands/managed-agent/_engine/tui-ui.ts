@@ -1,5 +1,6 @@
 import {
   BoxRenderable,
+  CliRenderEvents,
   createCliRenderer,
   ScrollBoxRenderable,
   SelectRenderable,
@@ -23,7 +24,11 @@ import {
   localTuiTools,
   type ToolApproval,
 } from "./tui-tools.ts";
-import { createTuiTranscript, tuiColors as color } from "./tui-transcript-view.ts";
+import {
+  conversationInset,
+  createTuiTranscript,
+  tuiColors as color,
+} from "./tui-transcript-view.ts";
 
 interface TuiOptions {
   apiKey: string;
@@ -91,6 +96,7 @@ export async function runManagedAgentTui(options: TuiOptions) {
   let sessionLifetime: AbortController | undefined;
   let escape: () => void = () => showMenu();
   let pageKey: ((direction: number) => void) | undefined;
+  let latestKey: (() => void) | undefined;
   let toolDetailsKey: (() => void) | undefined;
   let busy = false;
   let preferredAgent = options.agent;
@@ -113,17 +119,20 @@ export async function runManagedAgentTui(options: TuiOptions) {
     parent.add(text);
     return text;
   };
-  function reset(title: string, back: () => void = showMenu, showConnection = true) {
+  function reset(title: string | undefined, back: () => void = showMenu) {
     pendingApproval?.(false);
     sessionLifetime?.abort();
     active = undefined;
     scene?.destroyRecursively();
     scene = new BoxRenderable(renderer, { flexDirection: "column", flexGrow: 1, minHeight: 0 });
     root.add(scene);
-    addText(scene, title, color.primary);
-    if (showConnection) addText(scene, options.workspace + "  ·  " + options.project, color.muted);
+    if (title !== undefined) {
+      addText(scene, title, color.primary);
+      addText(scene, options.workspace + "  ·  " + options.project, color.muted);
+    }
     escape = back;
     pageKey = undefined;
+    latestKey = undefined;
     toolDetailsKey = undefined;
     return scene;
   }
@@ -153,6 +162,7 @@ export async function runManagedAgentTui(options: TuiOptions) {
       selectedBackgroundColor: color.selected,
       selectedTextColor: color.primary,
       descriptionColor: color.muted,
+      showDescription: choices.some((choice) => choice.description.length > 0),
     });
     parent.add(list);
     list.on(SelectRenderableEvents.ITEM_SELECTED, (index: number) => choices[index]?.select());
@@ -375,41 +385,84 @@ export async function runManagedAgentTui(options: TuiOptions) {
 
   function showChat(session: ManagedSession) {
     if (signal.aborted) return;
-    const parent = reset(session.title || t("Managed Agent", "托管 Agent"), showMenu, false);
+    const parent = reset(undefined);
     parent.width = "100%";
-    parent.maxWidth = 112;
+    parent.maxWidth = 104;
     parent.alignSelf = "center";
     const controller = new AbortController();
     sessionLifetime = controller;
     const chatSignal = AbortSignal.any([signal, controller.signal]);
+    const header = new BoxRenderable(renderer, {
+      flexDirection: "column",
+      border: true,
+      borderStyle: "rounded",
+      borderColor: color.border,
+      paddingLeft: conversationInset - 1,
+      paddingRight: conversationInset - 1,
+      marginBottom: 1,
+      flexShrink: 0,
+    });
+    parent.add(header);
+    addText(header, session.title || t("Managed Agent", "托管 Agent"), color.primary);
     addText(
-      parent,
+      header,
       (basename(options.project) || options.project) + "  ·  " + session.id,
       color.muted,
     );
     const transcript = createTuiTranscript(renderer, style, t);
     parent.add(transcript.viewport);
-    const dock = new BoxRenderable(renderer, { flexDirection: "column", flexShrink: 0 });
-    parent.add(dock);
-    const composer = new BoxRenderable(renderer, {
+    const dock = new BoxRenderable(renderer, {
       flexDirection: "column",
-      border: ["left"],
-      borderStyle: "single",
-      borderColor: color.primary,
+      marginTop: 1,
+      flexShrink: 0,
+      border: true,
+      borderStyle: "rounded",
+      borderColor: color.border,
       backgroundColor: color.input,
-      paddingLeft: 1,
-      paddingRight: 1,
+      paddingLeft: conversationInset - 1,
+      paddingRight: conversationInset - 1,
     });
+    parent.add(dock);
+    const composer = new BoxRenderable(renderer, { flexDirection: "column" });
     dock.add(composer);
     const editor = new TextareaRenderable(renderer, {
       height: 2,
       backgroundColor: color.input,
       focusedBackgroundColor: color.input,
       placeholder: t("Message…", "输入消息…"),
+      placeholderColor: color.muted,
       keyBindings: [...editorKeys],
       onSubmit: () => {
         const text = editor.plainText.trim();
-        if (!text || pendingApproval || !active?.canSend) return;
+        if (!text || pendingApproval) return;
+        if (text.startsWith("/download ")) {
+          const file = transcript.file(text.slice(10).trim());
+          if (!file) {
+            setStatus(
+              t("File is not in this conversation.", "当前会话没有这个文件。"),
+              color.danger,
+            );
+            return;
+          }
+          perform(
+            async () => {
+              const path = await api.downloadFile(
+                file.id,
+                file.filename ?? file.id,
+                options.project,
+                chatSignal,
+              );
+              if (chatSignal.aborted) return;
+              if (editor.plainText.trim() === text) editor.setText("");
+              setStatus(t("Saved " + path, "已保存 " + path));
+            },
+            (error) => {
+              if (!chatSignal.aborted) setStatus(errorText(error), color.danger);
+            },
+          );
+          return;
+        }
+        if (!active?.canSend) return;
         setStatus(t("Sending…", "正在发送…"), color.warning);
         void active
           .send(text)
@@ -423,59 +476,186 @@ export async function runManagedAgentTui(options: TuiOptions) {
     });
     composer.add(editor);
     editor.focus();
+    function resizeEditor() {
+      const minRows = renderer.height >= 20 ? 2 : 1;
+      const maxRows = Math.max(minRows, Math.min(6, Math.floor(renderer.height / 3)));
+      const logicalRows = editor.plainText.split("\n").length;
+      const rows = Math.max(
+        minRows,
+        Math.min(maxRows, Math.max(logicalRows, editor.virtualLineCount)),
+      );
+      if (editor.height !== rows) editor.height = rows;
+    }
+    let layoutPending = false;
+    function scheduleEditorResize() {
+      if (layoutPending) return;
+      layoutPending = true;
+      transcript.viewport.afterLayout(() => {
+        layoutPending = false;
+        if (chatSignal.aborted) return;
+        resizeEditor();
+      });
+    }
+    editor.onContentChange = () => {
+      resizeEditor();
+      scheduleEditorResize();
+      updateSendButton();
+    };
+
+    let hasNewOutput = false;
+    let historyLabel = "";
+    function showingLatest() {
+      const { scrollTop, scrollHeight, viewport } = transcript.viewport;
+      return scrollTop + viewport.height >= scrollHeight - 1;
+    }
+    function updateHistoryHint() {
+      const atLatest = showingLatest();
+      if (atLatest) hasNewOutput = false;
+      const label = atLatest
+        ? ""
+        : hasNewOutput
+          ? t("New output · Ctrl+End to latest", "有新输出 · Ctrl+End 回到最新")
+          : t("Viewing history · Ctrl+End to latest", "正在查看历史 · Ctrl+End 回到最新");
+      if (historyLabel !== label) {
+        historyLabel = label;
+        renderStatus();
+      }
+    }
+    latestKey = () => {
+      transcript.viewport.scrollTo(Infinity);
+      updateHistoryHint();
+    };
+    function resizeChat() {
+      const verticalMargin = renderer.height >= 20 ? 1 : 0;
+      parent.paddingTop = verticalMargin;
+      parent.paddingBottom = verticalMargin;
+      dock.paddingTop = renderer.height >= 27 ? 1 : 0;
+      dock.paddingBottom = renderer.height >= 32 ? 1 : 0;
+      scheduleEditorResize();
+    }
+    renderer.on(CliRenderEvents.RESIZE, resizeChat);
+    chatSignal.addEventListener("abort", () => renderer.off(CliRenderEvents.RESIZE, resizeChat), {
+      once: true,
+    });
     const footer = new BoxRenderable(renderer, {
       flexDirection: "row",
       flexWrap: "wrap",
       justifyContent: "space-between",
       columnGap: 2,
-      paddingTop: 1,
       flexShrink: 0,
     });
-    parent.add(footer);
-    const status = addText(footer, t("Loading conversation…", "正在加载会话…"), color.warning);
-    addText(
+    dock.add(footer);
+    let phase = t("Loading conversation…", "正在加载会话…");
+    let phaseColor: string = color.warning;
+    let renderedStatus = phase;
+    const status = addText(footer, phase, phaseColor);
+    status.selectable = false;
+    status.onMouseUp = (event) => {
+      if (historyLabel && event.button === 0 && !event.isDragging) latestKey?.();
+    };
+    const shortcuts = new BoxRenderable(renderer, {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      columnGap: 2,
+      maxWidth: "100%",
+    });
+    const actions = new BoxRenderable(renderer, {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      justifyContent: "flex-end",
+      columnGap: 2,
+      maxWidth: "100%",
+    });
+    actions.add(shortcuts);
+    footer.add(actions);
+    const chatShortcuts = [
+      t("Ctrl+J newline", "Ctrl+J 换行"),
+      t("Ctrl+O details", "Ctrl+O 详情"),
+      t("Ctrl+N menu", "Ctrl+N 菜单"),
+    ];
+    for (const shortcut of chatShortcuts) {
+      addText(shortcuts, shortcut, color.muted);
+    }
+    const send = new TextRenderable(renderer, {
+      content: t(" ↑ Send ", " ↑ 发送 "),
+      fg: color.muted,
+      selectable: false,
+    });
+    actions.add(send);
+    send.onMouseUp = (event) => {
+      if (event.button === 0 && !event.isDragging) editor.submit();
+    };
+    function updateSendButton() {
+      const draft = editor.plainText.trim();
+      const enabled =
+        !pendingApproval && !!draft && (active?.canSend || draft.startsWith("/download "));
+      send.fg = enabled ? color.primary : color.muted;
+      send.bg = enabled ? color.selected : color.input;
+    }
+    const approvalShortcuts = addText(
       footer,
-      t(
-        "Enter send   Ctrl+J newline   Ctrl+O tools   Ctrl+N menu",
-        "Enter 发送   Ctrl+J 换行   Ctrl+O 工具   Ctrl+N 菜单",
-      ),
+      t("PgUp/PgDn scroll · ↑↓ choose", "PgUp/PgDn 翻页 · ↑↓ 选择"),
       color.muted,
     );
-    function setStatus(label: string, foreground = color.muted) {
-      status.content = label;
-      status.fg = foreground;
+    approvalShortcuts.visible = false;
+    function renderStatus() {
+      const label = historyLabel ? phase + "  ·  " + historyLabel : phase;
+      if (renderedStatus !== label) {
+        renderedStatus = label;
+        status.content = label;
+      }
+      status.fg = historyLabel && phaseColor === color.muted ? color.primary : phaseColor;
     }
-    pageKey = (direction) =>
-      transcript.viewport.scrollBy(direction * Math.max(1, transcript.viewport.height - 2));
+    function setStatus(label: string, foreground = color.muted) {
+      phase = label;
+      phaseColor = foreground;
+      renderStatus();
+      updateSendButton();
+    }
+    resizeChat();
+    transcript.viewport.verticalScrollBar.on("change", updateHistoryHint);
+    transcript.viewport.viewport.on("resize", updateHistoryHint);
+    let approvalDetails: ScrollBoxRenderable | undefined;
+    pageKey = (direction) => {
+      const target = approvalDetails ?? transcript.viewport;
+      target.scrollBy(direction * Math.max(1, target.viewport.height - 2));
+      if (!approvalDetails) updateHistoryHint();
+    };
     toolDetailsKey = () => transcript.toggleDetails();
     escape = () => {
-      if (active?.canSend) showMenu();
+      if (active?.canInterrupt) {
+        void active.interrupt().catch((error) => {
+          if (!chatSignal.aborted) setStatus(errorText(error), color.danger);
+        });
+      } else if (active?.canSend) showMenu();
     };
 
-    function approve(request: ToolApproval, callId: string): Promise<boolean> {
+    function approve(request: ToolApproval, callId: string, source?: "cloud"): Promise<boolean> {
       if (chatSignal.aborted) return Promise.resolve(false);
       transcript.setToolPhase(callId, "approval");
       setStatus(t("Waiting for approval", "等待批准"), color.warning);
       editor.blur();
       composer.visible = false;
+      actions.visible = false;
+      approvalShortcuts.visible = true;
+      dock.borderColor = color.warning;
       const dialog = new BoxRenderable(renderer, {
         flexDirection: "column",
         flexShrink: 0,
-        maxHeight: 14,
-        backgroundColor: color.input,
-        border: ["left"],
-        borderStyle: "single",
-        borderColor: color.warning,
-        paddingLeft: 1,
-        paddingRight: 1,
+        maxHeight: 12,
       });
-      dock.add(dialog);
+      dock.add(dialog, 1);
       addText(
         dialog,
-        t("Approve local tool", "批准本机工具") + " · " + request.tool,
+        (source === "cloud"
+          ? t("Approve cloud tool", "批准云端工具")
+          : t("Approve local tool", "批准本机工具")) +
+          " · " +
+          request.tool,
         color.warning,
       );
       const details = new ScrollBoxRenderable(renderer, { maxHeight: 7, flexShrink: 1 });
+      approvalDetails = details;
       dialog.add(details);
       details.add(
         new TextRenderable(renderer, {
@@ -487,11 +667,15 @@ export async function runManagedAgentTui(options: TuiOptions) {
       return new Promise((resolve) => {
         function finish(allow: boolean) {
           pendingApproval = undefined;
+          approvalDetails = undefined;
           if (!chatSignal.aborted) {
             transcript.setToolPhase(callId, allow ? "running" : "rejecting");
             setStatus(t("Returning tool result…", "正在处理工具结果…"));
             dialog.destroyRecursively();
             composer.visible = true;
+            actions.visible = true;
+            approvalShortcuts.visible = false;
+            dock.borderColor = color.border;
             editor.focus();
           }
           resolve(allow);
@@ -503,7 +687,7 @@ export async function runManagedAgentTui(options: TuiOptions) {
             { name: t("Reject", "拒绝"), description: "", select: () => finish(false) },
             { name: t("Approve once", "批准一次"), description: "", select: () => finish(true) },
           ],
-          4,
+          2,
         );
       });
     }
@@ -512,7 +696,9 @@ export async function runManagedAgentTui(options: TuiOptions) {
       idle: t("Ready", "就绪"),
       created: t("Ready", "就绪"),
       generating: t("Agent is working…", "Agent 正在运行…"),
+      stopping: t("Stopping the turn…", "正在停止本轮…"),
       "waiting-tool": t("Waiting for local tools", "等待本机工具"),
+      "waiting-approval": t("Waiting for cloud tool approval", "等待云端工具批准"),
       "waiting-other-client": t(
         "This turn is waiting for the original client's tool result.",
         "本轮等待原客户端回传工具结果。",
@@ -522,7 +708,12 @@ export async function runManagedAgentTui(options: TuiOptions) {
     };
     active = new ManagedTuiSession(api, session, options.project, chatSignal, {
       event: (event) => {
-        if (!chatSignal.aborted) transcript.renderEvent(event);
+        if (chatSignal.aborted) return;
+        if (!showingLatest() && event.type === "message" && event.role === "assistant") {
+          hasNewOutput = true;
+          updateHistoryHint();
+        }
+        transcript.renderEvent(event);
       },
       status: (value) => {
         if (!chatSignal.aborted) {
@@ -559,7 +750,10 @@ export async function runManagedAgentTui(options: TuiOptions) {
     } else if (key.ctrl && key.name === "o" && toolDetailsKey && !pendingApproval) {
       key.preventDefault();
       toolDetailsKey();
-    } else if (pageKey && !pendingApproval && (key.name === "pageup" || key.name === "pagedown")) {
+    } else if (latestKey && !pendingApproval && key.ctrl && key.name === "end") {
+      key.preventDefault();
+      latestKey();
+    } else if (pageKey && (key.name === "pageup" || key.name === "pagedown")) {
       key.preventDefault();
       pageKey(key.name === "pageup" ? -1 : 1);
     }

@@ -113,9 +113,11 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 
 Run `bl managed-agent tui` in an interactive terminal on macOS or Linux. Use `--agent <id>` to open a conversation for an Agent, or `--session <id>` to resume a cloud session in the current workspace. Omit both to choose or create an Agent or session in the UI. `--project <path>` sets the working directory for approved Bash commands and defaults to the current directory.
 
-Each tool call and its result share one row in the conversation. Click a tool row to see its input and full output, or press `Ctrl+O` to expand or collapse all tool details.
+Each tool call and its result share one row in the conversation, including built-in, Function, and MCP calls. Reasoning emitted by MA and sub-agent threads are collapsed by default. Click a row to inspect its details, or press `Ctrl+O` to expand or collapse all details. When MA delivers a file, expand its row to find the `/download <file-id>` command. It saves the file in the current project without overwriting an existing file.
 
-Agents created in the TUI declare local Functions. They can discover Skills in `~/.agents/skills`. The TUI asks before sharing the contents of a `SKILL.md` or executing a Bash command. Bash runs with the current user's permissions.
+Press `Enter` or click **Send** in the bottom composer. Use `Ctrl+J` for a new line. The composer grows as you type or paste. Scroll back to read older messages while output continues, then press `Ctrl+End` to jump to the latest output. During generation, `Esc` requests an MA interrupt. During tool approval, use `PgUp` and `PgDn` to read long commands.
+
+Agents created in the TUI declare the `dsh_pc_read`, `dsh_pc_write`, `dsh_pc_edit`, `dsh_pc_glob`, `dsh_pc_grep`, and `dsh_pc_bash` Functions. They can also discover Skills in `~/.agents/skills`. The TUI asks before acting on local files, sharing a `SKILL.md` body, or executing Bash. Content search uses `rg`. Bash runs with the current user's permissions. MA cloud tool approvals appear in a separate approval prompt.
 
 For an example, put a Skill at `~/.agents/skills/readme-audit/SKILL.md` with `name: readme-audit` and `description: Count lines in the local README` in its frontmatter. In the body, tell the Agent to request local Bash with `wc -l < README.md`. Create an Agent in the TUI and ask it to count the project's README lines with `readme-audit`. Approve sharing the Skill and running the command to get an answer based on the local output.
 
