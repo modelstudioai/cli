@@ -95,9 +95,10 @@ which bl   # Windows: where.exe bl
 1. **无人值守（管控 / OpenAPI）**：通过环境变量注入静态 AK/SK，不打开浏览器。
 
 ```bash
-export BAILIAN_ACCESS_KEY_ID=<id>
-export BAILIAN_ACCESS_KEY_SECRET=<secret>
-# 可选：export BAILIAN_SECURITY_TOKEN=<sts>
+export BAILIAN_ACCESS_KEY_ID="YOUR_ACCESS_KEY_ID"
+export BAILIAN_ACCESS_KEY_SECRET="YOUR_ACCESS_KEY_SECRET"
+# 使用临时 STS 凭证时，额外设置：
+# export BAILIAN_SECURITY_TOKEN="YOUR_SECURITY_TOKEN"
 # 也可使用 ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN
 bl auth status --output json
 ```

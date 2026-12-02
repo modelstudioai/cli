@@ -89,9 +89,10 @@ Two supported paths:
 1. **Unattended (console / OpenAPI control plane):** inject a complete AccessKey pair via environment variables. Do not open a browser.
 
 ```bash
-export BAILIAN_ACCESS_KEY_ID=<id>
-export BAILIAN_ACCESS_KEY_SECRET=<secret>
-# optional: export BAILIAN_SECURITY_TOKEN=<sts>
+export BAILIAN_ACCESS_KEY_ID="YOUR_ACCESS_KEY_ID"
+export BAILIAN_ACCESS_KEY_SECRET="YOUR_ACCESS_KEY_SECRET"
+# For temporary STS credentials, also set:
+# export BAILIAN_SECURITY_TOKEN="YOUR_SECURITY_TOKEN"
 # or ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN
 bl auth status --output json
 ```
