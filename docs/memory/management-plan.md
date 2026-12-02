@@ -17,7 +17,7 @@
 
 ## 3. 接入实体查询
 
-- [ ] 实现并注册 `entity list/get`。列表用 `/entities`，支持分页、库、类型与关键词筛选。详情用单数 `/entity`，库和实体 ID 均为必填 query 参数。
+- [ ] 实现并注册 `entity list/get`。列表用 `/entities`，支持分页、库、类型与关键词筛选。详情用单数 `/entity`，库和实体 ID 均为必填 query 参数。用请求替身断言列表发送 `entity_type=user`；列表与详情的响应 fixture 均使用实测的 `type: "user"`，检查文本显示类型、JSON 保留字段名。
 - [ ] 验收列表保留服务端排序和总数，文本正确区分缺失计数与零。实体列表使用 `profile_count`，库统计使用 `user_profile_count`。用同一用户 ID 从实体详情转入已有 `memory list`，回读时保留原库和项目范围。
 
 ## 4. 验证 CLI 契约并同步用户入口
@@ -35,4 +35,4 @@
 - [ ] 扩展现有 `MemoryJourney` 的命令路由、资源登记和清理，使写入、列举和搜索能携带本次库及项目作用域。创建成功即登记库和规则 ID；在 `finally` 中按依赖清理，仅处理本次自建资源。复用 `eventually` 等待可见性，只重试读取。将步骤、请求 ID、清理错误和遗留 ID 写入现有 `evidence.json`。
 - [ ] 将 J9–J12 加入 `tools/test-memory-journeys.mjs` 的 CLI 套件清单，测试标题以对应编号开头。用已开通 Memory 且允许清理临时库的测试 workspace 运行 `node tools/test-memory-journeys.mjs --layer cli`，核对 `summary.md` 中四条旅程各有实际结果。单命令离线用例继续覆盖参数组合、错误和双语输出。
 
-默认资源删除的返回码已列为[非阻塞 TODO](management-spec.md#后续-todo)，可在具备合适测试空间时单独补验。
+J9 按所属库、`is_default` 和 `memory_type` 查找默认观察规则，新库可能同时包含其他规则。默认库本身的删除结果留作[非阻塞 TODO](management-spec.md#后续-todo)。

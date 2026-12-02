@@ -21,7 +21,7 @@
 | `entity list`    | 分页，可选 `--library-id`、`--entity-type user`、`--keyword` | GET `/entities`                         | query；关键词部分匹配实体 ID，返回 `memory_entities`，按更新时间倒序 |
 | `entity get`     | 必填 `--library-id`、`--entity-id`                           | GET `/entity`                           | 两个 ID 均在 query；返回实体基本信息                                 |
 
-库 ID 字段为 `memory_library_id`，实体 ID 为 `entity_id`，实体类型为 `entity_type`。三个 list 统一接受 `--page` 和 `--page-size`，映射到 `page_num` 和 `page_size`。每次返回一页。页码为正整数，服务端默认 1，默认上限 2000；每页 1–100 条，默认 10 条。省略参数时采用服务端默认值。
+库 ID 字段为 `memory_library_id`，实体 ID 为 `entity_id`。`entity list --entity-type user` 发送查询参数 `entity_type=user`。实体列表项和实体详情的响应字段均为 `type`（如 `"type": "user"`），文本视图从该字段读取，JSON 保留原名。三个 list 统一接受 `--page` 和 `--page-size`，映射到 `page_num` 和 `page_size`。每次返回一页。页码为正整数，服务端默认 1，默认上限 2000；每页 1–100 条，默认 10 条。省略参数时采用服务端默认值。
 
 ## 创建和更新
 
@@ -87,4 +87,5 @@ CLI 校验必填参数、枚举、分页、有效更新字段及显式传入的�
 
 ## 后续 TODO
 
-- [ ] **实测默认库和默认观察规则的删除结果（非阻塞）。** 使用已开通 Memory、默认库可用于删除测试的 workspace。先查询目标并核对 `is_default`，默认观察规则取自临时新建的库。分别记录 HTTP 状态、业务错误码和请求 ID，成功时回读资源状态。2026-12-02 预发列表查询和两次随机 ID 删除均返回 `403 AccessDenied.Unpurchased`，尚未测到默认资源。当前实现按实际服务端响应透传。
+- [x] **临时非默认库的默认观察规则。** 生产网关实测：按库 ID、`is_default=true` 和 `memory_type=observation` 定位后，DELETE 返回 200。原规则详情随后返回 `404 MemoryProjectNotFound`，规则列表也移除了该 ID。该次新库还带有一条非默认 skill 规则，验收应按字段定位。清理时 API Key 删库返回 `403 PermissionDenied`；从控制台删除临时库后，按 ID 查询返回 `400 InvalidParameter`，按唯一名称查询列表为空。
+- [ ] **默认库本身的删除结果（非阻塞）。** 仅在默认库可丢弃且获授权的 workspace 单独验证。2026-12-02 预发查询曾返回 `403 AccessDenied.Unpurchased`。生产默认库未执行删除，具体结果仍待确认。
