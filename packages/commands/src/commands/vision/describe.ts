@@ -134,10 +134,11 @@ function assertNativeOcrAvailable(isTokenPlan: boolean, localize: Localize): voi
 
 /**
  * OCR input contract: an http(s) URL, an in-budget data URI, an already-resolved
- * `oss://` URL, or a local path that exists. `isLocalFile` reports false for a
+ * `oss://` URL, or a local regular file. `isLocalFile` reports false for a
  * missing path, so without this check a typo would be forwarded verbatim as if it
- * were a URL. A missing file is argument validation here (exit USAGE), matching
- * the established `--video` not-found branch in this command.
+ * were a URL. Existence alone is not enough: a directory named like `invoice.png`
+ * must fail here too, so dry-run and the real encode path share the same gate
+ * instead of previewing success and then throwing `Not a file` later.
  */
 function assertOcrImageSource(image: string | undefined, localize: Localize): string {
   if (image === undefined) {
@@ -168,15 +169,28 @@ function assertOcrImageSource(image: string | undefined, localize: Localize): st
       }),
     );
   }
-  if (isRemoteOrInline(image) || existsSync(image)) return image;
-  throw new BailianError(
-    localize({ "en-US": `Image file not found: ${image}`, "zh-CN": `图片文件不存在：${image}` }),
-    ExitCode.USAGE,
-    localize({
-      "en-US": "Pass an existing local path, an http(s) image URL or a data URI.",
-      "zh-CN": "请传入存在的本地路径、http(s) 图片 URL 或 data URI。",
-    }),
-  );
+  if (isRemoteOrInline(image)) return image;
+  if (!existsSync(image)) {
+    throw new BailianError(
+      localize({ "en-US": `Image file not found: ${image}`, "zh-CN": `图片文件不存在：${image}` }),
+      ExitCode.USAGE,
+      localize({
+        "en-US": "Pass an existing local path, an http(s) image URL or a data URI.",
+        "zh-CN": "请传入存在的本地路径、http(s) 图片 URL 或 data URI。",
+      }),
+    );
+  }
+  if (!statSync(image).isFile()) {
+    throw new BailianError(
+      localize({ "en-US": `Not a file: ${image}`, "zh-CN": `不是普通文件：${image}` }),
+      ExitCode.USAGE,
+      localize({
+        "en-US": "Pass a regular image file, an http(s) image URL or a data URI.",
+        "zh-CN": "请传入普通图片文件、http(s) 图片 URL 或 data URI。",
+      }),
+    );
+  }
+  return image;
 }
 
 /** Read-only dry-run stand-in for the image value; never encodes or uploads. */

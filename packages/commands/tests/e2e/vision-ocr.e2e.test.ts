@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -400,6 +400,28 @@ describe("e2e: vision ocr task routing", () => {
     } finally {
       await server.close();
     }
+  });
+
+  // existsSync alone would accept a directory named like an image; dry-run and
+  // the real encode path must share the regular-file gate.
+  test("目录伪装成图片时 dry-run 也报 USAGE", async () => {
+    const dirAsImage = join(makeE2eOutputDir("vision-ocr-dir-as-image"), "invoice.png");
+    mkdirSync(dirAsImage);
+    const { stderr, exitCode } = await runCommandInProcess(VISION_ROUTES, [
+      "vision",
+      "describe",
+      "--image",
+      dirAsImage,
+      "--ocr-task",
+      "text_recognition",
+      "--api-key",
+      "sk-e2e",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(2);
+    expect(stderr).toMatch(/Not a file|不是普通文件/);
   });
 
   test("固定 prompt 型号剥离 --prompt，qwen3.5-ocr 保留组合", async () => {
