@@ -414,6 +414,9 @@ describe("e2e: finetune (schema-gated)", () => {
     expect(stderr).toMatch(/--n-epochs/);
     expect(stderr).toMatch(/--batch-size/);
     expect(stderr).toMatch(/--max-length/);
+    expect(stderr).toMatch(/--max-pixels/);
+    expect(stderr).toMatch(/--mixed-strategy/);
+    expect(stderr).toMatch(/--mtu-spec-code/);
   });
 
   test("finetune price --dry-run 预览完整估价超参", async () => {
@@ -437,9 +440,35 @@ describe("e2e: finetune (schema-gated)", () => {
     expect(exitCode, stderr).toBe(0);
     expect(parseStdoutJson(stdout)).toMatchObject({
       action: "finetune.price",
-      nEpochs: 2,
-      batchSize: 32,
-      maxLength: 4096,
+      billing_mode: "token",
+      trainingType: "sft",
+      hyperParams: { nEpochs: 2, batchSize: 32, maxLength: 4096 },
+    });
+  });
+
+  test("finetune price --dry-run 预览训练单元（MTU）询价参数", async () => {
+    const { stdout, stderr, exitCode } = await runSchemaCommand([
+      "finetune",
+      "price",
+      "--base-model",
+      "qwen3-14b",
+      "--mtu-spec-code",
+      "MTU1",
+      "--unit-count",
+      "2",
+      "--duration-hours",
+      "24",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(parseStdoutJson(stdout)).toMatchObject({
+      action: "finetune.price",
+      billing_mode: "mtu_postpaid",
+      spec_code: "MTU1",
+      unit_count: 2,
+      duration_hours: 24,
     });
   });
 
