@@ -5,6 +5,7 @@ import {
   BailianError,
   buildSettings,
   Client,
+  ExitCode,
   httpTransport,
   type AnyCommand,
   type LocalizedText,
@@ -15,6 +16,7 @@ import datasetVersion from "../../src/commands/dataset/version.ts";
 import datasetGroups from "../../src/commands/dataset/groups.ts";
 import fileUrl from "../../src/commands/file/url.ts";
 import deployInstances from "../../src/commands/deploy/instances.ts";
+import deployPrice from "../../src/commands/deploy/price.ts";
 import { workspaceListRequest } from "../../src/commands/shared/workspace.ts";
 
 const identity = { binName: "bl", version: "test", clientName: "test", npmPackage: "test" };
@@ -24,6 +26,12 @@ const versionsApi = "zeldaEasy.broadscope-platform.dataset.query.m_efm";
 const fileApi = "zeldaEasy.bmp.ossRpcService.download";
 const instancesApi =
   "zeldaEasy.broadscope-platform.modelInstance.listIndependentDeployedModel.m_efm";
+const deployPriceModelApi =
+  "zeldaEasy.broadscope-platform.modelInstance.listSupportDeployedModel.m_efm";
+const deployUnitPriceApi = "zeldaEasy.broadscope-platform.modelCenter.getModelPrice";
+const foundationModelApi = "zeldaEasy.broadscope-platform.modelCenter.getFoundationModel";
+const tpmMuValidateApi = "zeldaEasy.broadscope-platform.tpmMu.validateDeployParams.m_efm";
+const tpmMuOrderApi = "zeldaEasy.bailian-commerce.bill.queryOrderPrice";
 const workspaceApi = "zeldaEasy.bailian-dash-workspace.space.listMyWorkSpaces";
 const retained = { future: { enabled: false, count: 0, missing: null, values: [] } };
 const dataset = {
@@ -83,6 +91,84 @@ const instancesPage = {
   next: null,
   ...retained,
 };
+const deployModelRecords = [
+  {
+    model: "fixture-deploy-model",
+    basicModel: "fixture-base-model",
+    providerType: 0,
+    deployPlans: [
+      {
+        plan: "lora",
+        details: [{ chargeType: "POST_PAY", moduleCodeForPrice: "fixture-deploy-model" }],
+      },
+    ],
+  },
+  {
+    model: "fixture-tpm-model",
+    basicModel: "fixture-tpm-basic",
+    providerType: 0,
+    deployPlans: [
+      {
+        plan: "tpm_mu",
+        details: [
+          {
+            chargeType: "PRE_PAY",
+            skuCode: "sku-fixture",
+            templateCode: "tpl-fixture",
+            defaultServiceSite: { code: "cn-hangzhou" },
+            // D1 quota ranges are TPM; the purchase form max is max/1000 kTPM.
+            inputTpmQuota: { init: 1000, max: 20000, step: 1000 },
+            outputTpmQuota: { init: 1000, max: 10000, step: 1000 },
+          },
+        ],
+      },
+    ],
+  },
+  {
+    model: "fixture-tpm-open-model",
+    basicModel: "fixture-tpm-open-model",
+    providerType: 0,
+    deployPlans: [
+      {
+        plan: "tpm_mu",
+        details: [
+          {
+            chargeType: "PRE_PAY",
+            skuCode: "sku-fixture-open",
+            templateCode: "tpl-fixture-open",
+            defaultServiceSite: { code: "cn-hangzhou" },
+            // Real D1 catalog shape: init == step and max is 0 for every LLM
+            // tpm_mu quota, i.e. no purchasable upper bound is published.
+            inputTpmQuota: { init: 580000, max: 0, step: 580000 },
+            outputTpmQuota: { init: 72000, max: 0, step: 72000 },
+          },
+        ],
+      },
+    ],
+  },
+];
+const tpmMuOrderLines = [
+  {
+    moduleInstance: [
+      {
+        moduleCode: "tpm_quota",
+        moduleName: "模型单元",
+        moduleAttrs: [{ value: 5, unit: "kTPM" }],
+        payFee: 239500,
+      },
+    ],
+  },
+  {
+    moduleInstance: [
+      {
+        moduleCode: "tpm_quota",
+        moduleName: "模型单元",
+        moduleAttrs: [{ value: 2, unit: "kTPM" }],
+        payFee: 30000,
+      },
+    ],
+  },
+];
 const datasetRequest = { input: { datasetId: "fixture-version" } };
 const versionRequest = {
   input: {
@@ -191,6 +277,246 @@ const scenarios: Scenario[] = [
   },
   groupsScenario,
   versionsScenario,
+  {
+    name: "deploy price lora by catalog unit price",
+    command: deployPrice,
+    flags: { model: "fixture-deploy-model", plan: "lora" },
+    requests: [
+      {
+        api: deployPriceModelApi,
+        data: { input: { providerType: 0, modelNameList: ["fixture-deploy-model"] } },
+      },
+      {
+        api: deployPriceModelApi,
+        data: { input: { providerType: 1, modelNameList: ["fixture-deploy-model"] } },
+      },
+      {
+        api: deployUnitPriceApi,
+        data: { query: { type: 4, modelId: "fixture-deploy-model" } },
+      },
+      {
+        api: deployUnitPriceApi,
+        data: { query: { type: 6, modelId: "fixture-deploy-model" } },
+      },
+      // Doc fallback quotes the base model (basicModel || value).
+      {
+        api: foundationModelApi,
+        data: { input: { model: "fixture-base-model", queryPrice: true } },
+      },
+    ],
+    want: {
+      model: "fixture-deploy-model",
+      plan: "lora",
+      consolePlan: "lora",
+      billing: "post",
+      currency: "CNY",
+      amounts: [
+        {
+          kind: "output",
+          price: 123,
+          priceUnit: "元/百万Token",
+          docUrl: "https://example.invalid/price-doc",
+        },
+        {
+          kind: "input",
+          price: 123,
+          priceUnit: "元/百万Token",
+          docUrl: "https://example.invalid/price-doc",
+        },
+      ],
+      quotaPrices: [],
+      params: { model: "fixture-deploy-model", plan: "lora", billing: "post" },
+      billingRules: ["A quote is not the final bill; the actual billing statement prevails."],
+      warnings: [],
+    },
+  },
+  {
+    name: "deploy price tpm-mu prepaid order quote",
+    command: deployPrice,
+    flags: {
+      model: "fixture-tpm-model",
+      plan: "tpm-mu",
+      inputTpm: 5,
+      outputTpm: 2,
+      durationMonths: 3,
+    },
+    requests: [
+      {
+        api: deployPriceModelApi,
+        data: { input: { providerType: 0, modelNameList: ["fixture-tpm-model"] } },
+      },
+      {
+        api: deployPriceModelApi,
+        data: { input: { providerType: 1, modelNameList: ["fixture-tpm-model"] } },
+      },
+      {
+        api: tpmMuValidateApi,
+        data: {
+          input: {
+            inputTpm: 5000,
+            outputTpm: 2000,
+            model: "fixture-tpm-model",
+            skuCode: "sku-fixture",
+            templateCode: "tpl-fixture",
+          },
+        },
+      },
+      {
+        api: tpmMuOrderApi,
+        data: {
+          cssOrderReq: {
+            autoPay: false,
+            chargeType: "PREPAY",
+            commodityCode: "sfm_modelunitspre_public_cn",
+            components: [
+              [
+                { code: "input_tpm_quota", name: "预置输入吞吐额度", value: "5" },
+                { code: "output_tpm_quota", name: "预置输出吞吐额度", value: "2" },
+                { code: "model_name", name: "模型名称", value: "fixture-tpm-basic" },
+                { code: "service_site", name: "服务区域", value: "cn-hangzhou" },
+                { code: "model_deployment_shape", name: "模型部署类型", value: "sku-fixture" },
+              ],
+            ],
+            delayOrder: false,
+            duration: 3,
+            orderType: "BUY",
+            pricingCycle: "Month",
+          },
+        },
+      },
+    ],
+    want: {
+      model: "fixture-tpm-model",
+      plan: "tpm-mu",
+      consolePlan: "tpm_mu",
+      billing: "pre",
+      currency: "CNY",
+      amounts: [{ kind: "trade", price: 269.5, priceUnit: "元", billingCycle: "month" }],
+      quotaPrices: [
+        {
+          moduleCode: "input_tpm_quota",
+          moduleName: "模型单元",
+          capacity: "5",
+          capacityUnit: "kTPM",
+          totalFee: 2395,
+          unitFee: 479,
+          priceUnit: "元/(kTPM*月)",
+        },
+        {
+          moduleCode: "output_tpm_quota",
+          moduleName: "模型单元",
+          capacity: "2",
+          capacityUnit: "kTPM",
+          totalFee: 300,
+          unitFee: 150,
+          priceUnit: "元/(kTPM*月)",
+        },
+      ],
+      params: {
+        model: "fixture-tpm-model",
+        plan: "tpm-mu",
+        billing: "pre",
+        input_tpm_k: 5,
+        output_tpm_k: 2,
+        duration_months: 3,
+      },
+      billingRules: ["A quote is not the final bill; the actual billing statement prevails."],
+      warnings: [],
+    },
+  },
+  {
+    name: "deploy price tpm-mu quotes large kTPM when the catalog quota max is 0",
+    command: deployPrice,
+    flags: {
+      model: "fixture-tpm-open-model",
+      plan: "tpm-mu",
+      inputTpm: 900,
+      outputTpm: 300,
+    },
+    requests: [
+      {
+        api: deployPriceModelApi,
+        data: { input: { providerType: 0, modelNameList: ["fixture-tpm-open-model"] } },
+      },
+      {
+        api: deployPriceModelApi,
+        data: { input: { providerType: 1, modelNameList: ["fixture-tpm-open-model"] } },
+      },
+      {
+        api: tpmMuValidateApi,
+        data: {
+          input: {
+            inputTpm: 900000,
+            outputTpm: 300000,
+            model: "fixture-tpm-open-model",
+            skuCode: "sku-fixture-open",
+            templateCode: "tpl-fixture-open",
+          },
+        },
+      },
+      {
+        api: tpmMuOrderApi,
+        data: {
+          cssOrderReq: {
+            autoPay: false,
+            chargeType: "PREPAY",
+            commodityCode: "sfm_modelunitspre_public_cn",
+            components: [
+              [
+                { code: "input_tpm_quota", name: "预置输入吞吐额度", value: "900" },
+                { code: "output_tpm_quota", name: "预置输出吞吐额度", value: "300" },
+                { code: "model_name", name: "模型名称", value: "fixture-tpm-open-model" },
+                { code: "service_site", name: "服务区域", value: "cn-hangzhou" },
+                { code: "model_deployment_shape", name: "模型部署类型", value: "sku-fixture-open" },
+              ],
+            ],
+            delayOrder: false,
+            duration: 1,
+            orderType: "BUY",
+            pricingCycle: "Month",
+          },
+        },
+      },
+    ],
+    want: {
+      model: "fixture-tpm-open-model",
+      plan: "tpm-mu",
+      consolePlan: "tpm_mu",
+      billing: "pre",
+      currency: "CNY",
+      amounts: [{ kind: "trade", price: 269.5, priceUnit: "元", billingCycle: "month" }],
+      quotaPrices: [
+        {
+          moduleCode: "input_tpm_quota",
+          moduleName: "模型单元",
+          capacity: "5",
+          capacityUnit: "kTPM",
+          totalFee: 2395,
+          unitFee: 479,
+          priceUnit: "元/(kTPM*月)",
+        },
+        {
+          moduleCode: "output_tpm_quota",
+          moduleName: "模型单元",
+          capacity: "2",
+          capacityUnit: "kTPM",
+          totalFee: 300,
+          unitFee: 150,
+          priceUnit: "元/(kTPM*月)",
+        },
+      ],
+      params: {
+        model: "fixture-tpm-open-model",
+        plan: "tpm-mu",
+        billing: "pre",
+        input_tpm_k: 900,
+        output_tpm_k: 300,
+        duration_months: 1,
+      },
+      billingRules: ["A quote is not the final bill; the actual billing statement prevails."],
+      warnings: [],
+    },
+  },
 ];
 interface GatewayCall {
   url: URL;
@@ -262,6 +588,19 @@ beforeEach(() => {
     [versionsApi, [otherVersion, version]],
     [fileApi, fileResult],
     [instancesApi, instancesPage],
+    [deployPriceModelApi, { records: deployModelRecords }],
+    [deployUnitPriceApi, { price: "123", priceUnit: "元/百万Token" }],
+    [foundationModelApi, { inferenceOutputPriceDocUrl: "https://example.invalid/price-doc" }],
+    [tpmMuValidateApi, { pass: true }],
+    [
+      tpmMuOrderApi,
+      {
+        tradeAmount: "269.5",
+        originalAmount: "300",
+        discountAmount: "30.5",
+        orderLines: tpmMuOrderLines,
+      },
+    ],
   ]);
   rawResponses = new Map();
   transportFailure = undefined;
@@ -569,6 +908,34 @@ test("deployment empty second page retains records/items and all unknown falsy m
   expect(result.exitCode, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toEqual(response);
   expectGatewayCalls(scenarios[3]!);
+});
+
+test("deploy price tpm-mu rejects kTPM beyond the published quota max without quoting", async () => {
+  const scenario: Scenario = {
+    name: "tpm-mu over the published quota max",
+    command: deployPrice,
+    flags: { model: "fixture-tpm-model", plan: "tpm-mu", inputTpm: 21, outputTpm: 2 },
+    requests: [
+      {
+        api: deployPriceModelApi,
+        data: { input: { providerType: 0, modelNameList: ["fixture-tpm-model"] } },
+      },
+      {
+        api: deployPriceModelApi,
+        data: { input: { providerType: 1, modelNameList: ["fixture-tpm-model"] } },
+      },
+    ],
+    want: {},
+  };
+  const result = await invoke(scenario);
+  expect(result.exitCode).toBe(ExitCode.USAGE);
+  expect(result.thrown).toBeInstanceOf(BailianError);
+  expect(result.stdout).toBe("");
+  const errors = diagnostics(result.stderr);
+  expect(errors).toHaveLength(1);
+  expect(errors[0]!.error.message).toContain("outside the purchasable range 1–20 kTPM");
+  expect(errors[0]!.error.message).toContain("超出可购范围 1–20 kTPM");
+  expectGatewayCalls(scenario);
 });
 
 test("dataset groups defaults send no name or type filters and fetch only one page", async () => {

@@ -44,6 +44,12 @@ const fileApi = "zeldaEasy.bmp.ossRpcService.download";
 const instancesApi =
   "zeldaEasy.broadscope-platform.modelInstance.listIndependentDeployedModel.m_efm";
 const workspaceApi = "zeldaEasy.bailian-dash-workspace.space.listMyWorkSpaces";
+const deployPriceModelApi =
+  "zeldaEasy.broadscope-platform.modelInstance.listSupportDeployedModel.m_efm";
+const deployPriceValidateApi = "zeldaEasy.broadscope-platform.tpmMu.validateDeployParams.m_efm";
+const deployOrderPriceApi = "zeldaEasy.bailian-commerce.bill.queryOrderPrice";
+const modelPriceApi = "zeldaEasy.broadscope-platform.modelCenter.getModelPrice";
+const deployModelId = "fixture-deploy-model";
 const leaves = [
   {
     path: "dataset version",
@@ -62,6 +68,34 @@ const leaves = [
     flags: ["--page", "--page-size", "--keyword", "--model-service-id"],
     english: "List Console independent deployment services",
     chinese: "查询 Console 独立部署服务列表",
+  },
+  {
+    path: "deploy price",
+    flags: [
+      "--model",
+      "--plan",
+      "--billing",
+      "--input-tpm",
+      "--output-tpm",
+      "--thinking-output-tpm",
+      "--duration-months",
+      "--service-site",
+      "--video",
+      "--concurrency",
+      "--spec",
+      "--units",
+      "--pricing-cycle",
+      "--duration",
+      "--auto-renew",
+      "--auto-renewal-duration",
+      "--service-tier",
+      "--capacity",
+      "--recommend",
+      "--input-tokens",
+      "--output-tokens",
+    ],
+    english: "Estimate Console deployment pricing (lora / cu / ptu / ptu-v2 / mu / tpm-mu)",
+    chinese: "估算 Console 专属部署价格（lora / cu / ptu / ptu-v2 / mu / tpm-mu）",
   },
   {
     path: "dataset groups",
@@ -202,6 +236,76 @@ const previews = [
           datasetTaskPageSize: 1,
         },
       },
+    },
+  },
+  {
+    name: "deploy price tpm-mu dry-run",
+    args: [
+      "deploy",
+      "price",
+      "--model",
+      deployModelId,
+      "--plan",
+      "tpm-mu",
+      "--input-tpm",
+      "5",
+      "--output-tpm",
+      "2",
+    ],
+    plan: {
+      action: "deploy.price",
+      model: deployModelId,
+      plan: "tpm-mu",
+      consolePlan: "tpm_mu",
+      billing: "pre",
+      params: {
+        model: deployModelId,
+        plan: "tpm-mu",
+        billing: "pre",
+        input_tpm_k: 5,
+        output_tpm_k: 2,
+        duration_months: 1,
+      },
+      queries: [
+        {
+          api: deployPriceModelApi,
+          purpose: "Resolve the model's deploy plan details",
+        },
+        {
+          api: deployPriceValidateApi,
+          purpose: "Validate the tpm-mu purchase parameters",
+        },
+        {
+          api: deployOrderPriceApi,
+          purpose: "Quote the tpm-mu order price",
+        },
+      ],
+      billingRules: ["A quote is not the final bill; the actual billing statement prevails."],
+    },
+  },
+  {
+    name: "deploy price ptu with the create-plan mapping hint",
+    args: ["deploy", "price", "--model", deployModelId, "--plan", "ptu", "--capacity", "2"],
+    plan: {
+      action: "deploy.price",
+      model: deployModelId,
+      plan: "ptu",
+      consolePlan: "ptu",
+      billing: "post",
+      params: { model: deployModelId, plan: "ptu", billing: "post", capacity: 2 },
+      planMapping:
+        "Pricing plan \"ptu\" is the console's reserved-throughput v1 unit price (postpaid by capacity). `deploy create --plan ptu` targets the console's ptu_v2 reservation chain instead — confirm the quoted scope matches the capability you plan to deploy.",
+      queries: [
+        {
+          api: deployPriceModelApi,
+          purpose: "Resolve the model's deploy plan details",
+        },
+        {
+          api: modelPriceApi,
+          purpose: "Fetch the catalog unit price",
+        },
+      ],
+      billingRules: ["A quote is not the final bill; the actual billing statement prevails."],
     },
   },
 ];
@@ -356,6 +460,207 @@ describe("e2e: Console read offline contracts", () => {
     expect(result.exitCode, result.stderr).toBe(2);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("--file-key");
+  });
+
+  test.each([
+    { args: [], missing: ["--model", "--plan"] },
+    { args: ["--model", deployModelId], missing: ["--plan"] },
+    { args: ["--plan", "tpm-mu"], missing: ["--model"] },
+  ])("deploy price requires --model and --plan before authentication: %j", async (testCase) => {
+    const result = await offline([
+      "deploy",
+      "price",
+      ...testCase.args,
+      "--quiet",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stdout).toBe("");
+    const message = JSON.parse(result.stderr).error.message;
+    for (const flag of testCase.missing) expect(message).toContain(flag);
+    expect(httpTransport.fetch).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    { plan: "lora", foreignFlag: "--capacity", foreignValue: "3" },
+    { plan: "tpm-mu", foreignFlag: "--spec", foreignValue: "mu.spec" },
+    { plan: "ptu-v2", foreignFlag: "--duration-months", foreignValue: "2" },
+    { plan: "mu", foreignFlag: "--input-tpm", foreignValue: "5" },
+  ])(
+    "deploy price $plan rejects the foreign $foreignFlag before auth or HTTP",
+    async ({ plan, foreignFlag, foreignValue }) => {
+      const result = await offline([
+        "deploy",
+        "price",
+        "--model",
+        deployModelId,
+        "--plan",
+        plan,
+        foreignFlag,
+        foreignValue,
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(2);
+      expect(result.stdout).toBe("");
+      expect(JSON.parse(result.stderr).error.message).toContain(foreignFlag);
+      expect(httpTransport.fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  test("deploy price lora rejects --billing pre before authentication", async () => {
+    const result = await offline([
+      "deploy",
+      "price",
+      "--model",
+      deployModelId,
+      "--plan",
+      "lora",
+      "--billing",
+      "pre",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(JSON.parse(result.stderr).error.message).toContain("--billing pre");
+  });
+
+  test("deploy price ptu --recommend validates only the provided capacity input", async () => {
+    // Regression: the ?? validation chain used to report "--concurrency must be
+    // a positive number" for token input because it validated absent flags too.
+    for (const extraArgs of [
+      ["--recommend", "--input-tokens", "1000000", "--output-tokens", "300000"],
+      ["--recommend", "--concurrency", "3"],
+    ]) {
+      const result = await offline([
+        "deploy",
+        "price",
+        "--model",
+        deployModelId,
+        "--plan",
+        "ptu",
+        "--capacity",
+        "3",
+        ...extraArgs,
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout).action).toBe("deploy.price");
+    }
+
+    // Missing input or two inputs at once are still rejected before auth.
+    for (const extraArgs of [
+      ["--recommend"],
+      ["--recommend", "--input-tokens", "100", "--concurrency", "3"],
+    ]) {
+      const result = await offline([
+        "deploy",
+        "price",
+        "--model",
+        deployModelId,
+        "--plan",
+        "ptu",
+        "--capacity",
+        "3",
+        ...extraArgs,
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(2);
+      expect(JSON.parse(result.stderr).error.message).toContain("needs exactly one input");
+    }
+
+    // Any provided input is still validated on its own.
+    for (const [flag, value] of [
+      ["--input-tokens", "0"],
+      ["--output-tokens", "0"],
+      ["--concurrency", "0"],
+    ] as const) {
+      const result = await offline([
+        "deploy",
+        "price",
+        "--model",
+        deployModelId,
+        "--plan",
+        "ptu",
+        "--capacity",
+        "3",
+        "--recommend",
+        flag,
+        value,
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(2);
+      expect(JSON.parse(result.stderr).error.message).toContain(flag);
+    }
+  });
+
+  test("deploy price ptu-v2 pins --pricing-cycle hour to the fixed 8-hour window", async () => {
+    for (const [extraArgs, expected] of [
+      [["--duration", "9"], "--duration must be 8"],
+      [["--duration", "8", "--auto-renew"], "hour pricing cycle"],
+    ] as const) {
+      const result = await offline([
+        "deploy",
+        "price",
+        "--model",
+        deployModelId,
+        "--plan",
+        "ptu-v2",
+        "--input-tpm",
+        "10",
+        "--output-tpm",
+        "5",
+        "--billing",
+        "pre",
+        "--pricing-cycle",
+        "hour",
+        ...extraArgs,
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(2);
+      expect(result.stdout).toBe("");
+      const message = JSON.parse(result.stderr).error.message;
+      expect(message).toContain(expected);
+      expect(httpTransport.fetch).not.toHaveBeenCalled();
+    }
+  });
+
+  test("deploy price tpm-mu rejects non-positive quota flags before authentication", async () => {
+    for (const [flag, value] of [
+      ["--input-tpm", "0"],
+      ["--output-tpm", "-1"],
+    ] as const) {
+      const result = await offline([
+        "deploy",
+        "price",
+        "--model",
+        deployModelId,
+        "--plan",
+        "tpm-mu",
+        flag,
+        value,
+        "--output-tpm",
+        "2",
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(2);
+      expect(result.stdout).toBe("");
+      expect(JSON.parse(result.stderr).error.message).toContain(flag);
+    }
   });
 
   test.each([

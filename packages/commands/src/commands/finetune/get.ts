@@ -94,9 +94,25 @@ export default defineCommand({
     }
 
     // Actual fee: only when the platform reports a concrete token count
-    // (SUCCEEDED / CANCELED). Best-effort — silently omitted on lookup failure.
-    if (usageTokens !== undefined && usageTokens > 0 && job.model) {
-      const fee = await computeActualFee(settings, job.model, usageTokens, diagnostics);
+    // (SUCCEEDED / CANCELED) for token-billed jobs. MTU-billed jobs are
+    // excluded — their fee accrues per training unit, not per token.
+    // Best-effort — silently omitted on any lookup failure. When the catalog
+    // has no "ft" price, the console getModelPrice unit price is the fallback.
+    const chargeType = typeof job.charge_type === "string" ? job.charge_type : "";
+    if (
+      usageTokens !== undefined &&
+      usageTokens > 0 &&
+      job.model &&
+      chargeType !== "mtu_prepaid" &&
+      chargeType !== "mtu_postpaid"
+    ) {
+      const fee = await computeActualFee(
+        settings,
+        job.model,
+        usageTokens,
+        diagnostics,
+        ctx.client.console.bind(ctx.client),
+      );
       if (fee) {
         item.training_cost = fee.cost;
         item.cost_basis = `${fee.unitPrice} 元/${fee.priceUnit}`;

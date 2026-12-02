@@ -28,6 +28,15 @@ function formatElapsed(milliseconds: number): string {
 }
 
 /**
+ * Whether a token-based training fee applies: MTU-billed jobs accrue per
+ * training unit, so multiplying a token price onto their token usage would
+ * produce a misleading number.
+ */
+function isTokenBillable(chargeType: unknown): boolean {
+  return chargeType !== "mtu_prepaid" && chargeType !== "mtu_postpaid";
+}
+
+/**
  * Resolve after `milliseconds`, rejecting early if `signal` aborts (Ctrl-C).
  * Cleans up its timer + listener so nothing leaks between polls.
  */
@@ -177,13 +186,20 @@ export default defineCommand({
         };
         // Enrich terminal output with actual fee when usage is reported.
         const usageTokens = typeof job?.usage === "number" ? job.usage : undefined;
-        if (terminal && usageTokens && usageTokens > 0 && job?.model) {
+        if (
+          terminal &&
+          usageTokens &&
+          usageTokens > 0 &&
+          job?.model &&
+          isTokenBillable(job?.charge_type)
+        ) {
           output.usage_tokens = usageTokens;
           const fee = await computeActualFee(
             settings,
             job.model as string,
             usageTokens,
             diagnostics,
+            ctx.client.console.bind(ctx.client),
           );
           if (fee) {
             output.training_cost = fee.cost;
@@ -234,12 +250,13 @@ export default defineCommand({
             // Enrich the raw response with actual fee when usage is available.
             const usageTokens = typeof job?.usage === "number" ? job.usage : undefined;
             const enriched: Record<string, unknown> = { ...response };
-            if (usageTokens && usageTokens > 0 && job?.model) {
+            if (usageTokens && usageTokens > 0 && job?.model && isTokenBillable(job?.charge_type)) {
               const fee = await computeActualFee(
                 settings,
                 job.model as string,
                 usageTokens,
                 diagnostics,
+                ctx.client.console.bind(ctx.client),
               );
               if (fee) {
                 enriched.training_cost = fee.cost;
