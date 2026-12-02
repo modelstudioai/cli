@@ -35,3 +35,10 @@ test("normalizeModelBaseUrl rejects non-http and malformed URLs", () => {
   expect(() => normalizeModelBaseUrl("not a url")).toThrow(BailianError);
   expect(() => normalizeModelBaseUrl("ftp://example.com/path")).toThrow(/Invalid model base URL/);
 });
+
+test("normalizeModelBaseUrl rejects non-string values as usage errors", () => {
+  for (const value of [undefined, null, 42, {}, ["https://example.com"]]) {
+    expect(() => normalizeModelBaseUrl(value)).toThrow(BailianError);
+    expect(() => normalizeModelBaseUrl(value)).toThrow(/Invalid model base URL/);
+  }
+});

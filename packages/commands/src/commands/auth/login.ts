@@ -8,26 +8,69 @@ import {
   validateConsoleAccessToken,
   getModelProfilePreset,
   normalizeModelBaseUrl,
+  preOpenApiHostsForSite,
+  requirePreConsoleGateway,
+  requirePreConsoleOrigin,
+  type Settings,
 } from "bailian-cli-core";
 import { persistApiKey, validateApiKey } from "./login-api-key.ts";
-import { resolveConsoleOrigin, runConsoleLogin, runConsoleTokenLogin } from "./login-console.ts";
+import { runAliyunOAuthLogin } from "./aliyun.ts";
+import { ALIYUN_OAUTH_LOGIN_FLAGS } from "./aliyun-flags.ts";
+import {
+  resolveConsoleLoginTarget,
+  runConsoleLogin,
+  runConsoleTokenLogin,
+} from "./login-console.ts";
 import { resolveAkskGuideUrl, runOpenApiGuide } from "./login-openapi-guide.ts";
 
-const LOGIN_MODE_HINT = "Choose exactly one login mode: --api-key, --console, or --open-api";
+const LOGIN_MODE_HINT =
+  "Choose exactly one login mode: --api-key, --console, --open-api, or --oauth. / 请恰好选择一种登录方式：--api-key、--console、--open-api 或 --oauth。";
 
 function hasValue(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function previewPreLogin(
+  settings: Settings,
+  mode: "browser" | "token" | "openapi",
+  target = resolveConsoleLoginTarget(settings),
+) {
+  const pre = settings.preControlPlane;
+  if (!pre) return undefined;
+  const gateway = pre.consoleGateway ? requirePreConsoleGateway(pre, target) : undefined;
+  const missing = gateway ? [] : ["BAILIAN_PRE_CONSOLE_GATEWAY"];
+  let origin: string | undefined;
+  if (mode === "browser") {
+    if (pre.consoleOrigin) origin = requirePreConsoleOrigin(pre, target);
+    else missing.push("BAILIAN_PRE_CONSOLE_ORIGIN");
+  }
+  const openApiHost =
+    mode === "openapi" ? preOpenApiHostsForSite(target.site).modelstudioHost : undefined;
+  const endpoints = {
+    ...(origin ? { console_origin: origin } : {}),
+    ...(gateway ? { console_gateway: gateway } : {}),
+    ...(openApiHost ? { modelstudio_host: openApiHost } : {}),
+  };
+  const addresses = Object.values(endpoints).join(", ");
+  return {
+    result: { environment: "pre", endpoints, missing },
+    text: {
+      "en-US": `Control plane: pre-release. Endpoints: ${addresses || "none configured"}. Missing: ${missing.join(", ") || "none"}.`,
+      "zh-CN": `控制面：预发。端点：${addresses || "尚未配置"}。缺少：${missing.join("、") || "无"}。`,
+    },
+  };
+}
+
 export default defineCommand({
   description: {
     "en-US":
-      "Authenticate with API key, console browser login, or OpenAPI AK/SK (credentials can coexist)",
-    "zh-CN": "使用 API Key、控制台浏览器登录或 OpenAPI AK/SK 进行认证（多种凭证可共存）",
+      "Authenticate with API key, console browser login, OpenAPI AK/SK, or Aliyun OAuth (credentials can coexist)",
+    "zh-CN":
+      "使用 API Key、控制台浏览器登录、OpenAPI AK/SK 或阿里云 OAuth 进行认证（多种凭证可共存）",
   },
   auth: "none",
   usageArgs:
-    "--api-key <key> | --console [--no-browser | --token-stdin --console-region <region>] | --open-api [--no-browser] [--console-site <site>] [--access-key-id <id> --access-key-secret <secret>]",
+    "--api-key <key> | --console [--no-browser | --token-stdin --console-region <region>] | --open-api [--no-browser] [--console-site <site>] [--access-key-id <id> --access-key-secret <secret>] | --oauth [--console-site <site>] [--console-region <region>] [--no-browser]",
   flags: {
     apiKey: {
       type: "string",
@@ -49,17 +92,18 @@ export default defineCommand({
       type: "switch",
       description: {
         "en-US":
-          "Sign in via browser (China by default; use --console-site international for the international site). Creates an ordinary API key if needed; subscription plans require --api-key",
+          "Sign in via browser (China by default; use --console-site international for the international site). Outside pre-release, creates an ordinary API key if needed; subscription plans require --api-key",
         "zh-CN":
-          "通过浏览器登录（默认中国站；国际站使用 --console-site international）。需要时会创建普通 API Key；订阅计划必须使用 --api-key 登录",
+          "通过浏览器登录（默认中国站；国际站使用 --console-site international）。非预发环境下按需创建普通 API Key；订阅计划必须使用 --api-key 登录",
       },
     },
     noBrowser: {
       type: "switch",
       description: {
         "en-US":
-          "With --console or --open-api (setup guide), print the URL without opening a browser",
-        "zh-CN": "与 --console 或 --open-api（配置引导）一起使用，只打印地址，不自动打开浏览器",
+          "With --console or --open-api (setup guide), print the URL without opening a browser; with --oauth, authorize on another device and paste the full callback URL (no local listener)",
+        "zh-CN":
+          "与 --console 或 --open-api（配置引导）一起使用，只打印地址，不自动打开浏览器；与 --oauth 一起使用，在其它设备授权后粘贴完整回调 URL，不监听本地端口",
       },
     },
     tokenStdin: {
@@ -93,6 +137,16 @@ export default defineCommand({
           "打开 AccessKey 配置引导；同时提供 --access-key-id 与 --access-key-secret 时则校验并保存",
       },
     },
+    oauth: {
+      type: "switch",
+      description: {
+        "en-US":
+          "Sign in with Aliyun OAuth (domestic by default; use --console-site international for the international site). Exchanges a console session with automatic renewal",
+        "zh-CN":
+          "通过阿里云 OAuth 登录（默认中国站；国际站使用 --console-site international）。换取控制台会话并自动续期",
+      },
+    },
+    ...ALIYUN_OAUTH_LOGIN_FLAGS,
     accessKeyId: {
       type: "string",
       valueHint: "<id>",
@@ -119,22 +173,41 @@ export default defineCommand({
     "--open-api --no-browser --console-site international",
     "--open-api --access-key-id LTAIxxxxx --access-key-secret xxxxx",
     "--open-api --access-key-id LTAIxxxxx --access-key-secret xxxxx --console-site international",
+    "--oauth",
+    "--oauth --console-site international",
+    "--oauth --no-browser",
+  ],
+  notes: [
+    {
+      "en-US":
+        "With --oauth, the client ID and the authorization/token endpoints are built in per site (domestic by default; --console-site international for the international site), so first login needs no endpoint flags. In pre-release, endpoint overrides must match the trusted endpoints, and the CLI gateway must be configured. With --no-browser, paste the complete callback URL into this login session; this is not device authorization.",
+      "zh-CN":
+        "--oauth 的客户端 ID 与授权/换票端点已按站点内置（默认中国站；国际站使用 --console-site international），首次登录无需任何端点参数。预发端点覆盖必须与可信端点一致，并且必须配置 CLI 网关。使用 --no-browser 时须在本次登录会话中粘贴完整回调 URL；这不是设备授权。",
+    },
+    {
+      "en-US":
+        "Register http://127.0.0.1:12345/oauth/callback as the IAM redirect URI. NativeApp loopback ports may vary; scheme, host and path must match.",
+      "zh-CN":
+        "IAM 重定向 URI 登记为 http://127.0.0.1:12345/oauth/callback。NativeApp 回环端口可随机，协议、主机和路径必须一致。",
+    },
   ],
   validate: (flags) => {
     const apiKeyMode = hasValue(flags.apiKey);
     const consoleMode = flags.console === true;
     const openApiMode = flags.openApi === true;
+    const oauthMode = flags.oauth === true;
     const openApiHasId = hasValue(flags.accessKeyId);
     const openApiHasSecret = hasValue(flags.accessKeySecret);
     const openApiPersist = openApiMode && openApiHasId && openApiHasSecret;
 
-    if (flags.tokenStdin || hasValue(flags.consoleRegion)) {
-      if (!consoleMode) {
-        return "Use --token-stdin and --console-region only with --console. / --token-stdin 和 --console-region 只能与 --console 一起使用。";
-      }
+    if (flags.tokenStdin && !consoleMode) {
+      return "Use --token-stdin only with --console. / --token-stdin 只能与 --console 一起使用。";
     }
-    if (flags.noBrowser && !consoleMode && !openApiMode) {
-      return "Use --no-browser with --console or --open-api. / --no-browser 只能与 --console 或 --open-api 一起使用。";
+    if (hasValue(flags.consoleRegion) && !consoleMode && !oauthMode) {
+      return "Use --console-region only with --console or --oauth. / --console-region 只能与 --console 或 --oauth 一起使用。";
+    }
+    if (flags.noBrowser && !consoleMode && !openApiMode && !oauthMode) {
+      return "Use --no-browser with --console, --open-api, or --oauth. / --no-browser 只能与 --console、--open-api 或 --oauth 一起使用。";
     }
     if (flags.noBrowser && flags.tokenStdin) {
       return "Choose either --no-browser or --token-stdin. / --no-browser 与 --token-stdin 不能同时使用。";
@@ -142,8 +215,8 @@ export default defineCommand({
     if (flags.tokenStdin && !hasValue(flags.consoleRegion)) {
       return "Provide --console-region with --token-stdin. / 使用 --token-stdin 时必须指定 --console-region。";
     }
-    if (!flags.tokenStdin && hasValue(flags.consoleRegion)) {
-      return "Use --console-region only with --console --token-stdin. / --console-region 只能与 --console --token-stdin 一起使用。";
+    if (!flags.tokenStdin && !oauthMode && hasValue(flags.consoleRegion)) {
+      return "Use --console-region only with --console --token-stdin or --oauth. / --console-region 只能与 --console --token-stdin 或 --oauth 一起使用。";
     }
 
     // Mode-specific options must not imply a login mode by themselves; this keeps
@@ -151,8 +224,25 @@ export default defineCommand({
     if (!apiKeyMode && hasValue(flags.baseUrl)) {
       return "Use --base-url only with --api-key";
     }
-    if (hasValue(flags.consoleSite) && !consoleMode && !openApiMode) {
-      return "Use --console-site with --console or --open-api. / --console-site 只能与 --console 或 --open-api 一起使用。";
+    if (hasValue(flags.consoleSite) && !consoleMode && !openApiMode && !oauthMode) {
+      return "Use --console-site with --console, --open-api, or --oauth. / --console-site 只能与 --console、--open-api 或 --oauth 一起使用。";
+    }
+    const oauthOnlyFlags = [
+      ["clientId", "--client-id"],
+      ["scope", "--scope"],
+      ["oauthBaseUrl", "--oauth-base-url"],
+      ["authorizationUrl", "--authorization-url"],
+      ["modelstudioHost", "--modelstudio-host"],
+      ["consoleGateway", "--console-gateway"],
+      ["bailiancontrolHost", "--bailiancontrol-host"],
+    ] as const;
+    for (const [flagName, flagLabel] of oauthOnlyFlags) {
+      if (!oauthMode && hasValue(flags[flagName])) {
+        return `Use ${flagLabel} only with --oauth. / ${flagLabel} 只能与 --oauth 一起使用。`;
+      }
+    }
+    if (oauthMode && (flags.tokenStdin || hasValue(flags.baseUrl))) {
+      return "--oauth cannot be combined with --token-stdin or --base-url. / --oauth 不能与 --token-stdin 或 --base-url 同时使用。";
     }
     if (!openApiMode && (openApiHasId || openApiHasSecret)) {
       return "Use --open-api with --access-key-id and --access-key-secret";
@@ -163,7 +253,7 @@ export default defineCommand({
 
     // Login writes one credential domain per invocation. Multi-mode inputs such
     // as `--console --api-key` are rejected instead of partly applying one path.
-    const modeCount = [apiKeyMode, consoleMode, openApiMode].filter(Boolean).length;
+    const modeCount = [apiKeyMode, consoleMode, openApiMode, oauthMode].filter(Boolean).length;
     if (modeCount !== 1) return LOGIN_MODE_HINT;
 
     // AK/SK are a credential pair. Persist only what the user typed; guide when neither half is set.
@@ -175,6 +265,7 @@ export default defineCommand({
   },
   async run(ctx) {
     const { identity, settings, flags } = ctx;
+    const pre = settings.preControlPlane;
     const store = ctx.authStore;
     const deps = {
       identity,
@@ -197,8 +288,37 @@ export default defineCommand({
     const key = flags.apiKey;
     const baseUrl = flags.baseUrl ? normalizeModelBaseUrl(flags.baseUrl) : undefined;
 
+    if (flags.oauth) {
+      await runAliyunOAuthLogin(deps, {
+        clientId: flags.clientId,
+        scope: flags.scope,
+        oauthBaseUrl: flags.oauthBaseUrl,
+        authorizationUrl: flags.authorizationUrl,
+        modelstudioHost: flags.modelstudioHost,
+        consoleGateway: flags.consoleGateway,
+        bailiancontrolHost: flags.bailiancontrolHost,
+        // Explicit Console site wins over the selected Profile; the whole exchange uses it.
+        consoleSite: (flags.consoleSite || settings.consoleSite || "domestic") as
+          | "domestic"
+          | "international",
+        consoleRegion: flags.consoleRegion,
+        noBrowser: flags.noBrowser,
+      });
+      return;
+    }
+
     if (flags.console) {
+      // Explicit Console site wins over the selected Profile; all requests use this target.
+      const consoleSettings: Settings = {
+        ...settings,
+        consoleSite: (flags.consoleSite || settings.consoleSite || "domestic") as
+          | "domestic"
+          | "international",
+        consoleRegion: flags.consoleRegion ?? settings.consoleRegion,
+      };
+      const target = resolveConsoleLoginTarget(consoleSettings);
       if (settings.dryRun) {
+        const preview = previewPreLogin(settings, flags.tokenStdin ? "token" : "browser", target);
         ctx.output.result(
           {
             action: "auth.login",
@@ -206,28 +326,30 @@ export default defineCommand({
             token_stdin: !!flags.tokenStdin,
             no_browser: !!flags.noBrowser,
             config_file: store.path,
+            ...preview?.result,
           },
           {
-            text: ctx.localize(
-              flags.tokenStdin
-                ? {
-                    "en-US":
-                      "Would read a console token from stdin, validate it and save it without opening a browser or local server.",
-                    "zh-CN": "将从 stdin 读取控制台 token，校验后保存，不启动浏览器或本地服务。",
-                  }
-                : flags.noBrowser
+            text:
+              ctx.localize(
+                flags.tokenStdin
                   ? {
                       "en-US":
-                        "Would bind a free port on 127.0.0.1 and print the console login URL without opening a browser.",
-                      "zh-CN":
-                        "将在 127.0.0.1 监听空闲端口并打印控制台登录地址，不自动打开浏览器。",
+                        "Would read a console token from stdin, validate it and save it without opening a browser or local server.",
+                      "zh-CN": "将从 stdin 读取控制台 token，校验后保存，不启动浏览器或本地服务。",
                     }
-                  : {
-                      "en-US":
-                        "Would bind a free port on 127.0.0.1 and open the console login URL in your browser.",
-                      "zh-CN": "将在 127.0.0.1 监听空闲端口并在浏览器中打开控制台登录地址。",
-                    },
-            ),
+                  : flags.noBrowser
+                    ? {
+                        "en-US":
+                          "Would bind a free port on 127.0.0.1 and print the console login URL without opening a browser.",
+                        "zh-CN":
+                          "将在 127.0.0.1 监听空闲端口并打印控制台登录地址，不自动打开浏览器。",
+                      }
+                    : {
+                        "en-US":
+                          "Would bind a free port on 127.0.0.1 and open the console login URL in your browser.",
+                        "zh-CN": "将在 127.0.0.1 监听空闲端口并在浏览器中打开控制台登录地址。",
+                      },
+              ) + (preview ? `\n${ctx.localize(preview.text)}` : ""),
           },
         );
         return;
@@ -242,15 +364,8 @@ export default defineCommand({
           }),
           ExitCode.USAGE,
         );
-      const hasApiKey = !!(key || store.stored().apiKey);
-      // 本次登录站点:参数缺省时用配置默认(file 里上次登录存的站点)。
-      const site = flags.consoleSite || settings.consoleSite || "domestic";
       if (flags.tokenStdin) {
-        await runConsoleTokenLogin(deps, {
-          site: site as "domestic" | "international",
-          region: flags.consoleRegion!,
-          switchAgent: settings.consoleSwitchAgent,
-        });
+        await runConsoleTokenLogin({ ...deps, settings: consoleSettings }, target);
         finish(
           "console",
           ctx.localize({
@@ -260,10 +375,14 @@ export default defineCommand({
         );
         return;
       }
-      await runConsoleLogin(resolveConsoleOrigin(site), deps, {
-        needApiKey: !hasApiKey,
-        noBrowser: flags.noBrowser,
-      });
+      await runConsoleLogin(
+        undefined,
+        { ...deps, settings: consoleSettings },
+        {
+          needApiKey: !pre && !(key || store.stored().apiKey),
+          noBrowser: flags.noBrowser,
+        },
+      );
       finish(
         "console",
         ctx.localize({
@@ -279,6 +398,17 @@ export default defineCommand({
       const site = flags.consoleSite || settings.consoleSite || "domestic";
 
       if (openApiGuide) {
+        if (pre) {
+          throw new BailianError(
+            ctx.localize({
+              "en-US":
+                "The AccessKey browser guide is only available online. In pre-release, provide --access-key-id and --access-key-secret, or use auth login --oauth.",
+              "zh-CN":
+                "AccessKey 浏览器引导仅支持线上。预发请提供 --access-key-id 和 --access-key-secret，或使用 auth login --oauth。",
+            }),
+            ExitCode.USAGE,
+          );
+        }
         const guideUrl = resolveAkskGuideUrl(site);
         if (settings.dryRun) {
           ctx.output.result(
@@ -349,31 +479,27 @@ export default defineCommand({
         return;
       }
 
+      const effectiveSettings: Settings = {
+        ...settings,
+        consoleSite: site as "domestic" | "international",
+      };
       if (settings.dryRun) {
+        const preview = previewPreLogin(effectiveSettings, "openapi");
         ctx.output.result(
-          { action: "auth.login", method: "openapi", config_file: store.path },
+          { action: "auth.login", method: "openapi", config_file: store.path, ...preview?.result },
           {
-            text: ctx.localize({
-              "en-US": "Would save AccessKey credentials and generate a CLI access token.",
-              "zh-CN": "将保存 AccessKey 凭证并生成 CLI access token。",
-            }),
+            text:
+              ctx.localize({
+                "en-US": "Would save AccessKey credentials and generate a CLI access token.",
+                "zh-CN": "将保存 AccessKey 凭证并生成 CLI access token。",
+              }) + (preview ? `\n${ctx.localize(preview.text)}` : ""),
           },
         );
         return;
       }
       const resolvedBaseUrl = store.resolveBaseUrl();
-      // `--console-site` is a command-own flag: create-cli routes only global and
-      // credential-domain flags into `sources`, so it never reaches `settings` for this
-      // command (auth: "none"). Reading `settings.consoleSite` alone silently ignored the
-      // flag — a new Profile asked for international saved domestic, and an international
-      // Profile asked for domestic saved international. Honour the flag exactly like the
-      // guide branch above already does, and reuse the same value for every hop:
-      // generateCLIAccessToken re-derives the target from `settings` internally.
-      const effectiveSettings = {
-        ...settings,
-        consoleSite: site as "domestic" | "international",
-      };
       const target = resolveCLIAccessTokenTarget(effectiveSettings, resolvedBaseUrl);
+      const gateway = pre ? requirePreConsoleGateway(pre, target) : undefined;
       ctx.output.progress({
         "en-US": "Generating CLI access token...",
         "zh-CN": "正在生成 CLI access token...",
@@ -381,15 +507,17 @@ export default defineCommand({
       const resp = await generateCLIAccessToken({
         identity,
         settings: effectiveSettings,
-        debug: (record) => ctx.output.debug(record),
+        debug: deps.debug,
         baseUrl: resolvedBaseUrl,
         accessKeyId: flags.accessKeyId!,
         accessKeySecret: flags.accessKeySecret!,
       });
       const accessToken = resp.cliAccessToken;
-      await validateConsoleAccessToken({ ...target, token: accessToken }, effectiveSettings, {
-        debug: (record) => ctx.output.debug(record),
-      });
+      await validateConsoleAccessToken(
+        { ...target, ...(gateway ? { gateway } : {}), token: accessToken },
+        effectiveSettings,
+        { debug: deps.debug },
+      );
       await store.login({
         access_key_id: flags.accessKeyId,
         access_key_secret: flags.accessKeySecret,

@@ -6,6 +6,24 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.16.0] - 2026-12-01
+
+> 阿里云 OAuth 登录：`bl auth login --oauth` 通过浏览器授权换取自动续期的控制台会话。
+
+### 新增
+
+- **阿里云 OAuth 登录**：`bl auth login --oauth` 使用阿里云账号登录（默认中国站；国际站使用 `--console-site international`），控制台会话与 OpenAPI 凭证自动续期。OAuth 凭证与 API Key、控制台、AK/SK 凭证可共存。
+  - `--no-browser` 打印授权地址供其它设备授权，粘贴完整回调 URL 即可完成登录，不监听本地端口。
+
+### 变更
+
+- **`bl auth generate-access-token`**：AK/SK 参数改为可选——命令复用已保存的 OpenAPI 凭证（含 OAuth 托管会话）；仅在未保存凭证时才需要 `--access-key-id` / `--access-key-secret`。
+- **`bl auth status`**：展示阿里云 OAuth 会话与 OAuth 托管的控制台/OpenAPI 凭证。
+
+### 修复
+
+- **Token Plan 国际站路由**：`bl token-plan` 命令识别国际站 Model Studio 端点（`modelstudio.ap-southeast-1.aliyuncs.com`），正确路由到 intl OpenAPI 主机，不再因区域预设误判。
+
 ## [2.15.1] - 2026-12-02
 
 ### 新增

@@ -5,6 +5,8 @@ import {
   generateCLIAccessToken,
   callConsoleGateway,
   effectiveConsoleGatewayConfig,
+  preOpenApiHostsForSite,
+  requirePreConsoleGateway,
   createBailianControlUser,
   listBailianControlWorkspaces,
   resetBailianControlPolicies4Agent,
@@ -86,9 +88,29 @@ export default defineCommand({
   exampleArgs: ["--access-key-id LTAIxxxxx --access-key-secret xxxxx"],
   async run(ctx) {
     const { settings, flags } = ctx;
+    const pre = settings.preControlPlane;
+    const gateway = effectiveConsoleGatewayConfig(settings);
+    const consoleTarget = { region: gateway.consoleRegion, site: gateway.consoleSite };
 
     if (settings.dryRun) {
+      const preGateway = pre?.consoleGateway
+        ? requirePreConsoleGateway(pre, consoleTarget)
+        : undefined;
+      const preHosts = preOpenApiHostsForSite(consoleTarget.site);
       ctx.output.result({
+        ...(pre
+          ? {
+              environment: "pre",
+              endpoints: {
+                ...(preHosts.modelstudioHost ? { modelstudio_host: preHosts.modelstudioHost } : {}),
+                ...(preHosts.bailiancontrolHost
+                  ? { bailiancontrol_host: preHosts.bailiancontrolHost }
+                  : {}),
+                ...(preGateway ? { console_gateway: preGateway } : {}),
+              },
+              missing: preGateway ? [] : ["BAILIAN_PRE_CONSOLE_GATEWAY"],
+            }
+          : {}),
         apis: [
           {
             step: 0,
@@ -150,7 +172,6 @@ export default defineCommand({
     const securityToken = flags.securityToken || undefined;
 
     // Step 0: Exchange AK/SK for a temporary CLI access token used by console calls.
-    const gateway = effectiveConsoleGatewayConfig(settings);
     const tokenResp = await generateCLIAccessToken({
       identity: ctx.identity,
       settings: { ...settings, consoleRegion: gateway.consoleRegion },
@@ -177,7 +198,10 @@ export default defineCommand({
         target,
         settings.timeout,
         { api, data },
-        { debug: (diagnostic) => ctx.output.debug(diagnostic) },
+        {
+          debug: (diagnostic) => ctx.output.debug(diagnostic),
+          preControlPlane: pre,
+        },
       );
 
     // Step 1: Check login info

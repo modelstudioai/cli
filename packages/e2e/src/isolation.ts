@@ -1,10 +1,23 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   AGENT_ENV_KEYS,
   SKIP_HOST_AGENTS_ENV,
   buildSources,
+  consoleCredentialKey,
+  getConfigPath,
+  profileSite,
+  type AliyunOAuthProfile,
+  type AliyunOAuthSession,
   type ConfigFile,
 } from "bailian-cli-core";
 import { ISO_ROOT_ENV, ISO_ROOT_KEY } from "./iso-root-keys.ts";
@@ -78,10 +91,45 @@ export interface WithIsolatedHomeOptions {
   seedCredentials?: boolean;
 }
 
+/**
+ * Read the console token cached in the host OAuth session (read-only, sync).
+ * OAuth-managed accounts keep the valid console token in the session cache, not
+ * in the static `access_token`. The harness never refreshes or writes back, so
+ * the host refresh token is never rotated. Returns undefined when no usable
+ * cached token exists, letting the caller fall back to the static seed.
+ */
+function readCachedConsoleToken(
+  configPath: string,
+  profile: AliyunOAuthProfile,
+  file: ConfigFile,
+): string | undefined {
+  try {
+    const sessionPath = join(dirname(configPath), "oauth", `${profile.session_ref}.json`);
+    const envelope = JSON.parse(readFileSync(sessionPath, "utf8")) as {
+      session?: AliyunOAuthSession;
+    };
+    const consoleTokens = envelope.session?.consoleTokens;
+    if (!consoleTokens) return undefined;
+    const key = consoleCredentialKey({
+      region: profile.console_region,
+      site: profileSite(profile),
+      switchAgent: file.console_switch_agent,
+      gateway: profile.console_gateway,
+    });
+    const cached = consoleTokens[key];
+    if (!cached?.token) return undefined;
+    if (cached.expiresAt !== undefined && cached.expiresAt <= Date.now() + 30_000) return undefined;
+    return cached.token;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Read console fields from the host config (call before changing BAILIAN_CONFIG_DIR). */
 function readConsoleSeed(): Partial<ConfigFile> {
   try {
-    const file = buildSources({}).file;
+    const sources = buildSources({});
+    const file = sources.file;
     const seed: Partial<ConfigFile> = {};
     for (const key of SEED_KEYS) {
       const value = file[key];
@@ -89,10 +137,29 @@ function readConsoleSeed(): Partial<ConfigFile> {
         (seed as Record<string, unknown>)[key] = value;
       }
     }
+    const profile = file.aliyun_oauth;
+    if (profile?.console_enabled) {
+      const cachedToken = readCachedConsoleToken(
+        sources.configPath ?? getConfigPath(sources.preControlPlane),
+        profile,
+        file,
+      );
+      if (cachedToken) {
+        seed.access_token = cachedToken;
+        seed.console_region = profile.console_region;
+        seed.console_site = profileSite(profile);
+      }
+    }
     return seed;
   } catch {
     return {};
   }
+}
+
+/** Whether seedCredentials yields a usable console access_token (static or OAuth-cached). */
+export function hasConsoleSeedCredential(): boolean {
+  const seed = readConsoleSeed();
+  return typeof seed.access_token === "string" && seed.access_token.length > 0;
 }
 
 /** Write isolated config: force en-US, no output preference; optionally seed console fields. */

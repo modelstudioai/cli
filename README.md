@@ -191,9 +191,44 @@ Synchronous Batch Chat is non-streaming; explicit realtime/international/Token P
 
 ## Authentication
 
-### Console Login (OAuth, Recommended)
+### Aliyun OAuth
 
-Required for console capability commands (model list, flow-agent list, workspace, usage queries, rate-limit increases, direct console calls). It can create an ordinary API key when needed. Token Plan and other subscription plans cannot use `--console`; use the API Key login below.
+`bl auth login --oauth` uses authorization code + PKCE, exchanges OAuth credentials for STS, and uses STS to obtain the Bailian Console token and sign OpenAPI requests. `--console-site <domestic|international>` selects the site (default `domestic`). The official IAM application ID and the authorization/token endpoints are built in for both sites, so a first online login needs no endpoint flags:
+
+```bash
+bl auth login --oauth --config aliyun
+```
+
+Register `http://127.0.0.1:12345/oauth/callback` as the IAM redirect URI. NativeApp loopback callbacks allow a random port, but the scheme, host and path must match. The CLI accepts only `/oauth/callback`, not the root path or an extra trailing `/`.
+
+Online endpoints resolve in the order explicit flags > selected Profile > defaults. Later logins can reuse the saved application ID and endpoints. `--dry-run` previews the plan without opening a browser, reading credential files or exchanging credentials. `--console-region <cn-beijing|ap-southeast-1>` only sets the `console_region` saved to config.json and the Console routing; the OAuth authorization/token/exchange endpoints follow the site alone. It defaults to `cn-beijing` for domestic and `ap-southeast-1` for international.
+
+International site: `bl auth login --oauth --console-site international`. The international IAM application is approved for both pre-release and production with its client ID built in; online login automatically uses the international signin/oauth domains, and pre-release login works like the domestic one.
+
+For SSH, containers or other environments without a browser, add `--no-browser`. Open the generated link on a computer or phone, authorize, then paste the entire redirected URL (including `code` and `state`) back into the same CLI session. The callback is `http://127.0.0.1:12345/oauth/callback`; no port is opened and the browser's connection error is expected. Input is hidden only when the CLI can disable echo on a terminal; otherwise it warns that the callback URL may be visible. For interactive SSH, use `ssh -t user@host 'bl auth login --oauth --no-browser'`; in Docker, allocate a TTY with `docker exec -it`. The CLI does not save the URL in input history. This is interactive cross-device authorization, not device-code login or unattended CI authentication.
+
+```bash
+bl auth login --oauth --config aliyun --no-browser
+```
+
+The example works for a first login too; `--client-id` and `--authorization-url` are optional overrides of the built-in defaults.
+
+#### Domestic pre-release control plane
+
+Set `BAILIAN_PRE=1` (or `true`) to select the pre-release control plane: domestic `cn-beijing`, or international `ap-southeast-1` with `--console-site international`. Unset, empty, `0` or `false` selects the online environment. Pre-release Profiles live under a separate `pre/` config directory and do not inherit online Console credentials or general AK/SK environment variables. DashScope inference keeps its existing connection and Profile selection.
+
+```bash
+BAILIAN_PRE=1 bl auth login --oauth --dry-run
+BAILIAN_PRE=1 bl auth status
+```
+
+Supported OAuth and OpenAPI routes are selected automatically. Confirm the pre-release CLI gateway protocol before supplying `BAILIAN_PRE_CONSOLE_GATEWAY`. Native Console browser login also requires a confirmed login and callback origin via `BAILIAN_PRE_CONSOLE_ORIGIN`. The CLI does not change hosts or proxy configuration. Unsupported regions and management services do not fall back to online endpoints. MCP management and cloud Skill commands are an exception: they stay on the existing API key and workspace routes and do not switch to pre-release.
+
+Aliyun OAuth credentials are stored as **plaintext** in a separate `oauth/<session_ref>.json` file under the CLI config directory, not in the main config. Writes are atomic; the cache directory and files use `0700` and `0600` on Unix, and Windows requires private ACLs. No Keychain or system credential service is used. Keep this directory private and out of shared backups. Sign in again if you used the previous encrypted format; it is not migrated. OAuth refresh and STS renewal are shared across Console and OpenAPI calls. `auth status` only describes configured credentials; it does not validate or refresh them. Full `auth logout` or `auth logout --aliyun` revokes the RT; partial `--console`/`--open-api` logout disables only that domain. OAuth login preserves existing API keys and does not provision inference keys, initialize workspaces, modify hosts/proxies, or activate paid services.
+
+### Console Browser Login (Recommended)
+
+Console capability commands (model list, flow-agent list, workspace, usage queries, rate-limit increases, direct console calls) can use this browser login or Aliyun OAuth above. Browser login can create an ordinary API key when needed outside pre-release. Token Plan and other subscription plans cannot use `--console` for inference; use the API Key login below.
 
 ```bash
 bl auth login --console
@@ -251,7 +286,7 @@ Get an ordinary key from the [DashScope Console](https://bailian.console.aliyun.
 
 ### Alibaba Cloud OpenAPI AK/SK
 
-Token Plan seat/member management and console token refresh need an Alibaba Cloud AccessKey. Run the setup guide, or get keys from the [RAM Console](https://ram.console.aliyun.com/manage/ak) and paste them.
+Token Plan seat and member management and Console token refresh require OpenAPI credentials: Alibaba Cloud AccessKey/STS credentials or an Aliyun OAuth session. Online, run the AccessKey setup guide or get keys from the [RAM Console](https://ram.console.aliyun.com/manage/ak). The browser guide is not available in pre-release; use explicit pre-release AccessKey credentials or Aliyun OAuth instead.
 
 > Recommended: create a RAM sub-account with minimum privileges instead of using the root account's AK/SK.
 

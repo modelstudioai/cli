@@ -1,6 +1,7 @@
 import {
   formatCommand,
   REGIONS,
+  PRE_INTL_MODEL_STUDIO_HOST,
   buildAcsCanonicalQuery,
   type Client,
   type AcsQueryParams,
@@ -52,6 +53,14 @@ function resolveRegion(baseUrl: string): Region {
   for (const [region, url] of Object.entries(REGIONS) as Array<[Region, string]>) {
     if (baseUrl === url || baseUrl.startsWith(`${url}/`)) return region;
   }
+  // OAuth login persists the ModelStudio host as the base URL; pre-release
+  // hosts are not REGIONS presets, so recognize the intl site explicitly.
+  const hostname = URL.canParse(baseUrl) ? new URL(baseUrl).hostname : baseUrl;
+  if (
+    hostname === "modelstudio.ap-southeast-1.aliyuncs.com" ||
+    (PRE_INTL_MODEL_STUDIO_HOST !== undefined && hostname === PRE_INTL_MODEL_STUDIO_HOST)
+  )
+    return "intl";
   return "cn";
 }
 
@@ -94,27 +103,25 @@ export function appendCommonQueryParams(
 }
 
 export function prepareTokenPlanRequest(
-  baseUrl: string,
+  client: Client,
   path: string,
   queryParams: TokenPlanQueryParams,
 ): { host: string; endpoint: string; queryString: string; queryParams: TokenPlanQueryParams } {
   const queryString = buildAcsCanonicalQuery(queryParams);
-  const host = modelStudioHost(baseUrl);
+  const host = client.resolveOpenApiHost(modelStudioHost(client.baseUrl));
   const endpoint = `https://${host}${path}${queryString ? `?${queryString}` : ""}`;
   return { host, endpoint, queryString, queryParams };
 }
 
 export async function callTokenPlanApi<T extends TokenPlanApiResponse>(opts: {
   client: Client;
-  /** Model-domain base URL (from ctx.client.baseUrl) — only used to pick the OpenAPI host region. */
-  baseUrl: string;
   action: string;
   path: string;
   method: "GET" | "POST";
   queryParams: TokenPlanQueryParams;
 }): Promise<T> {
-  const { client, baseUrl, action, path, method, queryParams } = opts;
-  const { host } = prepareTokenPlanRequest(baseUrl, path, queryParams);
+  const { client, action, path, method, queryParams } = opts;
+  const host = modelStudioHost(client.baseUrl);
   return client.openApiQueryJson<T>({
     host,
     path,

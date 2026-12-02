@@ -11,7 +11,12 @@ export {
   normalizeApiKeyCapabilities,
   parseConfigFile,
 } from "./schema.ts";
-export { normalizeConfigName, readConfigFile, writeConfigFile } from "./loader.ts";
+export {
+  normalizeConfigName,
+  readConfigFile,
+  writeConfigFile,
+  mutateConfigFile,
+} from "./loader.ts";
 export {
   activateConfigProfile,
   validateConfigProfileActivation,
@@ -49,3 +54,24 @@ export {
   type ModelHostClass,
 } from "./model-endpoints.ts";
 export { validateTimeout } from "./validation.ts";
+export {
+  PRE_ALIYUN_AUTHORIZATION_URL,
+  PRE_ALIYUN_OAUTH_BASE_URL,
+  PRE_MODEL_STUDIO_HOST,
+  PRE_BAILIAN_CONTROL_HOST,
+  PRE_INTL_ALIYUN_AUTHORIZATION_URL,
+  PRE_INTL_ALIYUN_OAUTH_BASE_URL,
+  PRE_INTL_MODEL_STUDIO_HOST,
+  PRE_INTL_BAILIAN_CONTROL_HOST,
+  PRE_INTL_ALIYUN_CLI_CLIENT_ID,
+  requirePreConsoleGateway,
+  requirePreConsoleOrigin,
+  resolvePreControlPlane,
+  resolvePreOpenApiHost,
+  preOpenApiHostsForSite,
+  validatePreConsoleScope,
+  validatePreConsoleRegion,
+  intlPreEndpointsConfirmed,
+  unconfirmedIntlPreError,
+  type PreControlPlane,
+} from "./control-plane.ts";

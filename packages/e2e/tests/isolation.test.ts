@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  consoleCredentialKey,
   detectInstalledAgents,
   isHostSystemDetectDir,
   SKIP_HOST_AGENTS_ENV,
@@ -21,6 +22,7 @@ import {
   createIsolationSessionRoot,
   enterIsolatedHome,
   getIsolationSessionRoot,
+  hasConsoleSeedCredential,
   withIsolatedHome,
 } from "../src/isolation.ts";
 
@@ -148,6 +150,116 @@ test("buildIsolatedCliEnv seedCredentials 只拷贝 Console 字段", () => {
     expect(body.access_key_secret).toBeUndefined();
     expect(body.access_token).toBe("console-seed-token");
     expect(body.console_region).toBe("cn-beijing");
+  } finally {
+    isolated.dispose();
+    if (previousConfigDir === undefined) delete process.env.BAILIAN_CONFIG_DIR;
+    else process.env.BAILIAN_CONFIG_DIR = previousConfigDir;
+    rmSync(probeRoot, { recursive: true, force: true });
+  }
+});
+
+test("buildIsolatedCliEnv seedCredentials 在 OAuth 托管时取会话缓存 console token", () => {
+  const probeRoot = mkdtempSync(join(tmpdir(), "bl-iso-oauth-seed-"));
+  const realConfigDir = join(probeRoot, "real-bailian");
+  mkdirSync(realConfigDir, { recursive: true });
+  const sessionRef = "11111111-2222-3333-4444-555555555555";
+  const gateway = "https://bailian-cs.console.aliyun.com";
+  writeFileSync(
+    join(realConfigDir, "config.json"),
+    JSON.stringify({
+      language: "zh-CN",
+      access_token: "stale-static-token",
+      console_region: "cn-beijing",
+      aliyun_oauth: {
+        client_id: "client",
+        scope: "scope",
+        authorization_url: "https://signin.aliyun.com/oauth2/v1/auth",
+        oauth_base_url: "https://oauth.aliyun.com",
+        modelstudio_host: "modelstudio.cn-beijing.aliyuncs.com",
+        console_gateway: gateway,
+        console_region: "cn-beijing",
+        session_ref: sessionRef,
+        console_enabled: true,
+        openapi_enabled: true,
+      },
+    }),
+    "utf8",
+  );
+  const consoleKey = consoleCredentialKey({
+    region: "cn-beijing",
+    site: "domestic",
+    gateway,
+  });
+  mkdirSync(join(realConfigDir, "oauth"), { recursive: true });
+  writeFileSync(
+    join(realConfigDir, "oauth", `${sessionRef}.json`),
+    JSON.stringify({
+      reference: sessionRef,
+      session: {
+        accessToken: "oauth-access-token",
+        refreshToken: "oauth-refresh-token",
+        accessTokenExpiresAt: Date.now() + 3_600_000,
+        consoleTokens: { [consoleKey]: { token: "oauth-cached-console-token" } },
+      },
+    }),
+    "utf8",
+  );
+
+  const previousConfigDir = process.env.BAILIAN_CONFIG_DIR;
+  process.env.BAILIAN_CONFIG_DIR = realConfigDir;
+  const isolated = buildIsolatedCliEnv({ seedCredentials: true });
+  try {
+    const body = JSON.parse(
+      readFileSync(join(isolated.env.BAILIAN_CONFIG_DIR!, "config.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(body.language).toBe("en-US");
+    expect(body.access_token).toBe("oauth-cached-console-token");
+    expect(body.console_region).toBe("cn-beijing");
+    expect(body.console_site).toBe("domestic");
+    expect(body.aliyun_oauth).toBeUndefined();
+    expect(hasConsoleSeedCredential()).toBe(true);
+  } finally {
+    isolated.dispose();
+    if (previousConfigDir === undefined) delete process.env.BAILIAN_CONFIG_DIR;
+    else process.env.BAILIAN_CONFIG_DIR = previousConfigDir;
+    rmSync(probeRoot, { recursive: true, force: true });
+  }
+});
+
+test("buildIsolatedCliEnv seedCredentials OAuth 无缓存时回退静态 access_token", () => {
+  const probeRoot = mkdtempSync(join(tmpdir(), "bl-iso-oauth-fallback-"));
+  const realConfigDir = join(probeRoot, "real-bailian");
+  mkdirSync(realConfigDir, { recursive: true });
+  writeFileSync(
+    join(realConfigDir, "config.json"),
+    JSON.stringify({
+      access_token: "stale-static-token",
+      console_region: "cn-beijing",
+      aliyun_oauth: {
+        client_id: "client",
+        scope: "scope",
+        authorization_url: "https://signin.aliyun.com/oauth2/v1/auth",
+        oauth_base_url: "https://oauth.aliyun.com",
+        modelstudio_host: "modelstudio.cn-beijing.aliyuncs.com",
+        console_gateway: "https://bailian-cs.console.aliyun.com",
+        console_region: "cn-beijing",
+        session_ref: "11111111-2222-3333-4444-555555555555",
+        console_enabled: true,
+        openapi_enabled: true,
+      },
+    }),
+    "utf8",
+  );
+
+  const previousConfigDir = process.env.BAILIAN_CONFIG_DIR;
+  process.env.BAILIAN_CONFIG_DIR = realConfigDir;
+  const isolated = buildIsolatedCliEnv({ seedCredentials: true });
+  try {
+    const body = JSON.parse(
+      readFileSync(join(isolated.env.BAILIAN_CONFIG_DIR!, "config.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(body.access_token).toBe("stale-static-token");
+    expect(body.aliyun_oauth).toBeUndefined();
   } finally {
     isolated.dispose();
     if (previousConfigDir === undefined) delete process.env.BAILIAN_CONFIG_DIR;
