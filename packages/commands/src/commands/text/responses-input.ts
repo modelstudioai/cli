@@ -223,6 +223,7 @@ export async function buildResponsesInput(
   }
 
   input[lastUserIndex] = {
+    ...lastUser,
     role: "user",
     content: content as ResponsesInputContent[],
   };
@@ -302,17 +303,21 @@ function redactContentPart(part: unknown): unknown {
 
 /** Redact Data URIs inside Responses input for dry-run output. */
 export function redactResponsesInput(input: ResponsesInputItem[]): ResponsesInputItem[] {
-  return input.map((message): ResponsesInputItem => {
-    if (typeof message.content === "string") {
-      return { role: message.role, content: redactDataUri(message.content) };
+  return input.map((item): ResponsesInputItem => {
+    // Preserve non-message items (function_call, function_call_output, …).
+    if (!("content" in item) || item.content === undefined) {
+      return item;
     }
-    if (!Array.isArray(message.content)) {
-      return { role: message.role, content: message.content };
+    if (typeof item.content === "string") {
+      return { ...item, content: redactDataUri(item.content) };
+    }
+    if (!Array.isArray(item.content)) {
+      return item;
     }
 
     return {
-      role: message.role,
-      content: message.content.map((part) => redactContentPart(part)) as ResponsesInputContent[],
+      ...item,
+      content: item.content.map((part) => redactContentPart(part)) as ResponsesInputContent[],
     };
   });
 }

@@ -76,8 +76,11 @@ describe("e2e: text chat builtin tools", () => {
     expect(stderr).toMatch(/web_extractor/);
     expect(stderr).toMatch(/image_search/);
     expect(stderr).toMatch(/--image/);
+    expect(stderr).toMatch(/--no-stream/);
     expect(stderr).toMatch(/does not auto-add|不会自动补齐/);
     expect(stderr).toMatch(/does not require streaming|不要求流式/);
+    expect(stderr).toMatch(/--no-stream --output json/);
+    expect(stderr).not.toMatch(/prefer --stream|建议 --stream/);
   });
 
   test("dry-run without new flags keeps qwen3.8-max enable_search default", async () => {
@@ -201,6 +204,225 @@ describe("e2e: text chat builtin tools", () => {
     expect(data.request?.enable_code_interpreter).toBe(true);
     expect(data.request?.enable_thinking).toBe(true);
     expect(data.request?.stream).toBe(true);
+  });
+
+  test("chat dry-run keeps thinking_budget with builtin code_interpreter", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      TEXT_CHAT_ROUTES,
+      [
+        "text",
+        "chat",
+        "--dry-run",
+        "--builtin-tool",
+        "code_interpreter",
+        "--thinking-budget",
+        "128",
+        "--model",
+        "qwen3.5-plus",
+        "--message",
+        "2+2",
+        "--output",
+        "json",
+      ],
+      {
+        BAILIAN_CONFIG_DIR: isolatedDirectory,
+        HOME: isolatedDirectory,
+        USERPROFILE: isolatedDirectory,
+        DASHSCOPE_API_KEY: "sk-test",
+      },
+    );
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      request?: {
+        enable_thinking?: boolean;
+        thinking_budget?: number;
+      };
+    }>(stdout);
+    expect(data.request?.enable_thinking).toBe(true);
+    expect(data.request?.thinking_budget).toBe(128);
+  });
+
+  test("rejects --stream with --no-stream", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(
+      TEXT_CHAT_ROUTES,
+      [
+        "text",
+        "chat",
+        "--dry-run",
+        "--api",
+        "responses",
+        "--no-stream",
+        "--stream",
+        "--message",
+        "hi",
+        "--output",
+        "json",
+      ],
+      {
+        BAILIAN_CONFIG_DIR: isolatedDirectory,
+        HOME: isolatedDirectory,
+        USERPROFILE: isolatedDirectory,
+        DASHSCOPE_API_KEY: "sk-test",
+      },
+    );
+    expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/--stream|--no-stream/);
+  });
+
+  test("responses dry-run --no-stream sets stream false", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      TEXT_CHAT_ROUTES,
+      [
+        "text",
+        "chat",
+        "--dry-run",
+        "--api",
+        "responses",
+        "--no-stream",
+        "--message",
+        "hi",
+        "--output",
+        "json",
+      ],
+      {
+        BAILIAN_CONFIG_DIR: isolatedDirectory,
+        HOME: isolatedDirectory,
+        USERPROFILE: isolatedDirectory,
+        DASHSCOPE_API_KEY: "sk-test",
+      },
+    );
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{ request?: { stream?: boolean } }>(stdout);
+    expect(data.request?.stream).toBe(false);
+  });
+
+  test("responses dry-run preserves function_call items from messages-file", async () => {
+    const messagesPath = join(isolatedDirectory, "with-tool-calls.json");
+    writeFileSync(
+      messagesPath,
+      JSON.stringify([
+        {
+          type: "function_call",
+          call_id: "call_1",
+          name: "lookup",
+          arguments: "{}",
+        },
+        {
+          type: "function_call_output",
+          call_id: "call_1",
+          output: "ok",
+        },
+        { role: "user", content: "continue" },
+      ]),
+    );
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      TEXT_CHAT_ROUTES,
+      [
+        "text",
+        "chat",
+        "--dry-run",
+        "--api",
+        "responses",
+        "--messages-file",
+        messagesPath,
+        "--output",
+        "json",
+      ],
+      {
+        BAILIAN_CONFIG_DIR: isolatedDirectory,
+        HOME: isolatedDirectory,
+        USERPROFILE: isolatedDirectory,
+        DASHSCOPE_API_KEY: "sk-test",
+      },
+    );
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{ request?: { input?: unknown[] } }>(stdout);
+    expect(data.request?.input).toEqual([
+      {
+        type: "function_call",
+        call_id: "call_1",
+        name: "lookup",
+        arguments: "{}",
+      },
+      {
+        type: "function_call_output",
+        call_id: "call_1",
+        output: "ok",
+      },
+      { role: "user", content: "continue" },
+    ]);
+  });
+
+  test("responses dry-run --image keeps prompt_cache_breakpoint on last user", async () => {
+    const messagesPath = join(isolatedDirectory, "with-breakpoint.json");
+    writeFileSync(
+      messagesPath,
+      JSON.stringify([
+        {
+          role: "user",
+          content: "attach",
+          prompt_cache_breakpoint: true,
+        },
+      ]),
+    );
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      TEXT_CHAT_ROUTES,
+      [
+        "text",
+        "chat",
+        "--dry-run",
+        "--api",
+        "responses",
+        "--messages-file",
+        messagesPath,
+        "--image",
+        "https://example.com/b.png",
+        "--output",
+        "json",
+      ],
+      {
+        BAILIAN_CONFIG_DIR: isolatedDirectory,
+        HOME: isolatedDirectory,
+        USERPROFILE: isolatedDirectory,
+        DASHSCOPE_API_KEY: "sk-test",
+      },
+    );
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      request?: { input?: Array<Record<string, unknown>> };
+    }>(stdout);
+    expect(data.request?.input?.[0]).toMatchObject({
+      role: "user",
+      prompt_cache_breakpoint: true,
+      content: [
+        { type: "input_text", text: "attach" },
+        { type: "input_image", image_url: "https://example.com/b.png" },
+      ],
+    });
+  });
+
+  test("chat rejects code_interpreter with --no-stream", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(
+      TEXT_CHAT_ROUTES,
+      [
+        "text",
+        "chat",
+        "--builtin-tool",
+        "code_interpreter",
+        "--no-stream",
+        "--message",
+        "x",
+        "--dry-run",
+      ],
+      {
+        BAILIAN_CONFIG_DIR: isolatedDirectory,
+        HOME: isolatedDirectory,
+        USERPROFILE: isolatedDirectory,
+        DASHSCOPE_API_KEY: "sk-test",
+      },
+    );
+    expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/no-stream|streaming|流式/i);
   });
 
   test("chat rejects responses-only builtin tools", async () => {
@@ -612,6 +834,7 @@ describe.skipIf(!isDashScopeE2EReady())("e2e: text chat builtin tools (live)", (
         "找与这张图相似风格的风景图，一句话即可",
         "--max-tokens",
         "512",
+        "--no-stream",
         "--output",
         "json",
         "--timeout",
@@ -629,10 +852,7 @@ describe.skipIf(!isDashScopeE2EReady())("e2e: text chat builtin tools (live)", (
       output?: Array<{ type?: string }>;
     }>(stdout);
     const types = (data.output ?? []).map((item) => item.type);
-    expect(
-      data.status === "completed" ||
-        types.includes("image_search_call") ||
-        types.includes("message"),
-    ).toBe(true);
+    expect(data.status).toBe("completed");
+    expect(types).toContain("image_search_call");
   }, 240_000);
 });

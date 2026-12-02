@@ -135,6 +135,13 @@ const CHAT_FLAGS = {
       "zh-CN": "流式输出响应 Token（TTY 中默认开启）",
     },
   },
+  noStream: {
+    type: "switch",
+    description: {
+      "en-US": "Disable streaming (needed for structured tool JSON such as image_search)",
+      "zh-CN": "关闭流式输出（获取 image_search 等工具结构化 JSON 时需要）",
+    },
+  },
   tool: {
     type: "array",
     valueHint: "<json-or-path>",
@@ -198,9 +205,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        '--api responses --builtin-tool image_search --image https://example.com/a.png --message "Find similar scenic images"',
+        '--api responses --builtin-tool image_search --image https://example.com/a.png --message "Find similar scenic images" --no-stream --output json',
       "zh-CN":
-        '--api responses --builtin-tool image_search --image https://example.com/a.png --message "找相似风格风景图"',
+        '--api responses --builtin-tool image_search --image https://example.com/a.png --message "找相似风格风景图" --no-stream --output json',
     },
     {
       "en-US": '--builtin-tool code_interpreter --message "Compute 12 cubed"',
@@ -269,9 +276,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        '--builtin-tool enables Responses tools (web_search, web_extractor, code_interpreter, web_search_image, image_search). Chat only maps web_search→enable_search and code_interpreter→enable_code_interpreter (forced streaming). --builtin-tool web_extractor auto-adds web_search; the --tool path does not auto-add companions—bare --tool {"type":"web_extractor"} requires an explicit web_search (or use --builtin-tool web_extractor). Responses code_interpreter does not require streaming. When --enable-thinking is omitted, Responses web_extractor/code_interpreter and Chat code_interpreter default enable_thinking=true (billable reasoning tokens); pass --enable-thinking false to opt out where the API allows. image_search requires --image (or messages-file input_image) and --api responses. Tool call details appear only in non-streaming --output json; streaming JSON returns { content } only. web_search_image / image_search can be slow—prefer --stream or a higher --timeout. Image shortest side must be >10px (service-enforced). Token Plan connections are unverified for these tools.',
+        '--builtin-tool enables Responses tools (web_search, web_extractor, code_interpreter, web_search_image, image_search). Chat only maps web_search→enable_search and code_interpreter→enable_code_interpreter (forced streaming; conflicts with --no-stream). --builtin-tool web_extractor auto-adds web_search; the --tool path does not auto-add companions—bare --tool {"type":"web_extractor"} requires an explicit web_search (or use --builtin-tool web_extractor). Responses code_interpreter does not require streaming. When --enable-thinking is omitted, Responses web_extractor/code_interpreter and Chat code_interpreter default enable_thinking=true (billable reasoning tokens); pass --enable-thinking false to opt out where the API allows. image_search requires --image (or messages-file input_image) and --api responses. Tool call details appear only in non-streaming --output json (streaming JSON returns { content } only): in a TTY use --no-stream --output json for structured results such as image_search_call. web_search_image / image_search can be slow—raise --timeout; keep streaming only when you want progressive text rather than the full tool payload. Image shortest side must be >10px (service-enforced). Token Plan connections are unverified for these tools.',
       "zh-CN":
-        '--builtin-tool 启用 Responses 内置工具（web_search、web_extractor、code_interpreter、web_search_image、image_search）。Chat 仅映射 web_search→enable_search 与 code_interpreter→enable_code_interpreter（强制流式）。--builtin-tool web_extractor 会自动补 web_search；--tool 路径不会自动补齐依赖——单独传 --tool {"type":"web_extractor"} 时必须显式提供 web_search（或改用 --builtin-tool web_extractor）。Responses 的 code_interpreter 不要求流式。未传 --enable-thinking 时，Responses 的 web_extractor/code_interpreter 与 Chat 的 code_interpreter 默认 enable_thinking=true（会产生可计费思考 Token）；可在 API 允许时传 --enable-thinking false 关闭。image_search 需要 --image（或 messages-file 内 input_image）且 --api responses。工具调用明细仅在非流式 --output json 中可见；流式 JSON 只返回 { content }。文搜图/图搜图可能较慢，建议 --stream 或增大 --timeout。图片最短边须 >10px（由服务端校验）。Token Plan 连接下这些工具尚未验证。',
+        '--builtin-tool 启用 Responses 内置工具（web_search、web_extractor、code_interpreter、web_search_image、image_search）。Chat 仅映射 web_search→enable_search 与 code_interpreter→enable_code_interpreter（强制流式；与 --no-stream 互斥）。--builtin-tool web_extractor 会自动补 web_search；--tool 路径不会自动补齐依赖——单独传 --tool {"type":"web_extractor"} 时必须显式提供 web_search（或改用 --builtin-tool web_extractor）。Responses 的 code_interpreter 不要求流式。未传 --enable-thinking 时，Responses 的 web_extractor/code_interpreter 与 Chat 的 code_interpreter 默认 enable_thinking=true（会产生可计费思考 Token）；可在 API 允许时传 --enable-thinking false 关闭。image_search 需要 --image（或 messages-file 内 input_image）且 --api responses。工具调用明细仅在非流式 --output json 中可见（流式 JSON 只返回 { content }）：TTY 下若要结构化结果（如 image_search_call），请用 --no-stream --output json。文搜图/图搜图可能较慢，请增大 --timeout；仅在需要边看边出的文本、而不需要完整工具载荷时再保持流式。图片最短边须 >10px（由服务端校验）。Token Plan 连接下这些工具尚未验证。',
     },
     {
       "en-US":
@@ -281,6 +288,9 @@ export default defineCommand({
   ],
   validate: (flags) => {
     if (!flags.message && !flags.messagesFile) return "Provide --message or --messages-file.";
+    if (flags.stream && flags.noStream) {
+      return "--stream conflicts with --no-stream. / --stream 与 --no-stream 互斥。";
+    }
     if (flags.batch && (flags.prime || flags.api === "responses" || flags.stream)) {
       return "--batch conflicts with --prime, --api responses and --stream. / --batch 与 --prime、--api responses、--stream 互斥。";
     }
@@ -298,6 +308,9 @@ export default defineCommand({
 
     const api = flags.api === "responses" ? "responses" : "chat";
     const builtinTools = dedupeBuiltinTools(flags.builtinTool);
+    if (api === "chat" && builtinTools.includes("code_interpreter") && flags.noStream) {
+      return "--builtin-tool code_interpreter requires streaming and cannot combine with --no-stream. / --builtin-tool code_interpreter 需要流式输出，不能与 --no-stream 同用。";
+    }
     const builtinValidation = validateBuiltinToolFlags({
       api,
       builtinTools,
@@ -362,7 +375,7 @@ export default defineCommand({
       localize: ctx.localize,
     });
 
-    let shouldStream = flags.batch ? false : flags.stream || process.stdout.isTTY;
+    let shouldStream = flags.batch || flags.noStream ? false : flags.stream || process.stdout.isTTY;
     const format = settings.output;
 
     let body: ChatRequest | ResponsesRequest;
@@ -387,14 +400,6 @@ export default defineCommand({
 
     if (flags.enableThinking !== undefined) {
       body.enable_thinking = flags.enableThinking;
-      if (
-        flags.enableThinking &&
-        api === "chat" &&
-        "messages" in body &&
-        flags.thinkingBudget !== undefined
-      ) {
-        body.thinking_budget = flags.thinkingBudget;
-      }
     }
 
     if (api === "chat" && "messages" in body) {
@@ -411,6 +416,10 @@ export default defineCommand({
       if (chatBuiltin.forceStream) {
         shouldStream = true;
         body.stream = true;
+      }
+
+      if (body.enable_thinking && flags.thinkingBudget !== undefined) {
+        body.thinking_budget = flags.thinkingBudget;
       }
 
       if (customTools.length > 0) {

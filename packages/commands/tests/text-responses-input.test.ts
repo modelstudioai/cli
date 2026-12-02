@@ -89,6 +89,32 @@ describe("responses-input helpers", () => {
     ]);
   });
 
+  test("buildResponsesInput keeps extra fields on the rewritten last user message", async () => {
+    const messages: ChatMessage[] = [
+      {
+        role: "user",
+        content: "attach",
+        prompt_cache_breakpoint: true,
+      } as ChatMessage,
+    ];
+    const result = await buildResponsesInput({
+      messages,
+      images: ["https://example.com/b.png"],
+      previewOnly: true,
+      client: fakeClient(),
+      model: "qwen3.8-max",
+      localize,
+    });
+    expect(result.input[0]).toMatchObject({
+      role: "user",
+      prompt_cache_breakpoint: true,
+      content: [
+        { type: "input_text", text: "attach" },
+        { type: "input_image", image_url: "https://example.com/b.png" },
+      ],
+    });
+  });
+
   test("redactResponsesInput preserves unknown parts", () => {
     const redacted = redactResponsesInput([
       {
@@ -110,6 +136,37 @@ describe("responses-input helpers", () => {
         type: "image_url",
         image_url: { url: "data:image/png;base64,<omitted>" },
       },
+    ]);
+  });
+
+  test("redactResponsesInput preserves function_call items instead of collapsing to {}", () => {
+    const redacted = redactResponsesInput([
+      {
+        type: "function_call",
+        call_id: "call_1",
+        name: "lookup",
+        arguments: "{}",
+      } as never,
+      {
+        type: "function_call_output",
+        call_id: "call_1",
+        output: "ok",
+      } as never,
+      { role: "user", content: "follow up" },
+    ]);
+    expect(redacted).toEqual([
+      {
+        type: "function_call",
+        call_id: "call_1",
+        name: "lookup",
+        arguments: "{}",
+      },
+      {
+        type: "function_call_output",
+        call_id: "call_1",
+        output: "ok",
+      },
+      { role: "user", content: "follow up" },
     ]);
   });
 
