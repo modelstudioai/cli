@@ -166,6 +166,24 @@ More examples per command: see `reference/<group>.md` (e.g. [`reference/text.md`
 
 单次同步推理使用 `text chat --batch`，通过 message 或 messages-file 提供同一请求的对话上下文，不用于独立请求文件；命令等待该次响应，不创建任务 ID。Batch 不适用于 Token Plan；显式 Batch/自定义代理使用现有解析凭证，不推断 Key 类型。端点、请求超时及互斥参数见 `reference/text.md`。
 
+### 意图理解模型（tongyi-intent-detect-v3）
+
+走 `bl text chat`，没有独立的 intent 命令。它是 OpenAI 兼容 Chat 模型：候选意图与槽位**写在 system message 里**，响应是标签化伪 XML（tags / tool_call / content 三段）由调用方解析。模型卡明确**不支持 Function Calling**，所以不要把意图映射成 `tools` 数组。官方文档只给 SDK 示例，端点路径可由兼容模式推出；文档「支持的模型」写最大输出 1024、模型卡写 4096，二者矛盾，长度敏感场景先实测。地域仅见北京示例。
+
+```bash
+# 意图 + 槽位联合预测（响应含 tool_call 块与 content）
+bl text chat --model tongyi-intent-detect-v3 \
+  --system 'You are a helpful assistant. The tools you can use are as follows: [{"name":"alarm_set","description":"设置闹钟","parameters":{"time":{"type":"string","description":"时间，HH:mm"}}}]. Response in INTENT_MODE.' \
+  --message "明天七点半叫我" --output json
+
+# 纯意图分类（答案就是列表里的一个 tag）
+bl text chat --model tongyi-intent-detect-v3 \
+  --system 'You should choose one tag from the tag list: [查询天气,设置闹钟,取消设置] just reply with the chosen tag.' \
+  --message "明天七点半叫我" --output json
+```
+
+第一种取 `tool_call` / `content` 块解析；第二种直接读单个 tag。多轮补槽可用——把历史轮次一并放进 `--message`。
+
 ### Command metadata for agents
 
 Use the owning skill's [`reference/index.md`](reference/index.md) (or sibling skill reference trees), the matching `reference/<group>.md`,
