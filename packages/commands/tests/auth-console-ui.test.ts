@@ -1,6 +1,5 @@
-import { expect, test } from "vite-plus/test";
-import { createOutputReporter } from "bailian-cli-runtime";
-import { makeAuthUiBridge } from "../src/commands/auth/console-ui.ts";
+import http from "node:http";
+import { expect, test, vi } from "vite-plus/test";
 import {
   buildSettings,
   type AuthState,
@@ -10,8 +9,24 @@ import {
   type Settings,
 } from "bailian-cli-core";
 
-/** Build a bridge over a fake AuthStore. Start methods are covered by dedicated
- * preflight tests; successful browser login is not exercised here. */
+const listenLocalServer = vi.hoisted(() =>
+  vi.fn<(server: http.Server, port?: number) => Promise<number>>(),
+);
+const openInBrowser = vi.hoisted(() => vi.fn<(url: string) => Promise<void>>());
+
+vi.mock("../src/commands/shared/local-server.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/commands/shared/local-server.ts")>();
+  return {
+    ...actual,
+    listenLocalServer: (server: http.Server, port?: number) => listenLocalServer(server, port),
+    openInBrowser: (url: string) => openInBrowser(url),
+  };
+});
+
+import { createOutputReporter } from "bailian-cli-runtime";
+import { makeAuthUiBridge } from "../src/commands/auth/console-ui.ts";
+
+/** Build a bridge over a fake AuthStore. */
 function bridgeWith(
   state: AuthState,
   onLogout?: (scope: string) => Promise<boolean>,
@@ -100,8 +115,8 @@ test("logout 委托给 authStore.logout('all')", async () => {
   let scope = "";
   const bridge = bridgeWith(
     { apiKey: { token: "sk-x", baseUrl: "https://x", source: "config" } },
-    async (s) => {
-      scope = s;
+    async (logoutScope) => {
+      scope = logoutScope;
       return true;
     },
   );
@@ -121,4 +136,26 @@ test("startConsoleLogin: 预发缺 origin/gateway 时同步拒绝启动", async 
   const bridge = bridgeWith({}, undefined, { preControlPlane: {}, warnings });
   await expect(bridge.startConsoleLogin()).rejects.toThrow(/BAILIAN_PRE_CONSOLE_/);
   expect(warnings.some((message) => /BAILIAN_PRE_CONSOLE_/.test(message))).toBe(true);
+});
+
+test("startOAuthLogin: 本机回调端口 bind 失败时拒绝启动，不进入等待态", async () => {
+  const warnings: string[] = [];
+  listenLocalServer.mockReset();
+  listenLocalServer.mockRejectedValue(new Error("EADDRINUSE"));
+  openInBrowser.mockReset();
+  const bridge = bridgeWith({}, undefined, { warnings });
+  await expect(bridge.startOAuthLogin()).rejects.toThrow(/EADDRINUSE/);
+  expect(openInBrowser).not.toHaveBeenCalled();
+  expect(warnings.some((message) => /EADDRINUSE/.test(message))).toBe(true);
+});
+
+test("startConsoleLogin: 本机回调端口 bind 失败时拒绝启动，不进入等待态", async () => {
+  const warnings: string[] = [];
+  listenLocalServer.mockReset();
+  listenLocalServer.mockRejectedValue(new Error("EACCES"));
+  openInBrowser.mockReset();
+  const bridge = bridgeWith({}, undefined, { warnings });
+  await expect(bridge.startConsoleLogin()).rejects.toThrow(/127\.0\.0\.1|EACCES/);
+  expect(openInBrowser).not.toHaveBeenCalled();
+  expect(warnings.some((message) => /EACCES|127\.0\.0\.1/.test(message))).toBe(true);
 });

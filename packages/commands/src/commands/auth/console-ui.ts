@@ -34,9 +34,10 @@ export interface AuthUiStatus {
 export interface AuthUiBridge {
   status(): AuthUiStatus;
   /**
-   * Start Aliyun OAuth login. Resolves once preflight succeeds and the flow is
-   * waiting on the browser/callback; rejects on startup failure so the UI must
-   * not show "waiting for login". Later callback failures are warned only.
+   * Start Aliyun OAuth login. Resolves once the local callback port is listening
+   * (or the --no-browser paste prompt is ready); rejects on startup / bind
+   * failure so the UI must not show "waiting for login". Later callback
+   * failures are warned only.
    */
   startOAuthLogin(): Promise<void>;
   /**
@@ -80,20 +81,36 @@ export function makeAuthUiBridge(ctx: {
   };
 
   /**
-   * Run login past sync/async preflight, then let the UI poll. Async functions
-   * turn sync throws into rejections; Promise.race surfaces those before we
-   * report started, while still returning once the flow is waiting on a callback.
+   * Wait until the login flow reports the callback listener is ready. Preflight
+   * / bind failures reject the login promise before onListening and surface
+   * here; later callback failures are warned only.
    */
-  async function launchLogin(kind: "oauth" | "console", start: () => Promise<void>): Promise<void> {
+  async function launchLogin(
+    kind: "oauth" | "console",
+    start: (notifyListening: () => void) => Promise<void>,
+  ): Promise<void> {
+    let notifyListening!: () => void;
+    const listening = new Promise<void>((resolve) => {
+      notifyListening = resolve;
+    });
     let loginPromise: Promise<void>;
     try {
-      loginPromise = start();
+      loginPromise = start(notifyListening);
     } catch (error) {
       warnLoginFailure(kind, error);
       throw error;
     }
     try {
-      await Promise.race([loginPromise, Promise.resolve()]);
+      const outcome = await Promise.race([
+        listening.then(() => "listening" as const),
+        loginPromise.then(
+          () => "completed" as const,
+          (error: unknown) => {
+            throw error;
+          },
+        ),
+      ]);
+      if (outcome === "completed") return;
     } catch (error) {
       warnLoginFailure(kind, error);
       throw error;
@@ -140,25 +157,27 @@ export function makeAuthUiBridge(ctx: {
     },
     startOAuthLogin() {
       // Keep launch Profile and environment bound for the entire callback.
-      return launchLogin("oauth", () =>
+      return launchLogin("oauth", (notifyListening) =>
         runAliyunOAuthLogin({
           identity,
           settings,
           authStore,
           localize,
           output,
+          onListening: notifyListening,
         }),
       );
     },
     startConsoleLogin() {
       const origin = pre ? undefined : resolveConsoleOrigin(authStore.describe().console?.site);
       // Keep launch Profile and environment bound for the entire callback.
-      return launchLogin("console", () =>
+      return launchLogin("console", (notifyListening) =>
         runConsoleLogin(
           origin,
           { identity, settings, authStore, localize, output },
           {
             needApiKey: !pre && !authStore.stored().apiKey,
+            onListening: notifyListening,
           },
         ),
       );

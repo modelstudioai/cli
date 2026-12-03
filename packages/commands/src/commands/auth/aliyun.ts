@@ -60,6 +60,12 @@ export interface AliyunOAuthLoginDeps {
   writeStderr?: (text: string) => void;
   openBrowser?: (url: string) => void | Promise<void>;
   onAuthUrl?: (url: string) => void | Promise<void>;
+  /**
+   * Fires once the login flow is ready to accept credentials: local callback
+   * port bound (browser flow) or paste prompt ready (--no-browser). Config UI
+   * waits for this before reporting started.
+   */
+  onListening?: () => void | Promise<void>;
   stdin?: Readable & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
 }
 
@@ -425,6 +431,7 @@ async function receiveManualCode(
       void Promise.resolve()
         .then(() => deps.onAuthUrl!(authUrl))
         .catch(onClose);
+    if (deps.onListening) await deps.onListening();
     return { code: await completion, redirectUri };
   } finally {
     finished = true;
@@ -578,6 +585,8 @@ async function receiveCode(
             })}\n`,
           );
       });
+    // Port is bound; config UI may report started. Still awaiting the callback below.
+    if (deps.onListening) await deps.onListening();
     return { code: await completion, redirectUri };
   } finally {
     finished = true;
