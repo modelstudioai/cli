@@ -8,9 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [2.18.0] - 2026-12-03
 
+### Added
+
+- **`bl embedding create`**: Create text or multimodal embeddings (`--text` / `--image` / `--video`). Defaults to `text-embedding-v4` for text-only input and `qwen3-vl-embedding` when media is present; use `--fuse` for multimodal fusion and `--out` / `--output json` for full vectors.
+- **`bl rerank`**: Rerank candidate documents with text or multimodal models (default `qwen3-rerank`; also `gte-rerank-v2`, `qwen3.7-text-rerank`, `qwen3-vl-rerank`). Pass documents via repeatable `--document` or `--documents-file`.
+- **`bl text chat` built-in tools**: `--builtin-tool` enables Responses tools (`web_search`, `web_extractor`, `code_interpreter`, `web_search_image`, `image_search`); Chat maps `web_search` and `code_interpreter`. Responses-only `--image` attaches `input_image` to the last user message.
+- **`bl vision describe` OCR tasks**: `--ocr-task` switches to the native DashScope OCR API for built-in tasks (`advanced_recognition`, `key_information_extraction`, `table_parsing`, `document_parsing`, `formula_recognition`, `text_recognition`, `multi_lan`). OCR default model is `qwen-vl-ocr`; plain describe without `--ocr-task` is unchanged.
+
 ### Changed
 
+- **Auth recommendation**: Welcome banner, recovery hints, config UI, and docs recommend `bl auth login --oauth` first. Model API key gaps still point to `--api-key` / `DASHSCOPE_API_KEY` (OAuth does not provision inference keys); console browser login remains a compatible fallback.
 - **`BAILIAN_PRE` pre-release routing**: With `BAILIAN_PRE=1`, the CLI rewrites known DashScope, batch DashScope, and workspace MaaS hosts to their pre-release counterparts and no longer blocks commands at entry. Missing pre-release backends surface as normal request errors. Exception: `finetune rl` / `opd` still use the sandbox SDK’s online management gateway under `BAILIAN_PRE`.
+
+### Fixed
+
+- **`bl embedding create --out`**: If writing `--out` fails in text mode, print the full response JSON (including vectors) to stdout instead of a summary-only fallback.
+- **`bl text chat --image`**: Preserve unrecognized non-image content parts when rewriting the last user message for Responses image input.
+- **`bl vision describe --ocr-task`**: Reject directory paths for `--image` during local OCR validation.
 
 ## [2.17.0] - 2026-12-03
 
