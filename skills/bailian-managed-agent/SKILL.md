@@ -196,6 +196,8 @@ Managed Agents 的子线程通过 Event 中的 `session_thread_id` 暴露；公�
 - `entries` initialize new stores only. Existing, imported, or adopted stores keep their runtime content. Set `entries_mode: sync` explicitly when declared paths must continue to follow YAML; removing a declared entry does not delete its remote file. / 默认只初始化新库，持续同步必须显式启用。
 - Store reads, memory content, and version APIs use the workspace API Key directly through the SDK. Their `--store-id` is a remote ID; they do not require YAML or State. `--content` and `--content-file` are exclusive and allow empty content. Updates can use `--expected-content-sha256` to detect concurrent edits. / 正文 API 使用远端 ID，空正文有效。
 - `session create|run --memory-stores` retains the comma-separated YAML key shorthand. Repeatable `--resource <json|@path>` supports `{ "type": "memory_store", "memory_store": "notes", "access": "read_only", "instructions": "..." }`. Explicit resources override the same shorthand mount while retaining other mounts. Duplicate explicit references are rejected; at most eight Memory Stores may be mounted. / resource 使用逻辑 key，可指定权限和说明。
+- 百炼记忆库使用 `type: memory_library`。在 `agents.<key>.resources` 配置默认值，或用 `session create|run --resource <json|@path>` 为本次会话指定绑定。填写已有的 `memory_store_id` 和 `entity_id`。可选字段是 `access`、`description`、最多五条事实或技能规则 ID `project_ids`，以及一个画像模板 ID `profile_schema`。
+- 每个会话最多挂载八项记忆，使用同一种记忆资源。单次会话显式选择另一种记忆时会覆盖 Agent 的记忆默认值。同一次调用传入两种类型会报错。
 - Deployment currently supports File Resources only. An effective Memory mount, including one inherited from the Agent, is rejected. / Deployment 本期仅支持 File，不能继承或直接挂载记忆库。
 - Preview memory writes with `--dry-run`, then obtain confirmation before adding `--yes`. Version redaction permanently removes that version's content. / 版本擦除不可撤销，必须先预览并确认。
 
@@ -204,6 +206,9 @@ bl managed-agent memory-store create --name Notes --dry-run
 bl managed-agent memory-store memories list --workspace-id ws-example --store-id memstore-example --view full
 bl managed-agent session create --agent assistant \
   --resource '{"type":"memory_store","memory_store":"notes","access":"read_only"}' \
+  --dry-run
+bl managed-agent session create --agent assistant \
+  --resource '{"type":"memory_library","memory_store_id":"library_example","entity_id":"customer_001"}' \
   --dry-run
 ```
 

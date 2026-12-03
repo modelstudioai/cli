@@ -1968,18 +1968,18 @@ bl managed-agent session archive --session-id sess_abc --yes
 
 #### Flags
 
-| Flag                                  | Type   | Required | Description                                                                               |
-| ------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------- |
-| `--environment_variables <KEY=VALUE>` | array  | no       | Runtime environment variable; repeat for multiple values (last value wins)                |
-| `--resource <json\|@path>`            | array  | no       | Session resource JSON (repeatable); memory_store uses a YAML key, access and instructions |
-| `--file <path>`                       | string | no       | Config file path (default: agents.yaml)                                                   |
-| `--agent <name>`                      | string | no       | Agent name (auto-detected when only one agent is configured)                              |
-| `--environment <name>`                | string | no       | Override agent's declared environment                                                     |
-| `--vault <name>`                      | string | no       | Override agent's declared vault                                                           |
-| `--memory-stores <names>`             | string | no       | Override memory stores with comma-separated YAML keys                                     |
-| `--title <title>`                     | string | no       | Session title                                                                             |
-| `--api-key <key>`                     | string | no       | API key                                                                                   |
-| `--base-url <url>`                    | string | no       | API base URL                                                                              |
+| Flag                                  | Type   | Required | Description                                                                                                       |
+| ------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `--environment_variables <KEY=VALUE>` | array  | no       | Runtime environment variable; repeat for multiple values (last value wins)                                        |
+| `--resource <json\|@path>`            | array  | no       | Session resource JSON (repeatable). memory_store uses a YAML key. memory_library uses a library ID and entity ID. |
+| `--file <path>`                       | string | no       | Config file path (default: agents.yaml)                                                                           |
+| `--agent <name>`                      | string | no       | Agent name (auto-detected when only one agent is configured)                                                      |
+| `--environment <name>`                | string | no       | Override agent's declared environment                                                                             |
+| `--vault <name>`                      | string | no       | Override agent's declared vault                                                                                   |
+| `--memory-stores <names>`             | string | no       | Override memory bindings with comma-separated YAML keys for builtin Memory Stores                                 |
+| `--title <title>`                     | string | no       | Session title                                                                                                     |
+| `--api-key <key>`                     | string | no       | API key                                                                                                           |
+| `--base-url <url>`                    | string | no       | API base URL                                                                                                      |
 
 #### Notes
 
@@ -1995,6 +1995,10 @@ bl managed-agent session create --agent assistant --environment_variables LOG_LE
 
 ```bash
 bl managed-agent session create --agent assistant --resource '{"type":"memory_store","memory_store":"notes","access":"read_only"}'
+```
+
+```bash
+bl managed-agent session create --agent assistant --resource '{"type":"memory_library","memory_store_id":"library_example","entity_id":"customer_001"}'
 ```
 
 ```bash
@@ -2352,20 +2356,20 @@ bl managed-agent session list --all
 
 #### Flags
 
-| Flag                                  | Type   | Required | Description                                                                               |
-| ------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------- |
-| `--environment_variables <KEY=VALUE>` | array  | no       | Runtime environment variable; repeat for multiple values (last value wins)                |
-| `--resource <json\|@path>`            | array  | no       | Session resource JSON (repeatable); memory_store uses a YAML key, access and instructions |
-| `--prompt <text>`                     | string | yes      | Prompt to send (required)                                                                 |
-| `--file <path>`                       | string | no       | Config file path (default: agents.yaml)                                                   |
-| `--agent <name>`                      | string | no       | Agent name (auto-detected when only one agent is configured)                              |
-| `--environment <name>`                | string | no       | Override agent's declared environment                                                     |
-| `--vault <name>`                      | string | no       | Override agent's declared vault                                                           |
-| `--memory-stores <names>`             | string | no       | Override memory stores with comma-separated YAML keys                                     |
-| `--title <title>`                     | string | no       | Session title                                                                             |
-| `--no-stream`                         | switch | no       | Use polling instead of SSE streaming                                                      |
-| `--api-key <key>`                     | string | no       | API key                                                                                   |
-| `--base-url <url>`                    | string | no       | API base URL                                                                              |
+| Flag                                  | Type   | Required | Description                                                                                                       |
+| ------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `--environment_variables <KEY=VALUE>` | array  | no       | Runtime environment variable; repeat for multiple values (last value wins)                                        |
+| `--resource <json\|@path>`            | array  | no       | Session resource JSON (repeatable). memory_store uses a YAML key. memory_library uses a library ID and entity ID. |
+| `--prompt <text>`                     | string | yes      | Prompt to send (required)                                                                                         |
+| `--file <path>`                       | string | no       | Config file path (default: agents.yaml)                                                                           |
+| `--agent <name>`                      | string | no       | Agent name (auto-detected when only one agent is configured)                                                      |
+| `--environment <name>`                | string | no       | Override agent's declared environment                                                                             |
+| `--vault <name>`                      | string | no       | Override agent's declared vault                                                                                   |
+| `--memory-stores <names>`             | string | no       | Override memory bindings with comma-separated YAML keys for builtin Memory Stores                                 |
+| `--title <title>`                     | string | no       | Session title                                                                                                     |
+| `--no-stream`                         | switch | no       | Use polling instead of SSE streaming                                                                              |
+| `--api-key <key>`                     | string | no       | API key                                                                                                           |
+| `--base-url <url>`                    | string | no       | API base URL                                                                                                      |
 
 #### Notes
 
@@ -2386,6 +2390,10 @@ bl managed-agent session run --agent assistant --resource '{"type":"memory_store
 
 ```bash
 bl managed-agent session run --prompt "hello"
+```
+
+```bash
+bl managed-agent session run --agent assistant --resource @memory-library.json --prompt "Recall my preferences"
 ```
 
 ```bash
