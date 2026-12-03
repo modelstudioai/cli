@@ -56,14 +56,16 @@ Verify: `bl --version` (prints `bl X.Y.Z`).
 
 For the exact command-to-auth mapping, read the owning skill's `reference/index.md` or run `bl <command> --help`.
 
-Recommended login order: **OAuth → API Key → Console (compatible) → OpenAPI AK/SK**. Command auth domains (API Key / Console / OpenAPI) describe what a command needs at runtime; they are not the same as the recommended login method.
+Recommended login order: **OAuth → API Key → Console (compatible) → OpenAPI AK/SK**.
 
-| Auth          | How                                                                                                                                                                                      | Used by                                             |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Aliyun OAuth  | `bl auth login --oauth` or `... --console-site international`                                                                                                                            | Recommended; console session with automatic renewal |
-| API key       | `bl auth login --api-key <key>`                                                                                                                                                          | Existing keys, including Token Plan consumption     |
-| Console       | `bl auth login --console` or `... --console-site international`                                                                                                                          | Compatible; may create an ordinary API Key          |
-| OpenAPI AK/SK | Setup guide: `bl auth login --open-api` (or `--no-browser`); if you already have keys: `bl auth login --open-api --access-key-id <id> --access-key-secret <secret>`; or Alibaba env vars | Token Plan management / console recovery            |
+For first interactive **Console** or **OpenAPI** commands, prefer **OAuth**. OAuth obtains a Console session and derives temporary **STS** credentials for OpenAPI request signing, so you do not need a long-lived AccessKey upfront. **API Key** commands still need a suitable API Key; a **Token Plan** subscription API Key is for **model consumption**, not every Token Plan operation (seat/member/key management uses OpenAPI / OAuth). Command auth domains describe runtime needs, not the login method. Having credentials does not imply full business permissions.
+
+| Auth          | How                                                                                                                                                                                                                                                          | Used by                                                             |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| Aliyun OAuth  | `bl auth login --oauth` or `... --console-site international`                                                                                                                                                                                                | Recommended; Console session + OpenAPI STS (covers both domains)    |
+| API key       | `bl auth login --api-key <key>`                                                                                                                                                                                                                              | Model commands; Token Plan **consumption** keys                     |
+| Console       | `bl auth login --console` or `... --console-site international`                                                                                                                                                                                              | Compatible; may create an ordinary API Key                          |
+| OpenAPI AK/SK | Prefer OAuth (`bl auth login --oauth`) for Token Plan management; or setup guide `bl auth login --open-api` (or `--no-browser`); if you already have keys: `bl auth login --open-api --access-key-id <id> --access-key-secret <secret>`; or Alibaba env vars | Token Plan management / OpenAPI signing (OAuth STS or static AK/SK) |
 
 ```bash
 bl auth status

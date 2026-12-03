@@ -169,13 +169,13 @@ Reuse the same four-variable shape on every later **inline agent** `bl`, but cha
 Install, Aliyun OAuth / API key / console login, endpoint override, and config keys:
 [`assets/setup.md`](assets/setup.md).
 
-**Aliyun OAuth (recommended):** Prefer `bl auth login --oauth` for China; add `--console-site international` for the international site. It exchanges a console session with automatic renewal.
+**Aliyun OAuth (recommended):** Prefer `bl auth login --oauth` for China; add `--console-site international` for the international site. For first interactive Console or OpenAPI use, prefer OAuth: it obtains a Console session with automatic renewal and derives temporary STS credentials for OpenAPI signing, so a long-lived AccessKey is not required upfront. Credentials do not imply full business permissions.
 
-**API Key login:** Token Plan and other subscription plans cannot use `--console` / OAuth for model consumption. For them, or when the user already has an ordinary API Key, run `bl auth login --api-key <key>`.
+**API Key login:** Token Plan and other subscription plans cannot use `--console` / OAuth for model consumption. For them, or when the user already has an ordinary API Key, run `bl auth login --api-key <key>`. API Key auth is separate from OAuth; Token Plan management commands (seats/members/keys) use OpenAPI/OAuth, not the subscription API Key.
 
 **Console login (compatible):** Browser callback path. It may create an ordinary API Key. Prefer OAuth above; keep `--console` only when the user asks for console browser login or OAuth is unavailable.
 
-**OpenAPI AK/SK:** When the user asks to configure AccessKey / AK/SK, run `bl auth login --open-api` (prints the `/aksk-guide` URL and a paste-ready follow-up command). Add `--no-browser` to print both without opening a browser. Guide pages: China `https://bailian.console.aliyun.com/aksk-guide`, International `https://modelstudio.console.alibabacloud.com/aksk-guide`. If they already have keys, pass `--access-key-id` / `--access-key-secret`.
+**OpenAPI AK/SK:** Prefer OAuth above for OpenAPI-domain commands (including Token Plan management). When the user asks to configure a static AccessKey / AK/SK, run `bl auth login --open-api` (prints the `/aksk-guide` URL and a paste-ready follow-up command). Add `--no-browser` to print both without opening a browser. Guide pages: China `https://bailian.console.aliyun.com/aksk-guide`, International `https://modelstudio.console.alibabacloud.com/aksk-guide`. If they already have keys, pass `--access-key-id` / `--access-key-secret`.
 
 **No-browser / headless:** Unattended control-plane use injects `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET` (or `ALIBABA_CLOUD_*`). Interactive OAuth without a local browser uses `bl auth login --oauth --no-browser`, then paste the full callback URL from another device. Details: [`assets/setup.md` → Headless / no-browser authentication](assets/setup.md#headless--no-browser-authentication).
 

@@ -168,6 +168,7 @@ export function errorHint(
         return consoleRecoveryHint(commandPrefix, configName);
       case "missing-openapi-pair":
       case "incomplete-openapi-config": {
+        const oauthLogin = recoveryCommand(commandPrefix, "auth login --oauth", configName);
         const loginWithPair =
           "auth login --open-api --access-key-id <id> --access-key-secret <secret>";
         if (options.preControlPlane) {
@@ -180,15 +181,15 @@ export function errorHint(
           if (!options.hasCommand?.("auth login")) return passPair;
           const login = recoveryCommand(commandPrefix, loginWithPair, configName);
           return `${passPair} ${localize({
-            "en-US": `To save the pair, run \`${login}\`.`,
-            "zh-CN": `如需保存这对凭据，请运行 \`${login}\`。`,
+            "en-US": `Or run \`${oauthLogin}\`. To save a static pair, run \`${login}\`.`,
+            "zh-CN": `或运行 \`${oauthLogin}\`。如需保存静态 AccessKey，请运行 \`${login}\`。`,
           })}`;
         }
         const guide = recoveryCommand(commandPrefix, "auth login --open-api", configName);
         if (error.reason === "missing-openapi-pair") {
-          return `Set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*), pass --access-key-id / --access-key-secret, or run \`${guide}\` then paste your AccessKey.`;
+          return `Run \`${oauthLogin}\`. Or set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*), pass --access-key-id / --access-key-secret, or run \`${guide}\` then paste your AccessKey.`;
         }
-        return `Save a complete pair with \`${recoveryCommand(commandPrefix, loginWithPair, configName)}\`, or run \`${guide}\` for the setup guide.`;
+        return `Run \`${oauthLogin}\`. Or save a complete pair with \`${recoveryCommand(commandPrefix, loginWithPair, configName)}\`, or run \`${guide}\` for the setup guide.`;
       }
       case "incomplete-openapi-flag":
       case "incomplete-openapi-env":

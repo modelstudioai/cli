@@ -329,9 +329,10 @@ function buildIndex(
     "",
     "## Notes",
     "",
+    "- For first interactive Console or OpenAPI use, prefer `bl auth login --oauth` (Console session + OpenAPI STS). Credentials do not imply full business permissions.",
     "- Console commands (`app list`, `usage free`, `console call`) need console credentials: preferred `bl auth login --oauth`; compatible `bl auth login --console`.",
-    "- Most API commands use `DASHSCOPE_API_KEY` or `bl auth login --api-key`.",
-    "- Token Plan commands use OpenAPI AK/SK via `bl auth login --open-api` or `ALIBABA_CLOUD_ACCESS_KEY_ID` / `ALIBABA_CLOUD_ACCESS_KEY_SECRET`.",
+    "- Most API commands use `DASHSCOPE_API_KEY` or `bl auth login --api-key`. Token Plan subscription API Keys are for model consumption, not Token Plan management.",
+    "- Token Plan / OpenAPI-domain commands: preferred `bl auth login --oauth` (STS); or `bl auth login --open-api` / `ALIBABA_CLOUD_ACCESS_KEY_ID` / `ALIBABA_CLOUD_ACCESS_KEY_SECRET`.",
     "- Default output: **text** unless explicitly set to `json` with `--output`, `DASHSCOPE_OUTPUT`, or config.",
     "",
   );

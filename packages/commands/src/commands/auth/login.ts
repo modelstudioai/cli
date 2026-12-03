@@ -145,9 +145,9 @@ export default defineCommand({
       type: "switch",
       description: {
         "en-US":
-          "Recommended: sign in with Aliyun OAuth (domestic by default; use --console-site international for the international site). Exchanges a console session with automatic renewal",
+          "Recommended: sign in with Aliyun OAuth (domestic by default; use --console-site international for the international site). Obtains a Console session with automatic renewal and temporary STS credentials for OpenAPI signing",
         "zh-CN":
-          "推荐：通过阿里云 OAuth 登录（默认中国站；国际站使用 --console-site international）。换取控制台会话并自动续期",
+          "推荐：通过阿里云 OAuth 登录（默认中国站；国际站使用 --console-site international）。换取控制台会话（自动续期），并派生用于 OpenAPI 签名的临时 STS 凭证",
       },
     },
     ...ALIYUN_OAUTH_LOGIN_FLAGS,
@@ -184,9 +184,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Recommended login order: --oauth, then --api-key for model credentials, --console as a compatible console browser path, then --open-api for AK/SK. Command auth domains (API Key / Console / OpenAPI) describe what a command needs at runtime; they are not the same as the recommended login method.",
+        "Recommended login order: --oauth, then --api-key for model credentials, --console as a compatible console browser path, then --open-api for static AK/SK. For first interactive Console or OpenAPI use, prefer --oauth: it covers both domains (Console session + OpenAPI STS) without a long-lived AccessKey. Command auth domains describe runtime needs, not the login method. API Key commands still need a suitable key; Token Plan subscription keys are for model consumption, not Token Plan management. Credentials do not imply full business permissions.",
       "zh-CN":
-        "推荐登录顺序：--oauth，其次用 --api-key 配置模型凭证，--console 作为兼容的控制台浏览器登录，再用 --open-api 配置 AK/SK。命令鉴权域（API Key / Console / OpenAPI）描述的是运行时需要的凭证类型，不等于推荐的登录方式。",
+        "推荐登录顺序：--oauth，其次用 --api-key 配置模型凭证，--console 作为兼容的控制台浏览器登录，再用 --open-api 配置静态 AK/SK。首次交互式使用 Console 或 OpenAPI 命令时优先 --oauth：一次登录同时覆盖两个鉴权域（控制台会话 + OpenAPI STS），无需预先配置长期 AccessKey。命令鉴权域描述运行时需要的凭证类型，不等于登录方式。API Key 域仍需适用的 Key；Token Plan 订阅 Key 用于模型消费，不是全部 Token Plan 操作。有凭证不等于具备全部业务权限。",
     },
     {
       "en-US":

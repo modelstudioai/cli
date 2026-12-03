@@ -93,12 +93,12 @@ export default defineCommand({
       : localize(
           pre
             ? {
-                "en-US": `OpenAPI (AK/SK) is not configured. To save pre-release AccessKey credentials, run: ${openApiLogin}`,
-                "zh-CN": `OpenAPI（AK/SK）未配置。要保存预发 AccessKey 凭证，请运行：${openApiLogin}`,
+                "en-US": `OpenAPI (AK/SK) is not configured. Recommended: ${oauthLogin}. To save pre-release AccessKey credentials, run: ${openApiLogin}`,
+                "zh-CN": `OpenAPI（AK/SK）未配置。推荐：${oauthLogin}。要保存预发 AccessKey 凭证，请运行：${openApiLogin}`,
               }
             : {
-                "en-US": `OpenAPI (AK/SK) is not configured. To use AK/SK capabilities, run the browser guide: ${openApiGuide}`,
-                "zh-CN": `OpenAPI（AK/SK）未配置。如需使用 AK/SK 相关能力，可运行浏览器引导完成配置：${openApiGuide}`,
+                "en-US": `OpenAPI (AK/SK) is not configured. Recommended: ${oauthLogin}. Or run the AccessKey browser guide: ${openApiGuide}`,
+                "zh-CN": `OpenAPI（AK/SK）未配置。推荐：${oauthLogin}。或运行 AccessKey 浏览器引导：${openApiGuide}`,
               },
         );
     const statusHint = [modelKeyHint, openApiHint].filter(Boolean).join("\n") || undefined;

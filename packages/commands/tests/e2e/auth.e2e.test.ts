@@ -1513,6 +1513,7 @@ describe("e2e: auth", () => {
     expect(data.hint).toContain("尚未配置模型 API Key");
     expect(data.hint).toContain("bl auth login --api-key <key>");
     expect(data.hint).toContain("OpenAPI（AK/SK）未配置");
+    expect(data.hint).toContain("bl auth login --oauth");
     expect(data.hint).toContain("bl auth login --open-api");
     expect(json.stdout).not.toContain("console-token-placeholder");
 
@@ -1525,6 +1526,7 @@ describe("e2e: auth", () => {
     expect(text.stdout).toContain("控制台网关：");
     expect(text.stdout).toContain("OpenAPI（AK/SK）：  未配置");
     expect(text.stdout).toContain("OpenAPI（AK/SK）未配置");
+    expect(text.stdout).toContain("bl auth login --oauth");
     expect(text.stdout).toContain("bl auth login --open-api");
     // 标签和值必须一起跟随 Profile 语言，半本地化会在这里暴露。
     expect(text.stdout).not.toContain("Authentication Status:");
@@ -1553,6 +1555,8 @@ describe("e2e: auth", () => {
     expect(english.stdout).toContain("API key (model):  not configured");
     expect(english.stdout).toContain("Console gateway:  config");
     expect(english.stdout).toContain("OpenAPI (AK/SK):  not configured");
+    expect(english.stdout).toContain("Recommended: bl auth login --oauth");
+    expect(english.stdout).toContain("bl auth login --open-api");
     expect(english.stdout).not.toContain("认证状态：");
   });
 
