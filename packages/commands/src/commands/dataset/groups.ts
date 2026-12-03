@@ -1,9 +1,17 @@
 import {
   CONSOLE_DATASET_GROUPS_API,
+  CONSOLE_DATASET_GROUPS_NON_EMPTY_API,
+  DATASET_GROUP_EVALUATION_TYPES,
+  DATASET_GROUP_TRAINING_TYPES,
+  EVAL_DATASET_SCENARIOS,
   buildConsoleDatasetGroupsRequest,
+  evalGroupTypesByScenario,
   listConsoleDatasetGroups,
+  listConsoleNonEmptyDatasetGroups,
 } from "bailian-cli-core";
 import { defineConsoleReadCommand, consoleReadTargetPreview } from "../shared/console-read.ts";
+
+const SCENARIO_CHOICES = EVAL_DATASET_SCENARIOS.join("|");
 
 export default defineConsoleReadCommand({
   auth: "console",
@@ -11,7 +19,8 @@ export default defineConsoleReadCommand({
     "en-US": "List Console dataset groups",
     "zh-CN": "查询 Console 数据集组列表",
   },
-  usageArgs: "[--page <n>] [--page-size <n>] [--name <name>]",
+  usageArgs:
+    "[--page <n>] [--page-size <n>] [--name <name>] [--type training|evaluation] [--scenario <scenario>] [--non-empty]",
   flags: {
     page: {
       type: "number",
@@ -37,8 +46,41 @@ export default defineConsoleReadCommand({
         "zh-CN": "用于服务端筛选的非空白数据集组名称，去除首尾空白后传递",
       },
     },
+    type: {
+      type: "string",
+      valueHint: "<training|evaluation>",
+      choices: ["training", "evaluation"],
+      description: {
+        "en-US": "Restrict to training or evaluation set groups by datasetGroupType",
+        "zh-CN": "按 datasetGroupType 只查训练集或评测集组",
+      },
+    },
+    scenario: {
+      type: "string",
+      valueHint: `<${SCENARIO_CHOICES}>`,
+      choices: EVAL_DATASET_SCENARIOS,
+      description: {
+        "en-US":
+          "Restrict to the evaluation set types of one scenario (text-generation also matches the legacy type 2)",
+        "zh-CN": "只查该评测场景对应的评测集类型（text-generation 同时匹配旧版类型 2）",
+      },
+    },
+    nonEmpty: {
+      type: "switch",
+      description: {
+        "en-US":
+          "Only groups that own at least one version; the same source as the evaluation task dataset picker",
+        "zh-CN": "只列有版本的数据集组，与评测任务页的数据集选择器一致",
+      },
+    },
   },
-  exampleArgs: ["", "--page 2 --page-size 20", "--name example-dataset --dry-run"],
+  exampleArgs: [
+    "",
+    "--page 2 --page-size 20",
+    "--name example-dataset --dry-run",
+    "--type evaluation --scenario text-generation",
+    "--scenario vision-understanding --non-empty",
+  ],
   notes: [
     {
       "en-US":
@@ -54,9 +96,15 @@ export default defineConsoleReadCommand({
     },
     {
       "en-US":
-        "--name is trimmed and sent to the server without local filtering. No type filter is hardcoded, but server-side scope and defaults still affect results; this is not an account-wide exhaustive listing. There is no --all option.",
+        "--name is trimmed and sent to the server without local filtering. Without --type or --scenario no type filter is sent and the server default scope applies; this is not an account-wide exhaustive listing. There is no --all option.",
       "zh-CN":
-        "--name 去除首尾空白后交由服务端筛选，不做本地筛选。不硬编码类型过滤，但服务端作用域与默认条件仍影响结果，不代表整个账号的全量列表。不提供 --all 选项。",
+        "--name 去除首尾空白后交由服务端筛选，不做本地筛选。未指定 --type 或 --scenario 时不发送类型过滤，由服务端默认作用域决定结果，不代表整个账号的全量列表。不提供 --all 选项。",
+    },
+    {
+      "en-US":
+        "--scenario narrows to the datasetGroupType values of that evaluation scenario, so it implies evaluation sets and cannot be combined with --type training. --non-empty switches to the queryNonEmpty source used by the evaluation task page; its response shape is preserved as returned.",
+      "zh-CN":
+        "--scenario 收窄到该评测场景对应的 datasetGroupType，因此隐含评测集，不能与 --type training 同用。--non-empty 切换到评测任务页使用的 queryNonEmpty 数据源，响应形态按服务端原样保留。",
     },
     {
       "en-US":
@@ -87,25 +135,46 @@ export default defineConsoleReadCommand({
         "zh-CN": "传入的 --name 不能仅包含空白或为空。",
       };
     }
+    if (flags.scenario !== undefined && flags.type === "training") {
+      return {
+        "en-US":
+          "--scenario selects evaluation set types and cannot be combined with --type training.",
+        "zh-CN": "--scenario 选择的是评测集类型，不能与 --type training 同用。",
+      };
+    }
     return undefined;
   },
   async run(ctx) {
+    const { flags, settings } = ctx;
+    const scenarioTypes = flags.scenario ? evalGroupTypesByScenario(flags.scenario) : [];
+    const datasetGroupType =
+      flags.scenario !== undefined
+        ? scenarioTypes
+        : flags.type === "training"
+          ? DATASET_GROUP_TRAINING_TYPES
+          : flags.type === "evaluation"
+            ? DATASET_GROUP_EVALUATION_TYPES
+            : undefined;
     const params = {
-      page: ctx.flags.page ?? 1,
-      pageSize: ctx.flags.pageSize ?? 10,
-      name: ctx.flags.name?.trim(),
+      page: flags.page ?? 1,
+      pageSize: flags.pageSize ?? 10,
+      name: flags.name?.trim(),
+      datasetGroupType,
     };
-    if (ctx.settings.dryRun) {
+    const api = flags.nonEmpty ? CONSOLE_DATASET_GROUPS_NON_EMPTY_API : CONSOLE_DATASET_GROUPS_API;
+    if (settings.dryRun) {
       const preview = {
         action: "dataset.groups",
-        api: CONSOLE_DATASET_GROUPS_API,
+        api,
         data: buildConsoleDatasetGroupsRequest(params),
-        ...consoleReadTargetPreview(ctx.settings),
+        ...consoleReadTargetPreview(settings),
       };
       ctx.output.result(preview, { text: JSON.stringify(preview, null, 2) });
       return;
     }
-    const response = await listConsoleDatasetGroups(ctx.client, params);
+    const response = flags.nonEmpty
+      ? await listConsoleNonEmptyDatasetGroups(ctx.client, params)
+      : await listConsoleDatasetGroups(ctx.client, params);
     ctx.output.result(response, { text: JSON.stringify(response, null, 2) });
   },
 });

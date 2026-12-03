@@ -9,17 +9,64 @@ Index: [index.md](index.md)
 
 | Command               | Authentication | Description                                                                                                                                     |
 | --------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bl dataset create`   | Console        | Create an evaluation dataset with its first version from a local file                                                                           |
 | `bl dataset delete`   | API Key        | Delete a dataset file by ID                                                                                                                     |
 | `bl dataset generate` | API Key        | Generate decision training data with a teacher model: synthesize states, label probabilities, convert soft targets, split, and write a manifest |
 | `bl dataset get`      | API Key        | Get details of a single dataset file                                                                                                            |
 | `bl dataset groups`   | Console        | List Console dataset groups                                                                                                                     |
 | `bl dataset list`     | API Key        | List uploaded dataset files                                                                                                                     |
+| `bl dataset publish`  | Console        | Publish one dataset version (releaseStatus 0 draft → 2 published)                                                                               |
 | `bl dataset split`    | No Auth        | Split labeled decision JSONL into train/development files locally (dedup + seeded shuffle, no API calls)                                        |
 | `bl dataset upload`   | API Key        | Upload a dataset file (.jsonl or .zip) to Bailian                                                                                               |
 | `bl dataset validate` | No Auth        | Locally validate a dataset file (.jsonl or .zip) without uploading                                                                              |
 | `bl dataset version`  | Console        | List Console dataset versions by group or get one version by ID                                                                                 |
 
 ## Command details
+
+### `bl dataset create`
+
+| Field              | Value                                                                                                                |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `dataset create`                                                                                                     |
+| **Description**    | Create an evaluation dataset with its first version from a local file                                                |
+| **Authentication** | Console                                                                                                              |
+| **Usage**          | `bl dataset create --name <name> --schema <schema> --file <path> [--description <text>] [--publish] [--no-validate]` |
+
+#### Flags
+
+| Flag                                                                                                                                                        | Type   | Required | Description                                                                                                           |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------- | --------------------------------------------------------------------------------------------------------------------- |
+| `--name <name>`                                                                                                                                             | string | yes      | Dataset group name                                                                                                    |
+| `--description <text>`                                                                                                                                      | string | no       | Dataset group description                                                                                             |
+| `--schema <eval-prompt-completion\|eval-chatml\|eval-vision\|eval-text-to-image\|eval-image-to-image\|eval-video-first-frame\|eval-video-first-last-frame>` | string | yes      | Evaluation set format; decides datasetGroupType and the accepted file type                                            |
+| `--file <path>`                                                                                                                                             | string | yes      | Local evaluation set file (.jsonl, .xls/.xlsx or .zip per --schema)                                                   |
+| `--publish`                                                                                                                                                 | switch | no       | Release the first version right after the import succeeds; without it the version stays a draft until dataset publish |
+| `--no-validate`                                                                                                                                             | switch | no       | Skip the local format validation before upload                                                                        |
+| `--console-region <region>`                                                                                                                                 | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                                                              |
+| `--console-site <site>`                                                                                                                                     | string | no       | Console site: domestic, international                                                                                 |
+| `--console-switch-agent <uid>`                                                                                                                              | number | no       | Switch agent UID for delegated access                                                                                 |
+| `--workspace-id <id>`                                                                                                                                       | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                                                              |
+
+#### Notes
+
+- --schema maps to the console datasetGroupType: eval-prompt-completion (2, .xls/.xlsx); eval-chatml (17, .jsonl/.xls/.xlsx); eval-vision (18, .zip); eval-text-to-image (22, .zip); eval-image-to-image (23, .zip); eval-video-first-frame (19, .zip); eval-video-first-last-frame (20, .zip).
+- The file is validated locally first (same rules as dataset validate --schema) and uploaded through the console OSS post policy; one create call then makes the group, the first version and starts the import. The service payload is printed as returned; pass the version's datasetId to dataset version --dataset-id --follow to wait for the import and release.
+- Evaluation tasks only accept published versions. --publish sets releaseAfterImport so the service releases the version after the import; without it run dataset publish --dataset-id.
+- A selected workspace is resolved to its Console identity before business requests, overriding --console-switch-agent for this invocation only. Resolution failure stops the query; dry-run only previews this step.
+
+#### Examples
+
+```bash
+bl dataset create --name qa-evaluation --schema eval-chatml --file ./evaluation.jsonl --publish --output json
+```
+
+```bash
+bl dataset create --name image-evaluation-set --schema eval-text-to-image --file ./image-evaluation.zip --publish --output json
+```
+
+```bash
+bl dataset create --name draft-set --schema eval-vision --file ./vision.zip
+```
 
 ### `bl dataset delete`
 
@@ -157,30 +204,34 @@ bl dataset get --file-id file-xxx --output json
 
 ### `bl dataset groups`
 
-| Field              | Value                                                              |
-| ------------------ | ------------------------------------------------------------------ |
-| **Name**           | `dataset groups`                                                   |
-| **Description**    | List Console dataset groups                                        |
-| **Authentication** | Console                                                            |
-| **Usage**          | `bl dataset groups [--page <n>] [--page-size <n>] [--name <name>]` |
+| Field              | Value                                                                                                                                  |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `dataset groups`                                                                                                                       |
+| **Description**    | List Console dataset groups                                                                                                            |
+| **Authentication** | Console                                                                                                                                |
+| **Usage**          | `bl dataset groups [--page <n>] [--page-size <n>] [--name <name>] [--type training\|evaluation] [--scenario <scenario>] [--non-empty]` |
 
 #### Flags
 
-| Flag                           | Type   | Required | Description                                                                   |
-| ------------------------------ | ------ | -------- | ----------------------------------------------------------------------------- |
-| `--page <n>`                   | number | no       | Page number, a positive safe integer (default: 1)                             |
-| `--page-size <n>`              | number | no       | Groups per page, a positive safe integer (default: 10)                        |
-| `--name <name>`                | string | no       | Nonblank dataset group name for server-side filtering; trimmed before sending |
-| `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                      |
-| `--console-site <site>`        | string | no       | Console site: domestic, international                                         |
-| `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                                         |
-| `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                      |
+| Flag                                                                                                                                             | Type   | Required | Description                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ------ | -------- | ----------------------------------------------------------------------------------------------------- |
+| `--page <n>`                                                                                                                                     | number | no       | Page number, a positive safe integer (default: 1)                                                     |
+| `--page-size <n>`                                                                                                                                | number | no       | Groups per page, a positive safe integer (default: 10)                                                |
+| `--name <name>`                                                                                                                                  | string | no       | Nonblank dataset group name for server-side filtering; trimmed before sending                         |
+| `--type <training\|evaluation>`                                                                                                                  | string | no       | Restrict to training or evaluation set groups by datasetGroupType                                     |
+| `--scenario <text-generation\|vision-understanding\|text-to-image\|image-to-image\|image-to-video-first-frame\|image-to-video-first-last-frame>` | string | no       | Restrict to the evaluation set types of one scenario (text-generation also matches the legacy type 2) |
+| `--non-empty`                                                                                                                                    | switch | no       | Only groups that own at least one version; the same source as the evaluation task dataset picker      |
+| `--console-region <region>`                                                                                                                      | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                                              |
+| `--console-site <site>`                                                                                                                          | string | no       | Console site: domestic, international                                                                 |
+| `--console-switch-agent <uid>`                                                                                                                   | number | no       | Switch agent UID for delegated access                                                                 |
+| `--workspace-id <id>`                                                                                                                            | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                                              |
 
 #### Notes
 
 - Fetches only the requested page. records contains dataset groups; items is the server's total count for the query. All business-response fields are preserved. The API Key / file_id semantics of dataset list are unchanged.
 - Each group's datasets is only a one-version preview, not its complete version list. Pass datasetGroupId to dataset version --dataset-group-id for {result:[...]} (no completeness guarantee or pagination); use dataset version --dataset-id with a version's datasetId for details (--include-status is detail-only). Exactly one ID flag is required; they cannot be combined. fileId is not datasetId.
-- --name is trimmed and sent to the server without local filtering. No type filter is hardcoded, but server-side scope and defaults still affect results; this is not an account-wide exhaustive listing. There is no --all option.
+- --name is trimmed and sent to the server without local filtering. Without --type or --scenario no type filter is sent and the server default scope applies; this is not an account-wide exhaustive listing. There is no --all option.
+- --scenario narrows to the datasetGroupType values of that evaluation scenario, so it implies evaluation sets and cannot be combined with --type training. --non-empty switches to the queryNonEmpty source used by the evaluation task page; its response shape is preserved as returned.
 - The preview requests one import task per version, without guaranteeing the latest task or all tasks. Status codes are preserved as returned; no release, validation, or training readiness is inferred.
 - A selected workspace is resolved to its Console identity before business requests, overriding --console-switch-agent for this invocation only. Resolution failure stops the query; dry-run only previews this step.
 
@@ -196,6 +247,14 @@ bl dataset groups --page 2 --page-size 20
 
 ```bash
 bl dataset groups --name example-dataset --dry-run
+```
+
+```bash
+bl dataset groups --type evaluation --scenario text-generation
+```
+
+```bash
+bl dataset groups --scenario vision-understanding --non-empty
 ```
 
 ### `bl dataset list`
@@ -233,6 +292,41 @@ bl dataset list --page-size 20
 
 ```bash
 bl dataset list --output json
+```
+
+### `bl dataset publish`
+
+| Field              | Value                                                             |
+| ------------------ | ----------------------------------------------------------------- |
+| **Name**           | `dataset publish`                                                 |
+| **Description**    | Publish one dataset version (releaseStatus 0 draft → 2 published) |
+| **Authentication** | Console                                                           |
+| **Usage**          | `bl dataset publish --dataset-id <id>`                            |
+
+#### Flags
+
+| Flag                           | Type   | Required | Description                                                             |
+| ------------------------------ | ------ | -------- | ----------------------------------------------------------------------- |
+| `--dataset-id <id>`            | string | yes      | Console dataset version ID (datasetId), not a file ID or datasetGroupId |
+| `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                |
+| `--console-site <site>`        | string | no       | Console site: domestic, international                                   |
+| `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                                   |
+| `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                |
+
+#### Notes
+
+- Publishing is asynchronous: the version moves through releaseStatus 1 (publishing) before 2 (published) or 3 (failed). Use dataset version --dataset-id <id> --follow to wait. Evaluation tasks only accept published versions.
+- The service payload is printed as returned; errors are passed through unchanged.
+- A selected workspace is resolved to its Console identity before business requests, overriding --console-switch-agent for this invocation only. Resolution failure stops the query; dry-run only previews this step.
+
+#### Examples
+
+```bash
+bl dataset publish --dataset-id <dataset-id>
+```
+
+```bash
+bl dataset publish --dataset-id <dataset-id> --dry-run
 ```
 
 ### `bl dataset split`
@@ -342,20 +436,20 @@ bl dataset upload --file train.jsonl --no-validate
 
 ### `bl dataset validate`
 
-| Field              | Value                                                                                                            |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `dataset validate`                                                                                               |
-| **Description**    | Locally validate a dataset file (.jsonl or .zip) without uploading                                               |
-| **Authentication** | No Auth                                                                                                          |
-| **Usage**          | `bl dataset validate --file <path> [--full-validate] [--schema <chatml\|dpo\|cpt\|decision\|tts\|image\|video>]` |
+| Field              | Value                                                                                                                                                                                                                                                            |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `dataset validate`                                                                                                                                                                                                                                               |
+| **Description**    | Locally validate a dataset file (.jsonl or .zip) without uploading                                                                                                                                                                                               |
+| **Authentication** | No Auth                                                                                                                                                                                                                                                          |
+| **Usage**          | `bl dataset validate --file <path> [--full-validate] [--schema <chatml\|dpo\|cpt\|decision\|tts\|image\|video\|eval-prompt-completion\|eval-chatml\|eval-vision\|eval-text-to-image\|eval-image-to-image\|eval-video-first-frame\|eval-video-first-last-frame>]` |
 
 #### Flags
 
-| Flag              | Type   | Required | Description                                                                                                                                                                                                        |
-| ----------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--file <path>`   | string | yes      | Local dataset file (.jsonl or .zip)                                                                                                                                                                                |
-| `--full-validate` | switch | no       | JSON.parse every line instead of sampling (slower)                                                                                                                                                                 |
-| `--schema <s>`    | string | no       | Record schema: "chatml" (SFT), "dpo" (chosen/rejected), "cpt" (raw text), "decision" (state/questions), "tts" (audio), "image" (image generation), or "video" (video generation). Default auto-detects per record. |
+| Flag              | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--file <path>`   | string | yes      | Local dataset file (.jsonl or .zip)                                                                                                                                                                                                                                                                                                                                                                                  |
+| `--full-validate` | switch | no       | JSON.parse every line instead of sampling (slower)                                                                                                                                                                                                                                                                                                                                                                   |
+| `--schema <s>`    | string | no       | Record schema: "chatml" (SFT), "dpo" (chosen/rejected), "cpt" (raw text), "decision" (state/questions), "tts" (audio), "image" (image generation), "video" (video generation), or an evaluation set format: eval-prompt-completion\|eval-chatml\|eval-vision\|eval-text-to-image\|eval-image-to-image\|eval-video-first-frame\|eval-video-first-last-frame. Default auto-detects per record (training formats only). |
 
 #### Notes
 
@@ -364,6 +458,7 @@ bl dataset upload --file train.jsonl --no-validate
 - With no --schema, state/questions is validated as decision data, wav_fn as TTS, img_path as image, first_frame_path/video_path as video, chosen/rejected as DPO, text (no messages) as CPT, otherwise ChatML.
 - ZIP archives (.zip) are validated structurally (data.jsonl present, media references resolve) in addition to per-record content checks. Use --full-validate to JSON.parse every line.
 - Size cap follows --schema, same as dataset upload: 300MB for text, CPT, decision and TTS data; 1GB for image/video ZIPs. Without --schema, ZIP archives are sniffed from their first data.jsonl record so image/video ZIPs get 1GB automatically.
+- Evaluation set schemas (eval-prompt-completion|eval-chatml|eval-vision|eval-text-to-image|eval-image-to-image|eval-video-first-frame|eval-video-first-last-frame) are validated for dataset create: eval-chatml requires JSONL {messages} with an assistant reference answer; multimodal ZIPs require a root data.jsonl and every referenced media file; XLS/XLSX only checks the extension and size. Size caps: 20MB prompt-completion, 200MB chatml, 2GB multimodal ZIP.
 
 #### Examples
 
@@ -399,26 +494,37 @@ bl dataset validate --file eval.jsonl --full-validate
 bl dataset validate --file train.jsonl --output json
 ```
 
+```bash
+bl dataset validate --file evaluation.jsonl --schema eval-chatml --full-validate
+```
+
+```bash
+bl dataset validate --file vision-evaluation.zip --schema eval-vision
+```
+
 ### `bl dataset version`
 
-| Field              | Value                                                                                  |
-| ------------------ | -------------------------------------------------------------------------------------- |
-| **Name**           | `dataset version`                                                                      |
-| **Description**    | List Console dataset versions by group or get one version by ID                        |
-| **Authentication** | Console                                                                                |
-| **Usage**          | `bl dataset version (--dataset-group-id <id> \| --dataset-id <id> [--include-status])` |
+| Field              | Value                                                                                                                                               |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `dataset version`                                                                                                                                   |
+| **Description**    | List Console dataset versions by group or get one version by ID                                                                                     |
+| **Authentication** | Console                                                                                                                                             |
+| **Usage**          | `bl dataset version (--dataset-group-id <id> \| --dataset-id <id> [--include-status] [--follow] [--interval <seconds>] [--poll-timeout <seconds>])` |
 
 #### Flags
 
-| Flag                           | Type   | Required | Description                                                                       |
-| ------------------------------ | ------ | -------- | --------------------------------------------------------------------------------- |
-| `--dataset-group-id <id>`      | string | no       | List versions of this Console dataset group; mutually exclusive with --dataset-id |
-| `--dataset-id <id>`            | string | no       | Console dataset version ID, not an API file ID                                    |
-| `--include-status`             | switch | no       | Also query import/release state; only valid with --dataset-id                     |
-| `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                          |
-| `--console-site <site>`        | string | no       | Console site: domestic, international                                             |
-| `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                                             |
-| `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                          |
+| Flag                           | Type   | Required | Description                                                                                                                                       |
+| ------------------------------ | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--dataset-group-id <id>`      | string | no       | List versions of this Console dataset group; mutually exclusive with --dataset-id                                                                 |
+| `--dataset-id <id>`            | string | no       | Console dataset version ID, not an API file ID                                                                                                    |
+| `--include-status`             | switch | no       | Also query import/release state; only valid with --dataset-id                                                                                     |
+| `--follow`                     | switch | no       | Poll the import task and releaseStatus until both settle (published, release failed, or a draft that stays unpublished); implies --include-status |
+| `--interval <seconds>`         | number | no       | Poll interval in seconds for --follow (default: 5)                                                                                                |
+| `--poll-timeout <seconds>`     | number | no       | Total wait budget in seconds for --follow (default: 1800); exit 5 on expiry                                                                       |
+| `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                                                                                          |
+| `--console-site <site>`        | string | no       | Console site: domestic, international                                                                                                             |
+| `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                                                                                                             |
+| `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                                                                                          |
 
 #### Notes
 
@@ -428,6 +534,7 @@ bl dataset validate --file train.jsonl --output json
 - Uses the .m_efm APIs without guessing a corpus suffix. dataset contains metadata; --include-status adds version and status_query. The file query using --file-id remains separate.
 - Version releaseStatus: 0 draft, 1 publishing, 2 published, 3 failed. Import taskStatus: 0 initializing, 3 importing, 10 failed, 20 succeeded, 23 partially succeeded. Codes are preserved; unknown/missing states never imply success. No separate validation result or training readiness is inferred.
 - The status query requests one import task; it does not assert that task is the latest or includes all tasks. No exact match means status was not obtained, not that the version does not exist. A second-query failure preserves metadata and exits nonzero; a returned failed resource state is still a successful query.
+- --follow polls the same two queries until the import taskStatus is 10/20/23 and releaseStatus is 2/3, or the version stays a draft (0) across two polls after the import finished. A draft only leaves that state through dataset publish. The output adds follow {polls, elapsed_ms}; expiry exits 5 and the last observed state is not printed.
 - A selected workspace is resolved to its Console identity before business requests, overriding --console-switch-agent for this invocation only. Resolution failure stops the query; dry-run only previews this step.
 
 #### Examples
@@ -446,4 +553,8 @@ bl dataset version --dataset-id example-version-id
 
 ```bash
 bl dataset version --dataset-id example-version-id --include-status --output json
+```
+
+```bash
+bl dataset version --dataset-id example-version-id --follow
 ```

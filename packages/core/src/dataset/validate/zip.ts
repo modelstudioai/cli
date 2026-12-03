@@ -229,7 +229,7 @@ export function validateZipFilenames(entries: string[]): ValidationIssue[] {
 /**
  * Extract a single entry from a ZIP archive to a destination path.
  */
-async function extractZipEntry(
+export async function extractZipEntry(
   zipPath: string,
   entryName: string,
   destPath: string,

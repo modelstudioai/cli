@@ -41,3 +41,10 @@ export function consoleReadTargetPreview(settings: Settings) {
   const { consoleSwitchAgent: _configuredAgent, ...gateway } = target;
   return { ...gateway, ...consoleWorkspaceIdentityPreview(settings) };
 }
+
+/** Write counterpart of the same workspace binding; the command owns --yes and dry-run semantics. */
+export function defineConsoleWriteCommand<Flags extends FlagsDef>(
+  spec: Command<Flags>,
+): Command<Flags> {
+  return defineConsoleReadCommand(spec);
+}

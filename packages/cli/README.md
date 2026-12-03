@@ -114,17 +114,18 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 
 Once installed, just describe your task to your AI Agent — no need to assemble commands by hand.
 
-| Scenario                 | What to say to your Agent                                                                                                             |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Managed Agent            | "Create a Managed Agent that can generate short-film storyboards and videos."                                                         |
-| Image & video generation | "Generate an image of a cat in a spacesuit on Mars, then turn it into a video."                                                       |
-| Speech recognition       | "Transcribe this audio; if proper nouns are wrong, add hot words and try again."                                                      |
-| Usage & quota            | "Show my recent model usage, free-tier quota, and rate limits."                                                                       |
-| Monitoring & alerts      | "Show my model call stats, failures and logs, and create an alert rule."                                                              |
-| Throughput reservations  | "List my throughput reservations and capacity instances, then scale, renew or release capacity and wait for the operation to finish." |
-| Model selection          | "Recommend a model for image understanding and customer support."                                                                     |
-| Decision model           | "Use the Bailian decision model to route this ticket and assess whether it needs escalation."                                         |
-| About Bailian CLI        | "Tell me what Bailian CLI can do for me, and suggest how to use it for my needs."                                                     |
+| Scenario                 | What to say to your Agent                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Managed Agent            | "Create a Managed Agent that can generate short-film storyboards and videos."                                                               |
+| Image & video generation | "Generate an image of a cat in a spacesuit on Mars, then turn it into a video."                                                             |
+| Speech recognition       | "Transcribe this audio; if proper nouns are wrong, add hot words and try again."                                                            |
+| Usage & quota            | "Show my recent model usage, free-tier quota, and rate limits."                                                                             |
+| Monitoring & alerts      | "Show my model call stats, failures and logs, and create an alert rule."                                                                    |
+| Throughput reservations  | "List my throughput reservations and capacity instances, then scale, renew or release capacity and wait for the operation to finish."       |
+| Model selection          | "Recommend a model for image understanding and customer support."                                                                           |
+| Model evaluation         | "Create an evaluation set from this JSONL file, publish it, then evaluate qwen-plus on it with an LLM-judge dimension and show the report." |
+| Decision model           | "Use the Bailian decision model to route this ticket and assess whether it needs escalation."                                               |
+| About Bailian CLI        | "Tell me what Bailian CLI can do for me, and suggest how to use it for my needs."                                                           |
 
 > More examples and scenarios: [Aliyun Model Studio CLI Site](https://bailian.console.aliyun.com/cli?spm=a2ty07.github)
 
@@ -153,6 +154,22 @@ bl deploy instances --page 1 --page-size 10 --output json
 Use `dataset groups` (`--name` optionally filters on the server) to obtain `records[].datasetGroupId`, then `dataset version --dataset-group-id <group-id>` to get `{result:[...]}` with `result[].datasetId` and its optional `fileId`. Use `dataset version --dataset-id <version-id>` for details; `--include-status` is available only in detail mode. Exactly one of `--dataset-group-id` and `--dataset-id` is required; they cannot be combined. `fileId` is not `datasetId` and must not be passed as a version ID. Groups fetch one page with one embedded version preview per group; `version --dataset-group-id` does not promise exhaustive results or expose pagination. The API Key / `file_id` semantics of `dataset list` are unchanged.
 
 These read-only commands use Console authentication. An optional `--workspace-id` resolves the workspace's Console identity before querying; resolution failure stops the request. `dataset version --dataset-id` keeps metadata and version/task state separate and does not infer validation success or training readiness. `file url` only resolves a download address. `deploy instances` returns one page of independent services (`records` is the list, `items` the total), not capacity instances. The API-key `dataset get --file-id` and `deploy list` commands are unchanged. Add `--dry-run` to preview without business requests; framework update checks/telemetry follow their settings.
+
+### Model evaluation
+
+```bash
+bl dataset create --name qa-evaluation --schema eval-chatml --file ./evaluation.jsonl --publish --output json
+bl dataset version --dataset-id <version-id> --follow --output json
+bl eval target list --output json
+bl eval task create --name qa-eval --target-id <model-id> --scenario text-generation --dataset-id <version-id> --dimension-ids <id,id> --dry-run
+bl eval task get --task-id <task-id> --follow --output json
+bl eval report get --task-id <task-id> --output json
+bl eval ranking list --dimension-ids <id,id> --output json
+```
+
+Evaluation sets are created with `dataset create --schema eval-<format>` (Console authentication); the file is validated locally, uploaded, and the service creates the group, the first version and the import in one call. `--publish` releases the version after the import; without it the version stays a draft until `dataset publish --dataset-id`. Evaluation tasks only accept published versions. `dataset groups --type evaluation` / `--scenario <scenario>` / `--non-empty` narrow the Console group list to evaluation sets.
+
+`bl eval` covers evaluation targets, dimensions (graders, versions and trial runs), custom tasks, reports and comparisons, baselines, cases, manual annotations, buckets and rankings. Creating a task starts model inference and bills the evaluated model and any LLM judge dimensions; `task create` and the other `risk: high` commands ask for confirmation. Run any command with `--dry-run` to preview the request, and see `bl eval --help` for the full list.
 
 ### RAG audio and video
 

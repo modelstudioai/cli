@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.17.0] - 2026-12-03
+
+### Added
+
+- **Model evaluation**: Add `bl eval` commands for evaluation targets, benchmarks, dimensions, tasks, baselines, reports, cases, annotations, buckets and rankings.
+- **Evaluation datasets**: Add schema-aware local validation and the `bl dataset create` / `bl dataset publish` lifecycle commands. Extend dataset group filtering and version status polling for evaluation workflows.
+
+### Fixed
+
+- **Evaluation task safety**: Validate merged configuration and benchmark selections, apply scenario-specific concurrency defaults, and find evaluation targets across all result pages.
+- **Async operations**: Honor timeouts and interrupts during in-flight requests, and surface failed or expired tasks instead of reporting success.
+- **Evaluation dataset handling**: Correct sampled validation around blank lines, check media references in unsampled records, enforce directory-aware media paths, and avoid synchronously loading large uploads into memory.
+
 ## [2.16.0] - 2026-12-01
 
 > Aliyun OAuth login: `bl auth login --oauth` exchanges a browser authorization for an auto-renewing console session.
