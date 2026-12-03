@@ -113,17 +113,18 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 
 安装完成后，直接在 AI Agent 中描述你的任务，无需手动拼接命令。
 
-| 场景             | 可以这样对 Agent 说                                                          |
-| ---------------- | ---------------------------------------------------------------------------- |
-| Managed Agent    | “帮我创建一个能够生成短片分镜和视频的 Managed Agent。”                       |
-| 图片和视频生成   | “生成一张穿着太空服的猫站在火星上的图片，再把它制作成一段视频。”             |
-| 语音识别         | “把这段音频转写成文字，专有名词识别不准的话帮我加上热词再试。”               |
-| 用量与额度       | “查看最近的模型用量、免费额度和限流情况。”                                   |
-| 监控与告警       | “查看我的模型调用统计、失败明细和调用日志，并创建一条告警规则。”             |
-| 吞吐预留         | “查看我的吞吐预留及容量实例，并对容量进行扩缩、续订或释放，再等待操作完成。” |
-| 模型选型         | “推荐一个适合图片理解和智能客服的模型。”                                     |
-| 决策模型         | “用百炼决策模型给这张工单分流，并判断是否需要升级处理。”                     |
-| 了解 Bailian CLI | “介绍一下 Bailian CLI 能帮我完成哪些任务，并根据我的需求推荐使用方式。”      |
+| 场景             | 可以这样对 Agent 说                                                                     |
+| ---------------- | --------------------------------------------------------------------------------------- |
+| Managed Agent    | “帮我创建一个能够生成短片分镜和视频的 Managed Agent。”                                  |
+| 图片和视频生成   | “生成一张穿着太空服的猫站在火星上的图片，再把它制作成一段视频。”                        |
+| 语音识别         | “把这段音频转写成文字，专有名词识别不准的话帮我加上热词再试。”                          |
+| 用量与额度       | “查看最近的模型用量、免费额度和限流情况。”                                              |
+| 监控与告警       | “查看我的模型调用统计、失败明细和调用日志，并创建一条告警规则。”                        |
+| 吞吐预留         | “查看我的吞吐预留及容量实例，并对容量进行扩缩、续订或释放，再等待操作完成。”            |
+| 模型选型         | “推荐一个适合图片理解和智能客服的模型。”                                                |
+| 模型评测         | “用这个 JSONL 文件建一个评测集并发布，然后用大模型评分维度评测 qwen-plus，给我看报告。” |
+| 决策模型         | “用百炼决策模型给这张工单分流，并判断是否需要升级处理。”                                |
+| 了解 Bailian CLI | “介绍一下 Bailian CLI 能帮我完成哪些任务，并根据我的需求推荐使用方式。”                 |
 
 > 更多案例与使用场景：[阿里云百炼 CLI 官方主页](https://bailian.console.aliyun.com/cli?spm=a2ty07.github)
 
@@ -152,6 +153,22 @@ bl deploy instances --page 1 --page-size 10 --output json
 先用 `dataset groups`（可加 `--name` 服务端筛选）获取 `records[].datasetGroupId`，再用 `dataset version --dataset-group-id <组ID>` 获取 `{result:[...]}`，其中包含 `result[].datasetId` 及可能返回的 `fileId`。查询详情用 `dataset version --dataset-id <版本ID>`，`--include-status` 仅详情模式可用。`--dataset-group-id` 与 `--dataset-id` 必选一个且不能同传。`fileId` 不是 `datasetId`，不能作为版本 ID 传入。组列表仅取一页，每组附带一条版本预览；`version --dataset-group-id` 不承诺返回全部版本，也不提供分页选项。原有 `dataset list` 的 API Key / `file_id` 语义保持不变。
 
 以上只读命令使用 Console 鉴权。可选 `--workspace-id` 会在查询前解析对应空间的 Console 身份，解析失败即停止。`dataset version --dataset-id` 分开保留元信息与版本/任务状态，不推导校验成功或训练就绪；`file url` 仅解析下载地址；`deploy instances` 返回独立部署服务的单页数据（`records` 为列表、`items` 为总数），不是容量实例。原有 API Key 域的 `dataset get --file-id` 与 `deploy list` 保持不变。添加 `--dry-run` 可预览且不发送业务请求；框架更新检查和埋点遵循其配置。
+
+### 模型评测
+
+```bash
+bl dataset create --name qa-evaluation --schema eval-chatml --file ./evaluation.jsonl --publish --output json
+bl dataset version --dataset-id <版本ID> --follow --output json
+bl eval target list --output json
+bl eval task create --name qa-eval --target-id <模型ID> --scenario text-generation --dataset-id <版本ID> --dimension-ids <id,id> --dry-run
+bl eval task get --task-id <任务ID> --follow --output json
+bl eval report get --task-id <任务ID> --output json
+bl eval ranking list --dimension-ids <id,id> --output json
+```
+
+评测集通过 `dataset create --schema eval-<格式>` 创建（Console 鉴权）：文件先在本地校验，再上传，由服务端一次性创建数据集组、首个版本并开始导入。加 `--publish` 会在导入完成后自动发布；不加则保持草稿，直到 `dataset publish --dataset-id`。评测任务只接受已发布的版本。`dataset groups --type evaluation` / `--scenario <scenario>` / `--non-empty` 可把 Console 数据集组列表收窄到评测集。
+
+`bl eval` 覆盖评测对象、评测维度（评分器、版本与试运行）、自定义评测任务、报告与对比、基线、Case、人工标注、分桶与榜单。创建评测任务会在服务端发起模型推理，被评测模型与大模型评分维度都会产生费用；`task create` 及其他 `risk: high` 命令需要确认后执行。任意命令加 `--dry-run` 可预览请求，完整列表见 `bl eval --help`。
 
 ### RAG 音视频接入
 

@@ -49,11 +49,19 @@ const deployPriceModelApi =
 const deployPriceValidateApi = "zeldaEasy.broadscope-platform.tpmMu.validateDeployParams.m_efm";
 const deployOrderPriceApi = "zeldaEasy.bailian-commerce.bill.queryOrderPrice";
 const modelPriceApi = "zeldaEasy.broadscope-platform.modelCenter.getModelPrice";
+const nonEmptyGroupsApi = "zeldaEasy.broadscope-platform.datasetGroup.queryNonEmpty";
 const deployModelId = "fixture-deploy-model";
 const leaves = [
   {
     path: "dataset version",
-    flags: ["--dataset-group-id", "--dataset-id", "--include-status"],
+    flags: [
+      "--dataset-group-id",
+      "--dataset-id",
+      "--include-status",
+      "--follow",
+      "--interval",
+      "--poll-timeout",
+    ],
     english: "List Console dataset versions by group or get one version by ID",
     chinese: "按组列出 Console 数据集版本，或按版本 ID 查询详情",
   },
@@ -99,7 +107,7 @@ const leaves = [
   },
   {
     path: "dataset groups",
-    flags: ["--page", "--page-size", "--name"],
+    flags: ["--page", "--page-size", "--name", "--type", "--scenario", "--non-empty"],
     english: "List Console dataset groups",
     chinese: "查询 Console 数据集组列表",
   },
@@ -117,6 +125,26 @@ const previews = [
   {
     name: "dataset with status",
     args: ["dataset", "version", "--dataset-id", "fixture-version", "--include-status"],
+    plan: {
+      action: "dataset.version",
+      api: datasetApi,
+      data: { input: { datasetId: "fixture-version" } },
+      status_query: {
+        api: versionsApi,
+        input: {
+          datasetId: "fixture-version",
+          page: 1,
+          itemsPerPage: 1,
+          datasetTaskTypeList: [0],
+          datasetTaskPageSize: 1,
+        },
+        datasetGroupIdFrom: "dataset.datasetGroupId",
+      },
+    },
+  },
+  {
+    name: "dataset version follow implies the status query",
+    args: ["dataset", "version", "--dataset-id", "fixture-version", "--follow"],
     plan: {
       action: "dataset.version",
       api: datasetApi,
@@ -216,6 +244,60 @@ const previews = [
           datasetGroupPageNo: 2,
           datasetGroupPageSize: 101,
           name: "Fixture group",
+          datasetPageSize: 1,
+          datasetTaskTypeList: [0],
+          datasetTaskPageSize: 1,
+        },
+      },
+    },
+  },
+  {
+    name: "dataset groups by scenario",
+    args: ["dataset", "groups", "--scenario", "text-generation"],
+    plan: {
+      action: "dataset.groups",
+      api: groupsApi,
+      data: {
+        input: {
+          datasetGroupPageNo: 1,
+          datasetGroupPageSize: 10,
+          datasetGroupType: [2, 17],
+          datasetPageSize: 1,
+          datasetTaskTypeList: [0],
+          datasetTaskPageSize: 1,
+        },
+      },
+    },
+  },
+  {
+    name: "dataset groups training only",
+    args: ["dataset", "groups", "--type", "training", "--page", "3"],
+    plan: {
+      action: "dataset.groups",
+      api: groupsApi,
+      data: {
+        input: {
+          datasetGroupPageNo: 3,
+          datasetGroupPageSize: 10,
+          datasetGroupType: [0, 1, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 24],
+          datasetPageSize: 1,
+          datasetTaskTypeList: [0],
+          datasetTaskPageSize: 1,
+        },
+      },
+    },
+  },
+  {
+    name: "dataset groups non-empty picker",
+    args: ["dataset", "groups", "--non-empty", "--scenario", "vision-understanding"],
+    plan: {
+      action: "dataset.groups",
+      api: nonEmptyGroupsApi,
+      data: {
+        input: {
+          datasetGroupPageNo: 1,
+          datasetGroupPageSize: 10,
+          datasetGroupType: [18],
           datasetPageSize: 1,
           datasetTaskTypeList: [0],
           datasetTaskPageSize: 1,
@@ -399,12 +481,15 @@ describe("e2e: Console read offline contracts", () => {
       "zh-CN": "按组列出 Console 数据集版本，或按版本 ID 查询详情",
     });
     expect(command.usage).toBe(
-      "bl dataset version (--dataset-group-id <id> | --dataset-id <id> [--include-status])",
+      "bl dataset version (--dataset-group-id <id> | --dataset-id <id> [--include-status] [--follow] [--interval <seconds>] [--poll-timeout <seconds>])",
     );
     expect(Object.keys(command.flags).sort()).toEqual([
       "--dataset-group-id",
       "--dataset-id",
+      "--follow",
       "--include-status",
+      "--interval",
+      "--poll-timeout",
     ]);
     for (const name of ["--dataset-group-id", "--dataset-id"]) {
       expect(command.flags[name]).toMatchObject({ type: "string", valueHint: "<id>" });
@@ -454,6 +539,51 @@ describe("e2e: Console read offline contracts", () => {
       expect(error.message).toContain("--dataset-group-id");
     },
   );
+
+  test.each([
+    { extraArgs: ["--follow"], missing: "--dataset-id" },
+    { extraArgs: ["--interval", "5"], missing: "--follow" },
+    {
+      extraArgs: ["--dataset-id", "fixture-version", "--poll-timeout", "10"],
+      missing: "--follow",
+    },
+    {
+      extraArgs: ["--dataset-id", "fixture-version", "--follow", "--interval", "0"],
+      missing: "--interval must be a positive number",
+    },
+    {
+      extraArgs: ["--dataset-id", "fixture-version", "--follow", "--poll-timeout", "-1"],
+      missing: "--poll-timeout must be a positive number",
+    },
+  ])("dataset version rejects --follow misuse before auth: $extraArgs", async (testCase) => {
+    const result = await offline([
+      "dataset",
+      "version",
+      ...testCase.extraArgs,
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(JSON.parse(result.stderr).error.message).toContain(testCase.missing);
+  });
+
+  test("dataset groups rejects --scenario with --type training before auth", async () => {
+    const result = await offline([
+      "dataset",
+      "groups",
+      "--scenario",
+      "text-generation",
+      "--type",
+      "training",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(JSON.parse(result.stderr).error.message).toContain("--type training");
+  });
 
   test("missing --file-key fails before authentication", async () => {
     const result = await offline(["file", "url", "--quiet", "--output", "json"]);
