@@ -1518,11 +1518,42 @@ describe("e2e: auth", () => {
 
     const text = await runCommandE2e(AUTH_ROUTES, ["auth", "status", "--output", "text"], env);
     expect(text.exitCode, text.stderr).toBe(0);
-    expect(text.stdout).toContain("API key (model):  not configured");
+    expect(text.stdout).toContain("配置：default");
+    expect(text.stdout).toContain("认证状态：");
+    expect(text.stdout).toContain("模型 API Key：  未配置");
     expect(text.stdout).toContain("尚未配置模型 API Key");
-    expect(text.stdout).toContain("OpenAPI (AK/SK):  not configured");
+    expect(text.stdout).toContain("控制台网关：");
+    expect(text.stdout).toContain("OpenAPI（AK/SK）：  未配置");
     expect(text.stdout).toContain("OpenAPI（AK/SK）未配置");
     expect(text.stdout).toContain("bl auth login --open-api");
+    // 标签和值必须一起跟随 Profile 语言，半本地化会在这里暴露。
+    expect(text.stdout).not.toContain("Authentication Status:");
+    expect(text.stdout).not.toContain("API key (model):");
+    expect(text.stdout).not.toContain("Console gateway:");
+    expect(text.stdout).not.toContain("OpenAPI (AK/SK):");
+    expect(text.stdout).not.toContain("not configured");
+
+    const englishDir = makeE2eOutputDir("auth-status-console-only-en");
+    writeFileSync(
+      join(englishDir, "config.json"),
+      JSON.stringify({
+        language: "en-US",
+        access_token: "console-token-placeholder",
+        console_region: "cn-beijing",
+        console_site: "domestic",
+      }),
+    );
+    const english = await runCommandE2e(AUTH_ROUTES, ["auth", "status", "--output", "text"], {
+      ...env,
+      BAILIAN_CONFIG_DIR: englishDir,
+    });
+    expect(english.exitCode, english.stderr).toBe(0);
+    expect(english.stdout).toContain("Config: default");
+    expect(english.stdout).toContain("Authentication Status:");
+    expect(english.stdout).toContain("API key (model):  not configured");
+    expect(english.stdout).toContain("Console gateway:  config");
+    expect(english.stdout).toContain("OpenAPI (AK/SK):  not configured");
+    expect(english.stdout).not.toContain("认证状态：");
   });
 
   test("auth logout 清除当前 Config 的全部凭证和 Base URL，保留普通配置", async () => {

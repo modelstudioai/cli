@@ -24,6 +24,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Token Plan international routing**: `bl token-plan` commands recognize the international Model Studio endpoint (`modelstudio.ap-southeast-1.aliyuncs.com`) and route to the intl OpenAPI host instead of misrouting by region preset.
 
+## [2.15.1] - 2026-12-02
+
+### Added
+
+- **`bl deploy price`**: New command quoting the console dedicated-deployment pricing for six plans — `lora` / `cu` / `ptu` via the catalog unit price, `tpm-mu` / `mu` via the prepaid or postpaid order quote, and `ptu-v2` via the console reserved-throughput order quote (kTPM ×1000, prepaid day and 8-hour windows). Flags mirror the console creation form, and quotes, quota constraints and error gates align with the console.
+- **`bl finetune price` MTU billing**: `--mtu-spec-code` quotes postpaid training-unit billing (`--unit-count`, `--duration-hours`, priced per unit per hour); `--datasets` is not required in this mode.
+- **`bl finetune price` vision & mixed-training inputs**: New `--max-pixels`, `--max-steps`, `--max-token-length` and `--mixed-strategy code:ratio,...` flags align the estimate with the planned create request. Image models (wan2.7-image*) are epoch-independent; when the server cannot estimate a configuration, cost fields are omitted and the actual bill prevails.
+
+### Changed
+
+- **Fine-tune fee fallback price**: When a model's catalog entry has no "ft" price (e.g. CosyVoice), `bl finetune fee` / `get` / `watch` fall back to the console unit price instead of omitting the fee.
+- **MTU-billed jobs**: `bl finetune watch` / `get` no longer compute a token-based fee for MTU-billed jobs (their fee accrues per training unit, not per token).
+
 ## [2.15.0] - 2026-12-01
 
 ### Added

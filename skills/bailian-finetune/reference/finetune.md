@@ -39,7 +39,7 @@ Index: [index.md](index.md)
 | `bl finetune opd watch`          | API Key        | Probe an OPD job's status (default: single non-blocking fetch). Pass --follow to poll until terminal.                           |
 | `bl finetune params`             | API Key        | Query the training hyper-parameter configuration for a base model                                                               |
 | `bl finetune preset-datasets`    | API Key        | List the preset datasets that can be mixed into a fine-tuning job                                                               |
-| `bl finetune price`              | Console        | Estimate the training cost for a fine-tune job (token billing)                                                                  |
+| `bl finetune price`              | Console        | Estimate the training cost for a fine-tune job (token or MTU billing)                                                           |
 | `bl finetune rl authorize`       | Console        | Check and authorize reinforcement-learning access (whitelist, service roles, enablement)                                        |
 | `bl finetune rl cancel`          | API Key        | Cancel a running RL job                                                                                                         |
 | `bl finetune rl delete`          | API Key        | Delete an RL job record                                                                                                         |
@@ -1286,33 +1286,40 @@ bl finetune preset-datasets --base-model qwen3-8b --dry-run
 
 ### `bl finetune price`
 
-| Field              | Value                                                                                                                                     |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `finetune price`                                                                                                                          |
-| **Description**    | Estimate the training cost for a fine-tune job (token billing)                                                                            |
-| **Authentication** | Console                                                                                                                                   |
-| **Usage**          | `bl finetune price --base-model <model> --datasets <ids> [--training-type <type>] [--n-epochs <n>] [--batch-size <n>] [--max-length <n>]` |
+| Field              | Value                                                                                                                                                                                                                                                                                                                                    |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `finetune price`                                                                                                                                                                                                                                                                                                                         |
+| **Description**    | Estimate the training cost for a fine-tune job (token or MTU billing)                                                                                                                                                                                                                                                                    |
+| **Authentication** | Console                                                                                                                                                                                                                                                                                                                                  |
+| **Usage**          | `bl finetune price (--base-model <model> --datasets <ids> [--training-type <type>] [--n-epochs <n>] [--batch-size <n>] [--max-length <n>] [--max-pixels <n>] [--max-steps <n>] [--max-token-length <n>] [--mixed-strategy <code:ratio,...>]) \| (--base-model <model> --mtu-spec-code <spec> [--unit-count <n>] [--duration-hours <n>])` |
 
 #### Flags
 
-| Flag                           | Type   | Required | Description                                                                                   |
-| ------------------------------ | ------ | -------- | --------------------------------------------------------------------------------------------- |
-| `--base-model <model>`         | string | yes      | Base model to fine-tune (e.g. qwen3-8b; not the output model name)                            |
-| `--datasets <ids>`             | string | yes      | Training dataset file IDs, comma-separated (required)                                         |
-| `--training-type <type>`       | string | no       | Training type: sft \| dpo \| cpt (default: sft)                                               |
-| `--n-epochs <n>`               | number | no       | Number of training epochs (default: 3)                                                        |
-| `--batch-size <n>`             | number | no       | Batch size used for estimation (default: 16); match the planned create request                |
-| `--max-length <n>`             | number | no       | Maximum sequence length used for estimation (default: 8192); match the planned create request |
-| `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                                      |
-| `--console-site <site>`        | string | no       | Console site: domestic, international                                                         |
-| `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                                                         |
-| `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                                      |
+| Flag                                | Type   | Required | Description                                                                                                                             |
+| ----------------------------------- | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `--base-model <model>`              | string | yes      | Base model to fine-tune (e.g. qwen3-8b; not the output model name)                                                                      |
+| `--datasets <ids>`                  | string | no       | Training dataset file IDs, comma-separated. Required for token billing; not used for MTU billing (--mtu-spec-code)                      |
+| `--training-type <type>`            | string | no       | Training type: sft \| sft-lora \| dpo \| dpo-lora \| cpt (default: sft)                                                                 |
+| `--n-epochs <n>`                    | number | no       | Number of training epochs (default: 3). Image models (wan2.7-image*) are epoch-independent and ignore this                              |
+| `--batch-size <n>`                  | number | no       | Batch size used for estimation (default: 16); match the planned create request                                                          |
+| `--max-length <n>`                  | number | no       | Maximum sequence length used for estimation (default: 8192); match the planned create request                                           |
+| `--max-pixels <n>`                  | number | no       | Vision models only: resolved pixels per training step (max_pixels)                                                                      |
+| `--max-steps <n>`                   | number | no       | Vision models only: maximum training steps (max_steps)                                                                                  |
+| `--max-token-length <n>`            | number | no       | Vision models only: generated clip token length (max_token_length)                                                                      |
+| `--mixed-strategy <code:ratio,...>` | string | no       | Mixed training strategy: preset dataset code and mix ratio pairs, e.g. "mix_v2:2,mix_v3:1". Codes come from bl finetune preset-datasets |
+| `--mtu-spec-code <spec>`            | string | no       | Train-unit spec code (e.g. MTU1). When set, quotes postpaid MTU billing instead of token billing; --datasets is then not used           |
+| `--unit-count <n>`                  | number | no       | Number of training units for MTU billing (default: 1)                                                                                   |
+| `--duration-hours <n>`              | number | no       | Training duration in hours for MTU billing (default: 1); the price is per unit per hour                                                 |
+| `--console-region <region>`         | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                                                                                |
+| `--console-site <site>`             | string | no       | Console site: domestic, international                                                                                                   |
+| `--console-switch-agent <uid>`      | number | no       | Switch agent UID for delegated access                                                                                                   |
+| `--workspace-id <id>`               | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                                                                                |
 
 #### Notes
 
 - Estimate only — the server computes token usage from the datasets; final cost is subject to the bill.
-- Covers token billing for sft / dpo / cpt. Training-unit (MTU) billing is not supported by this command.
-- Pass the same --n-epochs, --batch-size and --max-length as the planned create request. Other hyper-parameters use fixed estimation defaults; mixed-data coverage is determined by the server response.
+- Token billing covers sft / sft-lora / dpo / dpo-lora / cpt. Postpaid training-unit (MTU) billing is quoted via --mtu-spec-code (price per unit per hour).
+- Pass the same --n-epochs, --batch-size, --max-length and (vision models) --max-pixels / --max-steps / --max-token-length as the planned create request. Other hyper-parameters use fixed estimation defaults. When the server reports the estimate as unsupported, cost fields are omitted and the actual bill prevails.
 
 #### Examples
 
@@ -1326,6 +1333,14 @@ bl finetune price --base-model qwen3-8b --datasets file-ft-xxx,file-ft-yyy --n-e
 
 ```bash
 bl finetune price --base-model qwen3-8b --datasets file-ft-xxx --training-type cpt --batch-size 16 --max-length 16384
+```
+
+```bash
+bl finetune price --base-model qwen3-8b --datasets file-ft-xxx --training-type sft-lora --mixed-strategy mix_v2:2
+```
+
+```bash
+bl finetune price --base-model qwen3-14b --mtu-spec-code MTU1 --unit-count 1 --duration-hours 24
 ```
 
 ### `bl finetune rl authorize`

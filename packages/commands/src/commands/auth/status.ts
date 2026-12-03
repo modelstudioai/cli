@@ -109,13 +109,28 @@ export default defineCommand({
         ...(aliyunOAuth ? { aliyun_oauth: aliyunOAuth } : {}),
         config: configName,
         config_file: configFile,
-        message: "Not authenticated.",
+        message: localize({ "en-US": "Not authenticated.", "zh-CN": "未认证。" }),
         hint: [
-          `Aliyun OAuth:       ${oauthLogin} (recommended)`,
-          `API key (model):   ${apiKeyLogin} or DASHSCOPE_API_KEY`,
-          `Console gateway:   ${consoleLogin} (compatible)`,
-          `OpenAPI (AK/SK):   ${pre ? openApiLogin : `${openApiGuide} (browser guide; or paste --access-key-id / --access-key-secret)`}`,
-          `Get API Key: ${API_KEY_PAGE}`,
+          localize({
+            "en-US": `Aliyun OAuth:       ${oauthLogin} (recommended)`,
+            "zh-CN": `阿里云 OAuth：       ${oauthLogin}（推荐）`,
+          }),
+          localize({
+            "en-US": `API key (model):   ${apiKeyLogin} or DASHSCOPE_API_KEY`,
+            "zh-CN": `模型 API Key：   ${apiKeyLogin} 或 DASHSCOPE_API_KEY`,
+          }),
+          localize({
+            "en-US": `Console gateway:   ${consoleLogin} (compatible)`,
+            "zh-CN": `控制台网关：   ${consoleLogin}（兼容）`,
+          }),
+          localize({
+            "en-US": `OpenAPI (AK/SK):   ${pre ? openApiLogin : `${openApiGuide} (browser guide; or paste --access-key-id / --access-key-secret)`}`,
+            "zh-CN": `OpenAPI（AK/SK）：   ${pre ? openApiLogin : `${openApiGuide}（浏览器引导；或粘贴 --access-key-id / --access-key-secret）`}`,
+          }),
+          localize({
+            "en-US": `Get API Key: ${API_KEY_PAGE}`,
+            "zh-CN": `获取 API Key：${API_KEY_PAGE}`,
+          }),
         ].join("\n"),
       };
       if (environmentLine) {
@@ -144,11 +159,15 @@ export default defineCommand({
       return;
     }
 
-    const lines = environmentLine
-      ? [environmentLine, `Config: ${configName}`]
-      : [`Config: ${configName}`];
-    lines.push(`Config file: ${configFile}`);
-    lines.push("Authentication Status:");
+    const configLine = localize({
+      "en-US": `Config: ${configName}`,
+      "zh-CN": `配置：${configName}`,
+    });
+    const lines = environmentLine ? [environmentLine, configLine] : [configLine];
+    lines.push(
+      localize({ "en-US": `Config file: ${configFile}`, "zh-CN": `配置文件：${configFile}` }),
+    );
+    lines.push(localize({ "en-US": "Authentication Status:", "zh-CN": "认证状态：" }));
     if (aliyunOAuth)
       lines.push(
         localize({
@@ -157,26 +176,50 @@ export default defineCommand({
         }),
       );
     if (apiKey) {
-      lines.push(`  API key (model):  ${apiKey.source}  ${apiKey.masked}`);
+      lines.push(
+        localize({
+          "en-US": `  API key (model):  ${apiKey.source}  ${apiKey.masked}`,
+          "zh-CN": `  模型 API Key：  ${apiKey.source}  ${apiKey.masked}`,
+        }),
+      );
     } else {
-      lines.push("  API key (model):  not configured");
+      lines.push(
+        localize({
+          "en-US": "  API key (model):  not configured",
+          "zh-CN": "  模型 API Key：  未配置",
+        }),
+      );
       if (modelKeyHint) lines.push(`  ${modelKeyHint}`);
     }
     if (consoleCred) {
       lines.push(
-        `  Console gateway:  ${consoleCred.source}  ${consoleCred.masked ?? localize({ "en-US": "OAuth managed", "zh-CN": "OAuth 托管" })}  (${consoleCred.region}, ${consoleCred.site})`,
+        localize({
+          "en-US": `  Console gateway:  ${consoleCred.source}  ${consoleCred.masked ?? "OAuth managed"}  (${consoleCred.region}, ${consoleCred.site})`,
+          "zh-CN": `  控制台网关：  ${consoleCred.source}  ${consoleCred.masked ?? "OAuth 托管"}  (${consoleCred.region}, ${consoleCred.site})`,
+        }),
       );
     } else {
       lines.push(
-        `  Console gateway:  not configured (recommended: ${oauthLogin}; compatible: ${consoleLogin})`,
+        localize({
+          "en-US": `  Console gateway:  not configured (recommended: ${oauthLogin}; compatible: ${consoleLogin})`,
+          "zh-CN": `  控制台网关：  未配置（推荐：${oauthLogin}；兼容：${consoleLogin}）`,
+        }),
       );
     }
     if (openapi) {
       lines.push(
-        `  OpenAPI (AK/SK):  ${openapi.source}  ${openapi.access_key_id ?? localize({ "en-US": "OAuth managed", "zh-CN": "OAuth 托管" })}`,
+        localize({
+          "en-US": `  OpenAPI (AK/SK):  ${openapi.source}  ${openapi.access_key_id ?? "OAuth managed"}`,
+          "zh-CN": `  OpenAPI（AK/SK）：  ${openapi.source}  ${openapi.access_key_id ?? "OAuth 托管"}`,
+        }),
       );
     } else {
-      lines.push("  OpenAPI (AK/SK):  not configured");
+      lines.push(
+        localize({
+          "en-US": "  OpenAPI (AK/SK):  not configured",
+          "zh-CN": "  OpenAPI（AK/SK）：  未配置",
+        }),
+      );
       if (openApiHint) lines.push(`  ${openApiHint}`);
     }
     ctx.output.result(

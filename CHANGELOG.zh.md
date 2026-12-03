@@ -24,6 +24,19 @@
 
 - **Token Plan 国际站路由**：`bl token-plan` 命令识别国际站 Model Studio 端点（`modelstudio.ap-southeast-1.aliyuncs.com`），正确路由到 intl OpenAPI 主机，不再因区域预设误判。
 
+## [2.15.1] - 2026-12-02
+
+### 新增
+
+- **`bl deploy price`**：新增控制台专属部署询价命令，覆盖六种计费方案——`lora` / `cu` / `ptu` 按目录单价、`tpm-mu` / `mu` 按预付费或后付费订单询价、`ptu-v2` 按控制台预置吞吐订单询价（kTPM ×1000，含预付费按天与 8 小时时段）。参数与控制台创建页表单对齐，出价、配额约束与错误门控均与控制台一致。
+- **`bl finetune price` 训练单元（MTU）计费**：`--mtu-spec-code` 改为按训练单元后付费询价（`--unit-count`、`--duration-hours`，单价为每单元每小时）；此模式下不再需要 `--datasets`。
+- **`bl finetune price` 视觉与混训估价参数**：新增 `--max-pixels`、`--max-steps`、`--max-token-length` 与 `--mixed-strategy code:ratio,...`，使估价与计划创建任务参数一致。图片模型（wan2.7-image*）与训练轮数无关；服务端无法预估某配置时，费用字段省略，以实际账单为准。
+
+### 变更
+
+- **精调费用兜底价**：模型目录缺少 "ft" 价格时（如 CosyVoice），`bl finetune fee` / `get` / `watch` 回退到控制台单价计算，不再直接省略费用。
+- **MTU 计费任务**：`bl finetune watch` / `get` 对 MTU 计费任务不再按 token 估算费用（其费用按训练单元计，按 token 单价相乘会得出误导结果）。
+
 ## [2.15.0] - 2026-12-01
 
 ### 新增
