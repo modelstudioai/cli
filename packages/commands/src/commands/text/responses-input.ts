@@ -197,7 +197,8 @@ export async function buildResponsesInput(
     for (const part of lastUser.content) {
       if (isTextShapedPart(part)) {
         const type = partType(part) === "text" ? "input_text" : (partType(part) ?? "input_text");
-        content.push({ type, text: part.text });
+        // Keep extra fields on the content item (e.g. prompt_cache_breakpoint).
+        content.push({ ...part, type, text: part.text });
         continue;
       }
       // Preserve unrecognized non-image parts (audio, files, etc.).

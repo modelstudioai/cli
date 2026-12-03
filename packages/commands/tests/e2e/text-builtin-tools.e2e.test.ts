@@ -401,6 +401,55 @@ describe("e2e: text chat builtin tools", () => {
     });
   });
 
+  test("responses dry-run --image keeps prompt_cache_breakpoint on input_text content items", async () => {
+    const messagesPath = join(isolatedDirectory, "with-content-breakpoint.json");
+    writeFileSync(
+      messagesPath,
+      JSON.stringify([
+        {
+          role: "user",
+          content: [
+            {
+              type: "input_text",
+              text: "attach",
+              prompt_cache_breakpoint: true,
+            },
+          ],
+        },
+      ]),
+    );
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      TEXT_CHAT_ROUTES,
+      [
+        "text",
+        "chat",
+        "--dry-run",
+        "--api",
+        "responses",
+        "--messages-file",
+        messagesPath,
+        "--image",
+        "https://example.com/b.png",
+        "--output",
+        "json",
+      ],
+      {
+        BAILIAN_CONFIG_DIR: isolatedDirectory,
+        HOME: isolatedDirectory,
+        USERPROFILE: isolatedDirectory,
+        DASHSCOPE_API_KEY: "sk-test",
+      },
+    );
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      request?: { input?: Array<{ content?: unknown }> };
+    }>(stdout);
+    expect(data.request?.input?.[0]?.content).toEqual([
+      { type: "input_text", text: "attach", prompt_cache_breakpoint: true },
+      { type: "input_image", image_url: "https://example.com/b.png" },
+    ]);
+  });
+
   test("chat rejects code_interpreter with --no-stream", async () => {
     const { stderr, exitCode } = await runCommandInProcess(
       TEXT_CHAT_ROUTES,

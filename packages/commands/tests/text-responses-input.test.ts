@@ -115,6 +115,39 @@ describe("responses-input helpers", () => {
     });
   });
 
+  test("buildResponsesInput keeps prompt_cache_breakpoint on input_text content items", async () => {
+    const messages: ChatMessage[] = [
+      {
+        role: "user",
+        content: [
+          {
+            type: "input_text",
+            text: "attach",
+            prompt_cache_breakpoint: true,
+          } as never,
+          {
+            type: "text",
+            text: "also keep",
+            prompt_cache_breakpoint: true,
+          } as never,
+        ],
+      },
+    ];
+    const result = await buildResponsesInput({
+      messages,
+      images: ["https://example.com/b.png"],
+      previewOnly: true,
+      client: fakeClient(),
+      model: "qwen3.8-max",
+      localize,
+    });
+    expect(result.input[0]?.content).toEqual([
+      { type: "input_text", text: "attach", prompt_cache_breakpoint: true },
+      { type: "input_text", text: "also keep", prompt_cache_breakpoint: true },
+      { type: "input_image", image_url: "https://example.com/b.png" },
+    ]);
+  });
+
   test("redactResponsesInput preserves unknown parts", () => {
     const redacted = redactResponsesInput([
       {
