@@ -18,21 +18,21 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Reports locally resolved credential configuration, sources, and OAuth session status for this profile. It does not validate server-side credential acceptance or business permissions.",
+        "Shows credentials resolved locally for this profile (including OAuth session info). It does not call the server to check validity or permissions.",
       "zh-CN":
-        "报告当前 Profile 本地解析到的凭证配置、来源与 OAuth 会话状态；不校验服务端是否接受该凭证，也不证明具备业务权限。",
+        "显示当前 Profile 本地解析到的凭证（含 OAuth 会话信息）。不会请求服务端校验是否有效或是否有权限。",
     },
     {
       "en-US":
-        "Commands need one of three credential domains at runtime: API Key, Console, or OpenAPI. Aliyun OAuth is a login method that can supply Console and OpenAPI credentials; the OAuth block in status is session metadata, not a fourth domain.",
+        "Commands need API Key, Console, or OpenAPI credentials. OAuth is a login method that can provide Console and OpenAPI — not a separate fourth credential type.",
       "zh-CN":
-        "命令运行时只需三类凭证之一：API Key、Console 或 OpenAPI。阿里云 OAuth 是登录方式，可同时提供 Console 与 OpenAPI 凭证；状态里的 OAuth 信息是会话元数据，不是第四类凭证。",
+        "命令实际只用三类凭证：API Key、Console、OpenAPI。OAuth 是登录方式，可以同时提供后两类，不是第四类凭证。",
     },
     {
       "en-US":
-        "A configured credential or an `OAuth managed` label is not proof that a business request succeeded. Verify only the specific operation the user authorized.",
+        "`Configured` or `OAuth managed` only describes local state. To confirm access, run the business command the user authorized.",
       "zh-CN":
-        "已配置的凭证或 `OAuth 托管` 标签都不表示业务请求已成功。请仅用用户授权的具体业务操作做核验。",
+        "显示已配置或 `OAuth 托管`，只说明本地状态。要确认能否访问，请执行用户授权的那条业务命令。",
     },
   ],
   async run(ctx) {

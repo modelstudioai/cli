@@ -77,17 +77,17 @@ bl auth generate-access-token --access-key-id LTAIxxxxx --access-key-secret xxxx
 
 #### Notes
 
-- Choose authentication for the command and execution context; the following options are not sequential setup steps.
-- For first interactive Console or OpenAPI use, prefer --oauth. OAuth provides a Console session and temporary STS credentials for OpenAPI signing, without requiring a long-lived AccessKey.
-- For model calls that need an API Key, OAuth is not a prerequisite and does not replace a suitable model API Key. Reuse an existing valid configuration; use --api-key only when configuration is needed. Token Plan subscription keys are for model consumption, not Token Plan management (seats/members/keys).
-- If the user already has a static AK/SK pair or explicitly chooses that path, keep --open-api (or env/flags). Do not require migrating to OAuth.
-- --console remains a compatible browser-login alternative when the user asks for it or OAuth is unavailable.
-- Command authentication labels describe runtime credential requirements, not login methods. Credentials do not imply full business permissions.
-- International site: add --console-site international. Pre-release needs a configured CLI gateway; any endpoint overrides must match trusted values.
-- IAM redirect URI: http://127.0.0.1:12345/oauth/callback (scheme/host/path fixed; loopback port may vary).
-- Unattended CI: set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*). For STS, also set the matching Security Token and keep it valid for the job.
-- --oauth --no-browser: authorize on another device, then paste the full callback URL into this session (interactive; not unattended CI).
-- With --open-api and no AccessKey flags, the CLI prints the AccessKey setup guide URL (China: /aksk-guide on bailian.console.aliyun.com; international: /aksk-guide on modelstudio.console.alibabacloud.com) and a paste-ready follow-up command. Add --no-browser to print both without opening a browser.
+- Pick a login mode for your scenario. These are alternatives, not ordered setup steps.
+- Interactive Console or OpenAPI: prefer --oauth. It gives a console session plus temporary STS for OpenAPI — no permanent AccessKey required.
+- Model API Key: OAuth does not create or replace it. Reuse an existing key; use --api-key only when you need to set one. Token Plan subscription keys are for calling models, not for seat/member management.
+- Already have AK/SK, or prefer that path: use --open-api (or env/flags). No need to switch to OAuth.
+- --console is a compatible browser login when the user asks for it or OAuth is unavailable.
+- Auth labels on commands mean which credential the command needs at runtime, not how you log in. Having credentials does not mean full permissions.
+- International site: --console-site international. Pre-release: configure the CLI gateway first.
+- IAM redirect URI to register: http://127.0.0.1:12345/oauth/callback (port may vary; keep scheme, host, and path).
+- CI without a browser: set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*). For STS, also set Security Token and keep it valid while the job runs.
+- No local browser: --oauth --no-browser, then paste the full callback URL back here. Needs a person — not for unattended CI.
+- --open-api without AccessKey flags prints the /aksk-guide URL and a paste-ready follow-up command. Add --no-browser to print only, without opening a browser.
 
 #### Examples
 
@@ -193,9 +193,9 @@ _No command-specific flags._
 
 #### Notes
 
-- Reports locally resolved credential configuration, sources, and OAuth session status for this profile. It does not validate server-side credential acceptance or business permissions.
-- Commands need one of three credential domains at runtime: API Key, Console, or OpenAPI. Aliyun OAuth is a login method that can supply Console and OpenAPI credentials; the OAuth block in status is session metadata, not a fourth domain.
-- A configured credential or an `OAuth managed` label is not proof that a business request succeeded. Verify only the specific operation the user authorized.
+- Shows credentials resolved locally for this profile (including OAuth session info). It does not call the server to check validity or permissions.
+- Commands need API Key, Console, or OpenAPI credentials. OAuth is a login method that can provide Console and OpenAPI — not a separate fourth credential type.
+- `Configured` or `OAuth managed` only describes local state. To confirm access, run the business command the user authorized.
 
 #### Examples
 

@@ -184,67 +184,65 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Choose authentication for the command and execution context; the following options are not sequential setup steps.",
-      "zh-CN": "按命令与执行场景选择鉴权方式；下列选项不是必须按顺序完成的安装步骤。",
+        "Pick a login mode for your scenario. These are alternatives, not ordered setup steps.",
+      "zh-CN": "按场景选择登录方式。下列是并列选项，不必按顺序逐项完成。",
     },
     {
       "en-US":
-        "For first interactive Console or OpenAPI use, prefer --oauth. OAuth provides a Console session and temporary STS credentials for OpenAPI signing, without requiring a long-lived AccessKey.",
+        "Interactive Console or OpenAPI: prefer --oauth. It gives a console session plus temporary STS for OpenAPI — no permanent AccessKey required.",
       "zh-CN":
-        "首次交互式使用 Console 或 OpenAPI 命令时优先 --oauth。OAuth 提供控制台会话，并派生用于 OpenAPI 签名的临时 STS，无需预先配置长期 AccessKey。",
+        "交互式 Console / OpenAPI：优先 --oauth。一次登录同时拿到控制台会话和临时 STS，不必先配长期 AccessKey。",
     },
     {
       "en-US":
-        "For model calls that need an API Key, OAuth is not a prerequisite and does not replace a suitable model API Key. Reuse an existing valid configuration; use --api-key only when configuration is needed. Token Plan subscription keys are for model consumption, not Token Plan management (seats/members/keys).",
+        "Model API Key: OAuth does not create or replace it. Reuse an existing key; use --api-key only when you need to set one. Token Plan subscription keys are for calling models, not for seat/member management.",
       "zh-CN":
-        "需要 API Key 的模型调用不以 OAuth 为前提，也不能用 OAuth 替代适用的模型 API Key。已有有效配置请直接复用；仅在需要配置时使用 --api-key。Token Plan 订阅 Key 用于模型消费，不是席位/成员/密钥等 Token Plan 管理操作。",
+        "模型 API Key：OAuth 不会创建或替代它。已有 Key 直接复用；需要配置时再用 --api-key。Token Plan 订阅 Key 只用于调模型，不用于席位/成员管理。",
     },
     {
       "en-US":
-        "If the user already has a static AK/SK pair or explicitly chooses that path, keep --open-api (or env/flags). Do not require migrating to OAuth.",
+        "Already have AK/SK, or prefer that path: use --open-api (or env/flags). No need to switch to OAuth.",
       "zh-CN":
-        "若用户已有静态 AK/SK，或明确选择该路径，继续使用 --open-api（或环境变量/参数），不要强制迁移到 OAuth。",
+        "已有 AK/SK，或就是要用 AK/SK：走 --open-api（或环境变量/参数）即可，不必改成 OAuth。",
     },
     {
       "en-US":
-        "--console remains a compatible browser-login alternative when the user asks for it or OAuth is unavailable.",
-      "zh-CN": "当用户明确要求，或 OAuth 不可用时，--console 仍可作为兼容的浏览器登录路径。",
+        "--console is a compatible browser login when the user asks for it or OAuth is unavailable.",
+      "zh-CN": "用户明确要求浏览器登录，或 OAuth 不可用时，可用兼容路径 --console。",
     },
     {
       "en-US":
-        "Command authentication labels describe runtime credential requirements, not login methods. Credentials do not imply full business permissions.",
+        "Auth labels on commands mean which credential the command needs at runtime, not how you log in. Having credentials does not mean full permissions.",
+      "zh-CN": "命令上的鉴权标签表示运行时需要哪类凭证，不是登录方式。有凭证不等于有全部业务权限。",
+    },
+    {
+      "en-US":
+        "International site: --console-site international. Pre-release: configure the CLI gateway first.",
+      "zh-CN": "国际站：加 --console-site international。预发：先配置好 CLI 网关。",
+    },
+    {
+      "en-US":
+        "IAM redirect URI to register: http://127.0.0.1:12345/oauth/callback (port may vary; keep scheme, host, and path).",
       "zh-CN":
-        "命令上的鉴权标签描述运行时需要的凭证类型，不等于登录方式。有凭证不等于具备全部业务权限。",
+        "IAM 需登记的重定向 URI：http://127.0.0.1:12345/oauth/callback（端口可变，协议/主机/路径保持一致）。",
     },
     {
       "en-US":
-        "International site: add --console-site international. Pre-release needs a configured CLI gateway; any endpoint overrides must match trusted values.",
+        "CI without a browser: set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*). For STS, also set Security Token and keep it valid while the job runs.",
       "zh-CN":
-        "国际站加 --console-site international。预发需配置 CLI 网关；端点覆盖须与可信值一致。",
+        "无人值守 CI：设置 BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET（或 ALIBABA_CLOUD_*）。STS 再加 Security Token，并保证任务结束前仍然有效。",
     },
     {
       "en-US":
-        "IAM redirect URI: http://127.0.0.1:12345/oauth/callback (scheme/host/path fixed; loopback port may vary).",
+        "No local browser: --oauth --no-browser, then paste the full callback URL back here. Needs a person — not for unattended CI.",
       "zh-CN":
-        "IAM 重定向 URI：http://127.0.0.1:12345/oauth/callback（协议/主机/路径固定，回环端口可随机）。",
+        "本机没有浏览器：用 --oauth --no-browser，授权后把完整回调 URL 粘回来。需要人工操作，不适合无人值守 CI。",
     },
     {
       "en-US":
-        "Unattended CI: set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*). For STS, also set the matching Security Token and keep it valid for the job.",
+        "--open-api without AccessKey flags prints the /aksk-guide URL and a paste-ready follow-up command. Add --no-browser to print only, without opening a browser.",
       "zh-CN":
-        "无人值守 CI：设置 BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET（或 ALIBABA_CLOUD_*）。STS 还需配套 Security Token，并保证任务运行期间有效。",
-    },
-    {
-      "en-US":
-        "--oauth --no-browser: authorize on another device, then paste the full callback URL into this session (interactive; not unattended CI).",
-      "zh-CN":
-        "--oauth --no-browser：在其它设备授权后，把完整回调 URL 粘回本会话（需人工，非无人值守 CI）。",
-    },
-    {
-      "en-US":
-        "With --open-api and no AccessKey flags, the CLI prints the AccessKey setup guide URL (China: /aksk-guide on bailian.console.aliyun.com; international: /aksk-guide on modelstudio.console.alibabacloud.com) and a paste-ready follow-up command. Add --no-browser to print both without opening a browser.",
-      "zh-CN":
-        "使用 --open-api 且不带 AccessKey 参数时，CLI 会打印 AccessKey 配置引导地址（中国站：bailian.console.aliyun.com/aksk-guide；国际站：modelstudio.console.alibabacloud.com/aksk-guide）以及可粘贴的后续配置命令。加 --no-browser 则只打印、不自动打开浏览器。",
+        "--open-api 不带 AccessKey 时，会打印 /aksk-guide 地址和可粘贴的后续命令。加 --no-browser 则只打印、不打开浏览器。",
     },
   ],
   validate: (flags) => {

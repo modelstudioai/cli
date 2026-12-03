@@ -42,8 +42,8 @@ Index: [index.md](index.md)
 
 #### Notes
 
-- For first interactive use, prefer `auth login --oauth`. The AK/SK authentication label means OpenAPI signing credentials are required; it does not require creating a long-lived AccessKey. See `auth login --help` Notes.
-- For unattended CI with temporary STS, supply AccessKey ID, AccessKey Secret, and Security Token from the same session: BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN. Ensure they remain valid when the job runs.
+- Interactive use: prefer `auth login --oauth`. The AK/SK auth label means OpenAPI credentials are needed; OAuth STS counts — you do not have to create a permanent AccessKey. See `auth login --help`.
+- CI with STS: set AccessKey ID, Secret, and Security Token together — BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or the ALIBABA_CLOUD_* equivalents. Keep them valid for the whole job.
 
 #### Examples
 
@@ -84,8 +84,8 @@ bl token-plan add-member --account-name member1 --org-id org_123 --spec-type sta
 
 #### Notes
 
-- For first interactive use, prefer `auth login --oauth`. The AK/SK authentication label means OpenAPI signing credentials are required; it does not require creating a long-lived AccessKey. See `auth login --help` Notes.
-- For unattended CI with temporary STS, supply AccessKey ID, AccessKey Secret, and Security Token from the same session: BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN. Ensure they remain valid when the job runs.
+- Interactive use: prefer `auth login --oauth`. The AK/SK auth label means OpenAPI credentials are needed; OAuth STS counts — you do not have to create a permanent AccessKey. See `auth login --help`.
+- CI with STS: set AccessKey ID, Secret, and Security Token together — BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or the ALIBABA_CLOUD_* equivalents. Keep them valid for the whole job.
 
 #### Examples
 
@@ -121,8 +121,8 @@ bl token-plan assign-seats --workspace-id ws_456 --seat-type pro --account-id ac
 
 #### Notes
 
-- For first interactive use, prefer `auth login --oauth`. The AK/SK authentication label means OpenAPI signing credentials are required; it does not require creating a long-lived AccessKey. See `auth login --help` Notes.
-- For unattended CI with temporary STS, supply AccessKey ID, AccessKey Secret, and Security Token from the same session: BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN. Ensure they remain valid when the job runs.
+- Interactive use: prefer `auth login --oauth`. The AK/SK auth label means OpenAPI credentials are needed; OAuth STS counts — you do not have to create a permanent AccessKey. See `auth login --help`.
+- CI with STS: set AccessKey ID, Secret, and Security Token together — BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or the ALIBABA_CLOUD_* equivalents. Keep them valid for the whole job.
 
 #### Examples
 
@@ -195,8 +195,8 @@ bl token-plan harness-quota --output json
 
 #### Notes
 
-- For first interactive use, prefer `auth login --oauth`. The AK/SK authentication label means OpenAPI signing credentials are required; it does not require creating a long-lived AccessKey. See `auth login --help` Notes.
-- For unattended CI with temporary STS, supply AccessKey ID, AccessKey Secret, and Security Token from the same session: BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN. Ensure they remain valid when the job runs.
+- Interactive use: prefer `auth login --oauth`. The AK/SK auth label means OpenAPI credentials are needed; OAuth STS counts — you do not have to create a permanent AccessKey. See `auth login --help`.
+- CI with STS: set AccessKey ID, Secret, and Security Token together — BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or the ALIBABA_CLOUD_* equivalents. Keep them valid for the whole job.
 
 #### Examples
 

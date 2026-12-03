@@ -20,15 +20,15 @@ export const TOKEN_PLAN_API_VERSION = "2026-02-10";
 export const TOKEN_PLAN_OPENAPI_AUTH_NOTES: LocalizedText[] = [
   {
     "en-US":
-      "For first interactive use, prefer `auth login --oauth`. The AK/SK authentication label means OpenAPI signing credentials are required; it does not require creating a long-lived AccessKey. See `auth login --help` Notes.",
+      "Interactive use: prefer `auth login --oauth`. The AK/SK auth label means OpenAPI credentials are needed; OAuth STS counts — you do not have to create a permanent AccessKey. See `auth login --help`.",
     "zh-CN":
-      "首次交互式使用优先 `auth login --oauth`。鉴权标签 AK/SK 表示需要可用于 OpenAPI 签名的凭证，并不要求必须创建长期 AccessKey。详见 `auth login --help` 的说明。",
+      "交互使用优先 `auth login --oauth`。鉴权标成 AK/SK，表示需要 OpenAPI 凭证；OAuth 换来的 STS 即可，不必专门申请长期 AccessKey。详见 `auth login --help`。",
   },
   {
     "en-US":
-      "For unattended CI with temporary STS, supply AccessKey ID, AccessKey Secret, and Security Token from the same session: BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN. Ensure they remain valid when the job runs.",
+      "CI with STS: set AccessKey ID, Secret, and Security Token together — BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or the ALIBABA_CLOUD_* equivalents. Keep them valid for the whole job.",
     "zh-CN":
-      "无人值守 CI 使用临时 STS 时，需注入同一会话的 AccessKey ID、AccessKey Secret 与 Security Token：BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN，或 ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN，并确保任务运行时仍有效。",
+      "CI 使用 STS：AccessKey ID、Secret、Security Token 要成套设置（BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN，或对应的 ALIBABA_CLOUD_*），并保证任务跑完前仍然有效。",
   },
 ];
 
