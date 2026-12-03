@@ -33,10 +33,17 @@ export interface AuthUiStatus {
  */
 export interface AuthUiBridge {
   status(): AuthUiStatus;
-  /** Start Aliyun OAuth login (fire-and-forget; UI polls status). */
-  startOAuthLogin(): void;
-  /** Start console browser login (compatible fallback; UI polls status). */
-  startConsoleLogin(): void;
+  /**
+   * Start Aliyun OAuth login. Resolves once preflight succeeds and the flow is
+   * waiting on the browser/callback; rejects on startup failure so the UI must
+   * not show "waiting for login". Later callback failures are warned only.
+   */
+  startOAuthLogin(): Promise<void>;
+  /**
+   * Start console browser login (compatible fallback). Same startup contract as
+   * {@link startOAuthLogin}.
+   */
+  startConsoleLogin(): Promise<void>;
   /** Log out of the bound profile; pre-release leaves model credentials intact. */
   logout(): Promise<boolean>;
 }
@@ -71,6 +78,29 @@ export function makeAuthUiBridge(ctx: {
       code: "CONSOLE_LOGIN_FAILED",
     });
   };
+
+  /**
+   * Run login past sync/async preflight, then let the UI poll. Async functions
+   * turn sync throws into rejections; Promise.race surfaces those before we
+   * report started, while still returning once the flow is waiting on a callback.
+   */
+  async function launchLogin(kind: "oauth" | "console", start: () => Promise<void>): Promise<void> {
+    let loginPromise: Promise<void>;
+    try {
+      loginPromise = start();
+    } catch (error) {
+      warnLoginFailure(kind, error);
+      throw error;
+    }
+    try {
+      await Promise.race([loginPromise, Promise.resolve()]);
+    } catch (error) {
+      warnLoginFailure(kind, error);
+      throw error;
+    }
+    void loginPromise.catch((error) => warnLoginFailure(kind, error));
+  }
+
   return {
     status() {
       const a = authStore.describe();
@@ -109,37 +139,29 @@ export function makeAuthUiBridge(ctx: {
       };
     },
     startOAuthLogin() {
-      // Keep launch Profile and environment bound for the entire callback. The UI only polls for completion.
-      try {
-        void runAliyunOAuthLogin({
+      // Keep launch Profile and environment bound for the entire callback.
+      return launchLogin("oauth", () =>
+        runAliyunOAuthLogin({
           identity,
           settings,
           authStore,
           localize,
           output,
-        }).catch((error) => warnLoginFailure("oauth", error));
-      } catch (error) {
-        // Endpoint preflight failures are synchronous; never tell the UI login was started.
-        warnLoginFailure("oauth", error);
-        throw error;
-      }
+        }),
+      );
     },
     startConsoleLogin() {
       const origin = pre ? undefined : resolveConsoleOrigin(authStore.describe().console?.site);
-      // Keep launch Profile and environment bound for the entire callback. The UI only polls for completion.
-      try {
-        void runConsoleLogin(
+      // Keep launch Profile and environment bound for the entire callback.
+      return launchLogin("console", () =>
+        runConsoleLogin(
           origin,
           { identity, settings, authStore, localize, output },
           {
             needApiKey: !pre && !authStore.stored().apiKey,
           },
-        ).catch((error) => warnLoginFailure("console", error));
-      } catch (error) {
-        // Endpoint preflight failures are synchronous; never tell the UI login was started.
-        warnLoginFailure("console", error);
-        throw error;
-      }
+        ),
+      );
     },
     logout() {
       return authStore.logout("all");

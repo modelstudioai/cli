@@ -169,7 +169,7 @@ Reuse the same four-variable shape on every later **inline agent** `bl`, but cha
 Install, Aliyun OAuth / API key / console login, endpoint override, and config keys:
 [`assets/setup.md`](assets/setup.md).
 
-**Aliyun OAuth (recommended):** Prefer `bl auth login --oauth` for China; add `--console-site international` for the international site. It exchanges a console session with automatic renewal. Outside pre-release, first login may need an explicit `--client-id` and `--authorization-url`.
+**Aliyun OAuth (recommended):** Prefer `bl auth login --oauth` for China; add `--console-site international` for the international site. It exchanges a console session with automatic renewal.
 
 **API Key login:** Token Plan and other subscription plans cannot use `--console` / OAuth for model consumption. For them, or when the user already has an ordinary API Key, run `bl auth login --api-key <key>`.
 

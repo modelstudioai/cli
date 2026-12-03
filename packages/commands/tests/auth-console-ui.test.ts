@@ -1,26 +1,56 @@
 import { expect, test } from "vite-plus/test";
 import { createOutputReporter } from "bailian-cli-runtime";
 import { makeAuthUiBridge } from "../src/commands/auth/console-ui.ts";
-import { buildSettings, type AuthState, type AuthStore, type Identity } from "bailian-cli-core";
+import {
+  buildSettings,
+  type AuthState,
+  type AuthStore,
+  type Identity,
+  type PreControlPlane,
+  type Settings,
+} from "bailian-cli-core";
 
-/** Build a bridge over a fake AuthStore. Only describe()/logout() are used by
- * the surface under test; startOAuthLogin()/startConsoleLogin() are intentionally
- * not exercised (they open a browser and start a real login callback). */
-function bridgeWith(state: AuthState, onLogout?: (scope: string) => Promise<boolean>) {
+/** Build a bridge over a fake AuthStore. Start methods are covered by dedicated
+ * preflight tests; successful browser login is not exercised here. */
+function bridgeWith(
+  state: AuthState,
+  onLogout?: (scope: string) => Promise<boolean>,
+  options?: { preControlPlane?: PreControlPlane; warnings?: string[] },
+) {
+  const settings: Settings = buildSettings({
+    flags: { output: "text" },
+    file: {},
+    env: {},
+    ...(options?.preControlPlane ? { preControlPlane: options.preControlPlane } : {}),
+  });
   const authStore = {
     describe: () => state,
     stored: () => ({ apiKey: false, console: false, openapi: false }),
     resolveBaseUrl: () => "https://dashscope.aliyuncs.com",
     login: async () => {},
+    loginAliyun: async () => {},
     logout: onLogout ?? (async () => false),
     path: "/tmp/config.json",
   } as unknown as AuthStore;
+  const baseOutput = createOutputReporter({ settings }).output;
   return makeAuthUiBridge({
-    identity: {} as unknown as Identity,
-    settings: buildSettings({ flags: { output: "text" }, file: {}, env: {} }),
-    output: createOutputReporter({
-      settings: buildSettings({ flags: { output: "text" }, file: {}, env: {} }),
-    }).output,
+    identity: { binName: "bl", packageName: "bailian-cli" } as unknown as Identity,
+    settings,
+    output: {
+      ...baseOutput,
+      warning: (warning) => {
+        const message =
+          typeof warning === "string"
+            ? warning
+            : "message" in warning
+              ? typeof warning.message === "string"
+                ? warning.message
+                : warning.message["en-US"]
+              : warning["en-US"];
+        options?.warnings?.push(message);
+        baseOutput.warning(warning);
+      },
+    },
     authStore,
   });
 }
@@ -77,4 +107,18 @@ test("logout 委托给 authStore.logout('all')", async () => {
   );
   expect(await bridge.logout()).toBe(true);
   expect(scope).toBe("all");
+});
+
+test("startOAuthLogin: 预发缺 gateway 时拒绝启动并 warning，不假装已开始", async () => {
+  const warnings: string[] = [];
+  const bridge = bridgeWith({}, undefined, { preControlPlane: {}, warnings });
+  await expect(bridge.startOAuthLogin()).rejects.toThrow(/BAILIAN_PRE_CONSOLE_GATEWAY/);
+  expect(warnings.some((message) => /BAILIAN_PRE_CONSOLE_GATEWAY/.test(message))).toBe(true);
+});
+
+test("startConsoleLogin: 预发缺 origin/gateway 时同步拒绝启动", async () => {
+  const warnings: string[] = [];
+  const bridge = bridgeWith({}, undefined, { preControlPlane: {}, warnings });
+  await expect(bridge.startConsoleLogin()).rejects.toThrow(/BAILIAN_PRE_CONSOLE_/);
+  expect(warnings.some((message) => /BAILIAN_PRE_CONSOLE_/.test(message))).toBe(true);
 });

@@ -241,6 +241,53 @@ test("GET /api/auth/status 无 bridge 时返回未认证；login/logout 返回 4
   });
 });
 
+test("POST /api/auth/login: 启动预检失败时返回 400 而非 started:true", async () => {
+  const saved = process.env.BAILIAN_CONFIG_DIR;
+  const dir = mkdtempSync(join(tmpdir(), "bl-ui-login-fail-"));
+  process.env.BAILIAN_CONFIG_DIR = dir;
+  const authBridge = {
+    status: () => ({
+      authenticated: false,
+      methods: { apiKey: false, console: false, openapi: false },
+      modelApiKey: { configured: false },
+      primary: null,
+    }),
+    startOAuthLogin: async () => {
+      throw new Error(
+        "Set BAILIAN_PRE_CONSOLE_GATEWAY to the confirmed domestic pre-release CLI gateway.",
+      );
+    },
+    startConsoleLogin: async () => {
+      throw new Error("console preflight failed");
+    },
+    logout: async () => false,
+  };
+  const server = createConfigUiServer(TOKEN, makeConfigStore(), undefined, authBridge);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  const port = addr && typeof addr === "object" ? addr.port : 0;
+  try {
+    const oauth = await httpJson(port, "POST", `/api/auth/login?token=${TOKEN}`, {
+      body: { method: "oauth" },
+    });
+    expect(oauth.status).toBe(400);
+    expect(oauth.json.started).toBeUndefined();
+    expect(oauth.json.error).toMatch(/BAILIAN_PRE_CONSOLE_GATEWAY/);
+
+    const consoleLogin = await httpJson(port, "POST", `/api/auth/login?token=${TOKEN}`, {
+      body: { method: "console" },
+    });
+    expect(consoleLogin.status).toBe(400);
+    expect(consoleLogin.json.started).toBeUndefined();
+    expect(consoleLogin.json.error).toMatch(/console preflight failed/);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (saved === undefined) delete process.env.BAILIAN_CONFIG_DIR;
+    else process.env.BAILIAN_CONFIG_DIR = saved;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("鉴权：错误 token 401、非 loopback Host 403", async () => {
   await withServer(async (port) => {
     const bad = await httpJson(port, "GET", `/api/config?token=wrong`);

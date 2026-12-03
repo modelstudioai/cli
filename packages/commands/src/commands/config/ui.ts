@@ -432,8 +432,8 @@ export function createConfigUiServer(
         try {
           const body = JSON.parse((await readBody(req)) || "{}") as { method?: string };
           const loginMethod = body.method === "console" ? "console" : "oauth";
-          if (loginMethod === "console") authBridge.startConsoleLogin();
-          else authBridge.startOAuthLogin();
+          if (loginMethod === "console") await authBridge.startConsoleLogin();
+          else await authBridge.startOAuthLogin();
           sendJson(res, 200, { started: true, method: loginMethod });
         } catch (err) {
           sendJson(res, 400, { error: errMessage(err) });
