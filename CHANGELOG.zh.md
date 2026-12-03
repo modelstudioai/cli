@@ -20,12 +20,6 @@
 - **鉴权推荐**：欢迎横幅、恢复提示、配置 UI 与文档优先推荐 `bl auth login --oauth`。缺少模型 API Key 时仍引导 `--api-key` / `DASHSCOPE_API_KEY`（OAuth 不会发放推理密钥）；控制台浏览器登录保留为兼容备选。
 - **`BAILIAN_PRE` 预发路由**：设置 `BAILIAN_PRE=1` 时，CLI 将已知的 DashScope、batch DashScope 与工作空间 MaaS 主机改写为预发对应域名，入口不再拦截命令；预发后端未就绪时按普通请求错误暴露。例外：`finetune rl` / `opd` 在 `BAILIAN_PRE` 下仍走沙箱 SDK 自带的线上管理面网关。
 
-### 修复
-
-- **`bl embedding create --out`**：text 模式下 `--out` 写盘失败时，改为向 stdout 输出含完整向量的响应 JSON，而不再只回退摘要。
-- **`bl text chat --image`**：为 Responses 图片输入改写最后一条用户消息时，保留无法识别的非图片 content 字段。
-- **`bl vision describe --ocr-task`**：本地 OCR 校验时拒绝把目录路径当作 `--image`。
-
 ## [2.17.0] - 2026-12-03
 
 ### 新增

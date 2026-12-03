@@ -20,12 +20,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Auth recommendation**: Welcome banner, recovery hints, config UI, and docs recommend `bl auth login --oauth` first. Model API key gaps still point to `--api-key` / `DASHSCOPE_API_KEY` (OAuth does not provision inference keys); console browser login remains a compatible fallback.
 - **`BAILIAN_PRE` pre-release routing**: With `BAILIAN_PRE=1`, the CLI rewrites known DashScope, batch DashScope, and workspace MaaS hosts to their pre-release counterparts and no longer blocks commands at entry. Missing pre-release backends surface as normal request errors. Exception: `finetune rl` / `opd` still use the sandbox SDK’s online management gateway under `BAILIAN_PRE`.
 
-### Fixed
-
-- **`bl embedding create --out`**: If writing `--out` fails in text mode, print the full response JSON (including vectors) to stdout instead of a summary-only fallback.
-- **`bl text chat --image`**: Preserve unrecognized non-image content parts when rewriting the last user message for Responses image input.
-- **`bl vision describe --ocr-task`**: Reject directory paths for `--image` during local OCR validation.
-
 ## [2.17.0] - 2026-12-03
 
 ### Added
