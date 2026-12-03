@@ -623,6 +623,8 @@ agents:
     expect(stderr).toMatch(/--environment <yaml-key>/);
     expect(stderr).toMatch(/--vault <yaml-key>/);
     expect(stderr).toMatch(/--mcp <server-code>/);
+    expect(stderr).toContain("--knowledge-application-id <id>");
+    expect(stderr).toMatch(/knowledge retrieval service ID|知识检索服务 ID/i);
     expect(stderr).toMatch(/MCP market server code|MCP 市场服务 code/i);
     expect(stderr).not.toMatch(/--key/i);
   });
@@ -692,7 +694,32 @@ agents:
     expect(stderr).toMatch(/--mcp values must not be empty/);
   });
 
-  test("managed-agent agent create --dry-run 回显运行时绑定且不改 YAML", async () => {
+  test.each(["", " \t "])(
+    "agent create rejects a blank knowledge retrieval service ID (%j)",
+    async (value) => {
+      const { stdout, stderr, exitCode } = await runCommandInProcess(MANAGED_AGENT_ROUTES, [
+        "managed-agent",
+        "agent",
+        "create",
+        "--name",
+        "support",
+        "--model",
+        "qwen3.8-max",
+        "--instructions",
+        "Help users",
+        "--knowledge-application-id",
+        value,
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(exitCode).toBe(2);
+      expect(stdout).toBe("");
+      expect(JSON.parse(stderr).error.message).toContain("--knowledge-application-id");
+    },
+  );
+
+  test("managed-agent agent create --dry-run 回显运行时绑定和知识检索服务且不改 YAML", async () => {
     const configPath = await writeRuntimeBindingProject();
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       MANAGED_AGENT_ROUTES,
@@ -716,6 +743,8 @@ agents:
         "market-a",
         "--mcp",
         "market-b",
+        "--knowledge-application-id",
+        "  aid-support  ",
         "--file",
         configPath,
         "--dry-run",
@@ -731,6 +760,7 @@ agents:
         environment: "dev",
         vault: "secrets",
         mcp: ["market-a", "market-b"],
+        knowledge_application_id: "aid-support",
       },
       yaml_written: false,
     });

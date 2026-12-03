@@ -99,6 +99,8 @@ for explicit confirmation before re-running with `--yes`.
 - `agent create --skill-dir <path>` 接收可重复的本地 Skill 目录或 ZIP：CLI 从其中的 `SKILL.md` 读取 name，自动生成顶层 `skills.<key>` 声明，并把该 key 写入 Agent 的 `skills` 列表；定向 Apply 会先上传 custom Skill，再创建 Agent。`--type` 只作用于 `--skill <id>`，不改变本地 Skill 的 custom 类型。
 - `agent create --environment <key>` / `--vault <key>` 把已声明的顶层 Environment / Vault key 写入 Agent 声明，作为默认运行时绑定；百炼 Agent API 不接收这两个字段，`session create|run` 与 `deployment create` 未显式传入时才使用它们，显式传入则覆盖。引用的资源必须先用对应的 `create` 命令创建，未声明的 key 直接报用法错误。
 - `agent create --mcp <server-code>` 接收可重复的 MCP 市场服务 code（来自 `bl mcp list`），写入 `mcp_servers`（`type: official`）与对应的 `tools.mcp`，默认启用全部工具；如需按工具开关，修改 YAML 中的 `tools.mcp[].configs` 后执行全量 `apply`。
+- 用 `bl knowledge service list --scene search --status deployed` 查询已发布的检索服务。将返回的 `agent_id` 传给 `agent create --knowledge-application-id <id>`，即可为 Agent 启用 `search_knowledgebases`。每个 Agent 可绑定一个检索服务。
+- 在 `agents.yaml` 中，同一绑定写为 `agents.<key>.knowledge_application_id: aid-example`。修改 ID 可切换检索服务。解绑时删除该字段，并移除 `tools.builtin` 和 `tools.permissions` 中显式配置的 `search_knowledgebases` 条目。对已有 Agent 先用 `bl managed-agent plan` 检查变更，确认后再执行 `apply`。
 - 默认只预览自动 key 和定向计划；`--dry-run` 完全离线，只有显式 `--yes` 才写 YAML 并创建远端资源。
 - 定向流程只刷新目标资源及其传递依赖；无关资源不检测 Drift、不产生 action，也不阻塞。
 - 目标资源必须是 `create`，相关依赖必须已经处于 `no-op`；项目级 Drift 和删除仍由全量 `plan/apply` 处理。
