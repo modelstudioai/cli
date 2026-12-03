@@ -48,6 +48,7 @@ export {
   KNOWN_MODEL_BASE_URLS,
   classifyModelHost,
   hostnameOf,
+  isNonBeijingDashScopeEndpoint,
   type OrdinaryWorkspaceRegion,
   type DomesticWorkspaceRegion,
   type ApiKeyEndpointKind as ModelEndpointKind,

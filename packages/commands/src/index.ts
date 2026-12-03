@@ -9,6 +9,8 @@ export { default as authLogout } from "./commands/auth/logout.ts";
 export { default as authGenerateAccessToken } from "./commands/auth/generate-access-token.ts";
 export { default as textChat } from "./commands/text/chat.ts";
 export { default as textTranslate } from "./commands/text/translate.ts";
+export { default as embeddingCreate } from "./commands/embedding/create.ts";
+export { default as rerank } from "./commands/rerank.ts";
 export { default as batchConvert } from "./commands/batch/convert.ts";
 export { default as batchCreate } from "./commands/batch/create.ts";
 export { default as batchList } from "./commands/batch/list.ts";

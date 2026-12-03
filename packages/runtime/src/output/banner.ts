@@ -4,12 +4,16 @@ import { ansi } from "./color.ts";
 
 const WELCOME_TEXT = {
   title: { "en-US": "Welcome to Bailian CLI!", "zh-CN": "欢迎使用 Bailian CLI！" },
-  consoleLogin: { "en-US": "Recommended: console login", "zh-CN": "推荐：控制台登录" },
+  oauthLogin: { "en-US": "Recommended: Aliyun OAuth", "zh-CN": "推荐：阿里云 OAuth" },
   domestic: { "en-US": "China site:", "zh-CN": "中国站：" },
   international: { "en-US": "International:", "zh-CN": "国际站：" },
   apiKeyLogin: {
     "en-US": "Existing API Key or subscription plan:",
     "zh-CN": "已有 API Key 或订阅计划：",
+  },
+  consoleLogin: {
+    "en-US": "Compatible: console browser login",
+    "zh-CN": "兼容：控制台浏览器登录",
   },
 } satisfies Record<string, LocalizedText>;
 
@@ -24,15 +28,17 @@ export function printWelcomeBanner(cliName: string, translator?: Translator): vo
     color.purple("Bailian"),
   );
   process.stderr.write(`\n  ${title}\n\n`);
-  process.stderr.write(`  ${localize(translator, WELCOME_TEXT.consoleLogin)}\n`);
+  process.stderr.write(`  ${localize(translator, WELCOME_TEXT.oauthLogin)}\n`);
   process.stderr.write(
-    `  ${localize(translator, WELCOME_TEXT.domestic)}       ${cliName} auth login --console\n`,
+    `  ${localize(translator, WELCOME_TEXT.domestic)}       ${cliName} auth login --oauth\n`,
   );
   process.stderr.write(
-    `  ${localize(translator, WELCOME_TEXT.international)} ${cliName} auth login --console --console-site international\n\n`,
+    `  ${localize(translator, WELCOME_TEXT.international)} ${cliName} auth login --oauth --console-site international\n\n`,
   );
   process.stderr.write(`  ${localize(translator, WELCOME_TEXT.apiKeyLogin)}\n`);
   process.stderr.write(`  ${cliName} auth login --api-key <your-key>\n\n`);
+  process.stderr.write(`  ${localize(translator, WELCOME_TEXT.consoleLogin)}\n`);
+  process.stderr.write(`  ${cliName} auth login --console\n\n`);
 }
 
 export function printQuickStart(

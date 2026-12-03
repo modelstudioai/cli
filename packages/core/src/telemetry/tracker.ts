@@ -64,6 +64,10 @@ const PARAM_ALLOWLIST = new Set([
   "pitch",
   "rate",
   "volume",
+  // OCR selectors: enumerable task id plus numeric pixel thresholds.
+  "ocrTask",
+  "minPixels",
+  "maxPixels",
   // Console gateway API name (public service identifier, not PII)
   "api",
   // Mode / behavior flags

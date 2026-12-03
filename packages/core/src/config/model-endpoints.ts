@@ -115,3 +115,8 @@ function classifyWorkspaceRegion(region: string): ModelHostClass {
   if (INTERNATIONAL_REGION_SET.has(region)) return "international";
   return "unknown";
 }
+
+/** True for known official international / non-Beijing model endpoints. */
+export function isNonBeijingDashScopeEndpoint(endpointUrl: string): boolean {
+  return classifyModelHost(endpointUrl) === "international";
+}
