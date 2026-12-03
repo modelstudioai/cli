@@ -40,6 +40,11 @@ Index: [index.md](index.md)
 | `--access-key-secret <key>`    | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET) |
 | `--security-token <token>`     | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)   |
 
+#### Notes
+
+- For first interactive use, prefer `auth login --oauth`. The AK/SK authentication label means OpenAPI signing credentials are required; it does not require creating a long-lived AccessKey. See `auth login --help` Notes.
+- For unattended CI with temporary STS, supply AccessKey ID, AccessKey Secret, and Security Token from the same session: BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN. Ensure they remain valid when the job runs.
+
 #### Examples
 
 ```bash
@@ -77,6 +82,11 @@ bl token-plan add-member --account-name member1 --org-id org_123 --spec-type sta
 | `--access-key-secret <key>`    | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET) |
 | `--security-token <token>`     | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)   |
 
+#### Notes
+
+- For first interactive use, prefer `auth login --oauth`. The AK/SK authentication label means OpenAPI signing credentials are required; it does not require creating a long-lived AccessKey. See `auth login --help` Notes.
+- For unattended CI with temporary STS, supply AccessKey ID, AccessKey Secret, and Security Token from the same session: BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN. Ensure they remain valid when the job runs.
+
 #### Examples
 
 ```bash
@@ -108,6 +118,11 @@ bl token-plan assign-seats --workspace-id ws_456 --seat-type pro --account-id ac
 | `--access-key-id <key>`        | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)         |
 | `--access-key-secret <key>`    | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET) |
 | `--security-token <token>`     | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)   |
+
+#### Notes
+
+- For first interactive use, prefer `auth login --oauth`. The AK/SK authentication label means OpenAPI signing credentials are required; it does not require creating a long-lived AccessKey. See `auth login --help` Notes.
+- For unattended CI with temporary STS, supply AccessKey ID, AccessKey Secret, and Security Token from the same session: BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN. Ensure they remain valid when the job runs.
 
 #### Examples
 
@@ -177,6 +192,11 @@ bl token-plan harness-quota --output json
 | `--access-key-id <key>`        | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)                    |
 | `--access-key-secret <key>`    | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET)            |
 | `--security-token <token>`     | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)              |
+
+#### Notes
+
+- For first interactive use, prefer `auth login --oauth`. The AK/SK authentication label means OpenAPI signing credentials are required; it does not require creating a long-lived AccessKey. See `auth login --help` Notes.
+- For unattended CI with temporary STS, supply AccessKey ID, AccessKey Secret, and Security Token from the same session: BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN. Ensure they remain valid when the job runs.
 
 #### Examples
 

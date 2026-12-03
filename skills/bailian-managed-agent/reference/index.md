@@ -160,8 +160,9 @@ Available on OpenAPI-domain commands (AK/SK auth); also listed per command below
 
 ## Notes
 
+- Use this index to locate commands. Before giving command-specific steps, read the linked command-group reference for its authentication requirements, flags, notes, and examples; the index is not a substitute for that reference.
 - For first interactive Console or OpenAPI use, prefer `bl auth login --oauth` (Console session + OpenAPI STS). Credentials do not imply full business permissions.
 - Console commands (`app list`, `usage free`, `console call`) need console credentials: preferred `bl auth login --oauth`; compatible `bl auth login --console`.
 - Most API commands use `DASHSCOPE_API_KEY` or `bl auth login --api-key`. Token Plan subscription API Keys are for model consumption, not Token Plan management.
-- Token Plan / OpenAPI-domain commands: preferred `bl auth login --oauth` (STS); or `bl auth login --open-api` / `ALIBABA_CLOUD_ACCESS_KEY_ID` / `ALIBABA_CLOUD_ACCESS_KEY_SECRET`.
+- Token Plan / OpenAPI-domain commands: preferred `bl auth login --oauth` (STS); or `bl auth login --open-api` / `BAILIAN_ACCESS_KEY_*` / `ALIBABA_CLOUD_ACCESS_KEY_*` (include Security Token for STS).
 - Default output: **text** unless explicitly set to `json` with `--output`, `DASHSCOPE_OUTPUT`, or config.

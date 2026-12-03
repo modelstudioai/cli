@@ -18,9 +18,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Shows the credentials resolved locally for this profile (and their sources). It does not call the server to prove the credentials still work or that you have business permissions.",
+        "Reports locally resolved credential configuration, sources, and OAuth session status for this profile. It does not validate server-side credential acceptance or business permissions.",
       "zh-CN":
-        "显示当前 Profile 本地解析到的凭证及其来源；不会请求服务端验证凭证是否仍有效，也不证明具备业务权限。",
+        "报告当前 Profile 本地解析到的凭证配置、来源与 OAuth 会话状态；不校验服务端是否接受该凭证，也不证明具备业务权限。",
     },
     {
       "en-US":
@@ -30,8 +30,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Labels like `OAuth managed` only describe where a credential came from. To confirm access, run the specific business command the user authorized.",
-      "zh-CN": "`OAuth 托管` 等标签只说明凭证来源。要确认能否访问，请执行用户授权的具体业务命令。",
+        "A configured credential or an `OAuth managed` label is not proof that a business request succeeded. Verify only the specific operation the user authorized.",
+      "zh-CN":
+        "已配置的凭证或 `OAuth 托管` 标签都不表示业务请求已成功。请仅用用户授权的具体业务操作做核验。",
     },
   ],
   async run(ctx) {

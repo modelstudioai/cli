@@ -77,10 +77,16 @@ bl auth generate-access-token --access-key-id LTAIxxxxx --access-key-secret xxxx
 
 #### Notes
 
-- Recommended login order: --oauth, then --api-key for model credentials, --console as a compatible console browser path, then --open-api for static AK/SK. For first interactive Console or OpenAPI use, prefer --oauth: it covers both domains (Console session + OpenAPI STS) without a long-lived AccessKey. Command auth domains describe runtime needs, not the login method. API Key commands still need a suitable key; Token Plan subscription keys are for model consumption, not Token Plan management. Credentials do not imply full business permissions.
-- With --oauth, the client ID and the authorization/token endpoints are built in per site (domestic by default; --console-site international for the international site), so first login needs no endpoint flags. In pre-release, endpoint overrides must match the trusted endpoints, and the CLI gateway must be configured. With --no-browser, paste the complete callback URL into this login session; this is not device authorization.
-- Register http://127.0.0.1:12345/oauth/callback as the IAM redirect URI. NativeApp loopback ports may vary; scheme, host and path must match.
-- Headless environments: (1) Unattended console/OpenAPI control-plane use — set BAILIAN_ACCESS_KEY_ID and BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*). (2) Interactive OAuth without a local browser — run auth login --oauth --no-browser, authorize on another device, and paste the full callback URL back into this session.
+- Choose authentication for the command and execution context; the following options are not sequential setup steps.
+- For first interactive Console or OpenAPI use, prefer --oauth. OAuth provides a Console session and temporary STS credentials for OpenAPI signing, without requiring a long-lived AccessKey.
+- For model calls that need an API Key, OAuth is not a prerequisite and does not replace a suitable model API Key. Reuse an existing valid configuration; use --api-key only when configuration is needed. Token Plan subscription keys are for model consumption, not Token Plan management (seats/members/keys).
+- If the user already has a static AK/SK pair or explicitly chooses that path, keep --open-api (or env/flags). Do not require migrating to OAuth.
+- --console remains a compatible browser-login alternative when the user asks for it or OAuth is unavailable.
+- Command authentication labels describe runtime credential requirements, not login methods. Credentials do not imply full business permissions.
+- International site: add --console-site international. Pre-release needs a configured CLI gateway; any endpoint overrides must match trusted values.
+- IAM redirect URI: http://127.0.0.1:12345/oauth/callback (scheme/host/path fixed; loopback port may vary).
+- Unattended CI: set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*). For STS, also set the matching Security Token and keep it valid for the job.
+- --oauth --no-browser: authorize on another device, then paste the full callback URL into this session (interactive; not unattended CI).
 - With --open-api and no AccessKey flags, the CLI prints the AccessKey setup guide URL (China: /aksk-guide on bailian.console.aliyun.com; international: /aksk-guide on modelstudio.console.alibabacloud.com) and a paste-ready follow-up command. Add --no-browser to print both without opening a browser.
 
 #### Examples
@@ -187,9 +193,9 @@ _No command-specific flags._
 
 #### Notes
 
-- Shows the credentials resolved locally for this profile (and their sources). It does not call the server to prove the credentials still work or that you have business permissions.
+- Reports locally resolved credential configuration, sources, and OAuth session status for this profile. It does not validate server-side credential acceptance or business permissions.
 - Commands need one of three credential domains at runtime: API Key, Console, or OpenAPI. Aliyun OAuth is a login method that can supply Console and OpenAPI credentials; the OAuth block in status is session metadata, not a fourth domain.
-- Labels like `OAuth managed` only describe where a credential came from. To confirm access, run the specific business command the user authorized.
+- A configured credential or an `OAuth managed` label is not proof that a business request succeeded. Verify only the specific operation the user authorized.
 
 #### Examples
 

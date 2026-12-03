@@ -184,27 +184,61 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Recommended login order: --oauth, then --api-key for model credentials, --console as a compatible console browser path, then --open-api for static AK/SK. For first interactive Console or OpenAPI use, prefer --oauth: it covers both domains (Console session + OpenAPI STS) without a long-lived AccessKey. Command auth domains describe runtime needs, not the login method. API Key commands still need a suitable key; Token Plan subscription keys are for model consumption, not Token Plan management. Credentials do not imply full business permissions.",
-      "zh-CN":
-        "推荐登录顺序：--oauth，其次用 --api-key 配置模型凭证，--console 作为兼容的控制台浏览器登录，再用 --open-api 配置静态 AK/SK。首次交互式使用 Console 或 OpenAPI 命令时优先 --oauth：一次登录同时覆盖两个鉴权域（控制台会话 + OpenAPI STS），无需预先配置长期 AccessKey。命令鉴权域描述运行时需要的凭证类型，不等于登录方式。API Key 域仍需适用的 Key；Token Plan 订阅 Key 用于模型消费，不是全部 Token Plan 操作。有凭证不等于具备全部业务权限。",
+        "Choose authentication for the command and execution context; the following options are not sequential setup steps.",
+      "zh-CN": "按命令与执行场景选择鉴权方式；下列选项不是必须按顺序完成的安装步骤。",
     },
     {
       "en-US":
-        "With --oauth, the client ID and the authorization/token endpoints are built in per site (domestic by default; --console-site international for the international site), so first login needs no endpoint flags. In pre-release, endpoint overrides must match the trusted endpoints, and the CLI gateway must be configured. With --no-browser, paste the complete callback URL into this login session; this is not device authorization.",
+        "For first interactive Console or OpenAPI use, prefer --oauth. OAuth provides a Console session and temporary STS credentials for OpenAPI signing, without requiring a long-lived AccessKey.",
       "zh-CN":
-        "--oauth 的客户端 ID 与授权/换票端点已按站点内置（默认中国站；国际站使用 --console-site international），首次登录无需任何端点参数。预发端点覆盖必须与可信端点一致，并且必须配置 CLI 网关。使用 --no-browser 时须在本次登录会话中粘贴完整回调 URL；这不是设备授权。",
+        "首次交互式使用 Console 或 OpenAPI 命令时优先 --oauth。OAuth 提供控制台会话，并派生用于 OpenAPI 签名的临时 STS，无需预先配置长期 AccessKey。",
     },
     {
       "en-US":
-        "Register http://127.0.0.1:12345/oauth/callback as the IAM redirect URI. NativeApp loopback ports may vary; scheme, host and path must match.",
+        "For model calls that need an API Key, OAuth is not a prerequisite and does not replace a suitable model API Key. Reuse an existing valid configuration; use --api-key only when configuration is needed. Token Plan subscription keys are for model consumption, not Token Plan management (seats/members/keys).",
       "zh-CN":
-        "IAM 重定向 URI 登记为 http://127.0.0.1:12345/oauth/callback。NativeApp 回环端口可随机，协议、主机和路径必须一致。",
+        "需要 API Key 的模型调用不以 OAuth 为前提，也不能用 OAuth 替代适用的模型 API Key。已有有效配置请直接复用；仅在需要配置时使用 --api-key。Token Plan 订阅 Key 用于模型消费，不是席位/成员/密钥等 Token Plan 管理操作。",
     },
     {
       "en-US":
-        "Headless environments: (1) Unattended console/OpenAPI control-plane use — set BAILIAN_ACCESS_KEY_ID and BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*). (2) Interactive OAuth without a local browser — run auth login --oauth --no-browser, authorize on another device, and paste the full callback URL back into this session.",
+        "If the user already has a static AK/SK pair or explicitly chooses that path, keep --open-api (or env/flags). Do not require migrating to OAuth.",
       "zh-CN":
-        "无浏览器环境：(1) 无人值守的管控 / OpenAPI 场景 — 通过环境变量注入 BAILIAN_ACCESS_KEY_ID 与 BAILIAN_ACCESS_KEY_SECRET（或 ALIBABA_CLOUD_*）。(2) 本机无浏览器的交互式 OAuth — 运行 auth login --oauth --no-browser，在其它设备授权后把完整回调 URL 粘回本次登录会话。",
+        "若用户已有静态 AK/SK，或明确选择该路径，继续使用 --open-api（或环境变量/参数），不要强制迁移到 OAuth。",
+    },
+    {
+      "en-US":
+        "--console remains a compatible browser-login alternative when the user asks for it or OAuth is unavailable.",
+      "zh-CN": "当用户明确要求，或 OAuth 不可用时，--console 仍可作为兼容的浏览器登录路径。",
+    },
+    {
+      "en-US":
+        "Command authentication labels describe runtime credential requirements, not login methods. Credentials do not imply full business permissions.",
+      "zh-CN":
+        "命令上的鉴权标签描述运行时需要的凭证类型，不等于登录方式。有凭证不等于具备全部业务权限。",
+    },
+    {
+      "en-US":
+        "International site: add --console-site international. Pre-release needs a configured CLI gateway; any endpoint overrides must match trusted values.",
+      "zh-CN":
+        "国际站加 --console-site international。预发需配置 CLI 网关；端点覆盖须与可信值一致。",
+    },
+    {
+      "en-US":
+        "IAM redirect URI: http://127.0.0.1:12345/oauth/callback (scheme/host/path fixed; loopback port may vary).",
+      "zh-CN":
+        "IAM 重定向 URI：http://127.0.0.1:12345/oauth/callback（协议/主机/路径固定，回环端口可随机）。",
+    },
+    {
+      "en-US":
+        "Unattended CI: set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*). For STS, also set the matching Security Token and keep it valid for the job.",
+      "zh-CN":
+        "无人值守 CI：设置 BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET（或 ALIBABA_CLOUD_*）。STS 还需配套 Security Token，并保证任务运行期间有效。",
+    },
+    {
+      "en-US":
+        "--oauth --no-browser: authorize on another device, then paste the full callback URL into this session (interactive; not unattended CI).",
+      "zh-CN":
+        "--oauth --no-browser：在其它设备授权后，把完整回调 URL 粘回本会话（需人工，非无人值守 CI）。",
     },
     {
       "en-US":

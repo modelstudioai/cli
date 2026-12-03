@@ -6,6 +6,7 @@ import {
   type Client,
   type AcsQueryParams,
   type FlagsDef,
+  type LocalizedText,
   type ParsedFlags,
   type Region,
   type Settings,
@@ -14,6 +15,22 @@ import {
 } from "bailian-cli-core";
 
 export const TOKEN_PLAN_API_VERSION = "2026-02-10";
+
+/** Shared auth notes for Token Plan OpenAPI-domain commands. */
+export const TOKEN_PLAN_OPENAPI_AUTH_NOTES: LocalizedText[] = [
+  {
+    "en-US":
+      "For first interactive use, prefer `auth login --oauth`. The AK/SK authentication label means OpenAPI signing credentials are required; it does not require creating a long-lived AccessKey. See `auth login --help` Notes.",
+    "zh-CN":
+      "首次交互式使用优先 `auth login --oauth`。鉴权标签 AK/SK 表示需要可用于 OpenAPI 签名的凭证，并不要求必须创建长期 AccessKey。详见 `auth login --help` 的说明。",
+  },
+  {
+    "en-US":
+      "For unattended CI with temporary STS, supply AccessKey ID, AccessKey Secret, and Security Token from the same session: BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN. Ensure they remain valid when the job runs.",
+    "zh-CN":
+      "无人值守 CI 使用临时 STS 时，需注入同一会话的 AccessKey ID、AccessKey Secret 与 Security Token：BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN，或 ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN，并确保任务运行时仍有效。",
+  },
+];
 
 export const TOKEN_PLAN_COMMON_QUERY_FLAGS = {
   callerUacAccountId: {
