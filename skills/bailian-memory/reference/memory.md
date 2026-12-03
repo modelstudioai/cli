@@ -793,22 +793,22 @@ bl memory rule update --library-id lib_xxx --project-id project_xxx --auto-refre
 
 #### Flags
 
-| Flag                                  | Type   | Required | Description                                                                            |
-| ------------------------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--user-id <id>`                      | string | yes      | Memory entity ID that owns the memory (required)                                       |
-| `--query <text>`                      | string | no       | Search text; sent as a single user message                                             |
-| `--messages <json>`                   | string | no       | Messages JSON array for context-based search; overrides --query                        |
-| `--top-k <n>`                         | number | no       | Max results, 1-100 (default: 10)                                                       |
-| `--min-score <score>`                 | number | no       | Minimum similarity score, 0-1 (default: 0.3; only effective with pro)                  |
-| `--memory-types <observation\|skill>` | array  | no       | Memory types to search (repeatable; server default: observation only)                  |
-| `--memory-type <observation\|skill>`  | string | no       | Deprecated alias for --memory-types; cannot be combined with --memory-types            |
-| `--project-ids <id>`                  | array  | no       | Memory fragment rule ID (repeatable)                                                   |
-| `--project-id <id>`                   | array  | no       | Deprecated alias for --project-ids (repeatable); cannot be combined with --project-ids |
-| `--plan-version <pro\|lite>`          | string | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently             |
-| `--library-id <id>`                   | string | no       | Memory library ID (default: the account's default library)                             |
-| `--workspace-id <id>`                 | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                        |
-| `--api-key <key>`                     | string | no       | API key                                                                                |
-| `--base-url <url>`                    | string | no       | API base URL                                                                           |
+| Flag                                  | Type   | Required | Description                                                                                          |
+| ------------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------- |
+| `--user-id <id>`                      | string | yes      | Memory entity ID that owns the memory (required)                                                     |
+| `--query <text>`                      | string | no       | Search text; sent as a single user message                                                           |
+| `--messages <json>`                   | string | no       | Messages JSON array for context-based search; overrides --query                                      |
+| `--top-k <n>`                         | number | no       | Maximum number of results, an integer from 1 to 100 (default: 10)                                    |
+| `--min-score <score>`                 | number | no       | Minimum similarity score, 0-1 (default: 0.3; only effective with pro)                                |
+| `--memory-types <observation\|skill>` | array  | no       | Memory types to search (repeatable; server default: observation only)                                |
+| `--memory-type <observation\|skill>`  | string | no       | Deprecated alias for --memory-types; cannot be combined with --memory-types                          |
+| `--project-ids <id>`                  | array  | no       | Memory fragment rule ID (repeatable)                                                                 |
+| `--project-id <id>`                   | array  | no       | Deprecated alias for --project-ids (repeatable); cannot be combined with --project-ids               |
+| `--plan-version <pro\|lite>`          | string | no       | Search strategy, pro (rerank on) or lite (rerank off), case-insensitive. Billing varies by strategy. |
+| `--library-id <id>`                   | string | no       | Memory library ID (default: the account's default library)                                           |
+| `--workspace-id <id>`                 | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                                      |
+| `--api-key <key>`                     | string | no       | API key                                                                                              |
+| `--base-url <url>`                    | string | no       | API base URL                                                                                         |
 
 #### Notes
 

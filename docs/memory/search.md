@@ -16,24 +16,24 @@ bl memory search --user-id <id> [--query <text>] [flags]
 
 **参数**
 
-| 参数                                  | 类型   | 必填 | 说明                                                                  |
-| ------------------------------------- | ------ | ---- | --------------------------------------------------------------------- |
-| `--user-id <id>`                      | string | 是   | 记忆实体 ID，标识记忆归属对象（必填）                                 |
-| `--query <text>`                      | string | 否   | 搜索文本；作为单条用户消息发送                                        |
-| `--messages <json>`                   | string | 否   | 用于上下文搜索的消息 JSON 数组；优先于 --query                        |
-| `--top-k <n>`                         | number | 否   | 最大召回个数，1~100（默认：10）                                       |
-| `--min-score <score>`                 | number | 否   | 最小相似度分数阈值，0~1（默认：0.3；仅 pro 生效）                     |
-| `--memory-types <observation\|skill>` | array  | 否   | 搜索的记忆类型（可重复；服务端默认仅 observation）                    |
-| `--memory-type <observation\|skill>`  | string | 否   | 已弃用：--memory-types 的别名，不能与 --memory-types 同时传入         |
-| `--project-ids <id>`                  | array  | 否   | 记忆片段规则 ID（可重复）                                             |
-| `--project-id <id>`                   | array  | 否   | 已弃用：--project-ids 的别名（可重复），不能与 --project-ids 同时传入 |
-| `--plan-version <pro\|lite>`          | string | 否   | 策略版本：pro（开启 Rerank）或 lite（关闭 Rerank），计费单价不同      |
-| `--library-id <id>`                   | string | 否   | 记忆库 ID（默认：账号的默认记忆库）                                   |
+| 参数                                  | 类型   | 必填 | 说明                                                                     |
+| ------------------------------------- | ------ | ---- | ------------------------------------------------------------------------ |
+| `--user-id <id>`                      | string | 是   | 记忆实体 ID，标识记忆归属对象（必填）                                    |
+| `--query <text>`                      | string | 否   | 搜索文本；作为单条用户消息发送                                           |
+| `--messages <json>`                   | string | 否   | 用于上下文搜索的消息 JSON 数组；优先于 --query                           |
+| `--top-k <n>`                         | number | 否   | 最大召回个数，取 1 到 100 的整数（默认：10）                             |
+| `--min-score <score>`                 | number | 否   | 最小相似度分数阈值，0~1（默认：0.3；仅 pro 生效）                        |
+| `--memory-types <observation\|skill>` | array  | 否   | 搜索的记忆类型（可重复；服务端默认仅 observation）                       |
+| `--memory-type <observation\|skill>`  | string | 否   | 已弃用：--memory-types 的别名，不能与 --memory-types 同时传入            |
+| `--project-ids <id>`                  | array  | 否   | 记忆片段规则 ID（可重复）                                                |
+| `--project-id <id>`                   | array  | 否   | 已弃用：--project-ids 的别名（可重复），不能与 --project-ids 同时传入    |
+| `--plan-version <pro\|lite>`          | string | 否   | 策略版本：pro（开启重排）或 lite（关闭重排），不区分大小写，计费单价不同 |
+| `--library-id <id>`                   | string | 否   | 记忆库 ID（默认：账号的默认记忆库）                                      |
 
 **参数约束**
 
 - query / messages 至少一项；同时传入时messages优先。query会包装成一条user消息发送。
-- top-k 范围1–100，服务默认10；min-score 范围0–1，服务默认0.3。
+- top-k 取 1 到 100 的整数，服务默认 10；min-score 范围0–1，服务默认0.3。
 - **min-score仅在pro时生效；lite不按该阈值过滤。** 省略plan-version时服务默认pro。
 - memory-types 可重复指定observation/skill；不传时仅observation。
 - project-ids / project-id 不能混用；memory-types / memory-type 不能混用。单数形式为兼容保留的弃用别名。

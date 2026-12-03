@@ -102,19 +102,19 @@ bl memory add --user-id demo-user --messages '[{"role":"user","content":"下次�
 bl memory search --user-id <id> [--query <text>] [flags]
 ```
 
-| 参数                       | 类型   | 必填 | 说明                                                                    |
-| -------------------------- | ------ | ---- | ----------------------------------------------------------------------- |
-| `--user-id <id>`           | string | 是   | 业务侧的用户标识。写入、检索和读取画像时使用同一个值。                  |
-| `--query <text>`           | string | 否   | 用于检索的文本，CLI 将它包装为一条用户消息。                            |
-| `--messages <json>`        | string | 否   | 对话消息 JSON 数组。与查询文本同时给出时优先使用此数组。                |
-| `--top-k <n>`              | number | 否   | 返回的最大节点数。请传 1–100 的整数，服务端默认 10。                    |
-| `--min-score <score>`      | number | 否   | 相似度下限，范围 0–1，默认 0.3，仅 Pro 检索生效。                       |
-| `--memory-types <type>`    | array  | 否   | 可重复传入 `observation` 和 `skill`。默认仅检索事实记忆。               |
-| `--memory-type <type>`     | string | 否   | 旧版别名，请使用 `--memory-types`。两者互斥。                           |
-| `--project-ids <id>`       | array  | 否   | 按规则 ID 限定检索范围，可重复传入。                                    |
-| `--project-id <id>`        | array  | 否   | 旧版别名，请使用 `--project-ids`。两者互斥。                            |
-| `--plan-version <version>` | string | 否   | 使用小写 `pro` 或 `lite`。Pro 开启重排，Lite 关闭重排。服务端默认 Pro。 |
-| `--library-id <id>`        | string | 否   | 指定目标库。省略时使用默认库。                                          |
+| 参数                       | 类型   | 必填 | 说明                                                                              |
+| -------------------------- | ------ | ---- | --------------------------------------------------------------------------------- |
+| `--user-id <id>`           | string | 是   | 业务侧的用户标识。写入、检索和读取画像时使用同一个值。                            |
+| `--query <text>`           | string | 否   | 用于检索的文本，CLI 将它包装为一条用户消息。                                      |
+| `--messages <json>`        | string | 否   | 对话消息 JSON 数组。与查询文本同时给出时优先使用此数组。                          |
+| `--top-k <n>`              | number | 否   | 返回的最大节点数。请传 1–100 的整数，服务端默认 10。                              |
+| `--min-score <score>`      | number | 否   | 相似度下限，范围 0–1，默认 0.3，仅 Pro 检索生效。                                 |
+| `--memory-types <type>`    | array  | 否   | 可重复传入 `observation` 和 `skill`。默认仅检索事实记忆。                         |
+| `--memory-type <type>`     | string | 否   | 旧版别名，请使用 `--memory-types`。两者互斥。                                     |
+| `--project-ids <id>`       | array  | 否   | 按规则 ID 限定检索范围，可重复传入。                                              |
+| `--project-id <id>`        | array  | 否   | 旧版别名，请使用 `--project-ids`。两者互斥。                                      |
+| `--plan-version <version>` | string | 否   | 可选 `pro` 或 `lite`，不区分大小写。Pro 开启重排，Lite 关闭重排。服务端默认 Pro。 |
+| `--library-id <id>`        | string | 否   | 指定目标库。省略时使用默认库。                                                    |
 
 **示例**
 

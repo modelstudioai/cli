@@ -1,6 +1,12 @@
 import { assertMemoryServiceRejection } from "./live-helpers.ts";
 import { describe, expect, test } from "vite-plus/test";
-import { isMemoryE2EReady, parseStdoutJson, runCommandE2e, runCommandHelp } from "../helpers.ts";
+import {
+  isMemoryE2EReady,
+  parseStdoutJson,
+  runCommandE2e,
+  runCommandHelp,
+  runCommandInProcess,
+} from "../helpers.ts";
 import { MEMORY_SEARCH_ROUTES } from "../topic-routes.ts";
 import {
   TEST_WORKSPACE_ARGS,
@@ -104,6 +110,46 @@ describe("e2e: memory search", () => {
     ]);
     expect(exitCode).toBe(2);
     expect(stderr).toMatch(/query|messages/i);
+  });
+
+  test("--top-k rejects a fractional result count within the allowed range", async () => {
+    const result = await runCommandInProcess(MEMORY_SEARCH_ROUTES, [
+      "memory",
+      "search",
+      "--user-id",
+      "user1",
+      "--query",
+      "fact",
+      "--top-k",
+      "1.5",
+      ...TEST_WORKSPACE_ARGS,
+      "--dry-run",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stderr).toContain("--top-k");
+    expect(result.stdout).toBe("");
+  });
+
+  test.each([
+    ["PRO", "pro"],
+    ["LiTe", "lite"],
+  ])("--plan-version %s sends %s in the search request", async (input, expected) => {
+    const result = await runCommandInProcess(MEMORY_SEARCH_ROUTES, [
+      "memory",
+      "search",
+      "--user-id",
+      "user1",
+      "--query",
+      "fact",
+      "--plan-version",
+      input,
+      ...TEST_WORKSPACE_ARGS,
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson<MemoryDryRunBody>(result.stdout).request?.plan_version).toBe(expected);
   });
 
   test("--top-k 0 报 USAGE (2)", async () => {
