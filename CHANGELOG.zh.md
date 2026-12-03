@@ -6,6 +6,12 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.18.0] - 2026-12-03
+
+### 变更
+
+- **`BAILIAN_PRE` 预发路由**：设置 `BAILIAN_PRE=1` 时，CLI 将已知的 DashScope、batch DashScope 与工作空间 MaaS 主机改写为预发对应域名，入口不再拦截命令；预发后端未就绪时按普通请求错误暴露。例外：`finetune rl` / `opd` 在 `BAILIAN_PRE` 下仍走沙箱 SDK 自带的线上管理面网关。
+
 ## [2.17.0] - 2026-12-03
 
 ### 新增
