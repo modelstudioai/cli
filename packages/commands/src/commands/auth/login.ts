@@ -21,7 +21,11 @@ import {
   runConsoleLogin,
   runConsoleTokenLogin,
 } from "./login-console.ts";
-import { resolveAkskGuideUrl, runOpenApiGuide } from "./login-openapi-guide.ts";
+import {
+  openApiPasteCommand,
+  resolveAkskGuideUrl,
+  runOpenApiGuide,
+} from "./login-openapi-guide.ts";
 
 const LOGIN_MODE_HINT =
   "Choose exactly one login mode: --api-key, --console, --open-api, or --oauth. / 请恰好选择一种登录方式：--api-key、--console、--open-api 或 --oauth。";
@@ -64,13 +68,13 @@ function previewPreLogin(
 export default defineCommand({
   description: {
     "en-US":
-      "Authenticate with API key, console browser login, OpenAPI AK/SK, or Aliyun OAuth (credentials can coexist)",
+      "Authenticate with Aliyun OAuth (recommended), API key, console browser login (compatible), or OpenAPI AK/SK (credentials can coexist)",
     "zh-CN":
-      "使用 API Key、控制台浏览器登录、OpenAPI AK/SK 或阿里云 OAuth 进行认证（多种凭证可共存）",
+      "使用阿里云 OAuth（推荐）、API Key、控制台浏览器登录（兼容）或 OpenAPI AK/SK 进行认证（多种凭证可共存）",
   },
   auth: "none",
   usageArgs:
-    "--api-key <key> | --console [--no-browser | --token-stdin --console-region <region>] | --open-api [--no-browser] [--console-site <site>] [--access-key-id <id> --access-key-secret <secret>] | --oauth [--console-site <site>] [--console-region <region>] [--no-browser]",
+    "--oauth [--console-site <site>] [--console-region <region>] [--no-browser] | --api-key <key> | --console [--no-browser | --token-stdin --console-region <region>] | --open-api [--no-browser] [--console-site <site>] [--access-key-id <id> --access-key-secret <secret>]",
   flags: {
     apiKey: {
       type: "string",
@@ -92,9 +96,9 @@ export default defineCommand({
       type: "switch",
       description: {
         "en-US":
-          "Sign in via browser (China by default; use --console-site international for the international site). Outside pre-release, creates an ordinary API key if needed; subscription plans require --api-key",
+          "Compatible: sign in via console browser callback (China by default; use --console-site international for the international site). Outside pre-release, creates an ordinary API key if needed; subscription plans require --api-key",
         "zh-CN":
-          "通过浏览器登录（默认中国站；国际站使用 --console-site international）。非预发环境下按需创建普通 API Key；订阅计划必须使用 --api-key 登录",
+          "兼容：通过控制台浏览器回调登录（默认中国站；国际站使用 --console-site international）。非预发环境下按需创建普通 API Key；订阅计划必须使用 --api-key 登录",
       },
     },
     noBrowser: {
@@ -141,9 +145,9 @@ export default defineCommand({
       type: "switch",
       description: {
         "en-US":
-          "Sign in with Aliyun OAuth (domestic by default; use --console-site international for the international site). Exchanges a console session with automatic renewal",
+          "Recommended: sign in with Aliyun OAuth (domestic by default; use --console-site international for the international site). Obtains a Console session with automatic renewal and temporary STS credentials for OpenAPI signing",
         "zh-CN":
-          "通过阿里云 OAuth 登录（默认中国站；国际站使用 --console-site international）。换取控制台会话并自动续期",
+          "推荐：通过阿里云 OAuth 登录（默认中国站；国际站使用 --console-site international）。换取控制台会话（自动续期），并派生用于 OpenAPI 签名的临时 STS 凭证",
       },
     },
     ...ALIYUN_OAUTH_LOGIN_FLAGS,
@@ -165,30 +169,80 @@ export default defineCommand({
     },
   },
   exampleArgs: [
+    "--oauth",
+    "--oauth --console-site international",
+    "--oauth --no-browser",
+    "--api-key sk-xxxxx",
     "--console",
     "--console --no-browser --console-site international",
     "--console --token-stdin --console-site international --console-region ap-southeast-1",
-    "--api-key sk-xxxxx",
     "--open-api",
     "--open-api --no-browser --console-site international",
     "--open-api --access-key-id LTAIxxxxx --access-key-secret xxxxx",
     "--open-api --access-key-id LTAIxxxxx --access-key-secret xxxxx --console-site international",
-    "--oauth",
-    "--oauth --console-site international",
-    "--oauth --no-browser",
   ],
   notes: [
     {
       "en-US":
-        "With --oauth, the client ID and the authorization/token endpoints are built in per site (domestic by default; --console-site international for the international site), so first login needs no endpoint flags. In pre-release, endpoint overrides must match the trusted endpoints, and the CLI gateway must be configured. With --no-browser, paste the complete callback URL into this login session; this is not device authorization.",
-      "zh-CN":
-        "--oauth 的客户端 ID 与授权/换票端点已按站点内置（默认中国站；国际站使用 --console-site international），首次登录无需任何端点参数。预发端点覆盖必须与可信端点一致，并且必须配置 CLI 网关。使用 --no-browser 时须在本次登录会话中粘贴完整回调 URL；这不是设备授权。",
+        "Pick a login mode for your scenario. These are alternatives, not ordered setup steps.",
+      "zh-CN": "按场景选择登录方式。下列是并列选项，不必按顺序逐项完成。",
     },
     {
       "en-US":
-        "Register http://127.0.0.1:12345/oauth/callback as the IAM redirect URI. NativeApp loopback ports may vary; scheme, host and path must match.",
+        "Interactive Console or OpenAPI: prefer --oauth. It gives a console session plus temporary STS for OpenAPI — no permanent AccessKey required.",
       "zh-CN":
-        "IAM 重定向 URI 登记为 http://127.0.0.1:12345/oauth/callback。NativeApp 回环端口可随机，协议、主机和路径必须一致。",
+        "交互式 Console / OpenAPI：优先 --oauth。一次登录同时拿到控制台会话和临时 STS，不必先配长期 AccessKey。",
+    },
+    {
+      "en-US":
+        "Model API Key: OAuth does not create or replace it. Reuse an existing key; use --api-key only when you need to set one. Token Plan subscription keys are for calling models, not for seat/member management.",
+      "zh-CN":
+        "模型 API Key：OAuth 不会创建或替代它。已有 Key 直接复用；需要配置时再用 --api-key。Token Plan 订阅 Key 只用于调模型，不用于席位/成员管理。",
+    },
+    {
+      "en-US":
+        "Already have AK/SK, or prefer that path: use --open-api (or env/flags). No need to switch to OAuth.",
+      "zh-CN":
+        "已有 AK/SK，或就是要用 AK/SK：走 --open-api（或环境变量/参数）即可，不必改成 OAuth。",
+    },
+    {
+      "en-US":
+        "--console is a compatible browser login when the user asks for it or OAuth is unavailable.",
+      "zh-CN": "用户明确要求浏览器登录，或 OAuth 不可用时，可用兼容路径 --console。",
+    },
+    {
+      "en-US":
+        "Auth labels on commands mean which credential the command needs at runtime, not how you log in. Having credentials does not mean full permissions.",
+      "zh-CN": "命令上的鉴权标签表示运行时需要哪类凭证，不是登录方式。有凭证不等于有全部业务权限。",
+    },
+    {
+      "en-US":
+        "International site: --console-site international. Pre-release: configure the CLI gateway first.",
+      "zh-CN": "国际站：加 --console-site international。预发：先配置好 CLI 网关。",
+    },
+    {
+      "en-US":
+        "IAM redirect URI to register: http://127.0.0.1:12345/oauth/callback (port may vary; keep scheme, host, and path).",
+      "zh-CN":
+        "IAM 需登记的重定向 URI：http://127.0.0.1:12345/oauth/callback（端口可变，协议/主机/路径保持一致）。",
+    },
+    {
+      "en-US":
+        "CI without a browser: set BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET (or ALIBABA_CLOUD_*). For STS, also set Security Token and keep it valid while the job runs.",
+      "zh-CN":
+        "无人值守 CI：设置 BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET（或 ALIBABA_CLOUD_*）。STS 再加 Security Token，并保证任务结束前仍然有效。",
+    },
+    {
+      "en-US":
+        "No local browser: --oauth --no-browser, then paste the full callback URL back here. Needs a person — not for unattended CI.",
+      "zh-CN":
+        "本机没有浏览器：用 --oauth --no-browser，授权后把完整回调 URL 粘回来。需要人工操作，不适合无人值守 CI。",
+    },
+    {
+      "en-US":
+        "--open-api without AccessKey flags prints the /aksk-guide URL and a paste-ready follow-up command. Add --no-browser to print only, without opening a browser.",
+      "zh-CN":
+        "--open-api 不带 AccessKey 时，会打印 /aksk-guide 地址和可粘贴的后续命令。加 --no-browser 则只打印、不打开浏览器。",
     },
   ],
   validate: (flags) => {
@@ -410,12 +464,17 @@ export default defineCommand({
           );
         }
         const guideUrl = resolveAkskGuideUrl(site);
+        // Global `--config` lives in settings, not command flags; recoveryConfigName
+        // is set for an explicit flag or an active named profile.
+        const pasteConfig = settings.recoveryConfigName?.trim() || undefined;
+        const paste = openApiPasteCommand(ctx.identity, { site, config: pasteConfig });
         if (settings.dryRun) {
           ctx.output.result(
             {
               action: "auth.login",
               method: "open-api-guide",
               url: guideUrl,
+              paste_command: paste,
               no_browser: !!flags.noBrowser,
               config_file: store.path,
             },
@@ -423,21 +482,18 @@ export default defineCommand({
               text: ctx.localize(
                 flags.noBrowser
                   ? {
-                      "en-US": `Would print the AccessKey setup URL without opening a browser:\n${guideUrl}`,
-                      "zh-CN": `将打印 AccessKey 配置地址，不自动打开浏览器：\n${guideUrl}`,
+                      "en-US": `Would print the AccessKey setup URL and follow-up command without opening a browser:\n${guideUrl}\n${paste}`,
+                      "zh-CN": `将打印 AccessKey 配置地址与后续命令，不自动打开浏览器：\n${guideUrl}\n${paste}`,
                     }
                   : {
-                      "en-US": `Would open the AccessKey setup URL in your browser:\n${guideUrl}`,
-                      "zh-CN": `将在浏览器中打开 AccessKey 配置地址：\n${guideUrl}`,
+                      "en-US": `Would open the AccessKey setup URL in your browser and print the follow-up command:\n${guideUrl}\n${paste}`,
+                      "zh-CN": `将在浏览器中打开 AccessKey 配置地址并打印后续命令：\n${guideUrl}\n${paste}`,
                     },
               ),
             },
           );
           return;
         }
-        // Global `--config` lives in settings, not command flags; recoveryConfigName
-        // is set for an explicit flag or an active named profile.
-        const pasteConfig = settings.recoveryConfigName?.trim() || undefined;
         const { url, browserOpened } = await runOpenApiGuide(deps, {
           site,
           config: pasteConfig,

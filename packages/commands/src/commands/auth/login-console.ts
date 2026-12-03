@@ -447,7 +447,15 @@ export async function runConsoleTokenLogin(
   });
 }
 
-type ConsoleBrowserOptions = { needApiKey?: boolean; noBrowser?: boolean };
+type ConsoleBrowserOptions = {
+  needApiKey?: boolean;
+  noBrowser?: boolean;
+  /**
+   * Fires after the local callback port is bound. Config UI waits for this
+   * before reporting login as started.
+   */
+  onListening?: () => void | Promise<void>;
+};
 
 export function runConsoleLogin(
   consoleOrigin: string | undefined,
@@ -639,6 +647,8 @@ async function waitForConsoleLogin(
       ExitCode.USAGE,
     );
   }
+  // Port is bound; config UI may report started. Still awaiting the callback below.
+  if (opts?.onListening) await opts.onListening();
 
   let loginUrl = `${consoleOrigin}/console-login?notice=127.0.0.1:${port}?state=${encodeURIComponent(state)}`;
   if (needApiKey) {

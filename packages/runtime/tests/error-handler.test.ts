@@ -102,7 +102,7 @@ test("model-auth guidance uses the invocation binary and does not leak into cons
   const consoleError = new BailianError(
     "No console token",
     ExitCode.AUTH,
-    "Run kscli auth login --console",
+    "Run kscli auth login --oauth",
   );
   expect(JSON.parse(await render(consoleError))).toEqual(consoleError.toJSON());
 });

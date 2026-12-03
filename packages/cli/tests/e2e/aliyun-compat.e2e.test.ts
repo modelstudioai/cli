@@ -120,7 +120,7 @@ test.each(["en-US", "zh-CN"])(
     const root = await runCompatible(["--help"], language);
     expect(root.exitCode, root.stderr).toBe(0);
     expect(root.stderr).toContain("aliyun bl <resource> <command> [flags]");
-    expect(root.stderr).toContain("aliyun bl auth login --console");
+    expect(root.stderr).toContain("aliyun bl auth login --oauth");
   },
 );
 
@@ -199,7 +199,7 @@ test.each(["text", "json"])(
     const result = await runCompatible(["app", "list", "--output", output]);
     expect(result.exitCode, result.stderr).toBe(3);
     const diagnostic = output === "json" ? JSON.parse(result.stderr).error.hint : result.stderr;
-    expect(diagnostic).toContain("aliyun bl auth login --console");
+    expect(diagnostic).toContain("aliyun bl auth login --oauth");
     expect(diagnostic).not.toMatch(/(?<!aliyun )\bbl auth login/);
   },
 );
