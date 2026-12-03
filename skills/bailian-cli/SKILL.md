@@ -6,7 +6,8 @@ metadata:
     bins: ["bl"]
 description: >-
   阿里云百炼 / Aliyun Bailian / DashScope 资源管理与 `bl` CLI hub：
-  应用调用与管理（bl flow-agent：调用/创建/更新/发布/删除/复制/版本、工作流画布；旧 bl app call/list 已废弃）、决策模型推理（bl decision）、模型目录/模型列表、用量/额度/配额、免费额度、
+  应用调用与管理（bl flow-agent：调用/创建/更新/发布/删除/复制/版本、工作流画布；旧 bl app call/list 已废弃）、决策模型推理（bl decision）、
+  文本/多模态向量（bl embedding create）、候选文档重排序（bl rerank）、模型目录/模型列表、用量/额度/配额、免费额度、
   工作空间、MCP 市场、pipeline、文件上传、ParseX 文档/音视频解析与字段抽取、Batch 批量推理与 CSV 转换、同步 Batch Chat、console API、登录鉴权与配置、
   模型评测（bl eval：评测维度/评分器、自定义评测任务、报告对比、Case 与人工标注、榜单）
   云端 Skill 检索与详情（bl skill search|get），Agent Skill 安装/列表/更新/卸载（bl skill add|list|update|remove，百炼 skill registry）。
@@ -74,6 +75,8 @@ Use this table only after the decision table in [`bailian-protocol`](../bailian-
 | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Explicit Bailian model chat / text execution                                                   | `bl text chat`                                                                                                 | Default `qwen3.8-max`                                                                                                                                                                                                                         |
 | Built-in tools (web extract / code interpreter / text-to-image search / image-to-image search) | `bl text chat --builtin-tool …` (+ `--api responses` / `--image` as needed)                                    | Prefer Responses for extractor / image tools; Chat maps `web_search` and `code_interpreter` only; see `reference/text.md`. Ordinary web search routing stays `bailian-web-search`.                                                            |
+| Create text / multimodal embeddings directly                                                   | `bl embedding create`                                                                                          | Default `text-embedding-v4` (text) / `qwen3-vl-embedding` (media); full vectors in JSON/`--out`. For knowledge-base indexing / retrieval → `bailian-knowledge`, not this command. See `reference/embedding.md`.                               |
+| Rerank candidate documents for a query                                                         | `bl rerank`                                                                                                    | Default `qwen3-rerank`; scores comparable only within one request. For knowledge-base retrieval / server-side hybrid ranking → `bailian-knowledge`, not this command. See `reference/rerank.md`.                                              |
 | Dedicated text translation (Qwen-MT)                                                           | `bl text translate --target-lang <English name>`                                                               | Default `qwen-mt-flash`; language names are English full names (`Chinese`/`English`), not `zh`/`en`; only user messages; see `reference/text.md`                                                                                              |
 | 百炼异步文件批量推理 / CSV 转换                                                                | `bl batch convert` / `create` / `list` / `get` / `cancel` / `download`                                         | CSV → JSONL → 异步任务 → 原始结果，可额外导出 CSV；格式样例见 `reference/batch.md`                                                                                                                                                            |
 | 百炼单次同步 Batch Chat                                                                        | `bl text chat --batch`                                                                                         | 等待单次响应，不创建任务 ID；messages-file 是同一请求的对话上下文，边界见 `reference/text.md`                                                                                                                                                 |
@@ -130,6 +133,8 @@ Flags, usage, and examples: see hub [`reference/`](reference/index.md) or `bl <c
 
 ```bash
 bl text chat --message "Write a poem about spring in Chinese"
+bl embedding create --text "城市夜景" --text "繁忙街道" --dimensions 1024 --output json
+bl rerank --query "城市夜景" --document "白天的田野" --document "霓虹街道与夜空" --top-n 1 --output json
 bl decision --workspace-id <id> --state "Is this requesting a refund?" --questions '{"refund":{"type":"noul"}}'
 bl flow-agent list --output json
 bl flow-agent call --app-id <code> --prompt "Hello"
