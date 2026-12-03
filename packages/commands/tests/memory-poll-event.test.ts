@@ -83,6 +83,24 @@ test("pollMemoryEvents polls through PENDING/RUNNING and reports every round", a
   expect(clock.current).toBe(6_000);
 });
 
+test("mixed extraction waits for the remaining profile and skill tasks", async () => {
+  const clock = fakeClock();
+  const observation = eventWith("SUCCEEDED", "observation");
+  const skill = eventWith("SUCCEEDED", "skill");
+  const completed = [observation, skill, eventWith("SUCCEEDED", "user_profile")];
+  const { client, calls } = mockClient([
+    {
+      request_id: "poll-one",
+      events: [observation, eventWith("RUNNING", "skill"), eventWith("PENDING", "user_profile")],
+    },
+    { request_id: "poll-two", events: [observation, skill, eventWith("RUNNING", "user_profile")] },
+    { request_id: "poll-three", events: completed },
+  ]);
+  const result = await pollMemoryEvents({ ...BASE_OPTIONS, client, ...clock });
+  expect(result).toEqual({ timedOut: false, events: completed });
+  expect(calls).toHaveLength(3);
+});
+
 test("pollMemoryEvents reports timeout with the last pending snapshot", async () => {
   const clock = fakeClock();
   const { client, calls } = mockClient([{ request_id: "r1", events: [eventWith("PENDING")] }]);

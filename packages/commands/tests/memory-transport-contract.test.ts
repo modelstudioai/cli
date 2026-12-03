@@ -32,7 +32,7 @@ const deps = {
   },
 } satisfies ConstructorParameters<typeof Client>[0];
 
-for (const status of [401, 429, 500]) {
+for (const status of [400, 401, 403, 429, 500]) {
   test(`write HTTP ${status} preserves server diagnostics and is not retried`, async () => {
     const transport = vi.spyOn(httpTransport, "fetch").mockResolvedValue(
       new Response(

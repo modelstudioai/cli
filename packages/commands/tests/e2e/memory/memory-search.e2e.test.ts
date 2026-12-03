@@ -352,8 +352,10 @@ describe("e2e: memory search", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<MemoryDryRunBody>(stdout);
-    expect(data.request?.memory_types).toBeUndefined();
-    expect(data.request).not.toHaveProperty("query_timestamp");
+    expect(data.request).toEqual({
+      user_id: "user1",
+      messages: [{ role: "user", content: "默认类型" }],
+    });
   });
 
   test("--memory-types 非法取值报 USAGE (2)", async () => {
