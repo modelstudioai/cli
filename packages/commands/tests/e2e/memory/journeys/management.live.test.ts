@@ -177,10 +177,10 @@ describe.skipIf(!liveEnabled())("Memory management on the workspace gateway", ()
   );
 
   test(
-    "J12 preview retiring a rule, verify the control, then delete the library",
+    "J12 preview and retire one rule while keeping the control",
     async () =>
       journey("J12", async (fixture) => {
-        const library = await fixture.createLibrary("下线验收");
+        await fixture.createLibrary("下线验收");
         const target = await fixture.createRule("待下线");
         const control = await fixture.createRule("保留的对照");
         const args = [...fixture.libraryArgs, "--project-id", target.project_id];
@@ -206,21 +206,6 @@ describe.skipIf(!liveEnabled())("Memory management on the workspace gateway", ()
             control.project_id,
           ]),
         ).toMatchObject({ project_id: control.project_id });
-        await fixture.deleteLibrary();
-        await eventually(
-          () =>
-            fixture.command<MemoryLibraryList>("verify library deletion", [
-              "library",
-              "list",
-              "--keyword",
-              library.name,
-            ]),
-          (result) =>
-            !result.memory_libraries.some(
-              (item) => item.memory_library_id === library.memory_library_id,
-            ),
-          "library disappears",
-        );
       }),
     liveBudget,
   );

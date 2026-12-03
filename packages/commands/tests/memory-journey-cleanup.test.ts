@@ -23,3 +23,22 @@ test("an ambiguous profile creation cannot report clean success", async () => {
   await expect(fixture.createProfile()).rejects.toThrow("response lost");
   await expect(fixture.cleanup()).rejects.toThrow("Cleanup incomplete");
 });
+
+test("management cleanup verifies console removal with a library list lookup", async () => {
+  const fixture = new MemoryJourney("cleanup-library-unit");
+  const command = vi.spyOn(fixture, "command").mockImplementation(async (label, args) => {
+    if (label === "library create") {
+      return {
+        memory_library_id: "owned",
+        name: args[args.indexOf("--name") + 1],
+        is_default: false,
+      };
+    }
+    return { memory_libraries: [] };
+  });
+  const library = await fixture.createLibrary("cleanup regression");
+  await fixture.cleanup();
+  expect(command.mock.calls.slice(1)).toEqual([
+    ["verify console library cleanup", ["library", "list", "--keyword", library.name]],
+  ]);
+});

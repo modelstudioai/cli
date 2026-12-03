@@ -58,7 +58,6 @@ export const MEMORY_MANAGEMENT_ROUTES: E2eRouteExports = {
   "memory library list": "memoryLibraryList",
   "memory library get": "memoryLibraryGet",
   "memory library update": "memoryLibraryUpdate",
-  "memory library delete": "memoryLibraryDelete",
   "memory rule create": "memoryRuleCreate",
   "memory rule list": "memoryRuleList",
   "memory rule get": "memoryRuleGet",

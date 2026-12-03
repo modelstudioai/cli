@@ -57,7 +57,6 @@ export { default as memoryLibraryCreate } from "./commands/memory/library-create
 export { default as memoryLibraryList } from "./commands/memory/library-list.ts";
 export { default as memoryLibraryGet } from "./commands/memory/library-get.ts";
 export { default as memoryLibraryUpdate } from "./commands/memory/library-update.ts";
-export { default as memoryLibraryDelete } from "./commands/memory/library-delete.ts";
 export { default as memoryRuleCreate } from "./commands/memory/rule-create.ts";
 export { default as memoryRuleList } from "./commands/memory/rule-list.ts";
 export { default as memoryRuleGet } from "./commands/memory/rule-get.ts";

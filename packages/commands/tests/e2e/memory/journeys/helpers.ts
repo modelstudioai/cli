@@ -71,8 +71,6 @@ export class MemoryJourney {
   private library?: MemoryLibrary;
   private projectId?: string;
   private rules = new Set<string>();
-  private libraryDeleteAttempted = false;
-  private libraryDeleteDenied = false;
   private readonly writeUsers = new Set<string>();
   private pendingLibraryName?: string;
   private readonly pendingRuleNames = new Set<string>();
@@ -138,9 +136,6 @@ export class MemoryJourney {
       try {
         const failure = JSON.parse(result.stderr.trim().split("\n").at(-1)!).error;
         if (allowMissing && failure?.http_status === 404) return {} as Value;
-        if (args[0] === "library" && args[1] === "delete")
-          this.libraryDeleteDenied =
-            failure?.http_status === 403 && failure?.api_code === "PermissionDenied";
       } catch {
         /* Preserve the original command failure below. */
       }
@@ -216,15 +211,12 @@ export class MemoryJourney {
     if (this.projectId === id) this.projectId = undefined;
     this.flush();
   }
-  async deleteLibrary() {
-    expect(this.library?.is_default).toBe(false);
-    this.libraryDeleteAttempted = true;
-    await this.command("library delete", ["library", "delete", ...this.libraryArgs, "--yes"]);
-    await this.verifyLibraryRemoved("verify CLI library cleanup");
-  }
-
-  private async verifyLibraryRemoved(label: string, timeoutMs = 120_000) {
+  private async verifyLibraryRemoved() {
+    const label = "verify console library cleanup";
     const library = this.library!;
+    process.stderr.write(
+      `[${this.journeyId}] Delete test library ${library.name} (${library.memory_library_id}) in the console. Waiting for cleanup.\n`,
+    );
     await eventually(
       () => this.command<MemoryLibraryList>(label, ["library", "list", "--keyword", library.name]),
       (result) =>
@@ -232,7 +224,7 @@ export class MemoryJourney {
           (item) => item.memory_library_id === library.memory_library_id,
         ),
       label,
-      timeoutMs,
+      180_000,
     );
     this.library = undefined;
     this.rules.clear();
@@ -482,17 +474,9 @@ export class MemoryJourney {
         failed(error);
       }
     }
-    const assisted = process.env.BAILIAN_MEMORY_JOURNEY_CONSOLE_CLEANUP === "1";
-    if (this.library && !this.libraryDeleteAttempted) {
+    if (this.library) {
       try {
-        await this.deleteLibrary();
-      } catch (error) {
-        if (!assisted || !this.libraryDeleteDenied) failed(error);
-      }
-    }
-    if (this.library && assisted && this.libraryDeleteDenied) {
-      try {
-        await this.verifyLibraryRemoved("verify operator cleanup after API denial", 180_000);
+        await this.verifyLibraryRemoved();
       } catch (error) {
         failed(error);
       }

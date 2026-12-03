@@ -14,7 +14,6 @@ Index: [index.md](index.md)
 | `bl memory entity get`     | API Key        | Get a memory entity                                           |
 | `bl memory entity list`    | API Key        | List memory entities                                          |
 | `bl memory library create` | API Key        | Create a memory library                                       |
-| `bl memory library delete` | API Key        | Delete a memory library                                       |
 | `bl memory library get`    | API Key        | Get a memory library                                          |
 | `bl memory library list`   | API Key        | List memory libraries                                         |
 | `bl memory library update` | API Key        | Update a memory library                                       |
@@ -225,41 +224,6 @@ bl memory entity list --library-id lib_xxx --page 2 --page-size 10
 
 ```bash
 bl memory library create --name travel --description "Travel assistant passenger preferences"
-```
-
-### `bl memory library delete`
-
-| Field              | Value                                                                                   |
-| ------------------ | --------------------------------------------------------------------------------------- |
-| **Name**           | `memory library delete`                                                                 |
-| **Description**    | Delete a memory library                                                                 |
-| **Authentication** | API Key                                                                                 |
-| **Usage**          | `bl memory library delete --library-id <id> [flags]`                                    |
-| **Risk**           | `high`                                                                                  |
-| **Risk message**   | Permanently delete this library and its nodes, profiles, templates, entities and rules. |
-
-> **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
-
-#### Flags
-
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--library-id <id>`   | string | yes      | Memory library ID (required)                                    |
-| `--yes`               | switch | no       | Confirm this high-risk operation                                |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
-
-#### Notes
-
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
-- Permanently delete this library and its nodes, profiles, templates, entities and rules.
-
-#### Examples
-
-```bash
-# Only after explicit user confirmation:
-bl memory library delete --library-id lib_xxx --yes
 ```
 
 ### `bl memory library get`

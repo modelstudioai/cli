@@ -12,14 +12,16 @@ const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..")
 const memorySkillDirectory = join(repositoryRoot, "skills/bailian-memory");
 
 test.each(["en-US", "zh-CN"] as const)(
-  "product registry exposes the twelve management commands with %s help",
+  "product registry exposes the eleven management commands with %s help",
   (language) => {
     const registry = new CommandRegistry(commands, "bl", {
       language,
       localize: (message) => (typeof message === "string" ? message : message[language]),
     });
+    expect(commands).not.toHaveProperty("memory library delete");
+    expect(captureRegistryHelp(registry, ["memory", "library"])).not.toMatch(/\bdelete\b/);
     for (const [resource, actions] of Object.entries({
-      library: ["create", "list", "get", "update", "delete"],
+      library: ["create", "list", "get", "update"],
       rule: ["create", "list", "get", "update", "delete"],
       entity: ["list", "get"],
     })) {

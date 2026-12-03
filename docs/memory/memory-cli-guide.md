@@ -1,6 +1,6 @@
 # `bl memory` 命令完整用法指南
 
-`bl memory` 用于写入和检索长期记忆、维护记忆节点、管理画像模板并读取用户画像，以及导出Skill记忆。本指南覆盖当前源码的全部 **25个公开命令**，按“总览＋分领域手册”组织；详细参数与示例见各手册。
+`bl memory` 用于写入和检索长期记忆、维护记忆节点、管理画像模板并读取用户画像，以及导出Skill记忆。本指南覆盖当前源码的全部 **24个公开命令**，按“总览＋分领域手册”组织；详细参数与示例见各手册。
 
 ## 目录
 
@@ -173,7 +173,7 @@ text为不含frontmatter的正文；JSON保留技能元数据。导出不会安�
 
 `library create --name travel --description '行程助手的旅客偏好'` 返回顶层 `memory_library_id`。用此 ID 执行 `rule create --library-id <id> --name booking --description '从订票对话抽取座位偏好'`，将返回的 `project_id` 与库 ID 一起交给 `memory add` 和 `memory list`。新库已有默认观察规则。
 
-库与规则都支持 `list/get/update/delete`。`library get --statistics` 可查看四项计数；用 `entity list --library-id <id> --keyword <user>` 查到实体，再按返回的 ID 执行 `entity get`。删除前用 `--dry-run` 核对范围，确认后传 `--yes`。删库受服务端权限控制。逐个命令的参数和示例见[生成参考](../../skills/bailian-memory/reference/memory.md)。
+库与规则都支持 `list/get/update`。`library get --statistics` 可查看四项计数；用 `entity list --library-id <id> --keyword <user>` 查到实体，再按返回的 ID 执行 `entity get`。删除规则前用 `--dry-run` 核对范围，确认后传 `--yes`。删除记忆库请前往百炼控制台。逐个命令的参数和示例见[生成参考](../../skills/bailian-memory/reference/memory.md)。
 
 ## 命令速查与分领域手册
 

@@ -88,7 +88,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-m
 
 用户指定库或规则 ID 时沿用该 ID。需要选择资源时，用 `memory library list` 和 `memory rule list --library-id <id>` 浏览候选，结合名称和描述判断用途。用相应的 `get` 核对范围与配置，仍有多个合适候选时请用户选择。
 
-创建时若用途已知，建议为库填写业务用途和数据范围，为规则填写适用输入和要抽取的内容。将创建返回的库 ID 和项目 ID 用于后续写入、列举与检索。用 `library get --statistics` 查看库规模，`entity list/get` 定位用户。删除遵循共享确认协议，库和规则的 ID 均须显式填写。
+创建时若用途已知，建议为库填写业务用途和数据范围，为规则填写适用输入和要抽取的内容。将创建返回的库 ID 和项目 ID 用于后续写入、列举与检索。用 `library get --statistics` 查看库规模，`entity list/get` 定位用户。删除规则须显式提供库 ID 和规则 ID，并遵循共享确认协议。用户需要删除记忆库时，引导至百炼控制台。
 
 ## 用户控制与反馈
 

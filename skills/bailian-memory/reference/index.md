@@ -16,7 +16,6 @@ Use this index for the skill-scoped quick index and global flags.
 | `bl memory entity get`     | API Key        | Get a memory entity                                           | [memory.md](memory.md) |
 | `bl memory entity list`    | API Key        | List memory entities                                          | [memory.md](memory.md) |
 | `bl memory library create` | API Key        | Create a memory library                                       | [memory.md](memory.md) |
-| `bl memory library delete` | API Key        | Delete a memory library                                       | [memory.md](memory.md) |
 | `bl memory library get`    | API Key        | Get a memory library                                          | [memory.md](memory.md) |
 | `bl memory library list`   | API Key        | List memory libraries                                         | [memory.md](memory.md) |
 | `bl memory library update` | API Key        | Update a memory library                                       | [memory.md](memory.md) |
@@ -39,9 +38,9 @@ Use this index for the skill-scoped quick index and global flags.
 
 ## By group
 
-| Group    | Commands                                                                                                                                                                                                                                                                                                                                                              | Reference              |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `memory` | `add`, `delete`, `entity get`, `entity list`, `library create`, `library delete`, `library get`, `library list`, `library update`, `list`, `node show`, `profile create`, `profile delete`, `profile get`, `profile list`, `profile show`, `profile update`, `rule create`, `rule delete`, `rule get`, `rule list`, `rule update`, `search`, `skill export`, `update` | [memory.md](memory.md) |
+| Group    | Commands                                                                                                                                                                                                                                                                                                                                            | Reference              |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `memory` | `add`, `delete`, `entity get`, `entity list`, `library create`, `library get`, `library list`, `library update`, `list`, `node show`, `profile create`, `profile delete`, `profile get`, `profile list`, `profile show`, `profile update`, `rule create`, `rule delete`, `rule get`, `rule list`, `rule update`, `search`, `skill export`, `update` | [memory.md](memory.md) |
 
 ## Global flags
 

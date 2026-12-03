@@ -139,13 +139,6 @@ const cases: Case[] = [
     response: library,
   },
   {
-    path: "library delete",
-    args: scope,
-    method: "DELETE",
-    endpoint: "libraries/lib",
-    response: {},
-  },
-  {
     path: "rule create",
     args: [...scope, "--name", "r", "--instruction-type", "custom"],
     method: "POST",
@@ -233,59 +226,53 @@ test.each(cases)(
   },
 );
 
-test.each(["library delete", "rule delete"])(
-  "%s rejects missing, empty and whitespace IDs even when confirmed",
-  async (path) => {
-    const ids = path === "rule delete" ? [...scope, ...project] : scope;
-    for (let pos = 0; pos < ids.length; pos += 2)
-      for (const value of [undefined, "", "  "]) {
-        const args = [...ids];
-        args.splice(pos, 2, ...(value === undefined ? [] : [ids[pos]!, value]));
-        const result = await run(path, [...args, "--yes"]);
-        expect(result.exitCode, result.stderr).toBe(2);
-      }
-    expect(calls).toHaveLength(0);
-  },
-);
-test.each(["library delete", "rule delete"])(
-  "%s requires confirmation and preserves a gateway rejection",
-  async (path) => {
-    const args = path === "library delete" ? scope : located;
-    const confirm = await run(path, args);
-    expect(confirm.exitCode, confirm.stderr).toBe(7);
-    expect(confirm.stderr).toContain("requires_confirmation");
-    expect(calls).toHaveLength(0);
-    status = 403;
-    payload = {
-      code: "PermissionDenied",
-      message: "forbidden on gateway",
-      request_id: "rid-denied",
-    };
-    const denied = await run(path, [...args, "--yes"]);
-    expect(denied.exitCode).toBe(1);
-    expect(denied.stderr).toContain("PermissionDenied");
-    expect(denied.stderr).toContain("rid-denied");
-    expect(denied.stderr).toContain("403");
-    expect(calls).toHaveLength(1);
-    if (path === "rule delete") {
-      status = 404;
-      payload = {
-        code: "MemoryProjectNotFound",
-        message: "original rule error",
-        request_id: "rid-missing",
-      };
-      const missing = await run(path, [...args, "--yes"]);
-      expect(missing.exitCode).toBe(1);
-      expect(JSON.parse(missing.stderr).error).toMatchObject({
-        http_status: 404,
-        api_code: "MemoryProjectNotFound",
-        message: "original rule error",
-        request_id: "rid-missing",
-      });
-      expect(calls).toHaveLength(2);
+test("rule delete rejects missing, empty and whitespace IDs even when confirmed", async () => {
+  const path = "rule delete";
+  const ids = located;
+  for (let pos = 0; pos < ids.length; pos += 2)
+    for (const value of [undefined, "", "  "]) {
+      const args = [...ids];
+      args.splice(pos, 2, ...(value === undefined ? [] : [ids[pos]!, value]));
+      const result = await run(path, [...args, "--yes"]);
+      expect(result.exitCode, result.stderr).toBe(2);
     }
-  },
-);
+  expect(calls).toHaveLength(0);
+});
+test("rule delete requires confirmation and preserves a gateway rejection", async () => {
+  const path = "rule delete";
+  const args = located;
+  const confirm = await run(path, args);
+  expect(confirm.exitCode, confirm.stderr).toBe(7);
+  expect(confirm.stderr).toContain("requires_confirmation");
+  expect(calls).toHaveLength(0);
+  status = 403;
+  payload = {
+    code: "PermissionDenied",
+    message: "forbidden on gateway",
+    request_id: "rid-denied",
+  };
+  const denied = await run(path, [...args, "--yes"]);
+  expect(denied.exitCode).toBe(1);
+  expect(denied.stderr).toContain("PermissionDenied");
+  expect(denied.stderr).toContain("rid-denied");
+  expect(denied.stderr).toContain("403");
+  expect(calls).toHaveLength(1);
+  status = 404;
+  payload = {
+    code: "MemoryProjectNotFound",
+    message: "original rule error",
+    request_id: "rid-missing",
+  };
+  const missing = await run(path, [...args, "--yes"]);
+  expect(missing.exitCode).toBe(1);
+  expect(JSON.parse(missing.stderr).error).toMatchObject({
+    http_status: 404,
+    api_code: "MemoryProjectNotFound",
+    message: "original rule error",
+    request_id: "rid-missing",
+  });
+  expect(calls).toHaveLength(2);
+});
 
 test.each([
   ["--custom-instruction", "new", "custom_instruction"],
@@ -311,7 +298,7 @@ test("skill creation and minimal observation creation leave defaults to the gate
   ]);
 });
 test.each([
-  ["library delete", ["--library-id", "..", "--yes"]],
+  ["library get", ["--library-id", ".."]],
   ["rule delete", [...scope, "--project-id", ".", "--yes"]],
   ["library update", scope],
   ["rule update", located],
