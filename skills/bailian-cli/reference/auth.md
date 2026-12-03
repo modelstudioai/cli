@@ -185,6 +185,12 @@ bl auth logout --dry-run
 
 _No command-specific flags._
 
+#### Notes
+
+- Shows the credentials resolved locally for this profile (and their sources). It does not call the server to prove the credentials still work or that you have business permissions.
+- Commands need one of three credential domains at runtime: API Key, Console, or OpenAPI. Aliyun OAuth is a login method that can supply Console and OpenAPI credentials; the OAuth block in status is session metadata, not a fourth domain.
+- Labels like `OAuth managed` only describe where a credential came from. To confirm access, run the specific business command the user authorized.
+
 #### Examples
 
 ```bash

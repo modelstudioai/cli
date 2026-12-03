@@ -15,6 +15,25 @@ export default defineCommand({
   },
   auth: "none",
   exampleArgs: ["", "--output json"],
+  notes: [
+    {
+      "en-US":
+        "Shows the credentials resolved locally for this profile (and their sources). It does not call the server to prove the credentials still work or that you have business permissions.",
+      "zh-CN":
+        "显示当前 Profile 本地解析到的凭证及其来源；不会请求服务端验证凭证是否仍有效，也不证明具备业务权限。",
+    },
+    {
+      "en-US":
+        "Commands need one of three credential domains at runtime: API Key, Console, or OpenAPI. Aliyun OAuth is a login method that can supply Console and OpenAPI credentials; the OAuth block in status is session metadata, not a fourth domain.",
+      "zh-CN":
+        "命令运行时只需三类凭证之一：API Key、Console 或 OpenAPI。阿里云 OAuth 是登录方式，可同时提供 Console 与 OpenAPI 凭证；状态里的 OAuth 信息是会话元数据，不是第四类凭证。",
+    },
+    {
+      "en-US":
+        "Labels like `OAuth managed` only describe where a credential came from. To confirm access, run the specific business command the user authorized.",
+      "zh-CN": "`OAuth 托管` 等标签只说明凭证来源。要确认能否访问，请执行用户授权的具体业务命令。",
+    },
+  ],
   async run(ctx) {
     const { identity, settings, localize } = ctx;
     const format = detectOutputFormat(settings.output);

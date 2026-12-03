@@ -88,7 +88,7 @@ bl auth logout --aliyun
 
 Two supported paths:
 
-1. **Unattended (console / OpenAPI control plane):** inject a complete AccessKey pair via environment variables. Do not open a browser.
+1. **Unattended (console / OpenAPI control plane):** inject a complete AccessKey pair via environment variables. This environment-injection path does not require `bl auth login` or interactive browser authorization.
 
 ```bash
 export BAILIAN_ACCESS_KEY_ID="YOUR_ACCESS_KEY_ID"
@@ -98,6 +98,10 @@ export BAILIAN_ACCESS_KEY_SECRET="YOUR_ACCESS_KEY_SECRET"
 # or ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN
 bl auth status --output json
 ```
+
+For OpenAPI commands, credential precedence is: command parameters → `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET` → the selected Bailian config → `ALIBABA_CLOUD_ACCESS_KEY_ID` / `ALIBABA_CLOUD_ACCESS_KEY_SECRET`. Prefer a complete `BAILIAN_*` credential group for this CI path. If using `ALIBABA_CLOUD_*`, check that higher-priority parameters or configuration do not override it. See [AK/SK for OpenAPI and Console tokens](#aksk-for-openapi-and-console-tokens) for complete-group and Security Token rules.
+
+For externally supplied temporary STS credentials, inject the AccessKey ID, AccessKey Secret, and Security Token from the same session. Ensure they remain valid when each scheduled job runs, and obtain updated credentials from the credential provider before expiry. Do not assume that injecting STS environment variables configures OAuth automatic renewal.
 
 2. **OAuth cross-device authorization:** on the headless host run `bl auth login --oauth --no-browser`, open the printed authorization URL on a phone or another computer, then paste the **full callback URL** (including `code` and `state`) back into the same CLI session. This is interactive cross-device authorization, not device-code login or unattended CI authentication.
 
@@ -256,7 +260,7 @@ Client share token issuance and execute their business requests independently.
 Late failures for an old token reuse an already refreshed token. Automatically acquired tokens
 and environment credentials stay in memory; refreshing an existing local token
 with local config AK/SK retains the existing save-after-success behavior.
-`auth status` remains read-only. Model commands still require a separate API Key.
+`auth status` remains read-only. It reports locally resolved credential configuration and sources, plus OAuth session status when configured; it does not validate server-side credential acceptance or business permissions. `OAuth managed` indicates how credentials are managed, not that a business request has succeeded. Verify the specific operation authorized by the user with an actual business request. Model commands still require a separate API Key.
 
 ---
 

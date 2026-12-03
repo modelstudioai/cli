@@ -179,14 +179,18 @@ Install, Aliyun OAuth / API key / console login, endpoint override, and config k
 
 **No-browser / headless:** Unattended control-plane use injects `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET` (or `ALIBABA_CLOUD_*`). Interactive OAuth without a local browser uses `bl auth login --oauth --no-browser`, then paste the full callback URL from another device. Details: [`assets/setup.md` → Headless / no-browser authentication](assets/setup.md#headless--no-browser-authentication).
 
+**Authentication checks:** `bl auth status` reports local credential configuration, sources, and OAuth session status. It is not server-side validation of credential validity or business permissions. Verify only the specific business operation authorized by the user; a successful query does not establish permissions for other operations.
+
+**Model smoke tests:** `bl text chat` sends a real inference request and consumes quota or may incur charges. Do not describe it as a read-only authentication check. Run it only when a model call is within the user's authorization, and do not infer negligible cost from a short prompt.
+
 ```bash
-bl auth status                                      # check current auth
+bl auth status                                      # inspect local auth configuration; not server-side validation
 bl auth login --oauth                               # recommended
 bl auth login --oauth --console-site international  # example: international OAuth
 bl auth login --oauth --no-browser                  # cross-device OAuth (paste callback URL)
 bl auth login --open-api                            # OpenAPI AK/SK browser guide
 bl auth login --open-api --no-browser               # print guide URL + paste command only
-bl text chat --message "Write a poem about spring"  # explicit text-model smoke test
+bl text chat --message "Write a poem about spring"  # real inference; consumes quota or may incur charges
 ```
 
 ## Color output
