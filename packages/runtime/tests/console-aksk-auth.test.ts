@@ -147,7 +147,7 @@ test("missing pre-release Console routing never reuses an online token or interr
       expect.objectContaining({ code: "PRE_CONSOLE_UNAVAILABLE" }),
     );
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls[0]?.[0]).toBe("https://dashscope.aliyuncs.com/fixture/model");
+    expect(fetch.mock.calls[0]?.[0]).toBe("https://pre-dashscope.aliyuncs.com/fixture/model");
     expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(
       "Bearer fixture-model-key",
     );

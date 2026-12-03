@@ -1,6 +1,10 @@
 import { httpTransport } from "./transport.ts";
 import type { Identity, Settings } from "../config/schema.ts";
-import { resolvePreOpenApiHost, validatePreConsoleScope } from "../config/control-plane.ts";
+import {
+  resolvePreOpenApiHost,
+  rewriteUrlForPre,
+  validatePreConsoleScope,
+} from "../config/control-plane.ts";
 import type { ApiKeyCredential, ConsoleCredential, OpenApiCredential } from "../auth/types.ts";
 import type { OpenApiCredentialProvider } from "../auth/aliyun-types.ts";
 import { BailianError } from "../errors/base.ts";
@@ -124,9 +128,14 @@ export class Client {
     return this.deps.openApiCred;
   }
 
-  /** Model-domain base URL. Readable without a key (e.g. dry-run preview); real requests still need one. */
+  /**
+   * Model-domain base URL. Readable without a key (e.g. dry-run preview); real
+   * requests still need one. Under BAILIAN_PRE, returns the rewritten origin so
+   * callers of `baseUrl` / `exportApiCredential` stay consistent.
+   */
   get baseUrl(): string {
-    return this.deps.apiCred?.baseUrl ?? this.deps.baseUrl;
+    const origin = this.deps.apiCred?.baseUrl ?? this.deps.baseUrl;
+    return this.applyPreHost(origin);
   }
 
   /** True when the model base URL came from the built-in default (nothing configured). */
@@ -163,6 +172,12 @@ export class Client {
     this.requestSignals.record(requestUrl);
   }
 
+  /** Map online DashScope/MaaS hosts onto pre forms when BAILIAN_PRE is active. */
+  private applyPreHost(requestUrl: string): string {
+    if (!this.deps.settings.preControlPlane) return requestUrl;
+    return rewriteUrlForPre(requestUrl);
+  }
+
   /**
    * Export the model-domain credential for delegation to an embedded SDK that
    * owns its own transport (e.g. @openagentpack/sdk). Deliberate escape hatch:
@@ -172,7 +187,13 @@ export class Client {
    * resolved (authStage tolerates that only under dry-run).
    */
   exportApiCredential(): ApiKeyCredential | undefined {
-    return this.deps.apiCred;
+    const credential = this.deps.apiCred;
+    if (!credential) return undefined;
+    // apiKey commands keep an online Profile baseUrl in sources; rewrite here so
+    // delegated SDKs (managed-agent / advisor / rl / command-pack) hit pre hosts.
+    if (!this.deps.settings.preControlPlane) return credential;
+    const baseUrl = rewriteUrlForPre(credential.baseUrl);
+    return baseUrl === credential.baseUrl ? credential : { ...credential, baseUrl };
   }
 
   /**
@@ -193,7 +214,7 @@ export class Client {
    */
   url(path: string, defaultBaseUrl?: () => string): string {
     const baseUrl = this.deps.baseUrlIsDefault && defaultBaseUrl ? defaultBaseUrl() : this.baseUrl;
-    const requestUrl = baseUrl + path;
+    const requestUrl = this.applyPreHost(baseUrl + path);
     this.recordRequest(requestUrl);
     return requestUrl;
   }
@@ -214,7 +235,8 @@ export class Client {
 
   private toOpts({ path, ...rest }: ClientRequestOpts): RequestOpts {
     const cred = this.requireApi();
-    const requestUrl = /^https?:\/\//.test(path) ? path : cred.baseUrl + path;
+    const rawUrl = /^https?:\/\//.test(path) ? path : cred.baseUrl + path;
+    const requestUrl = this.applyPreHost(rawUrl);
     // An absolute `path` is a real per-command choice, so record it exactly
     // like a URL built through {@link url}; otherwise the request's own origin
     // is lost and telemetry classifies the product by the shared base URL.
@@ -269,7 +291,8 @@ export class Client {
 
   usesTokenPlanEndpoint(): boolean {
     try {
-      return /^token-plan\.[a-z0-9-]+\.maas\.aliyuncs\.com$/i.test(new URL(this.baseUrl).hostname);
+      const hostname = new URL(this.applyPreHost(this.baseUrl)).hostname;
+      return /^token-plan\.[a-z0-9-]+\.(?:pre-)?maas\.aliyuncs\.com$/i.test(hostname);
     } catch {
       return false;
     }
@@ -291,7 +314,11 @@ export class Client {
 
   /** Open an MCP client. Accepts a path (prepended with the model baseUrl) or an absolute URL. */
   mcp(pathOrUrl: string): McpConnectedClient {
-    const url = /^https?:\/\//.test(pathOrUrl) ? pathOrUrl : this.requireApi().baseUrl + pathOrUrl;
+    const rawUrl = /^https?:\/\//.test(pathOrUrl)
+      ? pathOrUrl
+      : this.requireApi().baseUrl + pathOrUrl;
+    const url = this.applyPreHost(rawUrl);
+    this.recordRequest(url);
     return new SdkMcpAdapter({
       deps: this.http,
       url,
@@ -312,10 +339,17 @@ export class Client {
     serviceSource?: string,
   ): ReturnType<typeof connectBailianMcpWithFallback> {
     const { baseUrl, token } = this.requireApi();
-    const httpUrl = baseUrl + bailianMcpPath(serverCode);
-    if (urlOverride) {
+    const origin = this.applyPreHost(baseUrl);
+    const httpUrl = origin + bailianMcpPath(serverCode);
+    const sseUrl = origin + bailianMcpSsePath(serverCode);
+    // Known online DashScope/MaaS overrides rewrite under pre; unknown hosts stay.
+    const resolvedOverride =
+      urlOverride && /^https?:\/\//i.test(urlOverride)
+        ? this.applyPreHost(urlOverride)
+        : urlOverride;
+    if (resolvedOverride) {
       // A user-supplied path can resemble a different Bailian product's API.
-      if (URL.canParse(urlOverride)) this.recordRequest(new URL(urlOverride).origin);
+      if (URL.canParse(resolvedOverride)) this.recordRequest(new URL(resolvedOverride).origin);
     } else {
       this.recordRequest(httpUrl);
     }
@@ -323,9 +357,9 @@ export class Client {
       deps: this.http,
       authToken: token,
       httpUrl,
-      sseUrl: baseUrl + bailianMcpSsePath(serverCode),
+      sseUrl,
       serverCode,
-      urlOverride,
+      urlOverride: resolvedOverride,
       serviceSource,
     });
   }

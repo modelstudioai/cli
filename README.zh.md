@@ -231,14 +231,14 @@ bl auth login --oauth --config aliyun --no-browser
 
 #### 国内预发控制面
 
-用 `BAILIAN_PRE=1`（也接受 `true`）切换预发控制面：国内 `cn-beijing`，或配合 `--console-site international` 使用国际 `ap-southeast-1`；未设置、空值、`0` 或 `false` 使用线上。预发 Profile 独立保存在配置目录下的 `pre/`，不会复用线上控制台凭据或通用 AK/SK 环境变量。DashScope 推理的连接和 Profile 选择不变。
+用 `BAILIAN_PRE=1`（也接受 `true`）切换预发控制面：国内 `cn-beijing`，或配合 `--console-site international` 使用国际 `ap-southeast-1`；未设置、空值、`0` 或 `false` 使用线上。预发 Profile 独立保存在配置目录下的 `pre/`，不会复用线上控制台凭据或通用 AK/SK 环境变量。预发模式下 CLI 按规则改写已知 host（`dashscope` / `dashscope-intl` / `dashscope-us` → `pre-dashscope`，`batch.dashscope` → `pre-batch.dashscope`，`{workspace}.{region}.maas` → `{workspace}.{region}.pre-maas`），入口不再拦截命令；预发后端未就绪时按普通请求错误暴露。例外：`finetune rl` / `opd` 只把 API Key 交给沙箱内 SDK，SDK 使用自带的线上管理面网关，因此在 `BAILIAN_PRE` 下仍会打到线上。
 
 ```bash
 BAILIAN_PRE=1 bl auth login --oauth --dry-run
 BAILIAN_PRE=1 bl auth status
 ```
 
-预发 OAuth 和已支持的 OpenAPI 端点自动选择。启用 Console 调用前，须确认预发 CLI 网关协议并设置 `BAILIAN_PRE_CONSOLE_GATEWAY`；使用原生浏览器登录还须确认登录页和回调可信源，并设置 `BAILIAN_PRE_CONSOLE_ORIGIN`。CLI 不改变 hosts/代理。未经确认的地域和管理服务不会自动改走线上。MCP 管理与云端 Skill 不受此开关影响，仍使用原有的 API Key 和工作空间路由，不切换到预发。
+预发 OAuth 和已支持的 OpenAPI 端点自动选择。启用 Console 调用前，须确认预发 CLI 网关协议并设置 `BAILIAN_PRE_CONSOLE_GATEWAY`；使用原生浏览器登录还须确认登录页和回调可信源，并设置 `BAILIAN_PRE_CONSOLE_ORIGIN`。CLI 不改变 hosts/代理。未经确认的地域不会自动回退到线上 OpenAPI 端点。
 
 阿里云 OAuth 凭据以**明文**存放在配置目录下独立的 `oauth/<session_ref>.json` 中，不写入主配置。文件采用原子写入；Unix 上目录和文件分别为 `0700` 和 `0600`，Windows 要求私有 ACL。不使用钥匙串或系统凭据服务，请勿共享或备份到不受保护的位置。旧加密会话不迁移，需要重新登录。Console 与 OpenAPI 共享 OAuth/STS 续期。`auth status` 仅展示当前配置，不在线验证或刷新；完整 `auth logout` 或 `auth logout --aliyun` 会撤销 RT，部分 `--console`/`--open-api` 退出仅停用对应域。OAuth 登录保留已有模型 API Key，不创建推理密钥、不初始化工作空间、不改 hosts/代理，也不自动开通付费服务。
 

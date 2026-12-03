@@ -71,7 +71,6 @@ export interface CliOptions {
   commandPacks?: CommandPackPolicy;
   /** Resolve pre-release routing once per invocation; omitted by hosts without a control-plane switch. */
   preControlPlane?: () => PreControlPlane | undefined;
-  validatePreControlPlaneCommand?: (path: string) => void;
 }
 
 export interface Cli {
@@ -514,11 +513,6 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
           });
           resolution = resolve(argv, registry, localize);
           if (controlPlaneError && !isPresentationOnly(resolution)) throw controlPlaneError;
-          if (preControlPlane && resolution.kind === "run") {
-            opts.validatePreControlPlaneCommand?.(
-              (registry.commandPath(resolution.command) ?? resolution.path).join(" "),
-            );
-          }
           if (usesModelConfig(resolution, registry)) sourcePlane = undefined;
         }
 
