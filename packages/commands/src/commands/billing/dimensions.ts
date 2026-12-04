@@ -52,14 +52,21 @@ export default defineCommand({
   async run(ctx) {
     const { settings, flags } = ctx;
     const dimensionCode = mapBillingDimension(flags.dimension);
+    // Align with bailian-costing-balance filter-panel listBillingDimensionValues:
+    // default FEE_TYPE=billing linkage, zeroFilter=false (show all candidates),
+    // and never include the same code as dimensionCode.
     const query = resolveBillingQuery({
       flags: flags as DimensionsFlags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
+      defaults: [{ code: "FEE_TYPE", values: ["billing"], selectType: "IN" }],
     });
     const regionId = resolveModelStudioRegionId({
       baseUrl: ctx.client.baseUrl,
       regionOverride: query.regionOverride,
     });
+    const linkedDimensions = (query.filter?.dimensions ?? []).filter(
+      (dimension) => dimension.code !== dimensionCode,
+    );
 
     const body: Record<string, unknown> = {
       locale: query.locale,
@@ -67,9 +74,10 @@ export default defineCommand({
       dimensionCode,
       granularity: query.granularity,
       timePeriod: query.timePeriod,
-      zeroFilter: true,
+      // Frontend: "维度候选值不过滤 0 金额，展示全部候选项"
+      zeroFilter: false,
     };
-    if (query.filter) body.filter = query.filter;
+    if (linkedDimensions.length > 0) body.filter = { dimensions: linkedDimensions };
 
     if (settings.dryRun) {
       const path = billingActionPath("ListBillingDimensionValues");

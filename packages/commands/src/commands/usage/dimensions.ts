@@ -90,10 +90,19 @@ export default defineCommand({
   async run(ctx) {
     const { settings, flags } = ctx;
     const dimensionCode = mapUsageDimension(flags.dimension);
+    // Align with bailian-costing-balance ListModelUsageDimensionValues:
+    // INFERENCE_TYPE / API_KEY_ID omit filter; other dims may link via INFERENCE_TYPE;
+    // filter must never include the same code as dimensionCode ("cannot filter itself").
+    const skipDefaultInferenceType =
+      dimensionCode === "INFERENCE_TYPE" || dimensionCode === "API_KEY_ID";
     const query = resolveUsageQuery({
       flags: flags as DimensionsFlags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
+      skipDefaultInferenceType,
     });
+    const linkedDimensions = (query.filter?.dimensions ?? []).filter(
+      (dimension) => dimension.code !== dimensionCode,
+    );
 
     const body: Record<string, unknown> = {
       locale: query.locale,
@@ -102,7 +111,7 @@ export default defineCommand({
       timePeriod: query.timePeriod,
       zeroFilter: true,
     };
-    if (query.filter) body.filter = query.filter;
+    if (linkedDimensions.length > 0) body.filter = { dimensions: linkedDimensions };
 
     if (settings.dryRun) {
       const prepared = prepareModelStudioRequest({
