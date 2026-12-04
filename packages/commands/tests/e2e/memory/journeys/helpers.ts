@@ -3,7 +3,12 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect } from "vite-plus/test";
-import type { MemoryLibrary, MemoryLibraryList, MemoryRule } from "bailian-cli-core";
+import {
+  ExitCode,
+  type MemoryLibrary,
+  type MemoryLibraryList,
+  type MemoryRule,
+} from "bailian-cli-core";
 import { makeE2eOutputDir, parseStdoutJson, runCommandE2e } from "../../helpers.ts";
 import {
   MEMORY_DELETE_ROUTES,
@@ -18,6 +23,7 @@ import type {
 } from "../shared.ts";
 
 const routes = {
+  "memory sync": "memorySync",
   ...MEMORY_DELETE_ROUTES,
   ...MEMORY_PROFILE_DELETE_ROUTES,
   ...MEMORY_MANAGEMENT_ROUTES,
@@ -118,7 +124,7 @@ export class MemoryJourney {
     );
   }
 
-  async command<Value>(label: string, args: string[], allowMissing = false): Promise<Value> {
+  private async runCli(label: string, args: string[]) {
     const started = Date.now();
     const result = await runCommandE2e(routes, [
       "memory",
@@ -132,6 +138,11 @@ export class MemoryJourney {
     ]);
     this.steps.push({ label, durationMs: Date.now() - started, result });
     this.flush();
+    return result;
+  }
+
+  async command<Value>(label: string, args: string[], allowMissing = false): Promise<Value> {
+    const result = await this.runCli(label, args);
     if (result.exitCode !== 0) {
       try {
         const failure = JSON.parse(result.stderr.trim().split("\n").at(-1)!).error;
@@ -312,6 +323,44 @@ export class MemoryJourney {
     return result.events!;
   }
 
+  async syncDirectory(directory: string, extract: boolean, dryRun: boolean) {
+    if (!dryRun) this.writeUsers.add(this.userId);
+    type Receipt = {
+      summary: { planned_adds: number; attempted_adds: number };
+      items: Array<{ event_id?: string; status?: string }>;
+    };
+    const response = await this.runCli(dryRun ? "preview sync" : "sync", [
+      "sync",
+      ...this.ruleArgs(),
+      "--dir",
+      directory,
+      "--extract",
+      String(extract),
+      "--user-id",
+      this.userId,
+      ...(dryRun ? ["--dry-run"] : []),
+    ]);
+    const receipt = response.stdout.trim() ? parseStdoutJson<Receipt>(response.stdout) : undefined;
+    for (const item of receipt?.items ?? []) {
+      if (!item.event_id) continue;
+      this.events.add(item.event_id);
+      if (item.status === "unconfirmed") this.pending.add(item.event_id);
+    }
+    this.flush();
+    if (response.exitCode === ExitCode.TIMEOUT && receipt && this.pending.size) {
+      // Observe the accepted event without replaying a write or deleting its inputs.
+      for (const id of this.pending) {
+        const events = await this.settle(id);
+        expect(events.every((event) => event.status !== "FAILED")).toBe(true);
+      }
+      expect(receipt.summary.attempted_adds).toBe(receipt.summary.planned_adds);
+    } else {
+      expect(response.exitCode, response.stderr).toBe(0);
+    }
+    if (!receipt) throw new Error("Missing memory sync receipt");
+    return receipt;
+  }
+
   async add(
     text: string,
     options: {
@@ -432,6 +481,8 @@ export class MemoryJourney {
         failed(error);
       }
     }
+    if (this.pending.size)
+      throw new Error(`Cleanup deferred until accepted memory events finish: ${this.outputDir}`);
     for (const nodeId of this.nodes) {
       if (this.deleted.has(nodeId)) continue;
       try {

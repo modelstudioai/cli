@@ -2,7 +2,7 @@
 
 [文档首页](README.md) · [命令完整用法指南](memory-cli-guide.md) · [完整参数参考](../../skills/bailian-memory/reference/memory.md)
 
-范围：当前工作区源码，共 **24 个公开命令**。版本与发布状态见[文档首页](README.md)。所有命令使用 API Key，均需要解析出 Workspace ID。
+范围：当前工作区源码，共 **25 个公开命令**。版本与发布状态见[文档首页](README.md)。所有命令使用 API Key，均需要解析出 Workspace ID。
 
 ## 命令与 API 映射
 
@@ -11,6 +11,7 @@
 | 能力         | 命令                       | 必填业务参数                             | HTTP API                                        | 结果与关键语义                                     |
 | ------------ | -------------------------- | ---------------------------------------- | ----------------------------------------------- | -------------------------------------------------- |
 | 写入 / 抽取  | `bl memory add`            | `--user-id`，`--messages` 或 `--content` | POST `/add-async`                               | 提交事件并默认轮询；一次抽取可能增、改、删多条节点 |
+| 本地同步     | `bl memory sync`           | 三选一的本地来源、`--user-id`            | POST `/add-async`，GET `/events/{event_id}`     | 预览展示计划，每次显式同步全量写入                 |
 | 语义检索     | `bl memory search`         | `--user-id`，`--query` 或 `--messages`   | POST `/memory_nodes/search`                     | 返回 `memory_nodes`，默认仅搜索 observation        |
 | 分页列举     | `bl memory list`           | `--user-id`                              | GET `/memory_nodes`                             | 返回 `memory_nodes` / `total`，默认仅默认规则      |
 | 节点详情     | `bl memory node show`      | `--node-id`                              | GET `/memory_nodes/{node_id}`                   | 返回 `memory_node`，查看类型、状态、内容、元数据   |

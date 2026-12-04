@@ -80,12 +80,41 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  memory-sync:
+    name: memory sync on ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vp test packages/commands/tests/memory-sync.test.ts packages/commands/tests/e2e/memory/memory-sync.e2e.test.ts
+
+      - name: Preview a UNC path in PowerShell
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:RUNNER_TEMP 'memory sync 输入.txt'
+          Set-Content -LiteralPath $source -Value '长期偏好' -Encoding utf8BOM
+          $drive = [IO.Path]::GetPathRoot($source)
+          $unc = '\\localhost\' + $drive[0] + '$\' + $source.Substring($drive.Length)
+          $json = pnpm exec tsx packages/cli/src/main.ts memory sync --file $unc --user-id test --workspace-id ws_test --extract false --dry-run --output json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $preview = $json | ConvertFrom-Json
+          if ($preview.summary.planned_adds -ne 1 -or $preview.items[0].request.custom_content.Trim() -ne '长期偏好') { throw 'Incorrect UNC preview' }
+
   # Keep the existing required-check identity. Upstream failure/skip/cancellation
   # must produce a failing check, rather than silently skipping the gate.
   check:
     name: lint + typecheck + test
     if: ${{ always() }}
-    needs: [quality, test]
+    needs: [quality, test, memory-sync]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -110,6 +139,10 @@ jobs:
       # list --filesOnly discovers the full inventory, independently of sharding.
       - name: Discover complete test inventory
         run: pnpm exec vp test list --filesOnly --json=.ci-test-inventory.json
+
+      - name: Verify native memory sync tests
+        if: ${{ always() && needs.memory-sync.result != 'success' }}
+        run: exit 1
 
       - name: Verify complete shard coverage
         if: ${{ always() }}

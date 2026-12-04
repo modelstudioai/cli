@@ -4,8 +4,8 @@ Memory CLI 用于写入和检索长期记忆、维护记忆节点、管理画像
 
 - [Memory CLI 命令参考](cli-reference.zh.md)：按命令查看语法、参数和示例。
 - [命令完整用法指南](memory-cli-guide.md)：核心概念、通用约定、典型工作流、应用资源管理、命令速查和排障。
-- 分领域手册：[写入与抽取](add.md) · [检索](search.md) · [节点管理](node.md) · [画像模板与用户画像](profile.md) · [Skill导出](skill.md)。
-- [能力矩阵](cli-matrix.md)：24 个命令、适用对象、参数范围、API 映射及使用边界。
+- 分领域手册：[写入与抽取](add.md) · [本地同步](cli-reference.zh.md#bl-memory-sync) · [检索](search.md) · [节点管理](node.md) · [画像模板与用户画像](profile.md) · [Skill导出](skill.md)。
+- [能力矩阵](cli-matrix.md)：25 个命令、适用对象、参数范围、API 映射及使用边界。
 - [个人长期记忆 Skill](../../skills/bailian-memory/SKILL.md)：在本地 Agent 中启用生活与工作记忆，含首次配置和基础画像。
 - [完整参数参考](../../skills/bailian-memory/reference/memory.md)：根据命令元数据自动生成。
 

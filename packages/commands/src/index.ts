@@ -64,6 +64,7 @@ export { default as memoryRuleUpdate } from "./commands/memory/rule-update.ts";
 export { default as memoryRuleDelete } from "./commands/memory/rule-delete.ts";
 export { default as memoryEntityList } from "./commands/memory/entity-list.ts";
 export { default as memoryEntityGet } from "./commands/memory/entity-get.ts";
+export { default as memorySync, memorySyncForPlatform } from "./commands/memory/sync.ts";
 export { default as memoryAdd } from "./commands/memory/add.ts";
 export { default as memorySearch } from "./commands/memory/search.ts";
 export { default as memoryList } from "./commands/memory/list.ts";

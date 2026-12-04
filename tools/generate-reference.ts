@@ -29,6 +29,7 @@ import {
   type FlagsDef,
   type LocalizedText,
 } from "../packages/core/src/index.ts";
+import { memorySyncForPlatform } from "../packages/commands/src/index.ts";
 import { commands } from "../packages/cli/src/commands.ts";
 import { confirmationFlagDefs } from "../packages/runtime/src/confirm.ts";
 import { writeKnowledgeReferences } from "./generate-knowledge-reference.ts";
@@ -379,7 +380,10 @@ function writeSkillReference(
 }
 
 export function writeReference(skillsDirectory: string = SKILLS_DIR): void {
-  const entries = Object.entries(commands).sort(([a], [b]) => a.localeCompare(b));
+  const entries = Object.entries({
+    ...commands,
+    "memory sync": memorySyncForPlatform("darwin"),
+  }).sort(([a], [b]) => a.localeCompare(b));
   const groups = groupByTopLevel(entries);
 
   // skillName → (group → entries)

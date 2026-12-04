@@ -1,6 +1,6 @@
 # `bl memory` 命令完整用法指南
 
-`bl memory` 用于写入和检索长期记忆、维护记忆节点、管理画像模板并读取用户画像，以及导出Skill记忆。本指南覆盖当前源码的全部 **24个公开命令**，按“总览＋分领域手册”组织；详细参数与示例见各手册。
+`bl memory` 用于写入和检索长期记忆、维护记忆节点、管理画像模板并读取用户画像，以及导出Skill记忆。本指南覆盖当前源码的全部 **25个公开命令**，按“总览＋分领域手册”组织；详细参数与示例见各手册。
 
 ## 目录
 
@@ -177,21 +177,22 @@ text为不含frontmatter的正文；JSON保留技能元数据。导出不会安�
 
 ## 命令速查与分领域手册
 
-| 命令                       | 功能                      | 完整参数、约束、输出与示例                      |
-| -------------------------- | ------------------------- | ----------------------------------------------- |
-| `bl memory add`            | 内容直存 / 消息与画像抽取 | [写入](add.md#bl-memory-add)                    |
-| `bl memory search`         | 语义召回                  | [检索](search.md#bl-memory-search)              |
-| `bl memory list`           | 分页列举节点              | [节点列表](node.md#bl-memory-list)              |
-| `bl memory node show`      | 节点详情                  | [节点详情](node.md#bl-memory-node-show)         |
-| `bl memory update`         | 更新节点正文与元数据      | [节点更新](node.md#bl-memory-update)            |
-| `bl memory delete`         | 删除单个节点              | [节点删除](node.md#bl-memory-delete)            |
-| `bl memory profile create` | 创建画像模板              | [创建模板](profile.md#bl-memory-profile-create) |
-| `bl memory profile list`   | 分页列举模板              | [模板列表](profile.md#bl-memory-profile-list)   |
-| `bl memory profile show`   | 查看模板属性定义          | [模板详情](profile.md#bl-memory-profile-show)   |
-| `bl memory profile update` | 更新模板属性和抽取配置    | [模板更新](profile.md#bl-memory-profile-update) |
-| `bl memory profile delete` | 删除共享模板              | [模板删除](profile.md#bl-memory-profile-delete) |
-| `bl memory profile get`    | 读取用户画像              | [读取画像](profile.md#bl-memory-profile-get)    |
-| `bl memory skill export`   | 导出技能记忆              | [Skill导出](skill.md#bl-memory-skill-export)    |
+| 命令                       | 功能                         | 完整参数、约束、输出与示例                      |
+| -------------------------- | ---------------------------- | ----------------------------------------------- |
+| `bl memory sync`           | 从本地记忆归档预览并全量同步 | [本地同步](cli-reference.zh.md#bl-memory-sync)  |
+| `bl memory add`            | 内容直存 / 消息与画像抽取    | [写入](add.md#bl-memory-add)                    |
+| `bl memory search`         | 语义召回                     | [检索](search.md#bl-memory-search)              |
+| `bl memory list`           | 分页列举节点                 | [节点列表](node.md#bl-memory-list)              |
+| `bl memory node show`      | 节点详情                     | [节点详情](node.md#bl-memory-node-show)         |
+| `bl memory update`         | 更新节点正文与元数据         | [节点更新](node.md#bl-memory-update)            |
+| `bl memory delete`         | 删除单个节点                 | [节点删除](node.md#bl-memory-delete)            |
+| `bl memory profile create` | 创建画像模板                 | [创建模板](profile.md#bl-memory-profile-create) |
+| `bl memory profile list`   | 分页列举模板                 | [模板列表](profile.md#bl-memory-profile-list)   |
+| `bl memory profile show`   | 查看模板属性定义             | [模板详情](profile.md#bl-memory-profile-show)   |
+| `bl memory profile update` | 更新模板属性和抽取配置       | [模板更新](profile.md#bl-memory-profile-update) |
+| `bl memory profile delete` | 删除共享模板                 | [模板删除](profile.md#bl-memory-profile-delete) |
+| `bl memory profile get`    | 读取用户画像                 | [读取画像](profile.md#bl-memory-profile-get)    |
+| `bl memory skill export`   | 导出技能记忆                 | [Skill导出](skill.md#bl-memory-skill-export)    |
 
 这些路径属于 `bl memory`，不套用Knowledge文档中的kscli路径。详细API映射见[能力矩阵](cli-matrix.md)，由元数据生成的英文参数参考见[命令reference](../../skills/bailian-memory/reference/memory.md)。
 

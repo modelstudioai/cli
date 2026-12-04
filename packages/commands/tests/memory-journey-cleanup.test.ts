@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vite-plus/test";
+import * as cli from "./e2e/helpers.ts";
 import { MemoryJourney } from "./e2e/memory/journeys/helpers.ts";
 
 test("cleanup deletes known event nodes even while list is empty", async () => {
@@ -41,4 +42,42 @@ test("management cleanup verifies console removal with a library list lookup", a
   expect(command.mock.calls.slice(1)).toEqual([
     ["verify console library cleanup", ["library", "list", "--keyword", library.name]],
   ]);
+});
+
+test("sync evaluation waits for an accepted event after a CLI timeout before cleanup", async () => {
+  const fixture = new MemoryJourney("sync-timeout-unit");
+  const result = {
+    summary: { planned_adds: 1, attempted_adds: 1 },
+    items: [{ event_id: "accepted", status: "unconfirmed" }],
+  };
+  const run = vi.spyOn(cli, "runCommandE2e").mockResolvedValue({
+    exitCode: 5,
+    stdout: JSON.stringify(result),
+    stderr: "timed out",
+  });
+  const read = vi.fn().mockResolvedValue(
+    Response.json({
+      events: [{ status: "SUCCEEDED", result: [{ event: "ADD", memory_node_id: "late-node" }] }],
+    }),
+  );
+  vi.stubEnv("BAILIAN_WORKSPACE_ID", "offline");
+  vi.stubGlobal("fetch", read);
+  try {
+    expect(await fixture.syncDirectory("archive", true, false)).toEqual(result);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(read.mock.calls[0][0]).toMatch(/events\/accepted$/);
+    expect(fixture.nodes.has("late-node")).toBe(true);
+    const command = vi.spyOn(fixture, "command").mockResolvedValue({});
+    vi.spyOn(fixture, "list").mockResolvedValue([]);
+    await fixture.cleanup();
+    expect(command).toHaveBeenCalledWith(
+      "delete",
+      ["delete", "--node-id", "late-node", "--yes"],
+      true,
+    );
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    run.mockRestore();
+  }
 });

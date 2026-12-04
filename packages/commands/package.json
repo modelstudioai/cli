@@ -46,6 +46,8 @@
     "bailian-cli-runtime": "workspace:*",
     "boxen": "catalog:",
     "chalk": "catalog:",
+    "json5": "catalog:",
+    "marked": "catalog:",
     "smol-toml": "catalog:",
     "yaml": "catalog:"
   },

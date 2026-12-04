@@ -34,13 +34,14 @@ Use this index for the skill-scoped quick index and global flags.
 | `bl memory rule update`    | API Key        | Update an extraction rule                                     | [memory.md](memory.md) |
 | `bl memory search`         | API Key        | Search memory nodes by query or messages                      | [memory.md](memory.md) |
 | `bl memory skill export`   | API Key        | Export a skill memory node                                    | [memory.md](memory.md) |
+| `bl memory sync`           | API Key        | Sync local memory files to a memory library                   | [memory.md](memory.md) |
 | `bl memory update`         | API Key        | Update a memory node content                                  | [memory.md](memory.md) |
 
 ## By group
 
-| Group    | Commands                                                                                                                                                                                                                                                                                                                                            | Reference              |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `memory` | `add`, `delete`, `entity get`, `entity list`, `library create`, `library get`, `library list`, `library update`, `list`, `node show`, `profile create`, `profile delete`, `profile get`, `profile list`, `profile show`, `profile update`, `rule create`, `rule delete`, `rule get`, `rule list`, `rule update`, `search`, `skill export`, `update` | [memory.md](memory.md) |
+| Group    | Commands                                                                                                                                                                                                                                                                                                                                                    | Reference              |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `memory` | `add`, `delete`, `entity get`, `entity list`, `library create`, `library get`, `library list`, `library update`, `list`, `node show`, `profile create`, `profile delete`, `profile get`, `profile list`, `profile show`, `profile update`, `rule create`, `rule delete`, `rule get`, `rule list`, `rule update`, `search`, `skill export`, `sync`, `update` | [memory.md](memory.md) |
 
 ## Global flags
 

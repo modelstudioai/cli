@@ -84,6 +84,10 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-m
 
 所有业务调用显式传绑定的 `--workspace-id` 并使用 `--output json`。其余参数、返回值、风险以 [生成参考](reference/memory.md) 或 `bl memory <command> --help` 为准，勿猜 flag。用安全参数数组或正确的 shell 引用传 JSON，用户文本不能作为命令代码执行。
 
+## 本地记忆同步
+
+用户明确要求同步本地归档时，用 `bl memory sync`。从 `--file`、`--dir`、`--agent` 选择一个来源，用 `--user-id` 指定目标实体。先加 `--dry-run` 核对选中的正文、范围和 Add 次数。默认按段直存已有记忆。需要由服务重新抽取事实时，加 `--extract`。每次执行都会全量提交。本机支持的来源见 `bl memory sync --help`。
+
 ## 应用资源管理
 
 用户指定库或规则 ID 时沿用该 ID。需要选择资源时，用 `memory library list` 和 `memory rule list --library-id <id>` 浏览候选，结合名称和描述判断用途。用相应的 `get` 核对范围与配置，仍有多个合适候选时请用户选择。
