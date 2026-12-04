@@ -236,6 +236,18 @@ export { default as finetuneCompressWatch } from "./commands/finetune/compress-w
 export { default as finetuneCompressLogs } from "./commands/finetune/compress-logs.ts";
 export { default as finetuneCompressCancel } from "./commands/finetune/compress-cancel.ts";
 export { default as finetuneCompressDelete } from "./commands/finetune/compress-delete.ts";
+export { default as finetuneMtuSpecs } from "./commands/finetune/mtu-specs.ts";
+export { default as finetuneMtuInstancesList } from "./commands/finetune/mtu-instances-list.ts";
+export { default as finetuneMtuInstancesGet } from "./commands/finetune/mtu-instances-get.ts";
+export { default as finetuneMtuInstancesPurchase } from "./commands/finetune/mtu-instances-purchase.ts";
+export { default as finetuneMtuInstancesScale } from "./commands/finetune/mtu-instances-scale.ts";
+export { default as finetuneMtuInstancesRenew } from "./commands/finetune/mtu-instances-renew.ts";
+export { default as finetuneMtuInstancesUnsubscribe } from "./commands/finetune/mtu-instances-unsubscribe.ts";
+export {
+  finetuneMtuUsageRecords,
+  finetuneMtuUsageTotal,
+  finetuneMtuUsageSummary,
+} from "./commands/finetune/mtu-usage.ts";
 export { default as finetuneRlAuthorize } from "./commands/finetune/rl-authorize.ts";
 export { default as finetuneRlRun } from "./commands/finetune/rl-run.ts";
 export { default as finetuneRlGet } from "./commands/finetune/rl-get.ts";
