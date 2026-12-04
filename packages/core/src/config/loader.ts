@@ -20,6 +20,7 @@ import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import type { SourceFlags } from "../types/command.ts";
 import { validateTimeout } from "./validation.ts";
+import { parseTelemetryAccount } from "./telemetry-account.ts";
 
 const CONFIG_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const ACTIVE_CONFIG_KEY = "active_config";
@@ -147,34 +148,49 @@ export async function writeConfigFile(
 export async function mutateConfigFile(
   update: (current: ConfigFile) => ConfigFile | undefined,
   configName?: string,
-  options: { activate?: boolean; path?: string; tolerateInvalidOAuth?: boolean } = {},
+  options: {
+    activate?: boolean;
+    path?: string;
+    tolerateInvalidOAuth?: boolean;
+    lockTimeoutMs?: number;
+  } = {},
 ): Promise<boolean> {
   const path = options.path ?? getConfigPath();
   if (configName === CONTROL_ENVIRONMENT_KEY) normalizeConfigName(configName);
   await ensureConfigDir(dirname(path));
-  return withFileLock(`${path}.lock`, async () => {
-    const raw = readRawConfigObject(path);
-    const next = update(
-      parseConfigFile(readRawConfigBlock(raw, configName), {
-        tolerateInvalidOAuth: options.tolerateInvalidOAuth,
-      }),
-    );
-    if (next === undefined) return false;
-    if (Object.hasOwn(next, CONTROL_ENVIRONMENT_KEY)) {
-      throw new BailianError(
-        "control_environment is reserved config metadata. / control_environment 是保留的配置元数据。",
-        ExitCode.USAGE,
+  return withFileLock(
+    `${path}.lock`,
+    async () => {
+      const raw = readRawConfigObject(path);
+      const updated = update(
+        parseConfigFile(readRawConfigBlock(raw, configName), {
+          tolerateInvalidOAuth: options.tolerateInvalidOAuth,
+        }),
       );
-    }
-    if (configName) raw[configName] = next;
-    else {
-      for (const key of CONFIG_FILE_KEYS) delete raw[key];
-      Object.assign(raw, next);
-    }
-    if (options.activate) raw[ACTIVE_CONFIG_KEY] = configName ?? "default";
-    writeRawConfigObject(raw, path);
-    return true;
-  });
+      if (updated === undefined) return false;
+      const next = { ...updated };
+      if (next._telemetry_account && !parseTelemetryAccount(next._telemetry_account, next))
+        delete next._telemetry_account;
+      if (Object.hasOwn(next, CONTROL_ENVIRONMENT_KEY)) {
+        throw new BailianError(
+          "control_environment is reserved config metadata. / control_environment 是保留的配置元数据。",
+          ExitCode.USAGE,
+        );
+      }
+      if (configName) raw[configName] = next;
+      else {
+        for (const key of CONFIG_FILE_KEYS) delete raw[key];
+        // The parser migrates this legacy scalar to access_token. Leaving the
+        // old key behind would restore the credential after signing out.
+        if (typeof raw.accessToken === "string") delete raw.accessToken;
+        Object.assign(raw, next);
+      }
+      if (options.activate) raw[ACTIVE_CONFIG_KEY] = configName ?? "default";
+      writeRawConfigObject(raw, path);
+      return true;
+    },
+    options.lockTimeoutMs,
+  );
 }
 
 function writeRawConfigObject(raw: Record<string, unknown>, path: string): void {
