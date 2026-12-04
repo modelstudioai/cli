@@ -42,16 +42,17 @@ export default {
 
     const providers = (config.model_providers ?? {}) as Record<string, unknown>;
     const existing = (providers[PROVIDER_KEY] ?? {}) as Record<string, unknown>;
-    providers[PROVIDER_KEY] = {
+    const provider: Record<string, unknown> = {
       ...existing,
       name: PROVIDER_KEY,
       base_url: baseUrl,
-      // env_key is the official-doc credential mechanism: Codex resolves the
-      // key from the OPENAI_API_KEY env var, falling back to auth.json below.
-      env_key: "OPENAI_API_KEY",
       wire_api: wireApi,
       requires_openai_auth: true,
     };
+    // Codex treats env_key as mandatory and does not fall back to auth.json when
+    // it is present, so remove stale values written by older versions.
+    delete provider.env_key;
+    providers[PROVIDER_KEY] = provider;
     config.model_providers = providers;
 
     writeTextAtomic(configPath, stringifyToml(config) + "\n");

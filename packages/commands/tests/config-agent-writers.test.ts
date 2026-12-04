@@ -527,7 +527,7 @@ describe("config agent writers", () => {
     }
   });
 
-  test("codex 写入 config.toml 与 auth.json（官方 env_key 结构，合并保留）", () => {
+  test("codex 写入 config.toml 与 auth.json，并移除会阻断 auth.json 回退的 env_key", () => {
     // 预置 config.toml 无关顶层键与另一个 provider，验证非破坏性合并
     mkdirSync(join(home, ".codex"), { recursive: true });
     writeFileSync(
@@ -538,6 +538,9 @@ describe("config agent writers", () => {
         "[model_providers.other]",
         'name = "other"',
         'base_url = "https://other.example.com/v1"',
+        "",
+        "[model_providers.bailian-cli]",
+        'env_key = "OPENAI_API_KEY"',
         "",
       ].join("\n"),
     );
@@ -556,7 +559,7 @@ describe("config agent writers", () => {
     expect(toml).toContain('model = "qwen3-coder-plus"');
     expect(toml).toContain("[model_providers.bailian-cli]");
     expect(toml).toContain(`base_url = "${OAI_URL}"`);
-    expect(toml).toContain('env_key = "OPENAI_API_KEY"');
+    expect(toml).not.toContain('env_key = "OPENAI_API_KEY"');
     // 未传 --wire-api 时默认 responses（新版 Codex 已不支持 chat）
     expect(toml).toContain('wire_api = "responses"');
     expect(toml).toContain("requires_openai_auth = true");
