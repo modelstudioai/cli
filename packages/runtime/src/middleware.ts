@@ -38,10 +38,11 @@ import {
 import { maybeShowStatusBar } from "./output/status-bar.ts";
 import { createTranslator } from "./i18n.ts";
 import {
+  canSilentlyInstall,
   checkForUpdate,
-  getPendingUpdateNotification,
+  getPendingUpdatePlan,
   performAutoUpdate,
-  shouldAutoUpdate,
+  readPinnedVersion,
 } from "./utils/update-checker.ts";
 import { ConfirmationRequiredError, confirmationHint } from "./confirm.ts";
 import { runPreparedCommand } from "./preparation.ts";
@@ -427,36 +428,37 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
   await pending;
 
   const isUpdateCommand = ctx.path.length === 1 && ctx.path[0] === "update";
-  const newVersion = getPendingUpdateNotification();
-  if (newVersion && !isUpdateCommand) {
-    if (shouldAutoUpdate(newVersion, ctx.identity.version)) {
-      // 大版本差距且目标为稳定版,自动更新
-      await performAutoUpdate(
-        ctx.identity.version,
-        newVersion,
-        ctx.identity.npmPackage,
-        ctx.identity.clientName,
-        {
-          output: ctx.output,
-          binName: ctx.identity.binName,
-          ...(ctx.identity.commandInvocation ? { commandPrefix: formatCommand(ctx.identity) } : {}),
-        },
-      );
-    } else {
-      ctx.output.warning({
-        code: "UPDATE_AVAILABLE",
-        message: {
-          "en-US": `Update available: ${ctx.identity.version} → ${newVersion}. Run ${formatCommand(ctx.identity, "update")} to upgrade.`,
-          "zh-CN": `发现新版本：${ctx.identity.version} → ${newVersion}。运行 ${formatCommand(ctx.identity, "update")} 升级。`,
-        },
-        details: {
-          current_version: ctx.identity.version,
-          latest_version: newVersion,
-          upgrade_command: `${formatCommand(ctx.identity, "update")}`,
-        },
-      });
-    }
+  const plan = getPendingUpdatePlan();
+  if (plan.action === "none" || isUpdateCommand) return;
+  const silentAllowed =
+    canSilentlyInstall(process.env, process.stdout.isTTY === true) &&
+    readPinnedVersion() !== ctx.identity.version;
+  if (plan.action === "install" && silentAllowed) {
+    await performAutoUpdate(
+      ctx.identity.version,
+      plan.version,
+      ctx.identity.npmPackage,
+      ctx.identity.clientName,
+      {
+        output: ctx.output,
+        binName: ctx.identity.binName,
+        ...(ctx.identity.commandInvocation ? { commandPrefix: formatCommand(ctx.identity) } : {}),
+      },
+    );
+    return;
   }
+  ctx.output.warning({
+    code: "UPDATE_AVAILABLE",
+    message: {
+      "en-US": `Update available: ${ctx.identity.version} → ${plan.version}. Run ${formatCommand(ctx.identity, "update")} to upgrade.`,
+      "zh-CN": `发现新版本：${ctx.identity.version} → ${plan.version}。运行 ${formatCommand(ctx.identity, "update")} 升级。`,
+    },
+    details: {
+      current_version: ctx.identity.version,
+      latest_version: plan.version,
+      upgrade_command: `${formatCommand(ctx.identity, "update")}`,
+    },
+  });
 };
 
 /**

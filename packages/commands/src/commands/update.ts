@@ -1,6 +1,4 @@
-import { execSync, spawnSync } from "child_process";
-import { writeFileSync } from "fs";
-import { join } from "path";
+import { spawnSync } from "child_process";
 import {
   formatCommand,
   BailianError,
@@ -8,19 +6,24 @@ import {
   DEFAULT_INSTALL_SCRIPT_URL,
   defineCommand,
   ExitCode,
-  getConfigDir,
   getUpdateInstallMethod,
   type InstallMethod,
   type CommandOutput,
 } from "bailian-cli-core";
 
 import {
-  fetchLatestVersion,
+  clearPinnedVersion,
+  fetchLatestStableVersion,
   fetchBinaryChannelVersion,
+  isPrerelease,
   isValidUpdateTargetVersion,
   normalizeBinaryVersion,
   NPM_REGISTRY,
   performBinaryUpdate,
+  performNpmPackageUpdate,
+  recordInstalledVersion,
+  resolveStableInstallTarget,
+  writePinnedVersion,
 } from "bailian-cli-runtime";
 
 const SKILL_UPDATE_CMD = "bl skill update --all";
@@ -135,23 +138,17 @@ function updateAgentSkill(
   }
 }
 
-function writeUpdateState(version: string): void {
-  try {
-    const stateFile = join(getConfigDir(), "update-state.json");
-    writeFileSync(stateFile, JSON.stringify({ lastChecked: Date.now(), latestVersion: version }));
-  } catch {
-    /* ignore */
-  }
+function rememberRequestedPin(pinnedVersion: string | undefined): void {
+  if (pinnedVersion) writePinnedVersion(pinnedVersion);
+  else clearPinnedVersion();
 }
 
 async function resolveLatest(method: InstallMethod, npmPackage: string): Promise<string | null> {
   if (method === "binary") {
-    return (
-      (await fetchBinaryChannelVersion("latest", 5000)) ??
-      (await fetchLatestVersion(5000, npmPackage))
-    );
+    const channel = await fetchBinaryChannelVersion("latest", 5000);
+    if (channel && !isPrerelease(channel)) return channel;
   }
-  return fetchLatestVersion(5000, npmPackage);
+  return fetchLatestStableVersion(5000, npmPackage);
 }
 
 function binaryReinstallHint(): string {
@@ -233,20 +230,8 @@ export default defineCommand({
       return;
     }
 
-    const targetVersion = pinnedVersion ?? (await resolveLatest(method, npmPackage));
-    if (!targetVersion)
-      throw new BailianError(
-        ctx.localize({
-          "en-US": "Could not determine the latest version.",
-          "zh-CN": "无法确定最新版本。",
-        }),
-        ExitCode.GENERAL,
-        ctx.localize({
-          "en-US": "Check network access, or pass --to <version>.",
-          "zh-CN": "请检查网络连接，或传入 --to <version>。",
-        }),
-      );
-    if (targetVersion === currentVersion) {
+    const finishUpToDate = (version: string) => {
+      rememberRequestedPin(pinnedVersion);
       const message = ctx.localize(
         pinnedVersion
           ? {
@@ -264,25 +249,42 @@ export default defineCommand({
         {
           status: "up-to-date",
           current_version: currentVersion,
-          target_version: targetVersion,
+          target_version: version,
           install_method: method,
           ...(skillUpdate ? { skill_update: skillUpdate } : {}),
         },
         { text: message },
       );
-      return;
-    }
+    };
 
-    if (!pinnedVersion) info(`Latest version: ${targetVersion}`, `最新版本：${targetVersion}`);
-    let installedVersion: string | undefined;
     if (method === "binary") {
+      const targetVersion = pinnedVersion ?? (await resolveLatest(method, npmPackage));
+      if (!targetVersion)
+        throw new BailianError(
+          ctx.localize({
+            "en-US": "Could not determine the latest version.",
+            "zh-CN": "无法确定最新版本。",
+          }),
+          ExitCode.GENERAL,
+          ctx.localize({
+            "en-US": "Check network access, or pass --to <version>.",
+            "zh-CN": "请检查网络连接，或传入 --to <version>。",
+          }),
+        );
+      if (targetVersion === currentVersion) {
+        finishUpToDate(targetVersion);
+        return;
+      }
+      if (!pinnedVersion) info(`Latest version: ${targetVersion}`, `最新版本：${targetVersion}`);
       ctx.output.progress({
         "en-US": "Updating via binary channel...",
         "zh-CN": "正在通过二进制渠道更新...",
       });
+      let installedVersion: string;
       try {
         installedVersion = await performBinaryUpdate(targetVersion);
-        writeUpdateState(installedVersion);
+        rememberRequestedPin(pinnedVersion);
+        recordInstalledVersion(installedVersion);
       } catch (error) {
         const reinstall =
           error instanceof BailianError && error.hint
@@ -301,62 +303,162 @@ export default defineCommand({
           { cause: error },
         );
       }
-    } else {
-      const npmSpec = pinnedVersion ? `${npmPackage}@${pinnedVersion}` : `${npmPackage}@latest`;
-      // Detection queries the official registry; install must match, or a stale
-      // user-configured mirror silently reinstalls the current version.
-      const command = `npm install -g ${npmSpec} --registry=${NPM_REGISTRY}`;
-      ctx.output.progress({
-        "en-US": `Updating ${npmPackage} via npm...`,
-        "zh-CN": `正在通过 npm 更新 ${npmPackage}...`,
-      });
-      try {
-        const childOutput = runUpdateCommand(command, ctx.output);
-        if (childOutput?.length) ctx.output.info(childOutput.toString().trimEnd());
-        try {
-          const rawVersion = execSync(`${binName} --version 2>/dev/null`, {
-            encoding: "utf-8",
-          }).trim();
-          const parsedVersion = rawVersion.split(/\s+/).pop()!;
-          if (!isValidUpdateTargetVersion(parsedVersion))
-            throw new Error("Invalid installed version.");
-          installedVersion = parsedVersion;
-          writeUpdateState(installedVersion);
-        } catch {
-          /* Version lookup has always been best effort. */
-        }
-      } catch (error) {
+      const skillUpdate = updateAgentSkill(ctx.output, skillCommandPrefix);
+      ctx.output.result(
+        {
+          status: "updated",
+          current_version: currentVersion,
+          target_version: targetVersion,
+          version: installedVersion,
+          install_method: method,
+          skill_update: skillUpdate,
+        },
+        {
+          text: ctx.localize({
+            "en-US": `✓ Update complete: ${currentVersion} → ${installedVersion}`,
+            "zh-CN": `✓ 更新完成：${currentVersion} → ${installedVersion}`,
+          }),
+        },
+      );
+      return;
+    }
+
+    let targetVersion: string | null;
+    if (pinnedVersion) targetVersion = pinnedVersion;
+    else {
+      const resolved = await resolveStableInstallTarget(5000, npmPackage);
+      if (resolved.status === "none")
         throw new BailianError(
-          ctx.localize({ "en-US": "Automatic update failed.", "zh-CN": "自动更新失败。" }),
+          ctx.localize({
+            "en-US": "No stable release is published. A pre-release was not installed.",
+            "zh-CN": "没有已发布的正式版。未安装预发布版本。",
+          }),
           ExitCode.GENERAL,
           ctx.localize({
-            "en-US": `Please run manually:\n  ${command}`,
-            "zh-CN": `请手动运行：\n  ${command}`,
+            "en-US": "Pass --to <version> to install a specific release.",
+            "zh-CN": "请传入 --to <version> 安装指定版本。",
           }),
-          { cause: error },
         );
-      }
+      targetVersion = resolved.status === "stable" ? resolved.version : null;
     }
-    const skillUpdate = updateAgentSkill(ctx.output, skillCommandPrefix);
-    ctx.output.result(
-      {
-        status: "updated",
-        current_version: currentVersion,
-        target_version: targetVersion,
-        ...(installedVersion ? { version: installedVersion } : {}),
-        install_method: method,
-        skill_update: skillUpdate,
-      },
-      {
-        text: ctx.localize(
-          installedVersion
-            ? {
-                "en-US": `✓ Update complete: ${currentVersion} → ${installedVersion}`,
-                "zh-CN": `✓ 更新完成：${currentVersion} → ${installedVersion}`,
-              }
-            : { "en-US": "✓ Update complete.", "zh-CN": "✓ 更新完成。" },
-        ),
-      },
+    if (targetVersion && targetVersion === currentVersion) {
+      finishUpToDate(targetVersion);
+      return;
+    }
+    if (targetVersion && !pinnedVersion)
+      info(`Latest version: ${targetVersion}`, `最新版本：${targetVersion}`);
+    if (!targetVersion)
+      info(
+        "Could not resolve a stable release. Installing the latest tag.",
+        "未能确定正式版。将安装 latest 标签。",
+      );
+    ctx.output.progress({
+      "en-US": `Updating ${npmPackage} via npm...`,
+      "zh-CN": `正在通过 npm 更新 ${npmPackage}...`,
+    });
+    const outcome = await performNpmPackageUpdate({
+      npmPackage,
+      binName,
+      targetVersion,
+      currentVersion,
+      mode: "explicit",
+      pin: pinnedVersion ?? null,
+      runningEntry: process.argv[1],
+    });
+    const manual = `npm install -g ${npmPackage}@${targetVersion ?? "latest"} --registry=${NPM_REGISTRY}`;
+    if (
+      outcome.currentEntryUnchanged &&
+      (outcome.status === "updated" ||
+        outcome.status === "scheduled" ||
+        outcome.status === "rolled-back")
+    ) {
+      info(
+        "The global package was updated. This running command is a different installation and was not replaced.",
+        "全局包已更新。当前这条命令来自另一份安装，没有被替换。",
+      );
+    }
+    if (
+      outcome.version &&
+      (outcome.status === "updated" ||
+        outcome.status === "rolled-back" ||
+        outcome.status === "scheduled")
+    )
+      recordInstalledVersion(outcome.version);
+    if (outcome.status === "updated") {
+      const skillUpdate = updateAgentSkill(ctx.output, skillCommandPrefix);
+      ctx.output.result(
+        {
+          status: "updated",
+          current_version: currentVersion,
+          ...(targetVersion ? { target_version: targetVersion } : {}),
+          ...(outcome.version ? { version: outcome.version } : {}),
+          install_method: method,
+          skill_update: skillUpdate,
+        },
+        {
+          text: ctx.localize(
+            outcome.version
+              ? {
+                  "en-US": `✓ Update complete: ${currentVersion} → ${outcome.version}`,
+                  "zh-CN": `✓ 更新完成：${currentVersion} → ${outcome.version}`,
+                }
+              : { "en-US": "✓ Update complete.", "zh-CN": "✓ 更新完成。" },
+          ),
+        },
+      );
+      return;
+    }
+    if (outcome.status === "scheduled") {
+      ctx.output.result(
+        {
+          status: "scheduled",
+          current_version: currentVersion,
+          ...(targetVersion ? { target_version: targetVersion } : {}),
+          ...(outcome.version ? { version: outcome.version } : {}),
+          install_method: method,
+        },
+        {
+          text: ctx.localize({
+            "en-US": `Update written: ${currentVersion} → ${outcome.version ?? targetVersion ?? "latest"}. Open a new terminal and run ${formatCommand(identity, "--version")} to confirm.`,
+            "zh-CN": `更新已写入：${currentVersion} → ${outcome.version ?? targetVersion ?? "latest"}。请新开终端运行 ${formatCommand(identity, "--version")} 确认。`,
+          }),
+        },
+      );
+      return;
+    }
+    if (outcome.status === "rolled-back") {
+      ctx.output.result(
+        {
+          status: "rolled-back",
+          current_version: currentVersion,
+          ...(targetVersion ? { target_version: targetVersion } : {}),
+          ...(outcome.version ? { version: outcome.version } : {}),
+          install_method: method,
+        },
+        {
+          text: ctx.localize({
+            "en-US": `Update did not stay installed. Restored ${outcome.version ?? currentVersion}.`,
+            "zh-CN": `更新没有保留下来。已恢复到 ${outcome.version ?? currentVersion}。`,
+          }),
+        },
+      );
+      return;
+    }
+    throw new BailianError(
+      ctx.localize(
+        outcome.reason === "restore-failed"
+          ? {
+              "en-US":
+                "Update failed and the previous version was not restored. The backup record was kept.",
+              "zh-CN": "更新失败，且没有恢复到升级前版本。备份记录已保留。",
+            }
+          : { "en-US": "Automatic update failed.", "zh-CN": "自动更新失败。" },
+      ),
+      ExitCode.GENERAL,
+      ctx.localize({
+        "en-US": `Please run manually:\n  ${manual}`,
+        "zh-CN": `请手动运行：\n  ${manual}`,
+      }),
     );
   },
 });

@@ -1,0 +1,491 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+
+import { readPinnedVersion, writePinnedVersion } from "../src/utils/update-checker.ts";
+import {
+  acquireInstallLock,
+  performNpmPackageUpdate,
+  type SpawnRequest,
+  type SpawnResult,
+} from "../src/utils/npm-package-update.ts";
+
+const REGISTRY = "https://registry.npmjs.org";
+
+let configDir: string;
+let rootDir: string;
+let prefixDir: string;
+let packageDir: string;
+let previousConfigDir: string | undefined;
+
+beforeEach(() => {
+  configDir = mkdtempSync(join(tmpdir(), "bl-npm-update-"));
+  rootDir = join(configDir, "root");
+  prefixDir = join(configDir, "prefix");
+  packageDir = join(rootDir, "bailian-cli");
+  previousConfigDir = process.env.BAILIAN_CONFIG_DIR;
+  process.env.BAILIAN_CONFIG_DIR = configDir;
+  mkdirSync(packageDir, { recursive: true });
+  mkdirSync(join(prefixDir, "bin"), { recursive: true });
+});
+
+afterEach(() => {
+  if (previousConfigDir === undefined) delete process.env.BAILIAN_CONFIG_DIR;
+  else process.env.BAILIAN_CONFIG_DIR = previousConfigDir;
+  rmSync(configDir, { recursive: true, force: true });
+});
+
+function writePackage(version: string): void {
+  writeFileSync(join(packageDir, "package.json"), JSON.stringify({ version }));
+}
+
+function writeEntry(): void {
+  writeFileSync(join(prefixDir, "bin", "bl"), "entry");
+}
+
+interface InstallStep {
+  status: number;
+  version: string | null;
+}
+
+function scripted(options: {
+  calls: SpawnRequest[];
+  installs: InstallStep[];
+  probes: Array<string | null>;
+  root?: string | null;
+}): (request: SpawnRequest) => SpawnResult {
+  return (request) => {
+    options.calls.push(request);
+    if (request.command === "/usr/bin/which" || request.command === "where.exe") {
+      return { status: 0, stdout: "/usr/bin/npm\n", stderr: "" };
+    }
+    if (request.args[0] === "root") {
+      return {
+        status: 0,
+        stdout: options.root === undefined ? rootDir : (options.root ?? ""),
+        stderr: "",
+      };
+    }
+    if (request.args[0] === "prefix") return { status: 0, stdout: `${prefixDir}\n`, stderr: "" };
+    if (request.args[0] === "install") {
+      const step = options.installs.shift() ?? { status: 0, version: "2.0.0" };
+      if (step.version) writePackage(step.version);
+      return {
+        status: step.status,
+        stdout: "",
+        stderr: step.status === 0 ? "" : "npm ERR fixture\n",
+      };
+    }
+    const probe = options.probes.shift();
+    if (probe == null) return { status: 1, stdout: "", stderr: "entry locked" };
+    return { status: 0, stdout: `bl ${probe}\n`, stderr: "" };
+  };
+}
+
+function installCalls(calls: SpawnRequest[]): SpawnRequest[] {
+  return calls.filter((request) => request.args[0] === "install");
+}
+
+const openLock = { release() {} };
+
+test("a verified install runs one global install and then the package entry", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 0, version: "2.0.0" }], probes: ["2.0.0"] }),
+  });
+  expect(outcome.status).toBe("updated");
+  expect(outcome.version).toBe("2.0.0");
+  const installs = installCalls(calls);
+  expect(installs).toHaveLength(1);
+  expect(installs[0]?.command).toBe("/usr/bin/npm");
+  expect(installs[0]?.args).toEqual([
+    "install",
+    "-g",
+    "bailian-cli@2.0.0",
+    `--registry=${REGISTRY}`,
+  ]);
+  const probe = calls.find((request) => request.args[0] === "--version");
+  expect(probe?.command).toBe(join(prefixDir, "bin", "bl"));
+  expect(probe?.env?.NO_UPDATE_NOTIFIER).toBe("1");
+  expect(calls.some((request) => request.command === "bl")).toBe(false);
+});
+
+test("an npm failure that leaves the old version does not install again", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 1, version: "1.0.0" }], probes: [] }),
+  });
+  expect(outcome.status).toBe("failed");
+  expect(outcome.reason).toBe("npm-failed");
+  expect(installCalls(calls)).toHaveLength(1);
+});
+
+test("a changed version is restored with the same npm and a verified old entry", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls,
+      installs: [
+        { status: 1, version: "1.9.0" },
+        { status: 0, version: "1.0.0" },
+      ],
+      probes: ["1.9.0", "1.0.0"],
+    }),
+  });
+  expect(outcome.status).toBe("rolled-back");
+  expect(outcome.version).toBe("1.0.0");
+  const installs = installCalls(calls);
+  expect(installs.map((request) => request.args[2])).toEqual([
+    "bailian-cli@2.0.0",
+    "bailian-cli@1.0.0",
+  ]);
+  expect(new Set(installs.map((request) => request.command)).size).toBe(1);
+});
+
+test("a package entry that does not report the target is restored", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls,
+      installs: [
+        { status: 0, version: "2.0.0" },
+        { status: 0, version: "1.0.0" },
+      ],
+      probes: ["1.0.0", "1.0.0"],
+    }),
+  });
+  expect(outcome.status).toBe("rolled-back");
+  expect(installCalls(calls)).toHaveLength(2);
+});
+
+test("an incomplete restore keeps the backup and the package directory", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls,
+      installs: [
+        { status: 1, version: "1.9.0" },
+        { status: 1, version: "1.9.0" },
+      ],
+      probes: ["1.9.0", "1.9.0"],
+    }),
+  });
+  expect(outcome).toMatchObject({ status: "failed", reason: "restore-failed" });
+  expect(readFileSync(join(packageDir, "package.json"), "utf8")).toContain("1.9.0");
+  expect(
+    readFileSync(join(configDir, "npm-backup", "bailian-cli", "1.0.0", "record.json"), "utf8"),
+  ).toContain("1.0.0");
+});
+
+test("windows does not roll back when the current process cannot start the entry", async () => {
+  writePackage("1.0.0");
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "win32",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 0, version: "2.0.0" }], probes: [] }),
+  });
+  expect(outcome.status).toBe("scheduled");
+  expect(installCalls(calls)).toHaveLength(1);
+});
+
+test("an existing backup for the same version is not overwritten", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const backupDir = join(configDir, "npm-backup", "bailian-cli", "1.0.0");
+  mkdirSync(backupDir, { recursive: true });
+  writeFileSync(join(backupDir, "record.json"), '{"keep":true}');
+  const calls: SpawnRequest[] = [];
+  await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 0, version: "2.0.0" }], probes: ["2.0.0"] }),
+  });
+  expect(readFileSync(join(backupDir, "record.json"), "utf8")).toBe('{"keep":true}');
+});
+
+test("automatic update skips when the old version cannot be recorded", async () => {
+  rmSync(packageDir, { recursive: true, force: true });
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "automatic",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 0, version: "2.0.0" }], probes: ["2.0.0"] }),
+  });
+  expect(outcome).toMatchObject({ status: "skipped", reason: "no-baseline" });
+  expect(installCalls(calls)).toHaveLength(0);
+});
+
+test("automatic update skips a busy lock and explicit update waits before reading the pin", async () => {
+  writePackage("1.0.0");
+  const busy = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "automatic",
+    platform: "linux",
+    acquireLock: async () => "busy",
+    run: scripted({ calls: [], installs: [], probes: [] }),
+  });
+  expect(busy.status).toBe("locked");
+
+  writePackage("1.0.0");
+  writeEntry();
+  let pinDuringWait: string | null = "unset";
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    pin: "2.0.0",
+    platform: "linux",
+    acquireLock: async () => {
+      pinDuringWait = readPinnedVersion();
+      return openLock;
+    },
+    run: scripted({ calls, installs: [{ status: 0, version: "2.0.0" }], probes: ["2.0.0"] }),
+  });
+  expect(pinDuringWait).toBeNull();
+  expect(outcome.status).toBe("updated");
+  expect(readPinnedVersion()).toBe("2.0.0");
+  expect(installCalls(calls)).toHaveLength(1);
+});
+
+test("automatic update re-reads a pin taken while it waited", async () => {
+  writePackage("1.0.0");
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "9.0.0",
+    currentVersion: "1.0.0",
+    mode: "automatic",
+    platform: "linux",
+    acquireLock: async () => {
+      writePinnedVersion("1.0.0");
+      return openLock;
+    },
+    run: scripted({ calls, installs: [{ status: 0, version: "9.0.0" }], probes: ["9.0.0"] }),
+  });
+  expect(outcome).toMatchObject({ status: "skipped", reason: "pinned" });
+  expect(installCalls(calls)).toHaveLength(0);
+});
+
+test("a package directory that changes identity is not restored", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  let seen = 0;
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    statPackage: () => {
+      seen += 1;
+      return { device: 1, inode: seen };
+    },
+    run: scripted({
+      calls,
+      installs: [{ status: 1, version: "1.9.0" }],
+      probes: ["1.9.0"],
+    }),
+  });
+  expect(outcome).toMatchObject({ status: "failed", reason: "identity-changed" });
+  expect(installCalls(calls)).toHaveLength(1);
+});
+
+test("an empty npm root does not guess a package directory or roll back", async () => {
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 1, version: null }], probes: [], root: null }),
+  });
+  expect(outcome.status).toBe("failed");
+  expect(installCalls(calls)).toHaveLength(1);
+});
+
+test("a running entry outside the npm prefix is reported and still updated", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const outside = join(configDir, "volta-bl");
+  writeFileSync(outside, "shim");
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    runningEntry: outside,
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 0, version: "2.0.0" }], probes: ["2.0.0"] }),
+  });
+  expect(outcome.status).toBe("updated");
+  expect(outcome.currentEntryUnchanged).toBe(true);
+});
+
+test("an unknown target installs @latest once and commits the version npm wrote", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: null,
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 0, version: "3.1.0" }], probes: ["3.1.0"] }),
+  });
+  expect(outcome).toMatchObject({ status: "updated", version: "3.1.0" });
+  expect(installCalls(calls).map((request) => request.args[2])).toEqual(["bailian-cli@latest"]);
+});
+
+test("explicit update clears a pin and still installs when no old version is recorded", async () => {
+  rmSync(join(packageDir, "package.json"), { force: true });
+  writePinnedVersion("9.9.9");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  let pinAtInstall: string | null = "unset";
+  const script = scripted({
+    calls,
+    installs: [{ status: 0, version: "2.0.0" }],
+    probes: ["2.0.0"],
+  });
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    pin: null,
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: (request) => {
+      if (request.args[0] === "install") pinAtInstall = readPinnedVersion();
+      return script(request);
+    },
+  });
+  expect(installCalls(calls)).toHaveLength(1);
+  expect(pinAtInstall).toBeNull();
+  expect(outcome.status).toBe("updated");
+});
+
+test("a missing lock helper still performs the one install", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => "unavailable",
+    run: scripted({ calls, installs: [{ status: 0, version: "2.0.0" }], probes: ["2.0.0"] }),
+  });
+  expect(outcome.status).toBe("updated");
+  expect(installCalls(calls)).toHaveLength(1);
+});
+
+test("a real flock admits one holder and reports the next automatic attempt as busy", async () => {
+  const lockFile = join(configDir, "install.lock");
+  const first = await acquireInstallLock({ lockFile, mode: "automatic" });
+  expect(first).not.toBe("unavailable");
+  expect(first).not.toBe("busy");
+  try {
+    expect(await acquireInstallLock({ lockFile, mode: "automatic" })).toBe("busy");
+  } finally {
+    if (typeof first !== "string") first.release();
+  }
+  const deadline = Date.now() + 1000;
+  let released = false;
+  while (Date.now() < deadline) {
+    const next = await acquireInstallLock({ lockFile, mode: "automatic" });
+    if (next === "busy") {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      continue;
+    }
+    if (typeof next !== "string") next.release();
+    released = true;
+    break;
+  }
+  expect(released).toBe(true);
+});
