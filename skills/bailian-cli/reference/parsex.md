@@ -40,7 +40,7 @@ Index: [index.md](index.md)
 
 #### Notes
 
-- Uses a workspace-specific ParseX API and an ordinary API key. Set --workspace-id, BAILIAN_WORKSPACE_ID or workspace_id in the profile. --base-url overrides the origin (the CLI discards its path); cn-beijing.pre-maas.aliyuncs.com workspace hosts use pre-parse-x. Service availability depends on the workspace and rollout.
+- Uses a workspace-specific ParseX API and an ordinary API key. Set --workspace-id, BAILIAN_WORKSPACE_ID or workspace_id in the profile. --base-url overrides the origin (the CLI discards its path). Service availability depends on the workspace and rollout.
 - Single queries preserve the complete API response and exit 0 even for a failed job. --follow emits one terminal response on stdout, progress on stderr; failed exits 1, deadline 5, Ctrl-C 130. Resume using the same biz_id; stopping locally does not cancel the task. ResultNotReady is polled again only with --follow. --timeout controls each HTTP request; --poll-timeout covers the whole polling loop.
 
 #### Examples
@@ -83,7 +83,7 @@ bl parsex extract result --biz-id biz-example --follow --poll-timeout 600 --outp
 
 #### Notes
 
-- Uses a workspace-specific ParseX API and an ordinary API key. Set --workspace-id, BAILIAN_WORKSPACE_ID or workspace_id in the profile. --base-url overrides the origin (the CLI discards its path); cn-beijing.pre-maas.aliyuncs.com workspace hosts use pre-parse-x. Service availability depends on the workspace and rollout.
+- Uses a workspace-specific ParseX API and an ordinary API key. Set --workspace-id, BAILIAN_WORKSPACE_ID or workspace_id in the profile. --base-url overrides the origin (the CLI discards its path). Service availability depends on the workspace and rollout.
 - Returns data.biz_id without waiting; query the matching result command with --follow. Input must be an accessible HTTP(S) URL (including a signed OSS URL); local file upload is not part of this API. Inline processing takes precedence over config-id. Dry-run makes no business requests and redacts OSS credentials and URL query strings.
 - schema.json example: {"type":"object","properties":{"title":{"type":"string"}}}. The schema is sent as an object, not a JSON string. Extraction does not support audio/video; reused parse results must still be retained by the service.
 
@@ -127,7 +127,7 @@ bl parsex extract submit --file-url "https://example.com/contract.pdf" --config-
 
 #### Notes
 
-- Uses a workspace-specific ParseX API and an ordinary API key. Set --workspace-id, BAILIAN_WORKSPACE_ID or workspace_id in the profile. --base-url overrides the origin (the CLI discards its path); cn-beijing.pre-maas.aliyuncs.com workspace hosts use pre-parse-x. Service availability depends on the workspace and rollout.
+- Uses a workspace-specific ParseX API and an ordinary API key. Set --workspace-id, BAILIAN_WORKSPACE_ID or workspace_id in the profile. --base-url overrides the origin (the CLI discards its path). Service availability depends on the workspace and rollout.
 - Single queries preserve the complete API response and exit 0 even for a failed job. --follow emits one terminal response on stdout, progress on stderr; failed exits 1, deadline 5, Ctrl-C 130. Resume using the same biz_id; stopping locally does not cancel the task. ResultNotReady is polled again only with --follow. --timeout controls each HTTP request; --poll-timeout covers the whole polling loop.
 - --follow waits for task completion for the requested slice; it does not collect all slices. Advance --step-start explicitly to retrieve further layouts/segments. Output file URLs may appear only after all results have been retrieved.
 
@@ -168,7 +168,7 @@ bl parsex parse result --biz-id biz-example --follow --poll-timeout 600 --output
 
 #### Notes
 
-- Uses a workspace-specific ParseX API and an ordinary API key. Set --workspace-id, BAILIAN_WORKSPACE_ID or workspace_id in the profile. --base-url overrides the origin (the CLI discards its path); cn-beijing.pre-maas.aliyuncs.com workspace hosts use pre-parse-x. Service availability depends on the workspace and rollout.
+- Uses a workspace-specific ParseX API and an ordinary API key. Set --workspace-id, BAILIAN_WORKSPACE_ID or workspace_id in the profile. --base-url overrides the origin (the CLI discards its path). Service availability depends on the workspace and rollout.
 - Returns data.biz_id without waiting; query the matching result command with --follow. Input must be an accessible HTTP(S) URL (including a signed OSS URL); local file upload is not part of this API. Inline processing takes precedence over config-id. Dry-run makes no business requests and redacts OSS credentials and URL query strings.
 - processing.json example: {"doc_processing_config":{"page_index":"1-10","layout_position":true}}. For media use media_processing_config (diarization, synopsis and frame_extraction).
 
