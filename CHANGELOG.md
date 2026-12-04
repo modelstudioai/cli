@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.18.1] - 2026-12-04
+
+### Fixed
+
+- **`bl usage freetier --all`**: When enabling auto-stop without `--model`, only models with a valid free quota are targeted, so the batch no longer stops early on models without free-tier support.
+- **ParseX help**: Notes no longer mention the pre-release workspace host; help text matches the public API surface.
+
 ## [2.18.0] - 2026-12-03
 
 ### Added
@@ -33,7 +40,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Async operations**: Honor timeouts and interrupts during in-flight requests, and surface failed or expired tasks instead of reporting success.
 - **Evaluation dataset handling**: Correct sampled validation around blank lines, check media references in unsampled records, enforce directory-aware media paths, and avoid synchronously loading large uploads into memory.
 
-## [2.16.0] - 2026-12-01
+## [2.16.0] - 2026-12-02
 
 > Aliyun OAuth login: `bl auth login --oauth` exchanges a browser authorization for an auto-renewing console session.
 
