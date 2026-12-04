@@ -71,6 +71,10 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 ### Console 浏览器回调与人工导入
 
+- 正式浏览器回调缺少站点或地域时，使用本次登录目标补齐。`loginInfo` 只补充账号 UID，遥测开关和查询结果都不改变保存的站点或地域。
+- `--console` 和 `--oauth` 登录按目标站点取 `loginInfo` 的 `data.DataV2.data.data.aliyun`，仅在业务 `loginStatus=ALIYUN_LOGINED` 时使用已验证的账号 ID。ID 按字符串保存，优先有效 `parentUid`。身份采集遵守遥测开关。只有正式浏览器回调需要额外请求，其余入口复用已有校验响应。账号字段缺失时，原登录验证规则继续生效。
+- 账号 UID 绑定到对应环境的配置文件、Profile、Console 目标与凭证。自然过期或同一 OAuth 会话续期仍可沿用。退出对应登录或更换凭证移除旧归属。存量补录仅读取当前保存的 Console token 或 OAuth 缓存 token，无可用会话时继续按设备归因。
+
 - 浏览器回调只监听 `127.0.0.1`，校验随机 `state`，只对本次控制台 Origin 返回 CORS 头；仅可信 Origin 明确请求 PNA 时返回 `Access-Control-Allow-Private-Network: true`。错误响应也必须可被可信页面读取，不能返回通配 Origin。
 - 登录地址始终输出；`--no-browser` 只禁止自动打开浏览器，仍等待本机回调。必须在打开浏览器前注册完成事件，浏览器启动失败或挂起不阻止回调完成。无 token 的回调不能视为成功；15 分钟未收到凭证返回 `TIMEOUT`，保存失败返回错误，保存期间客户端断开也必须完成清理。
 - `--console --token-stdin` 与 `--no-browser` 互斥，必须显式指定 `--console-region`；只接受非 TTY stdin 的单个原始 token（最多 64 KiB），拒绝空输入、JSON、Bearer 前缀及多 token 输入。此分支不启动浏览器或回调服务，经目标网关 `loginInfo` 验证成功才保存 token/site/region 并激活指定 Profile；保留其他凭证，失败和 dry-run 不写入、不激活，dry-run 不读取 stdin。

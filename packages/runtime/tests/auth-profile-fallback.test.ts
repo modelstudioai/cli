@@ -164,6 +164,8 @@ test("authStage 为不支持的 capability 注入 default API Key，同时保留
     recoveryConfigName: "company-plan",
     defaultTextModel: "plan-text-model",
   });
+  expect(context.telemetryAccountSources?.configName).toBeUndefined();
+  expect(context.telemetryAccountSources?.file.api_key).toBe("sk-default");
 });
 
 test("authStage 为支持的 capability 保留所选 Profile API Key", async () => {
@@ -178,6 +180,7 @@ test("authStage 为支持的 capability 保留所选 Profile API Key", async () 
   await runAuth(context);
 
   expect(context.client.exportApiCredential()?.token).toBe("sk-plan");
+  expect(context.telemetryAccountSources?.configName).toBe("company-plan");
 });
 
 test("authStage 不为缺少 capability 字段的旧 token-plan 注入内置 preset", async () => {

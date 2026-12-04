@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { ConsoleCredential } from "../auth/types.ts";
 import {
   classifyServicePlane,
   productSiteOf,
@@ -11,6 +13,14 @@ import {
  * the plane verdict are always kept up to date.
  */
 const MAX_RECORDED_ORIGINS = 8;
+
+export type ConsoleIdentity = Partial<Pick<ConsoleCredential, "token" | "sessionRef">>;
+
+function consoleIdentityKey({ token, sessionRef }: ConsoleIdentity): string | undefined {
+  if (sessionRef) return `oauth:${sessionRef}`;
+  if (token) return `token:${createHash("sha256").update(token).digest("hex")}`;
+  return undefined;
+}
 
 /**
  * Mutable record of the network surfaces one command run actually touched.
@@ -38,12 +48,17 @@ export interface RequestSignals {
   lastOrigin(): string | undefined;
   /** Product verdict from the fixed service planes touched so far. */
   productSite(): ProductSite | undefined;
+  /** Record the credential that actually completed a Console request. */
+  recordConsoleCredential?(credential: ConsoleCredential): void;
+  /** A missing, temporary, or mixed Console identity cannot confirm account attribution. */
+  matchesConsoleIdentity?(identity: ConsoleIdentity): boolean;
 }
 
 export function createRequestSignals(): RequestSignals {
   const origins = new Set<string>();
   const planes = new Set<ServicePlane>();
   let lastOrigin: string | undefined;
+  let consoleIdentity: string | null | undefined;
   return {
     get origins(): readonly string[] {
       return [...origins];
@@ -69,6 +84,24 @@ export function createRequestSignals(): RequestSignals {
     },
     productSite(): ProductSite | undefined {
       return productSiteOf(planes);
+    },
+    recordConsoleCredential(credential) {
+      if (credential.source !== "config") {
+        consoleIdentity = null;
+        return;
+      }
+      const identity = consoleIdentityKey(
+        credential.method === "aliyun-oauth"
+          ? { sessionRef: credential.sessionRef }
+          : { token: credential.token },
+      );
+      consoleIdentity =
+        consoleIdentity === undefined || consoleIdentity === identity ? (identity ?? null) : null;
+    },
+    matchesConsoleIdentity(identity) {
+      return (
+        typeof consoleIdentity === "string" && consoleIdentity === consoleIdentityKey(identity)
+      );
     },
   };
 }
