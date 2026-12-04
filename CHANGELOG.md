@@ -40,7 +40,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Async operations**: Honor timeouts and interrupts during in-flight requests, and surface failed or expired tasks instead of reporting success.
 - **Evaluation dataset handling**: Correct sampled validation around blank lines, check media references in unsampled records, enforce directory-aware media paths, and avoid synchronously loading large uploads into memory.
 
-## [2.16.0] - 2026-12-01
+## [2.16.0] - 2026-12-02
 
 > Aliyun OAuth login: `bl auth login --oauth` exchanges a browser authorization for an auto-renewing console session.
 
