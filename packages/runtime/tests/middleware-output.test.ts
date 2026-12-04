@@ -1,13 +1,19 @@
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 const updates = vi.hoisted(() => ({
   perform: vi.fn(async () => true),
-  pending: vi.fn(() => "2.0.0"),
-  automatic: vi.fn(() => true),
+  plan: vi.fn((): { action: "install" | "notify" | "none"; version: string; reason?: string } => ({
+    action: "install",
+    version: "2.0.0",
+    reason: "major",
+  })),
+  canSilentlyInstall: vi.fn(() => true),
+  readPinnedVersion: vi.fn((): string | null => null),
 }));
 vi.mock("../src/utils/update-checker.ts", () => ({
   checkForUpdate: async () => {},
-  getPendingUpdateNotification: updates.pending,
-  shouldAutoUpdate: updates.automatic,
+  getPendingUpdatePlan: updates.plan,
+  canSilentlyInstall: updates.canSilentlyInstall,
+  readPinnedVersion: updates.readPinnedVersion,
   performAutoUpdate: updates.perform,
 }));
 import { versionCheckStage, type RunContext } from "../src/middleware.ts";
@@ -16,8 +22,9 @@ import { createTranslator } from "../src/i18n.ts";
 
 beforeEach(() => {
   updates.perform.mockClear();
-  updates.pending.mockReturnValue("2.0.0");
-  updates.automatic.mockReturnValue(true);
+  updates.plan.mockReturnValue({ action: "install", version: "2.0.0", reason: "major" });
+  updates.canSilentlyInstall.mockReturnValue(true);
+  updates.readPinnedVersion.mockReturnValue(null);
 });
 
 test.each([false, true])("quiet=%s does not change auto-update execution", async (quiet) => {
@@ -54,8 +61,7 @@ const notificationCases = (["text", "json"] as const).flatMap((format) =>
 test.each(notificationCases)(
   "update warning is visible with $format quiet=$quiet language=$language",
   async ({ format, quiet, language }) => {
-    updates.pending.mockReturnValue("2.6.1");
-    updates.automatic.mockReturnValue(false);
+    updates.plan.mockReturnValue({ action: "notify", version: "2.6.1" });
     let stdout = "";
     let stderr = "";
     const settings = { output: format, quiet, verbose: false };

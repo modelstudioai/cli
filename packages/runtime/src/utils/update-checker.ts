@@ -6,6 +6,7 @@ import {
   DEFAULT_INSTALL_SCRIPT_URL,
   getConfigDir,
   getUpdateInstallMethod,
+  readCaller,
   type CommandOutput,
 } from "bailian-cli-core";
 
@@ -124,24 +125,53 @@ export function isNewerVersion(a: string, b: string): boolean {
   return compareVersion(a, b) > 0;
 }
 
+export type SilentUpdateReason = "major" | "minor" | "patch";
+
 /**
- * Policy gate for unattended auto-update.
- *
- * Auto-update runs `npm install -g @latest` without supervision, so it must
- * only target a stable release — never a pre-release (`2.0.0-beta.1`), since
- * silently jumping a user onto a beta channel is unsafe. A pre-release latest
- * is reported as a notification instead.
- *
- * Combined with `isMajorUpgrade`, the rule is: a significant version gap
- * (major bump or minor gap > 3) AND the target is a stable release.
+ * Unattended upgrade when the target is a stable release and any of these hold:
+ * the major version increased, the minor gap is greater than 2, or the patch
+ * gap is greater than 5 within the same major and minor.
+ * A pre-release target is never installed silently.
  */
-export function shouldAutoUpdate(latest: string, current: string): boolean {
-  return isMajorUpgrade(latest, current) && !isPrerelease(latest);
+export function silentUpdateReason(latest: string, current: string): SilentUpdateReason | null {
+  if (isPrerelease(latest) || !isNewerVersion(latest, current)) return null;
+  const [latestMajor, latestMinor, latestPatch] = parseVersion(latest);
+  const [currentMajor, currentMinor, currentPatch] = parseVersion(current);
+  if (latestMajor > currentMajor) return "major";
+  if (latestMajor === currentMajor && latestMinor - currentMinor > 2) return "minor";
+  if (
+    latestMajor === currentMajor &&
+    latestMinor === currentMinor &&
+    latestPatch - currentPatch > 5
+  ) {
+    return "patch";
+  }
+  return null;
 }
+
+/** Policy gate for unattended auto-update. See `silentUpdateReason`. */
+export function shouldAutoUpdate(latest: string, current: string): boolean {
+  return silentUpdateReason(latest, current) !== null;
+}
+
+export type UpdatePlan =
+  | { action: "install"; version: string; reason: SilentUpdateReason }
+  | { action: "notify"; version: string }
+  | { action: "none" };
 
 interface UpdateState {
   lastChecked: number;
   latestVersion: string;
+  pinnedVersion?: string;
+  autoInstallBlockedUntil?: number;
+  autoInstallBlockedTarget?: string;
+}
+
+/** Interactive terminals only. Agents, scripts, CI, and pipes keep the installed version. */
+export function canSilentlyInstall(env: NodeJS.ProcessEnv, stdoutIsTTY: boolean): boolean {
+  if (!stdoutIsTTY || env.CI) return false;
+  const caller = readCaller(env);
+  return caller.callerType === "unknown";
 }
 
 function readState(): UpdateState | null {
@@ -159,6 +189,32 @@ function writeState(state: UpdateState): void {
   } catch {
     /* ignore */
   }
+}
+
+function mergeState(patch: Partial<UpdateState>): void {
+  const existing = readState();
+  writeState({
+    lastChecked: existing?.lastChecked ?? Date.now(),
+    latestVersion: existing?.latestVersion ?? "",
+    ...existing,
+    ...patch,
+  });
+}
+
+export function readPinnedVersion(): string | null {
+  return readState()?.pinnedVersion ?? null;
+}
+
+export function writePinnedVersion(version: string): void {
+  mergeState({ pinnedVersion: version });
+}
+
+export function clearPinnedVersion(): void {
+  const existing = readState();
+  if (!existing?.pinnedVersion) return;
+  const next = { ...existing };
+  delete next.pinnedVersion;
+  writeState(next);
 }
 
 export async function fetchLatestVersion(
@@ -180,9 +236,114 @@ export async function fetchLatestVersion(
 }
 
 let pendingNotification: string | null = null;
+let pendingPlan: UpdatePlan = { action: "none" };
 
 export function getPendingUpdateNotification(): string | null {
   return pendingNotification;
+}
+
+export function getPendingUpdatePlan(): UpdatePlan {
+  return pendingPlan;
+}
+
+function publishPlan(plan: UpdatePlan): void {
+  pendingPlan = plan;
+  pendingNotification = plan.action === "notify" ? plan.version : null;
+}
+
+function installBlocked(state: UpdateState | null, target: string, now: number): boolean {
+  if (!state?.autoInstallBlockedUntil || state.autoInstallBlockedTarget !== target) return false;
+  return now < state.autoInstallBlockedUntil;
+}
+
+function planFor(
+  latest: string,
+  current: string,
+  state: UpdateState | null,
+  now: number,
+): UpdatePlan {
+  if (state?.pinnedVersion && state.pinnedVersion === current) return { action: "none" };
+  const reason = silentUpdateReason(latest, current);
+  if (reason) {
+    if (installBlocked(state, latest, now)) return { action: "none" };
+    return { action: "install", version: latest, reason };
+  }
+  if (isNewerVersion(latest, current)) return { action: "notify", version: latest };
+  return { action: "none" };
+}
+
+function blockAutoInstall(target: string): void {
+  mergeState({
+    autoInstallBlockedUntil: Date.now() + CHECK_INTERVAL_MS,
+    autoInstallBlockedTarget: target,
+    latestVersion: readState()?.latestVersion || target,
+  });
+}
+
+/** Highest published stable version. A pre-release `latest` tag is not selected. */
+export function selectLatestStable(versions: readonly string[]): string | null {
+  let selected: string | null = null;
+  for (const version of versions) {
+    if (isPrerelease(version) || !/^\d+\.\d+\.\d+(?:[+-].*)?$/.test(version)) continue;
+    if (!selected || compareVersion(version, selected) > 0) selected = version;
+  }
+  return selected;
+}
+
+export type StableInstallTarget =
+  | { status: "stable"; version: string }
+  | { status: "unknown" }
+  | { status: "none" };
+
+/**
+ * Explicit install target. A confirmed stable version is installed as that
+ * version. A failed lookup falls back to `@latest`. A confirmed pre-release
+ * `latest` with no stable release is not installed.
+ */
+export async function resolveStableInstallTarget(
+  timeoutMs: number = FETCH_TIMEOUT_MS,
+  npmPackage: string = NPM_PACKAGE,
+): Promise<StableInstallTarget> {
+  const latest = await fetchLatestVersion(timeoutMs, npmPackage);
+  if (latest && !isPrerelease(latest)) return { status: "stable", version: latest };
+  if (!latest) return { status: "unknown" };
+  try {
+    const encoded = npmPackage.replace("/", "%2f");
+    const res = await httpTransport.fetch(`${NPM_REGISTRY}/${encoded}`, {
+      headers: { Accept: "application/vnd.npm.install-v1+json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return { status: "unknown" };
+    const data = (await res.json()) as { versions?: Record<string, unknown> };
+    const stable = selectLatestStable(Object.keys(data.versions ?? {}));
+    return stable ? { status: "stable", version: stable } : { status: "none" };
+  } catch {
+    return { status: "unknown" };
+  }
+}
+
+export function recordInstalledVersion(version: string): void {
+  mergeState({ lastChecked: Date.now(), latestVersion: version });
+}
+
+export async function fetchLatestStableVersion(
+  timeoutMs: number = FETCH_TIMEOUT_MS,
+  npmPackage: string = NPM_PACKAGE,
+): Promise<string | null> {
+  const latest = await fetchLatestVersion(timeoutMs, npmPackage);
+  if (latest && !isPrerelease(latest)) return latest;
+  try {
+    const encoded = npmPackage.replace("/", "%2f");
+    const res = await httpTransport.fetch(`${NPM_REGISTRY}/${encoded}`, {
+      headers: { Accept: "application/vnd.npm.install-v1+json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { versions?: Record<string, unknown> };
+    return selectLatestStable(Object.keys(data.versions ?? {}));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -213,7 +374,7 @@ function errorMessage(err: unknown): string {
   return String(err);
 }
 
-type UpdateOutput = Pick<CommandOutput, "info" | "warning">;
+type UpdateOutput = Pick<CommandOutput, "info" | "warning"> & Partial<Pick<CommandOutput, "debug">>;
 
 async function syncAgentSkillsAfterUpdate(output: UpdateOutput, invocation: string): Promise<void> {
   try {
@@ -232,6 +393,11 @@ async function syncAgentSkillsAfterUpdate(output: UpdateOutput, invocation: stri
   }
 }
 
+function finishAutoInstall(version: string): void {
+  mergeState({ lastChecked: Date.now(), latestVersion: version });
+  publishPlan({ action: "none" });
+}
+
 /** Updating is independent of presentation; subprocess output never inherits CLI channels. */
 export async function performAutoUpdate(
   currentVersion: string,
@@ -244,54 +410,95 @@ export async function performAutoUpdate(
   const invocation = commandPrefix ?? binName;
   const method = getUpdateInstallMethod({ clientName, npmPackage });
   if (method === "brew" || method === "winget") return false;
+  if (compareVersion(currentVersion, latestVersion) > 0) return false;
   output.info({
     "en-US": `Auto-updating: ${currentVersion} → ${latestVersion}`,
     "zh-CN": `正在自动更新：${currentVersion} → ${latestVersion}`,
   });
-  // Version detection reads the official registry; install from the same source
-  // so a lagging user-configured mirror cannot silently reinstall the old version.
-  const command = `npm install -g ${npmPackage}@latest --registry=${NPM_REGISTRY}`;
+  const manual =
+    method === "binary"
+      ? process.platform === "win32"
+        ? `irm ${DEFAULT_INSTALL_PS1_URL} | iex`
+        : `curl -fsSL ${DEFAULT_INSTALL_SCRIPT_URL} | bash`
+      : `npm install -g ${npmPackage}@${latestVersion} --registry=${NPM_REGISTRY}`;
   try {
-    let newVersion: string | null = null;
+    let installedVersion: string | null = null;
     if (method === "binary") {
       const { performBinaryUpdate } = await import("./binary-update.ts");
-      newVersion = await performBinaryUpdate(latestVersion);
+      installedVersion = await performBinaryUpdate(latestVersion);
     } else {
-      const { execSync } = await import("child_process");
-      execSync(command, { stdio: "pipe" });
-      try {
-        const globalRoot = execSync("npm root -g", { encoding: "utf-8", stdio: "pipe" }).trim();
-        const pkg = JSON.parse(
-          readFileSync(join(globalRoot, npmPackage, "package.json"), "utf-8"),
-        ) as { version?: string };
-        newVersion = pkg.version ?? null;
-      } catch (error) {
-        output.warning({
-          code: "UPDATE_VERSION_UNVERIFIED",
-          message: {
-            "en-US": `Could not verify installed version: ${errorMessage(error)}`,
-            "zh-CN": `无法验证已安装版本：${errorMessage(error)}`,
-          },
+      const { performNpmPackageUpdate } = await import("./npm-package-update.ts");
+      const outcome = await performNpmPackageUpdate({
+        npmPackage,
+        binName,
+        targetVersion: latestVersion,
+        currentVersion,
+        mode: "automatic",
+        runningEntry: process.argv[1],
+      });
+      if (
+        outcome.currentEntryUnchanged &&
+        (outcome.status === "updated" || outcome.status === "scheduled")
+      ) {
+        output.info({
+          "en-US":
+            "The npm package was updated. The command you are running is a different installation and was left unchanged.",
+          "zh-CN": "npm 全局包已更新。当前正在运行的命令属于另一份安装，没有被替换。",
         });
       }
+      if (outcome.status === "locked" || outcome.status === "skipped") {
+        output.debug?.({
+          "en-US":
+            "Skipped auto-update because another update is in progress or this install cannot be restored.",
+          "zh-CN": "已有更新正在进行，或这次安装无法回退，已跳过自动更新。",
+        });
+        return false;
+      }
+      if (outcome.status === "scheduled") {
+        output.info({
+          "en-US": `Update written: ${currentVersion} → ${outcome.version ?? latestVersion}. Open a new terminal and run ${formatCommand(invocation, "--version")} to confirm.`,
+          "zh-CN": `更新已写入：${currentVersion} → ${outcome.version ?? latestVersion}。请新开终端运行 ${formatCommand(invocation, "--version")} 确认。`,
+        });
+        finishAutoInstall(outcome.version ?? latestVersion);
+        return true;
+      }
+      if (outcome.status === "rolled-back") {
+        blockAutoInstall(latestVersion);
+        output.warning({
+          code: "UPDATE_ROLLED_BACK",
+          message: {
+            "en-US": `Auto-update was restored to ${outcome.version ?? currentVersion}. Run manually: ${manual}`,
+            "zh-CN": `自动更新已恢复到 ${outcome.version ?? currentVersion}。请手动运行：${manual}`,
+          },
+        });
+        return false;
+      }
+      if (outcome.status !== "updated" || !outcome.version) {
+        blockAutoInstall(latestVersion);
+        output.warning({
+          code: "AUTO_UPDATE_FAILED",
+          message: {
+            "en-US": `Auto-update did not switch versions${outcome.reason ? `: ${outcome.reason}` : ""}. Run manually: ${manual}`,
+            "zh-CN": `自动更新未切换版本${outcome.reason ? `：${outcome.reason}` : ""}。请手动运行：${manual}`,
+          },
+        });
+        return false;
+      }
+      installedVersion = outcome.version;
     }
-    writeState({ lastChecked: Date.now(), latestVersion: newVersion ?? latestVersion });
+    finishAutoInstall(installedVersion ?? latestVersion);
     output.info({
-      "en-US": `Update complete: ${currentVersion} → ${newVersion ?? latestVersion}. Run ${formatCommand(invocation, "--version")} to verify.`,
-      "zh-CN": `更新完成：${currentVersion} → ${newVersion ?? latestVersion}。运行 ${formatCommand(invocation, "--version")} 验证。`,
+      "en-US": `Update complete: ${currentVersion} → ${installedVersion ?? latestVersion}. Run ${formatCommand(invocation, "--version")} to verify.`,
+      "zh-CN": `更新完成：${currentVersion} → ${installedVersion ?? latestVersion}。运行 ${formatCommand(invocation, "--version")} 验证。`,
     });
     await syncAgentSkillsAfterUpdate(output, commandPrefix ?? "bl");
-    pendingNotification = null;
     return true;
   } catch (error) {
+    blockAutoInstall(latestVersion);
     const retry =
-      method === "binary"
-        ? error instanceof BailianError && error.hint
-          ? error.hint.replace(/^Re-run:\s*/i, "")
-          : process.platform === "win32"
-            ? `irm ${DEFAULT_INSTALL_PS1_URL} | iex`
-            : `curl -fsSL ${DEFAULT_INSTALL_SCRIPT_URL} | bash`
-        : command;
+      method === "binary" && error instanceof BailianError && error.hint
+        ? error.hint.replace(/^Re-run:\s*/i, "")
+        : manual;
     output.warning({
       code: "AUTO_UPDATE_FAILED",
       message: {
@@ -311,10 +518,8 @@ export async function checkForUpdate(
   const state = readState();
   const now = Date.now();
 
-  if (state && now - state.lastChecked < CHECK_INTERVAL_MS) {
-    pendingNotification = isNewerVersion(state.latestVersion, currentVersion)
-      ? state.latestVersion
-      : null;
+  if (state?.latestVersion && now - state.lastChecked < CHECK_INTERVAL_MS) {
+    publishPlan(planFor(state.latestVersion, currentVersion, state, now));
     return;
   }
 
@@ -327,15 +532,17 @@ export async function checkForUpdate(
     } catch {
       latest = null;
     }
-    if (!latest) latest = await fetchLatestVersion(FETCH_TIMEOUT_MS, npmPackage);
+    if (!latest || isPrerelease(latest)) {
+      latest = await fetchLatestStableVersion(FETCH_TIMEOUT_MS, npmPackage);
+    }
   } else {
-    latest = await fetchLatestVersion(FETCH_TIMEOUT_MS, npmPackage);
+    latest = await fetchLatestStableVersion(FETCH_TIMEOUT_MS, npmPackage);
   }
-  if (!latest) return;
-
-  writeState({ lastChecked: now, latestVersion: latest });
-
-  if (latest && isNewerVersion(latest, currentVersion)) {
-    pendingNotification = latest;
+  if (!latest) {
+    publishPlan({ action: "none" });
+    return;
   }
+
+  mergeState({ lastChecked: now, latestVersion: latest });
+  publishPlan(planFor(latest, currentVersion, readState(), now));
 }

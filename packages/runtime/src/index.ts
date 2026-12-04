@@ -84,11 +84,20 @@ export { runConcurrent, getConcurrency, downloadParallel } from "./utils/concurr
 export { resolveImageSize } from "./utils/image-size.ts";
 export {
   checkForUpdate,
-  getPendingUpdateNotification,
+  clearPinnedVersion,
+  fetchLatestStableVersion,
   fetchLatestVersion,
+  getPendingUpdateNotification,
+  getPendingUpdatePlan,
+  isPrerelease,
   NPM_PACKAGE,
   NPM_REGISTRY,
+  recordInstalledVersion,
+  resolveStableInstallTarget,
+  selectLatestStable,
+  writePinnedVersion,
 } from "./utils/update-checker.ts";
+export { performNpmPackageUpdate } from "./utils/npm-package-update.ts";
 export {
   ensureBinaryPathEntries,
   fetchBinaryChannelVersion,

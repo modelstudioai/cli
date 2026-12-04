@@ -1,0 +1,530 @@
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
+import { join, sep } from "node:path";
+
+import { getConfigDir } from "bailian-cli-core";
+
+import { clearPinnedVersion, readPinnedVersion, writePinnedVersion } from "./update-checker.ts";
+
+const NPM_REGISTRY = "https://registry.npmjs.org";
+const NPM_TIMEOUT_MS = 180_000;
+const ENTRY_TIMEOUT_MS = 20_000;
+
+export interface SpawnRequest {
+  command: string;
+  args: string[];
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+}
+
+export interface SpawnResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+export type SpawnRunner = (request: SpawnRequest) => SpawnResult;
+
+export interface InstallLock {
+  release: () => void;
+}
+
+export type LockAcquireResult = InstallLock | "busy" | "unavailable";
+
+export interface NpmPackageUpdateRequest {
+  npmPackage: string;
+  binName: string;
+  /** Null installs `@latest` and commits whatever version npm wrote. */
+  targetVersion: string | null;
+  currentVersion: string;
+  /** Explicit `bl update` waits for the lock. Automatic updates skip when it is busy. */
+  mode: "explicit" | "automatic";
+  /** Set before install, while the lock is held. Null clears a previous pin. */
+  pin?: string | null;
+  run?: SpawnRunner;
+  acquireLock?: (request: {
+    lockFile: string;
+    mode: "explicit" | "automatic";
+  }) => Promise<LockAcquireResult>;
+  statPackage?: (packageDir: string) => { device: number; inode: number } | null;
+  runningEntry?: string;
+  platform?: NodeJS.Platform;
+}
+
+export type NpmPackageUpdateStatus =
+  | "updated"
+  | "scheduled"
+  | "rolled-back"
+  | "failed"
+  | "locked"
+  | "skipped";
+
+export interface NpmPackageUpdateResult {
+  status: NpmPackageUpdateStatus;
+  version?: string;
+  reason?: string;
+  diagnostics?: string;
+  /** The running executable is not inside the npm global root that was updated. */
+  currentEntryUnchanged?: boolean;
+}
+
+interface ResolvedNpm {
+  npmPath: string;
+  root: string | null;
+  prefix: string | null;
+  diagnostics: string;
+}
+
+function packageKey(npmPackage: string): string {
+  return npmPackage.replace(/[^a-zA-Z0-9._-]+/g, "_");
+}
+
+function textOf(value: string | Buffer | null | undefined): string {
+  if (value == null) return "";
+  return typeof value === "string" ? value : value.toString("utf-8");
+}
+
+export function defaultSpawnRunner(request: SpawnRequest): SpawnResult {
+  const child = spawnSync(request.command, request.args, {
+    encoding: "utf-8",
+    env: request.env ?? process.env,
+    timeout: request.timeoutMs ?? NPM_TIMEOUT_MS,
+    shell: false,
+    windowsHide: true,
+  });
+  return {
+    status: child.status,
+    stdout: textOf(child.stdout),
+    stderr: `${textOf(child.stderr)}${child.error ? child.error.message : ""}`,
+  };
+}
+
+function firstLine(value: string): string {
+  return (
+    value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? ""
+  );
+}
+
+function resolveNpmExecutable(run: SpawnRunner, platform: NodeJS.Platform): string {
+  if (platform === "win32") {
+    const located = run({ command: "where.exe", args: ["npm"] });
+    const path = firstLine(located.stdout);
+    if (located.status === 0 && path) return path;
+    return "npm.cmd";
+  }
+  const located = run({ command: "/usr/bin/which", args: ["npm"] });
+  const path = firstLine(located.stdout);
+  if (located.status === 0 && path) return path;
+  return "npm";
+}
+
+function resolveNpm(run: SpawnRunner, platform: NodeJS.Platform): ResolvedNpm {
+  const npmPath = resolveNpmExecutable(run, platform);
+  const rootResult = run({ command: npmPath, args: ["root", "-g"] });
+  const prefixResult = run({ command: npmPath, args: ["prefix", "-g"] });
+  const root = rootResult.status === 0 ? firstLine(rootResult.stdout) : "";
+  const prefix = prefixResult.status === 0 ? firstLine(prefixResult.stdout) : "";
+  return {
+    npmPath,
+    root: root || null,
+    prefix: prefix || null,
+    diagnostics: [rootResult.stderr, prefixResult.stderr].filter(Boolean).join("\n"),
+  };
+}
+
+function packageDirectory(root: string, npmPackage: string): string {
+  return join(root, ...npmPackage.split("/"));
+}
+
+function readInstalledVersion(packageDir: string): string | null {
+  try {
+    const parsed = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf-8")) as {
+      version?: unknown;
+      bin?: unknown;
+    };
+    return typeof parsed.version === "string" ? parsed.version : null;
+  } catch {
+    return null;
+  }
+}
+
+function globalBinDirectory(prefix: string, platform: NodeJS.Platform): string {
+  return platform === "win32" ? prefix : join(prefix, "bin");
+}
+
+function entryPath(binDirectory: string, binName: string, platform: NodeJS.Platform): string {
+  return platform === "win32" ? join(binDirectory, `${binName}.cmd`) : join(binDirectory, binName);
+}
+
+function versionToken(output: string): string | null {
+  const token = output.trim().split(/\s+/).pop()?.replace(/^v/, "");
+  return token && token.length > 0 ? token : null;
+}
+
+function defaultStat(packageDir: string): { device: number; inode: number } | null {
+  try {
+    const stats = lstatSync(packageDir);
+    return { device: stats.dev, inode: stats.ino };
+  } catch {
+    return null;
+  }
+}
+
+function rememberBackup(npmPackage: string, version: string): void {
+  const backupDir = join(getConfigDir(), "npm-backup", packageKey(npmPackage), version);
+  try {
+    mkdirSync(join(getConfigDir(), "npm-backup", packageKey(npmPackage)), { recursive: true });
+    mkdirSync(backupDir);
+    writeFileSync(join(backupDir, "record.json"), JSON.stringify({ version }));
+  } catch {
+    /* An existing backup for this version is kept. A failed record does not block install. */
+  }
+}
+
+function entryOutsideInstall(root: string, prefix: string | null, runningEntry: string): boolean {
+  try {
+    const entryReal = realpathSync(runningEntry);
+    const bases = [root, prefix].filter((base): base is string => Boolean(base));
+    return !bases.some((base) => {
+      const baseReal = realpathSync(base);
+      const basePrefix = baseReal.endsWith(sep) ? baseReal : `${baseReal}${sep}`;
+      return entryReal === baseReal || entryReal.startsWith(basePrefix);
+    });
+  } catch {
+    return false;
+  }
+}
+
+function identitiesDiffer(
+  before: { device: number; inode: number } | null,
+  after: { device: number; inode: number } | null,
+): boolean {
+  if (!before || !after) return false;
+  return before.device !== after.device || before.inode !== after.inode;
+}
+
+function installSpec(npmPackage: string, version: string | null): string {
+  return version ? `${npmPackage}@${version}` : `${npmPackage}@latest`;
+}
+
+function runInstall(run: SpawnRunner, npmPath: string, spec: string): SpawnResult {
+  return run({
+    command: npmPath,
+    args: ["install", "-g", spec, `--registry=${NPM_REGISTRY}`],
+  });
+}
+
+const LOCK_SCRIPT = `
+use Fcntl qw(:flock);
+$| = 1;
+my $lock_path = $ARGV[0];
+my $parent_pid = $ARGV[1];
+my $attempt = $ARGV[2];
+open my $lock_handle, ">>", $lock_path or die "open";
+my $mode = LOCK_EX;
+$mode |= LOCK_NB if $attempt eq "try";
+unless (flock($lock_handle, $mode)) {
+  print "BUSY\\n";
+  exit 0;
+}
+my $inode = (stat($lock_handle))[1];
+print "LOCKED $inode\\n";
+while (kill(0, $parent_pid)) { sleep 1; }
+`;
+
+function lockFileFor(prefix: string | null, npmPackage: string): string {
+  let owner = "0";
+  try {
+    owner = String(userInfo().uid);
+  } catch {
+    owner = "0";
+  }
+  const digest = createHash("sha256")
+    .update(`${prefix ?? "unresolved"}\0${npmPackage}`)
+    .digest("hex")
+    .slice(0, 16);
+  return join(tmpdir(), `bailian-npm-update-${owner}-${digest}.lock`);
+}
+
+function releaseChild(child: ChildProcess): void {
+  if (child.exitCode === null && !child.killed) child.kill();
+}
+
+export function acquireInstallLock(request: {
+  lockFile: string;
+  mode: "explicit" | "automatic";
+}): Promise<LockAcquireResult> {
+  if (process.platform === "win32") return acquireWindowsLock(request);
+  return acquirePerlLock(request);
+}
+
+function acquirePerlLock(request: {
+  lockFile: string;
+  mode: "explicit" | "automatic";
+}): Promise<LockAcquireResult> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: LockAcquireResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    const child = spawn(
+      "perl",
+      [
+        "-e",
+        LOCK_SCRIPT,
+        request.lockFile,
+        String(process.pid),
+        request.mode === "automatic" ? "try" : "wait",
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    child.once("error", () => finish("unavailable"));
+    let buffer = "";
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      buffer += textOf(chunk);
+      const line = firstLine(buffer);
+      if (line === "BUSY") {
+        releaseChild(child);
+        finish("busy");
+        return;
+      }
+      if (!line.startsWith("LOCKED")) return;
+      const inodeText = line.split(/\s+/)[1] ?? "";
+      try {
+        const stats = lstatSync(request.lockFile);
+        if (inodeText && String(stats.ino) !== inodeText) {
+          releaseChild(child);
+          finish("unavailable");
+          return;
+        }
+      } catch {
+        releaseChild(child);
+        finish("unavailable");
+        return;
+      }
+      finish({ release: () => releaseChild(child) });
+    });
+    child.once("exit", () => finish("unavailable"));
+  });
+}
+
+function acquireWindowsLock(request: {
+  lockFile: string;
+  mode: "explicit" | "automatic";
+}): Promise<LockAcquireResult> {
+  const mutexName = `Local\\BailianNpmUpdate${createHash("sha256").update(request.lockFile).digest("hex").slice(0, 16)}`;
+  const script = [
+    "$mutex = New-Object System.Threading.Mutex($false, $env:BAILIAN_NPM_LOCK_NAME)",
+    "if ($env:BAILIAN_NPM_LOCK_MODE -eq 'try') {",
+    "  if (-not $mutex.WaitOne(0)) { Write-Output 'BUSY'; exit 0 }",
+    "} else {",
+    "  [void]$mutex.WaitOne()",
+    "}",
+    "Write-Output 'LOCKED 0'",
+    "while (Get-Process -Id ([int]$env:BAILIAN_NPM_LOCK_PARENT) -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 1 }",
+    "$mutex.ReleaseMutex()",
+  ].join("\n");
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: LockAcquireResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    const child = spawn("powershell.exe", ["-NoProfile", "-Command", script], {
+      env: {
+        ...process.env,
+        BAILIAN_NPM_LOCK_NAME: mutexName,
+        BAILIAN_NPM_LOCK_MODE: request.mode === "automatic" ? "try" : "wait",
+        BAILIAN_NPM_LOCK_PARENT: String(process.pid),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    child.once("error", () => finish("unavailable"));
+    let buffer = "";
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      buffer += textOf(chunk);
+      const line = firstLine(buffer);
+      if (line === "BUSY") {
+        releaseChild(child);
+        finish("busy");
+        return;
+      }
+      if (line.startsWith("LOCKED")) finish({ release: () => releaseChild(child) });
+    });
+    child.once("exit", () => finish("unavailable"));
+  });
+}
+
+function probeEntry(
+  run: SpawnRunner,
+  executable: string,
+): { ran: boolean; version: string | null } {
+  try {
+    if (!lstatSync(executable).isFile() && !lstatSync(executable).isSymbolicLink()) {
+      return { ran: false, version: null };
+    }
+  } catch {
+    return { ran: false, version: null };
+  }
+  const result = run({
+    command: executable,
+    args: ["--version"],
+    env: { ...process.env, NO_UPDATE_NOTIFIER: "1" },
+    timeoutMs: ENTRY_TIMEOUT_MS,
+  });
+  if (result.status !== 0 && !result.stdout.trim()) return { ran: false, version: null };
+  return { ran: true, version: versionToken(result.stdout) };
+}
+
+/**
+ * One global npm install for this package, guarded by an flock held until the
+ * process exits. A failed install is restored with the same npm binary.
+ * The package directory is never deleted or copied back.
+ */
+export async function performNpmPackageUpdate(
+  request: NpmPackageUpdateRequest,
+): Promise<NpmPackageUpdateResult> {
+  const platform = request.platform ?? process.platform;
+  const run = request.run ?? defaultSpawnRunner;
+  const statPackage = request.statPackage ?? defaultStat;
+  const acquireLock = request.acquireLock ?? acquireInstallLock;
+  const resolved = resolveNpm(run, platform);
+  const lock = await acquireLock({
+    lockFile: lockFileFor(resolved.prefix ?? resolved.root, request.npmPackage),
+    mode: request.mode,
+  });
+  if (lock === "busy") {
+    return request.mode === "automatic"
+      ? { status: "locked", diagnostics: resolved.diagnostics }
+      : { status: "locked", reason: "busy", diagnostics: resolved.diagnostics };
+  }
+  const held = lock === "unavailable" ? null : lock;
+  try {
+    const packageDir = resolved.root ? packageDirectory(resolved.root, request.npmPackage) : null;
+    const previousVersion = packageDir ? readInstalledVersion(packageDir) : null;
+    if (request.mode === "automatic" && !previousVersion) {
+      return { status: "skipped", reason: "no-baseline", diagnostics: resolved.diagnostics };
+    }
+    if (request.mode === "automatic" && readPinnedVersion() === request.currentVersion) {
+      return { status: "skipped", reason: "pinned", diagnostics: resolved.diagnostics };
+    }
+    if (request.pin) writePinnedVersion(request.pin);
+    else if (request.pin === null) clearPinnedVersion();
+    if (previousVersion) rememberBackup(request.npmPackage, previousVersion);
+
+    const spec = installSpec(request.npmPackage, request.targetVersion);
+    const installed = runInstall(run, resolved.npmPath, spec);
+    const installedVersion = packageDir ? readInstalledVersion(packageDir) : null;
+    const binDirectory = resolved.prefix ? globalBinDirectory(resolved.prefix, platform) : null;
+    const executable = binDirectory ? entryPath(binDirectory, request.binName, platform) : null;
+    const probe = executable ? probeEntry(run, executable) : { ran: false, version: null };
+    const currentEntryUnchanged = Boolean(
+      resolved.root &&
+      request.runningEntry &&
+      entryOutsideInstall(resolved.root, resolved.prefix, request.runningEntry),
+    );
+    const targetMatched =
+      request.targetVersion === null
+        ? Boolean(installedVersion)
+        : installedVersion === request.targetVersion;
+    const probeMatched =
+      !probe.ran || probe.version === (request.targetVersion ?? installedVersion);
+    const diagnostics = [resolved.diagnostics, installed.stderr].filter(Boolean).join("\n");
+
+    if (
+      installed.status === 0 &&
+      targetMatched &&
+      probe.ran &&
+      probe.version === (request.targetVersion ?? installedVersion)
+    ) {
+      return {
+        status: "updated",
+        version: installedVersion ?? undefined,
+        diagnostics,
+        currentEntryUnchanged,
+      };
+    }
+    if (installed.status === 0 && targetMatched && !probe.ran) {
+      return {
+        status: platform === "win32" ? "scheduled" : "updated",
+        version: installedVersion ?? undefined,
+        reason: platform === "win32" ? "entry-locked" : "entry-not-run",
+        diagnostics,
+        currentEntryUnchanged,
+      };
+    }
+    if (installed.status !== 0 && (!installedVersion || installedVersion === previousVersion)) {
+      return {
+        status: "failed",
+        reason: "npm-failed",
+        version: installedVersion ?? previousVersion ?? undefined,
+        diagnostics,
+        currentEntryUnchanged,
+      };
+    }
+    if (!previousVersion || !packageDir) {
+      return {
+        status: installed.status === 0 ? "updated" : "failed",
+        version: installedVersion ?? undefined,
+        reason: installed.status === 0 ? "unverified" : "npm-failed",
+        diagnostics,
+        currentEntryUnchanged,
+      };
+    }
+    const observed = statPackage(packageDir);
+    const again = statPackage(packageDir);
+    if (identitiesDiffer(observed, again)) {
+      return {
+        status: "failed",
+        reason: "identity-changed",
+        diagnostics,
+        currentEntryUnchanged,
+      };
+    }
+    if (!probeMatched || !targetMatched || installed.status !== 0) {
+      const restored = runInstall(
+        run,
+        resolved.npmPath,
+        installSpec(request.npmPackage, previousVersion),
+      );
+      const restoredVersion = readInstalledVersion(packageDir);
+      const restoredProbe = executable
+        ? probeEntry(run, executable)
+        : { ran: false, version: null };
+      const restoreOk =
+        restored.status === 0 &&
+        restoredVersion === previousVersion &&
+        (!restoredProbe.ran || restoredProbe.version === previousVersion);
+      return restoreOk
+        ? {
+            status: "rolled-back",
+            version: previousVersion,
+            diagnostics: [diagnostics, restored.stderr].filter(Boolean).join("\n"),
+            currentEntryUnchanged,
+          }
+        : {
+            status: "failed",
+            reason: "restore-failed",
+            diagnostics: [diagnostics, restored.stderr].filter(Boolean).join("\n"),
+            currentEntryUnchanged,
+          };
+    }
+    return {
+      status: "updated",
+      version: installedVersion ?? undefined,
+      diagnostics,
+      currentEntryUnchanged,
+    };
+  } finally {
+    held?.release();
+  }
+}
