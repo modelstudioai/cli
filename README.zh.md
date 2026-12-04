@@ -245,7 +245,7 @@ BAILIAN_PRE=1 bl auth status
 
 ### 控制台浏览器登录（兼容）
 
-控制台能力命令（模型列表、应用列表、工作空间、用量查询、限流提额、控制台直调）可使用此浏览器登录或上面的阿里云 OAuth。非预发环境下，浏览器登录可按需创建普通 API Key。Token Plan 等订阅计划推理不能使用 `--console`，请使用下面的 API Key 登录方式。
+控制台能力命令（模型列表、应用列表、工作空间、账号用量与额度、限流提额、控制台直调）可使用此浏览器登录或上面的阿里云 OAuth。非预发环境下，浏览器登录可按需创建普通 API Key。Token Plan 等订阅计划推理不能使用 `--console`，请使用下面的 API Key 登录方式。
 
 ```bash
 bl auth login --console
@@ -298,6 +298,8 @@ MCP 管理命令和云端 Skill 命令会用工作空间 ID 自动拼接北京�
 ```bash
 bl auth login --api-key <API_KEY>
 ```
+
+托管 Agent 用量查询使用工作空间 API Key。例如，`bl managed-agent usage summary --dimension session --session-id <id>` 查询单个 Session 的累计用量。`bl managed-agent usage trend --help` 可查看工作空间和 Agent 的趋势查询参数。
 
 普通 Key 前往 [DashScope 控制台](https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key) 获取，Token Plan Key 前往 [订阅详情](https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview) 获取。
 

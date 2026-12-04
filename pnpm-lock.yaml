@@ -60,6 +60,11 @@ overrides:
   vitest: 4.1.11
   ws@>=8.0.0 <8.21.0: 8.21.3
 
+patchedDependencies:
+  '@openagentpack/sdk@0.11.0':
+    hash: ddee9780b18103ee8203e64b65ced29ca7c6c17ad62e8bf9741a789fb024486d
+    path: patches/@openagentpack__sdk@0.11.0.patch
+
 importers:
 
   .:
@@ -302,8 +307,8 @@ importers:
   packages/commands:
     dependencies:
       '@openagentpack/sdk':
-        specifier: 0.9.0
-        version: 0.9.0
+        specifier: 0.11.0
+        version: 0.11.0(patch_hash=ddee9780b18103ee8203e64b65ced29ca7c6c17ad62e8bf9741a789fb024486d)
       ajv:
         specifier: 'catalog:'
         version: 8.20.0
@@ -901,8 +906,8 @@ packages:
       '@cfworker/json-schema':
         optional: true
 
-  '@openagentpack/sdk@0.9.0':
-    resolution: {integrity: sha512-Y99LtN1gpXK8vSnvHx/4NspL0BJtFYwJNkpwhMzBMY8rRwkmP4QOSUX24ovboBzQTXAgEU3n3QFusjHDbxdeQg==}
+  '@openagentpack/sdk@0.11.0':
+    resolution: {integrity: sha512-1H2s5LPGPg9gC7AUs6EQ0R7HVkuV1sX/FGQXIpINJ5rrVSFtvHwOgt7rXZdfyiGoGt2WAmd9WZwzHzgYAi/14A==}
     engines: {node: '>=18.17.0'}
 
   '@oxc-project/runtime@0.150.0':
@@ -2968,6 +2973,9 @@ packages:
   zod@4.4.3:
     resolution: {integrity: sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
 snapshots:
 
   '@babel/code-frame@7.29.7':
@@ -3306,11 +3314,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@openagentpack/sdk@0.9.0':
+  '@openagentpack/sdk@0.11.0(patch_hash=ddee9780b18103ee8203e64b65ced29ca7c6c17ad62e8bf9741a789fb024486d)':
     dependencies:
       jszip: 3.10.1
       yaml: 2.9.0
-      zod: 4.4.3
+      zod: 4.6.7
 
   '@oxc-project/runtime@0.150.0': {}
 
@@ -5552,3 +5560,5 @@ snapshots:
   zod@3.25.76: {}
 
   zod@4.4.3: {}
+
+  zod@4.6.7: {}

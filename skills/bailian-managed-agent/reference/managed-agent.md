@@ -86,6 +86,8 @@ Index: [index.md](index.md)
 | `bl managed-agent state list`                   | No Auth        | List resources tracked in agents state                                       |
 | `bl managed-agent state rm`                     | No Auth        | Remove a resource from state without destroying it remotely                  |
 | `bl managed-agent state show`                   | No Auth        | Show details of a resource in agents state                                   |
+| `bl managed-agent usage summary`                | API Key        | Query workspace, Agent, or Session usage totals and model/tool breakdowns    |
+| `bl managed-agent usage trend`                  | API Key        | Query one page of workspace or Agent usage by time bucket                    |
 | `bl managed-agent validate`                     | No Auth        | Validate an agents.yaml configuration (offline)                              |
 | `bl managed-agent vault create`                 | API Key        | Declare and create one empty Managed Agent Vault through a scoped YAML apply |
 | `bl managed-agent vault credential create`      | API Key        | Append and create one environment-variable Credential in a tracked Vault     |
@@ -2872,6 +2874,87 @@ bl managed-agent state rm --address bailian.agent.assistant --yes
 
 ```bash
 bl managed-agent state show --address bailian.agent.assistant
+```
+
+### `bl managed-agent usage summary`
+
+| Field              | Value                                                                            |
+| ------------------ | -------------------------------------------------------------------------------- |
+| **Name**           | `managed-agent usage summary`                                                    |
+| **Description**    | Query workspace, Agent, or Session usage totals and model/tool breakdowns        |
+| **Authentication** | API Key                                                                          |
+| **Usage**          | `bl managed-agent usage summary --dimension <workspace\|agent\|session> [flags]` |
+
+#### Flags
+
+| Flag                                      | Type   | Required | Description                                        |
+| ----------------------------------------- | ------ | -------- | -------------------------------------------------- |
+| `--dimension <workspace\|agent\|session>` | string | yes      | Usage query dimension                              |
+| `--workspace-id <id>`                     | string | no       | Workspace ID (optional with a configured base URL) |
+| `--agent-id <id>`                         | string | no       | Remote Agent ID for the agent dimension            |
+| `--agent-version <version>`               | string | no       | Exact Agent version (omit to combine all versions) |
+| `--start-time <timestamp>`                | string | no       | Range start in RFC 3339 seconds with time zone     |
+| `--end-time <timestamp>`                  | string | no       | Range end in RFC 3339 seconds with time zone       |
+| `--granularity <hour\|day\|month>`        | string | no       | Bucket size (automatically selected when omitted)  |
+| `--session-id <id>`                       | string | no       | Remote Session ID for the session dimension        |
+| `--api-key <key>`                         | string | no       | API key                                            |
+| `--base-url <url>`                        | string | no       | API base URL                                       |
+
+#### Notes
+
+- Workspace and Agent queries require a time range. Session queries cover the Session's lifetime. Use your workspace settings or API base URL.
+
+#### Examples
+
+```bash
+bl managed-agent usage summary --dimension workspace --start-time 2026-11-02T10:15:30+08:00 --end-time 2026-11-02T14:00:01+08:00
+```
+
+```bash
+bl managed-agent usage summary --dimension agent --agent-id agent_example --agent-version 1 --start-time 2026-11-02T10:15:30+08:00 --end-time 2026-11-02T14:00:01+08:00 --granularity hour
+```
+
+```bash
+bl managed-agent usage summary --dimension session --session-id sesn_example --output json
+```
+
+### `bl managed-agent usage trend`
+
+| Field              | Value                                                                                                                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `managed-agent usage trend`                                                                                           |
+| **Description**    | Query one page of workspace or Agent usage by time bucket                                                             |
+| **Authentication** | API Key                                                                                                               |
+| **Usage**          | `bl managed-agent usage trend --dimension <workspace\|agent> --start-time <timestamp> --end-time <timestamp> [flags]` |
+
+#### Flags
+
+| Flag                               | Type   | Required | Description                                        |
+| ---------------------------------- | ------ | -------- | -------------------------------------------------- |
+| `--dimension <workspace\|agent>`   | string | yes      | Usage query dimension                              |
+| `--workspace-id <id>`              | string | no       | Workspace ID (optional with a configured base URL) |
+| `--agent-id <id>`                  | string | no       | Remote Agent ID for the agent dimension            |
+| `--agent-version <version>`        | string | no       | Exact Agent version (omit to combine all versions) |
+| `--start-time <timestamp>`         | string | no       | Range start in RFC 3339 seconds with time zone     |
+| `--end-time <timestamp>`           | string | no       | Range end in RFC 3339 seconds with time zone       |
+| `--granularity <hour\|day\|month>` | string | no       | Bucket size (automatically selected when omitted)  |
+| `--page-size <n>`                  | number | no       | Time buckets per page (1–100, default 100)         |
+| `--page-token <cursor>`            | string | no       | Exact next_page_token from the previous response   |
+| `--api-key <key>`                  | string | no       | API key                                            |
+| `--base-url <url>`                 | string | no       | API base URL                                       |
+
+#### Notes
+
+- To continue, pass next_page_token to --page-token with the original query and page size.
+
+#### Examples
+
+```bash
+bl managed-agent usage trend --dimension workspace --start-time 2026-11-02T10:15:30+08:00 --end-time 2026-11-02T14:00:01+08:00 --granularity hour --page-size 1 --output json
+```
+
+```bash
+bl managed-agent usage trend --dimension agent --agent-id agent_example --start-time 2026-11-02T10:15:30+08:00 --end-time 2026-11-02T14:00:01+08:00 --page-size 1 --page-token <cursor>
 ```
 
 ### `bl managed-agent validate`
