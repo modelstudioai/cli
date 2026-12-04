@@ -13,6 +13,14 @@ const ZH_CN_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
     "登录未能及时完成。请点击“登录”重试。",
   ],
   [
+    "The login was not completed in time. Try again, or use Console login (compatible).",
+    "登录未能及时完成。请重试，或改用控制台浏览器登录（兼容）。",
+  ],
+  [
+    "Try Console login (compatible) or configure an API key with auth login --api-key.",
+    "可改用控制台浏览器登录（兼容），或使用 auth login --api-key 配置 API Key。",
+  ],
+  [
     "No connected agent can accept tasks yet. Install and connect qwen-code (or another supported agent) first, and make sure its CLI is on your PATH.",
     "当前没有可接收任务的已连接 Agent。请先安装并连接 qwen-code（或其他受支持的 Agent），并确保其 CLI 位于 PATH 中。",
   ],
@@ -235,9 +243,15 @@ const ZH_CN_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
     "前往 Playground，选择一个场景并点击“运行”，完成首次任务发送。",
   ],
   [
-    "Sign in to the Bailian console to obtain credentials (opens a login page in your browser).",
-    "登录百炼控制台以获取凭证（将在浏览器中打开登录页面）。",
+    "Sign in with Aliyun OAuth (recommended), or use Console login (compatible) from the top-right.",
+    "推荐使用阿里云 OAuth 登录；也可点击右上角“控制台浏览器登录（兼容）”。",
   ],
+  ["Model API key", "模型 API Key"],
+  ["Console login (compatible)", "控制台浏览器登录（兼容）"],
+  ["OAuth login failed", "OAuth 登录失败"],
+  ["Console login failed", "控制台登录失败"],
+  ["configured", "已配置"],
+  ["not configured", "未配置"],
   ["You have dispatched at least one task.", "你已经成功发送过至少一个任务。"],
   ["Node 18 or newer is recommended.", "建议使用 Node.js 18 或更高版本。"],
   ["Save & Activate", "保存并激活"],

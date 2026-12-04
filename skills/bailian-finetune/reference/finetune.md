@@ -854,15 +854,15 @@ bl finetune metrics --job-id ft-xxx --dry-run
 
 #### Flags
 
-| Flag                 | Type   | Required | Description                                                                    |
-| -------------------- | ------ | -------- | ------------------------------------------------------------------------------ |
-| `--instance-id <id>` | string | yes      | MTU instance ID (the mtu_instance_id from purchase / instances list; required) |
-| `--api-key <key>`    | string | no       | API key                                                                        |
-| `--base-url <url>`   | string | no       | API base URL                                                                   |
+| Flag                 | Type   | Required | Description                                                               |
+| -------------------- | ------ | -------- | ------------------------------------------------------------------------- |
+| `--instance-id <id>` | string | yes      | MTU instance ID (the instanceId from purchase / instances list; required) |
+| `--api-key <key>`    | string | no       | API key                                                                   |
+| `--base-url <url>`   | string | no       | API base URL                                                              |
 
 #### Notes
 
-- The ID is the mtu_instance_id returned by purchase or instances list (always present), not the NTM instance_id that only exists after payment.
+- The ID is the instanceId returned by purchase or instances list (always present).
 
 #### Examples
 
@@ -928,7 +928,7 @@ bl finetune mtu instances list --status active --spec-code MTU1
 | `--capacity <n>`                | number | yes      | Capacity units to purchase (positive integer, required)                                                                        |
 | `--duration <n>`                | number | yes      | Number of billing cycles to purchase (positive integer, required)                                                              |
 | `--auto-renewal`                | switch | no       | Enable auto-renewal at expiry                                                                                                  |
-| `--billing-cycle <week\|month>` | string | no       | Billing cycle: week \| month (default: week)                                                                                   |
+| `--billing-cycle <week\|month>` | string | no       | Billing cycle: week \| month (server default: month)                                                                           |
 | `--follow`                      | switch | no       | Block and poll the instance until a terminal state (active or cancelled). Without it, the purchase response is returned as-is. |
 | `--interval <sec>`              | number | no       | Seconds between polls with --follow (default: 10, min: 1). Ignored without --follow.                                           |
 | `--poll-timeout <sec>`          | number | no       | With --follow, stop polling after this many seconds (default: no limit). Ignored without --follow.                             |
@@ -938,7 +938,7 @@ bl finetune mtu instances list --status active --spec-code MTU1
 
 #### Notes
 
-- The purchase response carries status wait_to_pay while the order awaits payment (order_id / instance_id stay null until then). With --follow the CLI polls the instance until it reaches active or cancelled.
+- The order settles to active immediately when account balance covers it; otherwise it stays wait_to_pay until payment lands. With --follow the CLI polls the instance until it reaches active or cancelled either way.
 - Without --follow the raw purchase response is printed; query progress later with `finetune mtu instances get`.
 - Run `finetune mtu specs` first to check stock and current purchase state; postpaid unit pricing lives in `finetune price --mtu-spec-code`.
 
@@ -971,14 +971,14 @@ bl finetune mtu instances purchase --spec-code MTU1 --capacity 8 --duration 1 --
 
 #### Flags
 
-| Flag                            | Type   | Required | Description                                                                    |
-| ------------------------------- | ------ | -------- | ------------------------------------------------------------------------------ |
-| `--instance-id <id>`            | string | yes      | MTU instance ID (the mtu_instance_id from purchase / instances list; required) |
-| `--duration <n>`                | number | yes      | Number of billing cycles to renew (positive integer, required)                 |
-| `--billing-cycle <week\|month>` | string | no       | Billing cycle: week \| month (default: week)                                   |
-| `--yes`                         | switch | no       | Confirm this high-risk operation                                               |
-| `--api-key <key>`               | string | no       | API key                                                                        |
-| `--base-url <url>`              | string | no       | API base URL                                                                   |
+| Flag                            | Type   | Required | Description                                                               |
+| ------------------------------- | ------ | -------- | ------------------------------------------------------------------------- |
+| `--instance-id <id>`            | string | yes      | MTU instance ID (the instanceId from purchase / instances list; required) |
+| `--duration <n>`                | number | yes      | Number of billing cycles to renew (positive integer, required)            |
+| `--billing-cycle <week\|month>` | string | no       | Billing cycle: week \| month (server default: month)                      |
+| `--yes`                         | switch | no       | Confirm this high-risk operation                                          |
+| `--api-key <key>`               | string | no       | API key                                                                   |
+| `--base-url <url>`              | string | no       | API base URL                                                              |
 
 #### Notes
 
@@ -1009,13 +1009,13 @@ bl finetune mtu instances renew --instance-id mtu-abc123def456 --duration 3 --bi
 
 #### Flags
 
-| Flag                    | Type   | Required | Description                                                                    |
-| ----------------------- | ------ | -------- | ------------------------------------------------------------------------------ |
-| `--instance-id <id>`    | string | yes      | MTU instance ID (the mtu_instance_id from purchase / instances list; required) |
-| `--target-capacity <n>` | number | yes      | Target capacity units (positive integer, required)                             |
-| `--yes`                 | switch | no       | Confirm this high-risk operation                                               |
-| `--api-key <key>`       | string | no       | API key                                                                        |
-| `--base-url <url>`      | string | no       | API base URL                                                                   |
+| Flag                    | Type   | Required | Description                                                               |
+| ----------------------- | ------ | -------- | ------------------------------------------------------------------------- |
+| `--instance-id <id>`    | string | yes      | MTU instance ID (the instanceId from purchase / instances list; required) |
+| `--target-capacity <n>` | number | yes      | Target capacity units (positive integer, required)                        |
+| `--yes`                 | switch | no       | Confirm this high-risk operation                                          |
+| `--api-key <key>`       | string | no       | API key                                                                   |
+| `--base-url <url>`      | string | no       | API base URL                                                              |
 
 #### Notes
 
@@ -1043,12 +1043,12 @@ bl finetune mtu instances scale --instance-id mtu-abc123def456 --target-capacity
 
 #### Flags
 
-| Flag                 | Type   | Required | Description                                                                    |
-| -------------------- | ------ | -------- | ------------------------------------------------------------------------------ |
-| `--instance-id <id>` | string | yes      | MTU instance ID (the mtu_instance_id from purchase / instances list; required) |
-| `--yes`              | switch | no       | Confirm this high-risk operation                                               |
-| `--api-key <key>`    | string | no       | API key                                                                        |
-| `--base-url <url>`   | string | no       | API base URL                                                                   |
+| Flag                 | Type   | Required | Description                                                               |
+| -------------------- | ------ | -------- | ------------------------------------------------------------------------- |
+| `--instance-id <id>` | string | yes      | MTU instance ID (the instanceId from purchase / instances list; required) |
+| `--yes`              | switch | no       | Confirm this high-risk operation                                          |
+| `--api-key <key>`    | string | no       | API key                                                                   |
+| `--base-url <url>`   | string | no       | API base URL                                                              |
 
 #### Notes
 

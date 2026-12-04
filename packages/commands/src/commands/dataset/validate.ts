@@ -1,12 +1,17 @@
 import {
   defineCommand,
   validateDataset,
+  validateEvalDataset,
   parseDatasetSchemaFlag,
   resolveDatasetMaxBytesForFile,
+  isEvalDatasetSchema,
+  EVAL_DATASET_SCHEMA_NAMES,
   BailianError,
   ExitCode,
   type FlagsDef,
 } from "bailian-cli-core";
+
+const EVAL_SCHEMA_CHOICES = EVAL_DATASET_SCHEMA_NAMES.join("|");
 
 const VALIDATE_FLAGS = {
   file: {
@@ -29,10 +34,8 @@ const VALIDATE_FLAGS = {
     type: "string",
     valueHint: "<s>",
     description: {
-      "en-US":
-        'Record schema: "chatml" (SFT), "dpo" (chosen/rejected), "cpt" (raw text), "decision" (state/questions), "tts" (audio), "image" (image generation), or "video" (video generation). Default auto-detects per record.',
-      "zh-CN":
-        '记录 Schema："chatml"（SFT）、"dpo"（chosen/rejected）、"cpt"（原始文本）、"decision"（state/questions 决策数据）、"tts"（音频）、"image"（图片生成）或 "video"（视频生成）。默认逐条自动识别。',
+      "en-US": `Record schema: "chatml" (SFT), "dpo" (chosen/rejected), "cpt" (raw text), "decision" (state/questions), "tts" (audio), "image" (image generation), "video" (video generation), or an evaluation set format: ${EVAL_SCHEMA_CHOICES}. Default auto-detects per record (training formats only).`,
+      "zh-CN": `记录 Schema："chatml"（SFT）、"dpo"（chosen/rejected）、"cpt"（原始文本）、"decision"（state/questions 决策数据）、"tts"（音频）、"image"（图片生成）、"video"（视频生成），或评测集格式：${EVAL_SCHEMA_CHOICES}。默认逐条自动识别（仅训练格式）。`,
     },
   },
 } satisfies FlagsDef;
@@ -45,7 +48,7 @@ export default defineCommand({
   },
   // 纯本地校验，不触网、不需 API key（与 `pipeline validate` 一致）。
   auth: "none",
-  usageArgs: "--file <path> [--full-validate] [--schema <chatml|dpo|cpt|decision|tts|image|video>]",
+  usageArgs: `--file <path> [--full-validate] [--schema <chatml|dpo|cpt|decision|tts|image|video|${EVAL_SCHEMA_CHOICES}>]`,
   flags: VALIDATE_FLAGS,
   exampleArgs: [
     "--file train.jsonl",
@@ -56,6 +59,8 @@ export default defineCommand({
     "--file wan-i2v-training-dataset.zip --schema video",
     "--file eval.jsonl --full-validate",
     "--file train.jsonl --output json",
+    "--file evaluation.jsonl --schema eval-chatml --full-validate",
+    "--file vision-evaluation.zip --schema eval-vision",
   ],
   notes: [
     {
@@ -88,17 +93,22 @@ export default defineCommand({
       "zh-CN":
         "大小上限与 dataset upload 一致，随 --schema 而定：文本、CPT、决策与 TTS 数据 300MB；图像/视频 ZIP 1GB。未指定 --schema 时会读取 ZIP 内 data.jsonl 的首条记录自动识别，图像/视频 ZIP 自动适用 1GB。",
     },
+    {
+      "en-US": `Evaluation set schemas (${EVAL_SCHEMA_CHOICES}) are validated for dataset create: eval-chatml requires JSONL {messages} with an assistant reference answer; multimodal ZIPs require a root data.jsonl and every referenced media file; XLS/XLSX only checks the extension and size. Size caps: 20MB prompt-completion, 200MB chatml, 2GB multimodal ZIP.`,
+      "zh-CN": `评测集 schema（${EVAL_SCHEMA_CHOICES}）按 dataset create 的要求校验：eval-chatml 要求 JSONL {messages} 且末条为参考答案 assistant；多模态 ZIP 要求根目录有 data.jsonl 且引用的媒体文件齐全；XLS/XLSX 仅校验扩展名和大小。大小上限：prompt-completion 20MB、chatml 200MB、多模态 ZIP 2GB。`,
+    },
   ],
   async run(ctx) {
     const { settings, flags } = ctx;
     const filePath = flags.file;
-    const schema = parseDatasetSchemaFlag(flags.schema);
+    const evalSchema = isEvalDatasetSchema(flags.schema) ? flags.schema : undefined;
+    const schema = evalSchema ? undefined : parseDatasetSchemaFlag(flags.schema);
     if (settings.dryRun) {
       const resultData1 = {
         action: "dataset.validate",
         file: filePath,
         full: flags.fullValidate,
-        schema: schema ?? "auto",
+        schema: schema ?? evalSchema ?? "auto",
       };
       ctx.output.result(
         resultData1,
@@ -107,12 +117,17 @@ export default defineCommand({
       return;
     }
 
-    const result = await validateDataset(filePath, {
-      fullValidate: flags.fullValidate,
-      schema,
-      // 与 dataset upload 共用上限解析，避免两命令对同一文件结论不一致。
-      maxBytes: await resolveDatasetMaxBytesForFile(schema, filePath),
-    });
+    const result = evalSchema
+      ? await validateEvalDataset(filePath, {
+          fullValidate: flags.fullValidate,
+          schema: evalSchema,
+        })
+      : await validateDataset(filePath, {
+          fullValidate: flags.fullValidate,
+          schema,
+          // Shares the limit resolution with dataset upload so both commands agree on the same file.
+          maxBytes: await resolveDatasetMaxBytesForFile(schema, filePath),
+        });
 
     ctx.output.result(
       result,

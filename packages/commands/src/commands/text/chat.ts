@@ -1,5 +1,7 @@
 import { buildChatMessages, parseTextMessages, runChatCompletions } from "./run-chat.ts";
 import {
+  BailianError,
+  ExitCode,
   defineCommand,
   resolveBatchChatEndpoint,
   batchUsage,
@@ -19,6 +21,25 @@ import {
   extractResponsesText,
 } from "./responses.ts";
 import { PRIME_FLAGS, resolvePrimeEndpoint, validatePrimeFlags } from "../shared/prime.ts";
+import {
+  BUILTIN_TOOL_NAMES,
+  applyChatBuiltinTools,
+  applyResponsesThinkingDefault,
+  builtinRequiresImage,
+  dedupeBuiltinTools,
+  mergeResponsesTools,
+  parseCustomTools,
+  validateBuiltinToolFlags,
+  validateWebExtractorCompanion,
+} from "./builtin-tools.ts";
+import {
+  IMAGE_REQUIRES_RESPONSES,
+  assertImageSearchHasImage,
+  buildResponsesInput,
+  redactResponsesInput,
+  resolvePendingImageUploads,
+  validateResponsesImageFlags,
+} from "./responses-input.ts";
 
 /** Models that enable built-in web search by default on the Chat Completions API. */
 const SEARCH_BY_DEFAULT_MODELS = new Set(["qwen3.8-max"]);
@@ -86,11 +107,39 @@ const CHAT_FLAGS = {
       "zh-CN": "启用模型内置联网搜索（仅 Chat Completions API；qwen3.8-max 默认开启）",
     },
   },
+  builtinTool: {
+    type: "array",
+    // valueHint is required by FlagsDef; help rendering prefers choices when present.
+    valueHint: "<name>",
+    choices: BUILTIN_TOOL_NAMES,
+    description: {
+      "en-US":
+        "Built-in model tool (repeatable). Responses: tools[].type; Chat maps web_search/code_interpreter only",
+      "zh-CN":
+        "模型内置工具（可重复）。Responses 写入 tools[].type；Chat 仅映射 web_search / code_interpreter",
+    },
+  },
+  image: {
+    type: "array",
+    valueHint: "<path-or-url>",
+    description: {
+      "en-US":
+        "Image for Responses input_image (repeatable; --api responses only; required for image_search)",
+      "zh-CN": "Responses input_image 图片（可重复；仅 --api responses；image_search 必填）",
+    },
+  },
   stream: {
     type: "switch",
     description: {
       "en-US": "Stream response tokens (default: on in TTY)",
       "zh-CN": "流式输出响应 Token（TTY 中默认开启）",
+    },
+  },
+  noStream: {
+    type: "switch",
+    description: {
+      "en-US": "Disable streaming (needed for structured tool JSON such as image_search)",
+      "zh-CN": "关闭流式输出（获取 image_search 等工具结构化 JSON 时需要）",
     },
   },
   tool: {
@@ -142,6 +191,27 @@ export default defineCommand({
     {
       "en-US": `--api responses --model qwen3.8-max --tool '{"type":"web_search"}' --message "Search for recent Alibaba Cloud news"`,
       "zh-CN": `--api responses --model qwen3.8-max --tool '{"type":"web_search"}' --message "搜索近期的阿里云新闻"`,
+    },
+    {
+      "en-US":
+        '--api responses --builtin-tool web_extractor --message "Summarize the linked doc" --enable-thinking',
+      "zh-CN":
+        '--api responses --builtin-tool web_extractor --message "总结链接文档要点" --enable-thinking',
+    },
+    {
+      "en-US":
+        '--api responses --builtin-tool web_search_image --message "Find a tech PPT cover image"',
+      "zh-CN": '--api responses --builtin-tool web_search_image --message "找一张科技感 PPT 封面"',
+    },
+    {
+      "en-US":
+        '--api responses --builtin-tool image_search --image https://example.com/a.png --message "Find similar scenic images" --no-stream --output json',
+      "zh-CN":
+        '--api responses --builtin-tool image_search --image https://example.com/a.png --message "找相似风格风景图" --no-stream --output json',
+    },
+    {
+      "en-US": '--builtin-tool code_interpreter --message "Compute 12 cubed"',
+      "zh-CN": '--builtin-tool code_interpreter --message "计算 12 的 3 次方"',
     },
     {
       "en-US":
@@ -200,9 +270,15 @@ export default defineCommand({
     },
     {
       "en-US":
-        '--enable-search maps to the Chat Completions enable_search parameter and requires a model with built-in web search support; whitelisted models (qwen3.8-max) enable it by default unless --enable-search false is passed; for the Responses API use --tool \'{"type":"web_search"}\' instead.',
+        '--enable-search maps to Chat Completions enable_search and requires a model with built-in web search; whitelisted models (qwen3.8-max) enable it by default unless --enable-search false is passed. Responses: use --builtin-tool web_search or --tool \'{"type":"web_search"}\'.',
       "zh-CN":
-        '--enable-search 映射为 Chat Completions 的 enable_search 参数，需要模型支持内置联网搜索；白名单模型（qwen3.8-max）默认开启，可传 --enable-search false 显式关闭；Responses API 请改用 --tool \'{"type":"web_search"}\'。',
+        '--enable-search 映射为 Chat Completions 的 enable_search，需要模型支持内置联网搜索；白名单模型（qwen3.8-max）默认开启，可传 --enable-search false 显式关闭。Responses 请用 --builtin-tool web_search 或 --tool \'{"type":"web_search"}\'。',
+    },
+    {
+      "en-US":
+        '--builtin-tool enables Responses tools (web_search, web_extractor, code_interpreter, web_search_image, image_search). Chat only maps web_search→enable_search and code_interpreter→enable_code_interpreter (forced streaming; conflicts with --no-stream). --builtin-tool web_extractor auto-adds web_search; the --tool path does not auto-add companions—bare --tool {"type":"web_extractor"} requires an explicit web_search (or use --builtin-tool web_extractor). Responses code_interpreter does not require streaming. When --enable-thinking is omitted, Responses web_extractor/code_interpreter and Chat code_interpreter default enable_thinking=true (billable reasoning tokens); pass --enable-thinking false to opt out where the API allows. image_search requires --image (or messages-file input_image) and --api responses. Tool call details appear only in non-streaming --output json (streaming JSON returns { content } only): in a TTY use --no-stream --output json for structured results such as image_search_call. web_search_image / image_search can be slow—raise --timeout; keep streaming only when you want progressive text rather than the full tool payload. Image shortest side must be >10px (service-enforced). Token Plan connections are unverified for these tools.',
+      "zh-CN":
+        '--builtin-tool 启用 Responses 内置工具（web_search、web_extractor、code_interpreter、web_search_image、image_search）。Chat 仅映射 web_search→enable_search 与 code_interpreter→enable_code_interpreter（强制流式；与 --no-stream 互斥）。--builtin-tool web_extractor 会自动补 web_search；--tool 路径不会自动补齐依赖——单独传 --tool {"type":"web_extractor"} 时必须显式提供 web_search（或改用 --builtin-tool web_extractor）。Responses 的 code_interpreter 不要求流式。未传 --enable-thinking 时，Responses 的 web_extractor/code_interpreter 与 Chat 的 code_interpreter 默认 enable_thinking=true（会产生可计费思考 Token）；可在 API 允许时传 --enable-thinking false 关闭。image_search 需要 --image（或 messages-file 内 input_image）且 --api responses。工具调用明细仅在非流式 --output json 中可见（流式 JSON 只返回 { content }）：TTY 下若要结构化结果（如 image_search_call），请用 --no-stream --output json。文搜图/图搜图可能较慢，请增大 --timeout；仅在需要边看边出的文本、而不需要完整工具载荷时再保持流式。图片最短边须 >10px（由服务端校验）。Token Plan 连接下这些工具尚未验证。',
     },
     {
       "en-US":
@@ -212,6 +288,9 @@ export default defineCommand({
   ],
   validate: (flags) => {
     if (!flags.message && !flags.messagesFile) return "Provide --message or --messages-file.";
+    if (flags.stream && flags.noStream) {
+      return "--stream conflicts with --no-stream. / --stream 与 --no-stream 互斥。";
+    }
     if (flags.batch && (flags.prime || flags.api === "responses" || flags.stream)) {
       return "--batch conflicts with --prime, --api responses and --stream. / --batch 与 --prime、--api responses、--stream 互斥。";
     }
@@ -224,8 +303,38 @@ export default defineCommand({
       return "--thinking-budget is not supported by the Responses API.";
     }
     if (flags.api === "responses" && flags.enableSearch !== undefined) {
-      return '--enable-search is not supported by the Responses API; use --tool \'{"type":"web_search"}\' instead. / --enable-search 不支持 Responses API，请改用 --tool \'{"type":"web_search"}\'。';
+      return '--enable-search is not supported by the Responses API; use --builtin-tool web_search or --tool \'{"type":"web_search"}\' instead. / --enable-search 不支持 Responses API，请改用 --builtin-tool web_search 或 --tool \'{"type":"web_search"}\'。';
     }
+
+    const api = flags.api === "responses" ? "responses" : "chat";
+    const builtinTools = dedupeBuiltinTools(flags.builtinTool);
+    if (api === "chat" && builtinTools.includes("code_interpreter") && flags.noStream) {
+      return "--builtin-tool code_interpreter requires streaming and cannot combine with --no-stream. / --builtin-tool code_interpreter 需要流式输出，不能与 --no-stream 同用。";
+    }
+    const builtinValidation = validateBuiltinToolFlags({
+      api,
+      builtinTools,
+      enableSearch: flags.enableSearch,
+      enableThinking: flags.enableThinking,
+      batch: flags.batch,
+      prime: flags.prime,
+      hasImageFlag: (flags.image?.length ?? 0) > 0,
+      hasMessagesFile: Boolean(flags.messagesFile),
+    });
+    if (builtinValidation) return builtinValidation;
+
+    if ((flags.image?.length ?? 0) > 0 && api !== "responses") {
+      return IMAGE_REQUIRES_RESPONSES;
+    }
+
+    try {
+      const customTools = parseCustomTools(flags.tool, (path) => readFileSync(path, "utf-8"));
+      const companionValidation = validateWebExtractorCompanion(builtinTools, customTools);
+      if (companionValidation) return companionValidation;
+    } catch {
+      // Leave malformed --tool to run().
+    }
+
     return undefined;
   },
   async run(ctx) {
@@ -242,7 +351,31 @@ export default defineCommand({
     const allMessages = buildChatMessages(parseTextMessages(flags));
     const api = flags.api ?? "chat";
     const model = flags.model || settings.defaultTextModel || "qwen3.8-max";
-    const shouldStream = flags.batch ? false : flags.stream || process.stdout.isTTY;
+    const builtinTools = dedupeBuiltinTools(flags.builtinTool);
+    const customTools = parseCustomTools(flags.tool, (path) => readFileSync(path, "utf-8"));
+
+    const companionValidation = validateWebExtractorCompanion(builtinTools, customTools);
+    if (companionValidation) {
+      throw new BailianError(ctx.localize(companionValidation), ExitCode.USAGE);
+    }
+
+    const imageFlagValidation = validateResponsesImageFlags({
+      api: api === "responses" ? "responses" : "chat",
+      images: flags.image,
+      messages: allMessages,
+    });
+    if (imageFlagValidation) {
+      throw new BailianError(ctx.localize(imageFlagValidation), ExitCode.USAGE);
+    }
+
+    assertImageSearchHasImage({
+      requiresImage: builtinRequiresImage(builtinTools),
+      images: flags.image,
+      messages: allMessages,
+      localize: ctx.localize,
+    });
+
+    let shouldStream = flags.batch || flags.noStream ? false : flags.stream || process.stdout.isTTY;
     const format = settings.output;
 
     let body: ChatRequest | ResponsesRequest;
@@ -267,14 +400,6 @@ export default defineCommand({
 
     if (flags.enableThinking !== undefined) {
       body.enable_thinking = flags.enableThinking;
-      if (
-        flags.enableThinking &&
-        api === "chat" &&
-        "messages" in body &&
-        flags.thinkingBudget !== undefined
-      ) {
-        body.thinking_budget = flags.thinkingBudget;
-      }
     }
 
     if (api === "chat" && "messages" in body) {
@@ -282,6 +407,23 @@ export default defineCommand({
         body.enable_search = flags.enableSearch;
       } else if (SEARCH_BY_DEFAULT_MODELS.has(model)) {
         body.enable_search = true;
+      }
+
+      const chatBuiltin = applyChatBuiltinTools(body, builtinTools, {
+        enableSearch: flags.enableSearch,
+        enableThinking: flags.enableThinking,
+      });
+      if (chatBuiltin.forceStream) {
+        shouldStream = true;
+        body.stream = true;
+      }
+
+      if (body.enable_thinking && flags.thinkingBudget !== undefined) {
+        body.thinking_budget = flags.thinkingBudget;
+      }
+
+      if (customTools.length > 0) {
+        body.tools = customTools as unknown as ChatRequest["tools"];
       }
     }
 
@@ -293,16 +435,93 @@ export default defineCommand({
           ? responsesPath()
           : chatPath();
 
-    if (flags.tool) {
-      const tools = flags.tool.map((toolValue) => {
-        try {
-          return JSON.parse(toolValue);
-        } catch {
-          const raw = readFileSync(toolValue, "utf-8");
-          return JSON.parse(raw);
-        }
+    if (api === "responses" && "input" in body) {
+      applyResponsesThinkingDefault(body, builtinTools, flags.enableThinking);
+
+      const mergedTools = mergeResponsesTools(builtinTools, customTools);
+      if (mergedTools.length > 0) body.tools = mergedTools;
+
+      const preview = await buildResponsesInput({
+        messages: allMessages,
+        images: flags.image,
+        previewOnly: true,
+        client: ctx.client,
+        model,
+        localize: ctx.localize,
       });
-      body.tools = tools;
+      body.input = preview.input;
+
+      if (settings.dryRun) {
+        const dryBody: ResponsesRequest = {
+          ...body,
+          input: redactResponsesInput(preview.input),
+        };
+        ctx.output.result(
+          flags.batch
+            ? { endpoint: requestPath, request: dryBody, timeout: settings.timeout }
+            : flags.prime
+              ? { endpoint: requestPath, request: dryBody }
+              : { request: dryBody },
+        );
+        return;
+      }
+
+      if (preview.pendingLocalUploads.length > 0) {
+        await resolvePendingImageUploads(
+          preview.input,
+          preview.pendingLocalUploads,
+          ctx.client,
+          model,
+          ctx.localize,
+        );
+      }
+      body.input = preview.input;
+
+      if (shouldStream) {
+        const responseStream = await ctx.client.request({
+          path: requestPath,
+          method: "POST",
+          body,
+          stream: true,
+        });
+
+        let textContent = "";
+        let responsesCompleted = false;
+        const writesStreamingStdout = format === "text";
+        const resultOut = process.stdout;
+
+        for await (const event of parseSSE(responseStream)) {
+          if (event.data === "[DONE]") break;
+          let parsedEvent: ResponsesStreamEvent;
+          try {
+            parsedEvent = JSON.parse(event.data) as ResponsesStreamEvent;
+          } catch {
+            continue;
+          }
+
+          const update = inspectResponsesStreamEvent(parsedEvent);
+          if (update.delta) {
+            textContent += update.delta;
+            if (writesStreamingStdout) resultOut.write(update.delta);
+          }
+          if (update.completed) {
+            responsesCompleted = true;
+            break;
+          }
+        }
+        assertResponsesStreamCompleted(responsesCompleted);
+        ctx.output.result({ content: textContent }, format === "text" ? { text: "" } : undefined);
+        return;
+      }
+
+      const response = await ctx.client.requestJson<ResponsesResponse>({
+        path: requestPath,
+        method: "POST",
+        body,
+      });
+      const text = extractResponsesText(response);
+      ctx.output.result(response, format === "text" ? { text } : undefined);
+      return;
     }
 
     if (api === "chat" && "messages" in body) {
@@ -322,63 +541,6 @@ export default defineCommand({
         shouldStream,
         dryRunResult,
       });
-      return;
     }
-
-    if (settings.dryRun) {
-      ctx.output.result(
-        flags.batch
-          ? { endpoint: requestPath, request: body, timeout: settings.timeout }
-          : flags.prime
-            ? { endpoint: requestPath, request: body }
-            : { request: body },
-      );
-      return;
-    }
-
-    if (shouldStream) {
-      const responseStream = await ctx.client.request({
-        path: requestPath,
-        method: "POST",
-        body,
-        stream: true,
-      });
-
-      let textContent = "";
-      let responsesCompleted = false;
-      const writesStreamingStdout = format === "text";
-      const resultOut = process.stdout;
-
-      for await (const event of parseSSE(responseStream)) {
-        if (event.data === "[DONE]") break;
-        let parsedEvent: ResponsesStreamEvent;
-        try {
-          parsedEvent = JSON.parse(event.data) as ResponsesStreamEvent;
-        } catch {
-          continue;
-        }
-
-        const update = inspectResponsesStreamEvent(parsedEvent);
-        if (update.delta) {
-          textContent += update.delta;
-          if (writesStreamingStdout) resultOut.write(update.delta);
-        }
-        if (update.completed) {
-          responsesCompleted = true;
-          break;
-        }
-      }
-      assertResponsesStreamCompleted(responsesCompleted);
-      ctx.output.result({ content: textContent }, format === "text" ? { text: "" } : undefined);
-      return;
-    }
-
-    const response = await ctx.client.requestJson<ResponsesResponse>({
-      path: requestPath,
-      method: "POST",
-      body,
-    });
-    const text = extractResponsesText(response);
-    ctx.output.result(response, format === "text" ? { text } : undefined);
   },
 });

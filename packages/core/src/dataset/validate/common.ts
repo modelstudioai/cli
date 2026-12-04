@@ -37,7 +37,7 @@ export function resolveDatasetMaxBytes(schema: DatasetSchema | undefined): numbe
 }
 
 /** Human-readable size with enough precision to never round back to the cap. */
-function formatSizeLabel(bytes: number): string {
+export function formatSizeLabel(bytes: number): string {
   if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)}GB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)}MB`;
 }

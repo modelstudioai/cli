@@ -4,8 +4,12 @@ import {
   CONSOLE_DATASET_BY_ID_API,
   CONSOLE_DATASET_VERSIONS_API,
   CONSOLE_DATASET_GROUPS_API,
+  CONSOLE_DATASET_GROUPS_NON_EMPTY_API,
+  DATASET_GROUP_EVALUATION_TYPES,
+  DATASET_GROUP_TRAINING_TYPES,
   buildConsoleDatasetGroupsRequest,
   listConsoleDatasetGroups,
+  listConsoleNonEmptyDatasetGroups,
   buildConsoleDatasetVersionsRequest,
   listConsoleDatasetVersions,
   getConsoleDatasetById,
@@ -243,5 +247,41 @@ describe("Console dataset versions", () => {
       "original server denial",
     );
     expect(consoleCall).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Console dataset group type filters and non-empty picker", () => {
+  test("a datasetGroupType filter is sent as-is and training/evaluation types stay disjoint", () => {
+    expect(
+      buildConsoleDatasetGroupsRequest({ datasetGroupType: DATASET_GROUP_EVALUATION_TYPES }).input,
+    ).toEqual({
+      datasetGroupPageNo: 1,
+      datasetGroupPageSize: 10,
+      datasetGroupType: DATASET_GROUP_EVALUATION_TYPES,
+      datasetPageSize: 1,
+      datasetTaskTypeList: [0],
+      datasetTaskPageSize: 1,
+    });
+    expect(DATASET_GROUP_TRAINING_TYPES).toEqual([
+      0, 1, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 24,
+    ]);
+    expect(DATASET_GROUP_EVALUATION_TYPES).toEqual([2, 3, 17, 18, 19, 20, 21, 22, 23]);
+    expect(
+      DATASET_GROUP_TRAINING_TYPES.filter((type) => DATASET_GROUP_EVALUATION_TYPES.includes(type)),
+    ).toEqual([]);
+  });
+
+  test("non-empty groups use the picker API and only require a records array", async () => {
+    const page = { records: [{ datasetGroupId: "group-test" }], page: 1, items: 3 };
+    const { client, consoleCall } = fixtureClient(page);
+    expect(await listConsoleNonEmptyDatasetGroups(client, { datasetGroupType: [17] })).toBe(page);
+    expect(consoleCall).toHaveBeenCalledExactlyOnceWith(
+      CONSOLE_DATASET_GROUPS_NON_EMPTY_API,
+      buildConsoleDatasetGroupsRequest({ datasetGroupType: [17] }),
+    );
+    const broken = fixtureClient({ result: [] });
+    await expect(listConsoleNonEmptyDatasetGroups(broken.client)).rejects.toThrow(
+      /non-empty dataset groups response/,
+    );
   });
 });

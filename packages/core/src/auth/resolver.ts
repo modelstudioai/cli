@@ -1,3 +1,4 @@
+import { rewriteUrlForPre } from "../config/control-plane.ts";
 import { REGIONS } from "../config/schema.ts";
 import { normalizeModelBaseUrl } from "../config/model-base-url.ts";
 import type { ResolutionSources } from "../config/loader.ts";
@@ -51,15 +52,23 @@ export function isModelConnectionSourceMismatch(provenance: ModelConnectionProve
   return Boolean(apiKeySource && baseUrlSource && apiKeySource !== baseUrlSource);
 }
 
-/** Preserve whether the shared base URL chain selected a configured origin or its default. */
+/**
+ * Preserve whether the shared base URL chain selected a configured origin or its default.
+ *
+ * apiKey commands under BAILIAN_PRE keep `sources.preControlPlane` unset (online
+ * Profile) and rely on Client `settings.preControlPlane` + applyPreHost /
+ * exportApiCredential for outbound host rewrite. This rewrite only runs when
+ * sources themselves carry the pre plane (non-apiKey control-plane loads).
+ */
 export function resolveModelBaseUrlState(
   sources: ResolutionSources,
   fallback: string = REGIONS.cn,
 ): { baseUrl: string; baseUrlIsDefault: boolean } {
   const configuredBaseUrl =
     sources.flags.baseUrl || sources.env.DASHSCOPE_BASE_URL || sources.file.base_url;
+  const baseUrl = normalizeModelBaseUrl(configuredBaseUrl || fallback);
   return {
-    baseUrl: normalizeModelBaseUrl(configuredBaseUrl || fallback),
+    baseUrl: sources.preControlPlane ? rewriteUrlForPre(baseUrl) : baseUrl,
     baseUrlIsDefault: !configuredBaseUrl,
   };
 }

@@ -1,3 +1,4 @@
+import { ONLINE_BATCH_DASHSCOPE_ORIGIN, workspaceMaaSOrigin } from "../config/control-plane.ts";
 import { UsageError } from "../errors/base.ts";
 
 // API path builders — return the path only; the Client prepends the
@@ -6,6 +7,10 @@ import { UsageError } from "../errors/base.ts";
 // Exception: workspace-scoped APIs (RAG admin plane, knowledge search/chat,
 // memory) live on a per-workspace host, so their builders return an absolute
 // URL — see `workspaceEndpoint`.
+//
+// Absolute online hosts are rewritten to pre-release forms by Client /
+// resolveModelBaseUrlState when settings.preControlPlane is set — builders
+// always emit the online spelling so unit tests stay env-independent.
 
 /**
  * Workspace-scoped API host. Everything reached through the workspace gateway
@@ -18,7 +23,7 @@ function workspaceEndpoint(workspaceId: string, path: string): string {
       "Workspace ID must contain only letters, digits, hyphens or underscores. / Workspace ID 只能包含字母、数字、连字符或下划线。",
     );
   }
-  return `https://${workspaceId}.cn-beijing.maas.aliyuncs.com${path}`;
+  return `${workspaceMaaSOrigin(workspaceId, "cn-beijing")}${path}`;
 }
 
 // ---- ParseX (workspace-scoped document/media parsing and extraction) ----
@@ -77,7 +82,7 @@ export function batchFileContentPath(fileId: string): string {
   return `/compatible-mode/v1/files/${encodeURIComponent(fileId)}/content`;
 }
 export function batchChatBaseUrl(): string {
-  return "https://batch.dashscope.aliyuncs.com";
+  return ONLINE_BATCH_DASHSCOPE_ORIGIN;
 }
 
 // ---- Responses (OpenAI Compatible) ----
@@ -88,6 +93,22 @@ export function responsesPath(): string {
 // ---- Decision model (TypeSafe System One, workspace-based host) ----
 export function decisionPath(): string {
   return "/compatible-mode/v1/systemone";
+}
+
+// ---- Embeddings ----
+/** OpenAI-compatible text embeddings. */
+export function embeddingPath(): string {
+  return "/compatible-mode/v1/embeddings";
+}
+
+/** Native multimodal embeddings. */
+export function multimodalEmbeddingPath(): string {
+  return "/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding";
+}
+
+// ---- Rerank (DashScope native) ----
+export function rerankPath(): string {
+  return "/api/v1/services/rerank/text-rerank/text-rerank";
 }
 
 // ---- Image Generation (DashScope) ----
@@ -221,7 +242,7 @@ export function userProfileValuesPath(schemaId: string): string {
 // ---- Workspace-scoped MaaS endpoints (cn-beijing by default) ----
 
 export function workspaceMaaSBaseUrl(workspaceId: string, region = "cn-beijing"): string {
-  return `https://${workspaceId}.${region}.maas.aliyuncs.com`;
+  return workspaceMaaSOrigin(workspaceId, region);
 }
 
 // ---- Knowledge Search (新版 RAG 检索, workspace-based host) ----
@@ -244,14 +265,14 @@ export function knowledgeChatEndpoint(workspaceId: string): string {
 
 /** Per-workspace AgentStudio host (same shape as {@link ragEndpoint}'s host). */
 export function agentStudioHost(workspaceId: string): string {
-  return `https://${workspaceId}.cn-beijing.maas.aliyuncs.com`;
+  return workspaceMaaSOrigin(workspaceId, "cn-beijing");
 }
 
 const SECURITY_PREFIX = "/api/v1/agentstudio/security";
 
 // Security endpoints take an already-resolved AgentStudio host (origin) —
-// normally agentStudioHost(workspaceId), or a --base-url override for
-// pre-release / private / mock. See resolveSecurityHost in client/security.ts.
+// normally agentStudioHost(workspaceId), or a non-gateway --base-url override
+// for private / mock. See resolveSecurityHost in commands/security/shared.ts.
 
 /** GET protection overview — fixed to the last 24 hours, no request params. */
 export function securityOverviewEndpoint(host: string): string {
@@ -367,6 +388,7 @@ export function finetuneCheckpointsPath(jobId: string): string {
  * hosts (https://<workspace>.cn-beijing.maas.aliyuncs.com) return HTTP 404 for
  * it, even though they serve other /api/v1 routes. Workspace API keys are
  * accepted by the public host, so callers keep using the resolved credential.
+ * Under BAILIAN_PRE, Client rewrites the origin to pre-dashscope.
  */
 const CUSTOM_MODEL_IMPORT_ENDPOINT = "https://dashscope.aliyuncs.com/api/v1/custom_models/import";
 
@@ -540,7 +562,7 @@ export function agentStudioFilesPath(): string {
 
 /** Default Sandbox origin when no shared base URL was configured (cn-beijing only). */
 export function sandboxBaseUrl(workspaceId: string): string {
-  return `https://${workspaceId}.cn-beijing.maas.aliyuncs.com`;
+  return workspaceMaaSOrigin(workspaceId, "cn-beijing");
 }
 
 /** Sandbox service prefix, appended to the selected origin just like AgentStudio SDK paths. */

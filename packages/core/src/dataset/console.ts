@@ -7,11 +7,24 @@ export const CONSOLE_DATASET_BY_ID_API =
   "zeldaEasy.broadscope-platform.dataset.queryByDatasetId.m_efm";
 export const CONSOLE_DATASET_VERSIONS_API = "zeldaEasy.broadscope-platform.dataset.query.m_efm";
 export const CONSOLE_DATASET_GROUPS_API = "zeldaEasy.broadscope-platform.datasetGroup.query.m_efm";
+export const CONSOLE_DATASET_GROUPS_NON_EMPTY_API =
+  "zeldaEasy.broadscope-platform.datasetGroup.queryNonEmpty";
+export const CONSOLE_DATASET_OSS_POLICY_API =
+  "zeldaEasy.broadscope-platform.modelConfig.fileServiceConfig.m_efm";
+export const CONSOLE_DATASET_CREATE_API = "zeldaEasy.broadscope-platform.datasetGroup.create.m_efm";
+export const CONSOLE_DATASET_RELEASE_API = "zeldaEasy.broadscope-platform.dataset.release.m_efm";
+
+/** datasetGroupType (CorpusType) values classified as training sets by the console. */
+export const DATASET_GROUP_TRAINING_TYPES = [0, 1, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 24];
+/** datasetGroupType (CorpusType) values classified as evaluation sets by the console. */
+export const DATASET_GROUP_EVALUATION_TYPES = [2, 3, 17, 18, 19, 20, 21, 22, 23];
 
 export interface ListConsoleDatasetGroupsParams {
   page?: number;
   pageSize?: number;
   name?: string;
+  /** CorpusType IN filter; omitted for the server default scope. */
+  datasetGroupType?: number[];
 }
 
 export interface ConsoleDatasetGroupsPage extends Record<string, unknown> {
@@ -43,11 +56,33 @@ export function buildConsoleDatasetGroupsRequest(params: ListConsoleDatasetGroup
       datasetGroupPageNo: params.page ?? 1,
       datasetGroupPageSize: params.pageSize ?? 10,
       ...(params.name !== undefined ? { name: params.name } : {}),
+      ...(params.datasetGroupType !== undefined
+        ? { datasetGroupType: params.datasetGroupType }
+        : {}),
       datasetPageSize: 1,
       datasetTaskTypeList: [0],
       datasetTaskPageSize: 1,
     },
   };
+}
+
+/** Groups that own at least one version; the same source the console dataset picker uses. */
+export async function listConsoleNonEmptyDatasetGroups(
+  client: Pick<Client, "console">,
+  params: ListConsoleDatasetGroupsParams = {},
+): Promise<ConsoleDatasetGroupsPage> {
+  const raw = await client.console<unknown>(
+    CONSOLE_DATASET_GROUPS_NON_EMPTY_API,
+    buildConsoleDatasetGroupsRequest(params),
+  );
+  const response = unwrapConsoleResponse(raw);
+  if (!isRecord(response) || !Array.isArray(response.records)) {
+    throw new BailianError(
+      "Invalid Console non-empty dataset groups response: expected records. / Console 非空数据集组响应无效：需要 records 数组。",
+      ExitCode.GENERAL,
+    );
+  }
+  return response as ConsoleDatasetGroupsPage;
 }
 
 /** One page of Console groups with one embedded version preview per group. */
