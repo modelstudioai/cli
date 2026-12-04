@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.18.1] - 2026-12-04
+
+### Fixed
+
+- **`bl usage freetier --all`**: When enabling auto-stop without `--model`, only models with a valid free quota are targeted, so the batch no longer stops early on models without free-tier support.
+- **ParseX help**: Notes no longer mention the pre-release workspace host; help text matches the public API surface.
+
 ## [2.18.0] - 2026-12-03
 
 ### Added

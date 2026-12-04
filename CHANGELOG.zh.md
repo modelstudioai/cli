@@ -6,6 +6,13 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.18.1] - 2026-12-04
+
+### 修复
+
+- **`bl usage freetier --all`**：启用自动停止且未指定 `--model` 时，仅针对有有效免费额度的模型，批量操作不再因无免费额度模型提前中断。
+- **ParseX 帮助**：说明中不再提及预发业务空间域名，与公开 API 面一致。
+
 ## [2.18.0] - 2026-12-03
 
 ### 新增
