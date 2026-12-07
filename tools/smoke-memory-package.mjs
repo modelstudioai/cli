@@ -101,6 +101,53 @@ function cli(args, expected = 0, env = environment) {
   assert.equal(result.status, expected, `${args.join(" ")}: ${result.stderr ?? result.stdout}`);
   return result.stdout;
 }
+function checkSyncPreview() {
+  const directory = "memory archive";
+  const file = join(directory, "first.txt");
+  const nested = join(directory, "topics");
+  mkdirSync(join(installDirectory, nested), { recursive: true });
+  writeFileSync(join(installDirectory, file), "Prefer tea.");
+  writeFileSync(join(installDirectory, nested, "出行.md"), "Prefer trains.");
+
+  const args = [
+    "memory",
+    "sync",
+    "--workspace-id",
+    "ws_smoke",
+    "--user-id",
+    userId,
+    "--dry-run",
+    "--output",
+    "json",
+  ];
+  const single = JSON.parse(cli([...args, "--file", file]));
+  assert.equal(single.extract, false);
+  assert.deepEqual(single.summary, { planned_adds: 1, attempted_adds: 0 });
+  assert.deepEqual(
+    single.items.map((item) => item.request),
+    [{ user_id: userId, custom_content: "Prefer tea." }],
+  );
+
+  const recursive = JSON.parse(cli([...args, "--dir", directory, "--extract"]));
+  assert.equal(recursive.extract, true);
+  assert.deepEqual(recursive.summary, { planned_adds: 2, attempted_adds: 0 });
+  assert.deepEqual(
+    recursive.items.map((item) => item.source),
+    ["first.txt", "topics/出行.md"],
+  );
+  assert.deepEqual(
+    recursive.items.map((item) => item.request),
+    [
+      { user_id: userId, messages: [{ role: "user", content: "Prefer tea." }] },
+      { user_id: userId, messages: [{ role: "user", content: "Prefer trains." }] },
+    ],
+  );
+
+  const rejected = execute([...args, "--file", file, "--agent", "codex"]);
+  assert.equal(rejected.status, 2, rejected.stderr);
+  assert.match(rejected.stderr, /--agent/);
+  assert.equal(rejected.stdout, "");
+}
 const liveEnvironment = { ...environment, DASHSCOPE_API_KEY: key, BAILIAN_WORKSPACE_ID: workspace };
 const memory = (args) =>
   JSON.parse(cli(["memory", ...args, "--output", "json", "--timeout", "30"], 0, liveEnvironment));
@@ -159,6 +206,7 @@ try {
   cli(["--version"]);
   const paths = [
     "add",
+    "sync",
     "search",
     "list",
     "update",
@@ -184,6 +232,7 @@ try {
     "entity get",
   ];
   for (const path of paths) cli(["memory", ...path.split(" "), "--help"]);
+  checkSyncPreview();
   cli(["memory", "library", "delete", "--library-id", "synthetic", "--yes"], 2);
   cli(["memory", "add", "--dry-run"], 2);
   cli(["memory", "list", "--user-id", userId, "--workspace-id", "ws_smoke", "--output", "json"], 3);
