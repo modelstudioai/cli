@@ -194,7 +194,7 @@ describe("file and request planning", () => {
     expect(extra.map((piece) => piece.content).join("")).toBe("x".repeat(600) + "entry");
   });
 });
-describe("source isolation", () => {
+describe("source isolation and candidate discovery adapters", () => {
   test("S3 Codex selects a single version, and only consolidated memories", async () => {
     system.env.CODEX_HOME = join(home, "codex");
     const base = system.env.CODEX_HOME;
@@ -268,11 +268,13 @@ describe("source isolation", () => {
       await file(join(home, name, "awareness/main/MEMORY.md"), "test");
     await expect(collectAgent("qwenwork", system)).rejects.toThrow("unavailable");
   });
-  test("S4 same registry for platform selection; macOS Qoder topics", async () => {
-    const win = memorySyncForPlatform("win32").flags!.agent.choices!;
-    const mac = memorySyncForPlatform("darwin").flags!.agent.choices!;
-    expect(win).toHaveLength(7);
-    expect(mac.filter((name) => !win.includes(name))).toEqual(["qoder-app", "qoder-ide"]);
+  test.each(["darwin", "win32", "linux"] as const)("public sources on %s", (platform) => {
+    const command = memorySyncForPlatform(platform);
+    expect(command.flags).not.toHaveProperty("agent");
+    expect(command.flags).toHaveProperty("file");
+    expect(command.flags).toHaveProperty("dir");
+  });
+  test("macOS Qoder topic reader", async () => {
     const base = join(home, ".qoder/projects", project.replace(/[^a-z0-9]/gi, "-"), "memory");
     await file(join(base, "MEMORY.md"), "[Topic](topic.md)");
     await file(join(base, "topic.md"), "keep");

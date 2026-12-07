@@ -26,33 +26,33 @@ CLI 优先使用命令参数 `--workspace-id`，其次读取 `BAILIAN_WORKSPACE_
 
 ## 命令速查
 
-| 能力               | 命令                       | 说明                        |
-| ------------------ | -------------------------- | --------------------------- |
-| 写入与检索         | `bl memory add`            | 保存内容或从对话抽取记忆    |
-|                    | `bl memory sync`           | 从本地文件或 Agent 同步记忆 |
-|                    | `bl memory search`         | 按文本或对话检索相关节点    |
-| 记忆节点管理       | `bl memory list`           | 分页列出某个用户的节点      |
-|                    | `bl memory node show`      | 查看节点详情                |
-|                    | `bl memory update`         | 修改节点正文和元数据        |
-|                    | `bl memory delete`         | 删除指定记忆节点            |
-| 画像模板与用户画像 | `bl memory profile create` | 定义共享的画像属性          |
-|                    | `bl memory profile list`   | 分页查询画像模板            |
-|                    | `bl memory profile show`   | 读取模板定义和属性 ID       |
-|                    | `bl memory profile update` | 更新模板及其属性定义        |
-|                    | `bl memory profile delete` | 删除画像模板                |
-|                    | `bl memory profile get`    | 读取某个用户的画像值        |
-| 技能记忆           | `bl memory skill export`   | 导出技能节点的正文          |
-| 记忆库管理         | `bl memory library create` | 创建业务记忆库              |
-|                    | `bl memory library list`   | 分页查找记忆库              |
-|                    | `bl memory library get`    | 查看库详情和可选统计        |
-|                    | `bl memory library update` | 修改库名或业务描述          |
-| 抽取规则管理       | `bl memory rule create`    | 创建事实或技能抽取规则      |
-|                    | `bl memory rule list`      | 按类型列出库中的规则        |
-|                    | `bl memory rule get`       | 查看单条规则的配置          |
-|                    | `bl memory rule update`    | 修改抽取配置或有效期        |
-|                    | `bl memory rule delete`    | 删除规则及其下可删除的节点  |
-| 记忆实体查询       | `bl memory entity list`    | 分页查找记忆实体            |
-|                    | `bl memory entity get`     | 读取指定实体的基本信息      |
+| 能力               | 命令                       | 说明                       |
+| ------------------ | -------------------------- | -------------------------- |
+| 写入与检索         | `bl memory add`            | 保存内容或从对话抽取记忆   |
+|                    | `bl memory sync`           | 从本地文件或目录同步记忆   |
+|                    | `bl memory search`         | 按文本或对话检索相关节点   |
+| 记忆节点管理       | `bl memory list`           | 分页列出某个用户的节点     |
+|                    | `bl memory node show`      | 查看节点详情               |
+|                    | `bl memory update`         | 修改节点正文和元数据       |
+|                    | `bl memory delete`         | 删除指定记忆节点           |
+| 画像模板与用户画像 | `bl memory profile create` | 定义共享的画像属性         |
+|                    | `bl memory profile list`   | 分页查询画像模板           |
+|                    | `bl memory profile show`   | 读取模板定义和属性 ID      |
+|                    | `bl memory profile update` | 更新模板及其属性定义       |
+|                    | `bl memory profile delete` | 删除画像模板               |
+|                    | `bl memory profile get`    | 读取某个用户的画像值       |
+| 技能记忆           | `bl memory skill export`   | 导出技能节点的正文         |
+| 记忆库管理         | `bl memory library create` | 创建业务记忆库             |
+|                    | `bl memory library list`   | 分页查找记忆库             |
+|                    | `bl memory library get`    | 查看库详情和可选统计       |
+|                    | `bl memory library update` | 修改库名或业务描述         |
+| 抽取规则管理       | `bl memory rule create`    | 创建事实或技能抽取规则     |
+|                    | `bl memory rule list`      | 按类型列出库中的规则       |
+|                    | `bl memory rule get`       | 查看单条规则的配置         |
+|                    | `bl memory rule update`    | 修改抽取配置或有效期       |
+|                    | `bl memory rule delete`    | 删除规则及其下可删除的节点 |
+| 记忆实体查询       | `bl memory entity list`    | 分页查找记忆实体           |
+|                    | `bl memory entity get`     | 读取指定实体的基本信息     |
 
 下文各命令的参数表列出业务参数。各命令均支持 `--help`、`--output json` 和 `--dry-run`。工作空间和 API Key 可按上文统一配置。数组型选项通过重复参数传入。
 
@@ -100,17 +100,16 @@ bl memory add --user-id demo-user --messages '[{"role":"user","content":"下次�
 ```bash
 bl memory sync --file "topics/project notes.md" --user-id demo --dry-run
 bl memory sync --dir ./memories --user-id demo --extract --dry-run
-bl memory sync --agent codex --user-id demo --dry-run
 ```
 
 | 参数                                             | 用法                                                                                                                                                    |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--file`、`--dir`、`--agent`                     | 三选一。目录递归读取 UTF-8 的 Markdown（含 MDC）、TXT、JSON 和 JSONL。结构化文件使用 `{"memory":"正文"}` 或 `{"type":"memory","content":"正文"}` 记录。 |
+| `--file`、`--dir`                                | 二选一。目录递归读取 UTF-8 的 Markdown（含 MDC）、TXT、JSON 和 JSONL。结构化文件使用 `{"memory":"正文"}` 或 `{"type":"memory","content":"正文"}` 记录。 |
 | `--user-id`                                      | 必填，百炼接收记忆的实体 ID。                                                                                                                           |
 | `--extract`                                      | 默认关闭。省略或传 `false` 时按段直存，每段最多 512 个 UTF-16 代码单元。传 `--extract` 或 `--extract true` 时，服务从每份文件或记录重新抽取记忆。       |
 | `--workspace-id`、`--library-id`、`--project-id` | 依次指定目标业务空间、记忆库和抽取规则，与 `memory add` 使用相同约定。                                                                                  |
 
-运行 `bl memory sync --help` 查看本机可发现的 Agent。Windows PowerShell 也可用第一条命令读取导出的 Qoder 主题文件。正式写入按段返回位置、状态及已收到的事件 ID。若提示结果待确认，请先用 `memory list` 核对该实体的节点，再决定是否重跑。
+从客户端确认记忆文件的位置后，可在 macOS 终端和 Windows PowerShell 中使用上述命令。正式写入按段返回位置、状态及已收到的事件 ID。若提示结果待确认，请先用 `memory list` 核对该实体的节点，再决定是否重跑。
 
 ### bl memory search
 

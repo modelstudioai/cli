@@ -17,7 +17,6 @@ import {
   resolveWorkspaceId,
 } from "./shared.ts";
 import { pollMemoryEvents } from "./poll-event.ts";
-import { collectAgent, agentNames } from "./sync/agents.ts";
 import { collectFiles } from "./sync/files.ts";
 import { splitDocument } from "./sync/text.ts";
 
@@ -33,25 +32,20 @@ type Receipt = {
   events?: MemoryEvent[];
 };
 const label = (en: string, zh: string) => ({ "en-US": en, "zh-CN": zh });
-export function memorySyncForPlatform(platform: NodeJS.Platform) {
+export function memorySyncForPlatform(_platform: NodeJS.Platform) {
   return defineCommand({
     description: label("Sync local memory files to a memory library", "同步本地记忆文件到记忆库"),
     auth: "apiKey",
-    usageArgs:
-      "(--file <path> | --dir <path> | --agent <name>) --user-id <id> [--extract [true|false]] [flags]",
+    usageArgs: "(--file <path> | --dir <path>) --user-id <id> [--extract [true|false]] [flags]",
     exampleArgs: [
       "--file ./preferences.md --user-id demo --dry-run",
-      "--agent codex --user-id demo --extract --dry-run",
+      "--dir ./memories --user-id demo --extract --dry-run",
       '--file "topics/project notes.md" --user-id demo --extract false --dry-run',
     ],
     notes: [
       label(
         "Each invocation syncs the full selected source. Preview the content and number of writes with --dry-run.",
         "每次运行都全量同步所选来源。使用 --dry-run 预览内容和写入次数。",
-      ),
-      label(
-        "Qoder App and IDE automatic discovery requires the international macOS client. If the IDE source account cannot be identified, select a topic with --file after importing it in Qoder App.",
-        "Qoder App 和 IDE 自动发现适用于 macOS 国际版。其他平台或无法确认 IDE 来源账号时，在 Qoder App 中导入后用 --file 选择主题文件。",
       ),
     ],
     flags: {
@@ -66,15 +60,6 @@ export function memorySyncForPlatform(platform: NodeJS.Platform) {
         description: label(
           "Recursively read memory files from a directory",
           "递归读取目录内的记忆文件",
-        ),
-      },
-      agent: {
-        type: "string",
-        valueHint: "<name>",
-        choices: agentNames(platform),
-        description: label(
-          "Discover the local memory source for this agent",
-          "自动查找指定 Agent 的本地记忆来源",
         ),
       },
       userId: {
@@ -97,8 +82,8 @@ export function memorySyncForPlatform(platform: NodeJS.Platform) {
       ...WORKSPACE_FLAG,
     },
     validate(flags) {
-      if ([flags.file, flags.dir, flags.agent].filter((value) => value !== undefined).length !== 1)
-        return "Choose one of --file, --dir or --agent. / 请指定且仅指定一种来源。";
+      if ((flags.file === undefined) === (flags.dir === undefined))
+        return "Specify exactly one of --file or --dir. / 请从 --file 和 --dir 中指定一种来源。";
       if (Object.values(flags).some((value) => typeof value === "string" && !value.trim()))
         return "Empty value / 参数值不能为空";
       return checkMemoryScopeLengths(flags);
@@ -107,12 +92,10 @@ export function memorySyncForPlatform(platform: NodeJS.Platform) {
       const { flags, settings } = ctx;
       const workspaceId = resolveWorkspaceId(ctx);
       const extract = flags.extract ?? false;
-      const selected = flags.agent
-        ? await collectAgent(flags.agent)
-        : await collectFiles({
-            path: flags.file ?? flags.dir!,
-            directory: flags.dir !== undefined,
-          });
+      const selected = await collectFiles({
+        path: flags.file ?? flags.dir!,
+        directory: flags.dir !== undefined,
+      });
       const target = {
         workspace_id: workspaceId,
         user_id: flags.userId,

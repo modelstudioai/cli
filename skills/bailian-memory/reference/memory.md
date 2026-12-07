@@ -871,32 +871,30 @@ bl memory skill export --node-id node_xxx --output json
 
 ### `bl memory sync`
 
-| Field              | Value                                                                                                               |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `memory sync`                                                                                                       |
-| **Description**    | Sync local memory files to a memory library                                                                         |
-| **Authentication** | API Key                                                                                                             |
-| **Usage**          | `bl memory sync (--file <path> \| --dir <path> \| --agent <name>) --user-id <id> [--extract [true\|false]] [flags]` |
+| Field              | Value                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------- |
+| **Name**           | `memory sync`                                                                                     |
+| **Description**    | Sync local memory files to a memory library                                                       |
+| **Authentication** | API Key                                                                                           |
+| **Usage**          | `bl memory sync (--file <path> \| --dir <path>) --user-id <id> [--extract [true\|false]] [flags]` |
 
 #### Flags
 
-| Flag                                                                                                 | Type    | Required | Description                                                                              |
-| ---------------------------------------------------------------------------------------------------- | ------- | -------- | ---------------------------------------------------------------------------------------- |
-| `--file <path>`                                                                                      | string  | no       | Read one UTF-8 memory file                                                               |
-| `--dir <path>`                                                                                       | string  | no       | Recursively read memory files from a directory                                           |
-| `--agent <codex\|antigravity-rules\|claude\|qwen\|gemini\|openclaw\|qwenwork\|qoder-app\|qoder-ide>` | string  | no       | Discover the local memory source for this agent                                          |
-| `--user-id <id>`                                                                                     | string  | yes      | Target memory entity ID                                                                  |
-| `--extract [true\|false]`                                                                            | boolean | no       | Store source text directly by default. Pass --extract to have the service extract facts. |
-| `--project-id <id>`                                                                                  | string  | no       | Memory fragment rule ID (default: the library's default rule)                            |
-| `--library-id <id>`                                                                                  | string  | no       | Memory library ID (default: the account's default library)                               |
-| `--workspace-id <id>`                                                                                | string  | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                          |
-| `--api-key <key>`                                                                                    | string  | no       | API key                                                                                  |
-| `--base-url <url>`                                                                                   | string  | no       | API base URL                                                                             |
+| Flag                      | Type    | Required | Description                                                                              |
+| ------------------------- | ------- | -------- | ---------------------------------------------------------------------------------------- |
+| `--file <path>`           | string  | no       | Read one UTF-8 memory file                                                               |
+| `--dir <path>`            | string  | no       | Recursively read memory files from a directory                                           |
+| `--user-id <id>`          | string  | yes      | Target memory entity ID                                                                  |
+| `--extract [true\|false]` | boolean | no       | Store source text directly by default. Pass --extract to have the service extract facts. |
+| `--project-id <id>`       | string  | no       | Memory fragment rule ID (default: the library's default rule)                            |
+| `--library-id <id>`       | string  | no       | Memory library ID (default: the account's default library)                               |
+| `--workspace-id <id>`     | string  | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                          |
+| `--api-key <key>`         | string  | no       | API key                                                                                  |
+| `--base-url <url>`        | string  | no       | API base URL                                                                             |
 
 #### Notes
 
 - Each invocation syncs the full selected source. Preview the content and number of writes with --dry-run.
-- Qoder App and IDE automatic discovery requires the international macOS client. If the IDE source account cannot be identified, select a topic with --file after importing it in Qoder App.
 
 #### Examples
 
@@ -905,7 +903,7 @@ bl memory sync --file ./preferences.md --user-id demo --dry-run
 ```
 
 ```bash
-bl memory sync --agent codex --user-id demo --extract --dry-run
+bl memory sync --dir ./memories --user-id demo --extract --dry-run
 ```
 
 ```bash

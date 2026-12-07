@@ -63,6 +63,12 @@ test("Memory reference contains every registered Memory command only in its owni
   expect(expectedCommands.length).toBeGreaterThan(0);
 
   const reference = readFileSync(join(memorySkillDirectory, "reference/memory.md"), "utf8");
+  const syncReference = reference
+    .split(/^### /m)
+    .find((section) => section.startsWith("`bl memory sync`\n"));
+  expect(syncReference).toContain("--file");
+  expect(syncReference).toContain("--dir");
+  expect(syncReference).not.toContain("--agent");
   const documentedCommands = [...reference.matchAll(/^### `([^`]+)`/gm)]
     .map((match) => match[1])
     .sort();

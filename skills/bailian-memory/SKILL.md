@@ -86,7 +86,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-m
 
 ## 本地记忆同步
 
-用户明确要求同步本地归档时，用 `bl memory sync`。从 `--file`、`--dir`、`--agent` 选择一个来源，用 `--user-id` 指定目标实体。先加 `--dry-run` 核对选中的正文、范围和 Add 次数。默认按段直存已有记忆。需要由服务重新抽取事实时，加 `--extract`。每次执行都会全量提交。本机支持的来源见 `bl memory sync --help`。
+用户明确要求同步本地归档时，用 `bl memory sync`。用 `--file` 选择一个记忆文件，或用 `--dir` 选择已确认的记忆目录，用 `--user-id` 指定目标实体。先加 `--dry-run` 核对选中的正文、范围和 Add 次数。默认按段直存已有记忆。需要由服务重新抽取事实时，加 `--extract`。每次执行都会全量提交。
 
 ## 应用资源管理
 
