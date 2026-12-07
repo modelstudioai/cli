@@ -51,7 +51,7 @@ const packages = ["core", "runtime", "commands", "cli"].map((name) => {
 const checks = [];
 const userId = `pack-${randomUUID()}`;
 const nodes = new Set();
-let eventId;
+const eventIds = new Set();
 let uncertainWrite = false;
 let cleanupComplete = !live;
 const report = {
@@ -67,7 +67,7 @@ const flush = () =>
   writeFileSync(
     join(output, "report.json"),
     JSON.stringify(
-      { ...report, eventId, nodes: [...nodes], uncertainWrite, cleanupComplete },
+      { ...report, eventIds: [...eventIds], nodes: [...nodes], uncertainWrite, cleanupComplete },
       null,
       2,
     ),
@@ -160,8 +160,48 @@ async function eventually(read, matches, label, timeout = 180000) {
   } while (Date.now() < deadline);
   throw new Error(`Timed out: ${label}`);
 }
-async function settle() {
-  if (!eventId) return;
+async function checkLiveSync() {
+  const source = join(installDirectory, "live-sync");
+  const archive = join(source, "archive");
+  mkdirSync(archive, { recursive: true });
+  const file = join(source, "preference.txt");
+  const directFact = "我周末最喜欢去陶艺工坊。";
+  writeFileSync(file, directFact);
+  writeFileSync(join(archive, "travel.md"), "请记住，我出差时最喜欢住在青枫酒店。");
+
+  for (const { flags, matches } of [
+    { flags: ["--file", file], matches: (content) => content === directFact },
+    { flags: ["--dir", archive, "--extract"], matches: (content) => content.includes("青枫") },
+  ]) {
+    uncertainWrite = true;
+    flush();
+    const result = execute(
+      ["memory", "sync", ...flags, "--user-id", userId, "--output", "json"],
+      liveEnvironment,
+    );
+    const body = result.stdout.trim() ? JSON.parse(result.stdout) : {};
+    for (const item of body.items ?? []) {
+      if (item.event_id) eventIds.add(item.event_id);
+    }
+    if (body.items?.length === 1 && body.items[0].event_id) uncertainWrite = false;
+    flush();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(body.summary, { planned_adds: 1, attempted_adds: 1 });
+    assert.equal(body.items[0].status, "completed");
+    assert(body.items[0].event_id);
+    const listed = await eventually(
+      () => memory(["list", "--user-id", userId, "--page-size", "100"]),
+      (page) => page.memory_nodes?.some((node) => matches(node.content)),
+      "installed sync readback " + flags[0],
+    );
+    const nodeId = listed.memory_nodes.find((node) => matches(node.content)).memory_node_id;
+    nodes.add(nodeId);
+    const detail = memory(["node", "show", "--node-id", nodeId]).memory_node;
+    assert.equal(detail.memory_node_id, nodeId);
+    assert(matches(detail.content));
+  }
+}
+async function settle(eventId) {
   const deadline = Date.now() + 180000;
   do {
     const response = await fetch(
@@ -317,11 +357,11 @@ try {
       liveEnvironment,
     );
     const added = result.stdout.trim() ? JSON.parse(result.stdout) : {};
-    eventId = added.event_id;
+    if (added.event_id) eventIds.add(added.event_id);
     for (const event of added.events ?? [])
       for (const item of event.result ?? [])
         if (item.memory_node_id) nodes.add(item.memory_node_id);
-    if (eventId) uncertainWrite = false;
+    if (added.event_id) uncertainWrite = false;
     flush();
     assert.equal(result.status, 0, result.stderr);
     assert(
@@ -353,15 +393,16 @@ try {
         body.memory_node?.meta_data?.package_smoke === "updated",
       "installed update readback",
     );
+    await checkLiveSync();
   }
   report.status = "PASS";
 } catch (error) {
   report.status = "FAIL";
   report.error = error instanceof Error ? error.message : String(error);
 } finally {
-  if (live && (uncertainWrite || eventId)) {
+  if (live && (uncertainWrite || eventIds.size)) {
     try {
-      await settle();
+      for (const eventId of eventIds) await settle(eventId);
       const listed = memory(["list", "--user-id", userId, "--page-size", "100"]);
       for (const node of listed.memory_nodes ?? []) nodes.add(node.memory_node_id);
       for (const nodeId of nodes) memory(["delete", "--node-id", nodeId, "--yes"]);

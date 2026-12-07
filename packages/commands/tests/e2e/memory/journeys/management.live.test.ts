@@ -55,7 +55,7 @@ describe.skipIf(!liveEnabled())("Memory management on the workspace gateway", ()
   );
 
   test(
-    "J10 choose a rule by description and update only that rule",
+    "J10 update the selected library and rule and verify both changes",
     async () =>
       journey("J10", async (fixture) => {
         const purpose = "booking-" + randomUUID().slice(0, 8);
@@ -71,6 +71,22 @@ describe.skipIf(!liveEnabled())("Memory management on the workspace gateway", ()
         const chosen = libs.memory_libraries.find((lib) => lib.description === purpose)!;
         expect(chosen.memory_library_id).toBe(library.memory_library_id);
         const scope = ["--library-id", chosen.memory_library_id];
+        const newPurpose = purpose + "-international";
+        await fixture.command("update library description", [
+          "library",
+          "update",
+          ...scope,
+          "--description",
+          newPurpose,
+        ]);
+        await eventually(
+          () =>
+            fixture.command<MemoryLibrary>("read updated library", ["library", "get", ...scope]),
+          (result) =>
+            result.memory_library_id === chosen.memory_library_id &&
+            result.description === newPurpose,
+          "updated library description",
+        );
         const rules = await fixture.command<MemoryRuleList>("choose by description", [
           "rule",
           "list",
@@ -97,11 +113,14 @@ describe.skipIf(!liveEnabled())("Memory management on the workspace gateway", ()
         ]);
         const get = (id: string) =>
           fixture.command<MemoryRule>("verify rule", ["rule", "get", ...scope, "--project-id", id]);
-        expect(await get(selected.project_id)).toMatchObject({
-          description: "国际航班座位偏好",
-          auto_refresh: false,
-          project_id: target.project_id,
-        });
+        await eventually(
+          () => get(selected.project_id),
+          (rule) =>
+            rule.project_id === target.project_id &&
+            rule.description === "国际航班座位偏好" &&
+            rule.auto_refresh === false,
+          "updated rule description and refresh setting",
+        );
         expect(await get(control.project_id)).toMatchObject({
           description: "酒店偏好",
           auto_refresh: true,
