@@ -1,0 +1,6 @@
+# API key: shared dsh credentials. Business fields: dsh plugin settings only.
+# Legacy environment/credential values are imported once at startup.
+- insert:
+    - id: tool-bailian-kb
+      name: "bailian-kb-dsh"
+      config: {}

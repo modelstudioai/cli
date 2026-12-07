@@ -6,8 +6,19 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..")
 
 export const PACKAGES = [
   { key: "core", dir: "packages/core", name: "bailian-cli-core" },
+  { key: "runtime", dir: "packages/runtime", name: "bailian-cli-runtime" },
+  { key: "commands", dir: "packages/commands", name: "bailian-cli-commands" },
   { key: "cli", dir: "packages/cli", name: "bailian-cli" },
 ];
+
+export const KSCLI_PACKAGE = { key: "kscli", dir: "packages/kscli", name: "knowledge-studio-cli" };
+export const DSH_PACKAGES = [
+  { key: "kb-dsh", dir: "packages/bailian-kb-dsh", name: "bailian-kb-dsh" },
+  { key: "memo-dsh", dir: "packages/bailian-memo-dsh", name: "bailian-memo-dsh" },
+];
+
+// All seven packages share one version and one release pipeline.
+export const ALL_PACKAGES = [...PACKAGES, KSCLI_PACKAGE, ...DSH_PACKAGES];
 
 export function readJson(path) {
   return JSON.parse(readFileSync(path, "utf-8"));

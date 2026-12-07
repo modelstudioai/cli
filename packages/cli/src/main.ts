@@ -1,182 +1,30 @@
-import { scanCommandPath, parseFlags } from "./args.ts";
-import { registry } from "./registry.ts";
-import {
-  GLOBAL_OPTIONS,
-  loadConfig,
-  readConfigFile,
-  resolveCredential,
-  trackCommandExecution,
-  flushTelemetry,
-  type Region,
-} from "bailian-cli-core";
-import { ensureApiKey } from "./utils/ensure-key.ts";
-import { handleError } from "./error-handler.ts";
-import { checkForUpdate, getPendingUpdateNotification } from "./utils/update-checker.ts";
-import { maybeShowStatusBar } from "./output/status-bar.ts";
-import { printWelcomeBanner, printQuickStart } from "./output/banner.ts";
-import { CLI_VERSION } from "./version.ts";
-import {
-  printCurrentCommandHelp,
-  registerCommandHelpPrinter,
-  setExecutingCommandPath,
-} from "./utils/command-help.ts";
+import { createCli, runToExit } from "bailian-cli-runtime";
+import { resolvePreControlPlane } from "bailian-cli-core";
+import { commandAliases, commands } from "./commands.ts";
+import { commandPackPolicy } from "./command-pack-policy.ts";
+import pkg from "../package.json" with { type: "json" };
+import { resolveAliyunIntegration } from "./integrations/aliyun.ts";
 
-registerCommandHelpPrinter((commandPath, out) => {
-  const a = process.argv.slice(2);
-  const ri = a.indexOf("--region");
-  const region = ((ri >= 0 && a[ri + 1]) ||
-    process.env.DASHSCOPE_REGION ||
-    readConfigFile().region ||
-    "cn") as Region;
-  registry.printHelp(commandPath, out, region);
-});
+const quickStartTasks = [
+  "帮我创建一个能够生成短片分镜和视频的 Managed Agent。\n   Help me create a Managed Agent that can generate short-film storyboards and videos.",
+  "生成一张穿着太空服的猫站在火星上的图片，再把它制作成一段视频。\n   Generate an image of a cat in a spacesuit standing on Mars, then turn it into a video.",
+  "查看最近的模型用量、免费额度和限流情况。\n   Check my recent model usage, free quota, and rate limits.",
+  "推荐一个适合图片理解和智能客服的模型。\n   Recommend a model suitable for image understanding and intelligent customer service.",
+  "介绍一下 Bailian CLI 能帮我完成哪些任务，并根据我的需求推荐使用方式。\n   Explain what Bailian CLI can help me accomplish, and recommend how to use it based on my needs.",
+] as const;
 
-// 优雅处理 Ctrl+C
-// 退出前尝试 best-effort 刷出埋点，让去抖队列中 / 在途的 fetch 请求有机会
-// 落网络；flush 与较短超时 race，保证 SIGINT 仍然响应及时。
-process.on("SIGINT", () => {
-  process.stderr.write("\nInterrupted. Exiting.\n");
-  void flushTelemetry(500).finally(() => process.exit(130));
-});
-
-// 优雅处理 stdout EPIPE（例如管道到提前退出的 `mpv`）
-process.stdout.on("error", (e: NodeJS.ErrnoException) => {
-  if (e.code === "EPIPE") process.exit(0);
-  else throw e;
-});
-
-// 自己接管鉴权 或 根本不需要 API key 的命令
-const NO_AUTH_SETUP = [
-  ["auth", "login"],
-  ["auth", "logout"],
-  ["config", "show"],
-  ["config", "set"],
-  ["config", "export-schema"],
-  ["update"],
-  ["knowledge", "retrieve"],
-  ["pipeline", "run"],
-  ["pipeline", "validate"],
-  ["model", "list"],
-  ["app", "list"],
-  ["console", "call"],
-  ["usage", "free"],
-  ["mcp", "list"],
-  ["mcp", "tools"],
-  ["mcp", "call"],
-  ["doctor"],
-];
-
-async function main() {
-  let argv = process.argv.slice(2);
-  if (argv[0] === "--") argv = argv.slice(1);
-
-  if (argv.includes("--version") || argv.includes("-v")) {
-    process.stdout.write(`bl ${CLI_VERSION}\n`);
-    process.exit(0);
-  }
-
-  const commandPath = scanCommandPath(argv, GLOBAL_OPTIONS);
-
-  if (argv.includes("--help") || argv.includes("-h")) {
-    const ri = argv.indexOf("--region");
-    const region = ((ri >= 0 && argv[ri + 1]) ||
-      process.env.DASHSCOPE_REGION ||
-      readConfigFile().region ||
-      "cn") as Region;
-    registry.printHelp(commandPath, process.stderr, region);
-    process.exit(0);
-  }
-
-  // 未传任何命令：展示帮助信息与登录引导
-  if (commandPath.length === 0) {
-    registry.printHelp([], process.stderr);
-
-    const flags = parseFlags(argv, GLOBAL_OPTIONS);
-    const config = loadConfig(flags);
-    config.clientName = "bailian-cli";
-    config.clientVersion = CLI_VERSION;
-
-    const hasKey = !!(
-      config.apiKey ||
-      config.fileApiKey ||
-      config.fileAccessToken ||
-      config.accessTokenEnv
-    );
-    if (hasKey) printQuickStart();
-    else printWelcomeBanner();
-    process.exit(0);
-  }
-
-  // 组路径（例如 `bl speech` 未接子命令）：展示帮助后干净退出
-  if (registry.isGroupPath(commandPath)) {
-    const ri = argv.indexOf("--region");
-    const region = ((ri >= 0 && argv[ri + 1]) ||
-      process.env.DASHSCOPE_REGION ||
-      readConfigFile().region ||
-      "cn") as Region;
-    registry.printHelp(commandPath, process.stderr, region);
-    process.exit(0);
-  }
-
-  const { command, extra } = registry.resolve(commandPath);
-  const flags = parseFlags(argv, [...GLOBAL_OPTIONS, ...(command.options ?? [])]);
-
-  if (extra.length > 0) (flags as Record<string, unknown>)._positional = extra;
-
-  const config = loadConfig(flags);
-  config.clientName = "bailian-cli";
-  config.clientVersion = CLI_VERSION;
-
-  const needsAuthSetup = !NO_AUTH_SETUP.some((cmd) => cmd.every((c, i) => commandPath[i] === c));
-  if (needsAuthSetup) {
-    await ensureApiKey(config);
-    try {
-      const credential = await resolveCredential(config);
-      maybeShowStatusBar(config, credential.token, credential);
-    } catch {
-      /* 没有凭证，不展示状态栏 */
-    }
-  }
-
-  const updateCheckPromise = checkForUpdate(CLI_VERSION).catch(() => {});
-
-  setExecutingCommandPath(commandPath);
-
-  if (
-    commandPath[0] === "auth" &&
-    commandPath[1] === "login" &&
-    !flags.console &&
-    !String((flags.apiKey as string | undefined) ?? "").trim() &&
-    !String(config.apiKey ?? "").trim() &&
-    !process.env.DASHSCOPE_API_KEY?.trim()
-  ) {
-    printCurrentCommandHelp(process.stderr);
-    process.exit(0);
-  }
-
-  await trackCommandExecution(config, commandPath, flags, () => command.execute(config, flags));
-
-  await updateCheckPromise;
-  const isUpdateCommand = commandPath.length === 1 && commandPath[0] === "update";
-  const newVersion = getPendingUpdateNotification();
-  if (newVersion && !config.quiet && !isUpdateCommand) {
-    const isTTY = process.stderr.isTTY;
-    const yellow = isTTY ? "\x1b[33m" : "";
-    const cyan = isTTY ? "\x1b[36m" : "";
-    const reset = isTTY ? "\x1b[0m" : "";
-    process.stderr.write(`\n  ${yellow}Update available: ${CLI_VERSION} → ${newVersion}${reset}\n`);
-    process.stderr.write(`  Run ${cyan}bl update${reset} to upgrade\n\n`);
-  }
-
-  // 进程退出前尽力等待在途的埋点完成。
-  // 使用较短超时兜底，避免慢网拖慢用户感知。
-  await flushTelemetry(1000);
-}
-
-main().catch((err) => {
-  // 在 handleError() 调用 process.exit() 之前刷出在途埋点。
-  // 命令抛出的错误已被 trackCommandExecution 的 finally 块记录，
-  // 但底层 tracker 有 ~500ms 的发送去抖。不主动 flush 的话，
-  // 错误事件会随进程退出丢掉。
-  void flushTelemetry(1000).finally(() => handleError(err));
-});
+void runToExit(
+  createCli(
+    { ...commands, ...commandAliases },
+    {
+      binName: "bl",
+      ...resolveAliyunIntegration(process.env),
+      version: pkg.version,
+      clientName: "bailian-cli",
+      npmPackage: "bailian-cli",
+      quickStartTasks,
+      commandPacks: commandPackPolicy,
+      preControlPlane: () => resolvePreControlPlane(process.env),
+    },
+  ),
+);

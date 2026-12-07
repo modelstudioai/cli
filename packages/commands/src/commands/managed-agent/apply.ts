@@ -1,0 +1,158 @@
+import { BailianError, defineCommand, ExitCode, type FlagsDef } from "bailian-cli-core";
+import { executePlannedProject, planProjectContext } from "@openagentpack/sdk";
+import { formatResourceLabel } from "./_engine/address-utils.ts";
+import { buildAgentRuntime, CREDENTIALS_NOTE } from "./_engine/config-loader.ts";
+import { withStdoutProtected } from "./_engine/console-capture.ts";
+import { formatAgentDiagnosticFailure, withAgentErrors } from "./_engine/errors.ts";
+import { renderAgentFeedback } from "./_engine/feedback.ts";
+
+const APPLY_FLAGS = {
+  file: {
+    type: "string",
+    valueHint: "<path>",
+    description: {
+      "en-US": "Config file path (default: agents.yaml)",
+      "zh-CN": "配置文件路径（默认：agents.yaml）",
+    },
+  },
+  noRefresh: {
+    type: "switch",
+    description: {
+      "en-US": "Skip refreshing state from remote before planning",
+      "zh-CN": "规划前跳过从远端刷新状态",
+    },
+  },
+  concurrency: {
+    type: "number",
+    valueHint: "<n>",
+    description: {
+      "en-US": "Max independent resources to apply in parallel (default 6, max 10)",
+      "zh-CN": "最大并行应用资源数（默认：6，最多：10）",
+    },
+  },
+} satisfies FlagsDef;
+
+export default defineCommand({
+  description: {
+    "en-US": "Apply planned changes to create/update/delete agent resources",
+    "zh-CN": "应用规划的变更，创建、更新或删除 Agent 资源",
+  },
+  auth: "apiKey",
+  risk: {
+    level: "high",
+    message: {
+      "en-US":
+        "This applies the current plan and may create, update, or delete remote managed Agent resources.",
+      "zh-CN": "该操作会应用当前计划，可能创建、更新或删除远端托管 Agent 资源。",
+    },
+  },
+  usageArgs: "[--file <path>] [--concurrency <n>]",
+  flags: APPLY_FLAGS,
+  exampleArgs: ["--yes"],
+  notes: CREDENTIALS_NOTE,
+  async run(ctx) {
+    const { settings, flags } = ctx;
+
+    const file = flags.file ?? "agents.yaml";
+
+    if (settings.dryRun) {
+      ctx.output.result({
+        would_apply: {
+          provider: "bailian",
+          refresh: !flags.noRefresh,
+          concurrency: flags.concurrency,
+        },
+        config_file: file,
+        hint: "Run `managed-agent plan` to preview the exact resource changes.",
+      });
+      return;
+    }
+
+    const planned = await withAgentErrors(() =>
+      withStdoutProtected(ctx, async () => {
+        const runtime = await buildAgentRuntime(ctx, file);
+        return planProjectContext(runtime, {
+          provider: "bailian",
+          refresh: !flags.noRefresh,
+          quiet: false,
+          onFeedback: (event) => renderAgentFeedback(ctx.output, event),
+        });
+      }),
+    );
+
+    const plan = planned.plan;
+    const emitProgress = (line: string): void => ctx.output.info(line);
+    const errorDiagnostics = plan.diagnostics.filter(
+      (diagnostic) => diagnostic.severity === "error",
+    );
+    if (errorDiagnostics.length > 0) {
+      for (const diagnostic of errorDiagnostics) {
+        ctx.output.warning({
+          message: `[error] ${diagnostic.code}: ${diagnostic.message}`,
+          code: "AGENT_PLAN_DIAGNOSTIC",
+          details: {
+            severity: diagnostic.severity,
+            code: diagnostic.code,
+            resource: diagnostic.resource,
+          },
+        });
+      }
+      throw new BailianError(
+        formatAgentDiagnosticFailure(
+          errorDiagnostics,
+          "Cannot apply: resolve the errors above first.",
+        ),
+        ExitCode.GENERAL,
+      );
+    }
+
+    const actionable = plan.actions.filter((action) => action.action !== "no-op");
+    if (actionable.length === 0) {
+      ctx.output.result(
+        { succeeded: 0, failed: 0, skipped: 0, results: [] },
+        {
+          text:
+            ctx.settings.output === "text"
+              ? "No changes. Infrastructure is up-to-date."
+              : undefined,
+        },
+      );
+      return;
+    }
+
+    for (const action of actionable) {
+      const icon = action.action === "create" ? "+" : action.action === "update" ? "~" : "-";
+      emitProgress(`  ${icon} ${formatResourceLabel(action.address)}`);
+    }
+
+    const result = await withAgentErrors(() =>
+      withStdoutProtected(ctx, () =>
+        executePlannedProject(planned, {
+          onFeedback: (event) => renderAgentFeedback(ctx.output, event),
+          policy: "force",
+          concurrency: flags.concurrency,
+        }),
+      ),
+    );
+
+    const succeeded = result.results.filter((entry) => entry.status === "success").length;
+    const failedResults = result.results.filter((entry) => entry.status === "failed");
+    const failed = failedResults.length;
+    const skipped = result.results.filter((entry) => entry.status === "skipped").length;
+
+    ctx.output.result(
+      { succeeded, failed, skipped, results: result.results },
+      {
+        text:
+          ctx.settings.output === "text"
+            ? `\nApply finished: ${succeeded} succeeded, ${failed} failed, ${skipped} skipped.`
+            : undefined,
+      },
+    );
+
+    if (failed > 0) {
+      const firstFailure = failedResults.find((entry) => entry.error);
+      throw new BailianError(firstFailure?.error ?? "Apply failed.", ExitCode.GENERAL);
+    }
+  },
+});

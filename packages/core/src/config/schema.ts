@@ -1,3 +1,9 @@
+import { normalizeModelBaseUrl } from "./model-base-url.ts";
+import { parseAliyunOAuthProfile } from "../auth/aliyun-config.ts";
+import type { AliyunOAuthProfile } from "../auth/aliyun-types.ts";
+import type { PreControlPlane } from "./control-plane.ts";
+import { UsageError } from "../errors/base.ts";
+
 export const REGIONS = {
   cn: "https://dashscope.aliyuncs.com",
   us: "https://dashscope-us.aliyuncs.com",
@@ -14,117 +20,265 @@ export const BAILIAN_HOST = "https://bailian.cn-beijing.aliyuncs.com";
 
 export type Region = keyof typeof REGIONS;
 
+export const SUPPORTED_LANGUAGES = ["en-US", "zh-CN"] as const;
+export type Language = (typeof SUPPORTED_LANGUAGES)[number];
+export const DEFAULT_LANGUAGE: Language = "en-US";
+
 export interface ConfigFile {
+  language?: Language;
   api_key?: string;
   /** OAuth-style token from `bl auth login --console` callback; sent as `Authorization: Bearer …` */
   access_token?: string;
-  region?: Region;
+  aliyun_oauth?: AliyunOAuthProfile;
+  /** Alibaba Cloud OpenAPI AccessKey ID from `bl auth login --open-api`. */
+  access_key_id?: string;
+  /** Alibaba Cloud OpenAPI AccessKey secret from `bl auth login --open-api`. */
+  access_key_secret?: string;
+  /** Alibaba Cloud STS Security Token (optional, for temporary credentials). */
+  security_token?: string;
   base_url?: string;
   output?: "text" | "json";
   output_dir?: string;
   timeout?: number;
+  watermark?: boolean;
   default_text_model?: string;
   default_video_model?: string;
+  default_image_to_video_model?: string;
+  default_reference_to_video_model?: string;
   default_image_model?: string;
   default_speech_model?: string;
+  default_speech_recognition_model?: string;
   default_omni_model?: string;
-  access_key_id?: string;
-  access_key_secret?: string;
+  /** Leaf API-key capabilities this named Profile endpoint can serve. */
+  api_key_capabilities?: string[];
   workspace_id?: string;
-  console_gateway_url?: string;
+  console_site?: "domestic" | "international";
+  console_region?: string;
+  console_switch_agent?: number;
   telemetry?: boolean;
 }
 
-const VALID_REGIONS = new Set<string>(["cn", "us", "intl"]);
+export const CONFIG_FILE_KEYS = [
+  "language",
+  "api_key",
+  "access_token",
+  "aliyun_oauth",
+  "access_key_id",
+  "access_key_secret",
+  "security_token",
+  "base_url",
+  "output",
+  "output_dir",
+  "timeout",
+  "watermark",
+  "default_text_model",
+  "default_video_model",
+  "default_image_to_video_model",
+  "default_reference_to_video_model",
+  "default_image_model",
+  "default_speech_model",
+  "default_speech_recognition_model",
+  "default_omni_model",
+  "api_key_capabilities",
+  "workspace_id",
+  "console_site",
+  "console_region",
+  "console_switch_agent",
+  "telemetry",
+] as const satisfies readonly (keyof ConfigFile)[];
+
 const VALID_OUTPUTS = new Set<string>(["text", "json"]);
+const VALID_CONSOLE_SITES = new Set<string>(["domestic", "international"]);
+export const API_KEY_CAPABILITY_PATTERN = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
+
+export function isApiKeyCapability(value: string): boolean {
+  return API_KEY_CAPABILITY_PATTERN.test(value);
+}
 
 /**
- * A syntactically valid absolute http(s) URL. Used to validate `base_url` and
- * `console_gateway_url` from the config file: the credential-bearing client
+ * Normalize a persisted capability allowlist. Absence keeps the policy disabled;
+ * a present malformed value fails closed to an empty allowlist.
+ */
+export function normalizeApiKeyCapabilities(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return [];
+
+  const normalized: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") return [];
+    const capability = item.trim();
+    if (!isApiKeyCapability(capability)) return [];
+    if (!normalized.includes(capability)) normalized.push(capability);
+  }
+  return normalized;
+}
+
+/**
+ * A syntactically valid absolute http(s) URL. Used to validate `base_url`
+ * from the config file: the credential-bearing client
  * sends the Bearer token to these origins, so a bare `startsWith("http")` check
  * (which also accepts e.g. "httpfoo://…") is too loose.
  */
-function isHttpUrl(value: string): boolean {
+function parseModelBaseUrl(value: string): string | undefined {
   try {
-    const u = new URL(value);
-    return u.protocol === "http:" || u.protocol === "https:";
+    return normalizeModelBaseUrl(value);
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-export function parseConfigFile(raw: unknown): ConfigFile {
+export function parseConfigFile(
+  raw: unknown,
+  options: { tolerateInvalidOAuth?: boolean } = {},
+): ConfigFile {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const obj = raw as Record<string, unknown>;
   const out: ConfigFile = {};
+  if (obj.aliyun_oauth !== undefined) {
+    try {
+      out.aliyun_oauth = parseAliyunOAuthProfile(obj.aliyun_oauth);
+    } catch (error) {
+      if (!options.tolerateInvalidOAuth || !(error instanceof UsageError)) throw error;
+      // Recovery-only: keep an invalid object block as-is so logout/re-login can
+      // remove or replace it; non-object garbage is dropped.
+      if (
+        obj.aliyun_oauth &&
+        typeof obj.aliyun_oauth === "object" &&
+        !Array.isArray(obj.aliyun_oauth)
+      )
+        out.aliyun_oauth = obj.aliyun_oauth as AliyunOAuthProfile;
+    }
+  }
 
+  if (
+    typeof obj.language === "string" &&
+    (SUPPORTED_LANGUAGES as readonly string[]).includes(obj.language)
+  )
+    out.language = obj.language as Language;
   if (typeof obj.api_key === "string") out.api_key = obj.api_key;
   if (typeof obj.access_token === "string" && obj.access_token.length > 0)
     out.access_token = obj.access_token;
   else if (typeof obj.accessToken === "string" && obj.accessToken.length > 0)
     out.access_token = obj.accessToken;
-  if (typeof obj.region === "string" && VALID_REGIONS.has(obj.region))
-    out.region = obj.region as Region;
-  if (typeof obj.base_url === "string" && isHttpUrl(obj.base_url)) out.base_url = obj.base_url;
+  if (typeof obj.access_key_id === "string" && obj.access_key_id.length > 0)
+    out.access_key_id = obj.access_key_id;
+  else if (typeof obj.openapi_access_key_id === "string" && obj.openapi_access_key_id.length > 0)
+    out.access_key_id = obj.openapi_access_key_id;
+  if (typeof obj.access_key_secret === "string" && obj.access_key_secret.length > 0)
+    out.access_key_secret = obj.access_key_secret;
+  else if (
+    typeof obj.openapi_access_key_secret === "string" &&
+    obj.openapi_access_key_secret.length > 0
+  )
+    out.access_key_secret = obj.openapi_access_key_secret;
+  if (typeof obj.security_token === "string" && obj.security_token.length > 0)
+    out.security_token = obj.security_token;
+  if (typeof obj.base_url === "string") {
+    const baseUrl = parseModelBaseUrl(obj.base_url);
+    if (baseUrl) out.base_url = baseUrl;
+  }
   if (typeof obj.output === "string" && VALID_OUTPUTS.has(obj.output))
     out.output = obj.output as ConfigFile["output"];
   if (typeof obj.output_dir === "string" && obj.output_dir.length > 0)
     out.output_dir = obj.output_dir;
   if (typeof obj.timeout === "number" && obj.timeout > 0) out.timeout = obj.timeout;
+  if (typeof obj.watermark === "boolean") out.watermark = obj.watermark;
   if (typeof obj.default_text_model === "string" && obj.default_text_model.length > 0)
     out.default_text_model = obj.default_text_model;
   if (typeof obj.default_video_model === "string" && obj.default_video_model.length > 0)
     out.default_video_model = obj.default_video_model;
+  if (
+    typeof obj.default_image_to_video_model === "string" &&
+    obj.default_image_to_video_model.length > 0
+  )
+    out.default_image_to_video_model = obj.default_image_to_video_model;
+  if (
+    typeof obj.default_reference_to_video_model === "string" &&
+    obj.default_reference_to_video_model.length > 0
+  )
+    out.default_reference_to_video_model = obj.default_reference_to_video_model;
   if (typeof obj.default_image_model === "string" && obj.default_image_model.length > 0)
     out.default_image_model = obj.default_image_model;
   if (typeof obj.default_speech_model === "string" && obj.default_speech_model.length > 0)
     out.default_speech_model = obj.default_speech_model;
+  if (
+    typeof obj.default_speech_recognition_model === "string" &&
+    obj.default_speech_recognition_model.length > 0
+  )
+    out.default_speech_recognition_model = obj.default_speech_recognition_model;
   if (typeof obj.default_omni_model === "string" && obj.default_omni_model.length > 0)
     out.default_omni_model = obj.default_omni_model;
-  if (typeof obj.access_key_id === "string" && obj.access_key_id.length > 0)
-    out.access_key_id = obj.access_key_id;
-  if (typeof obj.access_key_secret === "string" && obj.access_key_secret.length > 0)
-    out.access_key_secret = obj.access_key_secret;
+  const apiKeyCapabilities = normalizeApiKeyCapabilities(obj.api_key_capabilities);
+  if (apiKeyCapabilities !== undefined) out.api_key_capabilities = apiKeyCapabilities;
   if (typeof obj.workspace_id === "string" && obj.workspace_id.length > 0)
     out.workspace_id = obj.workspace_id;
-  if (typeof obj.console_gateway_url === "string" && isHttpUrl(obj.console_gateway_url))
-    out.console_gateway_url = obj.console_gateway_url;
+  if (typeof obj.console_site === "string" && VALID_CONSOLE_SITES.has(obj.console_site))
+    out.console_site = obj.console_site as ConfigFile["console_site"];
+  if (typeof obj.console_region === "string" && obj.console_region.length > 0)
+    out.console_region = obj.console_region;
+  if (typeof obj.console_switch_agent === "number" && obj.console_switch_agent > 0)
+    out.console_switch_agent = obj.console_switch_agent;
   if (typeof obj.telemetry === "boolean") out.telemetry = obj.telemetry;
 
   return out;
 }
 
-export interface Config {
-  clientName?: string;
-  clientVersion?: string;
-  apiKey?: string;
-  /** `DASHSCOPE_ACCESS_TOKEN` env (explicit override). */
-  accessTokenEnv?: string;
-  /** `access_token` in config file (console login). */
-  fileAccessToken?: string;
-  fileApiKey?: string;
-  fileRegion?: Region;
+/** 静态产品身份,createCli 注入一次(bl/rag 各异,故注入而非模块常量)。 */
+export interface Identity {
+  /** Product binary name, e.g. "bl", "rag". */
+  binName: string;
+  /** Executable and fixed host subcommands; display text is derived from this structure. */
+  commandInvocation?: { readonly bin: string; readonly path: readonly string[] };
+  version: string;
+  /** npm package name for self-update, e.g. "bailian-cli". */
+  npmPackage: string;
+  /** User-Agent / telemetry client name. */
+  clientName: string;
+}
+
+/**
+ * 命令唯一会读的配置面(flag/env/file 解析后的有效值)。
+ * 不含身份(Identity)、不含秘密(credential);console 三元组为 dry-run 展示保留,
+ * 真实调用走 ConsoleCredential(同链解析,受控重叠)。
+ */
+export interface Settings {
+  /** Control-plane routing only; model configuration may still come from the production file. */
+  preControlPlane?: PreControlPlane;
   configPath?: string;
-  region: Region;
-  baseUrl: string;
+  configName?: string;
+  /**
+   * Profile name pinned in recovery command hints.
+   * Explicit `--config default` stays `"default"`; implicit default is undefined.
+   */
+  recoveryConfigName?: string;
   output: "text" | "json";
+  /**
+   * Whether `output` came from an explicit source (flag/env/file) rather than
+   * the default. Commands whose default format differs from the global default
+   * (e.g. `advisor recommend` defaults to json) branch on this.
+   */
+  outputExplicit: boolean;
+  /** 输出来源；命令默认格式可覆盖 Profile 默认值，保留 flag/env 的显式选择。 */
+  outputSource?: "flag" | "env" | "file" | "default";
   outputDir?: string;
   timeout: number;
+  watermark: boolean;
   defaultTextModel?: string;
   defaultVideoModel?: string;
+  defaultImageToVideoModel?: string;
+  defaultReferenceToVideoModel?: string;
   defaultImageModel?: string;
   defaultSpeechModel?: string;
+  defaultSpeechRecognitionModel?: string;
   defaultOmniModel?: string;
-  accessKeyId?: string;
-  accessKeySecret?: string;
   workspaceId?: string;
-  consoleGatewayUrl: string;
+  consoleRegion?: string;
+  consoleSite?: "domestic" | "international";
+  consoleSwitchAgent?: number;
   verbose: boolean;
   quiet: boolean;
-  noColor: boolean;
-  yes: boolean;
   dryRun: boolean;
-  nonInteractive: boolean;
-  async: boolean;
   telemetry: boolean;
+  /** Per-invocation business source label (--biz-from) for usage analytics; not persisted. */
+  bizFrom?: string;
 }

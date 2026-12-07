@@ -2,7 +2,8 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   test: {
-    globalSetup: "./tests/e2e/global-setup.ts",
+    globalSetup: "../e2e/src/global-setup.ts",
+    setupFiles: ["../e2e/src/iso-root-setup.ts"],
     testTimeout: 60_000,
     hookTimeout: 60_000,
   },
@@ -17,9 +18,7 @@ export default defineConfig({
     outputOptions: {
       codeSplitting: false,
     },
-    dts: {
-      tsgo: true,
-    },
+    dts: true,
     exports: true,
   },
   lint: {

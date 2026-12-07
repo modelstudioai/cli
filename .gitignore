@@ -10,8 +10,11 @@ lerna-debug.log*
 # Dependencies & build output
 node_modules
 dist
+dist-bin
 dist-ssr
 tools/generated
+.node-version
+*.tsbuildinfo
 
 *.local
 
@@ -33,14 +36,28 @@ tools/generated
 .claude/worktrees/
 .claude/settings.json
 .claude/settings.local.json
+.claude/scheduled_tasks.lock
 .cursor/
+.qoder/
 .qwen/
+.qoder
 .playwright-mcp/
 .pnpm-store/
 
 # Test & scene outputs
 /test/
+/.ci-test-results/
+/.ci-test-inventory.json
+/.ci-test-summary.json
 packages/cli/scene/**/outputs/
 
 # Environment variables (sensitive data)
 .env
+
+# Local scratch / plan drafts (never commit)
+.scratch/
+
+# Internal planning and QA handoff documents stay outside the public repository
+/docs/superpowers/
+/docs/testing/
+/research/

@@ -1,82 +1,158 @@
 import { appendFileSync, statSync, unlinkSync } from "fs";
 import { join } from "path";
 import { getConfigDir, ensureConfigDir } from "../config/paths.ts";
-import { buildRemoteAemOptions, type TrackingEvent } from "./event.ts";
+import {
+  buildFirstInstallAemOptions,
+  buildRemoteAemOptions,
+  FIRST_INSTALL_EVENT_NAME,
+  isFirstInstallEvent,
+  type FirstInstallEvent,
+  type TrackingEvent,
+} from "./event.ts";
 import { detectEnv } from "./env.ts";
-import Tracker from "../../lib/remote-telemetry/tracker.js";
-import EventPlugin from "../../lib/remote-telemetry/event-plugin.js";
+import { ensureUid, loadUid } from "./uid.ts";
+import { telemetryRemoteTarget, type TelemetrySite } from "./site.ts";
+import Tracker from "../../lib/remote-telemetry/tracker.cjs";
+import EventPlugin from "../../lib/remote-telemetry/event-plugin.cjs";
 
 const TELEMETRY_FILE = () => join(getConfigDir(), "telemetry.jsonl");
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
 
-let remoteSendEvent: ((name: string, opts: Record<string, unknown>) => void) | undefined;
+// Track in-flight remote sends so we can wait for them before process exit.
+// The underlying tracker is fire-and-forget (fetch starts without holding the promise);
+// without tracking, short commands or SIGINT can exit before the request hits the network.
+// With `keepalive: true` in tracker.js, awaiting these promises best-effort delivers
+// telemetry without blocking the main command path.
+const SEND_TIMEOUT_MS = 1000;
+interface PendingSend {
+  controller: AbortController;
+  promise: Promise<void>;
+}
+const inflightSends = new Set<PendingSend>();
+/** In-flight local JSONL writes; flush must wait so process.exit cannot drop them. */
+const inflightLocalWrites = new Set<Promise<void>>();
 
-// 追踪在途（in-flight）的远端发送请求，以便在进程退出前等待它们完成。
-// 底层 tracker 是 fire-and-forget 模式（发起 fetch 后不再持有 promise）；
-// 如果不追踪，CLI 在短命令或 SIGINT 场景下会在请求真正落网络前就退出。
-// 配合 tracker.js 中的 `keepalive: true`，await 这些 promise 可以在不阻塞
-// 主流程的前提下，尽最大努力把埋点送达。
-const inflightSends = new Set<Promise<unknown>>();
-let remoteClient: any = undefined;
-
-try {
-  // env 传给 Tracker 顶层 config 后会进 URL 查询参数, AEM 后台 "环境" 列
-  // (原始字段 env) 直接读它, 值域 prod/pre/daily/dev。我们目前只用 prod/dev。
-  const client = new Tracker({ pid: "bailian-cli-node", env: detectEnv() });
-  // 仅对当前实例的 `send` 做猴补丁，把每次 fetch 的 promise 收集起来。
-  // 不修改 prototype，避免污染其他可能存在的 Tracker 使用方。
-  const originalSend = client.send.bind(client);
-  client.send = function (payload: string) {
-    const result = originalSend(payload);
-    if (result && typeof (result as Promise<unknown>).then === "function") {
-      const p = result as Promise<unknown>;
-      inflightSends.add(p);
-      void p.finally(() => inflightSends.delete(p));
-    }
-    return result;
+interface RemoteSiteClient {
+  client: {
+    _sendAll?: () => void;
+    send: (payload: string, options?: { signal?: AbortSignal }) => unknown;
   };
-  remoteClient = client;
-  remoteSendEvent = client.use(EventPlugin);
-} catch {
-  // 埋点逻辑任何异常都不能影响 CLI 主流程
+  sendEvent: (name: string, opts: Record<string, unknown>) => void;
 }
 
+/** One Tracker per telemetry site so domestic/intl never share pid/endpoint. */
+const remoteBySite = new Map<TelemetrySite, RemoteSiteClient>();
+
 /**
- * 尽力等待所有在途的埋点发送完成（best-effort）。
- *
- * 1. 先调用 `_sendAll` 排空 tracker 内部的去抖队列，把还卡在 500ms 合并窗口里
- *    的事件立刻推上网络。
- * 2. 然后用硬超时 race 所有已追踪的 fetch promise。
- *
- * 埋点永远不应阻塞 CLI：调用方应传入较短的超时（例如 1000ms），并始终与超时
- * race。错误与超时一律静默吞掉。
+ * Construct the tracker on first remote report for a site so disabled telemetry
+ * neither constructs the tracker nor creates the uid file. Fully synchronous; see ensureUid.
  */
-export async function flushTelemetry(timeoutMs = 1000): Promise<void> {
+function initRemoteForSite(site: TelemetrySite): RemoteSiteClient | undefined {
+  const existing = remoteBySite.get(site);
+  if (existing) return existing;
   try {
-    if (remoteClient) {
-      try {
-        // 排空去抖队列：把卡在 500ms 合并窗口里的事件立刻发出去
-        // （每次发出都会被追加到 inflightSends 里）。
-        if (typeof remoteClient._sendAll === "function") {
-          remoteClient._sendAll();
-        }
-      } catch {
-        // flush 自身绝不抛出
-      }
-    }
-    if (inflightSends.size === 0) return;
-    const pending = [...inflightSends].map((p) => p.catch(() => undefined));
-    await Promise.race([
-      Promise.allSettled(pending),
-      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs).unref?.()),
-    ]);
+    const uid = ensureUid();
+    const target = telemetryRemoteTarget(site);
+    // `env` on the Tracker top-level config becomes a URL query param; AEM's
+    // "environment" column (raw field `env`) reads it. Allowed values:
+    // prod/pre/daily/dev. We currently use only prod/dev.
+    // anonymous install id as `uid`, which AEM exposes as a dashboard field.
+    // Cross-site uid/device_id stay shared (compliance-accepted).
+    const client = new Tracker({
+      pid: target.pid,
+      endpoint: target.endpoint,
+      env: detectEnv(),
+      ...(uid ? { uid } : {}),
+    });
+    // Monkey-patch only this instance's `send` to collect each fetch promise.
+    // Do not touch the prototype so other Tracker consumers stay unaffected.
+    const originalSend = client.send.bind(client);
+    client.send = function (payload: string) {
+      const controller = new AbortController();
+      const deadline = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
+      deadline.unref?.();
+      const pending: PendingSend = {
+        controller,
+        promise: Promise.resolve()
+          .then(() => originalSend(payload, { signal: controller.signal }))
+          .catch(() => {})
+          .finally(() => {
+            // Bun may resolve body.cancel() before stopping its underlying fetch.
+            // Finish this send's private scope before removing its deadline.
+            controller.abort();
+            clearTimeout(deadline);
+            inflightSends.delete(pending);
+          }),
+      };
+      inflightSends.add(pending);
+      return pending.promise;
+    };
+    const entry: RemoteSiteClient = {
+      client,
+      sendEvent: client.use(EventPlugin),
+    };
+    remoteBySite.set(site, entry);
+    return entry;
   } catch {
-    // 埋点逻辑任何异常都不能影响 CLI 主流程
+    // Telemetry must never affect the CLI main flow
+    return undefined;
   }
 }
 
-export async function localSink(event: TrackingEvent): Promise<void> {
+/**
+ * Best-effort wait for in-flight local JSONL writes and remote sends.
+ *
+ * 1. Call `_sendAll` on every site tracker to drain the debounce queue so events
+ *    still in the 500ms merge window are pushed to the network immediately.
+ * 2. Wait for local writes and remote sends within the budget; on timeout,
+ *    cancel DNS/HTTP/body work (local writes are not cancellable).
+ *
+ * Telemetry must never block the CLI: callers should pass a short timeout
+ * (e.g. 1000ms) and always race against it. Errors and timeouts are swallowed.
+ */
+export async function flushTelemetry(timeoutMs = 1000): Promise<void> {
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    for (const entry of remoteBySite.values()) {
+      try {
+        if (typeof entry.client._sendAll === "function") {
+          entry.client._sendAll();
+        }
+      } catch {
+        // flush itself must never throw
+      }
+    }
+    const localWrites = [...inflightLocalWrites];
+    const remotePromises = [...inflightSends].map((pending) => pending.promise);
+    if (localWrites.length === 0 && remotePromises.length === 0) return;
+    await Promise.race([
+      Promise.allSettled([...localWrites, ...remotePromises]),
+      new Promise<void>((resolve) => {
+        deadline = setTimeout(() => {
+          for (const pending of inflightSends) pending.controller.abort();
+          resolve();
+        }, timeoutMs);
+        deadline.unref?.();
+      }),
+    ]);
+  } catch {
+    // Telemetry must never affect the CLI main flow
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+export async function localSink(event: TrackingEvent | FirstInstallEvent): Promise<void> {
+  let pending!: Promise<void>;
+  pending = writeLocalEvent(event).finally(() => {
+    inflightLocalWrites.delete(pending);
+  });
+  inflightLocalWrites.add(pending);
+  await pending;
+}
+
+async function writeLocalEvent(event: TrackingEvent | FirstInstallEvent): Promise<void> {
   try {
     await ensureConfigDir();
     const path = TELEMETRY_FILE();
@@ -87,20 +163,42 @@ export async function localSink(event: TrackingEvent): Promise<void> {
         unlinkSync(path);
       }
     } catch {
-      // 文件还不存在，忽略
+      // File does not exist yet; ignore
     }
 
-    appendFileSync(path, JSON.stringify(event) + "\n", { mode: 0o600 });
+    // Read-only; remoteSink creates the file on first report.
+    const uid = loadUid();
+    appendFileSync(path, JSON.stringify(uid ? { ...event, uid } : event) + "\n", {
+      mode: 0o600,
+    });
   } catch {
-    // 埋点逻辑任何异常都不能影响 CLI 主流程
+    // Telemetry must never affect the CLI main flow
   }
 }
 
-export async function remoteSink(event: TrackingEvent): Promise<void> {
+/** Returns whether the event was queued. Callers must not await before this function enqueues. */
+export async function remoteSink(event: TrackingEvent | FirstInstallEvent): Promise<boolean> {
   try {
-    if (!remoteSendEvent) return;
-    remoteSendEvent(event.command, buildRemoteAemOptions(event));
+    // first_install has no command/auth context; it always reports domestic (best-effort).
+    const site: TelemetrySite = isFirstInstallEvent(event)
+      ? "domestic"
+      : (event.site ?? "domestic");
+    const entry = initRemoteForSite(site);
+    if (!entry) return false;
+    if (isFirstInstallEvent(event)) {
+      entry.sendEvent(FIRST_INSTALL_EVENT_NAME, buildFirstInstallAemOptions(event));
+    } else {
+      entry.sendEvent(event.command, buildRemoteAemOptions(event));
+    }
+    return true;
   } catch {
-    // 埋点逻辑任何异常都不能影响 CLI 主流程
+    // Telemetry must never affect the CLI main flow
+    return false;
   }
+}
+
+/** Test-only: drop site trackers so the next remoteSink rebuilds them. */
+export function resetRemoteTelemetryForTests(): void {
+  remoteBySite.clear();
+  inflightSends.clear();
 }

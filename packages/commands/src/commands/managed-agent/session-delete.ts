@@ -1,0 +1,64 @@
+import { defineCommand, type FlagsDef } from "bailian-cli-core";
+import { deleteSession } from "@openagentpack/sdk";
+import { buildAgentRuntime, CREDENTIALS_NOTE } from "./_engine/config-loader.ts";
+import { withStdoutProtected } from "./_engine/console-capture.ts";
+import { withAgentErrors } from "./_engine/errors.ts";
+
+const SESSION_DELETE_FLAGS = {
+  sessionId: {
+    type: "string",
+    valueHint: "<id>",
+    description: { "en-US": "Session ID (required)", "zh-CN": "Session ID（必填）" },
+    required: true,
+  },
+  file: {
+    type: "string",
+    valueHint: "<path>",
+    description: {
+      "en-US": "Config file path (default: agents.yaml)",
+      "zh-CN": "配置文件路径（默认：agents.yaml）",
+    },
+  },
+} satisfies FlagsDef;
+
+export default defineCommand({
+  description: { "en-US": "Delete a session", "zh-CN": "删除 Session" },
+  auth: "apiKey",
+  risk: {
+    level: "high",
+    message: {
+      "en-US": "This deletes the specified remote managed Agent Session.",
+      "zh-CN": "该操作会删除指定的远端托管 Agent Session。",
+    },
+  },
+  usageArgs: "--session-id <id> [--file <path>]",
+  flags: SESSION_DELETE_FLAGS,
+  exampleArgs: ["--session-id sess_abc123 --yes"],
+  notes: CREDENTIALS_NOTE,
+  async run(ctx) {
+    const { settings, flags } = ctx;
+
+    const file = flags.file ?? "agents.yaml";
+
+    if (settings.dryRun) {
+      ctx.output.result({
+        would_delete_session: flags.sessionId,
+        provider: "bailian",
+        config_file: file,
+      });
+      return;
+    }
+
+    await withAgentErrors(() =>
+      withStdoutProtected(ctx, async () => {
+        const runtime = await buildAgentRuntime(ctx, file);
+        await deleteSession(runtime, flags.sessionId, "bailian");
+      }),
+    );
+
+    ctx.output.result(
+      { deleted: flags.sessionId },
+      { text: ctx.settings.output === "text" ? `Session ${flags.sessionId} deleted.` : undefined },
+    );
+  },
+});

@@ -1,6 +1,20 @@
+import { httpTransport } from "../src/client/transport.ts";
 import { expect, test } from "vite-plus/test";
-import type { Config } from "../src/index.ts";
-import { BailianError, ExitCode, McpClient, mapApiError, request } from "../src/index.ts";
+import type { Identity, Settings } from "../src/index.ts";
+import {
+  BailianError,
+  Client,
+  ExitCode,
+  callConsoleGateway,
+  anonymousConsoleCall,
+  mapApiError,
+  request,
+  sandboxEndpoint,
+  sandboxInstanceActionPath,
+  sandboxInstancePath,
+  sandboxTemplateBuildStatusPath,
+  sandboxTemplatePath,
+} from "../src/index.ts";
 import { parseConfigFile } from "../src/config/schema.ts";
 import {
   parseBooleanValue,
@@ -8,22 +22,28 @@ import {
   resolveWatermark,
 } from "../src/utils/boolean-flag.ts";
 
-function testConfig(overrides: Partial<Config> = {}): Config {
+function testDeps(identity: Partial<Identity> = {}): {
+  identity: Identity;
+  settings: Settings;
+} {
   return {
-    region: "cn",
-    baseUrl: "https://dashscope.aliyuncs.com",
-    output: "json",
-    timeout: 30,
-    verbose: false,
-    quiet: true,
-    noColor: true,
-    yes: true,
-    dryRun: false,
-    nonInteractive: true,
-    async: false,
-    telemetry: true,
-    consoleGatewayUrl: "https://bailian-cs.console.aliyun.com",
-    ...overrides,
+    identity: {
+      binName: "bl",
+      version: "0.0.0-test",
+      npmPackage: "bailian-cli",
+      clientName: "bailian-cli",
+      ...identity,
+    },
+    settings: {
+      output: "json",
+      outputExplicit: true,
+      timeout: 30,
+      watermark: true,
+      verbose: false,
+      quiet: true,
+      dryRun: false,
+      telemetry: true,
+    },
   };
 }
 
@@ -61,6 +81,108 @@ test("mapApiError captures apiCode and request_id when present", () => {
   });
 });
 
+test("mapApiError captures Sandbox numeric code and requestID", () => {
+  const err = mapApiError(400, {
+    code: 100004,
+    message: "参数缺失",
+    requestID: "sandbox-request-id",
+  });
+  expect(err.message).toBe("参数缺失");
+  expect(err.api).toEqual({
+    httpStatus: 400,
+    apiCode: "100004",
+    requestId: "sandbox-request-id",
+  });
+});
+
+test("mapApiError preserves AgentStudio nested error codes and server messages", () => {
+  for (const apiCode of ["11800016", 11800016]) {
+    const error = mapApiError(400, {
+      error: { code: apiCode, message: "invalid webhook request" },
+      request_id: "webhook-request-id",
+    });
+    expect(error.exitCode).toBe(ExitCode.GENERAL);
+    expect(error.message).toBe("invalid webhook request");
+    expect(error.api).toEqual({
+      httpStatus: 400,
+      apiCode: "11800016",
+      requestId: "webhook-request-id",
+    });
+  }
+});
+
+test("Sandbox endpoint builders fix cn-beijing and encode path identifiers", () => {
+  expect(sandboxEndpoint("ws-test", "/sandboxes")).toBe(
+    "https://ws-test.cn-beijing.maas.aliyuncs.com/api/v1/agentstudio/sandbox/sandboxes",
+  );
+  expect(sandboxInstancePath("sandbox/a b")).toBe("/sandboxes/sandbox%2Fa%20b");
+  expect(sandboxInstanceActionPath("sandbox/a b", "connect")).toBe(
+    "/sandboxes/sandbox%2Fa%20b/connect",
+  );
+  expect(sandboxTemplatePath("template/a b")).toBe("/templates/template%2Fa%20b");
+  expect(sandboxTemplateBuildStatusPath("template/a", "build b")).toBe(
+    "/templates/template%2Fa/builds/build%20b/status",
+  );
+});
+
+test("Client sends Sandbox REST requests with Bearer auth and no E2B API key", async () => {
+  const originalFetch = httpTransport.fetch;
+  let requestHeaders: RequestInit["headers"];
+  httpTransport.fetch = async (_input, init) => {
+    requestHeaders = init?.headers;
+    return new Response(JSON.stringify({ sandboxID: "sandbox-test" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  try {
+    const deps = testDeps();
+    const client = new Client({
+      ...deps,
+      baseUrl: "https://dashscope.aliyuncs.com",
+      apiCred: {
+        token: "bailian-api-key",
+        baseUrl: "https://dashscope.aliyuncs.com",
+        source: "flag",
+      },
+    });
+    await client.requestJson({
+      path: sandboxEndpoint("ws-test", "/sandboxes/sandbox-test"),
+      method: "GET",
+    });
+
+    const headers = new Headers(requestHeaders);
+    expect(headers.get("Authorization")).toBe("Bearer bailian-api-key");
+    expect(headers.has("X-API-Key")).toBe(false);
+  } finally {
+    httpTransport.fetch = originalFetch;
+  }
+});
+
+test("Client.url evaluates a service default only when the shared origin was not configured", () => {
+  const deps = testDeps();
+  const defaultClient = new Client({
+    ...deps,
+    baseUrl: "https://dashscope.aliyuncs.com",
+    baseUrlIsDefault: true,
+  });
+  const configuredClient = new Client({
+    ...deps,
+    baseUrl: "https://dashscope.aliyuncs.com",
+    baseUrlIsDefault: false,
+  });
+  expect(defaultClient.url("/service")).toBe("https://dashscope.aliyuncs.com/service");
+  expect(defaultClient.url("/service", () => "https://workspace.example.test")).toBe(
+    "https://workspace.example.test/service",
+  );
+  expect(
+    configuredClient.url("/service", () => {
+      throw new Error("A configured origin must not require a workspace default.");
+    }),
+  ).toBe("https://dashscope.aliyuncs.com/service");
+});
+
 test("BailianError propagates cause via options-bag and exposes it in toJSON", () => {
   const root = Object.assign(new Error("getaddrinfo ENOTFOUND example.invalid"), {
     code: "ENOTFOUND",
@@ -81,7 +203,10 @@ test("BailianError propagates cause via options-bag and exposes it in toJSON", (
 
 test("toJSON splits service-error metadata into structured fields", () => {
   const err = mapApiError(404, {
-    error: { message: "The model `qwen3.7` does not exist", type: "invalid_request_error" },
+    error: {
+      message: "The model `qwen3.7` does not exist",
+      type: "invalid_request_error",
+    },
     request_id: "c55e1acc",
   });
   expect(err.toJSON()).toEqual({
@@ -95,35 +220,157 @@ test("toJSON splits service-error metadata into structured fields", () => {
   });
 });
 
+test("callConsoleGateway emits injected diagnostics without printing request payload", async () => {
+  const originalFetch = httpTransport.fetch;
+  const originalWrite = process.stderr.write.bind(process.stderr);
+  let stderr = "";
+  let requestBody: string | undefined;
+  const diagnostics: unknown[] = [];
+
+  httpTransport.fetch = async (_url, init) => {
+    requestBody = init?.body as string | undefined;
+    return new Response(JSON.stringify({ data: { success: true, value: "response-body" } }), {
+      status: 200,
+      statusText: "OK",
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr += String(chunk);
+    return true;
+  }) as typeof process.stderr.write;
+
+  try {
+    await callConsoleGateway(
+      {
+        region: "ap-southeast-1",
+        site: "international",
+        switchAgent: 123,
+        token: "token",
+      },
+      30,
+      {
+        api: "test.api",
+        data: { workspaceId: "ws-1", cornerstoneParam: { custom: "value" } },
+      },
+      { debug: (diagnostic) => diagnostics.push(diagnostic) },
+    );
+  } finally {
+    httpTransport.fetch = originalFetch;
+    process.stderr.write = originalWrite;
+  }
+
+  expect(requestBody).toBeDefined();
+  const params = new URLSearchParams(requestBody).get("params");
+  expect(params).toContain('"workspaceId":"ws-1"');
+  expect(params).toContain('"switchAgent":123');
+  expect(params).toContain('"custom":"value"');
+  expect(stderr).toBe("");
+  expect(diagnostics).toMatchObject([
+    { details: { method: "POST", api: "test.api" } },
+    { details: { status: 200 } },
+  ]);
+  expect(JSON.stringify(diagnostics)).not.toContain("response-body");
+});
+
+test("anonymousConsoleCall forwards injected diagnostics to the gateway", async () => {
+  const originalFetch = httpTransport.fetch;
+  const diagnostics: unknown[] = [];
+
+  httpTransport.fetch = async () =>
+    new Response(JSON.stringify({ data: { success: true } }), {
+      status: 200,
+      statusText: "OK",
+    });
+
+  try {
+    const settings = testDeps().settings;
+    await anonymousConsoleCall(settings, {
+      debug: (diagnostic) => diagnostics.push(diagnostic),
+    })("test.api", {});
+  } finally {
+    httpTransport.fetch = originalFetch;
+  }
+
+  expect(diagnostics).toHaveLength(2);
+  expect(diagnostics).toMatchObject([
+    { details: { method: "POST", api: "test.api" } },
+    { details: { status: 200 } },
+  ]);
+  expect(JSON.stringify(diagnostics)).not.toContain("params");
+});
+
+test("callConsoleGateway keeps readable message and raw gateway response separately", async () => {
+  const originalFetch = httpTransport.fetch;
+  const originalWrite = process.stderr.write.bind(process.stderr);
+  const responseBody = {
+    data: {
+      success: false,
+      errorCode: "BailianGateway.Team.NotAuthorised",
+      errorMsg: "team not authorised",
+      requestId: "inner-request-fixture",
+    },
+  };
+
+  httpTransport.fetch = async () =>
+    new Response(JSON.stringify(responseBody), {
+      status: 200,
+      statusText: "OK",
+      headers: { "Content-Type": "application/json" },
+    });
+
+  process.stderr.write = (() => true) as typeof process.stderr.write;
+
+  try {
+    await expect(
+      callConsoleGateway({ region: "cn-beijing", site: "domestic", token: "token" }, 30, {
+        api: "test.api",
+        data: {},
+      }),
+    ).rejects.toMatchObject({
+      message: "team not authorised (HTTP 200; code=BailianGateway.Team.NotAuthorised)",
+      api: {
+        httpStatus: 200,
+        apiCode: "BailianGateway.Team.NotAuthorised",
+        requestId: "inner-request-fixture",
+      },
+      rawResponse: JSON.stringify(responseBody),
+      exitCode: ExitCode.GENERAL,
+    });
+  } finally {
+    httpTransport.fetch = originalFetch;
+    process.stderr.write = originalWrite;
+  }
+});
+
 test("request uses injected client identity for User-Agent", async () => {
-  const originalFetch = globalThis.fetch;
+  const originalFetch = httpTransport.fetch;
   let userAgent: string | undefined;
 
-  globalThis.fetch = async (_url, init) => {
+  httpTransport.fetch = async (_url, init) => {
     const headers = init?.headers as Record<string, string> | undefined;
     userAgent = headers?.["User-Agent"];
     return new Response("{}", { status: 200 });
   };
 
   try {
-    await request(testConfig({ clientName: "test-client", clientVersion: "9.8.7" }), {
+    await request(testDeps({ clientName: "test-client", version: "9.8.7" }), {
       url: "https://example.test",
-      noAuth: true,
     });
   } finally {
-    globalThis.fetch = originalFetch;
+    httpTransport.fetch = originalFetch;
   }
 
   expect(userAgent).toBe("test-client/9.8.7");
 });
 
 test("request propagates caller AbortSignal to fetch", async () => {
-  const originalFetch = globalThis.fetch;
+  const originalFetch = httpTransport.fetch;
   const controller = new AbortController();
   let fetchSignal: AbortSignal | undefined;
   let resolveFetch: ((response: Response) => void) | undefined;
   const fetchStarted = new Promise<void>((resolve) => {
-    globalThis.fetch = async (_url, init) => {
+    httpTransport.fetch = async (_url, init) => {
       fetchSignal = init?.signal as AbortSignal | undefined;
       resolve();
       return await new Promise<Response>((resolveResponse) => {
@@ -132,9 +379,8 @@ test("request propagates caller AbortSignal to fetch", async () => {
     };
   });
 
-  const requestPromise = request(testConfig(), {
+  const requestPromise = request(testDeps(), {
     url: "https://example.test",
-    noAuth: true,
     signal: controller.signal,
   });
   try {
@@ -146,44 +392,17 @@ test("request propagates caller AbortSignal to fetch", async () => {
     resolveFetch?.(new Response("{}", { status: 200 }));
     await requestPromise;
   } finally {
-    globalThis.fetch = originalFetch;
+    httpTransport.fetch = originalFetch;
   }
-});
-
-test("McpClient uses injected client identity for initialize and User-Agent", async () => {
-  const originalFetch = globalThis.fetch;
-  const bodies: unknown[] = [];
-  const userAgents: string[] = [];
-
-  globalThis.fetch = async (_url, init) => {
-    const headers = init?.headers as Record<string, string> | undefined;
-    userAgents.push(headers?.["User-Agent"] ?? "");
-    const body = init?.body;
-    if (typeof body === "string") bodies.push(JSON.parse(body));
-    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }), { status: 200 });
-  };
-
-  try {
-    const client = new McpClient(
-      testConfig({ apiKey: "sk-test", clientName: "test-client", clientVersion: "9.8.7" }),
-      "https://mcp.example.test",
-    );
-    await client.initialize();
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-
-  expect(userAgents).toEqual(["test-client/9.8.7", "test-client/9.8.7"]);
-  expect(bodies[0]).toMatchObject({
-    method: "initialize",
-    params: { clientInfo: { name: "test-client", version: "9.8.7" } },
-  });
 });
 
 test("resolveWatermark uses flag or defaults to true", () => {
   expect(resolveWatermark("false")).toBe(false);
   expect(resolveWatermark("true")).toBe(true);
   expect(resolveWatermark(undefined)).toBe(true);
+  expect(resolveWatermark(undefined, false)).toBe(false);
+  expect(resolveWatermark("true", false)).toBe(true);
+  expect(resolveWatermark("false", true)).toBe(false);
 });
 
 test("resolveBooleanFlag uses flag or defaultWhenUnset", () => {
@@ -200,15 +419,28 @@ test("parseBooleanValue accepts only true and false strings (case-insensitive)",
   expect(() => parseBooleanValue("maybe")).toThrow(BailianError);
 });
 
-test("parseConfigFile accepts only well-formed http(s) base_url / console_gateway_url", () => {
+test("parseConfigFile ignores obsolete region field", () => {
+  const f = parseConfigFile({ region: "intl" });
+  expect("region" in f).toBe(false);
+});
+
+test("parseConfigFile accepts only supported languages", () => {
+  expect(parseConfigFile({ language: "zh-CN" }).language).toBe("zh-CN");
+  expect(parseConfigFile({ language: "fr-FR" }).language).toBeUndefined();
+});
+
+test("parseConfigFile accepts only well-formed http(s) base_url", () => {
   expect(parseConfigFile({ base_url: "https://dashscope.aliyuncs.com" }).base_url).toBe(
     "https://dashscope.aliyuncs.com",
   );
   expect(parseConfigFile({ base_url: "http://localhost:8080" }).base_url).toBe(
     "http://localhost:8080",
   );
+  expect(
+    parseConfigFile({ base_url: "https://proxy.example.com/team/compatible-mode/v1?x=1#y" })
+      .base_url,
+  ).toBe("https://proxy.example.com");
   // Previously accepted because the value merely "starts with http".
   expect(parseConfigFile({ base_url: "httpfoo://evil" }).base_url).toBeUndefined();
   expect(parseConfigFile({ base_url: "not a url" }).base_url).toBeUndefined();
-  expect(parseConfigFile({ console_gateway_url: "ftp://x" }).console_gateway_url).toBeUndefined();
 });

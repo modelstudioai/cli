@@ -1,0 +1,631 @@
+import {
+  defineCommand,
+  videoGeneratePath,
+  image2videoPath,
+  taskPath,
+  type DashScopeVideoRequest,
+  type DashScopeAsyncResponse,
+  type DashScopeTaskResponse,
+  type Settings,
+  type CommandOutput,
+  resolveOutputDir,
+  BailianError,
+  ExitCode,
+  resolveBooleanFlag,
+  resolveWatermark,
+  ASYNC_FLAG,
+  CONCURRENT_FLAG,
+  redactDataUri,
+  bailianMcpPath,
+  AIGC_MCP_SERVER,
+  AIGC_MCP_TOOL,
+  buildTextToVideoArgs,
+  buildImageToVideoArgs,
+  buildVideoFetchArgs,
+  parseAigcVideoTaskId,
+  parseAigcVideoTaskResult,
+} from "bailian-cli-core";
+import { poll } from "bailian-cli-runtime";
+import { downloadFile, formatBytes } from "bailian-cli-runtime";
+import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
+import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
+import { PRIME_FLAGS, resolvePrimeEndpoint, validatePrimeFlags } from "../shared/prime.ts";
+import {
+  isAutoModel,
+  assertAutoMcpAvailable,
+  assertMcpCompatible,
+  withAigcMcpSession,
+  resolveAutoImageInput,
+  type AigcMcpCallTool,
+  type Localize,
+} from "../shared/aigc-mcp.ts";
+
+export default defineCommand({
+  description: {
+    "en-US": "Generate a video from text or image (wan3.0-video / wan2.6-t2v / happyhorse-1.1-i2v)",
+    "zh-CN": "根据文本或图片生成视频（wan3.0-video / wan2.6-t2v / happyhorse-1.1-i2v）",
+  },
+  auth: "apiKey",
+  usageArgs: "--prompt <text> [--image <url>] [flags]",
+  flags: {
+    model: {
+      type: "string",
+      valueHint: "<model>",
+      description: {
+        "en-US": "Model ID (default: wan3.0-video)",
+        "zh-CN": "模型 ID（默认：wan3.0-video）",
+      },
+    },
+    prompt: {
+      type: "string",
+      valueHint: "<text>",
+      description: { "en-US": "Video description", "zh-CN": "视频描述" },
+      required: true,
+    },
+    image: {
+      type: "string",
+      valueHint: "<url>",
+      description: {
+        "en-US": "Input image URL for image-to-video generation",
+        "zh-CN": "图生视频使用的输入图片 URL",
+      },
+    },
+    lastFrame: {
+      type: "string",
+      valueHint: "<url>",
+      description: {
+        "en-US": "Last frame image URL (with --image, enables kf2v first+last frame mode)",
+        "zh-CN": "尾帧图片 URL（与 --image 配合，启用 kf2v 首尾帧模式）",
+      },
+    },
+    negativePrompt: {
+      type: "string",
+      valueHint: "<text>",
+      description: {
+        "en-US": "Negative prompt to exclude unwanted content",
+        "zh-CN": "负向提示词，用于排除不需要的内容",
+      },
+    },
+    resolution: {
+      type: "string",
+      valueHint: "<res>",
+      description: {
+        "en-US": "Resolution: 720P or 1080P (default: 1080P)",
+        "zh-CN": "分辨率：720P 或 1080P（默认：1080P）",
+      },
+    },
+    ratio: {
+      type: "string",
+      valueHint: "<ratio>",
+      description: {
+        "en-US": "Aspect ratio (e.g. 16:9, 9:16, 1:1)",
+        "zh-CN": "宽高比（例如 16:9、9:16、1:1）",
+      },
+    },
+    duration: {
+      type: "number",
+      valueHint: "<seconds>",
+      description: {
+        "en-US": "Video duration in seconds (default: 5)",
+        "zh-CN": "视频时长，单位为秒（默认：5）",
+      },
+    },
+    promptExtend: {
+      type: "boolean",
+      valueHint: "<bool>",
+      description: BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT,
+    },
+    watermark: {
+      type: "boolean",
+      valueHint: "<bool>",
+      description: BOOL_FLAG_WATERMARK,
+    },
+    seed: {
+      type: "number",
+      valueHint: "<n>",
+      description: {
+        "en-US": "Random seed for reproducible generation",
+        "zh-CN": "用于复现生成结果的随机种子",
+      },
+    },
+    download: {
+      type: "string",
+      valueHint: "<path>",
+      description: {
+        "en-US": "Save video to file on completion",
+        "zh-CN": "完成后将视频保存到文件",
+      },
+    },
+    file: {
+      type: "string",
+      valueHint: "<url-or-path>",
+      description: {
+        "en-US":
+          "Reference file URL or local path for file-to-video (wan3.0-video only; mutually exclusive with --image/--last-frame)",
+        "zh-CN":
+          "参考文件 URL 或本地路径，用于文件生视频（仅 wan3.0-video；与 --image/--last-frame 互斥）",
+      },
+    },
+    ...PRIME_FLAGS,
+    ...ASYNC_FLAG,
+    ...CONCURRENT_FLAG,
+    pollInterval: {
+      type: "number",
+      valueHint: "<seconds>",
+      description: {
+        "en-US": "Polling interval when waiting (default: 5)",
+        "zh-CN": "等待任务时的轮询间隔（默认：5 秒）",
+      },
+    },
+  },
+  exampleArgs: [
+    {
+      "en-US": '--prompt "A person reading a book, static shot"',
+      "zh-CN": '--prompt "一个人正在读书，固定镜头"',
+    },
+    {
+      "en-US": '--prompt "Ocean waves at sunset." --download sunset.mp4',
+      "zh-CN": '--prompt "日落时的海浪。" --download sunset.mp4',
+    },
+    {
+      "en-US": '--image https://example.com/cat.png --prompt "Make the cat in the scene move"',
+      "zh-CN": '--image https://example.com/cat.png --prompt "让画面中的猫动起来"',
+    },
+    {
+      "en-US": '--prompt "Mountain landscape" --resolution 720P --duration 5',
+      "zh-CN": '--prompt "山地景观" --resolution 720P --duration 5',
+    },
+    {
+      "en-US": '--prompt "A cat playing with a ball" --watermark false',
+      "zh-CN": '--prompt "一只正在玩球的猫" --watermark false',
+    },
+    {
+      "en-US":
+        '--prime --workspace-id <id> --model wan3.0-video-prime --prompt "Ocean waves at sunset"',
+      "zh-CN": '--prime --workspace-id <id> --model wan3.0-video-prime --prompt "日落时的海浪"',
+    },
+  ],
+  notes: [
+    {
+      "en-US":
+        'Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.',
+      "zh-CN":
+        '模型 "auto"（通过 --model auto 或将配置默认模型设为 "auto"）改走百炼官方 MCP，参数面更小；MCP 不支持的参数会直接报用法错误，而不回退 REST。',
+    },
+    {
+      "en-US": "Prime mode requires an explicit model.",
+      "zh-CN": "Prime 模式必须显式指定模型。",
+    },
+    {
+      "en-US":
+        "Prime endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise workspace is resolved from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.",
+      "zh-CN":
+        "Prime Endpoint：已配置的 --base-url、DASHSCOPE_BASE_URL 或 Profile base_url 优先；否则按 --workspace-id、BAILIAN_WORKSPACE_ID、配置项 workspace_id 解析工作空间。",
+    },
+  ],
+  validate: validatePrimeFlags,
+  async run(ctx) {
+    const { settings, flags } = ctx;
+    const prompt = flags.prompt;
+
+    const resolvedModel =
+      flags.model || (flags.image ? settings.defaultImageToVideoModel : settings.defaultVideoModel);
+
+    // auto model → official AIGC MCP (VideoGenerate); specific models keep the REST path.
+    if (isAutoModel(resolvedModel)) {
+      assertAutoMcpAvailable(ctx.client, ctx.localize);
+      const imageInput = flags.image;
+      assertMcpCompatible(
+        imageInput !== undefined ? "videoImageToVideo" : "videoTextToVideo",
+        flags,
+        ctx.localize,
+      );
+
+      const duration = flags.duration || undefined;
+      const resolution = flags.resolution || undefined;
+      const firstFrameUrl =
+        imageInput !== undefined ? resolveAutoImageInput(imageInput) : undefined;
+      const submitTool =
+        imageInput !== undefined
+          ? AIGC_MCP_TOOL.imageToVideoSubmit
+          : AIGC_MCP_TOOL.textToVideoSubmit;
+      const submitArgs =
+        imageInput !== undefined
+          ? buildImageToVideoArgs({ firstFrameUrl, prompt, duration, resolution })
+          : buildTextToVideoArgs({ prompt, duration, resolution, ratio: flags.ratio || undefined });
+      const concurrent = getConcurrency(flags);
+
+      if (settings.dryRun) {
+        ctx.output.result({
+          server: AIGC_MCP_SERVER.video,
+          url: ctx.client.url(bailianMcpPath(AIGC_MCP_SERVER.video)),
+          tool: submitTool,
+          arguments: firstFrameUrl
+            ? { ...submitArgs, first_frame_url: redactDataUri(firstFrameUrl) }
+            : submitArgs,
+          mode: "mcp",
+          concurrent,
+        });
+        return;
+      }
+
+      ctx.output.info({
+        "en-US": "[Model: auto] [Mode: mcp]",
+        "zh-CN": "[模型：auto] [模式：mcp]",
+      });
+
+      const pollInterval = flags.pollInterval ?? 5;
+      // One shared MCP session: submit N task(s), then poll each via fetch_result.
+      const videos = await withAigcMcpSession(
+        ctx.client,
+        AIGC_MCP_SERVER.video,
+        ctx.localize,
+        async (callTool) => {
+          const taskIds = await runConcurrent(
+            concurrent,
+            ctx.output,
+            async () => {
+              const inner = await callTool(submitTool, submitArgs);
+              return parseAigcVideoTaskId(inner);
+            },
+            "tasks",
+          );
+          return Promise.all(
+            taskIds.map((taskId) =>
+              pollMcpVideoTask(callTool, taskId, settings, ctx.output, pollInterval, ctx.localize),
+            ),
+          );
+        },
+      );
+
+      await saveAutoVideos(videos, flags.download, settings, ctx.output);
+      return;
+    }
+
+    const model = resolvedModel || "wan3.0-video";
+
+    const imageUrl = flags.image;
+    const lastFrameUrl = flags.lastFrame as string | undefined;
+    const fileUrl = flags.file as string | undefined;
+
+    if (fileUrl && (imageUrl || lastFrameUrl)) {
+      throw new BailianError(
+        "--file is mutually exclusive with --image/--last-frame.",
+        ExitCode.USAGE,
+      );
+    }
+
+    const uploadOptions = flags.prime
+      ? { defaultBaseUrl: () => resolvePrimeEndpoint(ctx, "") }
+      : undefined;
+
+    // Auto-upload local image file for i2v
+    let resolvedImageUrl: string | undefined;
+    if (imageUrl) {
+      resolvedImageUrl = await ctx.client.resolveImageInput(imageUrl, model, uploadOptions);
+    }
+    let resolvedLastFrameUrl: string | undefined;
+    if (lastFrameUrl) {
+      resolvedLastFrameUrl = await ctx.client.resolveImageInput(lastFrameUrl, model, uploadOptions);
+    }
+
+    // kf2v mode: both --image and --last-frame provided.
+    const isKf2v = Boolean(resolvedImageUrl && resolvedLastFrameUrl);
+    // 万相 3.x（All-in-One）首尾帧走 media[]；旧 kf2v 仍走 image2video 平铺字段。
+    // 与 video/ref.ts 的 useReferenceAudio 保持同一判定：忽略大小写、覆盖 wan3.x 系列。
+    const isWan30 = /^wan3\./i.test(model);
+
+    if (fileUrl && !isWan30) {
+      throw new BailianError("--file is only supported by wan3.0-video.", ExitCode.USAGE);
+    }
+
+    let resolvedFileUrl: string | undefined;
+    if (fileUrl) {
+      resolvedFileUrl = await ctx.client.uploadFile(fileUrl, model, uploadOptions);
+    }
+
+    const watermark = resolveWatermark(flags.watermark, settings.watermark);
+    const promptExtend = resolveBooleanFlag(flags.promptExtend, undefined, "prompt-extend");
+
+    const requestPath = isKf2v && !isWan30 ? image2videoPath() : videoGeneratePath();
+    const submitPath = flags.prime ? resolvePrimeEndpoint(ctx, requestPath) : requestPath;
+
+    const body: DashScopeVideoRequest = {
+      model,
+      input: {
+        prompt: prompt,
+        negative_prompt: flags.negativePrompt || undefined,
+        // wan3.0 kf2v: media[first_frame, last_frame] via video-generation endpoint.
+        // legacy kf2v: first_frame_url/last_frame_url via image2video endpoint.
+        // wan2.1~2.6 i2v: flat img_url via video-generation endpoint.
+        // wan2.7+ / happyhorse i2v: media[] via video-generation endpoint.
+        ...(resolvedFileUrl
+          ? { media: [{ type: "file" as const, url: resolvedFileUrl }] }
+          : isKf2v
+            ? isWan30
+              ? {
+                  media: [
+                    { type: "first_frame" as const, url: resolvedImageUrl! },
+                    { type: "last_frame" as const, url: resolvedLastFrameUrl! },
+                  ],
+                }
+              : { first_frame_url: resolvedImageUrl, last_frame_url: resolvedLastFrameUrl }
+            : resolvedImageUrl
+              ? /wan[x]?2\.[1-6]/i.test(model)
+                ? { img_url: resolvedImageUrl }
+                : { media: [{ type: "first_frame" as const, url: resolvedImageUrl }] }
+              : {}),
+      },
+      parameters: {
+        resolution: flags.resolution || undefined,
+        ratio: flags.ratio || undefined,
+        duration: flags.duration || undefined,
+        prompt_extend: promptExtend,
+        watermark,
+        seed: flags.seed,
+      },
+    };
+
+    if (settings.dryRun) {
+      let previewBody = body;
+      if (resolvedFileUrl) {
+        previewBody = {
+          ...body,
+          input: {
+            ...body.input,
+            media: [{ type: "file" as const, url: redactDataUri(resolvedFileUrl) }],
+          },
+        };
+      } else if (isKf2v) {
+        const redactedFirst = redactDataUri(resolvedImageUrl ?? "");
+        const redactedLast = redactDataUri(resolvedLastFrameUrl ?? "");
+        previewBody = {
+          ...body,
+          input: {
+            ...body.input,
+            ...(isWan30
+              ? {
+                  media: [
+                    { type: "first_frame" as const, url: redactedFirst },
+                    { type: "last_frame" as const, url: redactedLast },
+                  ],
+                }
+              : { first_frame_url: redactedFirst, last_frame_url: redactedLast }),
+          },
+        };
+      } else if (resolvedImageUrl) {
+        const redactedUrl = redactDataUri(resolvedImageUrl);
+        previewBody = {
+          ...body,
+          input: {
+            ...body.input,
+            ...(/wan[x]?2\.[1-6]/i.test(model)
+              ? { img_url: redactedUrl }
+              : { media: [{ type: "first_frame" as const, url: redactedUrl }] }),
+          },
+        };
+      }
+      ctx.output.result(
+        flags.prime ? { endpoint: submitPath, request: previewBody } : { request: previewBody },
+      );
+      return;
+    }
+
+    // Submit async task(s) — supports --concurrent for parallel generation
+    const concurrent = getConcurrency(flags);
+
+    const responses = await runConcurrent(
+      concurrent,
+      ctx.output,
+      () =>
+        ctx.client.requestJson<DashScopeAsyncResponse>({
+          path: submitPath,
+          method: "POST",
+          body,
+          async: true,
+        }),
+      "tasks",
+    );
+
+    const taskIds = responses.map((response) => response.output.task_id);
+
+    ctx.output.info({ "en-US": `[Model: ${model}]`, "zh-CN": `[模型：${model}]` });
+
+    // --async: return task ID(s) immediately
+    if (flags.async) {
+      ctx.output.result(taskIds.length === 1 ? { task_id: taskIds[0] } : { task_ids: taskIds });
+      return;
+    }
+
+    // Poll all tasks concurrently
+    const pollInterval = flags.pollInterval ?? 5;
+
+    const pollPromises = taskIds.map((taskId) => {
+      const pollUrl = flags.prime
+        ? resolvePrimeEndpoint(ctx, taskPath(taskId))
+        : ctx.client.url(taskPath(taskId));
+      return poll<DashScopeTaskResponse>(ctx.client, {
+        output: ctx.output,
+        url: pollUrl,
+        intervalSec: pollInterval,
+        timeoutSec: settings.timeout,
+        isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
+        isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
+        getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
+        getErrorMessage: (data) => {
+          const output = (data as DashScopeTaskResponse).output;
+          return output.message || output.code || undefined;
+        },
+      });
+    });
+
+    const results = await Promise.all(pollPromises);
+
+    // Collect video URLs from all results
+    const videos: Array<{ taskId: string; videoUrl: string }> = [];
+    for (const [resultIndex, result] of results.entries()) {
+      const videoUrl =
+        result.output.video_url || (result.output.results && result.output.results[0]?.url);
+      if (videoUrl) {
+        videos.push({ taskId: taskIds[resultIndex]!, videoUrl });
+      }
+    }
+
+    if (videos.length === 0) {
+      throw new BailianError("All tasks completed but no video URLs returned.", ExitCode.GENERAL);
+    }
+
+    // --download: save to file (first video only for explicit path)
+    if (flags.download) {
+      const destPath = flags.download;
+      const { size } = await downloadFile(videos[0]!.videoUrl, destPath, {
+        quiet: settings.quiet || settings.output === "json",
+      });
+
+      ctx.output.result({
+        task_id: videos[0]!.taskId,
+        video_url: videos[0]!.videoUrl,
+        status: "SUCCEEDED",
+        saved: destPath,
+        size: formatBytes(size),
+      });
+      return;
+    }
+
+    // Default: auto-download all to output directory
+    const destDir = resolveOutputDir(settings, { subDir: "videos" });
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const { join } = await import("path");
+
+    const saved: Array<{ task_id: string; video_url: string; saved: string }> = [];
+    await Promise.all(
+      videos.map(async ({ taskId, videoUrl }) => {
+        const destPath = join(destDir, `${taskId}.mp4`);
+        await downloadFile(videoUrl, destPath, {
+          quiet: settings.quiet || settings.output === "json",
+        });
+        saved.push({ task_id: taskId, video_url: videoUrl, saved: destPath });
+      }),
+    );
+
+    if (saved.length === 1) {
+      ctx.output.result(saved[0]!);
+    } else {
+      ctx.output.result({ videos: saved, total: saved.length });
+    }
+  },
+});
+
+/** Supplementary context for a failed MCP video task (server message is primary). */
+function videoTaskIdHint(localize: Localize, taskId: string): string {
+  return localize({
+    "en-US": `The failed video task id is ${taskId}.`,
+    "zh-CN": `失败的视频任务 ID 为 ${taskId}。`,
+  });
+}
+
+/**
+ * Poll a video task to completion over MCP `bailian_text_to_video_fetch_result`.
+ * Mirrors the REST `poll` progress output, but the transport is a repeated
+ * tools/call on the shared session rather than an HTTP GET.
+ */
+async function pollMcpVideoTask(
+  callTool: AigcMcpCallTool,
+  taskId: string,
+  settings: Settings,
+  commandOutput: CommandOutput,
+  pollInterval: number,
+  localize: Localize,
+): Promise<{ taskId: string; videoUrl: string }> {
+  const deadline = Date.now() + settings.timeout * 1000;
+  commandOutput.progress({ "en-US": "Polling...", "zh-CN": "正在查询任务状态……" });
+
+  while (Date.now() < deadline) {
+    const inner = await callTool(AIGC_MCP_TOOL.videoFetchResult, buildVideoFetchArgs(taskId));
+    const result = parseAigcVideoTaskResult(inner);
+
+    commandOutput.progress({
+      "en-US": `Status: ${result.taskStatus}`,
+      "zh-CN": `状态：${result.taskStatus}`,
+    });
+
+    if (result.taskStatus === "SUCCEEDED") {
+      commandOutput.progress({ "en-US": "Done.", "zh-CN": "已完成。" });
+      if (!result.videoUrl) {
+        throw new BailianError(
+          `Video task succeeded but returned no URL: ${taskId}`,
+          ExitCode.GENERAL,
+        );
+      }
+      return { taskId, videoUrl: result.videoUrl };
+    }
+
+    if (result.taskStatus === "FAILED") {
+      commandOutput.progress({ "en-US": "Failed.", "zh-CN": "任务失败。" });
+      // Pass the server's failure reason through verbatim (AGENTS.md §3);
+      // the task id stays as supplementary context in the hint.
+      const serverReason = result.message ?? result.code;
+      if (serverReason) {
+        throw new BailianError(serverReason, ExitCode.GENERAL, videoTaskIdHint(localize, taskId));
+      }
+      throw new BailianError(`Video task failed: ${taskId}`, ExitCode.GENERAL);
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, pollInterval * 1000));
+  }
+
+  throw new BailianError(
+    "Polling timed out.",
+    ExitCode.TIMEOUT,
+    "Try increasing --timeout or check task status manually.",
+  );
+}
+
+/** Download + emit auto/MCP videos, matching the REST output shape (no `model`). */
+async function saveAutoVideos(
+  videos: Array<{ taskId: string; videoUrl: string }>,
+  downloadPath: string | undefined,
+  settings: Settings,
+  commandOutput: CommandOutput,
+): Promise<void> {
+  if (videos.length === 0) {
+    throw new BailianError("All tasks completed but no video URLs returned.", ExitCode.GENERAL);
+  }
+
+  // --download: save the first video to the explicit path.
+  if (downloadPath) {
+    const { size } = await downloadFile(videos[0]!.videoUrl, downloadPath, {
+      quiet: settings.quiet || settings.output === "json",
+    });
+    commandOutput.result({
+      task_id: videos[0]!.taskId,
+      video_url: videos[0]!.videoUrl,
+      status: "SUCCEEDED",
+      saved: downloadPath,
+      size: formatBytes(size),
+    });
+    return;
+  }
+
+  // Default: auto-download all to the videos output directory.
+  const destDir = resolveOutputDir(settings, { subDir: "videos" });
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const { join } = await import("path");
+
+  const saved: Array<{ task_id: string; video_url: string; saved: string }> = [];
+  await Promise.all(
+    videos.map(async ({ taskId, videoUrl }) => {
+      const destPath = join(destDir, `${taskId}.mp4`);
+      await downloadFile(videoUrl, destPath, {
+        quiet: settings.quiet || settings.output === "json",
+      });
+      saved.push({ task_id: taskId, video_url: videoUrl, saved: destPath });
+    }),
+  );
+
+  if (saved.length === 1) {
+    commandOutput.result(saved[0]!);
+  } else {
+    commandOutput.result({ videos: saved, total: saved.length });
+  }
+}

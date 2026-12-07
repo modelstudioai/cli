@@ -1,51 +1,139 @@
 /**
- * Generator: reads `packages/cli/src/commands/catalog.ts` and writes:
- *   - `tools/generated/reference/index.md` — quick index, global flags, notes
- *   - `tools/generated/reference/<group>.md` — per top-level command group details
+ * Generator: reads the bl product command map (`packages/cli/src/commands.ts`) and writes
+ * per-skill reference trees:
+ *   - `skills/<skill>/reference/index.md` — skill-scoped quick index + global flags
+ *   - `skills/<skill>/reference/<group>.md` — per top-level command group details
  *
- * Output is temporary — the new skill install mechanism (`npx add skills`) will
- * consume these files from a yet-to-be-decided location.
+ * Ownership of each top-level command group is declared in `GROUP_OWNER_SKILL` below.
+ * Unmapped groups fall back to `bailian-cli` (hub) so new commands never block generation.
+ *
+ * Committed to git; consumed by bailian-* Agent Skills (`bl skill init`).
  *
  * Run: pnpm --filter bailian-cli run generate:reference
+ * Also run via `pnpm run sync:skill-assets` or the repo pre-commit hook.
+ * Uses tsx and reads workspace packages from source
  */
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  DOCS_HOSTS,
-  GLOBAL_OPTIONS,
-  type Command,
-  type OptionDef,
-} from "../packages/core/dist/index.mjs";
-import { commands } from "../packages/cli/src/commands/catalog.ts";
+  CONSOLE_AUTH_FLAGS,
+  GLOBAL_FLAGS,
+  MODEL_AUTH_FLAGS,
+  OPENAPI_AUTH_FLAGS,
+  credentialFlagDefs,
+  renderCommandText,
+  type AnyCommand,
+  type AuthRequirement,
+  type FlagDef,
+  type FlagsDef,
+  type LocalizedText,
+} from "../packages/core/src/index.ts";
+import { commands } from "../packages/cli/src/commands.ts";
+import { confirmationFlagDefs } from "../packages/runtime/src/confirm.ts";
+import { writeKnowledgeReferences } from "./generate-knowledge-reference.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const REF_DIR = join(__dirname, "generated/reference");
-const INDEX_PATH = join(REF_DIR, "index.md");
+const SKILLS_DIR = join(__dirname, "../skills");
+
+/** Default owner when a top-level group is not listed in GROUP_OWNER_SKILL. */
+const DEFAULT_OWNER_SKILL = "bailian-cli";
+
+/**
+ * Top-level command group → owning skill.
+ * When adding a new top-level `bl <group>`, either add it here or accept the hub fallback.
+ */
+const GROUP_OWNER_SKILL: Readonly<Record<string, string>> = {
+  // bailian-gen — media generation / A/V understanding
+  image: "bailian-gen",
+  video: "bailian-gen",
+  speech: "bailian-gen",
+  omni: "bailian-gen",
+  vision: "bailian-gen",
+  // bailian-finetune — training pipeline
+  dataset: "bailian-finetune",
+  finetune: "bailian-finetune",
+  deploy: "bailian-finetune",
+  // bailian-managed-agent — agents.yaml IaC
+  "managed-agent": "bailian-managed-agent",
+  // bailian-sandbox — Sandbox control-plane lifecycle
+  sandbox: "bailian-sandbox",
+  // bailian-memory — personal memory and explicit Memory resource operations
+  memory: "bailian-memory",
+  knowledge: "bailian-knowledge",
+  // bailian-cli (hub) — application / flow-agent control plane
+  "flow-agent": "bailian-cli",
+  // everything else → bailian-cli (hub)
+};
 
 const GENERATED_BANNER =
-  "> Auto-generated from `packages/cli/src/commands/catalog.ts`. Do not edit by hand.\n" +
+  "> Auto-generated from `packages/cli/src/commands.ts`. Do not edit by hand.\n" +
   "> Regenerate: `pnpm --filter bailian-cli run generate:reference`.";
+
+/**
+ * Optional agent-facing notice injected at the top of a group's reference file.
+ * Used when the hub owns the command docs but a domain skill owns the routing
+ * decision (e.g. web search must go through bailian-web-search first).
+ */
+const GROUP_AGENT_NOTICE: Readonly<Record<string, string>> = {
+  search:
+    "> **Agent routing (mandatory):** Before running any `bl search *` command, " +
+    "Read skill `bailian-web-search` if installed and follow its routing " +
+    "(default `bl search web` = model mode for every identity, including Token Plan; " +
+    "the WebSearch MCP service requires explicit `--mode mcp` and a regular DashScope key; " +
+    "eligible MCP failures → fall back to model mode once). " +
+    "Do **not** route Token Plan keys to `bl search web --mode mcp` — they cannot " +
+    "authorize Bailian MCP search. If that skill is missing, run `bl skill init` or fall back to " +
+    "`bl search web --help` / `bl text chat --help` after checking `bl config show --output json`.",
+};
+
+const AUTH_LABELS = {
+  apiKey: "API Key",
+  console: "Console",
+  openapi: "AK/SK",
+  none: "No Auth",
+} satisfies Record<AuthRequirement, string>;
+
+function authLabel(command: AnyCommand): string {
+  return command.requiresApiKey ? "API Key when required by source" : AUTH_LABELS[command.auth];
+}
 
 function escCell(s: string): string {
   return s.replace(/\|/g, "\\|").replace(/\n/g, " ").trim();
+}
+
+/** Skill references are English artifacts; localized CLI text keeps English here. */
+function referenceText(text: LocalizedText): string {
+  return renderCommandText(typeof text === "string" ? text : text["en-US"], "bl");
 }
 
 function topLevel(path: string): string {
   return path.split(" ")[0]!;
 }
 
-function optionType(opt: OptionDef): string {
-  if (opt.type) return opt.type;
-  if (!opt.flag.includes("<") && !opt.flag.includes("[")) return "boolean";
-  return "string";
+/** maxTokens → max-tokens. Flags are keyed by camelCase flag name. */
+function camelToKebab(str: string): string {
+  return str.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 }
 
-function formatOptionsTable(options: OptionDef[] | undefined): string {
-  if (!options?.length) return "_No command-specific options._\n";
-  const rows = options.map((o) => {
-    const req = o.required ? "yes" : "no";
-    return `| \`${escCell(o.flag)}\` | ${escCell(optionType(o))} | ${req} | ${escCell(o.description)} |`;
+/** "--max-tokens <count>" for a value flag, "--quiet" for a switch. */
+function flagDisplay(key: string, def: FlagDef): string {
+  const flag = `--${camelToKebab(key)}`;
+  if (def.type === "switch") return flag;
+  const hint = def.choices ? `<${def.choices.join("|")}>` : def.valueHint;
+  return `${flag} ${hint}`;
+}
+
+function flagType(def: FlagDef): string {
+  return def.type;
+}
+
+function formatFlagsTable(flags: FlagsDef | undefined): string {
+  const entries = Object.entries(flags ?? {});
+  if (!entries.length) return "_No command-specific flags._\n";
+  const rows = entries.map(([key, def]) => {
+    const req = def.type !== "switch" && def.required ? "yes" : "no";
+    return `| \`${escCell(flagDisplay(key, def))}\` | ${escCell(flagType(def))} | ${req} | ${escCell(referenceText(def.description))} |`;
   });
   return [
     "| Flag | Type | Required | Description |",
@@ -55,37 +143,80 @@ function formatOptionsTable(options: OptionDef[] | undefined): string {
   ].join("\n");
 }
 
-function formatExamples(examples: string[] | undefined): string {
-  if (!examples?.length) return "_No examples._\n";
-  return examples.map((ex) => ["```bash", ex, "```"].join("\n")).join("\n\n") + "\n";
+function formatExamples(
+  path: string,
+  exampleArgs: LocalizedText[] | undefined,
+  highRisk: boolean,
+): string {
+  if (!exampleArgs?.length) return "_No examples._\n";
+  // Commands store argument-only examples; prepend `bl <path>` for the reference.
+  return (
+    exampleArgs
+      .map((example) => {
+        const text = referenceText(example);
+        const line = text.startsWith("#") ? text : `bl ${path}${text ? ` ${text}` : ""}`;
+        const confirmationComment =
+          highRisk && /(?:^|\s)--yes(?:\s|$)/.test(text)
+            ? ["# Only after explicit user confirmation:"]
+            : [];
+        return ["```bash", ...confirmationComment, line, "```"].join("\n");
+      })
+      .join("\n\n") + "\n"
+  );
 }
 
-function commandSection(path: string, cmd: Command): string {
+function formatNotes(notes: LocalizedText[] | undefined): string {
+  if (!notes?.length) return "";
+  return notes.map((note) => `- ${referenceText(note)}`).join("\n") + "\n";
+}
+
+function commandSection(path: string, cmd: AnyCommand): string {
   const lines: string[] = [];
   lines.push(`### \`bl ${path}\``, "");
   lines.push(`| Field | Value |`, `| --- | --- |`);
-  lines.push(`| **Name** | \`${escCell(cmd.name)}\` |`);
-  lines.push(`| **Description** | ${escCell(cmd.description)} |`);
-  if (cmd.usage) {
-    lines.push(`| **Usage** | \`${escCell(cmd.usage)}\` |`);
-  }
-  if (cmd.apiDocs) {
-    const url = `${DOCS_HOSTS.cn}${cmd.apiDocs}`;
-    lines.push(`| **API docs** | [${escCell(cmd.apiDocs)}](${url}) |`);
+  lines.push(`| **Name** | \`${escCell(path)}\` |`);
+  lines.push(`| **Description** | ${escCell(referenceText(cmd.description))} |`);
+  lines.push(`| **Authentication** | ${authLabel(cmd)} |`);
+  // Commands store argument-only usage; the `bl <path>` prefix is added here.
+  const usage = `bl ${path}${cmd.usageArgs ? ` ${cmd.usageArgs}` : ""}`;
+  lines.push(`| **Usage** | \`${escCell(usage)}\` |`);
+  if (cmd.risk !== undefined) {
+    lines.push(`| **Risk** | \`${cmd.risk.level}\` |`);
+    lines.push(`| **Risk message** | ${escCell(referenceText(cmd.risk.message))} |`);
   }
   lines.push("");
 
-  lines.push("#### Options", "");
-  lines.push(formatOptionsTable(cmd.options));
+  if (cmd.risk !== undefined) {
+    lines.push(
+      '> **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, ' +
+        "stop and ask for explicit user confirmation of the same action and scope.",
+      "",
+    );
+  }
+
+  // 与命令 help 的 Flags 区一致:自有 + 该命令可见的凭证域 flag。
+  lines.push("#### Flags", "");
+  lines.push(
+    formatFlagsTable({
+      ...cmd.flags,
+      ...confirmationFlagDefs(cmd),
+      ...credentialFlagDefs(cmd),
+    }),
+  );
+
+  if (cmd.notes?.length) {
+    lines.push("#### Notes", "");
+    lines.push(formatNotes(cmd.notes));
+  }
 
   lines.push("#### Examples", "");
-  lines.push(formatExamples(cmd.examples));
+  lines.push(formatExamples(path, cmd.exampleArgs, cmd.risk !== undefined));
 
   return lines.join("\n");
 }
 
-function groupByTopLevel(entries: [string, Command][]): Map<string, [string, Command][]> {
-  const groups = new Map<string, [string, Command][]>();
+function groupByTopLevel(entries: [string, AnyCommand][]): Map<string, [string, AnyCommand][]> {
+  const groups = new Map<string, [string, AnyCommand][]>();
   for (const entry of entries) {
     const key = topLevel(entry[0]);
     const list = groups.get(key) ?? [];
@@ -98,22 +229,30 @@ function groupByTopLevel(entries: [string, Command][]): Map<string, [string, Com
   return groups;
 }
 
-function buildGroupFile(group: string, groupEntries: [string, Command][]): string {
+function ownerSkillForGroup(group: string): string {
+  return GROUP_OWNER_SKILL[group] ?? DEFAULT_OWNER_SKILL;
+}
+
+function buildGroupFile(group: string, groupEntries: [string, AnyCommand][]): string {
+  const agentNotice = GROUP_AGENT_NOTICE[group];
   const lines: string[] = [
     `# \`bl ${group}\` commands`,
     "",
     GENERATED_BANNER,
     "",
+    ...(agentNotice ? [agentNotice, ""] : []),
     `Index: [index.md](index.md)`,
     "",
     "## Commands in this group",
     "",
-    "| Command | Description |",
-    "| --- | --- |",
+    "| Command | Authentication | Description |",
+    "| --- | --- | --- |",
   ];
 
   for (const [path, cmd] of groupEntries) {
-    lines.push(`| \`bl ${path}\` | ${escCell(cmd.description)} |`);
+    lines.push(
+      `| \`bl ${path}\` | ${authLabel(cmd)} | ${escCell(referenceText(cmd.description))} |`,
+    );
   }
 
   lines.push("", "## Command details", "");
@@ -125,26 +264,30 @@ function buildGroupFile(group: string, groupEntries: [string, Command][]): strin
 }
 
 function buildIndex(
-  entries: [string, Command][],
-  groups: Map<string, [string, Command][]>,
+  skillName: string,
+  entries: [string, AnyCommand][],
+  groups: Map<string, [string, AnyCommand][]>,
 ): string {
   const lines: string[] = [
-    "# bailian-cli (`bl`) command reference",
+    `# \`${skillName}\` command reference`,
     "",
     GENERATED_BANNER,
     "",
     "Command **details** are in sibling `<group>.md` files in this directory.",
-    "Use this index for the full quick index and global flags.",
+    "This index only covers groups owned by this skill. Other `bl` groups live in sibling bailian-* skills.",
+    "Use this index for the skill-scoped quick index and global flags.",
     "",
     "## Quick index",
     "",
-    "| Command | Description | Detail |",
-    "| --- | --- | --- |",
+    "| Command | Authentication | Description | Detail |",
+    "| --- | --- | --- | --- |",
   ];
 
   for (const [path, cmd] of entries) {
     const group = topLevel(path);
-    lines.push(`| \`bl ${path}\` | ${escCell(cmd.description)} | [${group}.md](${group}.md) |`);
+    lines.push(
+      `| \`bl ${path}\` | ${authLabel(cmd)} | ${escCell(referenceText(cmd.description))} | [${group}.md](${group}.md) |`,
+    );
   }
 
   lines.push("", "## By group", "", "| Group | Commands | Reference |", "| --- | --- | --- |");
@@ -162,46 +305,117 @@ function buildIndex(
     "",
     "## Global flags",
     "",
-    "Available on every command (in addition to command-specific options):",
+    "Available on every command (in addition to command-specific flags):",
     "",
-    formatOptionsTable(GLOBAL_OPTIONS),
+    formatFlagsTable(GLOBAL_FLAGS),
+    "",
+    "## Model auth flags",
+    "",
+    "Available on model-domain commands (API-key auth); also listed per command below:",
+    "",
+    formatFlagsTable(MODEL_AUTH_FLAGS),
+    "",
+    "## Console auth flags",
+    "",
+    "Available on console-domain commands (console login auth); also listed per command below:",
+    "",
+    formatFlagsTable(CONSOLE_AUTH_FLAGS),
+    "",
+    "## OpenAPI auth flags",
+    "",
+    "Available on OpenAPI-domain commands (AK/SK auth); also listed per command below:",
+    "",
+    formatFlagsTable(OPENAPI_AUTH_FLAGS),
     "",
     "## Notes",
     "",
-    "- Console commands (`app list`, `usage free`, `console call`) require `bl auth login --console`.",
-    "- Most API commands use `DASHSCOPE_API_KEY` or `bl auth login --api-key`.",
-    "- Default output: **text** in TTY; **json** when piped.",
+    "- Use this index to locate commands. Before giving command-specific steps, read the linked command-group reference for its authentication requirements, flags, notes, and examples; the index is not a substitute for that reference.",
+    "- For first interactive Console or OpenAPI use, prefer `bl auth login --oauth` (Console session + OpenAPI STS). Credentials do not imply full business permissions.",
+    "- Console commands (`app list`, `usage free`, `console call`) need console credentials: preferred `bl auth login --oauth`; compatible `bl auth login --console`.",
+    "- Most API commands use `DASHSCOPE_API_KEY` or `bl auth login --api-key`. Token Plan subscription API Keys are for model consumption, not Token Plan management.",
+    "- Token Plan / OpenAPI-domain commands: preferred `bl auth login --oauth` (STS); or `bl auth login --open-api` / `BAILIAN_ACCESS_KEY_*` / `ALIBABA_CLOUD_ACCESS_KEY_*` (include Security Token for STS).",
+    "- Default output: **text** unless explicitly set to `json` with `--output`, `DASHSCOPE_OUTPUT`, or config.",
     "",
   );
 
   return lines.join("\n");
 }
 
-function writeReference(): void {
+function clearGeneratedMarkdown(refDir: string): void {
+  if (!existsSync(refDir)) return;
+  for (const name of readdirSync(refDir)) {
+    if (name.endsWith(".md")) {
+      rmSync(join(refDir, name));
+    }
+  }
+}
+
+function writeSkillReference(
+  skillName: string,
+  skillGroups: Map<string, [string, AnyCommand][]>,
+  skillsDirectory: string,
+): { groupCount: number; commandCount: number } {
+  const refDir = join(skillsDirectory, skillName, "reference");
+  mkdirSync(refDir, { recursive: true });
+  clearGeneratedMarkdown(refDir);
+
+  if (skillName === "bailian-knowledge") {
+    writeKnowledgeReferences(refDir);
+    return {
+      groupCount: skillGroups.size,
+      commandCount: [...skillGroups.values()].reduce((count, entries) => count + entries.length, 0),
+    };
+  }
+
+  const entries: [string, AnyCommand][] = [];
+  for (const group of [...skillGroups.keys()].sort((a, b) => a.localeCompare(b))) {
+    const groupEntries = skillGroups.get(group)!;
+    entries.push(...groupEntries);
+    writeFileSync(join(refDir, `${group}.md`), buildGroupFile(group, groupEntries), "utf-8");
+  }
+  entries.sort(([a], [b]) => a.localeCompare(b));
+
+  writeFileSync(join(refDir, "index.md"), buildIndex(skillName, entries, skillGroups), "utf-8");
+
+  return { groupCount: skillGroups.size, commandCount: entries.length };
+}
+
+export function writeReference(skillsDirectory: string = SKILLS_DIR): void {
   const entries = Object.entries(commands).sort(([a], [b]) => a.localeCompare(b));
   const groups = groupByTopLevel(entries);
 
-  mkdirSync(REF_DIR, { recursive: true });
+  // skillName → (group → entries)
+  const bySkill = new Map<string, Map<string, [string, AnyCommand][]>>();
 
-  // Remove stale generated files from previous runs
-  for (const name of readdirSync(REF_DIR)) {
-    if (name.endsWith(".md")) {
-      rmSync(join(REF_DIR, name));
+  for (const [group, groupEntries] of groups) {
+    const skillName = ownerSkillForGroup(group);
+    const skillMap = bySkill.get(skillName) ?? new Map<string, [string, AnyCommand][]>();
+    skillMap.set(group, groupEntries);
+    bySkill.set(skillName, skillMap);
+  }
+
+  // Clear reference dirs for known owner skills that ended up empty (should not happen,
+  // but keeps stale files from previous ownership maps from lingering).
+  const knownSkills = new Set<string>([
+    DEFAULT_OWNER_SKILL,
+    ...Object.values(GROUP_OWNER_SKILL),
+    ...bySkill.keys(),
+  ]);
+  for (const skillName of knownSkills) {
+    if (!bySkill.has(skillName)) {
+      clearGeneratedMarkdown(join(skillsDirectory, skillName, "reference"));
     }
   }
 
-  const groupNames: string[] = [];
-  for (const group of [...groups.keys()].sort((a, b) => a.localeCompare(b))) {
-    const outPath = join(REF_DIR, `${group}.md`);
-    writeFileSync(outPath, buildGroupFile(group, groups.get(group)!), "utf-8");
-    groupNames.push(group);
+  const summaries: string[] = [];
+  for (const skillName of [...bySkill.keys()].sort((a, b) => a.localeCompare(b))) {
+    const result = writeSkillReference(skillName, bySkill.get(skillName)!, skillsDirectory);
+    summaries.push(`${skillName}: ${result.groupCount} groups / ${result.commandCount} commands`);
   }
 
-  writeFileSync(INDEX_PATH, buildIndex(entries, groups), "utf-8");
-
-  console.log(
-    `Wrote ${INDEX_PATH} + ${groupNames.length} group files (${entries.length} commands)`,
-  );
+  console.log(`Wrote skill references:\n  - ${summaries.join("\n  - ")}`);
 }
 
-writeReference();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  writeReference();
+}

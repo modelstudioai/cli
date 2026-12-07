@@ -1,0 +1,89 @@
+import { defineCommand, listCheckpoints, type FlagsDef } from "bailian-cli-core";
+
+const CHECKPOINTS_FLAGS = {
+  jobId: {
+    type: "string",
+    valueHint: "<id>",
+    description: { "en-US": "Fine-tune job ID (required)", "zh-CN": "微调任务 ID（必填）" },
+    required: true,
+  },
+} satisfies FlagsDef;
+
+const EXPIRY_WARN_THRESHOLD_MS = 72 * 60 * 60 * 1000; // 72 hours
+
+export default defineCommand({
+  defaultOutput: "json",
+  description: {
+    "en-US": "List checkpoints produced by a fine-tune job",
+    "zh-CN": "列出微调任务生成的 Checkpoint",
+  },
+  auth: "apiKey",
+  usageArgs: "--job-id <id>",
+  flags: CHECKPOINTS_FLAGS,
+  exampleArgs: ["--job-id ft-xxx", "--job-id ft-xxx --output json"],
+  notes: [
+    {
+      "en-US":
+        "`model_name` (shown for SUCCEEDED checkpoints) is the direct input for `deploy create --model-name`.",
+      "zh-CN":
+        "SUCCEEDED Checkpoint 中显示的 `model_name` 可直接作为 `deploy create --model-name` 的输入。",
+    },
+    {
+      "en-US":
+        "Checkpoints expire ~15 days after creation; `expire_time` shows the deadline. Export or deploy before expiry.",
+      "zh-CN": "Checkpoint 创建后约 15 天过期，`expire_time` 显示截止时间。请在过期前导出或部署。",
+    },
+  ],
+  async run(ctx) {
+    const { settings, flags } = ctx;
+    const jobId = flags.jobId;
+
+    if (settings.dryRun) {
+      const resultData1 = { action: "finetune.checkpoints", job_id: jobId };
+      ctx.output.result(
+        resultData1,
+        ctx.settings.output === "text" ? { text: JSON.stringify(resultData1, null, 2) } : undefined,
+      );
+      return;
+    }
+
+    const response = await listCheckpoints(ctx.client, jobId);
+    const payload = response.output ?? response.data;
+    const ckpts = Array.isArray(payload) ? payload : (payload?.checkpoints ?? []);
+    const total = Array.isArray(payload) ? payload.length : (payload?.total ?? ckpts.length);
+
+    const items = ckpts.map((item) => ({
+      checkpoint: item.checkpoint ?? item.checkpoint_id ?? "",
+      step: item.step !== undefined ? String(item.step) : "",
+      status: item.status ?? "",
+      model_name: item.model_name ?? "",
+      expire_time: item.expire_time ?? "",
+    }));
+
+    const resultData2 = { items, total, request_id: response.request_id };
+    ctx.output.result(
+      resultData2,
+      ctx.settings.output === "text" ? { text: JSON.stringify(resultData2, null, 2) } : undefined,
+    );
+
+    // Near-expiry warning: check if any non-expired checkpoint is within 72h of expiry.
+    const now = Date.now();
+    const expiringSoon = items.filter((item) => {
+      if (!item.expire_time) return false;
+      const deadline = new Date(item.expire_time).getTime();
+      if (Number.isNaN(deadline)) return false;
+      const remaining = deadline - now;
+      return remaining > 0 && remaining < EXPIRY_WARN_THRESHOLD_MS;
+    });
+    if (expiringSoon.length > 0) {
+      ctx.output.warning({
+        code: "CHECKPOINTS_EXPIRING_SOON",
+        message: {
+          "en-US": `${expiringSoon.length} checkpoint(s) will expire within 72 hours. Export or deploy before expiry to avoid losing the model artifact.`,
+          "zh-CN": `${expiringSoon.length} 个 Checkpoint 将在 72 小时内过期。请在过期前导出或部署，避免丢失模型产物。`,
+        },
+        details: { checkpoints: expiringSoon },
+      });
+    }
+  },
+});

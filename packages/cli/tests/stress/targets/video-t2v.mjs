@@ -45,7 +45,7 @@ const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
 export const runStress = defineStressTarget({
   canonical: "video-t2v",
-  defaultModel: "happyhorse-1.0-t2v",
+  defaultModel: "wan3.0-video",
   batchDirPrefix: "video-t2v-batch",
   helpText: `用法：pnpm run test:stress -- video-t2v -- --concurrency 1 --count 3
 详见 docs/agents/stress-batch-tests.md`,
@@ -79,7 +79,6 @@ export const runStress = defineStressTarget({
     join(runDir, `video_${String(index + 1).padStart(3, "0")}.mp4`),
     "--duration",
     String(extraParams.DURATION),
-    "--non-interactive",
     "--output",
     "json",
     "--timeout",

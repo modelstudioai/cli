@@ -10,7 +10,7 @@
 更新仓库内的两份文件,英文优先,中文同步:
 
 - [`CHANGELOG.md`](../../CHANGELOG.md)
-- [`CHANGELOG_CN.md`](../../CHANGELOG_CN.md)
+- [`CHANGELOG.zh.md`](../../CHANGELOG.zh.md)
 
 新版本条目插在文件顶部"## [X.Y.Z] - YYYY-MM-DD"位置,旧版本依次向下保留。两份文件保持一一对应——任何条目只在一份里出现,另一份漏写,视为错误。
 
@@ -81,11 +81,12 @@ git merge-base --is-ancestor 12f2b1b 3fc54ae && echo "IN" || echo "NOT IN"
 光看 commit 还不够,要确认目标功能的代码 / 文件在 release commit 上真的存在:
 
 ```sh
-# 列出 release commit 下某目录的文件
-git ls-tree -r <releaseCommit> --name-only -- packages/cli/src/commands/
+# 列出 release commit 下命令实现与产品入口
+git ls-tree -r <releaseCommit> --name-only -- packages/commands/src/commands/
+git show <releaseCommit>:packages/cli/src/commands.ts | head
 
 # 看 release commit 下某文件的内容
-git show <releaseCommit>:packages/cli/src/commands/console/call.ts | head
+git show <releaseCommit>:packages/commands/src/commands/console/call.ts | head
 ```
 
 特别注意被一行带过的"杂项" commit。本仓库历史踩过坑:`feat(cli): enhance output options and add new commands` 这种标题里藏了**新命令** + **新输出格式** + **logout 增强**三件事,粗看会全部漏掉。
@@ -129,7 +130,7 @@ git show <commit> --stat
 
 ### 8. 写完后给用户过一遍再写入文件
 
-**不要直接编辑 `CHANGELOG.md` / `CHANGELOG_CN.md`**。先把中英两份草稿都贴回对话里,让用户:
+**不要直接编辑 `CHANGELOG.md` / `CHANGELOG.zh.md`**。先把中英两份草稿都贴回对话里,让用户:
 
 - 增删条目
 - 调整措辞(中英、术语)
@@ -183,4 +184,4 @@ git show <commit> --stat
 | [publish.md](publish.md) | 发布流程:自检 / 构建 / npm publish（CI 驱动） |
 | 本文档                   | 发版后写说明:面向用户的 release notes         |
 
-两者顺序:`publish.md` → npm publish → 本文档(更新 `CHANGELOG.md` + `CHANGELOG_CN.md`)→ 推到 GitHub。
+两者顺序:`publish.md` → npm publish → 本文档(更新 `CHANGELOG.md` + `CHANGELOG.zh.md`)→ 推到 GitHub。

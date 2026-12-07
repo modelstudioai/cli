@@ -1,1 +1,27 @@
+#!/usr/bin/env sh
+set -eu
+
+# Regenerate skill reference + SKILL metadata from source (no package build).
+pnpm run sync:skill-assets
+
+# Stage generator output so it is included in this commit.
+git add \
+  skills/bailian-protocol/SKILL.md \
+  skills/bailian-cli/SKILL.md \
+  skills/bailian-cli/reference \
+  skills/bailian-gen/SKILL.md \
+  skills/bailian-gen/reference \
+  skills/bailian-finetune/SKILL.md \
+  skills/bailian-finetune/reference \
+  skills/bailian-managed-agent/SKILL.md \
+  skills/bailian-managed-agent/reference \
+  skills/bailian-sandbox/SKILL.md \
+  skills/bailian-sandbox/reference \
+  skills/bailian-memory/SKILL.md \
+  skills/bailian-memory/reference \
+  skills/bailian-knowledge/SKILL.md \
+  skills/bailian-knowledge/reference \
+  skills/bailian-web-search/SKILL.md \
+  skills/bailian-opd/SKILL.md
+
 vp staged

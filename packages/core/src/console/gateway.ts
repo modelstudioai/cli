@@ -1,70 +1,220 @@
-import type { Config } from "../config/schema.ts";
-import { BailianError } from "../errors/base.ts";
+import { CredentialError } from "../errors/credential.ts";
+import { normalizeOAuthUrl } from "../auth/aliyun-config.ts";
+import { debugRequest, debugResponse } from "../client/diagnostics.ts";
+import type { HttpDeps } from "../client/http.ts";
+import { httpTransport } from "../client/transport.ts";
+import type { Settings } from "../config/schema.ts";
+import { requirePreConsoleGateway, type PreControlPlane } from "../config/control-plane.ts";
+import { BailianError, UsageError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 
-const GATEWAY_ACTION = "BroadScopeAspnGateway";
 const GATEWAY_PRODUCT = "sfm_bailian";
+
+export type ConsoleSite = "domestic" | "international";
+
+interface ConsoleGatewayInfo {
+  csGateway: string;
+  action: string;
+}
+
+const REGION_GATEWAYS: Record<string, Record<ConsoleSite, ConsoleGatewayInfo>> = {
+  "cn-beijing": {
+    domestic: {
+      csGateway: "bailian-cs.console.aliyun.com",
+      action: "BroadScopeAspnGateway",
+    },
+    international: {
+      csGateway: "bailian-cs.console.alibabacloud.com",
+      action: "BroadScopeAspnGateway",
+    },
+  },
+  "ap-southeast-1": {
+    domestic: {
+      csGateway: "modelstudio-cs.console.aliyun.com",
+      action: "IntlBroadScopeAspnGateway",
+    },
+    international: {
+      csGateway: "bailian-singapore-cs.alibabacloud.com",
+      action: "IntlBroadScopeAspnGateway",
+    },
+  },
+};
+
+function resolveGateway(region: string, site: ConsoleSite): ConsoleGatewayInfo {
+  return REGION_GATEWAYS[region]?.[site] ?? REGION_GATEWAYS["cn-beijing"]![site];
+}
+
+/** Region default follows the site; an explicit --console-region may override it. */
+export function defaultConsoleRegion(site: ConsoleSite): string {
+  return site === "international" ? "ap-southeast-1" : "cn-beijing";
+}
+
+export function resolveConsoleGatewayOrigin(
+  region: string,
+  site: ConsoleSite,
+  pre?: PreControlPlane,
+): string {
+  return pre
+    ? requirePreConsoleGateway(pre, { region, site })
+    : `https://${resolveGateway(region, site).csGateway}`;
+}
+
+/**
+ * Resolved console gateway settings (same defaults as {@link callConsoleGateway}).
+ * 参数只需 settings 的 console 三元组;dry-run 展示分支直接传 settings。
+ */
+export function effectiveConsoleGatewayConfig(
+  config: Pick<
+    Settings,
+    "consoleRegion" | "consoleSite" | "consoleSwitchAgent" | "preControlPlane"
+  >,
+): {
+  consoleRegion: string;
+  consoleSite: ConsoleSite;
+  consoleSwitchAgent?: number;
+  environment?: "pre";
+  consoleGateway?: string | null;
+} {
+  const consoleRegion = config.consoleRegion ?? "cn-beijing";
+  const consoleSite = config.consoleSite ?? "domestic";
+  const consoleSwitchAgent = config.consoleSwitchAgent;
+  return {
+    consoleRegion,
+    consoleSite,
+    ...(consoleSwitchAgent != null ? { consoleSwitchAgent } : {}),
+    ...(config.preControlPlane
+      ? { environment: "pre", consoleGateway: config.preControlPlane.consoleGateway ?? null }
+      : {}),
+  };
+}
 
 export interface ConsoleGatewayRequest {
   /** Console API name, e.g. zeldaEasy.broadscope-bailian.freeTrial.queryFreeTierQuota */
   api: string;
   data: Record<string, unknown>;
-  /** Console region (default: cn-beijing), distinct from DashScope `config.region`. */
-  region?: string;
 }
 
-function buildGatewayParams(api: string, data: Record<string, unknown>): string {
+/** Console-call signature shared by catalog helpers (`client.console` or an anonymous call). */
+export type ConsoleCall = (api: string, data: Record<string, unknown>) => Promise<unknown>;
+
+/**
+ * Build an anonymous (token-less) gateway caller for public catalog APIs such
+ * as `listFoundationModels` — no console login required.
+ */
+export function anonymousConsoleCall(
+  config: Pick<
+    Settings,
+    "consoleRegion" | "consoleSite" | "consoleSwitchAgent" | "timeout" | "preControlPlane"
+  >,
+  options: Pick<HttpDeps, "debug"> & { recoveryHint?: string } = {},
+): ConsoleCall {
+  const eff = effectiveConsoleGatewayConfig(config);
+  return (api, data) =>
+    callConsoleGateway(
+      { region: eff.consoleRegion, site: eff.consoleSite, switchAgent: eff.consoleSwitchAgent },
+      config.timeout,
+      { api, data },
+      { ...options, preControlPlane: config.preControlPlane },
+    );
+}
+
+function buildCornerstoneParam(
+  data: Record<string, unknown>,
+  switchAgent?: number,
+): Record<string, unknown> {
+  return {
+    protocol: "V2",
+    console: "ONE_CONSOLE",
+    productCode: "p_efm",
+    switchUserType: 3,
+    consoleSite: "BAILIAN_ALIYUN",
+    ...(switchAgent != null ? { switchAgent } : {}),
+    ...(typeof data.cornerstoneParam === "object" && data.cornerstoneParam !== null
+      ? (data.cornerstoneParam as Record<string, unknown>)
+      : {}),
+  };
+}
+
+function buildGatewayParams(
+  api: string,
+  data: Record<string, unknown>,
+  switchAgent?: number,
+): string {
   return JSON.stringify({
     Api: api,
     V: "1.0",
     Data: {
       ...data,
-      cornerstoneParam: {
-        protocol: "V2",
-        console: "ONE_CONSOLE",
-        productCode: "p_efm",
-        consoleSite: "BAILIAN_ALIYUN",
-        ...(typeof data.cornerstoneParam === "object" && data.cornerstoneParam !== null
-          ? (data.cornerstoneParam as Record<string, unknown>)
-          : {}),
-      },
+      cornerstoneParam: buildCornerstoneParam(data, switchAgent),
     },
   });
 }
 
 /**
  * Invoke a Bailian **console** OpenAPI via the CLI gateway (`/cli/api.json`).
- * `token` is the console `access_token` (from `bl auth login --console`); when
- * omitted the request is sent without an Authorization header, which works for
- * public console APIs that don't require a login session.
+ * 目标(region/site/switchAgent)与 token 均由调用方解析后传入:Client.console 传
+ * ConsoleCredential;公共目录类 API(如 advisor 的模型目录)可不带 token 匿名调用。
  */
-export async function callConsoleGateway(
-  config: Config,
-  token: string | undefined,
-  { api, data, region = "cn-beijing" }: ConsoleGatewayRequest,
-): Promise<unknown> {
-  const params = buildGatewayParams(api, data);
-  const body = new URLSearchParams({ params, region });
-  const timeoutMs = config.timeout * 1000;
+export interface ConsoleGatewayTarget {
+  gateway?: string;
+  region: string;
+  site: ConsoleSite;
+  switchAgent?: number;
+  token?: string;
+}
 
-  const gatewayBase = config.consoleGatewayUrl;
+export async function callConsoleGateway(
+  target: ConsoleGatewayTarget,
+  timeoutSec: number,
+  { api, data }: ConsoleGatewayRequest,
+  options: Pick<HttpDeps, "debug"> & {
+    recoveryHint?: string;
+    preControlPlane?: PreControlPlane;
+    signal?: AbortSignal;
+  } = {},
+): Promise<unknown> {
+  const resolved = resolveGateway(target.region, target.site);
+  const explicitGateway = target.gateway ? normalizeOAuthUrl(target.gateway, true) : undefined;
+  const pre = options.preControlPlane;
+  const gatewayBase = pre
+    ? requirePreConsoleGateway(pre, target)
+    : (explicitGateway ?? resolveConsoleGatewayOrigin(target.region, target.site));
+  if (pre && explicitGateway && explicitGateway !== gatewayBase)
+    throw new UsageError(
+      "The Console gateway does not match the pre-release route. / 控制台网关与预发路由不匹配。",
+    );
+  const action = resolved.action;
+
+  const params = buildGatewayParams(api, data, target.switchAgent);
+  const body = new URLSearchParams({ params, region: target.region });
 
   const headers: Record<string, string> = {
     Accept: "*/*",
     "Content-Type": "application/x-www-form-urlencoded",
   };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (target.token) headers.Authorization = `Bearer ${target.token}`;
 
-  const res = await fetch(
-    `${gatewayBase}/cli/api.json?action=${GATEWAY_ACTION}&product=${GATEWAY_PRODUCT}&api=${encodeURIComponent(api)}`,
-    {
-      method: "POST",
-      headers,
-      body: body.toString(),
-      signal: AbortSignal.timeout(timeoutMs),
-    },
-  );
+  const endpoint = `${gatewayBase}/cli/api.json?action=${action}&product=${GATEWAY_PRODUCT}&api=${encodeURIComponent(api)}`;
+  debugRequest(options, "POST", endpoint, { api, region: target.region });
 
+  const timeout = AbortSignal.timeout(timeoutSec * 1000);
+  const res = await httpTransport.fetch(endpoint, {
+    method: "POST",
+    headers,
+    body: body.toString(),
+    ...(pre || target.gateway ? { redirect: "error" as const } : {}),
+    signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+  });
+
+  debugResponse(options, res);
+  return interpretGatewayResponse(res, options);
+}
+
+/** Shared HTTP + business-error interpretation for the console gateway. */
+async function interpretGatewayResponse(
+  res: Response,
+  options: Pick<HttpDeps, "debug"> & { recoveryHint?: string },
+): Promise<unknown> {
   if (!res.ok) {
     const t = await res.text().catch(() => "");
     throw new BailianError(
@@ -74,5 +224,45 @@ export async function callConsoleGateway(
     );
   }
 
-  return res.json() as Promise<unknown>;
+  const json = (await res.json()) as Record<string, unknown>;
+
+  const innerData = json.data as Record<string, unknown> | undefined;
+  if (innerData?.success === false && innerData.errorCode) {
+    const rawResponse = JSON.stringify(json);
+    const rawErrorCode = innerData.errorCode;
+    const errorCode =
+      typeof rawErrorCode === "string" ? rawErrorCode : JSON.stringify(rawErrorCode);
+    const notLogined = errorCode.includes("NotLogined");
+    if (notLogined) {
+      throw new CredentialError(
+        "expired-console-session",
+        "Console session is not logged in or has expired.",
+        options.recoveryHint,
+        { rawResponse },
+      );
+    }
+    const serviceMessage =
+      typeof innerData.errorMsg === "string" && innerData.errorMsg
+        ? innerData.errorMsg
+        : typeof innerData.message === "string" && innerData.message
+          ? innerData.message
+          : errorCode;
+    const requestId = [
+      json.requestId,
+      json.request_id,
+      innerData.requestId,
+      innerData.request_id,
+    ].find((value): value is string => typeof value === "string" && value.length > 0);
+    throw new BailianError(
+      `${serviceMessage} (HTTP ${res.status}; code=${errorCode})`,
+      ExitCode.GENERAL,
+      undefined,
+      {
+        api: { httpStatus: res.status, apiCode: errorCode, requestId },
+        rawResponse,
+      },
+    );
+  }
+
+  return json;
 }

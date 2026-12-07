@@ -4,7 +4,8 @@ import { parseArgs } from "util";
 import { runCheck } from "./check.mjs";
 import { createTag, currentBranch, isWorkingTreeClean, pushTag, tagExists } from "./lib/git.mjs";
 import { npmViewExists, pnpmPublish } from "./lib/npm.mjs";
-import { findPackage } from "./lib/packages.mjs";
+import { ALL_PACKAGES } from "./lib/packages.mjs";
+import { releaseBinaryArtifacts } from "./lib/binary-release.mjs";
 
 function log(msg = "") {
   process.stdout.write(`${msg}\n`);
@@ -17,10 +18,13 @@ function step(msg) {
 const { values } = parseArgs({
   options: {
     "dry-run": { type: "boolean", default: false },
+    "skip-binary": { type: "boolean", default: false },
   },
   allowPositionals: false,
 });
 const dryRun = values["dry-run"];
+const skipBinary = values["skip-binary"];
+const packages = ALL_PACKAGES;
 
 try {
   if (!dryRun && !process.env.CI) {
@@ -41,36 +45,26 @@ try {
   }
 
   const { coreJson } = await runCheck();
-  const version = coreJson.version; // === cliJson.version, asserted by runCheck
+  const version = coreJson.version; // all packages share this, asserted by runCheck
 
   step(`idempotency: check ${version} against registry`);
-  const core = findPackage("core");
-  const cli = findPackage("cli");
-  const corePublished = npmViewExists(core.name, version);
-  const cliPublished = npmViewExists(cli.name, version);
-  log(`${core.name}@${version}: ${corePublished ? "already published" : "to publish"}`);
-  log(`${cli.name}@${version}: ${cliPublished ? "already published" : "to publish"}`);
-  if (corePublished && cliPublished) {
-    log("\nboth packages already published; nothing to do.");
-    process.exit(0);
+  const published = new Map();
+  for (const pkg of packages) {
+    const exists = npmViewExists(pkg.name, version);
+    published.set(pkg.key, exists);
+    log(`${pkg.name}@${version}: ${exists ? "already published" : "to publish"}`);
+  }
+  if (packages.every((pkg) => published.get(pkg.key))) {
+    throw new Error(
+      `version ${version} is already published for all target packages; bump the package versions before retrying.`,
+    );
   }
 
-  if (!corePublished) {
-    step(`publish ${core.name}@${version} (tag=latest, provenance)`);
-    pnpmPublish(core, { tag: "latest", provenance: true, dryRun });
-  }
-  if (!cliPublished) {
-    step(`publish ${cli.name}@${version} (tag=latest, provenance)`);
-    pnpmPublish(cli, { tag: "latest", provenance: true, dryRun });
-  }
-
+  // 1) git tag — must be on origin before the GitHub Release step (--verify-tag)
+  const tag = `v${version}`;
   if (dryRun) {
     log("\n[dry-run] skipping git tag");
-    process.exit(0);
-  }
-
-  const tag = `v${version}`;
-  if (tagExists(tag)) {
+  } else if (tagExists(tag)) {
     log(`tag ${tag} already exists; skipping tag push`);
   } else {
     step(`tag ${tag} and push`);
@@ -78,7 +72,25 @@ try {
     pushTag(tag);
   }
 
-  log("\nstable release complete.");
+  // 2) binary GitHub Release + OSS before npm. The OSS upload can fail on a
+  // network blip; publishing npm first would leave latest without binaries.
+  if (skipBinary) {
+    log("\n[skip-binary] skipping binary GitHub Release");
+  } else {
+    step(`publish binary GitHub Release (mode=stable, version=${version})`);
+    await releaseBinaryArtifacts({ mode: "stable", dryRun });
+  }
+
+  // 3) npm (dependency order: core → runtime → commands → cli → kscli → dsh plugins)
+  for (const pkg of packages) {
+    if (published.get(pkg.key)) continue;
+    step(`publish ${pkg.name}@${version} (tag=latest, provenance)`);
+    pnpmPublish(pkg, { tag: "latest", provenance: true, dryRun });
+  }
+
+  const parts = ["npm"];
+  if (!skipBinary) parts.push("binary");
+  log(`\nstable release complete (${parts.join(" + ")}).`);
 } catch (error) {
   process.stderr.write(`\nrelease publish-stable failed: ${error.message}\n`);
   process.exit(1);

@@ -1,26 +1,218 @@
-export type { AkSignConfig } from "./ak-sign.ts";
-export { signRequest } from "./ak-sign.ts";
 export {
-  appCompletionEndpoint,
-  chatEndpoint,
-  imageEndpoint,
-  imageSyncEndpoint,
-  memoryAddEndpoint,
-  memoryListEndpoint,
-  memoryNodeEndpoint,
-  memorySearchEndpoint,
-  mcpWebSearchEndpoint,
-  profileSchemaEndpoint,
-  speechRecognizeEndpoint,
-  speechSynthesizeEndpoint,
-  taskEndpoint,
-  userProfileEndpoint,
-  videoGenerateEndpoint,
+  parsexBaseUrl,
+  parsexEndpoint,
+  appCompletionPath,
+  chatPath,
+  embeddingPath,
+  multimodalEmbeddingPath,
+  rerankPath,
+  imagePath,
+  imageSyncPath,
+  multimodalGenerationPath,
+  imageText2ImagePath,
+  image2ImagePath,
+  knowledgeChatEndpoint,
+  knowledgeSearchEndpoint,
+  memoryAddAsyncPath,
+  memoryEndpoint,
+  memoryEventPath,
+  memoryListPath,
+  memoryNodePath,
+  memorySearchPath,
+  memorySkillExportPath,
+  mcpWebSearchPath,
+  mcpBaseUrl,
+  mcpServersPath,
+  skillBaseUrl,
+  skillsPath,
+  modelsLimitsPath,
+  modelsPermissionsPath,
+  profileSchemaItemPath,
+  profileSchemaPath,
+  ragEndpoint,
+  RAG_PATHS,
+  agentStudioFilesPath,
+  sandboxEndpoint,
+  sandboxBaseUrl,
+  sandboxApiPath,
+  SANDBOX_PATHS,
+  sandboxInstancePath,
+  sandboxInstanceActionPath,
+  sandboxTemplatePath,
+  sandboxTemplateBuildStatusPath,
+  responsesPath,
+  decisionPath,
+  agentStudioHost,
+  securityOverviewEndpoint,
+  securityAgentLogsEndpoint,
+  speechRecognizePath,
+  speechSynthesizePath,
+  speechVocabularyPath,
+  speechVoiceCustomizationPath,
+  taskPath,
+  userProfilePath,
+  userProfileValuesPath,
+  videoGeneratePath,
+  image2videoPath,
+  workspaceMaaSBaseUrl,
 } from "./endpoints.ts";
-export { CHANNEL, SOURCE_CONFIG, TAGS, trackingHeaders } from "./headers.ts";
-export type { RequestOpts } from "./http.ts";
+export {
+  isLegacyImage2ImageModel,
+  isLegacyText2ImageModel,
+  isSyncMultimodalImageModel,
+  isWanxFunctionImageEditModel,
+  resolveImageEditApi,
+  resolveImageGenerateApi,
+  resolveImageSizeProfile,
+  resolvePromptExtendDefault,
+  type ImageApiKind,
+  type ImageApiRoute,
+  type ImageInputStyle,
+  type ImageSizeProfile,
+} from "./image-routes.ts";
+export {
+  assertEmbeddingDimensions,
+  assertEmbeddingFusion,
+  assertEmbeddingInputCounts,
+  DEFAULT_MULTIMODAL_EMBEDDING_MODEL,
+  DEFAULT_TEXT_EMBEDDING_MODEL,
+  EmbeddingRouteError,
+  INTL_MULTIMODAL_EMBEDDING_MODEL,
+  listEmbeddingModels,
+  LOCAL_IMAGE_PENDING_ENCODE,
+  lookupEmbeddingModel,
+  resolveEmbeddingRoute,
+  type EmbeddingApiKind,
+  type EmbeddingFusionMode,
+  type EmbeddingModelSpec,
+  type EmbeddingRoute,
+  type ResolveEmbeddingRouteInput,
+} from "./embedding-routes.ts";
+export {
+  looksLikeEmbeddingModelUnavailable,
+  qwen3VlIntlHint,
+  rethrowWithQwen3VlRegionHint,
+  shouldAttachQwen3VlIntlHint,
+} from "./embedding-region-hint.ts";
+export { looksLikeModelUnavailable } from "./model-unavailable.ts";
+export {
+  DEFAULT_RERANK_MODEL,
+  MULTIMODAL_RERANK_MODEL,
+  TEXT_RERANK_FALLBACK_MODEL,
+  listRerankModels,
+  lookupRerankModel,
+  resolveRerankModel,
+  RerankRouteError,
+  type RerankModelKind,
+  type RerankModelSpec,
+} from "./rerank-routes.ts";
+export {
+  qwen3VlRerankUnavailableHint,
+  rethrowWithQwen3VlRerankUnavailableHint,
+  shouldAttachQwen3VlRerankUnavailableHint,
+} from "./rerank-region-hint.ts";
+export {
+  buildAsrContextMessages,
+  buildAsrFlashRequest,
+  buildAsyncAsrLanguageFields,
+  collectAsrTranscriptionItems,
+  extractAsrFlashText,
+  inferAudioFormatHint,
+  resolveAsrApi,
+  type AsrApiKind,
+  type AsrApiRoute,
+  type AsrFlashFamily,
+  type BuildAsrFlashRequestOpts,
+} from "./asr-routes.ts";
+export {
+  CHANNEL,
+  DASHSCOPE_SERVICE_HEADER,
+  MCP_CALL_SERVICE,
+  OPEN_API_SOURCE,
+  sourceConfig,
+  trackingHeaders,
+  type TrackingIdentity,
+} from "./headers.ts";
+export type { HttpDeps, RequestOpts } from "./http.ts";
 export { request, requestJson } from "./http.ts";
-export type { McpTool, McpToolResult } from "./mcp.ts";
-export { McpClient, bailianMcpUrl } from "./mcp.ts";
+export { securityGet, parseSecurityBody, isDashScopeGateway } from "./security.ts";
+export { createInstrumentedFetch, type FetchImplementation } from "./instrumented-fetch.ts";
+export {
+  Client,
+  type ClientRequestOpts,
+  type ClientOpenApiQueryOpts,
+  type ClientOpenApiJsonOpts,
+} from "./client.ts";
+export {
+  SERVICE_PLANES,
+  classifyServicePlane,
+  productSiteOf,
+  type PlaneSite,
+  type ProductSite,
+  type ServicePlane,
+} from "./service-planes.ts";
+export { createRequestSignals, type RequestSignals } from "./request-signals.ts";
+export {
+  createBailianControlUser,
+  listBailianControlWorkspaces,
+  resetBailianControlPolicies4Agent,
+  type BailianControlAuth,
+  type CreateUserReqDTO,
+} from "./bailian-control.ts";
+export {
+  buildAcsCanonicalQuery,
+  signAcsRequest,
+  type AcsQueryParams,
+  type AcsSignConfig,
+} from "./acs.ts";
+export type {
+  McpTool,
+  McpToolResult,
+  McpToolResultContent,
+  McpConnectedClient,
+  ConnectBailianMcpOptions,
+} from "./mcp.ts";
+export {
+  bailianMcpPath,
+  bailianMcpSsePath,
+  isStreamableHttpUnsupported,
+  isUrlOverrideSseFallbackCandidate,
+  connectBailianMcpWithFallback,
+} from "./mcp.ts";
+export { McpClient } from "./mcp-sdk.ts";
+export {
+  AIGC_MCP_SERVER,
+  AIGC_MCP_TOOL,
+  MCP_IMAGE_GEN_RATIO_SIZES,
+  MCP_TTS_VOICES,
+  isMcpTtsVoice,
+  resolveMcpImageSize,
+  parseAigcToolResult,
+  buildImageGenArgs,
+  buildImageEditArgs,
+  buildTextToVideoArgs,
+  buildImageToVideoArgs,
+  buildVideoFetchArgs,
+  buildTtsArgs,
+  buildSpeechToTextArgs,
+  parseAigcImageResults,
+  parseAigcTtsResult,
+  parseAigcVideoTaskId,
+  parseAigcVideoTaskResult,
+  parseAigcAsrTexts,
+  type AigcImageGenInput,
+  type AigcImageEditInput,
+  type AigcVideoSubmitInput,
+  type AigcTtsInput,
+  type AigcTtsResult,
+  type AigcVideoTaskResult,
+} from "./aigc-mcp.ts";
 export type { ServerSentEvent } from "./stream.ts";
 export { parseSSE } from "./stream.ts";
+export { httpTransport } from "./transport.ts";
+export {
+  networkCauseCode,
+  isSandboxNetworkDenialCode,
+  probeTcpHost,
+  SANDBOX_NETWORK_HINT,
+} from "./network-diagnostics.ts";

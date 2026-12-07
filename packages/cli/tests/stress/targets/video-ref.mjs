@@ -16,7 +16,7 @@ const prompts = [
 
 export const runStress = defineStressTarget({
   canonical: "video-ref",
-  defaultModel: "happyhorse-1.0-r2v",
+  defaultModel: "wan3.0-video",
   batchDirPrefix: "video-ref-batch",
   helpText: "pnpm run test:stress -- video-ref [--reuse-fixtures] -- --count 5 -c 2",
 
@@ -66,7 +66,6 @@ export const runStress = defineStressTarget({
     join(runDir, `ref_${String(index + 1).padStart(3, "0")}.mp4`),
     "--duration",
     String(extraParams.DURATION),
-    "--non-interactive",
     "--output",
     "json",
     "--timeout",
