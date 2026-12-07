@@ -246,7 +246,7 @@ Aliyun OAuth credentials are stored as **plaintext** in a separate `oauth/<sessi
 
 ### Console Browser Login (Compatible)
 
-Console capability commands (model list, flow-agent list, workspace, usage queries, rate-limit increases, direct console calls) can use this browser login or Aliyun OAuth above. Browser login can create an ordinary API key when needed outside pre-release. Token Plan and other subscription plans cannot use `--console` for inference; use the API Key login below.
+Console capability commands (model list, flow-agent list, workspace, account usage and quota, rate-limit increases, direct console calls) can use this browser login or Aliyun OAuth above. Browser login can create an ordinary API key when needed outside pre-release. Token Plan and other subscription plans cannot use `--console` for inference; use the API Key login below.
 
 ```bash
 bl auth login --console
@@ -299,6 +299,8 @@ To use an existing ordinary API key or a Token Plan subscription key, run the sa
 ```bash
 bl auth login --api-key <API_KEY>
 ```
+
+Managed Agent usage queries use your workspace API Key. For example, run `bl managed-agent usage summary --dimension session --session-id <id>` to see a Session's lifetime totals. Use `bl managed-agent usage trend --help` for workspace and Agent trends.
 
 Get an ordinary key from the [DashScope Console](https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key), or a Token Plan key from the [subscription overview](https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview).
 
