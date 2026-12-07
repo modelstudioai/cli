@@ -95,17 +95,13 @@ function savedPackageState(): {
   pinnedVersion?: string;
   autoInstallBlockedTarget?: string;
 } {
-  const parsed = JSON.parse(readFileSync(join(configDir, "update-state.json"), "utf8")) as {
-    packages?: Record<
-      string,
-      {
-        latestVersion?: string;
-        pinnedVersion?: string;
-        autoInstallBlockedTarget?: string;
-      }
-    >;
+  const file = join(configDir, "update-state", "bailian-cli.json");
+  if (!existsSync(file)) return {};
+  return JSON.parse(readFileSync(file, "utf8")) as {
+    latestVersion?: string;
+    pinnedVersion?: string;
+    autoInstallBlockedTarget?: string;
   };
-  return parsed.packages?.["bailian-cli"] ?? {};
 }
 
 const identity = {
@@ -452,8 +448,13 @@ test("an explicit update without --to can move down to the published stable rele
   );
 });
 
-test("already being on the requested version records the pin without installing", async () => {
+test("already being on the requested version checks the installed package before reporting up to date", async () => {
   process.env.BAILIAN_INSTALL_METHOD = "npm";
+  runtimeMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "skipped",
+    reason: "current",
+    version: "1.14.3",
+  });
   const context = withCommandOutput({
     identity,
     flags: { to: "1.14.3" },
@@ -461,13 +462,20 @@ test("already being on the requested version records the pin without installing"
   });
   const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
   await updateCommand.run(context as never);
-  expect(runtimeMocks.performNpmPackageUpdate).not.toHaveBeenCalled();
+  expect(runtimeMocks.performNpmPackageUpdate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      currentVersion: "1.14.3",
+      targetVersion: "1.14.3",
+      pin: "1.14.3",
+      mode: "explicit",
+    }),
+  );
   expect(childProcessMocks.spawnSync).toHaveBeenCalled();
   expect(result.mock.calls[0]?.[0]).toMatchObject({
     status: "up-to-date",
+    target_version: "1.14.3",
     skill_update: { status: "updated" },
   });
-  expect(savedPackageState().pinnedVersion).toBe("1.14.3");
 });
 
 test("brew only prints its upgrade command", async () => {

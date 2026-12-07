@@ -47,6 +47,7 @@ import {
   fetchLatestStableVersion,
   performAutoUpdate,
   readPinnedVersion,
+  recordInstalledVersion,
   resolveStableInstallTarget,
   writePinnedVersion,
   shouldAutoUpdate,
@@ -372,10 +373,10 @@ test.each(["skipped", "failed", "rolled-back"] as const)(
           code: status === "rolled-back" ? "UPDATE_ROLLED_BACK" : "AUTO_UPDATE_FAILED",
         }),
       );
-      const state = JSON.parse(readFileSync(join(configDir, "update-state.json"), "utf8")) as {
-        packages?: { "bailian-cli"?: { autoInstallBlockedTarget?: string } };
-      };
-      expect(state.packages?.["bailian-cli"]?.autoInstallBlockedTarget).toBe("2.0.0");
+      const state = JSON.parse(
+        readFileSync(join(configDir, "update-state", "bailian-cli.json"), "utf8"),
+      ) as { autoInstallBlockedTarget?: string };
+      expect(state.autoInstallBlockedTarget).toBe("2.0.0");
     }
   },
 );
@@ -449,19 +450,35 @@ test("cached newer versions install when the gap qualifies, and a newer local bu
   }
 });
 
-test("an unmigrated state file applies to the product reading it", async () => {
+test("an unmigrated state file is not another product's upgrade target", async () => {
   writeFileSync(
     join(configDir, "update-state.json"),
-    JSON.stringify({ lastChecked: Date.now(), latestVersion: "1.2.3" }),
+    JSON.stringify({ lastChecked: Date.now(), latestVersion: "9.0.0" }),
   );
-  const network = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("offline"));
+  const network = vi
+    .spyOn(httpTransport, "fetch")
+    .mockResolvedValue(new Response(JSON.stringify({ version: "1.2.0" }), { status: 200 }));
   try {
-    await checkForUpdate("1.2.3", "fixture", "fixture");
-    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
-    expect(network).not.toHaveBeenCalled();
+    await checkForUpdate("1.0.0", "knowledge-studio-cli", "knowledge-studio-cli");
+    expect(network).toHaveBeenCalled();
+    expect(getPendingUpdatePlan()).toEqual({ action: "notify", version: "1.2.0" });
+    await checkForUpdate("1.0.0");
+    expect(getPendingUpdatePlan()).toEqual({
+      action: "install",
+      version: "9.0.0",
+      reason: "major",
+    });
   } finally {
     network.mockRestore();
   }
+});
+
+test("a package pin survives another package rewriting its own state", () => {
+  writePinnedVersion("2.0.0", "bailian-cli");
+  writePinnedVersion("1.0.0", "knowledge-studio-cli");
+  recordInstalledVersion("1.2.0", "knowledge-studio-cli");
+  expect(readPinnedVersion("bailian-cli")).toBe("2.0.0");
+  expect(readPinnedVersion("knowledge-studio-cli")).toBe("1.0.0");
 });
 
 test("a pin equal to the installed version suppresses a silent install", async () => {
@@ -552,8 +569,13 @@ test("one package does not reuse another package's pin or cached release", async
     .mockResolvedValue(new Response(JSON.stringify({ version: "1.2.0" }), { status: 200 }));
   try {
     await checkForUpdate("1.0.0", "knowledge-studio-cli", "knowledge-studio-cli");
+    expect(network).not.toHaveBeenCalled();
+    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
+    await checkForUpdate("1.0.0", "other-cli", "other-cli");
     expect(network).toHaveBeenCalled();
     expect(getPendingUpdatePlan()).toEqual({ action: "notify", version: "1.2.0" });
+    expect(readPinnedVersion("other-cli")).toBeNull();
+    expect(readPinnedVersion()).toBe("1.0.0");
   } finally {
     network.mockRestore();
   }

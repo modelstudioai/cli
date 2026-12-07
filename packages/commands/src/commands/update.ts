@@ -356,15 +356,7 @@ export default defineCommand({
         );
       targetVersion = resolved.version;
     }
-    if (targetVersion === currentVersion) {
-      finishUpToDate(targetVersion);
-      return;
-    }
     if (!pinnedVersion) info(`Latest version: ${targetVersion}`, `最新版本：${targetVersion}`);
-    ctx.output.progress({
-      "en-US": `Updating ${npmPackage} via npm...`,
-      "zh-CN": `正在通过 npm 更新 ${npmPackage}...`,
-    });
     const outcome = await performNpmPackageUpdate({
       npmPackage,
       binName,
@@ -373,9 +365,41 @@ export default defineCommand({
       mode: "explicit",
       pin: pinnedVersion ?? null,
       runningEntry: process.argv[1],
+      onBeforeInstall: () => {
+        ctx.output.progress({
+          "en-US": `Updating ${npmPackage} via npm...`,
+          "zh-CN": `正在通过 npm 更新 ${npmPackage}...`,
+        });
+      },
     });
     if (targetVersion && (outcome.status === "rolled-back" || outcome.status === "failed")) {
       blockAutoInstall(targetVersion, npmPackage);
+    }
+    if (outcome.status === "skipped" && outcome.reason === "current") {
+      const installed = outcome.version ?? targetVersion;
+      const skillUpdate = updateAgentSkill(ctx.output, skillCommandPrefix);
+      const message = ctx.localize(
+        pinnedVersion
+          ? {
+              "en-US": `✓ Already at ${installed}.`,
+              "zh-CN": `✓ 当前已是 ${installed}。`,
+            }
+          : {
+              "en-US": `✓ Already up to date (${installed}).`,
+              "zh-CN": `✓ 当前已是最新版本（${installed}）。`,
+            },
+      );
+      ctx.output.result(
+        {
+          status: "up-to-date",
+          current_version: currentVersion,
+          target_version: installed,
+          install_method: method,
+          ...(skillUpdate ? { skill_update: skillUpdate } : {}),
+        },
+        { text: message },
+      );
+      return;
     }
     if (outcome.status === "skipped" && outcome.reason === "ahead") {
       ctx.output.result(

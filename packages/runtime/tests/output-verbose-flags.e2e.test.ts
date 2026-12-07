@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -18,8 +18,9 @@ test.each(cases)(
   async ({ format, quiet, verbose, trace }) => {
     const directory = await mkdtemp(join(tmpdir(), "output-verbose-flags-"));
     await writeFile(join(directory, "config.json"), JSON.stringify({ language: "en-US" }));
+    await mkdir(join(directory, "update-state"), { recursive: true });
     await writeFile(
-      join(directory, "update-state.json"),
+      join(directory, "update-state", "fixture.json"),
       JSON.stringify({ lastChecked: Date.now(), latestVersion: "0.0.0" }),
     );
     const isolated = buildIsolatedCliEnv({
@@ -104,8 +105,9 @@ test.each(interactiveCases)(
       join(directory, "config.json"),
       JSON.stringify({ language: "en-US", output: scenario.profile }),
     );
+    await mkdir(join(directory, "update-state"), { recursive: true });
     await writeFile(
-      join(directory, "update-state.json"),
+      join(directory, "update-state", "fixture.json"),
       JSON.stringify({ lastChecked: Date.now(), latestVersion: "0.0.0" }),
     );
     const isolated = buildIsolatedCliEnv({

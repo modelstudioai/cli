@@ -28,12 +28,18 @@ afterEach(() => {
 
 test("windows command scripts are launched with a shell and executables are not", () => {
   setPlatform("win32");
-  defaultSpawnRunner({ command: "C:\\Program Files\\nodejs\\npm.cmd", args: ["root", "-g"] });
+  const npmPath = "C:\\Program Files\\nodejs\\npm.cmd";
+  defaultSpawnRunner({ command: npmPath, args: ["root", "-g"] });
+  const quoted = `"${npmPath}"`;
   expect(spawnSync).toHaveBeenCalledWith(
-    "C:\\Program Files\\nodejs\\npm.cmd",
+    quoted,
     ["root", "-g"],
     expect.objectContaining({ shell: true }),
   );
+  // Node runs shell:true as cmd.exe /d /s /c "<file> <args>", and /s strips that outer pair.
+  const joined = [quoted, "root", "-g"].join(" ");
+  const stripped = `"${joined}"`.slice(1, `"${joined}"`.lastIndexOf('"'));
+  expect(stripped).toBe(`${quoted} root -g`);
 
   defaultSpawnRunner({ command: "C:\\Program Files\\nodejs\\node.exe", args: ["--version"] });
   expect(spawnSync).toHaveBeenLastCalledWith(

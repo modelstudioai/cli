@@ -1,7 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
 import { join, sep } from "node:path";
 
 import { getConfigDir } from "bailian-cli-core";
@@ -28,6 +27,8 @@ export interface SpawnResult {
   status: number | null;
   stdout: string;
   stderr: string;
+  /** Present when the child produced no exit code. `EBUSY` is a sharing violation. */
+  errorCode?: string;
 }
 
 export type SpawnRunner = (request: SpawnRequest) => SpawnResult;
@@ -97,19 +98,49 @@ function commandNeedsWindowsShell(command: string, platform: NodeJS.Platform): b
   return platform === "win32" && /\.(?:cmd|bat)$/i.test(command);
 }
 
+/**
+ * Quote one cmd.exe argument. Node launches `shell: true` as
+ * `cmd.exe /d /s /c "<command> <args>"`, and `/s` strips that outer pair.
+ * A path such as `C:\Program Files\nodejs\npm.cmd` must carry its own quotes
+ * or cmd.exe splits it on the space.
+ */
+function quoteCmdArg(value: string): string {
+  if (value.length === 0) return '""';
+  if (!/[\s"&<>()@^|]/.test(value)) return value;
+  return `"${value.replace(/"/g, '""')}"`;
+}
+
+export function commandForWindowsShell(
+  command: string,
+  args: string[],
+): { command: string; args: string[] } {
+  return { command: quoteCmdArg(command), args: args.map((arg) => quoteCmdArg(arg)) };
+}
+
+function spawnErrorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== "object" || !("code" in error)) return undefined;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" ? code : undefined;
+}
+
 export function defaultSpawnRunner(request: SpawnRequest): SpawnResult {
-  const child = spawnSync(request.command, request.args, {
+  const useShell = commandNeedsWindowsShell(request.command, process.platform);
+  const launched = useShell
+    ? commandForWindowsShell(request.command, request.args)
+    : { command: request.command, args: request.args };
+  const child = spawnSync(launched.command, launched.args, {
     encoding: "utf-8",
     env: request.env ?? process.env,
     timeout: request.timeoutMs ?? NPM_TIMEOUT_MS,
     // Node cannot CreateProcess a .cmd/.bat unless a shell launches it.
-    shell: commandNeedsWindowsShell(request.command, process.platform),
+    shell: useShell,
     windowsHide: true,
   });
   return {
     status: child.status,
     stdout: textOf(child.stdout),
     stderr: `${textOf(child.stderr)}${child.error ? child.error.message : ""}`,
+    errorCode: spawnErrorCode(child.error),
   };
 }
 
@@ -255,18 +286,9 @@ print "LOCKED $inode\\n";
 while (kill(0, $parent_pid)) { sleep 1; }
 `;
 
-function lockFileFor(prefix: string | null, npmPackage: string): string {
-  let owner = "0";
-  try {
-    owner = String(userInfo().uid);
-  } catch {
-    owner = "0";
-  }
-  const digest = createHash("sha256")
-    .update(`${prefix ?? "unresolved"}\0${npmPackage}`)
-    .digest("hex")
-    .slice(0, 16);
-  return join(tmpdir(), `bailian-npm-update-${owner}-${digest}.lock`);
+/** Lock file for one global install. The path depends only on that install directory and package. */
+export function installLockPath(installDirectory: string, npmPackage: string): string {
+  return join(installDirectory, `.bailian-npm-update-${packageKey(npmPackage)}.lock`);
 }
 
 function releaseChild(child: ChildProcess): void {
@@ -401,11 +423,14 @@ interface EntryProbe {
   /** Exit code was 0. */
   ok: boolean;
   version: string | null;
-  /** The executable exists, but the process produced no exit code. */
-  stalled: boolean;
+  /**
+   * The executable exists, but Windows reported a sharing violation (EBUSY).
+   * A missing command (ENOENT) and a timeout (ETIMEDOUT) are not locks.
+   */
+  locked: boolean;
 }
 
-const probeNotStarted: EntryProbe = { ran: false, ok: false, version: null, stalled: false };
+const probeNotStarted: EntryProbe = { ran: false, ok: false, version: null, locked: false };
 
 function probeEntry(run: SpawnRunner, executable: string): EntryProbe {
   try {
@@ -421,13 +446,13 @@ function probeEntry(run: SpawnRunner, executable: string): EntryProbe {
     timeoutMs: ENTRY_TIMEOUT_MS,
   });
   if (result.status === null) {
-    return { ran: false, ok: false, version: null, stalled: true };
+    return { ran: false, ok: false, version: null, locked: result.errorCode === "EBUSY" };
   }
   return {
     ran: true,
     ok: result.status === 0,
     version: versionToken(result.stdout),
-    stalled: false,
+    locked: false,
   };
 }
 
@@ -450,8 +475,14 @@ export async function performNpmPackageUpdate(
   const statPackage = request.statPackage ?? defaultStat;
   const acquireLock = request.acquireLock ?? acquireInstallLock;
   const resolved = resolveNpm(run, platform);
+  const installDirectory = resolved.prefix ?? resolved.root;
+  if (!installDirectory) {
+    return request.mode === "automatic"
+      ? { status: "skipped", reason: "lock-unavailable", diagnostics: resolved.diagnostics }
+      : { status: "failed", reason: "lock-unavailable", diagnostics: resolved.diagnostics };
+  }
   const lock = await acquireLock({
-    lockFile: lockFileFor(resolved.prefix ?? resolved.root, request.npmPackage),
+    lockFile: installLockPath(installDirectory, request.npmPackage),
     mode: request.mode,
   });
   if (lock === "busy") {
@@ -488,7 +519,7 @@ export async function performNpmPackageUpdate(
       previousVersion !== null &&
       request.targetVersion !== null &&
       compareVersion(previousVersion, request.targetVersion) > 0;
-    if (request.mode === "automatic" && diskAhead) {
+    if (diskAhead) {
       return {
         status: "skipped",
         reason: "ahead",
@@ -500,23 +531,15 @@ export async function performNpmPackageUpdate(
       return { status: "skipped", reason: "pinned", diagnostics: resolved.diagnostics };
     }
     if (
-      request.mode === "automatic" &&
       previousVersion !== null &&
       request.targetVersion !== null &&
       previousVersion === request.targetVersion
     ) {
+      if (request.mode === "explicit") commitRequestedPin(request.pin, request.npmPackage);
       return {
         status: "skipped",
         reason: "current",
         version: previousVersion,
-        diagnostics: resolved.diagnostics,
-      };
-    }
-    if (request.mode === "explicit" && request.pin === null && diskAhead) {
-      return {
-        status: "skipped",
-        reason: "ahead",
-        version: previousVersion ?? undefined,
         diagnostics: resolved.diagnostics,
       };
     }
@@ -558,7 +581,7 @@ export async function performNpmPackageUpdate(
         currentEntryUnchanged,
       });
     }
-    if (installed.status === 0 && targetMatched && platform === "win32" && probe.stalled) {
+    if (installed.status === 0 && targetMatched && platform === "win32" && probe.locked) {
       return committed({
         status: "scheduled",
         version: installedVersion ?? undefined,

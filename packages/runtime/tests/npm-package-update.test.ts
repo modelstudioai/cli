@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { readPinnedVersion, writePinnedVersion } from "../src/utils/update-checker.ts";
 import {
   acquireInstallLock,
+  commandForWindowsShell,
+  installLockPath,
   performNpmPackageUpdate,
   type SpawnRequest,
   type SpawnResult,
@@ -53,7 +55,7 @@ interface InstallStep {
   drop?: boolean;
 }
 
-type ProbeStep = string | { status: number | null; stdout: string };
+type ProbeStep = string | { status: number | null; stdout: string; errorCode?: string };
 
 function scripted(options: {
   calls: SpawnRequest[];
@@ -92,7 +94,12 @@ function scripted(options: {
     const probe = options.probes.shift();
     if (!probe) return { status: null, stdout: "", stderr: "entry did not start" };
     if (typeof probe === "string") return { status: 0, stdout: `bl ${probe}\n`, stderr: "" };
-    return { status: probe.status, stdout: probe.stdout, stderr: probe.status === 0 ? "" : "exit" };
+    return {
+      status: probe.status,
+      stdout: probe.stdout,
+      stderr: probe.status === 0 ? "" : "exit",
+      errorCode: probe.errorCode,
+    };
   };
 }
 
@@ -239,7 +246,7 @@ test("an incomplete restore keeps the backup and the package directory", async (
   ).toContain("1.0.0");
 });
 
-test("windows does not roll back when the current process cannot start the entry", async () => {
+test("windows keeps a sharing violation scheduled and does not roll back", async () => {
   writePackage("1.0.0");
   const calls: SpawnRequest[] = [];
   const outcome = await performNpmPackageUpdate({
@@ -251,11 +258,132 @@ test("windows does not roll back when the current process cannot start the entry
     pin: "2.0.0",
     platform: "win32",
     acquireLock: async () => openLock,
-    run: scripted({ calls, installs: [{ status: 0, version: "2.0.0" }], probes: [] }),
+    run: scripted({
+      calls,
+      installs: [{ status: 0, version: "2.0.0" }],
+      probes: [{ status: null, stdout: "", errorCode: "EBUSY" }],
+    }),
   });
-  expect(outcome.status).toBe("scheduled");
+  expect(outcome).toMatchObject({ status: "scheduled", reason: "entry-locked" });
   expect(readPinnedVersion()).toBe("2.0.0");
   expect(installCalls(calls)).toHaveLength(1);
+});
+
+test.each(["ENOENT", "ETIMEDOUT"])(
+  "windows %s is a failed entry start and is restored without a pin",
+  async (errorCode) => {
+    writePackage("1.0.0");
+    writeEntry();
+    const calls: SpawnRequest[] = [];
+    const outcome = await performNpmPackageUpdate({
+      npmPackage: "bailian-cli",
+      binName: "bl",
+      targetVersion: "2.0.0",
+      currentVersion: "1.0.0",
+      mode: "explicit",
+      pin: "2.0.0",
+      platform: "win32",
+      acquireLock: async () => openLock,
+      run: scripted({
+        calls,
+        installs: [
+          { status: 0, version: "2.0.0" },
+          { status: 0, version: "1.0.0" },
+        ],
+        probes: [
+          { status: null, stdout: "", errorCode },
+          { status: 0, stdout: "bl 1.0.0\n" },
+        ],
+      }),
+    });
+    expect(outcome.status).toBe("rolled-back");
+    expect(outcome.reason).not.toBe("entry-locked");
+    expect(readPinnedVersion()).toBeNull();
+    expect(installCalls(calls)).toHaveLength(2);
+  },
+);
+
+test("windows shell quoting keeps a spaced npm path after cmd.exe /s strips the outer quotes", () => {
+  const npmPath = "C:\\Program Files\\nodejs\\npm.cmd";
+  const launched = commandForWindowsShell(npmPath, ["root", "-g"]);
+  const joined = [launched.command, ...launched.args].join(" ");
+  // Node's shell:true on win32 becomes cmd.exe /d /s /c "<joined>".
+  // /s removes the first quote and the last quote on that string.
+  const wrapped = `"${joined}"`;
+  const stripped = wrapped.slice(1, wrapped.lastIndexOf('"'));
+  expect(stripped).toBe(`"${npmPath}" root -g`);
+});
+
+test("the install lock lives in the npm prefix and ignores the temp directory", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  let lockFile = "";
+  const previousTmp = process.env.TMPDIR;
+  process.env.TMPDIR = join(configDir, "other-tmp");
+  try {
+    await performNpmPackageUpdate({
+      npmPackage: "bailian-cli",
+      binName: "bl",
+      targetVersion: "2.0.0",
+      currentVersion: "1.0.0",
+      mode: "explicit",
+      platform: "linux",
+      acquireLock: async (request) => {
+        lockFile = request.lockFile;
+        return openLock;
+      },
+      run: scripted({ calls, installs: [{ status: 0, version: "2.0.0" }], probes: ["2.0.0"] }),
+    });
+  } finally {
+    if (previousTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmp;
+  }
+  expect(lockFile).toBe(installLockPath(prefixDir, "bailian-cli"));
+  expect(lockFile.startsWith(prefixDir)).toBe(true);
+  expect(installLockPath(prefixDir, "knowledge-studio-cli")).not.toBe(lockFile);
+});
+
+test("explicit update confirms the disk version before pinning the running version", async () => {
+  writePackage("3.1.0");
+  writeEntry();
+  writePinnedVersion("3.1.0");
+  const calls: SpawnRequest[] = [];
+  const mismatch = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "2.0.0",
+    mode: "explicit",
+    pin: "2.0.0",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls,
+      installs: [{ status: 0, version: "2.0.0" }],
+      probes: ["2.0.0"],
+    }),
+  });
+  expect(mismatch).toMatchObject({ status: "skipped", reason: "ahead", version: "3.1.0" });
+  expect(readPinnedVersion()).toBe("3.1.0");
+  expect(installCalls(calls)).toHaveLength(0);
+
+  writePackage("2.0.0");
+  const skippedCalls: SpawnRequest[] = [];
+  const matched = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "2.0.0",
+    mode: "explicit",
+    pin: "2.0.0",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls: skippedCalls, installs: [], probes: [] }),
+  });
+  expect(matched).toMatchObject({ status: "skipped", reason: "current", version: "2.0.0" });
+  expect(installCalls(skippedCalls)).toHaveLength(0);
+  expect(readPinnedVersion()).toBe("2.0.0");
 });
 
 test("an existing backup for the same version is not overwritten", async () => {

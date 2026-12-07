@@ -11,13 +11,16 @@ import {
 } from "bailian-cli-core";
 
 import { join } from "path";
-import { readFileSync, writeFileSync } from "fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 
 export const NPM_REGISTRY = "https://registry.npmjs.org";
 /** Default npm package; products override per-call via the `npmPackage` argument. */
 export const NPM_PACKAGE = "bailian-cli";
 
-const STATE_FILE = () => join(getConfigDir(), "update-state.json");
+const STATE_DIR = () => join(getConfigDir(), "update-state");
+const LEGACY_STATE_FILE = () => join(getConfigDir(), "update-state.json");
+const STATE_LOCK_WAIT_MS = 2_000;
+const STATE_LOCK_STALE_MS = 10_000;
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24h
 const FETCH_TIMEOUT_MS = 3000;
 
@@ -165,7 +168,7 @@ interface PackageUpdateState {
 
 interface UpdateStateFile {
   packages?: Record<string, PackageUpdateState>;
-  /** Legacy single-package fields. Read only for `bailian-cli` until the next write. */
+  /** Legacy single-package fields written by bailian-cli before per-package files. */
   lastChecked?: number;
   latestVersion?: string;
   pinnedVersion?: string;
@@ -180,20 +183,19 @@ export function canSilentlyInstall(env: NodeJS.ProcessEnv, stdoutIsTTY: boolean)
   return caller.callerType === "unknown";
 }
 
-function readStateFile(): UpdateStateFile | null {
-  try {
-    const raw = readFileSync(STATE_FILE(), "utf-8");
-    return JSON.parse(raw) as UpdateStateFile;
-  } catch {
-    return null;
-  }
+function packageStateKey(npmPackage: string): string {
+  return npmPackage.replace(/[^a-zA-Z0-9._-]+/g, "_");
 }
 
-function writeStateFile(state: UpdateStateFile): void {
+function packageStatePath(npmPackage: string): string {
+  return join(STATE_DIR(), `${packageStateKey(npmPackage)}.json`);
+}
+
+function readLegacyFile(): UpdateStateFile | null {
   try {
-    writeFileSync(STATE_FILE(), JSON.stringify(state));
+    return JSON.parse(readFileSync(LEGACY_STATE_FILE(), "utf-8")) as UpdateStateFile;
   } catch {
-    /* ignore */
+    return null;
   }
 }
 
@@ -212,36 +214,135 @@ function legacyPackageState(file: UpdateStateFile): PackageUpdateState | null {
   };
 }
 
-function readPackageState(npmPackage: string): PackageUpdateState | null {
-  const file = readStateFile();
+function readOwnFile(npmPackage: string): PackageUpdateState | null {
+  try {
+    const parsed = JSON.parse(
+      readFileSync(packageStatePath(npmPackage), "utf-8"),
+    ) as PackageUpdateState;
+    if (
+      !parsed ||
+      typeof parsed.latestVersion !== "string" ||
+      typeof parsed.lastChecked !== "number"
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Old `update-state.json` is not a shared cache. A `packages` entry belongs to
+ * that package. Top-level fields belong to bailian-cli only when the file has
+ * no package map. Anything else is treated as unknown and re-queried.
+ */
+function readLegacyRecord(npmPackage: string): PackageUpdateState | null {
+  const file = readLegacyFile();
   if (!file) return null;
-  const scoped = file.packages?.[npmPackage];
-  if (scoped) return scoped;
-  // An unmigrated file has no package map, so it belongs to whichever product
-  // is reading it. Once `packages` exists, leftover top-level fields stay with
-  // bailian-cli and do not apply to other products.
-  if (!file.packages || npmPackage === NPM_PACKAGE) return legacyPackageState(file);
+  if (file.packages) {
+    const scoped = file.packages[npmPackage];
+    return scoped?.latestVersion ? scoped : null;
+  }
+  if (npmPackage === NPM_PACKAGE) return legacyPackageState(file);
   return null;
 }
 
-function writePackageState(npmPackage: string, record: PackageUpdateState): void {
-  const file = readStateFile() ?? {};
-  const packages = { ...file.packages };
-  if (npmPackage !== NPM_PACKAGE && !packages[NPM_PACKAGE]) {
-    const legacy = legacyPackageState(file);
-    if (legacy) packages[NPM_PACKAGE] = legacy;
+function writeOwnFile(npmPackage: string, record: PackageUpdateState): void {
+  mkdirSync(STATE_DIR(), { recursive: true });
+  writeFileSync(packageStatePath(npmPackage), JSON.stringify(record));
+}
+
+function pause(milliseconds: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+}
+
+function withStateLock(npmPackage: string, body: () => void): void {
+  let directoryReady = false;
+  try {
+    mkdirSync(STATE_DIR(), { recursive: true });
+    directoryReady = true;
+  } catch {
+    directoryReady = false;
   }
-  packages[npmPackage] = record;
-  writeStateFile({ packages });
+  if (!directoryReady) return;
+  const lockDir = join(STATE_DIR(), `${packageStateKey(npmPackage)}.lock`);
+  const deadline = Date.now() + STATE_LOCK_WAIT_MS;
+  let held = false;
+  while (!held) {
+    try {
+      mkdirSync(lockDir);
+      held = true;
+    } catch (error) {
+      const code =
+        error && typeof error === "object" && "code" in error
+          ? (error as { code?: unknown }).code
+          : undefined;
+      if (code !== "EEXIST") return;
+      try {
+        if (Date.now() - statSync(lockDir).mtimeMs > STATE_LOCK_STALE_MS) {
+          rmSync(lockDir, { recursive: true, force: true });
+        }
+      } catch {
+        /* The holder released the directory. Retry. */
+      }
+      if (Date.now() > deadline) return;
+      pause(15);
+    }
+  }
+  try {
+    body();
+  } finally {
+    try {
+      rmSync(lockDir, { recursive: true, force: true });
+    } catch {
+      /* A later waiter treats a directory older than the stale limit as abandoned. */
+    }
+  }
+}
+
+function adoptLegacy(npmPackage: string, record: PackageUpdateState): void {
+  let wrote = false;
+  withStateLock(npmPackage, () => {
+    if (readOwnFile(npmPackage)) {
+      wrote = true;
+      return;
+    }
+    try {
+      writeOwnFile(npmPackage, record);
+      wrote = true;
+    } catch {
+      wrote = false;
+    }
+  });
+  if (!wrote || npmPackage !== NPM_PACKAGE) return;
+  const file = readLegacyFile();
+  if (!file || file.packages) return;
+  try {
+    rmSync(LEGACY_STATE_FILE());
+  } catch {
+    /* The package file is preferred on the next read. */
+  }
+}
+
+function readPackageState(npmPackage: string): PackageUpdateState | null {
+  const own = readOwnFile(npmPackage);
+  if (own) return own;
+  const legacy = readLegacyRecord(npmPackage);
+  if (!legacy) return null;
+  adoptLegacy(npmPackage, legacy);
+  return readOwnFile(npmPackage) ?? legacy;
 }
 
 function mergePackageState(npmPackage: string, patch: Partial<PackageUpdateState>): void {
-  const existing = readPackageState(npmPackage);
-  writePackageState(npmPackage, {
-    lastChecked: existing?.lastChecked ?? Date.now(),
-    latestVersion: existing?.latestVersion ?? "",
-    ...existing,
-    ...patch,
+  withStateLock(npmPackage, () => {
+    const existing = readOwnFile(npmPackage) ?? readLegacyRecord(npmPackage);
+    writeOwnFile(npmPackage, {
+      lastChecked: existing?.lastChecked ?? Date.now(),
+      latestVersion: existing?.latestVersion ?? "",
+      ...existing,
+      ...patch,
+    });
   });
 }
 
@@ -254,11 +355,13 @@ export function writePinnedVersion(version: string, npmPackage: string = NPM_PAC
 }
 
 export function clearPinnedVersion(npmPackage: string = NPM_PACKAGE): void {
-  const existing = readPackageState(npmPackage);
-  if (!existing?.pinnedVersion) return;
-  const next = { ...existing };
-  delete next.pinnedVersion;
-  writePackageState(npmPackage, next);
+  withStateLock(npmPackage, () => {
+    const existing = readOwnFile(npmPackage) ?? readLegacyRecord(npmPackage);
+    if (!existing?.pinnedVersion) return;
+    const next = { ...existing };
+    delete next.pinnedVersion;
+    writeOwnFile(npmPackage, next);
+  });
 }
 
 export async function fetchLatestVersion(
@@ -569,6 +672,10 @@ export async function checkForUpdate(
 ): Promise<void> {
   const state = readPackageState(npmPackage);
   const now = Date.now();
+  if (state?.pinnedVersion) {
+    publishPlan({ action: "none" });
+    return;
+  }
 
   if (state?.latestVersion && now - state.lastChecked < CHECK_INTERVAL_MS) {
     publishPlan(planFor(state.latestVersion, currentVersion, state, now));
