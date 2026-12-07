@@ -2,6 +2,7 @@ import type { Identity, Settings } from "../config/schema.ts";
 import type { ConsoleCredential, OpenApiCredential } from "../auth/types.ts";
 import type { OpenApiCredentialProvider } from "../auth/aliyun-types.ts";
 import type { HttpDeps } from "./http.ts";
+import type { RequestSignals } from "./request-signals.ts";
 import { BailianError } from "../errors/base.ts";
 import { CredentialError } from "../errors/credential.ts";
 import { ExitCode } from "../errors/codes.ts";
@@ -23,6 +24,7 @@ interface ConsoleSessionOptions {
   resolveConsoleOpenApiCredential?: () => OpenApiCredential | Promise<OpenApiCredential>;
   openApiProvider?: OpenApiCredentialProvider;
   consoleRecoveryHint?: string;
+  requestSignals?: RequestSignals;
 }
 
 interface ConsoleTokenExchange {
@@ -91,19 +93,20 @@ export class ConsoleSession {
         site: consoleCred?.site ?? settings.consoleSite,
       });
     }
-    return this.dispatch<T>(
-      (credential) =>
-        callConsoleGateway(
-          credential,
-          this.deps.settings.timeout,
-          { api, data },
-          {
-            debug: this.deps.debug,
-            recoveryHint: this.deps.consoleRecoveryHint,
-            preControlPlane: pre,
-          },
-        ) as Promise<T>,
-    );
+    return this.dispatch<T>(async (credential) => {
+      const result = await callConsoleGateway(
+        credential,
+        settings.timeout,
+        { api, data },
+        {
+          debug: this.deps.debug,
+          recoveryHint: this.deps.consoleRecoveryHint,
+          preControlPlane: pre,
+        },
+      );
+      this.deps.requestSignals?.recordConsoleCredential?.(credential);
+      return result as T;
+    });
   }
 
   /** Shared credential lifecycle: lazy issuance and expired-session refresh. */

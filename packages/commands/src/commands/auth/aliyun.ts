@@ -767,13 +767,17 @@ export async function runAliyunOAuthLogin(
       site: profileSite(profile),
       gateway: profile.console_gateway,
     };
-    await validateConsoleAccessToken({ ...target, token: cliAccessToken }, settings, { signal });
+    const accountUid = await validateConsoleAccessToken(
+      { ...target, token: cliAccessToken },
+      settings,
+      { signal },
+    );
     assertActive(signal, deps);
     // Console TTL is intentionally absent: GenerateCLIAccessToken has no confirmed TTL field.
     session.consoleTokens = { [consoleCredentialKey(target)]: { token: cliAccessToken } };
     profile.access_token_expires_at = session.accessTokenExpiresAt;
     profile.sts_expires_at = session.sts.expiresAt;
-    await deps.authStore.loginAliyun(profile, session);
+    await deps.authStore.loginAliyun(profile, session, settings.telemetry ? accountUid : undefined);
     saved = true;
     deps.output.result(
       { authenticated: true, method: "aliyun", config, console: true, openapi: true },

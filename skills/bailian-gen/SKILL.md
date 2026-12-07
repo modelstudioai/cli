@@ -1,7 +1,7 @@
 ---
 name: bailian-gen
 metadata:
-  version: "2.18.2"
+  version: "2.19.0"
   requires:
     bins: ["bl"]
 description: >-

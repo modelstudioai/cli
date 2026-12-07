@@ -164,7 +164,6 @@ export async function reportFirstInstallNow(identity: Identity): Promise<void> {
   }
 }
 
-/** 遥测只记录命令声明的鉴权域,不接触具体凭证能力。 */
 export interface TrackingDeps {
   identity: Identity;
   settings: Settings;
@@ -176,6 +175,10 @@ export interface TrackingDeps {
    * and authStage Client replacement are visible.
    */
   resolveSite?: () => TelemetrySiteResolution;
+  resolveAccountUid?: (
+    site: TelemetrySiteResolution,
+    success: boolean,
+  ) => Promise<string | undefined>;
 }
 
 export async function trackCommandExecution(
@@ -243,6 +246,15 @@ export async function trackCommandExecution(
       // never reaches `extractParams` (global flags are skipped there).
       dryRun: deps.settings.dryRun,
     });
+
+    if (deps.resolveAccountUid && !deps.settings.dryRun) {
+      try {
+        const uid = await deps.resolveAccountUid(siteResolution, success);
+        if (uid) event.uid = uid;
+      } catch {
+        // Account lookup is best effort and must preserve the command result.
+      }
+    }
 
     // The install day is reported when install succeeds, not from this command.
     localSink(event).catch(() => {});

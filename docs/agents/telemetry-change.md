@@ -140,7 +140,7 @@ postinstall.js launchFirstInstallReport
 
 事件写入两处：
 
-1. 本地 `~/.bailian/telemetry.jsonl`：权限 `0600`，超过 5 MB 后重建；每行附带 `uid`（只读已有文件，不创建）以及 `site` / 可选 `siteReason`
+1. 本地 `~/.bailian/telemetry.jsonl`：权限 `0600`，超过 5 MB 后重建。事件附带可取得的 `device_id` 和已验证的账号 `uid`，以及 `site` / 可选 `siteReason`。
 2. AEM：按 `site` 分流（见下节），源码运行自动使用 `env=dev`，npm 安装或编译二进制使用 `env=prod`
 
 #### 国内 / 国际 AEM 分流（best-effort）
@@ -180,7 +180,7 @@ mmstat 网关对任何 POST 都返回 `200` + GIF，端点或 pid 写错不会�
   - `follow` 面（ParseX / Sandbox / Security / 模型域）的 dry-run 按 baseUrl 判本来就是正确口径，不在此列。
   - **执行前提**：`siteReason` 与 `dryRun` 目前只存在于 `ext`（和本地 JSONL），两站都还没给它们建自定义维度（见下方「看板元数据还没跟上」）。维度补齐前，上面的判据只能在 `~/.bailian/telemetry.jsonl` 或 ext 原始导出里用；要在看板上筛预览、筛归属，必须先补这两个维度，否则规则落不了地。
 - openapi **禁止**用 ACS `opts.host` 分类。
-- `remoteSink` 按 site 使用 keyed `Map` 持有 Tracker；同进程可同时存在国内与国际实例。`uid` / tracker `device_id` **跨站同值**。
+- `remoteSink` 按 site 使用 keyed `Map` 持有 Tracker。同进程可同时存在国内与国际实例，两站共用安装 `device_id`。账号 `uid` 仅在事件站点与登录身份匹配时设置。切换账号或发匿名事件前，Tracker 先按原 `uid` 排空旧批次。
 - vendored tracker 仅保留本仓对 `send` 的本地改造（登记于此）；国际 path 与国内同为 `/aes.1.1`，**不加** `endpointPath` patch。升级 SDK 时必须保留 `send` 改造。
 - 看板元数据还没跟上：`site` / `siteReason` 两站都未建自定义维度；`callerType` / `callerName` / `cliVersion` / `cliVersionCode` / `commandPrefix` 国内项目有、国际项目一个都没有。数据已经在 `ext` 里，但国际站要做筛选/聚合（含 Agent 调用率、入口区分）必须先补这些维度。
 - 已知残留：未知/反代 host、残缺配置、登录写盘前首条 `none`、managed-agent 外部拼 host、旧版 CLI、账号站与模型地域混维拆站、`first_install` 固定报国内站（安装阶段没有 auth / Client 上下文）、pipeline 步骤的 Client 未注入 `RequestSignals`（`packages/runtime/src/pipeline/bl-config.ts`，步骤请求不进命令事件）、`mcp --url` 覆盖时记录的是默认 httpUrl 而非实际目标、**国内-only family 中「预览且未发请求」的事件按用户 baseUrl 归站**（见上条；圈出来用 `siteReason` 非 `product-*`，不是用 `dryRun`）。
@@ -189,9 +189,15 @@ mmstat 网关对任何 POST 都返回 `200` + GIF，端点或 pid 写错不会�
 
 旁路状态：`~/.bailian/telemetry-uid`（遵循 `BAILIAN_CONFIG_DIR`）由 `ensureUid` 在首次远端上报时生成，不是事件落盘目标。
 
-底层 Node tracker 还会附加公共设备字段：OS 类型/版本、Node 应用名与版本、平台，以及内置的 `device_id`（本机网卡 MAC 的 MD5，保持不变）。稳定匿名 install id 写入 AEM 的 `uid`：来自 `~/.bailian/telemetry-uid`，首次远端上报时生成随机 UUID v4，以 0600 权限原子发布；生成失败时不上报 `uid`。遥测关闭时不生成该文件。本地 `telemetry.jsonl` 每行附带同名 `uid`。注意：这不是账号用户 ID，只是上报到 AEM `uid` 字段的匿名标识；与 Tracker 内置 `device_id` 无关。国内/国际两站共用同一 `uid` / `device_id`。
+`device_id` 使用 `~/.bailian/telemetry-uid` 中的 UUID v4，首次远端上报以 `0600` 权限写入。无法取得该文件时，远端保留 Node Tracker 的内置设备字段，本地记录省略 `device_id`。遥测关闭时不生成文件。
 
-`ensureUid` 无锁：稳态只读；缺失或损坏时同目录 temp 写满后 `rename` 发布（内容原子替换；并发首次创建时后写覆盖先写，磁盘最终为一个 UUID）。失败则省略 `uid`，不阻塞业务退出。
+`uid` 记录已验证的阿里云主账号 ID，作为 Tracker 公共字段发送。`--console` 和 `--oauth` 登录使用 Console `loginInfo`，存量用户在首个合格的联网命令使用现有会话补录。模型调用按实际使用文件内 API Key 的 Profile 归因，包括命名 Profile 能力回退到 `default`。临时 Key、未关联账号、跨站和预览事件省略 `uid`。纯账号 UV 按新版本的非空账号 `uid` 去重。AEM 内置 UV 会对没有 `uid` 的事件回退到 `device_id`，历史版本的 `uid` 记录的是匿名 UUID。
+
+Console 命令只有在成功请求所用的凭证与 Profile 匹配时才附带 `uid`。只要有请求使用临时凭证或不同身份，整条命令事件就按设备统计。`auth login` 事件使用当次成功写入的 Profile 和站点，账号 UID 取自当次登录验证结果。
+
+其他命令按启动时选定的身份归因。运行期间同一个 Profile 换号或更换绑定的凭证时，该次事件只按设备统计。
+
+`ensureUid` 在 UUID 有效时直接读取。首次创建或修复时，通过同目录原子操作选定唯一 UUID，所有并发进程使用该值。选中候选值的进程如果在写盘前退出，后续进程继续用同一个值完成写入。账号补录用配置锁预留同一凭证的尝试，限频 15 分钟，取 UID 的请求最多 1 秒。写回前重新核对绑定，避免并发退出或更换凭证时写回旧 UID。
 
 从 2.8.2 起，每条命令事件通过 `commandPrefix` 显式记录调用入口；pid 按上表 `site` 分流，三种入口仍靠 `commandPrefix` 区分：
 

@@ -36,6 +36,7 @@ const inflightLocalWrites = new Set<Promise<void>>();
 interface RemoteSiteClient {
   client: {
     _sendAll?: () => void;
+    setConfig: (key: string, value: string) => void;
     send: (payload: string, options?: { signal?: AbortSignal }) => unknown;
   };
   sendEvent: (name: string, opts: Record<string, unknown>) => void;
@@ -52,18 +53,17 @@ function initRemoteForSite(site: TelemetrySite): RemoteSiteClient | undefined {
   const existing = remoteBySite.get(site);
   if (existing) return existing;
   try {
-    const uid = ensureUid();
+    const deviceId = ensureUid();
     const target = telemetryRemoteTarget(site);
     // `env` on the Tracker top-level config becomes a URL query param; AEM's
     // "environment" column (raw field `env`) reads it. Allowed values:
     // prod/pre/daily/dev. We currently use only prod/dev.
-    // anonymous install id as `uid`, which AEM exposes as a dashboard field.
-    // Cross-site uid/device_id stay shared (compliance-accepted).
+    // Preserve the install UUID across sites. The verified UID is set per event.
     const client = new Tracker({
       pid: target.pid,
       endpoint: target.endpoint,
       env: detectEnv(),
-      ...(uid ? { uid } : {}),
+      ...(deviceId ? { device_id: deviceId } : {}),
     });
     // Monkey-patch only this instance's `send` to collect each fetch promise.
     // Do not touch the prototype so other Tracker consumers stay unaffected.
@@ -167,10 +167,14 @@ async function writeLocalEvent(event: TrackingEvent | FirstInstallEvent): Promis
     }
 
     // Read-only; remoteSink creates the file on first report.
-    const uid = loadUid();
-    appendFileSync(path, JSON.stringify(uid ? { ...event, uid } : event) + "\n", {
-      mode: 0o600,
-    });
+    const deviceId = loadUid();
+    appendFileSync(
+      path,
+      JSON.stringify(deviceId ? { ...event, device_id: deviceId } : event) + "\n",
+      {
+        mode: 0o600,
+      },
+    );
   } catch {
     // Telemetry must never affect the CLI main flow
   }
@@ -185,6 +189,8 @@ export async function remoteSink(event: TrackingEvent | FirstInstallEvent): Prom
       : (event.site ?? "domestic");
     const entry = initRemoteForSite(site);
     if (!entry) return false;
+    // Tracker flushes the previous batch before changing common fields.
+    entry.client.setConfig("uid", isFirstInstallEvent(event) ? "" : (event.uid ?? ""));
     if (isFirstInstallEvent(event)) {
       entry.sendEvent(FIRST_INSTALL_EVENT_NAME, buildFirstInstallAemOptions(event));
     } else {
