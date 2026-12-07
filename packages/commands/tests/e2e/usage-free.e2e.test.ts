@@ -37,12 +37,25 @@ describe("e2e: usage free", () => {
       api: string;
       scope: string;
       models_resolved: boolean;
-      data: { queryFreeTierQuotaRequest: { models: string[] } };
+      data: {
+        queryFreeTierQuotaRequest: {
+          modelTypes: string[];
+          needFreeTierOnlyStatus: boolean;
+          returnUnissuedModels: boolean;
+        };
+      };
     }>(stdout);
-    expect(data.api).toContain("queryFreeTierQuota");
+    expect(data.api).toContain("queryFreeTierQuotaAsyn");
     expect(data.scope).toBe("all");
     expect(data.models_resolved).toBe(false);
-    expect(data.data.queryFreeTierQuotaRequest.models).toEqual([]);
+    expect(data.data.queryFreeTierQuotaRequest.modelTypes).toEqual([
+      "Text",
+      "Vision",
+      "Multimodal",
+      "Audio",
+      "Embedding",
+    ]);
+    expect(data.data.queryFreeTierQuotaRequest.needFreeTierOnlyStatus).toBe(true);
   });
 });
 
@@ -62,7 +75,7 @@ describe.skipIf(!isConsoleE2EReady())("e2e: usage free（Console）", () => {
       api?: string;
       data?: { queryFreeTierQuotaRequest?: { models?: string[] } };
     }>(stdout);
-    expect(data.api).toContain("queryFreeTierQuota");
+    expect(data.api).toContain("queryFreeTierQuotaAsyn");
     expect(data.data?.queryFreeTierQuotaRequest?.models).toEqual(["qwen3-max"]);
   });
 

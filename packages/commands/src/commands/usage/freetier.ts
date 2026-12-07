@@ -2,7 +2,7 @@ import { BailianError, ExitCode, defineCommand, unwrapResponse } from "bailian-c
 import {
   FREE_TIER_ONLY_STATUS_API,
   extractFreeTierOnlyStatuses,
-  fetchAllModels,
+  fetchFreeTierQuotasByModelTypes,
   pollFreeTierBatch,
 } from "./shared.ts";
 
@@ -129,10 +129,6 @@ export default defineCommand({
       return;
     }
 
-    if (!modelFlag) {
-      models = (await fetchAllModels(ctx.client)).map((model) => model.name);
-    }
-
     const skipped: string[] = [];
     const processed: { model: string; result: unknown }[] = [];
     const confirmed: string[] = [];
@@ -140,7 +136,16 @@ export default defineCommand({
     const timedOut: string[] = [];
     const textLines: string[] = [];
     let stopMap = new Map<string, boolean>();
-    if (off) {
+
+    if (!modelFlag) {
+      // Align with Web: only issued free-tier models (by modelType tabs), not the full catalog.
+      const bundle = await fetchFreeTierQuotasByModelTypes(ctx.client, {
+        needFreeTierOnlyStatus: true,
+        returnUnissuedModels: false,
+      });
+      models = bundle.quotas.map((quota) => quota.model);
+      stopMap = bundle.stopMap;
+    } else if (off) {
       const stopResult = await ctx.client.console(FREE_TIER_ONLY_STATUS_API, {
         queryFreeTierOnlyStatusRequest: { models },
       });

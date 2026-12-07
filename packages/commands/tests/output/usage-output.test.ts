@@ -346,7 +346,13 @@ async function invoke(
           ? { list: [], total: 0 }
           : { list: [{ model: "qwen-test", capabilities: ["TG"] }], total: 1 };
       if (api.includes("queryFreeTierQuota"))
-        return { data: { data: { freeTierQuotas: [quota] } } };
+        return {
+          data: {
+            data: {
+              freeTierQuotas: emptyModelList ? [] : [{ ...quota, freeTierOnly: !alreadyOff }],
+            },
+          },
+        };
       if (api.includes("queryFreeTierOnlyStatus"))
         return {
           data: {
@@ -507,10 +513,16 @@ test.each(["text", "json"] as const)(
     expect(result.strayOut + result.strayErr).toBe("");
     expect(calls).toEqual([]);
     const preview = {
-      api: "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuota",
+      api: "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuotaAsyn",
       scope: "all",
       models_resolved: false,
-      data: { queryFreeTierQuotaRequest: { models: [] } },
+      data: {
+        queryFreeTierQuotaRequest: {
+          modelTypes: ["Text", "Vision", "Multimodal", "Audio", "Embedding"],
+          needFreeTierOnlyStatus: true,
+          returnUnissuedModels: false,
+        },
+      },
     };
     if (format === "json") expect(JSON.parse(result.stdout)).toMatchObject(preview);
     else {

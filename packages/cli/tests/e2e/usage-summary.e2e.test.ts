@@ -33,7 +33,7 @@ describe.skipIf(!isConsoleE2EReady())("e2e: usage summary（Console）", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<{ freeTier?: { api?: string }; usage?: unknown }>(stdout);
-    expect(data.freeTier?.api).toContain("queryFreeTierQuota");
+    expect(data.freeTier?.api).toContain("queryFreeTierQuotaAsyn");
   });
 
   test("usage summary --dry-run --workspace-id 附带用量概览计划请求", async () => {

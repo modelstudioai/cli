@@ -6,11 +6,8 @@ import {
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
 import {
-  FREE_TIER_API,
-  FREE_TIER_ONLY_STATUS_API,
-  extractFreeTierOnlyStatuses,
-  extractQuotas,
-  fetchAllModels,
+  FREE_TIER_QUOTA_ASYN_API,
+  fetchFreeTierQuotasByModelTypes,
   renderFreeTierTable,
   quotaRemainingPercent,
   type FreeTierQuota,
@@ -62,7 +59,7 @@ export default defineCommand({
         queryParams: toModelStudioQueryParams(usageBody),
       });
       ctx.output.result({
-        freeTier: { api: FREE_TIER_API, requiresConsole: true },
+        freeTier: { api: FREE_TIER_QUOTA_ASYN_API, requiresConsole: true },
         usage: {
           action: "GetModelUsageOverview",
           method: "GET",
@@ -74,7 +71,7 @@ export default defineCommand({
       return;
     }
 
-    // --- Free-tier quota (best-effort console) ---
+    // --- Free-tier quota (best-effort console; Web-aligned Asyn + modelType) ---
     let freeTierPayload: {
       total: number;
       shown: number;
@@ -82,18 +79,11 @@ export default defineCommand({
     } | null = null;
     let freeTierText = "";
     try {
-      const modelInfos = await fetchAllModels(ctx.client);
-      const models = modelInfos.map((info) => info.name);
-      const typeMap = new Map(modelInfos.map((info) => [info.name, info.type]));
-
-      const [quotaResult, stopResult] = await Promise.all([
-        ctx.client.console(FREE_TIER_API, { queryFreeTierQuotaRequest: { models } }),
-        ctx.client.console(FREE_TIER_ONLY_STATUS_API, {
-          queryFreeTierOnlyStatusRequest: { models },
-        }),
-      ]);
-
-      const quotas = extractQuotas(quotaResult)
+      const bundle = await fetchFreeTierQuotasByModelTypes(ctx.client, {
+        needFreeTierOnlyStatus: true,
+        returnUnissuedModels: false,
+      });
+      const quotas = bundle.quotas
         .filter((quota) => quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0)
         .sort((left, right) => {
           const pctLeft = left.quotaInitTotal ? left.quotaTotal / left.quotaInitTotal : 0;
@@ -101,8 +91,7 @@ export default defineCommand({
           return pctLeft - pctRight;
         });
 
-      const stopStatuses = extractFreeTierOnlyStatuses(stopResult);
-      const stopMap = new Map(stopStatuses.map((status) => [status.model, status.freeTierOnly]));
+      const { typeMap, stopMap } = bundle;
       const top = quotas.slice(0, TOP_N);
       freeTierPayload = {
         total: quotas.length,

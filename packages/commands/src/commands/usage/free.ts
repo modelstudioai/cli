@@ -1,11 +1,10 @@
 import { formatCommand } from "bailian-cli-core";
 import { defineCommand, findModelByName } from "bailian-cli-core";
 import {
-  FREE_TIER_API,
-  FREE_TIER_ONLY_STATUS_API,
-  extractQuotas,
-  extractFreeTierOnlyStatuses,
-  fetchAllModels,
+  FREE_TIER_QUOTA_ASYN_API,
+  FREE_TIER_MODEL_TYPES,
+  fetchFreeTierQuotasByModelTypes,
+  queryFreeTierQuotaAsyn,
   resolveModelType,
   formatDate,
   renderFreeTierTable,
@@ -75,9 +74,7 @@ export default defineCommand({
     const showAll = Boolean(flags.all);
     const format = settings.output;
 
-    let models: string[];
-    const typeMap = new Map<string, string>();
-
+    let models: string[] = [];
     if (modelFlag) {
       models = [
         ...new Set(
@@ -87,48 +84,67 @@ export default defineCommand({
             .filter(Boolean),
         ),
       ];
-    } else {
-      models = [];
     }
-
-    const requestData = {
-      queryFreeTierQuotaRequest: { models },
-    };
 
     if (settings.dryRun) {
       ctx.output.result({
-        api: FREE_TIER_API,
-        data: requestData,
+        api: FREE_TIER_QUOTA_ASYN_API,
+        data: {
+          queryFreeTierQuotaRequest: modelFlag
+            ? {
+                models,
+                needFreeTierOnlyStatus: true,
+                returnUnissuedModels: false,
+              }
+            : {
+                modelTypes: [...FREE_TIER_MODEL_TYPES],
+                needFreeTierOnlyStatus: true,
+                returnUnissuedModels: false,
+              },
+        },
         ...(!modelFlag ? { scope: "all", models_resolved: false } : {}),
       });
       return;
     }
 
-    if (!modelFlag) {
-      const modelInfos = await fetchAllModels(ctx.client);
-      models = modelInfos.map((info) => info.name);
-      for (const info of modelInfos) {
-        typeMap.set(info.name, info.type);
-      }
-      requestData.queryFreeTierQuotaRequest.models = models;
-    } else {
+    const typeMap = new Map<string, string>();
+    let quotas: FreeTierQuota[];
+    let stopMap: Map<string, boolean>;
+
+    if (modelFlag) {
       const matches = await Promise.all(
         models.map((name) => findModelByName((api, data) => ctx.client.console(api, data), name)),
       );
-      for (let idx = 0; idx < models.length; idx++) {
-        const matched = matches[idx];
+      for (let index = 0; index < models.length; index++) {
+        const matched = matches[index];
         if (matched) {
-          typeMap.set(models[idx], resolveModelType((matched.capabilities as string[]) || []));
+          typeMap.set(models[index], resolveModelType((matched.capabilities as string[]) || []));
         }
       }
+
+      quotas = await queryFreeTierQuotaAsyn(ctx.client, {
+        models,
+        needFreeTierOnlyStatus: true,
+        returnUnissuedModels: false,
+      });
+      stopMap = new Map(
+        quotas
+          .filter((quota) => typeof quota.freeTierOnly === "boolean")
+          .map((quota) => [quota.model, quota.freeTierOnly as boolean]),
+      );
+    } else {
+      const bundle = await fetchFreeTierQuotasByModelTypes(ctx.client, {
+        needFreeTierOnlyStatus: true,
+        returnUnissuedModels: false,
+      });
+      quotas = bundle.quotas.filter(
+        (quota) => quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0,
+      );
+      for (const [name, modelType] of bundle.typeMap) {
+        typeMap.set(name, modelType);
+      }
+      stopMap = bundle.stopMap;
     }
-
-    const quotaResult = await ctx.client.console(FREE_TIER_API, requestData);
-
-    const allQuotas = extractQuotas(quotaResult);
-    let quotas = modelFlag
-      ? allQuotas
-      : allQuotas.filter((quota) => quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0);
 
     if (expiringDays > 0) {
       const cutoff = Date.now() + expiringDays * 24 * 60 * 60 * 1000;
@@ -150,18 +166,6 @@ export default defineCommand({
         (left, right) => (left.quotaValidityPeriod ?? 0) - (right.quotaValidityPeriod ?? 0),
       );
     }
-
-    // Query auto-stop status only for the filtered models (the full catalog can
-    // exceed the status API's batch limit and trigger a server-side error).
-    const filteredModels = quotas.map((quota) => quota.model);
-    const stopResult = filteredModels.length
-      ? await ctx.client.console(FREE_TIER_ONLY_STATUS_API, {
-          queryFreeTierOnlyStatusRequest: { models: filteredModels },
-        })
-      : null;
-
-    const stopStatuses = stopResult ? extractFreeTierOnlyStatuses(stopResult) : [];
-    const stopMap = new Map(stopStatuses.map((status) => [status.model, status.freeTierOnly]));
 
     const items = quotas.map((quota: FreeTierQuota) => {
       const hasQuota = quota.quotaInitTotal != null && quota.quotaTotal != null;

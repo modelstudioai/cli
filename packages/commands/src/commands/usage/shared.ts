@@ -10,6 +10,7 @@ import {
 
 import { ansi, renderBoxTable, displayWidth, padEnd } from "bailian-cli-runtime";
 import { formatNumber } from "../shared/format.ts";
+import { pollConsoleUntilDone } from "../shared/telemetry.ts";
 
 // ---------------------------------------------------------------------------
 // Common formatters
@@ -99,9 +100,27 @@ export async function fetchAllModels(client: Client): Promise<ModelInfo[]> {
 // Free-tier quota
 // ---------------------------------------------------------------------------
 
+/** @deprecated Sync quota API; prefer FREE_TIER_QUOTA_ASYN_API (Web-aligned). */
 export const FREE_TIER_API = "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuota";
+/** Async quota API used by the console Web (poll with taskId until freeTierQuotas). */
+export const FREE_TIER_QUOTA_ASYN_API =
+  "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuotaAsyn";
+/** @deprecated Prefer needFreeTierOnlyStatus on the Asyn query. */
 export const FREE_TIER_ONLY_STATUS_API =
   "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierOnlyStatus";
+
+/** Web free-tier tabs; one Asyn request per type avoids the 400+ model status batch. */
+export const FREE_TIER_MODEL_TYPES = [
+  "Text",
+  "Vision",
+  "Multimodal",
+  "Audio",
+  "Embedding",
+] as const;
+export type FreeTierModelType = (typeof FREE_TIER_MODEL_TYPES)[number];
+
+/** ~60s budget at 500ms poll interval (matches Web free-tier timeout). */
+const FREE_TIER_ASYN_MAX_POLLS = 120;
 
 export interface FreeTierQuota {
   model: string;
@@ -109,11 +128,27 @@ export interface FreeTierQuota {
   quotaTotal: number;
   quotaValidityPeriod: number;
   quotaStatus: string;
+  /** Present when needFreeTierOnlyStatus was requested on Asyn. */
+  freeTierOnly?: boolean;
 }
 
 export interface FreeTierOnlyStatus {
   model: string;
   freeTierOnly: boolean;
+}
+
+export interface QueryFreeTierQuotaAsynOptions {
+  models?: string[];
+  modelType?: FreeTierModelType;
+  needOverviewInfo?: boolean;
+  needFreeTierOnlyStatus?: boolean;
+  returnUnissuedModels?: boolean;
+}
+
+export interface FreeTierQuotaBundle {
+  quotas: FreeTierQuota[];
+  typeMap: Map<string, string>;
+  stopMap: Map<string, boolean>;
 }
 
 function extractFreeTierField<T>(result: unknown, field: string): T[] {
@@ -138,6 +173,87 @@ export function extractQuotas(result: unknown): FreeTierQuota[] {
 
 export function extractFreeTierOnlyStatuses(result: unknown): FreeTierOnlyStatus[] {
   return extractFreeTierField<FreeTierOnlyStatus>(result, "freeTierOnlyStatuses");
+}
+
+/**
+ * Query free-tier quotas the same way as the console Web:
+ * `queryFreeTierQuotaAsyn` + taskId poll, optionally with auto-stop status inline.
+ */
+export async function queryFreeTierQuotaAsyn(
+  client: Client,
+  options: QueryFreeTierQuotaAsynOptions,
+): Promise<FreeTierQuota[]> {
+  const returnUnissuedModels = options.returnUnissuedModels ?? false;
+  const needFreeTierOnlyStatus = options.needFreeTierOnlyStatus ?? false;
+  const needOverviewInfo = options.needOverviewInfo ?? false;
+
+  const raw = await pollConsoleUntilDone(
+    client,
+    FREE_TIER_QUOTA_ASYN_API,
+    (taskId) => ({
+      queryFreeTierQuotaRequest: taskId
+        ? { taskId, returnUnissuedModels }
+        : {
+            ...(options.models ? { models: options.models } : {}),
+            ...(options.modelType ? { modelType: options.modelType } : {}),
+            needOverviewInfo,
+            needFreeTierOnlyStatus,
+            returnUnissuedModels,
+          },
+    }),
+    FREE_TIER_ASYN_MAX_POLLS,
+  );
+
+  if (!raw) {
+    throw new BailianError("Timed out waiting for free-tier quota query.", ExitCode.TIMEOUT);
+  }
+
+  return extractQuotas(raw);
+}
+
+/**
+ * Fetch issued free-tier quotas across the five Web model-type tabs in parallel.
+ * Dedupes by model and builds typeMap / stopMap from the Asyn payload.
+ */
+export async function fetchFreeTierQuotasByModelTypes(
+  client: Client,
+  options?: {
+    needFreeTierOnlyStatus?: boolean;
+    returnUnissuedModels?: boolean;
+  },
+): Promise<FreeTierQuotaBundle> {
+  const needFreeTierOnlyStatus = options?.needFreeTierOnlyStatus ?? true;
+  const returnUnissuedModels = options?.returnUnissuedModels ?? false;
+
+  const groups = await Promise.all(
+    FREE_TIER_MODEL_TYPES.map(async (modelType) => ({
+      modelType,
+      quotas: await queryFreeTierQuotaAsyn(client, {
+        modelType,
+        needFreeTierOnlyStatus,
+        returnUnissuedModels,
+      }),
+    })),
+  );
+
+  const quotas: FreeTierQuota[] = [];
+  const typeMap = new Map<string, string>();
+  const stopMap = new Map<string, boolean>();
+  const seen = new Set<string>();
+
+  for (const group of groups) {
+    for (const quota of group.quotas) {
+      if (seen.has(quota.model)) continue;
+      seen.add(quota.model);
+      quotas.push(quota);
+      typeMap.set(quota.model, group.modelType);
+      if (typeof quota.freeTierOnly === "boolean") {
+        stopMap.set(quota.model, quota.freeTierOnly);
+      }
+    }
+  }
+
+  return { quotas, typeMap, stopMap };
 }
 
 /** Remaining percentage for a quota row, or null when it is unavailable/expired. */
@@ -260,7 +376,6 @@ export interface ListStatisticResponse {
 // Polling primitives live in the shared telemetry module; re-exported here so
 // existing usage/* imports keep working.
 export { pollConsoleUntilDone, pollTelemetryApi } from "../shared/telemetry.ts";
-import { pollConsoleUntilDone } from "../shared/telemetry.ts";
 
 /** Free-tier batch activate/deactivate wrap the payload in `requestKey` and echo `taskId`. */
 export async function pollFreeTierBatch(
