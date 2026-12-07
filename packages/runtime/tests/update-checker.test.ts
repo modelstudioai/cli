@@ -86,13 +86,14 @@ test("hosted update instructions use the prefix while skill execution uses the b
       binName: "bl",
       commandPrefix: "aliyun bl",
     }),
-  ).toBe(true);
+  ).toBe("updated");
   expect(JSON.stringify(output.info.mock.calls)).toContain("Run aliyun bl --version");
   expect(JSON.stringify(output.warning.mock.calls)).toContain(
     "Run aliyun bl skill update --all manually.",
   );
   expect(childProcessMocks.execSync).toHaveBeenCalledWith("bl skill update --all", {
     stdio: "pipe",
+    timeout: 30_000,
   });
 });
 
@@ -204,13 +205,13 @@ test("shouldAutoUpdate only targets stable releases with a significant gap", () 
   expect(shouldAutoUpdate("2.0.0", "1.4.2")).toBe(true);
   expect(shouldAutoUpdate("1.9.4", "2.0.0")).toBe(false);
   expect(shouldAutoUpdate("2.0.0", "1.9.4")).toBe(true);
-  // Minor gap greater than 2 installs. A gap of exactly 2 only notifies.
+  // Minor gap greater than 3 installs. A gap of 3 only notifies.
   expect(shouldAutoUpdate("1.8.0", "1.4.2")).toBe(true);
-  expect(shouldAutoUpdate("1.7.0", "1.4.2")).toBe(true);
+  expect(shouldAutoUpdate("1.7.0", "1.4.2")).toBe(false);
   expect(shouldAutoUpdate("1.6.2", "1.4.2")).toBe(false);
   expect(shouldAutoUpdate("1.5.0", "1.4.2")).toBe(false);
-  // Patch gap is compared only when major and minor are equal.
-  expect(shouldAutoUpdate("1.4.8", "1.4.2")).toBe(true);
+  // Patch-only gaps notify and are not installed silently.
+  expect(shouldAutoUpdate("1.4.8", "1.4.2")).toBe(false);
   expect(shouldAutoUpdate("1.4.7", "1.4.2")).toBe(false);
   expect(shouldAutoUpdate("1.1.6", "1.0.0")).toBe(false);
   // Pre-release target is NEVER auto-installed, even on a major bump.
@@ -232,6 +233,7 @@ test("canSilentlyInstall stays on for an interactive terminal and off for agents
 function expectSkillUpdateNotInit(): void {
   expect(childProcessMocks.execSync).toHaveBeenCalledWith("bl skill update --all", {
     stdio: "pipe",
+    timeout: 30_000,
   });
   expect(
     childProcessMocks.execSync.mock.calls.some((call) => String(call[0]).includes("skill init")),
@@ -245,7 +247,7 @@ test("binary auto-update refreshes installed skills and does not run skill init"
     binName: "bl",
   });
 
-  expect(updated).toBe(true);
+  expect(updated).toBe("updated");
   expect(binaryUpdateMocks.performBinaryUpdate).toHaveBeenCalledWith("2.0.0");
   expectSkillUpdateNotInit();
 });
@@ -260,7 +262,7 @@ test("npm auto-update refreshes installed skills and does not run skill init", a
     binName: "bl",
   });
 
-  expect(updated).toBe(true);
+  expect(updated).toBe("updated");
   expect(npmUpdateMocks.performNpmPackageUpdate).toHaveBeenCalledWith(
     expect.objectContaining({
       npmPackage: "bailian-cli",
@@ -290,11 +292,12 @@ test("auto-update uses the injected output and captures subprocess streams", asy
         output,
         binName: "bl",
       }),
-    ).toBe(true);
+    ).toBe("updated");
     expect(stderr).toBe("");
     expect(direct).not.toHaveBeenCalled();
     expect(childProcessMocks.execSync).toHaveBeenCalledWith("bl skill update --all", {
       stdio: "pipe",
+      timeout: 30_000,
     });
   } finally {
     direct.mockRestore();
@@ -318,9 +321,10 @@ test.each([false, true])(
         output,
         binName: "kscli",
       }),
-    ).toBe(true);
+    ).toBe("updated");
     expect(childProcessMocks.execSync).toHaveBeenCalledWith("bl skill update --all", {
       stdio: "pipe",
+      timeout: 30_000,
     });
     expect(childProcessMocks.execSync).not.toHaveBeenCalledWith(
       "kscli skill update --all",
@@ -359,7 +363,7 @@ test.each(["skipped", "failed", "rolled-back"] as const)(
         output,
         binName: "bl",
       }),
-    ).toBe(false);
+    ).toBe(status === "skipped" ? "skipped" : "reported");
     expect(childProcessMocks.execSync).not.toHaveBeenCalled();
     if (status === "skipped") expect(output.warning).not.toHaveBeenCalled();
     else {
@@ -389,25 +393,25 @@ test("a scheduled npm auto-update reports success without syncing skills", async
       output,
       binName: "bl",
     }),
-  ).toBe(true);
+  ).toBe("updated");
   expect(childProcessMocks.execSync).not.toHaveBeenCalled();
   expect(output.warning).not.toHaveBeenCalled();
 });
 
-test("the same failed silent target stays quiet until the block expires", async () => {
+test("a failed silent target is not installed again, and the manual notice remains", async () => {
   writeFileSync(
     join(configDir, "update-state.json"),
     JSON.stringify({
       lastChecked: Date.now(),
-      latestVersion: "2.6.1",
+      latestVersion: "2.0.0",
       autoInstallBlockedUntil: Date.now() + 60_000,
-      autoInstallBlockedTarget: "2.6.1",
+      autoInstallBlockedTarget: "2.0.0",
     }),
   );
   const network = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("offline"));
   try {
-    await checkForUpdate("2.3.0");
-    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
+    await checkForUpdate("1.0.0");
+    expect(getPendingUpdatePlan()).toEqual({ action: "notify", version: "2.0.0" });
     expect(network).not.toHaveBeenCalled();
   } finally {
     network.mockRestore();
@@ -419,7 +423,7 @@ test("cached newer versions install when the gap qualifies, and a newer local bu
     join(configDir, "update-state.json"),
     JSON.stringify({
       lastChecked: Date.now(),
-      latestVersion: "2.6.1",
+      latestVersion: "2.8.0",
     }),
   );
   const network = vi
@@ -430,14 +434,29 @@ test("cached newer versions install when the gap qualifies, and a newer local bu
     expect(getPendingUpdateNotification()).toBeNull();
     expect(getPendingUpdatePlan()).toEqual({
       action: "install",
-      version: "2.6.1",
+      version: "2.8.0",
       reason: "minor",
     });
-    await checkForUpdate("2.6.1");
+    await checkForUpdate("2.8.0");
     expect(getPendingUpdateNotification()).toBeNull();
     expect(getPendingUpdatePlan()).toEqual({ action: "none" });
-    await checkForUpdate("2.7.0");
+    await checkForUpdate("2.9.0");
     expect(getPendingUpdateNotification()).toBeNull();
+    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
+    expect(network).not.toHaveBeenCalled();
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("an unmigrated state file applies to the product reading it", async () => {
+  writeFileSync(
+    join(configDir, "update-state.json"),
+    JSON.stringify({ lastChecked: Date.now(), latestVersion: "1.2.3" }),
+  );
+  const network = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("offline"));
+  try {
+    await checkForUpdate("1.2.3", "fixture", "fixture");
     expect(getPendingUpdatePlan()).toEqual({ action: "none" });
     expect(network).not.toHaveBeenCalled();
   } finally {
@@ -459,6 +478,9 @@ test("a pin equal to the installed version suppresses a silent install", async (
     await checkForUpdate("2.3.0");
     expect(getPendingUpdatePlan()).toEqual({ action: "none" });
     expect(network).not.toHaveBeenCalled();
+    writePinnedVersion("1.0.0");
+    await checkForUpdate("2.3.0");
+    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
   } finally {
     network.mockRestore();
   }

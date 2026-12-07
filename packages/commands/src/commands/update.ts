@@ -325,11 +325,11 @@ export default defineCommand({
       return;
     }
 
-    let targetVersion: string | null;
+    let targetVersion: string;
     if (pinnedVersion) targetVersion = pinnedVersion;
     else {
       const resolved = await resolveStableInstallTarget(5000, npmPackage);
-      if (resolved.status === "none" || resolved.status === "unavailable")
+      if (resolved.status !== "stable")
         throw new BailianError(
           ctx.localize(
             resolved.status === "none"
@@ -337,11 +337,16 @@ export default defineCommand({
                   "en-US": "No stable release is published. A pre-release was not installed.",
                   "zh-CN": "没有已发布的正式版。未安装预发布版本。",
                 }
-              : {
-                  "en-US":
-                    "The latest tag is a pre-release, and the stable release list could not be read. Nothing was installed.",
-                  "zh-CN": "latest 标签是预发布版本，且正式版列表没有读到。未安装任何版本。",
-                },
+              : resolved.status === "unavailable"
+                ? {
+                    "en-US":
+                      "The latest tag is a pre-release, and the stable release list could not be read. Nothing was installed.",
+                    "zh-CN": "latest 标签是预发布版本，且正式版列表没有读到。未安装任何版本。",
+                  }
+                : {
+                    "en-US": "Could not read the latest release. Nothing was installed.",
+                    "zh-CN": "没有读到最新版本。未安装任何版本。",
+                  },
           ),
           ExitCode.GENERAL,
           ctx.localize({
@@ -349,19 +354,13 @@ export default defineCommand({
             "zh-CN": "请传入 --to <version> 安装指定版本，或稍后重试。",
           }),
         );
-      targetVersion = resolved.status === "stable" ? resolved.version : null;
+      targetVersion = resolved.version;
     }
-    if (targetVersion && targetVersion === currentVersion) {
+    if (targetVersion === currentVersion) {
       finishUpToDate(targetVersion);
       return;
     }
-    if (targetVersion && !pinnedVersion)
-      info(`Latest version: ${targetVersion}`, `最新版本：${targetVersion}`);
-    if (!targetVersion)
-      info(
-        "Could not resolve a stable release. Installing the latest tag.",
-        "未能确定正式版。将安装 latest 标签。",
-      );
+    if (!pinnedVersion) info(`Latest version: ${targetVersion}`, `最新版本：${targetVersion}`);
     ctx.output.progress({
       "en-US": `Updating ${npmPackage} via npm...`,
       "zh-CN": `正在通过 npm 更新 ${npmPackage}...`,
@@ -396,7 +395,9 @@ export default defineCommand({
       );
       return;
     }
-    const manual = `npm install -g ${npmPackage}@${targetVersion ?? "latest"} --registry=${NPM_REGISTRY}`;
+    const manualVersion =
+      outcome.reason === "restore-failed" && outcome.version ? outcome.version : targetVersion;
+    const manual = `npm install -g ${npmPackage}@${manualVersion} --registry=${NPM_REGISTRY}`;
     if (
       outcome.currentEntryUnchanged &&
       (outcome.status === "updated" || outcome.status === "scheduled")
@@ -406,7 +407,11 @@ export default defineCommand({
         "全局包已更新。当前这条命令来自另一份安装，没有被替换。",
       );
     }
-    if (outcome.version && (outcome.status === "updated" || outcome.status === "scheduled"))
+    if (
+      outcome.version &&
+      !outcome.currentEntryUnchanged &&
+      (outcome.status === "updated" || outcome.status === "scheduled")
+    )
       recordInstalledVersion(outcome.version, npmPackage);
     if (outcome.status === "updated") {
       const skillUpdate = updateAgentSkill(ctx.output, skillCommandPrefix);
@@ -467,11 +472,15 @@ export default defineCommand({
       ctx.localize(
         outcome.reason === "restore-failed"
           ? {
-              "en-US":
-                "Update failed and the previous version was not restored. The backup record was kept.",
-              "zh-CN": "更新失败，且没有恢复到升级前版本。备份记录已保留。",
+              "en-US": `Update failed and ${outcome.version ?? "the previous version"} was not restored. Only the previous version number was recorded, so recovery still needs that release from the registry.`,
+              "zh-CN": `更新失败，且没有恢复到 ${outcome.version ?? "升级前版本"}。本地只记下了版本号，恢复仍要该版本还在仓库里。`,
             }
-          : { "en-US": "Automatic update failed.", "zh-CN": "自动更新失败。" },
+          : outcome.reason === "lock-unavailable"
+            ? {
+                "en-US": "Could not lock the npm install, so nothing was changed.",
+                "zh-CN": "没能锁住这次 npm 安装，因此没有改动。",
+              }
+            : { "en-US": "Automatic update failed.", "zh-CN": "自动更新失败。" },
       ),
       ExitCode.GENERAL,
       ctx.localize({

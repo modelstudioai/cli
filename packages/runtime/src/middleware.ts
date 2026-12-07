@@ -432,9 +432,9 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
   if (plan.action === "none" || isUpdateCommand) return;
   const silentAllowed =
     canSilentlyInstall(process.env, process.stdout.isTTY === true) &&
-    readPinnedVersion(ctx.identity.npmPackage) !== ctx.identity.version;
+    readPinnedVersion(ctx.identity.npmPackage) === null;
   if (plan.action === "install" && silentAllowed) {
-    await performAutoUpdate(
+    const result = await performAutoUpdate(
       ctx.identity.version,
       plan.version,
       ctx.identity.npmPackage,
@@ -445,7 +445,7 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
         ...(ctx.identity.commandInvocation ? { commandPrefix: formatCommand(ctx.identity) } : {}),
       },
     );
-    return;
+    if (result !== "skipped") return;
   }
   ctx.output.warning({
     code: "UPDATE_AVAILABLE",

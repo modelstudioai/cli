@@ -48,6 +48,8 @@ export interface NpmPackageUpdateRequest {
   mode: "explicit" | "automatic";
   /** Written after a committed install, before the lock is released. Null clears a previous pin. */
   pin?: string | null;
+  /** Called only after the preflight checks have decided to run npm. */
+  onBeforeInstall?: () => void;
   run?: SpawnRunner;
   acquireLock?: (request: {
     lockFile: string;
@@ -231,6 +233,7 @@ function runInstall(run: SpawnRunner, npmPath: string, spec: string): SpawnResul
   return run({
     command: npmPath,
     args: ["install", "-g", spec, `--registry=${NPM_REGISTRY}`],
+    timeoutMs: NPM_TIMEOUT_MS,
   });
 }
 
@@ -337,14 +340,27 @@ function acquireWindowsLock(request: {
   const mutexName = `Local\\BailianNpmUpdate${createHash("sha256").update(request.lockFile).digest("hex").slice(0, 16)}`;
   const script = [
     "$mutex = New-Object System.Threading.Mutex($false, $env:BAILIAN_NPM_LOCK_NAME)",
-    "if ($env:BAILIAN_NPM_LOCK_MODE -eq 'try') {",
-    "  if (-not $mutex.WaitOne(0)) { Write-Output 'BUSY'; exit 0 }",
-    "} else {",
-    "  [void]$mutex.WaitOne()",
+    "$acquired = $false",
+    "try {",
+    "  if ($env:BAILIAN_NPM_LOCK_MODE -eq 'try') {",
+    "    try { $acquired = $mutex.WaitOne(0) }",
+    "    catch [System.Threading.AbandonedMutexException] { $acquired = $true }",
+    "  } else {",
+    "    try { [void]$mutex.WaitOne() }",
+    "    catch [System.Threading.AbandonedMutexException] { }",
+    "    $acquired = $true",
+    "  }",
+    "} catch {",
+    "  Write-Output 'UNAVAILABLE'",
+    "  exit 1",
     "}",
+    "if (-not $acquired) { Write-Output 'BUSY'; exit 0 }",
     "Write-Output 'LOCKED 0'",
-    "while (Get-Process -Id ([int]$env:BAILIAN_NPM_LOCK_PARENT) -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 1 }",
-    "$mutex.ReleaseMutex()",
+    "try {",
+    "  while (Get-Process -Id ([int]$env:BAILIAN_NPM_LOCK_PARENT) -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 1 }",
+    "} finally {",
+    "  try { $mutex.ReleaseMutex() } catch { }",
+    "}",
   ].join("\n");
   return new Promise((resolve) => {
     let settled = false;
@@ -385,15 +401,16 @@ interface EntryProbe {
   /** Exit code was 0. */
   ok: boolean;
   version: string | null;
+  /** The executable exists, but the process produced no exit code. */
+  stalled: boolean;
 }
 
-const probeNotStarted: EntryProbe = { ran: false, ok: false, version: null };
+const probeNotStarted: EntryProbe = { ran: false, ok: false, version: null, stalled: false };
 
 function probeEntry(run: SpawnRunner, executable: string): EntryProbe {
   try {
-    if (!lstatSync(executable).isFile() && !lstatSync(executable).isSymbolicLink()) {
-      return probeNotStarted;
-    }
+    const stats = lstatSync(executable);
+    if (!stats.isFile() && !stats.isSymbolicLink()) return probeNotStarted;
   } catch {
     return probeNotStarted;
   }
@@ -403,8 +420,15 @@ function probeEntry(run: SpawnRunner, executable: string): EntryProbe {
     env: { ...process.env, NO_UPDATE_NOTIFIER: "1" },
     timeoutMs: ENTRY_TIMEOUT_MS,
   });
-  if (result.status === null) return probeNotStarted;
-  return { ran: true, ok: result.status === 0, version: versionToken(result.stdout) };
+  if (result.status === null) {
+    return { ran: false, ok: false, version: null, stalled: true };
+  }
+  return {
+    ran: true,
+    ok: result.status === 0,
+    version: versionToken(result.stdout),
+    stalled: false,
+  };
 }
 
 function entryReports(probe: EntryProbe, version: string | null): boolean {
@@ -412,9 +436,11 @@ function entryReports(probe: EntryProbe, version: string | null): boolean {
 }
 
 /**
- * One global npm install for this package, guarded by an flock held until the
- * process exits. A failed install is restored with the same npm binary.
- * The package directory is never deleted or copied back.
+ * One global npm install for this package, guarded by a lock held for the
+ * install. A failed install is restored with the same npm binary.
+ * The package directory is never deleted or copied back. `rememberBackup`
+ * stores only the previous version string, so an offline restore still needs
+ * that version to be available from the registry.
  */
 export async function performNpmPackageUpdate(
   request: NpmPackageUpdateRequest,
@@ -433,13 +459,27 @@ export async function performNpmPackageUpdate(
       ? { status: "locked", diagnostics: resolved.diagnostics }
       : { status: "locked", reason: "busy", diagnostics: resolved.diagnostics };
   }
-  if (lock === "unavailable" && request.mode === "automatic") {
-    return { status: "skipped", reason: "lock-unavailable", diagnostics: resolved.diagnostics };
+  if (lock === "unavailable") {
+    return request.mode === "automatic"
+      ? { status: "skipped", reason: "lock-unavailable", diagnostics: resolved.diagnostics }
+      : { status: "failed", reason: "lock-unavailable", diagnostics: resolved.diagnostics };
   }
-  const held = lock === "unavailable" ? null : lock;
   try {
     const packageDir = resolved.root ? packageDirectory(resolved.root, request.npmPackage) : null;
     const previousVersion = packageDir ? readInstalledVersion(packageDir) : null;
+    const runningOutside = Boolean(
+      resolved.root &&
+      request.runningEntry &&
+      entryOutsideInstall(resolved.root, resolved.prefix, request.runningEntry),
+    );
+    if (request.mode === "automatic" && runningOutside) {
+      return {
+        status: "skipped",
+        reason: "different-install",
+        diagnostics: resolved.diagnostics,
+        currentEntryUnchanged: true,
+      };
+    }
     if (request.mode === "automatic" && !previousVersion) {
       return { status: "skipped", reason: "no-baseline", diagnostics: resolved.diagnostics };
     }
@@ -456,11 +496,21 @@ export async function performNpmPackageUpdate(
         diagnostics: resolved.diagnostics,
       };
     }
+    if (request.mode === "automatic" && pinned !== null) {
+      return { status: "skipped", reason: "pinned", diagnostics: resolved.diagnostics };
+    }
     if (
       request.mode === "automatic" &&
-      (pinned === request.currentVersion || (pinned !== null && pinned === previousVersion))
+      previousVersion !== null &&
+      request.targetVersion !== null &&
+      previousVersion === request.targetVersion
     ) {
-      return { status: "skipped", reason: "pinned", diagnostics: resolved.diagnostics };
+      return {
+        status: "skipped",
+        reason: "current",
+        version: previousVersion,
+        diagnostics: resolved.diagnostics,
+      };
     }
     if (request.mode === "explicit" && request.pin === null && diskAhead) {
       return {
@@ -472,12 +522,16 @@ export async function performNpmPackageUpdate(
     }
     if (previousVersion) rememberBackup(request.npmPackage, previousVersion);
     const committed = (result: NpmPackageUpdateResult): NpmPackageUpdateResult => {
-      if (result.status === "updated" || result.status === "scheduled") {
+      if (
+        (result.status === "updated" || result.status === "scheduled") &&
+        !result.currentEntryUnchanged
+      ) {
         commitRequestedPin(request.pin, request.npmPackage);
       }
       return result;
     };
 
+    request.onBeforeInstall?.();
     const spec = installSpec(request.npmPackage, request.targetVersion);
     const installed = runInstall(run, resolved.npmPath, spec);
     const installedVersion = packageDir ? readInstalledVersion(packageDir) : null;
@@ -504,11 +558,11 @@ export async function performNpmPackageUpdate(
         currentEntryUnchanged,
       });
     }
-    if (installed.status === 0 && targetMatched && !probe.ran) {
+    if (installed.status === 0 && targetMatched && platform === "win32" && probe.stalled) {
       return committed({
-        status: platform === "win32" ? "scheduled" : "updated",
+        status: "scheduled",
         version: installedVersion ?? undefined,
-        reason: platform === "win32" ? "entry-locked" : "entry-not-run",
+        reason: "entry-locked",
         diagnostics,
         currentEntryUnchanged,
       });
@@ -568,6 +622,7 @@ export async function performNpmPackageUpdate(
           : {
               status: "failed",
               reason: "restore-failed",
+              version: previousVersion,
               diagnostics: [diagnostics, restored.stderr].filter(Boolean).join("\n"),
               currentEntryUnchanged,
             },
@@ -580,6 +635,6 @@ export async function performNpmPackageUpdate(
       currentEntryUnchanged,
     });
   } finally {
-    held?.release();
+    lock.release();
   }
 }

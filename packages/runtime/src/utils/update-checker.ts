@@ -125,28 +125,24 @@ export function isNewerVersion(a: string, b: string): boolean {
   return compareVersion(a, b) > 0;
 }
 
-export type SilentUpdateReason = "major" | "minor" | "patch";
+export type SilentUpdateReason = "major" | "minor";
 
 /**
- * Unattended upgrade when the target is a stable release and any of these hold:
- * the major version increased, the minor gap is greater than 2, or the patch
- * gap is greater than 5 within the same major and minor.
+ * Unattended upgrade when the target is a stable release and `isMajorUpgrade`
+ * is true: a major bump, or a minor gap greater than 3. Patch-only gaps notify.
  * A pre-release target is never installed silently.
  */
 export function silentUpdateReason(latest: string, current: string): SilentUpdateReason | null {
-  if (isPrerelease(latest) || !isNewerVersion(latest, current)) return null;
-  const [latestMajor, latestMinor, latestPatch] = parseVersion(latest);
-  const [currentMajor, currentMinor, currentPatch] = parseVersion(current);
-  if (latestMajor > currentMajor) return "major";
-  if (latestMajor === currentMajor && latestMinor - currentMinor > 2) return "minor";
   if (
-    latestMajor === currentMajor &&
-    latestMinor === currentMinor &&
-    latestPatch - currentPatch > 5
+    isPrerelease(latest) ||
+    !isNewerVersion(latest, current) ||
+    !isMajorUpgrade(latest, current)
   ) {
-    return "patch";
+    return null;
   }
-  return null;
+  const [latestMajor] = parseVersion(latest);
+  const [currentMajor] = parseVersion(current);
+  return latestMajor > currentMajor ? "major" : "minor";
 }
 
 /** Policy gate for unattended auto-update. See `silentUpdateReason`. */
@@ -221,7 +217,10 @@ function readPackageState(npmPackage: string): PackageUpdateState | null {
   if (!file) return null;
   const scoped = file.packages?.[npmPackage];
   if (scoped) return scoped;
-  if (npmPackage === NPM_PACKAGE) return legacyPackageState(file);
+  // An unmigrated file has no package map, so it belongs to whichever product
+  // is reading it. Once `packages` exists, leftover top-level fields stay with
+  // bailian-cli and do not apply to other products.
+  if (!file.packages || npmPackage === NPM_PACKAGE) return legacyPackageState(file);
   return null;
 }
 
@@ -307,10 +306,10 @@ function planFor(
   state: PackageUpdateState | null,
   now: number,
 ): UpdatePlan {
-  if (state?.pinnedVersion && state.pinnedVersion === current) return { action: "none" };
+  if (state?.pinnedVersion) return { action: "none" };
   const reason = silentUpdateReason(latest, current);
   if (reason) {
-    if (installBlocked(state, latest, now)) return { action: "none" };
+    if (installBlocked(state, latest, now)) return { action: "notify", version: latest };
     return { action: "install", version: latest, reason };
   }
   if (isNewerVersion(latest, current)) return { action: "notify", version: latest };
@@ -343,9 +342,9 @@ export type StableInstallTarget =
   | { status: "none" };
 
 /**
- * Explicit install target. A confirmed stable version is installed as that
- * version. A failed `latest` lookup falls back to `@latest`. A confirmed
- * pre-release `latest` is not installed when the stable list cannot be read.
+ * Explicit install target. Only a confirmed stable version is installed.
+ * A failed `latest` lookup, a pre-release `latest`, or an unreadable stable
+ * list leaves the installation unchanged.
  */
 export async function resolveStableInstallTarget(
   timeoutMs: number = FETCH_TIMEOUT_MS,
@@ -428,7 +427,7 @@ async function syncAgentSkillsAfterUpdate(output: UpdateOutput, invocation: stri
   try {
     output.info({ "en-US": "Syncing agent skills...", "zh-CN": "正在同步 Agent 技能……" });
     const { execSync } = await import("child_process");
-    execSync("bl skill update --all", { stdio: "pipe" });
+    execSync("bl skill update --all", { stdio: "pipe", timeout: 30_000 });
     output.info({ "en-US": "Agent skills updated.", "zh-CN": "Agent 技能已更新。" });
   } catch (error) {
     output.warning({
@@ -446,6 +445,19 @@ function finishAutoInstall(version: string, npmPackage: string): void {
   publishPlan({ action: "none" });
 }
 
+export type AutoUpdateResult = "updated" | "skipped" | "reported";
+
+function announceAutoUpdate(
+  output: UpdateOutput,
+  currentVersion: string,
+  latestVersion: string,
+): void {
+  output.info({
+    "en-US": `Auto-updating: ${currentVersion} → ${latestVersion}`,
+    "zh-CN": `正在自动更新：${currentVersion} → ${latestVersion}`,
+  });
+}
+
 /** Updating is independent of presentation; subprocess output never inherits CLI channels. */
 export async function performAutoUpdate(
   currentVersion: string,
@@ -453,16 +465,12 @@ export async function performAutoUpdate(
   npmPackage: string = NPM_PACKAGE,
   clientName: string = NPM_PACKAGE,
   options: { output: UpdateOutput; binName: string; commandPrefix?: string },
-): Promise<boolean> {
+): Promise<AutoUpdateResult> {
   const { output, binName, commandPrefix } = options;
   const invocation = commandPrefix ?? binName;
   const method = getUpdateInstallMethod({ clientName, npmPackage });
-  if (method === "brew" || method === "winget") return false;
-  if (compareVersion(currentVersion, latestVersion) > 0) return false;
-  output.info({
-    "en-US": `Auto-updating: ${currentVersion} → ${latestVersion}`,
-    "zh-CN": `正在自动更新：${currentVersion} → ${latestVersion}`,
-  });
+  if (method === "brew" || method === "winget") return "skipped";
+  if (compareVersion(currentVersion, latestVersion) > 0) return "reported";
   const manual =
     method === "binary"
       ? process.platform === "win32"
@@ -472,6 +480,7 @@ export async function performAutoUpdate(
   try {
     let installedVersion: string | null = null;
     if (method === "binary") {
+      announceAutoUpdate(output, currentVersion, latestVersion);
       const { performBinaryUpdate } = await import("./binary-update.ts");
       installedVersion = await performBinaryUpdate(latestVersion);
     } else {
@@ -483,24 +492,19 @@ export async function performAutoUpdate(
         currentVersion,
         mode: "automatic",
         runningEntry: process.argv[1],
+        onBeforeInstall: () => announceAutoUpdate(output, currentVersion, latestVersion),
       });
+      if (outcome.status === "locked") return "skipped";
+      if (outcome.status === "skipped") {
+        if (outcome.reason !== "pinned") blockAutoInstall(latestVersion, npmPackage);
+        return outcome.reason === "pinned" ? "reported" : "skipped";
+      }
       if (
         outcome.currentEntryUnchanged &&
         (outcome.status === "updated" || outcome.status === "scheduled")
       ) {
-        output.info({
-          "en-US":
-            "The npm package was updated. The command you are running is a different installation and was left unchanged.",
-          "zh-CN": "npm 全局包已更新。当前正在运行的命令属于另一份安装，没有被替换。",
-        });
-      }
-      if (outcome.status === "locked" || outcome.status === "skipped") {
-        output.debug?.({
-          "en-US":
-            "Skipped auto-update because another update is in progress or this install cannot be restored.",
-          "zh-CN": "已有更新正在进行，或这次安装无法回退，已跳过自动更新。",
-        });
-        return false;
+        blockAutoInstall(latestVersion, npmPackage);
+        return "skipped";
       }
       if (outcome.status === "scheduled") {
         output.info({
@@ -508,7 +512,7 @@ export async function performAutoUpdate(
           "zh-CN": `更新已写入：${currentVersion} → ${outcome.version ?? latestVersion}。请新开终端运行 ${formatCommand(invocation, "--version")} 确认。`,
         });
         finishAutoInstall(outcome.version ?? latestVersion, npmPackage);
-        return true;
+        return "updated";
       }
       if (outcome.status === "rolled-back") {
         blockAutoInstall(latestVersion, npmPackage);
@@ -519,7 +523,7 @@ export async function performAutoUpdate(
             "zh-CN": `自动更新已恢复到 ${outcome.version ?? currentVersion}。请手动运行：${manual}`,
           },
         });
-        return false;
+        return "reported";
       }
       if (outcome.status !== "updated" || !outcome.version) {
         blockAutoInstall(latestVersion, npmPackage);
@@ -530,7 +534,7 @@ export async function performAutoUpdate(
             "zh-CN": `自动更新未切换版本${outcome.reason ? `：${outcome.reason}` : ""}。请手动运行：${manual}`,
           },
         });
-        return false;
+        return "reported";
       }
       installedVersion = outcome.version;
     }
@@ -540,7 +544,7 @@ export async function performAutoUpdate(
       "zh-CN": `更新完成：${currentVersion} → ${installedVersion ?? latestVersion}。运行 ${formatCommand(invocation, "--version")} 验证。`,
     });
     await syncAgentSkillsAfterUpdate(output, commandPrefix ?? "bl");
-    return true;
+    return "updated";
   } catch (error) {
     blockAutoInstall(latestVersion, npmPackage);
     const retry =
@@ -554,7 +558,7 @@ export async function performAutoUpdate(
         "zh-CN": `自动更新失败：${errorMessage(error)}。请手动运行：${retry}`,
       },
     });
-    return false;
+    return "reported";
   }
 }
 

@@ -125,6 +125,15 @@ test("a pin equal to the running version reports the update instead of installin
   expect(warning).toHaveBeenCalledWith(expect.objectContaining({ code: "UPDATE_AVAILABLE" }));
 });
 
+test("a skipped auto-update still reports that an update is available", async () => {
+  updateMocks.performAutoUpdate.mockResolvedValue("skipped");
+  const context = makeContext();
+  const warning = vi.spyOn(context.output, "warning").mockImplementation(() => {});
+  await versionCheckStage(context, async () => {});
+  expect(updateMocks.performAutoUpdate).toHaveBeenCalledOnce();
+  expect(warning).toHaveBeenCalledWith(expect.objectContaining({ code: "UPDATE_AVAILABLE" }));
+});
+
 test("non-interactive sessions report the update instead of installing it", async () => {
   updateMocks.canSilentlyInstall.mockReturnValue(false);
   const context = makeContext();

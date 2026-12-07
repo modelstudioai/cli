@@ -307,7 +307,7 @@ test("npm failure stays non-zero and does not sync skills", async () => {
   expect(savedPackageState().autoInstallBlockedTarget).toBe("1.15.0");
 });
 
-test("a rolled-back explicit update keeps the same target quiet for silent installs", async () => {
+test("a rolled-back explicit update does not silently install that target again", async () => {
   process.env.BAILIAN_INSTALL_METHOD = "npm";
   runtimeMocks.resolveStableInstallTarget.mockResolvedValueOnce({
     status: "stable",
@@ -328,7 +328,7 @@ test("a rolled-back explicit update keeps the same target quiet for silent insta
   const network = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("offline"));
   try {
     await checkForUpdate("1.0.0");
-    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
+    expect(getPendingUpdatePlan()).toEqual({ action: "notify", version: "2.0.0" });
     expect(network).not.toHaveBeenCalled();
   } finally {
     network.mockRestore();
@@ -388,7 +388,7 @@ test("a failed binary update suppresses the same silent target", async () => {
   expect(savedPackageState().autoInstallBlockedTarget).toBe("2.0.0");
 });
 
-test("an unresolved stable release installs @latest and clears a previous pin", async () => {
+test("an unreadable latest release installs nothing", async () => {
   process.env.BAILIAN_INSTALL_METHOD = "npm";
   runtimeMocks.resolveStableInstallTarget.mockResolvedValueOnce({ status: "unknown" });
   const context = withCommandOutput({
@@ -396,11 +396,10 @@ test("an unresolved stable release installs @latest and clears a previous pin", 
     flags: {},
     settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
   });
-  vi.spyOn(context.output, "result").mockImplementation(() => {});
-  await updateCommand.run(context as never);
-  expect(runtimeMocks.performNpmPackageUpdate).toHaveBeenCalledWith(
-    expect.objectContaining({ targetVersion: null, mode: "explicit", pin: null }),
-  );
+  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
+    message: expect.stringMatching(/Could not read the latest release|没有读到最新版本/),
+  });
+  expect(runtimeMocks.performNpmPackageUpdate).not.toHaveBeenCalled();
 });
 
 test("a confirmed absence of stable releases does not install a pre-release", async () => {
