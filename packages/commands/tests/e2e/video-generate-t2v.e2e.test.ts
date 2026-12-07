@@ -10,6 +10,7 @@ import {
   makeE2eOutputDir,
   parseStdoutJson,
   runCommandHelp,
+  runCommandInProcess,
   runCommandE2e,
 } from "./helpers.ts";
 import { VIDEO_ROUTES } from "./topic-routes.ts";
@@ -183,3 +184,77 @@ describe.skipIf(!isBailianE2EVideoEnabled() || !isDashScopeE2EReady())(
     }, 3_600_000);
   },
 );
+
+test.each([
+  { flags: [], model: "happywan", mode: "auto", media: undefined },
+  {
+    flags: [
+      "--image",
+      "https://example.test/first.png",
+      "--last-frame",
+      "https://example.test/last.png",
+    ],
+    model: "happywan",
+    mode: "auto",
+    media: [
+      { type: "first_frame", url: "https://example.test/first.png" },
+      { type: "last_frame", url: "https://example.test/last.png" },
+    ],
+  },
+  {
+    flags: ["--last-frame", "https://example.test/last.png"],
+    model: "happywan",
+    mode: "auto",
+    media: [{ type: "last_frame", url: "https://example.test/last.png" }],
+  },
+  { flags: ["--seed", "42"], model: "wan3.0-video", mode: undefined, media: undefined },
+  { flags: ["--prompt-extend", "false"], model: "wan3.0-video", mode: undefined, media: undefined },
+  {
+    flags: ["--file", "https://example.test/fixture.pdf"],
+    model: "wan3.0-video",
+    mode: undefined,
+    media: [{ type: "file", url: "https://example.test/fixture.pdf" }],
+  },
+  { flags: ["--model", "wan2.6-t2v"], model: "wan2.6-t2v", mode: undefined, media: undefined },
+])(
+  "video generate resolves the built-in model and request: $flags",
+  async ({ flags, model, mode, media }) => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(VIDEO_ROUTES, [
+      "video",
+      "generate",
+      "--prompt",
+      "Synthetic fixture",
+      "--dry-run",
+      "--output",
+      "json",
+      ...flags,
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const request = parseStdoutJson<{
+      request: {
+        model: string;
+        input: { media?: unknown };
+        parameters: { reference_task_type?: string };
+      };
+    }>(stdout).request;
+    expect(request.model).toBe(model);
+    expect(request.input.media).toEqual(media);
+    expect(request.parameters.reference_task_type).toBe(mode);
+  },
+);
+
+test("an explicit HappyWan rejects a legacy option rather than dropping it", async () => {
+  const { stderr, exitCode } = await runCommandInProcess(VIDEO_ROUTES, [
+    "video",
+    "generate",
+    "--prompt",
+    "Synthetic fixture",
+    "--model",
+    "happywan",
+    "--seed",
+    "42",
+    "--dry-run",
+  ]);
+  expect(exitCode).not.toBe(0);
+  expect(stderr).toMatch(/HappyWan.*--seed.*wan3\.0-video/u);
+});

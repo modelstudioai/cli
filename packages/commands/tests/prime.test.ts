@@ -210,6 +210,30 @@ describe("Prime video upload origins", () => {
     },
   );
 
+  test("uploads local media with the built-in HappyWan model and submits the same OSS URL", async () => {
+    await runVideo(
+      { prime: false, model: undefined, image: fixturePath },
+      { settingsWorkspaceId: "ws_test" },
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const [policyUrl] = fetchMock.mock.calls[0]!;
+    const [submitUrl, submitOptions] = fetchMock.mock.calls[2]!;
+    expect(policyUrl).toBe(workspaceOrigin + "/api/v1/uploads?action=getPolicy&model=happywan");
+    expect(submitUrl).toBe(
+      workspaceOrigin + "/api/v1/services/aigc/video-generation/video-synthesis",
+    );
+    expect(new Headers(submitOptions?.headers).get("X-DashScope-OssResourceResolve")).toBe(
+      "enable",
+    );
+    expect(new Headers(submitOptions?.headers).get("X-DashScope-Async")).toBe("enable");
+    const body = submitOptions?.body;
+    expect(typeof body === "string" ? JSON.parse(body) : undefined).toMatchObject({
+      model: "happywan",
+      input: { media: [{ type: "first_frame", url: "oss://temporary/sample.png" }] },
+      parameters: { reference_task_type: "auto" },
+    });
+  });
+
   test("uploads both local keyframes to the derived workspace", async () => {
     await runVideo({ image: fixturePath, lastFrame: fixturePath, workspaceId: "ws_test" });
     expectRequestOrigins({

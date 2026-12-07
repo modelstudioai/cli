@@ -40,10 +40,12 @@ import {
   type Localize,
 } from "../shared/aigc-mcp.ts";
 
+import { happyWanClient, isHappyWanVideoModel, resolveVideoModel } from "./model-defaults.ts";
+
 export default defineCommand({
   description: {
-    "en-US": "Generate a video from text or image (wan3.0-video / wan2.6-t2v / happyhorse-1.1-i2v)",
-    "zh-CN": "根据文本或图片生成视频（wan3.0-video / wan2.6-t2v / happyhorse-1.1-i2v）",
+    "en-US": "Generate a video from text or image (happywan / wan3.0-video / happyhorse-1.1-i2v)",
+    "zh-CN": "根据文本或图片生成视频（happywan / wan3.0-video / happyhorse-1.1-i2v）",
   },
   auth: "apiKey",
   usageArgs: "--prompt <text> [--image <url>] [flags]",
@@ -52,8 +54,8 @@ export default defineCommand({
       type: "string",
       valueHint: "<model>",
       description: {
-        "en-US": "Model ID (default: wan3.0-video)",
-        "zh-CN": "模型 ID（默认：wan3.0-video）",
+        "en-US": "Model ID (built-in default: happywan)",
+        "zh-CN": "模型 ID（内置默认：happywan）",
       },
     },
     prompt: {
@@ -193,6 +195,12 @@ export default defineCommand({
         '模型 "auto"（通过 --model auto 或将配置默认模型设为 "auto"）改走百炼官方 MCP，参数面更小；MCP 不支持的参数会直接报用法错误，而不回退 REST。',
     },
     {
+      "en-US":
+        "Without a model override, --file, --negative-prompt, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.",
+      "zh-CN":
+        "未指定模型时，--file、--negative-prompt、--prompt-extend 和 --seed 沿用 wan3.0-video。Token Plan 默认值保持不变。",
+    },
+    {
       "en-US": "Prime mode requires an explicit model.",
       "zh-CN": "Prime 模式必须显式指定模型。",
     },
@@ -282,7 +290,19 @@ export default defineCommand({
       return;
     }
 
-    const model = resolvedModel || "wan3.0-video";
+    const model = resolveVideoModel(
+      resolvedModel,
+      [
+        ...(flags.file ? ["--file"] : []),
+        ...(flags.negativePrompt ? ["--negative-prompt"] : []),
+        ...(flags.promptExtend != null ? ["--prompt-extend"] : []),
+        ...(flags.seed != null ? ["--seed"] : []),
+      ],
+      ctx.client.usesTokenPlanEndpoint(),
+    );
+    const happyWan = isHappyWanVideoModel(model);
+    const client =
+      happyWan && !flags.prime ? happyWanClient(ctx.client, settings.workspaceId) : ctx.client;
 
     const imageUrl = flags.image;
     const lastFrameUrl = flags.lastFrame as string | undefined;
@@ -302,18 +322,18 @@ export default defineCommand({
     // Auto-upload local image file for i2v
     let resolvedImageUrl: string | undefined;
     if (imageUrl) {
-      resolvedImageUrl = await ctx.client.resolveImageInput(imageUrl, model, uploadOptions);
+      resolvedImageUrl = await client.resolveImageInput(imageUrl, model, uploadOptions);
     }
     let resolvedLastFrameUrl: string | undefined;
     if (lastFrameUrl) {
-      resolvedLastFrameUrl = await ctx.client.resolveImageInput(lastFrameUrl, model, uploadOptions);
+      resolvedLastFrameUrl = await client.resolveImageInput(lastFrameUrl, model, uploadOptions);
     }
 
     // kf2v mode: both --image and --last-frame provided.
     const isKf2v = Boolean(resolvedImageUrl && resolvedLastFrameUrl);
-    // 万相 3.x（All-in-One）首尾帧走 media[]；旧 kf2v 仍走 image2video 平铺字段。
-    // 与 video/ref.ts 的 useReferenceAudio 保持同一判定：忽略大小写、覆盖 wan3.x 系列。
+    // Wan 3.x and HappyWan use media[] for keyframes; legacy kf2v uses flat fields.
     const isWan30 = /^wan3\./i.test(model);
+    const usesMediaKeyframes = isWan30 || happyWan;
 
     if (fileUrl && !isWan30) {
       throw new BailianError("--file is only supported by wan3.0-video.", ExitCode.USAGE);
@@ -321,13 +341,13 @@ export default defineCommand({
 
     let resolvedFileUrl: string | undefined;
     if (fileUrl) {
-      resolvedFileUrl = await ctx.client.uploadFile(fileUrl, model, uploadOptions);
+      resolvedFileUrl = await client.uploadFile(fileUrl, model, uploadOptions);
     }
 
     const watermark = resolveWatermark(flags.watermark, settings.watermark);
     const promptExtend = resolveBooleanFlag(flags.promptExtend, undefined, "prompt-extend");
 
-    const requestPath = isKf2v && !isWan30 ? image2videoPath() : videoGeneratePath();
+    const requestPath = isKf2v && !usesMediaKeyframes ? image2videoPath() : videoGeneratePath();
     const submitPath = flags.prime ? resolvePrimeEndpoint(ctx, requestPath) : requestPath;
 
     const body: DashScopeVideoRequest = {
@@ -342,7 +362,7 @@ export default defineCommand({
         ...(resolvedFileUrl
           ? { media: [{ type: "file" as const, url: resolvedFileUrl }] }
           : isKf2v
-            ? isWan30
+            ? usesMediaKeyframes
               ? {
                   media: [
                     { type: "first_frame" as const, url: resolvedImageUrl! },
@@ -354,9 +374,12 @@ export default defineCommand({
               ? /wan[x]?2\.[1-6]/i.test(model)
                 ? { img_url: resolvedImageUrl }
                 : { media: [{ type: "first_frame" as const, url: resolvedImageUrl }] }
-              : {}),
+              : happyWan && resolvedLastFrameUrl
+                ? { media: [{ type: "last_frame" as const, url: resolvedLastFrameUrl }] }
+                : {}),
       },
       parameters: {
+        ...(happyWan ? { reference_task_type: "auto" as const } : {}),
         resolution: flags.resolution || undefined,
         ratio: flags.ratio || undefined,
         duration: flags.duration || undefined,
@@ -383,7 +406,7 @@ export default defineCommand({
           ...body,
           input: {
             ...body.input,
-            ...(isWan30
+            ...(usesMediaKeyframes
               ? {
                   media: [
                     { type: "first_frame" as const, url: redactedFirst },
@@ -404,6 +427,14 @@ export default defineCommand({
               : { media: [{ type: "first_frame" as const, url: redactedUrl }] }),
           },
         };
+      } else if (happyWan && resolvedLastFrameUrl) {
+        previewBody = {
+          ...body,
+          input: {
+            ...body.input,
+            media: [{ type: "last_frame", url: redactDataUri(resolvedLastFrameUrl) }],
+          },
+        };
       }
       ctx.output.result(
         flags.prime ? { endpoint: submitPath, request: previewBody } : { request: previewBody },
@@ -418,7 +449,7 @@ export default defineCommand({
       concurrent,
       ctx.output,
       () =>
-        ctx.client.requestJson<DashScopeAsyncResponse>({
+        client.requestJson<DashScopeAsyncResponse>({
           path: submitPath,
           method: "POST",
           body,
@@ -443,8 +474,8 @@ export default defineCommand({
     const pollPromises = taskIds.map((taskId) => {
       const pollUrl = flags.prime
         ? resolvePrimeEndpoint(ctx, taskPath(taskId))
-        : ctx.client.url(taskPath(taskId));
-      return poll<DashScopeTaskResponse>(ctx.client, {
+        : client.url(taskPath(taskId));
+      return poll<DashScopeTaskResponse>(client, {
         output: ctx.output,
         url: pollUrl,
         intervalSec: pollInterval,

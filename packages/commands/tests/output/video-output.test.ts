@@ -124,6 +124,10 @@ async function invoke(
     identity: { binName: "bl", version: "test", clientName: "test", npmPackage: "test" },
     client: {
       requestJson,
+      usesTokenPlanEndpoint: () => false,
+      withDefaultBaseUrl() {
+        return this;
+      },
       url: (path: string) => new URL(path, "https://api.invalid").href,
       uploadFile: async (url: string) => url,
       resolveImageInput: async (url: string) => url,
@@ -227,6 +231,12 @@ for (const entry of cases) {
             task_status: "SUCCEEDED",
             video_url: "https://video.invalid/task-1.mp4",
             request_id: "request-test",
+          });
+        }
+        if (entry.name === "generate" || entry.name === "reference") {
+          expect(result.requests.find((request) => request.async)?.body).toMatchObject({
+            model: "happywan",
+            parameters: { reference_task_type: entry.name === "generate" ? "auto" : "reference" },
           });
         }
         runs.push(result);

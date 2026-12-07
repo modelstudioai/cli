@@ -19,12 +19,13 @@ import { downloadFile, formatBytes } from "bailian-cli-runtime";
 import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
 
+import { happyWanClient, isHappyWanVideoModel, resolveVideoModel } from "./model-defaults.ts";
+
 export default defineCommand({
   description: {
     "en-US":
-      "Reference-to-video generation (wan3.0-video / happyhorse-1.1-r2v / wan2.6-r2v): multi-subject, multi-shot with voice",
-    "zh-CN":
-      "参考生视频（wan3.0-video / happyhorse-1.1-r2v / wan2.6-r2v）：支持多主体、多镜头和语音",
+      "Reference-to-video generation (happywan / wan3.0-video / happyhorse-1.1-r2v): multi-subject, multi-shot with voice",
+    "zh-CN": "参考生视频（happywan / wan3.0-video / happyhorse-1.1-r2v）：支持多主体、多镜头和语音",
   },
   auth: "apiKey",
   usageArgs: "--prompt <text> --image <url>... [--ref-video <url>...] [flags]",
@@ -33,8 +34,8 @@ export default defineCommand({
       type: "string",
       valueHint: "<model>",
       description: {
-        "en-US": "Model ID (default: wan3.0-video)",
-        "zh-CN": "模型 ID（默认：wan3.0-video）",
+        "en-US": "Model ID (built-in default: happywan)",
+        "zh-CN": "模型 ID（内置默认：happywan）",
       },
     },
     prompt: {
@@ -67,9 +68,9 @@ export default defineCommand({
       valueHint: "<url>",
       description: {
         "en-US":
-          "Voice URL for corresponding image (pairs by position). On wan3.0-video emitted as reference_audio (refer to Audio 1, Audio 2 in prompt)",
+          "Voice URL for corresponding image (pairs by position). On happywan and wan3.0-video emitted as reference_audio (refer to Audio 1, Audio 2 in prompt)",
         "zh-CN":
-          "对应图片的语音 URL（按位置配对）。在 wan3.0-video 上作为 reference_audio 条目发送（prompt 中用「音频1」「音频2」引用）",
+          "对应图片的语音 URL（按位置配对）。在 happywan 和 wan3.0-video 上作为 reference_audio 条目发送（prompt 中用「音频1」「音频2」引用）",
       },
     },
     videoVoice: {
@@ -77,9 +78,9 @@ export default defineCommand({
       valueHint: "<url>",
       description: {
         "en-US":
-          "Voice URL for corresponding ref-video (pairs by position). On wan3.0-video emitted as reference_audio (refer to Audio 1, Audio 2 in prompt)",
+          "Voice URL for corresponding ref-video (pairs by position). On happywan and wan3.0-video emitted as reference_audio (refer to Audio 1, Audio 2 in prompt)",
         "zh-CN":
-          "对应参考视频的语音 URL（按位置配对）。在 wan3.0-video 上作为 reference_audio 条目发送（prompt 中用「音频1」「音频2」引用）",
+          "对应参考视频的语音 URL（按位置配对）。在 happywan 和 wan3.0-video 上作为 reference_audio 条目发送（prompt 中用「音频1」「音频2」引用）",
       },
     },
     resolution: {
@@ -176,6 +177,14 @@ export default defineCommand({
     !(flags.refVideo as string[] | undefined)?.length
       ? "Provide at least one --image or --ref-video."
       : undefined,
+  notes: [
+    {
+      "en-US":
+        "Without a model override, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.",
+      "zh-CN":
+        "未指定模型时，--prompt-extend 和 --seed 沿用 wan3.0-video。Token Plan 默认值保持不变。",
+    },
+  ],
   async run(ctx) {
     const { settings, flags } = ctx;
     const prompt = flags.prompt;
@@ -186,11 +195,20 @@ export default defineCommand({
     const imageVoices = flags.imageVoice || [];
     const videoVoices = flags.videoVoice || [];
 
-    const model = flags.model || settings.defaultReferenceToVideoModel || "wan3.0-video";
+    const model = resolveVideoModel(
+      flags.model || settings.defaultReferenceToVideoModel,
+      [
+        ...(flags.promptExtend != null ? ["--prompt-extend"] : []),
+        ...(flags.seed != null ? ["--seed"] : []),
+      ],
+      ctx.client.usesTokenPlanEndpoint(),
+    );
+    const happyWan = isHappyWanVideoModel(model);
+    const client = happyWan ? happyWanClient(ctx.client, settings.workspaceId) : ctx.client;
 
-    // wan3.0-video emits voice as standalone reference_audio entries (referenced as Audio 1, Audio 2 in prompt);
+    // HappyWan and Wan 3.x emit voice as standalone reference_audio entries (referenced as Audio 1, Audio 2 in prompt);
     // other models (wan2.7-r2v / happyhorse-1.1-r2v, etc.) keep the legacy reference_voice field attached to each asset.
-    const useReferenceAudio = /^wan3\./i.test(model);
+    const useReferenceAudio = happyWan || /^wan3\./i.test(model);
 
     // --- Resolve file URLs (auto-upload local files) ---
     const media: DashScopeVideoRefRequest["input"]["media"] = [];
@@ -198,7 +216,7 @@ export default defineCommand({
 
     // Add reference images
     for (let imageIndex = 0; imageIndex < images.length; imageIndex++) {
-      const resolved = await ctx.client.resolveImageInput(images[imageIndex]!, model);
+      const resolved = await client.resolveImageInput(images[imageIndex]!, model);
       const entry: DashScopeVideoRefRequest["input"]["media"][number] = {
         type: "reference_image",
         url: resolved,
@@ -206,7 +224,7 @@ export default defineCommand({
 
       // Pair voice by position
       if (imageVoices[imageIndex]) {
-        const resolvedVoice = await ctx.client.uploadFile(imageVoices[imageIndex]!, model);
+        const resolvedVoice = await client.uploadFile(imageVoices[imageIndex]!, model);
         if (useReferenceAudio) {
           audioEntries.push({ type: "reference_audio", url: resolvedVoice });
         } else {
@@ -219,7 +237,7 @@ export default defineCommand({
 
     // Add reference videos
     for (let videoIndex = 0; videoIndex < refVideos.length; videoIndex++) {
-      const resolved = await ctx.client.uploadFile(refVideos[videoIndex]!, model);
+      const resolved = await client.uploadFile(refVideos[videoIndex]!, model);
       const entry: DashScopeVideoRefRequest["input"]["media"][number] = {
         type: "reference_video",
         url: resolved,
@@ -227,7 +245,7 @@ export default defineCommand({
 
       // Pair voice by position
       if (videoVoices[videoIndex]) {
-        const resolvedVoice = await ctx.client.uploadFile(videoVoices[videoIndex]!, model);
+        const resolvedVoice = await client.uploadFile(videoVoices[videoIndex]!, model);
         if (useReferenceAudio) {
           audioEntries.push({ type: "reference_audio", url: resolvedVoice });
         } else {
@@ -238,7 +256,7 @@ export default defineCommand({
       media.push(entry);
     }
 
-    // wan3.0: append reference voices as standalone media entries, ordered image-voice then video-voice (Audio 1, Audio 2, ...)
+    // HappyWan and Wan 3.x: append reference voices as standalone media entries, ordered image-voice then video-voice (Audio 1, Audio 2, ...)
     if (useReferenceAudio) {
       for (const audioEntry of audioEntries) {
         media.push(audioEntry);
@@ -256,6 +274,7 @@ export default defineCommand({
         media,
       },
       parameters: {
+        ...(happyWan ? { reference_task_type: "reference" as const } : {}),
         resolution: flags.resolution || undefined,
         ratio: flags.ratio || undefined,
         duration: flags.duration || undefined,
@@ -286,7 +305,7 @@ export default defineCommand({
       concurrent,
       ctx.output,
       () =>
-        ctx.client.requestJson<DashScopeAsyncResponse>({
+        client.requestJson<DashScopeAsyncResponse>({
           path: videoGeneratePath(),
           method: "POST",
           body,
@@ -315,9 +334,9 @@ export default defineCommand({
 
     const results = await Promise.all(
       taskIds.map((taskId) =>
-        poll<DashScopeTaskResponse>(ctx.client, {
+        poll<DashScopeTaskResponse>(client, {
           output: ctx.output,
-          url: ctx.client.url(taskPath(taskId)),
+          url: client.url(taskPath(taskId)),
           intervalSec: pollInterval,
           timeoutSec: refTimeout,
           isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",

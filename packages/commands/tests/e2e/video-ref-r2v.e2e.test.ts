@@ -10,6 +10,7 @@ import {
   parseStdoutJson,
   runCommandHelp,
   runCommandE2e,
+  runCommandInProcess,
 } from "./helpers.ts";
 import { VIDEO_ROUTES } from "./topic-routes.ts";
 
@@ -408,3 +409,32 @@ describe.skipIf(!isBailianE2EVideoEnabled() || !isDashScopeE2EReady())(
     }, 3_600_000);
   },
 );
+
+test("video ref defaults to HappyWan and sends reference audio separately", async () => {
+  const { stdout, stderr, exitCode } = await runCommandInProcess(VIDEO_ROUTES, [
+    "video",
+    "ref",
+    "--dry-run",
+    "--prompt",
+    "Image 1 and Audio 1",
+    "--image",
+    "https://example.test/image.png",
+    "--image-voice",
+    "https://example.test/voice.wav",
+    "--output",
+    "json",
+  ]);
+  expect(exitCode, stderr).toBe(0);
+  expect(parseStdoutJson(stdout)).toMatchObject({
+    request: {
+      model: "happywan",
+      input: {
+        media: [
+          { type: "reference_image", url: "https://example.test/image.png" },
+          { type: "reference_audio", url: "https://example.test/voice.wav" },
+        ],
+      },
+      parameters: { reference_task_type: "reference" },
+    },
+  });
+});
