@@ -6,7 +6,7 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
-## [Unreleased]
+## [2.19.0] - 2026-12-07
 
 ### 新增
 
