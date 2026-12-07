@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 import { ContextError, type QueryMode, type Scope } from "../shared/index.ts";
 import { initPctxHome } from "../store/index.ts";
-import { ContextEngine } from "../engine/index.ts";
 import {
   probeDaemonHealth,
   removePidFile,
@@ -10,10 +9,11 @@ import {
   stopDaemonByPid,
   writePidFile,
 } from "../daemon/index.ts";
+import { createRuntimeBundle, type RuntimeBundle } from "../runtime-bundle.ts";
 import { installConnector, type SupportedConnectorAgent } from "./connectors.ts";
 import pkg from "../../package.json" with { type: "json" };
 
-interface ParsedArgs {
+export interface ParsedArgs {
   positionals: string[];
   flags: Record<string, string | boolean | string[]>;
 }
@@ -104,11 +104,11 @@ function writeOut(data: unknown, asJson: boolean, humanText: string): void {
 }
 
 export interface CliRuntimeHooks {
-  createEngine?: (home?: string) => ContextEngine;
+  createBundle?: (home?: string) => RuntimeBundle;
   handleExtendedCommand?: (
     command: string,
     args: ParsedArgs,
-    ctx: { home?: string; asJson: boolean; engine: ContextEngine },
+    ctx: { home?: string; asJson: boolean; bundle: RuntimeBundle },
   ) => Promise<number | undefined>;
 }
 
@@ -125,6 +125,10 @@ Usage:
   pctx traverse <path_or_id> [--depth <n>] [--json]
   pctx skill use <id> [--json]
   pctx curate <text> [--title <t>] [--kind <daily|personal|procedure|wiki|skill>] [--scope <scope>] [-f <file>] [--detach] [--json]
+  pctx dream [--dry-run] [--json]
+  pctx inbox <list|approve|reject> [id] [--json]
+  pctx kb sync <filePath> [--scope <dev|work>] [--category <id>] [--dry-run] [--json]
+  pctx forget <query> [--scope <scope>] [--apply] [--json]
   pctx reindex [--json]
   pctx mcp-stdio [--home <dir>]
   pctx connectors install <claude|cursor|codex|desktop> [--dir <path>] [--type <skill|mcp|all>] [--json]
@@ -182,7 +186,8 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     return 0;
   }
 
-  const engine = hooks.createEngine ? hooks.createEngine(home) : new ContextEngine({ home });
+  const bundle = hooks.createBundle ? hooks.createBundle(home) : createRuntimeBundle({ home });
+  const { engine, dream, governance, scheduler } = bundle;
   const cfg = engine.getConfig();
   const daemonUrl = `http://${cfg.daemon.host}:${cfg.daemon.port}`;
 
@@ -222,12 +227,42 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     const host = strFlag(parsed.flags, "host") ?? cfg.daemon.host;
     const portStr = strFlag(parsed.flags, "port");
     const port = portStr ? Number(portStr) : cfg.daemon.port;
+
+    if (cfg.dream.enabled) {
+      scheduler.start(cfg.dream.cron, async () => {
+        await dream.run({ dryRun: false });
+        engine.sidecar.pruneOldTraces(cfg.daemon.traceRetentionDays);
+      });
+    }
+
     const running = await startDaemonServer({
       engine,
       version: pkg.version,
       host,
       port,
+      extensions: {
+        dream: (opts) => dream.run(opts),
+        inboxList: async () => governance.listInbox(),
+        inboxApprove: (id) => governance.approveInboxItem(id),
+        inboxReject: (id) => governance.rejectInboxItem(id),
+        kbSync: (req) => {
+          if (!req.path) {
+            throw new ContextError("INVALID_INPUT", "Missing file path for kb sync.", 400);
+          }
+          return governance.syncKnowledge({
+            filePath: req.path,
+            scope: req.scope,
+            categoryId: req.categoryId,
+            dryRun: req.dryRun,
+          });
+        },
+        forget: (req) => governance.forgetSemantic(req),
+        onStop: async () => {
+          scheduler.stop();
+        },
+      },
     });
+
     writePidFile(engine.stateStore.paths.home, process.pid, running.port);
     process.stdout.write(`pctx daemon listening on ${running.url}\n`);
 
@@ -367,7 +402,6 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       | undefined;
     const detach = boolFlag(parsed.flags, "detach");
 
-    // If daemon is running and --detach is requested, hand off asynchronously to daemon HTTP
     if (detach) {
       const health = await probeDaemonHealth(daemonUrl, 300);
       if (health) {
@@ -404,8 +438,90 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     return 0;
   }
 
+  if (command === "dream") {
+    const res = await dream.run({ dryRun: boolFlag(parsed.flags, "dry-run") });
+    writeOut(
+      res,
+      asJson,
+      `Auto Dream (${res.dryRun ? "dry-run" : "applied"}): scanned=${res.scannedDailyFiles.length}, applied=${res.applied.length}, inbox=${res.queuedToInbox.length}`,
+    );
+    return 0;
+  }
+
+  if (command === "inbox") {
+    const [sub = "list", id] = restPos;
+    if (sub === "list") {
+      const inbox = governance.listInbox();
+      const pending = inbox.items.filter((i) => i.status === "pending");
+      writeOut(
+        inbox,
+        asJson,
+        pending.length > 0
+          ? pending
+              .map((i) => `- [${i.id}] (${i.kind}/${i.scope}) ${i.title}: ${i.reason}`)
+              .join("\n")
+          : "Inbox has no pending items.",
+      );
+      return 0;
+    }
+    if (sub === "approve" && id) {
+      const res = await governance.approveInboxItem(id);
+      writeOut(res, asJson, `Approved inbox item ${id} (${res.item.title}).`);
+      return 0;
+    }
+    if (sub === "reject" && id) {
+      const res = await governance.rejectInboxItem(id);
+      writeOut(res, asJson, `Rejected inbox item ${id} (${res.title}).`);
+      return 0;
+    }
+    throw new ContextError("INVALID_INPUT", "Usage: pctx inbox <list|approve|reject> [id]", 400);
+  }
+
+  if (command === "kb") {
+    const [sub, filePath] = restPos;
+    if (sub !== "sync" || !filePath) {
+      throw new ContextError(
+        "INVALID_INPUT",
+        "Usage: pctx kb sync <filePath> [--scope <dev|work>] [--category <id>] [--dry-run]",
+        400,
+      );
+    }
+    const res = await governance.syncKnowledge({
+      filePath,
+      scope: strFlag(parsed.flags, "scope") as Scope | undefined,
+      categoryId: strFlag(parsed.flags, "category"),
+      dryRun: boolFlag(parsed.flags, "dry-run"),
+    });
+    writeOut(
+      res,
+      asJson,
+      `KB sync (${res.action}): ${res.filePath} (hash=${res.contentHash.slice(0, 12)}, docId=${res.docId ?? "n/a"})`,
+    );
+    return 0;
+  }
+
+  if (command === "forget") {
+    const queryText = restPos.join(" ").trim();
+    const dryRun = !boolFlag(parsed.flags, "apply");
+    const res = await governance.forgetSemantic({
+      query: queryText,
+      scope: strFlag(parsed.flags, "scope") as Scope | undefined,
+      host: strFlag(parsed.flags, "host"),
+      dryRun,
+    });
+    writeOut(
+      res,
+      asJson,
+      dryRun
+        ? `[dry-run] Matched ${res.candidates.length} entries (re-run with --apply to soft-invalidate):\n` +
+            res.candidates.map((c) => `  - [${c.origin}/${c.scope}] ${c.id}: ${c.title}`).join("\n")
+        : `Soft-invalidated ${res.invalidatedIds.length} entries: ${res.invalidatedIds.join(", ")}`,
+    );
+    return 0;
+  }
+
   if (hooks.handleExtendedCommand) {
-    const handled = await hooks.handleExtendedCommand(command, parsed, { home, asJson, engine });
+    const handled = await hooks.handleExtendedCommand(command, parsed, { home, asJson, bundle });
     if (handled !== undefined) return handled;
   }
 
