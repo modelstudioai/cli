@@ -46,7 +46,9 @@ import {
   parseVersion,
   fetchLatestStableVersion,
   performAutoUpdate,
+  readPinnedVersion,
   resolveStableInstallTarget,
+  writePinnedVersion,
   shouldAutoUpdate,
 } from "../src/utils/update-checker.ts";
 
@@ -367,9 +369,9 @@ test.each(["skipped", "failed", "rolled-back"] as const)(
         }),
       );
       const state = JSON.parse(readFileSync(join(configDir, "update-state.json"), "utf8")) as {
-        autoInstallBlockedTarget?: string;
+        packages?: { "bailian-cli"?: { autoInstallBlockedTarget?: string } };
       };
-      expect(state.autoInstallBlockedTarget).toBe("2.0.0");
+      expect(state.packages?.["bailian-cli"]?.autoInstallBlockedTarget).toBe("2.0.0");
     }
   },
 );
@@ -494,8 +496,42 @@ test("resolveStableInstallTarget distinguishes a stable release, a failed lookup
     );
     await expect(resolveStableInstallTarget()).resolves.toEqual({ status: "none" });
 
+    network.mockResolvedValueOnce(
+      new Response(JSON.stringify({ version: "3.0.0-beta.1" }), { status: 200 }),
+    );
+    network.mockRejectedValueOnce(new Error("offline"));
+    await expect(resolveStableInstallTarget()).resolves.toEqual({ status: "unavailable" });
+
     network.mockRejectedValueOnce(new Error("offline"));
     await expect(resolveStableInstallTarget()).resolves.toEqual({ status: "unknown" });
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("one package does not reuse another package's pin or cached release", async () => {
+  writePinnedVersion("1.0.0", "knowledge-studio-cli");
+  expect(readPinnedVersion()).toBeNull();
+  expect(readPinnedVersion("knowledge-studio-cli")).toBe("1.0.0");
+  writeFileSync(
+    join(configDir, "update-state.json"),
+    JSON.stringify({
+      packages: {
+        "bailian-cli": {
+          lastChecked: Date.now(),
+          latestVersion: "9.0.0",
+          pinnedVersion: "1.0.0",
+        },
+      },
+    }),
+  );
+  const network = vi
+    .spyOn(httpTransport, "fetch")
+    .mockResolvedValue(new Response(JSON.stringify({ version: "1.2.0" }), { status: 200 }));
+  try {
+    await checkForUpdate("1.0.0", "knowledge-studio-cli", "knowledge-studio-cli");
+    expect(network).toHaveBeenCalled();
+    expect(getPendingUpdatePlan()).toEqual({ action: "notify", version: "1.2.0" });
   } finally {
     network.mockRestore();
   }

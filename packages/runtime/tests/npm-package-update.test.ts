@@ -47,12 +47,16 @@ function writeEntry(): void {
 interface InstallStep {
   status: number;
   version: string | null;
+  /** Remove package.json and the entry, as a failed npm install can. */
+  drop?: boolean;
 }
+
+type ProbeStep = string | { status: number | null; stdout: string };
 
 function scripted(options: {
   calls: SpawnRequest[];
   installs: InstallStep[];
-  probes: Array<string | null>;
+  probes: ProbeStep[];
   root?: string | null;
 }): (request: SpawnRequest) => SpawnResult {
   return (request) => {
@@ -70,7 +74,13 @@ function scripted(options: {
     if (request.args[0] === "prefix") return { status: 0, stdout: `${prefixDir}\n`, stderr: "" };
     if (request.args[0] === "install") {
       const step = options.installs.shift() ?? { status: 0, version: "2.0.0" };
-      if (step.version) writePackage(step.version);
+      if (step.drop) {
+        rmSync(join(packageDir, "package.json"), { force: true });
+        rmSync(join(prefixDir, "bin", "bl"), { force: true });
+      } else if (step.version) {
+        writePackage(step.version);
+        writeEntry();
+      }
       return {
         status: step.status,
         stdout: "",
@@ -78,8 +88,9 @@ function scripted(options: {
       };
     }
     const probe = options.probes.shift();
-    if (probe == null) return { status: 1, stdout: "", stderr: "entry locked" };
-    return { status: 0, stdout: `bl ${probe}\n`, stderr: "" };
+    if (!probe) return { status: null, stdout: "", stderr: "entry did not start" };
+    if (typeof probe === "string") return { status: 0, stdout: `bl ${probe}\n`, stderr: "" };
+    return { status: probe.status, stdout: probe.stdout, stderr: probe.status === 0 ? "" : "exit" };
   };
 }
 
@@ -132,7 +143,7 @@ test("an npm failure that leaves the old version does not install again", async 
     mode: "explicit",
     platform: "linux",
     acquireLock: async () => openLock,
-    run: scripted({ calls, installs: [{ status: 1, version: "1.0.0" }], probes: [] }),
+    run: scripted({ calls, installs: [{ status: 1, version: "1.0.0" }], probes: ["1.0.0"] }),
   });
   expect(outcome.status).toBe("failed");
   expect(outcome.reason).toBe("npm-failed");
@@ -469,7 +480,7 @@ test("a failed install neither writes a requested pin nor clears an existing pin
     run: scripted({
       calls: [],
       installs: [{ status: 1, version: "1.0.0" }],
-      probes: [],
+      probes: ["1.0.0"],
     }),
   });
   expect(requested).toMatchObject({ status: "failed", reason: "npm-failed" });
@@ -488,7 +499,7 @@ test("a failed install neither writes a requested pin nor clears an existing pin
     run: scripted({
       calls: [],
       installs: [{ status: 1, version: "1.0.0" }],
-      probes: [],
+      probes: ["1.0.0"],
     }),
   });
   expect(cleared).toMatchObject({ status: "failed", reason: "npm-failed" });
@@ -511,6 +522,143 @@ test("a missing lock helper still performs the one install", async () => {
   });
   expect(outcome.status).toBe("updated");
   expect(installCalls(calls)).toHaveLength(1);
+});
+
+test("an entry that exits non-zero is restored even when it prints the target version", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls,
+      installs: [
+        { status: 0, version: "2.0.0" },
+        { status: 0, version: "1.0.0" },
+      ],
+      probes: [
+        { status: 42, stdout: "bl 2.0.0\n" },
+        { status: 0, stdout: "bl 1.0.0\n" },
+      ],
+    }),
+  });
+  expect(outcome.status).toBe("rolled-back");
+  expect(installCalls(calls)).toHaveLength(2);
+});
+
+test("an entry that exits non-zero without output is restored", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls,
+      installs: [
+        { status: 0, version: "2.0.0" },
+        { status: 0, version: "1.0.0" },
+      ],
+      probes: [
+        { status: 42, stdout: "" },
+        { status: 0, stdout: "bl 1.0.0\n" },
+      ],
+    }),
+  });
+  expect(outcome.status).toBe("rolled-back");
+  expect(installCalls(calls)).toHaveLength(2);
+});
+
+test("a damaged install is restored when the old entry can no longer start", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls,
+      installs: [
+        { status: 1, version: null, drop: true },
+        { status: 0, version: "1.0.0" },
+      ],
+      probes: ["1.0.0"],
+    }),
+  });
+  expect(outcome.status).toBe("rolled-back");
+  expect(installCalls(calls).map((request) => request.args[2])).toEqual([
+    "bailian-cli@2.0.0",
+    "bailian-cli@1.0.0",
+  ]);
+});
+
+test("automatic update skips when the lock cannot be acquired", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "automatic",
+    platform: "linux",
+    acquireLock: async () => "unavailable",
+    run: scripted({ calls, installs: [{ status: 0, version: "2.0.0" }], probes: ["2.0.0"] }),
+  });
+  expect(outcome).toMatchObject({ status: "skipped", reason: "lock-unavailable" });
+  expect(installCalls(calls)).toHaveLength(0);
+});
+
+test("a stale upgrade does not replace a newer pinned install after the lock", async () => {
+  writePackage("3.1.0");
+  writeEntry();
+  writePinnedVersion("3.1.0");
+  const calls: SpawnRequest[] = [];
+  const automatic = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "3.0.0",
+    currentVersion: "2.0.0",
+    mode: "automatic",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 0, version: "3.0.0" }], probes: ["3.0.0"] }),
+  });
+  expect(automatic).toMatchObject({ status: "skipped", reason: "ahead" });
+  expect(installCalls(calls)).toHaveLength(0);
+  expect(readPinnedVersion()).toBe("3.1.0");
+
+  const explicit = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "3.0.0",
+    currentVersion: "2.0.0",
+    mode: "explicit",
+    pin: null,
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 0, version: "3.0.0" }], probes: ["3.0.0"] }),
+  });
+  expect(explicit).toMatchObject({ status: "skipped", reason: "ahead", version: "3.1.0" });
+  expect(installCalls(calls)).toHaveLength(0);
+  expect(readPinnedVersion()).toBe("3.1.0");
 });
 
 test("a real flock admits one holder and reports the next automatic attempt as busy", async () => {

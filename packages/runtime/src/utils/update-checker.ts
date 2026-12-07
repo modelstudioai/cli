@@ -159,9 +159,19 @@ export type UpdatePlan =
   | { action: "notify"; version: string }
   | { action: "none" };
 
-interface UpdateState {
+interface PackageUpdateState {
   lastChecked: number;
   latestVersion: string;
+  pinnedVersion?: string;
+  autoInstallBlockedUntil?: number;
+  autoInstallBlockedTarget?: string;
+}
+
+interface UpdateStateFile {
+  packages?: Record<string, PackageUpdateState>;
+  /** Legacy single-package fields. Read only for `bailian-cli` until the next write. */
+  lastChecked?: number;
+  latestVersion?: string;
   pinnedVersion?: string;
   autoInstallBlockedUntil?: number;
   autoInstallBlockedTarget?: string;
@@ -174,16 +184,16 @@ export function canSilentlyInstall(env: NodeJS.ProcessEnv, stdoutIsTTY: boolean)
   return caller.callerType === "unknown";
 }
 
-function readState(): UpdateState | null {
+function readStateFile(): UpdateStateFile | null {
   try {
     const raw = readFileSync(STATE_FILE(), "utf-8");
-    return JSON.parse(raw) as UpdateState;
+    return JSON.parse(raw) as UpdateStateFile;
   } catch {
     return null;
   }
 }
 
-function writeState(state: UpdateState): void {
+function writeStateFile(state: UpdateStateFile): void {
   try {
     writeFileSync(STATE_FILE(), JSON.stringify(state));
   } catch {
@@ -191,9 +201,44 @@ function writeState(state: UpdateState): void {
   }
 }
 
-function mergeState(patch: Partial<UpdateState>): void {
-  const existing = readState();
-  writeState({
+function legacyPackageState(file: UpdateStateFile): PackageUpdateState | null {
+  if (!file.latestVersion) return null;
+  return {
+    lastChecked: file.lastChecked ?? 0,
+    latestVersion: file.latestVersion,
+    ...(file.pinnedVersion ? { pinnedVersion: file.pinnedVersion } : {}),
+    ...(file.autoInstallBlockedUntil
+      ? {
+          autoInstallBlockedUntil: file.autoInstallBlockedUntil,
+          autoInstallBlockedTarget: file.autoInstallBlockedTarget,
+        }
+      : {}),
+  };
+}
+
+function readPackageState(npmPackage: string): PackageUpdateState | null {
+  const file = readStateFile();
+  if (!file) return null;
+  const scoped = file.packages?.[npmPackage];
+  if (scoped) return scoped;
+  if (npmPackage === NPM_PACKAGE) return legacyPackageState(file);
+  return null;
+}
+
+function writePackageState(npmPackage: string, record: PackageUpdateState): void {
+  const file = readStateFile() ?? {};
+  const packages = { ...file.packages };
+  if (npmPackage !== NPM_PACKAGE && !packages[NPM_PACKAGE]) {
+    const legacy = legacyPackageState(file);
+    if (legacy) packages[NPM_PACKAGE] = legacy;
+  }
+  packages[npmPackage] = record;
+  writeStateFile({ packages });
+}
+
+function mergePackageState(npmPackage: string, patch: Partial<PackageUpdateState>): void {
+  const existing = readPackageState(npmPackage);
+  writePackageState(npmPackage, {
     lastChecked: existing?.lastChecked ?? Date.now(),
     latestVersion: existing?.latestVersion ?? "",
     ...existing,
@@ -201,20 +246,20 @@ function mergeState(patch: Partial<UpdateState>): void {
   });
 }
 
-export function readPinnedVersion(): string | null {
-  return readState()?.pinnedVersion ?? null;
+export function readPinnedVersion(npmPackage: string = NPM_PACKAGE): string | null {
+  return readPackageState(npmPackage)?.pinnedVersion ?? null;
 }
 
-export function writePinnedVersion(version: string): void {
-  mergeState({ pinnedVersion: version });
+export function writePinnedVersion(version: string, npmPackage: string = NPM_PACKAGE): void {
+  mergePackageState(npmPackage, { pinnedVersion: version });
 }
 
-export function clearPinnedVersion(): void {
-  const existing = readState();
+export function clearPinnedVersion(npmPackage: string = NPM_PACKAGE): void {
+  const existing = readPackageState(npmPackage);
   if (!existing?.pinnedVersion) return;
   const next = { ...existing };
   delete next.pinnedVersion;
-  writeState(next);
+  writePackageState(npmPackage, next);
 }
 
 export async function fetchLatestVersion(
@@ -251,7 +296,7 @@ function publishPlan(plan: UpdatePlan): void {
   pendingNotification = plan.action === "notify" ? plan.version : null;
 }
 
-function installBlocked(state: UpdateState | null, target: string, now: number): boolean {
+function installBlocked(state: PackageUpdateState | null, target: string, now: number): boolean {
   if (!state?.autoInstallBlockedUntil || state.autoInstallBlockedTarget !== target) return false;
   return now < state.autoInstallBlockedUntil;
 }
@@ -259,7 +304,7 @@ function installBlocked(state: UpdateState | null, target: string, now: number):
 function planFor(
   latest: string,
   current: string,
-  state: UpdateState | null,
+  state: PackageUpdateState | null,
   now: number,
 ): UpdatePlan {
   if (state?.pinnedVersion && state.pinnedVersion === current) return { action: "none" };
@@ -273,11 +318,11 @@ function planFor(
 }
 
 /** Keep silent installs away from this target for 24 hours. An explicit update still runs. */
-export function blockAutoInstall(target: string): void {
-  mergeState({
+export function blockAutoInstall(target: string, npmPackage: string = NPM_PACKAGE): void {
+  mergePackageState(npmPackage, {
     autoInstallBlockedUntil: Date.now() + CHECK_INTERVAL_MS,
     autoInstallBlockedTarget: target,
-    latestVersion: readState()?.latestVersion || target,
+    latestVersion: readPackageState(npmPackage)?.latestVersion || target,
   });
 }
 
@@ -294,12 +339,13 @@ export function selectLatestStable(versions: readonly string[]): string | null {
 export type StableInstallTarget =
   | { status: "stable"; version: string }
   | { status: "unknown" }
+  | { status: "unavailable" }
   | { status: "none" };
 
 /**
  * Explicit install target. A confirmed stable version is installed as that
- * version. A failed lookup falls back to `@latest`. A confirmed pre-release
- * `latest` with no stable release is not installed.
+ * version. A failed `latest` lookup falls back to `@latest`. A confirmed
+ * pre-release `latest` is not installed when the stable list cannot be read.
  */
 export async function resolveStableInstallTarget(
   timeoutMs: number = FETCH_TIMEOUT_MS,
@@ -314,17 +360,17 @@ export async function resolveStableInstallTarget(
       headers: { Accept: "application/vnd.npm.install-v1+json" },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!res.ok) return { status: "unknown" };
+    if (!res.ok) return { status: "unavailable" };
     const data = (await res.json()) as { versions?: Record<string, unknown> };
     const stable = selectLatestStable(Object.keys(data.versions ?? {}));
     return stable ? { status: "stable", version: stable } : { status: "none" };
   } catch {
-    return { status: "unknown" };
+    return { status: "unavailable" };
   }
 }
 
-export function recordInstalledVersion(version: string): void {
-  mergeState({ lastChecked: Date.now(), latestVersion: version });
+export function recordInstalledVersion(version: string, npmPackage: string = NPM_PACKAGE): void {
+  mergePackageState(npmPackage, { lastChecked: Date.now(), latestVersion: version });
 }
 
 export async function fetchLatestStableVersion(
@@ -395,8 +441,8 @@ async function syncAgentSkillsAfterUpdate(output: UpdateOutput, invocation: stri
   }
 }
 
-function finishAutoInstall(version: string): void {
-  mergeState({ lastChecked: Date.now(), latestVersion: version });
+function finishAutoInstall(version: string, npmPackage: string): void {
+  recordInstalledVersion(version, npmPackage);
   publishPlan({ action: "none" });
 }
 
@@ -461,11 +507,11 @@ export async function performAutoUpdate(
           "en-US": `Update written: ${currentVersion} → ${outcome.version ?? latestVersion}. Open a new terminal and run ${formatCommand(invocation, "--version")} to confirm.`,
           "zh-CN": `更新已写入：${currentVersion} → ${outcome.version ?? latestVersion}。请新开终端运行 ${formatCommand(invocation, "--version")} 确认。`,
         });
-        finishAutoInstall(outcome.version ?? latestVersion);
+        finishAutoInstall(outcome.version ?? latestVersion, npmPackage);
         return true;
       }
       if (outcome.status === "rolled-back") {
-        blockAutoInstall(latestVersion);
+        blockAutoInstall(latestVersion, npmPackage);
         output.warning({
           code: "UPDATE_ROLLED_BACK",
           message: {
@@ -476,7 +522,7 @@ export async function performAutoUpdate(
         return false;
       }
       if (outcome.status !== "updated" || !outcome.version) {
-        blockAutoInstall(latestVersion);
+        blockAutoInstall(latestVersion, npmPackage);
         output.warning({
           code: "AUTO_UPDATE_FAILED",
           message: {
@@ -488,7 +534,7 @@ export async function performAutoUpdate(
       }
       installedVersion = outcome.version;
     }
-    finishAutoInstall(installedVersion ?? latestVersion);
+    finishAutoInstall(installedVersion ?? latestVersion, npmPackage);
     output.info({
       "en-US": `Update complete: ${currentVersion} → ${installedVersion ?? latestVersion}. Run ${formatCommand(invocation, "--version")} to verify.`,
       "zh-CN": `更新完成：${currentVersion} → ${installedVersion ?? latestVersion}。运行 ${formatCommand(invocation, "--version")} 验证。`,
@@ -496,7 +542,7 @@ export async function performAutoUpdate(
     await syncAgentSkillsAfterUpdate(output, commandPrefix ?? "bl");
     return true;
   } catch (error) {
-    blockAutoInstall(latestVersion);
+    blockAutoInstall(latestVersion, npmPackage);
     const retry =
       method === "binary" && error instanceof BailianError && error.hint
         ? error.hint.replace(/^Re-run:\s*/i, "")
@@ -517,7 +563,7 @@ export async function checkForUpdate(
   npmPackage: string = NPM_PACKAGE,
   clientName: string = NPM_PACKAGE,
 ): Promise<void> {
-  const state = readState();
+  const state = readPackageState(npmPackage);
   const now = Date.now();
 
   if (state?.latestVersion && now - state.lastChecked < CHECK_INTERVAL_MS) {
@@ -545,6 +591,6 @@ export async function checkForUpdate(
     return;
   }
 
-  mergeState({ lastChecked: now, latestVersion: latest });
-  publishPlan(planFor(latest, currentVersion, readState(), now));
+  mergePackageState(npmPackage, { lastChecked: now, latestVersion: latest });
+  publishPlan(planFor(latest, currentVersion, readPackageState(npmPackage), now));
 }

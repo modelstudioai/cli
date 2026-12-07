@@ -139,9 +139,9 @@ function updateAgentSkill(
   }
 }
 
-function rememberRequestedPin(pinnedVersion: string | undefined): void {
-  if (pinnedVersion) writePinnedVersion(pinnedVersion);
-  else clearPinnedVersion();
+function rememberRequestedPin(npmPackage: string, pinnedVersion: string | undefined): void {
+  if (pinnedVersion) writePinnedVersion(pinnedVersion, npmPackage);
+  else clearPinnedVersion(npmPackage);
 }
 
 async function resolveLatest(method: InstallMethod, npmPackage: string): Promise<string | null> {
@@ -232,7 +232,9 @@ export default defineCommand({
     }
 
     const finishUpToDate = (version: string) => {
-      rememberRequestedPin(pinnedVersion);
+      rememberRequestedPin(npmPackage, pinnedVersion);
+      const skillUpdate =
+        method === "npm" ? updateAgentSkill(ctx.output, skillCommandPrefix) : undefined;
       const message = ctx.localize(
         pinnedVersion
           ? {
@@ -250,6 +252,7 @@ export default defineCommand({
           current_version: currentVersion,
           target_version: version,
           install_method: method,
+          ...(skillUpdate ? { skill_update: skillUpdate } : {}),
         },
         { text: message },
       );
@@ -281,10 +284,10 @@ export default defineCommand({
       let installedVersion: string;
       try {
         installedVersion = await performBinaryUpdate(targetVersion);
-        rememberRequestedPin(pinnedVersion);
-        recordInstalledVersion(installedVersion);
+        rememberRequestedPin(npmPackage, pinnedVersion);
+        recordInstalledVersion(installedVersion, npmPackage);
       } catch (error) {
-        blockAutoInstall(targetVersion);
+        blockAutoInstall(targetVersion, npmPackage);
         const reinstall =
           error instanceof BailianError && error.hint
             ? error.hint.replace(/^Re-run:\s*/i, "")
@@ -326,16 +329,24 @@ export default defineCommand({
     if (pinnedVersion) targetVersion = pinnedVersion;
     else {
       const resolved = await resolveStableInstallTarget(5000, npmPackage);
-      if (resolved.status === "none")
+      if (resolved.status === "none" || resolved.status === "unavailable")
         throw new BailianError(
-          ctx.localize({
-            "en-US": "No stable release is published. A pre-release was not installed.",
-            "zh-CN": "没有已发布的正式版。未安装预发布版本。",
-          }),
+          ctx.localize(
+            resolved.status === "none"
+              ? {
+                  "en-US": "No stable release is published. A pre-release was not installed.",
+                  "zh-CN": "没有已发布的正式版。未安装预发布版本。",
+                }
+              : {
+                  "en-US":
+                    "The latest tag is a pre-release, and the stable release list could not be read. Nothing was installed.",
+                  "zh-CN": "latest 标签是预发布版本，且正式版列表没有读到。未安装任何版本。",
+                },
+          ),
           ExitCode.GENERAL,
           ctx.localize({
-            "en-US": "Pass --to <version> to install a specific release.",
-            "zh-CN": "请传入 --to <version> 安装指定版本。",
+            "en-US": "Pass --to <version> to install a specific release, or retry.",
+            "zh-CN": "请传入 --to <version> 安装指定版本，或稍后重试。",
           }),
         );
       targetVersion = resolved.status === "stable" ? resolved.version : null;
@@ -365,7 +376,25 @@ export default defineCommand({
       runningEntry: process.argv[1],
     });
     if (targetVersion && (outcome.status === "rolled-back" || outcome.status === "failed")) {
-      blockAutoInstall(targetVersion);
+      blockAutoInstall(targetVersion, npmPackage);
+    }
+    if (outcome.status === "skipped" && outcome.reason === "ahead") {
+      ctx.output.result(
+        {
+          status: "up-to-date",
+          current_version: currentVersion,
+          ...(outcome.version ? { installed_version: outcome.version } : {}),
+          ...(targetVersion ? { target_version: targetVersion } : {}),
+          install_method: method,
+        },
+        {
+          text: ctx.localize({
+            "en-US": `The installed package is already ${outcome.version ?? "newer"}, which is ahead of ${targetVersion ?? "the resolved release"}. It was left unchanged.`,
+            "zh-CN": `已安装的版本是 ${outcome.version ?? "更新的版本"}，新于 ${targetVersion ?? "这次解析到的版本"}。没有改动。`,
+          }),
+        },
+      );
+      return;
     }
     const manual = `npm install -g ${npmPackage}@${targetVersion ?? "latest"} --registry=${NPM_REGISTRY}`;
     if (
@@ -378,7 +407,7 @@ export default defineCommand({
       );
     }
     if (outcome.version && (outcome.status === "updated" || outcome.status === "scheduled"))
-      recordInstalledVersion(outcome.version);
+      recordInstalledVersion(outcome.version, npmPackage);
     if (outcome.status === "updated") {
       const skillUpdate = updateAgentSkill(ctx.output, skillCommandPrefix);
       ctx.output.result(
@@ -422,22 +451,17 @@ export default defineCommand({
       return;
     }
     if (outcome.status === "rolled-back") {
-      ctx.output.result(
-        {
-          status: "rolled-back",
-          current_version: currentVersion,
-          ...(targetVersion ? { target_version: targetVersion } : {}),
-          ...(outcome.version ? { version: outcome.version } : {}),
-          install_method: method,
-        },
-        {
-          text: ctx.localize({
-            "en-US": `Update did not stay installed. Restored ${outcome.version ?? currentVersion}.`,
-            "zh-CN": `更新没有保留下来。已恢复到 ${outcome.version ?? currentVersion}。`,
-          }),
-        },
+      throw new BailianError(
+        ctx.localize({
+          "en-US": `Update did not stay installed. Restored ${outcome.version ?? currentVersion}.`,
+          "zh-CN": `更新没有保留下来。已恢复到 ${outcome.version ?? currentVersion}。`,
+        }),
+        ExitCode.GENERAL,
+        ctx.localize({
+          "en-US": `Please run manually:\n  ${manual}`,
+          "zh-CN": `请手动运行：\n  ${manual}`,
+        }),
       );
-      return;
     }
     throw new BailianError(
       ctx.localize(

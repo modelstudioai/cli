@@ -432,7 +432,7 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
   if (plan.action === "none" || isUpdateCommand) return;
   const silentAllowed =
     canSilentlyInstall(process.env, process.stdout.isTTY === true) &&
-    readPinnedVersion() !== ctx.identity.version;
+    readPinnedVersion(ctx.identity.npmPackage) !== ctx.identity.version;
   if (plan.action === "install" && silentAllowed) {
     await performAutoUpdate(
       ctx.identity.version,

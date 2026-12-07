@@ -6,7 +6,12 @@ import { join, sep } from "node:path";
 
 import { getConfigDir } from "bailian-cli-core";
 
-import { clearPinnedVersion, readPinnedVersion, writePinnedVersion } from "./update-checker.ts";
+import {
+  clearPinnedVersion,
+  compareVersion,
+  readPinnedVersion,
+  writePinnedVersion,
+} from "./update-checker.ts";
 
 const NPM_REGISTRY = "https://registry.npmjs.org";
 const NPM_TIMEOUT_MS = 180_000;
@@ -86,12 +91,17 @@ function textOf(value: string | Buffer | null | undefined): string {
   return typeof value === "string" ? value : value.toString("utf-8");
 }
 
+function commandNeedsWindowsShell(command: string, platform: NodeJS.Platform): boolean {
+  return platform === "win32" && /\.(?:cmd|bat)$/i.test(command);
+}
+
 export function defaultSpawnRunner(request: SpawnRequest): SpawnResult {
   const child = spawnSync(request.command, request.args, {
     encoding: "utf-8",
     env: request.env ?? process.env,
     timeout: request.timeoutMs ?? NPM_TIMEOUT_MS,
-    shell: false,
+    // Node cannot CreateProcess a .cmd/.bat unless a shell launches it.
+    shell: commandNeedsWindowsShell(request.command, process.platform),
     windowsHide: true,
   });
   return {
@@ -212,9 +222,9 @@ function installSpec(npmPackage: string, version: string | null): string {
   return version ? `${npmPackage}@${version}` : `${npmPackage}@latest`;
 }
 
-function commitRequestedPin(pin: string | null | undefined): void {
-  if (pin) writePinnedVersion(pin);
-  else if (pin === null) clearPinnedVersion();
+function commitRequestedPin(pin: string | null | undefined, npmPackage: string): void {
+  if (pin) writePinnedVersion(pin, npmPackage);
+  else if (pin === null) clearPinnedVersion(npmPackage);
 }
 
 function runInstall(run: SpawnRunner, npmPath: string, spec: string): SpawnResult {
@@ -369,16 +379,23 @@ function acquireWindowsLock(request: {
   });
 }
 
-function probeEntry(
-  run: SpawnRunner,
-  executable: string,
-): { ran: boolean; version: string | null } {
+interface EntryProbe {
+  /** The process started and produced an exit code. */
+  ran: boolean;
+  /** Exit code was 0. */
+  ok: boolean;
+  version: string | null;
+}
+
+const probeNotStarted: EntryProbe = { ran: false, ok: false, version: null };
+
+function probeEntry(run: SpawnRunner, executable: string): EntryProbe {
   try {
     if (!lstatSync(executable).isFile() && !lstatSync(executable).isSymbolicLink()) {
-      return { ran: false, version: null };
+      return probeNotStarted;
     }
   } catch {
-    return { ran: false, version: null };
+    return probeNotStarted;
   }
   const result = run({
     command: executable,
@@ -386,8 +403,12 @@ function probeEntry(
     env: { ...process.env, NO_UPDATE_NOTIFIER: "1" },
     timeoutMs: ENTRY_TIMEOUT_MS,
   });
-  if (result.status !== 0 && !result.stdout.trim()) return { ran: false, version: null };
-  return { ran: true, version: versionToken(result.stdout) };
+  if (result.status === null) return probeNotStarted;
+  return { ran: true, ok: result.status === 0, version: versionToken(result.stdout) };
+}
+
+function entryReports(probe: EntryProbe, version: string | null): boolean {
+  return probe.ok && probe.version === version;
 }
 
 /**
@@ -412,6 +433,9 @@ export async function performNpmPackageUpdate(
       ? { status: "locked", diagnostics: resolved.diagnostics }
       : { status: "locked", reason: "busy", diagnostics: resolved.diagnostics };
   }
+  if (lock === "unavailable" && request.mode === "automatic") {
+    return { status: "skipped", reason: "lock-unavailable", diagnostics: resolved.diagnostics };
+  }
   const held = lock === "unavailable" ? null : lock;
   try {
     const packageDir = resolved.root ? packageDirectory(resolved.root, request.npmPackage) : null;
@@ -419,13 +443,37 @@ export async function performNpmPackageUpdate(
     if (request.mode === "automatic" && !previousVersion) {
       return { status: "skipped", reason: "no-baseline", diagnostics: resolved.diagnostics };
     }
-    if (request.mode === "automatic" && readPinnedVersion() === request.currentVersion) {
+    const pinned = readPinnedVersion(request.npmPackage);
+    const diskAhead =
+      previousVersion !== null &&
+      request.targetVersion !== null &&
+      compareVersion(previousVersion, request.targetVersion) > 0;
+    if (request.mode === "automatic" && diskAhead) {
+      return {
+        status: "skipped",
+        reason: "ahead",
+        version: previousVersion ?? undefined,
+        diagnostics: resolved.diagnostics,
+      };
+    }
+    if (
+      request.mode === "automatic" &&
+      (pinned === request.currentVersion || (pinned !== null && pinned === previousVersion))
+    ) {
       return { status: "skipped", reason: "pinned", diagnostics: resolved.diagnostics };
+    }
+    if (request.mode === "explicit" && request.pin === null && diskAhead) {
+      return {
+        status: "skipped",
+        reason: "ahead",
+        version: previousVersion ?? undefined,
+        diagnostics: resolved.diagnostics,
+      };
     }
     if (previousVersion) rememberBackup(request.npmPackage, previousVersion);
     const committed = (result: NpmPackageUpdateResult): NpmPackageUpdateResult => {
       if (result.status === "updated" || result.status === "scheduled") {
-        commitRequestedPin(request.pin);
+        commitRequestedPin(request.pin, request.npmPackage);
       }
       return result;
     };
@@ -435,7 +483,7 @@ export async function performNpmPackageUpdate(
     const installedVersion = packageDir ? readInstalledVersion(packageDir) : null;
     const binDirectory = resolved.prefix ? globalBinDirectory(resolved.prefix, platform) : null;
     const executable = binDirectory ? entryPath(binDirectory, request.binName, platform) : null;
-    const probe = executable ? probeEntry(run, executable) : { ran: false, version: null };
+    const probe = executable ? probeEntry(run, executable) : probeNotStarted;
     const currentEntryUnchanged = Boolean(
       resolved.root &&
       request.runningEntry &&
@@ -445,16 +493,10 @@ export async function performNpmPackageUpdate(
       request.targetVersion === null
         ? Boolean(installedVersion)
         : installedVersion === request.targetVersion;
-    const probeMatched =
-      !probe.ran || probe.version === (request.targetVersion ?? installedVersion);
     const diagnostics = [resolved.diagnostics, installed.stderr].filter(Boolean).join("\n");
+    const reportedTarget = request.targetVersion ?? installedVersion;
 
-    if (
-      installed.status === 0 &&
-      targetMatched &&
-      probe.ran &&
-      probe.version === (request.targetVersion ?? installedVersion)
-    ) {
+    if (installed.status === 0 && targetMatched && entryReports(probe, reportedTarget)) {
       return committed({
         status: "updated",
         version: installedVersion ?? undefined,
@@ -471,7 +513,11 @@ export async function performNpmPackageUpdate(
         currentEntryUnchanged,
       });
     }
-    if (installed.status !== 0 && (!installedVersion || installedVersion === previousVersion)) {
+    const previousEntryHealthy =
+      previousVersion !== null &&
+      installedVersion === previousVersion &&
+      entryReports(probe, previousVersion);
+    if (installed.status !== 0 && previousEntryHealthy) {
       return committed({
         status: "failed",
         reason: "npm-failed",
@@ -482,9 +528,9 @@ export async function performNpmPackageUpdate(
     }
     if (!previousVersion || !packageDir) {
       return committed({
-        status: installed.status === 0 ? "updated" : "failed",
+        status: "failed",
         version: installedVersion ?? undefined,
-        reason: installed.status === 0 ? "unverified" : "npm-failed",
+        reason: "npm-failed",
         diagnostics,
         currentEntryUnchanged,
       });
@@ -499,20 +545,18 @@ export async function performNpmPackageUpdate(
         currentEntryUnchanged,
       });
     }
-    if (!probeMatched || !targetMatched || installed.status !== 0) {
+    if (!entryReports(probe, reportedTarget) || !targetMatched || installed.status !== 0) {
       const restored = runInstall(
         run,
         resolved.npmPath,
         installSpec(request.npmPackage, previousVersion),
       );
       const restoredVersion = readInstalledVersion(packageDir);
-      const restoredProbe = executable
-        ? probeEntry(run, executable)
-        : { ran: false, version: null };
+      const restoredProbe = executable ? probeEntry(run, executable) : probeNotStarted;
       const restoreOk =
         restored.status === 0 &&
         restoredVersion === previousVersion &&
-        (!restoredProbe.ran || restoredProbe.version === previousVersion);
+        entryReports(restoredProbe, previousVersion);
       return committed(
         restoreOk
           ? {
