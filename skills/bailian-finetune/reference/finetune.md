@@ -7,54 +7,64 @@ Index: [index.md](index.md)
 
 ## Commands in this group
 
-| Command                          | Authentication | Description                                                                                                                     |
-| -------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `bl finetune audio create`       | API Key        | Create an audio TTS model fine-tune job (sft-lora)                                                                              |
-| `bl finetune cancel`             | API Key        | Cancel a running fine-tune job                                                                                                  |
-| `bl finetune capability`         | No Auth        | Query fine-tune training capability — by model (which training types it supports) or by training type (which models support it) |
-| `bl finetune checkpoints`        | API Key        | List checkpoints produced by a fine-tune job                                                                                    |
-| `bl finetune compress cancel`    | API Key        | Cancel a compression job                                                                                                        |
-| `bl finetune compress create`    | API Key        | Create a model compression job                                                                                                  |
-| `bl finetune compress delete`    | API Key        | Delete a compression job record                                                                                                 |
-| `bl finetune compress get`       | API Key        | Get a compression job                                                                                                           |
-| `bl finetune compress list`      | API Key        | List model compression jobs                                                                                                     |
-| `bl finetune compress logs`      | API Key        | Get compression job logs                                                                                                        |
-| `bl finetune compress templates` | API Key        | List quantizable models and their compression templates                                                                         |
-| `bl finetune compress watch`     | API Key        | Probe or follow a compression job's status                                                                                      |
-| `bl finetune decision create`    | API Key        | Create a decision model fine-tune job (efficient_sft; choice/noul/score training data)                                          |
-| `bl finetune delete`             | API Key        | Delete a fine-tune job record                                                                                                   |
-| `bl finetune export`             | API Key        | Publish a checkpoint as a deployable model                                                                                      |
-| `bl finetune get`                | API Key        | Get details of a single fine-tune job                                                                                           |
-| `bl finetune image create`       | API Key        | Create an image generation model fine-tune job (sft-lora)                                                                       |
-| `bl finetune list`               | API Key        | List fine-tune jobs                                                                                                             |
-| `bl finetune logs`               | API Key        | Fetch training logs for a fine-tune job                                                                                         |
-| `bl finetune metrics`            | API Key        | Query the training metrics of a fine-tune job                                                                                   |
-| `bl finetune opd authorize`      | Console        | Check and authorize OPD distillation access (whitelist, service roles, enablement)                                              |
-| `bl finetune opd cancel`         | API Key        | Cancel a running OPD job                                                                                                        |
-| `bl finetune opd delete`         | API Key        | Delete an OPD job record                                                                                                        |
-| `bl finetune opd get`            | API Key        | Get an OPD job                                                                                                                  |
-| `bl finetune opd logs`           | API Key        | Fetch OPD job logs                                                                                                              |
-| `bl finetune opd params`         | API Key        | Query OPD (pg_opd) training / resource parameter configuration for a student model                                              |
-| `bl finetune opd run`            | API Key        | Submit a pure Model OPD distillation job (pg_opd) via the fine-tunes OpenAPI                                                    |
-| `bl finetune opd watch`          | API Key        | Probe an OPD job's status (default: single non-blocking fetch). Pass --follow to poll until terminal.                           |
-| `bl finetune params`             | API Key        | Query the training hyper-parameter configuration for a base model                                                               |
-| `bl finetune preset-datasets`    | API Key        | List the preset datasets that can be mixed into a fine-tuning job                                                               |
-| `bl finetune price`              | Console        | Estimate the training cost for a fine-tune job (token or MTU billing)                                                           |
-| `bl finetune rl authorize`       | Console        | Check and authorize reinforcement-learning access (whitelist, service roles, enablement)                                        |
-| `bl finetune rl cancel`          | API Key        | Cancel a running RL job                                                                                                         |
-| `bl finetune rl delete`          | API Key        | Delete an RL job record                                                                                                         |
-| `bl finetune rl get`             | API Key        | Get an RL job                                                                                                                   |
-| `bl finetune rl list`            | API Key        | List RL jobs                                                                                                                    |
-| `bl finetune rl logs`            | API Key        | Fetch RL job logs                                                                                                               |
-| `bl finetune rl run`             | API Key        | Submit a reinforcement-learning training job                                                                                    |
-| `bl finetune rl watch`           | API Key        | Probe an RL job's status (default: single non-blocking fetch). Pass --follow to poll until terminal.                            |
-| `bl finetune runtime clean`      | No Auth        | Reclaim orphaned sandbox run directories and superseded runtime versions                                                        |
-| `bl finetune runtime doctor`     | No Auth        | Check the RL runtime and sandbox isolation (credential deny, home redirect, SDK import)                                         |
-| `bl finetune runtime prepare`    | No Auth        | Prepare the managed Python/SDK runtime used by RL and OPD jobs                                                                  |
-| `bl finetune text create`        | API Key        | Create a text model fine-tune job (sft \| sft-lora \| dpo \| dpo-lora \| cpt)                                                   |
-| `bl finetune train-options`      | Console        | Query a base model's dynamic train options (modality / reasoning-mode combinations)                                             |
-| `bl finetune video create`       | API Key        | Create a video generation model fine-tune job (Wan i2v/kf2v, efficient_sft)                                                     |
-| `bl finetune watch`              | API Key        | Probe a fine-tune job's status (default: single non-blocking fetch). Pass --follow to poll until terminal.                      |
+| Command                                 | Authentication | Description                                                                                                                     |
+| --------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `bl finetune audio create`              | API Key        | Create an audio TTS model fine-tune job (sft-lora)                                                                              |
+| `bl finetune cancel`                    | API Key        | Cancel a running fine-tune job                                                                                                  |
+| `bl finetune capability`                | No Auth        | Query fine-tune training capability — by model (which training types it supports) or by training type (which models support it) |
+| `bl finetune checkpoints`               | API Key        | List checkpoints produced by a fine-tune job                                                                                    |
+| `bl finetune compress cancel`           | API Key        | Cancel a compression job                                                                                                        |
+| `bl finetune compress create`           | API Key        | Create a model compression job                                                                                                  |
+| `bl finetune compress delete`           | API Key        | Delete a compression job record                                                                                                 |
+| `bl finetune compress get`              | API Key        | Get a compression job                                                                                                           |
+| `bl finetune compress list`             | API Key        | List model compression jobs                                                                                                     |
+| `bl finetune compress logs`             | API Key        | Get compression job logs                                                                                                        |
+| `bl finetune compress templates`        | API Key        | List quantizable models and their compression templates                                                                         |
+| `bl finetune compress watch`            | API Key        | Probe or follow a compression job's status                                                                                      |
+| `bl finetune decision create`           | API Key        | Create a decision model fine-tune job (efficient_sft; choice/noul/score training data)                                          |
+| `bl finetune delete`                    | API Key        | Delete a fine-tune job record                                                                                                   |
+| `bl finetune export`                    | API Key        | Publish a checkpoint as a deployable model                                                                                      |
+| `bl finetune get`                       | API Key        | Get details of a single fine-tune job                                                                                           |
+| `bl finetune image create`              | API Key        | Create an image generation model fine-tune job (sft-lora)                                                                       |
+| `bl finetune list`                      | API Key        | List fine-tune jobs                                                                                                             |
+| `bl finetune logs`                      | API Key        | Fetch training logs for a fine-tune job                                                                                         |
+| `bl finetune metrics`                   | API Key        | Query the training metrics of a fine-tune job                                                                                   |
+| `bl finetune mtu instances get`         | API Key        | Get an MTU prepaid instance by ID                                                                                               |
+| `bl finetune mtu instances list`        | API Key        | List MTU prepaid instances with capacity usage and expiry                                                                       |
+| `bl finetune mtu instances purchase`    | API Key        | Purchase an MTU prepaid instance (async order; use --follow to wait for the terminal state)                                     |
+| `bl finetune mtu instances renew`       | API Key        | Renew an MTU prepaid instance for additional billing cycles                                                                     |
+| `bl finetune mtu instances scale`       | API Key        | Scale an MTU prepaid instance to a new capacity                                                                                 |
+| `bl finetune mtu instances unsubscribe` | API Key        | Unsubscribe an MTU prepaid instance and stop its billing                                                                        |
+| `bl finetune mtu specs`                 | API Key        | List enabled training-unit (MTU) specs with stock and purchase state                                                            |
+| `bl finetune mtu usage records`         | API Key        | List MTU usage records with filters and pagination                                                                              |
+| `bl finetune mtu usage summary`         | API Key        | Summarize MTU GPU-hour usage and job counts                                                                                     |
+| `bl finetune mtu usage total`           | API Key        | Report the cumulative MTU usage duration for a spec                                                                             |
+| `bl finetune opd authorize`             | Console        | Check and authorize OPD distillation access (whitelist, service roles, enablement)                                              |
+| `bl finetune opd cancel`                | API Key        | Cancel a running OPD job                                                                                                        |
+| `bl finetune opd delete`                | API Key        | Delete an OPD job record                                                                                                        |
+| `bl finetune opd get`                   | API Key        | Get an OPD job                                                                                                                  |
+| `bl finetune opd logs`                  | API Key        | Fetch OPD job logs                                                                                                              |
+| `bl finetune opd params`                | API Key        | Query OPD (pg_opd) training / resource parameter configuration for a student model                                              |
+| `bl finetune opd run`                   | API Key        | Submit a pure Model OPD distillation job (pg_opd) via the fine-tunes OpenAPI                                                    |
+| `bl finetune opd watch`                 | API Key        | Probe an OPD job's status (default: single non-blocking fetch). Pass --follow to poll until terminal.                           |
+| `bl finetune params`                    | API Key        | Query the training hyper-parameter configuration for a base model                                                               |
+| `bl finetune preset-datasets`           | API Key        | List the preset datasets that can be mixed into a fine-tuning job                                                               |
+| `bl finetune price`                     | Console        | Estimate the training cost for a fine-tune job (token or MTU billing)                                                           |
+| `bl finetune rl authorize`              | Console        | Check and authorize reinforcement-learning access (whitelist, service roles, enablement)                                        |
+| `bl finetune rl cancel`                 | API Key        | Cancel a running RL job                                                                                                         |
+| `bl finetune rl delete`                 | API Key        | Delete an RL job record                                                                                                         |
+| `bl finetune rl get`                    | API Key        | Get an RL job                                                                                                                   |
+| `bl finetune rl list`                   | API Key        | List RL jobs                                                                                                                    |
+| `bl finetune rl logs`                   | API Key        | Fetch RL job logs                                                                                                               |
+| `bl finetune rl run`                    | API Key        | Submit a reinforcement-learning training job                                                                                    |
+| `bl finetune rl watch`                  | API Key        | Probe an RL job's status (default: single non-blocking fetch). Pass --follow to poll until terminal.                            |
+| `bl finetune runtime clean`             | No Auth        | Reclaim orphaned sandbox run directories and superseded runtime versions                                                        |
+| `bl finetune runtime doctor`            | No Auth        | Check the RL runtime and sandbox isolation (credential deny, home redirect, SDK import)                                         |
+| `bl finetune runtime prepare`           | No Auth        | Prepare the managed Python/SDK runtime used by RL and OPD jobs                                                                  |
+| `bl finetune text create`               | API Key        | Create a text model fine-tune job (sft \| sft-lora \| dpo \| dpo-lora \| cpt)                                                   |
+| `bl finetune train-options`             | Console        | Query a base model's dynamic train options (modality / reasoning-mode combinations)                                             |
+| `bl finetune video create`              | API Key        | Create a video generation model fine-tune job (Wan i2v/kf2v, efficient_sft)                                                     |
+| `bl finetune watch`                     | API Key        | Probe a fine-tune job's status (default: single non-blocking fetch). Pass --follow to poll until terminal.                      |
 
 ## Command details
 
@@ -831,6 +841,374 @@ bl finetune metrics --job-id ft-xxx --output json
 
 ```bash
 bl finetune metrics --job-id ft-xxx --dry-run
+```
+
+### `bl finetune mtu instances get`
+
+| Field              | Value                                              |
+| ------------------ | -------------------------------------------------- |
+| **Name**           | `finetune mtu instances get`                       |
+| **Description**    | Get an MTU prepaid instance by ID                  |
+| **Authentication** | API Key                                            |
+| **Usage**          | `bl finetune mtu instances get --instance-id <id>` |
+
+#### Flags
+
+| Flag                 | Type   | Required | Description                                                               |
+| -------------------- | ------ | -------- | ------------------------------------------------------------------------- |
+| `--instance-id <id>` | string | yes      | MTU instance ID (the instanceId from purchase / instances list; required) |
+| `--api-key <key>`    | string | no       | API key                                                                   |
+| `--base-url <url>`   | string | no       | API base URL                                                              |
+
+#### Notes
+
+- The ID is the instanceId returned by purchase or instances list (always present).
+
+#### Examples
+
+```bash
+bl finetune mtu instances get --instance-id mtu-abc123def456
+```
+
+### `bl finetune mtu instances list`
+
+| Field              | Value                                                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------------------------- |
+| **Name**           | `finetune mtu instances list`                                                                               |
+| **Description**    | List MTU prepaid instances with capacity usage and expiry                                                   |
+| **Authentication** | API Key                                                                                                     |
+| **Usage**          | `bl finetune mtu instances list [--status <status>] [--spec-code <spec>] [--scope <all\|current\|history>]` |
+
+#### Flags
+
+| Flag                              | Type   | Required | Description                                                                           |
+| --------------------------------- | ------ | -------- | ------------------------------------------------------------------------------------- |
+| `--status <status>`               | string | no       | Filter by status: wait_to_pay / active / suspended / expired / unsubscribed           |
+| `--spec-code <spec>`              | string | no       | Filter by MTU spec code (e.g. MTU1)                                                   |
+| `--scope <all\|current\|history>` | string | no       | Instance scope: all (default) / current (excludes expired and unsubscribed) / history |
+| `--api-key <key>`                 | string | no       | API key                                                                               |
+| `--base-url <url>`                | string | no       | API base URL                                                                          |
+
+#### Notes
+
+- Each instance reports used_capacity / capacity for the running-job usage and expire_time for renewal planning.
+
+#### Examples
+
+```bash
+bl finetune mtu instances list
+```
+
+```bash
+bl finetune mtu instances list --scope current
+```
+
+```bash
+bl finetune mtu instances list --status active --spec-code MTU1
+```
+
+### `bl finetune mtu instances purchase`
+
+| Field              | Value                                                                                                                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `finetune mtu instances purchase`                                                                                                                                                           |
+| **Description**    | Purchase an MTU prepaid instance (async order; use --follow to wait for the terminal state)                                                                                                 |
+| **Authentication** | API Key                                                                                                                                                                                     |
+| **Usage**          | `bl finetune mtu instances purchase --spec-code <spec> --capacity <n> --duration <n> [--billing-cycle <week\|month>] [--auto-renewal] [--follow] [--interval <sec>] [--poll-timeout <sec>]` |
+| **Risk**           | `high`                                                                                                                                                                                      |
+| **Risk message**   | This purchases MTU prepaid capacity for the requested spec and duration and starts a billing cycle.                                                                                         |
+
+> **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
+
+#### Flags
+
+| Flag                            | Type   | Required | Description                                                                                                                    |
+| ------------------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `--spec-code <spec>`            | string | yes      | MTU spec code to purchase, e.g. MTU1 (required)                                                                                |
+| `--capacity <n>`                | number | yes      | Capacity units to purchase (positive integer, required)                                                                        |
+| `--duration <n>`                | number | yes      | Number of billing cycles to purchase (positive integer, required)                                                              |
+| `--auto-renewal`                | switch | no       | Enable auto-renewal at expiry                                                                                                  |
+| `--billing-cycle <week\|month>` | string | no       | Billing cycle: week \| month (server default: month)                                                                           |
+| `--follow`                      | switch | no       | Block and poll the instance until a terminal state (active or cancelled). Without it, the purchase response is returned as-is. |
+| `--interval <sec>`              | number | no       | Seconds between polls with --follow (default: 10, min: 1). Ignored without --follow.                                           |
+| `--poll-timeout <sec>`          | number | no       | With --follow, stop polling after this many seconds (default: no limit). Ignored without --follow.                             |
+| `--yes`                         | switch | no       | Confirm this high-risk operation                                                                                               |
+| `--api-key <key>`               | string | no       | API key                                                                                                                        |
+| `--base-url <url>`              | string | no       | API base URL                                                                                                                   |
+
+#### Notes
+
+- The order settles to active immediately when account balance covers it; otherwise it stays wait_to_pay until payment lands. With --follow the CLI polls the instance until it reaches active or cancelled either way.
+- Without --follow the raw purchase response is printed; query progress later with `finetune mtu instances get`.
+- Run `finetune mtu specs` first to check stock and current purchase state; postpaid unit pricing lives in `finetune price --mtu-spec-code`.
+
+#### Examples
+
+```bash
+bl finetune mtu instances purchase --spec-code MTU1 --capacity 8 --duration 1
+```
+
+```bash
+bl finetune mtu instances purchase --spec-code MTU1 --capacity 8 --duration 3 --billing-cycle month --auto-renewal
+```
+
+```bash
+bl finetune mtu instances purchase --spec-code MTU1 --capacity 8 --duration 1 --follow
+```
+
+### `bl finetune mtu instances renew`
+
+| Field              | Value                                                                                               |
+| ------------------ | --------------------------------------------------------------------------------------------------- |
+| **Name**           | `finetune mtu instances renew`                                                                      |
+| **Description**    | Renew an MTU prepaid instance for additional billing cycles                                         |
+| **Authentication** | API Key                                                                                             |
+| **Usage**          | `bl finetune mtu instances renew --instance-id <id> --duration <n> [--billing-cycle <week\|month>]` |
+| **Risk**           | `high`                                                                                              |
+| **Risk message**   | This renews the MTU instance and charges for the requested duration.                                |
+
+> **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
+
+#### Flags
+
+| Flag                            | Type   | Required | Description                                                               |
+| ------------------------------- | ------ | -------- | ------------------------------------------------------------------------- |
+| `--instance-id <id>`            | string | yes      | MTU instance ID (the instanceId from purchase / instances list; required) |
+| `--duration <n>`                | number | yes      | Number of billing cycles to renew (positive integer, required)            |
+| `--billing-cycle <week\|month>` | string | no       | Billing cycle: week \| month (server default: month)                      |
+| `--yes`                         | switch | no       | Confirm this high-risk operation                                          |
+| `--api-key <key>`               | string | no       | API key                                                                   |
+| `--base-url <url>`              | string | no       | API base URL                                                              |
+
+#### Notes
+
+- Before payment settles the server may report the response status as pending_payment; the status vocabulary is server-owned, so unknown values are surfaced verbatim. Verify the settled state with `finetune mtu instances get`.
+
+#### Examples
+
+```bash
+bl finetune mtu instances renew --instance-id mtu-abc123def456 --duration 1
+```
+
+```bash
+bl finetune mtu instances renew --instance-id mtu-abc123def456 --duration 3 --billing-cycle month
+```
+
+### `bl finetune mtu instances scale`
+
+| Field              | Value                                                                                    |
+| ------------------ | ---------------------------------------------------------------------------------------- |
+| **Name**           | `finetune mtu instances scale`                                                           |
+| **Description**    | Scale an MTU prepaid instance to a new capacity                                          |
+| **Authentication** | API Key                                                                                  |
+| **Usage**          | `bl finetune mtu instances scale --instance-id <id> --target-capacity <n>`               |
+| **Risk**           | `high`                                                                                   |
+| **Risk message**   | This resizes the MTU instance capacity; scaling up bills the added capacity immediately. |
+
+> **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
+
+#### Flags
+
+| Flag                    | Type   | Required | Description                                                               |
+| ----------------------- | ------ | -------- | ------------------------------------------------------------------------- |
+| `--instance-id <id>`    | string | yes      | MTU instance ID (the instanceId from purchase / instances list; required) |
+| `--target-capacity <n>` | number | yes      | Target capacity units (positive integer, required)                        |
+| `--yes`                 | switch | no       | Confirm this high-risk operation                                          |
+| `--api-key <key>`       | string | no       | API key                                                                   |
+| `--base-url <url>`      | string | no       | API base URL                                                              |
+
+#### Notes
+
+- Scaling up bills the added capacity immediately; scaling down releases unused capacity. The response returns the updated instance — verify with `finetune mtu instances get`.
+- Running training jobs occupy capacity; `finetune mtu instances list` shows used_capacity per instance.
+
+#### Examples
+
+```bash
+bl finetune mtu instances scale --instance-id mtu-abc123def456 --target-capacity 16
+```
+
+### `bl finetune mtu instances unsubscribe`
+
+| Field              | Value                                                                                                                                     |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `finetune mtu instances unsubscribe`                                                                                                      |
+| **Description**    | Unsubscribe an MTU prepaid instance and stop its billing                                                                                  |
+| **Authentication** | API Key                                                                                                                                   |
+| **Usage**          | `bl finetune mtu instances unsubscribe --instance-id <id>`                                                                                |
+| **Risk**           | `high`                                                                                                                                    |
+| **Risk message**   | This unsubscribes the MTU instance and stops its billing. This cannot be undone; the server rejects instances with running training jobs. |
+
+> **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
+
+#### Flags
+
+| Flag                 | Type   | Required | Description                                                               |
+| -------------------- | ------ | -------- | ------------------------------------------------------------------------- |
+| `--instance-id <id>` | string | yes      | MTU instance ID (the instanceId from purchase / instances list; required) |
+| `--yes`              | switch | no       | Confirm this high-risk operation                                          |
+| `--api-key <key>`    | string | no       | API key                                                                   |
+| `--base-url <url>`   | string | no       | API base URL                                                              |
+
+#### Notes
+
+- Running training jobs block the unsubscribe; release capacity first. `finetune mtu instances list` shows used_capacity per instance.
+- Unsubscribed instances fall outside the current scope; use `finetune mtu instances list --scope history` to find them.
+
+#### Examples
+
+```bash
+bl finetune mtu instances unsubscribe --instance-id mtu-abc123def456
+```
+
+### `bl finetune mtu specs`
+
+| Field              | Value                                                                |
+| ------------------ | -------------------------------------------------------------------- |
+| **Name**           | `finetune mtu specs`                                                 |
+| **Description**    | List enabled training-unit (MTU) specs with stock and purchase state |
+| **Authentication** | API Key                                                              |
+| **Usage**          | `bl finetune mtu specs`                                              |
+
+#### Flags
+
+| Flag               | Type   | Required | Description  |
+| ------------------ | ------ | -------- | ------------ |
+| `--api-key <key>`  | string | no       | API key      |
+| `--base-url <url>` | string | no       | API base URL |
+
+#### Notes
+
+- stock is the currently available capacity (null means unlimited); purchased marks whether you own an active prepaid instance of the spec.
+- For MTU postpaid unit pricing, use `finetune price --mtu-spec-code` instead.
+
+#### Examples
+
+```bash
+bl finetune mtu specs
+```
+
+```bash
+bl finetune mtu specs --output json
+```
+
+### `bl finetune mtu usage records`
+
+| Field              | Value                                                                                                                                                                                                                   |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `finetune mtu usage records`                                                                                                                                                                                            |
+| **Description**    | List MTU usage records with filters and pagination                                                                                                                                                                      |
+| **Authentication** | API Key                                                                                                                                                                                                                 |
+| **Usage**          | `bl finetune mtu usage records [--job-id <id>] [--instance-id <id>] [--spec-code <spec>] [--charge-type <type>] [--status <running\|completed>] [--start-time <iso>] [--end-time <iso>] [--page <n>] [--page-size <n>]` |
+
+#### Flags
+
+| Flag                          | Type   | Required | Description                                           |
+| ----------------------------- | ------ | -------- | ----------------------------------------------------- |
+| `--job-id <id>`               | string | no       | Filter by training job ID                             |
+| `--instance-id <id>`          | string | no       | Filter by prepaid instance ID                         |
+| `--spec-code <spec>`          | string | no       | Filter by MTU spec code (e.g. MTU1)                   |
+| `--charge-type <type>`        | string | no       | Filter by charge type: mtu_prepaid / mtu_postpaid     |
+| `--start-time <iso-datetime>` | string | no       | Time-range start (ISO 8601, e.g. 2026-03-01T00:00:00) |
+| `--end-time <iso-datetime>`   | string | no       | Time-range end (ISO 8601, e.g. 2026-03-31T23:59:59)   |
+| `--status <status>`           | string | no       | Filter by record status: running / completed          |
+| `--page <n>`                  | number | no       | Page number (default: 1)                              |
+| `--page-size <n>`             | number | no       | Results per page (default: 20)                        |
+| `--api-key <key>`             | string | no       | API key                                               |
+| `--base-url <url>`            | string | no       | API base URL                                          |
+
+#### Notes
+
+- `usage records` lists usage records, `usage total` reports the cumulative duration (spec required), `usage summary` aggregates GPU-hours and job counts.
+
+#### Examples
+
+```bash
+bl finetune mtu usage records
+```
+
+```bash
+bl finetune mtu usage records --spec-code MTU1 --status completed
+```
+
+```bash
+bl finetune mtu usage records --job-id ft-xxx --page-size 10
+```
+
+### `bl finetune mtu usage summary`
+
+| Field              | Value                                                                                                                                                    |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `finetune mtu usage summary`                                                                                                                             |
+| **Description**    | Summarize MTU GPU-hour usage and job counts                                                                                                              |
+| **Authentication** | API Key                                                                                                                                                  |
+| **Usage**          | `bl finetune mtu usage summary [--job-id <id>] [--instance-id <id>] [--spec-code <spec>] [--charge-type <type>] [--start-time <iso>] [--end-time <iso>]` |
+
+#### Flags
+
+| Flag                          | Type   | Required | Description                                           |
+| ----------------------------- | ------ | -------- | ----------------------------------------------------- |
+| `--job-id <id>`               | string | no       | Filter by training job ID                             |
+| `--instance-id <id>`          | string | no       | Filter by prepaid instance ID                         |
+| `--spec-code <spec>`          | string | no       | Filter by MTU spec code (e.g. MTU1)                   |
+| `--charge-type <type>`        | string | no       | Filter by charge type: mtu_prepaid / mtu_postpaid     |
+| `--start-time <iso-datetime>` | string | no       | Time-range start (ISO 8601, e.g. 2026-03-01T00:00:00) |
+| `--end-time <iso-datetime>`   | string | no       | Time-range end (ISO 8601, e.g. 2026-03-31T23:59:59)   |
+| `--api-key <key>`             | string | no       | API key                                               |
+| `--base-url <url>`            | string | no       | API base URL                                          |
+
+#### Notes
+
+- `usage records` lists usage records, `usage total` reports the cumulative duration (spec required), `usage summary` aggregates GPU-hours and job counts.
+
+#### Examples
+
+```bash
+bl finetune mtu usage summary
+```
+
+```bash
+bl finetune mtu usage summary --spec-code MTU1
+```
+
+```bash
+bl finetune mtu usage summary --start-time 2026-03-01T00:00:00 --end-time 2026-03-31T23:59:59
+```
+
+### `bl finetune mtu usage total`
+
+| Field              | Value                                                                                                                                                |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `finetune mtu usage total`                                                                                                                           |
+| **Description**    | Report the cumulative MTU usage duration for a spec                                                                                                  |
+| **Authentication** | API Key                                                                                                                                              |
+| **Usage**          | `bl finetune mtu usage total --spec-code <spec> [--job-id <id>] [--instance-id <id>] [--charge-type <type>] [--start-time <iso>] [--end-time <iso>]` |
+
+#### Flags
+
+| Flag                          | Type   | Required | Description                                             |
+| ----------------------------- | ------ | -------- | ------------------------------------------------------- |
+| `--job-id <id>`               | string | no       | Filter by training job ID                               |
+| `--instance-id <id>`          | string | no       | Filter by prepaid instance ID                           |
+| `--spec-code <spec>`          | string | yes      | MTU spec code (required for the total query, e.g. MTU1) |
+| `--charge-type <type>`        | string | no       | Filter by charge type: mtu_prepaid / mtu_postpaid       |
+| `--start-time <iso-datetime>` | string | no       | Time-range start (ISO 8601, e.g. 2026-03-01T00:00:00)   |
+| `--end-time <iso-datetime>`   | string | no       | Time-range end (ISO 8601, e.g. 2026-03-31T23:59:59)     |
+| `--api-key <key>`             | string | no       | API key                                                 |
+| `--base-url <url>`            | string | no       | API base URL                                            |
+
+#### Notes
+
+- `usage records` lists usage records, `usage total` reports the cumulative duration (spec required), `usage summary` aggregates GPU-hours and job counts.
+
+#### Examples
+
+```bash
+bl finetune mtu usage total --spec-code MTU1
+```
+
+```bash
+bl finetune mtu usage total --spec-code MTU1 --start-time 2026-03-01T00:00:00
 ```
 
 ### `bl finetune opd authorize`
