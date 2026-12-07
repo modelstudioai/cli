@@ -24,6 +24,12 @@ export default defineConfig({
       minify: true,
       platform: "node",
       banner: "#!/usr/bin/env node\n",
+      deps: {
+        alwaysBundle: ["bailian-cli-core"],
+      },
+      outputOptions: {
+        codeSplitting: false,
+      },
       dts: false,
     },
   ],

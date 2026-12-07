@@ -142,13 +142,13 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
   const asJson = boolFlag(parsed.flags, "json");
   const home = strFlag(parsed.flags, "home");
 
-  if (!command || boolFlag(parsed.flags, "help") || boolFlag(parsed.flags, "h")) {
-    process.stdout.write(HELP_TEXT);
+  if (boolFlag(parsed.flags, "version") || boolFlag(parsed.flags, "v")) {
+    process.stdout.write(`${pkg.version}\n`);
     return 0;
   }
 
-  if (boolFlag(parsed.flags, "version") || boolFlag(parsed.flags, "v")) {
-    process.stdout.write(`${pkg.version}\n`);
+  if (!command || boolFlag(parsed.flags, "help") || boolFlag(parsed.flags, "h")) {
+    process.stdout.write(HELP_TEXT);
     return 0;
   }
 
