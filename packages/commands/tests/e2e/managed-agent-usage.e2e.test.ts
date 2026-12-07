@@ -101,6 +101,27 @@ const LAST_PAGE = {
   request_id: "req-last",
   data: { ...TREND.data, points: [], has_more: false, next_page_token: null },
 };
+const SPARSE_TREND = {
+  ...TREND,
+  data: {
+    ...TREND.data,
+    points: [
+      ...TREND.data.points,
+      {
+        start_time: "2026-11-02T13:00:00+08:00",
+        end_time: "2026-11-02T14:00:00+08:00",
+        usage: {
+          ...USAGE,
+          total: {
+            ...USAGE.total,
+            total_tokens: { value: 0, unit: "tokens" },
+            tool_call_count: { value: null, unit: "count" },
+          },
+        },
+      },
+    ],
+  },
+} satisfies UsageTrendResponse;
 const OFFLINE_ENV = {
   DASHSCOPE_API_KEY: "",
   BAILIAN_API_KEY: "",
@@ -300,9 +321,80 @@ describe("e2e: managed-agent usage", () => {
     },
   );
 
-  test.each(["summary", "trend"])(
-    "%s dry-run previews the request without credentials or HTTP",
-    async (action) => {
+  test.each([
+    {
+      label: "summary shows totals and breakdowns",
+      action: "summary",
+      args: WORKSPACE_ARGS,
+      response: SUMMARY,
+      language: "en-US",
+      expected: [
+        "Managed Agent Usage Summary",
+        `${QUERY_RANGE.start_time} → ${QUERY_RANGE.end_time}`,
+        "Request ID  req-summary",
+        /Cache-read tokens +│ +0\n/,
+        /Cache-creation tokens +│ +—\n/,
+        /Cache hit rate +│ +0%\n/,
+        "Model breakdown",
+        /qwen-plus +│ +100 +│ +40 +│ +140 +│ +2 +│ +0/,
+        "Tool breakdown",
+        /mcp +│ +search +│ +2 +│ +0/,
+      ],
+    },
+    {
+      label: "session summary with no measurements",
+      action: "summary",
+      args: SESSION_ARGS,
+      response: EMPTY_SESSION,
+      language: "en-US",
+      expected: ["Managed Agent Usage Summary", "No usage data found.", "req-empty-session"],
+    },
+    {
+      label: "Chinese trend shows sparse buckets and the next cursor",
+      action: "trend",
+      args: WORKSPACE_ARGS,
+      response: SPARSE_TREND,
+      language: "zh-CN",
+      expected: [
+        "托管 Agent 用量趋势",
+        "统计粒度  小时",
+        /2026-11-02T10:00:00\+08:00 +│ +2026-11-02T11:00:00\+08:00 +│ +140 +│ +2 +│ +2/,
+        /2026-11-02T13:00:00\+08:00 +│ +2026-11-02T14:00:00\+08:00 +│ +0 +│ +2 +│ +—/,
+        `下一页游标 (--page-token)  ${PAGE_TOKEN}`,
+      ],
+      absent: "2026-11-02T12:00:00+08:00",
+    },
+    {
+      label: "empty trend page shows its empty state",
+      action: "trend",
+      args: WORKSPACE_ARGS,
+      response: LAST_PAGE,
+      language: "en-US",
+      expected: ["Managed Agent Usage Trend", "No usage buckets found.", "req-last"],
+      absent: "--page-token",
+    },
+  ])("$label in text output", async ({ action, args, response, language, expected, absent }) => {
+    const { baseUrl, received } = await gateway(response);
+    const configDir = temporaryDirectory();
+    writeFileSync(join(configDir, "config.json"), JSON.stringify({ language }));
+    const result = await runCommandInProcess(
+      ROUTES,
+      ["managed-agent", "usage", action, ...args, "--base-url", baseUrl, "--output", "text"],
+      { ...OFFLINE_ENV, DASHSCOPE_API_KEY: API_KEY, BAILIAN_CONFIG_DIR: configDir, NO_COLOR: "1" },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(received).toHaveLength(1);
+    for (const pattern of expected) expect(result.stdout).toMatch(pattern);
+    if (absent) expect(result.stdout).not.toContain(absent);
+  });
+
+  test.each([
+    { action: "summary", format: "json" },
+    { action: "summary", format: "text" },
+    { action: "trend", format: "json" },
+  ])(
+    "$action dry-run previews the $format request without credentials or HTTP",
+    async ({ action, format }) => {
       const { baseUrl, received } = await gateway({});
       const args = action === "summary" ? SESSION_ARGS : WORKSPACE_ARGS;
       const request =
@@ -320,7 +412,7 @@ describe("e2e: managed-agent usage", () => {
           baseUrl,
           "--dry-run",
           "--output",
-          "json",
+          format,
         ],
         OFFLINE_ENV,
       );

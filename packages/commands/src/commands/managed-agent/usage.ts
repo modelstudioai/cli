@@ -20,6 +20,7 @@ import {
   type ManagedApiHost,
   resolveManagedApiBaseUrl,
 } from "./_engine/managed-api-context.ts";
+import { renderUsageSummary, renderUsageTrend } from "./usage-output.ts";
 
 const WINDOW_FLAGS = {
   workspaceId: {
@@ -218,7 +219,7 @@ function validateUsageFlags<Flags extends { workspaceId?: string }>(
   return undefined;
 }
 
-async function runUsageQuery<Request extends UsageSummaryRequest | UsageTrendRequest>(
+async function runUsageQuery<Request extends UsageSummaryRequest | UsageTrendRequest, Response>(
   host: ManagedApiHost,
   operation: "usage.summary" | "usage.trend",
   request: Request,
@@ -226,34 +227,42 @@ async function runUsageQuery<Request extends UsageSummaryRequest | UsageTrendReq
     context: ReturnType<typeof buildManagedApiContext>,
     request: Request,
     options: { signal: AbortSignal },
-  ) => Promise<unknown>,
+  ) => Promise<Response>,
+  renderText: (result: Response) => string,
 ): Promise<void> {
-  let result: unknown;
+  const textOutput = host.settings.output === "text";
   if (host.settings.dryRun) {
-    result = { operation, provider: "bailian", base_url: resolveManagedApiBaseUrl(host), request };
-  } else {
-    const timeoutMs = Math.ceil(host.settings.timeout * 1000);
-    if (timeoutMs > 2_147_483_647)
-      throw new UsageError(
-        "--timeout exceeds 2147483.647 seconds. / --timeout 超过 2147483.647 秒。",
-      );
-    result = await withAgentErrors(() =>
-      withStdoutProtected(host, async () => {
-        const context = buildManagedApiContext(host);
-        const signal = AbortSignal.timeout(timeoutMs);
-        try {
-          return await query(context, request, { signal });
-        } catch (error) {
-          if (signal.aborted)
-            throw new BailianError("The usage query timed out. / 用量查询超时。", ExitCode.TIMEOUT);
-          throw error;
-        }
-      }),
-    );
+    const preview = {
+      operation,
+      provider: "bailian",
+      base_url: resolveManagedApiBaseUrl(host),
+      request,
+    };
+    host.output.result(preview, {
+      text: textOutput ? JSON.stringify(preview, null, 2) : undefined,
+    });
+    return;
   }
-  host.output.result(result, {
-    text: host.settings.output === "text" ? JSON.stringify(result, null, 2) : undefined,
-  });
+
+  const timeoutMs = Math.ceil(host.settings.timeout * 1000);
+  if (timeoutMs > 2_147_483_647)
+    throw new UsageError(
+      "--timeout exceeds 2147483.647 seconds. / --timeout 超过 2147483.647 秒。",
+    );
+  const result = await withAgentErrors(() =>
+    withStdoutProtected(host, async () => {
+      const context = buildManagedApiContext(host);
+      const signal = AbortSignal.timeout(timeoutMs);
+      try {
+        return await query(context, request, { signal });
+      } catch (error) {
+        if (signal.aborted)
+          throw new BailianError("The usage query timed out. / 用量查询超时。", ExitCode.TIMEOUT);
+        throw error;
+      }
+    }),
+  );
+  host.output.result(result, { text: textOutput ? renderText(result) : undefined });
 }
 
 const WINDOW_EXAMPLE =
@@ -281,7 +290,13 @@ export const managedAgentUsageSummary = defineCommand({
   ],
   validate: (flags) => validateUsageFlags(flags, buildSummaryRequest),
   async run(ctx) {
-    await runUsageQuery(ctx, "usage.summary", buildSummaryRequest(ctx.flags), getUsageSummary);
+    await runUsageQuery(
+      ctx,
+      "usage.summary",
+      buildSummaryRequest(ctx.flags),
+      getUsageSummary,
+      (result) => renderUsageSummary(result, ctx.localize),
+    );
   },
 });
 
@@ -307,6 +322,8 @@ export const managedAgentUsageTrend = defineCommand({
   ],
   validate: (flags) => validateUsageFlags(flags, buildTrendRequest),
   async run(ctx) {
-    await runUsageQuery(ctx, "usage.trend", buildTrendRequest(ctx.flags), getUsageTrend);
+    await runUsageQuery(ctx, "usage.trend", buildTrendRequest(ctx.flags), getUsageTrend, (result) =>
+      renderUsageTrend(result, ctx.localize),
+    );
   },
 });
