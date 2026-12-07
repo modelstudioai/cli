@@ -96,6 +96,14 @@ const CREATE_FLAGS = {
       "zh-CN": "内置工具名称（可重复）",
     },
   },
+  knowledgeApplicationId: {
+    type: "string",
+    valueHint: "<id>",
+    description: {
+      "en-US": "Published knowledge retrieval service ID to bind to this Agent",
+      "zh-CN": "绑定到此 Agent 的已发布知识检索服务 ID",
+    },
+  },
   environment: {
     type: "string",
     valueHint: "<yaml-key>",
@@ -390,7 +398,7 @@ export default defineCommand({
   },
   auth: "apiKey",
   usageArgs:
-    "--name <name> --model <model> --instructions <text|path> [--description <text>] [--skill <id>...] [--type custom|official] [--skill-dir <path>...] [--tool <name>...] [--environment <yaml-key>] [--vault <yaml-key>] [--mcp <server-code>...] [--file <path>] [--yes]",
+    "--name <name> --model <model> --instructions <text|path> [--description <text>] [--skill <id>...] [--type custom|official] [--skill-dir <path>...] [--tool <name>...] [--knowledge-application-id <id>] [--environment <yaml-key>] [--vault <yaml-key>] [--mcp <server-code>...] [--file <path>] [--yes]",
   flags: CREATE_FLAGS,
   exampleArgs: [
     '--name assistant --model qwen3.8-max --instructions "You are helpful."',
@@ -398,6 +406,7 @@ export default defineCommand({
     "--name slides --model qwen3.8-max --instructions ./prompts/slides.md --skill skill_pptx --type official --yes",
     "--name reviewer --model qwen3.8-max --instructions ./prompts/reviewer.md --skill-dir ./skills/code-review --yes",
     "--name researcher --model qwen3.8-max --instructions ./prompts/researcher.md --environment dev --vault secrets --mcp market-cmgjmcp00074952 --yes",
+    "--name support --model qwen3.8-max --instructions ./prompts/support.md --knowledge-application-id aid-example --dry-run",
   ],
   notes: [
     ...CREDENTIALS_NOTE,
@@ -431,11 +440,23 @@ export default defineCommand({
       "zh-CN":
         "--mcp 接收 MCP 市场服务 code（见 mcp list），并启用其全部工具；如需按工具开关，修改 YAML 中的 tools.mcp 后执行全量 apply。",
     },
+    {
+      "en-US":
+        "--knowledge-application-id writes agents.<key>.knowledge_application_id. To detach the service, remove this field and any explicit search_knowledgebases entries in tools.builtin and tools.permissions, then apply.",
+      "zh-CN":
+        "--knowledge-application-id 写入 agents.<key>.knowledge_application_id。解绑时删除该字段，同时移除 tools.builtin 和 tools.permissions 中显式配置的 search_knowledgebases 条目，再执行 apply。",
+    },
   ],
   validate: (flags) => {
     if (!flags.name.trim()) return "--name must not be empty.";
     if (!flags.model.trim()) return "--model must not be empty.";
     if (!flags.instructions.trim()) return "--instructions must not be empty.";
+    if (flags.knowledgeApplicationId !== undefined && !flags.knowledgeApplicationId.trim()) {
+      return {
+        "en-US": "--knowledge-application-id must not be empty.",
+        "zh-CN": "--knowledge-application-id 不能为空。",
+      };
+    }
     if (flags.type && !flags.skill?.length) return "--type requires at least one --skill.";
     if (flags.skill?.some((skillId) => !skillId.trim())) {
       return "--skill values must not be empty.";
@@ -459,6 +480,7 @@ export default defineCommand({
     const provider = project.provider;
     const environmentKey = flags.environment?.trim();
     const vaultKey = flags.vault?.trim();
+    const knowledgeApplicationId = flags.knowledgeApplicationId?.trim();
     assertDeclaredReference(
       "Environment",
       environmentKey,
@@ -467,10 +489,11 @@ export default defineCommand({
     );
     assertDeclaredReference("Vault", vaultKey, project.config.vaults, project.configPath);
     const mcpBindings = buildAgentMcpBindings(flags.mcp);
-    const runtimeBindings = {
+    const agentBindings = {
       environment: environmentKey,
       vault: vaultKey,
       mcp: mcpBindings.map((binding) => binding.serverName),
+      knowledge_application_id: knowledgeApplicationId,
     };
     const externalSkillRefs = buildAgentSkillRefs(flags.skill, agentSkillType(flags.type));
     const localSkills = await prepareLocalSkillSources(project, flags.skillDir, (args) =>
@@ -490,6 +513,7 @@ export default defineCommand({
       vault: vaultKey,
       provider,
       builtinTools: flags.tool,
+      knowledgeApplicationId,
       mcp: mcpBindings,
     }).agent;
     rawAgent.skills = skillRefs;
@@ -567,7 +591,7 @@ export default defineCommand({
           name: flags.name.trim(),
           provider,
           skills: skillRefs,
-          ...runtimeBindings,
+          ...agentBindings,
         },
         local_skills: localSkills.map((skill) => ({
           key: skill.key,
@@ -594,6 +618,14 @@ export default defineCommand({
                     lines.push(`Generated Skill YAML key: ${skill.key}`);
                   }
                   lines.push(`Generated Agent YAML key: ${agentKey}`);
+                  if (knowledgeApplicationId) {
+                    lines.push(
+                      ctx.localize({
+                        "en-US": `Knowledge retrieval service: ${knowledgeApplicationId}`,
+                        "zh-CN": `知识检索服务：${knowledgeApplicationId}`,
+                      }),
+                    );
+                  }
                   for (const diagnostic of planned.plan.diagnostics) {
                     lines.push(
                       `[${diagnostic.severity}] ${diagnostic.code}: ${diagnostic.message}`,
@@ -661,7 +693,7 @@ export default defineCommand({
         provider,
         remote_id: remoteResources.agentId,
         skills: skillRefs,
-        ...runtimeBindings,
+        ...agentBindings,
       },
       local_skills: localSkills.map((skill) => ({
         key: skill.key,

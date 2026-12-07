@@ -28,7 +28,7 @@ overrides:
   vitest: "catalog:"
   "ws@>=8.0.0 <8.21.0": 8.21.3
 patchedDependencies:
-  "@openagentpack/sdk@0.11.0": patches/@openagentpack__sdk@0.11.0.patch
+  "@openagentpack/sdk@0.11.0-rag-and-memory.0": patches/@openagentpack__sdk@0.11.0.patch
 peerDependencyRules:
   allowAny:
     - vite
