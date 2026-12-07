@@ -1,52 +1,415 @@
-import { initPctxHome } from "../store/init.ts";
+import { resolve } from "node:path";
+import { ContextError, type QueryMode, type Scope } from "../shared/index.ts";
+import { initPctxHome } from "../store/index.ts";
+import { ContextEngine } from "../engine/index.ts";
+import {
+  probeDaemonHealth,
+  removePidFile,
+  runMcpStdio,
+  startDaemonServer,
+  stopDaemonByPid,
+  writePidFile,
+} from "../daemon/index.ts";
+import { installConnector, type SupportedConnectorAgent } from "./connectors.ts";
 import pkg from "../../package.json" with { type: "json" };
 
-export async function runCli(argv: string[]): Promise<number> {
-  const [command, ...rest] = argv;
+interface ParsedArgs {
+  positionals: string[];
+  flags: Record<string, string | boolean | string[]>;
+}
 
-  if (!command || command === "-h" || command === "--help") {
-    process.stdout.write(
-      `pctx v${pkg.version} — Bailian Personal Agent Context CLI\n\n` +
-        `Usage:\n` +
-        `  pctx init [--home <dir>] [--force] [--json]\n`,
-    );
+function parseArgv(argv: string[]): ParsedArgs {
+  const positionals: string[] = [];
+  const flags: Record<string, string | boolean | string[]> = {};
+  const multiFlags = new Set(["f", "file", "tag"]);
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i]!;
+    if (token === "--") {
+      positionals.push(...argv.slice(i + 1));
+      break;
+    }
+    if (token.startsWith("--")) {
+      const eq = token.indexOf("=");
+      const key = eq >= 0 ? token.slice(2, eq) : token.slice(2);
+      if (eq >= 0) {
+        const val = token.slice(eq + 1);
+        appendFlag(flags, key, val, multiFlags.has(key));
+      } else {
+        const next = argv[i + 1];
+        if (next !== undefined && !next.startsWith("-")) {
+          appendFlag(flags, key, next, multiFlags.has(key));
+          i += 1;
+        } else {
+          flags[key] = true;
+        }
+      }
+    } else if (token.startsWith("-") && token.length === 2) {
+      const key = token.slice(1);
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith("-")) {
+        appendFlag(flags, key, next, multiFlags.has(key));
+        i += 1;
+      } else {
+        flags[key] = true;
+      }
+    } else {
+      positionals.push(token);
+    }
+  }
+  return { positionals, flags };
+}
+
+function appendFlag(
+  flags: Record<string, string | boolean | string[]>,
+  key: string,
+  val: string,
+  isMulti: boolean,
+): void {
+  if (!isMulti) {
+    flags[key] = val;
+    return;
+  }
+  const prev = flags[key];
+  if (Array.isArray(prev)) prev.push(val);
+  else if (typeof prev === "string") flags[key] = [prev, val];
+  else flags[key] = [val];
+}
+
+function strFlag(flags: ParsedArgs["flags"], key: string): string | undefined {
+  const v = flags[key];
+  return typeof v === "string" ? v : undefined;
+}
+
+function boolFlag(flags: ParsedArgs["flags"], key: string): boolean {
+  return flags[key] === true;
+}
+
+function listFlag(flags: ParsedArgs["flags"], ...keys: string[]): string[] {
+  const out: string[] = [];
+  for (const k of keys) {
+    const v = flags[k];
+    if (Array.isArray(v)) out.push(...v);
+    else if (typeof v === "string") out.push(v);
+  }
+  return out;
+}
+
+function writeOut(data: unknown, asJson: boolean, humanText: string): void {
+  if (asJson) {
+    process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
+  } else {
+    process.stdout.write(`${humanText.trimEnd()}\n`);
+  }
+}
+
+export interface CliRuntimeHooks {
+  createEngine?: (home?: string) => ContextEngine;
+  handleExtendedCommand?: (
+    command: string,
+    args: ParsedArgs,
+    ctx: { home?: string; asJson: boolean; engine: ContextEngine },
+  ) => Promise<number | undefined>;
+}
+
+const HELP_TEXT = `pctx v${pkg.version} — Bailian Personal Agent Context CLI (packages/bailian-context)
+
+Usage:
+  pctx init [--home <dir>] [--force] [--json]
+  pctx serve [--home <dir>] [--port <n>] [--host <ip>]
+  pctx stop [--home <dir>]
+  pctx status [--home <dir>] [--quiet] [--json]
+  pctx profile [--scope <dev|work|private>] [--host <profile>] [--json]
+  pctx query <text> [--mode <memories|chunks|hybrid>] [--scope <scope>] [--top-k <n>] [--as-of <iso>] [--json]
+  pctx expand <id...> [--scope <scope>] [--json]
+  pctx traverse <path_or_id> [--depth <n>] [--json]
+  pctx skill use <id> [--json]
+  pctx curate <text> [--title <t>] [--kind <daily|personal|procedure|wiki|skill>] [--scope <scope>] [-f <file>] [--detach] [--json]
+  pctx reindex [--json]
+  pctx mcp-stdio [--home <dir>]
+  pctx connectors install <claude|cursor|codex|desktop> [--dir <path>] [--type <skill|mcp|all>] [--json]
+`;
+
+export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promise<number> {
+  const parsed = parseArgv(argv);
+  const [command, ...restPos] = parsed.positionals;
+  const asJson = boolFlag(parsed.flags, "json");
+  const home = strFlag(parsed.flags, "home");
+
+  if (!command || boolFlag(parsed.flags, "help") || boolFlag(parsed.flags, "h")) {
+    process.stdout.write(HELP_TEXT);
     return 0;
   }
 
-  if (command === "-v" || command === "--version") {
+  if (boolFlag(parsed.flags, "version") || boolFlag(parsed.flags, "v")) {
     process.stdout.write(`${pkg.version}\n`);
     return 0;
   }
 
   if (command === "init") {
-    let home: string | undefined;
-    let force = false;
-    let asJson = false;
+    const result = initPctxHome({ home, force: boolFlag(parsed.flags, "force") });
+    writeOut(
+      result,
+      asJson,
+      `Initialized bailian-context at ${result.home}\n  created: ${result.created.length}, skipped: ${result.skipped.length}`,
+    );
+    return 0;
+  }
 
-    for (let i = 0; i < rest.length; i += 1) {
-      const arg = rest[i];
-      if (arg === "--force") force = true;
-      else if (arg === "--json") asJson = true;
-      else if (arg === "--home" && rest[i + 1]) {
-        home = rest[i + 1];
-        i += 1;
-      }
+  if (command === "connectors") {
+    const [sub, agent] = restPos;
+    if (sub !== "install" || !agent) {
+      throw new ContextError(
+        "INVALID_INPUT",
+        "Usage: pctx connectors install <claude|cursor|codex|desktop> [--dir <path>] [--type <skill|mcp|all>]",
+        400,
+      );
     }
+    const projectDir = resolve(strFlag(parsed.flags, "dir") ?? process.cwd());
+    const type = strFlag(parsed.flags, "type") as "skill" | "mcp" | "all" | undefined;
+    const daemonUrl = strFlag(parsed.flags, "url");
+    const res = installConnector({
+      agent: agent as SupportedConnectorAgent,
+      projectDir,
+      type,
+      daemonUrl,
+    });
+    writeOut(
+      res,
+      asJson,
+      `Installed ${res.agent} connector:\n${res.writtenFiles.map((f) => `  - ${f}`).join("\n")}`,
+    );
+    return 0;
+  }
 
-    const result = initPctxHome({ home, force });
-    if (asJson) {
-      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-    } else {
-      process.stdout.write(
-        `Initialized bailian-context at ${result.home}\n` +
-          `  created: ${result.created.length}, skipped: ${result.skipped.length}\n`,
+  const engine = hooks.createEngine ? hooks.createEngine(home) : new ContextEngine({ home });
+  const cfg = engine.getConfig();
+  const daemonUrl = `http://${cfg.daemon.host}:${cfg.daemon.port}`;
+
+  if (command === "status") {
+    const health = await probeDaemonHealth(daemonUrl);
+    if (!health) {
+      if (!boolFlag(parsed.flags, "quiet")) {
+        writeOut(
+          { running: false, url: daemonUrl },
+          asJson,
+          `pctx daemon is not running (${daemonUrl})`,
+        );
+      }
+      return 1;
+    }
+    if (!boolFlag(parsed.flags, "quiet")) {
+      writeOut(
+        { running: true, url: daemonUrl, ...health },
+        asJson,
+        `pctx daemon running at ${daemonUrl} (pid=${health.pid}, docs=${health.docCount}, indexVersion=${health.indexVersion})`,
       );
     }
     return 0;
   }
 
-  process.stderr.write(`Unknown command: ${command}\n`);
-  return 1;
+  if (command === "stop") {
+    const stopped = stopDaemonByPid(engine.stateStore.paths.home);
+    writeOut(
+      { stopped },
+      asJson,
+      stopped ? "Sent SIGTERM to pctx daemon." : "No running pctx daemon PID found.",
+    );
+    return stopped ? 0 : 1;
+  }
+
+  if (command === "serve") {
+    const host = strFlag(parsed.flags, "host") ?? cfg.daemon.host;
+    const portStr = strFlag(parsed.flags, "port");
+    const port = portStr ? Number(portStr) : cfg.daemon.port;
+    const running = await startDaemonServer({
+      engine,
+      version: pkg.version,
+      host,
+      port,
+    });
+    writePidFile(engine.stateStore.paths.home, process.pid, running.port);
+    process.stdout.write(`pctx daemon listening on ${running.url}\n`);
+
+    await new Promise<void>((resolveStop) => {
+      const shutdown = () => {
+        void running.stop().finally(() => {
+          removePidFile(engine.stateStore.paths.home);
+          resolveStop();
+        });
+      };
+      process.once("SIGINT", shutdown);
+      process.once("SIGTERM", shutdown);
+    });
+    return 0;
+  }
+
+  if (command === "mcp-stdio") {
+    await runMcpStdio(engine, pkg.version);
+    return 0;
+  }
+
+  if (command === "reindex") {
+    const res = engine.reindex();
+    writeOut(res, asJson, `Reindexed ${res.count} local markdown files (version=${res.version}).`);
+    return 0;
+  }
+
+  if (command === "profile") {
+    const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
+    const hostProfile = strFlag(parsed.flags, "host");
+    const data = await engine.profile({ scope, host: hostProfile });
+    writeOut(
+      data,
+      asJson,
+      `# pctx Profile (scopes: ${data.scopes.join(", ")}, ~${data.approxTokens} tokens)\n\n` +
+        `${data.profile.trim()}\n\n${data.active.trim()}\n\n` +
+        `Interests: ${data.interests.join(", ") || "(none)"}\n` +
+        `Skills (${data.catalog.skills.length}): ${data.catalog.skills.map((s) => `${s.id} (${s.name})`).join(", ") || "(none)"}`,
+    );
+    return 0;
+  }
+
+  if (command === "query") {
+    const queryText = restPos.join(" ").trim() || strFlag(parsed.flags, "q") || "";
+    const mode = (strFlag(parsed.flags, "mode") ?? "memories") as QueryMode;
+    const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
+    const hostProfile = strFlag(parsed.flags, "host");
+    const topKRaw = strFlag(parsed.flags, "top-k");
+    const topK = topKRaw ? Number(topKRaw) : undefined;
+    const asOf = strFlag(parsed.flags, "as-of");
+
+    const data = await engine.query({
+      query: queryText,
+      mode,
+      scope,
+      host: hostProfile,
+      topK,
+      asOf,
+    });
+    const lines = data.items.map((item, idx) => {
+      const body = item.content ?? item.preview ?? item.skill?.description ?? "";
+      return `${idx + 1}. [${item.origin}/${item.kind}] ${item.title} (id=${item.id}, score=${item.score}${item.expandable ? ", expandable" : ""})\n   ${body}`;
+    });
+    writeOut(
+      data,
+      asJson,
+      `[${data.tier}] ${data.items.length} hits (${data.latencyMs}ms, ~${data.approxTokens} tokens)\n` +
+        (lines.join("\n") || "(no hits)"),
+    );
+    return 0;
+  }
+
+  if (command === "expand") {
+    const ids = restPos;
+    if (ids.length === 0) {
+      throw new ContextError("INVALID_INPUT", "Usage: pctx expand <id...>", 400);
+    }
+    const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
+    const hostProfile = strFlag(parsed.flags, "host");
+    const items = await engine.expand(ids, { scope, host: hostProfile });
+    const text = items
+      .map((it) =>
+        it.found
+          ? `## ${it.title} (${it.id})\n${it.content ?? ""}`
+          : `## ${it.id} (not found)\n${it.message ?? ""}`,
+      )
+      .join("\n\n");
+    writeOut({ items }, asJson, text);
+    return 0;
+  }
+
+  if (command === "traverse") {
+    const target = restPos[0];
+    if (!target) {
+      throw new ContextError("INVALID_INPUT", "Usage: pctx traverse <path_or_id>", 400);
+    }
+    const depth = Number(strFlag(parsed.flags, "depth") ?? "1");
+    const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
+    const hostProfile = strFlag(parsed.flags, "host");
+    const data = engine.traverse(target, { scope, host: hostProfile, depth });
+    writeOut(
+      data,
+      asJson,
+      data.root
+        ? `Root: ${data.root.title} (${data.root.key})\nNeighbors (${data.neighbors.length}):\n` +
+            data.neighbors.map((n) => `  - ${n.title} (${n.key}): ${n.summary}`).join("\n")
+        : `Node "${target}" not found.`,
+    );
+    return 0;
+  }
+
+  if (command === "skill") {
+    const [sub, id] = restPos;
+    if (sub !== "use" || !id) {
+      throw new ContextError("INVALID_INPUT", "Usage: pctx skill use <id>", 400);
+    }
+    const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
+    const hostProfile = strFlag(parsed.flags, "host");
+    const item = await engine.skillUse(id, { scope, host: hostProfile });
+    writeOut(item, asJson, `# ${item.title}\n\n${item.content ?? ""}`);
+    return 0;
+  }
+
+  if (command === "curate") {
+    const text = restPos.join(" ").trim();
+    const files = listFlag(parsed.flags, "f", "file");
+    const tags = listFlag(parsed.flags, "tag");
+    const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
+    const hostProfile = strFlag(parsed.flags, "host");
+    const title = strFlag(parsed.flags, "title");
+    const kind = strFlag(parsed.flags, "kind") as
+      | "daily"
+      | "personal"
+      | "procedure"
+      | "wiki"
+      | "skill"
+      | undefined;
+    const detach = boolFlag(parsed.flags, "detach");
+
+    // If daemon is running and --detach is requested, hand off asynchronously to daemon HTTP
+    if (detach) {
+      const health = await probeDaemonHealth(daemonUrl, 300);
+      if (health) {
+        const resp = await fetch(`${daemonUrl}/v1/curate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text,
+            files,
+            tags,
+            scope,
+            host: hostProfile,
+            title,
+            kind,
+            detach: true,
+          }),
+        });
+        const data = await resp.json();
+        writeOut(data, asJson, "Queued curate asynchronously via pctx daemon.");
+        return 0;
+      }
+    }
+
+    const res = await engine.curate({
+      text,
+      files,
+      tags,
+      scope,
+      host: hostProfile,
+      title,
+      kind,
+    });
+    writeOut(res, asJson, `Curated ${res.kind} entry (${res.id}) -> ${res.relPath}`);
+    return 0;
+  }
+
+  if (hooks.handleExtendedCommand) {
+    const handled = await hooks.handleExtendedCommand(command, parsed, { home, asJson, engine });
+    if (handled !== undefined) return handled;
+  }
+
+  throw new ContextError("INVALID_INPUT", `Unknown command: ${command}`, 400);
 }
 
 const isMain =

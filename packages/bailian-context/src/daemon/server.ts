@@ -1,0 +1,370 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { ContextError, type QueryMode, type Scope } from "../shared/index.ts";
+import type { ContextEngine } from "../engine/index.ts";
+import { handleMcpJsonRpc, type JsonRpcRequest } from "./mcp.ts";
+import { startLocalMarkdownWatcher, type LocalWatcherHandle } from "./watcher.ts";
+
+export interface DaemonExtensions {
+  dream?: (options: { dryRun?: boolean }) => Promise<unknown>;
+  inboxList?: () => Promise<unknown>;
+  inboxApprove?: (id: string) => Promise<unknown>;
+  inboxReject?: (id: string) => Promise<unknown>;
+  kbSync?: (req: {
+    path?: string;
+    scope?: Scope;
+    categoryId?: string;
+    dryRun?: boolean;
+  }) => Promise<unknown>;
+  forget?: (req: { query: string; scope?: Scope; dryRun?: boolean }) => Promise<unknown>;
+  pluginsList?: () => Promise<unknown>;
+  pluginsReload?: () => Promise<unknown>;
+  pluginsToggle?: (id: string, enabled: boolean) => Promise<unknown>;
+  renderWebUi?: () => string;
+  onStop?: () => Promise<void>;
+}
+
+export interface DaemonServerOptions {
+  engine: ContextEngine;
+  version: string;
+  host?: string;
+  port?: number;
+  watchFiles?: boolean;
+  extensions?: DaemonExtensions;
+}
+
+export interface RunningDaemon {
+  host: string;
+  port: number;
+  url: string;
+  server: Server;
+  stop(): Promise<void>;
+}
+
+function sendJson(res: ServerResponse, status: number, data: unknown): void {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function sendHtml(res: ServerResponse, html: string): void {
+  res.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": Buffer.byteLength(html),
+  });
+  res.end(html);
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  const raw = Buffer.concat(chunks).toString("utf-8").trim();
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    throw new ContextError("INVALID_INPUT", "Request body must be a JSON object.", 400);
+  } catch (error) {
+    if (error instanceof ContextError) throw error;
+    throw new ContextError("INVALID_INPUT", "Malformed JSON request body.", 400);
+  }
+}
+
+export async function startDaemonServer(options: DaemonServerOptions): Promise<RunningDaemon> {
+  const { engine, version, extensions } = options;
+  const cfg = engine.getConfig();
+  const host = options.host ?? cfg.daemon.host;
+  const requestedPort = options.port ?? cfg.daemon.port;
+  const startedAt = Date.now();
+
+  let watcher: LocalWatcherHandle | undefined;
+  if (options.watchFiles !== false) {
+    watcher = startLocalMarkdownWatcher(engine.stateStore.paths.home, () => {
+      engine.reindex();
+    });
+  }
+
+  const server = createServer((req, res) => {
+    void handleRequest(req, res).catch((error: unknown) => {
+      if (error instanceof ContextError) {
+        sendJson(res, error.statusCode, {
+          error: { code: error.code, message: error.message, details: error.details },
+        });
+        return;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      sendJson(res, 500, { error: { code: "INTERNAL_ERROR", message } });
+    });
+  });
+
+  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const method = req.method ?? "GET";
+    const parsedUrl = new URL(req.url ?? "/", `http://${host}`);
+    const pathname = parsedUrl.pathname;
+
+    if (method === "GET" && pathname === "/health") {
+      const plugins = extensions?.pluginsList ? await extensions.pluginsList() : [];
+      sendJson(res, 200, {
+        ok: true,
+        pid: process.pid,
+        version,
+        uptimeMs: Date.now() - startedAt,
+        indexVersion: engine.index.version,
+        docCount: engine.index.size,
+        queuePending: engine.queue.pending,
+        plugins,
+      });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/") {
+      const html =
+        extensions?.renderWebUi?.() ??
+        `<!doctype html><html><body><h1>bailian-context (pctx) v${version}</h1><p>Daemon running.</p></body></html>`;
+      sendHtml(res, html);
+      return;
+    }
+
+    if (method === "GET" && pathname === "/v1/profile") {
+      const scope = (parsedUrl.searchParams.get("scope") ?? undefined) as Scope | undefined;
+      const hostProfile = parsedUrl.searchParams.get("host") ?? undefined;
+      const data = await engine.profile({ scope, host: hostProfile });
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/v1/query") {
+      const body = await readJsonBody(req);
+      const data = await engine.query({
+        query: typeof body["query"] === "string" ? body["query"] : "",
+        mode: typeof body["mode"] === "string" ? (body["mode"] as QueryMode) : "memories",
+        scope: typeof body["scope"] === "string" ? (body["scope"] as Scope) : undefined,
+        host: typeof body["host"] === "string" ? body["host"] : undefined,
+        topK: typeof body["topK"] === "number" ? body["topK"] : undefined,
+        asOf: typeof body["asOf"] === "string" ? body["asOf"] : undefined,
+      });
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/v1/expand") {
+      const body = await readJsonBody(req);
+      const ids = Array.isArray(body["ids"]) ? body["ids"].map(String) : [];
+      const data = await engine.expand(ids, {
+        host: typeof body["host"] === "string" ? body["host"] : undefined,
+        scope: typeof body["scope"] === "string" ? (body["scope"] as Scope) : undefined,
+      });
+      sendJson(res, 200, { items: data });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/v1/traverse") {
+      const target = parsedUrl.searchParams.get("path") ?? "";
+      const depth = Number(parsedUrl.searchParams.get("depth") ?? "1");
+      const hostProfile = parsedUrl.searchParams.get("host") ?? undefined;
+      const scope = (parsedUrl.searchParams.get("scope") ?? undefined) as Scope | undefined;
+      const data = engine.traverse(target, { host: hostProfile, scope, depth });
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (method === "GET" && pathname.startsWith("/v1/skills/")) {
+      const skillId = decodeURIComponent(pathname.slice("/v1/skills/".length));
+      const hostProfile = parsedUrl.searchParams.get("host") ?? undefined;
+      const scope = (parsedUrl.searchParams.get("scope") ?? undefined) as Scope | undefined;
+      const data = await engine.skillUse(skillId, { host: hostProfile, scope });
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/v1/curate") {
+      const body = await readJsonBody(req);
+      const reqPayload = {
+        text: typeof body["text"] === "string" ? body["text"] : "",
+        title: typeof body["title"] === "string" ? body["title"] : undefined,
+        scope: typeof body["scope"] === "string" ? (body["scope"] as Scope) : undefined,
+        host: typeof body["host"] === "string" ? body["host"] : undefined,
+        kind:
+          typeof body["kind"] === "string"
+            ? (body["kind"] as "daily" | "personal" | "procedure" | "wiki" | "skill")
+            : "daily",
+        files: Array.isArray(body["files"]) ? body["files"].map(String) : undefined,
+        source: typeof body["source"] === "string" ? body["source"] : undefined,
+        tags: Array.isArray(body["tags"]) ? body["tags"].map(String) : undefined,
+        links: Array.isArray(body["links"]) ? body["links"].map(String) : undefined,
+        summary: typeof body["summary"] === "string" ? body["summary"] : undefined,
+      };
+
+      if (body["detach"] === true) {
+        void engine.curate(reqPayload).catch(() => {});
+        sendJson(res, 202, { accepted: true, detached: true });
+        return;
+      }
+
+      const data = await engine.curate(reqPayload);
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/v1/reindex") {
+      sendJson(res, 200, engine.reindex());
+      return;
+    }
+
+    if (method === "GET" && pathname === "/v1/traces") {
+      const date = parsedUrl.searchParams.get("date") ?? undefined;
+      const limit = Number(parsedUrl.searchParams.get("limit") ?? "100");
+      sendJson(res, 200, {
+        traces: engine.getTraces({ date, limit }),
+        stats: engine.getStats(),
+      });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/v1/dream" && extensions?.dream) {
+      const body = await readJsonBody(req);
+      const data = await extensions.dream({ dryRun: body["dryRun"] === true });
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (method === "GET" && pathname === "/v1/inbox") {
+      const data = extensions?.inboxList
+        ? await extensions.inboxList()
+        : engine.stateStore.loadInbox();
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (
+      method === "POST" &&
+      pathname.startsWith("/v1/inbox/") &&
+      pathname.endsWith("/approve") &&
+      extensions?.inboxApprove
+    ) {
+      const id = decodeURIComponent(
+        pathname.slice("/v1/inbox/".length, pathname.length - "/approve".length),
+      );
+      const data = await extensions.inboxApprove(id);
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (
+      method === "POST" &&
+      pathname.startsWith("/v1/inbox/") &&
+      pathname.endsWith("/reject") &&
+      extensions?.inboxReject
+    ) {
+      const id = decodeURIComponent(
+        pathname.slice("/v1/inbox/".length, pathname.length - "/reject".length),
+      );
+      const data = await extensions.inboxReject(id);
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/v1/kb/sync" && extensions?.kbSync) {
+      const body = await readJsonBody(req);
+      const data = await extensions.kbSync({
+        path: typeof body["path"] === "string" ? body["path"] : undefined,
+        scope: typeof body["scope"] === "string" ? (body["scope"] as Scope) : undefined,
+        categoryId: typeof body["categoryId"] === "string" ? body["categoryId"] : undefined,
+        dryRun: body["dryRun"] === true,
+      });
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/v1/forget" && extensions?.forget) {
+      const body = await readJsonBody(req);
+      const data = await extensions.forget({
+        query: typeof body["query"] === "string" ? body["query"] : "",
+        scope: typeof body["scope"] === "string" ? (body["scope"] as Scope) : undefined,
+        dryRun: body["dryRun"] !== false,
+      });
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (method === "GET" && pathname === "/v1/plugins") {
+      const data = extensions?.pluginsList ? await extensions.pluginsList() : [];
+      sendJson(res, 200, { plugins: data });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/v1/plugins/reload" && extensions?.pluginsReload) {
+      const data = await extensions.pluginsReload();
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (
+      method === "POST" &&
+      pathname.startsWith("/v1/plugins/") &&
+      (pathname.endsWith("/enable") || pathname.endsWith("/disable")) &&
+      extensions?.pluginsToggle
+    ) {
+      const enable = pathname.endsWith("/enable");
+      const suffix = enable ? "/enable" : "/disable";
+      const id = decodeURIComponent(
+        pathname.slice("/v1/plugins/".length, pathname.length - suffix.length),
+      );
+      const data = await extensions.pluginsToggle(id, enable);
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/mcp") {
+      const body = (await readJsonBody(req)) as unknown as JsonRpcRequest;
+      const resp = await handleMcpJsonRpc(engine, body, version);
+      if (!resp) {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      sendJson(res, 200, resp);
+      return;
+    }
+
+    sendJson(res, 404, {
+      error: { code: "NOT_FOUND", message: `No route: ${method} ${pathname}` },
+    });
+  }
+
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once("error", rejectListen);
+    server.listen(requestedPort, host, () => {
+      server.off("error", rejectListen);
+      resolveListen();
+    });
+  });
+
+  const addr = server.address();
+  const actualPort = typeof addr === "object" && addr ? addr.port : requestedPort;
+  const url = `http://${host}:${actualPort}`;
+
+  let stopped = false;
+  return {
+    host,
+    port: actualPort,
+    url,
+    server,
+    async stop() {
+      if (stopped) return;
+      stopped = true;
+      watcher?.close();
+      await extensions?.onStop?.();
+      await engine.queue.drain();
+      await new Promise<void>((resolveClose) => {
+        server.close(() => resolveClose());
+      });
+    },
+  };
+}
