@@ -1,7 +1,7 @@
 ---
 name: bailian-finetune
 metadata:
-  version: "2.18.1"
+  version: "2.18.2"
   requires:
     bins: ["bl"]
 description: >-

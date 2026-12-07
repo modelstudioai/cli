@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.18.2] - 2026-12-04
+
+### Added
+
+- **`bl finetune mtu`**: Manage prepaid Model Training Units (MTU) end to end. `bl finetune mtu specs` lists purchasable specs with capacity, stock, supported models and adaptation; `bl finetune mtu instances list` / `get` inspect holdings and consumption, and `bl finetune mtu usage records` / `total` / `summary` report usage per spec or instance. `bl finetune mtu instances purchase` / `scale` / `renew` / `unsubscribe` place real billing orders — each prints a plan and requires `--yes` (use `--dry-run` to preview without ordering); `purchase --follow` polls the order until it turns active.
+
 ## [2.18.1] - 2026-12-04
 
 ### Fixed
