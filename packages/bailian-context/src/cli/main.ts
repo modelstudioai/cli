@@ -10,6 +10,7 @@ import {
   writePidFile,
 } from "../daemon/index.ts";
 import { createRuntimeBundle, type RuntimeBundle } from "../runtime-bundle.ts";
+import { renderLocalWebUi } from "../web-ui/index.ts";
 import { installConnector, type SupportedConnectorAgent } from "./connectors.ts";
 import pkg from "../../package.json" with { type: "json" };
 
@@ -129,6 +130,7 @@ Usage:
   pctx inbox <list|approve|reject> [id] [--json]
   pctx kb sync <filePath> [--scope <dev|work>] [--category <id>] [--dry-run] [--json]
   pctx forget <query> [--scope <scope>] [--apply] [--json]
+  pctx plugin <list|enable|disable|add|remove|doctor> [args...] [--json]
   pctx reindex [--json]
   pctx mcp-stdio [--home <dir>]
   pctx connectors install <claude|cursor|codex|desktop> [--dir <path>] [--type <skill|mcp|all>] [--json]
@@ -187,7 +189,7 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
   }
 
   const bundle = hooks.createBundle ? hooks.createBundle(home) : createRuntimeBundle({ home });
-  const { engine, dream, governance, scheduler } = bundle;
+  const { engine, dream, governance, scheduler, pluginHost } = bundle;
   const cfg = engine.getConfig();
   const daemonUrl = `http://${cfg.daemon.host}:${cfg.daemon.port}`;
 
@@ -235,6 +237,8 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       });
     }
 
+    await pluginHost.startAll();
+
     const running = await startDaemonServer({
       engine,
       version: pkg.version,
@@ -257,8 +261,14 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
           });
         },
         forget: (req) => governance.forgetSemantic(req),
+        pluginsList: async () => pluginHost.listPlugins(),
+        pluginsReload: () => pluginHost.reload(),
+        pluginsToggle: (id, enabled) =>
+          enabled ? pluginHost.enablePlugin(id) : pluginHost.disablePlugin(id),
+        renderWebUi: () => renderLocalWebUi(pkg.version),
         onStop: async () => {
           scheduler.stop();
+          await pluginHost.stopAll();
         },
       },
     });
@@ -518,6 +528,65 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
         : `Soft-invalidated ${res.invalidatedIds.length} entries: ${res.invalidatedIds.join(", ")}`,
     );
     return 0;
+  }
+
+  if (command === "plugin") {
+    const [sub = "list", id, source] = restPos;
+    if (sub === "list") {
+      const list = pluginHost.listPlugins();
+      writeOut(
+        { plugins: list },
+        asJson,
+        list
+          .map(
+            (p) =>
+              `- ${p.id} [${p.enabled ? "enabled" : "disabled"} / ${p.status}] scope=${p.scope} source=${p.source}`,
+          )
+          .join("\n") || "No plugins registered.",
+      );
+      return 0;
+    }
+    if (sub === "doctor") {
+      const targetId = id ?? "dingtalk-dws";
+      const res = await pluginHost.doctorPlugin(targetId);
+      writeOut(
+        res,
+        asJson,
+        `Doctor (${targetId}): ${res.ok ? "OK" : "FAILED"}\n${res.details.join("\n")}`,
+      );
+      return res.ok ? 0 : 1;
+    }
+    if (sub === "enable" && id) {
+      const summary = await pluginHost.enablePlugin(id, {
+        skipDoctor: boolFlag(parsed.flags, "skip-doctor"),
+      });
+      await fetch(`${daemonUrl}/v1/plugins/reload`, { method: "POST" }).catch(() => undefined);
+      writeOut(summary, asJson, `Enabled plugin "${id}" (status=${summary.status}).`);
+      return 0;
+    }
+    if (sub === "disable" && id) {
+      const summary = await pluginHost.disablePlugin(id);
+      await fetch(`${daemonUrl}/v1/plugins/reload`, { method: "POST" }).catch(() => undefined);
+      writeOut(summary, asJson, `Disabled plugin "${id}".`);
+      return 0;
+    }
+    if (sub === "add" && id && source) {
+      const scope = (strFlag(parsed.flags, "scope") ?? "work") as Scope;
+      const entry = pluginHost.addExternalPlugin(id, source, scope);
+      writeOut(entry, asJson, `Registered external plugin "${id}" (${source}, scope=${scope}).`);
+      return 0;
+    }
+    if (sub === "remove" && id) {
+      await pluginHost.removePlugin(id);
+      await fetch(`${daemonUrl}/v1/plugins/reload`, { method: "POST" }).catch(() => undefined);
+      writeOut({ removed: id }, asJson, `Removed plugin "${id}".`);
+      return 0;
+    }
+    throw new ContextError(
+      "INVALID_INPUT",
+      "Usage: pctx plugin <list|enable|disable|add|remove|doctor> [id] [source]",
+      400,
+    );
   }
 
   if (hooks.handleExtendedCommand) {

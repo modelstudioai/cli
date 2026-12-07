@@ -1,10 +1,11 @@
 export * from "./shared/index.ts";
-export * from "./plugins/contract.ts";
+export * from "./plugins/index.ts";
 export * from "./store/index.ts";
 export * from "./engine/index.ts";
 export * from "./adapters/bailian/index.ts";
 export * from "./adapters/llm/index.ts";
 export * from "./daemon/index.ts";
+export * from "./web-ui/index.ts";
 export * from "./runtime-bundle.ts";
 export * from "./cli/connectors.ts";
 export { runCli } from "./cli/main.ts";

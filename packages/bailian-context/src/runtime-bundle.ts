@@ -12,11 +12,15 @@ import {
   type LlmProvider,
 } from "./adapters/llm/index.ts";
 import { ContextEngine, CronScheduler, DreamEngine, GovernanceEngine } from "./engine/index.ts";
+import { PluginHost, type ContextSourcePlugin } from "./plugins/index.ts";
 
 export interface RuntimeBundleOptions {
   home?: string;
   transport?: BailianTransport;
   llm?: LlmProvider;
+  debounceMs?: number;
+  maxEventsBeforeFlush?: number;
+  builtinLoaders?: Record<string, () => Promise<ContextSourcePlugin>>;
 }
 
 export interface RuntimeBundle {
@@ -28,6 +32,7 @@ export interface RuntimeBundle {
   dream: DreamEngine;
   governance: GovernanceEngine;
   scheduler: CronScheduler;
+  pluginHost: PluginHost;
 }
 
 export function createRuntimeBundle(options: RuntimeBundleOptions = {}): RuntimeBundle {
@@ -68,6 +73,22 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
     });
   }
 
+  const pluginHost = new PluginHost({
+    engine,
+    llm,
+    bailianMemory,
+    bailianKnowledge,
+    bailianParsex,
+    debounceMs: options.debounceMs,
+    maxEventsBeforeFlush: options.maxEventsBeforeFlush,
+    builtinLoaders: options.builtinLoaders,
+  });
+
+  engine.setPluginBridges({
+    dirtyFlusher: pluginHost,
+    pointerResolver: pluginHost,
+  });
+
   const dream = new DreamEngine({
     engine,
     llm,
@@ -91,5 +112,6 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
     dream,
     governance,
     scheduler,
+    pluginHost,
   };
 }
