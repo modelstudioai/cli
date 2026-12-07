@@ -41,7 +41,7 @@ export interface NpmPackageUpdateRequest {
   currentVersion: string;
   /** Explicit `bl update` waits for the lock. Automatic updates skip when it is busy. */
   mode: "explicit" | "automatic";
-  /** Set before install, while the lock is held. Null clears a previous pin. */
+  /** Written after a committed install, before the lock is released. Null clears a previous pin. */
   pin?: string | null;
   run?: SpawnRunner;
   acquireLock?: (request: {
@@ -210,6 +210,11 @@ function identitiesDiffer(
 
 function installSpec(npmPackage: string, version: string | null): string {
   return version ? `${npmPackage}@${version}` : `${npmPackage}@latest`;
+}
+
+function commitRequestedPin(pin: string | null | undefined): void {
+  if (pin) writePinnedVersion(pin);
+  else if (pin === null) clearPinnedVersion();
 }
 
 function runInstall(run: SpawnRunner, npmPath: string, spec: string): SpawnResult {
@@ -417,9 +422,13 @@ export async function performNpmPackageUpdate(
     if (request.mode === "automatic" && readPinnedVersion() === request.currentVersion) {
       return { status: "skipped", reason: "pinned", diagnostics: resolved.diagnostics };
     }
-    if (request.pin) writePinnedVersion(request.pin);
-    else if (request.pin === null) clearPinnedVersion();
     if (previousVersion) rememberBackup(request.npmPackage, previousVersion);
+    const committed = (result: NpmPackageUpdateResult): NpmPackageUpdateResult => {
+      if (result.status === "updated" || result.status === "scheduled") {
+        commitRequestedPin(request.pin);
+      }
+      return result;
+    };
 
     const spec = installSpec(request.npmPackage, request.targetVersion);
     const installed = runInstall(run, resolved.npmPath, spec);
@@ -446,49 +455,49 @@ export async function performNpmPackageUpdate(
       probe.ran &&
       probe.version === (request.targetVersion ?? installedVersion)
     ) {
-      return {
+      return committed({
         status: "updated",
         version: installedVersion ?? undefined,
         diagnostics,
         currentEntryUnchanged,
-      };
+      });
     }
     if (installed.status === 0 && targetMatched && !probe.ran) {
-      return {
+      return committed({
         status: platform === "win32" ? "scheduled" : "updated",
         version: installedVersion ?? undefined,
         reason: platform === "win32" ? "entry-locked" : "entry-not-run",
         diagnostics,
         currentEntryUnchanged,
-      };
+      });
     }
     if (installed.status !== 0 && (!installedVersion || installedVersion === previousVersion)) {
-      return {
+      return committed({
         status: "failed",
         reason: "npm-failed",
         version: installedVersion ?? previousVersion ?? undefined,
         diagnostics,
         currentEntryUnchanged,
-      };
+      });
     }
     if (!previousVersion || !packageDir) {
-      return {
+      return committed({
         status: installed.status === 0 ? "updated" : "failed",
         version: installedVersion ?? undefined,
         reason: installed.status === 0 ? "unverified" : "npm-failed",
         diagnostics,
         currentEntryUnchanged,
-      };
+      });
     }
     const observed = statPackage(packageDir);
     const again = statPackage(packageDir);
     if (identitiesDiffer(observed, again)) {
-      return {
+      return committed({
         status: "failed",
         reason: "identity-changed",
         diagnostics,
         currentEntryUnchanged,
-      };
+      });
     }
     if (!probeMatched || !targetMatched || installed.status !== 0) {
       const restored = runInstall(
@@ -504,26 +513,28 @@ export async function performNpmPackageUpdate(
         restored.status === 0 &&
         restoredVersion === previousVersion &&
         (!restoredProbe.ran || restoredProbe.version === previousVersion);
-      return restoreOk
-        ? {
-            status: "rolled-back",
-            version: previousVersion,
-            diagnostics: [diagnostics, restored.stderr].filter(Boolean).join("\n"),
-            currentEntryUnchanged,
-          }
-        : {
-            status: "failed",
-            reason: "restore-failed",
-            diagnostics: [diagnostics, restored.stderr].filter(Boolean).join("\n"),
-            currentEntryUnchanged,
-          };
+      return committed(
+        restoreOk
+          ? {
+              status: "rolled-back",
+              version: previousVersion,
+              diagnostics: [diagnostics, restored.stderr].filter(Boolean).join("\n"),
+              currentEntryUnchanged,
+            }
+          : {
+              status: "failed",
+              reason: "restore-failed",
+              diagnostics: [diagnostics, restored.stderr].filter(Boolean).join("\n"),
+              currentEntryUnchanged,
+            },
+      );
     }
-    return {
+    return committed({
       status: "updated",
       version: installedVersion ?? undefined,
       diagnostics,
       currentEntryUnchanged,
-    };
+    });
   } finally {
     held?.release();
   }

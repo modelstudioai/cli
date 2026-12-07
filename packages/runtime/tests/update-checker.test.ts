@@ -44,6 +44,7 @@ import {
   isNewerVersion,
   isPrerelease,
   parseVersion,
+  fetchLatestStableVersion,
   performAutoUpdate,
   resolveStableInstallTarget,
   shouldAutoUpdate,
@@ -495,6 +496,33 @@ test("resolveStableInstallTarget distinguishes a stable release, a failed lookup
 
     network.mockRejectedValueOnce(new Error("offline"));
     await expect(resolveStableInstallTarget()).resolves.toEqual({ status: "unknown" });
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("fetchLatestStableVersion reads the packument only after a confirmed pre-release", async () => {
+  const network = vi.spyOn(httpTransport, "fetch");
+  try {
+    network.mockResolvedValueOnce(new Response("missing", { status: 404 }));
+    await expect(fetchLatestStableVersion()).resolves.toBeNull();
+    expect(network).toHaveBeenCalledTimes(1);
+
+    network.mockRejectedValueOnce(new Error("offline"));
+    await expect(fetchLatestStableVersion()).resolves.toBeNull();
+    expect(network).toHaveBeenCalledTimes(2);
+
+    network.mockResolvedValueOnce(
+      new Response(JSON.stringify({ version: "1.2.3-beta.1" }), { status: 200 }),
+    );
+    network.mockResolvedValueOnce(
+      new Response(JSON.stringify({ versions: { "1.2.3-beta.1": {}, "1.2.2": {} } }), {
+        status: 200,
+      }),
+    );
+    await expect(fetchLatestStableVersion()).resolves.toBe("1.2.2");
+    expect(network).toHaveBeenCalledTimes(4);
+    expect(String(network.mock.calls[3]?.[0])).not.toMatch(/\/latest$/);
   } finally {
     network.mockRestore();
   }

@@ -142,6 +142,7 @@ test("an npm failure that leaves the old version does not install again", async 
 test("a changed version is restored with the same npm and a verified old entry", async () => {
   writePackage("1.0.0");
   writeEntry();
+  writePinnedVersion("9.9.9");
   const calls: SpawnRequest[] = [];
   const outcome = await performNpmPackageUpdate({
     npmPackage: "bailian-cli",
@@ -149,6 +150,7 @@ test("a changed version is restored with the same npm and a verified old entry",
     targetVersion: "2.0.0",
     currentVersion: "1.0.0",
     mode: "explicit",
+    pin: "2.0.0",
     platform: "linux",
     acquireLock: async () => openLock,
     run: scripted({
@@ -162,6 +164,7 @@ test("a changed version is restored with the same npm and a verified old entry",
   });
   expect(outcome.status).toBe("rolled-back");
   expect(outcome.version).toBe("1.0.0");
+  expect(readPinnedVersion()).toBe("9.9.9");
   const installs = installCalls(calls);
   expect(installs.map((request) => request.args[2])).toEqual([
     "bailian-cli@2.0.0",
@@ -232,11 +235,13 @@ test("windows does not roll back when the current process cannot start the entry
     targetVersion: "2.0.0",
     currentVersion: "1.0.0",
     mode: "explicit",
+    pin: "2.0.0",
     platform: "win32",
     acquireLock: async () => openLock,
     run: scripted({ calls, installs: [{ status: 0, version: "2.0.0" }], probes: [] }),
   });
   expect(outcome.status).toBe("scheduled");
+  expect(readPinnedVersion()).toBe("2.0.0");
   expect(installCalls(calls)).toHaveLength(1);
 });
 
@@ -443,8 +448,51 @@ test("explicit update clears a pin and still installs when no old version is rec
     },
   });
   expect(installCalls(calls)).toHaveLength(1);
-  expect(pinAtInstall).toBeNull();
+  expect(pinAtInstall).toBe("9.9.9");
   expect(outcome.status).toBe("updated");
+  expect(readPinnedVersion()).toBeNull();
+});
+
+test("a failed install neither writes a requested pin nor clears an existing pin", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  writePinnedVersion("9.9.9");
+  const requested = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    pin: "2.0.0",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls: [],
+      installs: [{ status: 1, version: "1.0.0" }],
+      probes: [],
+    }),
+  });
+  expect(requested).toMatchObject({ status: "failed", reason: "npm-failed" });
+  expect(readPinnedVersion()).toBe("9.9.9");
+
+  writePackage("1.0.0");
+  const cleared = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    pin: null,
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls: [],
+      installs: [{ status: 1, version: "1.0.0" }],
+      probes: [],
+    }),
+  });
+  expect(cleared).toMatchObject({ status: "failed", reason: "npm-failed" });
+  expect(readPinnedVersion()).toBe("9.9.9");
 });
 
 test("a missing lock helper still performs the one install", async () => {

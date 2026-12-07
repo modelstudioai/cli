@@ -83,6 +83,7 @@ export { downloadFile, formatBytes } from "./utils/download.ts";
 export { runConcurrent, getConcurrency, downloadParallel } from "./utils/concurrent.ts";
 export { resolveImageSize } from "./utils/image-size.ts";
 export {
+  blockAutoInstall,
   checkForUpdate,
   clearPinnedVersion,
   fetchLatestStableVersion,

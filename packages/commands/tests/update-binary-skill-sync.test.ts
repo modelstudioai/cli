@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -47,7 +47,8 @@ vi.mock("child_process", async (importOriginal) => {
   };
 });
 
-import { buildSettings } from "bailian-cli-core";
+import { buildSettings, httpTransport } from "bailian-cli-core";
+import { checkForUpdate, getPendingUpdatePlan } from "bailian-cli-runtime";
 import { withCommandOutput } from "./output/command-context.ts";
 
 import updateCommand from "../src/commands/update.ts";
@@ -221,8 +222,45 @@ test.each(["scheduled", "rolled-back"] as const)(
     await updateCommand.run(context as never);
     expect(result.mock.calls[0]?.[0]).toMatchObject({ status, version: "1.0.0" });
     expect(childProcessMocks.spawnSync).not.toHaveBeenCalled();
+    const state = JSON.parse(readFileSync(join(configDir, "update-state.json"), "utf8")) as {
+      latestVersion?: string;
+      autoInstallBlockedTarget?: string;
+    };
+    if (status === "scheduled") {
+      expect(state.latestVersion).toBe("1.0.0");
+      expect(state.autoInstallBlockedTarget).toBeUndefined();
+    } else {
+      expect(state.autoInstallBlockedTarget).toBe("1.15.0");
+      expect(state.latestVersion).not.toBe("1.0.0");
+    }
   },
 );
+
+test("a rolled-back update does not claim this command's install was replaced", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  runtimeMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "rolled-back",
+    version: "1.0.0",
+    currentEntryUnchanged: true,
+  });
+  const context = withCommandOutput({
+    identity,
+    flags: { to: "1.15.0" },
+    settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
+  });
+  const info = vi.spyOn(context.output, "info").mockImplementation(() => {});
+  vi.spyOn(context.output, "result").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  const text = JSON.stringify(info.mock.calls);
+  expect(text).not.toContain("global package was updated");
+  expect(text).not.toContain("全局包已更新");
+  const saved = JSON.parse(readFileSync(join(configDir, "update-state.json"), "utf8")) as {
+    latestVersion?: string;
+    autoInstallBlockedTarget?: string;
+  };
+  expect(saved.autoInstallBlockedTarget).toBe("1.15.0");
+  expect(saved.latestVersion).not.toBe("1.0.0");
+});
 
 test("npm failure stays non-zero and does not sync skills", async () => {
   process.env.BAILIAN_INSTALL_METHOD = "npm";
@@ -239,6 +277,91 @@ test("npm failure stays non-zero and does not sync skills", async () => {
     message: expect.stringMatching(/Automatic update failed|自动更新失败/),
   });
   expect(childProcessMocks.spawnSync).not.toHaveBeenCalled();
+  expect(
+    JSON.parse(readFileSync(join(configDir, "update-state.json"), "utf8")).autoInstallBlockedTarget,
+  ).toBe("1.15.0");
+});
+
+test("a rolled-back explicit update keeps the same target quiet for silent installs", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  runtimeMocks.resolveStableInstallTarget.mockResolvedValueOnce({
+    status: "stable",
+    version: "2.0.0",
+  });
+  runtimeMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "rolled-back",
+    version: "1.0.0",
+  });
+  const context = withCommandOutput({
+    identity: { ...identity, version: "1.0.0" },
+    flags: {},
+    settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
+  });
+  vi.spyOn(context.output, "result").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  const network = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("offline"));
+  try {
+    await checkForUpdate("1.0.0");
+    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
+    expect(network).not.toHaveBeenCalled();
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("a busy explicit update fails without a silent block", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  runtimeMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "locked",
+    reason: "busy",
+  });
+  const context = withCommandOutput({
+    identity,
+    flags: { to: "1.15.0" },
+    settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
+  });
+  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
+    message: expect.stringMatching(/Automatic update failed|自动更新失败/),
+  });
+  expect(existsSync(join(configDir, "update-state.json"))).toBe(false);
+});
+
+test("an explicit update still installs a target that silent updates are skipping", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  writeFileSync(
+    join(configDir, "update-state.json"),
+    JSON.stringify({
+      lastChecked: Date.now(),
+      latestVersion: "1.15.0",
+      autoInstallBlockedUntil: Date.now() + 60_000,
+      autoInstallBlockedTarget: "1.15.0",
+    }),
+  );
+  const context = withCommandOutput({
+    identity,
+    flags: { to: "1.15.0" },
+    settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
+  });
+  vi.spyOn(context.output, "result").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  expect(runtimeMocks.performNpmPackageUpdate).toHaveBeenCalledWith(
+    expect.objectContaining({ targetVersion: "1.15.0", mode: "explicit" }),
+  );
+});
+
+test("a failed binary update suppresses the same silent target", async () => {
+  runtimeMocks.performBinaryUpdate.mockRejectedValueOnce(new Error("fixture"));
+  const context = withCommandOutput({
+    identity: { ...identity, version: "1.0.0" },
+    flags: { to: "2.0.0" },
+    settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
+  });
+  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
+    message: expect.stringMatching(/Automatic binary update failed|自动二进制更新失败/),
+  });
+  expect(
+    JSON.parse(readFileSync(join(configDir, "update-state.json"), "utf8")).autoInstallBlockedTarget,
+  ).toBe("2.0.0");
 });
 
 test("an unresolved stable release installs @latest and clears a previous pin", async () => {
@@ -302,6 +425,7 @@ test("already being on the requested version records the pin without installing"
   const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
   await updateCommand.run(context as never);
   expect(runtimeMocks.performNpmPackageUpdate).not.toHaveBeenCalled();
+  expect(childProcessMocks.spawnSync).not.toHaveBeenCalled();
   expect(result.mock.calls[0]?.[0]).toMatchObject({ status: "up-to-date" });
   expect(JSON.parse(readFileSync(join(configDir, "update-state.json"), "utf8")).pinnedVersion).toBe(
     "1.14.3",

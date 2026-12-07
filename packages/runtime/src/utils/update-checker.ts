@@ -272,7 +272,8 @@ function planFor(
   return { action: "none" };
 }
 
-function blockAutoInstall(target: string): void {
+/** Keep silent installs away from this target for 24 hours. An explicit update still runs. */
+export function blockAutoInstall(target: string): void {
   mergeState({
     autoInstallBlockedUntil: Date.now() + CHECK_INTERVAL_MS,
     autoInstallBlockedTarget: target,
@@ -331,7 +332,8 @@ export async function fetchLatestStableVersion(
   npmPackage: string = NPM_PACKAGE,
 ): Promise<string | null> {
   const latest = await fetchLatestVersion(timeoutMs, npmPackage);
-  if (latest && !isPrerelease(latest)) return latest;
+  if (!latest) return null;
+  if (!isPrerelease(latest)) return latest;
   try {
     const encoded = npmPackage.replace("/", "%2f");
     const res = await httpTransport.fetch(`${NPM_REGISTRY}/${encoded}`, {

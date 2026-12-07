@@ -12,6 +12,7 @@ import {
 } from "bailian-cli-core";
 
 import {
+  blockAutoInstall,
   clearPinnedVersion,
   fetchLatestStableVersion,
   fetchBinaryChannelVersion,
@@ -243,15 +244,12 @@ export default defineCommand({
               "zh-CN": `✓ 当前已是最新版本（${currentVersion}）。`,
             },
       );
-      const skillUpdate =
-        method === "npm" ? updateAgentSkill(ctx.output, skillCommandPrefix) : undefined;
       ctx.output.result(
         {
           status: "up-to-date",
           current_version: currentVersion,
           target_version: version,
           install_method: method,
-          ...(skillUpdate ? { skill_update: skillUpdate } : {}),
         },
         { text: message },
       );
@@ -286,6 +284,7 @@ export default defineCommand({
         rememberRequestedPin(pinnedVersion);
         recordInstalledVersion(installedVersion);
       } catch (error) {
+        blockAutoInstall(targetVersion);
         const reinstall =
           error instanceof BailianError && error.hint
             ? error.hint.replace(/^Re-run:\s*/i, "")
@@ -365,24 +364,20 @@ export default defineCommand({
       pin: pinnedVersion ?? null,
       runningEntry: process.argv[1],
     });
+    if (targetVersion && (outcome.status === "rolled-back" || outcome.status === "failed")) {
+      blockAutoInstall(targetVersion);
+    }
     const manual = `npm install -g ${npmPackage}@${targetVersion ?? "latest"} --registry=${NPM_REGISTRY}`;
     if (
       outcome.currentEntryUnchanged &&
-      (outcome.status === "updated" ||
-        outcome.status === "scheduled" ||
-        outcome.status === "rolled-back")
+      (outcome.status === "updated" || outcome.status === "scheduled")
     ) {
       info(
         "The global package was updated. This running command is a different installation and was not replaced.",
         "全局包已更新。当前这条命令来自另一份安装，没有被替换。",
       );
     }
-    if (
-      outcome.version &&
-      (outcome.status === "updated" ||
-        outcome.status === "rolled-back" ||
-        outcome.status === "scheduled")
-    )
+    if (outcome.version && (outcome.status === "updated" || outcome.status === "scheduled"))
       recordInstalledVersion(outcome.version);
     if (outcome.status === "updated") {
       const skillUpdate = updateAgentSkill(ctx.output, skillCommandPrefix);
