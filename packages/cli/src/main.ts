@@ -1,4 +1,5 @@
 import { createCli, runToExit } from "bailian-cli-runtime";
+import { resolvePreControlPlane } from "bailian-cli-core";
 import { commandAliases, commands } from "./commands.ts";
 import { commandPackPolicy } from "./command-pack-policy.ts";
 import pkg from "../package.json" with { type: "json" };
@@ -23,6 +24,7 @@ void runToExit(
       npmPackage: "bailian-cli",
       quickStartTasks,
       commandPacks: commandPackPolicy,
+      preControlPlane: () => resolvePreControlPlane(process.env),
     },
   ),
 );

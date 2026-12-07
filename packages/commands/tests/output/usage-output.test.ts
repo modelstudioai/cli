@@ -225,6 +225,7 @@ let openCalls: Record<string, unknown>[] = [];
 let failure = false;
 let alreadyOff = false;
 let emptyModelList = false;
+let modelList: unknown[] | undefined;
 let batchResult: unknown = batch;
 let batchHandler: ((api: string, data: Record<string, unknown>) => unknown) | undefined;
 let overviewResult: unknown = stat;
@@ -242,6 +243,7 @@ afterEach(() => {
   failure = false;
   alreadyOff = false;
   emptyModelList = false;
+  modelList = undefined;
   batchResult = batch;
   batchHandler = undefined;
   overviewResult = stat;
@@ -291,13 +293,16 @@ async function invoke(
   });
   const client = {
     baseUrl: REGIONS.cn,
+    resolveOpenApiHost: (host: string) => host,
     console: async (api: string, data: Record<string, unknown>) => {
       calls.push({ api, data: structuredClone(data) });
       if (failure) throw new BailianError("Original console failure", ExitCode.GENERAL);
       if (api === MODEL_LIST_API)
         return emptyModelList
           ? { list: [], total: 0 }
-          : { list: [{ model: "qwen-test", capabilities: ["TG"] }], total: 1 };
+          : modelList
+            ? { list: modelList, total: modelList.length }
+            : { list: [{ model: "qwen-test", capabilities: ["TG"] }], total: 1 };
       if (api.includes("queryFreeTierQuota"))
         return { data: { data: { freeTierQuotas: [quota] } } };
       if (api.includes("queryFreeTierOnlyStatus"))
@@ -787,6 +792,22 @@ test.each([
     expect(calls.some((call) => call.api.includes("batchDeactivate"))).toBe(false);
   },
 );
+
+test("auto-stop --all enables only models with a valid free quota", async () => {
+  modelList = [
+    { model: "qwen-paid", capabilities: ["TG"] },
+    { model: "qwen-test", capabilities: ["TG"] },
+  ];
+  const result = await invoke(
+    { ...cases[1]!, flags: { all: true } },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  const activated = calls
+    .filter((call) => call.api.includes("batchActivate"))
+    .map((call) => call.data);
+  expect(activated).toEqual([{ BatchActivateFreeTierOnlyRequest: { models: ["qwen-test"] } }]);
+});
 
 test("auto-stop transport error preserves cause.code and verbose ERROR_STACK", async () => {
   let mutateCalls = 0;

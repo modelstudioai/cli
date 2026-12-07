@@ -1,8 +1,15 @@
 import { httpTransport } from "./transport.ts";
 import type { Identity, Settings } from "../config/schema.ts";
+import {
+  resolvePreOpenApiHost,
+  rewriteUrlForPre,
+  validatePreConsoleScope,
+} from "../config/control-plane.ts";
 import type { ApiKeyCredential, ConsoleCredential, OpenApiCredential } from "../auth/types.ts";
+import type { OpenApiCredentialProvider } from "../auth/aliyun-types.ts";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
+import { CredentialError } from "../errors/credential.ts";
 import { request, requestJson, type HttpDeps, type RequestOpts } from "./http.ts";
 import { buildAcsCanonicalQuery, signAcsRequest, type AcsQueryParams } from "./acs.ts";
 import { imageFileToDataUri, isLocalFile, resolveFileUrl } from "../files/upload.ts";
@@ -38,7 +45,8 @@ export interface ClientDeps {
   apiCred?: ApiKeyCredential;
   consoleCred?: ConsoleCredential;
   /** Lazily resolve AK/SK only when the Console token is missing or expired. */
-  resolveConsoleOpenApiCredential?: () => OpenApiCredential;
+  resolveConsoleOpenApiCredential?: () => OpenApiCredential | Promise<OpenApiCredential>;
+  openApiProvider?: OpenApiCredentialProvider;
   /** Optional host-provided recovery text; core does not construct CLI instructions. */
   consoleRecoveryHint?: string;
   openApiCred?: OpenApiCredential;
@@ -56,6 +64,7 @@ export interface ClientOpenApiQueryOpts {
   version: string;
   method: "GET" | "POST";
   queryParams: AcsQueryParams;
+  signal?: AbortSignal;
 }
 
 export interface ClientOpenApiJsonOpts {
@@ -67,9 +76,11 @@ export interface ClientOpenApiJsonOpts {
   /** JSON request body; omit for query-only calls (signed as an empty body). */
   body?: unknown;
   queryParams?: AcsQueryParams;
+  signal?: AbortSignal;
 }
 
 export interface OpenApiResponse {
+  RequestId?: string;
   Success?: boolean;
   Code?: string;
   Message?: string;
@@ -106,7 +117,8 @@ export class Client {
     return this.deps.apiCred;
   }
 
-  private requireOpenApi(): OpenApiCredential {
+  private async requireOpenApi(): Promise<OpenApiCredential> {
+    if (this.deps.openApiProvider) return this.deps.openApiProvider.getCredential();
     if (!this.deps.openApiCred) {
       throw new BailianError(
         "This command needs Alibaba Cloud OpenAPI AK/SK credentials.",
@@ -116,9 +128,14 @@ export class Client {
     return this.deps.openApiCred;
   }
 
-  /** Model-domain base URL. Readable without a key (e.g. dry-run preview); real requests still need one. */
+  /**
+   * Model-domain base URL. Readable without a key (e.g. dry-run preview); real
+   * requests still need one. Under BAILIAN_PRE, returns the rewritten origin so
+   * callers of `baseUrl` / `exportApiCredential` stay consistent.
+   */
   get baseUrl(): string {
-    return this.deps.apiCred?.baseUrl ?? this.deps.baseUrl;
+    const origin = this.deps.apiCred?.baseUrl ?? this.deps.baseUrl;
+    return this.applyPreHost(origin);
   }
 
   /** True when the model base URL came from the built-in default (nothing configured). */
@@ -155,6 +172,12 @@ export class Client {
     this.requestSignals.record(requestUrl);
   }
 
+  /** Map online DashScope/MaaS hosts onto pre forms when BAILIAN_PRE is active. */
+  private applyPreHost(requestUrl: string): string {
+    if (!this.deps.settings.preControlPlane) return requestUrl;
+    return rewriteUrlForPre(requestUrl);
+  }
+
   /**
    * Export the model-domain credential for delegation to an embedded SDK that
    * owns its own transport (e.g. @openagentpack/sdk). Deliberate escape hatch:
@@ -164,7 +187,13 @@ export class Client {
    * resolved (authStage tolerates that only under dry-run).
    */
   exportApiCredential(): ApiKeyCredential | undefined {
-    return this.deps.apiCred;
+    const credential = this.deps.apiCred;
+    if (!credential) return undefined;
+    // apiKey commands keep an online Profile baseUrl in sources; rewrite here so
+    // delegated SDKs (managed-agent / advisor / rl / command-pack) hit pre hosts.
+    if (!this.deps.settings.preControlPlane) return credential;
+    const baseUrl = rewriteUrlForPre(credential.baseUrl);
+    return baseUrl === credential.baseUrl ? credential : { ...credential, baseUrl };
   }
 
   /**
@@ -185,7 +214,7 @@ export class Client {
    */
   url(path: string, defaultBaseUrl?: () => string): string {
     const baseUrl = this.deps.baseUrlIsDefault && defaultBaseUrl ? defaultBaseUrl() : this.baseUrl;
-    const requestUrl = baseUrl + path;
+    const requestUrl = this.applyPreHost(baseUrl + path);
     this.recordRequest(requestUrl);
     return requestUrl;
   }
@@ -206,7 +235,8 @@ export class Client {
 
   private toOpts({ path, ...rest }: ClientRequestOpts): RequestOpts {
     const cred = this.requireApi();
-    const requestUrl = /^https?:\/\//.test(path) ? path : cred.baseUrl + path;
+    const rawUrl = /^https?:\/\//.test(path) ? path : cred.baseUrl + path;
+    const requestUrl = this.applyPreHost(rawUrl);
     // An absolute `path` is a real per-command choice, so record it exactly
     // like a URL built through {@link url}; otherwise the request's own origin
     // is lost and telemetry classifies the product by the shared base URL.
@@ -261,7 +291,8 @@ export class Client {
 
   usesTokenPlanEndpoint(): boolean {
     try {
-      return /^token-plan\.[a-z0-9-]+\.maas\.aliyuncs\.com$/i.test(new URL(this.baseUrl).hostname);
+      const hostname = new URL(this.applyPreHost(this.baseUrl)).hostname;
+      return /^token-plan\.[a-z0-9-]+\.(?:pre-)?maas\.aliyuncs\.com$/i.test(hostname);
     } catch {
       return false;
     }
@@ -283,7 +314,11 @@ export class Client {
 
   /** Open an MCP client. Accepts a path (prepended with the model baseUrl) or an absolute URL. */
   mcp(pathOrUrl: string): McpConnectedClient {
-    const url = /^https?:\/\//.test(pathOrUrl) ? pathOrUrl : this.requireApi().baseUrl + pathOrUrl;
+    const rawUrl = /^https?:\/\//.test(pathOrUrl)
+      ? pathOrUrl
+      : this.requireApi().baseUrl + pathOrUrl;
+    const url = this.applyPreHost(rawUrl);
+    this.recordRequest(url);
     return new SdkMcpAdapter({
       deps: this.http,
       url,
@@ -304,10 +339,17 @@ export class Client {
     serviceSource?: string,
   ): ReturnType<typeof connectBailianMcpWithFallback> {
     const { baseUrl, token } = this.requireApi();
-    const httpUrl = baseUrl + bailianMcpPath(serverCode);
-    if (urlOverride) {
+    const origin = this.applyPreHost(baseUrl);
+    const httpUrl = origin + bailianMcpPath(serverCode);
+    const sseUrl = origin + bailianMcpSsePath(serverCode);
+    // Known online DashScope/MaaS overrides rewrite under pre; unknown hosts stay.
+    const resolvedOverride =
+      urlOverride && /^https?:\/\//i.test(urlOverride)
+        ? this.applyPreHost(urlOverride)
+        : urlOverride;
+    if (resolvedOverride) {
       // A user-supplied path can resemble a different Bailian product's API.
-      if (URL.canParse(urlOverride)) this.recordRequest(new URL(urlOverride).origin);
+      if (URL.canParse(resolvedOverride)) this.recordRequest(new URL(resolvedOverride).origin);
     } else {
       this.recordRequest(httpUrl);
     }
@@ -315,9 +357,9 @@ export class Client {
       deps: this.http,
       authToken: token,
       httpUrl,
-      sseUrl: baseUrl + bailianMcpSsePath(serverCode),
+      sseUrl,
       serverCode,
-      urlOverride,
+      urlOverride: resolvedOverride,
       serviceSource,
     });
   }
@@ -340,15 +382,34 @@ export class Client {
     return this.consoleSession.request<T>(api, data);
   }
 
+  resolveOpenApiHost(host: string, credential?: OpenApiCredential): string {
+    const { settings, openApiProvider } = this.deps;
+    if (settings.preControlPlane) {
+      validatePreConsoleScope({ region: settings.consoleRegion, site: settings.consoleSite });
+      // The provider maps the host through the OAuth profile's site first; the
+      // input host may be a default-site guess, so it cannot anchor the identity.
+      const resolved = openApiProvider?.resolveHost(host, credential) ?? host;
+      return resolvePreOpenApiHost(resolved);
+    }
+    return openApiProvider?.resolveHost(host, credential) ?? host;
+  }
+
   openApiQueryJson<T extends OpenApiResponse>(opts: ClientOpenApiQueryOpts): Promise<T> {
     return this.openApiJson<T>(opts);
   }
 
   async openApiJson<T extends OpenApiResponse>(opts: ClientOpenApiJsonOpts): Promise<T> {
-    const cred = this.requireOpenApi();
+    const expectedHost = this.resolveOpenApiHost(opts.host);
+    const cred = await this.requireOpenApi();
+    const host = this.resolveOpenApiHost(opts.host, cred);
+    if (host !== expectedHost)
+      throw new CredentialError(
+        "changed-openapi-identity",
+        "The OpenAPI endpoint changed before signing. / 签名前 OpenAPI 端点已变更。",
+      );
     const bodyStr = opts.body === undefined ? "" : JSON.stringify(opts.body);
     const queryString = opts.queryParams ? buildAcsCanonicalQuery(opts.queryParams) : "";
-    const endpoint = `https://${opts.host}${opts.path}${queryString ? `?${queryString}` : ""}`;
+    const endpoint = `https://${host}${opts.path}${queryString ? `?${queryString}` : ""}`;
     const headers = signAcsRequest({
       accessKeyId: cred.accessKeyId,
       accessKeySecret: cred.accessKeySecret,
@@ -356,38 +417,47 @@ export class Client {
       action: opts.action,
       version: opts.version,
       body: bodyStr,
-      host: opts.host,
+      host,
       pathname: opts.path,
       method: opts.method,
       queryString,
     });
 
+    this.recordRequest(endpoint);
     debugRequest(this.http, opts.method, endpoint, { action: opts.action, version: opts.version });
 
-    const timeoutMs = this.deps.settings.timeout * 1000;
+    const timeout = AbortSignal.timeout(this.deps.settings.timeout * 1000);
     const res = await httpTransport.fetch(endpoint, {
       method: opts.method,
       headers: { ...headers, ...trackingHeaders(this.deps.identity) },
       body: bodyStr || undefined,
-      signal: AbortSignal.timeout(timeoutMs),
+      redirect: "error",
+      signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
     });
 
     const rawText = await res.text();
     debugResponse(this.http, res);
 
+    const redact = (value: string) =>
+      [cred.accessKeySecret, cred.securityToken].reduce<string>(
+        (message, secret) => (secret ? message.replaceAll(secret, "[REDACTED]") : message),
+        value,
+      );
     let data: T;
     try {
       data = JSON.parse(rawText) as T;
     } catch {
       throw new BailianError(
-        `${res.status} ${res.statusText} - ${rawText.slice(0, 500)}`,
+        redact(`${res.status} ${res.statusText} - ${rawText.slice(0, 500)}`),
         ExitCode.GENERAL,
       );
     }
     if (!res.ok || data.Success === false) {
       throw new BailianError(
-        `${data.Code || res.status} - ${data.Message || res.statusText}`,
+        redact(`${data.Code || res.status} - ${data.Message || res.statusText}`),
         ExitCode.GENERAL,
+        undefined,
+        { api: { httpStatus: res.status, apiCode: data.Code, requestId: data.RequestId } },
       );
     }
 

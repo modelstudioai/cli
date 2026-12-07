@@ -8,6 +8,7 @@ import {
   callTokenPlanApi,
   prepareTokenPlanRequest,
   requireWorkspaceId,
+  TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   type TokenPlanQueryParams,
 } from "./utils.ts";
 
@@ -54,6 +55,7 @@ export default defineCommand({
     "--workspace-id ws_456 --seat-type standard --account-id acc_123",
     "--workspace-id ws_456 --seat-type pro --account-id acc_1 --account-id acc_2",
   ],
+  notes: TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   validate: (f) =>
     f.accountId && f.accountId.length > 0 ? undefined : "Missing required flag: --account-id",
   async run(ctx) {
@@ -64,7 +66,7 @@ export default defineCommand({
 
     if (settings.dryRun) {
       const { endpoint, queryParams: query } = prepareTokenPlanRequest(
-        ctx.client.baseUrl,
+        ctx.client,
         API_PATH,
         queryParams,
       );
@@ -74,7 +76,6 @@ export default defineCommand({
 
     const data = await callTokenPlanApi<BatchAssignSeatsResponse>({
       client: ctx.client,
-      baseUrl: ctx.client.baseUrl,
       action: API_ACTION,
       path: API_PATH,
       method: "POST",

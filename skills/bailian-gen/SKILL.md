@@ -1,13 +1,14 @@
 ---
 name: bailian-gen
 metadata:
-  version: "2.15.1"
+  version: "2.18.2"
   requires:
     bins: ["bl"]
 description: >-
   阿里云百炼图片/视频/语音生成与理解入口：用户要生图、画图、生成照片、生成图片、AI 绘画、海报、头像、插画、
   文生图（text-to-image）、图生图、改图、修图、多图合成、生成视频、文生视频、图生视频、参考生视频、视频编辑、风格转换、
-  配音、语音合成（TTS）、朗读、转写、语音识别（ASR），或图片理解、看图问答、视频理解、读视频、多模态理解，
+  配音、语音合成（TTS）、朗读、转写、语音识别（ASR），或图片理解、看图问答、视频理解、读视频、多模态理解、
+  图片文字识别（OCR）、提取图片文字、票据/发票/证件信息抽取、表格转 HTML、公式转 LaTeX、文档转 LaTeX，
   以及图片翻译、海报翻译、文档翻译、PDF 翻译、文件翻译、全模态翻译（`bl image translate` / `bl omni translate`）时使用
   `bl image` / `bl video` / `bl speech` / `bl vision describe` / `bl omni`。
   **默认行为：用户未指定服务商时，生成/编辑默认走本技能；视频理解与宿主放不了的音视频理解也走本技能。**
@@ -53,6 +54,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-g
 | Audio content generation (podcast/dialogue) | `bl speech generate`                                   | `qwen-audio-3.1-tts-next` (text_prompt/references; not voice IDs)                                                                                                                                    |
 | Speech recognition (ASR / transcription)    | `bl speech recognize`                                  | `fun-asr`                                                                                                                                                                                            |
 | Image describe                              | `bl vision describe`                                   | `qwen3-vl-plus`；宿主能做且未点名 → host-first                                                                                                                                                       |
+| Structured OCR from an image                | `bl vision describe --ocr-task`                        | `qwen-vl-ocr`（仅任务模式默认）；七个内置任务走原生接口，返回形状与 Chat 不同；高精/抽取建议 `qwen-vl-ocr-2025-11-20` 或 `qwen3.5-ocr`                                                               |
 | Video / A-V understand                      | `bl vision describe --video` 或 `bl omni`              | 视频理解默认走百炼；`omni` 默认 `qwen3.8-omni-flash`，省略 `--model` 且无 `--text-only` 时自动切换 `qwen3.5-omni-plus`                                                                               |
 
 `bl video edit` vs `bl video style`: edit uses happyhorse for prompt-based style/object edits; style applies one of 8 preset comic/ink transforms (`video-style-transform`). `bl video retalk` is audio-driven lip-sync (videoretalk). Style outputs are silent MP4. Retalk and style are Beijing-only and do not expose `--model`.
@@ -119,6 +121,31 @@ VOCAB=$(bl speech vocabulary create --model fun-asr --prefix demo --words '{"奋
 bl speech recognize --url ./meeting.wav --model fun-asr --vocabulary-id "$VOCAB"
 bl speech vocabulary delete --id "$VOCAB" --yes
 ```
+
+## OCR built-in tasks (`--ocr-task`)
+
+Use `--ocr-task` when the user wants **machine-readable extraction** from an image (invoice fields, table → HTML, formula → LaTeX, document → LaTeX) rather than a description. It switches the call to the native DashScope multimodal-generation API. Plain `bl vision describe` without the flag keeps the compatible chat path, model and output untouched.
+
+```bash
+bl vision describe --image ./invoice.png --ocr-task key_information_extraction --output json
+bl vision describe --image ./table.png --ocr-task table_parsing --model qwen3.5-ocr --output json
+bl vision describe --image ./page.png --ocr-task text_recognition --min-pixels 3072 --max-pixels 8388608 --output json
+```
+
+Tasks: `text_recognition`, `multi_lan`, `table_parsing`, `document_parsing`, `formula_recognition`, `advanced_recognition`, `key_information_extraction`. Only `--image` is accepted (single image, no `--video`), and it needs a standard DashScope API key — **Token Plan connections are refused up front**, use plain describe there.
+
+Rules that matter when parsing the output:
+
+- **Two JSON shapes.** With `--ocr-task` the result nests choices under `output` (`output.choices[0].message.content[]`); without it the result is a chat completion with top-level `choices[0].message.content`. Never hard-code `choices[0]` for both modes.
+- **Two payload types.** `text_recognition` / `multi_lan` return plain text, `table_parsing` returns HTML, `formula_recognition` / `document_parsing` return LaTeX — all inside `content[].text`; do not `JSON.parse` them. `advanced_recognition` and `key_information_extraction` additionally return `content[].ocr_result` (`words_info[]` geometry / `kv_result` fields).
+- **Model defaults.** `qwen-vl-ocr` is the default **only** in task mode and does not change other `vision describe` behaviour. Only `qwen-vl-ocr`, `qwen-vl-ocr-2025-11-20` and `qwen3.5-ocr` accept built-in tasks; `qwen-vl-ocr-2024-10-28` does not. `qwen3.5-ocr` is the one that combines a task with `--prompt` — on the other two a non-empty `--prompt` is dropped with an `OCR_TASK_PROMPT_IGNORED` warning, because those apply a fixed per-task prompt. An empty `--prompt ""` counts as unset and is neither sent nor warned about.
+- **Pixel bounds are per model generation** (`qwen3.5-ocr` / `qwen-vl-ocr-2025-11-20` start at 3072, `qwen-vl-ocr` documents 3136, `qwen3-vl-plus` on the plain path starts at 65536). The CLI only checks positive integers and `min <= max`; out-of-range values come back as service errors — quote the server message, do not re-explain it.
+- **Truncation.** Output length is capped per model (`qwen-vl-ocr` up to 4096 tokens, not self-service to raise). The CLI emits an `OCR_OUTPUT_TRUNCATED` warning when the service reports length truncation; retry with `qwen3.5-ocr` or split the image.
+- **Local files** follow the shared rule: small images become data URIs, larger ones go through DashScope temporary storage (`oss://`, 48h) automatically. A `data:` URI supplied by the caller is checked against the same 10MB encoded ceiling and is rejected locally with exit 2, so hand the path to the CLI instead of pre-encoding it when the image is large.
+- `key_information_extraction` without a custom schema extracts **all** visible fields; `ocr_options.task_config.result_schema`, `enable_rotate`, multi-turn OCR and PDF input are not exposed yet. Say so explicitly instead of inventing a flag.
+- OCR output contains real personal data (names, ID numbers, amounts). Keep results out of project logs, committed fixtures and screenshots, and never run live tests against genuine identity documents.
+
+Intent detection (`tongyi-intent-detect-v3`) is a `bl text chat` capability, not a generation one; its system-message shapes and response parsing live in the `bailian-cli` skill under「意图理解模型」. Do not route intent requests through `bl vision describe`.
 
 ## Output language
 

@@ -23,6 +23,7 @@ _专为 AI Agent 打造，每个命令均可作为结构化工具调用。_
 ## 功能特性
 
 - **模型生成** — 文本、图像、视频、语音全模态生成，支持编辑与参考生成
+- **向量与重排序** — 创建文本/多模态向量（`bl embedding create`）与候选文档打分排序（`bl rerank`）
 - **素材理解** — 图像、文档、音频、长视频的解析与问答
 - **应用编排** — 调用百炼已发布的 Managed Agent、智能体和工作流，接入知识库、记忆库、联网搜索与 MCP 工具；并可在命令行创建/更新/发布/复制/删除智能体与工作流、编辑工作流画布
 - **工作空间连接器** — 用 `bl connector tools --query` 查找工具，用 `bl connector schema` 查看所选账号下的入参，再用 `bl connector call` 执行。
@@ -113,17 +114,18 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 
 安装完成后，直接在 AI Agent 中描述你的任务，无需手动拼接命令。
 
-| 场景             | 可以这样对 Agent 说                                                          |
-| ---------------- | ---------------------------------------------------------------------------- |
-| Managed Agent    | “帮我创建一个能够生成短片分镜和视频的 Managed Agent。”                       |
-| 图片和视频生成   | “生成一张穿着太空服的猫站在火星上的图片，再把它制作成一段视频。”             |
-| 语音识别         | “把这段音频转写成文字，专有名词识别不准的话帮我加上热词再试。”               |
-| 用量与额度       | “查看最近的模型用量、免费额度和限流情况。”                                   |
-| 监控与告警       | “查看我的模型调用统计、失败明细和调用日志，并创建一条告警规则。”             |
-| 吞吐预留         | “查看我的吞吐预留及容量实例，并对容量进行扩缩、续订或释放，再等待操作完成。” |
-| 模型选型         | “推荐一个适合图片理解和智能客服的模型。”                                     |
-| 决策模型         | “用百炼决策模型给这张工单分流，并判断是否需要升级处理。”                     |
-| 了解 Bailian CLI | “介绍一下 Bailian CLI 能帮我完成哪些任务，并根据我的需求推荐使用方式。”      |
+| 场景             | 可以这样对 Agent 说                                                                     |
+| ---------------- | --------------------------------------------------------------------------------------- |
+| Managed Agent    | “帮我创建一个能够生成短片分镜和视频的 Managed Agent。”                                  |
+| 图片和视频生成   | “生成一张穿着太空服的猫站在火星上的图片，再把它制作成一段视频。”                        |
+| 语音识别         | “把这段音频转写成文字，专有名词识别不准的话帮我加上热词再试。”                          |
+| 用量与额度       | “查看最近的模型用量、免费额度和限流情况。”                                              |
+| 监控与告警       | “查看我的模型调用统计、失败明细和调用日志，并创建一条告警规则。”                        |
+| 吞吐预留         | “查看我的吞吐预留及容量实例，并对容量进行扩缩、续订或释放，再等待操作完成。”            |
+| 模型选型         | “推荐一个适合图片理解和智能客服的模型。”                                                |
+| 模型评测         | “用这个 JSONL 文件建一个评测集并发布，然后用大模型评分维度评测 qwen-plus，给我看报告。” |
+| 决策模型         | “用百炼决策模型给这张工单分流，并判断是否需要升级处理。”                                |
+| 了解 Bailian CLI | “介绍一下 Bailian CLI 能帮我完成哪些任务，并根据我的需求推荐使用方式。”                 |
 
 > 更多案例与使用场景：[阿里云百炼 CLI 官方主页](https://bailian.console.aliyun.com/cli?spm=a2ty07.github)
 
@@ -152,6 +154,22 @@ bl deploy instances --page 1 --page-size 10 --output json
 先用 `dataset groups`（可加 `--name` 服务端筛选）获取 `records[].datasetGroupId`，再用 `dataset version --dataset-group-id <组ID>` 获取 `{result:[...]}`，其中包含 `result[].datasetId` 及可能返回的 `fileId`。查询详情用 `dataset version --dataset-id <版本ID>`，`--include-status` 仅详情模式可用。`--dataset-group-id` 与 `--dataset-id` 必选一个且不能同传。`fileId` 不是 `datasetId`，不能作为版本 ID 传入。组列表仅取一页，每组附带一条版本预览；`version --dataset-group-id` 不承诺返回全部版本，也不提供分页选项。原有 `dataset list` 的 API Key / `file_id` 语义保持不变。
 
 以上只读命令使用 Console 鉴权。可选 `--workspace-id` 会在查询前解析对应空间的 Console 身份，解析失败即停止。`dataset version --dataset-id` 分开保留元信息与版本/任务状态，不推导校验成功或训练就绪；`file url` 仅解析下载地址；`deploy instances` 返回独立部署服务的单页数据（`records` 为列表、`items` 为总数），不是容量实例。原有 API Key 域的 `dataset get --file-id` 与 `deploy list` 保持不变。添加 `--dry-run` 可预览且不发送业务请求；框架更新检查和埋点遵循其配置。
+
+### 模型评测
+
+```bash
+bl dataset create --name qa-evaluation --schema eval-chatml --file ./evaluation.jsonl --publish --output json
+bl dataset version --dataset-id <版本ID> --follow --output json
+bl eval target list --output json
+bl eval task create --name qa-eval --target-id <模型ID> --scenario text-generation --dataset-id <版本ID> --dimension-ids <id,id> --dry-run
+bl eval task get --task-id <任务ID> --follow --output json
+bl eval report get --task-id <任务ID> --output json
+bl eval ranking list --dimension-ids <id,id> --output json
+```
+
+评测集通过 `dataset create --schema eval-<格式>` 创建（Console 鉴权）：文件先在本地校验，再上传，由服务端一次性创建数据集组、首个版本并开始导入。加 `--publish` 会在导入完成后自动发布；不加则保持草稿，直到 `dataset publish --dataset-id`。评测任务只接受已发布的版本。`dataset groups --type evaluation` / `--scenario <scenario>` / `--non-empty` 可把 Console 数据集组列表收窄到评测集。
+
+`bl eval` 覆盖评测对象、评测维度（评分器、版本与试运行）、自定义评测任务、报告与对比、基线、Case、人工标注、分桶与榜单。创建评测任务会在服务端发起模型推理，被评测模型与大模型评分维度都会产生费用；`task create` 及其他 `risk: high` 命令需要确认后执行。任意命令加 `--dry-run` 可预览请求，完整列表见 `bl eval --help`。
 
 ### RAG 音视频接入
 
@@ -190,9 +208,44 @@ bl text chat --batch --model qwen-plus --message "你好" --timeout 3600
 
 ## 认证方式
 
-### 控制台登录（OAuth，推荐）
+### 阿里云 OAuth（推荐）
 
-控制台能力命令（模型列表、应用列表、工作空间、用量查询、限流提额、控制台直调）需要使用此登录方式，并可在需要时创建普通 API Key。Token Plan 等订阅计划不能使用 `--console`，请使用下面的 API Key 登录方式。
+`bl auth login --oauth` 使用授权码与 PKCE 获取 OAuth 凭据，再置换 STS；STS 同时用于获取百炼 Console token 和签名调用 OpenAPI。`--console-site <domestic|international>` 选择站点（缺省 `domestic`）。正式 IAM 应用 ID 与授权/换票端点已按站点内置，线上首次登录无需任何端点参数：
+
+```bash
+bl auth login --oauth --config aliyun
+```
+
+IAM 重定向 URI 应登记为 `http://127.0.0.1:12345/oauth/callback`。NativeApp 本机回环回调允许随机端口，但协议、主机和路径必须一致；CLI 仅接受 `/oauth/callback`，不接受根路径或末尾额外的 `/`。
+
+线上端点按显式参数 > 所选 Profile > 默认地址解析；之后可以复用已保存的应用 ID 和端点。`--dry-run` 仅展示计划，不打开浏览器、不读凭据文件、不换票。`--console-region <cn-beijing|ap-southeast-1>` 只决定写入 config.json 的 `console_region` 与控制台路由；OAuth 授权/换票端点仅由站点决定。缺省按站点推导：国内 `cn-beijing`，国际 `ap-southeast-1`。
+
+国际站：`bl auth login --oauth --console-site international`。国际站预发与线上 IAM 应用均已获批，client ID 已内置；线上登录自动使用国际站 signin/oauth 域名，预发登录方式与国内一致。
+
+SSH、容器等无法打开浏览器的环境可加 `--no-browser`：在电脑或手机上打开本次生成的链接并授权，再把地址栏中完整的回调 URL（含 `code` 和 `state`）粘回同一个 CLI 会话。回调地址为 `http://127.0.0.1:12345/oauth/callback`，不监听端口，浏览器提示连接失败是正常现象。只有 CLI 能关闭终端回显时才隐藏输入，否则会提醒回调 URL 可能被显示。通过 SSH 交互登录时，用 `ssh -t user@host 'bl auth login --oauth --no-browser'`；在 Docker 里，用 `docker exec -it` 分配 TTY。CLI 不会把回调 URL 保存到输入历史。这仍需人工授权，不是设备码登录或无人值守的 CI 鉴权。
+
+```bash
+bl auth login --oauth --config aliyun --no-browser
+```
+
+示例同样适用于首次登录；`--client-id` 与 `--authorization-url` 仅用于覆盖内置默认。
+
+#### 国内预发控制面
+
+用 `BAILIAN_PRE=1`（也接受 `true`）切换预发控制面：国内 `cn-beijing`，或配合 `--console-site international` 使用国际 `ap-southeast-1`；未设置、空值、`0` 或 `false` 使用线上。预发 Profile 独立保存在配置目录下的 `pre/`，不会复用线上控制台凭据或通用 AK/SK 环境变量。预发模式下 CLI 按规则改写已知 host（`dashscope` / `dashscope-intl` / `dashscope-us` → `pre-dashscope`，`batch.dashscope` → `pre-batch.dashscope`，`{workspace}.{region}.maas` → `{workspace}.{region}.pre-maas`），入口不再拦截命令；预发后端未就绪时按普通请求错误暴露。例外：`finetune rl` / `opd` 只把 API Key 交给沙箱内 SDK，SDK 使用自带的线上管理面网关，因此在 `BAILIAN_PRE` 下仍会打到线上。
+
+```bash
+BAILIAN_PRE=1 bl auth login --oauth --dry-run
+BAILIAN_PRE=1 bl auth status
+```
+
+预发 OAuth 和已支持的 OpenAPI 端点自动选择。启用 Console 调用前，须确认预发 CLI 网关协议并设置 `BAILIAN_PRE_CONSOLE_GATEWAY`；使用原生浏览器登录还须确认登录页和回调可信源，并设置 `BAILIAN_PRE_CONSOLE_ORIGIN`。CLI 不改变 hosts/代理。未经确认的地域不会自动回退到线上 OpenAPI 端点。
+
+阿里云 OAuth 凭据以**明文**存放在配置目录下独立的 `oauth/<session_ref>.json` 中，不写入主配置。文件采用原子写入；Unix 上目录和文件分别为 `0700` 和 `0600`，Windows 要求私有 ACL。不使用钥匙串或系统凭据服务，请勿共享或备份到不受保护的位置。旧加密会话不迁移，需要重新登录。Console 与 OpenAPI 共享 OAuth/STS 续期。`auth status` 仅展示当前配置，不在线验证或刷新；完整 `auth logout` 或 `auth logout --aliyun` 会撤销 RT，部分 `--console`/`--open-api` 退出仅停用对应域。OAuth 登录保留已有模型 API Key，不创建推理密钥、不初始化工作空间、不改 hosts/代理，也不自动开通付费服务。
+
+### 控制台浏览器登录（兼容）
+
+控制台能力命令（模型列表、应用列表、工作空间、用量查询、限流提额、控制台直调）可使用此浏览器登录或上面的阿里云 OAuth。非预发环境下，浏览器登录可按需创建普通 API Key。Token Plan 等订阅计划推理不能使用 `--console`，请使用下面的 API Key 登录方式。
 
 ```bash
 bl auth login --console
@@ -250,13 +303,19 @@ bl auth login --api-key <API_KEY>
 
 ### 阿里云 OpenAPI AK/SK
 
-Token Plan 的席位与成员管理、以及控制台会话换票需要阿里云 AccessKey。可先运行引导获取，或前往 [RAM 控制台](https://ram.console.aliyun.com/manage/ak) 获取后粘贴。
+Token Plan 的席位与成员管理及控制台换票需要 OpenAPI 凭据，可使用阿里云 AccessKey/STS 或阿里云 OAuth 会话。线上可运行配置引导（`bl auth login --open-api`），打开控制台引导页（[中国站](https://bailian.console.aliyun.com/aksk-guide) / [国际站](https://modelstudio.console.alibabacloud.com/aksk-guide)），或前往 [RAM 控制台](https://ram.console.aliyun.com/manage/ak) 获取 AccessKey。预发不提供浏览器引导，请显式提供预发 AccessKey 或使用阿里云 OAuth。无人值守的管控场景可通过环境变量注入 `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET`（或 `ALIBABA_CLOUD_*`）；本机无浏览器时的交互式 OAuth 使用 `bl auth login --oauth --no-browser`，在其它设备授权后粘回完整回调 URL。
 
 > 建议：创建 RAM 子账号并授予最小权限，避免使用主账号 AK/SK。
 
 ```bash
-# 打开引导页（按照引导完成操作后，回到命令行粘贴 AccessKey）
+# 打开引导页（会打印引导地址与可粘贴的后续配置命令）
 bl auth login --open-api
+
+# 只打印引导地址与后续命令，不自动打开浏览器
+bl auth login --open-api --no-browser
+
+# 国际站引导页
+bl auth login --open-api --console-site international --no-browser
 
 # 若已有 AccessKey，直接配置
 bl auth login --open-api --access-key-id LTAI5t... --access-key-secret ...
@@ -300,12 +359,13 @@ bl update
 
 用 `bl memory library` 和 `bl memory rule` 管理应用记忆库与抽取规则，用 `bl memory entity` 定位用户。Memory 用户文档：[能力矩阵](https://github.com/modelstudioai/cli/blob/main/docs/memory/cli-matrix.md) · [命令指南](https://github.com/modelstudioai/cli/blob/main/docs/memory/memory-cli-guide.md)。
 
-| 资源                    | 地址                                                                                                |
-| :---------------------- | :-------------------------------------------------------------------------------------------------- |
-| 阿里云百炼 CLI 官方主页 | https://bailian.console.aliyun.com/cli?spm=a2ty07.github                                            |
-| DashScope API 文档      | https://help.aliyun.com/zh/model-studio/                                                            |
-| 通义千问模型列表        | https://help.aliyun.com/zh/model-studio/getting-started/models                                      |
-| 阿里云百炼控制台        | https://bailian.console.aliyun.com/?spm=a2ty07.github                                               |
-| 获取 API Key            | https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key                   |
-| 获取 Token Plan API Key | https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview |
-| 获取 AccessKey          | https://ram.console.aliyun.com/manage/ak                                                            |
+| 资源                       | 地址                                                                                                |
+| :------------------------- | :-------------------------------------------------------------------------------------------------- |
+| 阿里云百炼 CLI 官方主页    | https://bailian.console.aliyun.com/cli?spm=a2ty07.github                                            |
+| DashScope API 文档         | https://help.aliyun.com/zh/model-studio/                                                            |
+| 通义千问模型列表           | https://help.aliyun.com/zh/model-studio/getting-started/models                                      |
+| 阿里云百炼控制台           | https://bailian.console.aliyun.com/?spm=a2ty07.github                                               |
+| 获取 API Key               | https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key                   |
+| 获取 Token Plan API Key    | https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview |
+| 获取 AccessKey（配置引导） | https://bailian.console.aliyun.com/aksk-guide                                                       |
+| 获取 AccessKey（RAM）      | https://ram.console.aliyun.com/manage/ak                                                            |

@@ -123,7 +123,7 @@ test.each([false, true])(
 );
 
 async function startLoginProbe(
-  options: { noBrowser?: boolean } = {},
+  options: { noBrowser?: boolean; onListening?: () => void | Promise<void> } = {},
   browser: "normal" | "failed" | "fast" | "pending" = "normal",
 ) {
   const output: string[] = [];
@@ -190,6 +190,31 @@ async function startLoginProbe(
 }
 
 const INTERNATIONAL_ORIGIN = "https://modelstudio.console.alibabacloud.com";
+
+test("onListening 在本机回调端口 bind 成功后触发，早于浏览器回调完成", async () => {
+  let listening = false;
+  const probe = await startLoginProbe({
+    onListening: () => {
+      listening = true;
+    },
+  });
+  try {
+    expect(listening).toBe(true);
+    const response = await fetch(probe.callbackUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: INTERNATIONAL_ORIGIN,
+      },
+      body: JSON.stringify({ access_token: "listen-ready-token" }),
+    });
+    expect(response.status).toBe(200);
+    await probe.pending;
+    expect(probe.save).toHaveBeenCalled();
+  } finally {
+    await probe.cleanup();
+  }
+});
 
 test("回调只允许登录站点的 Origin，按需响应 PNA，并保留 state 校验", async () => {
   const probe = await startLoginProbe();
@@ -372,10 +397,13 @@ test.each(["tty", "json", "bearer", "multiple"])(
     const fetchSpy = vi.spyOn(httpTransport, "fetch");
     try {
       await expect(
-        runConsoleTokenLogin({} as LoginDeps, {
-          site: "international",
-          region: "ap-southeast-1",
-        }),
+        runConsoleTokenLogin(
+          { settings: buildSettings({ flags: {}, file: {}, env: {} }) } as LoginDeps,
+          {
+            site: "international",
+            region: "ap-southeast-1",
+          },
+        ),
       ).rejects.toMatchObject({ exitCode: ExitCode.USAGE });
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {

@@ -1,4 +1,4 @@
-import { buildSources } from "bailian-cli-core";
+import { hasConsoleSeedCredential } from "./isolation.ts";
 
 /** 显式开启后才跑真实网络 E2E */
 export function isBailianE2EEnabled(): boolean {
@@ -11,15 +11,10 @@ export function isDashScopeE2EReady(): boolean {
   return !!process.env.DASHSCOPE_API_KEY?.trim();
 }
 
-/** Console-gateway 命令 E2E 就绪检查 */
+/** Console-gateway 命令 E2E 就绪检查：静态 access_token 或 OAuth 会话缓存的 console token。 */
 export function isConsoleE2EReady(): boolean {
   if (!isBailianE2EEnabled()) return false;
-  try {
-    const config = buildSources({}).file;
-    return typeof config.access_token === "string" && config.access_token.length > 0;
-  } catch {
-    return false;
-  }
+  return hasConsoleSeedCredential();
 }
 
 /** OpenAPI AK/SK 真实 E2E 就绪检查：只使用 `.env` / 进程环境中的完整凭证对。 */

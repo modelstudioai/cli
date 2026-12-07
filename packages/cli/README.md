@@ -24,6 +24,7 @@ _Built for AI Agents. Every command works as a structured tool call._
 ## Features
 
 - **Model generation** — Full-modality generation across text, image, video, and speech, with editing and reference-based generation
+- **Embeddings & rerank** — Create text / multimodal vectors (`bl embedding create`) and score candidate documents (`bl rerank`)
 - **Asset understanding** — Parse and ask questions about images, documents, audio, and long videos
 - **App orchestration** — Call Managed Agents, agents, and workflows published on Aliyun Model Studio, wired to knowledge bases, memory, web search, and MCP tools; create, update, publish, copy, and delete agents/workflows, and edit workflow canvases from the CLI
 - **Workspace connectors** — Discover tools with `bl connector tools --query`, inspect a selected account's schema with `bl connector schema`, and execute a tool with `bl connector call`.
@@ -114,17 +115,18 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 
 Once installed, just describe your task to your AI Agent — no need to assemble commands by hand.
 
-| Scenario                 | What to say to your Agent                                                                                                             |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Managed Agent            | "Create a Managed Agent that can generate short-film storyboards and videos."                                                         |
-| Image & video generation | "Generate an image of a cat in a spacesuit on Mars, then turn it into a video."                                                       |
-| Speech recognition       | "Transcribe this audio; if proper nouns are wrong, add hot words and try again."                                                      |
-| Usage & quota            | "Show my recent model usage, free-tier quota, and rate limits."                                                                       |
-| Monitoring & alerts      | "Show my model call stats, failures and logs, and create an alert rule."                                                              |
-| Throughput reservations  | "List my throughput reservations and capacity instances, then scale, renew or release capacity and wait for the operation to finish." |
-| Model selection          | "Recommend a model for image understanding and customer support."                                                                     |
-| Decision model           | "Use the Bailian decision model to route this ticket and assess whether it needs escalation."                                         |
-| About Bailian CLI        | "Tell me what Bailian CLI can do for me, and suggest how to use it for my needs."                                                     |
+| Scenario                 | What to say to your Agent                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Managed Agent            | "Create a Managed Agent that can generate short-film storyboards and videos."                                                               |
+| Image & video generation | "Generate an image of a cat in a spacesuit on Mars, then turn it into a video."                                                             |
+| Speech recognition       | "Transcribe this audio; if proper nouns are wrong, add hot words and try again."                                                            |
+| Usage & quota            | "Show my recent model usage, free-tier quota, and rate limits."                                                                             |
+| Monitoring & alerts      | "Show my model call stats, failures and logs, and create an alert rule."                                                                    |
+| Throughput reservations  | "List my throughput reservations and capacity instances, then scale, renew or release capacity and wait for the operation to finish."       |
+| Model selection          | "Recommend a model for image understanding and customer support."                                                                           |
+| Model evaluation         | "Create an evaluation set from this JSONL file, publish it, then evaluate qwen-plus on it with an LLM-judge dimension and show the report." |
+| Decision model           | "Use the Bailian decision model to route this ticket and assess whether it needs escalation."                                               |
+| About Bailian CLI        | "Tell me what Bailian CLI can do for me, and suggest how to use it for my needs."                                                           |
 
 > More examples and scenarios: [Aliyun Model Studio CLI Site](https://bailian.console.aliyun.com/cli?spm=a2ty07.github)
 
@@ -153,6 +155,22 @@ bl deploy instances --page 1 --page-size 10 --output json
 Use `dataset groups` (`--name` optionally filters on the server) to obtain `records[].datasetGroupId`, then `dataset version --dataset-group-id <group-id>` to get `{result:[...]}` with `result[].datasetId` and its optional `fileId`. Use `dataset version --dataset-id <version-id>` for details; `--include-status` is available only in detail mode. Exactly one of `--dataset-group-id` and `--dataset-id` is required; they cannot be combined. `fileId` is not `datasetId` and must not be passed as a version ID. Groups fetch one page with one embedded version preview per group; `version --dataset-group-id` does not promise exhaustive results or expose pagination. The API Key / `file_id` semantics of `dataset list` are unchanged.
 
 These read-only commands use Console authentication. An optional `--workspace-id` resolves the workspace's Console identity before querying; resolution failure stops the request. `dataset version --dataset-id` keeps metadata and version/task state separate and does not infer validation success or training readiness. `file url` only resolves a download address. `deploy instances` returns one page of independent services (`records` is the list, `items` the total), not capacity instances. The API-key `dataset get --file-id` and `deploy list` commands are unchanged. Add `--dry-run` to preview without business requests; framework update checks/telemetry follow their settings.
+
+### Model evaluation
+
+```bash
+bl dataset create --name qa-evaluation --schema eval-chatml --file ./evaluation.jsonl --publish --output json
+bl dataset version --dataset-id <version-id> --follow --output json
+bl eval target list --output json
+bl eval task create --name qa-eval --target-id <model-id> --scenario text-generation --dataset-id <version-id> --dimension-ids <id,id> --dry-run
+bl eval task get --task-id <task-id> --follow --output json
+bl eval report get --task-id <task-id> --output json
+bl eval ranking list --dimension-ids <id,id> --output json
+```
+
+Evaluation sets are created with `dataset create --schema eval-<format>` (Console authentication); the file is validated locally, uploaded, and the service creates the group, the first version and the import in one call. `--publish` releases the version after the import; without it the version stays a draft until `dataset publish --dataset-id`. Evaluation tasks only accept published versions. `dataset groups --type evaluation` / `--scenario <scenario>` / `--non-empty` narrow the Console group list to evaluation sets.
+
+`bl eval` covers evaluation targets, dimensions (graders, versions and trial runs), custom tasks, reports and comparisons, baselines, cases, manual annotations, buckets and rankings. Creating a task starts model inference and bills the evaluated model and any LLM judge dimensions; `task create` and the other `risk: high` commands ask for confirmation. Run any command with `--dry-run` to preview the request, and see `bl eval --help` for the full list.
 
 ### RAG audio and video
 
@@ -191,9 +209,44 @@ Synchronous Batch Chat is non-streaming; explicit realtime/international/Token P
 
 ## Authentication
 
-### Console Login (OAuth, Recommended)
+### Aliyun OAuth (Recommended)
 
-Required for console capability commands (model list, flow-agent list, workspace, usage queries, rate-limit increases, direct console calls). It can create an ordinary API key when needed. Token Plan and other subscription plans cannot use `--console`; use the API Key login below.
+`bl auth login --oauth` uses authorization code + PKCE, exchanges OAuth credentials for STS, and uses STS to obtain the Bailian Console token and sign OpenAPI requests. `--console-site <domestic|international>` selects the site (default `domestic`). The official IAM application ID and the authorization/token endpoints are built in for both sites, so a first online login needs no endpoint flags:
+
+```bash
+bl auth login --oauth --config aliyun
+```
+
+Register `http://127.0.0.1:12345/oauth/callback` as the IAM redirect URI. NativeApp loopback callbacks allow a random port, but the scheme, host and path must match. The CLI accepts only `/oauth/callback`, not the root path or an extra trailing `/`.
+
+Online endpoints resolve in the order explicit flags > selected Profile > defaults. Later logins can reuse the saved application ID and endpoints. `--dry-run` previews the plan without opening a browser, reading credential files or exchanging credentials. `--console-region <cn-beijing|ap-southeast-1>` only sets the `console_region` saved to config.json and the Console routing; the OAuth authorization/token/exchange endpoints follow the site alone. It defaults to `cn-beijing` for domestic and `ap-southeast-1` for international.
+
+International site: `bl auth login --oauth --console-site international`. The international IAM application is approved for both pre-release and production with its client ID built in; online login automatically uses the international signin/oauth domains, and pre-release login works like the domestic one.
+
+For SSH, containers or other environments without a browser, add `--no-browser`. Open the generated link on a computer or phone, authorize, then paste the entire redirected URL (including `code` and `state`) back into the same CLI session. The callback is `http://127.0.0.1:12345/oauth/callback`; no port is opened and the browser's connection error is expected. Input is hidden only when the CLI can disable echo on a terminal; otherwise it warns that the callback URL may be visible. For interactive SSH, use `ssh -t user@host 'bl auth login --oauth --no-browser'`; in Docker, allocate a TTY with `docker exec -it`. The CLI does not save the URL in input history. This is interactive cross-device authorization, not device-code login or unattended CI authentication.
+
+```bash
+bl auth login --oauth --config aliyun --no-browser
+```
+
+The example works for a first login too; `--client-id` and `--authorization-url` are optional overrides of the built-in defaults.
+
+#### Domestic pre-release control plane
+
+Set `BAILIAN_PRE=1` (or `true`) to select the pre-release control plane: domestic `cn-beijing`, or international `ap-southeast-1` with `--console-site international`. Unset, empty, `0` or `false` selects the online environment. Pre-release Profiles live under a separate `pre/` config directory and do not inherit online Console credentials or general AK/SK environment variables. Under pre-release the CLI rewrites known hosts (`dashscope` / `dashscope-intl` / `dashscope-us` → `pre-dashscope`, `batch.dashscope` → `pre-batch.dashscope`, `{workspace}.{region}.maas` → `{workspace}.{region}.pre-maas`) and does not block commands at the entry; missing pre-release backends surface as normal request errors. Exception: `finetune rl` / `opd` pass only the API key into a sandbox SDK that uses its own default online management gateway, so those flows still hit online under `BAILIAN_PRE`.
+
+```bash
+BAILIAN_PRE=1 bl auth login --oauth --dry-run
+BAILIAN_PRE=1 bl auth status
+```
+
+Supported OAuth and OpenAPI routes are selected automatically. Confirm the pre-release CLI gateway protocol before supplying `BAILIAN_PRE_CONSOLE_GATEWAY`. Native Console browser login also requires a confirmed login and callback origin via `BAILIAN_PRE_CONSOLE_ORIGIN`. The CLI does not change hosts or proxy configuration. Unsupported regions do not fall back to online OpenAPI endpoints.
+
+Aliyun OAuth credentials are stored as **plaintext** in a separate `oauth/<session_ref>.json` file under the CLI config directory, not in the main config. Writes are atomic; the cache directory and files use `0700` and `0600` on Unix, and Windows requires private ACLs. No Keychain or system credential service is used. Keep this directory private and out of shared backups. Sign in again if you used the previous encrypted format; it is not migrated. OAuth refresh and STS renewal are shared across Console and OpenAPI calls. `auth status` only describes configured credentials; it does not validate or refresh them. Full `auth logout` or `auth logout --aliyun` revokes the RT; partial `--console`/`--open-api` logout disables only that domain. OAuth login preserves existing API keys and does not provision inference keys, initialize workspaces, modify hosts/proxies, or activate paid services.
+
+### Console Browser Login (Compatible)
+
+Console capability commands (model list, flow-agent list, workspace, usage queries, rate-limit increases, direct console calls) can use this browser login or Aliyun OAuth above. Browser login can create an ordinary API key when needed outside pre-release. Token Plan and other subscription plans cannot use `--console` for inference; use the API Key login below.
 
 ```bash
 bl auth login --console
@@ -251,13 +304,19 @@ Get an ordinary key from the [DashScope Console](https://bailian.console.aliyun.
 
 ### Alibaba Cloud OpenAPI AK/SK
 
-Token Plan seat/member management and console token refresh need an Alibaba Cloud AccessKey. Run the setup guide, or get keys from the [RAM Console](https://ram.console.aliyun.com/manage/ak) and paste them.
+Token Plan seat and member management and Console token refresh require OpenAPI credentials: Alibaba Cloud AccessKey/STS credentials or an Aliyun OAuth session. Online, run the AccessKey setup guide (`bl auth login --open-api`), open the console guide pages ([China](https://bailian.console.aliyun.com/aksk-guide) / [International](https://modelstudio.console.alibabacloud.com/aksk-guide)), or get keys from the [RAM Console](https://ram.console.aliyun.com/manage/ak). The browser guide is not available in pre-release; use explicit pre-release AccessKey credentials or Aliyun OAuth instead. For unattended control-plane use without a browser, inject `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET` (or `ALIBABA_CLOUD_*`); for interactive OAuth on a headless host, use `bl auth login --oauth --no-browser` and paste the full callback URL from another device.
 
 > Recommended: create a RAM sub-account with minimum privileges instead of using the root account's AK/SK.
 
 ```bash
-# Open the setup guide (when finished, paste your AccessKey back in the terminal)
+# Open the setup guide (prints the guide URL and a paste-ready follow-up command)
 bl auth login --open-api
+
+# Print the guide URL and follow-up command without opening a browser
+bl auth login --open-api --no-browser
+
+# International guide page
+bl auth login --open-api --console-site international --no-browser
 
 # If you already have an AccessKey, configure it directly
 bl auth login --open-api --access-key-id LTAI5t... --access-key-secret ...
@@ -309,4 +368,5 @@ Memory documentation (Chinese): [capability matrix](https://github.com/modelstud
 | Aliyun Model Studio Console  | https://bailian.console.aliyun.com/?spm=a2ty07.github                                               |
 | Get API Key                  | https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key                   |
 | Get Token Plan API Key       | https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview |
-| Get AccessKey                | https://ram.console.aliyun.com/manage/ak                                                            |
+| Get AccessKey (setup guide)  | https://bailian.console.aliyun.com/aksk-guide                                                       |
+| Get AccessKey (RAM)          | https://ram.console.aliyun.com/manage/ak                                                            |

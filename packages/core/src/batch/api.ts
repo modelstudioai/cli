@@ -63,8 +63,10 @@ export function resolveBatchChatEndpoint(client: Client): string {
   const originalHost = new URL(client.baseUrl).hostname.toLowerCase();
   if (
     client.usesTokenPlanEndpoint() ||
-    /^dashscope(?:-intl|-us)?\.aliyuncs\.com$/.test(host) ||
-    /^dashscope-(?:intl|us)\.aliyuncs\.com$/.test(originalHost)
+    // Resolved endpoint must not be a realtime DashScope host (incl. pre-dashscope).
+    /^(?:pre-)?dashscope(?:-intl|-us)?\.aliyuncs\.com$/.test(host) ||
+    // Explicit intl/us defaults must not be shadowed by the Batch default origin.
+    /^(?:pre-)?dashscope-(?:intl|us)\.aliyuncs\.com$/.test(originalHost)
   )
     batchUsage(
       "--batch needs the Batch host, not a realtime/international/Token Plan endpoint; configure --base-url explicitly.",

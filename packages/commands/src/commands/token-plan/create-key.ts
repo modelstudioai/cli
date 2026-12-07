@@ -9,6 +9,7 @@ import {
   callTokenPlanApi,
   prepareTokenPlanRequest,
   requireWorkspaceId,
+  TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   type TokenPlanQueryParams,
 } from "./utils.ts";
 
@@ -47,6 +48,7 @@ export default defineCommand({
       "zh-CN": "--account-id acc_123 --workspace-id ws_456 --description '开发密钥'",
     },
   ],
+  notes: TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   async run(ctx) {
     const { identity, settings, flags } = ctx;
     const format = settings.output;
@@ -56,7 +58,7 @@ export default defineCommand({
 
     if (settings.dryRun) {
       const { endpoint, queryParams: query } = prepareTokenPlanRequest(
-        ctx.client.baseUrl,
+        ctx.client,
         API_PATH,
         queryParams,
       );
@@ -66,7 +68,6 @@ export default defineCommand({
 
     const data = await callTokenPlanApi<CreateTokenPlanKeyResponse>({
       client: ctx.client,
-      baseUrl: ctx.client.baseUrl,
       action: API_ACTION,
       path: API_PATH,
       method: "POST",

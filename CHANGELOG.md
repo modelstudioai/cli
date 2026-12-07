@@ -6,6 +6,64 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.18.2] - 2026-12-04
+
+### Added
+
+- **`bl finetune mtu`**: Manage prepaid Model Training Units (MTU) end to end. `bl finetune mtu specs` lists purchasable specs with capacity, stock, supported models and adaptation; `bl finetune mtu instances list` / `get` inspect holdings and consumption, and `bl finetune mtu usage records` / `total` / `summary` report usage per spec or instance. `bl finetune mtu instances purchase` / `scale` / `renew` / `unsubscribe` place real billing orders — each prints a plan and requires `--yes` (use `--dry-run` to preview without ordering); `purchase --follow` polls the order until it turns active.
+
+## [2.18.1] - 2026-12-04
+
+### Fixed
+
+- **`bl usage freetier --all`**: When enabling auto-stop without `--model`, only models with a valid free quota are targeted, so the batch no longer stops early on models without free-tier support.
+- **ParseX help**: Notes no longer mention the pre-release workspace host; help text matches the public API surface.
+
+## [2.18.0] - 2026-12-03
+
+### Added
+
+- **`bl embedding create`**: Create text or multimodal embeddings (`--text` / `--image` / `--video`). Defaults to `text-embedding-v4` for text-only input and `qwen3-vl-embedding` when media is present; use `--fuse` for multimodal fusion and `--out` / `--output json` for full vectors.
+- **`bl rerank`**: Rerank candidate documents with text or multimodal models (default `qwen3-rerank`; also `gte-rerank-v2`, `qwen3.7-text-rerank`, `qwen3-vl-rerank`). Pass documents via repeatable `--document` or `--documents-file`.
+- **`bl text chat` built-in tools**: `--builtin-tool` enables Responses tools (`web_search`, `web_extractor`, `code_interpreter`, `web_search_image`, `image_search`); Chat maps `web_search` and `code_interpreter`. Responses-only `--image` attaches `input_image` to the last user message.
+- **`bl vision describe` OCR tasks**: `--ocr-task` switches to the native DashScope OCR API for built-in tasks (`advanced_recognition`, `key_information_extraction`, `table_parsing`, `document_parsing`, `formula_recognition`, `text_recognition`, `multi_lan`). OCR default model is `qwen-vl-ocr`; plain describe without `--ocr-task` is unchanged.
+
+### Changed
+
+- **Auth recommendation**: Welcome banner, recovery hints, config UI, and docs recommend `bl auth login --oauth` first. Model API key gaps still point to `--api-key` / `DASHSCOPE_API_KEY` (OAuth does not provision inference keys); console browser login remains a compatible fallback.
+- **`BAILIAN_PRE` pre-release routing**: With `BAILIAN_PRE=1`, the CLI rewrites known DashScope, batch DashScope, and workspace MaaS hosts to their pre-release counterparts and no longer blocks commands at entry. Missing pre-release backends surface as normal request errors. Exception: `finetune rl` / `opd` still use the sandbox SDK’s online management gateway under `BAILIAN_PRE`.
+
+## [2.17.0] - 2026-12-03
+
+### Added
+
+- **Model evaluation**: Add `bl eval` commands for evaluation targets, benchmarks, dimensions, tasks, baselines, reports, cases, annotations, buckets and rankings.
+- **Evaluation datasets**: Add schema-aware local validation and the `bl dataset create` / `bl dataset publish` lifecycle commands. Extend dataset group filtering and version status polling for evaluation workflows.
+
+### Fixed
+
+- **Evaluation task safety**: Validate merged configuration and benchmark selections, apply scenario-specific concurrency defaults, and find evaluation targets across all result pages.
+- **Async operations**: Honor timeouts and interrupts during in-flight requests, and surface failed or expired tasks instead of reporting success.
+- **Evaluation dataset handling**: Correct sampled validation around blank lines, check media references in unsampled records, enforce directory-aware media paths, and avoid synchronously loading large uploads into memory.
+
+## [2.16.0] - 2026-12-02
+
+> Aliyun OAuth login: `bl auth login --oauth` exchanges a browser authorization for an auto-renewing console session.
+
+### Added
+
+- **Aliyun OAuth login**: `bl auth login --oauth` signs in with an Aliyun account (China site by default; `--console-site international` for the international site) and keeps the console session and OpenAPI credentials renewed automatically. OAuth credentials coexist with API key, console and AK/SK credentials.
+  - `--no-browser` prints the authorization URL for another device; paste the full callback URL back to finish login without a local port listener.
+
+### Changed
+
+- **`bl auth generate-access-token`**: AK/SK flags are now optional — the command reuses saved OpenAPI credentials (including OAuth-managed sessions); `--access-key-id` / `--access-key-secret` are only needed when no credentials are stored.
+- **`bl auth status`**: reports the Aliyun OAuth session and OAuth-managed console/OpenAPI credentials.
+
+### Fixed
+
+- **Token Plan international routing**: `bl token-plan` commands recognize the international Model Studio endpoint (`modelstudio.ap-southeast-1.aliyuncs.com`) and route to the intl OpenAPI host instead of misrouting by region preset.
+
 ## [2.15.1] - 2026-12-02
 
 ### Added

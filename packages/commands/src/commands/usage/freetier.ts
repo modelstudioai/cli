@@ -1,7 +1,9 @@
 import { BailianError, ExitCode, defineCommand, unwrapResponse } from "bailian-cli-core";
 import {
+  FREE_TIER_API,
   FREE_TIER_ONLY_STATUS_API,
   extractFreeTierOnlyStatuses,
+  extractQuotas,
   fetchAllModels,
   pollFreeTierBatch,
 } from "./shared.ts";
@@ -131,6 +133,19 @@ export default defineCommand({
 
     if (!modelFlag) {
       models = (await fetchAllModels(ctx.client)).map((model) => model.name);
+      if (!off) {
+        // Only models with an active free quota support auto-stop; enabling it on the
+        // rest of the catalog fails server-side and aborts the remaining models.
+        const quotaResult = await ctx.client.console(FREE_TIER_API, {
+          queryFreeTierQuotaRequest: { models },
+        });
+        const freeTierModels = new Set(
+          extractQuotas(quotaResult)
+            .filter((quota) => quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0)
+            .map((quota) => quota.model),
+        );
+        models = models.filter((name) => freeTierModels.has(name));
+      }
     }
 
     const skipped: string[] = [];

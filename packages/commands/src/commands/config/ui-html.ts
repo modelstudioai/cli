@@ -99,16 +99,21 @@ const PAGE_HTML = `<!doctype html>
 
   /* Account (top-right) */
   .account { position: fixed; top: 18px; right: 22px; z-index: 40; }
+  .acct-login-actions { display: inline-flex; align-items: center; gap: 8px; }
+  .acct-login-actions[hidden] { display: none; }
   .acct-login { display: inline-flex; align-items: center; justify-content: center; gap: 7px; font: inherit; font-size: 14px; font-weight: 700;
     padding: 9px 22px; border-radius: var(--r-pill); border: none; background: var(--ink); color: #fff;
     cursor: pointer; box-shadow: var(--shadow-lift); transition: transform var(--t-fast), box-shadow var(--t-fast), background var(--t-fast); }
   .acct-login:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(0,0,0,.24); }
   .acct-login[disabled] { opacity: .65; cursor: default; transform: none; box-shadow: var(--shadow-lift); }
+  .acct-login-secondary { font-size: 12px; font-weight: 600; padding: 8px 14px; background: #fff; color: var(--ink);
+    border: 1px solid var(--line); box-shadow: none; }
+  .acct-login-secondary:hover { border-color: var(--blue); color: var(--blue); background: #fff; box-shadow: none; }
   .avatar { width: 40px; height: 40px; border-radius: 50%; border: 2px solid #fff; cursor: pointer; padding: 0; overflow: hidden;
     display: inline-flex; align-items: center; justify-content: center; color: #fff; box-shadow: var(--shadow-lift); }
   .avatar svg { width: 20px; height: 20px; }
   .avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
-  .acct-login[hidden], .avatar[hidden] { display: none; }
+  .avatar[hidden] { display: none; }
   .acct-menu { position: absolute; top: 50px; right: 0; width: 270px; background: #fff; border: 1px solid var(--line);
     border-radius: 14px; box-shadow: var(--shadow-lift); padding: 14px; }
   .acct-menu-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
@@ -475,7 +480,10 @@ const PAGE_HTML = `<!doctype html>
 <body>
 <div id="app">
   <div id="account" class="account" hidden>
-    <button id="loginBtn" class="acct-login" type="button" hidden><span>Log in</span></button>
+    <div id="loginActions" class="acct-login-actions" hidden>
+      <button id="loginBtn" class="acct-login" type="button"><span>Log in</span></button>
+      <button id="consoleLoginBtn" class="acct-login acct-login-secondary" type="button"><span>Console login (compatible)</span></button>
+    </div>
     <button id="avatarBtn" class="avatar" type="button" hidden aria-haspopup="true" aria-expanded="false"></button>
     <div id="acctMenu" class="acct-menu" hidden>
       <div class="acct-menu-head">
@@ -486,6 +494,7 @@ const PAGE_HTML = `<!doctype html>
         </div>
       </div>
       <div id="acctToken" class="acct-token"></div>
+      <div id="acctModelKey" class="acct-meta" hidden></div>
       <div class="acct-session">
         <img id="qrImg" class="qr" alt="QR code for this session URL">
         <div class="url-row">
@@ -544,7 +553,7 @@ const PAGE_HTML = `<!doctype html>
     <section id="view-profiles" class="view">
       <div class="view-head">
         <h2 class="view-title"><span class="grad">Config</span></h2>
-        <p class="view-sub">Credentials and default models. The active profile (marked with a star) is used by every bl command. Click a profile to edit its settings.</p>
+        <p class="view-sub">Credentials and default models. Commands that read this configuration file use the active profile (marked with a star). Click a profile to edit its settings.</p>
       </div>
       <div id="profileList" class="grid"></div>
     </section>
@@ -890,9 +899,9 @@ const PAGE_HTML = `<!doctype html>
       if (auth.site) meta.push(auth.site);
       loginDesc = qsDesc('Signed in: ' + escapeHtml(meta.join(' \u00b7 ') || 'Authenticated'));
     } else {
-      loginDesc = qsDesc('Sign in to the Bailian console to obtain credentials (opens a login page in your browser).');
+      loginDesc = qsDesc('Sign in with Aliyun OAuth (recommended), or use Console login (compatible) from the top-right.');
     }
-    QS_LOGIN_BTN = qsBtn('Log in', function () { startLogin(); }, true);
+    QS_LOGIN_BTN = qsBtn('Log in', function () { startLogin('oauth'); }, true);
     steps.appendChild(qsStep(2, authed, false, 'Sign in to Bailian', loginDesc, QS_LOGIN_BTN));
     var connectedAgents = agents.filter(function (a) { return a.installed && a.configured; });
     var installedAgents = agents.filter(function (a) { return a.installed; });
@@ -2588,7 +2597,8 @@ const PAGE_HTML = `<!doctype html>
     return 'linear-gradient(135deg, hsl(' + h + ' 68% 56%), hsl(' + ((h + 40) % 360) + ' 68% 46%))';
   }
   function initAccount() {
-    document.getElementById('loginBtn').onclick = startLogin;
+    document.getElementById('loginBtn').onclick = function () { startLogin('oauth'); };
+    document.getElementById('consoleLoginBtn').onclick = function () { startLogin('console'); };
     document.getElementById('logoutBtn').onclick = doLogout;
     document.getElementById('avatarBtn').onclick = function (e) { e.stopPropagation(); toggleAcctMenu(); };
     document.getElementById('acctMenu').onclick = function (e) { e.stopPropagation(); };
@@ -2606,11 +2616,13 @@ const PAGE_HTML = `<!doctype html>
   }
   function renderAccount(st) {
     var wrap = document.getElementById('account');
+    var loginActions = document.getElementById('loginActions');
     var loginBtn = document.getElementById('loginBtn');
+    var consoleLoginBtn = document.getElementById('consoleLoginBtn');
     var avatar = document.getElementById('avatarBtn');
     wrap.hidden = false;
     if (st && st.authenticated) {
-      loginBtn.hidden = true;
+      loginActions.hidden = true;
       var seed = st.masked || st.primary || st.site || 'bl';
       avatar.hidden = false;
       setAvatar(avatar, seed);
@@ -2625,12 +2637,24 @@ const PAGE_HTML = `<!doctype html>
       var tok = document.getElementById('acctToken');
       tok.textContent = st.masked || '';
       tok.hidden = !st.masked;
+      var modelKey = document.getElementById('acctModelKey');
+      if (modelKey) {
+        var modelState = st.modelApiKey && st.modelApiKey.configured
+          ? (translateUiText('configured') + (st.modelApiKey.masked ? ' · ' + st.modelApiKey.masked : ''))
+          : translateUiText('not configured');
+        modelKey.textContent = translateUiText('Model API key') + ': ' + modelState;
+        modelKey.hidden = false;
+      }
     } else {
+      var modelKeyHidden = document.getElementById('acctModelKey');
+      if (modelKeyHidden) modelKeyHidden.hidden = true;
       avatar.hidden = true;
       closeAcctMenu();
-      loginBtn.hidden = false;
+      loginActions.hidden = false;
       loginBtn.disabled = false;
+      consoleLoginBtn.disabled = false;
       loginBtn.querySelector('span').textContent = translateUiText('Log in');
+      consoleLoginBtn.querySelector('span').textContent = translateUiText('Console login (compatible)');
     }
   }
   function toggleAcctMenu() {
@@ -2647,25 +2671,57 @@ const PAGE_HTML = `<!doctype html>
     }
   }
   function setLoginUi(busy, label) {
-    var b = document.getElementById('loginBtn');
+    var loginBtn = document.getElementById('loginBtn');
+    var consoleLoginBtn = document.getElementById('consoleLoginBtn');
     var translatedLabel = translateUiText(label);
-    if (b) { b.disabled = busy; b.querySelector('span').textContent = translatedLabel; }
-    if (QS_LOGIN_BTN && document.body.contains(QS_LOGIN_BTN)) { QS_LOGIN_BTN.disabled = busy; QS_LOGIN_BTN.textContent = translatedLabel; }
+    if (loginBtn) {
+      loginBtn.disabled = busy;
+      if (label === 'Log in' || label === 'Opening browser…' || label === 'Waiting for login…' || label === 'Signed in…') {
+        loginBtn.querySelector('span').textContent = translatedLabel;
+      }
+    }
+    if (consoleLoginBtn) {
+      consoleLoginBtn.disabled = busy;
+      if (!busy) consoleLoginBtn.querySelector('span').textContent = translateUiText('Console login (compatible)');
+    }
+    if (QS_LOGIN_BTN && document.body.contains(QS_LOGIN_BTN)) {
+      QS_LOGIN_BTN.disabled = busy;
+      if (label === 'Log in' || label === 'Opening browser…' || label === 'Waiting for login…' || label === 'Signed in…') {
+        QS_LOGIN_BTN.textContent = translatedLabel;
+      }
+    }
   }
-  function startLogin() {
+  function startLogin(method) {
+    var loginMethod = method === 'console' ? 'console' : 'oauth';
     setLoginUi(true, 'Opening browser…');
-    api('/api/auth/login', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) {
-      if (j && j.started) {
+    api('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ method: loginMethod })
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); }).then(function (result) {
+      if (result.ok && result.body && result.body.started) {
         setLoginUi(true, 'Waiting for login…');
-        pollAuth();
-      } else {
-        setLoginUi(false, 'Log in');
+        pollAuth(loginMethod);
+        return;
+      }
+      setLoginUi(false, 'Log in');
+      var errMsg = (result.body && result.body.error) ? String(result.body.error) : '';
+      if (loginMethod === 'oauth') {
+        notify(
+          'OAuth login failed',
+          (errMsg ? errMsg + ' ' : '') + 'Try Console login (compatible) or configure an API key with auth login --api-key.'
+        );
+      } else if (errMsg) {
+        notify('Console login failed', errMsg);
       }
     }).catch(function () {
       setLoginUi(false, 'Log in');
+      if (loginMethod === 'oauth') {
+        notify('OAuth login failed', 'Try Console login (compatible) or configure an API key with auth login --api-key.');
+      }
     });
   }
-  function pollAuth() {
+  function pollAuth(loginMethod) {
     if (authPoll) clearInterval(authPoll);
     var tries = 0;
     authPoll = setInterval(function () {
@@ -2681,7 +2737,10 @@ const PAGE_HTML = `<!doctype html>
         } else if (tries >= 150) {
           clearInterval(authPoll); authPoll = null;
           setLoginUi(false, 'Log in');
-          notify('Login timed out', 'The login was not completed in time. Click "Log in" to try again.');
+          var timeoutMsg = loginMethod === 'oauth'
+            ? 'The login was not completed in time. Try again, or use Console login (compatible).'
+            : 'The login was not completed in time. Click "Log in" to try again.';
+          notify('Login timed out', timeoutMsg);
         }
       });
     }, 2500);
