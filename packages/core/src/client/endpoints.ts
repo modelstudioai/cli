@@ -407,6 +407,40 @@ export function finetuneExportPath(jobId: string, checkpoint: string): string {
   return `/api/v1/fine-tunes/${encodeURIComponent(jobId)}/export/${encodeURIComponent(checkpoint)}`;
 }
 
+// ---- Fine-tune MTU (training units, DashScope /api/v1/fine-tunes/mtu) ----
+
+/** GET /api/v1/fine-tunes/mtu/specs — enabled training-unit specs. */
+export function finetuneMtuSpecsPath(): string {
+  return "/api/v1/fine-tunes/mtu/specs";
+}
+
+/** POST (purchase) and GET (list) endpoint for MTU prepaid instances. */
+export function finetuneMtuInstancesPath(): string {
+  return "/api/v1/fine-tunes/mtu/instances";
+}
+
+/**
+ * GET /api/v1/fine-tunes/mtu/instances/{instance_id} — the path id is always
+ * `mtu_instance_id` (generated at purchase time, always present), never the
+ * NTM `instance_id` that only exists after the payment callback.
+ */
+export function finetuneMtuInstancePath(instanceId: string): string {
+  return `/api/v1/fine-tunes/mtu/instances/${encodeURIComponent(instanceId)}`;
+}
+
+/** POST /api/v1/fine-tunes/mtu/instances/{instance_id}/{action} — scale | renew | unsubscribe. */
+export function finetuneMtuInstanceActionPath(
+  instanceId: string,
+  action: "scale" | "renew" | "unsubscribe",
+): string {
+  return `${finetuneMtuInstancePath(instanceId)}/${action}`;
+}
+
+/** POST /api/v1/fine-tunes/mtu/usage-query — unified usage records API (records | total | summary). */
+export function finetuneMtuUsageQueryPath(): string {
+  return "/api/v1/fine-tunes/mtu/usage-query";
+}
+
 // ---- Model Compression (DashScope /api/v1/fine-tunes/compress) ----
 
 /** GET /api/v1/fine-tunes/compress/templates */
