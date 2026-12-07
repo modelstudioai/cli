@@ -1,0 +1,304 @@
+import { z } from "zod";
+
+export const ScopeSchema = z.enum(["dev", "work", "private"]);
+export type Scope = z.infer<typeof ScopeSchema>;
+
+export const DocumentKindSchema = z.enum(["personal", "procedure", "wiki", "skill", "daily"]);
+export type DocumentKind = z.infer<typeof DocumentKindSchema>;
+
+export const QueryModeSchema = z.enum(["memories", "chunks", "hybrid"]);
+export type QueryMode = z.infer<typeof QueryModeSchema>;
+
+export const TrustLevelSchema = z.enum(["user", "agent", "dream", "external_untrusted"]);
+export type TrustLevel = z.infer<typeof TrustLevelSchema>;
+
+export const PluginEntrySchema = z.object({
+  enabled: z.boolean().default(false),
+  source: z.string().min(1),
+  scope: ScopeSchema.default("work"),
+  config: z.record(z.string(), z.unknown()).default({}),
+});
+export type PluginEntryConfig = z.infer<typeof PluginEntrySchema>;
+
+export const ConfigSchema = z.object({
+  version: z.literal(1).default(1),
+  daemon: z
+    .object({
+      host: z.string().default("127.0.0.1"),
+      port: z.number().int().min(0).max(65535).default(4321),
+      cacheTtlMs: z.number().int().positive().default(600_000),
+      traceRetentionDays: z.number().int().min(1).default(7),
+    })
+    .default({
+      host: "127.0.0.1",
+      port: 4321,
+      cacheTtlMs: 600_000,
+      traceRetentionDays: 7,
+    }),
+  scopes: z
+    .object({
+      default: ScopeSchema.default("dev"),
+      profiles: z.record(z.string(), z.array(ScopeSchema).min(1)).default({
+        "claude-code": ["dev", "work"],
+        cursor: ["dev", "work"],
+        codex: ["dev", "work"],
+        desktop: ["dev", "work", "private"],
+        cli: ["dev", "work", "private"],
+        external: ["work"],
+      }),
+    })
+    .default({
+      default: "dev",
+      profiles: {
+        "claude-code": ["dev", "work"],
+        cursor: ["dev", "work"],
+        codex: ["dev", "work"],
+        desktop: ["dev", "work", "private"],
+        cli: ["dev", "work", "private"],
+        external: ["work"],
+      },
+    }),
+  retrieval: z
+    .object({
+      t1MinScore: z.number().nonnegative().default(2.5),
+      t1ScoreGap: z.number().nonnegative().default(0.8),
+      rrfK: z.number().int().positive().default(60),
+      defaultTopK: z.number().int().min(1).max(50).default(8),
+      shortContentMaxChars: z.number().int().min(60).default(240),
+    })
+    .default({
+      t1MinScore: 2.5,
+      t1ScoreGap: 0.8,
+      rrfK: 60,
+      defaultTopK: 8,
+      shortContentMaxChars: 240,
+    }),
+  dream: z
+    .object({
+      enabled: z.boolean().default(true),
+      cron: z.string().default("0 23 * * *"),
+      scanDays: z.number().int().min(1).max(30).default(2),
+      maxUnits: z.number().int().min(1).max(20).default(5),
+    })
+    .default({
+      enabled: true,
+      cron: "0 23 * * *",
+      scanDays: 2,
+      maxUnits: 5,
+    }),
+  bailian: z
+    .object({
+      enabled: z.boolean().default(false),
+      workspaceId: z.string().optional(),
+      userId: z.string().optional(),
+      memoryLibraryId: z.string().optional(),
+      planVersion: z.enum(["pro", "lite"]).default("pro"),
+      scopeProjectIds: z
+        .object({
+          dev: z.array(z.string()).default([]),
+          work: z.array(z.string()).default([]),
+          private: z.array(z.string()).default([]),
+        })
+        .default({ dev: [], work: [], private: [] }),
+      knowledge: z
+        .object({
+          agentId: z.string().optional(),
+          categoryByScope: z
+            .object({
+              dev: z.string().default(""),
+              work: z.string().default(""),
+              private: z.string().default(""),
+            })
+            .default({ dev: "", work: "", private: "" }),
+        })
+        .default({ categoryByScope: { dev: "", work: "", private: "" } }),
+      llm: z
+        .object({
+          summaryModel: z.string().default("qwen-turbo"),
+          dreamModel: z.string().default("qwen-plus"),
+          baseUrl: z.string().optional(),
+        })
+        .default({
+          summaryModel: "qwen-turbo",
+          dreamModel: "qwen-plus",
+        }),
+    })
+    .default({
+      enabled: false,
+      planVersion: "pro",
+      scopeProjectIds: { dev: [], work: [], private: [] },
+      knowledge: { categoryByScope: { dev: "", work: "", private: "" } },
+      llm: { summaryModel: "qwen-turbo", dreamModel: "qwen-plus" },
+    }),
+  plugins: z.record(z.string(), PluginEntrySchema).default({
+    "dingtalk-dws": {
+      enabled: false,
+      source: "builtin:dingtalk-dws",
+      scope: "work",
+      config: {
+        profile: "default",
+        subscriptions: ["at-me", "all-direct", "calendar", "todo", "minutes"],
+        tiers: {
+          tier1: [],
+          tier2Keywords: [],
+          tier3Ignore: [],
+        },
+        minutesAutoKb: [],
+      },
+    },
+  }),
+});
+export type PctxConfig = z.infer<typeof ConfigSchema>;
+
+export const FrontmatterSchema = z.object({
+  id: z.string().optional(),
+  title: z.string().optional(),
+  scope: ScopeSchema.default("dev"),
+  kind: DocumentKindSchema.optional(),
+  summary: z.string().optional(),
+  valid_from: z.string().optional(),
+  valid_until: z.string().nullable().optional(),
+  superseded_by: z.string().nullable().optional(),
+  ingested_at: z.string().optional(),
+  source: z.string().optional(),
+  trust: TrustLevelSchema.optional(),
+  tags: z.array(z.string()).default([]),
+  links: z.array(z.string()).default([]),
+  skill_name: z.string().optional(),
+  skill_description: z.string().optional(),
+  skill_tags: z.array(z.string()).optional(),
+  cloud_node_id: z.string().optional(),
+});
+export type MemoryFrontmatter = z.infer<typeof FrontmatterSchema>;
+
+export const KbDocRecordSchema = z.object({
+  docId: z.string(),
+  fileId: z.string().optional(),
+  contentHash: z.string(),
+  scope: ScopeSchema,
+  categoryId: z.string(),
+  updatedAt: z.string(),
+});
+export type KbDocRecord = z.infer<typeof KbDocRecordSchema>;
+
+export const StateSchema = z.object({
+  version: z.literal(1).default(1),
+  dreamCheckpoint: z.string().nullable().default(null),
+  kbDocs: z.record(z.string(), KbDocRecordSchema).default({}),
+  plugins: z.record(z.string(), z.record(z.string(), z.unknown())).default({}),
+});
+export type PctxState = z.infer<typeof StateSchema>;
+
+export const InboxItemKindSchema = z.enum([
+  "profile_update",
+  "skill_update",
+  "digest_derive",
+  "kb_candidate",
+]);
+export type InboxItemKind = z.infer<typeof InboxItemKindSchema>;
+
+export const InboxItemSchema = z.object({
+  id: z.string(),
+  createdAt: z.string(),
+  status: z.enum(["pending", "approved", "rejected"]).default("pending"),
+  decidedAt: z.string().optional(),
+  kind: InboxItemKindSchema,
+  scope: ScopeSchema,
+  title: z.string(),
+  reason: z.string(),
+  source: z.string().optional(),
+  trust: TrustLevelSchema,
+  payload: z.object({
+    targetPath: z.string().optional(),
+    before: z.string().optional(),
+    after: z.string().optional(),
+    filePath: z.string().optional(),
+    uri: z.string().optional(),
+    categoryId: z.string().optional(),
+    metadata: z.record(z.string(), z.unknown()).optional(),
+  }),
+});
+export type InboxItem = z.infer<typeof InboxItemSchema>;
+
+export const InboxSchema = z.object({
+  version: z.literal(1).default(1),
+  items: z.array(InboxItemSchema).default([]),
+});
+export type PctxInbox = z.infer<typeof InboxSchema>;
+
+export const AttachmentTriageSchema = z.object({
+  name: z.string(),
+  uri: z.string().optional(),
+  disposition: z.enum(["ignore", "temp_review", "kb_candidate"]),
+  scope: ScopeSchema.default("work"),
+  reason: z.string(),
+});
+export type AttachmentTriage = z.infer<typeof AttachmentTriageSchema>;
+
+export const LlmSummarizeBatchOutputSchema = z.object({
+  summary: z.string(),
+  actionItems: z.array(z.string()).default([]),
+  decisions: z.array(z.string()).default([]),
+  attachments: z.array(AttachmentTriageSchema).default([]),
+});
+export type LlmSummarizeBatchOutput = z.infer<typeof LlmSummarizeBatchOutputSchema>;
+
+export const DreamOperationSchema = z.object({
+  type: z.enum(["updates", "extends", "derives"]),
+  targetKind: z.enum(["personal", "procedure", "wiki", "profile", "skill"]),
+  targetId: z.string().optional(),
+  title: z.string(),
+  summary: z.string(),
+  content: z.string(),
+  scope: ScopeSchema.default("dev"),
+  source: z.string(),
+  links: z.array(z.string()).default([]),
+});
+export type DreamOperation = z.infer<typeof DreamOperationSchema>;
+
+export const LlmDistillDreamOutputSchema = z.object({
+  operations: z.array(DreamOperationSchema).default([]),
+  interests: z.array(z.string()).default([]),
+});
+export type LlmDistillDreamOutput = z.infer<typeof LlmDistillDreamOutputSchema>;
+
+export const LlmSynthesizeOutputSchema = z.object({
+  answer: z.string(),
+  citations: z.array(z.string()).default([]),
+});
+export type LlmSynthesizeOutput = z.infer<typeof LlmSynthesizeOutputSchema>;
+
+export const InterestsSchema = z.object({
+  updatedAt: z.string().optional(),
+  topics: z.array(z.string()).default([]),
+});
+export type InterestsFile = z.infer<typeof InterestsSchema>;
+
+export const TraceRecordSchema = z.object({
+  traceId: z.string(),
+  timestamp: z.string(),
+  kind: z.enum(["query", "profile", "expand", "curate", "dream", "plugin"]),
+  host: z.string().optional(),
+  scopes: z.array(ScopeSchema).default([]),
+  mode: QueryModeSchema.optional(),
+  query: z.string().optional(),
+  tier: z.enum(["T0", "T1", "T2", "T3", "N/A"]).default("N/A"),
+  hitCount: z.number().int().nonnegative().default(0),
+  sources: z.array(z.string()).default([]),
+  latencyMs: z.number().nonnegative().default(0),
+  approxTokens: z.number().int().nonnegative().default(0),
+  note: z.string().optional(),
+});
+export type TraceRecord = z.infer<typeof TraceRecordSchema>;
+
+export function createDefaultConfig(): PctxConfig {
+  return ConfigSchema.parse({});
+}
+
+export function createDefaultState(): PctxState {
+  return StateSchema.parse({});
+}
+
+export function createDefaultInbox(): PctxInbox {
+  return InboxSchema.parse({});
+}
