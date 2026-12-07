@@ -7,7 +7,7 @@ metadata:
 description: >-
   阿里云百炼托管 Agent 声明式基础设施与 API 命令入口：用户要创建agent、初始化 agents.yaml、校验或预览配置变更、
   创建/更新/销毁托管 Agent 或 Deployment、在 Workbench 编辑和调试目录项目、管理本地快照版本，或查询
-  Agent/Environment/Skill/Vault/Deployment/Memory Store、管理 Session/Event/File/Webhook/记忆正文及版本、运行/暂停 Deployment 时使用
+  Agent/Environment/Skill/Vault/Deployment/Memory Store、统计托管 Agent 用量与趋势、管理 Session/Event/File/Webhook/记忆正文及版本、运行/暂停 Deployment 时使用
   `bl managed-agent`。Agent/Environment/Skill/Vault/Deployment/Memory Store 仍以 agents.yaml 为唯一事实源做 IaC；Webhook 使用无需项目文件的工作空间 API；公开 API 能力按资源透出
   list/get/search/versions/download、数据面和运行时动作命令。apply / destroy 与破坏性 API 命令受统一高风险确认闸门保护；
   务必先展示预览再让用户确认，禁止自动添加 `--yes`。
@@ -174,12 +174,15 @@ Managed Agents 的子线程通过 Event 中的 `session_thread_id` 暴露；公�
 | Manage session metadata/lifecycle      | `session list`, `session get`, `session search`, `session update`, `session archive`, `session delete`  |
 | Work with raw events                   | `session event send`, `session event list`, `session event stream`                                      |
 | Diagnose/export a session              | `session debug`, `session export`                                                                       |
+| Get workspace, Agent, or Session usage | `usage summary`                                                                                         |
+| Get workspace or Agent usage over time | `usage trend`                                                                                           |
 | Work with files                        | `file upload`, `file list`, `file get`, `file search`, `file download`, `file delete`                   |
 | Inspect workspace Webhooks and events  | `webhook list`, `webhook get`, `webhook events`                                                         |
 | Manage Webhook delivery endpoints      | `webhook create`, `webhook update`, `webhook delete`, `webhook enable`, `webhook disable`               |
 | Test delivery or rotate its secret     | `webhook test`, `webhook reset-secret`                                                                  |
 
-- 所有 Cursor 都是不透明字符串：只回传 `next_page`，不得转换为数字页码。
+- 分页游标均为不透明字符串。资源列表的 `next_page` 原样传给 `--page`，用量趋势的 `next_page_token` 原样传给 `--page-token`。
+- 用量查询使用工作空间 API Key，无需项目文件。`usage summary` 查询 Session 生命周期累计用量时只需 `--dimension session --session-id <id>`。工作空间和 Agent 的汇总、趋势均需指定带时区的起止时间，Agent 可按版本筛选。
 - 客户端搜索默认最多扫描 10 页；需要扩大范围时显式传 `--page-limit`。Deployment 搜索直接映射服务端 `keyword`。
 - 下载必须给出 `--output-file`；默认不覆盖已有文件，只有用户确认后才可加 `--force`。
 - `session export` 只导出诊断元数据，不含 File 正文，并会脱敏凭证类字段。

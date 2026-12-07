@@ -367,7 +367,7 @@ describe("e2e: managed-agent", () => {
 
     expect(
       JSON.parse(await readFile(join(projectRoot, "agents/assistant/agent.json"), "utf8")),
-    ).toEqual({ name: "Assistant", model: "qwen3.7-max" });
+    ).toEqual({ name: "Assistant", model: "performance" });
     for (const relativePath of [
       "skills/_examples/example-skill/skill.json",
       "skills/_examples/example-skill/SKILL.md",
