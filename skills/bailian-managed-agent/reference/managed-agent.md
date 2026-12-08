@@ -2901,22 +2901,23 @@ bl managed-agent state show --address bailian.agent.assistant
 
 #### Flags
 
-| Flag                                      | Type   | Required | Description                                        |
-| ----------------------------------------- | ------ | -------- | -------------------------------------------------- |
-| `--dimension <workspace\|agent\|session>` | string | yes      | Usage query dimension                              |
-| `--workspace-id <id>`                     | string | no       | Workspace ID (optional with a configured base URL) |
-| `--agent-id <id>`                         | string | no       | Remote Agent ID for the agent dimension            |
-| `--agent-version <version>`               | string | no       | Exact Agent version (omit to combine all versions) |
-| `--start-time <timestamp>`                | string | no       | Range start in RFC 3339 seconds with time zone     |
-| `--end-time <timestamp>`                  | string | no       | Range end in RFC 3339 seconds with time zone       |
-| `--granularity <hour\|day\|month>`        | string | no       | Bucket size (automatically selected when omitted)  |
-| `--session-id <id>`                       | string | no       | Remote Session ID for the session dimension        |
-| `--api-key <key>`                         | string | no       | API key                                            |
-| `--base-url <url>`                        | string | no       | API base URL                                       |
+| Flag                                      | Type   | Required | Description                                          |
+| ----------------------------------------- | ------ | -------- | ---------------------------------------------------- |
+| `--dimension <workspace\|agent\|session>` | string | yes      | Usage query dimension                                |
+| `--workspace-id <id>`                     | string | no       | Workspace ID (optional with an AgentStudio Base URL) |
+| `--agent-id <id>`                         | string | no       | Remote Agent ID for the agent dimension              |
+| `--agent-version <version>`               | string | no       | Exact Agent version (omit to combine all versions)   |
+| `--start-time <timestamp>`                | string | no       | Range start in RFC 3339 seconds with time zone       |
+| `--end-time <timestamp>`                  | string | no       | Range end in RFC 3339 seconds with time zone         |
+| `--granularity <hour\|day\|month>`        | string | no       | Bucket size (automatically selected when omitted)    |
+| `--session-id <id>`                       | string | no       | Remote Session ID for the session dimension          |
+| `--api-key <key>`                         | string | no       | API key                                              |
+| `--base-url <url>`                        | string | no       | API base URL                                         |
 
 #### Notes
 
-- Workspace and Agent queries require a time range. Session queries cover the Session's lifetime. Use your workspace settings or API base URL.
+- Workspace and Agent queries require a time range. Session queries cover the Session's lifetime.
+- Use --workspace-id, BAILIAN_WORKSPACE_ID, or workspace_id to select a workspace. The default AgentStudio endpoint is in Beijing. A configured AgentStudio workspace hostname must match the selected workspace ID.
 
 #### Examples
 
@@ -2929,7 +2930,7 @@ bl managed-agent usage summary --dimension agent --agent-id agent_example --agen
 ```
 
 ```bash
-bl managed-agent usage summary --dimension session --session-id sesn_example --output json
+bl managed-agent usage summary --workspace-id ws-example --dimension session --session-id sesn_example --output json
 ```
 
 ### `bl managed-agent usage trend`
@@ -2943,22 +2944,23 @@ bl managed-agent usage summary --dimension session --session-id sesn_example --o
 
 #### Flags
 
-| Flag                               | Type   | Required | Description                                        |
-| ---------------------------------- | ------ | -------- | -------------------------------------------------- |
-| `--dimension <workspace\|agent>`   | string | yes      | Usage query dimension                              |
-| `--workspace-id <id>`              | string | no       | Workspace ID (optional with a configured base URL) |
-| `--agent-id <id>`                  | string | no       | Remote Agent ID for the agent dimension            |
-| `--agent-version <version>`        | string | no       | Exact Agent version (omit to combine all versions) |
-| `--start-time <timestamp>`         | string | no       | Range start in RFC 3339 seconds with time zone     |
-| `--end-time <timestamp>`           | string | no       | Range end in RFC 3339 seconds with time zone       |
-| `--granularity <hour\|day\|month>` | string | no       | Bucket size (automatically selected when omitted)  |
-| `--page-size <n>`                  | number | no       | Time buckets per page (1–100, default 100)         |
-| `--page-token <cursor>`            | string | no       | Exact next_page_token from the previous response   |
-| `--api-key <key>`                  | string | no       | API key                                            |
-| `--base-url <url>`                 | string | no       | API base URL                                       |
+| Flag                               | Type   | Required | Description                                          |
+| ---------------------------------- | ------ | -------- | ---------------------------------------------------- |
+| `--dimension <workspace\|agent>`   | string | yes      | Usage query dimension                                |
+| `--workspace-id <id>`              | string | no       | Workspace ID (optional with an AgentStudio Base URL) |
+| `--agent-id <id>`                  | string | no       | Remote Agent ID for the agent dimension              |
+| `--agent-version <version>`        | string | no       | Exact Agent version (omit to combine all versions)   |
+| `--start-time <timestamp>`         | string | no       | Range start in RFC 3339 seconds with time zone       |
+| `--end-time <timestamp>`           | string | no       | Range end in RFC 3339 seconds with time zone         |
+| `--granularity <hour\|day\|month>` | string | no       | Bucket size (automatically selected when omitted)    |
+| `--page-size <n>`                  | number | no       | Time buckets per page (1–100, default 100)           |
+| `--page-token <cursor>`            | string | no       | Exact next_page_token from the previous response     |
+| `--api-key <key>`                  | string | no       | API key                                              |
+| `--base-url <url>`                 | string | no       | API base URL                                         |
 
 #### Notes
 
+- Use --workspace-id, BAILIAN_WORKSPACE_ID, or workspace_id to select a workspace. The default AgentStudio endpoint is in Beijing. A configured AgentStudio workspace hostname must match the selected workspace ID.
 - To continue, pass next_page_token to --page-token with the original query and page size.
 
 #### Examples

@@ -300,7 +300,7 @@ To use an existing ordinary API key or a Token Plan subscription key, run the sa
 bl auth login --api-key <API_KEY>
 ```
 
-Managed Agent usage queries use your workspace API Key. For example, run `bl managed-agent usage summary --dimension session --session-id <id>` to see a Session's lifetime totals. Use `bl managed-agent usage trend --help` for workspace and Agent trends.
+Managed Agent usage queries use a workspace API key and an AgentStudio endpoint. Run `bl managed-agent usage summary --workspace-id <workspace-id> --dimension session --session-id <id>` to see a Session's lifetime totals. You can also set `BAILIAN_WORKSPACE_ID` or the Profile's `workspace_id`. Use `--base-url` to select an AgentStudio endpoint in another region or a custom gateway. A workspace hostname and the selected workspace ID must match. Use `bl managed-agent usage trend --help` for workspace and Agent trends.
 
 Get an ordinary key from the [DashScope Console](https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key), or a Token Plan key from the [subscription overview](https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview).
 

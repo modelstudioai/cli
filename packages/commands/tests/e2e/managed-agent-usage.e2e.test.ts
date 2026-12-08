@@ -3,7 +3,8 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UsageBreakdown, UsageTrendResponse } from "@openagentpack/sdk";
-import { afterEach, describe, expect, test } from "vite-plus/test";
+import { httpTransport, REGIONS } from "bailian-cli-core";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   isDashScopeE2EReady,
   parseStdoutJson,
@@ -129,6 +130,8 @@ const OFFLINE_ENV = {
   BAILIAN_BASE_URL: "",
   BAILIAN_WORKSPACE_ID: "",
   BAILIAN_E2E: "0",
+  BAILIAN_PRE: "0",
+  NODE_OPTIONS: undefined,
   HTTP_PROXY: "",
   HTTPS_PROXY: "",
   ALL_PROXY: "",
@@ -141,6 +144,7 @@ const directories: string[] = [];
 const servers: Server[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(
     servers.splice(0).map(
       (server) =>
@@ -218,7 +222,7 @@ const QUERIES = [
   {
     label: "workspace trend with another page",
     action: "trend",
-    args: [...WORKSPACE_ARGS, "--granularity", "hour"],
+    args: [...WORKSPACE_ARGS, "--workspace-id", "ws-query", "--granularity", "hour"],
     body: { dimension: "workspace", time_range: RANGE, granularity: "hour" },
     response: TREND,
   },
@@ -426,6 +430,114 @@ describe("e2e: managed-agent usage", () => {
       expect(received).toEqual([]);
     },
   );
+
+  test("a workspace ID selects the same AgentStudio endpoint in previews and requests", async () => {
+    const configDir = temporaryDirectory();
+    writeFileSync(
+      join(configDir, "config.json"),
+      JSON.stringify({ api_key: API_KEY, base_url: REGIONS.cn, workspace_id: "ws-profile" }),
+    );
+    const env = { ...OFFLINE_ENV, BAILIAN_CONFIG_DIR: configDir };
+    const args = [
+      "managed-agent",
+      "usage",
+      "summary",
+      ...SESSION_ARGS,
+      "--workspace-id",
+      "ws-query",
+      "--output",
+      "json",
+    ];
+    const baseUrl = "https://ws-query.cn-beijing.maas.aliyuncs.com/api/v1/agentstudio";
+    const fetchSpy = vi.spyOn(httpTransport, "fetch").mockResolvedValueOnce(Response.json(SUMMARY));
+
+    const preview = await runCommandInProcess(ROUTES, [...args, "--dry-run"], env);
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    expect(parseStdoutJson(preview.stdout)).toMatchObject({ base_url: baseUrl });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const query = await runCommandInProcess(ROUTES, args, env);
+    expect(query.exitCode, query.stderr).toBe(0);
+    expect(fetchSpy).toHaveBeenCalledExactlyOnceWith(
+      `${baseUrl}/usage/summary`,
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  test.each([
+    {
+      label: "matching regional endpoint",
+      baseUrl: "https://ws-query.ap-southeast-1.maas.aliyuncs.com",
+      expectedOrigin: "https://ws-query.ap-southeast-1.maas.aliyuncs.com",
+      pre: "0",
+    },
+    {
+      label: "pre-release with a public model gateway",
+      baseUrl: REGIONS.cn,
+      expectedOrigin: "https://ws-query.cn-beijing.pre-maas.aliyuncs.com",
+      pre: "1",
+    },
+  ])("uses the correct endpoint for $label", async ({ baseUrl, expectedOrigin, pre }) => {
+    const result = await runCommandInProcess(
+      ROUTES,
+      ["managed-agent", "usage", "trend", ...WORKSPACE_ARGS, "--dry-run", "--output", "json"],
+      {
+        ...OFFLINE_ENV,
+        DASHSCOPE_BASE_URL: baseUrl,
+        BAILIAN_WORKSPACE_ID: "ws-query",
+        BAILIAN_PRE: pre,
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toMatchObject({
+      base_url: `${expectedOrigin}/api/v1/agentstudio`,
+    });
+  });
+
+  test.each(["summary", "trend"])(
+    "%s rejects a conflicting workspace before HTTP",
+    async (action) => {
+      const fetchSpy = vi
+        .spyOn(httpTransport, "fetch")
+        .mockRejectedValue(new Error("Unexpected HTTP"));
+      const args = action === "summary" ? SESSION_ARGS : WORKSPACE_ARGS;
+      const result = await runCommandInProcess(
+        ROUTES,
+        [
+          "managed-agent",
+          "usage",
+          action,
+          ...args,
+          "--workspace-id",
+          "ws-query",
+          "--output",
+          "json",
+        ],
+        {
+          ...OFFLINE_ENV,
+          DASHSCOPE_API_KEY: API_KEY,
+          DASHSCOPE_BASE_URL: "https://ws-other.cn-beijing.maas.aliyuncs.com",
+        },
+      );
+      expect(result.exitCode, result.stderr).toBe(2);
+      expect(result.stdout).toBe("");
+      expect(JSON.parse(result.stderr).error.message).toContain("does not match the workspace ID");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  test("a public model gateway alone does not select a workspace", async () => {
+    const result = await runCommandInProcess(
+      ROUTES,
+      ["managed-agent", "usage", "summary", ...SESSION_ARGS, "--dry-run", "--output", "json"],
+      { ...OFFLINE_ENV, DASHSCOPE_BASE_URL: REGIONS.cn },
+    );
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(JSON.parse(result.stderr).error.message).toContain(
+      "a workspace ID or an AgentStudio Base URL",
+    );
+  });
 
   test.each([
     { label: "missing dimension", action: "summary", args: [] },

@@ -299,7 +299,7 @@ MCP 管理命令和云端 Skill 命令会用工作空间 ID 自动拼接北京�
 bl auth login --api-key <API_KEY>
 ```
 
-托管 Agent 用量查询使用工作空间 API Key。例如，`bl managed-agent usage summary --dimension session --session-id <id>` 查询单个 Session 的累计用量。`bl managed-agent usage trend --help` 可查看工作空间和 Agent 的趋势查询参数。
+托管 Agent 用量查询使用工作空间 API Key 和 AgentStudio 端点。运行 `bl managed-agent usage summary --workspace-id <workspace-id> --dimension session --session-id <id>` 查询单个 Session 的累计用量。也可以通过 `BAILIAN_WORKSPACE_ID` 或 Profile 的 `workspace_id` 指定工作空间。其他地域的 AgentStudio 端点或自定义网关可通过 `--base-url` 指定，工作空间域名须与所选工作空间 ID 一致。`bl managed-agent usage trend --help` 可查看工作空间和 Agent 的趋势查询参数。
 
 普通 Key 前往 [DashScope 控制台](https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key) 获取，Token Plan Key 前往 [订阅详情](https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview) 获取。
 

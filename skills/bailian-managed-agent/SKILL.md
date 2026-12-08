@@ -184,7 +184,7 @@ Managed Agents 的子线程通过 Event 中的 `session_thread_id` 暴露；公�
 | Test delivery or rotate its secret     | `webhook test`, `webhook reset-secret`                                                                  |
 
 - 分页游标均为不透明字符串。资源列表的 `next_page` 原样传给 `--page`，用量趋势的 `next_page_token` 原样传给 `--page-token`。
-- 用量查询使用工作空间 API Key，无需项目文件。`usage summary` 查询 Session 生命周期累计用量时只需 `--dimension session --session-id <id>`。工作空间和 Agent 的汇总、趋势均需指定带时区的起止时间，Agent 可按版本筛选。
+- 用量查询使用工作空间 API Key，无需项目文件。通过 `--workspace-id`、`BAILIAN_WORKSPACE_ID` 或 Profile 的 `workspace_id` 选择工作空间，也可通过 `--base-url` 指定 AgentStudio 端点。已配置的工作空间域名须与所选工作空间 ID 一致。`usage summary --dimension session --session-id <id>` 查询 Session 生命周期累计用量。工作空间和 Agent 的汇总、趋势均需指定带时区的起止时间，Agent 可按版本筛选。
 - 客户端搜索默认最多扫描 10 页；需要扩大范围时显式传 `--page-limit`。Deployment 搜索直接映射服务端 `keyword`。
 - 下载必须给出 `--output-file`；默认不覆盖已有文件，只有用户确认后才可加 `--force`。
 - `session export` 只导出诊断元数据，不含 File 正文，并会脱敏凭证类字段。

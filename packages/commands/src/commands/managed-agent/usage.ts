@@ -27,8 +27,8 @@ const WINDOW_FLAGS = {
     type: "string",
     valueHint: "<id>",
     description: {
-      "en-US": "Workspace ID (optional with a configured base URL)",
-      "zh-CN": "工作空间 ID（已配置 Base URL 时可省略）",
+      "en-US": "Workspace ID (optional with an AgentStudio Base URL)",
+      "zh-CN": "工作空间 ID（已配置 AgentStudio Base URL 时可省略）",
     },
   },
   agentId: {
@@ -231,11 +231,12 @@ async function runUsageQuery<Request extends UsageSummaryRequest | UsageTrendReq
   renderText: (result: Response) => string,
 ): Promise<void> {
   const textOutput = host.settings.output === "text";
+  const baseUrl = resolveManagedApiBaseUrl(host, { workspaceScoped: true });
   if (host.settings.dryRun) {
     const preview = {
       operation,
       provider: "bailian",
-      base_url: resolveManagedApiBaseUrl(host),
+      base_url: baseUrl,
       request,
     };
     host.output.result(preview, {
@@ -251,7 +252,7 @@ async function runUsageQuery<Request extends UsageSummaryRequest | UsageTrendReq
     );
   const result = await withAgentErrors(() =>
     withStdoutProtected(host, async () => {
-      const context = buildManagedApiContext(host);
+      const context = buildManagedApiContext(host, baseUrl);
       const signal = AbortSignal.timeout(timeoutMs);
       try {
         return await query(context, request, { signal });
@@ -267,6 +268,12 @@ async function runUsageQuery<Request extends UsageSummaryRequest | UsageTrendReq
 
 const WINDOW_EXAMPLE =
   "--start-time 2026-11-02T10:15:30+08:00 --end-time 2026-11-02T14:00:01+08:00";
+const WORKSPACE_ENDPOINT_NOTE = {
+  "en-US":
+    "Use --workspace-id, BAILIAN_WORKSPACE_ID, or workspace_id to select a workspace. The default AgentStudio endpoint is in Beijing. A configured AgentStudio workspace hostname must match the selected workspace ID.",
+  "zh-CN":
+    "通过 --workspace-id、BAILIAN_WORKSPACE_ID 或 workspace_id 选择工作空间。默认使用北京地域的 AgentStudio 端点。已配置的 AgentStudio 工作空间域名须与所选工作空间 ID 一致。",
+};
 export const managedAgentUsageSummary = defineCommand({
   description: {
     "en-US": "Query workspace, Agent, or Session usage totals and model/tool breakdowns",
@@ -278,15 +285,15 @@ export const managedAgentUsageSummary = defineCommand({
   exampleArgs: [
     `--dimension workspace ${WINDOW_EXAMPLE}`,
     `--dimension agent --agent-id agent_example --agent-version 1 ${WINDOW_EXAMPLE} --granularity hour`,
-    "--dimension session --session-id sesn_example --output json",
+    "--workspace-id ws-example --dimension session --session-id sesn_example --output json",
   ],
   notes: [
     {
       "en-US":
-        "Workspace and Agent queries require a time range. Session queries cover the Session's lifetime. Use your workspace settings or API base URL.",
-      "zh-CN":
-        "工作空间和 Agent 查询需要时间范围。Session 查询覆盖整个会话生命周期。使用工作空间配置或 API Base URL 连接。",
+        "Workspace and Agent queries require a time range. Session queries cover the Session's lifetime.",
+      "zh-CN": "工作空间和 Agent 查询需要时间范围。Session 查询覆盖整个会话生命周期。",
     },
+    WORKSPACE_ENDPOINT_NOTE,
   ],
   validate: (flags) => validateUsageFlags(flags, buildSummaryRequest),
   async run(ctx) {
@@ -314,6 +321,7 @@ export const managedAgentUsageTrend = defineCommand({
     `--dimension agent --agent-id agent_example ${WINDOW_EXAMPLE} --page-size 1 --page-token <cursor>`,
   ],
   notes: [
+    WORKSPACE_ENDPOINT_NOTE,
     {
       "en-US":
         "To continue, pass next_page_token to --page-token with the original query and page size.",
