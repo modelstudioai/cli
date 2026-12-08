@@ -3,8 +3,11 @@ import {
   ContextError,
   estimateTokens,
   isScopeAllowed,
+  PctxLogger,
   resolveAllowedScopes,
   sha256Text,
+  type LogLevel,
+  type LogRecord,
   type PctxConfig,
   type QueryMode,
   type Scope,
@@ -128,6 +131,7 @@ export interface ExpandResultItem {
 
 export interface ContextEngineDeps {
   home?: string;
+  logger?: PctxLogger;
   cloudMemory?: CloudSearchProvider;
   cloudKnowledge?: CloudKnowledgeProvider;
   dirtyFlusher?: DirtyFlusher;
@@ -138,6 +142,7 @@ export class ContextEngine {
   readonly stateStore: StateStore;
   readonly mdStore: MarkdownStore;
   readonly sidecar: SidecarStore;
+  readonly logger: PctxLogger;
   readonly index: LocalMemoryIndex;
   readonly queue: SequentialQueue;
   readonly queryCache: TtlLruCache<string, QueryResponse>;
@@ -154,6 +159,7 @@ export class ContextEngine {
     this.stateStore.ensureInitialized();
     this.mdStore = new MarkdownStore(deps.home);
     this.sidecar = new SidecarStore(deps.home);
+    this.logger = deps.logger ?? new PctxLogger({ home: deps.home });
     this.index = new LocalMemoryIndex();
     this.queue = new SequentialQueue();
 
@@ -199,12 +205,22 @@ export class ContextEngine {
     if (options.fromWatcher && Date.now() - this.lastInternalReindexAt < 600) {
       return { count: this.index.size, version: this.index.version };
     }
+    const start = Date.now();
     if (!options.fromWatcher) {
-      this.lastInternalReindexAt = Date.now();
+      this.lastInternalReindexAt = start;
     }
     const docs = this.mdStore.listAllDocuments();
     this.index.rebuild(docs);
     this.queryCache.clear();
+    if (options.fromWatcher) {
+      this.logger.info({
+        module: "daemon",
+        event: "watcher.reindexed",
+        message: `Rebuilt BM25 index from file watcher (${docs.length} docs, v${this.index.version})`,
+        durationMs: Date.now() - start,
+        meta: { docCount: docs.length, version: this.index.version },
+      });
+    }
     return { count: docs.length, version: this.index.version };
   }
 
@@ -214,7 +230,14 @@ export class ContextEngine {
     const scopes = resolveAllowedScopes(cfg, options.host, options.scope);
 
     if (this.dirtyFlusher) {
-      await this.dirtyFlusher.flushDirtyWithTimeout(scopes, 2000).catch(() => 0);
+      await this.dirtyFlusher.flushDirtyWithTimeout(scopes, 2000).catch((err: unknown) => {
+        this.logger.warn({
+          module: "plugin",
+          event: "flush.pre_profile_degraded",
+          message: `Dirty bucket flush failed before profile read: ${err instanceof Error ? err.message : String(err)}`,
+        });
+        return 0;
+      });
     }
 
     const profileText = this.mdStore.readProfile();
@@ -276,7 +299,16 @@ export class ContextEngine {
     const topK = req.topK ?? cfg.retrieval.defaultTopK;
 
     if (this.dirtyFlusher) {
-      const flushed = await this.dirtyFlusher.flushDirtyWithTimeout(scopes, 2000).catch(() => 0);
+      const flushed = await this.dirtyFlusher
+        .flushDirtyWithTimeout(scopes, 2000)
+        .catch((err: unknown) => {
+          this.logger.warn({
+            module: "plugin",
+            event: "flush.pre_query_degraded",
+            message: `Dirty bucket flush failed before query: ${err instanceof Error ? err.message : String(err)}`,
+          });
+          return 0;
+        });
       if (flushed > 0) {
         this.reindex();
       }
@@ -379,11 +411,34 @@ export class ContextEngine {
         : Promise.resolve([]),
     ]);
 
-    if (memResult.status === "fulfilled" && memResult.value.length > 0) {
-      lists.push(memResult.value);
+    if (memResult.status === "fulfilled") {
+      if (memResult.value.length > 0) {
+        lists.push(memResult.value);
+      }
+    } else {
+      const reason =
+        memResult.reason instanceof Error ? memResult.reason.message : String(memResult.reason);
+      this.logger.warn({
+        module: "engine",
+        event: "query.t2_memory_degraded",
+        message: `Bailian Memory leg degraded during T2 query (falling back to remaining sources): ${reason}`,
+        meta: { mode, scopes, queryLength: queryText.length },
+      });
     }
-    if (ragResult.status === "fulfilled" && ragResult.value.length > 0) {
-      lists.push(ragResult.value);
+
+    if (ragResult.status === "fulfilled") {
+      if (ragResult.value.length > 0) {
+        lists.push(ragResult.value);
+      }
+    } else {
+      const reason =
+        ragResult.reason instanceof Error ? ragResult.reason.message : String(ragResult.reason);
+      this.logger.warn({
+        module: "engine",
+        event: "query.t2_knowledge_degraded",
+        message: `Bailian Knowledge leg degraded during T2 query (falling back to remaining sources): ${reason}`,
+        meta: { mode, scopes, queryLength: queryText.length },
+      });
     }
 
     const fused = filterBiTemporalCandidates(rrfFuse(lists, cfg.retrieval.rrfK), req.asOf).slice(
@@ -484,7 +539,15 @@ export class ContextEngine {
 
       // 4. Fallback: Bailian cloud skill export
       if (this.cloudMemory?.exportSkill) {
-        const exported = await this.cloudMemory.exportSkill(id).catch(() => undefined);
+        const exported = await this.cloudMemory.exportSkill(id).catch((err: unknown) => {
+          this.logger.warn({
+            module: "engine",
+            event: "expand.cloud_skill_degraded",
+            message: `Cloud skill export failed for "${id}": ${err instanceof Error ? err.message : String(err)}`,
+            meta: { id },
+          });
+          return undefined;
+        });
         if (exported && isScopeAllowed(scopes, exported.scope)) {
           this.expandCache.set(id, exported);
           results.push({
@@ -607,6 +670,12 @@ export class ContextEngine {
 
   getTraces(options: { date?: string; limit?: number } = {}): TraceRecord[] {
     return this.sidecar.readTraces(options);
+  }
+
+  getLogs(
+    options: { date?: string; level?: LogLevel; module?: string; limit?: number } = {},
+  ): LogRecord[] {
+    return this.logger.readLogs(options);
   }
 
   getStats(): StatsSidecar {

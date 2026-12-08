@@ -1,6 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { getConfigPath, readConfigFile } from "bailian-cli-core";
-import { ContextError, maskSecret, type PctxConfig } from "../../shared/index.ts";
+import {
+  ContextError,
+  maskSecret,
+  redactSensitiveUrl,
+  type PctxConfig,
+  type PctxLogger,
+} from "../../shared/index.ts";
 
 export interface BailianHttpRequest {
   url: string;
@@ -124,14 +130,72 @@ export function formatRedactedAuthSummary(auth: BailianResolvedAuth): Record<str
   };
 }
 
+function extractBailianIds(
+  headers: Headers,
+  parsedOrText: unknown,
+): { requestId?: string; errorCode?: string } {
+  const headerReqId =
+    headers.get("x-dashscope-request-id") ??
+    headers.get("x-acs-request-id") ??
+    headers.get("x-request-id") ??
+    undefined;
+
+  let bodyObj: Record<string, unknown> | undefined;
+  if (parsedOrText && typeof parsedOrText === "object") {
+    bodyObj = parsedOrText as Record<string, unknown>;
+  } else if (typeof parsedOrText === "string" && parsedOrText.trim().startsWith("{")) {
+    try {
+      bodyObj = JSON.parse(parsedOrText) as Record<string, unknown>;
+    } catch {
+      bodyObj = undefined;
+    }
+  }
+
+  const bodyReqId =
+    typeof bodyObj?.["request_id"] === "string"
+      ? bodyObj["request_id"]
+      : typeof bodyObj?.["requestId"] === "string"
+        ? bodyObj["requestId"]
+        : typeof bodyObj?.["RequestId"] === "string"
+          ? bodyObj["RequestId"]
+          : undefined;
+  const errorCode =
+    typeof bodyObj?.["code"] === "string"
+      ? bodyObj["code"]
+      : typeof bodyObj?.["Code"] === "string"
+        ? bodyObj["Code"]
+        : undefined;
+
+  return {
+    requestId: bodyReqId ?? headerReqId,
+    errorCode,
+  };
+}
+
+function safeEndpointPath(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    return `${u.origin}${u.pathname}`;
+  } catch {
+    return redactSensitiveUrl(rawUrl);
+  }
+}
+
 export class FetchBailianTransport implements BailianTransport {
   private readonly getApiKey: () => string | undefined;
+  private readonly logger?: PctxLogger;
 
-  constructor(apiKeyOrGetter: string | (() => string | undefined)) {
+  constructor(
+    apiKeyOrGetter: string | (() => string | undefined),
+    options: { logger?: PctxLogger } = {},
+  ) {
     this.getApiKey = typeof apiKeyOrGetter === "function" ? apiKeyOrGetter : () => apiKeyOrGetter;
+    this.logger = options.logger;
   }
 
   async requestJson<T>(req: BailianHttpRequest): Promise<T> {
+    const start = Date.now();
+    const endpoint = safeEndpointPath(req.url);
     const headers: Record<string, string> = {
       Accept: "application/json",
       ...req.headers,
@@ -140,6 +204,11 @@ export class FetchBailianTransport implements BailianTransport {
     if (!req.noAuth) {
       const key = this.getApiKey();
       if (!key) {
+        this.logger?.warn({
+          module: "bailian",
+          event: "http.missing_api_key",
+          message: `Skipped ${req.method} ${endpoint}: missing DashScope API Key`,
+        });
         throw new ContextError(
           "BAILIAN_ERROR",
           "Missing DashScope API Key. Run `pctx setup --api-key <key>` or set DASHSCOPE_API_KEY.",
@@ -157,40 +226,139 @@ export class FetchBailianTransport implements BailianTransport {
       payload = JSON.stringify(req.body);
     }
 
-    const resp = await fetch(req.url, {
-      method: req.method,
-      headers,
-      body: payload,
-      signal: AbortSignal.timeout(req.timeoutMs ?? 30_000),
+    this.logger?.debug({
+      module: "bailian",
+      event: "http.request",
+      message: `${req.method} ${endpoint}`,
+      meta: {
+        payloadBytes:
+          typeof payload === "string"
+            ? Buffer.byteLength(payload)
+            : payload
+              ? payload.byteLength
+              : 0,
+      },
     });
 
+    let resp: Response;
+    try {
+      resp = await fetch(req.url, {
+        method: req.method,
+        headers,
+        body: payload,
+        signal: AbortSignal.timeout(req.timeoutMs ?? 30_000),
+      });
+    } catch (err) {
+      const durationMs = Date.now() - start;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      this.logger?.error({
+        module: "bailian",
+        event: "http.network_error",
+        message: `${req.method} ${endpoint} network failure: ${errMsg}`,
+        durationMs,
+      });
+      throw err;
+    }
+
+    const durationMs = Date.now() - start;
     const text = await resp.text();
     if (!resp.ok) {
+      const { requestId, errorCode } = extractBailianIds(resp.headers, text);
+      this.logger?.warn({
+        module: "bailian",
+        event: "http.error_response",
+        message: `${req.method} ${endpoint} -> HTTP ${resp.status}`,
+        durationMs,
+        requestId,
+        meta: {
+          status: resp.status,
+          code: errorCode,
+          detail: text.slice(0, 240),
+        },
+      });
       throw new ContextError(
         "BAILIAN_ERROR",
-        `Bailian API ${req.method} ${req.url} failed (${resp.status}): ${text.slice(0, 300)}`,
+        `Bailian API ${req.method} ${endpoint} failed (${resp.status}): ${text.slice(0, 300)}`,
         resp.status,
       );
     }
 
-    if (!text.trim()) return {} as T;
-    return JSON.parse(text) as T;
+    const parsed = text.trim() ? (JSON.parse(text) as T) : ({} as T);
+    const { requestId, errorCode } = extractBailianIds(resp.headers, parsed);
+    const bizSuccess =
+      parsed && typeof parsed === "object" && "success" in (parsed as Record<string, unknown>)
+        ? (parsed as Record<string, unknown>)["success"]
+        : undefined;
+
+    if (bizSuccess === false) {
+      this.logger?.warn({
+        module: "bailian",
+        event: "http.biz_error",
+        message: `${req.method} ${endpoint} returned success=false (${errorCode ?? "unknown"})`,
+        durationMs,
+        requestId,
+        meta: { status: resp.status, code: errorCode },
+      });
+    } else {
+      this.logger?.info({
+        module: "bailian",
+        event: "http.ok",
+        message: `${req.method} ${endpoint} -> ${resp.status}`,
+        durationMs,
+        requestId,
+        meta: { status: resp.status },
+      });
+    }
+
+    return parsed;
   }
 
   async putRaw(url: string, data: Uint8Array, headers: Record<string, string> = {}): Promise<void> {
-    const resp = await fetch(url, {
-      method: "PUT",
-      headers,
-      body: Buffer.from(data),
-      signal: AbortSignal.timeout(60_000),
-    });
+    const start = Date.now();
+    const safeUrl = safeEndpointPath(url);
+    let resp: Response;
+    try {
+      resp = await fetch(url, {
+        method: "PUT",
+        headers,
+        body: Buffer.from(data),
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch (err) {
+      const durationMs = Date.now() - start;
+      this.logger?.error({
+        module: "bailian",
+        event: "oss.put_network_error",
+        message: `PUT ${safeUrl} failed: ${err instanceof Error ? err.message : String(err)}`,
+        durationMs,
+        meta: { bytes: data.byteLength },
+      });
+      throw err;
+    }
+
+    const durationMs = Date.now() - start;
     if (!resp.ok) {
       const text = await resp.text().catch(() => "");
+      this.logger?.warn({
+        module: "bailian",
+        event: "oss.put_error",
+        message: `PUT ${safeUrl} -> HTTP ${resp.status}`,
+        durationMs,
+        meta: { status: resp.status, bytes: data.byteLength, detail: text.slice(0, 180) },
+      });
       throw new ContextError(
         "BAILIAN_ERROR",
         `OSS PUT failed (${resp.status}): ${text.slice(0, 200)}`,
         resp.status,
       );
     }
+
+    this.logger?.info({
+      module: "bailian",
+      event: "oss.put_ok",
+      message: `PUT ${safeUrl} -> ${resp.status}`,
+      durationMs,
+      meta: { status: resp.status, bytes: data.byteLength },
+    });
   }
 }

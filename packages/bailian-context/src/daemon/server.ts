@@ -1,6 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { ContextError, type QueryMode, type Scope } from "../shared/index.ts";
+import {
+  ContextError,
+  LogLevelSchema,
+  type LogLevel,
+  type QueryMode,
+  type Scope,
+} from "../shared/index.ts";
 import type { ContextEngine } from "../engine/index.ts";
 import type { CloudInitType, SetupPatch } from "../adapters/bailian/index.ts";
 import { computeHomeHash } from "./lifecycle.ts";
@@ -154,7 +160,9 @@ function verifyRequestSecurity(
   // 4. Local token guard on mutating / sensitive /v1/* endpoints when daemon authToken is active
   if (authToken) {
     const requiresToken =
-      (pathname.startsWith("/v1/") && method !== "GET") || pathname === "/v1/setup";
+      (pathname.startsWith("/v1/") && method !== "GET") ||
+      pathname === "/v1/setup" ||
+      pathname === "/v1/logs";
     if (requiresToken) {
       const headerToken =
         typeof req.headers["x-pctx-token"] === "string" ? req.headers["x-pctx-token"] : undefined;
@@ -210,14 +218,32 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
   }
 
   const server = createServer((req, res) => {
+    const reqStart = Date.now();
+    const reqMethod = req.method ?? "GET";
+    const reqPath = (req.url ?? "/").split("?")[0] ?? "/";
     void handleRequest(req, res).catch((error: unknown) => {
+      const durationMs = Date.now() - reqStart;
       if (error instanceof ContextError) {
+        engine.logger.warn({
+          module: "daemon",
+          event: "http.request_error",
+          message: `${reqMethod} ${reqPath} -> ${error.statusCode} (${error.code}): ${error.message}`,
+          durationMs,
+          meta: { status: error.statusCode, code: error.code, method: reqMethod, path: reqPath },
+        });
         sendJson(res, error.statusCode, {
           error: { code: error.code, message: error.message, details: error.details },
         });
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
+      engine.logger.error({
+        module: "daemon",
+        event: "http.internal_error",
+        message: `${reqMethod} ${reqPath} -> 500: ${message}`,
+        durationMs,
+        meta: { status: 500, method: reqMethod, path: reqPath },
+      });
       sendJson(res, 500, { error: { code: "INTERNAL_ERROR", message } });
     });
   });
@@ -351,7 +377,13 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       };
 
       if (body["detach"] === true) {
-        void engine.curate(reqPayload).catch(() => {});
+        void engine.curate(reqPayload).catch((err: unknown) => {
+          engine.logger.warn({
+            module: "daemon",
+            event: "curate.detached_failed",
+            message: `Detached curate failed: ${err instanceof Error ? err.message : String(err)}`,
+          });
+        });
         sendJson(res, 202, { accepted: true, detached: true });
         return;
       }
@@ -372,6 +404,30 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       sendJson(res, 200, {
         traces: engine.getTraces({ date, limit }),
         stats: engine.getStats(),
+      });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/v1/logs") {
+      const date = parsedUrl.searchParams.get("date") ?? undefined;
+      const rawLevel = parsedUrl.searchParams.get("level") ?? undefined;
+      let level: LogLevel | undefined;
+      if (rawLevel) {
+        const parsedLvl = LogLevelSchema.safeParse(rawLevel.toLowerCase());
+        if (!parsedLvl.success) {
+          throw new ContextError(
+            "INVALID_INPUT",
+            `Invalid log level "${rawLevel}". Expected debug | info | warn | error.`,
+            400,
+          );
+        }
+        level = parsedLvl.data;
+      }
+      const moduleFilter = parsedUrl.searchParams.get("module") ?? undefined;
+      const limit = Number(parsedUrl.searchParams.get("limit") ?? "80");
+      sendJson(res, 200, {
+        logs: engine.getLogs({ date, level, module: moduleFilter, limit }),
+        logDir: engine.stateStore.paths.cacheDir,
       });
       return;
     }
@@ -503,6 +559,13 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
   actualPort = typeof addr === "object" && addr ? addr.port : requestedPort;
   const url = `http://${host}:${actualPort}`;
 
+  engine.logger.info({
+    module: "daemon",
+    event: "server.started",
+    message: `pctx daemon v${version} listening on ${url}`,
+    meta: { url, pid: process.pid, docCount: engine.index.size },
+  });
+
   let stopped = false;
   return {
     host,
@@ -513,11 +576,19 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
     async stop() {
       if (stopped) return;
       stopped = true;
+      const stopStart = Date.now();
       watcher?.close();
       await extensions?.onStop?.();
       await engine.queue.drain();
       await new Promise<void>((resolveClose) => {
         server.close(() => resolveClose());
+      });
+      engine.logger.info({
+        module: "daemon",
+        event: "server.stopped",
+        message: `pctx daemon stopped cleanly`,
+        durationMs: Date.now() - stopStart,
+        meta: { pid: process.pid },
       });
     },
   };

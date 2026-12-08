@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -29,7 +30,20 @@ import type {
   QueryResponse,
 } from "../engine/index.ts";
 import { createRuntimeBundle, type RuntimeBundle } from "../runtime-bundle.ts";
-import { ContextError, type PctxInbox, type QueryMode, type Scope } from "../shared/index.ts";
+import {
+  ContextError,
+  formatDateYmd,
+  formatLogLineHuman,
+  isLogLevelAtLeast,
+  LogLevelSchema,
+  LogRecordSchema,
+  type LogLevel,
+  type LogRecord,
+  type PctxInbox,
+  type PctxLogger,
+  type QueryMode,
+  type Scope,
+} from "../shared/index.ts";
 import { initPctxHome, type TraverseNode } from "../store/index.ts";
 import { renderLocalWebUi } from "../web-ui/index.ts";
 import { installConnector, type SupportedConnectorAgent } from "./connectors.ts";
@@ -251,6 +265,7 @@ Usage:
   pctx stop [--force] [--home <dir>] [--json]
   pctx restart [--home <dir>] [--port <n>] [--host <ip>] [--json]
   pctx status [--home <dir>] [--quiet] [--json]
+  pctx logs [-f|--follow] [-n|--limit <n>] [--level <debug|info|warn|error>] [--module <name>] [--date <YYYY-MM-DD>] [--daemon-log] [--json]
   pctx profile [--scope <default|private>] [--host <profile>] [--local] [--json]
   pctx query <text> [--mode <memories|chunks|hybrid>] [--scope <default|private>] [--top-k <n>] [--as-of <iso>] [--local] [--json]
   pctx expand <id...> [--scope <default|private>] [--local] [--json]
@@ -265,14 +280,139 @@ Usage:
   pctx reindex [--local] [--json]
   pctx mcp-stdio [--home <dir>]
   pctx connectors install <claude|cursor|codex|desktop> [--dir <path>] [--type <skill|mcp|all>] [--json]
+
+Global options:
+  --debug      Stream live structured diagnostic logs to stderr for the current command
 `;
+
+async function followStructuredLogs(options: {
+  logger: PctxLogger;
+  minLevel?: LogLevel;
+  moduleFilter?: string;
+  asJson: boolean;
+  useColor: boolean;
+  signal?: AbortSignal;
+}): Promise<void> {
+  let currentDay = formatDateYmd();
+  let currentFile = options.logger.getLogFilePath(currentDay);
+  let byteOffset = existsSync(currentFile) ? statSync(currentFile).size : 0;
+  let remainder = "";
+
+  const emitLine = (rawLine: string) => {
+    const trimmed = rawLine.trim();
+    if (!trimmed) return;
+    try {
+      const rec = LogRecordSchema.parse(JSON.parse(trimmed));
+      if (options.minLevel && !isLogLevelAtLeast(rec.level, options.minLevel)) return;
+      if (options.moduleFilter && rec.module.toLowerCase() !== options.moduleFilter) return;
+      if (options.asJson) {
+        process.stdout.write(`${JSON.stringify(rec)}\n`);
+      } else {
+        process.stdout.write(`${formatLogLineHuman(rec, options.useColor)}\n`);
+      }
+    } catch {
+      // skip partial / malformed JSON line
+    }
+  };
+
+  await new Promise<void>((resolveFollow) => {
+    let stopped = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(timer);
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+      resolveFollow();
+    };
+
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+    options.signal?.addEventListener("abort", stop, { once: true });
+
+    const poll = () => {
+      const today = formatDateYmd();
+      if (today !== currentDay) {
+        // Flush any remaining bytes from yesterday's file before rolling over
+        if (existsSync(currentFile)) {
+          const buf = readFileSync(currentFile);
+          if (buf.length > byteOffset) {
+            const chunk = remainder + buf.subarray(byteOffset).toString("utf-8");
+            const lines = chunk.split(/\r?\n/);
+            remainder = "";
+            for (const l of lines) emitLine(l);
+          }
+        }
+        currentDay = today;
+        currentFile = options.logger.getLogFilePath(currentDay);
+        byteOffset = 0;
+        remainder = "";
+      }
+
+      if (!existsSync(currentFile)) return;
+      let buf: Buffer;
+      try {
+        buf = readFileSync(currentFile);
+      } catch {
+        return;
+      }
+      if (buf.length < byteOffset) {
+        byteOffset = 0;
+        remainder = "";
+      }
+      if (buf.length === byteOffset) return;
+
+      const chunk = remainder + buf.subarray(byteOffset).toString("utf-8");
+      byteOffset = buf.length;
+      const lines = chunk.split(/\r?\n/);
+      remainder = lines.pop() ?? "";
+      for (const l of lines) emitLine(l);
+    };
+
+    const timer = setInterval(poll, 350);
+  });
+}
+
+async function followRawTextFile(filePath: string, signal?: AbortSignal): Promise<void> {
+  let byteOffset = existsSync(filePath) ? statSync(filePath).size : 0;
+  await new Promise<void>((resolveFollow) => {
+    let stopped = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(timer);
+      process.off("SIGINT", stop);
+      process.off("SIGTERM", stop);
+      resolveFollow();
+    };
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+    signal?.addEventListener("abort", stop, { once: true });
+
+    const timer = setInterval(() => {
+      if (!existsSync(filePath)) return;
+      try {
+        const buf = readFileSync(filePath);
+        if (buf.length < byteOffset) byteOffset = 0;
+        if (buf.length > byteOffset) {
+          process.stdout.write(buf.subarray(byteOffset).toString("utf-8"));
+          byteOffset = buf.length;
+        }
+      } catch {
+        // ignore transient read error
+      }
+    }, 350);
+  });
+}
 
 export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promise<number> {
   const parsed = parseArgv(argv);
   const [command, ...restPos] = parsed.positionals;
   const asJson = boolFlag(parsed.flags, "json");
+  const debugMode = boolFlag(parsed.flags, "debug");
   const home = strFlag(parsed.flags, "home");
-  const forceLocal = boolFlag(parsed.flags, "local");
+  // When `--debug` is set for a single CLI invocation, execute in-process so live diagnostics stream directly to stderr
+  const forceLocal = boolFlag(parsed.flags, "local") || debugMode;
   const blConfigPath = strFlag(parsed.flags, "bl-config");
 
   if (boolFlag(parsed.flags, "version") || boolFlag(parsed.flags, "v")) {
@@ -325,8 +465,99 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     ? hooks.createBundle(home)
     : createRuntimeBundle({ home, blConfigPath });
   const { engine, dream, governance, scheduler, pluginHost } = bundle;
+  if (debugMode) {
+    engine.logger.setDebugStderr(true);
+  }
   const cfg = engine.getConfig();
   const homeDir = engine.stateStore.paths.home;
+
+  if (command === "logs") {
+    const follow = boolFlag(parsed.flags, "follow") || boolFlag(parsed.flags, "f");
+    const showDaemonLog = boolFlag(parsed.flags, "daemon-log");
+    const limitRaw = strFlag(parsed.flags, "limit") ?? strFlag(parsed.flags, "n");
+    const limit = limitRaw ? Math.max(1, Number(limitRaw) || 50) : 50;
+
+    if (showDaemonLog) {
+      const daemonLogPath = engine.stateStore.paths.daemonLog;
+      const rawText = existsSync(daemonLogPath) ? readFileSync(daemonLogPath, "utf-8") : "";
+      const tailLines = rawText
+        .split(/\r?\n/)
+        .filter((l, idx, arr) => !(idx === arr.length - 1 && l === ""))
+        .slice(-limit);
+      if (asJson) {
+        process.stdout.write(
+          `${JSON.stringify({ path: daemonLogPath, lines: tailLines }, null, 2)}\n`,
+        );
+      } else {
+        process.stdout.write(
+          tailLines.length > 0
+            ? `${tailLines.join("\n")}\n`
+            : `(daemon.log is empty at ${daemonLogPath})\n`,
+        );
+      }
+      if (follow) {
+        await followRawTextFile(daemonLogPath);
+      }
+      return 0;
+    }
+
+    const rawLevel = strFlag(parsed.flags, "level");
+    let minLevel: LogLevel | undefined;
+    if (rawLevel) {
+      const parsedLvl = LogLevelSchema.safeParse(rawLevel.toLowerCase());
+      if (!parsedLvl.success) {
+        throw new ContextError(
+          "INVALID_INPUT",
+          `Invalid --level "${rawLevel}". Expected debug | info | warn | error.`,
+          400,
+        );
+      }
+      minLevel = parsedLvl.data;
+    }
+    const moduleFilter = strFlag(parsed.flags, "module")?.trim().toLowerCase() || undefined;
+    const date = strFlag(parsed.flags, "date");
+
+    const records: LogRecord[] = engine.logger.readLogs({
+      date,
+      level: minLevel,
+      module: moduleFilter,
+      limit,
+    });
+    const useColor = Boolean(process.stdout.isTTY) && !asJson;
+
+    if (asJson && !follow) {
+      process.stdout.write(
+        `${JSON.stringify({ logDir: engine.stateStore.paths.cacheDir, logs: records }, null, 2)}\n`,
+      );
+      return 0;
+    }
+
+    if (asJson && follow) {
+      for (const rec of records) {
+        process.stdout.write(`${JSON.stringify(rec)}\n`);
+      }
+    } else if (records.length === 0 && !follow) {
+      process.stdout.write(
+        `No matching logs in ${engine.stateStore.paths.cacheDir} (files: app-YYYY-MM-DD.jsonl).\n`,
+      );
+      return 0;
+    } else {
+      for (const rec of records) {
+        process.stdout.write(`${formatLogLineHuman(rec, useColor)}\n`);
+      }
+    }
+
+    if (follow) {
+      await followStructuredLogs({
+        logger: engine.logger,
+        minLevel,
+        moduleFilter,
+        asJson,
+        useColor,
+      });
+    }
+    return 0;
+  }
 
   if (command === "setup") {
     const patch: SetupPatch = {
@@ -577,7 +808,8 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       },
     });
 
-    // Start wake-resilient Dream scheduler after HTTP server is ready (catches up missed 23:00 windows on startup & lid-open wake)
+    // Prune expired trace-*.jsonl & app-*.jsonl on startup, then run wake-resilient Dream scheduler
+    engine.sidecar.pruneOldTraces(engine.getConfig().daemon.traceRetentionDays);
     scheduler.startPeriodic(
       async () => {
         const catchUp = await dream.maybeCatchUp();

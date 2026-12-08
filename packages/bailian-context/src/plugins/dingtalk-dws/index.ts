@@ -223,6 +223,9 @@ export function createDingtalkDwsPlugin(
           suggestedRetrySec = undefined;
           nextRetryAtIso = undefined;
           host.reportHealth("running");
+          host.log?.("info", "dws.stream_ready", "dws event +listen-im connected and ready", {
+            profile: cfg.profile ?? "default",
+          });
 
           // Targeted catch-up while offline: ONLY tier1 whitelist + @me conversations (avoids pull storm!)
           const st = host.getState<{ lastAliveAt?: string }>();

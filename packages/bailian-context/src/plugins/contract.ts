@@ -80,6 +80,12 @@ export interface PluginHostContext {
   markDirty(bucketId: string, meta?: { atMe?: boolean; bucketName?: string }): void;
   emitArtifactReady(ref: ArtifactRef): void;
   reportHealth(status: PluginHealthStatus, reason?: string): void;
+  log?(
+    level: "debug" | "info" | "warn" | "error",
+    event: string,
+    message: string,
+    meta?: Record<string, unknown>,
+  ): void;
 }
 
 export interface ContextSourcePlugin {

@@ -93,13 +93,17 @@ export class SidecarStore {
     const cutoffMs = now.getTime() - retentionDays * 24 * 60 * 60 * 1000;
 
     for (const name of readdirSync(this.paths.cacheDir)) {
-      const match = name.match(/^trace-(\d{4}-\d{2}-\d{2})\.jsonl$/);
+      const match = name.match(/^(?:trace|app)-(\d{4}-\d{2}-\d{2})\.jsonl$/);
       if (!match?.[1]) continue;
       const fileMs = Date.parse(`${match[1]}T00:00:00Z`);
       if (!Number.isNaN(fileMs) && fileMs < cutoffMs) {
         const full = join(this.paths.cacheDir, name);
-        unlinkSync(full);
-        removed.push(name);
+        try {
+          unlinkSync(full);
+          removed.push(name);
+        } catch {
+          // ignore cleanup failure
+        }
       }
     }
     return removed;

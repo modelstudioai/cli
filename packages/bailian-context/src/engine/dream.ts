@@ -203,13 +203,20 @@ export class DreamEngine {
     }
 
     const matchedMin = Math.floor(check.matchedWindow.getTime() / 60_000);
+    const windowIso = check.matchedWindow.toISOString();
+    this.engine.logger.info({
+      module: "dream",
+      event: "catchup.triggered",
+      message: `Auto Dream catch-up due for scheduled window ${windowIso}`,
+      meta: { matchedWindow: windowIso },
+    });
     try {
       const result = await this.run({ dryRun: false, now });
       this.retryState = null;
       return {
         triggered: true,
         reason: "completed",
-        matchedWindow: check.matchedWindow.toISOString(),
+        matchedWindow: windowIso,
         result,
       };
     } catch (err) {
@@ -219,14 +226,28 @@ export class DreamEngine {
       const backoffMs =
         CATCHUP_RETRY_BACKOFF_MS[Math.min(attempts - 1, CATCHUP_RETRY_BACKOFF_MS.length - 1)]!;
       const nextRetryAtMs = now.getTime() + backoffMs;
+      const nextRetryAtIso = new Date(nextRetryAtMs).toISOString();
+      const errMsg = err instanceof Error ? err.message : String(err);
       this.retryState = { windowMin: matchedMin, attempts, nextRetryAtMs };
+
+      this.engine.logger.warn({
+        module: "dream",
+        event: "catchup.retry_scheduled",
+        message: `Auto Dream catch-up failed (attempt ${attempts}); next retry at ${nextRetryAtIso}: ${errMsg}`,
+        meta: {
+          matchedWindow: windowIso,
+          attempts,
+          backoffMs,
+          nextRetryAt: nextRetryAtIso,
+        },
+      });
 
       return {
         triggered: false,
         reason: "failed",
-        matchedWindow: check.matchedWindow.toISOString(),
-        nextRetryAt: new Date(nextRetryAtMs).toISOString(),
-        error: err instanceof Error ? err.message : String(err),
+        matchedWindow: windowIso,
+        nextRetryAt: nextRetryAtIso,
+        error: errMsg,
       };
     }
   }
@@ -342,6 +363,7 @@ export class DreamEngine {
       this.engine.reindex();
     });
 
+    const durationMs = Date.now() - start;
     this.engine.sidecar.appendTrace({
       traceId: randomUUID(),
       timestamp: new Date().toISOString(),
@@ -350,9 +372,22 @@ export class DreamEngine {
       tier: "N/A",
       hitCount: applied.length + queuedToInbox.length,
       sources: preparedDaily.map((d) => d.relPath),
-      latencyMs: Date.now() - start,
+      latencyMs: durationMs,
       approxTokens: estimateTokens(JSON.stringify(boundedOps)),
       note: `applied=${applied.length}, inbox=${queuedToInbox.length}`,
+    });
+
+    this.engine.logger.info({
+      module: "dream",
+      event: "run.completed",
+      message: `Auto Dream distilled ${preparedDaily.length} daily files -> applied=${applied.length}, inbox=${queuedToInbox.length}`,
+      durationMs,
+      meta: {
+        scannedFiles: preparedDaily.map((d) => d.relPath),
+        appliedCount: applied.length,
+        inboxCount: queuedToInbox.length,
+        checkpoint: newCheckpoint,
+      },
     });
 
     return {
@@ -436,7 +471,15 @@ export class DreamEngine {
       if (oldDoc.frontmatter.cloud_node_id && this.bailianMemory?.isConfigured()) {
         await this.bailianMemory
           .softInvalidate(oldDoc.frontmatter.cloud_node_id, oldDoc.summary, now, newDoc.id)
-          .catch(() => undefined);
+          .catch((err: unknown) => {
+            this.engine.logger.warn({
+              module: "dream",
+              event: "cloud.soft_invalidate_failed",
+              message: `Failed to soft-invalidate cloud memory node "${oldDoc.frontmatter.cloud_node_id}": ${err instanceof Error ? err.message : String(err)}`,
+              meta: { oldDocId: oldDoc.id, newDocId: newDoc.id },
+            });
+            return undefined;
+          });
       }
     }
 
@@ -517,7 +560,13 @@ export class DreamEngine {
         validFrom,
       });
       return { synced: Boolean(res), memoryNodeId: res?.memoryNodeId };
-    } catch {
+    } catch (err) {
+      this.engine.logger.warn({
+        module: "dream",
+        event: "cloud.sync_memory_failed",
+        message: `Failed to sync Dream digest entry to Bailian Memory (saved locally): ${err instanceof Error ? err.message : String(err)}`,
+        meta: { scope, source },
+      });
       return { synced: false };
     }
   }

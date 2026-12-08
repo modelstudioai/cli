@@ -274,11 +274,19 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
       const untilIso = new Date().toISOString();
 
       let messages;
+      const flushStart = Date.now();
       try {
         messages = await rt.plugin.pullMessages!(bucketId, sinceIso, untilIso, rt.entry.config);
       } catch (error) {
         rt.status = "degraded";
         rt.reason = error instanceof Error ? error.message : String(error);
+        this.engine.logger.warn({
+          module: "plugin",
+          event: "bucket.pull_failed",
+          message: `Plugin "${pluginId}" failed to pull bucket "${bucketId}": ${rt.reason}`,
+          durationMs: Date.now() - flushStart,
+          meta: { pluginId, bucketId },
+        });
         return;
       }
 
@@ -336,6 +344,19 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         }
 
         this.engine.reindex();
+        this.engine.logger.info({
+          module: "plugin",
+          event: "bucket.flushed",
+          message: `Flushed ${messages.length} messages from ${pluginId}/${bucketId} to daily log`,
+          durationMs: Date.now() - flushStart,
+          meta: {
+            pluginId,
+            bucketId,
+            messageCount: messages.length,
+            actionCount: distilled.actionItems.length,
+            decisionCount: distilled.decisions.length,
+          },
+        });
       }
 
       // Advance watermark only after durable write succeeded; preserve dirty flag if new events arrived concurrently!
@@ -401,6 +422,12 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     } catch (error) {
       rt.status = "degraded";
       rt.reason = error instanceof Error ? error.message : String(error);
+      this.engine.logger.warn({
+        module: "plugin",
+        event: "pointer.resolve_failed",
+        message: `Plugin "${pluginId}" failed to resolve "${uri}": ${rt.reason}`,
+        meta: { pluginId, uri },
+      });
       return {
         unavailable: true,
         message: `Plugin "${pluginId}" failed to resolve "${uri}": ${rt.reason}`,
@@ -414,6 +441,12 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
       plugin = await this.loadPluginModule(entry.source);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
+      this.engine.logger.error({
+        module: "plugin",
+        event: "plugin.load_failed",
+        message: `Failed to load plugin "${id}" from "${entry.source}": ${msg}`,
+        meta: { pluginId: id, source: entry.source },
+      });
       this.engine.sidecar.appendTrace({
         traceId: randomUUID(),
         timestamp: new Date().toISOString(),
@@ -446,9 +479,21 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     if (plugin.start) {
       try {
         await plugin.start(hostCtx, entry.config);
+        this.engine.logger.info({
+          module: "plugin",
+          event: "plugin.started",
+          message: `Started plugin "${id}" (${entry.source})`,
+          meta: { pluginId: id, scope: entry.scope },
+        });
       } catch (error) {
         runtime.status = "degraded";
         runtime.reason = error instanceof Error ? error.message : String(error);
+        this.engine.logger.warn({
+          module: "plugin",
+          event: "plugin.start_failed",
+          message: `Plugin "${id}" entered degraded state on start: ${runtime.reason}`,
+          meta: { pluginId: id },
+        });
       }
     }
   }
@@ -521,13 +566,53 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
           t.unref?.();
           rt.timers.set(bucketId, t);
         }
+        this.engine.logger.debug({
+          module: "plugin",
+          event: "bucket.marked_dirty",
+          message: `Bucket "${bucketId}" marked dirty (${count} buffered events)`,
+          meta: { pluginId: rt.id, bucketId, eventCount: count, atMe: Boolean(meta?.atMe) },
+        });
       },
       emitArtifactReady: (ref: ArtifactRef) => {
         void this.processArtifact(rt.id, ref);
       },
       reportHealth: (status: PluginHealthStatus, reason?: string) => {
+        const prevStatus = rt.status;
+        const prevReason = rt.reason;
         rt.status = status;
         rt.reason = reason;
+        if (status === "degraded" && (prevStatus !== "degraded" || prevReason !== reason)) {
+          this.engine.logger.warn({
+            module: "plugin",
+            event: "plugin.health_degraded",
+            message: `Plugin "${rt.id}" degraded: ${reason ?? "unknown reason"}`,
+            meta: { pluginId: rt.id },
+          });
+        } else if (status === "running" && prevStatus !== "running") {
+          this.engine.logger.info({
+            module: "plugin",
+            event: "plugin.health_recovered",
+            message: `Plugin "${rt.id}" is running`,
+            meta: { pluginId: rt.id },
+          });
+        }
+      },
+      log: (level, event, message, meta) => {
+        if (level === "debug") {
+          this.engine.logger.debug({
+            module: "plugin",
+            event,
+            message,
+            meta: { pluginId: rt.id, ...meta },
+          });
+        } else {
+          this.engine.logger.write(level, {
+            module: "plugin",
+            event,
+            message,
+            meta: { pluginId: rt.id, ...meta },
+          });
+        }
       },
     };
   }

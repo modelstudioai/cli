@@ -305,6 +305,33 @@ export const TraceRecordSchema = z.object({
 });
 export type TraceRecord = z.infer<typeof TraceRecordSchema>;
 
+export const LogLevelSchema = z.enum(["debug", "info", "warn", "error"]);
+export type LogLevel = z.infer<typeof LogLevelSchema>;
+
+export const LogModuleSchema = z.enum([
+  "bailian",
+  "engine",
+  "dream",
+  "governance",
+  "plugin",
+  "daemon",
+  "cli",
+]);
+export type LogModule = z.infer<typeof LogModuleSchema>;
+
+export const LogRecordSchema = z.object({
+  ts: z.string(),
+  level: LogLevelSchema,
+  pid: z.number().int(),
+  module: LogModuleSchema,
+  event: z.string(),
+  message: z.string(),
+  durationMs: z.number().nonnegative().optional(),
+  requestId: z.string().optional(),
+  meta: z.record(z.string(), z.unknown()).optional(),
+});
+export type LogRecord = z.infer<typeof LogRecordSchema>;
+
 export function createDefaultConfig(): PctxConfig {
   return ConfigSchema.parse({});
 }

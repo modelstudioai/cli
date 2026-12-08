@@ -112,7 +112,15 @@ export class GovernanceEngine {
               skillDescription: doc.frontmatter.skill_description ?? doc.summary,
               skillTags: doc.frontmatter.skill_tags ?? [],
             })
-            .catch(() => undefined);
+            .catch((err: unknown) => {
+              this.engine.logger.warn({
+                module: "governance",
+                event: "inbox.cloud_sync_failed",
+                message: `Cloud sync failed while approving skill "${item.id}" (saved locally): ${err instanceof Error ? err.message : String(err)}`,
+                meta: { inboxId: item.id, docId: doc.id },
+              });
+              return undefined;
+            });
           if (synced?.memoryNodeId) {
             doc = this.engine.mdStore.setDocumentCloudNodeId(doc.absPath, synced.memoryNodeId);
           }
@@ -150,7 +158,15 @@ export class GovernanceEngine {
               scope: item.scope,
               source: item.source,
             })
-            .catch(() => undefined);
+            .catch((err: unknown) => {
+              this.engine.logger.warn({
+                module: "governance",
+                event: "inbox.cloud_sync_failed",
+                message: `Cloud sync failed while approving digest "${item.id}" (saved locally): ${err instanceof Error ? err.message : String(err)}`,
+                meta: { inboxId: item.id, docId: doc.id },
+              });
+              return undefined;
+            });
           if (synced?.memoryNodeId) {
             doc = this.engine.mdStore.setDocumentCloudNodeId(doc.absPath, synced.memoryNodeId);
           }
@@ -233,6 +249,12 @@ export class GovernanceEngine {
       item.decidedAt = new Date().toISOString();
       this.engine.stateStore.saveInbox(inbox);
       this.engine.reindex();
+      this.engine.logger.info({
+        module: "governance",
+        event: "inbox.approved",
+        message: `Approved inbox item "${item.id}" (${item.kind})`,
+        meta: { id: item.id, kind: item.kind, scope: item.scope },
+      });
 
       return { item, applied };
     });
@@ -299,7 +321,14 @@ export class GovernanceEngine {
     if (this.bailianMemory?.isConfigured()) {
       const cloudHits = await this.bailianMemory
         .searchMemory(queryText, scopes, 10)
-        .catch(() => []);
+        .catch((err: unknown) => {
+          this.engine.logger.warn({
+            module: "governance",
+            event: "forget.cloud_search_degraded",
+            message: `Bailian Memory search failed during forget (continuing with local matches): ${err instanceof Error ? err.message : String(err)}`,
+          });
+          return [];
+        });
       for (const ch of cloudHits) {
         if (!ch.valid_until) {
           candidates.push({

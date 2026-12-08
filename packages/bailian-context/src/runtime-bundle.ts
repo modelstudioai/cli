@@ -42,7 +42,9 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
   const engine = new ContextEngine({ home: options.home });
 
   const getAuth = () => resolveBailianAuth(engine.getConfig(), options.blConfigPath);
-  const transport = options.transport ?? new FetchBailianTransport(() => getAuth().apiKey);
+  const transport =
+    options.transport ??
+    new FetchBailianTransport(() => getAuth().apiKey, { logger: engine.logger });
 
   const bailianMemory = new BailianMemoryAdapter({
     transport,

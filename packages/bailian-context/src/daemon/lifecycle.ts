@@ -1,6 +1,12 @@
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync } from "node:fs";
-import { ContextError, getPctxPaths, sha256Text, writeFileAtomic } from "../shared/index.ts";
+import {
+  ContextError,
+  getPctxPaths,
+  rotateDaemonLogIfOversized,
+  sha256Text,
+  writeFileAtomic,
+} from "../shared/index.ts";
 
 export interface DaemonHealth {
   ok: boolean;
@@ -250,6 +256,7 @@ export async function startBackgroundDaemon(options: {
   // Clear stale daemon.pid before spawning a fresh child so dynamic `--port 0` detection is clean
   removePidFile(paths.home);
   mkdirSync(paths.cacheDir, { recursive: true });
+  rotateDaemonLogIfOversized(paths.daemonLog, 5 * 1024 * 1024);
   const logFd = openSync(paths.daemonLog, "a", 0o600);
 
   let childPid: number | undefined;
