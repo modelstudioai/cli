@@ -139,9 +139,21 @@ function updateAgentSkill(
   }
 }
 
-function rememberRequestedPin(npmPackage: string, pinnedVersion: string | undefined): void {
-  if (pinnedVersion) writePinnedVersion(pinnedVersion, npmPackage);
-  else clearPinnedVersion(npmPackage);
+function pinSaveFailure(
+  localize: (copy: { "en-US": string; "zh-CN": string }) => string,
+  version: string,
+): BailianError {
+  return new BailianError(
+    localize({
+      "en-US": `Version ${version} is in place, but the requested pin was not saved.`,
+      "zh-CN": `版本 ${version} 已经就位，但请求的固定版本没有写入。`,
+    }),
+    ExitCode.GENERAL,
+    localize({
+      "en-US": "Check that ~/.bailian is writable, then run the update again.",
+      "zh-CN": "请确认 ~/.bailian 可写，然后重新执行更新。",
+    }),
+  );
 }
 
 async function resolveLatest(method: InstallMethod, npmPackage: string): Promise<string | null> {
@@ -260,7 +272,10 @@ export default defineCommand({
     }
 
     const finishUpToDate = (version: string) => {
-      rememberRequestedPin(npmPackage, pinnedVersion);
+      if (pinnedVersion && !writePinnedVersion(pinnedVersion, npmPackage)) {
+        throw pinSaveFailure((copy) => ctx.localize(copy), version);
+      }
+      if (!pinnedVersion) clearPinnedVersion(npmPackage);
       const skillUpdate =
         method === "npm" ? updateAgentSkill(ctx.output, skillCommandPrefix) : undefined;
       const message = ctx.localize(
@@ -312,7 +327,6 @@ export default defineCommand({
       let installedVersion: string;
       try {
         installedVersion = await performBinaryUpdate(targetVersion);
-        rememberRequestedPin(npmPackage, pinnedVersion);
         recordInstalledVersion(installedVersion, npmPackage);
       } catch (error) {
         blockAutoInstall(targetVersion, npmPackage);
@@ -333,6 +347,10 @@ export default defineCommand({
           { cause: error },
         );
       }
+      if (pinnedVersion && !writePinnedVersion(pinnedVersion, npmPackage)) {
+        throw pinSaveFailure((copy) => ctx.localize(copy), installedVersion);
+      }
+      if (!pinnedVersion) clearPinnedVersion(npmPackage);
       const skillUpdate = updateAgentSkill(ctx.output, skillCommandPrefix);
       ctx.output.result(
         {
@@ -402,6 +420,9 @@ export default defineCommand({
     });
     if (targetVersion && (outcome.status === "rolled-back" || outcome.status === "failed")) {
       blockAutoInstall(targetVersion, npmPackage);
+    }
+    if (outcome.status === "failed" && outcome.reason === "pin-failed") {
+      throw pinSaveFailure((copy) => ctx.localize(copy), outcome.version ?? currentVersion);
     }
     if (outcome.status === "skipped" && outcome.reason === "current") {
       const installed = outcome.version ?? targetVersion;

@@ -1,5 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join, sep } from "node:path";
 
 import { getConfigDir } from "bailian-cli-core";
@@ -13,7 +24,10 @@ import {
 
 const NPM_REGISTRY = "https://registry.npmjs.org";
 const NPM_TIMEOUT_MS = 180_000;
-/** Foreground commands should not sit on a long install or a second rollback install. */
+/**
+ * Silent installs and the restore after a bad new entry use a short timeout.
+ * The restore still runs: npm can exit 0 and leave the command unable to start.
+ */
 const AUTOMATIC_NPM_TIMEOUT_MS = 45_000;
 const ENTRY_TIMEOUT_MS = 20_000;
 const LOCK_WAIT_MS = 180_000;
@@ -157,17 +171,15 @@ function firstLine(value: string): string {
 }
 
 /**
- * `where.exe npm` can list an extensionless shell script before `npm.cmd`.
- * Only a Windows command or executable can be launched.
+ * `where.exe npm` keeps PATH order. Skip an extensionless script, but keep the
+ * first real command after that. An earlier `npm.exe` must beat a later `npm.cmd`.
  */
 function windowsNpmCandidate(output: string): string | null {
   const lines = output
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
-  const command = lines.find((line) => /\.cmd$/i.test(line));
-  if (command) return command;
-  return lines.find((line) => /\.(?:exe|bat)$/i.test(line)) ?? null;
+  return lines.find((line) => /\.(?:cmd|exe|bat)$/i.test(line)) ?? null;
 }
 
 function resolveNpmExecutable(run: SpawnRunner, platform: NodeJS.Platform): string {
@@ -275,9 +287,11 @@ function installSpec(npmPackage: string, version: string | null): string {
   return version ? `${npmPackage}@${version}` : `${npmPackage}@latest`;
 }
 
-function commitRequestedPin(pin: string | null | undefined, npmPackage: string): void {
-  if (pin) writePinnedVersion(pin, npmPackage);
-  else if (pin === null) clearPinnedVersion(npmPackage);
+/** A requested `--to` pin must be durable. Clearing a pin stays best-effort. */
+function commitRequestedPin(pin: string | null | undefined, npmPackage: string): boolean {
+  if (typeof pin === "string") return writePinnedVersion(pin, npmPackage);
+  if (pin === null) clearPinnedVersion(npmPackage);
+  return true;
 }
 
 function runInstall(run: SpawnRunner, npmPath: string, spec: string): SpawnResult {
@@ -287,10 +301,15 @@ function runInstall(run: SpawnRunner, npmPath: string, spec: string): SpawnResul
   });
 }
 
-/** Lock file for one global install. The path depends only on that install directory and package. */
+/** Lock directory for one global install. The path depends only on that install directory and package. */
 export function installLockPath(installDirectory: string, npmPackage: string): string {
   return join(installDirectory, `.bailian-npm-update-${packageKey(npmPackage)}.lock`);
 }
+
+type LockCreateResult =
+  | { status: "acquired"; marker: string }
+  | { status: "busy" }
+  | { status: "unavailable" };
 
 function lockOwnerAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -302,41 +321,117 @@ function lockOwnerAlive(pid: number): boolean {
   }
 }
 
-function readLockOwner(lockFile: string): number | null {
+function ownerPid(markerName: string): number | null {
+  const match = /^owner-(\d+)-[0-9a-f-]+$/i.exec(markerName);
+  if (!match?.[1]) return null;
+  const pid = Number(match[1]);
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+
+function lockLooksBusy(lockDirectory: string): boolean {
   try {
-    const pid = Number(readFileSync(lockFile, "utf8").trim());
-    return Number.isInteger(pid) ? pid : null;
+    const names = readdirSync(lockDirectory);
+    if (names.length !== 1) return false;
+    const pid = ownerPid(names[0] ?? "");
+    return pid !== null && lockOwnerAlive(pid);
   } catch {
-    return null;
+    return false;
   }
 }
 
-function releaseLockFile(lockFile: string): void {
+/**
+ * Drop a lock nobody live owns. Unlink only the dead marker, then remove the
+ * directory. `rmdir` fails if another process published a new marker, so that
+ * lock is left alone.
+ */
+function reclaimAbandonedLock(lockDirectory: string): boolean {
+  let names: string[];
   try {
-    if (readLockOwner(lockFile) !== process.pid) return;
-    rmSync(lockFile, { force: true });
-  } catch {
-    /* The next acquire treats a dead owner as abandoned. */
+    const stats = lstatSync(lockDirectory);
+    if (!stats.isDirectory()) {
+      rmSync(lockDirectory, { force: true });
+      return true;
+    }
+    names = readdirSync(lockDirectory);
+  } catch (error) {
+    return spawnErrorCode(error) === "ENOENT";
+  }
+  if (names.length === 0) {
+    try {
+      rmdirSync(lockDirectory);
+      return true;
+    } catch (error) {
+      return spawnErrorCode(error) === "ENOENT";
+    }
+  }
+  if (names.length !== 1) return false;
+  const markerName = names[0] ?? "";
+  const pid = ownerPid(markerName);
+  if (pid === null || lockOwnerAlive(pid)) return false;
+  try {
+    rmSync(join(lockDirectory, markerName));
+    rmdirSync(lockDirectory);
+    return true;
+  } catch (error) {
+    return spawnErrorCode(error) === "ENOENT";
   }
 }
 
-/** Exclusive create. A live owner's file stays; a dead owner's file can be replaced. */
-function tryCreateLock(lockFile: string): "acquired" | "busy" | "unavailable" {
+function releaseLockDirectory(lockDirectory: string, marker: string): void {
   try {
-    writeFileSync(lockFile, String(process.pid), { flag: "wx" });
-    return "acquired";
-  } catch (error) {
-    if (spawnErrorCode(error) !== "EEXIST") return "unavailable";
+    rmSync(marker);
+    rmdirSync(lockDirectory);
+  } catch {
+    /* A missing marker or a directory that gained a new owner stays for the next acquire. */
   }
-  const owner = readLockOwner(lockFile);
-  if (owner !== null && lockOwnerAlive(owner)) return "busy";
+}
+
+/**
+ * The owner marker is written inside a private directory, then that directory
+ * is renamed onto the lock path. The published lock is never an empty file
+ * another process can delete and replace.
+ */
+function publishLock(lockDirectory: string): LockCreateResult | "exists" {
+  const markerName = `owner-${process.pid}-${randomUUID()}`;
+  const staging = `${lockDirectory}.${process.pid}.${randomUUID()}`;
   try {
-    rmSync(lockFile, { force: true });
-    writeFileSync(lockFile, String(process.pid), { flag: "wx" });
-    return "acquired";
+    try {
+      lstatSync(lockDirectory);
+      return "exists";
+    } catch (error) {
+      if (spawnErrorCode(error) !== "ENOENT") return { status: "unavailable" };
+    }
+    mkdirSync(staging);
+    writeFileSync(join(staging, markerName), "");
+    renameSync(staging, lockDirectory);
+    return { status: "acquired", marker: join(lockDirectory, markerName) };
   } catch (error) {
-    return spawnErrorCode(error) === "EEXIST" ? "busy" : "unavailable";
+    rmSync(staging, { recursive: true, force: true });
+    const code = spawnErrorCode(error);
+    let destinationPresent = false;
+    try {
+      lstatSync(lockDirectory);
+      destinationPresent = true;
+    } catch {
+      destinationPresent = false;
+    }
+    if (
+      destinationPresent &&
+      (code === "EEXIST" || code === "ENOTEMPTY" || code === "ENOTDIR" || code === "EPERM")
+    ) {
+      return "exists";
+    }
+    return { status: "unavailable" };
   }
+}
+
+function tryCreateLock(lockDirectory: string, allowReclaim = true): LockCreateResult {
+  const published = publishLock(lockDirectory);
+  if (published !== "exists") return published;
+  if (!allowReclaim || !reclaimAbandonedLock(lockDirectory)) {
+    return { status: lockLooksBusy(lockDirectory) ? "busy" : "unavailable" };
+  }
+  return tryCreateLock(lockDirectory, false);
 }
 
 /**
@@ -351,12 +446,16 @@ export function acquireInstallLock(request: {
   return new Promise((resolve) => {
     const attempt = () => {
       const result = tryCreateLock(request.lockFile);
-      if (result === "acquired") {
-        resolve({ release: () => releaseLockFile(request.lockFile) });
+      if (result.status === "acquired") {
+        resolve({ release: () => releaseLockDirectory(request.lockFile, result.marker) });
         return;
       }
-      if (request.mode === "automatic" || result === "unavailable" || Date.now() >= deadline) {
-        resolve(result === "busy" ? "busy" : "unavailable");
+      if (
+        request.mode === "automatic" ||
+        result.status === "unavailable" ||
+        Date.now() >= deadline
+      ) {
+        resolve(result.status === "busy" ? "busy" : "unavailable");
         return;
       }
       setTimeout(attempt, LOCK_POLL_MS);
@@ -410,7 +509,9 @@ function entryReports(probe: EntryProbe, version: string | null): boolean {
 
 /**
  * One global npm install for this package, guarded by a lock held for the
- * install. A failed install is restored with the same npm binary.
+ * install. A failed install, or a new entry that does not run, is restored
+ * with the same npm binary. Silent updates restore too, so a bad install
+ * cannot leave the current command unable to start.
  * The package directory is never deleted or copied back. `rememberBackup`
  * stores only the previous version string, so an offline restore still needs
  * that version to be available from the registry.
@@ -488,7 +589,14 @@ export async function performNpmPackageUpdate(
       request.targetVersion !== null &&
       previousVersion === request.targetVersion
     ) {
-      if (request.mode === "explicit") commitRequestedPin(request.pin, request.npmPackage);
+      if (request.mode === "explicit" && !commitRequestedPin(request.pin, request.npmPackage)) {
+        return {
+          status: "failed",
+          reason: "pin-failed",
+          version: previousVersion,
+          diagnostics: resolved.diagnostics,
+        };
+      }
       return {
         status: "skipped",
         reason: "current",
@@ -500,9 +608,10 @@ export async function performNpmPackageUpdate(
     const committed = (result: NpmPackageUpdateResult): NpmPackageUpdateResult => {
       if (
         (result.status === "updated" || result.status === "scheduled") &&
-        !result.currentEntryUnchanged
+        !result.currentEntryUnchanged &&
+        !commitRequestedPin(request.pin, request.npmPackage)
       ) {
-        commitRequestedPin(request.pin, request.npmPackage);
+        return { ...result, status: "failed", reason: "pin-failed" };
       }
       return result;
     };
@@ -538,15 +647,6 @@ export async function performNpmPackageUpdate(
         diagnostics,
         currentEntryUnchanged,
       });
-    }
-    if (request.mode === "automatic") {
-      return {
-        status: "failed",
-        reason: installed.status !== 0 ? "npm-failed" : "verify-failed",
-        version: installedVersion ?? previousVersion ?? undefined,
-        diagnostics,
-        currentEntryUnchanged,
-      };
     }
     const previousEntryHealthy =
       previousVersion !== null &&

@@ -454,6 +454,24 @@ test("an explicit update without --to can move down to the published stable rele
   );
 });
 
+test("an explicit --to pin failure is not reported as up to date", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  runtimeMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "failed",
+    reason: "pin-failed",
+    version: "1.14.3",
+  });
+  const context = withCommandOutput({
+    identity,
+    flags: { to: "1.14.3" },
+    settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
+  });
+  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
+    message: expect.stringMatching(/pin was not saved|固定版本没有写入/),
+    hint: expect.stringMatching(/writable|可写/),
+  });
+});
+
 test("already being on the requested version checks the installed package before reporting up to date", async () => {
   process.env.BAILIAN_INSTALL_METHOD = "npm";
   runtimeMocks.performNpmPackageUpdate.mockResolvedValueOnce({

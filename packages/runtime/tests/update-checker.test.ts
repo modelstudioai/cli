@@ -453,6 +453,12 @@ test("cached newer versions install when the gap qualifies, and a newer local bu
   }
 });
 
+test("an explicit pin write reports failure when the state path is not a file", () => {
+  mkdirSync(join(configDir, "update-state", "bailian-cli.json"), { recursive: true });
+  expect(writePinnedVersion("1.14.3", "bailian-cli")).toBe(false);
+  expect(readPinnedVersion("bailian-cli")).toBeNull();
+});
+
 test("a state write failure does not escape the update check", async () => {
   mkdirSync(join(configDir, "update-state", "bailian-cli.json"), { recursive: true });
   expect(() => blockAutoInstall("2.0.0")).not.toThrow();

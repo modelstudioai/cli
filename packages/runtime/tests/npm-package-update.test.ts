@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
@@ -919,6 +920,40 @@ test("windows npm lookup skips an extensionless script and launches npm.cmd", as
   expect(calls.some((request) => request.command === "C:\\Program Files\\nodejs\\npm")).toBe(false);
 });
 
+test("windows npm lookup keeps where.exe order and uses an earlier npm.exe", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const npmExe = "C:\\Users\\me\\AppData\\Local\\Volta\\bin\\npm.exe";
+  const npmCmd = "C:\\Program Files\\nodejs\\npm.cmd";
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "win32",
+    acquireLock: async () => openLock,
+    run: (request) => {
+      calls.push(request);
+      if (request.command === "where.exe") {
+        return { status: 0, stdout: `${npmExe}\r\n${npmCmd}\r\n`, stderr: "" };
+      }
+      if (request.args[0] === "root") return { status: 0, stdout: `${rootDir}\n`, stderr: "" };
+      if (request.args[0] === "prefix") return { status: 0, stdout: `${prefixDir}\n`, stderr: "" };
+      if (request.args[0] === "install") {
+        writePackage("2.0.0");
+        writeEntry();
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      return { status: 0, stdout: "bl 2.0.0\n", stderr: "" };
+    },
+  });
+  expect(outcome.status).toBe("updated");
+  expect(calls.some((request) => request.command === npmExe)).toBe(true);
+  expect(calls.some((request) => request.command === npmCmd)).toBe(false);
+});
+
 test("windows npm lookup does not launch an extensionless-only where.exe result", async () => {
   writePackage("1.0.0");
   writeEntry();
@@ -964,7 +999,7 @@ test("automatic update skips when the running entry cannot be resolved", async (
   expect(installCalls(calls)).toHaveLength(0);
 });
 
-test("automatic update does not run a second install after a failed probe", async () => {
+test("automatic update restores the previous version when the new entry exits", async () => {
   writePackage("1.0.0");
   writeEntry();
   const calls: SpawnRequest[] = [];
@@ -982,12 +1017,91 @@ test("automatic update does not run a second install after a failed probe", asyn
         { status: 0, version: "2.0.0" },
         { status: 0, version: "1.0.0" },
       ],
-      probes: [{ status: 1, stdout: "" }],
+      probes: [
+        { status: 42, stdout: "" },
+        { status: 0, stdout: "bl 1.0.0\n" },
+      ],
     }),
   });
-  expect(outcome).toMatchObject({ status: "failed", reason: "verify-failed" });
-  expect(installCalls(calls)).toHaveLength(1);
-  expect(installCalls(calls)[0]?.timeoutMs).toBe(45_000);
+  expect(outcome).toMatchObject({ status: "rolled-back", version: "1.0.0" });
+  expect(installCalls(calls).map((request) => request.args[2])).toEqual([
+    "bailian-cli@2.0.0",
+    "bailian-cli@1.0.0",
+  ]);
+  expect(installCalls(calls).map((request) => request.timeoutMs)).toEqual([45_000, 45_000]);
+});
+
+test("automatic update restores the previous version when a partial install drops the entry", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "automatic",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls,
+      installs: [
+        { status: 1, version: null, drop: true },
+        { status: 0, version: "1.0.0" },
+      ],
+      probes: ["1.0.0"],
+    }),
+  });
+  expect(outcome).toMatchObject({ status: "rolled-back", version: "1.0.0" });
+  expect(installCalls(calls).map((request) => request.args[2])).toEqual([
+    "bailian-cli@2.0.0",
+    "bailian-cli@1.0.0",
+  ]);
+  expect(installCalls(calls).every((request) => request.timeoutMs === 45_000)).toBe(true);
+});
+
+test("explicit --to reports pin failure instead of staying current when the pin cannot be saved", async () => {
+  writePackage("1.14.3");
+  writeEntry();
+  mkdirSync(join(configDir, "update-state", "bailian-cli.json"), { recursive: true });
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "1.14.3",
+    currentVersion: "1.14.3",
+    mode: "explicit",
+    pin: "1.14.3",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [], probes: [] }),
+  });
+  expect(outcome).toMatchObject({ status: "failed", reason: "pin-failed", version: "1.14.3" });
+  expect(installCalls(calls)).toHaveLength(0);
+  expect(readPinnedVersion("bailian-cli")).toBeNull();
+});
+
+test("explicit --to does not report a completed update when the pin cannot be saved", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  mkdirSync(join(configDir, "update-state", "bailian-cli.json"), { recursive: true });
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    pin: "2.0.0",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls: [],
+      installs: [{ status: 0, version: "2.0.0" }],
+      probes: ["2.0.0"],
+    }),
+  });
+  expect(outcome).toMatchObject({ status: "failed", reason: "pin-failed", version: "2.0.0" });
+  expect(readPinnedVersion("bailian-cli")).toBeNull();
 });
 
 test("the install lock admits one holder and reports the next automatic attempt as busy", async () => {
@@ -995,8 +1109,12 @@ test("the install lock admits one holder and reports the next automatic attempt 
   const first = await acquireInstallLock({ lockFile, mode: "automatic" });
   expect(first).not.toBe("unavailable");
   expect(first).not.toBe("busy");
+  const published = readdirSync(lockFile);
+  expect(published).toHaveLength(1);
+  expect(published[0]).toMatch(/^owner-\d+-/);
   try {
     expect(await acquireInstallLock({ lockFile, mode: "automatic" })).toBe("busy");
+    expect(readdirSync(lockFile)).toEqual(published);
   } finally {
     if (typeof first !== "string") first.release();
   }
@@ -1014,3 +1132,146 @@ test("the install lock admits one holder and reports the next automatic attempt 
   }
   expect(released).toBe(true);
 });
+
+test("a dead install lock can be replaced, and an empty legacy lock file cannot be held twice", async () => {
+  const exited = spawnSync(process.execPath, ["-e", "process.exit(0)"]);
+  const deadPid = exited.pid;
+  if (typeof deadPid !== "number" || deadPid <= 0) {
+    throw new Error("could not record a dead process id");
+  }
+  const deadLock = join(configDir, "dead.lock");
+  mkdirSync(deadLock);
+  writeFileSync(join(deadLock, `owner-${deadPid}-00000000-0000-0000-0000-000000000000`), "");
+  const reclaimed = await acquireInstallLock({ lockFile: deadLock, mode: "automatic" });
+  expect(typeof reclaimed).not.toBe("string");
+  if (typeof reclaimed !== "string") reclaimed.release();
+
+  const emptyLock = join(configDir, "empty.lock");
+  writeFileSync(emptyLock, "");
+  const first = await acquireInstallLock({ lockFile: emptyLock, mode: "automatic" });
+  expect(typeof first).not.toBe("string");
+  try {
+    expect(await acquireInstallLock({ lockFile: emptyLock, mode: "automatic" })).toBe("busy");
+    expect(readdirSync(emptyLock).some((name) => name.startsWith("owner-"))).toBe(true);
+  } finally {
+    if (typeof first !== "string") first.release();
+  }
+});
+
+test("two processes cannot both hold an install lock that starts as an empty file", async () => {
+  // The empty-file race only shows up across processes. One thread never observes
+  // the lock between create and the owner write.
+  const lockFile = join(configDir, "race.lock");
+  writeFileSync(lockFile, "");
+  const moduleUrl = new URL("../src/utils/npm-package-update.ts", import.meta.url).href;
+  const script = `
+    import { acquireInstallLock } from ${JSON.stringify(moduleUrl)};
+    process.stdout.write("ready\\n");
+    await new Promise((resolve) => process.stdin.once("data", resolve));
+    const outcome = await acquireInstallLock({
+      lockFile: process.env.LOCK_FILE,
+      mode: "automatic",
+    });
+    if (outcome === "busy" || outcome === "unavailable") {
+      process.stdout.write(outcome + "\\n");
+      process.exit(0);
+    }
+    process.stdout.write("acquired\\n");
+    await new Promise((resolve) => process.stdin.once("data", resolve));
+    outcome.release();
+    process.stdout.write("released\\n");
+  `;
+  const tsxLoader = import.meta.resolve("tsx");
+  const children = [0, 1].map(() => {
+    const child = listenToChild(
+      spawn(process.execPath, ["--import", tsxLoader, "--input-type=module", "-e", script], {
+        env: { ...process.env, LOCK_FILE: lockFile },
+        stdio: ["pipe", "pipe", "pipe"],
+      }),
+    );
+    let output = "";
+    let errorOutput = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      output += chunk.toString();
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      errorOutput += chunk.toString();
+    });
+    child.stdin.on("error", () => {
+      /* The busy child exits before the parent releases the holder. */
+    });
+    const ready = new Promise<void>((resolve, reject) => {
+      const watchReady = () => {
+        if (output.startsWith("ready\n")) resolve();
+      };
+      child.stdout.on("data", watchReady);
+      child.on("error", reject);
+      child.on("close", (code) => {
+        if (!output.startsWith("ready\n")) {
+          reject(new Error(`child exited ${code}: ${errorOutput || output}`));
+        }
+      });
+    });
+    const verdict = new Promise<string>((resolve, reject) => {
+      const watchVerdict = () => {
+        const line = output
+          .split(/\r?\n/)
+          .find((entry) => entry === "acquired" || entry === "busy" || entry === "unavailable");
+        if (line) resolve(line);
+      };
+      child.stdout.on("data", watchVerdict);
+      child.on("close", (code) => {
+        watchVerdict();
+        if (
+          !output.includes("acquired") &&
+          !output.includes("busy") &&
+          !output.includes("unavailable")
+        ) {
+          reject(new Error(`child exited ${code}: ${errorOutput || output}`));
+        }
+      });
+    });
+    const finished = new Promise<{ code: number | null; output: string; errorOutput: string }>(
+      (resolve) => {
+        child.on("close", (code) => resolve({ code, output, errorOutput }));
+      },
+    );
+    return { child, ready, verdict, finished };
+  });
+  try {
+    await Promise.all(children.map((entry) => entry.ready));
+    for (const entry of children) entry.child.stdin.write("\n");
+    const verdicts = await Promise.all(children.map((entry) => entry.verdict));
+    expect(verdicts.filter((line) => line === "acquired")).toHaveLength(1);
+    expect(verdicts.filter((line) => line === "busy")).toHaveLength(1);
+    for (const entry of children) {
+      if (entry.child.exitCode === null) entry.child.stdin.end("\n");
+    }
+    const finished = await Promise.all(children.map((entry) => entry.finished));
+    expect(finished.map((result) => result.code)).toEqual([0, 0]);
+  } finally {
+    for (const entry of children) {
+      if (entry.child.exitCode === null && !entry.child.killed) entry.child.kill();
+    }
+  }
+});
+
+interface LockProbeChild {
+  stdout: { on(event: "data", listener: (chunk: Buffer) => void): void };
+  stderr: { on(event: "data", listener: (chunk: Buffer) => void): void };
+  stdin: {
+    on(event: "error", listener: () => void): void;
+    write(chunk: string): void;
+    end(chunk: string): void;
+  };
+  on(event: "error", listener: (error: Error) => void): void;
+  on(event: "close", listener: (code: number | null) => void): void;
+  exitCode: number | null;
+  killed: boolean;
+  kill(): boolean;
+}
+
+/** This checker does not inherit EventEmitter methods onto Node's ChildProcess type. */
+function listenToChild(child: ChildProcess): LockProbeChild {
+  return child as unknown as LockProbeChild;
+}

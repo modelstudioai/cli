@@ -312,24 +312,26 @@ function readPackageState(npmPackage: string): PackageUpdateState | null {
   return readOwnFile(npmPackage) ?? legacy;
 }
 
-function mergePackageState(npmPackage: string, patch: Partial<PackageUpdateState>): void {
+function mergePackageState(npmPackage: string, patch: Partial<PackageUpdateState>): boolean {
+  let wrote = false;
   withStateLock(npmPackage, () => {
     const existing = readOwnFile(npmPackage) ?? readLegacyRecord(npmPackage);
-    writeOwnFile(npmPackage, {
+    wrote = writeOwnFile(npmPackage, {
       lastChecked: existing?.lastChecked ?? Date.now(),
       latestVersion: existing?.latestVersion ?? "",
       ...existing,
       ...patch,
     });
   });
+  return wrote;
 }
 
 export function readPinnedVersion(npmPackage: string = NPM_PACKAGE): string | null {
   return readPackageState(npmPackage)?.pinnedVersion ?? null;
 }
 
-export function writePinnedVersion(version: string, npmPackage: string = NPM_PACKAGE): void {
-  mergePackageState(npmPackage, { pinnedVersion: version });
+export function writePinnedVersion(version: string, npmPackage: string = NPM_PACKAGE): boolean {
+  return mergePackageState(npmPackage, { pinnedVersion: version });
 }
 
 export function clearPinnedVersion(npmPackage: string = NPM_PACKAGE): void {
