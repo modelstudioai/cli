@@ -96,6 +96,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vp test packages/commands/tests/memory-sync.test.ts packages/commands/tests/e2e/memory/memory-sync.e2e.test.ts
 
+      - name: Smoke test the installed Memory CLI on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pack = Join-Path $env:RUNNER_TEMP 'memory packages'
+          pnpm -r --filter-prod bailian-cli... run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm -r --filter-prod bailian-cli... pack --pack-destination "$pack"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --import tsx tools/smoke-memory-package.mjs "$pack"
+
       - name: Preview a UNC path in PowerShell
         if: runner.os == 'Windows'
         shell: pwsh

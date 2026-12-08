@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import spawn from "cross-spawn";
 import { randomUUID, createHash } from "node:crypto";
 import {
   existsSync,
@@ -74,31 +74,31 @@ const flush = () =>
   );
 function execute(args, env = environment) {
   const started = Date.now();
-  let result;
-  try {
-    const stdout = execFileSync(join(installDirectory, "node_modules/.bin/bl"), args, {
-      cwd: installDirectory,
-      env,
-      encoding: "utf8",
-      timeout: 210000,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    result = { status: 0, stdout };
-  } catch (error) {
-    result = {
-      status: error.status,
-      stdout: String(error.stdout ?? ""),
-      stderr: String(error.stderr ?? ""),
-      error: error.code,
-    };
-  }
+  const launcher = process.platform === "win32" ? "bl.cmd" : "bl";
+  const child = spawn.sync(join(installDirectory, "node_modules/.bin", launcher), args, {
+    cwd: installDirectory,
+    env,
+    encoding: "utf8",
+    timeout: 210000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const result = {
+    status: child.status,
+    stdout: child.stdout ?? "",
+    stderr: child.stderr ?? "",
+    error: child.error?.message,
+  };
   checks.push({ args, durationMs: Date.now() - started, ...result });
   flush();
   return result;
 }
 function cli(args, expected = 0, env = environment) {
   const result = execute(args, env);
-  assert.equal(result.status, expected, `${args.join(" ")}: ${result.stderr ?? result.stdout}`);
+  assert.equal(
+    result.status,
+    expected,
+    `${args.join(" ")}: ${result.error || result.stderr || result.stdout}`,
+  );
   return result.stdout;
 }
 function checkSyncPreview() {
@@ -128,8 +128,13 @@ function checkSyncPreview() {
     [{ user_id: userId, custom_content: "Prefer tea." }],
   );
 
+  const excluded = join(installDirectory, nested, "Node_Modules");
+  mkdirSync(excluded);
+  writeFileSync(join(excluded, "ignored.md"), "Dependency documentation.");
+
   const recursive = JSON.parse(cli([...args, "--dir", directory, "--extract"]));
   assert.equal(recursive.extract, true);
+  assert.deepEqual(recursive.skipped, [{ source: "topics/Node_Modules", reason: "excluded" }]);
   assert.deepEqual(recursive.summary, { planned_adds: 2, attempted_adds: 0 });
   assert.deepEqual(
     recursive.items.map((item) => item.source),
@@ -230,12 +235,14 @@ try {
     join(installDirectory, "package.json"),
     JSON.stringify({ private: true, name: "memory-package-smoke", version: "1.0.0" }),
   );
-  const installLog = execFileSync(
+  const install = spawn.sync(
     "npm",
     ["install", "--no-audit", "--no-fund", ...packages.map((pkg) => pkg.path)],
     { cwd: installDirectory, env: environment, encoding: "utf8", timeout: 180000 },
   );
-  writeFileSync(join(output, "install.log"), installLog);
+  if (install.error) throw install.error;
+  writeFileSync(join(output, "install.log"), install.stdout + install.stderr);
+  assert.equal(install.status, 0, install.stderr);
   for (const pkg of packages) {
     const installed = join(installDirectory, "node_modules", pkg.name);
     assert(realpathSync(installed).startsWith(installDirectory));

@@ -109,7 +109,9 @@ bl memory sync --dir ./memories --user-id demo --extract --dry-run
 | `--extract`                                      | 默认关闭。省略或传 `false` 时按段直存，每段最多 512 个 UTF-16 代码单元。传 `--extract` 或 `--extract true` 时，服务从每份文件或记录重新抽取记忆。       |
 | `--workspace-id`、`--library-id`、`--project-id` | 依次指定目标业务空间、记忆库和抽取规则，与 `memory add` 使用相同约定。                                                                                  |
 
-从客户端确认记忆文件的位置后，可在 macOS 终端和 Windows PowerShell 中使用上述命令。正式写入按段返回位置、状态及已收到的事件 ID。若提示结果待确认，请先用 `memory list` 核对该实体的节点，再决定是否重跑。
+目录扫描会跳过名为 `.git`、`node_modules` 和 `.bailian` 的子目录，匹配时忽略大小写。Windows PowerShell 5.1 用户新建记忆文件时可用 `Set-Content -Encoding utf8` 指定 UTF-8 编码，已有的 UTF-16 文件请先另存为 UTF-8。
+
+正式写入按段返回位置、状态及已收到的事件 ID。若提示结果待确认，请先用 `memory list` 核对该实体的节点，再决定是否重跑。
 
 ### bl memory search
 
@@ -487,7 +489,7 @@ bl memory library get --library-id "$LIBRARY_ID" --statistics --output json
 
 ### bl memory library update
 
-至少传入一个要修改的字段。省略描述会保留原值，显式传入空字符串可以清空描述。
+至少传入一个要修改的字段。省略描述会保留原值。在 PowerShell 中可传入 `--description=` 清空描述。
 
 **语法**
 

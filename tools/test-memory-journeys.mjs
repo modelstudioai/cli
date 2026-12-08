@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import spawn from "cross-spawn";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
@@ -43,8 +43,8 @@ for (const suite of suites) {
     continue;
   }
   const outputFile = join(reportDirectory, `${suite.layer}.json`);
-  const run = spawnSync(
-    process.platform === "win32" ? "pnpm.cmd" : "pnpm",
+  const run = spawn.sync(
+    "pnpm",
     [
       "exec",
       "vp",

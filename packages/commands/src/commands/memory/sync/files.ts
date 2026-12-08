@@ -62,7 +62,7 @@ export async function collectFiles(input: FileSource): Promise<Sources> {
     const info = await lstat(path);
     if (
       info.isSymbolicLink() ||
-      (input.directory && (excluded.has(name) || input.exclude?.includes(name)))
+      (input.directory && (excluded.has(name.toLowerCase()) || input.exclude?.includes(name)))
     ) {
       output.skipped.push({ source, reason: info.isSymbolicLink() ? "symlink" : "excluded" });
       return;

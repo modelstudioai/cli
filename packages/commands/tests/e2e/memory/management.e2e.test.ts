@@ -132,7 +132,7 @@ const cases: Case[] = [
   },
   {
     path: "library update",
-    args: [...scope, "--description", ""],
+    args: [...scope, "--description="],
     method: "PATCH",
     endpoint: "libraries/lib",
     body: { description: "" },

@@ -99,6 +99,7 @@ describe("file and request planning", () => {
       "other.pdf": "skip",
     }))
       await file(join(input, name), value);
+    await file(join(input, "legacy.txt"), Buffer.from("\uFEFF旧笔记", "utf16le"));
     await symlink(project, join(input, "loop"), process.platform === "win32" ? "junction" : "dir");
     const selected = await collectFiles({ path: input, directory: true });
     expect(selected.documents.map((doc) => doc.text)).toEqual([
@@ -123,8 +124,27 @@ describe("file and request planning", () => {
         "loop",
       ]),
     );
+    expect(selected.skipped).toContainEqual({
+      source: "legacy.txt",
+      reason: expect.stringContaining("UTF-8"),
+    });
+    await expect(collectFiles({ path: join(input, "legacy.txt") })).rejects.toThrow("UTF-8");
     await expect(collectFiles({ path: join(input, "bad.jsonl") })).rejects.toThrow("JSON");
     await expect(collectFiles({ path: join(input, "other.pdf") })).rejects.toThrow("Unsupported");
+  });
+  test("mixed-case excluded directories produce no Add requests", async () => {
+    const input = join(root, "archive");
+    const directories = [".GIT", "nested/Node_Modules", "nested/deeper/.BAILIAN"];
+    for (const directory of directories) await file(join(input, directory, "note.md"), "ignored");
+
+    const fixture = runFixture({ dir: input });
+    await fixture.run();
+
+    expect(fixture.requestJson).not.toHaveBeenCalled();
+    expect(fixture.result().summary).toEqual({ planned_adds: 0, attempted_adds: 0 });
+    expect(fixture.result().skipped).toEqual(
+      directories.map((source) => ({ source, reason: "excluded" })),
+    );
   });
   test("repeat explicit invocations resubmit the full plan and retain earlier successful receipts", async () => {
     const path = await file(
