@@ -125,6 +125,11 @@ test("a pin equal to the running version reports the update instead of installin
   expect(warning).toHaveBeenCalledWith(expect.objectContaining({ code: "UPDATE_AVAILABLE" }));
 });
 
+test("an update failure after the command does not fail the command", async () => {
+  updateMocks.performAutoUpdate.mockRejectedValue(new Error("EISDIR: state write"));
+  await expect(versionCheckStage(makeContext(), async () => {})).resolves.toBeUndefined();
+});
+
 test("a skipped auto-update still reports that an update is available", async () => {
   updateMocks.performAutoUpdate.mockResolvedValue("skipped");
   const context = makeContext();

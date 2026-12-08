@@ -425,40 +425,44 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
     ctx.identity.clientName,
   ).catch(() => {});
   await next();
-  await pending;
+  try {
+    await pending;
 
-  const isUpdateCommand = ctx.path.length === 1 && ctx.path[0] === "update";
-  const plan = getPendingUpdatePlan();
-  if (plan.action === "none" || isUpdateCommand) return;
-  const silentAllowed =
-    canSilentlyInstall(process.env, process.stdout.isTTY === true) &&
-    readPinnedVersion(ctx.identity.npmPackage) === null;
-  if (plan.action === "install" && silentAllowed) {
-    const result = await performAutoUpdate(
-      ctx.identity.version,
-      plan.version,
-      ctx.identity.npmPackage,
-      ctx.identity.clientName,
-      {
-        output: ctx.output,
-        binName: ctx.identity.binName,
-        ...(ctx.identity.commandInvocation ? { commandPrefix: formatCommand(ctx.identity) } : {}),
+    const isUpdateCommand = ctx.path.length === 1 && ctx.path[0] === "update";
+    const plan = getPendingUpdatePlan();
+    if (plan.action === "none" || isUpdateCommand) return;
+    const silentAllowed =
+      canSilentlyInstall(process.env, process.stdout.isTTY === true) &&
+      readPinnedVersion(ctx.identity.npmPackage) === null;
+    if (plan.action === "install" && silentAllowed) {
+      const result = await performAutoUpdate(
+        ctx.identity.version,
+        plan.version,
+        ctx.identity.npmPackage,
+        ctx.identity.clientName,
+        {
+          output: ctx.output,
+          binName: ctx.identity.binName,
+          ...(ctx.identity.commandInvocation ? { commandPrefix: formatCommand(ctx.identity) } : {}),
+        },
+      );
+      if (result !== "skipped") return;
+    }
+    ctx.output.warning({
+      code: "UPDATE_AVAILABLE",
+      message: {
+        "en-US": `Update available: ${ctx.identity.version} → ${plan.version}. Run ${formatCommand(ctx.identity, "update")} to upgrade.`,
+        "zh-CN": `发现新版本：${ctx.identity.version} → ${plan.version}。运行 ${formatCommand(ctx.identity, "update")} 升级。`,
       },
-    );
-    if (result !== "skipped") return;
+      details: {
+        current_version: ctx.identity.version,
+        latest_version: plan.version,
+        upgrade_command: `${formatCommand(ctx.identity, "update")}`,
+      },
+    });
+  } catch {
+    /* Update state and install failures stay inside the update. The command already finished. */
   }
-  ctx.output.warning({
-    code: "UPDATE_AVAILABLE",
-    message: {
-      "en-US": `Update available: ${ctx.identity.version} → ${plan.version}. Run ${formatCommand(ctx.identity, "update")} to upgrade.`,
-      "zh-CN": `发现新版本：${ctx.identity.version} → ${plan.version}。运行 ${formatCommand(ctx.identity, "update")} 升级。`,
-    },
-    details: {
-      current_version: ctx.identity.version,
-      latest_version: plan.version,
-      upgrade_command: `${formatCommand(ctx.identity, "update")}`,
-    },
-  });
 };
 
 /**

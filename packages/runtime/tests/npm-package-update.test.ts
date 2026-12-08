@@ -344,7 +344,7 @@ test("the install lock lives in the npm prefix and ignores the temp directory", 
   expect(installLockPath(prefixDir, "knowledge-studio-cli")).not.toBe(lockFile);
 });
 
-test("explicit update confirms the disk version before pinning the running version", async () => {
+test("explicit --to installs an older version and pins it", async () => {
   writePackage("3.1.0");
   writeEntry();
   writePinnedVersion("3.1.0");
@@ -364,9 +364,9 @@ test("explicit update confirms the disk version before pinning the running versi
       probes: ["2.0.0"],
     }),
   });
-  expect(mismatch).toMatchObject({ status: "skipped", reason: "ahead", version: "3.1.0" });
-  expect(readPinnedVersion()).toBe("3.1.0");
-  expect(installCalls(calls)).toHaveLength(0);
+  expect(mismatch).toMatchObject({ status: "updated", version: "2.0.0" });
+  expect(readPinnedVersion()).toBe("2.0.0");
+  expect(installCalls(calls)).toHaveLength(1);
 
   writePackage("2.0.0");
   const skippedCalls: SpawnRequest[] = [];
@@ -756,7 +756,7 @@ test("automatic update skips when the lock cannot be acquired", async () => {
   expect(installCalls(calls)).toHaveLength(0);
 });
 
-test("a stale upgrade does not replace a newer pinned install after the lock", async () => {
+test("automatic update keeps a newer install while explicit --to replaces it", async () => {
   writePackage("3.1.0");
   writeEntry();
   writePinnedVersion("3.1.0");
@@ -786,9 +786,9 @@ test("a stale upgrade does not replace a newer pinned install after the lock", a
     acquireLock: async () => openLock,
     run: scripted({ calls, installs: [{ status: 0, version: "3.0.0" }], probes: ["3.0.0"] }),
   });
-  expect(explicit).toMatchObject({ status: "skipped", reason: "ahead", version: "3.1.0" });
-  expect(installCalls(calls)).toHaveLength(0);
-  expect(readPinnedVersion()).toBe("3.1.0");
+  expect(explicit).toMatchObject({ status: "updated", version: "3.0.0" });
+  expect(installCalls(calls)).toHaveLength(1);
+  expect(readPinnedVersion()).toBeNull();
 });
 
 test("automatic update does not install when the running entry is outside npm", async () => {
@@ -882,7 +882,115 @@ test("a stalled unix entry is restored instead of accepted", async () => {
   ]);
 });
 
-test("a real flock admits one holder and reports the next automatic attempt as busy", async () => {
+test("windows npm lookup skips an extensionless script and launches npm.cmd", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const npmCmd = "C:\\Program Files\\nodejs\\npm.cmd";
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "win32",
+    acquireLock: async () => openLock,
+    run: (request) => {
+      calls.push(request);
+      if (request.command === "where.exe") {
+        return {
+          status: 0,
+          stdout: "C:\\Program Files\\nodejs\\npm\r\nC:\\Program Files\\nodejs\\npm.cmd\r\n",
+          stderr: "",
+        };
+      }
+      if (request.args[0] === "root") return { status: 0, stdout: `${rootDir}\n`, stderr: "" };
+      if (request.args[0] === "prefix") return { status: 0, stdout: `${prefixDir}\n`, stderr: "" };
+      if (request.args[0] === "install") {
+        writePackage("2.0.0");
+        writeEntry();
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      return { status: 0, stdout: "bl 2.0.0\n", stderr: "" };
+    },
+  });
+  expect(outcome.status).toBe("updated");
+  expect(calls.some((request) => request.command === npmCmd)).toBe(true);
+  expect(calls.some((request) => request.command === "C:\\Program Files\\nodejs\\npm")).toBe(false);
+});
+
+test("windows npm lookup does not launch an extensionless-only where.exe result", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "automatic",
+    platform: "win32",
+    acquireLock: async () => openLock,
+    run: (request) => {
+      calls.push(request);
+      if (request.command === "where.exe") {
+        return { status: 0, stdout: "C:\\nodejs\\npm\n", stderr: "" };
+      }
+      if (request.args[0] === "root") return { status: 0, stdout: `${rootDir}\n`, stderr: "" };
+      if (request.args[0] === "prefix") return { status: 0, stdout: `${prefixDir}\n`, stderr: "" };
+      return { status: 0, stdout: "", stderr: "" };
+    },
+  });
+  expect(calls.some((request) => request.command === "npm.cmd")).toBe(true);
+  expect(calls.some((request) => request.command === "C:\\nodejs\\npm")).toBe(false);
+});
+
+test("automatic update skips when the running entry cannot be resolved", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "automatic",
+    platform: "linux",
+    runningEntry: join(configDir, "missing-bl"),
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 0, version: "2.0.0" }], probes: ["2.0.0"] }),
+  });
+  expect(outcome).toMatchObject({ status: "skipped", reason: "different-install" });
+  expect(installCalls(calls)).toHaveLength(0);
+});
+
+test("automatic update does not run a second install after a failed probe", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "automatic",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls,
+      installs: [
+        { status: 0, version: "2.0.0" },
+        { status: 0, version: "1.0.0" },
+      ],
+      probes: [{ status: 1, stdout: "" }],
+    }),
+  });
+  expect(outcome).toMatchObject({ status: "failed", reason: "verify-failed" });
+  expect(installCalls(calls)).toHaveLength(1);
+  expect(installCalls(calls)[0]?.timeoutMs).toBe(45_000);
+});
+
+test("the install lock admits one holder and reports the next automatic attempt as busy", async () => {
   const lockFile = join(configDir, "install.lock");
   const first = await acquireInstallLock({ lockFile, mode: "automatic" });
   expect(first).not.toBe("unavailable");

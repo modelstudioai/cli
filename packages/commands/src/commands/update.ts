@@ -152,6 +152,33 @@ async function resolveLatest(method: InstallMethod, npmPackage: string): Promise
   return fetchLatestStableVersion(5000, npmPackage);
 }
 
+function npmFailureDetail(diagnostics: string | undefined): string {
+  if (!diagnostics) return "";
+  const lines = diagnostics
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const tail = lines.slice(-8).join("\n");
+  if (!tail) return "";
+  return tail.length > 500 ? tail.slice(tail.length - 500) : tail;
+}
+
+function manualHint(
+  manual: string,
+  diagnostics: string | undefined,
+): {
+  "en-US": string;
+  "zh-CN": string;
+} {
+  const detail = npmFailureDetail(diagnostics);
+  return {
+    "en-US": detail
+      ? `Please run manually:\n  ${manual}\n\n${detail}`
+      : `Please run manually:\n  ${manual}`,
+    "zh-CN": detail ? `请手动运行：\n  ${manual}\n\n${detail}` : `请手动运行：\n  ${manual}`,
+  };
+}
+
 function binaryReinstallHint(): string {
   if (process.platform === "win32") {
     return `  irm ${DEFAULT_INSTALL_PS1_URL} | iex\n`;
@@ -171,8 +198,9 @@ export default defineCommand({
       type: "string",
       valueHint: "<version>",
       description: {
-        "en-US": "Install this exact version instead of the latest",
-        "zh-CN": "安装指定版本，而不是最新版本",
+        "en-US":
+          "Install this exact version instead of the latest and pin it until the next update without --to",
+        "zh-CN": "安装指定版本而不是最新版本，并固定该版本，直到不带 --to 的下次更新",
       },
     },
   },
@@ -402,22 +430,13 @@ export default defineCommand({
       return;
     }
     if (outcome.status === "skipped" && outcome.reason === "ahead") {
-      ctx.output.result(
-        {
-          status: "up-to-date",
-          current_version: currentVersion,
-          ...(outcome.version ? { installed_version: outcome.version } : {}),
-          ...(targetVersion ? { target_version: targetVersion } : {}),
-          install_method: method,
-        },
-        {
-          text: ctx.localize({
-            "en-US": `The installed package is already ${outcome.version ?? "newer"}, which is ahead of ${targetVersion ?? "the resolved release"}. It was left unchanged.`,
-            "zh-CN": `已安装的版本是 ${outcome.version ?? "更新的版本"}，新于 ${targetVersion ?? "这次解析到的版本"}。没有改动。`,
-          }),
-        },
+      throw new BailianError(
+        ctx.localize({
+          "en-US": `The installed package is ${outcome.version ?? "newer"}, which is ahead of ${targetVersion}. It was left unchanged.`,
+          "zh-CN": `已安装的版本是 ${outcome.version ?? "更新的版本"}，新于 ${targetVersion}。没有改动。`,
+        }),
+        ExitCode.GENERAL,
       );
-      return;
     }
     const manualVersion =
       outcome.reason === "restore-failed" && outcome.version ? outcome.version : targetVersion;
@@ -486,9 +505,19 @@ export default defineCommand({
           "zh-CN": `更新没有保留下来。已恢复到 ${outcome.version ?? currentVersion}。`,
         }),
         ExitCode.GENERAL,
+        ctx.localize(manualHint(manual, outcome.diagnostics)),
+      );
+    }
+    if (outcome.status === "locked") {
+      throw new BailianError(
         ctx.localize({
-          "en-US": `Please run manually:\n  ${manual}`,
-          "zh-CN": `请手动运行：\n  ${manual}`,
+          "en-US": "Another update is already installing this package. Nothing was changed.",
+          "zh-CN": "已有一次更新正在安装这个包。没有改动。",
+        }),
+        ExitCode.GENERAL,
+        ctx.localize({
+          "en-US": `Wait for it to finish, then run ${formatCommand(identity, "update")} again.`,
+          "zh-CN": `请等它结束后再运行 ${formatCommand(identity, "update")}。`,
         }),
       );
     }
@@ -504,13 +533,10 @@ export default defineCommand({
                 "en-US": "Could not lock the npm install, so nothing was changed.",
                 "zh-CN": "没能锁住这次 npm 安装，因此没有改动。",
               }
-            : { "en-US": "Automatic update failed.", "zh-CN": "自动更新失败。" },
+            : { "en-US": "Update failed.", "zh-CN": "更新失败。" },
       ),
       ExitCode.GENERAL,
-      ctx.localize({
-        "en-US": `Please run manually:\n  ${manual}`,
-        "zh-CN": `请手动运行：\n  ${manual}`,
-      }),
+      ctx.localize(manualHint(manual, outcome.diagnostics)),
     );
   },
 });

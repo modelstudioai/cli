@@ -2037,7 +2037,7 @@ kscli update [--to <version>]
 | --output <text\|json> | string | —        | Output format: text, json                                                                                                               |
 | --quiet               | switch | —        | Suppress non-essential output                                                                                                           |
 | --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
-| --to <version>        | string | —        | Install this exact version instead of the latest                                                                                        |
+| --to <version>        | string | —        | Install this exact version instead of the latest and pin it until the next update without --to                                          |
 | --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
 | --version             | switch | —        | Print version                                                                                                                           |
 

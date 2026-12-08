@@ -1,6 +1,5 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 
 import { getConfigDir } from "bailian-cli-core";
@@ -14,7 +13,11 @@ import {
 
 const NPM_REGISTRY = "https://registry.npmjs.org";
 const NPM_TIMEOUT_MS = 180_000;
+/** Foreground commands should not sit on a long install or a second rollback install. */
+const AUTOMATIC_NPM_TIMEOUT_MS = 45_000;
 const ENTRY_TIMEOUT_MS = 20_000;
+const LOCK_WAIT_MS = 180_000;
+const LOCK_POLL_MS = 50;
 
 export interface SpawnRequest {
   command: string;
@@ -153,12 +156,25 @@ function firstLine(value: string): string {
   );
 }
 
+/**
+ * `where.exe npm` can list an extensionless shell script before `npm.cmd`.
+ * Only a Windows command or executable can be launched.
+ */
+function windowsNpmCandidate(output: string): string | null {
+  const lines = output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const command = lines.find((line) => /\.cmd$/i.test(line));
+  if (command) return command;
+  return lines.find((line) => /\.(?:exe|bat)$/i.test(line)) ?? null;
+}
+
 function resolveNpmExecutable(run: SpawnRunner, platform: NodeJS.Platform): string {
   if (platform === "win32") {
     const located = run({ command: "where.exe", args: ["npm"] });
-    const path = firstLine(located.stdout);
-    if (located.status === 0 && path) return path;
-    return "npm.cmd";
+    const path = located.status === 0 ? windowsNpmCandidate(located.stdout) : null;
+    return path ?? "npm.cmd";
   }
   const located = run({ command: "/usr/bin/which", args: ["npm"] });
   const path = firstLine(located.stdout);
@@ -229,17 +245,21 @@ function rememberBackup(npmPackage: string, version: string): void {
   }
 }
 
-function entryOutsideInstall(root: string, prefix: string | null, runningEntry: string): boolean {
+type EntryLocation = "inside" | "outside" | "unknown";
+
+/** Unknown means the entry could not be resolved. Automatic installs must not treat that as inside. */
+function locateEntry(root: string, prefix: string | null, runningEntry: string): EntryLocation {
   try {
     const entryReal = realpathSync(runningEntry);
     const bases = [root, prefix].filter((base): base is string => Boolean(base));
-    return !bases.some((base) => {
+    const inside = bases.some((base) => {
       const baseReal = realpathSync(base);
       const basePrefix = baseReal.endsWith(sep) ? baseReal : `${baseReal}${sep}`;
       return entryReal === baseReal || entryReal.startsWith(basePrefix);
     });
+    return inside ? "inside" : "outside";
   } catch {
-    return false;
+    return "unknown";
   }
 }
 
@@ -264,156 +284,84 @@ function runInstall(run: SpawnRunner, npmPath: string, spec: string): SpawnResul
   return run({
     command: npmPath,
     args: ["install", "-g", spec, `--registry=${NPM_REGISTRY}`],
-    timeoutMs: NPM_TIMEOUT_MS,
   });
 }
-
-const LOCK_SCRIPT = `
-use Fcntl qw(:flock);
-$| = 1;
-my $lock_path = $ARGV[0];
-my $parent_pid = $ARGV[1];
-my $attempt = $ARGV[2];
-open my $lock_handle, ">>", $lock_path or die "open";
-my $mode = LOCK_EX;
-$mode |= LOCK_NB if $attempt eq "try";
-unless (flock($lock_handle, $mode)) {
-  print "BUSY\\n";
-  exit 0;
-}
-my $inode = (stat($lock_handle))[1];
-print "LOCKED $inode\\n";
-while (kill(0, $parent_pid)) { sleep 1; }
-`;
 
 /** Lock file for one global install. The path depends only on that install directory and package. */
 export function installLockPath(installDirectory: string, npmPackage: string): string {
   return join(installDirectory, `.bailian-npm-update-${packageKey(npmPackage)}.lock`);
 }
 
-function releaseChild(child: ChildProcess): void {
-  if (child.exitCode === null && !child.killed) child.kill();
+function lockOwnerAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return spawnErrorCode(error) !== "ESRCH";
+  }
 }
 
+function readLockOwner(lockFile: string): number | null {
+  try {
+    const pid = Number(readFileSync(lockFile, "utf8").trim());
+    return Number.isInteger(pid) ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+function releaseLockFile(lockFile: string): void {
+  try {
+    if (readLockOwner(lockFile) !== process.pid) return;
+    rmSync(lockFile, { force: true });
+  } catch {
+    /* The next acquire treats a dead owner as abandoned. */
+  }
+}
+
+/** Exclusive create. A live owner's file stays; a dead owner's file can be replaced. */
+function tryCreateLock(lockFile: string): "acquired" | "busy" | "unavailable" {
+  try {
+    writeFileSync(lockFile, String(process.pid), { flag: "wx" });
+    return "acquired";
+  } catch (error) {
+    if (spawnErrorCode(error) !== "EEXIST") return "unavailable";
+  }
+  const owner = readLockOwner(lockFile);
+  if (owner !== null && lockOwnerAlive(owner)) return "busy";
+  try {
+    rmSync(lockFile, { force: true });
+    writeFileSync(lockFile, String(process.pid), { flag: "wx" });
+    return "acquired";
+  } catch (error) {
+    return spawnErrorCode(error) === "EEXIST" ? "busy" : "unavailable";
+  }
+}
+
+/**
+ * One Node process holds the install lock. No perl or PowerShell.
+ * Automatic attempts do not wait. Explicit attempts wait until the holder exits.
+ */
 export function acquireInstallLock(request: {
   lockFile: string;
   mode: "explicit" | "automatic";
 }): Promise<LockAcquireResult> {
-  if (process.platform === "win32") return acquireWindowsLock(request);
-  return acquirePerlLock(request);
-}
-
-function acquirePerlLock(request: {
-  lockFile: string;
-  mode: "explicit" | "automatic";
-}): Promise<LockAcquireResult> {
+  const deadline = Date.now() + (request.mode === "automatic" ? 0 : LOCK_WAIT_MS);
   return new Promise((resolve) => {
-    let settled = false;
-    const finish = (result: LockAcquireResult) => {
-      if (settled) return;
-      settled = true;
-      resolve(result);
+    const attempt = () => {
+      const result = tryCreateLock(request.lockFile);
+      if (result === "acquired") {
+        resolve({ release: () => releaseLockFile(request.lockFile) });
+        return;
+      }
+      if (request.mode === "automatic" || result === "unavailable" || Date.now() >= deadline) {
+        resolve(result === "busy" ? "busy" : "unavailable");
+        return;
+      }
+      setTimeout(attempt, LOCK_POLL_MS);
     };
-    const child = spawn(
-      "perl",
-      [
-        "-e",
-        LOCK_SCRIPT,
-        request.lockFile,
-        String(process.pid),
-        request.mode === "automatic" ? "try" : "wait",
-      ],
-      { stdio: ["ignore", "pipe", "pipe"] },
-    );
-    child.once("error", () => finish("unavailable"));
-    let buffer = "";
-    child.stdout?.on("data", (chunk: Buffer | string) => {
-      buffer += textOf(chunk);
-      const line = firstLine(buffer);
-      if (line === "BUSY") {
-        releaseChild(child);
-        finish("busy");
-        return;
-      }
-      if (!line.startsWith("LOCKED")) return;
-      const inodeText = line.split(/\s+/)[1] ?? "";
-      try {
-        const stats = lstatSync(request.lockFile);
-        if (inodeText && String(stats.ino) !== inodeText) {
-          releaseChild(child);
-          finish("unavailable");
-          return;
-        }
-      } catch {
-        releaseChild(child);
-        finish("unavailable");
-        return;
-      }
-      finish({ release: () => releaseChild(child) });
-    });
-    child.once("exit", () => finish("unavailable"));
-  });
-}
-
-function acquireWindowsLock(request: {
-  lockFile: string;
-  mode: "explicit" | "automatic";
-}): Promise<LockAcquireResult> {
-  const mutexName = `Local\\BailianNpmUpdate${createHash("sha256").update(request.lockFile).digest("hex").slice(0, 16)}`;
-  const script = [
-    "$mutex = New-Object System.Threading.Mutex($false, $env:BAILIAN_NPM_LOCK_NAME)",
-    "$acquired = $false",
-    "try {",
-    "  if ($env:BAILIAN_NPM_LOCK_MODE -eq 'try') {",
-    "    try { $acquired = $mutex.WaitOne(0) }",
-    "    catch [System.Threading.AbandonedMutexException] { $acquired = $true }",
-    "  } else {",
-    "    try { [void]$mutex.WaitOne() }",
-    "    catch [System.Threading.AbandonedMutexException] { }",
-    "    $acquired = $true",
-    "  }",
-    "} catch {",
-    "  Write-Output 'UNAVAILABLE'",
-    "  exit 1",
-    "}",
-    "if (-not $acquired) { Write-Output 'BUSY'; exit 0 }",
-    "Write-Output 'LOCKED 0'",
-    "try {",
-    "  while (Get-Process -Id ([int]$env:BAILIAN_NPM_LOCK_PARENT) -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 1 }",
-    "} finally {",
-    "  try { $mutex.ReleaseMutex() } catch { }",
-    "}",
-  ].join("\n");
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (result: LockAcquireResult) => {
-      if (settled) return;
-      settled = true;
-      resolve(result);
-    };
-    const child = spawn("powershell.exe", ["-NoProfile", "-Command", script], {
-      env: {
-        ...process.env,
-        BAILIAN_NPM_LOCK_NAME: mutexName,
-        BAILIAN_NPM_LOCK_MODE: request.mode === "automatic" ? "try" : "wait",
-        BAILIAN_NPM_LOCK_PARENT: String(process.pid),
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-    child.once("error", () => finish("unavailable"));
-    let buffer = "";
-    child.stdout?.on("data", (chunk: Buffer | string) => {
-      buffer += textOf(chunk);
-      const line = firstLine(buffer);
-      if (line === "BUSY") {
-        releaseChild(child);
-        finish("busy");
-        return;
-      }
-      if (line.startsWith("LOCKED")) finish({ release: () => releaseChild(child) });
-    });
-    child.once("exit", () => finish("unavailable"));
+    attempt();
   });
 }
 
@@ -471,7 +419,10 @@ export async function performNpmPackageUpdate(
   request: NpmPackageUpdateRequest,
 ): Promise<NpmPackageUpdateResult> {
   const platform = request.platform ?? process.platform;
-  const run = request.run ?? defaultSpawnRunner;
+  const commandTimeoutMs = request.mode === "automatic" ? AUTOMATIC_NPM_TIMEOUT_MS : NPM_TIMEOUT_MS;
+  const spawn = request.run ?? defaultSpawnRunner;
+  const run: SpawnRunner = (spawnRequest) =>
+    spawn({ ...spawnRequest, timeoutMs: spawnRequest.timeoutMs ?? commandTimeoutMs });
   const statPackage = request.statPackage ?? defaultStat;
   const acquireLock = request.acquireLock ?? acquireInstallLock;
   const resolved = resolveNpm(run, platform);
@@ -498,12 +449,14 @@ export async function performNpmPackageUpdate(
   try {
     const packageDir = resolved.root ? packageDirectory(resolved.root, request.npmPackage) : null;
     const previousVersion = packageDir ? readInstalledVersion(packageDir) : null;
-    const runningOutside = Boolean(
-      resolved.root &&
-      request.runningEntry &&
-      entryOutsideInstall(resolved.root, resolved.prefix, request.runningEntry),
-    );
-    if (request.mode === "automatic" && runningOutside) {
+    const entryLocation =
+      resolved.root && request.runningEntry
+        ? locateEntry(resolved.root, resolved.prefix, request.runningEntry)
+        : "inside";
+    if (
+      request.mode === "automatic" &&
+      (entryLocation === "outside" || entryLocation === "unknown")
+    ) {
       return {
         status: "skipped",
         reason: "different-install",
@@ -519,7 +472,7 @@ export async function performNpmPackageUpdate(
       previousVersion !== null &&
       request.targetVersion !== null &&
       compareVersion(previousVersion, request.targetVersion) > 0;
-    if (diskAhead) {
+    if (request.mode === "automatic" && diskAhead) {
       return {
         status: "skipped",
         reason: "ahead",
@@ -561,11 +514,7 @@ export async function performNpmPackageUpdate(
     const binDirectory = resolved.prefix ? globalBinDirectory(resolved.prefix, platform) : null;
     const executable = binDirectory ? entryPath(binDirectory, request.binName, platform) : null;
     const probe = executable ? probeEntry(run, executable) : probeNotStarted;
-    const currentEntryUnchanged = Boolean(
-      resolved.root &&
-      request.runningEntry &&
-      entryOutsideInstall(resolved.root, resolved.prefix, request.runningEntry),
-    );
+    const currentEntryUnchanged = entryLocation === "outside";
     const targetMatched =
       request.targetVersion === null
         ? Boolean(installedVersion)
@@ -589,6 +538,15 @@ export async function performNpmPackageUpdate(
         diagnostics,
         currentEntryUnchanged,
       });
+    }
+    if (request.mode === "automatic") {
+      return {
+        status: "failed",
+        reason: installed.status !== 0 ? "npm-failed" : "verify-failed",
+        version: installedVersion ?? previousVersion ?? undefined,
+        diagnostics,
+        currentEntryUnchanged,
+      };
     }
     const previousEntryHealthy =
       previousVersion !== null &&

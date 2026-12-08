@@ -1,6 +1,6 @@
 import { httpTransport } from "bailian-cli-core";
 import { createOutputReporter } from "../src/output/reporter.ts";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -36,6 +36,7 @@ vi.mock("child_process", async (importOriginal) => {
 
 import {
   canSilentlyInstall,
+  blockAutoInstall,
   checkForUpdate,
   getPendingUpdateNotification,
   getPendingUpdatePlan,
@@ -400,8 +401,9 @@ test("a scheduled npm auto-update reports success without syncing skills", async
 });
 
 test("a failed silent target is not installed again, and the manual notice remains", async () => {
+  mkdirSync(join(configDir, "update-state"), { recursive: true });
   writeFileSync(
-    join(configDir, "update-state.json"),
+    join(configDir, "update-state", "bailian-cli.json"),
     JSON.stringify({
       lastChecked: Date.now(),
       latestVersion: "2.0.0",
@@ -420,8 +422,9 @@ test("a failed silent target is not installed again, and the manual notice remai
 });
 
 test("cached newer versions install when the gap qualifies, and a newer local build is left alone", async () => {
+  mkdirSync(join(configDir, "update-state"), { recursive: true });
   writeFileSync(
-    join(configDir, "update-state.json"),
+    join(configDir, "update-state", "bailian-cli.json"),
     JSON.stringify({
       lastChecked: Date.now(),
       latestVersion: "2.8.0",
@@ -450,24 +453,36 @@ test("cached newer versions install when the gap qualifies, and a newer local bu
   }
 });
 
-test("an unmigrated state file is not another product's upgrade target", async () => {
-  writeFileSync(
-    join(configDir, "update-state.json"),
-    JSON.stringify({ lastChecked: Date.now(), latestVersion: "9.0.0" }),
-  );
+test("a state write failure does not escape the update check", async () => {
+  mkdirSync(join(configDir, "update-state", "bailian-cli.json"), { recursive: true });
+  expect(() => blockAutoInstall("2.0.0")).not.toThrow();
   const network = vi
     .spyOn(httpTransport, "fetch")
     .mockResolvedValue(new Response(JSON.stringify({ version: "1.2.0" }), { status: 200 }));
   try {
+    await expect(checkForUpdate("1.0.0")).resolves.toBeUndefined();
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("an unscoped legacy state file is not a version cache for any product", async () => {
+  writeFileSync(
+    join(configDir, "update-state.json"),
+    JSON.stringify({ lastChecked: Date.now(), latestVersion: "9.0.0", pinnedVersion: "1.0.0" }),
+  );
+  const network = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(
+      async () => new Response(JSON.stringify({ version: "1.2.0" }), { status: 200 }),
+    );
+  try {
     await checkForUpdate("1.0.0", "knowledge-studio-cli", "knowledge-studio-cli");
-    expect(network).toHaveBeenCalled();
     expect(getPendingUpdatePlan()).toEqual({ action: "notify", version: "1.2.0" });
     await checkForUpdate("1.0.0");
-    expect(getPendingUpdatePlan()).toEqual({
-      action: "install",
-      version: "9.0.0",
-      reason: "major",
-    });
+    expect(getPendingUpdatePlan()).toEqual({ action: "notify", version: "1.2.0" });
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(readPinnedVersion()).toBeNull();
   } finally {
     network.mockRestore();
   }
@@ -482,8 +497,9 @@ test("a package pin survives another package rewriting its own state", () => {
 });
 
 test("a pin equal to the installed version suppresses a silent install", async () => {
+  mkdirSync(join(configDir, "update-state"), { recursive: true });
   writeFileSync(
-    join(configDir, "update-state.json"),
+    join(configDir, "update-state", "bailian-cli.json"),
     JSON.stringify({
       lastChecked: Date.now(),
       latestVersion: "9.0.0",

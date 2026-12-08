@@ -166,14 +166,9 @@ interface PackageUpdateState {
   autoInstallBlockedTarget?: string;
 }
 
+/** Only a named `packages` entry is trusted. Top-level fields have no package name. */
 interface UpdateStateFile {
   packages?: Record<string, PackageUpdateState>;
-  /** Legacy single-package fields written by bailian-cli before per-package files. */
-  lastChecked?: number;
-  latestVersion?: string;
-  pinnedVersion?: string;
-  autoInstallBlockedUntil?: number;
-  autoInstallBlockedTarget?: string;
 }
 
 /** Interactive terminals only. Agents, scripts, CI, and pipes keep the installed version. */
@@ -199,21 +194,6 @@ function readLegacyFile(): UpdateStateFile | null {
   }
 }
 
-function legacyPackageState(file: UpdateStateFile): PackageUpdateState | null {
-  if (!file.latestVersion) return null;
-  return {
-    lastChecked: file.lastChecked ?? 0,
-    latestVersion: file.latestVersion,
-    ...(file.pinnedVersion ? { pinnedVersion: file.pinnedVersion } : {}),
-    ...(file.autoInstallBlockedUntil
-      ? {
-          autoInstallBlockedUntil: file.autoInstallBlockedUntil,
-          autoInstallBlockedTarget: file.autoInstallBlockedTarget,
-        }
-      : {}),
-  };
-}
-
 function readOwnFile(npmPackage: string): PackageUpdateState | null {
   try {
     const parsed = JSON.parse(
@@ -233,24 +213,27 @@ function readOwnFile(npmPackage: string): PackageUpdateState | null {
 }
 
 /**
- * Old `update-state.json` is not a shared cache. A `packages` entry belongs to
- * that package. Top-level fields belong to bailian-cli only when the file has
- * no package map. Anything else is treated as unknown and re-queried.
+ * Old `update-state.json` top-level fields have no package name. `bl` and
+ * `kscli` both wrote that file, so the version there is not a cache for either
+ * product and must be queried again. A `packages` entry belongs only to the
+ * package it names.
  */
 function readLegacyRecord(npmPackage: string): PackageUpdateState | null {
   const file = readLegacyFile();
-  if (!file) return null;
-  if (file.packages) {
-    const scoped = file.packages[npmPackage];
-    return scoped?.latestVersion ? scoped : null;
-  }
-  if (npmPackage === NPM_PACKAGE) return legacyPackageState(file);
-  return null;
+  if (!file?.packages) return null;
+  const scoped = file.packages[npmPackage];
+  return scoped?.latestVersion ? scoped : null;
 }
 
-function writeOwnFile(npmPackage: string, record: PackageUpdateState): void {
-  mkdirSync(STATE_DIR(), { recursive: true });
-  writeFileSync(packageStatePath(npmPackage), JSON.stringify(record));
+/** Best-effort. A failed state write must not fail the command that triggered it. */
+function writeOwnFile(npmPackage: string, record: PackageUpdateState): boolean {
+  try {
+    mkdirSync(STATE_DIR(), { recursive: true });
+    writeFileSync(packageStatePath(npmPackage), JSON.stringify(record));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function pause(milliseconds: number): void {
@@ -308,12 +291,7 @@ function adoptLegacy(npmPackage: string, record: PackageUpdateState): void {
       wrote = true;
       return;
     }
-    try {
-      writeOwnFile(npmPackage, record);
-      wrote = true;
-    } catch {
-      wrote = false;
-    }
+    wrote = writeOwnFile(npmPackage, record);
   });
   if (!wrote || npmPackage !== NPM_PACKAGE) return;
   const file = readLegacyFile();
@@ -524,6 +502,18 @@ function errorMessage(err: unknown): string {
   return String(err);
 }
 
+function diagnosticTail(value: string | undefined): string {
+  if (!value) return "";
+  const text = value
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .slice(-4)
+    .join(" ");
+  if (!text) return "";
+  return text.length > 240 ? text.slice(text.length - 240) : text;
+}
+
 type UpdateOutput = Pick<CommandOutput, "info" | "warning"> & Partial<Pick<CommandOutput, "debug">>;
 
 async function syncAgentSkillsAfterUpdate(output: UpdateOutput, invocation: string): Promise<void> {
@@ -630,11 +620,12 @@ export async function performAutoUpdate(
       }
       if (outcome.status !== "updated" || !outcome.version) {
         blockAutoInstall(latestVersion, npmPackage);
+        const detail = diagnosticTail(outcome.diagnostics);
         output.warning({
           code: "AUTO_UPDATE_FAILED",
           message: {
-            "en-US": `Auto-update did not switch versions${outcome.reason ? `: ${outcome.reason}` : ""}. Run manually: ${manual}`,
-            "zh-CN": `自动更新未切换版本${outcome.reason ? `：${outcome.reason}` : ""}。请手动运行：${manual}`,
+            "en-US": `Auto-update did not switch versions${outcome.reason ? `: ${outcome.reason}` : ""}${detail ? `. ${detail}` : ""}. Run manually: ${manual}`,
+            "zh-CN": `自动更新未切换版本${outcome.reason ? `：${outcome.reason}` : ""}${detail ? `。${detail}` : ""}。请手动运行：${manual}`,
           },
         });
         return "reported";
@@ -649,7 +640,11 @@ export async function performAutoUpdate(
     await syncAgentSkillsAfterUpdate(output, commandPrefix ?? "bl");
     return "updated";
   } catch (error) {
-    blockAutoInstall(latestVersion, npmPackage);
+    try {
+      blockAutoInstall(latestVersion, npmPackage);
+    } catch {
+      /* A state-file failure must not replace the update error. */
+    }
     const retry =
       method === "binary" && error instanceof BailianError && error.hint
         ? error.hint.replace(/^Re-run:\s*/i, "")

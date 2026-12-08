@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -10,6 +10,7 @@ const runtimeMocks = vi.hoisted(() => ({
       status: string;
       version?: string;
       reason?: string;
+      diagnostics?: string;
       currentEntryUnchanged?: boolean;
     }> => ({
       status: "updated",
@@ -290,6 +291,7 @@ test("npm failure stays non-zero and does not sync skills", async () => {
   runtimeMocks.performNpmPackageUpdate.mockResolvedValueOnce({
     status: "failed",
     reason: "npm-failed",
+    diagnostics: "npm ERR! code EACCES\nnpm ERR! path /usr/local/lib",
   });
   const context = withCommandOutput({
     identity,
@@ -297,7 +299,8 @@ test("npm failure stays non-zero and does not sync skills", async () => {
     settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
   });
   await expect(updateCommand.run(context as never)).rejects.toMatchObject({
-    message: expect.stringMatching(/Automatic update failed|自动更新失败/),
+    message: expect.stringMatching(/Update failed|更新失败/),
+    hint: expect.stringMatching(/EACCES/),
   });
   expect(childProcessMocks.spawnSync).not.toHaveBeenCalled();
   expect(savedPackageState().autoInstallBlockedTarget).toBe("1.15.0");
@@ -343,15 +346,18 @@ test("a busy explicit update fails without a silent block", async () => {
     settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
   });
   await expect(updateCommand.run(context as never)).rejects.toMatchObject({
-    message: expect.stringMatching(/Automatic update failed|自动更新失败/),
+    message: expect.stringMatching(/already installing|正在安装/),
+    hint: expect.stringMatching(/Wait for it to finish|请等它结束/),
   });
   expect(existsSync(join(configDir, "update-state.json"))).toBe(false);
+  expect(savedPackageState().autoInstallBlockedTarget).toBeUndefined();
 });
 
 test("an explicit update still installs a target that silent updates are skipping", async () => {
   process.env.BAILIAN_INSTALL_METHOD = "npm";
+  mkdirSync(join(configDir, "update-state"), { recursive: true });
   writeFileSync(
-    join(configDir, "update-state.json"),
+    join(configDir, "update-state", "bailian-cli.json"),
     JSON.stringify({
       lastChecked: Date.now(),
       latestVersion: "1.15.0",
