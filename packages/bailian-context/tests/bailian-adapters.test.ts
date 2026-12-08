@@ -14,6 +14,7 @@ class MockBailianTransport implements BailianTransport {
   readonly requests: BailianHttpRequest[] = [];
   readonly ossUploads: Array<{ url: string; bytes: number }> = [];
   private fileCounter = 0;
+  private resultPolls = 0;
 
   async requestJson<T>(req: BailianHttpRequest): Promise<T> {
     this.requests.push(req);
@@ -28,7 +29,7 @@ class MockBailianTransport implements BailianTransport {
             memory_type: "observation",
             score: 0.91,
             meta_data: {
-              scope: "dev",
+              scope: "default",
               summary: "Gateway timeout 30s",
               valid_from: "2026-12-01T00:00:00Z",
               valid_until: null,
@@ -41,7 +42,7 @@ class MockBailianTransport implements BailianTransport {
             memory_type: "observation",
             score: 0.95,
             meta_data: {
-              scope: "dev",
+              scope: "default",
               summary: "Old gateway timeout 10s",
               valid_from: "2026-11-01T00:00:00Z",
               valid_until: "2026-12-01T00:00:00Z",
@@ -54,7 +55,7 @@ class MockBailianTransport implements BailianTransport {
             memory_type: "skill",
             score: 0.88,
             meta_data: {
-              scope: "dev",
+              scope: "default",
               skill_name: "deploy-prod",
               skill_description: "Production deploy workflow",
               skill_tags: ["deploy"],
@@ -71,13 +72,27 @@ class MockBailianTransport implements BailianTransport {
           memory_node_id: "node_skill_1",
           content: "# Deploy Skill Full Body\n1. Check health\n2. Rollout canary",
           skill_name: "deploy-prod",
-          meta_data: { scope: "dev" },
+          skill_description: "Production deploy workflow",
+          skill_tags: ["deploy"],
+          meta_data: { scope: "default" },
         },
       } as T;
     }
 
     if (req.url.includes("/add-async")) {
       return { request_id: "req_add", event_id: "ev_123" } as T;
+    }
+
+    if (req.url.includes("/events/ev_123")) {
+      return {
+        events: [
+          {
+            event_id: "ev_123",
+            status: "COMPLETED",
+            result: [{ memory_node_id: "node_created_99" }],
+          },
+        ],
+      } as T;
     }
 
     if (
@@ -93,7 +108,7 @@ class MockBailianTransport implements BailianTransport {
                 5,
               ),
               score: 0.89,
-              metadata: { doc_id: "doc_arch_1", doc_name: "gateway-design.md", scope: "dev" },
+              metadata: { doc_id: "doc_arch_1", doc_name: "gateway-design.md" },
             },
           ],
         },
@@ -113,13 +128,34 @@ class MockBailianTransport implements BailianTransport {
       } as T;
     }
 
-    if (req.url.includes("addFile") || req.url.includes("/files")) {
+    if (req.url.includes("addFile") || req.url.endsWith("/file/add")) {
       return { data: { fileId: `file_doc_${this.fileCounter}` } } as T;
     }
 
-    if (req.url.includes("parsex") || req.url.includes("/parse/submit")) {
+    if (
+      req.url.includes("/index/job/create") ||
+      req.url.includes("submit_index_add_documents_job")
+    ) {
+      return { data: { id: `job_${this.fileCounter}` } } as T;
+    }
+
+    if (req.url.includes("/parse/submit")) {
       return {
-        output: { markdown: "# Parsed PDF Table\n| ColA | ColB |\n|---|---|\n| 1 | 2 |" },
+        data: { biz_id: "biz_parse_1", status: "processing" },
+      } as T;
+    }
+
+    if (req.url.includes("/parse/result")) {
+      this.resultPolls += 1;
+      if (this.resultPolls === 1) {
+        return { data: { biz_id: "biz_parse_1", status: "processing" } } as T;
+      }
+      return {
+        data: {
+          biz_id: "biz_parse_1",
+          status: "success",
+          markdown: "# Parsed PDF Table\n| ColA | ColB |\n|---|---|\n| 1 | 2 |",
+        },
       } as T;
     }
 
@@ -151,20 +187,18 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
     const cfg = bundle.engine.getConfig();
     cfg.bailian.enabled = true;
     cfg.bailian.workspaceId = "ws_test";
-    cfg.bailian.userId = "user_1";
+    cfg.bailian.memory.userId = "user_1";
+    cfg.bailian.memory.libraryId = "lib_1";
     cfg.bailian.knowledge.agentId = "agent_kb_1";
-    cfg.bailian.knowledge.categoryByScope.dev = "cat_dev";
+    cfg.bailian.knowledge.categoryId = "cat_1";
+    cfg.bailian.knowledge.indexId = "idx_1";
     bundle.engine.stateStore.saveConfig(cfg);
-    bundle.engine.setCloudProviders({
-      cloudMemory: bundle.bailianMemory,
-      cloudKnowledge: bundle.bailianKnowledge,
-    });
 
     const res = await bundle.engine.query({
       query: "gateway timeout deploy",
       mode: "hybrid",
       host: "claude-code",
-      scope: "dev",
+      scope: "default",
     });
 
     expect(res.tier).toBe("T2");
@@ -184,6 +218,29 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
     expect(expandedSkill?.found).toBe(true);
     expect(expandedSkill?.content).toContain("Deploy Skill");
 
+    // addMemory polls event and returns created memoryNodeId
+    const added = await bundle.bailianMemory.addMemory({
+      content: "New timeout rule",
+      summary: "New timeout rule",
+      scope: "default",
+      pollIntervalMs: 1,
+    });
+    expect(added?.memoryNodeId).toBe("node_created_99");
+
+    // softInvalidate on a skill node fetches and includes skill_name / skill_description / skill_tags
+    await bundle.bailianMemory.softInvalidate(
+      "node_skill_1",
+      "Deploy Skill",
+      "2026-12-08T12:00:00Z",
+      null,
+    );
+    const patchReq = transport.requests.find((r) => r.method === "PATCH");
+    expect(patchReq?.body).toMatchObject({
+      skill_name: "deploy-prod",
+      skill_description: "Production deploy workflow",
+      skill_tags: ["deploy"],
+    });
+
     // Private scope rejected for cloud memory upload
     await expect(
       bundle.bailianMemory.addMemory({
@@ -194,7 +251,7 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
     ).rejects.toThrow(/local-only/);
   });
 
-  it("syncs knowledge docs by content_hash: uploads once, skips unchanged, replaces on edit", async () => {
+  it("syncs knowledge docs by content_hash into indexId: uploads+indexes once, skips unchanged, deletes from index+datacenter on edit", async () => {
     const home = makeHome();
     const transport = new MockBailianTransport();
     const bundle = createRuntimeBundle({ home, transport });
@@ -202,7 +259,8 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
     const cfg = bundle.engine.getConfig();
     cfg.bailian.enabled = true;
     cfg.bailian.workspaceId = "ws_test";
-    cfg.bailian.knowledge.categoryByScope.dev = "cat_dev";
+    cfg.bailian.knowledge.categoryId = "cat_default";
+    cfg.bailian.knowledge.indexId = "idx_main";
     bundle.engine.stateStore.saveConfig(cfg);
 
     const docPath = join(home, "spec-v1.md");
@@ -211,41 +269,54 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
     // Dry-run first
     const dry = await bundle.bailianKnowledge.syncFile({
       filePath: docPath,
-      scope: "dev",
+      scope: "default",
       dryRun: true,
     });
     expect(dry.action).toBe("dry_run");
     expect(transport.ossUploads).toHaveLength(0);
 
-    // First real upload
-    const first = await bundle.bailianKnowledge.syncFile({ filePath: docPath, scope: "dev" });
+    // First real upload -> uploads to data center AND submits index import job!
+    const first = await bundle.bailianKnowledge.syncFile({ filePath: docPath, scope: "default" });
     expect(first.action).toBe("uploaded");
     expect(first.docId).toBe("file_doc_1");
+    expect(first.indexId).toBe("idx_main");
     expect(transport.ossUploads).toHaveLength(1);
+    expect(
+      transport.requests.some(
+        (r) =>
+          JSON.stringify(r.body).includes('"indexId":"idx_main"') &&
+          JSON.stringify(r.body).includes('"DATA_CENTER_FILE"'),
+      ),
+    ).toBe(true);
 
     // Unchanged -> skipped
-    const second = await bundle.bailianKnowledge.syncFile({ filePath: docPath, scope: "dev" });
+    const second = await bundle.bailianKnowledge.syncFile({ filePath: docPath, scope: "default" });
     expect(second.action).toBe("skipped_unchanged");
     expect(transport.ossUploads).toHaveLength(1);
 
-    // Edited -> deletes old docId then uploads replacement
+    // Edited -> deletes old docId from BOTH KB index and data center, then uploads + indexes replacement
     writeFileSync(docPath, "# Architecture Spec v2\nUpdated thresholds.", "utf-8");
-    const third = await bundle.bailianKnowledge.syncFile({ filePath: docPath, scope: "dev" });
+    const third = await bundle.bailianKnowledge.syncFile({ filePath: docPath, scope: "default" });
     expect(third.action).toBe("replaced");
     expect(third.previousDocId).toBe("file_doc_1");
     expect(third.docId).toBe("file_doc_2");
     expect(transport.ossUploads).toHaveLength(2);
     expect(
       transport.requests.some(
-        (r) => r.url.includes("delete") || JSON.stringify(r.body).includes("file_doc_1"),
+        (r) =>
+          JSON.stringify(r.body).includes('"index_id":"idx_main"') &&
+          JSON.stringify(r.body).includes('"doc_ids":["file_doc_1"]'),
       ),
     ).toBe(true);
   });
 
-  it("bypasses ParseX for plain text files and invokes ParseX only for binary formats", async () => {
+  it("bypasses ParseX for plain text and uses async 2-step submit+poll ParseX for binary attachments", async () => {
     const home = makeHome();
     const transport = new MockBailianTransport();
-    const parsex = new BailianParsexAdapter(transport);
+    const parsex = new BailianParsexAdapter(transport, {
+      getWorkspaceId: () => "ws_test",
+      uploadLocalForUrl: async () => "https://oss.example.com/temp/review.pdf",
+    });
 
     const mdFile = join(home, "notes.md");
     writeFileSync(mdFile, "# Plain Markdown", "utf-8");
@@ -255,8 +326,9 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
 
     const pdfFile = join(home, "review.pdf");
     writeFileSync(pdfFile, Buffer.from("%PDF-1.4 fake binary"));
-    const pdfRes = await parsex.parseToMarkdown(pdfFile);
+    const pdfRes = await parsex.parseToMarkdown(pdfFile, { pollIntervalMs: 1 });
     expect(pdfRes.usedParsex).toBe(true);
+    expect(pdfRes.bizId).toBe("biz_parse_1");
     expect(pdfRes.markdown).toContain("Parsed PDF Table");
 
     // Verify BailianMemoryAdapter skill export fallback
@@ -264,7 +336,7 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
     const cfg = bundle.engine.getConfig();
     cfg.bailian.enabled = true;
     cfg.bailian.workspaceId = "ws_test";
-    cfg.bailian.userId = "user_1";
+    cfg.bailian.memory.userId = "user_1";
     bundle.engine.stateStore.saveConfig(cfg);
     const memAdapter = new BailianMemoryAdapter({
       transport,

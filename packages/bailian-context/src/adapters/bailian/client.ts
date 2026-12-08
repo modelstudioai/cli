@@ -1,5 +1,6 @@
+import { existsSync, readFileSync } from "node:fs";
 import { getConfigPath, readConfigFile } from "bailian-cli-core";
-import { ContextError, type PctxConfig } from "../../shared/index.ts";
+import { ContextError, maskSecret, type PctxConfig } from "../../shared/index.ts";
 
 export interface BailianHttpRequest {
   url: string;
@@ -16,42 +17,111 @@ export interface BailianTransport {
   putRaw(url: string, data: Uint8Array, headers?: Record<string, string>): Promise<void>;
 }
 
+export type AuthValueSource = "pctx-config" | "env" | "bl-config" | "default" | "unset";
+
 export interface BailianResolvedAuth {
   apiKey?: string;
+  apiKeySource: AuthValueSource;
   workspaceId?: string;
+  workspaceIdSource: AuthValueSource;
   baseUrl: string;
+  baseUrlSource: AuthValueSource;
+  blActiveProfile?: string;
 }
 
-export function resolveBailianAuth(config: PctxConfig): BailianResolvedAuth {
-  let fileApiKey: string | undefined;
-  let fileWorkspaceId: string | undefined;
-  let fileBaseUrl: string | undefined;
-
+export function readBlActiveProfileDefaults(blConfigPath: string = getConfigPath()): {
+  apiKey?: string;
+  workspaceId?: string;
+  baseUrl?: string;
+  profileName?: string;
+} {
   try {
-    const cliCfg = readConfigFile(getConfigPath());
-    if (cliCfg && typeof cliCfg === "object") {
-      const rec = cliCfg as Record<string, unknown>;
-      if (typeof rec["api_key"] === "string") fileApiKey = rec["api_key"];
-      if (typeof rec["workspace_id"] === "string") fileWorkspaceId = rec["workspace_id"];
-      if (typeof rec["base_url"] === "string") fileBaseUrl = rec["base_url"];
-    }
+    if (!existsSync(blConfigPath)) return {};
+    const rawJson = JSON.parse(readFileSync(blConfigPath, "utf-8")) as Record<string, unknown>;
+    const rawActive = rawJson["active_config"];
+    const profileName =
+      typeof rawActive === "string" && rawActive.trim() && rawActive !== "default"
+        ? rawActive.trim()
+        : undefined;
+    // Pass profileName as 1st arg and blConfigPath as 2nd arg per bailian-cli-core contract!
+    const parsed = readConfigFile(profileName, blConfigPath, { tolerateInvalidOAuth: true });
+    return {
+      apiKey: typeof parsed.api_key === "string" ? parsed.api_key.trim() || undefined : undefined,
+      workspaceId:
+        typeof parsed.workspace_id === "string"
+          ? parsed.workspace_id.trim() || undefined
+          : undefined,
+      baseUrl:
+        typeof parsed.base_url === "string" ? parsed.base_url.trim() || undefined : undefined,
+      profileName: profileName ?? "default",
+    };
   } catch {
-    // ~/.bailian/config.json may not exist in local-only mode
+    return {};
   }
+}
 
-  const apiKey = process.env["DASHSCOPE_API_KEY"]?.trim() || fileApiKey;
-  const workspaceId =
-    config.bailian.workspaceId?.trim() ||
-    process.env["BAILIAN_WORKSPACE_ID"]?.trim() ||
-    fileWorkspaceId;
-  const baseUrl = (
-    config.bailian.llm.baseUrl?.trim() ||
-    process.env["DASHSCOPE_BASE_URL"]?.trim() ||
-    fileBaseUrl ||
-    "https://dashscope.aliyuncs.com"
-  ).replace(/\/+$/, "");
+/**
+ * Resolve Bailian credentials & connection defaults:
+ * Priority: 1. ~/.bailian-context/config.json -> 2. env -> 3. ~/.bailian/config.json (active profile)
+ * Completely independent from DSH (`~/.bailian/personal-memory/config.json`).
+ */
+export function resolveBailianAuth(config: PctxConfig, blConfigPath?: string): BailianResolvedAuth {
+  const bl = readBlActiveProfileDefaults(blConfigPath);
 
-  return { apiKey, workspaceId, baseUrl };
+  const pctxKey = config.bailian.apiKey?.trim() || undefined;
+  const envKey = process.env["DASHSCOPE_API_KEY"]?.trim() || undefined;
+  const apiKey = pctxKey ?? envKey ?? bl.apiKey;
+  const apiKeySource: AuthValueSource = pctxKey
+    ? "pctx-config"
+    : envKey
+      ? "env"
+      : bl.apiKey
+        ? "bl-config"
+        : "unset";
+
+  const pctxWs = config.bailian.workspaceId?.trim() || undefined;
+  const envWs = process.env["BAILIAN_WORKSPACE_ID"]?.trim() || undefined;
+  const workspaceId = pctxWs ?? envWs ?? bl.workspaceId;
+  const workspaceIdSource: AuthValueSource = pctxWs
+    ? "pctx-config"
+    : envWs
+      ? "env"
+      : bl.workspaceId
+        ? "bl-config"
+        : "unset";
+
+  const pctxBase = config.bailian.baseUrl?.trim() || undefined;
+  const envBase = process.env["DASHSCOPE_BASE_URL"]?.trim() || undefined;
+  const rawBase = pctxBase ?? envBase ?? bl.baseUrl ?? "https://dashscope.aliyuncs.com";
+  const baseUrlSource: AuthValueSource = pctxBase
+    ? "pctx-config"
+    : envBase
+      ? "env"
+      : bl.baseUrl
+        ? "bl-config"
+        : "default";
+
+  return {
+    apiKey,
+    apiKeySource,
+    workspaceId,
+    workspaceIdSource,
+    baseUrl: rawBase.replace(/\/+$/, ""),
+    baseUrlSource,
+    blActiveProfile: bl.profileName,
+  };
+}
+
+export function formatRedactedAuthSummary(auth: BailianResolvedAuth): Record<string, unknown> {
+  return {
+    apiKey: maskSecret(auth.apiKey) ?? null,
+    apiKeySource: auth.apiKeySource,
+    workspaceId: auth.workspaceId ?? null,
+    workspaceIdSource: auth.workspaceIdSource,
+    baseUrl: auth.baseUrl,
+    baseUrlSource: auth.baseUrlSource,
+    blActiveProfile: auth.blActiveProfile ?? null,
+  };
 }
 
 export class FetchBailianTransport implements BailianTransport {
@@ -72,7 +142,7 @@ export class FetchBailianTransport implements BailianTransport {
       if (!key) {
         throw new ContextError(
           "BAILIAN_ERROR",
-          "Missing DashScope API Key. Set DASHSCOPE_API_KEY or run `bl auth`.",
+          "Missing DashScope API Key. Run `pctx setup --api-key <key>` or set DASHSCOPE_API_KEY.",
           401,
         );
       }

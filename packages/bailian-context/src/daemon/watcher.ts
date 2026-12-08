@@ -5,6 +5,16 @@ export interface LocalWatcherHandle {
   close(): void;
 }
 
+const IGNORED_WATCH_PATH_RE =
+  /(^|\/)(cache(\/|$)|trace-.*\.jsonl$|stats\.json$|state\.json$|inbox\.json$|config\.json$|daemon\..*|\.[^/]+$)|\.tmp$/i;
+
+export function shouldIgnoreWatchedPath(rawName: string): boolean {
+  const normalized = rawName.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!normalized) return false;
+  if (IGNORED_WATCH_PATH_RE.test(normalized)) return true;
+  return !normalized.toLowerCase().endsWith(".md");
+}
+
 export function startLocalMarkdownWatcher(
   homeDir: string,
   onChange: () => void,
@@ -14,13 +24,13 @@ export function startLocalMarkdownWatcher(
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const schedule = (filename?: string | Buffer | null) => {
-    const name = filename ? String(filename).replace(/\\/g, "/") : "";
-    if (
-      name.startsWith("cache/") ||
-      name.endsWith(".tmp") ||
-      name === "daemon.pid" ||
-      name === "state.json"
-    ) {
+    const name =
+      typeof filename === "string"
+        ? filename
+        : Buffer.isBuffer(filename)
+          ? filename.toString("utf-8")
+          : "";
+    if (name && shouldIgnoreWatchedPath(name)) {
       return;
     }
     if (timer) clearTimeout(timer);

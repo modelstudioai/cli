@@ -26,7 +26,7 @@ Return ONLY valid JSON matching this schema:
       "name": "filename",
       "uri": "optional uri",
       "disposition": "ignore" | "temp_review" | "kb_candidate",
-      "scope": "dev" | "work",
+      "scope": "default",
       "reason": "short reason based on surrounding chat context"
     }
   ]
@@ -70,7 +70,7 @@ Return ONLY valid JSON:
       "title": "short title",
       "summary": "<= 60 char compact summary",
       "content": "clear markdown body",
-      "scope": "dev" | "work" | "private",
+      "scope": "default" | "private",
       "source": "daily/YYYY-MM-DD.md",
       "links": ["[[digest/wiki/...]]"]
     }

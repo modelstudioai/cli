@@ -1,6 +1,18 @@
 import { z } from "zod";
 
-export const ScopeSchema = z.enum(["dev", "work", "private"]);
+/**
+ * Simplified two-level visibility scope:
+ * - "default": normal personal & work/engineering context (eligible for cloud sync when enabled)
+ * - "private": strictly local-only private notes (never uploaded to cloud, hidden from restricted hosts)
+ * Legacy "dev" / "work" values in older markdown frontmatter normalize transparently to "default".
+ */
+export const ScopeSchema = z.preprocess(
+  (val) => {
+    if (val === "dev" || val === "work") return "default";
+    return val;
+  },
+  z.enum(["default", "private"]),
+);
 export type Scope = z.infer<typeof ScopeSchema>;
 
 export const DocumentKindSchema = z.enum(["personal", "procedure", "wiki", "skill", "daily"]);
@@ -15,10 +27,26 @@ export type TrustLevel = z.infer<typeof TrustLevelSchema>;
 export const PluginEntrySchema = z.object({
   enabled: z.boolean().default(false),
   source: z.string().min(1),
-  scope: ScopeSchema.default("work"),
+  scope: ScopeSchema.default("default"),
   config: z.record(z.string(), z.unknown()).default({}),
 });
 export type PluginEntryConfig = z.infer<typeof PluginEntrySchema>;
+
+export const BailianMemoryConfigSchema = z.object({
+  userId: z.string().optional(),
+  libraryId: z.string().optional(),
+  obsProjectId: z.string().optional(),
+  skillProjectId: z.string().optional(),
+  planVersion: z.enum(["pro", "lite"]).default("pro"),
+});
+export type BailianMemoryConfig = z.infer<typeof BailianMemoryConfigSchema>;
+
+export const BailianKnowledgeConfigSchema = z.object({
+  categoryId: z.string().optional(),
+  indexId: z.string().optional(),
+  agentId: z.string().optional(),
+});
+export type BailianKnowledgeConfig = z.infer<typeof BailianKnowledgeConfigSchema>;
 
 export const ConfigSchema = z.object({
   version: z.literal(1).default(1),
@@ -37,25 +65,25 @@ export const ConfigSchema = z.object({
     }),
   scopes: z
     .object({
-      default: ScopeSchema.default("dev"),
+      default: ScopeSchema.default("default"),
       profiles: z.record(z.string(), z.array(ScopeSchema).min(1)).default({
-        "claude-code": ["dev", "work"],
-        cursor: ["dev", "work"],
-        codex: ["dev", "work"],
-        desktop: ["dev", "work", "private"],
-        cli: ["dev", "work", "private"],
-        external: ["work"],
+        "claude-code": ["default"],
+        cursor: ["default"],
+        codex: ["default"],
+        desktop: ["default", "private"],
+        cli: ["default", "private"],
+        external: ["default"],
       }),
     })
     .default({
-      default: "dev",
+      default: "default",
       profiles: {
-        "claude-code": ["dev", "work"],
-        cursor: ["dev", "work"],
-        codex: ["dev", "work"],
-        desktop: ["dev", "work", "private"],
-        cli: ["dev", "work", "private"],
-        external: ["work"],
+        "claude-code": ["default"],
+        cursor: ["default"],
+        codex: ["default"],
+        desktop: ["default", "private"],
+        cli: ["default", "private"],
+        external: ["default"],
       },
     }),
   retrieval: z
@@ -89,34 +117,15 @@ export const ConfigSchema = z.object({
   bailian: z
     .object({
       enabled: z.boolean().default(false),
+      apiKey: z.string().optional(),
       workspaceId: z.string().optional(),
-      userId: z.string().optional(),
-      memoryLibraryId: z.string().optional(),
-      planVersion: z.enum(["pro", "lite"]).default("pro"),
-      scopeProjectIds: z
-        .object({
-          dev: z.array(z.string()).default([]),
-          work: z.array(z.string()).default([]),
-          private: z.array(z.string()).default([]),
-        })
-        .default({ dev: [], work: [], private: [] }),
-      knowledge: z
-        .object({
-          agentId: z.string().optional(),
-          categoryByScope: z
-            .object({
-              dev: z.string().default(""),
-              work: z.string().default(""),
-              private: z.string().default(""),
-            })
-            .default({ dev: "", work: "", private: "" }),
-        })
-        .default({ categoryByScope: { dev: "", work: "", private: "" } }),
+      baseUrl: z.string().optional(),
+      memory: BailianMemoryConfigSchema.default({ planVersion: "pro" }),
+      knowledge: BailianKnowledgeConfigSchema.default({}),
       llm: z
         .object({
           summaryModel: z.string().default("qwen-turbo"),
           dreamModel: z.string().default("qwen-plus"),
-          baseUrl: z.string().optional(),
         })
         .default({
           summaryModel: "qwen-turbo",
@@ -125,16 +134,15 @@ export const ConfigSchema = z.object({
     })
     .default({
       enabled: false,
-      planVersion: "pro",
-      scopeProjectIds: { dev: [], work: [], private: [] },
-      knowledge: { categoryByScope: { dev: "", work: "", private: "" } },
+      memory: { planVersion: "pro" },
+      knowledge: {},
       llm: { summaryModel: "qwen-turbo", dreamModel: "qwen-plus" },
     }),
   plugins: z.record(z.string(), PluginEntrySchema).default({
     "dingtalk-dws": {
       enabled: false,
       source: "builtin:dingtalk-dws",
-      scope: "work",
+      scope: "default",
       config: {
         profile: "default",
         subscriptions: ["at-me", "all-direct", "calendar", "todo", "minutes"],
@@ -153,7 +161,7 @@ export type PctxConfig = z.infer<typeof ConfigSchema>;
 export const FrontmatterSchema = z.object({
   id: z.string().optional(),
   title: z.string().optional(),
-  scope: ScopeSchema.default("dev"),
+  scope: ScopeSchema.default("default"),
   kind: DocumentKindSchema.optional(),
   summary: z.string().optional(),
   valid_from: z.string().optional(),
@@ -174,6 +182,7 @@ export type MemoryFrontmatter = z.infer<typeof FrontmatterSchema>;
 export const KbDocRecordSchema = z.object({
   docId: z.string(),
   fileId: z.string().optional(),
+  indexId: z.string().optional(),
   contentHash: z.string(),
   scope: ScopeSchema,
   categoryId: z.string(),
@@ -230,7 +239,7 @@ export const AttachmentTriageSchema = z.object({
   name: z.string(),
   uri: z.string().optional(),
   disposition: z.enum(["ignore", "temp_review", "kb_candidate"]),
-  scope: ScopeSchema.default("work"),
+  scope: ScopeSchema.default("default"),
   reason: z.string(),
 });
 export type AttachmentTriage = z.infer<typeof AttachmentTriageSchema>;
@@ -250,7 +259,7 @@ export const DreamOperationSchema = z.object({
   title: z.string(),
   summary: z.string(),
   content: z.string(),
-  scope: ScopeSchema.default("dev"),
+  scope: ScopeSchema.default("default"),
   source: z.string(),
   links: z.array(z.string()).default([]),
 });

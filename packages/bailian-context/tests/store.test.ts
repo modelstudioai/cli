@@ -44,7 +44,7 @@ describe("local store, BM25 index, wikilink graph & sidecar", () => {
       title: "发布排期 V1",
       summary: "原定周五发布百炼网关",
       content: "百炼网关原定周五发布，参见 [[digest/procedure/release-sop]]。",
-      scope: "work",
+      scope: "default",
       validFrom: "2026-12-01T00:00:00Z",
       validUntil: "2026-12-05T00:00:00Z",
       supersededBy: "release-v2",
@@ -58,7 +58,7 @@ describe("local store, BM25 index, wikilink graph & sidecar", () => {
       title: "发布排期 V2",
       summary: "改为周三发布百炼网关",
       content: "百炼网关发布日期改为周三，详见 [[digest/procedure/release-sop]]。",
-      scope: "work",
+      scope: "default",
       validFrom: "2026-12-05T00:00:00Z",
       fileName: "release-v2",
     });
@@ -69,7 +69,7 @@ describe("local store, BM25 index, wikilink graph & sidecar", () => {
       title: "Release SOP",
       summary: "发版前必须跑 vp check 和 smoke test",
       content: "Run vp check and smoke tests before release.",
-      scope: "dev",
+      scope: "default",
       fileName: "release-sop",
     });
 
@@ -77,22 +77,26 @@ describe("local store, BM25 index, wikilink graph & sidecar", () => {
     index.rebuild(md.listAllDocuments());
 
     // Default query hides superseded release-v1
-    const activeHits = index.search("百炼网关发布", { allowedScopes: ["work", "dev"] });
+    const activeHits = index.search("百炼网关发布", { allowedScopes: ["default"] });
     expect(activeHits.map((h) => h.doc.id)).toContain("release-v2");
     expect(activeHits.map((h) => h.doc.id)).not.toContain("release-v1");
 
     // Historical asOf query finds release-v1
     const pastHits = index.search("百炼网关发布", {
-      allowedScopes: ["work", "dev"],
+      allowedScopes: ["default"],
       asOf: "2026-12-03T12:00:00Z",
     });
     expect(pastHits.map((h) => h.doc.id)).toContain("release-v1");
     expect(pastHits.map((h) => h.doc.id)).not.toContain("release-v2");
 
     // Wikilink traversal
-    const graph = index.traverse("release-v2", ["work", "dev"], 1);
+    const graph = index.traverse("release-v2", ["default"], 1);
     expect(graph.root?.id).toBe("release-v2");
     expect(graph.neighbors.map((n) => n.id)).toContain("release-sop");
+
+    // Reject path traversal outside home
+    expect(() => md.writeRawRelative("../../evil.md", "nope")).toThrow(/escapes base directory/);
+    expect(() => md.resolveRelativePath("../../etc/passwd")).toThrow(/escapes base directory/);
   });
 
   it("upserts active signals idempotently and prunes old sidecar traces", () => {

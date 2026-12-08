@@ -1,15 +1,33 @@
+import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
-import { ContextError, type QueryMode, type Scope } from "../shared/index.ts";
-import { initPctxHome } from "../store/index.ts";
 import {
+  applySetupPatch,
+  inspectSetupStatus,
+  runCloudInit,
+  type CloudInitType,
+  type SetupPatch,
+} from "../adapters/bailian/index.ts";
+import {
+  computeHomeHash,
   probeDaemonHealth,
+  readPidFile,
   removePidFile,
   runMcpStdio,
   startDaemonServer,
   stopDaemonByPid,
   writePidFile,
 } from "../daemon/index.ts";
+import type {
+  CurateResponse,
+  DreamRunResult,
+  ExpandResultItem,
+  ForgetResult,
+  ProfileResponse,
+  QueryResponse,
+} from "../engine/index.ts";
 import { createRuntimeBundle, type RuntimeBundle } from "../runtime-bundle.ts";
+import { ContextError, type PctxInbox, type QueryMode, type Scope } from "../shared/index.ts";
+import { initPctxHome, type TraverseNode } from "../store/index.ts";
 import { renderLocalWebUi } from "../web-ui/index.ts";
 import { installConnector, type SupportedConnectorAgent } from "./connectors.ts";
 import pkg from "../../package.json" with { type: "json" };
@@ -104,6 +122,69 @@ function writeOut(data: unknown, asJson: boolean, humanText: string): void {
   }
 }
 
+interface DaemonClient {
+  url: string;
+  token?: string;
+  request<T>(method: "GET" | "POST", path: string, body?: Record<string, unknown>): Promise<T>;
+}
+
+async function resolveMatchingDaemon(
+  home: string,
+  defaultHost: string,
+  defaultPort: number,
+  timeoutMs = 300,
+): Promise<{ client?: DaemonClient; health?: Awaited<ReturnType<typeof probeDaemonHealth>> }> {
+  const pidInfo = readPidFile(home);
+  const host = pidInfo?.host ?? defaultHost;
+  const port = pidInfo?.port ?? defaultPort;
+  const url = `http://${host}:${port}`;
+  const health = await probeDaemonHealth(url, timeoutMs);
+  const expectedHash = computeHomeHash(home);
+
+  if (!health || (health.homeHash && health.homeHash !== expectedHash)) {
+    return {};
+  }
+
+  const token = pidInfo?.token;
+  const client: DaemonClient = {
+    url,
+    token,
+    async request<T>(
+      method: "GET" | "POST",
+      path: string,
+      body?: Record<string, unknown>,
+    ): Promise<T> {
+      const headers: Record<string, string> = {};
+      if (token) headers["x-pctx-token"] = token;
+      if (body !== undefined) headers["Content-Type"] = "application/json";
+
+      const resp =
+        method === "GET"
+          ? await fetch(`${url}${path}`, { method: "GET", headers })
+          : await fetch(`${url}${path}`, {
+              method: "POST",
+              headers,
+              body: body !== undefined ? JSON.stringify(body) : undefined,
+            });
+
+      const payload = (await resp.json().catch(() => ({}))) as {
+        error?: { code?: string; message?: string; details?: unknown };
+      };
+      if (!resp.ok) {
+        throw new ContextError(
+          "INVALID_INPUT",
+          payload.error?.message ?? `Daemon HTTP ${resp.status} on ${method} ${path}`,
+          resp.status,
+          payload.error?.details,
+        );
+      }
+      return payload as T;
+    },
+  };
+
+  return { client, health };
+}
+
 export interface CliRuntimeHooks {
   createBundle?: (home?: string) => RuntimeBundle;
   handleExtendedCommand?: (
@@ -117,21 +198,26 @@ const HELP_TEXT = `pctx v${pkg.version} — Bailian Personal Agent Context CLI (
 
 Usage:
   pctx init [--home <dir>] [--force] [--json]
+  pctx setup [--show] [--import-bl] [--api-key <k>] [--workspace-id <ws>] [--base-url <url>]
+             [--user-id <id>] [--library-id <id>] [--obs-project-id <id>] [--skill-project-id <id>]
+             [--category-id <id>] [--index-id <id>] [--agent-id <id>]
+             [--summary-model <m>] [--dream-model <m>] [--enable-cloud|--disable-cloud] [--json]
+  pctx cloud init [--type <all|memory|knowledge>] [--prefix <name>] [--dry-run] [--json]
   pctx serve [--home <dir>] [--port <n>] [--host <ip>]
   pctx stop [--home <dir>]
   pctx status [--home <dir>] [--quiet] [--json]
-  pctx profile [--scope <dev|work|private>] [--host <profile>] [--json]
-  pctx query <text> [--mode <memories|chunks|hybrid>] [--scope <scope>] [--top-k <n>] [--as-of <iso>] [--json]
-  pctx expand <id...> [--scope <scope>] [--json]
-  pctx traverse <path_or_id> [--depth <n>] [--json]
-  pctx skill use <id> [--json]
-  pctx curate <text> [--title <t>] [--kind <daily|personal|procedure|wiki|skill>] [--scope <scope>] [-f <file>] [--detach] [--json]
-  pctx dream [--dry-run] [--json]
-  pctx inbox <list|approve|reject> [id] [--json]
-  pctx kb sync <filePath> [--scope <dev|work>] [--category <id>] [--dry-run] [--json]
-  pctx forget <query> [--scope <scope>] [--apply] [--json]
+  pctx profile [--scope <default|private>] [--host <profile>] [--local] [--json]
+  pctx query <text> [--mode <memories|chunks|hybrid>] [--scope <default|private>] [--top-k <n>] [--as-of <iso>] [--local] [--json]
+  pctx expand <id...> [--scope <default|private>] [--local] [--json]
+  pctx traverse <path_or_id> [--depth <n>] [--local] [--json]
+  pctx skill use <id> [--local] [--json]
+  pctx curate <text> [--title <t>] [--kind <daily|personal|procedure|wiki|skill>] [--scope <default|private>] [-f <file>] [--detach] [--local] [--json]
+  pctx dream [--dry-run] [--local] [--json]
+  pctx inbox <list|approve|reject> [id] [--local] [--json]
+  pctx kb sync <filePath> [--scope <default>] [--category <id>] [--index-id <id>] [--dry-run] [--local] [--json]
+  pctx forget <query> [--scope <default|private>] [--apply] [--local] [--json]
   pctx plugin <list|enable|disable|add|remove|doctor> [args...] [--json]
-  pctx reindex [--json]
+  pctx reindex [--local] [--json]
   pctx mcp-stdio [--home <dir>]
   pctx connectors install <claude|cursor|codex|desktop> [--dir <path>] [--type <skill|mcp|all>] [--json]
 `;
@@ -141,6 +227,8 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
   const [command, ...restPos] = parsed.positionals;
   const asJson = boolFlag(parsed.flags, "json");
   const home = strFlag(parsed.flags, "home");
+  const forceLocal = boolFlag(parsed.flags, "local");
+  const blConfigPath = strFlag(parsed.flags, "bl-config");
 
   if (boolFlag(parsed.flags, "version") || boolFlag(parsed.flags, "v")) {
     process.stdout.write(`${pkg.version}\n`);
@@ -188,35 +276,117 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     return 0;
   }
 
-  const bundle = hooks.createBundle ? hooks.createBundle(home) : createRuntimeBundle({ home });
+  const bundle = hooks.createBundle
+    ? hooks.createBundle(home)
+    : createRuntimeBundle({ home, blConfigPath });
   const { engine, dream, governance, scheduler, pluginHost } = bundle;
   const cfg = engine.getConfig();
-  const daemonUrl = `http://${cfg.daemon.host}:${cfg.daemon.port}`;
+  const homeDir = engine.stateStore.paths.home;
+
+  if (command === "setup") {
+    const patch: SetupPatch = {
+      importBl: boolFlag(parsed.flags, "import-bl"),
+      apiKey: strFlag(parsed.flags, "api-key"),
+      workspaceId: strFlag(parsed.flags, "workspace-id"),
+      baseUrl: strFlag(parsed.flags, "base-url"),
+      userId: strFlag(parsed.flags, "user-id"),
+      libraryId: strFlag(parsed.flags, "library-id"),
+      obsProjectId: strFlag(parsed.flags, "obs-project-id"),
+      skillProjectId: strFlag(parsed.flags, "skill-project-id"),
+      categoryId: strFlag(parsed.flags, "category-id"),
+      indexId: strFlag(parsed.flags, "index-id"),
+      agentId: strFlag(parsed.flags, "agent-id"),
+      summaryModel: strFlag(parsed.flags, "summary-model"),
+      dreamModel: strFlag(parsed.flags, "dream-model"),
+      enableCloud: boolFlag(parsed.flags, "enable-cloud"),
+      disableCloud: boolFlag(parsed.flags, "disable-cloud"),
+    };
+    const hasMutation = Object.values(patch).some((v) => v !== undefined && v !== false);
+    const view =
+      boolFlag(parsed.flags, "show") || !hasMutation
+        ? inspectSetupStatus(engine.stateStore, blConfigPath)
+        : applySetupPatch(engine.stateStore, patch, blConfigPath);
+
+    writeOut(
+      view,
+      asJson,
+      `pctx Bailian Setup (${view.enabled ? "cloud enabled" : "local-only"}):\n` +
+        `  auth: apiKey=${view.auth.apiKey ?? "(unset)"} (${view.auth.apiKeySource}), workspaceId=${view.auth.workspaceId ?? "(unset)"} (${view.auth.workspaceIdSource})\n` +
+        `  memory: userId=${view.memory.userId ?? "(unset)"}, libraryId=${view.memory.libraryId ?? "(unset)"}, obsProjectId=${view.memory.obsProjectId ?? "(unset)"}, skillProjectId=${view.memory.skillProjectId ?? "(unset)"}\n` +
+        `  knowledge: categoryId=${view.knowledge.categoryId ?? "(unset)"}, indexId=${view.knowledge.indexId ?? "(unset)"}, agentId=${view.knowledge.agentId ?? "(unset)"}\n` +
+        `  llm: summary=${view.llm.summaryModel}, dream=${view.llm.dreamModel}`,
+    );
+    return 0;
+  }
+
+  if (command === "cloud") {
+    const [sub] = restPos;
+    if (sub !== "init") {
+      throw new ContextError(
+        "INVALID_INPUT",
+        "Usage: pctx cloud init [--type <all|memory|knowledge>] [--prefix <name>] [--dry-run] [--json]",
+        400,
+      );
+    }
+    const rawType = strFlag(parsed.flags, "type") ?? "all";
+    if (rawType !== "all" && rawType !== "memory" && rawType !== "knowledge") {
+      throw new ContextError(
+        "INVALID_INPUT",
+        `Invalid --type "${rawType}". Expected all | memory | knowledge.`,
+        400,
+      );
+    }
+    const res = await runCloudInit({
+      stateStore: engine.stateStore,
+      transport: bundle.transport,
+      knowledgeAdapter: bundle.bailianKnowledge,
+      type: rawType as CloudInitType,
+      prefix: strFlag(parsed.flags, "prefix"),
+      dryRun: boolFlag(parsed.flags, "dry-run"),
+      blConfigPath,
+    });
+    const lines = res.resources.map(
+      (r) => `  - ${r.resource}: ${r.id} [${r.action}]${r.name ? ` (${r.name})` : ""}`,
+    );
+    writeOut(
+      res,
+      asJson,
+      `pctx cloud init (${res.type}${res.dryRun ? ", dry-run" : ""}) in workspace ${res.workspaceId}:\n${lines.join("\n")}`,
+    );
+    return 0;
+  }
 
   if (command === "status") {
-    const health = await probeDaemonHealth(daemonUrl);
-    if (!health) {
+    const pidInfo = readPidFile(homeDir);
+    const fallbackUrl = `http://${pidInfo?.host ?? cfg.daemon.host}:${pidInfo?.port ?? cfg.daemon.port}`;
+    const { client, health } = await resolveMatchingDaemon(
+      homeDir,
+      cfg.daemon.host,
+      cfg.daemon.port,
+      800,
+    );
+    if (!health || !client) {
       if (!boolFlag(parsed.flags, "quiet")) {
         writeOut(
-          { running: false, url: daemonUrl },
+          { running: false, url: fallbackUrl },
           asJson,
-          `pctx daemon is not running (${daemonUrl})`,
+          `pctx daemon is not running (${fallbackUrl})`,
         );
       }
       return 1;
     }
     if (!boolFlag(parsed.flags, "quiet")) {
       writeOut(
-        { running: true, url: daemonUrl, ...health },
+        { running: true, url: client.url, ...health },
         asJson,
-        `pctx daemon running at ${daemonUrl} (pid=${health.pid}, docs=${health.docCount}, indexVersion=${health.indexVersion})`,
+        `pctx daemon running at ${client.url} (pid=${health.pid}, docs=${health.docCount}, indexVersion=${health.indexVersion})`,
       );
     }
     return 0;
   }
 
   if (command === "stop") {
-    const stopped = stopDaemonByPid(engine.stateStore.paths.home);
+    const stopped = stopDaemonByPid(homeDir);
     writeOut(
       { stopped },
       asJson,
@@ -229,6 +399,7 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     const host = strFlag(parsed.flags, "host") ?? cfg.daemon.host;
     const portStr = strFlag(parsed.flags, "port");
     const port = portStr ? Number(portStr) : cfg.daemon.port;
+    const authToken = randomBytes(24).toString("hex");
 
     if (cfg.dream.enabled) {
       scheduler.start(cfg.dream.cron, async () => {
@@ -244,6 +415,7 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       version: pkg.version,
       host,
       port,
+      authToken,
       extensions: {
         dream: (opts) => dream.run(opts),
         inboxList: async () => governance.listInbox(),
@@ -257,6 +429,7 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
             filePath: req.path,
             scope: req.scope,
             categoryId: req.categoryId,
+            indexId: req.indexId,
             dryRun: req.dryRun,
           });
         },
@@ -265,7 +438,19 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
         pluginsReload: () => pluginHost.reload(),
         pluginsToggle: (id, enabled) =>
           enabled ? pluginHost.enablePlugin(id) : pluginHost.disablePlugin(id),
-        renderWebUi: () => renderLocalWebUi(pkg.version),
+        setupStatus: async () => inspectSetupStatus(engine.stateStore, blConfigPath),
+        setupUpdate: async (patch) => applySetupPatch(engine.stateStore, patch, blConfigPath),
+        cloudInit: (req) =>
+          runCloudInit({
+            stateStore: engine.stateStore,
+            transport: bundle.transport,
+            knowledgeAdapter: bundle.bailianKnowledge,
+            type: req.type,
+            prefix: req.prefix,
+            dryRun: req.dryRun,
+            blConfigPath,
+          }),
+        renderWebUi: (tok) => renderLocalWebUi(pkg.version, tok),
         onStop: async () => {
           scheduler.stop();
           await pluginHost.stopAll();
@@ -273,13 +458,13 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       },
     });
 
-    writePidFile(engine.stateStore.paths.home, process.pid, running.port);
+    writePidFile(homeDir, process.pid, running.port, { host, token: authToken });
     process.stdout.write(`pctx daemon listening on ${running.url}\n`);
 
     await new Promise<void>((resolveStop) => {
       const shutdown = () => {
         void running.stop().finally(() => {
-          removePidFile(engine.stateStore.paths.home);
+          removePidFile(homeDir);
           resolveStop();
         });
       };
@@ -294,8 +479,15 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     return 0;
   }
 
+  // Prefer routing through the running Daemon for this exact home (preserves T0/expandCache & SequentialQueue!)
+  const { client: daemonClient } = forceLocal
+    ? { client: undefined }
+    : await resolveMatchingDaemon(homeDir, cfg.daemon.host, cfg.daemon.port, 300);
+
   if (command === "reindex") {
-    const res = engine.reindex();
+    const res = daemonClient
+      ? await daemonClient.request<{ count: number; version: number }>("POST", "/v1/reindex", {})
+      : engine.reindex();
     writeOut(res, asJson, `Reindexed ${res.count} local markdown files (version=${res.version}).`);
     return 0;
   }
@@ -303,7 +495,19 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
   if (command === "profile") {
     const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
     const hostProfile = strFlag(parsed.flags, "host");
-    const data = await engine.profile({ scope, host: hostProfile });
+    let data: ProfileResponse;
+    if (daemonClient) {
+      const qs = new URLSearchParams();
+      if (scope) qs.set("scope", scope);
+      if (hostProfile) qs.set("host", hostProfile);
+      const qStr = qs.toString();
+      data = await daemonClient.request<ProfileResponse>(
+        "GET",
+        `/v1/profile${qStr ? `?${qStr}` : ""}`,
+      );
+    } else {
+      data = await engine.profile({ scope, host: hostProfile });
+    }
     writeOut(
       data,
       asJson,
@@ -324,14 +528,23 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     const topK = topKRaw ? Number(topKRaw) : undefined;
     const asOf = strFlag(parsed.flags, "as-of");
 
-    const data = await engine.query({
-      query: queryText,
-      mode,
-      scope,
-      host: hostProfile,
-      topK,
-      asOf,
-    });
+    const data = daemonClient
+      ? await daemonClient.request<QueryResponse>("POST", "/v1/query", {
+          query: queryText,
+          mode,
+          scope,
+          host: hostProfile,
+          topK,
+          asOf,
+        })
+      : await engine.query({
+          query: queryText,
+          mode,
+          scope,
+          host: hostProfile,
+          topK,
+          asOf,
+        });
     const lines = data.items.map((item, idx) => {
       const body = item.content ?? item.preview ?? item.skill?.description ?? "";
       return `${idx + 1}. [${item.origin}/${item.kind}] ${item.title} (id=${item.id}, score=${item.score}${item.expandable ? ", expandable" : ""})\n   ${body}`;
@@ -352,7 +565,15 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     }
     const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
     const hostProfile = strFlag(parsed.flags, "host");
-    const items = await engine.expand(ids, { scope, host: hostProfile });
+    const items = daemonClient
+      ? (
+          await daemonClient.request<{ items: ExpandResultItem[] }>("POST", "/v1/expand", {
+            ids,
+            scope,
+            host: hostProfile,
+          })
+        ).items
+      : await engine.expand(ids, { scope, host: hostProfile });
     const text = items
       .map((it) =>
         it.found
@@ -372,7 +593,18 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     const depth = Number(strFlag(parsed.flags, "depth") ?? "1");
     const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
     const hostProfile = strFlag(parsed.flags, "host");
-    const data = engine.traverse(target, { scope, host: hostProfile, depth });
+    let data: { root?: TraverseNode; neighbors: TraverseNode[] };
+    if (daemonClient) {
+      const qs = new URLSearchParams({ path: target, depth: String(depth) });
+      if (scope) qs.set("scope", scope);
+      if (hostProfile) qs.set("host", hostProfile);
+      data = await daemonClient.request<{ root?: TraverseNode; neighbors: TraverseNode[] }>(
+        "GET",
+        `/v1/traverse?${qs.toString()}`,
+      );
+    } else {
+      data = engine.traverse(target, { scope, host: hostProfile, depth });
+    }
     writeOut(
       data,
       asJson,
@@ -391,7 +623,19 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     }
     const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
     const hostProfile = strFlag(parsed.flags, "host");
-    const item = await engine.skillUse(id, { scope, host: hostProfile });
+    let item: ExpandResultItem;
+    if (daemonClient) {
+      const qs = new URLSearchParams();
+      if (scope) qs.set("scope", scope);
+      if (hostProfile) qs.set("host", hostProfile);
+      const qStr = qs.toString();
+      item = await daemonClient.request<ExpandResultItem>(
+        "GET",
+        `/v1/skills/${encodeURIComponent(id)}${qStr ? `?${qStr}` : ""}`,
+      );
+    } else {
+      item = await engine.skillUse(id, { scope, host: hostProfile });
+    }
     writeOut(item, asJson, `# ${item.title}\n\n${item.content ?? ""}`);
     return 0;
   }
@@ -412,27 +656,32 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       | undefined;
     const detach = boolFlag(parsed.flags, "detach");
 
-    if (detach) {
-      const health = await probeDaemonHealth(daemonUrl, 300);
-      if (health) {
-        const resp = await fetch(`${daemonUrl}/v1/curate`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text,
-            files,
-            tags,
-            scope,
-            host: hostProfile,
-            title,
-            kind,
-            detach: true,
-          }),
-        });
-        const data = await resp.json();
+    if (daemonClient) {
+      const data = await daemonClient.request<CurateResponse | { accepted: boolean }>(
+        "POST",
+        "/v1/curate",
+        {
+          text,
+          files,
+          tags,
+          scope,
+          host: hostProfile,
+          title,
+          kind,
+          detach,
+        },
+      );
+      if (detach) {
         writeOut(data, asJson, "Queued curate asynchronously via pctx daemon.");
         return 0;
       }
+      const syncRes = data as CurateResponse;
+      writeOut(
+        syncRes,
+        asJson,
+        `Curated ${syncRes.kind} entry (${syncRes.id}) -> ${syncRes.relPath}`,
+      );
+      return 0;
     }
 
     const res = await engine.curate({
@@ -449,7 +698,10 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
   }
 
   if (command === "dream") {
-    const res = await dream.run({ dryRun: boolFlag(parsed.flags, "dry-run") });
+    const dryRun = boolFlag(parsed.flags, "dry-run");
+    const res = daemonClient
+      ? await daemonClient.request<DreamRunResult>("POST", "/v1/dream", { dryRun })
+      : await dream.run({ dryRun });
     writeOut(
       res,
       asJson,
@@ -461,7 +713,9 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
   if (command === "inbox") {
     const [sub = "list", id] = restPos;
     if (sub === "list") {
-      const inbox = governance.listInbox();
+      const inbox = daemonClient
+        ? await daemonClient.request<PctxInbox>("GET", "/v1/inbox")
+        : governance.listInbox();
       const pending = inbox.items.filter((i) => i.status === "pending");
       writeOut(
         inbox,
@@ -475,12 +729,24 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       return 0;
     }
     if (sub === "approve" && id) {
-      const res = await governance.approveInboxItem(id);
+      const res = daemonClient
+        ? await daemonClient.request<{ item: { title: string }; applied: unknown }>(
+            "POST",
+            `/v1/inbox/${encodeURIComponent(id)}/approve`,
+            {},
+          )
+        : await governance.approveInboxItem(id);
       writeOut(res, asJson, `Approved inbox item ${id} (${res.item.title}).`);
       return 0;
     }
     if (sub === "reject" && id) {
-      const res = await governance.rejectInboxItem(id);
+      const res = daemonClient
+        ? await daemonClient.request<{ title: string }>(
+            "POST",
+            `/v1/inbox/${encodeURIComponent(id)}/reject`,
+            {},
+          )
+        : await governance.rejectInboxItem(id);
       writeOut(res, asJson, `Rejected inbox item ${id} (${res.title}).`);
       return 0;
     }
@@ -492,16 +758,36 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     if (sub !== "sync" || !filePath) {
       throw new ContextError(
         "INVALID_INPUT",
-        "Usage: pctx kb sync <filePath> [--scope <dev|work>] [--category <id>] [--dry-run]",
+        "Usage: pctx kb sync <filePath> [--scope <default>] [--category <id>] [--index-id <id>] [--dry-run]",
         400,
       );
     }
-    const res = await governance.syncKnowledge({
-      filePath,
-      scope: strFlag(parsed.flags, "scope") as Scope | undefined,
-      categoryId: strFlag(parsed.flags, "category"),
-      dryRun: boolFlag(parsed.flags, "dry-run"),
-    });
+    const resolvedFile = resolve(filePath);
+    const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
+    const categoryId = strFlag(parsed.flags, "category");
+    const indexId = strFlag(parsed.flags, "index-id");
+    const dryRun = boolFlag(parsed.flags, "dry-run");
+
+    const res = daemonClient
+      ? await daemonClient.request<{
+          action: string;
+          filePath: string;
+          contentHash: string;
+          docId?: string;
+        }>("POST", "/v1/kb/sync", {
+          path: resolvedFile,
+          scope,
+          categoryId,
+          indexId,
+          dryRun,
+        })
+      : await governance.syncKnowledge({
+          filePath: resolvedFile,
+          scope,
+          categoryId,
+          indexId,
+          dryRun,
+        });
     writeOut(
       res,
       asJson,
@@ -513,12 +799,19 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
   if (command === "forget") {
     const queryText = restPos.join(" ").trim();
     const dryRun = !boolFlag(parsed.flags, "apply");
-    const res = await governance.forgetSemantic({
-      query: queryText,
-      scope: strFlag(parsed.flags, "scope") as Scope | undefined,
-      host: strFlag(parsed.flags, "host"),
-      dryRun,
-    });
+    const scope = strFlag(parsed.flags, "scope") as Scope | undefined;
+    const res = daemonClient
+      ? await daemonClient.request<ForgetResult>("POST", "/v1/forget", {
+          query: queryText,
+          scope,
+          dryRun,
+        })
+      : await governance.forgetSemantic({
+          query: queryText,
+          scope,
+          host: strFlag(parsed.flags, "host"),
+          dryRun,
+        });
     writeOut(
       res,
       asJson,
@@ -533,7 +826,14 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
   if (command === "plugin") {
     const [sub = "list", id, source] = restPos;
     if (sub === "list") {
-      const list = pluginHost.listPlugins();
+      const list = daemonClient
+        ? (
+            await daemonClient.request<{ plugins: ReturnType<typeof pluginHost.listPlugins> }>(
+              "GET",
+              "/v1/plugins",
+            )
+          ).plugins
+        : pluginHost.listPlugins();
       writeOut(
         { plugins: list },
         asJson,
@@ -560,25 +860,26 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       const summary = await pluginHost.enablePlugin(id, {
         skipDoctor: boolFlag(parsed.flags, "skip-doctor"),
       });
-      await fetch(`${daemonUrl}/v1/plugins/reload`, { method: "POST" }).catch(() => undefined);
+      await daemonClient?.request("POST", "/v1/plugins/reload", {}).catch(() => undefined);
       writeOut(summary, asJson, `Enabled plugin "${id}" (status=${summary.status}).`);
       return 0;
     }
     if (sub === "disable" && id) {
       const summary = await pluginHost.disablePlugin(id);
-      await fetch(`${daemonUrl}/v1/plugins/reload`, { method: "POST" }).catch(() => undefined);
+      await daemonClient?.request("POST", "/v1/plugins/reload", {}).catch(() => undefined);
       writeOut(summary, asJson, `Disabled plugin "${id}".`);
       return 0;
     }
     if (sub === "add" && id && source) {
-      const scope = (strFlag(parsed.flags, "scope") ?? "work") as Scope;
+      const scope = (strFlag(parsed.flags, "scope") ?? "default") as Scope;
       const entry = pluginHost.addExternalPlugin(id, source, scope);
+      await daemonClient?.request("POST", "/v1/plugins/reload", {}).catch(() => undefined);
       writeOut(entry, asJson, `Registered external plugin "${id}" (${source}, scope=${scope}).`);
       return 0;
     }
     if (sub === "remove" && id) {
       await pluginHost.removePlugin(id);
-      await fetch(`${daemonUrl}/v1/plugins/reload`, { method: "POST" }).catch(() => undefined);
+      await daemonClient?.request("POST", "/v1/plugins/reload", {}).catch(() => undefined);
       writeOut({ removed: id }, asJson, `Removed plugin "${id}".`);
       return 0;
     }

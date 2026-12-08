@@ -49,8 +49,8 @@ flowchart TB
     end
 
     subgraph L2["L2 · 常驻守护进程与协议网关 (Daemon BFF — serve)"]
-        GW["HTTP + MCP 统一网关\n127.0.0.1 单例常驻"]
-        SCOPE["Scope 权限隔离中间件\ndev / work / private 硬边界"]
+        GW["HTTP + MCP 统一网关\n127.0.0.1 单例常驻 + 本地 Token/CSRF 防护"]
+        SCOPE["Scope 权限隔离中间件\ndefault / private 硬边界"]
         BFF["BFF 渐进裁剪 & 内存缓存\nSkill/长切片暂存 TTL 10m"]
     end
 
@@ -195,13 +195,14 @@ packages/bailian-context/           # 独立产品包，workspace:* 依赖 baili
 ```yaml
 ---
 id: "mem_20261208_01"
-scope: "dev" # dev | work | private
+scope: "default" # default (常规可同步域) | private (严格本地私密域，历史 dev/work 自动兼容归一为 default)
 summary: "Memory 删除接口强制校验项目白名单" # <= 30 字紧凑预览，供 BFF 渐进披露
 valid_from: "2026-12-08T14:00:00+08:00" # 现实生效时间（会议/消息发生时间）
 valid_until: null # 被新结论推翻时填失效时间（不物理删除）
 superseded_by: null # 指向替代它的新条目 ID
 ingested_at: "2026-12-08T23:05:12+08:00" # 系统写入时间
 source: "dingtalk://minutes/min_88412" # 不可变证据指针（带插件协议前缀或本地路径）
+cloud_node_id: "node_99123" # 云端百炼 Memory 节点 ID（用于后续软失效同步）
 links: ["[[digest/wiki/bailian-cli]]"] # 关联主题双链
 ---
 ```
@@ -497,19 +498,21 @@ stateDiagram-v2
 
 ## 8. 核心接口契约（CLI / HTTP / MCP）
 
-| 能力           | CLI 命令（`pctx ...`）                                   | HTTP 端点（Daemon BFF）  | MCP Tool（无 Shell 宿主） | 核心参数与说明                                             |
-| :------------- | :------------------------------------------------------- | :----------------------- | :------------------------ | :--------------------------------------------------------- |
-| **初始化**     | `init`                                                   | —                        | —                         | 创建 `~/.bailian-context/` 目录、默认配置与 `.gitignore`   |
-| **冷启动预热** | `profile [--scope]`                                      | `GET /v1/profile`        | `context_bootstrap`       | 返回 L0 画像 + L1 态势 + 关注焦点 + 极薄目录（先补齐脏群） |
-| **渐进检索**   | `query "<q>" [--mode] [--as-of]`                         | `POST /v1/query`         | `context_recall`          | `mode`: `memories \| chunks \| hybrid`；`asOf`: 时间点回溯 |
-| **精准展开**   | `expand <id...>` / `traverse <path>`                     | `POST /v1/expand`        | `context_expand`          | 优先命中 BFF 10m 内存缓存；支持双链与插件 `resolvePointer` |
-| **加载 Skill** | `skill use <id>`                                         | `GET /v1/skills/:id`     | `context_skill_use`       | 整篇加载 Skill 正文（绝不切片）                            |
-| **沉淀写入**   | `curate "<text>" [-f file] [--detach]`                   | `POST /v1/curate`        | `context_curate`          | 支持 `--detach` 异步脱钩入队与源码路径绑定                 |
-| **知识库同步** | `kb sync [path]`                                         | `POST /v1/kb/sync`       | —                         | 按 `content_hash` 覆盖更新长文档至百炼知识库               |
-| **语义软清理** | `forget "<desc>" [--dry-run]`                            | `POST /v1/forget`        | —                         | 先预览命中的本地 MD 与百炼 Memory ID，确认后批量软失效     |
-| **审批管理**   | `inbox list / approve <id> / reject <id>`                | `GET/POST /v1/inbox`     | —                         | 审批 `profile/skills` 变更与群内 `kb_candidate` 入库       |
-| **插件热插拔** | `plugin list / enable / disable / add / remove / doctor` | `GET/POST /v1/plugins/*` | —                         | 管理内置与第三方 Source Plugin 及热重载                    |
-| **宿主接入**   | `connectors install <agent>`                             | —                        | —                         | 一键注入 Claude Code / Cursor / Codex / Desktop 对应连接器 |
+| 能力           | CLI 命令（`pctx ...`）                                   | HTTP 端点（Daemon BFF）  | MCP Tool（无 Shell 宿主） | 核心参数与说明                                                                                 |
+| :------------- | :------------------------------------------------------- | :----------------------- | :------------------------ | :--------------------------------------------------------------------------------------------- |
+| **初始化**     | `init`                                                   | —                        | —                         | 创建 `~/.bailian-context/` 目录、默认配置与 `.gitignore`                                       |
+| **鉴权与配置** | `setup [--show] [--import-bl] [--api-key ...]`           | `GET/POST /v1/setup`     | —                         | 3 级鉴权回退（`pctx config` > `env` > `bl config`），支持手动覆盖各资源 ID（密钥自动 `0o600`） |
+| **云端初始化** | `cloud init [--type all\|memory\|knowledge] [--dry-run]` | `POST /v1/cloud/init`    | —                         | 幂等发现或自动创建云端记忆库套件与知识库+检索服务套件，不绑定 DSH                              |
+| **冷启动预热** | `profile [--scope]`                                      | `GET /v1/profile`        | `context_bootstrap`       | 返回 L0 画像 + L1 态势 + 关注焦点 + 极薄目录（先补齐脏群）                                     |
+| **渐进检索**   | `query "<q>" [--mode] [--as-of]`                         | `POST /v1/query`         | `context_recall`          | `mode`: `memories \| chunks \| hybrid`；`asOf`: 时间点回溯                                     |
+| **精准展开**   | `expand <id...>` / `traverse <path>`                     | `POST /v1/expand`        | `context_expand`          | 优先命中 BFF 10m 内存缓存；支持双链与插件 `resolvePointer`                                     |
+| **加载 Skill** | `skill use <id>`                                         | `GET /v1/skills/:id`     | `context_skill_use`       | 整篇加载 Skill 正文（绝不切片）                                                                |
+| **沉淀写入**   | `curate "<text>" [-f file] [--detach]`                   | `POST /v1/curate`        | `context_curate`          | 支持 `--detach` 异步脱钩入队与源码路径绑定                                                     |
+| **知识库同步** | `kb sync [path]`                                         | `POST /v1/kb/sync`       | —                         | 按 `content_hash` 覆盖更新长文档至百炼知识库                                                   |
+| **语义软清理** | `forget "<desc>" [--dry-run]`                            | `POST /v1/forget`        | —                         | 先预览命中的本地 MD 与百炼 Memory ID，确认后批量软失效                                         |
+| **审批管理**   | `inbox list / approve <id> / reject <id>`                | `GET/POST /v1/inbox`     | —                         | 审批 `profile/skills` 变更与群内 `kb_candidate` 入库                                           |
+| **插件热插拔** | `plugin list / enable / disable / add / remove / doctor` | `GET/POST /v1/plugins/*` | —                         | 管理内置与第三方 Source Plugin 及热重载                                                        |
+| **宿主接入**   | `connectors install <agent>`                             | —                        | —                         | 一键注入 Claude Code / Cursor / Codex / Desktop 对应连接器                                     |
 
 ---
 
@@ -550,9 +553,8 @@ stateDiagram-v2
 
 ---
 
-## 11. 评审待决项（Open Questions）
+## 11. 已决议设计收敛项（Resolved Decisions）
 
-1. **摘要与蒸馏默认模型**：受控 LLM 节点（群聊摘要 vs 夜间 `Auto Dream`）默认走百炼哪一档性价比模型（例如快模型做摘要 + 强模型做蒸馏）？
-2. **百炼底座隔离映射规范**：百炼 Memory v2 中 `dev / work` 域是映射到不同的 `memory_library_id` 还是同库不同 `project_ids`？知识库侧对应哪些预设 Category？
-3. **钉钉首期接入范围**：v0.3 首期白名单先勾选哪几个高频核心群与私聊？AI 听记全文自动上传知识库是否限定仅白名单项目会议？
-4. **未来开源发布形态**：v0.3 稳定对外开源时，是作为独立 npm 包（如 `@modelstudioai/bailian-context`）发布，还是同时通过 Command Pack 桥接为 `bl context`？
+1. **可见域极简收敛（移除 `dev / work`）**：个人单用户场景无需拆分 `dev / work`，统一收敛为两级 Scope：`default`（常规可上云同步上下文）与 `private`（严格仅留本地、禁止上云、默认对外部 Coding/协作宿主隐藏）；历史 `dev / work` Frontmatter 自动无损归一为 `default`。
+2. **百炼鉴权与云端资源自动化（零 DSH 绑定）**：完全不与 DSH（`~/.bailian/personal-memory/config.json`）耦合；鉴权按 `~/.bailian-context/config.json` → 环境变量 → `~/.bailian/config.json`（遵循 `active_config`）三级回退；通过 `pctx setup` 支持手动覆写任意凭证与资源 ID，通过 `pctx cloud init --type <all|memory|knowledge>` 一键幂等开通或复用单套记忆库（`userId / libraryId / obsProjectId / skillProjectId`）与知识库套件（`categoryId / indexId / agentId`）。
+3. **本机 Daemon 安全与缓存一致性**：`pctx serve` 强制校验 `Host`、`Origin`、`Sec-Fetch-Site` 与 `daemon.pid`（`0o600`）中的 `x-pctx-token`；当本机同 `home` 的 Daemon 在线时，CLI 自动经由 Daemon 路由以共享 10 分钟 `expandCache`、T0 查询缓存与单进程 `SequentialQueue`。

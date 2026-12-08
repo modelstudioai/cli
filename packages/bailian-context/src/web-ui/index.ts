@@ -1,4 +1,5 @@
-export function renderLocalWebUi(version: string): string {
+export function renderLocalWebUi(version: string, authToken = ""): string {
+  const safeTokenJson = JSON.stringify(authToken);
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -75,15 +76,21 @@ export function renderLocalWebUi(version: string): string {
   </section>
 </main>
 <script>
+const PCTX_TOKEN = ${safeTokenJson};
+function apiFetch(path, opts = {}) {
+  const headers = Object.assign({}, opts.headers || {});
+  if (PCTX_TOKEN) headers["x-pctx-token"] = PCTX_TOKEN;
+  return fetch(path, Object.assign({}, opts, { headers }));
+}
 function esc(s){return String(s??"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));}
 async function refreshHealth(){
-  const h = await fetch("/health").then(r=>r.json());
+  const h = await apiFetch("/health").then(r=>r.json());
   const el = document.getElementById("health-status");
   el.textContent = "v"+h.version+" · pid="+h.pid+" · docs="+h.docCount+" · queue="+h.queuePending;
   el.className = "badge ok";
 }
 async function refreshInbox(){
-  const data = await fetch("/v1/inbox").then(r=>r.json());
+  const data = await apiFetch("/v1/inbox").then(r=>r.json());
   const items = (data.items||[]).filter(i=>i.status==="pending");
   const root = document.getElementById("inbox-list");
   if(!items.length){ root.innerHTML = '<div class="card">暂无待审批提案。</div>'; return; }
@@ -101,12 +108,12 @@ async function refreshInbox(){
     </div>\`).join("");
 }
 window.decideInbox = async (id, action) => {
-  await fetch("/v1/inbox/"+encodeURIComponent(id)+"/"+action, { method: "POST" });
+  await apiFetch("/v1/inbox/"+encodeURIComponent(id)+"/"+action, { method: "POST" });
   await refreshInbox();
   await refreshHealth();
 };
 async function refreshTraces(){
-  const data = await fetch("/v1/traces?limit=40").then(r=>r.json());
+  const data = await apiFetch("/v1/traces?limit=40").then(r=>r.json());
   const tbody = document.getElementById("trace-rows");
   tbody.innerHTML = (data.traces||[]).map(t=>\`<tr>
     <td>\${esc((t.timestamp||"").slice(11,19))}</td>
@@ -120,7 +127,7 @@ async function refreshTraces(){
   </tr>\`).join("");
 }
 async function refreshPlugins(){
-  const data = await fetch("/v1/plugins").then(r=>r.json());
+  const data = await apiFetch("/v1/plugins").then(r=>r.json());
   const root = document.getElementById("plugin-list");
   root.innerHTML = (data.plugins||[]).map(p=>\`
     <div class="card">
@@ -144,19 +151,19 @@ async function refreshPlugins(){
     </div>\`).join("");
 }
 window.togglePlugin = async (id, enable) => {
-  const res = await fetch("/v1/plugins/"+encodeURIComponent(id)+"/"+(enable?"enable":"disable"), { method: "POST" });
+  const res = await apiFetch("/v1/plugins/"+encodeURIComponent(id)+"/"+(enable?"enable":"disable"), { method: "POST" });
   if(!res.ok){ const e = await res.json(); alert(e.error?.message||"Operation failed"); }
   await refreshPlugins();
   await refreshHealth();
 };
 document.getElementById("reload-plugins").onclick = async () => {
-  await fetch("/v1/plugins/reload", { method: "POST" });
+  await apiFetch("/v1/plugins/reload", { method: "POST" });
   await refreshPlugins();
 };
 document.getElementById("q-run").onclick = async () => {
   const q = document.getElementById("q-input").value.trim();
   if(!q) return;
-  const res = await fetch("/v1/query", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({query:q, mode:"hybrid"}) }).then(r=>r.json());
+  const res = await apiFetch("/v1/query", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({query:q, mode:"hybrid"}) }).then(r=>r.json());
   const pre = document.getElementById("q-result");
   pre.style.display = "block";
   pre.textContent = JSON.stringify(res, null, 2);

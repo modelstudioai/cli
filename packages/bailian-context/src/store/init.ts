@@ -29,7 +29,7 @@ daemon.pid
 
 const DEFAULT_PROFILE_MD = `---
 id: "profile"
-scope: "dev"
+scope: "default"
 summary: "Personal static profile (L0)"
 ---
 

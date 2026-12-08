@@ -46,7 +46,7 @@ pctx traverse <path_or_id> --json
 ## 3. Asynchronous Curation (After Decisions / Bug Fixes)
 Whenever you finish a non-trivial bug fix, architecture decision, or learn a reusable rule, curate it without blocking the conversation:
 \`\`\`bash
-pctx curate "<concise lesson or decision>" -f <related_file> --scope dev --detach
+pctx curate "<concise lesson or decision>" -f <related_file> --scope default --detach
 \`\`\`
 Never store secrets, tokens, or trivial chitchat.
 `;

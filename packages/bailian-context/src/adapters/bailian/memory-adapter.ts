@@ -1,18 +1,20 @@
 import {
   memoryAddAsyncPath,
   memoryEndpoint,
+  memoryEventPath,
   memoryNodePath,
   memorySearchPath,
   memorySkillExportPath,
   type MemoryAddAsyncResponse,
   type MemoryAddRequest,
+  type MemoryEventResponse,
   type MemoryNode,
   type MemoryNodeUpdateRequest,
   type MemorySearchRequest,
   type MemorySearchResponse,
   type MemorySkillExportResponse,
 } from "bailian-cli-core";
-import { ContextError, type PctxConfig, type Scope } from "../../shared/index.ts";
+import { ContextError, ScopeSchema, type PctxConfig, type Scope } from "../../shared/index.ts";
 import type {
   CloudSearchProvider,
   RetrievalCandidate,
@@ -30,6 +32,14 @@ export interface AddCloudMemoryInput {
   skillName?: string;
   skillDescription?: string;
   skillTags?: string[];
+  pollForNodeId?: boolean;
+  pollIntervalMs?: number;
+  maxPollAttempts?: number;
+}
+
+export interface AddCloudMemoryResult {
+  response: MemoryAddAsyncResponse;
+  memoryNodeId?: string;
 }
 
 export class BailianMemoryAdapter implements CloudSearchProvider {
@@ -49,7 +59,7 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
 
   isConfigured(): boolean {
     const cfg = this.getConfig();
-    return Boolean(cfg.bailian.enabled && this.getWorkspaceId() && cfg.bailian.userId);
+    return Boolean(cfg.bailian.enabled && this.getWorkspaceId() && cfg.bailian.memory.userId);
   }
 
   async searchMemory(
@@ -59,24 +69,23 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
   ): Promise<RetrievalCandidate[]> {
     const cfg = this.getConfig();
     const workspaceId = this.getWorkspaceId();
-    const userId = cfg.bailian.userId;
+    const userId = cfg.bailian.memory.userId;
     if (!cfg.bailian.enabled || !workspaceId || !userId) return [];
 
-    // Private scope is strictly local-only and never queried/synced on cloud
-    const cloudScopes = scopes.filter((s) => s !== "private");
-    if (cloudScopes.length === 0) return [];
+    // Private scope is local-only; cloud only serves "default" scope
+    if (!scopes.includes("default")) return [];
 
-    const projectIds = [
-      ...new Set(cloudScopes.flatMap((s) => cfg.bailian.scopeProjectIds[s] ?? [])),
-    ];
+    const projectIds = [cfg.bailian.memory.obsProjectId, cfg.bailian.memory.skillProjectId].filter(
+      (id): id is string => Boolean(id?.trim()),
+    );
 
     const body: MemorySearchRequest = {
       user_id: userId,
       messages: [{ role: "user", content: query }],
       top_k: topK,
-      plan_version: cfg.bailian.planVersion,
+      plan_version: cfg.bailian.memory.planVersion,
       memory_types: ["observation", "skill"],
-      ...(cfg.bailian.memoryLibraryId ? { memory_library_id: cfg.bailian.memoryLibraryId } : {}),
+      ...(cfg.bailian.memory.libraryId ? { memory_library_id: cfg.bailian.memory.libraryId } : {}),
       ...(projectIds.length > 0 ? { project_ids: projectIds } : {}),
     };
 
@@ -90,33 +99,35 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     const nodes = resp.memory_nodes ?? [];
     return nodes
       .map((node) => this.nodeToCandidate(node))
-      .filter((item) => item.scope !== "private" && cloudScopes.includes(item.scope));
+      .filter((item) => item.scope === "default");
   }
 
-  async addMemory(input: AddCloudMemoryInput): Promise<MemoryAddAsyncResponse | undefined> {
+  async addMemory(input: AddCloudMemoryInput): Promise<AddCloudMemoryResult | undefined> {
     const cfg = this.getConfig();
     const workspaceId = this.getWorkspaceId();
-    const userId = cfg.bailian.userId;
+    const userId = cfg.bailian.memory.userId;
     if (!cfg.bailian.enabled || !workspaceId || !userId) return undefined;
     if (input.scope === "private") {
       throw new ContextError("SCOPE_DENIED", "Private scope memories must stay local-only.", 403);
     }
 
-    const projectId = cfg.bailian.scopeProjectIds[input.scope]?.[0];
+    const isSkill = input.kind === "skill";
+    const projectId = isSkill ? cfg.bailian.memory.skillProjectId : cfg.bailian.memory.obsProjectId;
+
     const body: MemoryAddRequest = {
       user_id: userId,
       custom_content: input.content.slice(0, 512),
       meta_data: {
         summary: input.summary,
-        scope: input.scope,
+        scope: "default",
         valid_from: input.validFrom ?? new Date().toISOString(),
         valid_until: null,
         superseded_by: null,
         source: input.source ?? "local:pctx",
       },
-      ...(cfg.bailian.memoryLibraryId ? { memory_library_id: cfg.bailian.memoryLibraryId } : {}),
+      ...(cfg.bailian.memory.libraryId ? { memory_library_id: cfg.bailian.memory.libraryId } : {}),
       ...(projectId ? { project_id: projectId } : {}),
-      ...(input.kind === "skill" && input.skillName && input.skillDescription
+      ...(isSkill && input.skillName && input.skillDescription
         ? {
             skill_name: input.skillName,
             skill_description: input.skillDescription,
@@ -126,11 +137,24 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     };
 
     const url = memoryEndpoint(workspaceId, memoryAddAsyncPath());
-    return this.transport.requestJson<MemoryAddAsyncResponse>({
+    const response = await this.transport.requestJson<MemoryAddAsyncResponse>({
       url,
       method: "POST",
       body,
     });
+
+    let memoryNodeId: string | undefined;
+    const eventId = response.event_id ?? response.events?.[0]?.event_id;
+    if (eventId && input.pollForNodeId !== false) {
+      memoryNodeId = await this.pollCreatedNodeId(
+        workspaceId,
+        eventId,
+        input.pollIntervalMs ?? 500,
+        input.maxPollAttempts ?? 4,
+      );
+    }
+
+    return { response, memoryNodeId };
   }
 
   async softInvalidate(
@@ -138,10 +162,24 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     existingContent: string,
     validUntil: string,
     supersededBy: string | null,
+    skillTriple?: { skillName: string; skillDescription: string; skillTags: string[] },
   ): Promise<void> {
     const cfg = this.getConfig();
     const workspaceId = this.getWorkspaceId();
     if (!cfg.bailian.enabled || !workspaceId) return;
+
+    // Bailian server requires skill_name / skill_description / skill_tags when PATCHing a skill node
+    let resolvedSkill = skillTriple;
+    if (!resolvedSkill) {
+      const exported = await this.fetchRawSkillExport(workspaceId, nodeId).catch(() => undefined);
+      if (exported?.skill_name && exported.skill_description) {
+        resolvedSkill = {
+          skillName: exported.skill_name,
+          skillDescription: exported.skill_description,
+          skillTags: exported.skill_tags ?? [],
+        };
+      }
+    }
 
     const body: MemoryNodeUpdateRequest = {
       custom_content: existingContent.slice(0, 512),
@@ -149,7 +187,14 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
         valid_until: validUntil,
         superseded_by: supersededBy,
       },
-      ...(cfg.bailian.memoryLibraryId ? { memory_library_id: cfg.bailian.memoryLibraryId } : {}),
+      ...(cfg.bailian.memory.libraryId ? { memory_library_id: cfg.bailian.memory.libraryId } : {}),
+      ...(resolvedSkill
+        ? {
+            skill_name: resolvedSkill.skillName,
+            skill_description: resolvedSkill.skillDescription,
+            skill_tags: resolvedSkill.skillTags,
+          }
+        : {}),
     };
 
     const url = memoryEndpoint(workspaceId, memoryNodePath(nodeId));
@@ -165,16 +210,13 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     const workspaceId = this.getWorkspaceId();
     if (!cfg.bailian.enabled || !workspaceId) return undefined;
 
-    const url = memoryEndpoint(workspaceId, memorySkillExportPath(nodeId));
-    const resp = await this.transport.requestJson<MemorySkillExportResponse>({
-      url,
-      method: "GET",
-    });
-    const node = resp.memory_node;
+    const node = await this.fetchRawSkillExport(workspaceId, nodeId);
     if (!node) return undefined;
 
     const meta = node.meta_data ?? {};
-    const scope = (typeof meta["scope"] === "string" ? meta["scope"] : "dev") as Scope;
+    const parsedScope = ScopeSchema.safeParse(meta["scope"]);
+    const scope: Scope = parsedScope.success ? parsedScope.data : "default";
+
     return {
       id: node.memory_node_id,
       origin: "bailian_memory",
@@ -186,11 +228,52 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     };
   }
 
+  private async fetchRawSkillExport(
+    workspaceId: string,
+    nodeId: string,
+  ): Promise<MemorySkillExportResponse["memory_node"] | undefined> {
+    const url = memoryEndpoint(workspaceId, memorySkillExportPath(nodeId));
+    const resp = await this.transport.requestJson<MemorySkillExportResponse>({
+      url,
+      method: "GET",
+    });
+    return resp.memory_node;
+  }
+
+  private async pollCreatedNodeId(
+    workspaceId: string,
+    eventId: string,
+    intervalMs: number,
+    maxAttempts: number,
+  ): Promise<string | undefined> {
+    const url = memoryEndpoint(workspaceId, memoryEventPath(eventId));
+    for (let i = 0; i < maxAttempts; i += 1) {
+      try {
+        const resp = await this.transport.requestJson<MemoryEventResponse>({
+          url,
+          method: "GET",
+        });
+        const events = resp.events ?? [];
+        for (const ev of events) {
+          for (const res of ev.result ?? []) {
+            if (res.memory_node_id) return res.memory_node_id;
+          }
+          if (ev.status === "FAILED" || ev.status === "UNRECORDED") return undefined;
+        }
+      } catch {
+        return undefined;
+      }
+      if (i + 1 < maxAttempts && intervalMs > 0) {
+        await new Promise((r) => setTimeout(r, intervalMs));
+      }
+    }
+    return undefined;
+  }
+
   private nodeToCandidate(node: MemoryNode): RetrievalCandidate {
     const meta = node.meta_data ?? {};
-    const scopeRaw = meta["scope"];
-    const scope: Scope =
-      scopeRaw === "dev" || scopeRaw === "work" || scopeRaw === "private" ? scopeRaw : "dev";
+    const parsedScope = ScopeSchema.safeParse(meta["scope"]);
+    const scope: Scope = parsedScope.success ? parsedScope.data : "default";
     const isSkill = node.memory_type === "skill";
     const summary =
       typeof meta["summary"] === "string"

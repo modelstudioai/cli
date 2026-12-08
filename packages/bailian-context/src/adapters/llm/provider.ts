@@ -149,7 +149,7 @@ export class HeuristicLlmProvider implements LlmProvider {
           name: att.name,
           uri: att.uri,
           disposition: isKb ? "kb_candidate" : isTemp ? "temp_review" : "ignore",
-          scope: /api|架构|代码|spec|design/i.test(`${m.text} ${att.name}`) ? "dev" : "work",
+          scope: "default",
           reason: isKb
             ? "Detected finalized specification/manual in chat context"
             : isTemp
@@ -189,7 +189,7 @@ export class HeuristicLlmProvider implements LlmProvider {
           title: firstLine.replace(/\([^)]*\)$/, "").trim() || "Daily Highlight",
           summary: body.slice(0, 72),
           content: body,
-          scope: "dev",
+          scope: "default",
           source: doc.relPath,
           links: [],
         });

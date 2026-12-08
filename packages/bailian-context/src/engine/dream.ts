@@ -136,7 +136,7 @@ export class DreamEngine {
       traceId: randomUUID(),
       timestamp: new Date().toISOString(),
       kind: "dream",
-      scopes: ["dev", "work", "private"],
+      scopes: ["default", "private"],
       tier: "N/A",
       hitCount: applied.length + queuedToInbox.length,
       sources: dailyDocs.map((d) => d.relPath),
@@ -230,15 +230,23 @@ export class DreamEngine {
       }
     }
 
-    const cloudSynced = await this.maybeSyncToBailianMemory(
+    const syncRes = await this.maybeSyncToBailianMemory(
       op.scope,
       op.content,
       op.summary,
       op.source,
       now,
     );
+    if (syncRes.memoryNodeId) {
+      this.engine.mdStore.setDocumentCloudNodeId(newDoc.absPath, syncRes.memoryNodeId);
+    }
 
-    return { type: "updates", id: newDoc.id, relPath: newDoc.relPath, cloudSynced };
+    return {
+      type: "updates",
+      id: newDoc.id,
+      relPath: newDoc.relPath,
+      cloudSynced: syncRes.synced,
+    };
   }
 
   private async applyExtend(
@@ -266,14 +274,17 @@ export class DreamEngine {
       });
     }
 
-    const cloudSynced = await this.maybeSyncToBailianMemory(
+    const syncRes = await this.maybeSyncToBailianMemory(
       op.scope,
       op.content,
       op.summary,
       op.source,
     );
+    if (syncRes.memoryNodeId && !doc.frontmatter.cloud_node_id) {
+      this.engine.mdStore.setDocumentCloudNodeId(doc.absPath, syncRes.memoryNodeId);
+    }
 
-    return { type: "extends", id: doc.id, relPath: doc.relPath, cloudSynced };
+    return { type: "extends", id: doc.id, relPath: doc.relPath, cloudSynced: syncRes.synced };
   }
 
   private async maybeSyncToBailianMemory(
@@ -282,19 +293,21 @@ export class DreamEngine {
     summary: string,
     source: string,
     validFrom?: string,
-  ): Promise<boolean> {
-    if (scope === "private" || !this.bailianMemory?.isConfigured()) return false;
+  ): Promise<{ synced: boolean; memoryNodeId?: string }> {
+    if (scope === "private" || !this.bailianMemory?.isConfigured()) {
+      return { synced: false };
+    }
     try {
-      await this.bailianMemory.addMemory({
+      const res = await this.bailianMemory.addMemory({
         content,
         summary,
         scope,
         source,
         validFrom,
       });
-      return true;
+      return { synced: Boolean(res), memoryNodeId: res?.memoryNodeId };
     } catch {
-      return false;
+      return { synced: false };
     }
   }
 }

@@ -32,6 +32,7 @@ import {
 } from "./rrf.ts";
 
 export interface CloudSearchProvider {
+  isConfigured?(): boolean;
   searchMemory(
     query: string,
     scopes: readonly Scope[],
@@ -41,6 +42,7 @@ export interface CloudSearchProvider {
 }
 
 export interface CloudKnowledgeProvider {
+  isConfigured?(): boolean;
   searchKnowledge(
     query: string,
     scopes: readonly Scope[],
@@ -145,6 +147,7 @@ export class ContextEngine {
   private cloudKnowledge?: CloudKnowledgeProvider;
   private dirtyFlusher?: DirtyFlusher;
   private pointerResolver?: PointerResolver;
+  private lastInternalReindexAt = 0;
 
   constructor(deps: ContextEngineDeps = {}) {
     this.stateStore = new StateStore(deps.home);
@@ -192,7 +195,13 @@ export class ContextEngine {
     return this.stateStore.loadConfig();
   }
 
-  reindex(): { count: number; version: number } {
+  reindex(options: { fromWatcher?: boolean } = {}): { count: number; version: number } {
+    if (options.fromWatcher && Date.now() - this.lastInternalReindexAt < 600) {
+      return { count: this.index.size, version: this.index.version };
+    }
+    if (!options.fromWatcher) {
+      this.lastInternalReindexAt = Date.now();
+    }
     const docs = this.mdStore.listAllDocuments();
     this.index.rebuild(docs);
     this.queryCache.clear();
@@ -328,9 +337,9 @@ export class ContextEngine {
       top1 >= cfg.retrieval.t1MinScore &&
       (localRawHits.length === 1 || top1 - top2 >= cfg.retrieval.t1ScoreGap);
 
-    const hasCloudSource =
-      (mode !== "chunks" && Boolean(this.cloudMemory)) ||
-      (mode !== "memories" && Boolean(this.cloudKnowledge));
+    const memReady = Boolean(this.cloudMemory && (this.cloudMemory.isConfigured?.() ?? true));
+    const kbReady = Boolean(this.cloudKnowledge && (this.cloudKnowledge.isConfigured?.() ?? true));
+    const hasCloudSource = (mode !== "chunks" && memReady) || (mode !== "memories" && kbReady);
 
     if (hasHighConfLocal || !hasCloudSource) {
       const sliced = localCandidates.slice(0, topK);
@@ -362,10 +371,10 @@ export class ContextEngine {
     }
 
     const [memResult, ragResult] = await Promise.allSettled([
-      mode !== "chunks" && this.cloudMemory
+      mode !== "chunks" && memReady && this.cloudMemory
         ? this.cloudMemory.searchMemory(queryText, scopes, topK)
         : Promise.resolve([]),
-      mode !== "memories" && this.cloudKnowledge
+      mode !== "memories" && kbReady && this.cloudKnowledge
         ? this.cloudKnowledge.searchKnowledge(queryText, scopes, topK)
         : Promise.resolve([]),
     ]);

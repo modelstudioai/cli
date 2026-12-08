@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node
 import { basename, dirname, join, relative } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import {
+  assertPathWithinDir,
   formatDateYmd,
   getPctxPaths,
   InterestsSchema,
@@ -203,7 +204,10 @@ export class MarkdownStore {
   }): LocalMemoryDocument {
     const now = new Date().toISOString();
     const id = input.id ?? `${input.kind}_${slugify(input.title)}_${Date.now().toString(36)}`;
-    const baseName = `${input.fileName ?? slugify(input.title)}.md`;
+    const safeFileStem = input.fileName
+      ? slugify(basename(input.fileName, ".md"))
+      : slugify(input.title);
+    const baseName = `${safeFileStem}.md`;
     const dir =
       input.kind === "skill"
         ? this.paths.skillsDir
@@ -214,7 +218,7 @@ export class MarkdownStore {
             : this.paths.digestWikiDir;
 
     mkdirSync(dir, { recursive: true });
-    const absPath = join(dir, baseName);
+    const absPath = assertPathWithinDir(dir, baseName);
 
     const fm: Partial<MemoryFrontmatter> = {
       id,
@@ -256,6 +260,17 @@ export class MarkdownStore {
       ...doc.frontmatter,
       valid_until: validUntil,
       superseded_by: supersededBy,
+    };
+    const raw = serializeMarkdownWithFrontmatter(updatedFm, doc.body);
+    writeFileAtomic(absPath, raw);
+    return this.loadDocument(absPath);
+  }
+
+  setDocumentCloudNodeId(absPath: string, cloudNodeId: string): LocalMemoryDocument {
+    const doc = this.loadDocument(absPath);
+    const updatedFm: Partial<MemoryFrontmatter> = {
+      ...doc.frontmatter,
+      cloud_node_id: cloudNodeId,
     };
     const raw = serializeMarkdownWithFrontmatter(updatedFm, doc.body);
     writeFileAtomic(absPath, raw);
@@ -331,8 +346,8 @@ export class MarkdownStore {
   resolveRelativePath(relOrLink: string): string | undefined {
     const normalized = normalizeWikilink(relOrLink);
     const candidates = [
-      join(this.paths.home, `${normalized}.md`),
-      join(this.paths.home, normalized),
+      assertPathWithinDir(this.paths.home, `${normalized}.md`),
+      assertPathWithinDir(this.paths.home, normalized),
     ];
     for (const candidate of candidates) {
       if (existsSync(candidate)) return candidate;
@@ -341,7 +356,7 @@ export class MarkdownStore {
   }
 
   writeRawRelative(relPath: string, content: string): string {
-    const absPath = join(this.paths.home, relPath);
+    const absPath = assertPathWithinDir(this.paths.home, relPath);
     mkdirSync(dirname(absPath), { recursive: true });
     writeFileAtomic(absPath, content);
     return absPath;

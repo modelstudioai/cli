@@ -1,3 +1,4 @@
+import { toWholeSecondIso } from "../../shared/index.ts";
 import {
   defineContextPlugin,
   type ArtifactRef,
@@ -26,12 +27,16 @@ interface DingtalkEventFrame {
   eventType?: string;
   event_type?: string;
   status?: string;
+  retryable?: boolean;
   retry_after_seconds?: number;
+  next_retry_at?: string;
   conversationId?: string;
+  openConversationId?: string;
   conversationName?: string;
   cid?: string;
   messageId?: string;
   text?: string;
+  content?: string;
   mentionsMe?: boolean;
   isAtMe?: boolean;
   title?: string;
@@ -66,6 +71,43 @@ function safeJsonParse(raw: string): unknown {
   }
 }
 
+function unwrapDwsList(parsed: unknown, keys: string[]): unknown[] {
+  if (Array.isArray(parsed)) return parsed;
+  if (!parsed || typeof parsed !== "object") return [];
+  const root = parsed as Record<string, unknown>;
+  for (const key of keys) {
+    if (Array.isArray(root[key])) return root[key] as unknown[];
+  }
+  if (Array.isArray(root["data"])) return root["data"] as unknown[];
+  if (root["data"] && typeof root["data"] === "object") {
+    const inner = root["data"] as Record<string, unknown>;
+    for (const key of keys) {
+      if (Array.isArray(inner[key])) return inner[key] as unknown[];
+    }
+  }
+  return [];
+}
+
+function normalizeWholeSecondRange(
+  sinceIso: string,
+  untilIso: string,
+): { startIso: string; endIso: string } {
+  const parsedStart = Date.parse(sinceIso);
+  const parsedEnd = Date.parse(untilIso);
+  const startSec = Number.isNaN(parsedStart)
+    ? Math.floor((Date.now() - 3600_000) / 1000)
+    : Math.floor(parsedStart / 1000);
+  const rawEndSec = Number.isNaN(parsedEnd)
+    ? Math.floor(Date.now() / 1000)
+    : Math.floor(parsedEnd / 1000);
+  // dws chat strictly requires end > start and whole-second ISO timestamps (no .xxxZ)
+  const endSec = Math.max(startSec + 1, rawEndSec);
+  return {
+    startIso: toWholeSecondIso(new Date(startSec * 1000)),
+    endIso: toWholeSecondIso(new Date(endSec * 1000)),
+  };
+}
+
 export function isMessageAllowedByTiers(
   cid: string,
   text: string,
@@ -97,9 +139,32 @@ export function createDingtalkDwsPlugin(
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
 
+  async function listAtMeConversationsSince(
+    sinceIso: string,
+    cfg: DingtalkDwsConfig,
+  ): Promise<string[]> {
+    const startIso = toWholeSecondIso(
+      Number.isNaN(Date.parse(sinceIso)) ? new Date(Date.now() - 3600_000) : new Date(sinceIso),
+    );
+    const args = ["chat", "+at-me", "--start", startIso, "--format", "json"];
+    if (cfg.profile) args.push("--profile", cfg.profile);
+    const res = await runner.exec(args).catch(() => ({ exitCode: 1, stdout: "", stderr: "" }));
+    if (res.exitCode !== 0) return [];
+    const parsed = safeJsonParse(res.stdout);
+    const rows = unwrapDwsList(parsed, ["messages", "items", "conversations"]);
+    const cids = new Set<string>();
+    for (const item of rows) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const cid = rec["openConversationId"] ?? rec["conversationId"] ?? rec["cid"];
+      if (typeof cid === "string" && cid) cids.add(cid);
+    }
+    return [...cids];
+  }
+
   const plugin: ContextSourcePlugin = defineContextPlugin({
     id: "dingtalk-dws",
-    version: "0.3.0",
+    version: "0.4.0",
     description:
       "Optional DingTalk office stream plugin powered by local `dws` CLI (dirty-flag event watch + targeted two-way chat pull + AI minutes + lazy pointer resolve).",
     schemes: ["dingtalk"],
@@ -129,39 +194,84 @@ export function createDingtalkDwsPlugin(
 
       const connect = () => {
         if (stopped) return;
-        const args = ["event", "+listen-im", "--format", "json"];
+        // Official dws event contract: --flatten -f ndjson; `[event] ready` arrives on stderr
+        const args = ["event", "+listen-im", "--flatten", "-f", "ndjson"];
         if (cfg.profile) args.push("--profile", cfg.profile);
 
+        let readyHandled = false;
+        let lastRetryable: boolean | undefined;
         let suggestedRetrySec: number | undefined;
+        let nextRetryAtIso: string | undefined;
+
+        const captureRetryHints = (frame: DingtalkEventFrame) => {
+          if (typeof frame.retryable === "boolean") {
+            lastRetryable = frame.retryable;
+          }
+          if (typeof frame.retry_after_seconds === "number" && frame.retry_after_seconds >= 0) {
+            suggestedRetrySec = frame.retry_after_seconds;
+          }
+          if (typeof frame.next_retry_at === "string" && frame.next_retry_at) {
+            nextRetryAtIso = frame.next_retry_at;
+          }
+        };
+
+        const handleReady = () => {
+          if (readyHandled || stopped) return;
+          readyHandled = true;
+          attempt = 0;
+          lastRetryable = undefined;
+          suggestedRetrySec = undefined;
+          nextRetryAtIso = undefined;
+          host.reportHealth("running");
+
+          // Targeted catch-up while offline: ONLY tier1 whitelist + @me conversations (avoids pull storm!)
+          const st = host.getState<{ lastAliveAt?: string }>();
+          if (st.lastAliveAt && plugin.listActiveBuckets) {
+            const since = st.lastAliveAt;
+            const tier1Set = new Set(cfg.tiers?.tier1 ?? []);
+            const tier3Set = new Set(cfg.tiers?.tier3Ignore ?? []);
+
+            void Promise.all([
+              tier1Set.size > 0
+                ? plugin.listActiveBuckets(since, rawCfg).catch(() => [])
+                : Promise.resolve([]),
+              listAtMeConversationsSince(since, cfg),
+            ]).then(([activeCids, atMeCids]) => {
+              for (const cid of activeCids) {
+                if (tier1Set.has(cid) && !tier3Set.has(cid)) {
+                  host.markDirty(cid);
+                }
+              }
+              for (const cid of atMeCids) {
+                if (!tier3Set.has(cid)) {
+                  host.markDirty(cid, { atMe: true });
+                }
+              }
+            });
+          }
+          host.setState({ lastAliveAt: new Date().toISOString() });
+        };
 
         streamHandle = runner.spawnEventStream(args, {
+          onStderr: (chunk) => {
+            if (chunk.includes("[event] ready")) {
+              handleReady();
+            }
+            for (const line of chunk.split(/\r?\n/)) {
+              const parsed = safeJsonParse(line.trim());
+              if (parsed && typeof parsed === "object") {
+                captureRetryHints(parsed as DingtalkEventFrame);
+              }
+            }
+          },
           onLine: (line) => {
             const parsed = safeJsonParse(line);
             if (!parsed || typeof parsed !== "object") return;
             const frame = parsed as DingtalkEventFrame;
-
-            if (typeof frame.retry_after_seconds === "number") {
-              suggestedRetrySec = frame.retry_after_seconds;
-            }
+            captureRetryHints(frame);
 
             if (frame.type === "ready" || frame.status === "ready") {
-              attempt = 0;
-              host.reportHealth("running");
-              // Catch up buckets active while laptop slept / disconnected
-              const st = host.getState<{ lastAliveAt?: string }>();
-              if (st.lastAliveAt && plugin.listActiveBuckets) {
-                void plugin
-                  .listActiveBuckets(st.lastAliveAt, rawCfg)
-                  .then((cids) => {
-                    for (const cid of cids) {
-                      if (!(cfg.tiers?.tier3Ignore ?? []).includes(cid)) {
-                        host.markDirty(cid);
-                      }
-                    }
-                  })
-                  .catch(() => undefined);
-              }
-              host.setState({ lastAliveAt: new Date().toISOString() });
+              handleReady();
               return;
             }
 
@@ -195,7 +305,7 @@ export function createDingtalkDwsPlugin(
             if (evKind.includes("minutes") && evKind.includes("summary")) {
               const minutesId = frame.minutesId ?? frame.id;
               if (minutesId) {
-                const cid = frame.conversationId ?? frame.cid;
+                const cid = frame.openConversationId ?? frame.conversationId ?? frame.cid;
                 host.emitArtifactReady({
                   id: minutesId,
                   kind: "minutes",
@@ -209,10 +319,10 @@ export function createDingtalkDwsPlugin(
             }
 
             // 3. IM message -> never store raw chat text; mark bucket dirty if allowed by tiers
-            const cid = frame.conversationId ?? frame.cid;
+            const cid = frame.openConversationId ?? frame.conversationId ?? frame.cid;
             if (cid) {
               const mentionsMe = Boolean(frame.mentionsMe ?? frame.isAtMe);
-              const text = frame.text ?? "";
+              const text = frame.text ?? frame.content ?? "";
               if (isMessageAllowedByTiers(cid, text, mentionsMe, cfg)) {
                 host.markDirty(cid, { atMe: mentionsMe, bucketName: frame.conversationName });
               }
@@ -220,13 +330,36 @@ export function createDingtalkDwsPlugin(
           },
           onExit: (code, signal) => {
             if (stopped) return;
+
+            // Strict dws `0/2/1` retry budget to avoid triggering 1-hour `terminal_hold` lock:
+            // retryable === false -> 0 retries; retryable === true -> max 2 retries; unknown -> max 1 retry.
+            const maxRetries = lastRetryable === false ? 0 : lastRetryable === true ? 2 : 1;
+
+            if (attempt >= maxRetries) {
+              host.reportHealth(
+                "degraded",
+                `dws event exited (code=${String(code)}, signal=${String(signal)}, retryable=${String(lastRetryable)}); halted after ${attempt}/${maxRetries} retries to respect dws 0/2/1 budget.`,
+              );
+              return;
+            }
+
             attempt += 1;
-            const delayMs = suggestedRetrySec
-              ? suggestedRetrySec * 1000
-              : Math.min((cfg.reconnectBaseMs ?? 5000) * Math.pow(2, attempt - 1), 60_000);
+            let delayMs = Math.min(
+              (cfg.reconnectBaseMs ?? 5000) * Math.pow(2, attempt - 1),
+              60_000,
+            );
+            if (nextRetryAtIso) {
+              const targetMs = Date.parse(nextRetryAtIso);
+              if (!Number.isNaN(targetMs) && targetMs > Date.now()) {
+                delayMs = targetMs - Date.now();
+              }
+            } else if (typeof suggestedRetrySec === "number" && suggestedRetrySec > 0) {
+              delayMs = suggestedRetrySec * 1000;
+            }
+
             host.reportHealth(
               "degraded",
-              `dws event exited (code=${String(code)}, signal=${String(signal)}); retrying in ${delayMs}ms`,
+              `dws event exited (code=${String(code)}, signal=${String(signal)}); retry ${attempt}/${maxRetries} in ${delayMs}ms`,
             );
             retryTimer = setTimeout(connect, delayMs);
             retryTimer.unref?.();
@@ -252,25 +385,23 @@ export function createDingtalkDwsPlugin(
 
     async listActiveBuckets(sinceIso, rawCfg): Promise<string[]> {
       const cfg = parseDwsConfig(rawCfg);
-      const args = ["chat", "+recent-conversations", "--start", sinceIso, "-f", "json"];
+      const startDate = Number.isNaN(Date.parse(sinceIso))
+        ? new Date(Date.now() - 3600_000)
+        : new Date(sinceIso);
+      const startIso = toWholeSecondIso(startDate);
+      const args = ["chat", "+recent-conversations", "--start", startIso, "--format", "json"];
       if (cfg.profile) args.push("--profile", cfg.profile);
 
       const res = await runner.exec(args);
       if (res.exitCode !== 0) return [];
       const parsed = safeJsonParse(res.stdout);
-      const list = Array.isArray(parsed)
-        ? parsed
-        : parsed &&
-            typeof parsed === "object" &&
-            Array.isArray((parsed as { items?: unknown[] }).items)
-          ? (parsed as { items: unknown[] }).items
-          : [];
+      const list = unwrapDwsList(parsed, ["conversations", "items"]);
 
       const cids: string[] = [];
       for (const item of list) {
         if (!item || typeof item !== "object") continue;
         const rec = item as Record<string, unknown>;
-        const cid = rec["conversationId"] ?? rec["cid"] ?? rec["id"];
+        const cid = rec["openConversationId"] ?? rec["conversationId"] ?? rec["cid"] ?? rec["id"];
         if (typeof cid === "string" && cid) cids.push(cid);
       }
       return cids;
@@ -278,17 +409,21 @@ export function createDingtalkDwsPlugin(
 
     async pullMessages(bucketId, sinceIso, untilIso, rawCfg): Promise<StandardMessage[]> {
       const cfg = parseDwsConfig(rawCfg);
+      const { startIso, endIso } = normalizeWholeSecondRange(sinceIso, untilIso);
+      const targetArgs = bucketId.startsWith("user:")
+        ? ["--open-dingtalk-id", bucketId.slice(5)]
+        : ["--group", bucketId];
       const args = [
         "chat",
         "+chat-messages",
-        "--conversation-id",
-        bucketId,
+        ...targetArgs,
         "--start",
-        sinceIso,
+        startIso,
         "--end",
-        untilIso,
+        endIso,
+        "--page-all",
         "--no-reactions",
-        "-f",
+        "--format",
         "json",
       ];
       if (cfg.profile) args.push("--profile", cfg.profile);
@@ -296,13 +431,7 @@ export function createDingtalkDwsPlugin(
       const res = await runner.exec(args);
       if (res.exitCode !== 0) return [];
       const parsed = safeJsonParse(res.stdout);
-      const rows = Array.isArray(parsed)
-        ? parsed
-        : parsed &&
-            typeof parsed === "object" &&
-            Array.isArray((parsed as { messages?: unknown[] }).messages)
-          ? (parsed as { messages: unknown[] }).messages
-          : [];
+      const rows = unwrapDwsList(parsed, ["messages", "items"]);
 
       const messages: StandardMessage[] = [];
       for (const row of rows) {
@@ -323,14 +452,18 @@ export function createDingtalkDwsPlugin(
             sizeBytes: typeof a["sizeBytes"] === "number" ? a["sizeBytes"] : undefined,
           }));
 
+        const idVal = r["id"] ?? r["messageId"] ?? r["msgId"];
+        const senderVal = r["sender"] ?? r["senderNick"] ?? r["senderName"];
+        const tsVal = r["timestamp"] ?? r["createdAt"] ?? r["createAt"];
+
         messages.push({
-          id: typeof r["id"] === "string" ? r["id"] : `msg_${messages.length}`,
+          id: typeof idVal === "string" ? idVal : `msg_${messages.length}`,
           bucketId,
-          sender: typeof r["sender"] === "string" ? r["sender"] : "unknown",
+          sender: typeof senderVal === "string" ? senderVal : "unknown",
           isSelf: r["isSelf"] === true,
-          timestamp: typeof r["timestamp"] === "string" ? r["timestamp"] : untilIso,
+          timestamp: typeof tsVal === "string" ? tsVal : endIso,
           text,
-          mentionsMe: r["mentionsMe"] === true,
+          mentionsMe: r["mentionsMe"] === true || r["isAtMe"] === true,
           attachments: attachments.length > 0 ? attachments : undefined,
         });
       }
@@ -339,14 +472,18 @@ export function createDingtalkDwsPlugin(
 
     async pullArtifact(ref: ArtifactRef, rawCfg): Promise<StandardArtifact> {
       const cfg = parseDwsConfig(rawCfg);
-      const args = ["minutes", "get", "--id", ref.id, "-f", "json"];
+      const args = ["minutes", "get", "--id", ref.id, "--format", "json"];
       if (cfg.profile) args.push("--profile", cfg.profile);
 
       const res = await runner.exec(args);
-      const parsed =
+      const rawParsed =
         res.exitCode === 0
           ? (safeJsonParse(res.stdout) as Record<string, unknown> | undefined)
           : undefined;
+      const parsed =
+        rawParsed?.["data"] && typeof rawParsed["data"] === "object"
+          ? (rawParsed["data"] as Record<string, unknown>)
+          : rawParsed;
 
       const title =
         (typeof parsed?.["title"] === "string" ? parsed["title"] : undefined) ??
@@ -383,7 +520,7 @@ export function createDingtalkDwsPlugin(
       const [, resourceType, resourceId] = match;
 
       if (resourceType === "doc") {
-        const args = ["doc", "read", "--node-id", resourceId!, "-f", "json"];
+        const args = ["doc", "read", "--node-id", resourceId!, "--format", "json"];
         if (cfg.profile) args.push("--profile", cfg.profile);
         const res = await runner.exec(args);
         if (res.exitCode !== 0) {
@@ -392,7 +529,11 @@ export function createDingtalkDwsPlugin(
             message: `Failed to read DingTalk doc ${resourceId}: ${res.stderr}`,
           };
         }
-        const parsed = safeJsonParse(res.stdout) as Record<string, unknown> | undefined;
+        const rawParsed = safeJsonParse(res.stdout) as Record<string, unknown> | undefined;
+        const parsed =
+          rawParsed?.["data"] && typeof rawParsed["data"] === "object"
+            ? (rawParsed["data"] as Record<string, unknown>)
+            : rawParsed;
         return {
           title: typeof parsed?.["title"] === "string" ? parsed["title"] : resourceId,
           text: typeof parsed?.["content"] === "string" ? parsed["content"] : res.stdout.trim(),

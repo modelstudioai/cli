@@ -46,20 +46,21 @@
     traceRetentionDays: 7
   },
   scopes: {
-    default: "dev",
+    default: "default",
     profiles: {
-      "claude-code": ["dev", "work"],
-      "cursor": ["dev", "work"],
-      "codex": ["dev", "work"],
-      "desktop": ["dev", "work", "private"],
-      "external": ["work"]
+      "claude-code": ["default"],
+      "cursor": ["default"],
+      "codex": ["default"],
+      "desktop": ["default", "private"],
+      "external": ["default"]
     }
   },
   retrieval: {
     t1MinScore: 2.5,
     t1ScoreGap: 0.8,
     rrfK: 60,
-    defaultTopK: 8
+    defaultTopK: 8,
+    shortContentMaxChars: 240
   },
   dream: {
     enabled: true,
@@ -68,26 +69,31 @@
     maxUnits: 5
   },
   bailian: {
-    enabled: false,               // 配置 workspaceId + userId 后启用
+    enabled: false,               // 执行 pctx cloud init 或 pctx setup --enable-cloud 后启用
+    apiKey?: string,              // 存在时 config.json 强制 0o600 权限
     workspaceId?: string,
-    userId?: string,
-    memoryLibraryId?: string,
-    planVersion: "pro" | "lite",
-    scopeProjectIds: Record<Scope, string[]>,
+    baseUrl?: string,
+    memory: {
+      userId?: string,
+      libraryId?: string,
+      obsProjectId?: string,
+      skillProjectId?: string,
+      planVersion: "pro" | "lite"
+    },
     knowledge: {
-      agentId?: string,
-      categoryByScope: Record<Scope, string>
+      categoryId?: string,
+      indexId?: string,
+      agentId?: string
     },
     llm: {
       summaryModel: "qwen-turbo",
-      dreamModel: "qwen-plus",
-      baseUrl?: string
+      dreamModel: "qwen-plus"
     }
   },
   plugins: Record<string, {
     enabled: boolean,
     source: string,               // "builtin:dingtalk-dws" 或 npm/本地路径
-    scope: "dev" | "work" | "private",
+    scope: "default" | "private",
     config: Record<string, unknown>
   }>
 }
@@ -98,7 +104,7 @@
 所有 `digest/**/*.md`、`skills/**/*.md` 可选携带 YAML Frontmatter（`--- ... ---`）：
 
 - `id`: 唯一稳定 ID（缺省按相对路径生成）
-- `scope`: `"dev" | "work" | "private"`（缺省 `"dev"`）
+- `scope`: `"default" | "private"`（缺省 `"default"`；旧版 `"dev" | "work"` 读取时自动归一为 `"default"`）
 - `kind`: `"personal" | "procedure" | "wiki" | "skill" | "daily"`
 - `summary`: 紧凑摘要（推荐 <= 80 字符），供 BFF 渐进披露
 - `valid_from`: ISO 8601 生效时间
@@ -122,6 +128,7 @@
   kbDocs: Record<string, {
     docId: string,
     fileId?: string,
+    indexId?: string,
     contentHash: string,
     scope: Scope,
     categoryId: string,
@@ -209,26 +216,28 @@
 
 ### 3.1 HTTP REST（默认 `http://127.0.0.1:4321`）
 
-| 方法与路径                   | 说明                                                                                    |
-| :--------------------------- | :-------------------------------------------------------------------------------------- |
-| `GET /health`                | 返回 `{ ok: true, pid, version, uptimeMs, indexVersion, plugins }`                      |
-| `GET /v1/profile`            | Query: `scope`, `host` → 返回 L0 + L1 + `interests` + 极薄能力/Skill 目录               |
-| `POST /v1/query`             | Body: `{ query, mode?, scope?, host?, topK?, asOf? }` → 返回 `{ tier, items, traceId }` |
-| `POST /v1/expand`            | Body: `{ ids: string[], host? }` → 返回完整展开内容                                     |
-| `GET /v1/traverse`           | Query: `path`, `depth?` → 返回双链邻域                                                  |
-| `GET /v1/skills/:id`         | 返回整篇 Skill 正文                                                                     |
-| `POST /v1/curate`            | Body: `{ text, scope?, files?, kind?, mode?, detach? }` → 串行入队写入                  |
-| `POST /v1/kb/sync`           | Body: `{ path, scope?, categoryId?, dryRun? }` → 按 `content_hash` 覆盖同步知识库       |
-| `POST /v1/forget`            | Body: `{ query, scope?, dryRun? }` → 预览或执行本地+百炼软失效                          |
-| `POST /v1/dream`             | Body: `{ dryRun? }` → 手动触发一次增量 Auto Dream                                       |
-| `GET /v1/inbox`              | 列出审批提案                                                                            |
-| `POST /v1/inbox/:id/approve` | 批准提案并入顺序队列应用                                                                |
-| `POST /v1/inbox/:id/reject`  | 拒绝提案                                                                                |
-| `GET /v1/traces`             | Query: `date?`, `limit?` → 返回最近 Context Trace                                       |
-| `GET /v1/plugins`            | 列出插件状态与配置                                                                      |
-| `POST /v1/plugins/reload`    | 热重载插件启停配置                                                                      |
-| `POST /mcp`                  | MCP Streamable HTTP JSON-RPC 2.0 端点                                                   |
-| `GET /`                      | 托管 Local Web UI 静态页面                                                              |
+| 方法与路径                   | 说明                                                                                       |
+| :--------------------------- | :----------------------------------------------------------------------------------------- |
+| `GET /health`                | 返回 `{ ok: true, pid, version, homeHash, uptimeMs, indexVersion, plugins }`               |
+| `GET/POST /v1/setup`         | 查看脱敏配置状态或更新鉴权与云端资源 ID（需 `x-pctx-token`）                               |
+| `POST /v1/cloud/init`        | Body: `{ type?: "all" \| "memory" \| "knowledge", prefix?, dryRun? }`（需 `x-pctx-token`） |
+| `GET /v1/profile`            | Query: `scope`, `host` → 返回 L0 + L1 + `interests` + 极薄能力/Skill 目录                  |
+| `POST /v1/query`             | Body: `{ query, mode?, scope?, host?, topK?, asOf? }` → 返回 `{ tier, items, traceId }`    |
+| `POST /v1/expand`            | Body: `{ ids: string[], host? }` → 返回完整展开内容                                        |
+| `GET /v1/traverse`           | Query: `path`, `depth?` → 返回双链邻域                                                     |
+| `GET /v1/skills/:id`         | 返回整篇 Skill 正文                                                                        |
+| `POST /v1/curate`            | Body: `{ text, scope?, files?, kind?, mode?, detach? }` → 串行入队写入                     |
+| `POST /v1/kb/sync`           | Body: `{ path, scope?, categoryId?, dryRun? }` → 按 `content_hash` 覆盖同步知识库          |
+| `POST /v1/forget`            | Body: `{ query, scope?, dryRun? }` → 预览或执行本地+百炼软失效                             |
+| `POST /v1/dream`             | Body: `{ dryRun? }` → 手动触发一次增量 Auto Dream                                          |
+| `GET /v1/inbox`              | 列出审批提案                                                                               |
+| `POST /v1/inbox/:id/approve` | 批准提案并入顺序队列应用                                                                   |
+| `POST /v1/inbox/:id/reject`  | 拒绝提案                                                                                   |
+| `GET /v1/traces`             | Query: `date?`, `limit?` → 返回最近 Context Trace                                          |
+| `GET /v1/plugins`            | 列出插件状态与配置                                                                         |
+| `POST /v1/plugins/reload`    | 热重载插件启停配置                                                                         |
+| `POST /mcp`                  | MCP Streamable HTTP JSON-RPC 2.0 端点                                                      |
+| `GET /`                      | 托管 Local Web UI 静态页面                                                                 |
 
 ### 3.2 MCP Tool 清单（`/mcp` & `pctx mcp-stdio`）
 

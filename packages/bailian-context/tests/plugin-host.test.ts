@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { defineContextPlugin, type PluginHostContext } from "../src/plugins/index.ts";
 import { createRuntimeBundle } from "../src/runtime-bundle.ts";
 
-describe("Phase 3 PluginHost hot-plug, isolation, debounce, and URI pointer routing", () => {
+describe("Phase 3 PluginHost hot-plug, isolation, debounce, race safety & URI pointer routing", () => {
   const dirs: string[] = [];
   const makeHome = () => {
     const dir = mkdtempSync(join(tmpdir(), "pctx-plugin-host-"));
@@ -70,7 +70,7 @@ describe("Phase 3 PluginHost hot-plug, isolation, debounce, and URI pointer rout
       },
     });
 
-    bundle.pluginHost.addExternalPlugin("demo-chat", "builtin:demo-chat", "work");
+    bundle.pluginHost.addExternalPlugin("demo-chat", "builtin:demo-chat", "default");
 
     // Doctor failure blocks enable
     doctorOk = false;
@@ -126,6 +126,55 @@ describe("Phase 3 PluginHost hot-plug, isolation, debounce, and URI pointer rout
     expect(historyRes.items.length).toBeGreaterThan(0);
   });
 
+  it("preserves dirty=true when a new event arrives concurrently while flushBucket is pulling messages", async () => {
+    const home = makeHome();
+    let capturedHost: PluginHostContext | undefined;
+    let injectedConcurrentEvent = false;
+
+    const racePlugin = defineContextPlugin({
+      id: "race-chat",
+      version: "1.0.0",
+      doctor: async () => ({ ok: true, details: [] }),
+      start: async (host) => {
+        capturedHost = host;
+      },
+      pullMessages: async (bucketId) => {
+        // Simulate a new message arriving AFTER pullMessages snapshot started!
+        if (!injectedConcurrentEvent && capturedHost) {
+          injectedConcurrentEvent = true;
+          capturedHost.markDirty(bucketId, { atMe: true });
+        }
+        return [
+          {
+            id: "m_initial",
+            bucketId,
+            sender: "Alice",
+            timestamp: "2026-12-08T10:00:00Z",
+            text: "First batch message.",
+          },
+        ];
+      },
+    });
+
+    const bundle = createRuntimeBundle({
+      home,
+      debounceMs: 60_000,
+      maxEventsBeforeFlush: 5,
+      builtinLoaders: { "builtin:race-chat": async () => racePlugin },
+    });
+
+    bundle.pluginHost.addExternalPlugin("race-chat", "builtin:race-chat", "default");
+    await bundle.pluginHost.enablePlugin("race-chat");
+
+    capturedHost!.markDirty("room_race");
+    await bundle.pluginHost.flushBucket("race-chat", "room_race");
+
+    // Because 1 new event arrived mid-flush, room_race MUST remain dirty with eventCount=1!
+    const summary = bundle.pluginHost.listPlugins().find((p) => p.id === "race-chat");
+    expect(summary?.dirtyBuckets).toContain("room_race");
+    await bundle.pluginHost.stopAll();
+  });
+
   it("isolates plugin crashes so broken plugins become degraded without crashing core queries", async () => {
     const home = makeHome();
     const brokenPlugin = defineContextPlugin({
@@ -141,7 +190,7 @@ describe("Phase 3 PluginHost hot-plug, isolation, debounce, and URI pointer rout
       home,
       builtinLoaders: { "builtin:broken-src": async () => brokenPlugin },
     });
-    bundle.pluginHost.addExternalPlugin("broken-src", "builtin:broken-src", "work");
+    bundle.pluginHost.addExternalPlugin("broken-src", "builtin:broken-src", "default");
     const summary = await bundle.pluginHost.enablePlugin("broken-src");
     expect(summary.status).toBe("degraded");
     expect(summary.reason).toContain("boom on start");
@@ -151,9 +200,9 @@ describe("Phase 3 PluginHost hot-plug, isolation, debounce, and URI pointer rout
       kind: "wiki",
       title: "Healthy",
       text: "Core still works.",
-      scope: "dev",
+      scope: "default",
     });
-    const q = await bundle.engine.query({ query: "Core still works", scope: "dev" });
+    const q = await bundle.engine.query({ query: "Core still works", scope: "default" });
     expect(q.items).toHaveLength(1);
   });
 });

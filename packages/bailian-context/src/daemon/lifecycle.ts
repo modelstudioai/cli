@@ -1,15 +1,28 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
-import { getPctxPaths, writeFileAtomic } from "../shared/index.ts";
+import { getPctxPaths, sha256Text, writeFileAtomic } from "../shared/index.ts";
 
 export interface DaemonHealth {
   ok: boolean;
   pid: number;
   version: string;
+  homeHash?: string;
   uptimeMs: number;
   indexVersion: number;
   docCount: number;
   queuePending: number;
+}
+
+export interface PidFileInfo {
+  pid: number;
+  port: number;
+  host?: string;
+  token?: string;
+  startedAt?: string;
+}
+
+export function computeHomeHash(home: string): string {
+  return sha256Text(home).slice(0, 16);
 }
 
 export async function probeDaemonHealth(
@@ -27,11 +40,23 @@ export async function probeDaemonHealth(
   }
 }
 
-export function writePidFile(home: string, pid: number, port: number): void {
+export function writePidFile(
+  home: string,
+  pid: number,
+  port: number,
+  options: { host?: string; token?: string } = {},
+): void {
   const paths = getPctxPaths(home);
   writeFileAtomic(
     paths.daemonPid,
-    JSON.stringify({ pid, port, startedAt: new Date().toISOString() }),
+    JSON.stringify({
+      pid,
+      port,
+      host: options.host,
+      token: options.token,
+      startedAt: new Date().toISOString(),
+    }),
+    { mode: 0o600 },
   );
 }
 
@@ -46,11 +71,11 @@ export function removePidFile(home: string): void {
   }
 }
 
-export function readPidFile(home: string): { pid: number; port: number } | undefined {
+export function readPidFile(home: string): PidFileInfo | undefined {
   const paths = getPctxPaths(home);
   if (!existsSync(paths.daemonPid)) return undefined;
   try {
-    return JSON.parse(readFileSync(paths.daemonPid, "utf-8")) as { pid: number; port: number };
+    return JSON.parse(readFileSync(paths.daemonPid, "utf-8")) as PidFileInfo;
   } catch {
     return undefined;
   }

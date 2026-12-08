@@ -115,3 +115,22 @@
 
 - 全量 check + test + build 通过
 - `git commit -m "feat(context): implement Phase 3 PluginHost, dingtalk-dws plugin, and Local Web UI"` + `git push`
+
+---
+
+## Phase 4 (Review Hardening & Cloud Init)：代码审查收敛、Scope 极简化与云端一键初始化
+
+### 交付清单
+
+1. **Scope 收敛**：移除 `dev / work` 拆分，统一为 `default | private` 两级可见域（兼容旧版 `dev / work` 自动归一为 `default`）。
+2. **鉴权解耦与 `pctx setup` / `pctx cloud init`**：
+   - 完全不绑定 DSH（`~/.bailian/personal-memory/config.json`），按 `~/.bailian-context/config.json` → 环境变量 → `~/.bailian/config.json`（`active_config`）三级回退。
+   - 新增 `pctx setup` 支持写入/覆写基础鉴权与各云端资源 ID（存储 `apiKey` 时强制 `0o600` 权限，展示自动脱敏）。
+   - 新增 `pctx cloud init --type <all|memory|knowledge> [--prefix pctx] [--dry-run]`，幂等复用或自动创建百炼 Memory 库/提取规则与百炼知识库类目/索引/检索服务。
+3. **全量 Review 问题修复**：
+   - 修复 `readConfigFile(profileName, blConfigPath)` 参数顺序；
+   - 修复知识库同步补齐 `RAG_PATHS.indexJobCreate` 导入索引与 `RAG_PATHS.indexDeleteFile` 旧文档删索引，以及临时产物采用稳定 `logicalKey`（URI）；
+   - 修复 `BailianParsexAdapter` 为真实两步异步 `parse/submit` + `parse/result` 轮询协议；
+   - 修复 `BailianMemoryAdapter` Skill 节点软失效补齐 `skill_name / skill_description / skill_tags` 及 `addMemory` 事件轮询持久化 `cloud_node_id`；
+   - 修复 `dingtalk-dws` 官方 `dws` CLI 契约（`--flatten -f ndjson`、`stderr` `[event] ready`、`--group` / `--open-dingtalk-id`、整秒 ISO 时间戳、`0/2/1` 重试预算与仅 Tier1+`@me` 精准重连补漏）；
+   - 修复 `PluginHost.flushBucket` 并发新事件竞态、路径穿越防护（`assertPathWithinDir`）、Watcher 过滤非 `.md` 与内部写回声、Daemon 本地 Token + CSRF 防护，以及 CLI 自动经由在线同 `home` Daemon 路由。

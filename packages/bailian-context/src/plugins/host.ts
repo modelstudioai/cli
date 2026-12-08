@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  assertPathWithinDir,
   ContextError,
   isScopeAllowed,
+  slugify,
   type InboxItem,
   type PluginEntryConfig,
   type Scope,
@@ -203,7 +205,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     return this.listPlugins().find((p) => p.id === id)!;
   }
 
-  addExternalPlugin(id: string, source: string, scope: Scope = "work"): PluginEntryConfig {
+  addExternalPlugin(id: string, source: string, scope: Scope = "default"): PluginEntryConfig {
     const cfg = this.engine.getConfig();
     cfg.plugins[id] = {
       enabled: false,
@@ -266,6 +268,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     await this.engine.queue.enqueue(`plugin:flush:${pluginId}:${bucketId}`, async () => {
       const slice = this.getPluginState(pluginId);
       const bucket = slice.buckets?.[bucketId];
+      const snapshotEventCount = bucket?.eventCount ?? 0;
       const sinceIso =
         bucket?.lastProcessedAt ?? new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
       const untilIso = new Date().toISOString();
@@ -335,18 +338,31 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         this.engine.reindex();
       }
 
-      // Advance watermark only after durable write succeeded
+      // Advance watermark only after durable write succeeded; preserve dirty flag if new events arrived concurrently!
+      let remainingEvents = 0;
       this.patchPluginState(pluginId, (s) => {
         s.buckets = s.buckets ?? {};
+        const live = s.buckets[bucketId];
+        const liveCount = live?.eventCount ?? 0;
+        remainingEvents = Math.max(0, liveCount - snapshotEventCount);
         s.buckets[bucketId] = {
-          dirty: false,
-          eventCount: 0,
-          lastEventAt: bucket?.lastEventAt ?? untilIso,
+          dirty: remainingEvents > 0,
+          eventCount: remainingEvents,
+          lastEventAt: live?.lastEventAt ?? bucket?.lastEventAt ?? untilIso,
           lastProcessedAt: untilIso,
-          hasAtMe: false,
-          bucketName: bucket?.bucketName,
+          hasAtMe: remainingEvents > 0 ? Boolean(live?.hasAtMe) : false,
+          bucketName: live?.bucketName ?? bucket?.bucketName,
         };
       });
+
+      if (remainingEvents > 0 && !rt.timers.has(bucketId)) {
+        const t = setTimeout(() => {
+          rt.timers.delete(bucketId);
+          void this.flushBucket(pluginId, bucketId);
+        }, this.debounceMs);
+        t.unref?.();
+        rt.timers.set(bucketId, t);
+      }
     });
   }
 
@@ -575,11 +591,17 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         rt.entry.scope !== "private"
       ) {
         const tmpDir = mkdtempSync(join(tmpdir(), "pctx-art-"));
-        const tmpFile = join(tmpDir, `${artifact.id}.md`);
+        const safeFileName = `${slugify(artifact.title || artifact.id)}.md`;
+        const tmpFile = assertPathWithinDir(tmpDir, safeFileName);
         try {
           writeFileSync(tmpFile, `# ${artifact.title}\n\n${artifact.fullText}\n`, "utf-8");
           await this.bailianKnowledge
-            .syncFile({ filePath: tmpFile, scope: rt.entry.scope })
+            .syncFile({
+              filePath: tmpFile,
+              logicalKey: artifact.sourceUri,
+              fileNameOverride: safeFileName,
+              scope: rt.entry.scope,
+            })
             .catch(() => undefined);
         } finally {
           rmSync(tmpDir, { recursive: true, force: true });

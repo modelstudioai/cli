@@ -1,11 +1,16 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  assertPathWithinDir,
   ContextError,
   resolveAllowedScopes,
+  slugify,
   type InboxItem,
   type PctxInbox,
   type Scope,
 } from "../shared/index.ts";
-import type { ContextEngine } from "./context-engine.ts";
+import type { ContextEngine, PointerResolver } from "./context-engine.ts";
 import type {
   BailianKnowledgeAdapter,
   BailianMemoryAdapter,
@@ -32,15 +37,22 @@ export class GovernanceEngine {
   private readonly engine: ContextEngine;
   private readonly bailianMemory?: BailianMemoryAdapter;
   private readonly bailianKnowledge?: BailianKnowledgeAdapter;
+  private pointerResolver?: PointerResolver;
 
   constructor(options: {
     engine: ContextEngine;
     bailianMemory?: BailianMemoryAdapter;
     bailianKnowledge?: BailianKnowledgeAdapter;
+    pointerResolver?: PointerResolver;
   }) {
     this.engine = options.engine;
     this.bailianMemory = options.bailianMemory;
     this.bailianKnowledge = options.bailianKnowledge;
+    this.pointerResolver = options.pointerResolver;
+  }
+
+  setPointerResolver(resolver: PointerResolver): void {
+    this.pointerResolver = resolver;
   }
 
   listInbox(): PctxInbox {
@@ -75,7 +87,7 @@ export class GovernanceEngine {
         applied = { target: "profile.md" };
       } else if (item.kind === "skill_update") {
         const metaSummary = item.payload.metadata?.["summary"];
-        const doc = this.engine.mdStore.writeDigestEntry({
+        let doc = this.engine.mdStore.writeDigestEntry({
           kind: "skill",
           title: item.title,
           summary: typeof metaSummary === "string" ? metaSummary : item.title,
@@ -84,7 +96,28 @@ export class GovernanceEngine {
           source: item.source,
           trust: "user",
         });
-        applied = { id: doc.id, relPath: doc.relPath };
+        if (item.scope !== "private" && this.bailianMemory?.isConfigured()) {
+          const synced = await this.bailianMemory
+            .addMemory({
+              content: doc.body,
+              summary: doc.summary,
+              scope: item.scope,
+              source: item.source,
+              kind: "skill",
+              skillName: doc.frontmatter.skill_name ?? doc.title,
+              skillDescription: doc.frontmatter.skill_description ?? doc.summary,
+              skillTags: doc.frontmatter.skill_tags ?? [],
+            })
+            .catch(() => undefined);
+          if (synced?.memoryNodeId) {
+            doc = this.engine.mdStore.setDocumentCloudNodeId(doc.absPath, synced.memoryNodeId);
+          }
+        }
+        applied = {
+          id: doc.id,
+          relPath: doc.relPath,
+          cloudNodeId: doc.frontmatter.cloud_node_id,
+        };
       } else if (item.kind === "digest_derive") {
         const rawKind = item.payload.metadata?.["targetKind"];
         const kind =
@@ -110,18 +143,69 @@ export class GovernanceEngine {
             400,
           );
         }
-        if (!item.payload.filePath) {
+        if (item.payload.filePath) {
+          applied = await this.bailianKnowledge.syncFile({
+            filePath: item.payload.filePath,
+            logicalKey: item.payload.uri ?? item.payload.filePath,
+            scope: item.scope,
+            categoryId: item.payload.categoryId,
+          });
+        } else if (item.payload.uri) {
+          if (!this.pointerResolver) {
+            throw new ContextError(
+              "PLUGIN_ERROR",
+              `Cannot resolve pointer "${item.payload.uri}": plugin pointer resolver is not attached.`,
+              400,
+            );
+          }
+          const resolved = await this.pointerResolver.resolvePointer(item.payload.uri);
+          if (!resolved || resolved.unavailable) {
+            throw new ContextError(
+              "PLUGIN_ERROR",
+              resolved?.message ?? `Failed to resolve pointer "${item.payload.uri}".`,
+              400,
+            );
+          }
+
+          const tmpDir = mkdtempSync(join(tmpdir(), "pctx-kb-approve-"));
+          try {
+            let uploadPath = resolved.tempFilePath;
+            const safeName = `${slugify(resolved.title || item.title || "document")}.md`;
+            if (!uploadPath) {
+              if (!resolved.text) {
+                throw new ContextError(
+                  "PLUGIN_ERROR",
+                  `Pointer "${item.payload.uri}" returned empty content.`,
+                  400,
+                );
+              }
+              uploadPath = assertPathWithinDir(tmpDir, safeName);
+              writeFileSync(
+                uploadPath,
+                `# ${resolved.title || item.title}\n\n${resolved.text}\n`,
+                "utf-8",
+              );
+            }
+            applied = await this.bailianKnowledge.syncFile({
+              filePath: uploadPath,
+              logicalKey: item.payload.uri,
+              fileNameOverride: safeName,
+              scope: item.scope,
+              categoryId: item.payload.categoryId,
+            });
+          } finally {
+            rmSync(tmpDir, { recursive: true, force: true });
+            if (resolved.tempFilePath) {
+              rmSync(resolved.tempFilePath, { force: true });
+            }
+          }
+        } else {
           throw new ContextError(
             "INVALID_INPUT",
-            `Inbox kb_candidate "${id}" has no local filePath to upload.`,
+            `Inbox kb_candidate "${id}" has neither a local filePath nor a resolvable uri.`,
             400,
           );
         }
-        applied = await this.bailianKnowledge.syncFile({
-          filePath: item.payload.filePath,
-          scope: item.scope,
-          categoryId: item.payload.categoryId,
-        });
       }
 
       item.status = "approved";
@@ -149,14 +233,17 @@ export class GovernanceEngine {
 
   async syncKnowledge(req: {
     filePath: string;
+    logicalKey?: string;
+    fileNameOverride?: string;
     scope?: Scope;
     categoryId?: string;
+    indexId?: string;
     dryRun?: boolean;
   }): Promise<KbSyncResult> {
     if (!this.bailianKnowledge) {
       throw new ContextError("BAILIAN_ERROR", "Bailian knowledge adapter is not configured.", 400);
     }
-    return this.engine.queue.enqueue(`kb:sync:${req.filePath}`, () =>
+    return this.engine.queue.enqueue(`kb:sync:${req.logicalKey ?? req.filePath}`, () =>
       this.bailianKnowledge!.syncFile(req),
     );
   }
@@ -219,6 +306,11 @@ export class GovernanceEngine {
           if (doc) {
             this.engine.mdStore.markDocumentSuperseded(doc.absPath, null, now);
             invalidatedIds.push(cand.id);
+            if (doc.frontmatter.cloud_node_id && this.bailianMemory?.isConfigured()) {
+              await this.bailianMemory
+                .softInvalidate(doc.frontmatter.cloud_node_id, doc.summary, now, null)
+                .catch(() => undefined);
+            }
           }
         } else if (cand.origin === "bailian_memory" && this.bailianMemory?.isConfigured()) {
           await this.bailianMemory

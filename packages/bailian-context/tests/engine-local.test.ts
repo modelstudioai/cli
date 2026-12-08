@@ -49,7 +49,7 @@ describe("ContextEngine & SequentialQueue (Phase 1 local loop)", () => {
       kind: "wiki",
       title: "JWT Timeout",
       text: "JWT access token expires in 24h; refresh token expires in 14d.",
-      scope: "dev",
+      scope: "default",
     });
 
     // 2. Skill -> catalog only in query, full body via skillUse/expand
@@ -62,7 +62,7 @@ describe("ContextEngine & SequentialQueue (Phase 1 local loop)", () => {
       text: "Step 1: Run vp check.\nStep 2: Run full test suite.\nStep 3: Verify changelog dates.\n".repeat(
         8,
       ),
-      scope: "dev",
+      scope: "default",
     });
 
     // 3. Long note (> 240 chars) -> preview + expandable
@@ -71,7 +71,7 @@ describe("ContextEngine & SequentialQueue (Phase 1 local loop)", () => {
       title: "Gateway Architecture Deep Dive",
       summary: "Gateway enforces per-project whitelist and rate limits",
       text: "Detailed gateway architecture note. ".repeat(30),
-      scope: "dev",
+      scope: "default",
     });
 
     // 4. Private note -> invisible to claude-code host profile
@@ -86,13 +86,16 @@ describe("ContextEngine & SequentialQueue (Phase 1 local loop)", () => {
     // Profile warm-up includes skill catalog without full body
     const prof = await engine.profile({ host: "claude-code" });
     expect(prof.catalog.skills.some((s) => s.id === skillRes.id)).toBe(true);
-    expect(prof.scopes).toEqual(["dev", "work"]);
+    expect(prof.scopes).toEqual(["default"]);
 
     // Query short fact -> T1 verbatim
     const q1 = await engine.query({ query: "JWT access token", host: "claude-code" });
     expect(q1.tier).toBe("T1");
     expect(q1.items[0]?.expandable).toBe(false);
     expect(q1.items[0]?.content).toContain("24h");
+
+    // Watcher echo right after internal curate/reindex does not wipe T0 cache
+    engine.reindex({ fromWatcher: true });
 
     // Repeat query -> T0 cache hit
     const q1Cached = await engine.query({ query: "JWT access token", host: "claude-code" });

@@ -4,6 +4,7 @@ Local-First Personal Agent Context engine in `modelstudioai/cli` (`packages/bail
 
 - **CLI command**: `pctx`
 - **Local data home**: `~/.bailian-context/` (override with `PCTX_HOME`)
+- **Visibility scopes**: `"default"` (normal syncable personal context) vs `"private"` (strictly local-only, never synced to cloud)
 - **Design & Spec**: [`docs/context/design.md`](../../docs/context/design.md) · [`docs/context/spec.md`](../../docs/context/spec.md) · [`docs/context/plan.md`](../../docs/context/plan.md)
 
 ## Quick Start
@@ -12,14 +13,22 @@ Local-First Personal Agent Context engine in `modelstudioai/cli` (`packages/bail
 # 1. Initialize ~/.bailian-context/
 pctx init
 
-# 2. Install connectors for your coding agents
+# 2. (Optional) Configure Bailian credentials & provision cloud Memory + Knowledge suites
+# Auth fallback priority: ~/.bailian-context/config.json -> env -> ~/.bailian/config.json (active_config)
+pctx setup --import-bl --show
+pctx cloud init --type all
+
+# Manual credential or cloud resource ID overrides are also supported:
+pctx setup --api-key <key> --workspace-id <ws> --library-id <lib> --index-id <idx> --agent-id <agent>
+
+# 3. Install connectors for your coding agents
 pctx connectors install claude --dir /path/to/repo
 pctx connectors install cursor --dir /path/to/repo
 
-# 3. Start the local BFF daemon (HTTP + /mcp + Local Web UI)
+# 4. Start the local BFF daemon (HTTP + /mcp + Local Web UI, protected by loopback CSRF & token guards)
 pctx serve
 
-# 4. Recall, expand, and curate
+# 5. Recall, expand, and curate (automatically routes via the running daemon when available)
 pctx profile --json
 pctx query "gateway whitelist" --mode memories --json
 pctx expand <id> --json
@@ -38,4 +47,4 @@ pctx plugin list
 pctx plugin disable dingtalk-dws
 ```
 
-Community plugins can be registered via `pctx plugin add <id> <npm-pkg-or-esm-path> --scope work`.
+Community plugins can be registered via `pctx plugin add <id> <npm-pkg-or-esm-path> --scope default`.

@@ -1,6 +1,9 @@
+import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { ContextError, type QueryMode, type Scope } from "../shared/index.ts";
 import type { ContextEngine } from "../engine/index.ts";
+import type { CloudInitType, SetupPatch } from "../adapters/bailian/index.ts";
+import { computeHomeHash } from "./lifecycle.ts";
 import { handleMcpJsonRpc, type JsonRpcRequest } from "./mcp.ts";
 import { startLocalMarkdownWatcher, type LocalWatcherHandle } from "./watcher.ts";
 
@@ -13,13 +16,21 @@ export interface DaemonExtensions {
     path?: string;
     scope?: Scope;
     categoryId?: string;
+    indexId?: string;
     dryRun?: boolean;
   }) => Promise<unknown>;
   forget?: (req: { query: string; scope?: Scope; dryRun?: boolean }) => Promise<unknown>;
   pluginsList?: () => Promise<unknown>;
   pluginsReload?: () => Promise<unknown>;
   pluginsToggle?: (id: string, enabled: boolean) => Promise<unknown>;
-  renderWebUi?: () => string;
+  setupStatus?: () => Promise<unknown>;
+  setupUpdate?: (patch: SetupPatch) => Promise<unknown>;
+  cloudInit?: (req: {
+    type?: CloudInitType;
+    prefix?: string;
+    dryRun?: boolean;
+  }) => Promise<unknown>;
+  renderWebUi?: (authToken?: string) => string;
   onStop?: () => Promise<void>;
 }
 
@@ -28,6 +39,7 @@ export interface DaemonServerOptions {
   version: string;
   host?: string;
   port?: number;
+  authToken?: string;
   watchFiles?: boolean;
   extensions?: DaemonExtensions;
 }
@@ -36,6 +48,7 @@ export interface RunningDaemon {
   host: string;
   port: number;
   url: string;
+  authToken?: string;
   server: Server;
   stop(): Promise<void>;
 }
@@ -55,6 +68,110 @@ function sendHtml(res: ServerResponse, html: string): void {
     "Content-Length": Buffer.byteLength(html),
   });
   res.end(html);
+}
+
+function isLoopbackHostname(hostname: string, boundHost: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === "127.0.0.1" ||
+    lower === "localhost" ||
+    lower === "::1" ||
+    lower === "[::1]" ||
+    lower === boundHost.toLowerCase()
+  );
+}
+
+function extractHostWithoutPort(rawHostHeader: string): string {
+  const trimmed = rawHostHeader.trim();
+  if (trimmed.startsWith("[")) {
+    const end = trimmed.indexOf("]");
+    return end >= 0 ? trimmed.slice(0, end + 1) : trimmed;
+  }
+  return trimmed.split(":")[0] ?? trimmed;
+}
+
+function tokensMatch(provided: string | undefined, expected: string): boolean {
+  if (!provided) return false;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+function verifyRequestSecurity(
+  req: IncomingMessage,
+  method: string,
+  pathname: string,
+  boundHost: string,
+  boundPort: number,
+  authToken?: string,
+): void {
+  // 1. DNS-rebinding guard on Host header
+  const hostHeader = req.headers.host;
+  if (typeof hostHeader === "string" && hostHeader.trim()) {
+    const hostOnly = extractHostWithoutPort(hostHeader);
+    if (!isLoopbackHostname(hostOnly, boundHost)) {
+      throw new ContextError(
+        "SCOPE_DENIED",
+        `Rejected non-loopback Host header "${hostOnly}".`,
+        403,
+      );
+    }
+  }
+
+  // 2. Browser Fetch Metadata CSRF guard
+  const secFetchSite = req.headers["sec-fetch-site"];
+  if (typeof secFetchSite === "string") {
+    const normalized = secFetchSite.toLowerCase();
+    if (normalized !== "same-origin" && normalized !== "none") {
+      throw new ContextError(
+        "SCOPE_DENIED",
+        `Blocked cross-site browser request (Sec-Fetch-Site=${secFetchSite}).`,
+        403,
+      );
+    }
+  }
+
+  // 3. Browser Origin CSRF guard
+  const originHeader = req.headers.origin;
+  if (typeof originHeader === "string" && originHeader.trim()) {
+    let originUrl: URL;
+    try {
+      originUrl = new URL(originHeader);
+    } catch {
+      throw new ContextError("SCOPE_DENIED", "Blocked invalid Origin header.", 403);
+    }
+    const originPort = originUrl.port || (originUrl.protocol === "https:" ? "443" : "80");
+    if (!isLoopbackHostname(originUrl.hostname, boundHost) || originPort !== String(boundPort)) {
+      throw new ContextError(
+        "SCOPE_DENIED",
+        `Blocked cross-origin request from "${originHeader}".`,
+        403,
+      );
+    }
+  }
+
+  // 4. Local token guard on mutating / sensitive /v1/* endpoints when daemon authToken is active
+  if (authToken) {
+    const requiresToken =
+      (pathname.startsWith("/v1/") && method !== "GET") || pathname === "/v1/setup";
+    if (requiresToken) {
+      const headerToken =
+        typeof req.headers["x-pctx-token"] === "string" ? req.headers["x-pctx-token"] : undefined;
+      const authHeader =
+        typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+      const bearerToken = authHeader?.startsWith("Bearer ")
+        ? authHeader.slice("Bearer ".length).trim()
+        : undefined;
+      if (!tokensMatch(headerToken ?? bearerToken, authToken)) {
+        throw new ContextError(
+          "SCOPE_DENIED",
+          "Missing or invalid x-pctx-token for local daemon authentication.",
+          401,
+        );
+      }
+    }
+  }
 }
 
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -77,16 +194,18 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 }
 
 export async function startDaemonServer(options: DaemonServerOptions): Promise<RunningDaemon> {
-  const { engine, version, extensions } = options;
+  const { engine, version, extensions, authToken } = options;
   const cfg = engine.getConfig();
   const host = options.host ?? cfg.daemon.host;
   const requestedPort = options.port ?? cfg.daemon.port;
   const startedAt = Date.now();
+  const homeHash = computeHomeHash(engine.stateStore.paths.home);
+  let actualPort = requestedPort;
 
   let watcher: LocalWatcherHandle | undefined;
   if (options.watchFiles !== false) {
     watcher = startLocalMarkdownWatcher(engine.stateStore.paths.home, () => {
-      engine.reindex();
+      engine.reindex({ fromWatcher: true });
     });
   }
 
@@ -108,12 +227,15 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
     const parsedUrl = new URL(req.url ?? "/", `http://${host}`);
     const pathname = parsedUrl.pathname;
 
+    verifyRequestSecurity(req, method, pathname, host, actualPort, authToken);
+
     if (method === "GET" && pathname === "/health") {
       const plugins = extensions?.pluginsList ? await extensions.pluginsList() : [];
       sendJson(res, 200, {
         ok: true,
         pid: process.pid,
         version,
+        homeHash,
         uptimeMs: Date.now() - startedAt,
         indexVersion: engine.index.version,
         docCount: engine.index.size,
@@ -125,9 +247,36 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
 
     if (method === "GET" && pathname === "/") {
       const html =
-        extensions?.renderWebUi?.() ??
+        extensions?.renderWebUi?.(authToken) ??
         `<!doctype html><html><body><h1>bailian-context (pctx) v${version}</h1><p>Daemon running.</p></body></html>`;
       sendHtml(res, html);
+      return;
+    }
+
+    if (method === "GET" && pathname === "/v1/setup" && extensions?.setupStatus) {
+      const data = await extensions.setupStatus();
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/v1/setup" && extensions?.setupUpdate) {
+      const body = await readJsonBody(req);
+      const data = await extensions.setupUpdate(body as SetupPatch);
+      sendJson(res, 200, data);
+      return;
+    }
+
+    if (method === "POST" && pathname === "/v1/cloud/init" && extensions?.cloudInit) {
+      const body = await readJsonBody(req);
+      const data = await extensions.cloudInit({
+        type:
+          body["type"] === "memory" || body["type"] === "knowledge" || body["type"] === "all"
+            ? body["type"]
+            : "all",
+        prefix: typeof body["prefix"] === "string" ? body["prefix"] : undefined,
+        dryRun: body["dryRun"] === true,
+      });
+      sendJson(res, 200, data);
       return;
     }
 
@@ -276,6 +425,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
         path: typeof body["path"] === "string" ? body["path"] : undefined,
         scope: typeof body["scope"] === "string" ? (body["scope"] as Scope) : undefined,
         categoryId: typeof body["categoryId"] === "string" ? body["categoryId"] : undefined,
+        indexId: typeof body["indexId"] === "string" ? body["indexId"] : undefined,
         dryRun: body["dryRun"] === true,
       });
       sendJson(res, 200, data);
@@ -347,7 +497,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
   });
 
   const addr = server.address();
-  const actualPort = typeof addr === "object" && addr ? addr.port : requestedPort;
+  actualPort = typeof addr === "object" && addr ? addr.port : requestedPort;
   const url = `http://${host}:${actualPort}`;
 
   let stopped = false;
@@ -355,6 +505,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
     host,
     port: actualPort,
     url,
+    authToken,
     server,
     async stop() {
       if (stopped) return;

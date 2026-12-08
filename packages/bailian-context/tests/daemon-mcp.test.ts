@@ -2,10 +2,16 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { runCli } from "../src/cli/main.ts";
+import {
+  shouldIgnoreWatchedPath,
+  startDaemonServer,
+  writePidFile,
+  type RunningDaemon,
+} from "../src/daemon/index.ts";
 import { ContextEngine } from "../src/engine/index.ts";
-import { startDaemonServer, type RunningDaemon } from "../src/daemon/index.ts";
 
-describe("daemon HTTP server & MCP Streamable HTTP", () => {
+describe("daemon HTTP server, security guards, CLI routing & MCP Streamable HTTP", () => {
   const dirs: string[] = [];
   const daemons: RunningDaemon[] = [];
 
@@ -42,7 +48,7 @@ describe("daemon HTTP server & MCP Streamable HTTP", () => {
         kind: "wiki",
         title: "Daemon Port Policy",
         text: "pctx serve binds to 127.0.0.1 only for local security.",
-        scope: "dev",
+        scope: "default",
       }),
     });
     expect(curateResp.status).toBe(200);
@@ -92,5 +98,93 @@ describe("daemon HTTP server & MCP Streamable HTTP", () => {
       })
     ).json()) as { result: { content: Array<{ text: string }> } };
     expect(callResp.result.content[0]?.text).toContain("Daemon Port Policy");
+  });
+
+  it("blocks cross-origin CSRF, non-loopback Host headers, missing authToken, and routes CLI via running Daemon", async () => {
+    const home = mkdtempSync(join(tmpdir(), "pctx-daemon-sec-"));
+    dirs.push(home);
+    const engine = new ContextEngine({ home });
+    const daemon = await startDaemonServer({
+      engine,
+      version: "0.1.0-sec",
+      port: 0,
+      authToken: "secret_local_token_123",
+      watchFiles: false,
+    });
+    daemons.push(daemon);
+    writePidFile(home, process.pid, daemon.port, {
+      host: daemon.host,
+      token: "secret_local_token_123",
+    });
+
+    // 1. Cross-origin Origin header rejected (403)
+    const crossOrigin = await fetch(`${daemon.url}/v1/query`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://evil.example",
+        "x-pctx-token": "secret_local_token_123",
+      },
+      body: JSON.stringify({ query: "test" }),
+    });
+    expect(crossOrigin.status).toBe(403);
+
+    // 2. Sec-Fetch-Site: cross-site rejected even on /mcp (403)
+    const crossFetchSite = await fetch(`${daemon.url}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Sec-Fetch-Site": "cross-site",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    expect(crossFetchSite.status).toBe(403);
+
+    // 3. Missing x-pctx-token on POST /v1/curate rejected (401)
+    const unauthed = await fetch(`${daemon.url}/v1/curate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "unauthorized write" }),
+    });
+    expect(unauthed.status).toBe(401);
+
+    // 4. Stash a cloud-only item into the running Daemon's expandCache; CLI `pctx expand` hits the Daemon!
+    engine.expandCache.set("cloud_ephemeral_1", {
+      id: "cloud_ephemeral_1",
+      origin: "bailian_rag",
+      kind: "chunk",
+      scope: "default",
+      title: "Daemon Cached RAG Chunk",
+      content: "Full chunk text preserved in daemon memory across separate CLI invocations.",
+      source: "bailian:kb:doc_99",
+    });
+
+    const chunks: string[] = [];
+    const origWrite = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      chunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf-8"));
+      return true;
+    }) as typeof process.stdout.write;
+    try {
+      const code = await runCli(["expand", "cloud_ephemeral_1", "--home", home, "--json"]);
+      expect(code).toBe(0);
+    } finally {
+      process.stdout.write = origWrite;
+    }
+
+    const parsed = JSON.parse(chunks.join("")) as {
+      items: Array<{ id: string; found: boolean; content?: string }>;
+    };
+    expect(parsed.items[0]?.found).toBe(true);
+    expect(parsed.items[0]?.content).toContain("preserved in daemon memory");
+
+    // 5. Watcher filter ignores sidecars/state/tmp and allows markdown
+    expect(shouldIgnoreWatchedPath("cache/trace-2026-12-08.jsonl")).toBe(true);
+    expect(shouldIgnoreWatchedPath("cache/stats.json")).toBe(true);
+    expect(shouldIgnoreWatchedPath("state.json")).toBe(true);
+    expect(shouldIgnoreWatchedPath("inbox.json")).toBe(true);
+    expect(shouldIgnoreWatchedPath("config.json")).toBe(true);
+    expect(shouldIgnoreWatchedPath("digest/wiki/note.md.123.tmp")).toBe(true);
+    expect(shouldIgnoreWatchedPath("digest/wiki/note.md")).toBe(false);
   });
 });
