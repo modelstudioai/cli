@@ -66,10 +66,12 @@
     enabled: true,
     cron: "0 23 * * *",
     scanDays: 2,
-    maxUnits: 5
+    maxUnits: 5,
+    includePrivate: false         // 默认 false：夜间蒸馏不将 private 条目/片段发往云端大模型
   },
   bailian: {
     enabled: false,               // 执行 pctx cloud init 或 pctx setup --enable-cloud 后启用
+    syncPrivate: false,           // 默认 false：是否允许 private 域同步至百炼记忆库与知识库（[private] 前缀隔离）
     apiKey?: string,              // 存在时 config.json 强制 0o600 权限
     workspaceId?: string,
     baseUrl?: string,

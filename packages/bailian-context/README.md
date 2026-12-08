@@ -4,7 +4,7 @@ Local-First Personal Agent Context engine in `modelstudioai/cli` (`packages/bail
 
 - **CLI command**: `pctx`
 - **Local data home**: `~/.bailian-context/` (override with `PCTX_HOME`)
-- **Visibility scopes**: `"default"` (normal syncable personal context) vs `"private"` (strictly local-only, never synced to cloud)
+- **Visibility scopes**: `"default"` (normal syncable personal context) vs `"private"` (hidden from coding/external host profiles; strictly local-only by default, with optional opt-in cloud sync via `pctx setup --sync-private true --include-private true`)
 - **Design & Spec**: [`docs/context/design.md`](../../docs/context/design.md) · [`docs/context/spec.md`](../../docs/context/spec.md) · [`docs/context/plan.md`](../../docs/context/plan.md)
 
 ## Quick Start

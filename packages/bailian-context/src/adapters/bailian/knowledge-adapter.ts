@@ -16,6 +16,43 @@ import type { StateStore } from "../../store/index.ts";
 import type { CloudKnowledgeProvider, RetrievalCandidate } from "../../engine/index.ts";
 import type { BailianTransport } from "./client.ts";
 
+export const PRIVATE_KB_DOC_PREFIX = "[private] ";
+
+function formatCloudKbFileName(fileName: string, scope: Scope): string {
+  if (scope === "private") {
+    return fileName.startsWith(PRIVATE_KB_DOC_PREFIX)
+      ? fileName
+      : `${PRIVATE_KB_DOC_PREFIX}${fileName}`;
+  }
+  return fileName.startsWith(PRIVATE_KB_DOC_PREFIX)
+    ? fileName.slice(PRIVATE_KB_DOC_PREFIX.length)
+    : fileName;
+}
+
+function inferCloudKbChunkScope(
+  docName: string,
+  meta: Record<string, unknown>,
+  knownScopeByDocId: ReadonlyMap<string, Scope>,
+  docId: string,
+): Scope {
+  if (docName.startsWith(PRIVATE_KB_DOC_PREFIX) || /^\[private\]/i.test(docName)) {
+    return "private";
+  }
+  if (meta["scope"] === "private") {
+    return "private";
+  }
+  if (
+    Array.isArray(meta["tags"]) &&
+    meta["tags"].some((t) => String(t).toLowerCase() === "scope:private")
+  ) {
+    return "private";
+  }
+  if (knownScopeByDocId.get(docId) === "private") {
+    return "private";
+  }
+  return "default";
+}
+
 export interface KbSyncRequest {
   filePath: string;
   /** Stable logical key in state.kbDocs (defaults to resolved filePath; use URI for temp artifacts) */
@@ -72,7 +109,11 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
     const workspaceId = this.getWorkspaceId();
     const agentId = cfg.bailian.knowledge.agentId;
     if (!cfg.bailian.enabled || !workspaceId || !agentId) return [];
-    if (!scopes.includes("default")) return [];
+
+    const cloudEligibleScopes = cfg.bailian.syncPrivate
+      ? scopes
+      : scopes.filter((s) => s !== "private");
+    if (cloudEligibleScopes.length === 0) return [];
 
     const body: KnowledgeSearchRequest = {
       agent_id: agentId,
@@ -101,31 +142,39 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
       }>;
     };
     const nodes = dataObj.data?.nodes ?? dataObj.nodes ?? [];
+    const knownScopeByDocId = new Map<string, Scope>();
+    for (const rec of Object.values(this.stateStore.loadState().kbDocs)) {
+      knownScopeByDocId.set(rec.docId, rec.scope);
+    }
 
-    return nodes.slice(0, topK).map((n, idx) => {
-      const meta = n.metadata ?? {};
-      const text = n.text ?? "";
-      const docName =
-        typeof meta["doc_name"] === "string"
-          ? meta["doc_name"]
-          : typeof meta["title"] === "string"
-            ? meta["title"]
-            : `kb-chunk-${idx + 1}`;
-      const docId =
-        typeof meta["doc_id"] === "string" ? meta["doc_id"] : `kb_${idx}_${text.slice(0, 12)}`;
+    return nodes
+      .map((n, idx) => {
+        const meta = n.metadata ?? {};
+        const text = n.text ?? "";
+        const docName =
+          typeof meta["doc_name"] === "string"
+            ? meta["doc_name"]
+            : typeof meta["title"] === "string"
+              ? meta["title"]
+              : `kb-chunk-${idx + 1}`;
+        const docId =
+          typeof meta["doc_id"] === "string" ? meta["doc_id"] : `kb_${idx}_${text.slice(0, 12)}`;
+        const itemScope = inferCloudKbChunkScope(docName, meta, knownScopeByDocId, docId);
 
-      return {
-        id: `rag:${docId}:${idx}`,
-        origin: "bailian_rag",
-        kind: "chunk",
-        scope: "default",
-        title: docName,
-        summary: text.length > 120 ? `${text.slice(0, 120)}...` : text,
-        fullContent: text,
-        score: n.score ?? 0.5,
-        source: `bailian:kb:${docId}`,
-      };
-    });
+        return {
+          id: `rag:${docId}:${idx}`,
+          origin: "bailian_rag" as const,
+          kind: "chunk" as const,
+          scope: itemScope,
+          title: docName,
+          summary: text.length > 120 ? `${text.slice(0, 120)}...` : text,
+          fullContent: text,
+          score: n.score ?? 0.5,
+          source: `bailian:kb:${docId}`,
+        };
+      })
+      .filter((item) => cloudEligibleScopes.includes(item.scope))
+      .slice(0, topK);
   }
 
   async uploadFileToDataCenter(options: {
@@ -186,10 +235,10 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
     const recordKey = req.logicalKey?.trim() || absPath;
     const cfg = this.getConfig();
     const scope = req.scope ?? cfg.scopes.default;
-    if (scope === "private") {
+    if (scope === "private" && !cfg.bailian.syncPrivate) {
       throw new ContextError(
         "SCOPE_DENIED",
-        "Private scope files cannot be uploaded to cloud KB.",
+        "Private scope files cannot be uploaded to cloud KB by default (enable via `pctx setup --sync-private true`).",
         403,
       );
     }
@@ -206,6 +255,7 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
       prev &&
       prev.contentHash === contentHash &&
       prev.categoryId === categoryId &&
+      prev.scope === scope &&
       (prev.indexId ?? undefined) === (indexId ?? undefined)
     ) {
       return {
@@ -269,9 +319,9 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
     const uploaded = await this.uploadFileToDataCenter({
       workspaceId,
       filePath: absPath,
-      fileName: req.fileNameOverride ?? basename(absPath),
+      fileName: formatCloudKbFileName(req.fileNameOverride ?? basename(absPath), scope),
       categoryId,
-      tags: ["source:pctx"],
+      tags: ["source:pctx", `scope:${scope}`],
     });
 
     // 3. Import registered data-center file into the Knowledge Base index!

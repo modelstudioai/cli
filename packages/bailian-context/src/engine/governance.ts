@@ -96,7 +96,11 @@ export class GovernanceEngine {
           source: item.source,
           trust: "user",
         });
-        if (item.scope !== "private" && this.bailianMemory?.isConfigured()) {
+        const cfg = this.engine.getConfig();
+        if (
+          (item.scope !== "private" || cfg.bailian.syncPrivate) &&
+          this.bailianMemory?.isConfigured()
+        ) {
           const synced = await this.bailianMemory
             .addMemory({
               content: doc.body,
@@ -125,7 +129,7 @@ export class GovernanceEngine {
             ? rawKind
             : "wiki";
         const metaSummary = item.payload.metadata?.["summary"];
-        const doc = this.engine.mdStore.writeDigestEntry({
+        let doc = this.engine.mdStore.writeDigestEntry({
           kind,
           title: item.title,
           summary: typeof metaSummary === "string" ? metaSummary : item.title,
@@ -134,7 +138,24 @@ export class GovernanceEngine {
           source: item.source,
           trust: "user",
         });
-        applied = { id: doc.id, relPath: doc.relPath };
+        const cfg = this.engine.getConfig();
+        if (
+          (item.scope !== "private" || cfg.bailian.syncPrivate) &&
+          this.bailianMemory?.isConfigured()
+        ) {
+          const synced = await this.bailianMemory
+            .addMemory({
+              content: doc.body,
+              summary: doc.summary,
+              scope: item.scope,
+              source: item.source,
+            })
+            .catch(() => undefined);
+          if (synced?.memoryNodeId) {
+            doc = this.engine.mdStore.setDocumentCloudNodeId(doc.absPath, synced.memoryNodeId);
+          }
+        }
+        applied = { id: doc.id, relPath: doc.relPath, cloudNodeId: doc.frontmatter.cloud_node_id };
       } else if (item.kind === "kb_candidate") {
         if (!this.bailianKnowledge) {
           throw new ContextError(

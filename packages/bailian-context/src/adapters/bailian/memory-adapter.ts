@@ -72,8 +72,10 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     const userId = cfg.bailian.memory.userId;
     if (!cfg.bailian.enabled || !workspaceId || !userId) return [];
 
-    // Private scope is local-only; cloud only serves "default" scope
-    if (!scopes.includes("default")) return [];
+    const cloudEligibleScopes = cfg.bailian.syncPrivate
+      ? scopes
+      : scopes.filter((s) => s !== "private");
+    if (cloudEligibleScopes.length === 0) return [];
 
     const projectIds = [cfg.bailian.memory.obsProjectId, cfg.bailian.memory.skillProjectId].filter(
       (id): id is string => Boolean(id?.trim()),
@@ -99,7 +101,7 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     const nodes = resp.memory_nodes ?? [];
     return nodes
       .map((node) => this.nodeToCandidate(node))
-      .filter((item) => item.scope === "default");
+      .filter((item) => cloudEligibleScopes.includes(item.scope));
   }
 
   async addMemory(input: AddCloudMemoryInput): Promise<AddCloudMemoryResult | undefined> {
@@ -107,8 +109,12 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     const workspaceId = this.getWorkspaceId();
     const userId = cfg.bailian.memory.userId;
     if (!cfg.bailian.enabled || !workspaceId || !userId) return undefined;
-    if (input.scope === "private") {
-      throw new ContextError("SCOPE_DENIED", "Private scope memories must stay local-only.", 403);
+    if (input.scope === "private" && !cfg.bailian.syncPrivate) {
+      throw new ContextError(
+        "SCOPE_DENIED",
+        "Private scope memories stay local-only by default (enable via `pctx setup --sync-private true`).",
+        403,
+      );
     }
 
     const isSkill = input.kind === "skill";
@@ -119,7 +125,7 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
       custom_content: input.content.slice(0, 512),
       meta_data: {
         summary: input.summary,
-        scope: "default",
+        scope: input.scope,
         valid_from: input.validFrom ?? new Date().toISOString(),
         valid_until: null,
         superseded_by: null,
@@ -216,6 +222,9 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     const meta = node.meta_data ?? {};
     const parsedScope = ScopeSchema.safeParse(meta["scope"]);
     const scope: Scope = parsedScope.success ? parsedScope.data : "default";
+    if (scope === "private" && !cfg.bailian.syncPrivate) {
+      return undefined;
+    }
 
     return {
       id: node.memory_node_id,

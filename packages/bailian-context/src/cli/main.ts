@@ -104,6 +104,31 @@ function boolFlag(flags: ParsedArgs["flags"], key: string): boolean {
   return flags[key] === true;
 }
 
+function optBoolFlag(
+  flags: ParsedArgs["flags"],
+  keys: string[],
+  negKeys: string[] = [],
+): boolean | undefined {
+  for (const nk of negKeys) {
+    if (flags[nk] === true) return false;
+  }
+  for (const k of keys) {
+    const v = flags[k];
+    if (v === undefined) continue;
+    if (v === true) return true;
+    if (typeof v === "string") {
+      if (/^(true|1|yes|on)$/i.test(v)) return true;
+      if (/^(false|0|no|off)$/i.test(v)) return false;
+      throw new ContextError(
+        "INVALID_INPUT",
+        `Invalid boolean value "${v}" for --${k}. Expected true or false.`,
+        400,
+      );
+    }
+  }
+  return undefined;
+}
+
 function listFlag(flags: ParsedArgs["flags"], ...keys: string[]): string[] {
   const out: string[] = [];
   for (const k of keys) {
@@ -201,7 +226,8 @@ Usage:
   pctx setup [--show] [--import-bl] [--api-key <k>] [--workspace-id <ws>] [--base-url <url>]
              [--user-id <id>] [--library-id <id>] [--obs-project-id <id>] [--skill-project-id <id>]
              [--category-id <id>] [--index-id <id>] [--agent-id <id>]
-             [--summary-model <m>] [--dream-model <m>] [--enable-cloud|--disable-cloud] [--json]
+             [--summary-model <m>] [--dream-model <m>] [--enable-cloud|--disable-cloud]
+             [--sync-private <true|false>] [--include-private <true|false>] [--json]
   pctx cloud init [--type <all|memory|knowledge>] [--prefix <name>] [--dry-run] [--json]
   pctx serve [--home <dir>] [--port <n>] [--host <ip>]
   pctx stop [--home <dir>]
@@ -214,7 +240,7 @@ Usage:
   pctx curate <text> [--title <t>] [--kind <daily|personal|procedure|wiki|skill>] [--scope <default|private>] [-f <file>] [--detach] [--local] [--json]
   pctx dream [--dry-run] [--local] [--json]
   pctx inbox <list|approve|reject> [id] [--local] [--json]
-  pctx kb sync <filePath> [--scope <default>] [--category <id>] [--index-id <id>] [--dry-run] [--local] [--json]
+  pctx kb sync <filePath> [--scope <default|private>] [--category <id>] [--index-id <id>] [--dry-run] [--local] [--json]
   pctx forget <query> [--scope <default|private>] [--apply] [--local] [--json]
   pctx plugin <list|enable|disable|add|remove|doctor> [args...] [--json]
   pctx reindex [--local] [--json]
@@ -285,7 +311,7 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
 
   if (command === "setup") {
     const patch: SetupPatch = {
-      importBl: boolFlag(parsed.flags, "import-bl"),
+      importBl: boolFlag(parsed.flags, "import-bl") || undefined,
       apiKey: strFlag(parsed.flags, "api-key"),
       workspaceId: strFlag(parsed.flags, "workspace-id"),
       baseUrl: strFlag(parsed.flags, "base-url"),
@@ -298,10 +324,16 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       agentId: strFlag(parsed.flags, "agent-id"),
       summaryModel: strFlag(parsed.flags, "summary-model"),
       dreamModel: strFlag(parsed.flags, "dream-model"),
-      enableCloud: boolFlag(parsed.flags, "enable-cloud"),
-      disableCloud: boolFlag(parsed.flags, "disable-cloud"),
+      enableCloud: boolFlag(parsed.flags, "enable-cloud") || undefined,
+      disableCloud: boolFlag(parsed.flags, "disable-cloud") || undefined,
+      syncPrivate: optBoolFlag(parsed.flags, ["sync-private"], ["no-sync-private"]),
+      includePrivate: optBoolFlag(
+        parsed.flags,
+        ["include-private", "dream-include-private"],
+        ["no-include-private", "no-dream-include-private"],
+      ),
     };
-    const hasMutation = Object.values(patch).some((v) => v !== undefined && v !== false);
+    const hasMutation = Object.values(patch).some((v) => v !== undefined);
     const view =
       boolFlag(parsed.flags, "show") || !hasMutation
         ? inspectSetupStatus(engine.stateStore, blConfigPath)
@@ -312,6 +344,7 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       asJson,
       `pctx Bailian Setup (${view.enabled ? "cloud enabled" : "local-only"}):\n` +
         `  auth: apiKey=${view.auth.apiKey ?? "(unset)"} (${view.auth.apiKeySource}), workspaceId=${view.auth.workspaceId ?? "(unset)"} (${view.auth.workspaceIdSource})\n` +
+        `  privacy: syncPrivate=${view.syncPrivate}, dreamIncludePrivate=${view.dreamIncludePrivate}\n` +
         `  memory: userId=${view.memory.userId ?? "(unset)"}, libraryId=${view.memory.libraryId ?? "(unset)"}, obsProjectId=${view.memory.obsProjectId ?? "(unset)"}, skillProjectId=${view.memory.skillProjectId ?? "(unset)"}\n` +
         `  knowledge: categoryId=${view.knowledge.categoryId ?? "(unset)"}, indexId=${view.knowledge.indexId ?? "(unset)"}, agentId=${view.knowledge.agentId ?? "(unset)"}\n` +
         `  llm: summary=${view.llm.summaryModel}, dream=${view.llm.dreamModel}`,

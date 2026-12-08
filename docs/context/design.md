@@ -555,6 +555,6 @@ stateDiagram-v2
 
 ## 11. 已决议设计收敛项（Resolved Decisions）
 
-1. **可见域极简收敛（移除 `dev / work`）**：个人单用户场景无需拆分 `dev / work`，统一收敛为两级 Scope：`default`（常规可上云同步上下文）与 `private`（严格仅留本地、禁止上云、默认对外部 Coding/协作宿主隐藏）；历史 `dev / work` Frontmatter 自动无损归一为 `default`。
+1. **可见域极简收敛（移除 `dev / work` + `private` 可选上云开关）**：个人单用户场景无需拆分 `dev / work`，统一收敛为两级 Scope：`default`（常规可上云同步上下文）与 `private`（默认对 Coding/外部宿主隐藏，且默认 `bailian.syncPrivate: false`、`dream.includePrivate: false` 做到 100% 纯本地不出网；当用户有跨端同步私密笔记的强需求时，可通过 `pctx setup --sync-private true --include-private true` 显式开启，上云后 Memory 借 `meta_data.scope: "private"`、知识库借 `[private] ` 文档名前缀在 BFF 层继续按 `hostProfile` 强隔离，绝不向 `default` 宿主泄漏）；历史 `dev / work` Frontmatter 自动无损归一为 `default`。
 2. **百炼鉴权与云端资源自动化（零 DSH 绑定）**：完全不与 DSH（`~/.bailian/personal-memory/config.json`）耦合；鉴权按 `~/.bailian-context/config.json` → 环境变量 → `~/.bailian/config.json`（遵循 `active_config`）三级回退；通过 `pctx setup` 支持手动覆写任意凭证与资源 ID，通过 `pctx cloud init --type <all|memory|knowledge>` 一键幂等开通或复用单套记忆库（`userId / libraryId / obsProjectId / skillProjectId`）与知识库套件（`categoryId / indexId / agentId`）。
 3. **本机 Daemon 安全与缓存一致性**：`pctx serve` 强制校验 `Host`、`Origin`、`Sec-Fetch-Site` 与 `daemon.pid`（`0o600`）中的 `x-pctx-token`；当本机同 `home` 的 Daemon 在线时，CLI 自动经由 Daemon 路由以共享 10 分钟 `expandCache`、T0 查询缓存与单进程 `SequentialQueue`。

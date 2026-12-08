@@ -61,6 +61,18 @@ class MockBailianTransport implements BailianTransport {
               skill_tags: ["deploy"],
             },
           },
+          {
+            memory_node_id: "node_private_1",
+            content: "Private performance compensation target note.",
+            memory_type: "observation",
+            score: 0.96,
+            meta_data: {
+              scope: "private",
+              summary: "Private compensation note",
+              valid_from: "2026-12-01T00:00:00Z",
+              valid_until: null,
+            },
+          },
         ],
       } as T;
     }
@@ -109,6 +121,11 @@ class MockBailianTransport implements BailianTransport {
               ),
               score: 0.89,
               metadata: { doc_id: "doc_arch_1", doc_name: "gateway-design.md" },
+            },
+            {
+              text: "Strictly private personal financial planning worksheet for next year.",
+              score: 0.97,
+              metadata: { doc_id: "doc_priv_1", doc_name: "[private] personal-plan.md" },
             },
           ],
         },
@@ -241,7 +258,7 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
       skill_tags: ["deploy"],
     });
 
-    // Private scope rejected for cloud memory upload
+    // Private scope rejected for cloud memory & KB upload by default (syncPrivate=false)
     await expect(
       bundle.bailianMemory.addMemory({
         content: "secret",
@@ -249,6 +266,71 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
         scope: "private",
       }),
     ).rejects.toThrow(/local-only/);
+
+    // Cloud private nodes & [private] KB chunks never leak to claude-code (["default"])
+    expect(ids).not.toContain("node_private_1");
+    expect(ids.some((id) => id.startsWith("rag:doc_priv_1"))).toBe(false);
+  });
+
+  it("allows private cloud sync when `bailian.syncPrivate=true` while preserving hostProfile BFF isolation", async () => {
+    const home = makeHome();
+    const transport = new MockBailianTransport();
+    const bundle = createRuntimeBundle({ home, transport });
+
+    const cfg = bundle.engine.getConfig();
+    cfg.bailian.enabled = true;
+    cfg.bailian.syncPrivate = true;
+    cfg.bailian.workspaceId = "ws_test";
+    cfg.bailian.memory.userId = "user_1";
+    cfg.bailian.memory.libraryId = "lib_1";
+    cfg.bailian.knowledge.agentId = "agent_kb_1";
+    cfg.bailian.knowledge.categoryId = "cat_1";
+    cfg.bailian.knowledge.indexId = "idx_1";
+    bundle.engine.stateStore.saveConfig(cfg);
+
+    // 1. Memory add with scope="private" writes meta_data.scope="private"
+    const addedPriv = await bundle.bailianMemory.addMemory({
+      content: "Private cross-device reminder",
+      summary: "Private reminder",
+      scope: "private",
+      pollIntervalMs: 1,
+    });
+    expect(addedPriv?.memoryNodeId).toBe("node_created_99");
+    const addReq = transport.requests.find((r) => r.url.includes("/add-async"));
+    expect((addReq?.body as { meta_data?: { scope?: string } })?.meta_data?.scope).toBe("private");
+
+    // 2. KB sync with scope="private" prefixes uploaded fileName with "[private] " and tags "scope:private"
+    const privFile = join(home, "personal-plan.md");
+    writeFileSync(privFile, "# Personal Plan\nConfidential personal notes.", "utf-8");
+    const kbPriv = await bundle.bailianKnowledge.syncFile({
+      filePath: privFile,
+      scope: "private",
+    });
+    expect(kbPriv.action).toBe("uploaded");
+    expect(kbPriv.scope).toBe("private");
+    const leaseReq = transport.requests.find((r) => r.url.includes("applyFileUploadLease"));
+    expect((leaseReq?.body as { fileName?: string })?.fileName).toBe("[private] personal-plan.md");
+
+    // 3. `desktop` host (allowedScopes=["default", "private"]) recalls both default & private cloud items
+    const desktopQuery = await bundle.engine.query({
+      query: "compensation planning gateway",
+      mode: "hybrid",
+      host: "desktop",
+    });
+    const desktopIds = desktopQuery.items.map((i) => i.id);
+    expect(desktopIds).toContain("node_private_1");
+    expect(desktopIds.some((id) => id.startsWith("rag:doc_priv_1"))).toBe(true);
+
+    // 4. `claude-code` host (allowedScopes=["default"]) STILL cannot see private cloud memories or [private] KB chunks!
+    const codingQuery = await bundle.engine.query({
+      query: "compensation planning gateway",
+      mode: "hybrid",
+      host: "claude-code",
+    });
+    const codingIds = codingQuery.items.map((i) => i.id);
+    expect(codingIds).not.toContain("node_private_1");
+    expect(codingIds.some((id) => id.startsWith("rag:doc_priv_1"))).toBe(false);
+    expect(codingIds).toContain("node_obs_active");
   });
 
   it("syncs knowledge docs by content_hash into indexId: uploads+indexes once, skips unchanged, deletes from index+datacenter on edit", async () => {

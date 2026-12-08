@@ -1,13 +1,70 @@
 import { randomUUID } from "node:crypto";
 import {
   estimateTokens,
+  ScopeSchema,
   type DreamOperation,
   type InboxItem,
   type Scope,
 } from "../shared/index.ts";
+import type { LocalMemoryDocument } from "../store/index.ts";
 import type { ContextEngine } from "./context-engine.ts";
 import type { LlmProvider } from "../adapters/llm/index.ts";
 import type { BailianMemoryAdapter } from "../adapters/bailian/index.ts";
+
+/**
+ * Strip `scope: private` sections (or whole private daily files) before sending to cloud LLM
+ * when `dream.includePrivate` is disabled (default: false).
+ */
+export function filterDailyContentForDream(
+  doc: LocalMemoryDocument,
+  includePrivate: boolean,
+): string | null {
+  if (includePrivate) {
+    return doc.body;
+  }
+
+  const lines = doc.body.split("\n");
+  const preamble: string[] = [];
+  const sections: string[][] = [];
+  let current: string[] | null = null;
+
+  for (const line of lines) {
+    if (line.startsWith("### ")) {
+      if (current) sections.push(current);
+      current = [line];
+    } else if (current) {
+      current.push(line);
+    } else {
+      preamble.push(line);
+    }
+  }
+  if (current) sections.push(current);
+
+  if (sections.length === 0) {
+    return doc.scope === "private" ? null : doc.body;
+  }
+
+  const keptSections = sections.filter((sec) => {
+    const metaLine = sec.find((l) => l.trimStart().startsWith(">"));
+    if (!metaLine) {
+      return doc.scope !== "private";
+    }
+    const match = /\bscope:\s*([a-zA-Z0-9_-]+)/i.exec(metaLine);
+    if (!match) {
+      return doc.scope !== "private";
+    }
+    const parsed = ScopeSchema.safeParse(match[1]);
+    const entryScope: Scope = parsed.success ? parsed.data : doc.scope;
+    return entryScope !== "private";
+  });
+
+  if (keptSections.length === 0) {
+    return null;
+  }
+
+  const out = [...preamble, ...keptSections.map((s) => s.join("\n"))].join("\n").trim();
+  return out.length > 0 ? `${out}\n` : null;
+}
 
 export interface DreamRunResult {
   dryRun: boolean;
@@ -39,12 +96,19 @@ export class DreamEngine {
     const cfg = this.engine.getConfig();
     const state = this.engine.stateStore.loadState();
 
-    const dailyDocs = this.engine.mdStore.listDailyDocumentsSince(
+    const rawDailyDocs = this.engine.mdStore.listDailyDocumentsSince(
       state.dreamCheckpoint,
       cfg.dream.scanDays,
     );
+    const includePrivate = cfg.dream.includePrivate;
+    const preparedDaily = rawDailyDocs
+      .map((doc) => {
+        const filtered = filterDailyContentForDream(doc, includePrivate);
+        return filtered ? { relPath: doc.relPath, content: filtered } : null;
+      })
+      .filter((x): x is { relPath: string; content: string } => x !== null);
 
-    if (dailyDocs.length === 0) {
+    if (preparedDaily.length === 0) {
       return {
         dryRun,
         scannedDailyFiles: [],
@@ -60,7 +124,8 @@ export class DreamEngine {
       .filter(
         (d) =>
           (d.kind === "personal" || d.kind === "procedure" || d.kind === "wiki") &&
-          !d.frontmatter.valid_until,
+          !d.frontmatter.valid_until &&
+          (includePrivate || d.scope !== "private"),
       )
       .map((d) => ({
         id: d.id,
@@ -71,12 +136,14 @@ export class DreamEngine {
       }));
 
     const llmOutput = await this.llm.distillDream(
-      dailyDocs.map((d) => ({ relPath: d.relPath, content: d.body })),
+      preparedDaily,
       existingDigest,
       cfg.dream.maxUnits,
     );
 
-    const boundedOps = llmOutput.operations.slice(0, cfg.dream.maxUnits);
+    const boundedOps = llmOutput.operations
+      .filter((op) => includePrivate || op.scope !== "private")
+      .slice(0, cfg.dream.maxUnits);
     const applied: DreamRunResult["applied"] = [];
     const queuedToInbox: InboxItem[] = [];
 
@@ -95,7 +162,7 @@ export class DreamEngine {
       }
       return {
         dryRun: true,
-        scannedDailyFiles: dailyDocs.map((d) => d.relPath),
+        scannedDailyFiles: preparedDaily.map((d) => d.relPath),
         applied,
         queuedToInbox,
         interests: llmOutput.interests,
@@ -136,10 +203,10 @@ export class DreamEngine {
       traceId: randomUUID(),
       timestamp: new Date().toISOString(),
       kind: "dream",
-      scopes: ["default", "private"],
+      scopes: includePrivate ? ["default", "private"] : ["default"],
       tier: "N/A",
       hitCount: applied.length + queuedToInbox.length,
-      sources: dailyDocs.map((d) => d.relPath),
+      sources: preparedDaily.map((d) => d.relPath),
       latencyMs: Date.now() - start,
       approxTokens: estimateTokens(JSON.stringify(boundedOps)),
       note: `applied=${applied.length}, inbox=${queuedToInbox.length}`,
@@ -147,7 +214,7 @@ export class DreamEngine {
 
     return {
       dryRun: false,
-      scannedDailyFiles: dailyDocs.map((d) => d.relPath),
+      scannedDailyFiles: preparedDaily.map((d) => d.relPath),
       applied,
       queuedToInbox,
       interests: llmOutput.interests,
@@ -294,7 +361,8 @@ export class DreamEngine {
     source: string,
     validFrom?: string,
   ): Promise<{ synced: boolean; memoryNodeId?: string }> {
-    if (scope === "private" || !this.bailianMemory?.isConfigured()) {
+    const cfg = this.engine.getConfig();
+    if ((scope === "private" && !cfg.bailian.syncPrivate) || !this.bailianMemory?.isConfigured()) {
       return { synced: false };
     }
     try {

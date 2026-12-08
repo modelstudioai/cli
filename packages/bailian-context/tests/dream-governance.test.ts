@@ -279,4 +279,99 @@ describe("Phase 2 Auto Dream, Inbox Gatekeeper, Forget, and Cron", () => {
     expect(summary.actionItems.length).toBeGreaterThanOrEqual(1);
     expect(summary.decisions.length).toBeGreaterThanOrEqual(1);
   });
+
+  it("strips `scope: private` daily sections before cloud Dream LLM by default, and includes/syncs them when opted in", async () => {
+    const home = makeHome();
+    const transport = new MockDreamGovTransport();
+    const capturedPrompts: Array<{
+      daily: Array<{ relPath: string; content: string }>;
+      digestIds: string[];
+    }> = [];
+
+    const spyLlm: LlmProvider = {
+      summarizeBatch: async () => ({
+        summary: "",
+        actionItems: [],
+        decisions: [],
+        attachments: [],
+      }),
+      synthesizeMultiHop: async () => ({ answer: "", citations: [] }),
+      distillDream: async (daily, existing) => {
+        capturedPrompts.push({
+          daily,
+          digestIds: existing.map((e) => e.id),
+        });
+        const hasPrivateText = daily.some((d) => d.content.includes("My secret salary"));
+        return {
+          operations: hasPrivateText
+            ? [
+                {
+                  type: "extends",
+                  targetKind: "personal",
+                  title: "Private Career Goal",
+                  summary: "Personal salary note",
+                  content: "Target compensation note.",
+                  scope: "private",
+                  source: daily[0]?.relPath ?? "daily.md",
+                  links: [],
+                },
+              ]
+            : [],
+          interests: [],
+        };
+      },
+    };
+
+    const bundle = createRuntimeBundle({ home, llm: spyLlm, transport });
+    const cfg = bundle.engine.getConfig();
+    cfg.bailian.enabled = true;
+    cfg.bailian.workspaceId = "ws_dream_priv";
+    cfg.bailian.memory.userId = "user_dream_priv";
+    bundle.engine.stateStore.saveConfig(cfg);
+
+    bundle.engine.mdStore.writeDigestEntry({
+      id: "priv-digest-1",
+      kind: "personal",
+      title: "Private Health Note",
+      summary: "Annual checkup",
+      content: "Checkup scheduled.",
+      scope: "private",
+      fileName: "priv-digest-1",
+    });
+    bundle.engine.reindex();
+
+    await bundle.engine.curate({
+      kind: "daily",
+      title: "Public tech note",
+      text: "Migrated monorepo bundler to tsdown.",
+      scope: "default",
+    });
+    await bundle.engine.curate({
+      kind: "daily",
+      title: "Private note",
+      text: "My secret salary target is confidential.",
+      scope: "private",
+      host: "desktop",
+    });
+
+    // 1. Default (`dream.includePrivate=false`): private daily section & private digest never leave local disk to cloud LLM
+    await bundle.dream.run({ dryRun: true });
+    expect(capturedPrompts).toHaveLength(1);
+    expect(capturedPrompts[0]?.daily[0]?.content).toContain("Migrated monorepo bundler");
+    expect(capturedPrompts[0]?.daily[0]?.content).not.toContain("My secret salary");
+    expect(capturedPrompts[0]?.digestIds).not.toContain("priv-digest-1");
+
+    // 2. Opt-in (`dream.includePrivate=true` + `bailian.syncPrivate=true`): includes private entries & syncs private memory
+    const cfgOptIn = bundle.engine.getConfig();
+    cfgOptIn.dream.includePrivate = true;
+    cfgOptIn.bailian.syncPrivate = true;
+    bundle.engine.stateStore.saveConfig(cfgOptIn);
+
+    const optInRes = await bundle.dream.run({ dryRun: false });
+    expect(capturedPrompts).toHaveLength(2);
+    expect(capturedPrompts[1]?.daily[0]?.content).toContain("My secret salary");
+    expect(capturedPrompts[1]?.digestIds).toContain("priv-digest-1");
+    expect(optInRes.applied).toHaveLength(1);
+    expect(optInRes.applied[0]?.cloudSynced).toBe(true);
+  });
 });

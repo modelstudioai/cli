@@ -181,7 +181,46 @@ describe("pctx setup, 3-tier auth priority (zero dsh binding) & pctx cloud init"
         expect(mode).toBe(0o600);
       }
 
-      // 3. CLI `pctx setup --show --json` works cleanly
+      // 3. CLI `pctx setup` toggles `--sync-private` & `--include-private` on and off cleanly
+      expect(inspectSetupStatus(bundle.engine.stateStore, blConfigPath).syncPrivate).toBe(false);
+      expect(inspectSetupStatus(bundle.engine.stateStore, blConfigPath).dreamIncludePrivate).toBe(
+        false,
+      );
+
+      const codeEnablePriv = await runCli([
+        "setup",
+        "--sync-private",
+        "true",
+        "--include-private",
+        "true",
+        "--home",
+        home,
+        "--bl-config",
+        blConfigPath,
+      ]);
+      expect(codeEnablePriv).toBe(0);
+      expect(inspectSetupStatus(bundle.engine.stateStore, blConfigPath).syncPrivate).toBe(true);
+      expect(inspectSetupStatus(bundle.engine.stateStore, blConfigPath).dreamIncludePrivate).toBe(
+        true,
+      );
+
+      const codeDisablePriv = await runCli([
+        "setup",
+        "--sync-private",
+        "false",
+        "--no-include-private",
+        "--home",
+        home,
+        "--bl-config",
+        blConfigPath,
+      ]);
+      expect(codeDisablePriv).toBe(0);
+      expect(inspectSetupStatus(bundle.engine.stateStore, blConfigPath).syncPrivate).toBe(false);
+      expect(inspectSetupStatus(bundle.engine.stateStore, blConfigPath).dreamIncludePrivate).toBe(
+        false,
+      );
+
+      // 4. CLI `pctx setup --show` works cleanly
       const code = await runCli(["setup", "--show", "--home", home, "--bl-config", blConfigPath]);
       expect(code).toBe(0);
     } finally {

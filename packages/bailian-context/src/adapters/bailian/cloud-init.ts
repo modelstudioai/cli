@@ -44,10 +44,14 @@ export interface SetupPatch {
   dreamModel?: string;
   enableCloud?: boolean;
   disableCloud?: boolean;
+  syncPrivate?: boolean;
+  includePrivate?: boolean;
 }
 
 export interface SetupStatusView {
   enabled: boolean;
+  syncPrivate: boolean;
+  dreamIncludePrivate: boolean;
   auth: {
     apiKey: string | null;
     apiKeySource: string;
@@ -67,6 +71,8 @@ export function inspectSetupStatus(stateStore: StateStore, blConfigPath?: string
   const auth = resolveBailianAuth(cfg, blConfigPath);
   return {
     enabled: cfg.bailian.enabled,
+    syncPrivate: cfg.bailian.syncPrivate,
+    dreamIncludePrivate: cfg.dream.includePrivate,
     auth: formatRedactedAuthSummary(auth) as SetupStatusView["auth"],
     memory: cfg.bailian.memory,
     knowledge: cfg.bailian.knowledge,
@@ -124,6 +130,8 @@ export function applySetupPatch(
 
   if (patch.enableCloud) cfg.bailian.enabled = true;
   if (patch.disableCloud) cfg.bailian.enabled = false;
+  if (patch.syncPrivate !== undefined) cfg.bailian.syncPrivate = Boolean(patch.syncPrivate);
+  if (patch.includePrivate !== undefined) cfg.dream.includePrivate = Boolean(patch.includePrivate);
 
   stateStore.saveConfig(cfg);
   return inspectSetupStatus(stateStore, blConfigPath);

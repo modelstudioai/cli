@@ -3,7 +3,8 @@ import { z } from "zod";
 /**
  * Simplified two-level visibility scope:
  * - "default": normal personal & work/engineering context (eligible for cloud sync when enabled)
- * - "private": strictly local-only private notes (never uploaded to cloud, hidden from restricted hosts)
+ * - "private": personal private notes (hidden from restricted hosts; local-only by default unless
+ *              `bailian.syncPrivate` / `dream.includePrivate` are explicitly enabled)
  * Legacy "dev" / "work" values in older markdown frontmatter normalize transparently to "default".
  */
 export const ScopeSchema = z.preprocess(
@@ -107,16 +108,19 @@ export const ConfigSchema = z.object({
       cron: z.string().default("0 23 * * *"),
       scanDays: z.number().int().min(1).max(30).default(2),
       maxUnits: z.number().int().min(1).max(20).default(5),
+      includePrivate: z.boolean().default(false),
     })
     .default({
       enabled: true,
       cron: "0 23 * * *",
       scanDays: 2,
       maxUnits: 5,
+      includePrivate: false,
     }),
   bailian: z
     .object({
       enabled: z.boolean().default(false),
+      syncPrivate: z.boolean().default(false),
       apiKey: z.string().optional(),
       workspaceId: z.string().optional(),
       baseUrl: z.string().optional(),
@@ -134,6 +138,7 @@ export const ConfigSchema = z.object({
     })
     .default({
       enabled: false,
+      syncPrivate: false,
       memory: { planVersion: "pro" },
       knowledge: {},
       llm: { summaryModel: "qwen-turbo", dreamModel: "qwen-plus" },
