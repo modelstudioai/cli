@@ -334,14 +334,23 @@ export function writePinnedVersion(version: string, npmPackage: string = NPM_PAC
   return mergePackageState(npmPackage, { pinnedVersion: version });
 }
 
-export function clearPinnedVersion(npmPackage: string = NPM_PACKAGE): void {
+export function clearPinnedVersion(npmPackage: string = NPM_PACKAGE): boolean {
+  const visible = readOwnFile(npmPackage) ?? readLegacyRecord(npmPackage);
+  if (!visible?.pinnedVersion) return true;
+  let wrote = false;
+  let entered = false;
   withStateLock(npmPackage, () => {
-    const existing = readOwnFile(npmPackage) ?? readLegacyRecord(npmPackage);
-    if (!existing?.pinnedVersion) return;
-    const next = { ...existing };
+    entered = true;
+    const current = readOwnFile(npmPackage) ?? readLegacyRecord(npmPackage);
+    if (!current?.pinnedVersion) {
+      wrote = true;
+      return;
+    }
+    const next = { ...current };
     delete next.pinnedVersion;
-    writeOwnFile(npmPackage, next);
+    wrote = writeOwnFile(npmPackage, next);
   });
+  return entered && wrote;
 }
 
 export async function fetchLatestVersion(
@@ -579,7 +588,8 @@ export async function performAutoUpdate(
       const { performBinaryUpdate } = await import("./binary-update.ts");
       installedVersion = await performBinaryUpdate(latestVersion);
     } else {
-      const { performNpmPackageUpdate } = await import("./npm-package-update.ts");
+      const { npmPackageRestoreCommand, performNpmPackageUpdate } =
+        await import("./npm-package-update.ts");
       const outcome = await performNpmPackageUpdate({
         npmPackage,
         binName,
@@ -587,7 +597,14 @@ export async function performAutoUpdate(
         currentVersion,
         mode: "automatic",
         runningEntry: process.argv[1],
-        onBeforeInstall: () => announceAutoUpdate(output, currentVersion, latestVersion),
+        onBeforeInstall: () => {
+          announceAutoUpdate(output, currentVersion, latestVersion);
+          const restoreCommand = npmPackageRestoreCommand(npmPackage);
+          output.info({
+            "en-US": `If the command does not start after this, restore the saved files: ${restoreCommand}`,
+            "zh-CN": `如果更新后命令无法启动，恢复本次保存的文件：${restoreCommand}`,
+          });
+        },
       });
       if (outcome.status === "locked") return "skipped";
       if (outcome.status === "skipped") {
@@ -611,11 +628,69 @@ export async function performAutoUpdate(
       }
       if (outcome.status === "rolled-back") {
         blockAutoInstall(latestVersion, npmPackage);
+        const restored = outcome.version ?? currentVersion;
         output.warning({
           code: "UPDATE_ROLLED_BACK",
           message: {
-            "en-US": `Auto-update was restored to ${outcome.version ?? currentVersion}. Run manually: ${manual}`,
-            "zh-CN": `自动更新已恢复到 ${outcome.version ?? currentVersion}。请手动运行：${manual}`,
+            "en-US": `Auto-update restored ${restored}. ${latestVersion} did not start, so it was not left installed.`,
+            "zh-CN": `自动更新已恢复到 ${restored}。${latestVersion} 没有启动，因此没有留在磁盘上。`,
+          },
+        });
+        return "reported";
+      }
+      if (
+        outcome.status === "failed" &&
+        (outcome.reason === "restore-failed" ||
+          outcome.reason === "restore-unverified" ||
+          outcome.reason === "restore-split" ||
+          outcome.reason === "identity-changed")
+      ) {
+        blockAutoInstall(latestVersion, npmPackage);
+        const previous = outcome.version ?? currentVersion;
+        const onDisk = outcome.diskVersion ?? latestVersion;
+        const recover = `npm install -g ${npmPackage}@${previous} --registry=${NPM_REGISTRY}`;
+        const detail = diagnosticTail(outcome.diagnostics);
+        const savedZh = outcome.localRestore ? `可先运行：${outcome.localRestore}。` : "";
+        const savedEn = outcome.localRestore
+          ? `Restore the saved files: ${outcome.localRestore}. `
+          : "";
+        const leftover = outcome.recoveryPaths?.filter((path) => path.length > 0).join(", ");
+        const leftoverEn = leftover ? `Leftover copies: ${leftover}. ` : "";
+        const leftoverZh = leftover ? `残留副本：${leftover}。` : "";
+        const tail = `${detail ? `\n${detail}` : ""}`;
+        const message =
+          outcome.reason === "restore-unverified"
+            ? {
+                "en-US": `Auto-update put ${onDisk} back, but that command did not start. ${savedEn}Or run: ${recover}${tail}`,
+                "zh-CN": `自动更新已把文件换回 ${onDisk}，但换回后的命令没有启动。${savedZh}或运行：${recover}${tail}`,
+              }
+            : outcome.reason === "restore-split"
+              ? {
+                  "en-US": `Auto-update left mixed files. package.json is ${onDisk}. The command entry may be a different version. ${leftoverEn}${savedEn}Or run: ${recover}${tail}`,
+                  "zh-CN": `自动更新留下了不一致的文件。package.json 是 ${onDisk}，命令入口可能不是这个版本。${leftoverZh}${savedZh}或运行：${recover}${tail}`,
+                }
+              : outcome.reason === "identity-changed"
+                ? {
+                    "en-US": `Auto-update left ${onDisk} installed because the package directory changed during the install. ${previous} was not restored. The command may not start. ${savedEn}Run: ${recover}${tail}`,
+                    "zh-CN": `安装过程中包目录发生了变化，自动更新后磁盘上是 ${onDisk}，没有恢复到 ${previous}。当前命令可能无法启动。${savedZh}请手动运行：${recover}${tail}`,
+                  }
+                : {
+                    "en-US": `Auto-update left ${onDisk} installed and did not restore ${previous}. The command may not start. ${savedEn}Run: ${recover}${tail}`,
+                    "zh-CN": `自动更新后磁盘上是 ${onDisk}，没有恢复到 ${previous}。当前命令可能无法启动。${savedZh}请手动运行：${recover}${tail}`,
+                  };
+        output.warning({
+          code: "AUTO_UPDATE_FAILED",
+          message,
+        });
+        return "reported";
+      }
+      if (outcome.status === "failed" && outcome.reason === "no-local-backup") {
+        blockAutoInstall(latestVersion, npmPackage);
+        output.warning({
+          code: "AUTO_UPDATE_FAILED",
+          message: {
+            "en-US": `Auto-update left ${currentVersion} unchanged because those files could not be saved for a local restore. Run manually: ${manual}`,
+            "zh-CN": `没能把 ${currentVersion} 留在本地以便恢复，自动更新没有改动安装。请手动运行：${manual}`,
           },
         });
         return "reported";

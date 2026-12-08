@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  cpSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -11,7 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 
 import { getConfigDir } from "bailian-cli-core";
 
@@ -25,8 +26,8 @@ import {
 const NPM_REGISTRY = "https://registry.npmjs.org";
 const NPM_TIMEOUT_MS = 180_000;
 /**
- * Silent installs and the restore after a bad new entry use a short timeout.
- * The restore still runs: npm can exit 0 and leave the command unable to start.
+ * Silent installs use a short timeout. A bad new entry is restored from the
+ * files saved before npm, so that restore does not call npm again.
  */
 const AUTOMATIC_NPM_TIMEOUT_MS = 45_000;
 const ENTRY_TIMEOUT_MS = 20_000;
@@ -76,6 +77,11 @@ export interface NpmPackageUpdateRequest {
   statPackage?: (packageDir: string) => { device: number; inode: number } | null;
   runningEntry?: string;
   platform?: NodeJS.Platform;
+  /**
+   * Runs after the saved package is in place and before the command entry is
+   * replaced. Tests use it to fail the later swap.
+   */
+  onBeforeEntryRestore?: () => void;
 }
 
 export type NpmPackageUpdateStatus =
@@ -91,6 +97,12 @@ export interface NpmPackageUpdateResult {
   version?: string;
   reason?: string;
   diagnostics?: string;
+  /** Version left on disk when a restore does not finish. */
+  diskVersion?: string;
+  /** `node <script>` that copies the pre-update files back without downloading them. */
+  localRestore?: string;
+  /** Snapshot, restore script, and leftover copies that are still on disk. */
+  recoveryPaths?: string[];
   /** The running executable is not inside the npm global root that was updated. */
   currentEntryUnchanged?: boolean;
 }
@@ -246,15 +258,475 @@ function defaultStat(packageDir: string): { device: number; inode: number } | nu
   }
 }
 
-function rememberBackup(npmPackage: string, version: string): void {
-  const backupDir = join(getConfigDir(), "npm-backup", packageKey(npmPackage), version);
+function backupRoot(npmPackage: string): string {
+  return join(getConfigDir(), "npm-backup", packageKey(npmPackage));
+}
+
+function snapshotDirectory(npmPackage: string, version: string): string {
+  return join(backupRoot(npmPackage), version);
+}
+
+function pathExists(target: string): boolean {
   try {
-    mkdirSync(join(getConfigDir(), "npm-backup", packageKey(npmPackage)), { recursive: true });
-    mkdirSync(backupDir);
-    writeFileSync(join(backupDir, "record.json"), JSON.stringify({ version }));
+    lstatSync(target);
+    return true;
   } catch {
-    /* An existing backup for this version is kept. A failed record does not block install. */
+    return false;
   }
+}
+
+/**
+ * Copy file bytes. Every symlink is stored as the target's contents, including
+ * links nested inside a directory. A cycle fails the copy instead of dropping files.
+ */
+function copyBytes(source: string, destination: string, ancestors: string[] = []): void {
+  const real = realpathSync(source);
+  if (ancestors.includes(real)) throw new Error(`symlink cycle at ${source}`);
+  if (lstatSync(real).isDirectory()) {
+    mkdirSync(destination, { recursive: true });
+    const nextAncestors = [...ancestors, real];
+    for (const name of readdirSync(real)) {
+      copyBytes(join(real, name), join(destination, name), nextAncestors);
+    }
+    return;
+  }
+  mkdirSync(dirname(destination), { recursive: true });
+  cpSync(real, destination);
+}
+
+interface EntryRestorePlan {
+  entry: string;
+  staging: string;
+  savedName: string;
+}
+
+interface PreparedRestore {
+  version: string;
+  npmPackage: string;
+  packageDir: string;
+  snapshotDir: string;
+  packageStaging: string;
+  entryPlans: EntryRestorePlan[];
+  scriptPath: string;
+}
+
+interface PendingRestore {
+  version: string;
+  npmPackage: string;
+  packageDir: string;
+  snapshotDir: string;
+  packageStaging: string;
+  entries: EntryRestorePlan[];
+}
+
+const RESTORE_SCRIPT = `import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const pendingPath = fileURLToPath(new URL("./pending.json", import.meta.url));
+
+function readPending() {
+  try {
+    return JSON.parse(readFileSync(pendingPath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function pathExists(target) {
+  try {
+    lstatSync(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function copyBytes(source, destination, ancestors = []) {
+  const real = realpathSync(source);
+  if (ancestors.includes(real)) throw new Error(\`symlink cycle at \${source}\`);
+  if (lstatSync(real).isDirectory()) {
+    mkdirSync(destination, { recursive: true });
+    const nextAncestors = ancestors.concat(real);
+    for (const name of readdirSync(real)) {
+      copyBytes(join(real, name), join(destination, name), nextAncestors);
+    }
+    return;
+  }
+  mkdirSync(dirname(destination), { recursive: true });
+  cpSync(real, destination);
+}
+
+function commitStaged(staging, destination) {
+  const aside = \`\${destination}.aside-\${process.pid}-\${randomUUID()}\`;
+  let movedAside = false;
+  try {
+    renameSync(destination, aside);
+    movedAside = true;
+  } catch (error) {
+    if (!error || error.code !== "ENOENT") {
+      rmSync(staging, { recursive: true, force: true });
+      throw error;
+    }
+  }
+  try {
+    renameSync(staging, destination);
+    return movedAside ? aside : null;
+  } catch (error) {
+    if (movedAside) {
+      try {
+        renameSync(aside, destination);
+      } catch {
+        console.error(\`Previous files remain at \${aside}\`);
+      }
+    }
+    throw error;
+  }
+}
+
+function undoStaged(destination, aside) {
+  if (!aside) {
+    rmSync(destination, { recursive: true, force: true });
+    return;
+  }
+  const failed = \`\${destination}.failed-\${process.pid}-\${randomUUID()}\`;
+  renameSync(destination, failed);
+  try {
+    renameSync(aside, destination);
+  } catch (error) {
+    try {
+      renameSync(failed, destination);
+    } catch {
+      console.error(\`Both copies remain: \${destination} and \${aside}\`);
+    }
+    throw error;
+  }
+  rmSync(failed, { recursive: true, force: true });
+}
+
+function materialize(staging, source) {
+  if (pathExists(staging)) return staging;
+  const fresh = \`\${staging}.retry-\${process.pid}-\${randomUUID()}\`;
+  mkdirSync(dirname(fresh), { recursive: true });
+  copyBytes(source, fresh);
+  return fresh;
+}
+
+const pending = readPending();
+if (!pending) {
+  console.log("Nothing to restore.");
+  process.exit(0);
+}
+
+const committed = [];
+try {
+  const packageStaging = materialize(pending.packageStaging, join(pending.snapshotDir, "package"));
+  committed.push({
+    destination: pending.packageDir,
+    aside: commitStaged(packageStaging, pending.packageDir),
+  });
+  for (const plan of pending.entries ?? []) {
+    const saved = join(pending.snapshotDir, "entries", plan.savedName);
+    if (!pathExists(plan.staging) && !pathExists(saved)) continue;
+    mkdirSync(dirname(plan.entry), { recursive: true });
+    const staging = materialize(plan.staging, saved);
+    committed.push({ destination: plan.entry, aside: commitStaged(staging, plan.entry) });
+  }
+  for (const item of committed) {
+    if (item.aside) rmSync(item.aside, { recursive: true, force: true });
+  }
+  rmSync(pendingPath, { force: true });
+  console.log(\`Restored \${pending.npmPackage}@\${pending.version}\`);
+} catch (error) {
+  for (const item of committed.reverse()) {
+    try {
+      undoStaged(item.destination, item.aside);
+    } catch {
+      console.error(\`Leftover copy: \${item.aside ?? item.destination}\`);
+    }
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(message);
+  console.error(
+    \`Saved files: \${pending.snapshotDir}. Or run: npm install -g \${pending.npmPackage}@\${pending.version} --registry=https://registry.npmjs.org\`,
+  );
+  process.exit(1);
+}
+`;
+
+function localRestoreCommand(scriptPath: string): string {
+  const quoted = /[\s"]/.test(scriptPath) ? `"${scriptPath.replaceAll('"', '\\"')}"` : scriptPath;
+  return `node ${quoted}`;
+}
+
+/** Command that puts the pre-update files back if this process stops after npm. */
+export function npmPackageRestoreCommand(npmPackage: string): string {
+  return localRestoreCommand(join(backupRoot(npmPackage), "restore.mjs"));
+}
+
+function writePending(prepared: PreparedRestore): void {
+  const root = backupRoot(prepared.npmPackage);
+  mkdirSync(root, { recursive: true });
+  writeFileSync(prepared.scriptPath, RESTORE_SCRIPT);
+  const pending: PendingRestore = {
+    version: prepared.version,
+    npmPackage: prepared.npmPackage,
+    packageDir: prepared.packageDir,
+    snapshotDir: prepared.snapshotDir,
+    packageStaging: prepared.packageStaging,
+    entries: prepared.entryPlans,
+  };
+  const target = join(root, "pending.json");
+  const temporary = `${target}.tmp-${process.pid}-${randomUUID()}`;
+  writeFileSync(temporary, JSON.stringify(pending));
+  renameSync(temporary, target);
+}
+
+/**
+ * Copy the installed package and its command entry before npm replaces them.
+ * Symlinks are stored as the files they pointed at, so a later edit of the
+ * link target does not change this copy. Returns null when the copy is incomplete.
+ */
+function takeLocalSnapshot(
+  npmPackage: string,
+  version: string,
+  packageDir: string,
+  entries: string[],
+): string | null {
+  const destination = snapshotDirectory(npmPackage, version);
+  const staging = `${destination}.staging-${process.pid}-${randomUUID()}`;
+  try {
+    mkdirSync(join(staging, "entries"), { recursive: true });
+    copyBytes(packageDir, join(staging, "package"));
+    const savedEntries: string[] = [];
+    for (const entry of entries) {
+      let stats: ReturnType<typeof lstatSync>;
+      try {
+        stats = lstatSync(entry);
+      } catch {
+        continue;
+      }
+      if (!stats.isFile() && !stats.isSymbolicLink()) continue;
+      const name = basename(entry);
+      copyBytes(entry, join(staging, "entries", name));
+      savedEntries.push(name);
+    }
+    writeFileSync(join(staging, "record.json"), JSON.stringify({ version, entries: savedEntries }));
+    rmSync(destination, { recursive: true, force: true });
+    renameSync(staging, destination);
+    return destination;
+  } catch {
+    rmSync(staging, { recursive: true, force: true });
+    return null;
+  }
+}
+
+function prepareLocalRestore(
+  npmPackage: string,
+  version: string,
+  packageDir: string,
+  entries: string[],
+): PreparedRestore | null {
+  const snapshotDir = takeLocalSnapshot(npmPackage, version, packageDir, entries);
+  if (!snapshotDir) return null;
+  const packageStaging = `${packageDir}.restore-${process.pid}-${randomUUID()}`;
+  const entryPlans: EntryRestorePlan[] = [];
+  try {
+    copyBytes(join(snapshotDir, "package"), packageStaging);
+    for (const entry of entries) {
+      const savedName = basename(entry);
+      const saved = join(snapshotDir, "entries", savedName);
+      if (!pathExists(saved)) continue;
+      mkdirSync(dirname(entry), { recursive: true });
+      const staging = `${entry}.restore-${process.pid}-${randomUUID()}`;
+      copyBytes(saved, staging);
+      entryPlans.push({ entry, staging, savedName });
+    }
+    const prepared: PreparedRestore = {
+      version,
+      npmPackage,
+      packageDir,
+      snapshotDir,
+      packageStaging,
+      entryPlans,
+      scriptPath: join(backupRoot(npmPackage), "restore.mjs"),
+    };
+    writePending(prepared);
+    return prepared;
+  } catch {
+    rmSync(packageStaging, { recursive: true, force: true });
+    for (const plan of entryPlans) rmSync(plan.staging, { recursive: true, force: true });
+    rmSync(snapshotDir, { recursive: true, force: true });
+    rmSync(join(backupRoot(npmPackage), "pending.json"), { force: true });
+    return null;
+  }
+}
+
+function releasePrepared(prepared: PreparedRestore): void {
+  rmSync(prepared.packageStaging, { recursive: true, force: true });
+  for (const plan of prepared.entryPlans) rmSync(plan.staging, { recursive: true, force: true });
+  rmSync(join(backupRoot(prepared.npmPackage), "pending.json"), { force: true });
+}
+
+class SwapLeftAsideError extends Error {
+  constructor(
+    readonly asidePath: string,
+    readonly stagingPath: string,
+  ) {
+    super("restore swap left the previous tree beside the destination");
+  }
+}
+
+/** Swap a staged copy into place. Returns the previous tree so the caller can undo. */
+function commitStaged(staging: string, destination: string): string | null {
+  const aside = `${destination}.aside-${process.pid}-${randomUUID()}`;
+  let movedAside = false;
+  try {
+    renameSync(destination, aside);
+    movedAside = true;
+  } catch (error) {
+    if (spawnErrorCode(error) !== "ENOENT") throw error;
+  }
+  try {
+    renameSync(staging, destination);
+    return movedAside ? aside : null;
+  } catch (error) {
+    if (movedAside) {
+      try {
+        renameSync(aside, destination);
+      } catch {
+        throw new SwapLeftAsideError(aside, staging);
+      }
+    }
+    rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+function undoStaged(destination: string, aside: string | null): void {
+  if (!aside) {
+    rmSync(destination, { recursive: true, force: true });
+    return;
+  }
+  const failed = `${destination}.failed-${process.pid}-${randomUUID()}`;
+  renameSync(destination, failed);
+  try {
+    renameSync(aside, destination);
+  } catch (error) {
+    try {
+      renameSync(failed, destination);
+    } catch {
+      /* The failed copy and the previous tree both remain on disk. */
+    }
+    throw error;
+  }
+  rmSync(failed, { recursive: true, force: true });
+}
+
+function materializeStaging(staging: string, source: string): string {
+  if (pathExists(staging)) return staging;
+  const fresh = `${staging}.retry-${process.pid}-${randomUUID()}`;
+  mkdirSync(dirname(fresh), { recursive: true });
+  copyBytes(source, fresh);
+  return fresh;
+}
+
+interface RestoreAttempt {
+  /** Every swap landed and was not undone. */
+  committed: boolean;
+  /** An undo failed, or the package and command entry are not one version. */
+  split: boolean;
+  recoveryPaths: string[];
+  asides: string[];
+}
+
+/**
+ * Put the copies made before npm back. A missing pre-staged copy is rebuilt
+ * from the snapshot. Nothing is swapped until every copy is ready.
+ */
+function restorePrepared(
+  prepared: PreparedRestore,
+  onBeforeEntryRestore?: () => void,
+): RestoreAttempt {
+  const recoveryPaths = [prepared.snapshotDir, prepared.scriptPath];
+  const packageSource = join(prepared.snapshotDir, "package");
+  let packageStaging = prepared.packageStaging;
+  const entryStaging: { entry: string; staging: string }[] = [];
+  try {
+    packageStaging = materializeStaging(prepared.packageStaging, packageSource);
+    for (const plan of prepared.entryPlans) {
+      const saved = join(prepared.snapshotDir, "entries", plan.savedName);
+      if (!pathExists(plan.staging) && !pathExists(saved)) continue;
+      entryStaging.push({
+        entry: plan.entry,
+        staging: materializeStaging(plan.staging, saved),
+      });
+    }
+  } catch {
+    return { committed: false, split: false, recoveryPaths, asides: [] };
+  }
+
+  const committed: { destination: string; aside: string | null }[] = [];
+  const asides: string[] = [];
+  try {
+    const packageAside = commitStaged(packageStaging, prepared.packageDir);
+    committed.push({ destination: prepared.packageDir, aside: packageAside });
+    if (packageAside) asides.push(packageAside);
+    onBeforeEntryRestore?.();
+    for (const plan of entryStaging) {
+      mkdirSync(dirname(plan.entry), { recursive: true });
+      const aside = commitStaged(plan.staging, plan.entry);
+      committed.push({ destination: plan.entry, aside });
+      if (aside) asides.push(aside);
+    }
+    return { committed: true, split: false, recoveryPaths, asides };
+  } catch (error) {
+    const splitPaths = [...recoveryPaths];
+    if (error instanceof SwapLeftAsideError) {
+      splitPaths.push(error.asidePath, error.stagingPath);
+    }
+    let split = error instanceof SwapLeftAsideError;
+    for (const item of committed.reverse()) {
+      try {
+        undoStaged(item.destination, item.aside);
+      } catch {
+        split = true;
+        if (item.aside) splitPaths.push(item.aside);
+      }
+    }
+    return { committed: false, split, recoveryPaths: splitPaths, asides };
+  }
+}
+
+type RestoreLayout = "previous" | "other" | "split";
+
+function entryBytesMatch(entry: string, snapshotDir: string): boolean | null {
+  const saved = join(snapshotDir, "entries", basename(entry));
+  try {
+    return readFileSync(entry).equals(readFileSync(saved));
+  } catch {
+    return null;
+  }
+}
+
+/** Compare the live package and command entry with the saved version. */
+function classifyRestore(
+  packageDir: string,
+  entries: string[],
+  snapshotDir: string,
+  previousVersion: string,
+): RestoreLayout {
+  const diskVersion = readInstalledVersion(packageDir);
+  const compared = entries
+    .map((entry) => entryBytesMatch(entry, snapshotDir))
+    .filter((matched): matched is boolean => matched !== null);
+  const entryDiffers = compared.some((matched) => !matched);
+  const entryMatches = compared.length > 0 && compared.every((matched) => matched);
+  if (diskVersion === previousVersion && entryDiffers) return "split";
+  if (diskVersion !== previousVersion && entryMatches) return "split";
+  if (diskVersion === previousVersion) return "previous";
+  return "other";
 }
 
 type EntryLocation = "inside" | "outside" | "unknown";
@@ -287,11 +759,24 @@ function installSpec(npmPackage: string, version: string | null): string {
   return version ? `${npmPackage}@${version}` : `${npmPackage}@latest`;
 }
 
-/** A requested `--to` pin must be durable. Clearing a pin stays best-effort. */
+/** A requested pin write, including clearing one, must report whether it landed. */
 function commitRequestedPin(pin: string | null | undefined, npmPackage: string): boolean {
   if (typeof pin === "string") return writePinnedVersion(pin, npmPackage);
-  if (pin === null) clearPinnedVersion(npmPackage);
+  if (pin === null) return clearPinnedVersion(npmPackage);
   return true;
+}
+
+function rejectedPin(
+  request: NpmPackageUpdateRequest,
+  result: NpmPackageUpdateResult,
+): NpmPackageUpdateResult {
+  if (request.mode !== "explicit" || request.pin === undefined) return result;
+  if (commitRequestedPin(request.pin, request.npmPackage)) return result;
+  return {
+    ...result,
+    status: "failed",
+    reason: request.pin === null ? "pin-clear-failed" : "pin-failed",
+  };
 }
 
 function runInstall(run: SpawnRunner, npmPath: string, spec: string): SpawnResult {
@@ -509,12 +994,9 @@ function entryReports(probe: EntryProbe, version: string | null): boolean {
 
 /**
  * One global npm install for this package, guarded by a lock held for the
- * install. A failed install, or a new entry that does not run, is restored
- * with the same npm binary. Silent updates restore too, so a bad install
- * cannot leave the current command unable to start.
- * The package directory is never deleted or copied back. `rememberBackup`
- * stores only the previous version string, so an offline restore still needs
- * that version to be available from the registry.
+ * install. The installed files are copied locally before npm replaces them.
+ * A failed install, or a new entry that does not run, is put back from that
+ * copy, including silent updates. The old version is not downloaded again.
  */
 export async function performNpmPackageUpdate(
   request: NpmPackageUpdateRequest,
@@ -589,39 +1071,57 @@ export async function performNpmPackageUpdate(
       request.targetVersion !== null &&
       previousVersion === request.targetVersion
     ) {
-      if (request.mode === "explicit" && !commitRequestedPin(request.pin, request.npmPackage)) {
-        return {
-          status: "failed",
-          reason: "pin-failed",
-          version: previousVersion,
-          diagnostics: resolved.diagnostics,
-        };
-      }
-      return {
+      return rejectedPin(request, {
         status: "skipped",
         reason: "current",
         version: previousVersion,
         diagnostics: resolved.diagnostics,
+      });
+    }
+    const binDirectory = resolved.prefix ? globalBinDirectory(resolved.prefix, platform) : null;
+    const executable = binDirectory ? entryPath(binDirectory, request.binName, platform) : null;
+    const entries = executable ? [executable] : [];
+    const prepared =
+      previousVersion && packageDir
+        ? prepareLocalRestore(request.npmPackage, previousVersion, packageDir, entries)
+        : null;
+    if (previousVersion && packageDir && !prepared) {
+      return {
+        status: "failed",
+        reason: "no-local-backup",
+        version: previousVersion,
+        diagnostics: resolved.diagnostics,
       };
     }
-    if (previousVersion) rememberBackup(request.npmPackage, previousVersion);
-    const committed = (result: NpmPackageUpdateResult): NpmPackageUpdateResult => {
-      if (
-        (result.status === "updated" || result.status === "scheduled") &&
-        !result.currentEntryUnchanged &&
-        !commitRequestedPin(request.pin, request.npmPackage)
-      ) {
-        return { ...result, status: "failed", reason: "pin-failed" };
+    const finish = (result: NpmPackageUpdateResult): NpmPackageUpdateResult => {
+      const done =
+        result.status === "updated" ||
+        result.status === "scheduled" ||
+        result.status === "rolled-back" ||
+        (result.status === "failed" && result.reason === "npm-failed");
+      let next = result;
+      if (done && prepared) releasePrepared(prepared);
+      if (!done && prepared) {
+        const paths = [...(result.recoveryPaths ?? []), prepared.snapshotDir, prepared.scriptPath];
+        next = {
+          ...result,
+          localRestore: localRestoreCommand(prepared.scriptPath),
+          recoveryPaths: [...new Set(paths)],
+        };
       }
-      return result;
+      if (
+        (next.status === "updated" || next.status === "scheduled") &&
+        !next.currentEntryUnchanged
+      ) {
+        return rejectedPin(request, next);
+      }
+      return next;
     };
 
     request.onBeforeInstall?.();
     const spec = installSpec(request.npmPackage, request.targetVersion);
     const installed = runInstall(run, resolved.npmPath, spec);
     const installedVersion = packageDir ? readInstalledVersion(packageDir) : null;
-    const binDirectory = resolved.prefix ? globalBinDirectory(resolved.prefix, platform) : null;
-    const executable = binDirectory ? entryPath(binDirectory, request.binName, platform) : null;
     const probe = executable ? probeEntry(run, executable) : probeNotStarted;
     const currentEntryUnchanged = entryLocation === "outside";
     const targetMatched =
@@ -632,7 +1132,7 @@ export async function performNpmPackageUpdate(
     const reportedTarget = request.targetVersion ?? installedVersion;
 
     if (installed.status === 0 && targetMatched && entryReports(probe, reportedTarget)) {
-      return committed({
+      return finish({
         status: "updated",
         version: installedVersion ?? undefined,
         diagnostics,
@@ -640,7 +1140,7 @@ export async function performNpmPackageUpdate(
       });
     }
     if (installed.status === 0 && targetMatched && platform === "win32" && probe.locked) {
-      return committed({
+      return finish({
         status: "scheduled",
         version: installedVersion ?? undefined,
         reason: "entry-locked",
@@ -653,7 +1153,7 @@ export async function performNpmPackageUpdate(
       installedVersion === previousVersion &&
       entryReports(probe, previousVersion);
     if (installed.status !== 0 && previousEntryHealthy) {
-      return committed({
+      return finish({
         status: "failed",
         reason: "npm-failed",
         version: installedVersion ?? previousVersion ?? undefined,
@@ -661,8 +1161,8 @@ export async function performNpmPackageUpdate(
         currentEntryUnchanged,
       });
     }
-    if (!previousVersion || !packageDir) {
-      return committed({
+    if (!previousVersion || !packageDir || !prepared) {
+      return finish({
         status: "failed",
         version: installedVersion ?? undefined,
         reason: "npm-failed",
@@ -673,43 +1173,63 @@ export async function performNpmPackageUpdate(
     const observed = statPackage(packageDir);
     const again = statPackage(packageDir);
     if (identitiesDiffer(observed, again)) {
-      return committed({
+      return finish({
         status: "failed",
         reason: "identity-changed",
+        version: previousVersion,
+        diskVersion: installedVersion ?? undefined,
         diagnostics,
         currentEntryUnchanged,
       });
     }
     if (!entryReports(probe, reportedTarget) || !targetMatched || installed.status !== 0) {
-      const restored = runInstall(
-        run,
-        resolved.npmPath,
-        installSpec(request.npmPackage, previousVersion),
-      );
-      const restoredVersion = readInstalledVersion(packageDir);
-      const restoredProbe = executable ? probeEntry(run, executable) : probeNotStarted;
-      const restoreOk =
-        restored.status === 0 &&
-        restoredVersion === previousVersion &&
-        entryReports(restoredProbe, previousVersion);
-      return committed(
-        restoreOk
-          ? {
-              status: "rolled-back",
-              version: previousVersion,
-              diagnostics: [diagnostics, restored.stderr].filter(Boolean).join("\n"),
-              currentEntryUnchanged,
-            }
-          : {
-              status: "failed",
-              reason: "restore-failed",
-              version: previousVersion,
-              diagnostics: [diagnostics, restored.stderr].filter(Boolean).join("\n"),
-              currentEntryUnchanged,
-            },
-      );
+      const attempt = restorePrepared(prepared, request.onBeforeEntryRestore);
+      const layout = classifyRestore(packageDir, entries, prepared.snapshotDir, previousVersion);
+      const diskVersion = readInstalledVersion(packageDir) ?? installedVersion ?? undefined;
+      const recoveryPaths = [...new Set([...attempt.recoveryPaths, ...attempt.asides])];
+      if (attempt.split || layout === "split") {
+        return finish({
+          status: "failed",
+          reason: "restore-split",
+          version: previousVersion,
+          diskVersion,
+          recoveryPaths,
+          diagnostics,
+          currentEntryUnchanged,
+        });
+      }
+      if (layout === "previous" && attempt.committed) {
+        const restoredProbe = executable ? probeEntry(run, executable) : probeNotStarted;
+        if (entryReports(restoredProbe, previousVersion)) {
+          for (const aside of attempt.asides) rmSync(aside, { recursive: true, force: true });
+          return finish({
+            status: "rolled-back",
+            version: previousVersion,
+            diagnostics,
+            currentEntryUnchanged,
+          });
+        }
+        return finish({
+          status: "failed",
+          reason: "restore-unverified",
+          version: previousVersion,
+          diskVersion: diskVersion ?? previousVersion,
+          recoveryPaths,
+          diagnostics,
+          currentEntryUnchanged,
+        });
+      }
+      return finish({
+        status: "failed",
+        reason: "restore-failed",
+        version: previousVersion,
+        diskVersion,
+        recoveryPaths,
+        diagnostics,
+        currentEntryUnchanged,
+      });
     }
-    return committed({
+    return finish({
       status: "updated",
       version: installedVersion ?? undefined,
       diagnostics,

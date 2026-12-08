@@ -10,8 +10,19 @@ const binaryUpdateMocks = vi.hoisted(() => ({
 }));
 
 const npmUpdateMocks = vi.hoisted(() => ({
+  npmPackageRestoreCommand: (npmPackage: string) => `node restore-${npmPackage}.mjs`,
   performNpmPackageUpdate: vi.fn(
-    async (): Promise<{ status: string; version?: string; reason?: string }> => ({
+    async (_request?: {
+      onBeforeInstall?: () => void;
+    }): Promise<{
+      status: string;
+      version?: string;
+      reason?: string;
+      diskVersion?: string;
+      diagnostics?: string;
+      localRestore?: string;
+      recoveryPaths?: string[];
+    }> => ({
       status: "updated",
       version: "2.0.0",
     }),
@@ -381,6 +392,132 @@ test.each(["skipped", "failed", "rolled-back"] as const)(
     }
   },
 );
+
+test("npm auto-update says how to restore the saved files before npm runs", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  npmUpdateMocks.performNpmPackageUpdate.mockImplementationOnce(async (request) => {
+    request?.onBeforeInstall?.();
+    return { status: "updated", version: "2.0.0" };
+  });
+  const output = { info: vi.fn(), warning: vi.fn(), debug: vi.fn() };
+  expect(
+    await performAutoUpdate("2.0.0", "3.0.0", "bailian-cli", "bailian-cli", {
+      output,
+      binName: "bl",
+    }),
+  ).toBe("updated");
+  const text = JSON.stringify(output.info.mock.calls);
+  expect(text).toContain("node restore-bailian-cli.mjs");
+  expect(text).toContain("如果更新后命令无法启动");
+  expect(text).toContain("If the command does not start after this");
+});
+
+test("a restored auto-update does not tell the user to install the version that failed", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  npmUpdateMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "rolled-back",
+    version: "2.0.0",
+  });
+  const output = { info: vi.fn(), warning: vi.fn(), debug: vi.fn() };
+  expect(
+    await performAutoUpdate("2.0.0", "3.0.0", "bailian-cli", "bailian-cli", {
+      output,
+      binName: "bl",
+    }),
+  ).toBe("reported");
+  const warning = output.warning.mock.calls[0]?.[0] as {
+    code: string;
+    message: { "en-US": string; "zh-CN": string };
+  };
+  expect(warning.code).toBe("UPDATE_ROLLED_BACK");
+  expect(warning.message["zh-CN"]).toContain("已恢复到 2.0.0");
+  expect(warning.message["zh-CN"]).not.toContain("npm install");
+  expect(warning.message["zh-CN"]).not.toContain("@3.0.0");
+  expect(warning.message["en-US"]).not.toContain("npm install");
+  expect(warning.message["en-US"]).not.toContain("@3.0.0");
+});
+
+test("a restored command that does not start names the files already put back", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  npmUpdateMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "failed",
+    reason: "restore-unverified",
+    version: "2.0.0",
+    diskVersion: "2.0.0",
+    localRestore: "node /tmp/restore.mjs",
+  });
+  const output = { info: vi.fn(), warning: vi.fn(), debug: vi.fn() };
+  expect(
+    await performAutoUpdate("2.0.0", "3.0.0", "bailian-cli", "bailian-cli", {
+      output,
+      binName: "bl",
+    }),
+  ).toBe("reported");
+  const warning = output.warning.mock.calls[0]?.[0] as {
+    message: { "en-US": string; "zh-CN": string };
+  };
+  expect(warning.message["zh-CN"]).toContain("已把文件换回 2.0.0");
+  expect(warning.message["zh-CN"]).toContain("node /tmp/restore.mjs");
+  expect(warning.message["zh-CN"]).not.toContain("没有恢复到");
+  expect(warning.message["zh-CN"]).not.toContain("@3.0.0");
+  expect(warning.message["en-US"]).toContain("put 2.0.0 back");
+  expect(warning.message["en-US"]).not.toContain("@3.0.0");
+});
+
+test("mixed restored files name the package version and the saved-file command", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  npmUpdateMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "failed",
+    reason: "restore-split",
+    version: "2.0.0",
+    diskVersion: "2.0.0",
+    localRestore: "node /tmp/restore.mjs",
+    recoveryPaths: ["/tmp/package.aside"],
+  });
+  const output = { info: vi.fn(), warning: vi.fn(), debug: vi.fn() };
+  expect(
+    await performAutoUpdate("2.0.0", "3.0.0", "bailian-cli", "bailian-cli", {
+      output,
+      binName: "bl",
+    }),
+  ).toBe("reported");
+  const warning = output.warning.mock.calls[0]?.[0] as {
+    message: { "en-US": string; "zh-CN": string };
+  };
+  expect(warning.message["zh-CN"]).toContain("不一致");
+  expect(warning.message["zh-CN"]).toContain("package.json 是 2.0.0");
+  expect(warning.message["zh-CN"]).toContain("/tmp/package.aside");
+  expect(warning.message["zh-CN"]).toContain("node /tmp/restore.mjs");
+  expect(warning.message["zh-CN"]).toContain("npm install -g bailian-cli@2.0.0");
+  expect(warning.message["en-US"]).toContain("mixed files");
+  expect(warning.message["en-US"]).not.toContain("@3.0.0");
+});
+
+test("a failed local restore names the version left on disk and the old install command", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  npmUpdateMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "failed",
+    reason: "restore-failed",
+    version: "2.0.0",
+    diskVersion: "3.0.0",
+  });
+  const output = { info: vi.fn(), warning: vi.fn(), debug: vi.fn() };
+  expect(
+    await performAutoUpdate("2.0.0", "3.0.0", "bailian-cli", "bailian-cli", {
+      output,
+      binName: "bl",
+    }),
+  ).toBe("reported");
+  const warning = output.warning.mock.calls[0]?.[0] as {
+    message: { "en-US": string; "zh-CN": string };
+  };
+  expect(warning.message["zh-CN"]).toContain("磁盘上是 3.0.0");
+  expect(warning.message["zh-CN"]).toContain("npm install -g bailian-cli@2.0.0");
+  expect(warning.message["zh-CN"]).not.toContain("未切换版本");
+  expect(warning.message["zh-CN"]).not.toContain("@3.0.0");
+  expect(warning.message["en-US"]).toContain("left 3.0.0 installed");
+  expect(warning.message["en-US"]).toContain("npm install -g bailian-cli@2.0.0");
+});
 
 test("a scheduled npm auto-update reports success without syncing skills", async () => {
   process.env.BAILIAN_INSTALL_METHOD = "npm";

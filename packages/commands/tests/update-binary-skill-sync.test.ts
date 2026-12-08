@@ -6,11 +6,16 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 const runtimeMocks = vi.hoisted(() => ({
   performBinaryUpdate: vi.fn(),
   performNpmPackageUpdate: vi.fn(
-    async (): Promise<{
+    async (_request?: {
+      onBeforeInstall?: () => void;
+    }): Promise<{
       status: string;
       version?: string;
       reason?: string;
       diagnostics?: string;
+      diskVersion?: string;
+      localRestore?: string;
+      recoveryPaths?: string[];
       currentEntryUnchanged?: boolean;
     }> => ({
       status: "updated",
@@ -176,6 +181,25 @@ test.each([
   else expect(existsSync(join(configDir, "update-state.json"))).toBe(false);
 });
 
+test("explicit npm update says how to restore the saved files before npm runs", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  runtimeMocks.performNpmPackageUpdate.mockImplementationOnce(async (request) => {
+    request?.onBeforeInstall?.();
+    return { status: "updated", version: "1.15.0" };
+  });
+  const context = withCommandOutput({
+    identity,
+    flags: { to: "1.15.0" },
+    settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
+  });
+  const info = vi.spyOn(context.output, "info").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  const text = JSON.stringify(info.mock.calls);
+  expect(text).toContain("restore.mjs");
+  expect(text).toContain("如果更新后命令无法启动");
+  expect(text).toContain("If the command does not start after this");
+});
+
 function expectSkillUpdateNotInit(): void {
   expect(childProcessMocks.spawnSync).toHaveBeenCalledWith("bl skill update --all --output json", {
     shell: true,
@@ -257,6 +281,7 @@ test("npm rolled-back exits non-zero and does not sync skills", async () => {
   });
   await expect(updateCommand.run(context as never)).rejects.toMatchObject({
     message: expect.stringMatching(/did not stay installed|没有保留下来/),
+    hint: expect.not.stringMatching(/npm install|@1\.15\.0/),
   });
   expect(childProcessMocks.spawnSync).not.toHaveBeenCalled();
   expect(savedPackageState().autoInstallBlockedTarget).toBe("1.15.0");
@@ -284,6 +309,26 @@ test("a rolled-back update does not claim this command's install was replaced", 
   expect(text).not.toContain("全局包已更新");
   expect(savedPackageState().autoInstallBlockedTarget).toBe("1.15.0");
   expect(savedPackageState().latestVersion).not.toBe("1.0.0");
+});
+
+test("a restore that put the files back but did not start names that version", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  runtimeMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "failed",
+    reason: "restore-unverified",
+    version: "1.0.0",
+    diskVersion: "1.0.0",
+    localRestore: "node /tmp/restore.mjs",
+  });
+  const context = withCommandOutput({
+    identity,
+    flags: { to: "1.15.0" },
+    settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
+  });
+  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
+    message: expect.stringMatching(/put 1\.0\.0 back|已把文件换回 1\.0\.0/),
+    hint: expect.stringMatching(/node \/tmp\/restore\.mjs/),
+  });
 });
 
 test("npm failure stays non-zero and does not sync skills", async () => {
@@ -452,6 +497,24 @@ test("an explicit update without --to can move down to the published stable rele
       pin: null,
     }),
   );
+});
+
+test("clearing a pin is not reported as up to date when the pin stays", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  runtimeMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "failed",
+    reason: "pin-clear-failed",
+    version: "1.14.3",
+  });
+  const context = withCommandOutput({
+    identity,
+    flags: {},
+    settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
+  });
+  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
+    message: expect.stringMatching(/pin is still active|固定版本仍在生效/),
+    hint: expect.stringMatching(/stay skipped|继续跳过/),
+  });
 });
 
 test("an explicit --to pin failure is not reported as up to date", async () => {

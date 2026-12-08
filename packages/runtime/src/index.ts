@@ -98,7 +98,7 @@ export {
   selectLatestStable,
   writePinnedVersion,
 } from "./utils/update-checker.ts";
-export { performNpmPackageUpdate } from "./utils/npm-package-update.ts";
+export { npmPackageRestoreCommand, performNpmPackageUpdate } from "./utils/npm-package-update.ts";
 export {
   ensureBinaryPathEntries,
   fetchBinaryChannelVersion,
