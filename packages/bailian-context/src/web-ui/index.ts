@@ -42,6 +42,12 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
   th { color: var(--muted); }
   input[type="text"], select { padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
   input[type="text"] { min-width: 280px; }
+  .mem-grid { display: grid; grid-template-columns: 340px 1fr; gap: 12px; align-items: start; }
+  @media (max-width: 820px) { .mem-grid { grid-template-columns: 1fr; } }
+  .mem-list { max-height: 620px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .mem-item { border: 1px solid var(--border); background: var(--card); border-radius: 8px; padding: 10px 12px; cursor: pointer; text-align: left; }
+  .mem-item:hover { border-color: var(--accent); }
+  .mem-item.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 </style>
 </head>
 <body>
@@ -51,12 +57,61 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
 </header>
 <nav>
   <button class="active" data-tab="inbox">Inbox 审批台</button>
+  <button data-tab="memories">记忆浏览 &amp; Dream</button>
   <button data-tab="traces">Context Trace &amp; 检索调试</button>
   <button data-tab="plugins">可插拔插件 (Plugins)</button>
   <button data-tab="logs">系统日志 (Logs)</button>
 </nav>
 <main>
   <section id="tab-inbox" class="panel active"><div id="inbox-list">Loading...</div></section>
+  <section id="tab-memories" class="panel">
+    <div class="card">
+      <div class="row">
+        <div id="mem-status-bar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span class="badge">加载状态中...</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn" id="dream-dry-btn">Dream 预览 (Dry-Run)</button>
+          <button class="btn primary" id="dream-run-btn">立即执行 Dream</button>
+        </div>
+      </div>
+      <pre id="dream-output" style="display:none;margin-top:10px;margin-bottom:0;"></pre>
+    </div>
+    <div class="card">
+      <div class="row">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <label>类型
+            <select id="mem-kind">
+              <option value="">全部卡片</option>
+              <option value="__hot__">Profile &amp; Active (热层)</option>
+              <option value="wiki">wiki (知识)</option>
+              <option value="procedure">procedure (流程)</option>
+              <option value="personal">personal (个人)</option>
+              <option value="skill">skill (技能)</option>
+              <option value="daily">daily (日常流水)</option>
+            </select>
+          </label>
+          <label>作用域
+            <select id="mem-scope">
+              <option value="">全部</option>
+              <option value="default">default</option>
+              <option value="private">private</option>
+            </select>
+          </label>
+          <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+            <input type="checkbox" id="mem-superseded" /> 显示已失效历史
+          </label>
+        </div>
+        <button class="btn" id="refresh-memories">刷新记忆</button>
+      </div>
+    </div>
+    <div class="mem-grid">
+      <div id="mem-list" class="mem-list"></div>
+      <div id="mem-detail" class="card" style="margin-bottom:0;min-height:260px;">
+        <span style="color:var(--muted)">选择左侧记忆卡片或热层文件查看只读 Markdown 正文与双链关系（如需编辑请直接在本地编辑器修改对应 .md 文件）。</span>
+      </div>
+    </div>
+  </section>
   <section id="tab-traces" class="panel">
     <div class="card">
       <div class="row">
@@ -261,6 +316,121 @@ document.getElementById("clean-logs").onclick = async () => {
 };
 document.getElementById("log-level").onchange = refreshLogs;
 document.getElementById("log-module").onchange = refreshLogs;
+let cachedMemoriesOverview = null;
+let selectedMemKey = "__profile__";
+async function refreshMemories(){
+  const kindVal = document.getElementById("mem-kind").value;
+  const scopeVal = document.getElementById("mem-scope").value;
+  const incSup = document.getElementById("mem-superseded").checked;
+  const qs = new URLSearchParams();
+  if (kindVal && kindVal !== "__hot__") qs.set("kind", kindVal);
+  if (scopeVal) qs.set("scope", scopeVal);
+  if (incSup) qs.set("includeSuperseded", "true");
+  const data = await apiFetch("/v1/memories" + (qs.toString() ? "?" + qs.toString() : "")).then(r=>r.json());
+  cachedMemoriesOverview = data;
+
+  const st = data.statusSummary || {};
+  const cloudBadge = st.cloudEnabled
+    ? \`<span class="badge ok">百炼云端已启用 (Memory:\${st.memoryConfigured?"✓":"-"} / KB:\${st.knowledgeConfigured?"✓":"-"} · KB文档:\${esc(data.kbDocsCount||0)})</span>\`
+    : '<span class="badge">纯本地模式 (Local-Only)</span>';
+  const privBadge = \`<span class="badge \${st.syncPrivate||st.dreamIncludePrivate?"warn":""}">private: \${st.syncPrivate?"上云同步":"仅本地"} / Dream:\${st.dreamIncludePrivate?"含private":"剥离private"}</span>\`;
+  const cpText = data.dreamCheckpoint ? data.dreamCheckpoint.slice(0,19).replace("T"," ") : "尚未执行";
+  const topics = (data.interests?.topics || []).slice(0, 6);
+  document.getElementById("mem-status-bar").innerHTML =
+    cloudBadge + privBadge +
+    \`<span class="badge">Dream水位线: \${esc(cpText)} (\${esc(st.dreamCron||"0 23 * * *")})</span>\` +
+    (topics.length ? \`<span class="badge">关注主题: \${esc(topics.join(", "))}</span>\` : "");
+
+  const listEl = document.getElementById("mem-list");
+  const hotCards = (!kindVal || kindVal === "__hot__") ? [
+    { key: "__profile__", title: "profile.md (长期画像)", badge: "hot / profile", summary: (data.profile || "").slice(0, 80) },
+    { key: "__active__", title: "active.md (近期活跃信号)", badge: "hot / active", summary: (data.active || "").slice(0, 80) },
+  ] : [];
+  const docCards = kindVal === "__hot__" ? [] : (data.documents || []).map(d => ({
+    key: d.id,
+    title: d.title || d.relPath,
+    badge: \`\${d.kind} / \${d.scope}\${d.cloudSynced ? " · ☁️" : ""}\${d.valid_until ? " · 已失效" : ""}\`,
+    summary: d.summary || d.relPath,
+    relPath: d.relPath,
+    hits: d.hits || 0,
+  }));
+  const allCards = [...hotCards, ...docCards];
+  if (!allCards.length) {
+    listEl.innerHTML = '<div class="card">暂无匹配的记忆卡片。</div>';
+    document.getElementById("mem-detail").innerHTML = '<span style="color:var(--muted)">暂无内容。</span>';
+    return;
+  }
+  if (!allCards.some(c => c.key === selectedMemKey)) {
+    selectedMemKey = allCards[0].key;
+  }
+  listEl.innerHTML = allCards.map(c => \`
+    <div class="mem-item \${c.key === selectedMemKey ? "active" : ""}" onclick="selectMemoryCard('\${esc(c.key)}')">
+      <div class="row">
+        <strong style="font-size:13px">\${esc(c.title)}</strong>
+        <span class="badge">\${esc(c.badge)}</span>
+      </div>
+      <div style="color:var(--muted);font-size:12px;margin-top:4px;">\${esc(c.summary || "-")}</div>
+      \${c.relPath ? \`<div style="color:var(--muted);font-size:11px;margin-top:3px;"><code>\${esc(c.relPath)}</code> · 命中 \${esc(c.hits)} 次</div>\` : ""}
+    </div>\`).join("");
+  await renderSelectedMemory(selectedMemKey);
+}
+window.selectMemoryCard = async (key) => {
+  selectedMemKey = key;
+  document.querySelectorAll(".mem-item").forEach(el => el.classList.remove("active"));
+  await refreshMemories();
+};
+async function renderSelectedMemory(key){
+  const box = document.getElementById("mem-detail");
+  if (!cachedMemoriesOverview) return;
+  if (key === "__profile__") {
+    box.innerHTML = \`<div class="row"><strong>profile.md</strong><span class="badge">~/.bailian-context/profile.md</span></div><pre style="margin-top:10px;white-space:pre-wrap">\${esc(cachedMemoriesOverview.profile || "(empty)")}</pre>\`;
+    return;
+  }
+  if (key === "__active__") {
+    box.innerHTML = \`<div class="row"><strong>active.md</strong><span class="badge">~/.bailian-context/active.md</span></div><pre style="margin-top:10px;white-space:pre-wrap">\${esc(cachedMemoriesOverview.active || "(empty)")}</pre>\`;
+    return;
+  }
+  const resp = await apiFetch("/v1/memories?id=" + encodeURIComponent(key)).then(r=>r.json());
+  const doc = resp.document;
+  if (!doc) {
+    box.innerHTML = '<span style="color:var(--muted)">未找到该记忆文档。</span>';
+    return;
+  }
+  const linksHtml = \`<div style="color:var(--muted);font-size:12px;margin-top:6px;">
+    路径: <code>\${esc(doc.relPath)}</code> · ID: <code>\${esc(doc.id)}</code>
+    \${doc.frontmatter?.source ? " · 来源: <code>" + esc(doc.frontmatter.source) + "</code>" : ""}
+    \${doc.frontmatter?.cloud_node_id ? " · 云端节点: <code>" + esc(doc.frontmatter.cloud_node_id) + "</code>" : ""}
+    <br/>出链 (Outlinks): \${esc((doc.outlinks||[]).join(", ") || "(无)")} · 入链 (Backlinks): \${esc((doc.inlinks||[]).join(", ") || "(无)")}
+  </div>\`;
+  box.innerHTML = \`
+    <div class="row">
+      <strong>\${esc(doc.title)}</strong>
+      <div>
+        <span class="badge">\${esc(doc.kind)} / \${esc(doc.scope)}</span>
+        \${doc.frontmatter?.valid_until ? '<span class="badge warn">已失效: '+esc(doc.frontmatter.valid_until.slice(0,10))+'</span>' : '<span class="badge ok">生效中</span>'}
+      </div>
+    </div>
+    \${linksHtml}
+    <pre style="margin-top:10px;white-space:pre-wrap">\${esc(doc.body || "(empty)")}</pre>\`;
+}
+async function triggerDreamFromUi(dryRun){
+  const out = document.getElementById("dream-output");
+  out.style.display = "block";
+  out.textContent = dryRun ? "正在执行 Auto Dream 预览 (不改磁盘)..." : "正在执行 Auto Dream 蒸馏...";
+  const res = await apiFetch("/v1/dream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dryRun }),
+  }).then(r=>r.json());
+  out.textContent = JSON.stringify(res, null, 2);
+  await Promise.all([refreshMemories(), refreshInbox(), refreshHealth(), refreshTraces()]);
+}
+document.getElementById("dream-dry-btn").onclick = () => triggerDreamFromUi(true);
+document.getElementById("dream-run-btn").onclick = () => triggerDreamFromUi(false);
+document.getElementById("refresh-memories").onclick = refreshMemories;
+document.getElementById("mem-kind").onchange = refreshMemories;
+document.getElementById("mem-scope").onchange = refreshMemories;
+document.getElementById("mem-superseded").onchange = refreshMemories;
 document.querySelectorAll("nav button").forEach(btn=>{
   btn.onclick = () => {
     document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));
@@ -268,9 +438,10 @@ document.querySelectorAll("nav button").forEach(btn=>{
     btn.classList.add("active");
     document.getElementById("tab-"+btn.dataset.tab).classList.add("active");
     if (btn.dataset.tab === "logs") refreshLogs();
+    if (btn.dataset.tab === "memories") refreshMemories();
   };
 });
-Promise.all([refreshHealth(), refreshInbox(), refreshTraces(), refreshPlugins(), refreshLogs()]);
+Promise.all([refreshHealth(), refreshInbox(), refreshMemories(), refreshTraces(), refreshPlugins(), refreshLogs()]);
 </script>
 </body>
 </html>`;

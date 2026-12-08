@@ -39,6 +39,7 @@ describe("Phase 3 Local Web UI & Governance HTTP endpoints", () => {
       authToken: "ui_token_abc",
       watchFiles: false,
       extensions: {
+        dream: (opts) => bundle.dream.run(opts),
         inboxList: async () => bundle.governance.listInbox(),
         inboxApprove: (id) => bundle.governance.approveInboxItem(id),
         inboxReject: (id) => bundle.governance.rejectInboxItem(id),
@@ -80,5 +81,53 @@ describe("Phase 3 Local Web UI & Governance HTTP endpoints", () => {
       plugins: Array<{ id: string; enabled: boolean }>;
     };
     expect(pluginsResp.plugins.find((p) => p.id === "dingtalk-dws")?.enabled).toBe(false);
+
+    // 4. Read-only Memories & Dream console tab: requires x-pctx-token, never exposes apiKey, and inspects cards + backlinks
+    expect(html).toContain("记忆浏览 &amp; Dream");
+    expect((await fetch(`${daemon.url}/v1/memories`)).status).toBe(401);
+
+    const createdDoc = await bundle.engine.curate({
+      kind: "wiki",
+      title: "Gateway HMAC Spec",
+      text: "Verify X-Signature before forwarding to [[Auth Service]].",
+    });
+    await bundle.engine.curate({
+      text: "Implemented HMAC check in edge proxy.",
+      kind: "daily",
+    });
+
+    const memListResp = await fetch(`${daemon.url}/v1/memories`, {
+      headers: { "x-pctx-token": "ui_token_abc" },
+    });
+    expect(memListResp.status).toBe(200);
+    const memList = (await memListResp.json()) as {
+      profile: string;
+      statusSummary: { cloudEnabled: boolean };
+      documents: Array<{ id: string; title: string }>;
+    };
+    expect(memList.profile).toContain("Always prefer strict TypeScript.");
+    expect(memList.documents.some((d) => d.id === createdDoc.id)).toBe(true);
+
+    const memDetail = (await (
+      await fetch(`${daemon.url}/v1/memories?id=${encodeURIComponent(createdDoc.id)}`, {
+        headers: { "x-pctx-token": "ui_token_abc" },
+      })
+    ).json()) as { document: { title: string; body: string; outlinks: string[] } };
+    expect(memDetail.document.title).toBe("Gateway HMAC Spec");
+    expect(memDetail.document.outlinks).toContain("Auth Service");
+
+    // 5. Trigger Dream dry-run from Web UI endpoint
+    const dreamDry = (await (
+      await fetch(`${daemon.url}/v1/dream`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-pctx-token": "ui_token_abc",
+        },
+        body: JSON.stringify({ dryRun: true }),
+      })
+    ).json()) as { dryRun: boolean; scannedDailyFiles: string[] };
+    expect(dreamDry.dryRun).toBe(true);
+    expect(dreamDry.scannedDailyFiles.length).toBe(1);
   });
 });

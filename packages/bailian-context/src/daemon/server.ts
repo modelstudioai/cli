@@ -162,7 +162,8 @@ function verifyRequestSecurity(
     const requiresToken =
       (pathname.startsWith("/v1/") && method !== "GET") ||
       pathname === "/v1/setup" ||
-      pathname === "/v1/logs";
+      pathname === "/v1/logs" ||
+      pathname === "/v1/memories";
     if (requiresToken) {
       const headerToken =
         typeof req.headers["x-pctx-token"] === "string" ? req.headers["x-pctx-token"] : undefined;
@@ -404,6 +405,90 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       sendJson(res, 200, {
         traces: engine.getTraces({ date, limit }),
         stats: engine.getStats(),
+      });
+      return;
+    }
+
+    if (method === "GET" && pathname === "/v1/memories") {
+      const docId = parsedUrl.searchParams.get("id") ?? undefined;
+      if (docId) {
+        const doc = engine.index.getById(docId);
+        if (!doc) {
+          throw new ContextError("NOT_FOUND", `Memory document "${docId}" not found.`, 404);
+        }
+        const links = engine.index.getLinks(doc.relPath);
+        sendJson(res, 200, {
+          document: {
+            id: doc.id,
+            relPath: doc.relPath,
+            title: doc.title,
+            kind: doc.kind,
+            scope: doc.scope,
+            summary: doc.summary,
+            body: doc.body,
+            frontmatter: doc.frontmatter,
+            inlinks: links.inlinks,
+            outlinks: links.outlinks,
+            mtimeMs: doc.mtimeMs,
+          },
+        });
+        return;
+      }
+
+      const kindFilter = parsedUrl.searchParams.get("kind") ?? undefined;
+      const scopeFilter = parsedUrl.searchParams.get("scope") ?? undefined;
+      const includeSuperseded = parsedUrl.searchParams.get("includeSuperseded") === "true";
+
+      const liveCfg = engine.getConfig();
+      const state = engine.stateStore.loadState();
+      const stats = engine.getStats();
+
+      const docs = engine.index
+        .listAll()
+        .filter((d) => {
+          if (!includeSuperseded && d.frontmatter.valid_until) return false;
+          if (kindFilter && d.kind !== kindFilter) return false;
+          if (scopeFilter && d.scope !== scopeFilter) return false;
+          return true;
+        })
+        .sort((a, b) => b.mtimeMs - a.mtimeMs)
+        .map((d) => ({
+          id: d.id,
+          relPath: d.relPath,
+          title: d.title,
+          kind: d.kind,
+          scope: d.scope,
+          summary: d.summary,
+          source: d.frontmatter.source,
+          trust: d.frontmatter.trust,
+          tags: d.frontmatter.tags,
+          valid_from: d.frontmatter.valid_from,
+          valid_until: d.frontmatter.valid_until ?? null,
+          superseded_by: d.frontmatter.superseded_by ?? null,
+          cloudSynced: Boolean(d.frontmatter.cloud_node_id),
+          hits: stats.entries[d.id]?.hits ?? 0,
+          mtimeMs: d.mtimeMs,
+        }));
+
+      sendJson(res, 200, {
+        home: engine.stateStore.paths.home,
+        profile: engine.mdStore.readProfile(),
+        active: engine.mdStore.readActive(),
+        interests: engine.mdStore.readInterests(),
+        dreamCheckpoint: state.dreamCheckpoint,
+        kbDocsCount: Object.keys(state.kbDocs).length,
+        statusSummary: {
+          cloudEnabled: liveCfg.bailian.enabled,
+          syncPrivate: liveCfg.bailian.syncPrivate,
+          dreamEnabled: liveCfg.dream.enabled,
+          dreamCron: liveCfg.dream.cron,
+          dreamIncludePrivate: liveCfg.dream.includePrivate,
+          memoryConfigured: Boolean(liveCfg.bailian.memory.libraryId),
+          knowledgeConfigured: Boolean(
+            liveCfg.bailian.knowledge.indexId && liveCfg.bailian.knowledge.agentId,
+          ),
+        },
+        documents: docs,
       });
       return;
     }
