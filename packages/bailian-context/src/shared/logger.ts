@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   statSync,
+  truncateSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -180,15 +181,329 @@ export function formatLogLineHuman(rec: LogRecord, useColor = false): string {
   return `${time} ${coloredLvl} [${rec.module}] ${rec.event}: ${rec.message}${suffix}`;
 }
 
+export const DEFAULT_LOG_MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB per daily JSONL file
+export const DEFAULT_LOG_MAX_TOTAL_BYTES = 50 * 1024 * 1024; // 50 MB total across cache/ logs & traces
+
+export function formatBytesHuman(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/**
+ * Truncates a JSONL file cleanly on a newline boundary to its newest half when it exceeds `maxBytes`.
+ * Prevents any single-day `app-*.jsonl` or `trace-*.jsonl` from blowing up disk space during tight loops.
+ */
+export function capJsonlFileIfOversized(
+  filePath: string,
+  maxBytes = DEFAULT_LOG_MAX_FILE_BYTES,
+): boolean {
+  if (!existsSync(filePath)) return false;
+  try {
+    const st = statSync(filePath);
+    if (st.size <= maxBytes) return false;
+    const keepBytes = Math.max(32 * 1024, Math.floor(maxBytes / 2));
+    const buf = readFileSync(filePath);
+    let startIdx = Math.max(0, buf.length - keepBytes);
+    // Snap forward to the next newline so we never leave a corrupted partial JSON line at the top
+    const nextNl = buf.indexOf(0x0a, startIdx);
+    if (nextNl >= 0 && nextNl + 1 < buf.length) {
+      startIdx = nextNl + 1;
+    }
+    writeFileSync(filePath, buf.subarray(startIdx), { mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Enforces a hard total byte budget across `cache/` log & trace files (`app-*.jsonl`, `trace-*.jsonl`, `daemon.log`).
+ * Evicts oldest dated JSONL files first, and caps remaining oversized files if still above `maxTotalBytes`.
+ */
+export function enforceCacheByteBudget(
+  cacheDir: string,
+  options: {
+    maxFileBytes?: number;
+    maxTotalBytes?: number;
+  } = {},
+): { removedFiles: string[]; truncatedFiles: string[]; remainingBytes: number } {
+  const maxFileBytes = options.maxFileBytes ?? DEFAULT_LOG_MAX_FILE_BYTES;
+  const maxTotalBytes = options.maxTotalBytes ?? DEFAULT_LOG_MAX_TOTAL_BYTES;
+  const removedFiles: string[] = [];
+  const truncatedFiles: string[] = [];
+
+  if (!existsSync(cacheDir)) {
+    return { removedFiles, truncatedFiles, remainingBytes: 0 };
+  }
+
+  // 1. Cap individual files exceeding maxFileBytes first
+  for (const name of readdirSync(cacheDir)) {
+    const full = join(cacheDir, name);
+    if (/^(?:app|trace)-\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)) {
+      if (capJsonlFileIfOversized(full, maxFileBytes)) {
+        truncatedFiles.push(name);
+      }
+    } else if (name === "daemon.log") {
+      if (rotateDaemonLogIfOversized(full, Math.min(maxFileBytes, 5 * 1024 * 1024))) {
+        truncatedFiles.push(name);
+      }
+    }
+  }
+
+  // 2. Measure total bytes across volatile log/trace files (never touches stats.json or non-cache files)
+  const entries: Array<{ name: string; full: string; dateKey: string; size: number }> = [];
+  let totalBytes = 0;
+  for (const name of readdirSync(cacheDir)) {
+    const m = name.match(/^(?:app|trace)-(\d{4}-\d{2}-\d{2})\.jsonl$/);
+    const isDaemonLog = name === "daemon.log";
+    if (!m && !isDaemonLog) continue;
+    const full = join(cacheDir, name);
+    try {
+      const size = statSync(full).size;
+      totalBytes += size;
+      entries.push({
+        name,
+        full,
+        dateKey: m?.[1] ?? "9999-99-99",
+        size,
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  if (totalBytes <= maxTotalBytes) {
+    return { removedFiles, truncatedFiles, remainingBytes: totalBytes };
+  }
+
+  // Sort oldest date first; keep today's newest files last
+  entries.sort((a, b) => a.dateKey.localeCompare(b.dateKey) || a.name.localeCompare(b.name));
+
+  for (let i = 0; i < entries.length && totalBytes > maxTotalBytes; i += 1) {
+    const item = entries[i]!;
+    // If this is the very last remaining file (or daemon.log) and still exceeds maxTotalBytes, cap it in-place
+    const isLastDated = i >= entries.length - 1 || item.name === "daemon.log";
+    if (isLastDated) {
+      if (item.name === "daemon.log") {
+        if (rotateDaemonLogIfOversized(item.full, Math.floor(maxTotalBytes / 2))) {
+          truncatedFiles.push(item.name);
+        }
+      } else if (capJsonlFileIfOversized(item.full, Math.floor(maxTotalBytes / 2))) {
+        truncatedFiles.push(item.name);
+      }
+      try {
+        const newSize = statSync(item.full).size;
+        totalBytes = Math.max(0, totalBytes - item.size + newSize);
+      } catch {
+        // ignore
+      }
+      continue;
+    }
+
+    try {
+      unlinkSync(item.full);
+      removedFiles.push(item.name);
+      totalBytes = Math.max(0, totalBytes - item.size);
+    } catch {
+      // ignore
+    }
+  }
+
+  return { removedFiles, truncatedFiles, remainingBytes: totalBytes };
+}
+
+export interface CacheStorageFileInfo {
+  name: string;
+  kind: "app_log" | "daemon_log" | "trace";
+  date?: string;
+  bytes: number;
+}
+
+export interface CacheStorageStats {
+  cacheDir: string;
+  totalBytes: number;
+  appLogBytes: number;
+  daemonLogBytes: number;
+  traceBytes: number;
+  fileCount: number;
+  files: CacheStorageFileInfo[];
+}
+
+export interface CleanCacheOptions {
+  /** Also clean `trace-YYYY-MM-DD.jsonl` retrieval traces (default: false — cleans app logs & daemon.log only) */
+  includeTraces?: boolean;
+  /** Keep the most recent N days of files (`0` = remove/truncate everything including today). Default: `0`. */
+  keepDays?: number;
+  /** Preview files and bytes that would be freed without deleting/truncating */
+  dryRun?: boolean;
+  now?: Date;
+}
+
+export interface CleanCacheResult {
+  dryRun: boolean;
+  includeTraces: boolean;
+  keepDays: number;
+  removedFiles: string[];
+  truncatedFiles: string[];
+  freedBytes: number;
+  remainingBytes: number;
+}
+
+export function inspectCacheStorage(homeOverride?: string): CacheStorageStats {
+  const paths = getPctxPaths(homeOverride);
+  const files: CacheStorageFileInfo[] = [];
+  let appLogBytes = 0;
+  let daemonLogBytes = 0;
+  let traceBytes = 0;
+
+  if (existsSync(paths.cacheDir)) {
+    for (const name of readdirSync(paths.cacheDir)) {
+      const appMatch = name.match(/^app-(\d{4}-\d{2}-\d{2})\.jsonl$/);
+      const traceMatch = name.match(/^trace-(\d{4}-\d{2}-\d{2})\.jsonl$/);
+      const isDaemon = name === "daemon.log";
+      if (!appMatch && !traceMatch && !isDaemon) continue;
+
+      const full = join(paths.cacheDir, name);
+      try {
+        const bytes = statSync(full).size;
+        if (appMatch) {
+          appLogBytes += bytes;
+          files.push({ name, kind: "app_log", date: appMatch[1], bytes });
+        } else if (isDaemon) {
+          daemonLogBytes += bytes;
+          files.push({ name, kind: "daemon_log", bytes });
+        } else if (traceMatch) {
+          traceBytes += bytes;
+          files.push({ name, kind: "trace", date: traceMatch[1], bytes });
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  files.sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    cacheDir: paths.cacheDir,
+    totalBytes: appLogBytes + daemonLogBytes + traceBytes,
+    appLogBytes,
+    daemonLogBytes,
+    traceBytes,
+    fileCount: files.length,
+    files,
+  };
+}
+
+/**
+ * Safely cleans diagnostic logs (and optionally traces) inside `~/.bailian-context/cache/`.
+ * Uses `truncateSync(daemon.log, 0)` instead of `unlink` so a running background daemon's open file descriptor stays valid!
+ * Never touches `profile.md`, `active.md`, `daily/`, `digest/`, `skills/`, `config.json`, `state.json`, or `inbox.json`.
+ */
+export function cleanCacheLogs(
+  homeOverride?: string,
+  options: CleanCacheOptions = {},
+): CleanCacheResult {
+  const includeTraces = options.includeTraces ?? false;
+  const keepDays = Math.max(0, Math.floor(options.keepDays ?? 0));
+  const dryRun = options.dryRun ?? false;
+  const now = options.now ?? new Date();
+
+  const before = inspectCacheStorage(homeOverride);
+  const paths = getPctxPaths(homeOverride);
+  const removedFiles: string[] = [];
+  const truncatedFiles: string[] = [];
+  let freedBytes = 0;
+
+  // Compute earliest date string (`YYYY-MM-DD`) to preserve when `keepDays > 0`
+  // e.g. keepDays = 1 -> keep today; keepDays = 3 -> keep today + previous 2 days
+  let keepFromYmd: string | null = null;
+  if (keepDays > 0) {
+    const keepStart = new Date(now.getTime() - (keepDays - 1) * 24 * 60 * 60 * 1000);
+    keepFromYmd = formatDateYmd(keepStart);
+  }
+
+  for (const f of before.files) {
+    if (f.kind === "trace" && !includeTraces) continue;
+
+    if (f.kind === "daemon_log") {
+      // Truncate daemon.log in-place when doing a full clean (`keepDays === 0`) and non-empty
+      if (keepDays === 0 && f.bytes > 0) {
+        if (!dryRun) {
+          try {
+            truncateSync(join(paths.cacheDir, f.name), 0);
+          } catch {
+            // ignore
+          }
+        }
+        truncatedFiles.push(f.name);
+        freedBytes += f.bytes;
+      }
+      continue;
+    }
+
+    if (keepFromYmd && f.date && f.date >= keepFromYmd) {
+      continue;
+    }
+
+    if (!dryRun) {
+      try {
+        unlinkSync(join(paths.cacheDir, f.name));
+      } catch {
+        continue;
+      }
+    }
+    removedFiles.push(f.name);
+    freedBytes += f.bytes;
+  }
+
+  const remainingBytes = dryRun
+    ? Math.max(0, before.totalBytes - freedBytes)
+    : inspectCacheStorage(homeOverride).totalBytes;
+
+  return {
+    dryRun,
+    includeTraces,
+    keepDays,
+    removedFiles,
+    truncatedFiles,
+    freedBytes,
+    remainingBytes,
+  };
+}
+
 export class PctxLogger {
   readonly paths: PctxPaths;
   private debugStderr: boolean;
   private readonly persistToDisk: boolean;
+  private maxFileBytes: number;
+  private maxTotalBytes: number;
+  private writesSinceCapCheck = 0;
 
-  constructor(options: { home?: string; debugStderr?: boolean; persistToDisk?: boolean } = {}) {
+  constructor(
+    options: {
+      home?: string;
+      debugStderr?: boolean;
+      persistToDisk?: boolean;
+      maxFileBytes?: number;
+      maxTotalBytes?: number;
+    } = {},
+  ) {
     this.paths = getPctxPaths(options.home);
     this.debugStderr = options.debugStderr ?? process.env["PCTX_DEBUG"] === "1";
     this.persistToDisk = options.persistToDisk ?? true;
+    this.maxFileBytes = options.maxFileBytes ?? DEFAULT_LOG_MAX_FILE_BYTES;
+    this.maxTotalBytes = options.maxTotalBytes ?? DEFAULT_LOG_MAX_TOTAL_BYTES;
+  }
+
+  setByteLimits(limits: { maxFileBytes?: number; maxTotalBytes?: number }): void {
+    if (limits.maxFileBytes !== undefined && limits.maxFileBytes >= 65_536) {
+      this.maxFileBytes = limits.maxFileBytes;
+    }
+    if (limits.maxTotalBytes !== undefined && limits.maxTotalBytes >= 262_144) {
+      this.maxTotalBytes = limits.maxTotalBytes;
+    }
   }
 
   setDebugStderr(enabled: boolean): void {
@@ -255,6 +570,16 @@ export class PctxLogger {
           } catch {
             // ignore on filesystems without POSIX permissions
           }
+        }
+        this.writesSinceCapCheck += 1;
+        // Periodically enforce per-file (10MB) and total cache directory (50MB) hard caps
+        if (this.writesSinceCapCheck >= 64) {
+          this.writesSinceCapCheck = 0;
+          capJsonlFileIfOversized(file, this.maxFileBytes);
+          enforceCacheByteBudget(this.paths.cacheDir, {
+            maxFileBytes: this.maxFileBytes,
+            maxTotalBytes: this.maxTotalBytes,
+          });
         }
       } catch {
         // logging must never break primary request flow

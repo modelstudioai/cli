@@ -8,6 +8,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  capJsonlFileIfOversized,
+  DEFAULT_LOG_MAX_FILE_BYTES,
+  DEFAULT_LOG_MAX_TOTAL_BYTES,
+  enforceCacheByteBudget,
   formatDateYmd,
   getPctxPaths,
   readJsonSafe,
@@ -29,9 +33,21 @@ export interface StatsSidecar {
 
 export class SidecarStore {
   readonly paths: PctxPaths;
+  private traceWritesSinceCapCheck = 0;
+  private maxFileBytes = DEFAULT_LOG_MAX_FILE_BYTES;
+  private maxTotalBytes = DEFAULT_LOG_MAX_TOTAL_BYTES;
 
   constructor(homeOverride?: string) {
     this.paths = getPctxPaths(homeOverride);
+  }
+
+  setByteLimits(limits: { maxFileBytes?: number; maxTotalBytes?: number }): void {
+    if (limits.maxFileBytes !== undefined && limits.maxFileBytes >= 65_536) {
+      this.maxFileBytes = limits.maxFileBytes;
+    }
+    if (limits.maxTotalBytes !== undefined && limits.maxTotalBytes >= 262_144) {
+      this.maxTotalBytes = limits.maxTotalBytes;
+    }
   }
 
   appendTrace(record: TraceRecord): void {
@@ -39,6 +55,15 @@ export class SidecarStore {
     mkdirSync(this.paths.cacheDir, { recursive: true });
     const file = join(this.paths.cacheDir, `trace-${formatDateYmd()}.jsonl`);
     appendFileSync(file, `${JSON.stringify(valid)}\n`, "utf-8");
+    this.traceWritesSinceCapCheck += 1;
+    if (this.traceWritesSinceCapCheck >= 64) {
+      this.traceWritesSinceCapCheck = 0;
+      capJsonlFileIfOversized(file, this.maxFileBytes);
+      enforceCacheByteBudget(this.paths.cacheDir, {
+        maxFileBytes: this.maxFileBytes,
+        maxTotalBytes: this.maxTotalBytes,
+      });
+    }
   }
 
   readTraces(options: { date?: string; limit?: number } = {}): TraceRecord[] {
@@ -87,7 +112,11 @@ export class SidecarStore {
     );
   }
 
-  pruneOldTraces(retentionDays = 7, now: Date = new Date()): string[] {
+  pruneOldTraces(
+    retentionDays = 7,
+    now: Date = new Date(),
+    byteLimits?: { maxFileBytes?: number; maxTotalBytes?: number },
+  ): string[] {
     if (!existsSync(this.paths.cacheDir)) return [];
     const removed: string[] = [];
     const cutoffMs = now.getTime() - retentionDays * 24 * 60 * 60 * 1000;
@@ -105,6 +134,14 @@ export class SidecarStore {
           // ignore cleanup failure
         }
       }
+    }
+
+    const budgetRes = enforceCacheByteBudget(this.paths.cacheDir, {
+      maxFileBytes: byteLimits?.maxFileBytes ?? this.maxFileBytes,
+      maxTotalBytes: byteLimits?.maxTotalBytes ?? this.maxTotalBytes,
+    });
+    for (const f of budgetRes.removedFiles) {
+      if (!removed.includes(f)) removed.push(f);
     }
     return removed;
   }

@@ -57,12 +57,24 @@ export const ConfigSchema = z.object({
       port: z.number().int().min(0).max(65535).default(4321),
       cacheTtlMs: z.number().int().positive().default(600_000),
       traceRetentionDays: z.number().int().min(1).default(7),
+      logMaxFileBytes: z
+        .number()
+        .int()
+        .min(65_536)
+        .default(10 * 1024 * 1024),
+      logMaxTotalBytes: z
+        .number()
+        .int()
+        .min(262_144)
+        .default(50 * 1024 * 1024),
     })
     .default({
       host: "127.0.0.1",
       port: 4321,
       cacheTtlMs: 600_000,
       traceRetentionDays: 7,
+      logMaxFileBytes: 10 * 1024 * 1024,
+      logMaxTotalBytes: 50 * 1024 * 1024,
     }),
   scopes: z
     .object({

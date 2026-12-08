@@ -38,9 +38,11 @@ pctx query "gateway whitelist" --mode memories --json
 pctx expand <id> --json
 pctx curate "Memory delete requires project whitelist check" -f src/memory.ts --detach
 
-# 6. Inspect diagnostic logs or run any single command with live stderr debug tracing
+# 6. Inspect diagnostic logs, check size stats, clean logs, or run a single command with --debug
 pctx logs
 pctx logs -f --level warn
+pctx logs --stats
+pctx logs clean
 pctx query "gateway whitelist" --mode hybrid --debug
 ```
 

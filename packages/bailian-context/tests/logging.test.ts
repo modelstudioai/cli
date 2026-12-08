@@ -6,7 +6,12 @@ import { FetchBailianTransport } from "../src/adapters/bailian/index.ts";
 import { runCli } from "../src/cli/main.ts";
 import { startDaemonServer, type RunningDaemon } from "../src/daemon/index.ts";
 import { ContextEngine } from "../src/engine/index.ts";
-import { PctxLogger, rotateDaemonLogIfOversized } from "../src/shared/index.ts";
+import {
+  capJsonlFileIfOversized,
+  enforceCacheByteBudget,
+  PctxLogger,
+  rotateDaemonLogIfOversized,
+} from "../src/shared/index.ts";
 import { initPctxHome } from "../src/store/index.ts";
 import { renderLocalWebUi } from "../src/web-ui/index.ts";
 
@@ -204,5 +209,94 @@ describe("structured diagnostic logs, secret redaction, T2 silent-degradation wa
     const afterText = readFileSync(daemonLog, "utf-8");
     expect(afterText).toContain("pctx daemon.log truncated");
     expect(Buffer.byteLength(afterText)).toBeLessThan(120_000);
+  });
+
+  it("enforces per-file & total cache byte budgets and supports `pctx logs clean` / `pctx clean` / `--stats` without touching memories", async () => {
+    const home = mkdtempSync(join(tmpdir(), "pctx-logs-clean-"));
+    dirs.push(home);
+    const engine = new ContextEngine({ home });
+
+    // Seed a real memory document to verify clean NEVER touches user memories
+    const curated = await engine.curate({
+      kind: "wiki",
+      title: "Sacred Memory",
+      text: "Must never be deleted by pctx clean",
+    });
+
+    const cacheDir = engine.stateStore.paths.cacheDir;
+
+    // 1. Single-file cap snaps cleanly to newline boundary so remaining JSONL lines parse cleanly
+    const bigToday = engine.logger.getLogFilePath("2026-12-09");
+    const sampleLine = JSON.stringify({
+      ts: "2026-12-09T00:00:00.000Z",
+      level: "info",
+      pid: 1,
+      module: "daemon",
+      event: "tick",
+      message: "pad-".padEnd(400, "a"),
+    });
+    writeFileSync(bigToday, `${Array.from({ length: 260 }, () => sampleLine).join("\n")}\n`);
+    const capped = capJsonlFileIfOversized(bigToday, 80_000);
+    expect(capped).toBe(true);
+    const remainingLines = readFileSync(bigToday, "utf-8").trim().split("\n");
+    expect(remainingLines.length).toBeGreaterThan(10);
+    expect(() => JSON.parse(remainingLines[0]!)).not.toThrow();
+
+    // 2. Total directory byte budget evicts oldest dated files first
+    writeFileSync(join(cacheDir, "app-2026-12-05.jsonl"), "a".repeat(120_000));
+    writeFileSync(join(cacheDir, "app-2026-12-06.jsonl"), "b".repeat(120_000));
+    writeFileSync(join(cacheDir, "trace-2026-12-07.jsonl"), "c".repeat(60_000));
+    writeFileSync(engine.stateStore.paths.daemonLog, "daemon boot line\n");
+
+    const budget = enforceCacheByteBudget(cacheDir, {
+      maxFileBytes: 200_000,
+      maxTotalBytes: 220_000,
+    });
+    expect(budget.removedFiles).toContain("app-2026-12-05.jsonl");
+    expect(budget.remainingBytes).toBeLessThanOrEqual(220_000);
+
+    // 3. `pctx logs --stats --json`
+    const outStats: string[] = [];
+    const spy = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation((chunk: string | Uint8Array) => {
+        outStats.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf-8"));
+        return true;
+      });
+    expect(await runCli(["logs", "--stats", "--home", home, "--json"])).toBe(0);
+    const statsJson = JSON.parse(outStats.join("")) as {
+      totalBytes: number;
+      appLogBytes: number;
+      traceBytes: number;
+    };
+    expect(statsJson.appLogBytes).toBeGreaterThan(0);
+    expect(statsJson.traceBytes).toBeGreaterThan(0);
+
+    // 4. `pctx logs clean --dry-run` leaves files intact, then `pctx logs clean` removes app logs & truncates daemon.log while keeping traces & memories
+    outStats.length = 0;
+    expect(await runCli(["logs", "clean", "--dry-run", "--home", home, "--json"])).toBe(0);
+    const dryRes = JSON.parse(outStats.join("")) as { dryRun: boolean; freedBytes: number };
+    expect(dryRes.dryRun).toBe(true);
+    expect(dryRes.freedBytes).toBeGreaterThan(0);
+
+    outStats.length = 0;
+    expect(await runCli(["logs", "clean", "--home", home, "--json"])).toBe(0);
+    const cleanRes = JSON.parse(outStats.join("")) as {
+      removedFiles: string[];
+      truncatedFiles: string[];
+    };
+    expect(cleanRes.truncatedFiles).toContain("daemon.log");
+    // daemon.log still exists on disk (size 0) so open daemon fd stays valid
+    expect(existsSync(engine.stateStore.paths.daemonLog)).toBe(true);
+    expect(readFileSync(engine.stateStore.paths.daemonLog, "utf-8")).toBe("");
+    // traces untouched unless `--all`
+    expect(existsSync(join(cacheDir, "trace-2026-12-07.jsonl"))).toBe(true);
+
+    // 5. `pctx clean --all` also clears traces, while user memory markdown remains 100% intact
+    outStats.length = 0;
+    expect(await runCli(["clean", "--all", "--home", home, "--json"])).toBe(0);
+    spy.mockRestore();
+    expect(existsSync(join(cacheDir, "trace-2026-12-07.jsonl"))).toBe(false);
+    expect(engine.index.getById(curated.id)?.title).toBe("Sacred Memory");
   });
 });

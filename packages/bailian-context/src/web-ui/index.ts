@@ -100,8 +100,12 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
               <option value="daemon">daemon</option>
             </select>
           </label>
+          <span id="log-storage" class="badge">计算占用中...</span>
         </div>
-        <button class="btn" id="refresh-logs">刷新日志</button>
+        <div style="display:flex;gap:8px;">
+          <button class="btn" id="refresh-logs">刷新日志</button>
+          <button class="btn danger" id="clean-logs">清空运行日志</button>
+        </div>
       </div>
     </div>
     <div class="card">
@@ -206,6 +210,13 @@ document.getElementById("q-run").onclick = async () => {
   pre.textContent = JSON.stringify(res, null, 2);
   await refreshTraces();
 };
+function fmtBytes(b){
+  const n = Number(b || 0);
+  if (n <= 0) return "0 B";
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1048576).toFixed(2) + " MB";
+}
 async function refreshLogs(){
   const level = document.getElementById("log-level").value;
   const mod = document.getElementById("log-module").value;
@@ -213,6 +224,11 @@ async function refreshLogs(){
   if (level) qs.set("level", level);
   if (mod) qs.set("module", mod);
   const data = await apiFetch("/v1/logs?" + qs.toString()).then(r=>r.json());
+  if (data.storage) {
+    const s = data.storage;
+    document.getElementById("log-storage").textContent =
+      "占用: " + fmtBytes(s.appLogBytes + s.daemonLogBytes) + " 日志 / " + fmtBytes(s.traceBytes) + " Trace (上限 50 MB)";
+  }
   const tbody = document.getElementById("log-rows");
   const rows = (data.logs || []).slice().reverse();
   if (!rows.length) {
@@ -234,6 +250,15 @@ async function refreshLogs(){
   }).join("");
 }
 document.getElementById("refresh-logs").onclick = refreshLogs;
+document.getElementById("clean-logs").onclick = async () => {
+  if (!confirm("确认清空全部运行日志（app-*.jsonl 与 daemon.log，不影响任何记忆数据）？")) return;
+  await apiFetch("/v1/logs/clean", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ keepDays: 0, includeTraces: false }),
+  });
+  await refreshLogs();
+};
 document.getElementById("log-level").onchange = refreshLogs;
 document.getElementById("log-module").onchange = refreshLogs;
 document.querySelectorAll("nav button").forEach(btn=>{

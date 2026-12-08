@@ -428,6 +428,20 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       sendJson(res, 200, {
         logs: engine.getLogs({ date, level, module: moduleFilter, limit }),
         logDir: engine.stateStore.paths.cacheDir,
+        storage: engine.getLogStorageStats(),
+      });
+      return;
+    }
+
+    if (method === "POST" && pathname === "/v1/logs/clean") {
+      const body = await readJsonBody(req);
+      const keepDays = typeof body["keepDays"] === "number" ? body["keepDays"] : 0;
+      const includeTraces = body["includeTraces"] === true || body["all"] === true;
+      const dryRun = body["dryRun"] === true;
+      const result = engine.cleanLogs({ keepDays, includeTraces, dryRun });
+      sendJson(res, 200, {
+        ...result,
+        storage: engine.getLogStorageStats(),
       });
       return;
     }

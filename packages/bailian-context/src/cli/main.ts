@@ -32,6 +32,7 @@ import type {
 import { createRuntimeBundle, type RuntimeBundle } from "../runtime-bundle.ts";
 import {
   ContextError,
+  formatBytesHuman,
   formatDateYmd,
   formatLogLineHuman,
   isLogLevelAtLeast,
@@ -265,7 +266,9 @@ Usage:
   pctx stop [--force] [--home <dir>] [--json]
   pctx restart [--home <dir>] [--port <n>] [--host <ip>] [--json]
   pctx status [--home <dir>] [--quiet] [--json]
-  pctx logs [-f|--follow] [-n|--limit <n>] [--level <debug|info|warn|error>] [--module <name>] [--date <YYYY-MM-DD>] [--daemon-log] [--json]
+  pctx logs [-f|--follow] [-n|--limit <n>] [--level <debug|info|warn|error>] [--module <name>] [--date <YYYY-MM-DD>] [--daemon-log] [--stats] [--json]
+  pctx logs clean [--keep-days <n>] [--all] [--dry-run] [--json]
+  pctx clean [--keep-days <n>] [--all] [--dry-run] [--json]
   pctx profile [--scope <default|private>] [--host <profile>] [--local] [--json]
   pctx query <text> [--mode <memories|chunks|hybrid>] [--scope <default|private>] [--top-k <n>] [--as-of <iso>] [--local] [--json]
   pctx expand <id...> [--scope <default|private>] [--local] [--json]
@@ -471,7 +474,39 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
   const cfg = engine.getConfig();
   const homeDir = engine.stateStore.paths.home;
 
+  if (command === "clean" || (command === "logs" && restPos[0] === "clean")) {
+    const keepDaysRaw = strFlag(parsed.flags, "keep-days");
+    const keepDays = keepDaysRaw !== undefined ? Number(keepDaysRaw) : 0;
+    if (Number.isNaN(keepDays) || keepDays < 0) {
+      throw new ContextError("INVALID_INPUT", "--keep-days must be a non-negative integer.", 400);
+    }
+    const includeTraces = boolFlag(parsed.flags, "all") || boolFlag(parsed.flags, "include-traces");
+    const dryRun = boolFlag(parsed.flags, "dry-run");
+
+    const res = engine.cleanLogs({ keepDays, includeTraces, dryRun });
+    const touched = [...res.removedFiles, ...res.truncatedFiles.map((f) => `${f} (truncated)`)];
+    writeOut(
+      res,
+      asJson,
+      `${dryRun ? "[dry-run] Would clean" : "Cleaned"} ${touched.length} cache log file(s), freeing ${formatBytesHuman(res.freedBytes)} (remaining: ${formatBytesHuman(res.remainingBytes)})` +
+        (touched.length > 0 ? `\n${touched.map((t) => `  - ${t}`).join("\n")}` : ""),
+    );
+    return 0;
+  }
+
   if (command === "logs") {
+    if (boolFlag(parsed.flags, "stats")) {
+      const stats = engine.getLogStorageStats();
+      const lines = [
+        `Cache log storage (${stats.cacheDir}):`,
+        `  total: ${formatBytesHuman(stats.totalBytes)} (hard cap: ${formatBytesHuman(cfg.daemon.logMaxTotalBytes)}, per-file cap: ${formatBytesHuman(cfg.daemon.logMaxFileBytes)})`,
+        `  app logs: ${formatBytesHuman(stats.appLogBytes)}, daemon.log: ${formatBytesHuman(stats.daemonLogBytes)}, traces: ${formatBytesHuman(stats.traceBytes)}`,
+        ...stats.files.map((f) => `  - ${f.name} [${f.kind}]: ${formatBytesHuman(f.bytes)}`),
+      ];
+      writeOut(stats, asJson, lines.join("\n"));
+      return 0;
+    }
+
     const follow = boolFlag(parsed.flags, "follow") || boolFlag(parsed.flags, "f");
     const showDaemonLog = boolFlag(parsed.flags, "daemon-log");
     const limitRaw = strFlag(parsed.flags, "limit") ?? strFlag(parsed.flags, "n");
@@ -808,13 +843,20 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       },
     });
 
-    // Prune expired trace-*.jsonl & app-*.jsonl on startup, then run wake-resilient Dream scheduler
-    engine.sidecar.pruneOldTraces(engine.getConfig().daemon.traceRetentionDays);
+    // Prune expired trace-*.jsonl & app-*.jsonl + enforce byte caps on startup and daily Dream ticks
+    const runCacheHygiene = () => {
+      const liveCfg = engine.getConfig();
+      engine.sidecar.pruneOldTraces(liveCfg.daemon.traceRetentionDays, new Date(), {
+        maxFileBytes: liveCfg.daemon.logMaxFileBytes,
+        maxTotalBytes: liveCfg.daemon.logMaxTotalBytes,
+      });
+    };
+    runCacheHygiene();
     scheduler.startPeriodic(
       async () => {
         const catchUp = await dream.maybeCatchUp();
         if (catchUp.triggered) {
-          engine.sidecar.pruneOldTraces(engine.getConfig().daemon.traceRetentionDays);
+          runCacheHygiene();
         }
       },
       { intervalMs: 30_000, initialDelayMs: 2_000 },

@@ -1,11 +1,16 @@
 import { randomUUID } from "node:crypto";
 import {
+  cleanCacheLogs,
   ContextError,
   estimateTokens,
+  inspectCacheStorage,
   isScopeAllowed,
   PctxLogger,
   resolveAllowedScopes,
   sha256Text,
+  type CacheStorageStats,
+  type CleanCacheOptions,
+  type CleanCacheResult,
   type LogLevel,
   type LogRecord,
   type PctxConfig,
@@ -164,6 +169,14 @@ export class ContextEngine {
     this.queue = new SequentialQueue();
 
     const cfg = this.stateStore.loadConfig();
+    this.logger.setByteLimits({
+      maxFileBytes: cfg.daemon.logMaxFileBytes,
+      maxTotalBytes: cfg.daemon.logMaxTotalBytes,
+    });
+    this.sidecar.setByteLimits({
+      maxFileBytes: cfg.daemon.logMaxFileBytes,
+      maxTotalBytes: cfg.daemon.logMaxTotalBytes,
+    });
     this.queryCache = new TtlLruCache<string, QueryResponse>({
       maxSize: 256,
       defaultTtlMs: cfg.daemon.cacheTtlMs,
@@ -676,6 +689,14 @@ export class ContextEngine {
     options: { date?: string; level?: LogLevel; module?: string; limit?: number } = {},
   ): LogRecord[] {
     return this.logger.readLogs(options);
+  }
+
+  getLogStorageStats(): CacheStorageStats {
+    return inspectCacheStorage(this.stateStore.paths.home);
+  }
+
+  cleanLogs(options: CleanCacheOptions = {}): CleanCacheResult {
+    return cleanCacheLogs(this.stateStore.paths.home, options);
   }
 
   getStats(): StatsSidecar {
