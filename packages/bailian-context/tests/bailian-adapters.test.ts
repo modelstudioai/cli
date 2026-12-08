@@ -310,6 +310,24 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
     expect(kbPriv.scope).toBe("private");
     const leaseReq = transport.requests.find((r) => r.url.includes("applyFileUploadLease"));
     expect((leaseReq?.body as { fileName?: string })?.fileName).toBe("[private] personal-plan.md");
+    // Live gateway contract: contentMd5 is 24-char base64 MD5 (ending with ==), and addFile uses parser="AUTO_SELECT"
+    expect((leaseReq?.body as { contentMd5?: string })?.contentMd5).toMatch(
+      /^[A-Za-z0-9+/]{22}==$/,
+    );
+    const addFileReq = transport.requests.find((r) => r.url.includes("addFile"));
+    expect((addFileReq?.body as { parser?: string })?.parser).toBe("AUTO_SELECT");
+
+    // SESSION_FILE upload omits `parser` per live gateway contract
+    await bundle.bailianKnowledge.uploadFileToDataCenter({
+      workspaceId: "ws_test",
+      filePath: privFile,
+      categoryId: "default",
+      categoryType: "SESSION_FILE",
+    });
+    const sessionAddReq = transport.requests.filter((r) => r.url.includes("addFile")).at(-1)
+      ?.body as Record<string, unknown>;
+    expect(sessionAddReq?.["categoryType"]).toBe("SESSION_FILE");
+    expect("parser" in (sessionAddReq ?? {})).toBe(false);
 
     // 3. `desktop` host (allowedScopes=["default", "private"]) recalls both default & private cloud items
     const desktopQuery = await bundle.engine.query({

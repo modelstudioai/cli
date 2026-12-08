@@ -187,7 +187,8 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
   }): Promise<{ fileId: string; leaseId: string; signedUrl: string }> {
     const buf = readFileSync(options.filePath);
     const stat = statSync(options.filePath);
-    const contentMd5 = createHash("md5").update(buf).digest("hex");
+    // Live Bailian `applyFileUploadLease` requires base64-encoded MD5 (not hex)
+    const contentMd5 = createHash("md5").update(buf).digest("base64");
     const fileName = options.fileName ?? basename(options.filePath);
 
     const lease = await this.transport.requestJson<RagUploadLeaseResponse>({
@@ -222,7 +223,7 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
         leaseId,
         category: options.categoryId,
         ...(options.categoryType ? { categoryType: options.categoryType } : {}),
-        parser: "DASHSCOPE_DOCMIND",
+        ...(options.categoryType === "SESSION_FILE" ? {} : { parser: "AUTO_SELECT" }),
         ...(options.tags?.length ? { tags: options.tags } : {}),
       },
     });

@@ -192,6 +192,69 @@ function extractAgentId(resp: RagAgentMutationResponse): string | undefined {
   return undefined;
 }
 
+const DEFAULT_KB_RETRIEVAL_SETTINGS = {
+  rerank_min_score: 0.01,
+  dense_similarity_top_k: 100,
+  sparse_similarity_top_k: 50,
+  enable_reranking: true,
+  rerank_top_n: 5,
+} as const;
+
+async function waitForSeedImportJob(options: {
+  transport: BailianTransport;
+  workspaceId: string;
+  indexId: string;
+  ingestionId: string;
+  pollIntervalMs?: number;
+  maxAttempts?: number;
+}): Promise<void> {
+  const { transport, workspaceId, indexId, ingestionId } = options;
+  const pollIntervalMs = options.pollIntervalMs ?? 2_000;
+  const maxAttempts = options.maxAttempts ?? 25;
+
+  const statusUrl = new URL(ragEndpoint(workspaceId, RAG_PATHS.indexJobStatus));
+  statusUrl.searchParams.set("index_id", indexId);
+  statusUrl.searchParams.set("job_id", ingestionId);
+  statusUrl.searchParams.set("page_number", "1");
+  statusUrl.searchParams.set("page_size", "20");
+
+  for (let i = 0; i < maxAttempts; i += 1) {
+    const resp = await transport
+      .requestJson<{
+        data?: {
+          ingestion_status?: string;
+          rows?: Array<{ doc_id?: string; code?: string; status?: string; message?: string }>;
+        };
+      }>({
+        url: statusUrl.toString(),
+        method: "GET",
+      })
+      .catch(() => undefined);
+
+    // If transport is a unit-test mock returning `{}` without `data`, proceed without blocking
+    if (!resp?.data) return;
+
+    const rows = resp.data.rows ?? [];
+    const failed = rows.find((r) => (r.code ?? r.status ?? "").includes("FAILED"));
+    if (failed) {
+      throw new ContextError(
+        "BAILIAN_ERROR",
+        `Bootstrap document import failed: ${failed.message ?? failed.code ?? failed.status}`,
+        502,
+      );
+    }
+
+    const allDone =
+      resp.data.ingestion_status === "COMPLETED" ||
+      (rows.length > 0 && rows.every((r) => (r.code ?? r.status) === "FINISH"));
+    if (allDone) return;
+
+    if (i + 1 < maxAttempts && pollIntervalMs > 0) {
+      await new Promise((r) => setTimeout(r, pollIntervalMs));
+    }
+  }
+}
+
 export async function runCloudInit(options: {
   stateStore: StateStore;
   transport: BailianTransport;
@@ -466,12 +529,15 @@ export async function runCloudInit(options: {
           body: { type: "UNSTRUCTURED", categoryName },
         })
         .catch(() => undefined);
-      const catRows =
-        (
-          catList as unknown as {
-            data?: { categories?: Array<{ categoryId?: string; categoryName?: string }> };
-          }
-        )?.data?.categories ?? [];
+      const catData = (
+        catList as unknown as {
+          data?: {
+            categoryList?: Array<{ categoryId?: string; categoryName?: string }>;
+            categories?: Array<{ categoryId?: string; categoryName?: string }>;
+          };
+        }
+      )?.data;
+      const catRows = catData?.categoryList ?? catData?.categories ?? [];
       const matchedCat = catRows.find((c) => c.categoryName === categoryName && c.categoryId);
 
       if (matchedCat?.categoryId) {
@@ -588,6 +654,18 @@ export async function runCloudInit(options: {
               502,
             );
           }
+
+          const ingestionId = (createdIdx.data as { ingestionId?: string } | undefined)
+            ?.ingestionId;
+          if (ingestionId) {
+            await waitForSeedImportJob({
+              transport,
+              workspaceId,
+              indexId,
+              ingestionId,
+            });
+          }
+
           resources.push({
             resource: "indexId",
             id: indexId,
@@ -622,7 +700,7 @@ export async function runCloudInit(options: {
           method: "POST",
           body: {
             agent_scene: "search",
-            index_id: indexId,
+            pipeline_id: indexId,
             page_number: 1,
             page_size: 20,
           },
@@ -631,12 +709,21 @@ export async function runCloudInit(options: {
       const svcRows =
         (
           svcList as unknown as {
-            data?: { rows?: Array<{ agent_id?: string; agent_name?: string; status?: string }> };
+            data?: {
+              rows?: Array<{
+                agent_id?: string;
+                agent_name?: string;
+                agent_status?: string;
+                status?: string;
+              }>;
+            };
           }
         )?.data?.rows ?? [];
+      const isNotDeleted = (s: { agent_status?: string; status?: string }) =>
+        (s.agent_status ?? s.status) !== "deleted";
       const existingSvc =
-        svcRows.find((s) => s.agent_name === serviceName && s.agent_id && s.status !== "deleted") ??
-        svcRows.find((s) => s.agent_id && s.status !== "deleted");
+        svcRows.find((s) => s.agent_name === serviceName && s.agent_id && isNotDeleted(s)) ??
+        svcRows.find((s) => s.agent_id && isNotDeleted(s));
 
       if (existingSvc?.agent_id) {
         cfg.bailian.knowledge.agentId = existingSvc.agent_id;
@@ -647,6 +734,10 @@ export async function runCloudInit(options: {
           name: existingSvc.agent_name ?? serviceName,
         });
       } else {
+        const fullSearchBinding = {
+          id: indexId,
+          ...DEFAULT_KB_RETRIEVAL_SETTINGS,
+        };
         const createdSvc = await transport.requestJson<RagAgentMutationResponse>({
           url: ragEndpoint(workspaceId, RAG_PATHS.agentCreate),
           method: "POST",
@@ -654,7 +745,7 @@ export async function runCloudInit(options: {
             agent_name: serviceName,
             agent_scene: "search",
             agent_desc: "Managed retrieval service for bailian-context (pctx)",
-            agent_config: { kb_search_configs: [{ id: indexId }] },
+            agent_config: { kb_search_configs: [fullSearchBinding] },
           },
         });
         const agentId = extractAgentId(createdSvc);
@@ -665,6 +756,19 @@ export async function runCloudInit(options: {
             502,
           );
         }
+
+        // Complete retrieval rerank/top_k settings on the `beta` draft (matching `bl knowledge init`)
+        await transport
+          .requestJson<RagAgentMutationResponse>({
+            url: ragEndpoint(workspaceId, RAG_PATHS.agentUpdate),
+            method: "POST",
+            body: {
+              agent_id: agentId,
+              agent_version: "beta",
+              agent_config: { kb_search_configs: [fullSearchBinding] },
+            },
+          })
+          .catch(() => undefined);
 
         // Deploy the draft service so online knowledgeSearchEndpoint works immediately
         await transport

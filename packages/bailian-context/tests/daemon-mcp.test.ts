@@ -187,4 +187,72 @@ describe("daemon HTTP server, security guards, CLI routing & MCP Streamable HTTP
     expect(shouldIgnoreWatchedPath("digest/wiki/note.md.123.tmp")).toBe(true);
     expect(shouldIgnoreWatchedPath("digest/wiki/note.md")).toBe(false);
   });
+
+  it("runs `pctx serve` as a background daemon by default, supports idempotent re-entry, restart, and graceful stop", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pctx-bg-daemon-"));
+    dirs.push(dir);
+
+    const captureJsonCli = async <T>(args: string[]): Promise<{ code: number; data: T }> => {
+      const out: string[] = [];
+      const orig = process.stdout.write.bind(process.stdout);
+      process.stdout.write = ((chunk: string | Uint8Array) => {
+        out.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf-8"));
+        return true;
+      }) as typeof process.stdout.write;
+      try {
+        const code = await runCli([...args, "--home", dir, "--json"]);
+        return { code, data: JSON.parse(out.join("")) as T };
+      } finally {
+        process.stdout.write = orig;
+      }
+    };
+
+    try {
+      // 1. Default `pctx serve` spawns detached background daemon & returns immediately
+      const firstStart = await captureJsonCli<{
+        running: boolean;
+        alreadyRunning: boolean;
+        pid: number;
+        url: string;
+        logPath: string;
+      }>(["serve", "--port", "0"]);
+      expect(firstStart.code).toBe(0);
+      expect(firstStart.data.running).toBe(true);
+      expect(firstStart.data.alreadyRunning).toBe(false);
+      expect(firstStart.data.pid).toBeGreaterThan(0);
+
+      // 2. Second `pctx serve` is idempotent and returns the same background PID
+      const secondStart = await captureJsonCli<{
+        running: boolean;
+        alreadyRunning: boolean;
+        pid: number;
+      }>(["serve", "--port", "0"]);
+      expect(secondStart.code).toBe(0);
+      expect(secondStart.data.alreadyRunning).toBe(true);
+      expect(secondStart.data.pid).toBe(firstStart.data.pid);
+
+      // 3. `pctx restart` stops old PID and launches a fresh background PID
+      const restarted = await captureJsonCli<{
+        previous: { stopped: boolean; pid?: number };
+        pid: number;
+        running: boolean;
+      }>(["restart", "--port", "0"]);
+      expect(restarted.code).toBe(0);
+      expect(restarted.data.previous.stopped).toBe(true);
+      expect(restarted.data.previous.pid).toBe(firstStart.data.pid);
+      expect(restarted.data.pid).not.toBe(firstStart.data.pid);
+
+      // 4. `pctx stop` gracefully terminates the background daemon and waits for exit
+      const stopped = await captureJsonCli<{ stopped: boolean; reason: string }>(["stop"]);
+      expect(stopped.code).toBe(0);
+      expect(stopped.data.stopped).toBe(true);
+      expect(stopped.data.reason).toBe("stopped");
+
+      const statusAfter = await captureJsonCli<{ running: boolean }>(["status"]);
+      expect(statusAfter.code).toBe(1);
+      expect(statusAfter.data.running).toBe(false);
+    } finally {
+      await runCli(["stop", "--force", "--home", dir, "--json"]).catch(() => undefined);
+    }
+  });
 });

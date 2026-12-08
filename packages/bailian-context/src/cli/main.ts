@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   applySetupPatch,
   inspectSetupStatus,
@@ -13,8 +14,9 @@ import {
   readPidFile,
   removePidFile,
   runMcpStdio,
+  startBackgroundDaemon,
   startDaemonServer,
-  stopDaemonByPid,
+  stopDaemonGracefully,
   writePidFile,
 } from "../daemon/index.ts";
 import type {
@@ -148,6 +150,21 @@ function writeOut(data: unknown, asJson: boolean, humanText: string): void {
   }
 }
 
+function buildSelfSpawnCommand(cliArgs: string[]): { cmd: string; args: string[] } {
+  const selfScript = fileURLToPath(import.meta.url);
+  if (selfScript.endsWith(".ts")) {
+    const tsxLoader = import.meta.resolve("tsx");
+    return {
+      cmd: process.execPath,
+      args: ["--import", tsxLoader, selfScript, ...cliArgs],
+    };
+  }
+  return {
+    cmd: process.execPath,
+    args: [selfScript, ...cliArgs],
+  };
+}
+
 interface DaemonClient {
   url: string;
   token?: string;
@@ -230,8 +247,9 @@ Usage:
              [--summary-model <m>] [--dream-model <m>] [--enable-cloud|--disable-cloud]
              [--sync-private <true|false>] [--include-private <true|false>] [--json]
   pctx cloud init [--type <all|memory|knowledge>] [--prefix <name>] [--dry-run] [--json]
-  pctx serve [--home <dir>] [--port <n>] [--host <ip>]
-  pctx stop [--home <dir>]
+  pctx serve [--foreground|-F] [--home <dir>] [--port <n>] [--host <ip>] [--json]
+  pctx stop [--force] [--home <dir>] [--json]
+  pctx restart [--home <dir>] [--port <n>] [--host <ip>] [--json]
   pctx status [--home <dir>] [--quiet] [--json]
   pctx profile [--scope <default|private>] [--host <profile>] [--local] [--json]
   pctx query <text> [--mode <memories|chunks|hybrid>] [--scope <default|private>] [--top-k <n>] [--as-of <iso>] [--local] [--json]
@@ -420,19 +438,92 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
   }
 
   if (command === "stop") {
-    const stopped = stopDaemonByPid(homeDir);
+    const res = await stopDaemonGracefully(homeDir, {
+      defaultHost: cfg.daemon.host,
+      defaultPort: cfg.daemon.port,
+      force: boolFlag(parsed.flags, "force"),
+    });
+    const msg = res.stopped
+      ? `Stopped pctx daemon (pid=${res.pid}, ${res.reason}).`
+      : res.reason === "stale_pid_cleaned"
+        ? `Cleaned up stale daemon.pid (pid=${res.pid} was not running).`
+        : "pctx daemon is not running.";
+    writeOut(res, asJson, msg);
+    return res.stopped ? 0 : 1;
+  }
+
+  if (command === "restart") {
+    const host = strFlag(parsed.flags, "host") ?? cfg.daemon.host;
+    const portStr = strFlag(parsed.flags, "port");
+    const port = portStr ? Number(portStr) : cfg.daemon.port;
+
+    const stopRes = await stopDaemonGracefully(homeDir, {
+      defaultHost: host,
+      defaultPort: port,
+      force: boolFlag(parsed.flags, "force"),
+    });
+
+    const childArgs = [
+      "serve",
+      "--foreground",
+      "--home",
+      homeDir,
+      "--host",
+      host,
+      "--port",
+      String(port),
+    ];
+    if (blConfigPath) childArgs.push("--bl-config", blConfigPath);
+    const started = await startBackgroundDaemon({
+      home: homeDir,
+      host,
+      port,
+      spawnCommand: buildSelfSpawnCommand(childArgs),
+      blConfigPath,
+    });
     writeOut(
-      { stopped },
+      { previous: stopRes, ...started },
       asJson,
-      stopped ? "Sent SIGTERM to pctx daemon." : "No running pctx daemon PID found.",
+      `Restarted pctx daemon in background at ${started.url} (pid=${started.pid}, log=${started.logPath})`,
     );
-    return stopped ? 0 : 1;
+    return 0;
   }
 
   if (command === "serve") {
     const host = strFlag(parsed.flags, "host") ?? cfg.daemon.host;
     const portStr = strFlag(parsed.flags, "port");
     const port = portStr ? Number(portStr) : cfg.daemon.port;
+    const foreground = boolFlag(parsed.flags, "foreground") || boolFlag(parsed.flags, "F");
+
+    if (!foreground) {
+      const childArgs = [
+        "serve",
+        "--foreground",
+        "--home",
+        homeDir,
+        "--host",
+        host,
+        "--port",
+        String(port),
+      ];
+      if (blConfigPath) childArgs.push("--bl-config", blConfigPath);
+      const started = await startBackgroundDaemon({
+        home: homeDir,
+        host,
+        port,
+        spawnCommand: buildSelfSpawnCommand(childArgs),
+        blConfigPath,
+      });
+      writeOut(
+        started,
+        asJson,
+        started.alreadyRunning
+          ? `pctx daemon already running in background at ${started.url} (pid=${started.pid}, log=${started.logPath})`
+          : `Started pctx daemon in background at ${started.url} (pid=${started.pid}, log=${started.logPath})`,
+      );
+      return 0;
+    }
+
     const authToken = randomBytes(24).toString("hex");
 
     await pluginHost.startAll();

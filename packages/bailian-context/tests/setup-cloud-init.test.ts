@@ -48,9 +48,9 @@ class MockCloudInitTransport implements BailianTransport {
       return item as T;
     }
 
-    // Data Center Categories
+    // Data Center Categories (live gateway returns `data.categoryList`)
     if (req.url.includes("listCategory")) {
-      return { data: { categories: this.categories } } as T;
+      return { data: { categoryList: this.categories } } as T;
     }
     if (req.url.includes("addCategory")) {
       const body = req.body as { categoryName: string };
@@ -83,13 +83,19 @@ class MockCloudInitTransport implements BailianTransport {
       return { data: { pipelineId: item.id } } as T;
     }
 
-    // Retrieval Service (Agent — real gateway path is /rag/app/*)
+    // Retrieval Service (Agent — real gateway path is /rag/app/*, list filters by pipeline_id)
     if (req.url.includes("/rag/app/list")) {
+      const body = req.body as { pipeline_id?: string };
+      expect(body.pipeline_id).toBeTruthy();
       return { data: { rows: this.agents } } as T;
     }
     if (req.url.includes("/rag/app/create")) {
-      const body = req.body as { agent_name: string };
-      const item = { agent_id: "agent_auto_01", agent_name: body.agent_name, status: "published" };
+      const body = req.body as {
+        agent_name: string;
+        agent_config?: { kb_search_configs?: Array<Record<string, unknown>> };
+      };
+      expect(body.agent_config?.kb_search_configs?.[0]?.["enable_reranking"]).toBe(true);
+      const item = { agent_id: "agent_auto_01", agent_name: body.agent_name, status: "deployed" };
       this.agents.push(item);
       return { data: { agent_id: item.agent_id } } as T;
     }

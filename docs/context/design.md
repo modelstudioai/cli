@@ -498,21 +498,22 @@ stateDiagram-v2
 
 ## 8. 核心接口契约（CLI / HTTP / MCP）
 
-| 能力           | CLI 命令（`pctx ...`）                                   | HTTP 端点（Daemon BFF）  | MCP Tool（无 Shell 宿主） | 核心参数与说明                                                                                 |
-| :------------- | :------------------------------------------------------- | :----------------------- | :------------------------ | :--------------------------------------------------------------------------------------------- |
-| **初始化**     | `init`                                                   | —                        | —                         | 创建 `~/.bailian-context/` 目录、默认配置与 `.gitignore`                                       |
-| **鉴权与配置** | `setup [--show] [--import-bl] [--api-key ...]`           | `GET/POST /v1/setup`     | —                         | 3 级鉴权回退（`pctx config` > `env` > `bl config`），支持手动覆盖各资源 ID（密钥自动 `0o600`） |
-| **云端初始化** | `cloud init [--type all\|memory\|knowledge] [--dry-run]` | `POST /v1/cloud/init`    | —                         | 幂等发现或自动创建云端记忆库套件与知识库+检索服务套件，不绑定 DSH                              |
-| **冷启动预热** | `profile [--scope]`                                      | `GET /v1/profile`        | `context_bootstrap`       | 返回 L0 画像 + L1 态势 + 关注焦点 + 极薄目录（先补齐脏群）                                     |
-| **渐进检索**   | `query "<q>" [--mode] [--as-of]`                         | `POST /v1/query`         | `context_recall`          | `mode`: `memories \| chunks \| hybrid`；`asOf`: 时间点回溯                                     |
-| **精准展开**   | `expand <id...>` / `traverse <path>`                     | `POST /v1/expand`        | `context_expand`          | 优先命中 BFF 10m 内存缓存；支持双链与插件 `resolvePointer`                                     |
-| **加载 Skill** | `skill use <id>`                                         | `GET /v1/skills/:id`     | `context_skill_use`       | 整篇加载 Skill 正文（绝不切片）                                                                |
-| **沉淀写入**   | `curate "<text>" [-f file] [--detach]`                   | `POST /v1/curate`        | `context_curate`          | 支持 `--detach` 异步脱钩入队与源码路径绑定                                                     |
-| **知识库同步** | `kb sync [path]`                                         | `POST /v1/kb/sync`       | —                         | 按 `content_hash` 覆盖更新长文档至百炼知识库                                                   |
-| **语义软清理** | `forget "<desc>" [--dry-run]`                            | `POST /v1/forget`        | —                         | 先预览命中的本地 MD 与百炼 Memory ID，确认后批量软失效                                         |
-| **审批管理**   | `inbox list / approve <id> / reject <id>`                | `GET/POST /v1/inbox`     | —                         | 审批 `profile/skills` 变更与群内 `kb_candidate` 入库                                           |
-| **插件热插拔** | `plugin list / enable / disable / add / remove / doctor` | `GET/POST /v1/plugins/*` | —                         | 管理内置与第三方 Source Plugin 及热重载                                                        |
-| **宿主接入**   | `connectors install <agent>`                             | —                        | —                         | 一键注入 Claude Code / Cursor / Codex / Desktop 对应连接器                                     |
+| 能力           | CLI 命令（`pctx ...`）                                   | HTTP 端点（Daemon BFF）  | MCP Tool（无 Shell 宿主） | 核心参数与说明                                                                                                |
+| :------------- | :------------------------------------------------------- | :----------------------- | :------------------------ | :------------------------------------------------------------------------------------------------------------ |
+| **初始化**     | `init`                                                   | —                        | —                         | 创建 `~/.bailian-context/` 目录、默认配置与 `.gitignore`                                                      |
+| **鉴权与配置** | `setup [--show] [--import-bl] [--api-key ...]`           | `GET/POST /v1/setup`     | —                         | 3 级鉴权回退（`pctx config` > `env` > `bl config`），支持手动覆盖各资源 ID（密钥自动 `0o600`）                |
+| **云端初始化** | `cloud init [--type all\|memory\|knowledge] [--dry-run]` | `POST /v1/cloud/init`    | —                         | 幂等发现或自动创建云端记忆库套件与知识库+检索服务套件，不绑定 DSH                                             |
+| **守护进程**   | `serve [--foreground]` / `stop` / `restart` / `status`   | `GET /health`            | —                         | `serve` 默认后台守护常驻（日志入 `cache/daemon.log`，`--foreground` 前台）；`stop` 校验身份并等待队列优雅排空 |
+| **冷启动预热** | `profile [--scope]`                                      | `GET /v1/profile`        | `context_bootstrap`       | 返回 L0 画像 + L1 态势 + 关注焦点 + 极薄目录（先补齐脏群）                                                    |
+| **渐进检索**   | `query "<q>" [--mode] [--as-of]`                         | `POST /v1/query`         | `context_recall`          | `mode`: `memories \| chunks \| hybrid`；`asOf`: 时间点回溯                                                    |
+| **精准展开**   | `expand <id...>` / `traverse <path>`                     | `POST /v1/expand`        | `context_expand`          | 优先命中 BFF 10m 内存缓存；支持双链与插件 `resolvePointer`                                                    |
+| **加载 Skill** | `skill use <id>`                                         | `GET /v1/skills/:id`     | `context_skill_use`       | 整篇加载 Skill 正文（绝不切片）                                                                               |
+| **沉淀写入**   | `curate "<text>" [-f file] [--detach]`                   | `POST /v1/curate`        | `context_curate`          | 支持 `--detach` 异步脱钩入队与源码路径绑定                                                                    |
+| **知识库同步** | `kb sync [path]`                                         | `POST /v1/kb/sync`       | —                         | 按 `content_hash` 覆盖更新长文档至百炼知识库                                                                  |
+| **语义软清理** | `forget "<desc>" [--dry-run]`                            | `POST /v1/forget`        | —                         | 先预览命中的本地 MD 与百炼 Memory ID，确认后批量软失效                                                        |
+| **审批管理**   | `inbox list / approve <id> / reject <id>`                | `GET/POST /v1/inbox`     | —                         | 审批 `profile/skills` 变更与群内 `kb_candidate` 入库                                                          |
+| **插件热插拔** | `plugin list / enable / disable / add / remove / doctor` | `GET/POST /v1/plugins/*` | —                         | 管理内置与第三方 Source Plugin 及热重载                                                                       |
+| **宿主接入**   | `connectors install <agent>`                             | —                        | —                         | 一键注入 Claude Code / Cursor / Codex / Desktop 对应连接器                                                    |
 
 ---
 

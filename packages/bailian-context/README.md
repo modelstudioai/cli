@@ -25,8 +25,12 @@ pctx setup --api-key <key> --workspace-id <ws> --library-id <lib> --index-id <id
 pctx connectors install claude --dir /path/to/repo
 pctx connectors install cursor --dir /path/to/repo
 
-# 4. Start the local BFF daemon (HTTP + /mcp + Local Web UI, protected by loopback CSRF & token guards)
+# 4. Start the local BFF daemon in background (logs -> ~/.bailian-context/cache/daemon.log; pass --foreground to stay attached)
 pctx serve
+pctx status
+# Stop or restart anytime:
+# pctx restart
+# pctx stop
 
 # 5. Recall, expand, and curate (automatically routes via the running daemon when available)
 pctx profile --json

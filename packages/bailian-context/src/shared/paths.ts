@@ -28,6 +28,7 @@ export interface PctxPaths {
   digestWikiDir: string;
   cacheDir: string;
   statsFile: string;
+  daemonLog: string;
 }
 
 export function getPctxPaths(homeOverride?: string): PctxPaths {
@@ -52,6 +53,7 @@ export function getPctxPaths(homeOverride?: string): PctxPaths {
     digestWikiDir: join(digestDir, "wiki"),
     cacheDir,
     statsFile: join(cacheDir, "stats.json"),
+    daemonLog: join(cacheDir, "daemon.log"),
   };
 }
 
