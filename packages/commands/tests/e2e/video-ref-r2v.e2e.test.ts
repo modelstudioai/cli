@@ -23,6 +23,7 @@ describe("e2e: video ref (r2v)", () => {
     const { stderr, exitCode } = await runCommandHelp(VIDEO_ROUTES, ["video", "ref", "--help"]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toMatch(/ref|--prompt|--image|model|--async|--concurrent/i);
+    expect(stderr).toContain("model API default when omitted");
   });
 
   test("video ref --dry-run 接受 --async 与 --concurrent", async () => {
@@ -37,6 +38,8 @@ describe("e2e: video ref (r2v)", () => {
       "--async",
       "--concurrent",
       "2",
+      "--base-url",
+      "https://workspace.example.test",
       "--output",
       "json",
     ]);
@@ -421,11 +424,15 @@ test("video ref defaults to HappyWan and sends reference audio separately", asyn
     "https://example.test/image.png",
     "--image-voice",
     "https://example.test/voice.wav",
+    "--base-url",
+    "https://workspace.example.test",
     "--output",
     "json",
   ]);
   expect(exitCode, stderr).toBe(0);
   expect(parseStdoutJson(stdout)).toMatchObject({
+    endpoint:
+      "https://workspace.example.test/api/v1/services/aigc/video-generation/video-synthesis",
     request: {
       model: "happywan",
       input: {

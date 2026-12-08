@@ -121,8 +121,6 @@ export const UI_MODEL_CATALOG: Record<string, ModelOption[]> = {
     { id: HAPPYWAN_VIDEO_MODEL, role: "video/generate default · text-to-video" },
     { id: "wan3.0-video", role: "video/generate · t2v / i2v / r2v" },
     { id: "happyhorse-1.1-t2v", role: "video/generate · text-to-video" },
-    { id: "happyhorse-1.1-i2v", role: "video/generate · image-to-video" },
-    { id: "happyhorse-1.1-r2v", role: "video/ref · reference-to-video" },
   ],
   default_image_to_video_model: [
     { id: HAPPYWAN_VIDEO_MODEL, role: "video/generate default · image-to-video" },

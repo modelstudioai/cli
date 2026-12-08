@@ -8,6 +8,7 @@ import {
   ExitCode,
   REGIONS,
   type ApiKeyCredential,
+  type LocalizedText,
   type Settings,
 } from "bailian-cli-core";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -123,16 +124,16 @@ describe("Prime video upload origins", () => {
     flags: Record<string, unknown>,
     options: {
       baseUrl?: string;
-      settingsWorkspaceId?: string;
+      modelWorkspaceId?: string;
       credentialSource?: ApiKeyCredential["source"];
     } = {},
   ) {
     const baseUrl = options.baseUrl ?? REGIONS.cn;
-    const commandSettings = { ...settings, workspaceId: options.settingsWorkspaceId };
+    const localize = (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]);
     let stdout = "";
     let stderr = "";
     const reporter = createOutputReporter({
-      settings: commandSettings,
+      settings,
       stdout: {
         write: (chunk) => {
           stdout += chunk;
@@ -146,7 +147,8 @@ describe("Prime video upload origins", () => {
     });
     await videoGenerate.run({
       identity,
-      settings: commandSettings,
+      settings,
+      localize,
       output: reporter.output,
       flags: {
         prime: true,
@@ -157,9 +159,11 @@ describe("Prime video upload origins", () => {
       },
       client: new Client({
         identity,
-        settings: commandSettings,
+        settings,
         baseUrl,
         baseUrlIsDefault: options.baseUrl === undefined,
+        modelWorkspaceId: options.modelWorkspaceId,
+        modelConfigName: "default",
         apiCred: {
           token: "synthetic-workspace-key",
           baseUrl,
@@ -167,7 +171,11 @@ describe("Prime video upload origins", () => {
         },
       }),
     } as never);
-    expect(JSON.parse(stdout)).toEqual({ task_id: "synthetic-task" });
+    expect(JSON.parse(stdout)).toEqual({
+      task_id: "synthetic-task",
+      base_url: options.baseUrl ?? workspaceOrigin,
+      config: "default",
+    });
     expect(stderr).toBe("");
   }
 
@@ -203,7 +211,7 @@ describe("Prime video upload origins", () => {
         { file: fixturePath, ...(credentialSource === "flag" ? { workspaceId: "ws_test" } : {}) },
         {
           credentialSource,
-          settingsWorkspaceId: credentialSource === "env" ? "ws_test" : undefined,
+          modelWorkspaceId: credentialSource === "env" ? "ws_test" : undefined,
         },
       );
       expectRequestOrigins({ uploadOrigin: workspaceOrigin, submitOrigin: workspaceOrigin });
@@ -213,7 +221,7 @@ describe("Prime video upload origins", () => {
   test("uploads local media with the built-in HappyWan model and submits the same OSS URL", async () => {
     await runVideo(
       { prime: false, model: undefined, image: fixturePath },
-      { settingsWorkspaceId: "ws_test" },
+      { modelWorkspaceId: "ws_test" },
     );
     expect(fetchMock).toHaveBeenCalledTimes(3);
     const [policyUrl] = fetchMock.mock.calls[0]!;

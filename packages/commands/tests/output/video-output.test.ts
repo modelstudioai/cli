@@ -124,6 +124,8 @@ async function invoke(
     identity: { binName: "bl", version: "test", clientName: "test", npmPackage: "test" },
     client: {
       requestJson,
+      baseUrl: "https://api.invalid",
+      modelConfigName: "default",
       usesTokenPlanEndpoint: () => false,
       withDefaultBaseUrl() {
         return this;
@@ -209,7 +211,12 @@ for (const entry of cases) {
             expect(result.stderr.match(/\n/g)).toHaveLength(1);
           }
         } else if (entry.mode === "async") {
-          expect(result.data).toEqual({ task_ids: ["task-1", "task-2"] });
+          expect(result.data).toEqual({
+            task_ids: ["task-1", "task-2"],
+            ...(entry.name === "edit"
+              ? {}
+              : { base_url: "https://api.invalid", config: "default" }),
+          });
           expect(result.downloads).toBe(0);
           expect(result.requests).toHaveLength(2);
         } else if (entry.mode === "automatic") {

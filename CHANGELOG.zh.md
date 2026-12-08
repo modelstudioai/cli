@@ -10,7 +10,11 @@
 
 ### 变更
 
-- **视频默认模型（BREAKING）**。`bl video generate` 和 `bl video ref` 的文生视频、按帧生视频和参考生视频默认使用 HappyWan（`happywan`）。HappyWan 要求业务空间域名与 API Key 的地域一致。北京地域可设置 `BAILIAN_WORKSPACE_ID`，也可以通过 `--base-url` 指定对应地域的业务空间域名。使用 `--async` 提交后，查询任务或下载结果时也要使用同一域名。旧脚本可通过 `--model wan3.0-video` 或在 Profile 中指定该模型继续使用万相 3.0。Token Plan 仍默认使用万相 3.0，使用万相专属参数且未指定模型时也会沿用万相 3.0。
+- **视频默认模型（BREAKING）**。`bl video generate` 和 `bl video ref` 的文生视频、按帧生视频和参考生视频默认使用 HappyWan（`happywan`）。旧版 DashScope 公共域名不支持 HappyWan，CLI 会在上传或提交前报用法错误。请用 `--base-url` 指定与 API Key 地域一致的新业务空间域名。北京地域未配置 base URL 时可设置 `BAILIAN_WORKSPACE_ID`。使用 HappyWan 或 Prime 执行 `--async` 时，CLI 会随任务 ID 返回 `base_url` 和 `config`，查询或下载时将它们分别传给 `--base-url` 和 `--config`。旧脚本可通过 `--model wan3.0-video` 或在 Profile 中指定该模型继续使用万相 3.0。Token Plan 沿用原选模规则，未指定模型且使用万相专属参数时仍选万相 3.0。
+
+### 修复
+
+- **视频配置**。`--last-frame` 使用 Profile 的图生视频默认模型。`--duration` 帮助提示省略时由模型 API 决定默认值。配置页用占位文字显示默认值，保存时保留未设置字段的空值。
 
 ## [2.19.0] - 2026-12-07
 

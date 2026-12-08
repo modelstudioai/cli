@@ -40,7 +40,15 @@ import {
   type Localize,
 } from "../shared/aigc-mcp.ts";
 
-import { happyWanClient, isHappyWanVideoModel, resolveVideoModel } from "./model-defaults.ts";
+import {
+  HAPPYWAN_ENDPOINT_NOTE,
+  happyWanClient,
+  isHappyWanVideoModel,
+  resolveVideoModel,
+  videoAsyncResult,
+  VIDEO_DURATION_DESCRIPTION,
+  VIDEO_TASK_ENDPOINT_NOTE,
+} from "./model-defaults.ts";
 
 export default defineCommand({
   description: {
@@ -76,8 +84,9 @@ export default defineCommand({
       type: "string",
       valueHint: "<url>",
       description: {
-        "en-US": "Last frame image URL (with --image, enables kf2v first+last frame mode)",
-        "zh-CN": "尾帧图片 URL（与 --image 配合，启用 kf2v 首尾帧模式）",
+        "en-US":
+          "Last frame image URL (alone with HappyWan, or with --image for first+last frame mode)",
+        "zh-CN": "尾帧图片 URL（HappyWan 支持单独提供，也可与 --image 搭配使用首尾帧模式）",
       },
     },
     negativePrompt: {
@@ -107,10 +116,7 @@ export default defineCommand({
     duration: {
       type: "number",
       valueHint: "<seconds>",
-      description: {
-        "en-US": "Video duration in seconds (default: 5)",
-        "zh-CN": "视频时长，单位为秒（默认：5）",
-      },
+      description: VIDEO_DURATION_DESCRIPTION,
     },
     promptExtend: {
       type: "boolean",
@@ -204,6 +210,8 @@ export default defineCommand({
       "en-US": "Prime mode requires an explicit model.",
       "zh-CN": "Prime 模式必须显式指定模型。",
     },
+    HAPPYWAN_ENDPOINT_NOTE,
+    VIDEO_TASK_ENDPOINT_NOTE,
     {
       "en-US":
         "Prime endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise workspace is resolved from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.",
@@ -217,7 +225,10 @@ export default defineCommand({
     const prompt = flags.prompt;
 
     const resolvedModel =
-      flags.model || (flags.image ? settings.defaultImageToVideoModel : settings.defaultVideoModel);
+      flags.model ||
+      (flags.image || flags.lastFrame
+        ? settings.defaultImageToVideoModel
+        : settings.defaultVideoModel);
 
     // auto model → official AIGC MCP (VideoGenerate); specific models keep the REST path.
     if (isAutoModel(resolvedModel)) {
@@ -299,34 +310,51 @@ export default defineCommand({
         ...(flags.seed != null ? ["--seed"] : []),
       ],
       ctx.client.usesTokenPlanEndpoint(),
+      ctx.localize,
     );
     const happyWan = isHappyWanVideoModel(model);
-    const client =
-      happyWan && !flags.prime ? happyWanClient(ctx.client, settings.workspaceId) : ctx.client;
 
     const imageUrl = flags.image;
-    const lastFrameUrl = flags.lastFrame as string | undefined;
-    const fileUrl = flags.file as string | undefined;
+    const lastFrameUrl = flags.lastFrame;
+    const fileUrl = flags.file;
 
     if (fileUrl && (imageUrl || lastFrameUrl)) {
       throw new BailianError(
-        "--file is mutually exclusive with --image/--last-frame.",
+        ctx.localize({
+          "en-US": "--file is mutually exclusive with --image/--last-frame.",
+          "zh-CN": "--file 不能与 --image 或 --last-frame 一起使用。",
+        }),
+        ExitCode.USAGE,
+      );
+    }
+    if (lastFrameUrl && !imageUrl && !happyWan) {
+      throw new BailianError(
+        ctx.localize({
+          "en-US": "Using --last-frame without --image requires HappyWan.",
+          "zh-CN":
+            "当前模型使用 --last-frame 时需要同时提供 --image。HappyWan 支持单独使用 --last-frame。",
+        }),
         ExitCode.USAGE,
       );
     }
 
-    const uploadOptions = flags.prime
-      ? { defaultBaseUrl: () => resolvePrimeEndpoint(ctx, "") }
-      : undefined;
+    const workspaceId = flags.workspaceId || ctx.client.modelWorkspaceId;
+    const client = happyWan
+      ? happyWanClient(ctx.client, ctx.localize, workspaceId)
+      : flags.prime
+        ? ctx.client.withDefaultBaseUrl(() =>
+            resolvePrimeEndpoint({ ...ctx, settings: { workspaceId } }, ""),
+          )
+        : ctx.client;
 
     // Auto-upload local image file for i2v
     let resolvedImageUrl: string | undefined;
     if (imageUrl) {
-      resolvedImageUrl = await client.resolveImageInput(imageUrl, model, uploadOptions);
+      resolvedImageUrl = await client.resolveImageInput(imageUrl, model);
     }
     let resolvedLastFrameUrl: string | undefined;
     if (lastFrameUrl) {
-      resolvedLastFrameUrl = await client.resolveImageInput(lastFrameUrl, model, uploadOptions);
+      resolvedLastFrameUrl = await client.resolveImageInput(lastFrameUrl, model);
     }
 
     // kf2v mode: both --image and --last-frame provided.
@@ -341,14 +369,14 @@ export default defineCommand({
 
     let resolvedFileUrl: string | undefined;
     if (fileUrl) {
-      resolvedFileUrl = await client.uploadFile(fileUrl, model, uploadOptions);
+      resolvedFileUrl = await client.uploadFile(fileUrl, model);
     }
 
     const watermark = resolveWatermark(flags.watermark, settings.watermark);
     const promptExtend = resolveBooleanFlag(flags.promptExtend, undefined, "prompt-extend");
 
     const requestPath = isKf2v && !usesMediaKeyframes ? image2videoPath() : videoGeneratePath();
-    const submitPath = flags.prime ? resolvePrimeEndpoint(ctx, requestPath) : requestPath;
+    const includesEndpoint = happyWan || flags.prime;
 
     const body: DashScopeVideoRequest = {
       model,
@@ -382,7 +410,7 @@ export default defineCommand({
         ...(happyWan ? { reference_task_type: "auto" as const } : {}),
         resolution: flags.resolution || undefined,
         ratio: flags.ratio || undefined,
-        duration: flags.duration || undefined,
+        duration: flags.duration,
         prompt_extend: promptExtend,
         watermark,
         seed: flags.seed,
@@ -437,7 +465,9 @@ export default defineCommand({
         };
       }
       ctx.output.result(
-        flags.prime ? { endpoint: submitPath, request: previewBody } : { request: previewBody },
+        includesEndpoint
+          ? { endpoint: client.url(requestPath), request: previewBody }
+          : { request: previewBody },
       );
       return;
     }
@@ -450,7 +480,7 @@ export default defineCommand({
       ctx.output,
       () =>
         client.requestJson<DashScopeAsyncResponse>({
-          path: submitPath,
+          path: requestPath,
           method: "POST",
           body,
           async: true,
@@ -464,7 +494,7 @@ export default defineCommand({
 
     // --async: return task ID(s) immediately
     if (flags.async) {
-      ctx.output.result(taskIds.length === 1 ? { task_id: taskIds[0] } : { task_ids: taskIds });
+      ctx.output.result(videoAsyncResult(taskIds, includesEndpoint ? client : undefined));
       return;
     }
 
@@ -472,12 +502,9 @@ export default defineCommand({
     const pollInterval = flags.pollInterval ?? 5;
 
     const pollPromises = taskIds.map((taskId) => {
-      const pollUrl = flags.prime
-        ? resolvePrimeEndpoint(ctx, taskPath(taskId))
-        : client.url(taskPath(taskId));
       return poll<DashScopeTaskResponse>(client, {
         output: ctx.output,
-        url: pollUrl,
+        url: client.url(taskPath(taskId)),
         intervalSec: pollInterval,
         timeoutSec: settings.timeout,
         isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",

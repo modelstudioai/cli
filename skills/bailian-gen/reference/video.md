@@ -37,6 +37,10 @@ Index: [index.md](index.md)
 | `--api-key <key>`  | string | no       | API key                  |
 | `--base-url <url>` | string | no       | API base URL             |
 
+#### Notes
+
+- For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
+
 #### Examples
 
 ```bash
@@ -113,11 +117,11 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 | `--model <model>`           | string  | no       | Model ID (built-in default: happywan)                                                                                |
 | `--prompt <text>`           | string  | yes      | Video description                                                                                                    |
 | `--image <url>`             | string  | no       | Input image URL for image-to-video generation                                                                        |
-| `--last-frame <url>`        | string  | no       | Last frame image URL (with --image, enables kf2v first+last frame mode)                                              |
+| `--last-frame <url>`        | string  | no       | Last frame image URL (alone with HappyWan, or with --image for first+last frame mode)                                |
 | `--negative-prompt <text>`  | string  | no       | Negative prompt to exclude unwanted content                                                                          |
 | `--resolution <res>`        | string  | no       | Resolution: 720P or 1080P (default: 1080P)                                                                           |
 | `--ratio <ratio>`           | string  | no       | Aspect ratio (e.g. 16:9, 9:16, 1:1)                                                                                  |
-| `--duration <seconds>`      | number  | no       | Video duration in seconds (default: 5)                                                                               |
+| `--duration <seconds>`      | number  | no       | Video duration in seconds (model API default when omitted)                                                           |
 | `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag to omit the parameter (DashScope default).                              |
 | `--watermark <bool>`        | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).                           |
 | `--seed <n>`                | number  | no       | Random seed for reproducible generation                                                                              |
@@ -136,6 +140,8 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
 - Without a model override, --file, --negative-prompt, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.
 - Prime mode requires an explicit model.
+- HappyWan requires a workspace endpoint in the API key's region. The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
+- For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
 - Prime endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise workspace is resolved from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.
 
 #### Examples
@@ -185,7 +191,7 @@ bl video generate --prime --workspace-id <id> --model wan3.0-video-prime --promp
 | `--video-voice <url>`       | array   | no       | Voice URL for corresponding ref-video (pairs by position). On happywan and wan3.0-video emitted as reference_audio (refer to Audio 1, Audio 2 in prompt) |
 | `--resolution <res>`        | string  | no       | Resolution: 720P or 1080P (default: 1080P)                                                                                                               |
 | `--ratio <ratio>`           | string  | no       | Aspect ratio (16:9, 9:16, 1:1)                                                                                                                           |
-| `--duration <seconds>`      | number  | no       | Video duration in seconds (default: 5)                                                                                                                   |
+| `--duration <seconds>`      | number  | no       | Video duration in seconds (model API default when omitted)                                                                                               |
 | `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag to omit the parameter (DashScope default).                                                                  |
 | `--watermark <bool>`        | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).                                                               |
 | `--seed <n>`                | number  | no       | Random seed for reproducible generation                                                                                                                  |
@@ -199,6 +205,8 @@ bl video generate --prime --workspace-id <id> --model wan3.0-video-prime --promp
 #### Notes
 
 - Without a model override, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.
+- HappyWan requires a workspace endpoint in the API key's region. The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
+- For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
 
 #### Examples
 
@@ -315,6 +323,10 @@ bl video style --video https://example.com/clip.mp4 --style 4 --fps 15 --min-len
 | `--task-id <id>`   | string | yes      | Async task ID |
 | `--api-key <key>`  | string | no       | API key       |
 | `--base-url <url>` | string | no       | API base URL  |
+
+#### Notes
+
+- For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
 
 #### Examples
 

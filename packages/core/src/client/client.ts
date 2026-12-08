@@ -40,6 +40,9 @@ export interface ClientDeps {
   baseUrl: string;
   /** True only when the shared URL chain used its default; explicit origins win over service defaults. */
   baseUrlIsDefault?: boolean;
+  /** Workspace and Profile selected by the model credential resolver. */
+  modelWorkspaceId?: string;
+  modelConfigName?: string;
   /**
    * Per-run record of the origins and service planes this command actually
    * touched. Shared by reference with derived Clients, so a request made
@@ -145,6 +148,14 @@ export class Client {
   /** True when the model base URL came from the built-in default (nothing configured). */
   get baseUrlIsDefault(): boolean {
     return this.deps.baseUrlIsDefault === true;
+  }
+
+  get modelWorkspaceId(): string | undefined {
+    return this.deps.modelWorkspaceId;
+  }
+
+  get modelConfigName(): string | undefined {
+    return this.deps.modelConfigName;
   }
 
   /**

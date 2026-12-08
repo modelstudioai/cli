@@ -19,7 +19,15 @@ import { downloadFile, formatBytes } from "bailian-cli-runtime";
 import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
 
-import { happyWanClient, isHappyWanVideoModel, resolveVideoModel } from "./model-defaults.ts";
+import {
+  HAPPYWAN_ENDPOINT_NOTE,
+  happyWanClient,
+  isHappyWanVideoModel,
+  resolveVideoModel,
+  videoAsyncResult,
+  VIDEO_DURATION_DESCRIPTION,
+  VIDEO_TASK_ENDPOINT_NOTE,
+} from "./model-defaults.ts";
 
 export default defineCommand({
   description: {
@@ -102,10 +110,7 @@ export default defineCommand({
     duration: {
       type: "number",
       valueHint: "<seconds>",
-      description: {
-        "en-US": "Video duration in seconds (default: 5)",
-        "zh-CN": "视频时长，单位为秒（默认：5）",
-      },
+      description: VIDEO_DURATION_DESCRIPTION,
     },
     promptExtend: {
       type: "boolean",
@@ -175,7 +180,10 @@ export default defineCommand({
   validate: (flags) =>
     !(flags.image as string[] | undefined)?.length &&
     !(flags.refVideo as string[] | undefined)?.length
-      ? "Provide at least one --image or --ref-video."
+      ? {
+          "en-US": "Provide at least one --image or --ref-video.",
+          "zh-CN": "请至少提供一项 --image 或 --ref-video。",
+        }
       : undefined,
   notes: [
     {
@@ -184,6 +192,8 @@ export default defineCommand({
       "zh-CN":
         "未指定模型时，--prompt-extend 和 --seed 沿用 wan3.0-video。Token Plan 默认值保持不变。",
     },
+    HAPPYWAN_ENDPOINT_NOTE,
+    VIDEO_TASK_ENDPOINT_NOTE,
   ],
   async run(ctx) {
     const { settings, flags } = ctx;
@@ -202,9 +212,10 @@ export default defineCommand({
         ...(flags.seed != null ? ["--seed"] : []),
       ],
       ctx.client.usesTokenPlanEndpoint(),
+      ctx.localize,
     );
     const happyWan = isHappyWanVideoModel(model);
-    const client = happyWan ? happyWanClient(ctx.client, settings.workspaceId) : ctx.client;
+    const client = happyWan ? happyWanClient(ctx.client, ctx.localize) : ctx.client;
 
     // HappyWan and Wan 3.x emit voice as standalone reference_audio entries (referenced as Audio 1, Audio 2 in prompt);
     // other models (wan2.7-r2v / happyhorse-1.1-r2v, etc.) keep the legacy reference_voice field attached to each asset.
@@ -277,7 +288,7 @@ export default defineCommand({
         ...(happyWan ? { reference_task_type: "reference" as const } : {}),
         resolution: flags.resolution || undefined,
         ratio: flags.ratio || undefined,
-        duration: flags.duration || undefined,
+        duration: flags.duration,
         prompt_extend: promptExtend,
         watermark,
         seed: flags.seed,
@@ -296,7 +307,11 @@ export default defineCommand({
           })),
         },
       };
-      ctx.output.result({ request: previewBody });
+      ctx.output.result(
+        happyWan
+          ? { endpoint: client.url(videoGeneratePath()), request: previewBody }
+          : { request: previewBody },
+      );
       return;
     }
 
@@ -324,7 +339,7 @@ export default defineCommand({
 
     // --async: return task ID(s) immediately
     if (flags.async) {
-      ctx.output.result(taskIds.length === 1 ? { task_id: taskIds[0] } : { task_ids: taskIds });
+      ctx.output.result(videoAsyncResult(taskIds, happyWan ? client : undefined));
       return;
     }
 
