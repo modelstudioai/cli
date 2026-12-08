@@ -12,6 +12,7 @@ import { readConfigFile, mutateConfigFile } from "../config/loader.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { Client } from "../client/client.ts";
 import type { OpenApiCredential } from "./types.ts";
+import { normalizeAccountUid } from "../config/telemetry-account.ts";
 
 const API_VERSION = "2026-02-10";
 const API_ACTION = "GenerateCLIAccessToken";
@@ -72,15 +73,25 @@ export function resolveCLIAccessTokenTarget(
 /** 首次登录只读验证；直接调用网关，避免错误触发递归刷新。 */
 export async function validateConsoleAccessToken(
   target: ConsoleGatewayTarget,
-  settings: Settings,
+  settings: Pick<Settings, "timeout" | "preControlPlane">,
   options: Pick<HttpDeps, "debug"> & { signal?: AbortSignal } = {},
-): Promise<void> {
+): Promise<string | undefined> {
   const response = (await callConsoleGateway(
     target,
     settings.timeout,
     { api: "zeldaEasy.cornerstone-portal.cs-console.loginInfo", data: {} },
     { ...options, preControlPlane: settings.preControlPlane },
-  )) as { data?: { success?: boolean } } | null;
+  )) as {
+    data?: {
+      success?: boolean;
+      DataV2?: {
+        data?: {
+          success?: boolean;
+          data?: { loginStatus?: string; aliyun?: { uid?: unknown; parentUid?: unknown } };
+        };
+      };
+    };
+  } | null;
   if (response?.data?.success !== true) {
     throw new BailianError(
       "Console token validation did not return success. / 控制台 token 校验未返回成功结果。",
@@ -89,6 +100,11 @@ export async function validateConsoleAccessToken(
       { rawResponse: JSON.stringify(response) },
     );
   }
+  const result = response.data.DataV2?.data;
+  const account = result?.data;
+  if (result?.success === false || account?.loginStatus !== "ALIYUN_LOGINED") return undefined;
+  const uid = normalizeAccountUid(account.aliyun?.uid);
+  return uid && (normalizeAccountUid(account.aliyun?.parentUid) ?? uid);
 }
 
 export type GenerateCLIAccessTokenOptions = {

@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.19.0] - 2026-12-07
+
+### Changed
+
+- **AEM command telemetry**: Report the primary account ID verified through Console or OAuth as `uid` for account-level deduplication. The existing installation UUID is now reported as `device_id`.
+
 ## [2.18.2] - 2026-12-04
 
 ### Added
