@@ -22,6 +22,8 @@ config 文件     ─┘
 
 ## 必查清单
 
+`_telemetry_account` 是按 Profile 持久化的内部状态，含绑定摘要和已验证账号 UID，补录期间可能只有下次允许尝试的时间。通过登录和遥测路径更新，配置命令及配置 UI 不展示该字段。变更绑定的凭证或站点时由配置写入层清除旧记录。
+
 ### A. 类型定义
 
 - [ ] `packages/core/src/config/schema.ts`:

@@ -6,13 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
-## [2.19.0] - 2026-12-07
+## [2.20.0] - 2026-12-08
 
 ### Added
 
 - Query Managed Agent totals by workspace, Agent, or Session with `bl managed-agent usage summary`. Use `bl managed-agent usage trend` for workspace or Agent trends. Text output uses tables, and JSON output includes the full result.
 - Bind a deployed knowledge retrieval service with `bl managed-agent agent create --knowledge-application-id` or `agents.<key>.knowledge_application_id` in `agents.yaml`.
 - Mount a Bailian memory library with `--resource` on `bl managed-agent session create` or `bl managed-agent session run`, or set the Agent's default resource in `agents.yaml`.
+
+## [2.19.0] - 2026-12-07
+
+### Changed
+
+- **AEM command telemetry**: Report the primary account ID verified through Console or OAuth as `uid` for account-level deduplication. The existing installation UUID is now reported as `device_id`.
 
 ## [2.18.2] - 2026-12-04
 

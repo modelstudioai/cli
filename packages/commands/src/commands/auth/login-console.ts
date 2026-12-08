@@ -13,7 +13,6 @@ import {
   type CommandOutput,
   type AuthPersistPatch,
   type AuthStore,
-  type ConfigFile,
   type Identity,
   type LocalizedText,
   type Settings,
@@ -437,13 +436,20 @@ export async function runConsoleTokenLogin(
       ExitCode.USAGE,
     );
   }
-  await validateConsoleAccessToken({ ...validationTarget, token }, deps.settings, {
-    debug: deps.output.debug,
-  });
+  const accountUid = await validateConsoleAccessToken(
+    { ...validationTarget, token },
+    deps.settings,
+    {
+      debug: deps.output.debug,
+    },
+  );
   await deps.authStore.login({
     access_token: token,
     console_site: target.site,
     console_region: target.region,
+    console_switch_agent: target.switchAgent,
+    accountUid: deps.settings.telemetry ? accountUid : undefined,
+    accountScope: target,
   });
 }
 
@@ -575,9 +581,13 @@ async function waitForConsoleLogin(
       clearTimeout(timer);
       try {
         if (preTarget) {
-          await validateConsoleAccessToken({ ...preTarget, token: accessToken }, deps.settings, {
-            debug: deps.output.debug,
-          });
+          const accountUid = await validateConsoleAccessToken(
+            { ...preTarget, token: accessToken },
+            deps.settings,
+            {
+              debug: deps.output.debug,
+            },
+          );
           // The browser cannot move the credential off the original Console target or set model config.
           await deps.authStore.login({
             access_token: accessToken,
@@ -585,15 +595,33 @@ async function waitForConsoleLogin(
             console_region: preTarget.region,
             console_switch_agent: preTarget.switchAgent,
             workspace_id: workspaceId || undefined,
+            accountUid: deps.settings.telemetry ? accountUid : undefined,
+            accountScope: preTarget,
           });
         } else {
+          const target = resolveConsoleLoginTarget(deps.settings);
+          const accountScope: ConsoleLoginTarget = {
+            region: consoleRegion || target.region,
+            site:
+              consoleSite === "international" || consoleSite === "domestic"
+                ? consoleSite
+                : target.site,
+            switchAgent: consoleSwitchAgent ? Number(consoleSwitchAgent) : target.switchAgent,
+          };
           const callbackPatch: AuthPersistPatch = {
             access_token: accessToken,
-            console_site: (consoleSite || undefined) as ConfigFile["console_site"],
-            console_region: consoleRegion || undefined,
+            console_site: accountScope.site,
+            console_region: accountScope.region,
             console_switch_agent: consoleSwitchAgent ? Number(consoleSwitchAgent) : undefined,
             workspace_id: workspaceId || undefined,
+            accountScope,
           };
+          if (deps.settings.telemetry) {
+            callbackPatch.accountUid = await validateConsoleAccessToken(
+              { ...accountScope, token: accessToken },
+              { timeout: Math.min(deps.settings.timeout, 1) },
+            ).catch(() => undefined);
+          }
           if (apiKey) {
             await persistApiKey(deps, apiKey, {
               persistBaseUrl: baseUrl || undefined,

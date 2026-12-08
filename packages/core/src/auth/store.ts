@@ -21,6 +21,12 @@ import { normalizeModelBaseUrl } from "../config/model-base-url.ts";
 import { resolveApiKeyLoginConfigName } from "../config/profile-presets.ts";
 import type { AuthState } from "./types.ts";
 import { describeAuthState, resolveModelBaseUrl } from "./resolver.ts";
+import {
+  normalizeAccountUid,
+  telemetryAccountBinding,
+  telemetryConsoleScope,
+} from "../config/telemetry-account.ts";
+import type { ConsoleGatewayTarget, ConsoleSite } from "../console/gateway.ts";
 
 const LOGOUT_KEYS = {
   console: ["access_token"],
@@ -58,13 +64,41 @@ export type AuthPersistPatch = Pick<
   | "default_speech_model"
   | "default_speech_recognition_model"
   | "api_key_capabilities"
->;
+> & {
+  accountUid?: string;
+  accountScope?: Pick<ConsoleGatewayTarget, "region" | "site" | "switchAgent">;
+};
+
+type AuthLoginResult = { configName: string } & (
+  | { kind: "console"; site: ConsoleSite; uid?: string }
+  | { kind: "apiKey"; baseUrl?: string }
+);
+
+function replaceTelemetryAccount(
+  file: ConfigFile,
+  accountUid?: string,
+  scope?: AuthPersistPatch["accountScope"],
+): ConfigFile {
+  const selected = telemetryConsoleScope(file);
+  const matches =
+    !scope ||
+    (selected.region === scope.region &&
+      selected.site === scope.site &&
+      selected.switchAgent === scope.switchAgent);
+  const uid = matches && file.telemetry !== false ? normalizeAccountUid(accountUid) : undefined;
+  const binding = uid && telemetryAccountBinding(file);
+  if (binding) file._telemetry_account = { uid, binding };
+  else delete file._telemetry_account;
+  return file;
+}
 
 /**
  * auth 命令族的凭证能力面(lint 限定 commands/auth/** 使用)。
  * 登录产生的全部落盘走 login,不放宽 configStore 的边界。
  */
 export interface AuthStore {
+  /** Result of the last login committed by this store instance. */
+  readonly lastLogin?: AuthLoginResult;
   /** 各域"将会解析出"的凭证快照(auth status 用)。 */
   describe(): AuthState;
   /** 磁盘上当前是否存有各域凭证，以及 model baseUrl/capability 配置（只看 file，不含 flag/env 源）。 */
@@ -83,6 +117,7 @@ export interface AuthStore {
   loginAliyun(
     profile: Omit<AliyunOAuthProfile, "session_ref">,
     session: AliyunOAuthSession,
+    accountUid?: string,
   ): Promise<void>;
   /** 清凭证:console/openapi 只删对应域;all 清全部登录凭证和 model baseUrl。返回是否有变更。 */
   logout(scope: "console" | "openapi" | "aliyun" | "all"): Promise<boolean>;
@@ -115,7 +150,11 @@ export function makeAuthStore(
   };
   let secretStore = options.store;
   const getSecretStore = () => (secretStore ??= createOAuthSecretStore(directory));
+  let lastLogin: AuthLoginResult | undefined;
   return {
+    get lastLogin() {
+      return lastLogin;
+    },
     // Read the config block live (not the startup `sources.file` snapshot) so
     // long-lived processes like `config ui` reflect a fresh login without a
     // restart. For one-shot commands this reads the same content the snapshot
@@ -138,11 +177,12 @@ export function makeAuthStore(
       };
     },
     resolveBaseUrl: (fallback) => resolveModelBaseUrl(sources, fallback),
-    async login(patch) {
+    async login({ accountUid, accountScope, ...patch }) {
       const targetConfigName = patch.api_key
         ? resolveApiKeyLoginConfigName(patch.api_key, configName, activateAfterLogin)
         : configName;
       const shouldActivate = activateAfterLogin || targetConfigName !== configName;
+      let result: AuthLoginResult | undefined;
       await mutateConfigFile(
         (current) => {
           const existing = { ...current } as Record<string, unknown>;
@@ -164,16 +204,31 @@ export function makeAuthStore(
                 : {}),
             };
           }
-          return existing as ConfigFile;
+          const next = existing as ConfigFile;
+          const profileName = targetConfigName ?? "default";
+          if (patch.access_token !== undefined) {
+            replaceTelemetryAccount(next, accountUid, accountScope);
+            result = {
+              kind: "console",
+              configName: profileName,
+              site: telemetryConsoleScope(next).site,
+              uid: next._telemetry_account?.uid,
+            };
+          } else if (patch.api_key !== undefined) {
+            result = { kind: "apiKey", configName: profileName, baseUrl: next.base_url };
+          }
+          return next;
         },
         targetConfigName,
         { activate: shouldActivate, path: configurationPath, tolerateInvalidOAuth: true },
       );
+      lastLogin = result;
     },
-    async loginAliyun(profile, session) {
+    async loginAliyun(profile, session, accountUid) {
       if (pre) validatePreAliyunProfile(profile);
       const reference = randomUUID();
       let previous: AliyunOAuthProfile | undefined;
+      let verifiedUid: string | undefined;
       const metadata: AliyunOAuthProfile = {
         ...profile,
         session_ref: reference,
@@ -194,13 +249,18 @@ export function makeAuthStore(
           await mutateConfigFile(
             (current) => {
               previous = strictOAuthProfile(current.aliyun_oauth);
-              return {
-                ...current,
-                aliyun_oauth: metadata,
-                console_region: profile.console_region,
-                console_site: profileSite(profile),
-                console_switch_agent: undefined,
-              };
+              const next = replaceTelemetryAccount(
+                {
+                  ...current,
+                  aliyun_oauth: metadata,
+                  console_region: profile.console_region,
+                  console_site: profileSite(profile),
+                  console_switch_agent: undefined,
+                },
+                accountUid,
+              );
+              verifiedUid = next._telemetry_account?.uid;
+              return next;
             },
             configName,
             { activate: activateAfterLogin, path: configurationPath, tolerateInvalidOAuth: true },
@@ -212,6 +272,12 @@ export function makeAuthStore(
           throw error;
         }
       });
+      lastLogin = {
+        kind: "console",
+        configName: configName ?? "default",
+        site: profileSite(profile),
+        uid: verifiedUid,
+      };
       if (previous) {
         const previousProfile = previous;
         const referenceToRemove = previous.session_ref;

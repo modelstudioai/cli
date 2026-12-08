@@ -5,7 +5,15 @@ import {
   normalizeModelBaseUrl,
   parseBooleanValue,
   SUPPORTED_LANGUAGES,
+  type ConfigFile,
 } from "bailian-cli-core";
+
+export function visibleConfig({
+  _telemetry_account: _account,
+  ...file
+}: ConfigFile): Omit<ConfigFile, "_telemetry_account"> {
+  return file;
+}
 
 /** Config keys that `config set` / `config ui` accept for read/write. */
 export const VALID_KEYS = [

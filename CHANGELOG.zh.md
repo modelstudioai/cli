@@ -6,13 +6,19 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
-## [2.19.0] - 2026-12-07
+## [2.20.0] - 2026-12-08
 
 ### 新增
 
 - 使用 `bl managed-agent usage summary` 查询工作空间、Agent 或会话的用量汇总，使用 `bl managed-agent usage trend` 查询工作空间或 Agent 的用量趋势。文本输出使用表格，JSON 输出包含完整结果。
 - 使用 `bl managed-agent agent create --knowledge-application-id` 或 `agents.yaml` 中的 `agents.<key>.knowledge_application_id` 绑定已发布的知识检索服务。
 - 使用 `bl managed-agent session create` 或 `bl managed-agent session run` 的 `--resource` 挂载百炼记忆库，也可以在 `agents.yaml` 中配置 Agent 的默认资源。
+
+## [2.19.0] - 2026-12-07
+
+### 变更
+
+- **AEM 命令埋点**：将通过 Console 或 OAuth 验证的主账号 ID 写入 `uid`，用于跨设备统计账号 UV。原安装 UUID 改为写入 `device_id`。
 
 ## [2.18.2] - 2026-12-04
 

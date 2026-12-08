@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import type { CallerAttribution } from "bailian-cli-core";
+import {
+  buildSettings,
+  httpTransport,
+  makeAuthStore,
+  readConfigFile,
+  writeConfigFile,
+  type CallerAttribution,
+  type ResolutionSources,
+  type trackCommandExecution,
+} from "bailian-cli-core";
+import { enterIsolatedHome } from "e2e/isolation";
 
 const trackerMocks = vi.hoisted(() => ({
   trackCommandExecution: vi.fn(
@@ -22,7 +32,7 @@ vi.mock("bailian-cli-core", async () => {
   };
 });
 
-import { telemetryStage, type RunContext } from "../src/middleware.ts";
+import { authStage, telemetryStage, type RunContext } from "../src/middleware.ts";
 
 function makeContext(overrides: Record<string, unknown> = {}): RunContext {
   return {
@@ -145,6 +155,150 @@ test("resolveSite treats default baseUrl as fallback", async () => {
     siteReason: "default-fallback",
   });
 });
+
+const accountUid = "123456789012345678";
+
+test.each([false, true])(
+  "Console account attribution follows the successful credential, temporary=%s",
+  async (temporary) => {
+    const isolated = enterIsolatedHome();
+    const transport = vi.spyOn(httpTransport, "fetch");
+    try {
+      await makeAuthStore({ flags: {}, file: {}, env: {} }).login({
+        access_token: "fixture-console-token",
+        accountUid,
+      });
+      if (temporary) {
+        transport
+          .mockResolvedValueOnce(
+            Response.json({ data: { success: false, errorCode: "NotLogined" } }),
+          )
+          .mockResolvedValueOnce(Response.json({ cliAccessToken: "fixture-temporary-token" }));
+      }
+      transport.mockResolvedValueOnce(Response.json({ data: { success: true } }));
+      const sources: ResolutionSources = {
+        flags: {},
+        file: readConfigFile(),
+        env: temporary
+          ? { BAILIAN_ACCESS_KEY_ID: "fixture-ak", BAILIAN_ACCESS_KEY_SECRET: "fixture-sk" }
+          : {},
+      };
+      const ctx = makeContext({
+        command: { auth: "console" },
+        sources,
+        settings: buildSettings(sources),
+        output: { debug: () => {} },
+        localize: () => "fixture hint",
+      });
+      await telemetryStage(ctx, () =>
+        authStage(ctx, async () => {
+          await ctx.client.withConsoleSwitchAgent(123).console("fixture.console", {});
+        }),
+      );
+      const tracking = trackerMocks.trackCommandExecution.mock.calls[0]?.[0] as Parameters<
+        typeof trackCommandExecution
+      >[0];
+      const site = tracking.resolveSite!();
+      expect(await tracking.resolveAccountUid!(site, true)).toBe(
+        temporary ? undefined : accountUid,
+      );
+      expect(transport).toHaveBeenCalledTimes(temporary ? 3 : 1);
+      const sent = new Headers(transport.mock.calls.at(-1)?.[1]?.headers);
+      expect(sent.get("authorization")).toBe(
+        temporary ? "Bearer fixture-temporary-token" : "Bearer fixture-console-token",
+      );
+      expect(readConfigFile().access_token).toBe("fixture-console-token");
+    } finally {
+      transport.mockRestore();
+      isolated.restore();
+    }
+  },
+);
+
+test("login telemetry uses the committed Profile, site and UID even after a later config write", async () => {
+  const isolated = enterIsolatedHome();
+  try {
+    await writeConfigFile({ api_key: "sk-sp-fixture", console_site: "domestic" }, "token-plan", {
+      activate: true,
+    });
+    const sources = {
+      flags: {},
+      file: readConfigFile("token-plan"),
+      env: {},
+      configName: "token-plan",
+    };
+    const authStore = makeAuthStore(sources);
+    const ctx = makeContext({
+      path: ["auth", "login"],
+      sources,
+      authStore,
+      settings: buildSettings(sources),
+    });
+    await telemetryStage(ctx, async () => {
+      await authStore.login({
+        api_key: "sk-ordinary-fixture",
+        access_token: "fixture-international-token",
+        console_site: "international",
+        accountUid,
+      });
+      await writeConfigFile(
+        { access_token: "fixture-replaced-token", console_site: "domestic" },
+        undefined,
+        { activate: true },
+      );
+    });
+    const tracking = trackerMocks.trackCommandExecution.mock.calls[0]?.[0] as Parameters<
+      typeof trackCommandExecution
+    >[0];
+    expect(authStore.lastLogin).toMatchObject({
+      configName: "default",
+      site: "international",
+      uid: accountUid,
+    });
+    const site = tracking.resolveSite!();
+    expect(site).toEqual({ site: "international", siteReason: "positive-international" });
+    expect(await tracking.resolveAccountUid!(site, true)).toBe(accountUid);
+    expect(await tracking.resolveAccountUid!(site, false)).toBeUndefined();
+  } finally {
+    isolated.restore();
+  }
+});
+
+test.each([false, true])(
+  "ordinary command telemetry checks the starting identity after completion, replaced=%s",
+  async (replaced) => {
+    const isolated = enterIsolatedHome();
+    try {
+      await makeAuthStore({ flags: {}, file: {}, env: {} }).login({
+        access_token: "fixture-starting-token",
+        accountUid,
+      });
+      const sources = { flags: {}, file: readConfigFile(), env: {} };
+      const ctx = makeContext({
+        path: ["skill", "init"],
+        sources,
+        settings: buildSettings(sources),
+      });
+      await telemetryStage(ctx, async () => {
+        if (replaced)
+          await makeAuthStore(sources).login({
+            access_token: "fixture-replacement-token",
+            accountUid: "223456789012345678",
+          });
+      });
+      const tracking = trackerMocks.trackCommandExecution.mock.calls[0]?.[0] as Parameters<
+        typeof trackCommandExecution
+      >[0];
+      const uid = await tracking.resolveAccountUid!(
+        { site: "domestic", siteReason: "default-fallback" },
+        true,
+      );
+      expect(uid).toBe(replaced ? undefined : accountUid);
+    } finally {
+      isolated.restore();
+    }
+  },
+);
 
 /**
  * The stage must forward the Client's product verdict, or a knowledge / memory
