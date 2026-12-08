@@ -484,6 +484,19 @@ function writePending(prepared: PreparedRestore): void {
 }
 
 /**
+ * Node 22 `rmSync({ force: true })` still throws ENOTDIR when a parent path is a
+ * file. Node 24 ignores that. Failed-copy cleanup must not replace the original
+ * failure, or the update throws instead of refusing to install.
+ */
+function removeQuietly(target: string): void {
+  try {
+    rmSync(target, { recursive: true, force: true });
+  } catch {
+    /* A parent that is not a directory cannot be removed. Nothing was created there. */
+  }
+}
+
+/**
  * Copy the installed package and its command entry before npm replaces them.
  * Symlinks are stored as the files they pointed at, so a later edit of the
  * link target does not change this copy. Returns null when the copy is incomplete.
@@ -517,7 +530,7 @@ function takeLocalSnapshot(
     renameSync(staging, destination);
     return destination;
   } catch {
-    rmSync(staging, { recursive: true, force: true });
+    removeQuietly(staging);
     return null;
   }
 }
@@ -555,10 +568,10 @@ function prepareLocalRestore(
     writePending(prepared);
     return prepared;
   } catch {
-    rmSync(packageStaging, { recursive: true, force: true });
-    for (const plan of entryPlans) rmSync(plan.staging, { recursive: true, force: true });
-    rmSync(snapshotDir, { recursive: true, force: true });
-    rmSync(join(backupRoot(npmPackage), "pending.json"), { force: true });
+    removeQuietly(packageStaging);
+    for (const plan of entryPlans) removeQuietly(plan.staging);
+    removeQuietly(snapshotDir);
+    removeQuietly(join(backupRoot(npmPackage), "pending.json"));
     return null;
   }
 }
