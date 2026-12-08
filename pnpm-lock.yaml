@@ -60,11 +60,6 @@ overrides:
   vitest: 4.1.11
   ws@>=8.0.0 <8.21.0: 8.21.3
 
-patchedDependencies:
-  '@openagentpack/sdk@0.11.0-rag-and-memory.0':
-    hash: ddee9780b18103ee8203e64b65ced29ca7c6c17ad62e8bf9741a789fb024486d
-    path: patches/@openagentpack__sdk@0.11.0.patch
-
 importers:
 
   .:
@@ -307,8 +302,8 @@ importers:
   packages/commands:
     dependencies:
       '@openagentpack/sdk':
-        specifier: file:vendor/openagentpack-sdk-0.11.0-rag-and-memory.0.tgz
-        version: file:packages/commands/vendor/openagentpack-sdk-0.11.0-rag-and-memory.0.tgz(patch_hash=ddee9780b18103ee8203e64b65ced29ca7c6c17ad62e8bf9741a789fb024486d)
+        specifier: 0.12.0
+        version: 0.12.0
       ajv:
         specifier: 'catalog:'
         version: 8.20.0
@@ -906,9 +901,8 @@ packages:
       '@cfworker/json-schema':
         optional: true
 
-  '@openagentpack/sdk@file:packages/commands/vendor/openagentpack-sdk-0.11.0-rag-and-memory.0.tgz':
-    resolution: {integrity: sha512-eyqX3fQjCNZ8ePQnW/n0Chw6BXUkuwXYLUIK/qV5eq7Js371b0q1ZvgU498iI21IFpfPVsiBCW+fOfXPA2+3gg==, tarball: file:packages/commands/vendor/openagentpack-sdk-0.11.0-rag-and-memory.0.tgz}
-    version: 0.11.0-rag-and-memory.0
+  '@openagentpack/sdk@0.12.0':
+    resolution: {integrity: sha512-xCH/O253llHm6TfLml+rofa/Uwww319kBwQMx6PXiERbr0FkSWMrnE4L9+0mBkbpFu1zCSSiR6oynm3dHlFF+g==}
     engines: {node: '>=18.17.0'}
 
   '@oxc-project/runtime@0.150.0':
@@ -3315,7 +3309,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@openagentpack/sdk@file:packages/commands/vendor/openagentpack-sdk-0.11.0-rag-and-memory.0.tgz(patch_hash=ddee9780b18103ee8203e64b65ced29ca7c6c17ad62e8bf9741a789fb024486d)':
+  '@openagentpack/sdk@0.12.0':
     dependencies:
       jszip: 3.10.1
       yaml: 2.9.0
