@@ -6,6 +6,12 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.20.0] - 2026-12-08
+
+### 变更
+
+- **视频默认模型（BREAKING）**。`bl video generate` 和 `bl video ref` 的文生视频、按帧生视频和参考生视频默认使用 HappyWan（`happywan`）。HappyWan 要求业务空间域名与 API Key 的地域一致。北京地域可设置 `BAILIAN_WORKSPACE_ID`，也可以通过 `--base-url` 指定对应地域的业务空间域名。使用 `--async` 提交后，查询任务或下载结果时也要使用同一域名。旧脚本可通过 `--model wan3.0-video` 或在 Profile 中指定该模型继续使用万相 3.0。Token Plan 仍默认使用万相 3.0，使用万相专属参数且未指定模型时也会沿用万相 3.0。
+
 ## [2.19.0] - 2026-12-07
 
 ### 变更

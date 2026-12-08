@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.20.0] - 2026-12-08
+
+### Changed
+
+- **Default video model (BREAKING)**. `bl video generate` and `bl video ref` now default to HappyWan (`happywan`) for text, frame, and reference inputs. HappyWan requires a workspace endpoint in the API key's region. Set `BAILIAN_WORKSPACE_ID` for Beijing or pass the regional workspace endpoint via `--base-url`. After submitting with `--async`, use that same endpoint to query or download the result. To keep existing scripts on Wan 3.0, pass `--model wan3.0-video` or set it in your Profile. Token Plan and commands using Wan-only options without a model override still default to Wan 3.0.
+
 ## [2.19.0] - 2026-12-07
 
 ### Changed
