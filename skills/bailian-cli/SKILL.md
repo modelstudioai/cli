@@ -1,7 +1,7 @@
 ---
 name: bailian-cli
 metadata:
-  version: "2.19.0"
+  version: "2.20.0"
   requires:
     bins: ["bl"]
 description: >-
@@ -15,7 +15,7 @@ description: >-
   共享协议（consent / 版本预检 / 鉴权 / 错误上报）在 bailian-protocol；官方安装 `bl skill init`。
   家族路由：生图/生视频/配音/语音合成/转写/图片翻译/文档翻译/PDF 翻译 → bailian-gen；精调/微调/训练/训练数据集 → bailian-finetune；
   百炼模型智能路由（智能选模、smart routing / model routing）、吞吐预留（PTU）、ModelCode 容量购买与扩缩容 → bailian-finetune；
-  agents.yaml 托管 Agent → bailian-managed-agent；Sandbox 实例与模版 → bailian-sandbox；
+  agents.yaml、托管 Agent 与 Session 用量、工作空间托管 Agent 用量趋势 → bailian-managed-agent；Sandbox 实例与模版 → bailian-sandbox；
   个人长期记忆与应用记忆资源 → bailian-memory；个人历史资料辅助任务、资料接入与知识库管理 → bailian-knowledge；
   联网搜索路由（默认模型搜索 vs 显式 `--mode mcp` + 兜底）→ bailian-web-search。
   点名百炼 / Qwen-MT / `bl text translate` 的专用文本翻译走本技能。
@@ -121,7 +121,7 @@ Use this table only after the decision table in [`bailian-protocol`](../bailian-
 | 百炼模型智能路由 / smart routing / model routing                                               | → skill `bailian-finetune`                                                                                     | 独立于精调流程；fallback: `bl deploy router --help`。                                                                                                                                                                                         |
 | 吞吐预留（PTU）/ ModelCode 容量购买与扩缩容                                                    | → skill `bailian-finetune`                                                                                     | 独立于精调流程；包括容量查询、购买、扩缩容、续费、释放、退订与溢出策略；fallback: `bl deploy --help`。                                                                                                                                        |
 | Guided end-to-end OPD distillation workflow                                                    | → skill `bailian-opd`                                                                                          | Authorize → validate → preflight → consent → submit → wait; fallback: `bl finetune opd --help`                                                                                                                                                |
-| agents.yaml IaC / managed-agent sessions                                                       | → skill `bailian-managed-agent`                                                                                | Fallback: `bl managed-agent --help`; `apply`/`destroy` need `--yes` after `plan`                                                                                                                                                              |
+| Managed Agent IaC, sessions, usage totals or trends                                            | → skill `bailian-managed-agent`                                                                                | Fallback: `bl managed-agent --help`; `apply`/`destroy` need `--yes` after `plan`                                                                                                                                                              |
 | Bailian Sandbox instance / template lifecycle                                                  | → skill `bailian-sandbox`                                                                                      | Fallback: `bl sandbox --help`                                                                                                                                                                                                                 |
 | Web search (mode-aware routing)                                                                | → skill `bailian-web-search`                                                                                   | Default model mode vs explicit `--mode mcp` + fallback; fallback: `bl search web --help`                                                                                                                                                      |
 
