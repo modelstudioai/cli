@@ -334,13 +334,19 @@ export class MarkdownStore {
     return files.map((filePath) => this.loadDocument(filePath));
   }
 
-  listDailyDocumentsSince(sinceIso: string | null, scanDays: number): LocalMemoryDocument[] {
+  listDailyDocumentsSince(
+    sinceIso: string | null,
+    scanDays: number,
+    nowMs: number = Date.now(),
+  ): LocalMemoryDocument[] {
     const files = walkMarkdownFiles(this.paths.dailyDir).sort();
-    const cutoffMs = Date.now() - scanDays * 24 * 60 * 60 * 1000;
-    const sinceMs = sinceIso ? Date.parse(sinceIso) : 0;
-    const minMs = Math.max(cutoffMs, Number.isNaN(sinceMs) ? 0 : sinceMs);
+    const cutoffMs = nowMs - scanDays * 24 * 60 * 60 * 1000;
+    const sinceMs = sinceIso ? Date.parse(sinceIso) : Number.NaN;
+    const hasSince = !Number.isNaN(sinceMs);
 
-    return files.map((f) => this.loadDocument(f)).filter((doc) => doc.mtimeMs >= minMs);
+    return files
+      .map((f) => this.loadDocument(f))
+      .filter((doc) => doc.mtimeMs >= cutoffMs && (!hasSince || doc.mtimeMs > sinceMs));
   }
 
   resolveRelativePath(relOrLink: string): string | undefined {

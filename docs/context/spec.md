@@ -231,7 +231,7 @@
 | `POST /v1/curate`            | Body: `{ text, scope?, files?, kind?, mode?, detach? }` → 串行入队写入                     |
 | `POST /v1/kb/sync`           | Body: `{ path, scope?, categoryId?, dryRun? }` → 按 `content_hash` 覆盖同步知识库          |
 | `POST /v1/forget`            | Body: `{ query, scope?, dryRun? }` → 预览或执行本地+百炼软失效                             |
-| `POST /v1/dream`             | Body: `{ dryRun? }` → 手动触发一次增量 Auto Dream                                          |
+| `POST /v1/dream`             | Body: `{ dryRun?, ifDue? }` → 手动触发或按错过 Cron 窗口补跑增量 Auto Dream                |
 | `GET /v1/inbox`              | 列出审批提案                                                                               |
 | `POST /v1/inbox/:id/approve` | 批准提案并入顺序队列应用                                                                   |
 | `POST /v1/inbox/:id/reject`  | 拒绝提案                                                                                   |

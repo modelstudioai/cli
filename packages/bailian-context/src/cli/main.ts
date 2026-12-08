@@ -19,6 +19,7 @@ import {
 } from "../daemon/index.ts";
 import type {
   CurateResponse,
+  DreamCatchUpResult,
   DreamRunResult,
   ExpandResultItem,
   ForgetResult,
@@ -238,7 +239,7 @@ Usage:
   pctx traverse <path_or_id> [--depth <n>] [--local] [--json]
   pctx skill use <id> [--local] [--json]
   pctx curate <text> [--title <t>] [--kind <daily|personal|procedure|wiki|skill>] [--scope <default|private>] [-f <file>] [--detach] [--local] [--json]
-  pctx dream [--dry-run] [--local] [--json]
+  pctx dream [--dry-run] [--if-due] [--local] [--json]
   pctx inbox <list|approve|reject> [id] [--local] [--json]
   pctx kb sync <filePath> [--scope <default|private>] [--category <id>] [--index-id <id>] [--dry-run] [--local] [--json]
   pctx forget <query> [--scope <default|private>] [--apply] [--local] [--json]
@@ -434,13 +435,6 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     const port = portStr ? Number(portStr) : cfg.daemon.port;
     const authToken = randomBytes(24).toString("hex");
 
-    if (cfg.dream.enabled) {
-      scheduler.start(cfg.dream.cron, async () => {
-        await dream.run({ dryRun: false });
-        engine.sidecar.pruneOldTraces(cfg.daemon.traceRetentionDays);
-      });
-    }
-
     await pluginHost.startAll();
 
     const running = await startDaemonServer({
@@ -450,7 +444,8 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       port,
       authToken,
       extensions: {
-        dream: (opts) => dream.run(opts),
+        dream: (opts) =>
+          opts.ifDue ? dream.maybeCatchUp({ ignoreCooldown: true }) : dream.run(opts),
         inboxList: async () => governance.listInbox(),
         inboxApprove: (id) => governance.approveInboxItem(id),
         inboxReject: (id) => governance.rejectInboxItem(id),
@@ -490,6 +485,17 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
         },
       },
     });
+
+    // Start wake-resilient Dream scheduler after HTTP server is ready (catches up missed 23:00 windows on startup & lid-open wake)
+    scheduler.startPeriodic(
+      async () => {
+        const catchUp = await dream.maybeCatchUp();
+        if (catchUp.triggered) {
+          engine.sidecar.pruneOldTraces(engine.getConfig().daemon.traceRetentionDays);
+        }
+      },
+      { intervalMs: 30_000, initialDelayMs: 2_000 },
+    );
 
     writePidFile(homeDir, process.pid, running.port, { host, token: authToken });
     process.stdout.write(`pctx daemon listening on ${running.url}\n`);
@@ -732,6 +738,21 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
 
   if (command === "dream") {
     const dryRun = boolFlag(parsed.flags, "dry-run");
+    const ifDue = boolFlag(parsed.flags, "if-due");
+    if (ifDue) {
+      const res = daemonClient
+        ? await daemonClient.request<DreamCatchUpResult>("POST", "/v1/dream", { ifDue: true })
+        : await dream.maybeCatchUp({ ignoreCooldown: true });
+      writeOut(
+        res,
+        asJson,
+        res.triggered
+          ? `Auto Dream catch-up (window=${res.matchedWindow}): scanned=${res.result?.scannedDailyFiles.length ?? 0}, applied=${res.result?.applied.length ?? 0}, inbox=${res.result?.queuedToInbox.length ?? 0}`
+          : `Auto Dream skipped (${res.reason}).`,
+      );
+      return 0;
+    }
+
     const res = daemonClient
       ? await daemonClient.request<DreamRunResult>("POST", "/v1/dream", { dryRun })
       : await dream.run({ dryRun });

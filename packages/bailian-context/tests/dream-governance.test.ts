@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BailianHttpRequest, BailianTransport } from "../src/adapters/bailian/index.ts";
 import type { LlmProvider } from "../src/adapters/llm/index.ts";
 import { HeuristicLlmProvider } from "../src/adapters/llm/index.ts";
-import { matchesCron } from "../src/engine/index.ts";
+import { findLatestCronMatchBetween, matchesCron } from "../src/engine/index.ts";
 import { defineContextPlugin } from "../src/plugins/index.ts";
 import { createRuntimeBundle } from "../src/runtime-bundle.ts";
 
@@ -373,5 +373,122 @@ describe("Phase 2 Auto Dream, Inbox Gatekeeper, Forget, and Cron", () => {
     expect(capturedPrompts[1]?.digestIds).toContain("priv-digest-1");
     expect(optInRes.applied).toHaveLength(1);
     expect(optInRes.applied[0]?.cloudSynced).toBe(true);
+  });
+
+  it("catches up missed 23:00 Dream windows after laptop sleep/wake, retries after Wi-Fi reconnect delay, and avoids misfiring after idle days", async () => {
+    const home = makeHome();
+    let llmCalls = 0;
+    let simulateWifiOffline = false;
+
+    const wakeLlm: LlmProvider = {
+      summarizeBatch: async () => ({
+        summary: "",
+        actionItems: [],
+        decisions: [],
+        attachments: [],
+      }),
+      synthesizeMultiHop: async () => ({ answer: "", citations: [] }),
+      distillDream: async (daily) => {
+        llmCalls += 1;
+        if (simulateWifiOffline) {
+          throw new Error("ENOTFOUND dashscope.aliyuncs.com (Wi-Fi reconnecting)");
+        }
+        return {
+          operations: [
+            {
+              type: "extends",
+              targetKind: "wiki",
+              title: "Sleep Wake Catchup Note",
+              summary: "Distilled after morning lid open",
+              content: "Captured during missed 23:00 window.",
+              scope: "default",
+              source: daily[0]?.relPath ?? "daily.md",
+              links: [],
+            },
+          ],
+          interests: ["wake-catchup"],
+        };
+      },
+    };
+
+    const bundle = createRuntimeBundle({ home, llm: wakeLlm });
+
+    // Verify cron window helper across a multi-hour sleep jump
+    const dec8At2210 = new Date(2026, 11, 8, 22, 10, 0).getTime();
+    const dec9At0915 = new Date(2026, 11, 9, 9, 15, 10).getTime();
+    const missedMatch = findLatestCronMatchBetween("0 23 * * *", dec8At2210, dec9At0915);
+    expect(missedMatch?.getHours()).toBe(23);
+    expect(missedMatch?.getMinutes()).toBe(0);
+
+    // 1. User writes a daily note on Dec 8 at 15:00 local time
+    const dec8At1500 = new Date(2026, 11, 8, 15, 0, 0);
+    const written = bundle.engine.mdStore.appendDailyEntry({
+      text: "Refactored wake-resilient Dream scheduler.",
+      scope: "default",
+      date: dec8At1500,
+      title: "Afternoon coding",
+    });
+    utimesSync(written.filePath, dec8At1500, dec8At1500);
+
+    // At Dec 8 18:00 (before 23:00), Dream is NOT due yet
+    const afternoonCheck = await bundle.dream.maybeCatchUp({
+      now: new Date(2026, 11, 8, 18, 0, 0),
+    });
+    expect(afternoonCheck.triggered).toBe(false);
+    expect(afternoonCheck.reason).toBe("not_due");
+    expect(llmCalls).toBe(0);
+
+    // 2. Laptop lid closed across 23:00; wakes Dec 9 09:15:00 before Wi-Fi finishes reconnecting
+    simulateWifiOffline = true;
+    const firstWakeAttempt = await bundle.dream.maybeCatchUp({
+      now: new Date(2026, 11, 9, 9, 15, 0),
+    });
+    expect(firstWakeAttempt.triggered).toBe(false);
+    expect(firstWakeAttempt.reason).toBe("failed");
+    expect(firstWakeAttempt.error).toContain("Wi-Fi reconnecting");
+    expect(llmCalls).toBe(1);
+
+    // 30s later (09:15:30): respects 1-minute retry cooldown without hammering LLM
+    const cooldownTick = await bundle.dream.maybeCatchUp({
+      now: new Date(2026, 11, 9, 9, 15, 30),
+    });
+    expect(cooldownTick.triggered).toBe(false);
+    expect(cooldownTick.reason).toBe("cooldown");
+    expect(llmCalls).toBe(1);
+
+    // 3. At 09:16:05 Wi-Fi is back online -> catch-up succeeds and advances dreamCheckpoint!
+    simulateWifiOffline = false;
+    const recoveredWake = await bundle.dream.maybeCatchUp({
+      now: new Date(2026, 11, 9, 9, 16, 5),
+    });
+    expect(recoveredWake.triggered).toBe(true);
+    expect(recoveredWake.reason).toBe("completed");
+    expect(recoveredWake.result?.applied).toHaveLength(1);
+    expect(llmCalls).toBe(2);
+
+    // Immediate next tick (09:16:35) does not re-run
+    const postCatchUpTick = await bundle.dream.maybeCatchUp({
+      now: new Date(2026, 11, 9, 9, 16, 35),
+    });
+    expect(postCatchUpTick.triggered).toBe(false);
+    expect(postCatchUpTick.reason).toBe("no_eligible_daily_logs");
+
+    // 4. Idle day (Dec 9 night passes with 0 notes), then user writes a brand-new note on Dec 10 at 14:00:
+    //    must NOT misfire at 14:00:30 from Dec 9's empty 23:00 window!
+    const dec10At1400 = new Date(2026, 11, 10, 14, 0, 0);
+    const sunNote = bundle.engine.mdStore.appendDailyEntry({
+      text: "Started next sprint planning.",
+      scope: "default",
+      date: dec10At1400,
+      title: "Afternoon planning",
+    });
+    utimesSync(sunNote.filePath, dec10At1400, dec10At1400);
+
+    const sunAfternoonCheck = await bundle.dream.maybeCatchUp({
+      now: new Date(2026, 11, 10, 14, 0, 30),
+    });
+    expect(sunAfternoonCheck.triggered).toBe(false);
+    expect(sunAfternoonCheck.reason).toBe("not_due");
+    expect(llmCalls).toBe(2);
   });
 });

@@ -8,8 +8,19 @@ import {
 } from "../shared/index.ts";
 import type { LocalMemoryDocument } from "../store/index.ts";
 import type { ContextEngine } from "./context-engine.ts";
+import { findLatestCronMatch } from "./scheduler.ts";
 import type { LlmProvider } from "../adapters/llm/index.ts";
 import type { BailianMemoryAdapter } from "../adapters/bailian/index.ts";
+
+const CATCHUP_RETRY_BACKOFF_MS = [60_000, 300_000, 900_000] as const;
+
+function getDocumentEarliestMs(doc: LocalMemoryDocument): number {
+  const validFromMs = doc.frontmatter.valid_from ? Date.parse(doc.frontmatter.valid_from) : NaN;
+  if (!Number.isNaN(validFromMs)) {
+    return Math.min(validFromMs, doc.mtimeMs);
+  }
+  return doc.mtimeMs;
+}
 
 /**
  * Strip `scope: private` sections (or whole private daily files) before sending to cloud LLM
@@ -75,10 +86,28 @@ export interface DreamRunResult {
   checkpoint: string | null;
 }
 
+export type DreamCatchUpReason =
+  | "disabled"
+  | "no_eligible_daily_logs"
+  | "not_due"
+  | "cooldown"
+  | "completed"
+  | "failed";
+
+export interface DreamCatchUpResult {
+  triggered: boolean;
+  reason: DreamCatchUpReason;
+  matchedWindow?: string;
+  nextRetryAt?: string;
+  result?: DreamRunResult;
+  error?: string;
+}
+
 export class DreamEngine {
   private readonly engine: ContextEngine;
   private readonly llm: LlmProvider;
   private readonly bailianMemory?: BailianMemoryAdapter;
+  private retryState: { windowMin: number; attempts: number; nextRetryAtMs: number } | null = null;
 
   constructor(options: {
     engine: ContextEngine;
@@ -90,8 +119,121 @@ export class DreamEngine {
     this.bailianMemory = options.bailianMemory;
   }
 
-  async run(options: { dryRun?: boolean } = {}): Promise<DreamRunResult> {
+  /**
+   * Evaluates whether a scheduled Cron window (e.g. `0 23 * * *`) has occurred since the last
+   * `dreamCheckpoint` AND since the earliest undreamed eligible `daily/*.md` note.
+   * Covers on-time 23:00 ticks, macOS lid-closed sleep/wake gaps, and daemon cold starts.
+   */
+  isCatchUpDue(options: { now?: Date; ignoreCooldown?: boolean } = {}): {
+    due: boolean;
+    reason: DreamCatchUpReason;
+    matchedWindow?: Date;
+    nextRetryAt?: Date;
+  } {
+    const now = options.now ?? new Date();
+    const nowMs = now.getTime();
+    const cfg = this.engine.getConfig();
+    if (!cfg.dream.enabled) {
+      return { due: false, reason: "disabled" };
+    }
+
+    const state = this.engine.stateStore.loadState();
+    const rawDailyDocs = this.engine.mdStore.listDailyDocumentsSince(
+      state.dreamCheckpoint,
+      cfg.dream.scanDays,
+      nowMs,
+    );
+    const eligibleDocs = rawDailyDocs.filter(
+      (doc) => filterDailyContentForDream(doc, cfg.dream.includePrivate) !== null,
+    );
+    if (eligibleDocs.length === 0) {
+      return { due: false, reason: "no_eligible_daily_logs" };
+    }
+
+    const nowMin = Math.floor(nowMs / 60_000);
+    const checkpointMs = state.dreamCheckpoint ? Date.parse(state.dreamCheckpoint) : NaN;
+    const checkpointMinBound = !Number.isNaN(checkpointMs)
+      ? Math.floor(checkpointMs / 60_000) + 1
+      : Number.NEGATIVE_INFINITY;
+
+    const earliestDocMs = Math.min(...eligibleDocs.map(getDocumentEarliestMs));
+    const docMinBound = Math.floor(earliestDocMs / 60_000);
+    const maxLookbackMinutes = cfg.dream.scanDays * 24 * 60;
+    const minBound = Math.max(checkpointMinBound, docMinBound, nowMin - maxLookbackMinutes);
+
+    const matchedWindow = findLatestCronMatch(cfg.dream.cron, minBound, nowMin);
+    if (!matchedWindow) {
+      return { due: false, reason: "not_due" };
+    }
+
+    const matchedMin = Math.floor(matchedWindow.getTime() / 60_000);
+    if (
+      !options.ignoreCooldown &&
+      this.retryState &&
+      this.retryState.windowMin === matchedMin &&
+      nowMs < this.retryState.nextRetryAtMs
+    ) {
+      return {
+        due: false,
+        reason: "cooldown",
+        matchedWindow,
+        nextRetryAt: new Date(this.retryState.nextRetryAtMs),
+      };
+    }
+
+    return { due: true, reason: "completed", matchedWindow };
+  }
+
+  /**
+   * Runs Auto Dream if a scheduled window is currently due or was missed while the laptop was asleep/offline.
+   * Uses a `1m -> 5m -> 15m` backoff if network/Wi-Fi is transiently unavailable right after wake.
+   */
+  async maybeCatchUp(
+    options: { now?: Date; ignoreCooldown?: boolean } = {},
+  ): Promise<DreamCatchUpResult> {
+    const now = options.now ?? new Date();
+    const check = this.isCatchUpDue(options);
+    if (!check.due || !check.matchedWindow) {
+      return {
+        triggered: false,
+        reason: check.reason,
+        matchedWindow: check.matchedWindow?.toISOString(),
+        nextRetryAt: check.nextRetryAt?.toISOString(),
+      };
+    }
+
+    const matchedMin = Math.floor(check.matchedWindow.getTime() / 60_000);
+    try {
+      const result = await this.run({ dryRun: false, now });
+      this.retryState = null;
+      return {
+        triggered: true,
+        reason: "completed",
+        matchedWindow: check.matchedWindow.toISOString(),
+        result,
+      };
+    } catch (err) {
+      const prevAttempts =
+        this.retryState && this.retryState.windowMin === matchedMin ? this.retryState.attempts : 0;
+      const attempts = prevAttempts + 1;
+      const backoffMs =
+        CATCHUP_RETRY_BACKOFF_MS[Math.min(attempts - 1, CATCHUP_RETRY_BACKOFF_MS.length - 1)]!;
+      const nextRetryAtMs = now.getTime() + backoffMs;
+      this.retryState = { windowMin: matchedMin, attempts, nextRetryAtMs };
+
+      return {
+        triggered: false,
+        reason: "failed",
+        matchedWindow: check.matchedWindow.toISOString(),
+        nextRetryAt: new Date(nextRetryAtMs).toISOString(),
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async run(options: { dryRun?: boolean; now?: Date } = {}): Promise<DreamRunResult> {
     const start = Date.now();
+    const refNow = options.now ?? new Date();
     const dryRun = options.dryRun ?? false;
     const cfg = this.engine.getConfig();
     const state = this.engine.stateStore.loadState();
@@ -99,6 +241,7 @@ export class DreamEngine {
     const rawDailyDocs = this.engine.mdStore.listDailyDocumentsSince(
       state.dreamCheckpoint,
       cfg.dream.scanDays,
+      refNow.getTime(),
     );
     const includePrivate = cfg.dream.includePrivate;
     const preparedDaily = rawDailyDocs
@@ -170,7 +313,7 @@ export class DreamEngine {
       };
     }
 
-    const newCheckpoint = new Date().toISOString();
+    const newCheckpoint = refNow.toISOString();
     await this.engine.queue.enqueue(`dream:${newCheckpoint.slice(0, 16)}`, async () => {
       for (const op of boundedOps) {
         if (this.requiresHumanApproval(op)) {

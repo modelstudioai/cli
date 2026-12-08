@@ -8,7 +8,7 @@ import { handleMcpJsonRpc, type JsonRpcRequest } from "./mcp.ts";
 import { startLocalMarkdownWatcher, type LocalWatcherHandle } from "./watcher.ts";
 
 export interface DaemonExtensions {
-  dream?: (options: { dryRun?: boolean }) => Promise<unknown>;
+  dream?: (options: { dryRun?: boolean; ifDue?: boolean }) => Promise<unknown>;
   inboxList?: () => Promise<unknown>;
   inboxApprove?: (id: string) => Promise<unknown>;
   inboxReject?: (id: string) => Promise<unknown>;
@@ -378,7 +378,10 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
 
     if (method === "POST" && pathname === "/v1/dream" && extensions?.dream) {
       const body = await readJsonBody(req);
-      const data = await extensions.dream({ dryRun: body["dryRun"] === true });
+      const data = await extensions.dream({
+        dryRun: body["dryRun"] === true,
+        ifDue: body["ifDue"] === true,
+      });
       sendJson(res, 200, data);
       return;
     }
