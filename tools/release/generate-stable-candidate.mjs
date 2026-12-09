@@ -31,6 +31,8 @@ if (
   throw new Error("The model endpoint must be an HTTPS base URL without credentials");
 const tag = git(
   "describe",
+  "--abbrev=0",
+  "--first-parent",
   "--tags",
   "--match",
   "v[0-9]*.[0-9]*.[0-9]*",
