@@ -127,6 +127,7 @@ async function invoke(
       baseUrl: "https://api.invalid",
       modelConfigName: "default",
       usesTokenPlanEndpoint: () => false,
+      usesTokenPlanConnection: () => false,
       withDefaultBaseUrl() {
         return this;
       },
