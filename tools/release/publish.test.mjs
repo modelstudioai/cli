@@ -150,3 +150,38 @@ test("binary failure prevents npm publication and restores all seven channel ver
     ).toBe("1.2.0");
   }
 });
+
+test("an automated channel retry stays on the requested version and skips completed writes", () => {
+  const fixture = setup();
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: fixture.root, encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout.trim();
+  };
+  git("init", "--quiet");
+  git(
+    "-c",
+    "user.name=Release Test",
+    "-c",
+    "user.email=release@example.com",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "fixture",
+  );
+  const sha = git("rev-parse", "HEAD");
+  const version = "0.0.0-beta-" + sha.slice(0, 7) + "-202612090900-42";
+  const request = { RELEASE_EXPECTED_SHA: sha, RELEASE_CHANNEL_VERSION: version };
+  const publish = (extra = {}) =>
+    fixture.run("publish-channel.mjs", ["--channel", "mcp"], { ...request, ...extra });
+  const first = publish();
+  expect(first.status, first.stderr).toBe(0);
+  expect(first.stdout).toContain("NPM_PUBLISH bailian-cli " + version);
+  const replay = publish({ TEST_PUBLISHED: "yes" });
+  expect(replay.status, replay.stderr).toBe(0);
+  expect(replay.stdout).toContain(version);
+  expect(replay.stdout).not.toMatch(/BINARY|NPM_PUBLISH/);
+  const invalid = publish({ RELEASE_EXPECTED_SHA: "f".repeat(40) });
+  expect(invalid.status).toBe(1);
+  expect(invalid.stdout).not.toMatch(/BINARY|NPM_PUBLISH/);
+});

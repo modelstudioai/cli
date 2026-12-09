@@ -1,0 +1,87 @@
+name: Stable Release Gate
+
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [CI, Release Review Signal]
+    types: [completed]
+  schedule:
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  gate:
+    environment: release-automation
+    if: >-
+      github.repository == 'modelstudioai/cli' &&
+      vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        (startsWith(github.event.workflow_run.head_branch, 'release/stable/') ||
+         startsWith(github.event.workflow_run.head_branch, 'release/stable-preview/')) &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: stable-release-main
+      queue: max
+    permissions:
+      contents: write
+      actions: write
+      checks: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: release-app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-checks: write
+      - name: Reconcile pending release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PROOF_TOKEN: ${{ steps.release-app.outputs.token }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+          RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+          RELEASE_AUTOMATION_PUBLISH_ENABLED: ${{ vars.RELEASE_AUTOMATION_PUBLISH_ENABLED }}
+        run: node tools/release/release-automation.mjs gate
+
+  recover-publish:
+    name: 自动补发已合并的稳定版
+    needs: gate
+    if: >-
+      failure() && needs.gate.result == 'failure' && vars.RELEASE_AUTOMATION_PUBLISH_ENABLED == 'true' &&
+      github.repository == 'modelstudioai/cli' &&
+      vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: stable-release-main
+      queue: max
+    permissions:
+      contents: write
+      actions: read
+      checks: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: 核对合并提交并恢复发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+          RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+          RELEASE_AUTOMATION_PUBLISH_ENABLED: ${{ vars.RELEASE_AUTOMATION_PUBLISH_ENABLED }}
+        run: node tools/release/release-automation.mjs recover-publish

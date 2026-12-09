@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from "fs";
 import { parseArgs } from "util";
+import { execFileSync } from "node:child_process";
 
 import { runCheck } from "./check.mjs";
 import { headSha7, utcDateStamp } from "./lib/git.mjs";
@@ -54,9 +55,15 @@ function restoreOriginals() {
 
 try {
   step("compute channel version");
-  const sha = headSha7();
-  const stamp = utcDateStamp(); // YYYYMMDDHHMM (UTC)
-  const betaVersion = `0.0.0-beta-${sha}-${stamp}`;
+  const expectedSha = process.env.RELEASE_EXPECTED_SHA;
+  const plannedVersion = process.env.RELEASE_CHANNEL_VERSION;
+  if (expectedSha || plannedVersion) {
+    const actualSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const planned = /^0\.0\.0-beta-([0-9a-f]{7})-\d{12}-[1-9]\d*$/.exec(plannedVersion ?? "");
+    if (actualSha !== expectedSha || planned?.[1] !== actualSha.slice(0, 7))
+      throw new Error("Channel version and source must match the approved request");
+  }
+  const betaVersion = plannedVersion || "0.0.0-beta-" + headSha7() + "-" + utcDateStamp();
   log(`channel=${channel}  version=${betaVersion}`);
 
   step("temporarily bump package.json (not committed)");
@@ -75,25 +82,29 @@ try {
     published.set(pkg.key, exists);
     log(`${pkg.name}@${betaVersion}: ${exists ? "already published" : "to publish"}`);
   }
-  // 1) binary GitHub Release before npm, and before finally restores package.json.
-  // OSS sync-release.json can fail on a network blip; npm must not land first.
-  if (skipBinary) {
-    log("\n[skip-binary] skipping binary GitHub Release");
+  if (plannedVersion && !dryRun && packages.every((pkg) => published.get(pkg.key))) {
+    log("All packages for the requested channel release already exist. Nothing to publish.");
   } else {
-    step(
-      `publish binary GitHub Release (mode=channel, npm-tag=${channel}, CDN=sync-release, version=${betaVersion})`,
-    );
-    await releaseBinaryArtifacts({ mode: "channel", channel, dryRun });
-  }
+    // 1) binary GitHub Release before npm, and before finally restores package.json.
+    // OSS sync-release.json can fail on a network blip; npm must not land first.
+    if (skipBinary) {
+      log("\n[skip-binary] skipping binary GitHub Release");
+    } else {
+      step(
+        `publish binary GitHub Release (mode=channel, npm-tag=${channel}, CDN=sync-release, version=${betaVersion})`,
+      );
+      await releaseBinaryArtifacts({ mode: "channel", channel, dryRun });
+    }
 
-  // 2) npm (dependency order: core → runtime → commands → cli → kscli → dsh plugins)
-  if (packages.every((pkg) => published.get(pkg.key))) {
-    log("\nall packages already published; nothing to do for npm.");
-  } else {
-    for (const pkg of packages) {
-      if (published.get(pkg.key)) continue;
-      step(`publish ${pkg.name}@${betaVersion} (tag=${channel}, provenance)`);
-      pnpmPublish(pkg, { tag: channel, provenance: true, dryRun });
+    // 2) npm (dependency order: core → runtime → commands → cli → kscli → dsh plugins)
+    if (packages.every((pkg) => published.get(pkg.key))) {
+      log("\nall packages already published; nothing to do for npm.");
+    } else {
+      for (const pkg of packages) {
+        if (published.get(pkg.key)) continue;
+        step(`publish ${pkg.name}@${betaVersion} (tag=${channel}, provenance)`);
+        pnpmPublish(pkg, { tag: channel, provenance: true, dryRun });
+      }
     }
   }
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from "util";
+import { execFileSync } from "node:child_process";
 
 import { runCheck } from "./check.mjs";
 import { createTag, currentBranch, isWorkingTreeClean, pushTag, tagExists } from "./lib/git.mjs";
@@ -25,6 +26,12 @@ const { values } = parseArgs({
 const dryRun = values["dry-run"];
 const skipBinary = values["skip-binary"];
 const packages = ALL_PACKAGES;
+const releaseSha = process.env.RELEASE_EXPECTED_SHA;
+if (
+  releaseSha &&
+  execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim() !== releaseSha
+)
+  throw new Error("Checked-out code differs from the approved release SHA");
 
 try {
   if (!dryRun && !process.env.CI) {
@@ -55,6 +62,10 @@ try {
     log(`${pkg.name}@${version}: ${exists ? "already published" : "to publish"}`);
   }
   if (packages.every((pkg) => published.get(pkg.key))) {
+    if (releaseSha && !dryRun && tagExists("v" + version)) {
+      log("All packages for the verified stable release already exist. Nothing to publish.");
+      process.exit(0);
+    }
     throw new Error(
       `version ${version} is already published for all target packages; bump the package versions before retrying.`,
     );

@@ -1,4 +1,11 @@
 name: Publish
+run-name: >-
+  ${{ github.event.action == 'stable-release-approved' &&
+      format('Publish stable release PR #{0} at {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) ||
+      github.event.action == 'stable-release-preview' &&
+      format('Preview stable release PR #{0} at {1}', github.event.client_payload.release_pr, github.event.client_payload.head_sha) ||
+      github.event_name == 'workflow_run' && format('Channel release request #{0}', github.event.workflow_run.id) ||
+      format('Publish {0}', inputs.mode) }}
 
 on:
   workflow_dispatch:
@@ -15,13 +22,119 @@ on:
         required: false
         type: string
 
+  repository_dispatch:
+    types: [stable-release-approved, stable-release-preview]
+  workflow_run:
+    workflows: [发起发布]
+    types: [completed]
+
+# Channel jobs share the rolling sync-release.json across npm tags.
 concurrency:
-  group: publish-${{ inputs.mode }}-${{ inputs.channel }}
-  cancel-in-progress: false
+  group: publish-${{ github.event_name == 'workflow_run' && 'channel' || inputs.mode || 'stable' }}
+  queue: max
+
+permissions: {}
 
 jobs:
+  plan:
+    name: 核对发布请求和固定提交
+    if: >-
+      github.repository == 'modelstudioai/cli' && github.ref == 'refs/heads/main' &&
+      vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
+      ((github.event_name == 'repository_dispatch' && github.event.sender.login == 'github-actions[bot]') ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.path == '.github/workflows/release-start.yml' &&
+        startsWith(github.event.workflow_run.display_title, '申请渠道发布 [')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    outputs:
+      stable_sha: ${{ steps.stable.outputs.sha }}
+      channel_sha: ${{ steps.channel.outputs.sha }}
+      channel: ${{ steps.channel.outputs.channel }}
+      channel_version: ${{ steps.channel.outputs.version }}
+      channel_delivery: ${{ steps.channel.outputs.delivery }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 校验稳定版 CI、审批及提交
+        id: stable
+        if: github.event_name == 'repository_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+          RELEASE_AUTOMATION_PUBLISH_ENABLED: ${{ vars.RELEASE_AUTOMATION_PUBLISH_ENABLED }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+          RELEASE_PR: ${{ github.event.client_payload.release_pr }}
+          RELEASE_HEAD_SHA: ${{ github.event.client_payload.head_sha }}
+          RELEASE_MERGE_SHA: ${{ github.event.client_payload.merge_sha }}
+          RELEASE_VERSION: ${{ github.event.client_payload.release_version }}
+          VERIFY_ACTION: ${{ github.event.action == 'stable-release-preview' && 'verify-preview' || 'verify-publish' }}
+        run: node tools/release/release-automation.mjs "$VERIFY_ACTION"
+      - name: 锁定原始渠道请求的版本和提交
+        id: channel
+        if: github.event_name == 'workflow_run'
+        run: node tools/release/plan-channel-release.mjs
+
+  preview:
+    name: 发布预演（只读）
+    needs: plan
+    if: >-
+      (github.event.action == 'stable-release-preview' && needs.plan.outputs.stable_sha != '') ||
+      (needs.plan.outputs.channel_sha != '' && needs.plan.outputs.channel_delivery == 'preview')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.stable_sha || needs.plan.outputs.channel_sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: pnpm
+          registry-url: "https://registry.npmjs.org/"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz |
+            sudo tar -xz -C /usr/local/bin gitleaks
+      - run: pnpm install --frozen-lockfile
+      - name: 验证固定提交的发布计划
+        env:
+          RELEASE_EXPECTED_SHA: ${{ needs.plan.outputs.stable_sha || needs.plan.outputs.channel_sha }}
+          RELEASE_CHANNEL: ${{ needs.plan.outputs.channel }}
+          RELEASE_CHANNEL_VERSION: ${{ needs.plan.outputs.channel_version }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_EXPECTED_SHA" ]]
+          if [[ -n "$RELEASE_CHANNEL" ]]; then
+            node tools/release/publish-channel.mjs --channel "$RELEASE_CHANNEL" --dry-run
+          else
+            node tools/release/publish-stable.mjs --dry-run
+          fi
+          printf '发布预演通过 · SHA %s\n' "$RELEASE_EXPECTED_SHA" >> "$GITHUB_STEP_SUMMARY"
+
   publish-stable:
-    if: inputs.mode == 'stable'
+    needs: plan
+    if: >-
+      !cancelled() && github.repository == 'modelstudioai/cli' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'stable' &&
+        vars.RELEASE_AUTOMATION_PUBLISH_ENABLED != 'true') ||
+       (needs.plan.result == 'success' && github.event.action == 'stable-release-approved' &&
+        needs.plan.outputs.stable_sha != '' && vars.RELEASE_AUTOMATION_PUBLISH_ENABLED == 'true'))
     name: publish stable (bailian-cli + kscli + dsh plugins) to npm + binary + tag
     runs-on: ubuntu-latest
     environment: production # Required Reviewers gate
@@ -30,6 +143,8 @@ jobs:
       id-token: write # OIDC for npm Trusted Publishing + provenance
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.stable_sha || github.sha }}
 
       - uses: pnpm/action-setup@v6
 
@@ -76,6 +191,7 @@ jobs:
 
       - name: publish-stable
         env:
+          RELEASE_EXPECTED_SHA: ${{ needs.plan.outputs.stable_sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # OSS release channel goes through the FC release function (presigned
           # upload + reconcile + manifest.json): this repo holds no OSS
@@ -91,7 +207,13 @@ jobs:
         run: node tools/release/publish-stable.mjs
 
   publish-channel:
-    if: inputs.mode == 'channel'
+    needs: plan
+    if: >-
+      !cancelled() && github.repository == 'modelstudioai/cli' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'channel' &&
+        vars.RELEASE_AUTOMATION_PUBLISH_ENABLED != 'true') ||
+       (needs.plan.result == 'success' && needs.plan.outputs.channel_sha != '' &&
+        needs.plan.outputs.channel_delivery == 'live' && vars.RELEASE_AUTOMATION_PUBLISH_ENABLED == 'true'))
     name: publish channel (bailian-cli + kscli + dsh plugins) to npm + binary
     runs-on: ubuntu-latest
     permissions:
@@ -99,12 +221,14 @@ jobs:
       id-token: write # OIDC for npm Trusted Publishing + provenance
     steps:
       - name: Require channel input
-        if: ${{ inputs.channel == '' }}
+        if: github.event_name == 'workflow_dispatch' && inputs.channel == ''
         run: |
           echo "::error::mode=channel requires the workflow input \"channel\" (npm dist-tag, e.g. mcp / plugin / sync-release). Leave mode=stable if you do not need a dist-tag."
           exit 1
 
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.channel_sha || github.sha }}
 
       - uses: pnpm/action-setup@v6
 
@@ -156,7 +280,9 @@ jobs:
           # credentials in this repo (see publish-stable env notes).
           FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
           FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
-          RELEASE_CHANNEL: ${{ inputs.channel }}
+          RELEASE_CHANNEL: ${{ needs.plan.outputs.channel || inputs.channel }}
+          RELEASE_EXPECTED_SHA: ${{ needs.plan.outputs.channel_sha }}
+          RELEASE_CHANNEL_VERSION: ${{ needs.plan.outputs.channel_version }}
         # Script order: binary GitHub Release + OSS, then npm.
         # OSS upload can fail on a network blip; npm must not succeed first.
         run: node tools/release/publish-channel.mjs --channel "$RELEASE_CHANNEL"

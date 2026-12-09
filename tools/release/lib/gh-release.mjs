@@ -78,7 +78,7 @@ export function upsertRelease({
     createArgs.push("--prerelease");
     // Point the tag at the commit that produced the assets (workflow HEAD),
     // not a hard-coded main tip that may diverge from a feature-branch build.
-    const target = process.env.GITHUB_SHA || "HEAD";
+    const target = process.env.RELEASE_EXPECTED_SHA || process.env.GITHUB_SHA || "HEAD";
     createArgs.push("--target", target);
   }
   if (verifyTag) createArgs.push("--verify-tag");

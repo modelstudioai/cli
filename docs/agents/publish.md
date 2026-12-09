@@ -69,6 +69,22 @@ bailian-cli 的二进制（GitHub Release + OSS）在 npm 之前。OSS 上传受
 
 workflow 的 `channel` 输入**只决定 npm dist-tag**（如 `mcp` / `plugin` / `sync-release`），**不再**生成 `release-test.json` 这类旁路文件。
 
+### 发版自动化迁移
+
+新的 GitHub Actions 入口叫 **发起发布**。稳定版从 `main` 触发，渠道留空。渠道版在 Branch 下拉框选源码分支，选择 `channel` 并填写 npm dist-tag。该分支需包含新入口和配套的渠道发布脚本。
+
+- 稳定版固定当前 `main` 的完整 SHA，由 Codex CLI 按仓库内的发版 Skill 自行读 Git diff 和源码，生成七包版本及中英文 changelog。独立的 GitHub App 创建 PR，并向 `RELEASE_APPROVERS` 名单发出 GitHub Review Request。
+- Gate 在 CI 完成、收到审批、`main` 更新或定时运行时重新检查。只有当前提交的 CI 加名单内审批共同通过才能继续。待审时 `main` 更新，流程关闭旧 PR 并从最新 SHA 重新生成。
+- 渠道版无需审批。发布使用原始请求的 SHA、创建时间和运行 ID 固定版本号，重跑沿用同一版本。渠道发布按同一并发队列串行运行，因为共用 CDN `sync-release.json`。
+
+#### 配置
+
+- 仅给本仓安装组织拥有的发版 App，授予仓库级 Contents、Pull requests 和 Checks 的 Read and write。Actions 变量 `RELEASE_APP_CLIENT_ID` 为 Client ID，`RELEASE_BOT_LOGIN` 为带 `[bot]` 的登录名，`RELEASE_APPROVERS` 为逗号分隔的 GitHub 登录名。
+- 使用仅允许 `main` 的 `release-automation` environment 存放 `RELEASE_APP_PRIVATE_KEY` 和团队授权的 `RELEASE_CODEX_API_KEY`。仓库变量 `RELEASE_CODEX_BASE_URL` 配对应的 Responses API 地址，`RELEASE_CODEX_MODEL` 配模型 ID。App 凭证仅供开 PR、请求审批和写入 Gate 检查，各步骤单独申请权限。
+- `RELEASE_AUTOMATION_ENABLED=true` 启用新入口。保持 `RELEASE_AUTOMATION_PUBLISH_ENABLED=false` 时，Stable 使用独立的 `release/stable-preview/` 分支。审批后只运行发布预演，预演 PR 请勿手动合并。Channel 同样执行 dry-run，不写 npm、GitHub Release 或 CDN。此阶段可继续使用原有手动发布入口。
+- 切换前完成一次真实 Agent 生成、审批、CI 和 dry-run 回归，覆盖名单外审批、`main` 前进以及同一次请求重跑。正式 Stable 自动合并前要求 `main` 的必需 CI 启用「Require branches to be up to date before merging」，它也作用于普通 PR。变更分支规则前先确认团队接受这一影响。
+- 验收后才设置 `RELEASE_AUTOMATION_PUBLISH_ENABLED=true`，由新入口接管两类发布，旧手动发布任务随即跳过。保留 npm Trusted Publisher 原有的 `publish.yml` 文件名。若正式发布失败，从对应 Publish 运行重跑，稳定版验证原合并 SHA，渠道版沿用原申请编号，避免重新点「发起发布」生成另一份申请。
+
 ### channel 发布
 
 1. 在 GitHub 触发 Publish workflow，mode 选 `channel`，channel 填 npm dist-tag 名：
