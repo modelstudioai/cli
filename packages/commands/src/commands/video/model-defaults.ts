@@ -84,6 +84,16 @@ export function isHappyWanPrimeModel(model: string): boolean {
   return /^happywan-prime(?:-[a-z0-9]+)?$/i.test(model);
 }
 
+/** Regional HappyWan IDs that must run on a fixed MaaS cloud region. */
+const HAPPYWAN_MODEL_REGIONS: Readonly<Record<string, string>> = {
+  "happywan-prime-us": "us-east-1",
+};
+
+/** Required `*.{region}.maas.aliyuncs.com` region for a HappyWan model, if any. */
+export function requiredHappyWanRegion(model: string): string | undefined {
+  return HAPPYWAN_MODEL_REGIONS[model.toLowerCase()];
+}
+
 export function resolveVideoModel(
   configuredModel: string | undefined,
   legacyFlags: string[],
@@ -148,6 +158,25 @@ export function happyWanClient(
         "zh-CN": `Token Plan 请使用 --model ${HAPPYWAN_VIDEO_MODEL}；Prime 型号请通过 --base-url 使用业务空间域名。`,
       }),
     );
+  }
+  const requiredRegion = requiredHappyWanRegion(options.model);
+  if (requiredRegion) {
+    const maasMatch = /^[^.]+\.([a-z0-9-]+)\.(?:pre-)?maas\.aliyuncs\.com$/i.exec(hostname);
+    const cloudRegion = maasMatch?.[1]?.toLowerCase();
+    // Only gate known workspace MaaS hosts; custom proxies stay user-owned.
+    if (cloudRegion && cloudRegion !== requiredRegion) {
+      throw new BailianError(
+        localize({
+          "en-US": `Model ${options.model} requires the ${requiredRegion} workspace endpoint.`,
+          "zh-CN": `模型 ${options.model} 需要 ${requiredRegion} 业务空间域名。`,
+        }),
+        ExitCode.USAGE,
+        localize({
+          "en-US": `Pass --base-url https://<workspace-id>.${requiredRegion}.maas.aliyuncs.com. BAILIAN_WORKSPACE_ID alone defaults to cn-beijing and cannot select this region.`,
+          "zh-CN": `请传入 --base-url https://<workspace-id>.${requiredRegion}.maas.aliyuncs.com。仅设置 BAILIAN_WORKSPACE_ID 时默认解析为 cn-beijing，无法选择该地域。`,
+        }),
+      );
+    }
   }
   return resolved;
 }

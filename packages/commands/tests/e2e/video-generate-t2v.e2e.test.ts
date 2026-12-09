@@ -435,6 +435,128 @@ test("HappyWan dry-run with a local image does not upload", async () => {
   expect(data.request?.input?.media?.[0]?.url).toBe(`<local-file:${image};pending-upload>`);
 });
 
+test("happywan-prime-us rejects BAILIAN_WORKSPACE_ID-only Beijing resolution", async () => {
+  const { stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "generate",
+      "--model",
+      "happywan-prime-us",
+      "--prompt",
+      "Synthetic fixture",
+      "--dry-run",
+      "--output",
+      "json",
+    ],
+    { ...EMPTY_MODEL_ENV, BAILIAN_WORKSPACE_ID: "ws_test", DASHSCOPE_API_KEY: "test-key" },
+  );
+  expect(exitCode).toBe(2);
+  expect(stderr).toMatch(/happywan-prime-us.*us-east-1/i);
+  expect(stderr).toMatch(/BAILIAN_WORKSPACE_ID.*cn-beijing|--base-url.*us-east-1/i);
+});
+
+test("happywan-prime-us accepts an explicit us-east-1 workspace base URL", async () => {
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "generate",
+      "--model",
+      "happywan-prime-us",
+      "--prompt",
+      "Synthetic fixture",
+      "--base-url",
+      "https://ws_test.us-east-1.maas.aliyuncs.com",
+      "--dry-run",
+      "--output",
+      "json",
+    ],
+    EMPTY_MODEL_ENV,
+  );
+  expect(exitCode, stderr).toBe(0);
+  expect(parseStdoutJson(stdout)).toMatchObject({
+    endpoint:
+      "https://ws_test.us-east-1.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
+    request: { model: "happywan-prime-us" },
+  });
+});
+
+test("us-east-1 dry-run rejects a local first-frame that cannot temporary-upload", async () => {
+  const image = join(isolatedDirectory, "us-east-local.png");
+  writeFileSync(image, "synthetic image");
+  const { stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "generate",
+      "--model",
+      "happywan-prime-us",
+      "--prompt",
+      "Synthetic fixture",
+      "--image",
+      image,
+      "--base-url",
+      "https://ws_test.us-east-1.maas.aliyuncs.com",
+      "--dry-run",
+      "--output",
+      "json",
+    ],
+    { ...EMPTY_MODEL_ENV, DASHSCOPE_API_KEY: "test-key" },
+  );
+  expect(exitCode).toBe(2);
+  expect(stderr).toMatch(/us-east-1|temporary upload/i);
+  expect(stderr).toMatch(/HTTPS media URL/i);
+});
+
+test("Token Plan dry-run still accepts a local image via Data URI", async () => {
+  const configDir = makeE2eOutputDir("video-t2v-token-plan-local-image");
+  const image = join(configDir, "plan-local.png");
+  writeFileSync(
+    join(configDir, "config.json"),
+    JSON.stringify({
+      "token-plan": {
+        api_key: "sk-sp-e2e-placeholder",
+        base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+      },
+    }),
+  );
+  writeFileSync(
+    image,
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  );
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "generate",
+      "--config",
+      "token-plan",
+      "--model",
+      "happywan",
+      "--prompt",
+      "Synthetic fixture",
+      "--image",
+      image,
+      "--dry-run",
+      "--output",
+      "json",
+    ],
+    {
+      ...EMPTY_MODEL_ENV,
+      BAILIAN_CONFIG_DIR: configDir,
+    },
+  );
+  expect(exitCode, stderr).toBe(0);
+  const data = parseStdoutJson<{
+    request?: { input?: { media?: Array<{ url?: string }> } };
+  }>(stdout);
+  expect(data.request?.input?.media?.[0]?.url).toBe("data:image/png;base64,<omitted>");
+});
+
 test.each([
   { command: "generate", baseUrl: undefined, flags: [], env: {}, language: "en-US" },
   {

@@ -19,7 +19,7 @@ import { downloadFile, formatBytes } from "bailian-cli-runtime";
 import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
 import { isVideoEditModel } from "./model-defaults.ts";
-import { previewMediaUrl } from "./specialized-shared.ts";
+import { previewMediaUrl, temporaryUploadPreviewOptions } from "./specialized-shared.ts";
 
 const DEFAULT_VIDEO_EDIT_MODEL = "happyhorse-1.0-video-edit";
 
@@ -241,9 +241,10 @@ export default defineCommand({
 
     // Dry-run must not upload local media.
     if (settings.dryRun) {
+      const temporaryUpload = temporaryUploadPreviewOptions(ctx.client);
       const body = buildEditBody(
-        previewMediaUrl(videoUrl),
-        refImages.map((imageUrl) => previewMediaUrl(imageUrl)),
+        previewMediaUrl(videoUrl, { temporaryUpload }),
+        refImages.map((imageUrl) => previewMediaUrl(imageUrl, { temporaryUpload })),
       );
       ctx.output.result({
         request: {

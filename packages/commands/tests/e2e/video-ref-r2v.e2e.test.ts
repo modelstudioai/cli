@@ -1,6 +1,7 @@
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import {
   cliTimeoutPrefix,
   e2eLabelFromMetaUrl,
@@ -13,6 +14,22 @@ import {
   runCommandInProcess,
 } from "./helpers.ts";
 import { VIDEO_ROUTES } from "./topic-routes.ts";
+
+const EMPTY_MODEL_ENV = {
+  DASHSCOPE_API_KEY: "",
+  DASHSCOPE_BASE_URL: "",
+  BAILIAN_WORKSPACE_ID: "",
+};
+
+let isolatedDirectory: string;
+
+beforeEach(() => {
+  isolatedDirectory = mkdtempSync(join(tmpdir(), "bl-video-ref-dry-run-"));
+});
+
+afterEach(() => {
+  rmSync(isolatedDirectory, { recursive: true, force: true });
+});
 
 /**
  * Video ref (r2v)：help / 分组不依赖密钥；参考生成需视频 E2E + DashScope。
@@ -471,3 +488,43 @@ test.each(["happywan", "happywan-prime-us"])(
     });
   },
 );
+
+test("Token Plan dry-run rejects a local ref-video that cannot temporary-upload", async () => {
+  const configDir = makeE2eOutputDir("video-r2v-token-plan-local-video");
+  const video = join(isolatedDirectory, "local-ref.mp4");
+  writeFileSync(video, "synthetic video");
+  writeFileSync(
+    join(configDir, "config.json"),
+    JSON.stringify({
+      "token-plan": {
+        api_key: "sk-sp-e2e-placeholder",
+        base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+      },
+    }),
+  );
+  const { stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "ref",
+      "--config",
+      "token-plan",
+      "--model",
+      "happywan",
+      "--prompt",
+      "Video 1 plays",
+      "--ref-video",
+      video,
+      "--dry-run",
+      "--output",
+      "json",
+    ],
+    {
+      ...EMPTY_MODEL_ENV,
+      BAILIAN_CONFIG_DIR: configDir,
+    },
+  );
+  expect(exitCode).toBe(2);
+  expect(stderr).toMatch(/Token Plan/i);
+  expect(stderr).toMatch(/HTTPS media URL/i);
+});

@@ -30,7 +30,7 @@ import {
   VIDEO_DURATION_DESCRIPTION,
   VIDEO_TASK_ENDPOINT_NOTE,
 } from "./model-defaults.ts";
-import { previewMediaUrl } from "./specialized-shared.ts";
+import { previewMediaUrl, temporaryUploadPreviewOptions } from "./specialized-shared.ts";
 
 export default defineCommand({
   description: {
@@ -299,9 +299,10 @@ export default defineCommand({
     // Dry-run must not upload; Token Plan images preview as redacted Data URIs.
     if (settings.dryRun) {
       const inlineLocalImageAsDataUri = client.usesTokenPlanEndpoint();
+      const temporaryUpload = temporaryUploadPreviewOptions(client);
       const media = await resolveMedia(
-        async (source) => previewMediaUrl(source, { inlineLocalImageAsDataUri }),
-        async (source) => previewMediaUrl(source),
+        async (source) => previewMediaUrl(source, { inlineLocalImageAsDataUri, temporaryUpload }),
+        async (source) => previewMediaUrl(source, { temporaryUpload }),
       );
       const body: DashScopeVideoRefRequest = {
         model,

@@ -4,6 +4,7 @@ import {
   REGIONS,
   resolveOutputDir,
   ASYNC_FLAG,
+  assertTemporaryUploadSupported,
   imageFileToDataUri,
   isDataUri,
   redactDataUri,
@@ -53,15 +54,37 @@ export function pendingUploadMarker(localPath: string): string {
   return `<local-file:${localPath};pending-upload>`;
 }
 
+/** Options for dry-run local media that would otherwise temporary-upload. */
+export type PreviewMediaOptions = {
+  /** Token Plan local images preview as Data URIs (real path skips temporary upload). */
+  inlineLocalImageAsDataUri?: boolean;
+  /** Offline temporary-upload gate matching a real uploadFile call. */
+  temporaryUpload?: { baseUrl: string; apiKey?: string };
+};
+
+/** Build temporary-upload preview options from the active client connection. */
+export function temporaryUploadPreviewOptions(
+  client: Client,
+): PreviewMediaOptions["temporaryUpload"] {
+  return {
+    baseUrl: client.baseUrl,
+    // Sentinel for rejectOfficialTokenPlanKey; avoid exportApiCredential (commands lint).
+    apiKey: client.usesTokenPlanConnection() ? "sk-sp-" : "",
+  };
+}
+
 /** Dry-run media preview without network I/O; redact Data URIs before local-file markers. */
-export function previewMediaUrl(
-  value: string,
-  options?: { inlineLocalImageAsDataUri?: boolean },
-): string {
+export function previewMediaUrl(value: string, options?: PreviewMediaOptions): string {
   if (isHttpUrl(value) || value.startsWith("oss://")) return value;
   if (isDataUri(value)) return redactDataUri(value);
   if (options?.inlineLocalImageAsDataUri) {
     return redactDataUri(imageFileToDataUri(value));
+  }
+  if (options?.temporaryUpload) {
+    assertTemporaryUploadSupported(
+      options.temporaryUpload.baseUrl,
+      options.temporaryUpload.apiKey ?? "",
+    );
   }
   return pendingUploadMarker(value);
 }
