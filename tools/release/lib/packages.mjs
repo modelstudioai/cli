@@ -12,13 +12,18 @@ export const PACKAGES = [
 ];
 
 export const KSCLI_PACKAGE = { key: "kscli", dir: "packages/kscli", name: "knowledge-studio-cli" };
+export const PCTX_PACKAGE = {
+  key: "pctx",
+  dir: "packages/bailian-context",
+  name: "bailian-context",
+};
 export const DSH_PACKAGES = [
   { key: "kb-dsh", dir: "packages/bailian-kb-dsh", name: "bailian-kb-dsh" },
   { key: "memo-dsh", dir: "packages/bailian-memo-dsh", name: "bailian-memo-dsh" },
 ];
 
-// All seven packages share one version and one release pipeline.
-export const ALL_PACKAGES = [...PACKAGES, KSCLI_PACKAGE, ...DSH_PACKAGES];
+// All eight packages share one version and one release pipeline.
+export const ALL_PACKAGES = [...PACKAGES, KSCLI_PACKAGE, PCTX_PACKAGE, ...DSH_PACKAGES];
 
 export function readJson(path) {
   return JSON.parse(readFileSync(path, "utf-8"));

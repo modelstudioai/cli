@@ -314,13 +314,19 @@ export async function ensureDaemonRunning(options: {
   if (existing) return existing;
 
   const parsed = new URL(options.url);
+  const isStandalone =
+    process.env["BAILIAN_COMPILED"] === "1" ||
+    !options.entryScript ||
+    options.entryScript.includes("$bunfs");
   const res = await startBackgroundDaemon({
     home: options.home,
     host: parsed.hostname || "127.0.0.1",
     port: Number(parsed.port || "4321"),
     spawnCommand: {
       cmd: process.execPath,
-      args: [options.entryScript, "serve", "--foreground", "--home", options.home],
+      args: isStandalone
+        ? ["serve", "--foreground", "--home", options.home]
+        : [options.entryScript, "serve", "--foreground", "--home", options.home],
     },
     timeoutMs: options.timeoutMs,
   }).catch(() => undefined);

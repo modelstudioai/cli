@@ -1,9 +1,32 @@
 {
   "name": "bailian-context",
-  "version": "0.1.0",
-  "private": true,
+  "version": "2.18.2",
   "description": "Local-First Personal Agent Context engine (CLI: pctx) with Bailian Memory/RAG sync and pluggable external source adapters.",
+  "keywords": [
+    "agent",
+    "ai",
+    "alibaba-cloud",
+    "aliyun",
+    "bailian",
+    "cli",
+    "context",
+    "dashscope",
+    "mcp",
+    "memory",
+    "model-studio",
+    "rag"
+  ],
+  "homepage": "https://github.com/modelstudioai/cli/tree/main/packages/bailian-context",
+  "bugs": {
+    "url": "https://github.com/modelstudioai/cli/issues"
+  },
   "license": "Apache-2.0",
+  "author": "Aliyun Model Studio",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/modelstudioai/cli.git",
+    "directory": "packages/bailian-context"
+  },
   "bin": {
     "pctx": "dist/pctx.mjs"
   },
@@ -11,12 +34,17 @@
     "dist"
   ],
   "type": "module",
+  "types": "./dist/index.d.mts",
   "exports": {
     ".": {
       "types": "./dist/index.d.mts",
       "default": "./dist/index.mjs"
     },
     "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
     "build": "vp pack",
@@ -26,7 +54,6 @@
   },
   "dependencies": {
     "bailian-cli-core": "workspace:*",
-    "chalk": "catalog:",
     "yaml": "catalog:",
     "zod": "^4.4.3"
   },

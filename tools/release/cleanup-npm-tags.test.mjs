@@ -6,11 +6,12 @@ const onlyCli = {
   CLEANUP_RUNTIME: "false",
   CLEANUP_COMMANDS: "false",
   CLEANUP_KSCLI: "false",
+  CLEANUP_PCTX: "false",
   CLEANUP_DSH: "false",
 };
 
 describe("npm tag cleanup", () => {
-  test("defaults to previewing all six packages and accepts mixed tag separators", () => {
+  test("defaults to previewing all seven packages and accepts mixed tag separators", () => {
     expect(parseCleanupInputs({ CLEANUP_TAGS: "skill, harness\nknowledge skill" })).toEqual({
       packages: [
         "bailian-cli",
@@ -18,6 +19,7 @@ describe("npm tag cleanup", () => {
         "bailian-cli-runtime",
         "bailian-cli-commands",
         "knowledge-studio-cli",
+        "bailian-context",
         "bailian-kb-dsh",
       ],
       tags: ["skill", "harness", "knowledge"],

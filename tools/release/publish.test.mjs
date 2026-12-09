@@ -60,6 +60,7 @@ function setup() {
     "commands",
     "cli",
     "kscli",
+    "bailian-context",
     "bailian-kb-dsh",
     "bailian-memo-dsh",
   ]) {
@@ -88,7 +89,7 @@ function setup() {
 }
 
 test.each(["stable", "channel"])(
-  "%s includes all seven packages with one version and publishes binaries first",
+  "%s includes all eight packages with one version and publishes binaries first",
   (mode) => {
     const fixture = setup();
     const result = fixture.run(
@@ -105,6 +106,7 @@ test.each(["stable", "channel"])(
         "NPM_PUBLISH bailian-cli-commands",
         "NPM_PUBLISH bailian-cli",
         "NPM_PUBLISH knowledge-studio-cli",
+        "NPM_PUBLISH bailian-context",
         "NPM_PUBLISH bailian-kb-dsh",
         "NPM_PUBLISH bailian-memo-dsh",
       ].map((line) => `${line} ${version}`),
@@ -128,7 +130,7 @@ test("a plugin version mismatch fails before any release writes", () => {
   expect(result.stdout).not.toMatch(/BINARY|NPM_PUBLISH|CREATE_TAG|PUSH_TAG/);
 });
 
-test("binary failure prevents npm publication and restores all seven channel versions", () => {
+test("binary failure prevents npm publication and restores all eight channel versions", () => {
   const fixture = setup();
   const result = fixture.run("publish-channel.mjs", ["--channel", "mcp"], {
     TEST_BINARY_FAIL: "yes",
@@ -142,6 +144,7 @@ test("binary failure prevents npm publication and restores all seven channel ver
     "commands",
     "cli",
     "kscli",
+    "bailian-context",
     "bailian-kb-dsh",
     "bailian-memo-dsh",
   ]) {

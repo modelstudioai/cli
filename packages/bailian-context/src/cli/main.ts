@@ -166,7 +166,21 @@ function writeOut(data: unknown, asJson: boolean, humanText: string): void {
   }
 }
 
+function isCompiledStandaloneBinary(): boolean {
+  return (
+    process.env["BAILIAN_COMPILED"] === "1" ||
+    import.meta.url.includes("/$bunfs/") ||
+    import.meta.url.includes("\\$bunfs\\")
+  );
+}
+
 function buildSelfSpawnCommand(cliArgs: string[]): { cmd: string; args: string[] } {
+  if (isCompiledStandaloneBinary()) {
+    return {
+      cmd: process.execPath,
+      args: [...cliArgs],
+    };
+  }
   const selfScript = fileURLToPath(import.meta.url);
   if (selfScript.endsWith(".ts")) {
     const tsxLoader = import.meta.resolve("tsx");
@@ -1450,11 +1464,13 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
 }
 
 const isMain =
-  typeof process !== "undefined" &&
-  process.argv[1] &&
-  (process.argv[1].endsWith("main.ts") ||
-    process.argv[1].endsWith("pctx.mjs") ||
-    process.argv[1].endsWith("pctx"));
+  isCompiledStandaloneBinary() ||
+  (typeof process !== "undefined" &&
+    Boolean(process.argv[1]) &&
+    (process.argv[1]!.endsWith("main.ts") ||
+      process.argv[1]!.endsWith("pctx.mjs") ||
+      process.argv[1]!.endsWith("pctx") ||
+      process.argv[1]!.endsWith("pctx.exe")));
 
 if (isMain) {
   runCli(process.argv.slice(2))

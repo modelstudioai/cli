@@ -24,6 +24,10 @@ on:
         description: "knowledge-studio-cli"
         type: boolean
         default: true
+      bailian_context:
+        description: "bailian-context"
+        type: boolean
+        default: true
       bailian_kb_dsh:
         description: "bailian-kb-dsh"
         type: boolean
@@ -67,6 +71,7 @@ jobs:
           CLEANUP_RUNTIME: ${{ inputs.bailian_cli_runtime }}
           CLEANUP_COMMANDS: ${{ inputs.bailian_cli_commands }}
           CLEANUP_KSCLI: ${{ inputs.knowledge_studio_cli }}
+          CLEANUP_PCTX: ${{ inputs.bailian_context }}
           CLEANUP_DSH: ${{ inputs.bailian_kb_dsh }}
           CLEANUP_TAGS: ${{ inputs.tags }}
           CLEANUP_DRY_RUN: ${{ inputs.dry_run }}

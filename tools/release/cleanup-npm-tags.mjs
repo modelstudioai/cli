@@ -10,6 +10,7 @@ const PACKAGE_INPUTS = [
   ["CLEANUP_RUNTIME", "bailian-cli-runtime"],
   ["CLEANUP_COMMANDS", "bailian-cli-commands"],
   ["CLEANUP_KSCLI", "knowledge-studio-cli"],
+  ["CLEANUP_PCTX", "bailian-context"],
   ["CLEANUP_DSH", "bailian-kb-dsh"],
 ];
 

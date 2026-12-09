@@ -4,7 +4,7 @@ import { fileURLToPath } from "url";
 import { packAndScan } from "./lib/pack-scan.mjs";
 import { run } from "./lib/proc.mjs";
 import { assertReadmeSync, loadAndValidatePackages } from "./lib/validate.mjs";
-import { ALL_PACKAGES, KSCLI_PACKAGE, DSH_PACKAGES } from "./lib/packages.mjs";
+import { ALL_PACKAGES, KSCLI_PACKAGE, PCTX_PACKAGE, DSH_PACKAGES } from "./lib/packages.mjs";
 
 function log(msg = "") {
   process.stdout.write(`${msg}\n`);
@@ -84,7 +84,7 @@ export async function runCheck(options = {}) {
   step("build bailian-cli");
   run("pnpm", ["--filter", "bailian-cli", "run", "build"]);
 
-  for (const pkg of [KSCLI_PACKAGE, ...DSH_PACKAGES]) {
+  for (const pkg of [KSCLI_PACKAGE, PCTX_PACKAGE, ...DSH_PACKAGES]) {
     step(`build ${pkg.name}`);
     run("pnpm", ["--filter", pkg.name, "run", "build"]);
   }
