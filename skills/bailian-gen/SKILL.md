@@ -1,7 +1,7 @@
 ---
 name: bailian-gen
 metadata:
-  version: "2.20.0"
+  version: "2.21.0"
   requires:
     bins: ["bl"]
 description: >-
@@ -43,11 +43,11 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-g
 | Image edit / multi-image merge              | `bl image edit` (repeat `--image`)                     | `qwen-image-3.0`                                                                                                                                                                                     |
 | Image text translation (layout-preserving)  | `bl image translate`                                   | Default `qwen-mt-image` (async); optional `qwen-mt-image-2.0`. Not image edit.                                                                                                                       |
 | File multimodal translation                 | `bl omni translate`                                    | `qwen-mt-uni` (async file→file). Keep `bl omni --message` for multimodal chat.                                                                                                                       |
-| Text-to-video / image-to-video              | `bl video generate`                                    | `wan3.0-video`                                                                                                                                                                                       |
-| Video edit (happyhorse)                     | `bl video edit`                                        | `happyhorse-1.0-video-edit` — prompt-based edit; preset comic/ink restyle → `bl video style`                                                                                                         |
+| Text-to-video / image-to-video              | `bl video generate`                                    | `happywan`                                                                                                                                                                                           |
+| Video edit                                  | `bl video edit`                                        | `happyhorse-1.0-video-edit` (also `wan2.7-videoedit`); preset comic/ink restyle → `bl video style`                                                                                                   |
 | Talking-head / lip sync                     | `bl video retalk`                                      | Fixed `videoretalk` (no `--model`; Beijing only)                                                                                                                                                     |
 | Video style transform                       | `bl video style`                                       | Fixed `video-style-transform` (Beijing; public URL only in v1; 8 preset styles)                                                                                                                      |
-| Reference-to-video + voice                  | `bl video ref`                                         | `wan3.0-video`                                                                                                                                                                                       |
+| Reference-to-video + voice                  | `bl video ref`                                         | `happywan`                                                                                                                                                                                           |
 | Speech synthesis (TTS / voiceover)          | `bl speech synthesize`                                 | API Key: `qwen-audio-3.1-tts-flash`; Token Plan: `qwen-audio-3.0-tts-plus` only (3.1 not supported)                                                                                                  |
 | Voice clone / manage                        | `bl speech voice clone/list/get/update/delete/preview` | CosyVoice/Qwen-Audio: `voice-enrollment` → `speech synthesize --model`. Omni (non-realtime flash/plus only): `qwen-voice-enrollment` create/list/delete → `omni --model <same-target-model> --voice` |
 | Voice design from text                      | `bl speech voice design`                               | `voice-enrollment` → preview saved locally; formal listen via `speech synthesize` (not for Omni targets)                                                                                             |
@@ -56,6 +56,16 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-g
 | Image describe                              | `bl vision describe`                                   | `qwen3-vl-plus`；宿主能做且未点名 → host-first                                                                                                                                                       |
 | Structured OCR from an image                | `bl vision describe --ocr-task`                        | `qwen-vl-ocr`（仅任务模式默认）；七个内置任务走原生接口，返回形状与 Chat 不同；高精/抽取建议 `qwen-vl-ocr-2025-11-20` 或 `qwen3.5-ocr`                                                               |
 | Video / A-V understand                      | `bl vision describe --video` 或 `bl omni`              | 视频理解默认走百炼；`omni` 默认 `qwen3.8-omni-flash`，省略 `--model` 且无 `--text-only` 时自动切换 `qwen3.5-omni-plus`                                                                               |
+
+HappyWan endpoint by channel:
+
+- **Ordinary API Key**: use a workspace Maas `--base-url` in the key's region (or unset base URL + Beijing `BAILIAN_WORKSPACE_ID`). The CLI rejects old shared DashScope hosts before upload/submit. To keep the old host, pass `--model wan3.0-video`.
+- **Token Plan**: keep the Token Plan base URL. Omitting `--model`: if Token Plan Profile video defaults are set (usual login preset), stay on happyhorse (`*-t2v` / `*-i2v` / `*-r2v`); if only the Token Plan endpoint is configured and those defaults are unset, the CLI falls back to `wan3.0-video`. Pass `--model happywan` for standard HappyWan on that same endpoint. Do **not** switch Token Plan users onto a workspace `--base-url` just to call standard HappyWan. HappyWan Prime still needs a workspace endpoint.
+- **Async follow-up**: for HappyWan or Prime `--async`, pass returned `base_url` / `config` as `--base-url` / `--config` to `bl video task get` or `bl video download`, with the same API key overrides as submission.
+
+See the [HappyWan video API reference](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference) for regional endpoints.
+
+**CLI 暂未覆盖** (model API may support these; do not claim CLI coverage): pure audio-only reference, generation without a prompt, disabling the audio track, MOV output, and returning the last frame as a separate asset.
 
 `bl video edit` vs `bl video style`: edit uses happyhorse for prompt-based style/object edits; style applies one of 8 preset comic/ink transforms (`video-style-transform`). `bl video retalk` is audio-driven lip-sync (videoretalk). Style outputs are silent MP4. Retalk and style are Beijing-only and do not expose `--model`.
 

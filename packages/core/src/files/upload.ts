@@ -61,6 +61,14 @@ function resolveUploadBaseUrl(baseUrl: string, apiKey: string): string {
   return normalizedBaseUrl;
 }
 
+/**
+ * Offline check for temporary OSS upload support (dry-run / preflight).
+ * Throws the same USAGE error a real upload would before contacting the network.
+ */
+export function assertTemporaryUploadSupported(baseUrl: string, apiKey = ""): void {
+  resolveUploadBaseUrl(baseUrl, apiKey);
+}
+
 interface UploadPolicy {
   upload_host: string;
   upload_dir: string;

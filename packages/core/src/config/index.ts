@@ -29,6 +29,7 @@ export {
   buildSettings,
   buildOutputSettings,
   resolveRecoveryConfigName,
+  resolveWorkspaceId,
   selectApiKeyResolutionSources,
   type ApiKeyResolutionSourceSelection,
   type ResolutionSources,

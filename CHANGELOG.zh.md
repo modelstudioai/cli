@@ -6,6 +6,17 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.21.0] - 2026-12-09
+
+### 变更
+
+- **视频默认模型（BREAKING）**。`bl video generate` 和 `bl video ref` 的文生视频、按帧生视频和参考生视频默认使用 HappyWan（`happywan`）。旧版 DashScope 公共域名不支持 HappyWan，CLI 会在上传或提交前报用法错误。请用 `--base-url` 指定与 API Key 地域一致的新业务空间域名。北京地域未配置 base URL 时可设置 `BAILIAN_WORKSPACE_ID`。使用 HappyWan 或 Prime 执行 `--async` 时，CLI 会随任务 ID 返回 `base_url` 和 `config`，查询或下载时将它们分别传给 `--base-url` 和 `--config`。旧脚本可通过 `--model wan3.0-video` 或在 Profile 中指定该模型继续使用万相 3.0。Token Plan 沿用原选模规则，未指定模型且使用万相专属参数时仍选万相 3.0。省略 `--duration` 时使用模型 API 默认值（HappyWan 为智能时长），不再固定 5 秒；HappyWan 的 `--duration` 必须是整数 `-1` 或 `2–45`。
+
+### 修复
+
+- **视频配置**。`--last-frame` 使用 Profile 的图生视频默认模型。`--duration` 帮助提示省略时由模型 API 决定默认值。配置页用占位文字显示默认值，保存时保留未设置字段的空值。
+- **视频 dry-run / 配对 / 编辑入口**。`video generate` / `ref` / `edit` 的 `--dry-run` 不再上传本地素材；Data URI 会脱敏，Token Plan 本地图片预览为脱敏 Data URI（与真实内联发送一致）。多余的 `--image-voice` / `--video-voice` 会报用法错误而不再静默丢弃。`video edit` 接受 `happyhorse-1.0-video-edit` 与 `wan2.7-videoedit`，并拒绝 HappyWan 等生成类模型。Token Plan 允许显式 `--model happywan`，仍拒绝 HappyWan Prime 与旧版 DashScope 公共域名。`happywan-prime-us` 等地区型号复用 HappyWan 的时长校验与 `reference_audio` 组装。旧模型仍会省略 `--duration 0`，不会发送 `duration: 0`。
+
 ## [2.20.0] - 2026-12-08
 
 ### 新增

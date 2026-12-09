@@ -40,10 +40,22 @@ import {
   type Localize,
 } from "../shared/aigc-mcp.ts";
 
+import {
+  HAPPYWAN_ENDPOINT_NOTE,
+  happyWanClient,
+  happyWanDurationError,
+  isHappyWanVideoModel,
+  resolveVideoModel,
+  videoAsyncResult,
+  VIDEO_DURATION_DESCRIPTION,
+  VIDEO_TASK_ENDPOINT_NOTE,
+} from "./model-defaults.ts";
+import { previewMediaUrl, temporaryUploadPreviewOptions } from "./specialized-shared.ts";
+
 export default defineCommand({
   description: {
-    "en-US": "Generate a video from text or image (wan3.0-video / wan2.6-t2v / happyhorse-1.1-i2v)",
-    "zh-CN": "根据文本或图片生成视频（wan3.0-video / wan2.6-t2v / happyhorse-1.1-i2v）",
+    "en-US": "Generate a video from text or image (happywan / wan3.0-video / happyhorse-1.1-i2v)",
+    "zh-CN": "根据文本或图片生成视频（happywan / wan3.0-video / happyhorse-1.1-i2v）",
   },
   auth: "apiKey",
   usageArgs: "--prompt <text> [--image <url>] [flags]",
@@ -52,8 +64,8 @@ export default defineCommand({
       type: "string",
       valueHint: "<model>",
       description: {
-        "en-US": "Model ID (default: wan3.0-video)",
-        "zh-CN": "模型 ID（默认：wan3.0-video）",
+        "en-US": "Model ID (built-in default: happywan)",
+        "zh-CN": "模型 ID（内置默认：happywan）",
       },
     },
     prompt: {
@@ -74,8 +86,9 @@ export default defineCommand({
       type: "string",
       valueHint: "<url>",
       description: {
-        "en-US": "Last frame image URL (with --image, enables kf2v first+last frame mode)",
-        "zh-CN": "尾帧图片 URL（与 --image 配合，启用 kf2v 首尾帧模式）",
+        "en-US":
+          "Last frame image URL (alone with HappyWan, or with --image for first+last frame mode)",
+        "zh-CN": "尾帧图片 URL（HappyWan 支持单独提供，也可与 --image 搭配使用首尾帧模式）",
       },
     },
     negativePrompt: {
@@ -105,10 +118,7 @@ export default defineCommand({
     duration: {
       type: "number",
       valueHint: "<seconds>",
-      description: {
-        "en-US": "Video duration in seconds (default: 5)",
-        "zh-CN": "视频时长，单位为秒（默认：5）",
-      },
+      description: VIDEO_DURATION_DESCRIPTION,
     },
     promptExtend: {
       type: "boolean",
@@ -193,9 +203,23 @@ export default defineCommand({
         '模型 "auto"（通过 --model auto 或将配置默认模型设为 "auto"）改走百炼官方 MCP，参数面更小；MCP 不支持的参数会直接报用法错误，而不回退 REST。',
     },
     {
+      "en-US":
+        "Without a model override, --file, --negative-prompt, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.",
+      "zh-CN":
+        "未指定模型时，--file、--negative-prompt、--prompt-extend 和 --seed 沿用 wan3.0-video。Token Plan 默认值保持不变。",
+    },
+    {
+      "en-US":
+        "Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45.",
+      "zh-CN":
+        "省略 --duration 时使用模型 API 默认值（HappyWan 为智能时长），不再固定为 5 秒。HappyWan 的 --duration 必须是整数：-1 或 2–45。",
+    },
+    {
       "en-US": "Prime mode requires an explicit model.",
       "zh-CN": "Prime 模式必须显式指定模型。",
     },
+    HAPPYWAN_ENDPOINT_NOTE,
+    VIDEO_TASK_ENDPOINT_NOTE,
     {
       "en-US":
         "Prime endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise workspace is resolved from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.",
@@ -209,7 +233,10 @@ export default defineCommand({
     const prompt = flags.prompt;
 
     const resolvedModel =
-      flags.model || (flags.image ? settings.defaultImageToVideoModel : settings.defaultVideoModel);
+      flags.model ||
+      (flags.image || flags.lastFrame
+        ? settings.defaultImageToVideoModel
+        : settings.defaultVideoModel);
 
     // auto model → official AIGC MCP (VideoGenerate); specific models keep the REST path.
     if (isAutoModel(resolvedModel)) {
@@ -282,134 +309,179 @@ export default defineCommand({
       return;
     }
 
-    const model = resolvedModel || "wan3.0-video";
+    const model = resolveVideoModel(
+      resolvedModel,
+      [
+        ...(flags.file ? ["--file"] : []),
+        ...(flags.negativePrompt ? ["--negative-prompt"] : []),
+        ...(flags.promptExtend != null ? ["--prompt-extend"] : []),
+        ...(flags.seed != null ? ["--seed"] : []),
+      ],
+      ctx.client.usesTokenPlanEndpoint(),
+      ctx.localize,
+    );
+    const happyWan = isHappyWanVideoModel(model);
+    if (happyWan) {
+      const durationError = happyWanDurationError(flags.duration);
+      if (durationError) {
+        throw new BailianError(ctx.localize(durationError), ExitCode.USAGE);
+      }
+    }
 
     const imageUrl = flags.image;
-    const lastFrameUrl = flags.lastFrame as string | undefined;
-    const fileUrl = flags.file as string | undefined;
+    const lastFrameUrl = flags.lastFrame;
+    const fileUrl = flags.file;
 
     if (fileUrl && (imageUrl || lastFrameUrl)) {
       throw new BailianError(
-        "--file is mutually exclusive with --image/--last-frame.",
+        ctx.localize({
+          "en-US": "--file is mutually exclusive with --image/--last-frame.",
+          "zh-CN": "--file 不能与 --image 或 --last-frame 一起使用。",
+        }),
+        ExitCode.USAGE,
+      );
+    }
+    if (lastFrameUrl && !imageUrl && !happyWan) {
+      throw new BailianError(
+        ctx.localize({
+          "en-US": "Using --last-frame without --image requires HappyWan.",
+          "zh-CN":
+            "当前模型使用 --last-frame 时需要同时提供 --image。HappyWan 支持单独使用 --last-frame。",
+        }),
         ExitCode.USAGE,
       );
     }
 
-    const uploadOptions = flags.prime
-      ? { defaultBaseUrl: () => resolvePrimeEndpoint(ctx, "") }
-      : undefined;
+    const workspaceId = flags.workspaceId || ctx.client.modelWorkspaceId;
+    const client = happyWan
+      ? happyWanClient(ctx.client, ctx.localize, { model, workspaceId })
+      : flags.prime
+        ? ctx.client.withDefaultBaseUrl(() =>
+            resolvePrimeEndpoint({ ...ctx, settings: { workspaceId } }, ""),
+          )
+        : ctx.client;
 
-    // Auto-upload local image file for i2v
-    let resolvedImageUrl: string | undefined;
-    if (imageUrl) {
-      resolvedImageUrl = await ctx.client.resolveImageInput(imageUrl, model, uploadOptions);
-    }
-    let resolvedLastFrameUrl: string | undefined;
-    if (lastFrameUrl) {
-      resolvedLastFrameUrl = await ctx.client.resolveImageInput(lastFrameUrl, model, uploadOptions);
-    }
-
-    // kf2v mode: both --image and --last-frame provided.
-    const isKf2v = Boolean(resolvedImageUrl && resolvedLastFrameUrl);
-    // 万相 3.x（All-in-One）首尾帧走 media[]；旧 kf2v 仍走 image2video 平铺字段。
-    // 与 video/ref.ts 的 useReferenceAudio 保持同一判定：忽略大小写、覆盖 wan3.x 系列。
+    // Wan 3.x and HappyWan use media[] for keyframes; legacy kf2v uses flat fields.
     const isWan30 = /^wan3\./i.test(model);
+    const usesMediaKeyframes = isWan30 || happyWan;
 
     if (fileUrl && !isWan30) {
       throw new BailianError("--file is only supported by wan3.0-video.", ExitCode.USAGE);
     }
 
-    let resolvedFileUrl: string | undefined;
-    if (fileUrl) {
-      resolvedFileUrl = await ctx.client.uploadFile(fileUrl, model, uploadOptions);
-    }
-
     const watermark = resolveWatermark(flags.watermark, settings.watermark);
     const promptExtend = resolveBooleanFlag(flags.promptExtend, undefined, "prompt-extend");
+    const includesEndpoint = happyWan || flags.prime;
 
-    const requestPath = isKf2v && !isWan30 ? image2videoPath() : videoGeneratePath();
-    const submitPath = flags.prime ? resolvePrimeEndpoint(ctx, requestPath) : requestPath;
+    function buildGenerateBody(
+      resolvedImageUrl: string | undefined,
+      resolvedLastFrameUrl: string | undefined,
+      resolvedFileUrl: string | undefined,
+    ): { requestPath: string; body: DashScopeVideoRequest } {
+      const isKf2v = Boolean(resolvedImageUrl && resolvedLastFrameUrl);
+      const requestPath = isKf2v && !usesMediaKeyframes ? image2videoPath() : videoGeneratePath();
+      const body: DashScopeVideoRequest = {
+        model,
+        input: {
+          prompt: prompt,
+          negative_prompt: flags.negativePrompt || undefined,
+          // wan3.0 kf2v: media[first_frame, last_frame] via video-generation endpoint.
+          // legacy kf2v: first_frame_url/last_frame_url via image2video endpoint.
+          // wan2.1~2.6 i2v: flat img_url via video-generation endpoint.
+          // wan2.7+ / happyhorse i2v: media[] via video-generation endpoint.
+          ...(resolvedFileUrl
+            ? { media: [{ type: "file" as const, url: resolvedFileUrl }] }
+            : isKf2v
+              ? usesMediaKeyframes
+                ? {
+                    media: [
+                      { type: "first_frame" as const, url: resolvedImageUrl! },
+                      { type: "last_frame" as const, url: resolvedLastFrameUrl! },
+                    ],
+                  }
+                : { first_frame_url: resolvedImageUrl, last_frame_url: resolvedLastFrameUrl }
+              : resolvedImageUrl
+                ? /wan[x]?2\.[1-6]/i.test(model)
+                  ? { img_url: resolvedImageUrl }
+                  : { media: [{ type: "first_frame" as const, url: resolvedImageUrl }] }
+                : happyWan && resolvedLastFrameUrl
+                  ? { media: [{ type: "last_frame" as const, url: resolvedLastFrameUrl }] }
+                  : {}),
+        },
+        parameters: {
+          ...(happyWan ? { reference_task_type: "auto" as const } : {}),
+          resolution: flags.resolution || undefined,
+          ratio: flags.ratio || undefined,
+          // HappyWan validates duration; legacy models keep omitting falsy 0.
+          duration: happyWan ? flags.duration : flags.duration || undefined,
+          prompt_extend: promptExtend,
+          watermark,
+          seed: flags.seed,
+        },
+      };
+      return { requestPath, body };
+    }
 
-    const body: DashScopeVideoRequest = {
-      model,
-      input: {
-        prompt: prompt,
-        negative_prompt: flags.negativePrompt || undefined,
-        // wan3.0 kf2v: media[first_frame, last_frame] via video-generation endpoint.
-        // legacy kf2v: first_frame_url/last_frame_url via image2video endpoint.
-        // wan2.1~2.6 i2v: flat img_url via video-generation endpoint.
-        // wan2.7+ / happyhorse i2v: media[] via video-generation endpoint.
-        ...(resolvedFileUrl
-          ? { media: [{ type: "file" as const, url: resolvedFileUrl }] }
-          : isKf2v
-            ? isWan30
-              ? {
-                  media: [
-                    { type: "first_frame" as const, url: resolvedImageUrl! },
-                    { type: "last_frame" as const, url: resolvedLastFrameUrl! },
-                  ],
-                }
-              : { first_frame_url: resolvedImageUrl, last_frame_url: resolvedLastFrameUrl }
-            : resolvedImageUrl
-              ? /wan[x]?2\.[1-6]/i.test(model)
-                ? { img_url: resolvedImageUrl }
-                : { media: [{ type: "first_frame" as const, url: resolvedImageUrl }] }
-              : {}),
-      },
-      parameters: {
-        resolution: flags.resolution || undefined,
-        ratio: flags.ratio || undefined,
-        duration: flags.duration || undefined,
-        prompt_extend: promptExtend,
-        watermark,
-        seed: flags.seed,
-      },
-    };
-
+    // Dry-run must not upload; Token Plan images preview as redacted Data URIs.
     if (settings.dryRun) {
-      let previewBody = body;
-      if (resolvedFileUrl) {
-        previewBody = {
-          ...body,
-          input: {
-            ...body.input,
-            media: [{ type: "file" as const, url: redactDataUri(resolvedFileUrl) }],
-          },
-        };
-      } else if (isKf2v) {
-        const redactedFirst = redactDataUri(resolvedImageUrl ?? "");
-        const redactedLast = redactDataUri(resolvedLastFrameUrl ?? "");
-        previewBody = {
-          ...body,
-          input: {
-            ...body.input,
-            ...(isWan30
-              ? {
-                  media: [
-                    { type: "first_frame" as const, url: redactedFirst },
-                    { type: "last_frame" as const, url: redactedLast },
-                  ],
-                }
-              : { first_frame_url: redactedFirst, last_frame_url: redactedLast }),
-          },
-        };
-      } else if (resolvedImageUrl) {
-        const redactedUrl = redactDataUri(resolvedImageUrl);
-        previewBody = {
-          ...body,
-          input: {
-            ...body.input,
-            ...(/wan[x]?2\.[1-6]/i.test(model)
-              ? { img_url: redactedUrl }
-              : { media: [{ type: "first_frame" as const, url: redactedUrl }] }),
-          },
-        };
-      }
+      const inlineLocalImageAsDataUri = client.usesTokenPlanEndpoint();
+      const temporaryUpload = temporaryUploadPreviewOptions(client);
+      const { requestPath, body } = buildGenerateBody(
+        imageUrl
+          ? previewMediaUrl(imageUrl, { inlineLocalImageAsDataUri, temporaryUpload })
+          : undefined,
+        lastFrameUrl
+          ? previewMediaUrl(lastFrameUrl, { inlineLocalImageAsDataUri, temporaryUpload })
+          : undefined,
+        fileUrl ? previewMediaUrl(fileUrl, { temporaryUpload }) : undefined,
+      );
+      const previewBody: DashScopeVideoRequest = {
+        ...body,
+        input: {
+          ...body.input,
+          ...(body.input.media
+            ? {
+                media: body.input.media.map((item) => ({
+                  ...item,
+                  url: redactDataUri(item.url),
+                })),
+              }
+            : {}),
+          ...(body.input.img_url ? { img_url: redactDataUri(body.input.img_url) } : {}),
+          ...(body.input.first_frame_url
+            ? { first_frame_url: redactDataUri(body.input.first_frame_url) }
+            : {}),
+          ...(body.input.last_frame_url
+            ? { last_frame_url: redactDataUri(body.input.last_frame_url) }
+            : {}),
+        },
+      };
       ctx.output.result(
-        flags.prime ? { endpoint: submitPath, request: previewBody } : { request: previewBody },
+        includesEndpoint
+          ? { endpoint: client.url(requestPath), request: previewBody }
+          : { request: previewBody },
       );
       return;
     }
+
+    let resolvedImageUrl: string | undefined;
+    if (imageUrl) {
+      resolvedImageUrl = await client.resolveImageInput(imageUrl, model);
+    }
+    let resolvedLastFrameUrl: string | undefined;
+    if (lastFrameUrl) {
+      resolvedLastFrameUrl = await client.resolveImageInput(lastFrameUrl, model);
+    }
+    let resolvedFileUrl: string | undefined;
+    if (fileUrl) {
+      resolvedFileUrl = await client.uploadFile(fileUrl, model);
+    }
+
+    const { requestPath, body } = buildGenerateBody(
+      resolvedImageUrl,
+      resolvedLastFrameUrl,
+      resolvedFileUrl,
+    );
 
     // Submit async task(s) — supports --concurrent for parallel generation
     const concurrent = getConcurrency(flags);
@@ -418,8 +490,8 @@ export default defineCommand({
       concurrent,
       ctx.output,
       () =>
-        ctx.client.requestJson<DashScopeAsyncResponse>({
-          path: submitPath,
+        client.requestJson<DashScopeAsyncResponse>({
+          path: requestPath,
           method: "POST",
           body,
           async: true,
@@ -433,7 +505,7 @@ export default defineCommand({
 
     // --async: return task ID(s) immediately
     if (flags.async) {
-      ctx.output.result(taskIds.length === 1 ? { task_id: taskIds[0] } : { task_ids: taskIds });
+      ctx.output.result(videoAsyncResult(taskIds, includesEndpoint ? client : undefined));
       return;
     }
 
@@ -441,12 +513,9 @@ export default defineCommand({
     const pollInterval = flags.pollInterval ?? 5;
 
     const pollPromises = taskIds.map((taskId) => {
-      const pollUrl = flags.prime
-        ? resolvePrimeEndpoint(ctx, taskPath(taskId))
-        : ctx.client.url(taskPath(taskId));
-      return poll<DashScopeTaskResponse>(ctx.client, {
+      return poll<DashScopeTaskResponse>(client, {
         output: ctx.output,
-        url: pollUrl,
+        url: client.url(taskPath(taskId)),
         intervalSec: pollInterval,
         timeoutSec: settings.timeout,
         isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",

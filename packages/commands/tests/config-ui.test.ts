@@ -83,6 +83,8 @@ test("GET / follows the launch Profile language", async () => {
     expect(() => new Script(inlineScript ?? "")).not.toThrow();
     expect(chinese.text).toContain("'Content-Type': 'application/json'");
     expect(chinese.text).not.toContain("Content-类型");
+    expect(inlineScript).toContain("textInput.value = strVal;");
+    expect(inlineScript).toContain("textInput.placeholder = FIELD_DEFAULTS[key]");
 
     await writeConfigFile({ language: "en-US" });
     const english = await httpJson(port, "GET", `/?token=${TOKEN}`);
@@ -204,7 +206,14 @@ test("GET /api/config 返回全部 profile、明文密钥与持久化激活项",
     expect(res.json.enums.console_site).toEqual(["domestic", "international"]);
     expect(res.json.booleanKeys).toContain("telemetry");
     expect(res.json.booleanKeys).toContain("watermark");
-    // Default field hints are surfaced as prefilled values in the UI.
+    // Defaults are available as placeholders without being stored in the Profile.
+    expect(res.json.default.default_video_model).toBeUndefined();
+    expect(res.json.default.base_url).toBeUndefined();
+    expect(res.json.fieldDefaults).toMatchObject({
+      default_video_model: "happywan",
+      default_image_to_video_model: "happywan",
+      default_reference_to_video_model: "happywan",
+    });
     expect(res.json.fieldDefaults.default_image_model).toBe("qwen-image-3.0");
     expect(res.json.fieldDefaults.default_text_model).toBe("qwen3.8-max");
     expect(res.json.fieldDefaults.output_dir).toContain("bailian-output");
@@ -212,8 +221,9 @@ test("GET /api/config 返回全部 profile、明文密钥与持久化激活项",
     expect(res.json.fieldDefaults.base_url).toBe("https://dashscope.aliyuncs.com");
     // Per-category model catalog (click-to-fill suggestions) is exposed too.
     expect(res.json.modelCatalog.default_image_model[0]).toMatchObject({ id: "qwen-image-3.0" });
-    expect(res.json.modelCatalog.default_video_model.map((m: { id: string }) => m.id)).toContain(
-      "happyhorse-1.1-i2v",
+    expect(res.json.modelCatalog.default_video_model[0]).toMatchObject({ id: "happywan" });
+    expect(res.json.modelCatalog.default_image_to_video_model).toContainEqual(
+      expect.objectContaining({ id: "happyhorse-1.1-i2v" }),
     );
     expect(
       res.json.modelCatalog.default_speech_recognition_model.map(

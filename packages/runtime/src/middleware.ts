@@ -33,6 +33,7 @@ import {
   resolveRecoveryConfigName,
   resolveTelemetryAccountUid,
   resolveTelemetrySite,
+  resolveWorkspaceId,
   selectApiKeyResolutionSources,
   trackCommandExecution,
 } from "bailian-cli-core";
@@ -285,7 +286,13 @@ export const authStage: Middleware = async (ctx, next) => {
       (!settings.preControlPlane || apiSources.preControlPlane)
     )
       ctx.telemetryAccountSources = apiSources;
-    const apiClientDeps = { ...base, ...resolveModelBaseUrlState(apiSources), apiCred: cred };
+    const apiClientDeps = {
+      ...base,
+      ...resolveModelBaseUrlState(apiSources),
+      apiCred: cred,
+      modelWorkspaceId: resolveWorkspaceId(apiSources),
+      modelConfigName: apiSources.configName ?? "default",
+    };
     ctx.client = new Client(apiClientDeps);
     // In pre-release mode never fall back from an unavailable Console source to
     // the model Profile, even when that Profile has valid Console credentials.

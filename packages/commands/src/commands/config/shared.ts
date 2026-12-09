@@ -7,6 +7,7 @@ import {
   SUPPORTED_LANGUAGES,
   type ConfigFile,
 } from "bailian-cli-core";
+import { HAPPYWAN_VIDEO_MODEL } from "../video/model-defaults.ts";
 
 export function visibleConfig({
   _telemetry_account: _account,
@@ -83,9 +84,9 @@ export const UI_BOOLEAN_KEYS = new Set<string>(["telemetry", "watermark"]);
 export const UI_MODEL_DEFAULTS: Record<string, string> = {
   default_text_model: "qwen3.8-max",
   default_image_model: "qwen-image-3.0",
-  default_video_model: "wan3.0-video",
-  default_image_to_video_model: "wan3.0-video",
-  default_reference_to_video_model: "wan3.0-video",
+  default_video_model: HAPPYWAN_VIDEO_MODEL,
+  default_image_to_video_model: HAPPYWAN_VIDEO_MODEL,
+  default_reference_to_video_model: HAPPYWAN_VIDEO_MODEL,
   default_speech_model: "qwen-audio-3.1-tts-flash",
   default_speech_recognition_model: "fun-asr",
   default_omni_model: "qwen3.8-omni-flash",
@@ -117,17 +118,18 @@ export const UI_MODEL_CATALOG: Record<string, ModelOption[]> = {
     { id: "wanx2.x", role: "image/generate · async series" },
   ],
   default_video_model: [
-    { id: "wan3.0-video", role: "video/generate · t2v / i2v / r2v default" },
+    { id: HAPPYWAN_VIDEO_MODEL, role: "video/generate default · text-to-video" },
+    { id: "wan3.0-video", role: "video/generate · t2v / i2v / r2v" },
     { id: "happyhorse-1.1-t2v", role: "video/generate · text-to-video" },
-    { id: "happyhorse-1.1-i2v", role: "video/generate · image-to-video" },
-    { id: "happyhorse-1.1-r2v", role: "video/ref · reference-to-video" },
   ],
   default_image_to_video_model: [
-    { id: "wan3.0-video", role: "video/generate default · image-to-video" },
+    { id: HAPPYWAN_VIDEO_MODEL, role: "video/generate default · image-to-video" },
+    { id: "wan3.0-video", role: "video/generate · image-to-video" },
     { id: "happyhorse-1.1-i2v", role: "video/generate · image-to-video" },
   ],
   default_reference_to_video_model: [
-    { id: "wan3.0-video", role: "video/ref default · reference-to-video" },
+    { id: HAPPYWAN_VIDEO_MODEL, role: "video/ref default · reference-to-video" },
+    { id: "wan3.0-video", role: "video/ref · reference-to-video" },
     { id: "happyhorse-1.1-r2v", role: "video/ref · reference-to-video" },
   ],
   default_speech_model: [

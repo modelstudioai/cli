@@ -4,6 +4,7 @@ import {
   stripUndefined,
   type DashScopeTaskResponse,
 } from "bailian-cli-core";
+import { VIDEO_TASK_ENDPOINT_NOTE } from "./model-defaults.ts";
 
 export default defineCommand({
   description: { "en-US": "Query async task status", "zh-CN": "查询异步任务状态" },
@@ -21,6 +22,7 @@ export default defineCommand({
     "--task-id 3b256896-3e70-xxxx-xxxx-xxxxxxxxxxxx",
     "--task-id 3b256896-3e70-xxxx --output json",
   ],
+  notes: [VIDEO_TASK_ENDPOINT_NOTE],
   async run(ctx) {
     const { settings, flags } = ctx;
     const taskId = flags.taskId;
