@@ -712,6 +712,15 @@ async function main() {
     apiUrl: env.GITHUB_API_URL,
   });
   if (action === "plan") {
+    if (!env.RELEASE_SUPERSEDES) {
+      const run = await api.get("/actions/runs/" + validNumber(env.GITHUB_RUN_ID));
+      const expected = "准备稳定版发布 (" + (config.preview ? "preview" : "live") + ")";
+      requireThat(
+        run.event === "workflow_dispatch" && run.display_title === expected,
+        "Release mode changed since this request was created. Start a new release.",
+      );
+    }
+    out("publish", String(!config.preview));
     const plan = await prepare(api, config, {
       runId: env.GITHUB_RUN_ID,
       supersedes: env.RELEASE_SUPERSEDES,

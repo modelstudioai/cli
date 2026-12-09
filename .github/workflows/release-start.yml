@@ -1,7 +1,7 @@
 name: 发起发布
 run-name: >-
   ${{ github.event.action == 'stable-release-restart' && format('重建稳定版发布 PR（替代 #{0}）', github.event.client_payload.supersedes) ||
-      inputs.mode == 'channel' && format('申请渠道发布 [{0}] ({1})', inputs.channel, vars.RELEASE_AUTOMATION_PUBLISH_ENABLED == 'true' && 'live' || 'preview') || '准备稳定版发布' }}
+      inputs.mode == 'channel' && format('申请渠道发布 [{0}] ({1})', inputs.channel, vars.RELEASE_AUTOMATION_PUBLISH_ENABLED == 'true' && 'live' || 'preview') || format('准备稳定版发布 ({0})', vars.RELEASE_AUTOMATION_PUBLISH_ENABLED == 'true' && 'live' || 'preview') }}
 
 on:
   workflow_dispatch:
@@ -85,6 +85,7 @@ jobs:
     outputs:
       base: ${{ steps.plan.outputs.base }}
       branch: ${{ steps.plan.outputs.branch }}
+      publish: ${{ steps.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -158,6 +159,7 @@ jobs:
       RELEASE_BASE: ${{ needs.plan.outputs.base }}
       RELEASE_BRANCH: ${{ needs.plan.outputs.branch }}
       RELEASE_VERSION: ${{ needs.generate.outputs.version }}
+      RELEASE_AUTOMATION_PUBLISH_ENABLED: ${{ needs.plan.outputs.publish }}
     steps:
       - id: app
         uses: actions/create-github-app-token@v3
@@ -200,6 +202,8 @@ jobs:
     environment: release-automation
     needs: [plan, open]
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    env:
+      RELEASE_AUTOMATION_PUBLISH_ENABLED: ${{ needs.plan.outputs.publish }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
