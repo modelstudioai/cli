@@ -43,6 +43,7 @@ import {
   checkForUpdate,
   getPendingUpdatePlan,
   performAutoUpdate,
+  pinRecordStatus,
   readPinnedVersion,
 } from "./utils/update-checker.ts";
 import { ConfirmationRequiredError, confirmationHint } from "./confirm.ts";
@@ -479,8 +480,10 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
     const isUpdateCommand = ctx.path.length === 1 && ctx.path[0] === "update";
     const plan = getPendingUpdatePlan();
     if (plan.action === "none" || isUpdateCommand) return;
+    const pinStatus = pinRecordStatus(ctx.identity.npmPackage);
     const silentAllowed =
       canSilentlyInstall(process.env, process.stdout.isTTY === true) &&
+      pinStatus !== "unreadable" &&
       readPinnedVersion(ctx.identity.npmPackage) === null;
     if (plan.action === "install" && silentAllowed) {
       const result = await performAutoUpdate(

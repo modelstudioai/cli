@@ -1,15 +1,19 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
+  copyFileSync,
   cpSync,
   lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
@@ -19,19 +23,18 @@ import { getConfigDir } from "bailian-cli-core";
 import {
   clearPinnedVersion,
   compareVersion,
+  pinRecordStatus,
   readPinnedVersion,
   writePinnedVersion,
 } from "./update-checker.ts";
 
 const NPM_REGISTRY = "https://registry.npmjs.org";
-const NPM_TIMEOUT_MS = 180_000;
-/**
- * Silent installs use a short timeout. A bad new entry is restored from the
- * files saved before npm, so that restore does not call npm again.
- */
-const AUTOMATIC_NPM_TIMEOUT_MS = 45_000;
-const ENTRY_TIMEOUT_MS = 20_000;
-const LOCK_WAIT_MS = 180_000;
+const TEN_MINUTES_MS = 10 * 60 * 1000;
+/** Explicit and silent installs share one limit. Past it, the npm process group is stopped. */
+const NPM_TIMEOUT_MS = TEN_MINUTES_MS;
+const AUTOMATIC_NPM_TIMEOUT_MS = TEN_MINUTES_MS;
+const ENTRY_TIMEOUT_MS = 15_000;
+const LOCK_WAIT_MS = TEN_MINUTES_MS;
 const LOCK_POLL_MS = 50;
 
 export interface SpawnRequest {
@@ -249,21 +252,123 @@ function versionToken(output: string): string | null {
   return token && token.length > 0 ? token : null;
 }
 
-function defaultStat(packageDir: string): { device: number; inode: number } | null {
+function prefixDigest(prefix: string): string {
+  let resolved = prefix;
   try {
-    const stats = lstatSync(packageDir);
-    return { device: stats.dev, inode: stats.ino };
+    resolved = realpathSync(prefix);
   } catch {
-    return null;
+    resolved = prefix;
+  }
+  return createHash("sha256").update(resolved).digest("hex").slice(0, 16);
+}
+
+/** Per-prefix backup directory. Two npm prefixes do not share one snapshot. */
+export function npmUpdateBackupRoot(prefix: string, npmPackage: string): string {
+  return join(getConfigDir(), "npm-backup", prefixDigest(prefix), packageKey(npmPackage));
+}
+
+function backupRoot(prefix: string, npmPackage: string): string {
+  return npmUpdateBackupRoot(prefix, npmPackage);
+}
+
+function snapshotDirectory(prefix: string, npmPackage: string, version: string): string {
+  return join(backupRoot(prefix, npmPackage), version);
+}
+
+function snapshotIsComplete(destination: string): boolean {
+  try {
+    const record = JSON.parse(readFileSync(join(destination, "record.json"), "utf-8")) as {
+      complete?: unknown;
+    };
+    return record.complete === true && pathExists(join(destination, "package", "package.json"));
+  } catch {
+    return false;
   }
 }
 
-function backupRoot(npmPackage: string): string {
-  return join(getConfigDir(), "npm-backup", packageKey(npmPackage));
+function manifestRelativePaths(packageDir: string): string[] {
+  const relativePaths = new Set<string>(["package.json"]);
+  let manifest: { files?: unknown; bin?: unknown } = {};
+  try {
+    manifest = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf-8")) as {
+      files?: unknown;
+      bin?: unknown;
+    };
+  } catch {
+    return ["package.json"];
+  }
+  if (Array.isArray(manifest.files)) {
+    for (const entry of manifest.files) {
+      if (typeof entry !== "string") continue;
+      if (
+        entry === "node_modules" ||
+        entry.startsWith("node_modules/") ||
+        entry.startsWith("node_modules\\")
+      ) {
+        continue;
+      }
+      relativePaths.add(entry);
+    }
+  }
+  const binField = manifest.bin;
+  if (typeof binField === "string") relativePaths.add(binField);
+  else if (binField && typeof binField === "object") {
+    for (const target of Object.values(binField as Record<string, unknown>)) {
+      if (typeof target === "string") relativePaths.add(target);
+    }
+  }
+  return [...relativePaths];
 }
 
-function snapshotDirectory(npmPackage: string, version: string): string {
-  return join(backupRoot(npmPackage), version);
+function copySavedTree(source: string, destination: string): void {
+  const stats = lstatSync(source);
+  if (stats.isSymbolicLink()) {
+    mkdirSync(dirname(destination), { recursive: true });
+    symlinkSync(readlinkSync(source), destination);
+    return;
+  }
+  if (stats.isDirectory()) {
+    mkdirSync(destination, { recursive: true });
+    for (const name of readdirSync(source)) {
+      if (name === "node_modules") continue;
+      copySavedTree(join(source, name), join(destination, name));
+    }
+    return;
+  }
+  if (!stats.isFile()) return;
+  mkdirSync(dirname(destination), { recursive: true });
+  copyFileSync(source, destination);
+}
+
+function placeFileOver(source: string, destination: string): void {
+  mkdirSync(dirname(destination), { recursive: true });
+  const temporary = join(dirname(destination), `.bailian-restore-${process.pid}-${randomUUID()}`);
+  copyFileSync(source, temporary);
+  renameSync(temporary, destination);
+}
+
+function placeLinkOver(target: string, destination: string): void {
+  mkdirSync(dirname(destination), { recursive: true });
+  const temporary = join(dirname(destination), `.bailian-restore-${process.pid}-${randomUUID()}`);
+  symlinkSync(target, temporary);
+  renameSync(temporary, destination);
+}
+
+/** Write saved files into the existing directory. The directory itself is not renamed. */
+function overlaySavedTree(source: string, destination: string): void {
+  const stats = lstatSync(source);
+  if (stats.isSymbolicLink()) {
+    placeLinkOver(readlinkSync(source), destination);
+    return;
+  }
+  if (stats.isDirectory()) {
+    mkdirSync(destination, { recursive: true });
+    for (const name of readdirSync(source)) {
+      overlaySavedTree(join(source, name), join(destination, name));
+    }
+    return;
+  }
+  if (stats.isFile()) placeFileOver(source, destination);
 }
 
 function pathExists(target: string): boolean {
@@ -303,6 +408,7 @@ interface EntryRestorePlan {
 interface PreparedRestore {
   version: string;
   npmPackage: string;
+  prefix: string;
   packageDir: string;
   snapshotDir: string;
   packageStaging: string;
@@ -319,7 +425,7 @@ interface PendingRestore {
   entries: EntryRestorePlan[];
 }
 
-const RESTORE_SCRIPT = `import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
+const RESTORE_SCRIPT = `import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -419,13 +525,24 @@ if (!pending) {
   process.exit(0);
 }
 
+function overlay(source, destination) {
+  const stats = lstatSync(source);
+  if (stats.isDirectory()) {
+    mkdirSync(destination, { recursive: true });
+    for (const name of readdirSync(source)) overlay(join(source, name), join(destination, name));
+    return;
+  }
+  mkdirSync(dirname(destination), { recursive: true });
+  const temporary = join(dirname(destination), ".bailian-restore-" + process.pid + "-" + randomUUID());
+  if (stats.isSymbolicLink()) symlinkSync(readlinkSync(source), temporary);
+  else cpSync(source, temporary);
+  renameSync(temporary, destination);
+}
+
 const committed = [];
 try {
   const packageStaging = materialize(pending.packageStaging, join(pending.snapshotDir, "package"));
-  committed.push({
-    destination: pending.packageDir,
-    aside: commitStaged(packageStaging, pending.packageDir),
-  });
+  overlay(packageStaging, pending.packageDir);
   for (const plan of pending.entries ?? []) {
     const saved = join(pending.snapshotDir, "entries", plan.savedName);
     if (!pathExists(plan.staging) && !pathExists(saved)) continue;
@@ -460,15 +577,29 @@ function localRestoreCommand(scriptPath: string): string {
   return `node ${quoted}`;
 }
 
+function restorePointerPath(npmPackage: string): string {
+  return join(getConfigDir(), "npm-backup", packageKey(npmPackage), "restore-command.txt");
+}
+
 /** Command that puts the pre-update files back if this process stops after npm. */
 export function npmPackageRestoreCommand(npmPackage: string): string {
-  return localRestoreCommand(join(backupRoot(npmPackage), "restore.mjs"));
+  try {
+    const scriptPath = readFileSync(restorePointerPath(npmPackage), "utf-8").trim();
+    if (scriptPath) return localRestoreCommand(scriptPath);
+  } catch {
+    /* Prepare has not written a command for this package yet. */
+  }
+  return localRestoreCommand(
+    join(getConfigDir(), "npm-backup", packageKey(npmPackage), "restore.mjs"),
+  );
 }
 
 function writePending(prepared: PreparedRestore): void {
-  const root = backupRoot(prepared.npmPackage);
+  const root = backupRoot(prepared.prefix, prepared.npmPackage);
   mkdirSync(root, { recursive: true });
   writeFileSync(prepared.scriptPath, RESTORE_SCRIPT);
+  mkdirSync(dirname(restorePointerPath(prepared.npmPackage)), { recursive: true });
+  writeFileSync(restorePointerPath(prepared.npmPackage), prepared.scriptPath);
   const pending: PendingRestore = {
     version: prepared.version,
     npmPackage: prepared.npmPackage,
@@ -496,22 +627,36 @@ function removeQuietly(target: string): void {
   }
 }
 
+function savePackageSelection(packageDir: string, destinationPackage: string): void {
+  mkdirSync(destinationPackage, { recursive: true });
+  for (const relative of manifestRelativePaths(packageDir)) {
+    const source = join(packageDir, relative);
+    if (!pathExists(source)) continue;
+    copySavedTree(source, join(destinationPackage, relative));
+  }
+}
+
 /**
- * Copy the installed package and its command entry before npm replaces them.
- * Symlinks are stored as the files they pointed at, so a later edit of the
- * link target does not change this copy. Returns null when the copy is incomplete.
+ * Save this package's manifest, published files, bin targets, and command
+ * entries. `node_modules` is not copied. A complete snapshot for the same
+ * prefix and version is left in place.
  */
 function takeLocalSnapshot(
+  prefix: string,
   npmPackage: string,
   version: string,
   packageDir: string,
   entries: string[],
 ): string | null {
-  const destination = snapshotDirectory(npmPackage, version);
+  const destination = snapshotDirectory(prefix, npmPackage, version);
+  if (snapshotIsComplete(destination)) return destination;
   const staging = `${destination}.staging-${process.pid}-${randomUUID()}`;
   try {
     mkdirSync(join(staging, "entries"), { recursive: true });
-    copyBytes(packageDir, join(staging, "package"));
+    savePackageSelection(packageDir, join(staging, "package"));
+    if (!pathExists(join(staging, "package", "package.json"))) {
+      throw new Error("package.json was not saved");
+    }
     const savedEntries: string[] = [];
     for (const entry of entries) {
       let stats: ReturnType<typeof lstatSync>;
@@ -522,10 +667,15 @@ function takeLocalSnapshot(
       }
       if (!stats.isFile() && !stats.isSymbolicLink()) continue;
       const name = basename(entry);
-      copyBytes(entry, join(staging, "entries", name));
+      const saved = join(staging, "entries", name);
+      if (stats.isSymbolicLink()) symlinkSync(readlinkSync(entry), saved);
+      else copyFileSync(entry, saved);
       savedEntries.push(name);
     }
-    writeFileSync(join(staging, "record.json"), JSON.stringify({ version, entries: savedEntries }));
+    writeFileSync(
+      join(staging, "record.json"),
+      JSON.stringify({ version, entries: savedEntries, complete: true }),
+    );
     rmSync(destination, { recursive: true, force: true });
     renameSync(staging, destination);
     return destination;
@@ -536,34 +686,37 @@ function takeLocalSnapshot(
 }
 
 function prepareLocalRestore(
+  prefix: string,
   npmPackage: string,
   version: string,
   packageDir: string,
   entries: string[],
 ): PreparedRestore | null {
-  const snapshotDir = takeLocalSnapshot(npmPackage, version, packageDir, entries);
+  const snapshotDir = takeLocalSnapshot(prefix, npmPackage, version, packageDir, entries);
   if (!snapshotDir) return null;
-  const packageStaging = `${packageDir}.restore-${process.pid}-${randomUUID()}`;
+  const root = backupRoot(prefix, npmPackage);
+  const packageStaging = join(root, `staging-${process.pid}-${randomUUID()}`);
   const entryPlans: EntryRestorePlan[] = [];
   try {
-    copyBytes(join(snapshotDir, "package"), packageStaging);
+    copySavedTree(join(snapshotDir, "package"), packageStaging);
     for (const entry of entries) {
       const savedName = basename(entry);
       const saved = join(snapshotDir, "entries", savedName);
       if (!pathExists(saved)) continue;
       mkdirSync(dirname(entry), { recursive: true });
       const staging = `${entry}.restore-${process.pid}-${randomUUID()}`;
-      copyBytes(saved, staging);
+      copySavedTree(saved, staging);
       entryPlans.push({ entry, staging, savedName });
     }
     const prepared: PreparedRestore = {
       version,
       npmPackage,
+      prefix,
       packageDir,
       snapshotDir,
       packageStaging,
       entryPlans,
-      scriptPath: join(backupRoot(npmPackage), "restore.mjs"),
+      scriptPath: join(root, "restore.mjs"),
     };
     writePending(prepared);
     return prepared;
@@ -571,7 +724,7 @@ function prepareLocalRestore(
     removeQuietly(packageStaging);
     for (const plan of entryPlans) removeQuietly(plan.staging);
     removeQuietly(snapshotDir);
-    removeQuietly(join(backupRoot(npmPackage), "pending.json"));
+    removeQuietly(join(root, "pending.json"));
     return null;
   }
 }
@@ -579,7 +732,7 @@ function prepareLocalRestore(
 function releasePrepared(prepared: PreparedRestore): void {
   rmSync(prepared.packageStaging, { recursive: true, force: true });
   for (const plan of prepared.entryPlans) rmSync(plan.staging, { recursive: true, force: true });
-  rmSync(join(backupRoot(prepared.npmPackage), "pending.json"), { force: true });
+  rmSync(join(backupRoot(prepared.prefix, prepared.npmPackage), "pending.json"), { force: true });
 }
 
 class SwapLeftAsideError extends Error {
@@ -668,6 +821,7 @@ function restorePrepared(
   const entryStaging: { entry: string; staging: string }[] = [];
   try {
     packageStaging = materializeStaging(prepared.packageStaging, packageSource);
+    overlaySavedTree(packageStaging, prepared.packageDir);
     for (const plan of prepared.entryPlans) {
       const saved = join(prepared.snapshotDir, "entries", plan.savedName);
       if (!pathExists(plan.staging) && !pathExists(saved)) continue;
@@ -683,9 +837,6 @@ function restorePrepared(
   const committed: { destination: string; aside: string | null }[] = [];
   const asides: string[] = [];
   try {
-    const packageAside = commitStaged(packageStaging, prepared.packageDir);
-    committed.push({ destination: prepared.packageDir, aside: packageAside });
-    if (packageAside) asides.push(packageAside);
     onBeforeEntryRestore?.();
     for (const plan of entryStaging) {
       mkdirSync(dirname(plan.entry), { recursive: true });
@@ -760,14 +911,6 @@ function locateEntry(root: string, prefix: string | null, runningEntry: string):
   }
 }
 
-function identitiesDiffer(
-  before: { device: number; inode: number } | null,
-  after: { device: number; inode: number } | null,
-): boolean {
-  if (!before || !after) return false;
-  return before.device !== after.device || before.inode !== after.inode;
-}
-
 function installSpec(npmPackage: string, version: string | null): string {
   return version ? `${npmPackage}@${version}` : `${npmPackage}@latest`;
 }
@@ -799,9 +942,9 @@ function runInstall(run: SpawnRunner, npmPath: string, spec: string): SpawnResul
   });
 }
 
-/** Lock directory for one global install. The path depends only on that install directory and package. */
-export function installLockPath(installDirectory: string, npmPackage: string): string {
-  return join(installDirectory, `.bailian-npm-update-${packageKey(npmPackage)}.lock`);
+/** Lock directory beside the package, under `npm root -g`, not the prefix or the temp dir. */
+export function installLockPath(npmRoot: string, npmPackage: string): string {
+  return join(npmRoot, ".bailian-update-lock", packageKey(npmPackage));
 }
 
 type LockCreateResult =
@@ -973,9 +1116,20 @@ interface EntryProbe {
    * A missing command (ENOENT) and a timeout (ETIMEDOUT) are not locks.
    */
   locked: boolean;
+  /** The command file is gone. */
+  missing: boolean;
+  /** The probe ended without a version and without a definite start failure. */
+  timedOut: boolean;
 }
 
-const probeNotStarted: EntryProbe = { ran: false, ok: false, version: null, locked: false };
+const probeNotStarted: EntryProbe = {
+  ran: false,
+  ok: false,
+  version: null,
+  locked: false,
+  missing: false,
+  timedOut: false,
+};
 
 function probeEntry(run: SpawnRunner, executable: string): EntryProbe {
   try {
@@ -991,18 +1145,61 @@ function probeEntry(run: SpawnRunner, executable: string): EntryProbe {
     timeoutMs: ENTRY_TIMEOUT_MS,
   });
   if (result.status === null) {
-    return { ran: false, ok: false, version: null, locked: result.errorCode === "EBUSY" };
+    const version = versionToken(result.stdout);
+    return {
+      ran: false,
+      ok: false,
+      version,
+      locked: result.errorCode === "EBUSY",
+      missing: result.errorCode === "ENOENT",
+      timedOut: !version && result.errorCode !== "ENOENT" && result.errorCode !== "EBUSY",
+    };
   }
   return {
     ran: true,
     ok: result.status === 0,
     version: versionToken(result.stdout),
     locked: false,
+    missing: false,
+    timedOut: false,
   };
 }
 
+/** Stdout already containing the target version counts, even when the exit code is not 0. */
 function entryReports(probe: EntryProbe, version: string | null): boolean {
-  return probe.ok && probe.version === version;
+  return Boolean(version) && probe.version === version;
+}
+
+/**
+ * A regular file in the prefix is not replaced by npm, so its `--version` must
+ * not decide a write-back. Symlinks and Windows shims are the entries npm replaces.
+ * A missing path is one npm would create.
+ */
+function entryDrivesVerification(executable: string, platform: NodeJS.Platform): boolean {
+  try {
+    const stats = lstatSync(executable);
+    if (stats.isSymbolicLink()) return true;
+    if (platform === "win32" && /\.(?:cmd|ps1)$/i.test(executable)) return true;
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function packageNameAllowsRestore(packageDir: string, npmPackage: string): boolean {
+  try {
+    lstatSync(packageDir);
+  } catch {
+    return true;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf-8")) as {
+      name?: unknown;
+    };
+    return typeof parsed.name !== "string" || parsed.name === npmPackage;
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -1019,17 +1216,24 @@ export async function performNpmPackageUpdate(
   const spawn = request.run ?? defaultSpawnRunner;
   const run: SpawnRunner = (spawnRequest) =>
     spawn({ ...spawnRequest, timeoutMs: spawnRequest.timeoutMs ?? commandTimeoutMs });
-  const statPackage = request.statPackage ?? defaultStat;
   const acquireLock = request.acquireLock ?? acquireInstallLock;
   const resolved = resolveNpm(run, platform);
-  const installDirectory = resolved.prefix ?? resolved.root;
-  if (!installDirectory) {
-    return request.mode === "automatic"
-      ? { status: "skipped", reason: "lock-unavailable", diagnostics: resolved.diagnostics }
-      : { status: "failed", reason: "lock-unavailable", diagnostics: resolved.diagnostics };
+  if (!resolved.root) {
+    if (request.mode === "automatic") {
+      return { status: "skipped", reason: "lock-unavailable", diagnostics: resolved.diagnostics };
+    }
+    request.onBeforeInstall?.();
+    const installed = runInstall(
+      run,
+      resolved.npmPath,
+      installSpec(request.npmPackage, request.targetVersion),
+    );
+    const diagnostics = [resolved.diagnostics, installed.stderr].filter(Boolean).join("\n");
+    if (installed.status === 0) return { status: "updated", diagnostics };
+    return { status: "failed", reason: "npm-failed", diagnostics };
   }
   const lock = await acquireLock({
-    lockFile: installLockPath(installDirectory, request.npmPackage),
+    lockFile: installLockPath(resolved.root, request.npmPackage),
     mode: request.mode,
   });
   if (lock === "busy") {
@@ -1076,6 +1280,16 @@ export async function performNpmPackageUpdate(
         diagnostics: resolved.diagnostics,
       };
     }
+    if (request.mode === "automatic" && pinRecordStatus(request.npmPackage) === "unreadable") {
+      return { status: "skipped", reason: "pin-unreadable", diagnostics: resolved.diagnostics };
+    }
+    if (pinRecordStatus(request.npmPackage) === "unreadable") {
+      return {
+        status: "failed",
+        reason: "pin-unreadable",
+        diagnostics: resolved.diagnostics,
+      };
+    }
     if (request.mode === "automatic" && pinned !== null) {
       return { status: "skipped", reason: "pinned", diagnostics: resolved.diagnostics };
     }
@@ -1094,13 +1308,23 @@ export async function performNpmPackageUpdate(
     const binDirectory = resolved.prefix ? globalBinDirectory(resolved.prefix, platform) : null;
     const executable = binDirectory ? entryPath(binDirectory, request.binName, platform) : null;
     const entries = executable ? [executable] : [];
+    if (platform === "win32" && binDirectory) {
+      entries.push(join(binDirectory, `${request.binName}.ps1`));
+    }
+    const installPrefix = resolved.prefix ?? resolved.root;
     const prepared =
       previousVersion && packageDir
-        ? prepareLocalRestore(request.npmPackage, previousVersion, packageDir, entries)
+        ? prepareLocalRestore(
+            installPrefix,
+            request.npmPackage,
+            previousVersion,
+            packageDir,
+            entries,
+          )
         : null;
-    if (previousVersion && packageDir && !prepared) {
+    if (previousVersion && packageDir && !prepared && request.mode === "automatic") {
       return {
-        status: "failed",
+        status: "skipped",
         reason: "no-local-backup",
         version: previousVersion,
         diagnostics: resolved.diagnostics,
@@ -1109,7 +1333,6 @@ export async function performNpmPackageUpdate(
     const finish = (result: NpmPackageUpdateResult): NpmPackageUpdateResult => {
       const done =
         result.status === "updated" ||
-        result.status === "scheduled" ||
         result.status === "rolled-back" ||
         (result.status === "failed" && result.reason === "npm-failed");
       let next = result;
@@ -1122,10 +1345,7 @@ export async function performNpmPackageUpdate(
           recoveryPaths: [...new Set(paths)],
         };
       }
-      if (
-        (next.status === "updated" || next.status === "scheduled") &&
-        !next.currentEntryUnchanged
-      ) {
+      if (next.status === "updated" && !next.currentEntryUnchanged) {
         return rejectedPin(request, next);
       }
       return next;
@@ -1136,6 +1356,7 @@ export async function performNpmPackageUpdate(
     const installed = runInstall(run, resolved.npmPath, spec);
     const installedVersion = packageDir ? readInstalledVersion(packageDir) : null;
     const probe = executable ? probeEntry(run, executable) : probeNotStarted;
+    const drives = executable ? entryDrivesVerification(executable, platform) : false;
     const currentEntryUnchanged = entryLocation === "outside";
     const targetMatched =
       request.targetVersion === null
@@ -1143,8 +1364,11 @@ export async function performNpmPackageUpdate(
         : installedVersion === request.targetVersion;
     const diagnostics = [resolved.diagnostics, installed.stderr].filter(Boolean).join("\n");
     const reportedTarget = request.targetVersion ?? installedVersion;
+    const verified =
+      targetMatched &&
+      ((drives && entryReports(probe, reportedTarget)) || (!drives && installed.status === 0));
 
-    if (installed.status === 0 && targetMatched && entryReports(probe, reportedTarget)) {
+    if (verified) {
       return finish({
         status: "updated",
         version: installedVersion ?? undefined,
@@ -1152,19 +1376,41 @@ export async function performNpmPackageUpdate(
         currentEntryUnchanged,
       });
     }
-    if (installed.status === 0 && targetMatched && platform === "win32" && probe.locked) {
+    if (targetMatched && drives && probe.locked) {
       return finish({
-        status: "scheduled",
+        status: "failed",
         version: installedVersion ?? undefined,
         reason: "entry-locked",
         diagnostics,
         currentEntryUnchanged,
+        ...(prepared
+          ? {
+              localRestore: localRestoreCommand(prepared.scriptPath),
+              recoveryPaths: [prepared.snapshotDir, prepared.scriptPath],
+            }
+          : {}),
+      });
+    }
+    if (targetMatched && drives && probe.timedOut) {
+      return finish({
+        status: "failed",
+        version: installedVersion ?? undefined,
+        reason: "unverified",
+        diagnostics,
+        currentEntryUnchanged,
+        ...(prepared
+          ? {
+              localRestore: localRestoreCommand(prepared.scriptPath),
+              recoveryPaths: [prepared.snapshotDir, prepared.scriptPath],
+            }
+          : {}),
       });
     }
     const previousEntryHealthy =
       previousVersion !== null &&
       installedVersion === previousVersion &&
-      entryReports(probe, previousVersion);
+      (!drives || entryReports(probe, previousVersion)) &&
+      !probe.missing;
     if (installed.status !== 0 && previousEntryHealthy) {
       return finish({
         status: "failed",
@@ -1183,9 +1429,7 @@ export async function performNpmPackageUpdate(
         currentEntryUnchanged,
       });
     }
-    const observed = statPackage(packageDir);
-    const again = statPackage(packageDir);
-    if (identitiesDiffer(observed, again)) {
+    if (!packageNameAllowsRestore(packageDir, request.npmPackage)) {
       return finish({
         status: "failed",
         reason: "identity-changed",

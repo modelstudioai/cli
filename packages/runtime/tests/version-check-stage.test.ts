@@ -5,6 +5,7 @@ const updateMocks = vi.hoisted(() => ({
   getPendingUpdateNotification: vi.fn(),
   getPendingUpdatePlan: vi.fn(() => ({ action: "install", version: "2.2.1", reason: "major" })),
   canSilentlyInstall: vi.fn(() => true),
+  pinRecordStatus: vi.fn((): "missing" | "unreadable" | "open" => "missing"),
   readPinnedVersion: vi.fn((): string | null => null),
   performAutoUpdate: vi.fn(),
   shouldAutoUpdate: vi.fn(),
@@ -54,6 +55,7 @@ beforeEach(() => {
     reason: "major",
   });
   updateMocks.canSilentlyInstall.mockReturnValue(true);
+  updateMocks.pinRecordStatus.mockReturnValue("missing");
   updateMocks.readPinnedVersion.mockReturnValue(null);
   updateMocks.shouldAutoUpdate.mockReturnValue(true);
   updateMocks.performAutoUpdate.mockResolvedValue(true);

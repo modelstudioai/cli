@@ -143,9 +143,10 @@ test("isNewerVersion never misjudges pre-release versions as equal", () => {
 test("isMajorUpgrade handles pre-release versions without false negatives", () => {
   // Major bump through a pre-release channel must trigger.
   expect(isMajorUpgrade("2.0.0-beta.1", "1.4.2")).toBe(true);
-  // Small minor gap does not trigger.
+  // A minor gap of 2 does not trigger. A gap of 3 does.
   expect(isMajorUpgrade("1.5.0", "1.4.2")).toBe(false);
-  // Minor gap > 3 triggers within the same major.
+  expect(isMajorUpgrade("1.6.2", "1.4.2")).toBe(false);
+  expect(isMajorUpgrade("1.7.0", "1.4.2")).toBe(true);
   expect(isMajorUpgrade("1.8.0", "1.4.2")).toBe(true);
   // No upgrade.
   expect(isMajorUpgrade("1.4.2", "1.4.2")).toBe(false);
@@ -218,13 +219,14 @@ test("shouldAutoUpdate only targets stable releases with a significant gap", () 
   expect(shouldAutoUpdate("2.0.0", "1.4.2")).toBe(true);
   expect(shouldAutoUpdate("1.9.4", "2.0.0")).toBe(false);
   expect(shouldAutoUpdate("2.0.0", "1.9.4")).toBe(true);
-  // Minor gap greater than 3 installs. A gap of 3 only notifies.
+  // Minor gap greater than 2 installs. A gap of 2 only notifies.
   expect(shouldAutoUpdate("1.8.0", "1.4.2")).toBe(true);
-  expect(shouldAutoUpdate("1.7.0", "1.4.2")).toBe(false);
+  expect(shouldAutoUpdate("1.7.0", "1.4.2")).toBe(true);
   expect(shouldAutoUpdate("1.6.2", "1.4.2")).toBe(false);
   expect(shouldAutoUpdate("1.5.0", "1.4.2")).toBe(false);
-  // Patch-only gaps notify and are not installed silently.
-  expect(shouldAutoUpdate("1.4.8", "1.4.2")).toBe(false);
+  // Patch gap greater than 5 installs. A gap of 5 only notifies.
+  // A minor change does not also consult the patch number.
+  expect(shouldAutoUpdate("1.4.8", "1.4.2")).toBe(true);
   expect(shouldAutoUpdate("1.4.7", "1.4.2")).toBe(false);
   expect(shouldAutoUpdate("1.1.6", "1.0.0")).toBe(false);
   // Pre-release target is NEVER auto-installed, even on a major bump.
@@ -519,7 +521,7 @@ test("a failed local restore names the version left on disk and the old install 
   expect(warning.message["en-US"]).toContain("npm install -g bailian-cli@2.0.0");
 });
 
-test("a scheduled npm auto-update reports success without syncing skills", async () => {
+test("a scheduled npm auto-update does not claim the new version is installed", async () => {
   process.env.BAILIAN_INSTALL_METHOD = "npm";
   npmUpdateMocks.performNpmPackageUpdate.mockResolvedValueOnce({
     status: "scheduled",
@@ -532,9 +534,13 @@ test("a scheduled npm auto-update reports success without syncing skills", async
       output,
       binName: "bl",
     }),
-  ).toBe("updated");
+  ).toBe("reported");
   expect(childProcessMocks.execSync).not.toHaveBeenCalled();
-  expect(output.warning).not.toHaveBeenCalled();
+  const warning = output.warning.mock.calls[0]?.[0] as {
+    message: { "en-US": string; "zh-CN": string };
+  };
+  expect(warning.message["en-US"]).toContain("could not confirm");
+  expect(warning.message["zh-CN"]).toContain("没能核对");
 });
 
 test("a failed silent target is not installed again, and the manual notice remains", async () => {

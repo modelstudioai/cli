@@ -249,7 +249,7 @@ test("npm bl update refreshes installed skills and does not run skill init", asy
   expectSkillUpdateNotInit();
 });
 
-test("npm scheduled leaves the process successful and does not sync skills", async () => {
+test("npm scheduled exits non-zero and does not sync skills", async () => {
   process.env.BAILIAN_INSTALL_METHOD = "npm";
   runtimeMocks.performNpmPackageUpdate.mockResolvedValueOnce({
     status: "scheduled",
@@ -260,15 +260,15 @@ test("npm scheduled leaves the process successful and does not sync skills", asy
     flags: { to: "1.15.0" },
     settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
   });
-  const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
-  await updateCommand.run(context as never);
-  expect(result.mock.calls[0]?.[0]).toMatchObject({ status: "scheduled", version: "1.0.0" });
+  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
+    message: expect.stringMatching(/could not confirm|没能核对/),
+  });
   expect(childProcessMocks.spawnSync).not.toHaveBeenCalled();
-  expect(savedPackageState()).toMatchObject({ latestVersion: "1.0.0" });
+  expect(savedPackageState().latestVersion).toBeUndefined();
   expect(savedPackageState().autoInstallBlockedTarget).toBeUndefined();
 });
 
-test("npm rolled-back exits non-zero and does not sync skills", async () => {
+test("npm rolled-back exits zero, reports restored, and does not sync skills", async () => {
   process.env.BAILIAN_INSTALL_METHOD = "npm";
   runtimeMocks.performNpmPackageUpdate.mockResolvedValueOnce({
     status: "rolled-back",
@@ -279,10 +279,9 @@ test("npm rolled-back exits non-zero and does not sync skills", async () => {
     flags: { to: "1.15.0" },
     settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
   });
-  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
-    message: expect.stringMatching(/did not stay installed|没有保留下来/),
-    hint: expect.not.stringMatching(/npm install|@1\.15\.0/),
-  });
+  const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  expect(result.mock.calls[0]?.[0]).toMatchObject({ status: "restored", version: "1.0.0" });
   expect(childProcessMocks.spawnSync).not.toHaveBeenCalled();
   expect(savedPackageState().autoInstallBlockedTarget).toBe("1.15.0");
   expect(savedPackageState().latestVersion).not.toBe("1.0.0");
@@ -301,9 +300,9 @@ test("a rolled-back update does not claim this command's install was replaced", 
     settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
   });
   const info = vi.spyOn(context.output, "info").mockImplementation(() => {});
-  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
-    message: expect.stringMatching(/did not stay installed|没有保留下来/),
-  });
+  const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  expect(result.mock.calls[0]?.[0]).toMatchObject({ status: "restored", version: "1.0.0" });
   const text = JSON.stringify(info.mock.calls);
   expect(text).not.toContain("global package was updated");
   expect(text).not.toContain("全局包已更新");
@@ -366,9 +365,9 @@ test("a rolled-back explicit update does not silently install that target again"
     flags: {},
     settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
   });
-  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
-    message: expect.stringMatching(/did not stay installed|没有保留下来/),
-  });
+  const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  expect(result.mock.calls[0]?.[0]).toMatchObject({ status: "restored", version: "1.0.0" });
   const network = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("offline"));
   try {
     await checkForUpdate("1.0.0");
@@ -390,10 +389,9 @@ test("a busy explicit update fails without a silent block", async () => {
     flags: { to: "1.15.0" },
     settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
   });
-  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
-    message: expect.stringMatching(/already installing|正在安装/),
-    hint: expect.stringMatching(/Wait for it to finish|请等它结束/),
-  });
+  const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  expect(result.mock.calls[0]?.[0]).toMatchObject({ status: "unchanged", reason: "locked" });
   expect(existsSync(join(configDir, "update-state.json"))).toBe(false);
   expect(savedPackageState().autoInstallBlockedTarget).toBeUndefined();
 });
@@ -443,9 +441,9 @@ test("an unreadable latest release installs nothing", async () => {
     flags: {},
     settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
   });
-  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
-    message: expect.stringMatching(/Could not read the latest release|没有读到最新版本/),
-  });
+  const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  expect(result.mock.calls[0]?.[0]).toMatchObject({ status: "unchanged", reason: "unknown" });
   expect(runtimeMocks.performNpmPackageUpdate).not.toHaveBeenCalled();
 });
 
@@ -457,9 +455,9 @@ test("a confirmed absence of stable releases does not install a pre-release", as
     flags: {},
     settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
   });
-  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
-    message: expect.stringMatching(/No stable release|没有已发布的正式版/),
-  });
+  const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  expect(result.mock.calls[0]?.[0]).toMatchObject({ status: "unchanged", reason: "none" });
   expect(runtimeMocks.performNpmPackageUpdate).not.toHaveBeenCalled();
 });
 
@@ -471,13 +469,13 @@ test("a pre-release latest with an unreadable stable list is not installed", asy
     flags: {},
     settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
   });
-  await expect(updateCommand.run(context as never)).rejects.toMatchObject({
-    message: expect.stringMatching(/pre-release|预发布/),
-  });
+  const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  expect(result.mock.calls[0]?.[0]).toMatchObject({ status: "unchanged", reason: "unavailable" });
   expect(runtimeMocks.performNpmPackageUpdate).not.toHaveBeenCalled();
 });
 
-test("an explicit update without --to can move down to the published stable release", async () => {
+test("an explicit update without --to leaves a newer local install unchanged", async () => {
   process.env.BAILIAN_INSTALL_METHOD = "npm";
   runtimeMocks.resolveStableInstallTarget.mockResolvedValueOnce({
     status: "stable",
@@ -488,15 +486,15 @@ test("an explicit update without --to can move down to the published stable rele
     flags: {},
     settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
   });
-  vi.spyOn(context.output, "result").mockImplementation(() => {});
+  const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
   await updateCommand.run(context as never);
-  expect(runtimeMocks.performNpmPackageUpdate).toHaveBeenCalledWith(
-    expect.objectContaining({
-      currentVersion: "3.0.0",
-      targetVersion: "1.0.0",
-      pin: null,
-    }),
-  );
+  expect(runtimeMocks.performNpmPackageUpdate).not.toHaveBeenCalled();
+  expect(result.mock.calls[0]?.[0]).toMatchObject({
+    status: "unchanged",
+    reason: "ahead",
+    current_version: "3.0.0",
+    target_version: "1.0.0",
+  });
 });
 
 test("clearing a pin is not reported as up to date when the pin stays", async () => {

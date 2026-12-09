@@ -128,24 +128,29 @@ export function isNewerVersion(a: string, b: string): boolean {
   return compareVersion(a, b) > 0;
 }
 
-export type SilentUpdateReason = "major" | "minor";
+export type SilentUpdateReason = "major" | "minor" | "patch";
 
 /**
- * Unattended upgrade when the target is a stable release and `isMajorUpgrade`
- * is true: a major bump, or a minor gap greater than 3. Patch-only gaps notify.
- * A pre-release target is never installed silently.
+ * Unattended upgrade when the target is a stable release and the gap is large
+ * enough: a major bump, a minor gap greater than 2, or a patch gap greater
+ * than 5 on the same major and minor. A gap of exactly 2 or 5 only notifies.
+ * A minor change does not also consult the patch number. A pre-release target
+ * is never installed silently.
  */
 export function silentUpdateReason(latest: string, current: string): SilentUpdateReason | null {
+  if (isPrerelease(latest) || !isNewerVersion(latest, current)) return null;
+  const [latestMajor, latestMinor, latestPatch] = parseVersion(latest);
+  const [currentMajor, currentMinor, currentPatch] = parseVersion(current);
+  if (latestMajor > currentMajor) return "major";
+  if (latestMajor === currentMajor && latestMinor - currentMinor > 2) return "minor";
   if (
-    isPrerelease(latest) ||
-    !isNewerVersion(latest, current) ||
-    !isMajorUpgrade(latest, current)
+    latestMajor === currentMajor &&
+    latestMinor === currentMinor &&
+    latestPatch - currentPatch > 5
   ) {
-    return null;
+    return "patch";
   }
-  const [latestMajor] = parseVersion(latest);
-  const [currentMajor] = parseVersion(current);
-  return latestMajor > currentMajor ? "major" : "minor";
+  return null;
 }
 
 /** Policy gate for unattended auto-update. See `silentUpdateReason`. */
@@ -192,6 +197,21 @@ function readLegacyFile(): UpdateStateFile | null {
   } catch {
     return null;
   }
+}
+
+/** `missing` is no pin file. `unreadable` is a file we must not treat as "no pin". */
+export function pinRecordStatus(npmPackage: string): "missing" | "unreadable" | "open" {
+  try {
+    const stats = statSync(packageStatePath(npmPackage));
+    if (!stats.isFile()) return "unreadable";
+  } catch (error) {
+    const code =
+      error && typeof error === "object" && "code" in error
+        ? (error as { code?: unknown }).code
+        : undefined;
+    return code === "ENOENT" ? "missing" : "unreadable";
+  }
+  return readOwnFile(npmPackage) ? "open" : "unreadable";
 }
 
 function readOwnFile(npmPackage: string): PackageUpdateState | null {
@@ -486,20 +506,15 @@ export async function fetchLatestStableVersion(
 }
 
 /**
- * Determines if the version gap is large enough to warrant auto-update.
- * Conditions (either triggers auto-update):
- * 1. New major > current major
- * 2. Same major, but new minor - current minor > 3
+ * Major bump, or a same-major minor gap greater than 2.
+ * Patch-only gaps are decided by `silentUpdateReason`.
  */
 export function isMajorUpgrade(latest: string, current: string): boolean {
   const [latestMajor, latestMinor] = parseVersion(latest);
   const [currentMajor, currentMinor] = parseVersion(current);
 
-  // Condition 1: major version bump
   if (latestMajor > currentMajor) return true;
-
-  // Condition 2: same major, minor gap > 3
-  if (latestMajor === currentMajor && latestMinor - currentMinor > 3) return true;
+  if (latestMajor === currentMajor && latestMinor - currentMinor > 2) return true;
 
   return false;
 }
@@ -619,12 +634,15 @@ export async function performAutoUpdate(
         return "skipped";
       }
       if (outcome.status === "scheduled") {
-        output.info({
-          "en-US": `Update written: ${currentVersion} → ${outcome.version ?? latestVersion}. Open a new terminal and run ${formatCommand(invocation, "--version")} to confirm.`,
-          "zh-CN": `更新已写入：${currentVersion} → ${outcome.version ?? latestVersion}。请新开终端运行 ${formatCommand(invocation, "--version")} 确认。`,
+        blockAutoInstall(latestVersion, npmPackage);
+        output.warning({
+          code: "UPDATE_UNVERIFIED",
+          message: {
+            "en-US": `Auto-update wrote ${outcome.version ?? latestVersion}, but this process could not confirm it. Open a new terminal before relying on it.`,
+            "zh-CN": `自动更新写入了 ${outcome.version ?? latestVersion}，但本次进程没能核对。请新开终端后再使用。`,
+          },
         });
-        finishAutoInstall(outcome.version ?? latestVersion, npmPackage);
-        return "updated";
+        return "reported";
       }
       if (outcome.status === "rolled-back") {
         blockAutoInstall(latestVersion, npmPackage);
