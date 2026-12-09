@@ -297,7 +297,7 @@ Usage:
   pctx plugin <list|enable|disable|add|remove|doctor> [args...] [--json]
   pctx reindex [--local] [--json]
   pctx mcp-stdio [--home <dir>]
-  pctx hook <agy-session-start|agy-stop|claude-session-start|stop> [--host <profile>] [--home <dir>]
+  pctx hook <agy-session-start|agy-stop|codex-session-start|claude-session-start|stop> [--host <profile>] [--home <dir>]
   pctx connectors install <claude|cursor|codex|agy|desktop> [--global|-g] [--dir <path>] [--type <skill|mcp|all>] [--json]
 
 Global options:
@@ -549,6 +549,36 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       return 0;
     }
 
+    if (hookEvent === "codex-session-start") {
+      if (!initialized) return 0;
+      try {
+        const hookBundle = hooks.createBundle
+          ? hooks.createBundle(home)
+          : createRuntimeBundle({ home, blConfigPath });
+        const hookCfg = hookBundle.engine.getConfig();
+        const hostProfile = strFlag(parsed.flags, "host") ?? "codex";
+        const { client } = forceLocal
+          ? { client: undefined }
+          : await resolveMatchingDaemon(paths.home, hookCfg.daemon.host, hookCfg.daemon.port, 250);
+        const profileData = client
+          ? await client.request<ProfileResponse>(
+              "GET",
+              `/v1/profile?host=${encodeURIComponent(hostProfile)}`,
+            )
+          : await hookBundle.engine.profile({ host: hostProfile });
+        const payload = {
+          hookSpecificOutput: {
+            hookEventName: "SessionStart",
+            additionalContext: formatBootstrapContextBlock(profileData),
+          },
+        };
+        process.stdout.write(`${JSON.stringify(payload)}\n`);
+      } catch {
+        // fail-open
+      }
+      return 0;
+    }
+
     if (hookEvent === "claude-session-start") {
       if (!initialized) return 0;
       try {
@@ -598,14 +628,14 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
         }
       }
       if (hookEvent === "agy-stop") {
-        process.stdout.write(`${JSON.stringify({ decision: "allow_stop" })}\n`);
+        process.stdout.write(`${JSON.stringify({ decision: "" })}\n`);
       }
       return 0;
     }
 
     throw new ContextError(
       "INVALID_INPUT",
-      "Usage: pctx hook <agy-session-start|agy-stop|claude-session-start|stop> [--host <profile>]",
+      "Usage: pctx hook <agy-session-start|agy-stop|codex-session-start|claude-session-start|stop> [--host <profile>]",
       400,
     );
   }

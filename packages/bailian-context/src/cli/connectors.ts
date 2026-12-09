@@ -93,6 +93,58 @@ function mergeJsonFile(filePath: string, patch: Record<string, unknown>): void {
   writeWithMkdir(filePath, `${JSON.stringify(merged, null, 2)}\n`);
 }
 
+interface HookGroupEntry {
+  matcher?: string;
+  hooks?: Array<Record<string, unknown>>;
+}
+
+/**
+ * Non-destructively merges lifecycle hook groups (`hooks.<EventName>[...]`) used by
+ * Claude Code (`settings.json`) and Codex (`~/.codex/hooks.json`) so existing user/Orca/telemetry
+ * hook entries in the array are preserved instead of overwritten, while remaining idempotent on re-run.
+ */
+function mergeHookArraysJsonFile(
+  filePath: string,
+  hookEvents: Record<string, HookGroupEntry>,
+  markerSubstring = "pctx ",
+): void {
+  let root: Record<string, unknown> = {};
+  if (existsSync(filePath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, "utf-8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        root = parsed as Record<string, unknown>;
+      }
+    } catch {
+      root = {};
+    }
+  }
+
+  const hooksObj =
+    root["hooks"] && typeof root["hooks"] === "object" && !Array.isArray(root["hooks"])
+      ? { ...(root["hooks"] as Record<string, unknown>) }
+      : {};
+
+  for (const [eventName, newGroup] of Object.entries(hookEvents)) {
+    const prevList = Array.isArray(hooksObj[eventName])
+      ? (hooksObj[eventName] as HookGroupEntry[])
+      : [];
+    const cleaned = prevList.filter((group) => {
+      if (!group || typeof group !== "object" || !Array.isArray(group.hooks)) return true;
+      return !group.hooks.some(
+        (h) => typeof h?.["command"] === "string" && h["command"].includes(markerSubstring),
+      );
+    });
+    hooksObj[eventName] = [...cleaned, newGroup];
+  }
+
+  root["hooks"] = hooksObj;
+  writeWithMkdir(filePath, `${JSON.stringify(root, null, 2)}\n`);
+}
+
+const GUI_SAFE_PATH_PREFIX =
+  'PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; export PATH;';
+
 function deepMerge(
   target: Record<string, unknown>,
   source: Record<string, unknown>,
@@ -137,52 +189,42 @@ export function installConnector(options: InstallConnectorOptions): InstallConne
 
       const settingsFile = isGlobal ? "settings.json" : "settings.local.json";
       const settingsPath = join(projectDir, ".claude", settingsFile);
-      mergeJsonFile(settingsPath, {
-        hooks: {
-          SessionStart: [
+      mergeHookArraysJsonFile(settingsPath, {
+        SessionStart: {
+          matcher: "",
+          hooks: [
             {
-              matcher: "",
-              hooks: [
-                {
-                  type: "command",
-                  command: "pctx hook claude-session-start --host claude-code || true",
-                },
-              ],
+              type: "command",
+              command: `${GUI_SAFE_PATH_PREFIX} command -v pctx >/dev/null 2>&1 && pctx hook claude-session-start --host claude-code || true`,
             },
           ],
-          PreCompact: [
+        },
+        PreCompact: {
+          matcher: "",
+          hooks: [
             {
-              matcher: "",
-              hooks: [
-                {
-                  type: "command",
-                  command:
-                    'echo "[pctx] Context compaction approaching: run `pctx curate --detach` to save any unrecorded decisions or bug fixes."',
-                },
-              ],
+              type: "command",
+              command:
+                'echo "[pctx] Context compaction approaching: run `pctx curate --detach` to save any unrecorded decisions or bug fixes."',
             },
           ],
-          UserPromptSubmit: [
+        },
+        UserPromptSubmit: {
+          matcher: "",
+          hooks: [
             {
-              matcher: "",
-              hooks: [
-                {
-                  type: "command",
-                  command:
-                    'echo "[pctx] Recall prior decisions via `pctx query` when relevant; persist key learnings via `pctx curate --detach`."',
-                },
-              ],
+              type: "command",
+              command:
+                'echo "[pctx] Recall prior decisions via `pctx query` when relevant; persist key learnings via `pctx curate --detach`."',
             },
           ],
-          Stop: [
+        },
+        Stop: {
+          matcher: "",
+          hooks: [
             {
-              matcher: "",
-              hooks: [
-                {
-                  type: "command",
-                  command: "pctx hook stop || true",
-                },
-              ],
+              type: "command",
+              command: `${GUI_SAFE_PATH_PREFIX} command -v pctx >/dev/null 2>&1 && pctx hook stop || true`,
             },
           ],
         },
@@ -234,6 +276,37 @@ export function installConnector(options: InstallConnectorOptions): InstallConne
     const skillPath = join(projectDir, ".agents", "skills", "bailian-context", "SKILL.md");
     writeWithMkdir(skillPath, PCTX_SKILL_MD);
     writtenFiles.push(skillPath);
+
+    if (isGlobal) {
+      const codexSkillPath = join(projectDir, ".codex", "skills", "bailian-context", "SKILL.md");
+      writeWithMkdir(codexSkillPath, PCTX_SKILL_MD);
+      writtenFiles.push(codexSkillPath);
+
+      const codexHooksPath = join(projectDir, ".codex", "hooks.json");
+      mergeHookArraysJsonFile(codexHooksPath, {
+        SessionStart: {
+          matcher: "startup",
+          hooks: [
+            {
+              type: "command",
+              command: `${GUI_SAFE_PATH_PREFIX} command -v pctx >/dev/null 2>&1 && pctx hook codex-session-start --host codex || true`,
+              timeout: 5,
+            },
+          ],
+        },
+        Stop: {
+          matcher: "*",
+          hooks: [
+            {
+              type: "command",
+              command: `${GUI_SAFE_PATH_PREFIX} command -v pctx >/dev/null 2>&1 && pctx hook stop || true`,
+              timeout: 10,
+            },
+          ],
+        },
+      });
+      writtenFiles.push(codexHooksPath);
+    }
     return { agent: "codex", scope, writtenFiles };
   }
 
@@ -266,14 +339,14 @@ export function installConnector(options: InstallConnectorOptions): InstallConne
           SessionStart: [
             {
               type: "command",
-              command: "pctx hook agy-session-start",
+              command: `${GUI_SAFE_PATH_PREFIX} if command -v pctx >/dev/null 2>&1; then pctx hook agy-session-start; else printf '%s\\n' '{}'; fi`,
               timeout: 5,
             },
           ],
           Stop: [
             {
               type: "command",
-              command: "pctx hook agy-stop",
+              command: `${GUI_SAFE_PATH_PREFIX} if command -v pctx >/dev/null 2>&1; then pctx hook agy-stop; else printf '%s\\n' '{"decision":""}'; fi`,
               timeout: 10,
             },
           ],

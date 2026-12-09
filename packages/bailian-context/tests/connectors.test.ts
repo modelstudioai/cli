@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -57,14 +57,24 @@ describe("pctx connectors install & lifecycle hooks", () => {
       true,
     );
     const projHooks = JSON.parse(readFileSync(join(projDir, ".agents", "hooks.json"), "utf-8"));
-    expect(projHooks["bailian-context"].SessionStart[0].command).toBe(
+    expect(projHooks["bailian-context"].SessionStart[0].command).toContain(
       "pctx hook agy-session-start",
     );
-    expect(projHooks["bailian-context"].Stop[0].command).toBe("pctx hook agy-stop");
+    expect(projHooks["bailian-context"].Stop[0].command).toContain("pctx hook agy-stop");
     expect(existsSync(join(projDir, ".agents", "mcp_config.json"))).toBe(true);
 
-    // Global agy install writes to <home>/.gemini/config/{skills,hooks.json,mcp_config.json} + <home>/.agents/skills
+    // Global agy + codex install writes without clobbering pre-existing hook array entries
     const fakeUserHome = makeDir();
+    mkdirSync(join(fakeUserHome, ".codex"), { recursive: true });
+    writeFileSync(
+      join(fakeUserHome, ".codex", "hooks.json"),
+      JSON.stringify({
+        hooks: {
+          SessionStart: [{ matcher: "*", hooks: [{ type: "command", command: "existing-hook" }] }],
+        },
+      }),
+    );
+
     const globalRes = installConnector({
       agent: "agy",
       projectDir: fakeUserHome,
@@ -79,6 +89,18 @@ describe("pctx connectors install & lifecycle hooks", () => {
     expect(existsSync(join(fakeUserHome, ".agents", "skills", "bailian-context", "SKILL.md"))).toBe(
       true,
     );
+
+    installConnector({ agent: "codex", projectDir: fakeUserHome, global: true });
+    // Re-run idempotently to ensure no duplicate pctx entries
+    installConnector({ agent: "codex", projectDir: fakeUserHome, global: true });
+    expect(existsSync(join(fakeUserHome, ".codex", "skills", "bailian-context", "SKILL.md"))).toBe(
+      true,
+    );
+    const mergedCodexHooks = JSON.parse(
+      readFileSync(join(fakeUserHome, ".codex", "hooks.json"), "utf-8"),
+    );
+    expect(mergedCodexHooks.hooks.SessionStart).toHaveLength(2);
+    expect(mergedCodexHooks.hooks.SessionStart[0].hooks[0].command).toBe("existing-hook");
 
     // 1. Fail-open when pctx home is not initialized yet: returns `{}` without creating files or throwing
     const uninitHome = join(makeDir(), "not-initialized");
@@ -102,12 +124,20 @@ describe("pctx connectors install & lifecycle hooks", () => {
     };
     expect(agyStartJson.injectSteps[0]?.systemMessage.systemMessage).toContain("<pctx_bootstrap>");
 
-    // 3. `agy-stop` emits `{"decision":"allow_stop"}`
+    // 3. `agy-stop` emits `{"decision":""}`
     outChunks.length = 0;
     expect(await runCli(["hook", "agy-stop", "--home", pctxHome, "--local"])).toBe(0);
-    expect(JSON.parse(outChunks.join(""))).toEqual({ decision: "allow_stop" });
+    expect(JSON.parse(outChunks.join(""))).toEqual({ decision: "" });
 
-    // 4. `claude-session-start` outputs plain-text `<pctx_bootstrap>`
+    // 4. `codex-session-start` emits `hookSpecificOutput` JSON & `claude-session-start` outputs plain-text `<pctx_bootstrap>`
+    outChunks.length = 0;
+    expect(await runCli(["hook", "codex-session-start", "--home", pctxHome, "--local"])).toBe(0);
+    const codexStartJson = JSON.parse(outChunks.join("")) as {
+      hookSpecificOutput: { hookEventName: string; additionalContext: string };
+    };
+    expect(codexStartJson.hookSpecificOutput.hookEventName).toBe("SessionStart");
+    expect(codexStartJson.hookSpecificOutput.additionalContext).toContain("<pctx_bootstrap>");
+
     outChunks.length = 0;
     expect(await runCli(["hook", "claude-session-start", "--home", pctxHome, "--local"])).toBe(0);
     expect(outChunks.join("")).toContain("<pctx_bootstrap>");
