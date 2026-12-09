@@ -7,12 +7,14 @@ const updates = vi.hoisted(() => ({
     reason: "major",
   })),
   canSilentlyInstall: vi.fn(() => true),
+  pinRecordStatus: vi.fn((): "missing" | "unreadable" | "open" => "missing"),
   readPinnedVersion: vi.fn((): string | null => null),
 }));
 vi.mock("../src/utils/update-checker.ts", () => ({
   checkForUpdate: async () => {},
   getPendingUpdatePlan: updates.plan,
   canSilentlyInstall: updates.canSilentlyInstall,
+  pinRecordStatus: updates.pinRecordStatus,
   readPinnedVersion: updates.readPinnedVersion,
   performAutoUpdate: updates.perform,
 }));
@@ -24,6 +26,7 @@ beforeEach(() => {
   updates.perform.mockClear();
   updates.plan.mockReturnValue({ action: "install", version: "2.0.0", reason: "major" });
   updates.canSilentlyInstall.mockReturnValue(true);
+  updates.pinRecordStatus.mockReturnValue("missing");
   updates.readPinnedVersion.mockReturnValue(null);
 });
 

@@ -17,6 +17,7 @@ vi.mock("../src/utils/update-checker.ts", () => ({
   getPendingUpdateNotification: vi.fn(() => undefined),
   getPendingUpdatePlan: vi.fn(() => ({ action: "none" })),
   canSilentlyInstall: vi.fn(() => false),
+  pinRecordStatus: vi.fn(() => "missing"),
   readPinnedVersion: vi.fn(() => null),
   performAutoUpdate: vi.fn(),
   shouldAutoUpdate: vi.fn(),
