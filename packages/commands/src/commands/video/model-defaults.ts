@@ -14,15 +14,58 @@ export const LEGACY_VIDEO_MODEL = "wan3.0-video";
 type Localize = (text: LocalizedText) => string;
 
 export const VIDEO_DURATION_DESCRIPTION = {
-  "en-US": "Video duration in seconds (model API default when omitted)",
-  "zh-CN": "视频时长，单位为秒（省略时使用模型 API 的默认值）",
+  "en-US":
+    "Video duration in seconds (omit for model API default / HappyWan smart duration; HappyWan: integer -1 or 2–45)",
+  "zh-CN":
+    "视频时长，单位为秒（省略时使用模型 API 默认值 / HappyWan 智能时长；HappyWan：整数 -1 或 2–45）",
 };
+
+/** HappyWan accepts -1 (smart) or an integer second count in [2, 45]. */
+export function happyWanDurationError(duration: number | undefined): LocalizedText | undefined {
+  if (duration === undefined) return undefined;
+  if (!Number.isInteger(duration) || (duration !== -1 && (duration < 2 || duration > 45))) {
+    return {
+      "en-US": "--duration for HappyWan must be an integer: -1 or 2–45.",
+      "zh-CN": "HappyWan 的 --duration 必须是整数：-1 或 2–45。",
+    };
+  }
+  return undefined;
+}
+
+/** --image-voice / --video-voice pair by position; extras must fail loudly. */
+export function unpairedVoiceError(
+  imageCount: number,
+  imageVoiceCount: number,
+  videoCount: number,
+  videoVoiceCount: number,
+): LocalizedText | undefined {
+  if (imageVoiceCount > imageCount) {
+    return {
+      "en-US": `--image-voice count (${imageVoiceCount}) cannot exceed --image count (${imageCount}).`,
+      "zh-CN": `--image-voice 数量（${imageVoiceCount}）不能超过 --image 数量（${imageCount}）。`,
+    };
+  }
+  if (videoVoiceCount > videoCount) {
+    return {
+      "en-US": `--video-voice count (${videoVoiceCount}) cannot exceed --ref-video count (${videoCount}).`,
+      "zh-CN": `--video-voice 数量（${videoVoiceCount}）不能超过 --ref-video 数量（${videoCount}）。`,
+    };
+  }
+  return undefined;
+}
+
+/** Models whose edit API accepts video / reference_image media (not hyphen-inferred). */
+const VIDEO_EDIT_MODELS = new Set(["happyhorse-1.0-video-edit", "wan2.7-videoedit"]);
+
+export function isVideoEditModel(model: string): boolean {
+  return VIDEO_EDIT_MODELS.has(model.toLowerCase());
+}
 
 export const HAPPYWAN_ENDPOINT_NOTE = {
   "en-US":
-    "HappyWan requires a workspace endpoint in the API key's region. The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.",
+    "HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.",
   "zh-CN":
-    "HappyWan 需要与 API Key 地域一致的业务空间域名，旧版 DashScope 公共域名不支持该模型。请传入 --base-url；北京地域未配置 base URL 时，也可设置 BAILIAN_WORKSPACE_ID。",
+    "HappyWan 需要与 API Key 地域一致的业务空间域名（Token Plan 支持标准版 happywan）。旧版 DashScope 公共域名不支持该模型。请传入 --base-url；北京地域未配置 base URL 时，也可设置 BAILIAN_WORKSPACE_ID。",
 };
 
 export const VIDEO_TASK_ENDPOINT_NOTE = {
@@ -32,8 +75,13 @@ export const VIDEO_TASK_ENDPOINT_NOTE = {
     "查询或下载 HappyWan、Prime 异步任务时，将返回的 base_url 传给 --base-url，将 config 传给 --config，并沿用提交时显式指定的 API Key。",
 };
 
+/** Standard HappyWan plus regional Prime IDs (e.g. happywan-prime-us). */
 export function isHappyWanVideoModel(model: string): boolean {
-  return /^(happywan|happywan-prime)$/i.test(model);
+  return /^happywan(?:-prime(?:-[a-z0-9]+)?)?$/i.test(model);
+}
+
+export function isHappyWanPrimeModel(model: string): boolean {
+  return /^happywan-prime(?:-[a-z0-9]+)?$/i.test(model);
 }
 
 export function resolveVideoModel(
@@ -65,31 +113,39 @@ export function resolveVideoModel(
 export function happyWanClient(
   client: Client,
   localize: Localize,
-  workspaceId = client.modelWorkspaceId,
+  options: { model: string; workspaceId?: string },
 ): Client {
+  const workspaceId = options.workspaceId ?? client.modelWorkspaceId;
   const resolved = client.withDefaultBaseUrl(() =>
     workspaceId ? workspaceMaaSBaseUrl(workspaceId) : undefined,
   );
   const hostname = hostnameOf(resolved.baseUrl) ?? "";
   const sharedGateway =
     /^(?:[a-z0-9-]+\.)?(?:pre-)?dashscope(?:-[a-z0-9-]+)?\.aliyuncs\.com$/i.test(hostname);
-  if (sharedGateway || resolved.usesTokenPlanEndpoint()) {
+  // Token Plan supports standard happywan; keep blocking shared DashScope and Prime.
+  if (sharedGateway) {
     throw new BailianError(
-      localize(
-        sharedGateway
-          ? {
-              "en-US": "The old shared DashScope base URL does not support HappyWan.",
-              "zh-CN": "旧版 DashScope 公共 base URL 不支持 HappyWan。",
-            }
-          : {
-              "en-US": "The Token Plan base URL does not support HappyWan.",
-              "zh-CN": "Token Plan 的 base URL 不支持 HappyWan。",
-            },
-      ),
+      localize({
+        "en-US": "The old shared DashScope base URL does not support HappyWan.",
+        "zh-CN": "旧版 DashScope 公共 base URL 不支持 HappyWan。",
+      }),
       ExitCode.USAGE,
       localize({
         "en-US": `Use the new workspace endpoint for the API key's region via --base-url https://<workspace-id>.<region>.maas.aliyuncs.com, or keep the current endpoint with --model ${LEGACY_VIDEO_MODEL}.`,
         "zh-CN": `请通过 --base-url https://<workspace-id>.<region>.maas.aliyuncs.com 指定与 API Key 地域一致的新业务空间域名，或使用 --model ${LEGACY_VIDEO_MODEL} 继续调用当前域名。`,
+      }),
+    );
+  }
+  if (resolved.usesTokenPlanEndpoint() && isHappyWanPrimeModel(options.model)) {
+    throw new BailianError(
+      localize({
+        "en-US": "The Token Plan base URL does not support HappyWan Prime.",
+        "zh-CN": "Token Plan 的 base URL 不支持 HappyWan Prime。",
+      }),
+      ExitCode.USAGE,
+      localize({
+        "en-US": `Use --model ${HAPPYWAN_VIDEO_MODEL} on Token Plan, or a workspace endpoint via --base-url for Prime models.`,
+        "zh-CN": `Token Plan 请使用 --model ${HAPPYWAN_VIDEO_MODEL}；Prime 型号请通过 --base-url 使用业务空间域名。`,
       }),
     );
   }

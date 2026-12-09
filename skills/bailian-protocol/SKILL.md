@@ -1,7 +1,7 @@
 ---
 name: bailian-protocol
 metadata:
-  version: "2.20.0"
+  version: "2.21.0"
   requires:
     bins: ["bl"]
 description: >-

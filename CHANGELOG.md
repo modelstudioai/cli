@@ -6,15 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
-## [2.20.0] - 2026-12-08
+## [2.21.0] - 2026-12-09
 
 ### Changed
 
-- **Default video model (BREAKING)**. `bl video generate` and `bl video ref` now default to HappyWan (`happywan`) for text, frame, and reference inputs. The old shared DashScope endpoint does not support HappyWan, and the CLI reports a usage error before upload or submission. Pass the new workspace endpoint for your API key's region via `--base-url`. For Beijing, `BAILIAN_WORKSPACE_ID` can supply the workspace when the base URL is unset. For HappyWan and Prime submissions, `--async` returns `base_url` and `config` alongside the task ID(s). Reuse them as `--base-url` and `--config` when querying or downloading. To keep existing scripts on Wan 3.0, pass `--model wan3.0-video` or set it in your Profile. Existing Token Plan model selection is unchanged. Wan-specific options still select Wan 3.0 when no model is set.
+- **Default video model (BREAKING)**. `bl video generate` and `bl video ref` now default to HappyWan (`happywan`) for text, frame, and reference inputs. The old shared DashScope endpoint does not support HappyWan, and the CLI reports a usage error before upload or submission. Pass the new workspace endpoint for your API key's region via `--base-url`. For Beijing, `BAILIAN_WORKSPACE_ID` can supply the workspace when the base URL is unset. For HappyWan and Prime submissions, `--async` returns `base_url` and `config` alongside the task ID(s). Reuse them as `--base-url` and `--config` when querying or downloading. To keep existing scripts on Wan 3.0, pass `--model wan3.0-video` or set it in your Profile. Existing Token Plan model selection is unchanged. Wan-specific options still select Wan 3.0 when no model is set. Omitting `--duration` uses the model API default (HappyWan smart duration), not a fixed 5s; HappyWan `--duration` must be an integer `-1` or `2–45`.
 
 ### Fixed
 
 - **Video settings**. `--last-frame` uses the image-to-video Profile default, and `--duration` help explains that the model API supplies the default. The config UI displays defaults as placeholders so saving a Profile keeps unset fields unset.
+- **Video dry-run / pairing / edit gate**. `video generate` / `ref` / `edit` `--dry-run` no longer uploads local media; Data URI inputs are redacted, and Token Plan local images preview as redacted Data URIs (matching the real inline send path). Extra `--image-voice` / `--video-voice` values fail with a usage error instead of being dropped. `video edit` accepts `happyhorse-1.0-video-edit` and `wan2.7-videoedit`, and rejects generation models such as HappyWan. Token Plan allows explicit `--model happywan` while still rejecting HappyWan Prime and the old shared DashScope endpoint. Regional IDs such as `happywan-prime-us` reuse HappyWan duration checks and `reference_audio` assembly. Legacy models still omit `--duration 0` rather than sending `duration: 0`.
+
+## [2.20.0] - 2026-12-08
+
+### Added
+
+- Query Managed Agent totals by workspace, Agent, or Session with `bl managed-agent usage summary`. Use `bl managed-agent usage trend` for workspace or Agent trends. Text output uses tables, and JSON output includes the full result.
+- Bind a deployed knowledge retrieval service with `bl managed-agent agent create --knowledge-application-id` or `agents.<key>.knowledge_application_id` in `agents.yaml`.
+- Mount a Bailian memory library with `--resource` on `bl managed-agent session create` or `bl managed-agent session run`, or set the Agent's default resource in `agents.yaml`.
 
 ## [2.19.0] - 2026-12-07
 

@@ -23,7 +23,8 @@ describe("e2e: video ref (r2v)", () => {
     const { stderr, exitCode } = await runCommandHelp(VIDEO_ROUTES, ["video", "ref", "--help"]);
     expect(exitCode, stderr).toBe(0);
     expect(stderr).toMatch(/ref|--prompt|--image|model|--async|--concurrent/i);
-    expect(stderr).toContain("model API default when omitted");
+    expect(stderr).toMatch(/HappyWan smart duration|HappyWan 智能时长/i);
+    expect(stderr).toMatch(/-1 or 2–45|整数 -1 或 2–45/);
   });
 
   test("video ref --dry-run 接受 --async 与 --concurrent", async () => {
@@ -174,7 +175,7 @@ describe("e2e: video ref (r2v)", () => {
     expect(data.request?.model).toBe("custom-reference-to-video-model");
   });
 
-  test("Token Plan 参考生视频将本地参考图转换为 Base64", async () => {
+  test("Token Plan dry-run 对本地参考图预览为脱敏 Data URI 且不上传", async () => {
     const configDir = makeE2eOutputDir("video-r2v-token-plan-local-image");
     const imagePath = join(configDir, "reference.png");
     writeFileSync(imagePath, Buffer.from([1, 2, 3]));
@@ -215,6 +216,26 @@ describe("e2e: video ref (r2v)", () => {
       request?: { input?: { media?: Array<{ url?: string }> } };
     }>(stdout);
     expect(data.request?.input?.media?.[0]?.url).toBe("data:image/png;base64,<omitted>");
+  });
+
+  test("多余 --image-voice 在提交前 USAGE 失败", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(VIDEO_ROUTES, [
+      "video",
+      "ref",
+      "--dry-run",
+      "--prompt",
+      "Image 1 speaks",
+      "--image",
+      "https://example.com/a.jpg",
+      "--image-voice",
+      "https://example.com/va.mp3",
+      "--image-voice",
+      "https://example.com/vb.mp3",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/--image-voice count \(2\) cannot exceed --image count \(1\)/i);
   });
 });
 
@@ -413,35 +434,40 @@ describe.skipIf(!isBailianE2EVideoEnabled() || !isDashScopeE2EReady())(
   },
 );
 
-test("video ref defaults to HappyWan and sends reference audio separately", async () => {
-  const { stdout, stderr, exitCode } = await runCommandInProcess(VIDEO_ROUTES, [
-    "video",
-    "ref",
-    "--dry-run",
-    "--prompt",
-    "Image 1 and Audio 1",
-    "--image",
-    "https://example.test/image.png",
-    "--image-voice",
-    "https://example.test/voice.wav",
-    "--base-url",
-    "https://workspace.example.test",
-    "--output",
-    "json",
-  ]);
-  expect(exitCode, stderr).toBe(0);
-  expect(parseStdoutJson(stdout)).toMatchObject({
-    endpoint:
-      "https://workspace.example.test/api/v1/services/aigc/video-generation/video-synthesis",
-    request: {
-      model: "happywan",
-      input: {
-        media: [
-          { type: "reference_image", url: "https://example.test/image.png" },
-          { type: "reference_audio", url: "https://example.test/voice.wav" },
-        ],
+test.each(["happywan", "happywan-prime-us"])(
+  "video ref %s sends reference audio separately",
+  async (model) => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(VIDEO_ROUTES, [
+      "video",
+      "ref",
+      "--dry-run",
+      "--model",
+      model,
+      "--prompt",
+      "Image 1 and Audio 1",
+      "--image",
+      "https://example.test/image.png",
+      "--image-voice",
+      "https://example.test/voice.wav",
+      "--base-url",
+      "https://workspace.example.test",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(parseStdoutJson(stdout)).toMatchObject({
+      endpoint:
+        "https://workspace.example.test/api/v1/services/aigc/video-generation/video-synthesis",
+      request: {
+        model,
+        input: {
+          media: [
+            { type: "reference_image", url: "https://example.test/image.png" },
+            { type: "reference_audio", url: "https://example.test/voice.wav" },
+          ],
+        },
+        parameters: { reference_task_type: "reference" },
       },
-      parameters: { reference_task_type: "reference" },
-    },
-  });
-});
+    });
+  },
+);

@@ -1279,7 +1279,8 @@ const PAGE_HTML = `<!doctype html>
     box.appendChild(el('div', 'model-cat-hint', translateUiText('Available ' + modelCatLabel(key) + ' models · click to use')));
     var chips = el('div', 'model-chips');
     function mark() {
-      var cur = input.value.trim() || input.placeholder;
+      // Highlight only an explicit value; placeholders are not the Profile's saved model.
+      var cur = input.value.trim();
       Array.prototype.forEach.call(chips.children, function (c) {
         c.className = c.getAttribute('data-id') === cur ? 'mchip active' : 'mchip';
       });

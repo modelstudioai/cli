@@ -58,7 +58,8 @@ describe("e2e: video generate (t2v)", () => {
     expect(stderr).toMatch(/--prime/i);
     expect(stderr).toMatch(/--workspace-id/i);
     expect(stderr).toMatch(/generate|--prompt|--model|download|image/i);
-    expect(stderr).toContain("model API default when omitted");
+    expect(stderr).toMatch(/HappyWan smart duration|HappyWan 智能时长/i);
+    expect(stderr).toMatch(/-1 or 2–45|整数 -1 或 2–45/);
   });
 
   test("Prime 模式要求显式 --model", async () => {
@@ -266,6 +267,172 @@ test("an explicit HappyWan rejects a legacy option rather than dropping it", asy
   ]);
   expect(exitCode).toBe(2);
   expect(stderr).toMatch(/HappyWan.*--seed[\s\S]*--model wan3\.0-video/u);
+});
+
+test.each(["happywan", "happywan-prime-us"])(
+  "%s rejects a non-integer --duration before submit",
+  async (model) => {
+    const { stderr, exitCode } = await runCommandInProcess(
+      VIDEO_ROUTES,
+      [
+        "video",
+        "generate",
+        "--prompt",
+        "Synthetic fixture",
+        "--model",
+        model,
+        "--duration",
+        "2.5",
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      { ...EMPTY_MODEL_ENV, BAILIAN_WORKSPACE_ID: "ws_test" },
+    );
+    expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/--duration for HappyWan must be an integer: -1 or 2–45/i);
+  },
+);
+
+test("Token Plan accepts explicit standard HappyWan", async () => {
+  const configDir = makeE2eOutputDir("video-t2v-token-plan-happywan");
+  writeFileSync(
+    join(configDir, "config.json"),
+    JSON.stringify({
+      "token-plan": {
+        api_key: "sk-sp-e2e-placeholder",
+        base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+      },
+    }),
+  );
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "generate",
+      "--config",
+      "token-plan",
+      "--model",
+      "happywan",
+      "--prompt",
+      "Synthetic fixture",
+      "--dry-run",
+      "--output",
+      "json",
+    ],
+    {
+      ...EMPTY_MODEL_ENV,
+      BAILIAN_CONFIG_DIR: configDir,
+    },
+  );
+  expect(exitCode, stderr).toBe(0);
+  expect(parseStdoutJson(stdout)).toMatchObject({
+    request: { model: "happywan", parameters: { reference_task_type: "auto" } },
+  });
+});
+
+test("Token Plan rejects HappyWan Prime", async () => {
+  const configDir = makeE2eOutputDir("video-t2v-token-plan-happywan-prime");
+  writeFileSync(
+    join(configDir, "config.json"),
+    JSON.stringify({
+      "token-plan": {
+        api_key: "sk-sp-e2e-placeholder",
+        base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+      },
+    }),
+  );
+  const { stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "generate",
+      "--config",
+      "token-plan",
+      "--model",
+      "happywan-prime",
+      "--prompt",
+      "Synthetic fixture",
+      "--dry-run",
+      "--output",
+      "json",
+    ],
+    {
+      ...EMPTY_MODEL_ENV,
+      BAILIAN_CONFIG_DIR: configDir,
+    },
+  );
+  expect(exitCode).toBe(2);
+  expect(stderr).toMatch(/Token Plan base URL does not support HappyWan Prime/i);
+});
+
+test.each([
+  {
+    label: "lowercase data:",
+    dataUri:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  },
+  {
+    label: "uppercase DATA:",
+    dataUri:
+      "DATA:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  },
+])("dry-run redacts an inline data URI image ($label)", async ({ dataUri }) => {
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "generate",
+      "--prompt",
+      "Synthetic fixture",
+      "--image",
+      dataUri,
+      "--model",
+      "wan3.0-video",
+      "--dry-run",
+      "--output",
+      "json",
+    ],
+    EMPTY_MODEL_ENV,
+  );
+  expect(exitCode, stderr).toBe(0);
+  const data = parseStdoutJson<{
+    request?: { input?: { media?: Array<{ url?: string }> } };
+  }>(stdout);
+  expect(data.request?.input?.media?.[0]?.url).toBe("data:image/png;base64,<omitted>");
+  expect(stdout).not.toContain("iVBORw0KGgo");
+  expect(stdout).not.toMatch(/<local-file:DATA:/i);
+});
+
+test("HappyWan dry-run with a local image does not upload", async () => {
+  const image = join(isolatedDirectory, "dry-run-local.png");
+  writeFileSync(image, "synthetic image");
+  const fetchMock = vi
+    .spyOn(httpTransport, "fetch")
+    .mockRejectedValue(new Error("Unexpected request"));
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "generate",
+      "--prompt",
+      "Synthetic fixture",
+      "--image",
+      image,
+      "--dry-run",
+      "--output",
+      "json",
+      "--base-url",
+      "https://workspace.example.test",
+    ],
+    { ...EMPTY_MODEL_ENV, DASHSCOPE_API_KEY: "test-key" },
+  );
+  expect(exitCode, stderr).toBe(0);
+  expect(fetchMock).not.toHaveBeenCalled();
+  const data = parseStdoutJson<{
+    request?: { input?: { media?: Array<{ url?: string }> } };
+  }>(stdout);
+  expect(data.request?.input?.media?.[0]?.url).toBe(`<local-file:${image};pending-upload>`);
 });
 
 test.each([

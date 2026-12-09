@@ -22,12 +22,15 @@ import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailia
 import {
   HAPPYWAN_ENDPOINT_NOTE,
   happyWanClient,
+  happyWanDurationError,
   isHappyWanVideoModel,
   resolveVideoModel,
+  unpairedVoiceError,
   videoAsyncResult,
   VIDEO_DURATION_DESCRIPTION,
   VIDEO_TASK_ENDPOINT_NOTE,
 } from "./model-defaults.ts";
+import { previewMediaUrl } from "./specialized-shared.ts";
 
 export default defineCommand({
   description: {
@@ -177,20 +180,34 @@ export default defineCommand({
       "zh-CN": '--prompt "图片 1 中的人物喝水" --image person.jpg --watermark false',
     },
   ],
-  validate: (flags) =>
-    !(flags.image as string[] | undefined)?.length &&
-    !(flags.refVideo as string[] | undefined)?.length
-      ? {
-          "en-US": "Provide at least one --image or --ref-video.",
-          "zh-CN": "请至少提供一项 --image 或 --ref-video。",
-        }
-      : undefined,
+  validate: (flags) => {
+    const images = (flags.image as string[] | undefined) ?? [];
+    const refVideos = (flags.refVideo as string[] | undefined) ?? [];
+    if (!images.length && !refVideos.length) {
+      return {
+        "en-US": "Provide at least one --image or --ref-video.",
+        "zh-CN": "请至少提供一项 --image 或 --ref-video。",
+      };
+    }
+    return unpairedVoiceError(
+      images.length,
+      ((flags.imageVoice as string[] | undefined) ?? []).length,
+      refVideos.length,
+      ((flags.videoVoice as string[] | undefined) ?? []).length,
+    );
+  },
   notes: [
     {
       "en-US":
         "Without a model override, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.",
       "zh-CN":
         "未指定模型时，--prompt-extend 和 --seed 沿用 wan3.0-video。Token Plan 默认值保持不变。",
+    },
+    {
+      "en-US":
+        "Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45. --image-voice / --video-voice pair by position and must not exceed the matching media count.",
+      "zh-CN":
+        "省略 --duration 时使用模型 API 默认值（HappyWan 为智能时长），不再固定为 5 秒。HappyWan 的 --duration 必须是整数：-1 或 2–45。--image-voice / --video-voice 按位置配对，数量不得超过对应媒体数量。",
     },
     HAPPYWAN_ENDPOINT_NOTE,
     VIDEO_TASK_ENDPOINT_NOTE,
@@ -215,87 +232,91 @@ export default defineCommand({
       ctx.localize,
     );
     const happyWan = isHappyWanVideoModel(model);
-    const client = happyWan ? happyWanClient(ctx.client, ctx.localize) : ctx.client;
+    if (happyWan) {
+      const durationError = happyWanDurationError(flags.duration);
+      if (durationError) {
+        throw new BailianError(ctx.localize(durationError), ExitCode.USAGE);
+      }
+    }
+    const client = happyWan ? happyWanClient(ctx.client, ctx.localize, { model }) : ctx.client;
 
     // HappyWan and Wan 3.x emit voice as standalone reference_audio entries (referenced as Audio 1, Audio 2 in prompt);
     // other models (wan2.7-r2v / happyhorse-1.1-r2v, etc.) keep the legacy reference_voice field attached to each asset.
     const useReferenceAudio = happyWan || /^wan3\./i.test(model);
 
-    // --- Resolve file URLs (auto-upload local files) ---
-    const media: DashScopeVideoRefRequest["input"]["media"] = [];
-    const audioEntries: Array<{ type: "reference_audio"; url: string }> = [];
-
-    // Add reference images
-    for (let imageIndex = 0; imageIndex < images.length; imageIndex++) {
-      const resolved = await client.resolveImageInput(images[imageIndex]!, model);
-      const entry: DashScopeVideoRefRequest["input"]["media"][number] = {
-        type: "reference_image",
-        url: resolved,
-      };
-
-      // Pair voice by position
-      if (imageVoices[imageIndex]) {
-        const resolvedVoice = await client.uploadFile(imageVoices[imageIndex]!, model);
-        if (useReferenceAudio) {
-          audioEntries.push({ type: "reference_audio", url: resolvedVoice });
-        } else {
-          entry.reference_voice = resolvedVoice;
-        }
-      }
-
-      media.push(entry);
-    }
-
-    // Add reference videos
-    for (let videoIndex = 0; videoIndex < refVideos.length; videoIndex++) {
-      const resolved = await client.uploadFile(refVideos[videoIndex]!, model);
-      const entry: DashScopeVideoRefRequest["input"]["media"][number] = {
-        type: "reference_video",
-        url: resolved,
-      };
-
-      // Pair voice by position
-      if (videoVoices[videoIndex]) {
-        const resolvedVoice = await client.uploadFile(videoVoices[videoIndex]!, model);
-        if (useReferenceAudio) {
-          audioEntries.push({ type: "reference_audio", url: resolvedVoice });
-        } else {
-          entry.reference_voice = resolvedVoice;
-        }
-      }
-
-      media.push(entry);
-    }
-
-    // HappyWan and Wan 3.x: append reference voices as standalone media entries, ordered image-voice then video-voice (Audio 1, Audio 2, ...)
-    if (useReferenceAudio) {
-      for (const audioEntry of audioEntries) {
-        media.push(audioEntry);
-      }
-    }
-
-    // --- Build request body ---
     const promptExtend = resolveBooleanFlag(flags.promptExtend, undefined, "prompt-extend");
     const watermark = resolveWatermark(flags.watermark, settings.watermark);
 
-    const body: DashScopeVideoRefRequest = {
-      model,
-      input: {
-        prompt: prompt,
-        media,
-      },
-      parameters: {
-        ...(happyWan ? { reference_task_type: "reference" as const } : {}),
-        resolution: flags.resolution || undefined,
-        ratio: flags.ratio || undefined,
-        duration: flags.duration,
-        prompt_extend: promptExtend,
-        watermark,
-        seed: flags.seed,
-      },
-    };
+    async function resolveMedia(
+      resolveImage: (source: string) => Promise<string>,
+      resolveFile: (source: string) => Promise<string>,
+    ): Promise<DashScopeVideoRefRequest["input"]["media"]> {
+      const media: DashScopeVideoRefRequest["input"]["media"] = [];
+      const audioEntries: Array<{ type: "reference_audio"; url: string }> = [];
 
+      for (let imageIndex = 0; imageIndex < images.length; imageIndex++) {
+        const resolved = await resolveImage(images[imageIndex]!);
+        const entry: DashScopeVideoRefRequest["input"]["media"][number] = {
+          type: "reference_image",
+          url: resolved,
+        };
+        if (imageVoices[imageIndex]) {
+          const resolvedVoice = await resolveFile(imageVoices[imageIndex]!);
+          if (useReferenceAudio) {
+            audioEntries.push({ type: "reference_audio", url: resolvedVoice });
+          } else {
+            entry.reference_voice = resolvedVoice;
+          }
+        }
+        media.push(entry);
+      }
+
+      for (let videoIndex = 0; videoIndex < refVideos.length; videoIndex++) {
+        const resolved = await resolveFile(refVideos[videoIndex]!);
+        const entry: DashScopeVideoRefRequest["input"]["media"][number] = {
+          type: "reference_video",
+          url: resolved,
+        };
+        if (videoVoices[videoIndex]) {
+          const resolvedVoice = await resolveFile(videoVoices[videoIndex]!);
+          if (useReferenceAudio) {
+            audioEntries.push({ type: "reference_audio", url: resolvedVoice });
+          } else {
+            entry.reference_voice = resolvedVoice;
+          }
+        }
+        media.push(entry);
+      }
+
+      if (useReferenceAudio) {
+        for (const audioEntry of audioEntries) {
+          media.push(audioEntry);
+        }
+      }
+      return media;
+    }
+
+    // Dry-run must not upload; Token Plan images preview as redacted Data URIs.
     if (settings.dryRun) {
+      const inlineLocalImageAsDataUri = client.usesTokenPlanEndpoint();
+      const media = await resolveMedia(
+        async (source) => previewMediaUrl(source, { inlineLocalImageAsDataUri }),
+        async (source) => previewMediaUrl(source),
+      );
+      const body: DashScopeVideoRefRequest = {
+        model,
+        input: { prompt, media },
+        parameters: {
+          ...(happyWan ? { reference_task_type: "reference" as const } : {}),
+          resolution: flags.resolution || undefined,
+          ratio: flags.ratio || undefined,
+          // HappyWan validates duration; legacy models keep omitting falsy 0.
+          duration: happyWan ? flags.duration : flags.duration || undefined,
+          prompt_extend: promptExtend,
+          watermark,
+          seed: flags.seed,
+        },
+      };
       const previewBody = {
         ...body,
         input: {
@@ -314,6 +335,28 @@ export default defineCommand({
       );
       return;
     }
+
+    const media = await resolveMedia(
+      (source) => client.resolveImageInput(source, model),
+      (source) => client.uploadFile(source, model),
+    );
+
+    const body: DashScopeVideoRefRequest = {
+      model,
+      input: {
+        prompt: prompt,
+        media,
+      },
+      parameters: {
+        ...(happyWan ? { reference_task_type: "reference" as const } : {}),
+        resolution: flags.resolution || undefined,
+        ratio: flags.ratio || undefined,
+        duration: happyWan ? flags.duration : flags.duration || undefined,
+        prompt_extend: promptExtend,
+        watermark,
+        seed: flags.seed,
+      },
+    };
 
     const concurrent = getConcurrency(flags);
     const responses = await runConcurrent(

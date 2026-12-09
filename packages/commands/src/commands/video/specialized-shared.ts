@@ -4,6 +4,9 @@ import {
   REGIONS,
   resolveOutputDir,
   ASYNC_FLAG,
+  imageFileToDataUri,
+  isDataUri,
+  redactDataUri,
   type Client,
   type CommandContext,
   type DashScopeAsyncResponse,
@@ -50,8 +53,16 @@ export function pendingUploadMarker(localPath: string): string {
   return `<local-file:${localPath};pending-upload>`;
 }
 
-export function previewMediaUrl(value: string): string {
+/** Dry-run media preview without network I/O; redact Data URIs before local-file markers. */
+export function previewMediaUrl(
+  value: string,
+  options?: { inlineLocalImageAsDataUri?: boolean },
+): string {
   if (isHttpUrl(value) || value.startsWith("oss://")) return value;
+  if (isDataUri(value)) return redactDataUri(value);
+  if (options?.inlineLocalImageAsDataUri) {
+    return redactDataUri(imageFileToDataUri(value));
+  }
   return pendingUploadMarker(value);
 }
 

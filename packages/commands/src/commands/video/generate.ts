@@ -43,12 +43,14 @@ import {
 import {
   HAPPYWAN_ENDPOINT_NOTE,
   happyWanClient,
+  happyWanDurationError,
   isHappyWanVideoModel,
   resolveVideoModel,
   videoAsyncResult,
   VIDEO_DURATION_DESCRIPTION,
   VIDEO_TASK_ENDPOINT_NOTE,
 } from "./model-defaults.ts";
+import { previewMediaUrl } from "./specialized-shared.ts";
 
 export default defineCommand({
   description: {
@@ -207,6 +209,12 @@ export default defineCommand({
         "未指定模型时，--file、--negative-prompt、--prompt-extend 和 --seed 沿用 wan3.0-video。Token Plan 默认值保持不变。",
     },
     {
+      "en-US":
+        "Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45.",
+      "zh-CN":
+        "省略 --duration 时使用模型 API 默认值（HappyWan 为智能时长），不再固定为 5 秒。HappyWan 的 --duration 必须是整数：-1 或 2–45。",
+    },
+    {
       "en-US": "Prime mode requires an explicit model.",
       "zh-CN": "Prime 模式必须显式指定模型。",
     },
@@ -313,6 +321,12 @@ export default defineCommand({
       ctx.localize,
     );
     const happyWan = isHappyWanVideoModel(model);
+    if (happyWan) {
+      const durationError = happyWanDurationError(flags.duration);
+      if (durationError) {
+        throw new BailianError(ctx.localize(durationError), ExitCode.USAGE);
+      }
+    }
 
     const imageUrl = flags.image;
     const lastFrameUrl = flags.lastFrame;
@@ -340,25 +354,13 @@ export default defineCommand({
 
     const workspaceId = flags.workspaceId || ctx.client.modelWorkspaceId;
     const client = happyWan
-      ? happyWanClient(ctx.client, ctx.localize, workspaceId)
+      ? happyWanClient(ctx.client, ctx.localize, { model, workspaceId })
       : flags.prime
         ? ctx.client.withDefaultBaseUrl(() =>
             resolvePrimeEndpoint({ ...ctx, settings: { workspaceId } }, ""),
           )
         : ctx.client;
 
-    // Auto-upload local image file for i2v
-    let resolvedImageUrl: string | undefined;
-    if (imageUrl) {
-      resolvedImageUrl = await client.resolveImageInput(imageUrl, model);
-    }
-    let resolvedLastFrameUrl: string | undefined;
-    if (lastFrameUrl) {
-      resolvedLastFrameUrl = await client.resolveImageInput(lastFrameUrl, model);
-    }
-
-    // kf2v mode: both --image and --last-frame provided.
-    const isKf2v = Boolean(resolvedImageUrl && resolvedLastFrameUrl);
     // Wan 3.x and HappyWan use media[] for keyframes; legacy kf2v uses flat fields.
     const isWan30 = /^wan3\./i.test(model);
     const usesMediaKeyframes = isWan30 || happyWan;
@@ -367,103 +369,88 @@ export default defineCommand({
       throw new BailianError("--file is only supported by wan3.0-video.", ExitCode.USAGE);
     }
 
-    let resolvedFileUrl: string | undefined;
-    if (fileUrl) {
-      resolvedFileUrl = await client.uploadFile(fileUrl, model);
-    }
-
     const watermark = resolveWatermark(flags.watermark, settings.watermark);
     const promptExtend = resolveBooleanFlag(flags.promptExtend, undefined, "prompt-extend");
-
-    const requestPath = isKf2v && !usesMediaKeyframes ? image2videoPath() : videoGeneratePath();
     const includesEndpoint = happyWan || flags.prime;
 
-    const body: DashScopeVideoRequest = {
-      model,
-      input: {
-        prompt: prompt,
-        negative_prompt: flags.negativePrompt || undefined,
-        // wan3.0 kf2v: media[first_frame, last_frame] via video-generation endpoint.
-        // legacy kf2v: first_frame_url/last_frame_url via image2video endpoint.
-        // wan2.1~2.6 i2v: flat img_url via video-generation endpoint.
-        // wan2.7+ / happyhorse i2v: media[] via video-generation endpoint.
-        ...(resolvedFileUrl
-          ? { media: [{ type: "file" as const, url: resolvedFileUrl }] }
-          : isKf2v
-            ? usesMediaKeyframes
-              ? {
-                  media: [
-                    { type: "first_frame" as const, url: resolvedImageUrl! },
-                    { type: "last_frame" as const, url: resolvedLastFrameUrl! },
-                  ],
-                }
-              : { first_frame_url: resolvedImageUrl, last_frame_url: resolvedLastFrameUrl }
-            : resolvedImageUrl
-              ? /wan[x]?2\.[1-6]/i.test(model)
-                ? { img_url: resolvedImageUrl }
-                : { media: [{ type: "first_frame" as const, url: resolvedImageUrl }] }
-              : happyWan && resolvedLastFrameUrl
-                ? { media: [{ type: "last_frame" as const, url: resolvedLastFrameUrl }] }
-                : {}),
-      },
-      parameters: {
-        ...(happyWan ? { reference_task_type: "auto" as const } : {}),
-        resolution: flags.resolution || undefined,
-        ratio: flags.ratio || undefined,
-        duration: flags.duration,
-        prompt_extend: promptExtend,
-        watermark,
-        seed: flags.seed,
-      },
-    };
+    function buildGenerateBody(
+      resolvedImageUrl: string | undefined,
+      resolvedLastFrameUrl: string | undefined,
+      resolvedFileUrl: string | undefined,
+    ): { requestPath: string; body: DashScopeVideoRequest } {
+      const isKf2v = Boolean(resolvedImageUrl && resolvedLastFrameUrl);
+      const requestPath = isKf2v && !usesMediaKeyframes ? image2videoPath() : videoGeneratePath();
+      const body: DashScopeVideoRequest = {
+        model,
+        input: {
+          prompt: prompt,
+          negative_prompt: flags.negativePrompt || undefined,
+          // wan3.0 kf2v: media[first_frame, last_frame] via video-generation endpoint.
+          // legacy kf2v: first_frame_url/last_frame_url via image2video endpoint.
+          // wan2.1~2.6 i2v: flat img_url via video-generation endpoint.
+          // wan2.7+ / happyhorse i2v: media[] via video-generation endpoint.
+          ...(resolvedFileUrl
+            ? { media: [{ type: "file" as const, url: resolvedFileUrl }] }
+            : isKf2v
+              ? usesMediaKeyframes
+                ? {
+                    media: [
+                      { type: "first_frame" as const, url: resolvedImageUrl! },
+                      { type: "last_frame" as const, url: resolvedLastFrameUrl! },
+                    ],
+                  }
+                : { first_frame_url: resolvedImageUrl, last_frame_url: resolvedLastFrameUrl }
+              : resolvedImageUrl
+                ? /wan[x]?2\.[1-6]/i.test(model)
+                  ? { img_url: resolvedImageUrl }
+                  : { media: [{ type: "first_frame" as const, url: resolvedImageUrl }] }
+                : happyWan && resolvedLastFrameUrl
+                  ? { media: [{ type: "last_frame" as const, url: resolvedLastFrameUrl }] }
+                  : {}),
+        },
+        parameters: {
+          ...(happyWan ? { reference_task_type: "auto" as const } : {}),
+          resolution: flags.resolution || undefined,
+          ratio: flags.ratio || undefined,
+          // HappyWan validates duration; legacy models keep omitting falsy 0.
+          duration: happyWan ? flags.duration : flags.duration || undefined,
+          prompt_extend: promptExtend,
+          watermark,
+          seed: flags.seed,
+        },
+      };
+      return { requestPath, body };
+    }
 
+    // Dry-run must not upload; Token Plan images preview as redacted Data URIs.
     if (settings.dryRun) {
-      let previewBody = body;
-      if (resolvedFileUrl) {
-        previewBody = {
-          ...body,
-          input: {
-            ...body.input,
-            media: [{ type: "file" as const, url: redactDataUri(resolvedFileUrl) }],
-          },
-        };
-      } else if (isKf2v) {
-        const redactedFirst = redactDataUri(resolvedImageUrl ?? "");
-        const redactedLast = redactDataUri(resolvedLastFrameUrl ?? "");
-        previewBody = {
-          ...body,
-          input: {
-            ...body.input,
-            ...(usesMediaKeyframes
-              ? {
-                  media: [
-                    { type: "first_frame" as const, url: redactedFirst },
-                    { type: "last_frame" as const, url: redactedLast },
-                  ],
-                }
-              : { first_frame_url: redactedFirst, last_frame_url: redactedLast }),
-          },
-        };
-      } else if (resolvedImageUrl) {
-        const redactedUrl = redactDataUri(resolvedImageUrl);
-        previewBody = {
-          ...body,
-          input: {
-            ...body.input,
-            ...(/wan[x]?2\.[1-6]/i.test(model)
-              ? { img_url: redactedUrl }
-              : { media: [{ type: "first_frame" as const, url: redactedUrl }] }),
-          },
-        };
-      } else if (happyWan && resolvedLastFrameUrl) {
-        previewBody = {
-          ...body,
-          input: {
-            ...body.input,
-            media: [{ type: "last_frame", url: redactDataUri(resolvedLastFrameUrl) }],
-          },
-        };
-      }
+      const inlineLocalImageAsDataUri = client.usesTokenPlanEndpoint();
+      const { requestPath, body } = buildGenerateBody(
+        imageUrl ? previewMediaUrl(imageUrl, { inlineLocalImageAsDataUri }) : undefined,
+        lastFrameUrl ? previewMediaUrl(lastFrameUrl, { inlineLocalImageAsDataUri }) : undefined,
+        fileUrl ? previewMediaUrl(fileUrl) : undefined,
+      );
+      const previewBody: DashScopeVideoRequest = {
+        ...body,
+        input: {
+          ...body.input,
+          ...(body.input.media
+            ? {
+                media: body.input.media.map((item) => ({
+                  ...item,
+                  url: redactDataUri(item.url),
+                })),
+              }
+            : {}),
+          ...(body.input.img_url ? { img_url: redactDataUri(body.input.img_url) } : {}),
+          ...(body.input.first_frame_url
+            ? { first_frame_url: redactDataUri(body.input.first_frame_url) }
+            : {}),
+          ...(body.input.last_frame_url
+            ? { last_frame_url: redactDataUri(body.input.last_frame_url) }
+            : {}),
+        },
+      };
       ctx.output.result(
         includesEndpoint
           ? { endpoint: client.url(requestPath), request: previewBody }
@@ -471,6 +458,25 @@ export default defineCommand({
       );
       return;
     }
+
+    let resolvedImageUrl: string | undefined;
+    if (imageUrl) {
+      resolvedImageUrl = await client.resolveImageInput(imageUrl, model);
+    }
+    let resolvedLastFrameUrl: string | undefined;
+    if (lastFrameUrl) {
+      resolvedLastFrameUrl = await client.resolveImageInput(lastFrameUrl, model);
+    }
+    let resolvedFileUrl: string | undefined;
+    if (fileUrl) {
+      resolvedFileUrl = await client.uploadFile(fileUrl, model);
+    }
+
+    const { requestPath, body } = buildGenerateBody(
+      resolvedImageUrl,
+      resolvedLastFrameUrl,
+      resolvedFileUrl,
+    );
 
     // Submit async task(s) — supports --concurrent for parallel generation
     const concurrent = getConcurrency(flags);

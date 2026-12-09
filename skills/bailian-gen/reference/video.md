@@ -64,7 +64,7 @@ bl video download --task-id 3b256896-xxxx --out video.mp4 --quiet
 
 | Flag                             | Type    | Required | Description                                                                                |
 | -------------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------ |
-| `--model <model>`                | string  | no       | Model ID (default: happyhorse-1.0-video-edit)                                              |
+| `--model <model>`                | string  | no       | Model ID (default: happyhorse-1.0-video-edit; also wan2.7-videoedit)                       |
 | `--video <url>`                  | string  | yes      | Input video URL or local file (mp4/mov, 2-10s)                                             |
 | `--prompt <text>`                | string  | no       | Edit instruction (e.g. "Convert the scene to a claymation style")                          |
 | `--ref-image <url>`              | string  | no       | Reference image URL (up to 4, comma-separated)                                             |
@@ -82,6 +82,10 @@ bl video download --task-id 3b256896-xxxx --out video.mp4 --quiet
 | `--poll-interval <seconds>`      | number  | no       | Polling interval when waiting (default: 15)                                                |
 | `--api-key <key>`                | string  | no       | API key                                                                                    |
 | `--base-url <url>`               | string  | no       | API base URL                                                                               |
+
+#### Notes
+
+- Only compatible edit models are accepted (happyhorse-1.0-video-edit, wan2.7-videoedit). Use video generate / video ref for HappyWan or Wan generation models.
 
 #### Examples
 
@@ -121,7 +125,7 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 | `--negative-prompt <text>`  | string  | no       | Negative prompt to exclude unwanted content                                                                          |
 | `--resolution <res>`        | string  | no       | Resolution: 720P or 1080P (default: 1080P)                                                                           |
 | `--ratio <ratio>`           | string  | no       | Aspect ratio (e.g. 16:9, 9:16, 1:1)                                                                                  |
-| `--duration <seconds>`      | number  | no       | Video duration in seconds (model API default when omitted)                                                           |
+| `--duration <seconds>`      | number  | no       | Video duration in seconds (omit for model API default / HappyWan smart duration; HappyWan: integer -1 or 2–45)       |
 | `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag to omit the parameter (DashScope default).                              |
 | `--watermark <bool>`        | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).                           |
 | `--seed <n>`                | number  | no       | Random seed for reproducible generation                                                                              |
@@ -139,8 +143,9 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
 - Without a model override, --file, --negative-prompt, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.
+- Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45.
 - Prime mode requires an explicit model.
-- HappyWan requires a workspace endpoint in the API key's region. The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
+- HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
 - Prime endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise workspace is resolved from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.
 
@@ -191,7 +196,7 @@ bl video generate --prime --workspace-id <id> --model wan3.0-video-prime --promp
 | `--video-voice <url>`       | array   | no       | Voice URL for corresponding ref-video (pairs by position). On happywan and wan3.0-video emitted as reference_audio (refer to Audio 1, Audio 2 in prompt) |
 | `--resolution <res>`        | string  | no       | Resolution: 720P or 1080P (default: 1080P)                                                                                                               |
 | `--ratio <ratio>`           | string  | no       | Aspect ratio (16:9, 9:16, 1:1)                                                                                                                           |
-| `--duration <seconds>`      | number  | no       | Video duration in seconds (model API default when omitted)                                                                                               |
+| `--duration <seconds>`      | number  | no       | Video duration in seconds (omit for model API default / HappyWan smart duration; HappyWan: integer -1 or 2–45)                                           |
 | `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag to omit the parameter (DashScope default).                                                                  |
 | `--watermark <bool>`        | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).                                                               |
 | `--seed <n>`                | number  | no       | Random seed for reproducible generation                                                                                                                  |
@@ -205,7 +210,8 @@ bl video generate --prime --workspace-id <id> --model wan3.0-video-prime --promp
 #### Notes
 
 - Without a model override, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.
-- HappyWan requires a workspace endpoint in the API key's region. The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
+- Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45. --image-voice / --video-voice pair by position and must not exceed the matching media count.
+- HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
 
 #### Examples
