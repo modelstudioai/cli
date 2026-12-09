@@ -16,6 +16,7 @@ import {
   isChatE2EReady,
   isConsoleE2EReady,
   isDashScopeE2EReady,
+  isOpenApiE2EReady,
   isSearchE2EReady,
 } from "e2e/gating";
 import { monorepoRoot } from "e2e/monorepo-root";
@@ -31,6 +32,7 @@ export {
   isConsoleAuthFailure,
   isConsoleE2EReady,
   isDashScopeE2EReady,
+  isOpenApiE2EReady,
   isSearchE2EReady,
   makeE2eOutputDir,
   monorepoRoot,

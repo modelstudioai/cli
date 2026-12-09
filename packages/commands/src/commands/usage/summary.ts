@@ -36,8 +36,13 @@ export default defineCommand({
   async run(ctx) {
     const { identity, settings, flags } = ctx;
     const format = settings.output;
+    // optionalConsole already exposes --workspace-id via CONSOLE_AUTH_FLAGS → settings.
+    // Forward it into the OpenAPI filter only when present (omit → all workspaces).
     const query = resolveUsageQuery({
-      flags,
+      flags: {
+        ...flags,
+        ...(settings.workspaceId ? { workspaceId: settings.workspaceId } : {}),
+      },
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
 

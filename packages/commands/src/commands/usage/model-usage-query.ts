@@ -78,11 +78,23 @@ export const USAGE_DIMENSION_CLI_TO_CODE: Record<string, UsageDimensionCode> = {
   "quantity-unit": "QUANTITY_UNIT",
 };
 
+/**
+ * Align with Web InferenceType (`online` | `batch`).
+ * Legacy CLI aliases map onto the single batch value the new OpenAPI accepts.
+ */
 export const USAGE_INFERENCE_TYPE_CLI_TO_VALUE: Record<string, string> = {
   online: "online",
-  "batch-file": "batch-file",
-  "batch-chat": "batch-chat",
+  batch: "batch",
+  "batch-file": "batch",
+  "batch-chat": "batch",
+  batchFile: "batch",
+  batchChat: "batch",
 };
+
+export const USAGE_INFERENCE_TYPE_CHOICES = ["online", "batch"] as const;
+
+/** Public ModelStudio OpenAPI regions (cn-hangzhou is console pre-routing only). */
+export const MODEL_STUDIO_REGION_CHOICES = ["cn-beijing", "ap-southeast-1", "us-east-1"] as const;
 
 export const USAGE_COMMON_QUERY_FLAGS = {
   days: {
@@ -130,10 +142,10 @@ export const USAGE_COMMON_QUERY_FLAGS = {
   inferenceType: {
     type: "string",
     valueHint: "<type>",
-    choices: ["online", "batch-file", "batch-chat"],
+    choices: USAGE_INFERENCE_TYPE_CHOICES,
     description: {
-      "en-US": "Inference type filter (default: online)",
-      "zh-CN": "推理类型筛选（默认：online）",
+      "en-US": "Inference type filter (default: online). Use online or batch",
+      "zh-CN": "推理类型筛选（默认：online）。可选 online 或 batch",
     },
   },
   businessRegion: {
@@ -163,10 +175,12 @@ export const USAGE_COMMON_QUERY_FLAGS = {
   regionId: {
     type: "string",
     valueHint: "<region>",
-    choices: ["cn-beijing", "cn-hangzhou", "ap-southeast-1", "us-east-1"],
+    choices: MODEL_STUDIO_REGION_CHOICES,
     description: {
-      "en-US": "ModelStudio OpenAPI region (env: BAILIAN_MODELSTUDIO_REGION)",
-      "zh-CN": "ModelStudio OpenAPI 地域（环境变量：BAILIAN_MODELSTUDIO_REGION）",
+      "en-US":
+        "ModelStudio OpenAPI region (env: BAILIAN_MODELSTUDIO_REGION). Pre-release: set BAILIAN_PRE=1 instead of cn-hangzhou",
+      "zh-CN":
+        "ModelStudio OpenAPI 地域（环境变量：BAILIAN_MODELSTUDIO_REGION）。预发请设 BAILIAN_PRE=1，不要使用 cn-hangzhou",
     },
   },
 } satisfies FlagsDef;
@@ -248,6 +262,22 @@ function formatBound(date: Date, granularity: UsageGranularity): string {
   return `${year}-${month}-${day} ${hour}:${minute}`;
 }
 
+function assertCalendarDate(
+  date: Date,
+  year: number,
+  month: number,
+  day: number,
+  raw: string,
+  kind: string,
+): void {
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+    throw new BailianError(
+      `Invalid ${kind} bound "${raw}" (calendar date does not exist).`,
+      ExitCode.USAGE,
+    );
+  }
+}
+
 function parseBound(raw: string, granularity: UsageGranularity): Date {
   const trimmed = raw.trim();
   let match: RegExpMatchArray | null = null;
@@ -256,14 +286,24 @@ function parseBound(raw: string, granularity: UsageGranularity): Date {
     if (!match) {
       throw new BailianError(`Invalid month bound "${raw}". Use YYYY-MM.`, ExitCode.USAGE);
     }
-    return new Date(Number(match[1]), Number(match[2]) - 1, 1, 0, 0, 0, 0);
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    if (month < 1 || month > 12) {
+      throw new BailianError(`Invalid month bound "${raw}". Use YYYY-MM.`, ExitCode.USAGE);
+    }
+    return new Date(year, month - 1, 1, 0, 0, 0, 0);
   }
   if (granularity === "DAY") {
     match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/) || trimmed.match(/^(\d{4})(\d{2})(\d{2})$/);
     if (!match) {
       throw new BailianError(`Invalid day bound "${raw}". Use YYYY-MM-DD.`, ExitCode.USAGE);
     }
-    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 0, 0, 0, 0);
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const date = new Date(year, month - 1, day, 0, 0, 0, 0);
+    assertCalendarDate(date, year, month, day, raw, "day");
+    return date;
   }
   if (granularity === "HOUR") {
     match =
@@ -272,15 +312,16 @@ function parseBound(raw: string, granularity: UsageGranularity): Date {
     if (!match) {
       throw new BailianError(`Invalid hour bound "${raw}". Use YYYY-MM-DD HH.`, ExitCode.USAGE);
     }
-    return new Date(
-      Number(match[1]),
-      Number(match[2]) - 1,
-      Number(match[3]),
-      Number(match[4]),
-      0,
-      0,
-      0,
-    );
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const hour = Number(match[4]);
+    if (hour < 0 || hour > 23) {
+      throw new BailianError(`Invalid hour bound "${raw}". Use YYYY-MM-DD HH.`, ExitCode.USAGE);
+    }
+    const date = new Date(year, month - 1, day, hour, 0, 0, 0);
+    assertCalendarDate(date, year, month, day, raw, "hour");
+    return date;
   }
   match =
     trimmed.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/) ||
@@ -288,15 +329,17 @@ function parseBound(raw: string, granularity: UsageGranularity): Date {
   if (!match) {
     throw new BailianError(`Invalid minute bound "${raw}". Use YYYY-MM-DD HH:mm.`, ExitCode.USAGE);
   }
-  return new Date(
-    Number(match[1]),
-    Number(match[2]) - 1,
-    Number(match[3]),
-    Number(match[4]),
-    Number(match[5]),
-    0,
-    0,
-  );
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    throw new BailianError(`Invalid minute bound "${raw}". Use YYYY-MM-DD HH:mm.`, ExitCode.USAGE);
+  }
+  const date = new Date(year, month - 1, day, hour, minute, 0, 0);
+  assertCalendarDate(date, year, month, day, raw, "minute");
+  return date;
 }
 
 function dayStamp(date: Date): string {
@@ -345,17 +388,20 @@ export function resolveUsageTimePeriod(opts: {
     end = parseBound(opts.flags.end!, granularity);
   } else {
     const days = Number(opts.flags.days || opts.defaultDays || 7);
-    if (!Number.isFinite(days) || days <= 0) {
-      throw new BailianError("--days must be a positive number.", ExitCode.USAGE);
+    if (!Number.isFinite(days) || !Number.isInteger(days) || days <= 0) {
+      throw new BailianError("--days must be a positive integer.", ExitCode.USAGE);
     }
     end = new Date(Date.now());
-    start = new Date(end.getTime() - days * 86_400_000);
     if (granularity === "MONTH") {
-      start = new Date(start.getFullYear(), start.getMonth(), 1);
       end = new Date(end.getFullYear(), end.getMonth(), 1);
+      // Inclusive month window: --days 1 → current month only.
+      start = new Date(end.getFullYear(), end.getMonth() - (days - 1), 1);
     } else if (granularity === "DAY") {
-      start = new Date(start.getFullYear(), start.getMonth(), start.getDate());
       end = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+      // Inclusive calendar window: --days 7 → today and the previous 6 days.
+      start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - (days - 1));
+    } else {
+      start = new Date(end.getTime() - days * 86_400_000);
     }
   }
 
@@ -447,8 +493,7 @@ export function buildUsageFilterDimensions(opts: {
   const inferenceRaw =
     opts.flags.inferenceType || (opts.skipDefaultInferenceType ? undefined : "online");
   if (inferenceRaw) {
-    const mapped = USAGE_INFERENCE_TYPE_CLI_TO_VALUE[inferenceRaw] ?? inferenceRaw;
-    push("INFERENCE_TYPE", [mapped]);
+    push("INFERENCE_TYPE", [mapUsageInferenceType(inferenceRaw)]);
   }
 
   if (opts.extra) dimensions.push(...opts.extra);
@@ -512,6 +557,19 @@ export function mapUsageMetric(cli?: string): UsageMetricCode {
     );
   }
   return code;
+}
+
+/** Map CLI inference-type aliases onto OpenAPI values (`online` | `batch`). */
+export function mapUsageInferenceType(cli: string): string {
+  const mapped =
+    USAGE_INFERENCE_TYPE_CLI_TO_VALUE[cli] ?? USAGE_INFERENCE_TYPE_CLI_TO_VALUE[cli.toLowerCase()];
+  if (!mapped) {
+    throw new BailianError(
+      `Invalid --inference-type "${cli}". Use: ${USAGE_INFERENCE_TYPE_CHOICES.join(", ")}`,
+      ExitCode.USAGE,
+    );
+  }
+  return mapped;
 }
 
 export function mapUsageGroupBy(

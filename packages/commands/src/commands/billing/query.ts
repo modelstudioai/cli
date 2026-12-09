@@ -9,6 +9,7 @@ import { resolveModelStudioLocale } from "../shared/modelstudio-openapi.ts";
 import {
   USAGE_COMMON_QUERY_FLAGS,
   USAGE_WORKSPACE_FLAG,
+  mapUsageInferenceType,
   parseUsageGranularity,
   resolveUsageTimePeriod,
   type UsageCommonQueryFlags,
@@ -291,7 +292,9 @@ export function buildBillingFilterDimensions(opts: {
     }
     push("MAAS_TYPE", [opts.flags.maasType]);
   }
-  if (opts.flags.inferenceType) push("INFERENCE_TYPE", [opts.flags.inferenceType]);
+  if (opts.flags.inferenceType) {
+    push("INFERENCE_TYPE", [mapUsageInferenceType(opts.flags.inferenceType)]);
+  }
 
   if (opts.extra) {
     for (const item of opts.extra) {

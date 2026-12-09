@@ -3,6 +3,7 @@ import {
   MODEL_USAGE_AVAILABLE_FROM,
   buildUsageFilterDimensions,
   mapUsageDimension,
+  mapUsageInferenceType,
   mapUsageMetric,
   resolveUsageTimePeriod,
 } from "../src/commands/usage/model-usage-query.ts";
@@ -36,6 +37,48 @@ describe("model usage query helpers", () => {
       { code: "API_KEY_ID", values: ["key-1"], selectType: "IN" },
       { code: "INFERENCE_TYPE", values: ["online"], selectType: "IN" },
     ]);
+  });
+
+  test("maps batch inference aliases onto OpenAPI batch value", () => {
+    expect(mapUsageInferenceType("batch")).toBe("batch");
+    expect(mapUsageInferenceType("batch-file")).toBe("batch");
+    expect(mapUsageInferenceType("batch-chat")).toBe("batch");
+    expect(
+      buildUsageFilterDimensions({ flags: { inferenceType: "batch" } }).find(
+        (dimension) => dimension.code === "INFERENCE_TYPE",
+      )?.values,
+    ).toEqual(["batch"]);
+    expect(
+      buildUsageFilterDimensions({
+        flags: { workspaceId: "ws-a" },
+      }).find((dimension) => dimension.code === "WORKSPACE_ID")?.values,
+    ).toEqual(["ws-a"]);
+  });
+
+  test("--days uses an inclusive calendar window", () => {
+    const originalNow = Date.now;
+    Date.now = () => Date.parse("2026-12-09T15:30:00");
+    try {
+      const seven = resolveUsageTimePeriod({
+        flags: { days: "7", granularity: "day" },
+      });
+      expect(seven.timePeriod).toEqual({ start: "2026-12-03", end: "2026-12-09" });
+
+      const thirtyOne = resolveUsageTimePeriod({
+        flags: { days: "31", granularity: "day" },
+      });
+      expect(thirtyOne.timePeriod).toEqual({ start: "2026-11-09", end: "2026-12-09" });
+    } finally {
+      Date.now = originalNow;
+    }
+  });
+
+  test("rejects non-existent calendar dates", () => {
+    expect(() =>
+      resolveUsageTimePeriod({
+        flags: { start: "2026-11-31", end: "2026-12-01", granularity: "day" },
+      }),
+    ).toThrow(/does not exist/);
   });
 
   test("clamps relative windows that cross the availability floor", () => {
@@ -112,9 +155,15 @@ describe("modelstudio openapi helpers", () => {
     expect(
       resolveModelStudioRegionId({
         baseUrl: "https://dashscope.aliyuncs.com",
+        regionOverride: "us-east-1",
+      }),
+    ).toBe("us-east-1");
+    expect(() =>
+      resolveModelStudioRegionId({
+        baseUrl: "https://dashscope.aliyuncs.com",
         regionOverride: "cn-hangzhou",
       }),
-    ).toBe("cn-hangzhou");
+    ).toThrow(/BAILIAN_PRE/);
   });
 
   test("json-shrinks nested query objects", () => {

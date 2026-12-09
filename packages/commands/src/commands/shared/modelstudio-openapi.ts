@@ -12,11 +12,10 @@ import {
 export const MODELSTUDIO_API_VERSION = "2026-02-10";
 
 /** OpenAPI region IDs used by ModelStudioRegional / ModelStudio endpoints. */
-export type ModelStudioRegionId = "cn-beijing" | "cn-hangzhou" | "ap-southeast-1" | "us-east-1";
+export type ModelStudioRegionId = "cn-beijing" | "ap-southeast-1" | "us-east-1";
 
 const MODEL_STUDIO_HOSTS: Record<ModelStudioRegionId, string> = {
   "cn-beijing": "modelstudio.cn-beijing.aliyuncs.com",
-  "cn-hangzhou": "modelstudio.cn-hangzhou.aliyuncs.com",
   "ap-southeast-1": "modelstudio.ap-southeast-1.aliyuncs.com",
   "us-east-1": "modelstudio.us-east-1.aliyuncs.com",
 };
@@ -51,9 +50,15 @@ export function resolveModelStudioRegionId(opts: {
 }): ModelStudioRegionId {
   const override = opts.regionOverride?.trim() || process.env.BAILIAN_MODELSTUDIO_REGION?.trim();
   if (override) {
+    if (override === "cn-hangzhou") {
+      throw new BailianError(
+        'ModelStudio region "cn-hangzhou" is not a public OpenAPI endpoint (console pre-routing only). For pre-release set BAILIAN_PRE=1 (modelstudio-pre.aliyuncs.com). Online domestic uses cn-beijing.',
+        ExitCode.USAGE,
+      );
+    }
     if (override in MODEL_STUDIO_HOSTS) return override as ModelStudioRegionId;
     throw new BailianError(
-      `Unsupported ModelStudio region "${override}". Use cn-beijing, cn-hangzhou, ap-southeast-1, or us-east-1.`,
+      `Unsupported ModelStudio region "${override}". Use cn-beijing, ap-southeast-1, or us-east-1.`,
       ExitCode.USAGE,
     );
   }
