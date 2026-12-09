@@ -28,7 +28,6 @@ import {
   writePinnedVersion,
 } from "./update-checker.ts";
 
-const NPM_REGISTRY = "https://registry.npmjs.org";
 const TEN_MINUTES_MS = 10 * 60 * 1000;
 /** Explicit and silent installs share one limit. Past it, the npm process group is stopped. */
 const NPM_TIMEOUT_MS = TEN_MINUTES_MS;
@@ -245,6 +244,60 @@ function globalBinDirectory(prefix: string, platform: NodeJS.Platform): string {
 
 function entryPath(binDirectory: string, binName: string, platform: NodeJS.Platform): string {
   return platform === "win32" ? join(binDirectory, `${binName}.cmd`) : join(binDirectory, binName);
+}
+
+/** Bin names from the published package. The running command is kept when the manifest omits it. */
+function declaredBinNames(packageDir: string | null, fallback: string): string[] {
+  const names: string[] = [];
+  if (packageDir) {
+    try {
+      const parsed = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf-8")) as {
+        name?: unknown;
+        bin?: unknown;
+      };
+      const binField = parsed.bin;
+      if (typeof binField === "string") {
+        const packageName =
+          typeof parsed.name === "string" ? (parsed.name.split("/").pop() ?? "") : "";
+        if (packageName) names.push(packageName);
+      } else if (binField && typeof binField === "object") {
+        for (const [name, target] of Object.entries(binField as Record<string, unknown>)) {
+          if (name && typeof target === "string") names.push(name);
+        }
+      }
+    } catch {
+      /* A missing manifest still backs up the running command. */
+    }
+  }
+  if (!names.includes(fallback)) names.unshift(fallback);
+  return names;
+}
+
+function uniquePaths(paths: string[]): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const entry of paths) {
+    if (seen.has(entry)) continue;
+    seen.add(entry);
+    ordered.push(entry);
+  }
+  return ordered;
+}
+
+/** Primary shims plus a Windows PowerShell shim when that file is already installed. */
+function trackedCommandPaths(
+  binDirectory: string,
+  names: string[],
+  platform: NodeJS.Platform,
+): string[] {
+  const paths: string[] = [];
+  for (const name of names) {
+    paths.push(entryPath(binDirectory, name, platform));
+    if (platform !== "win32") continue;
+    const powershell = join(binDirectory, `${name}.ps1`);
+    if (pathExists(powershell)) paths.push(powershell);
+  }
+  return uniquePaths(paths);
 }
 
 function versionToken(output: string): string | null {
@@ -566,7 +619,7 @@ try {
   const message = error instanceof Error ? error.message : String(error);
   console.error(message);
   console.error(
-    \`Saved files: \${pending.snapshotDir}. Or run: npm install -g \${pending.npmPackage}@\${pending.version} --registry=https://registry.npmjs.org\`,
+    \`Saved files: \${pending.snapshotDir}. Or run: npm install -g \${pending.npmPackage}@\${pending.version}\`,
   );
   process.exit(1);
 }
@@ -867,6 +920,8 @@ type RestoreLayout = "previous" | "other" | "split";
 
 function entryBytesMatch(entry: string, snapshotDir: string): boolean | null {
   const saved = join(snapshotDir, "entries", basename(entry));
+  if (!pathExists(saved)) return null;
+  if (!pathExists(entry)) return false;
   try {
     return readFileSync(entry).equals(readFileSync(saved));
   } catch {
@@ -938,7 +993,7 @@ function rejectedPin(
 function runInstall(run: SpawnRunner, npmPath: string, spec: string): SpawnResult {
   return run({
     command: npmPath,
-    args: ["install", "-g", spec, `--registry=${NPM_REGISTRY}`],
+    args: ["install", "-g", spec],
   });
 }
 
@@ -1042,6 +1097,9 @@ function publishLock(lockDirectory: string): LockCreateResult | "exists" {
     } catch (error) {
       if (spawnErrorCode(error) !== "ENOENT") return { status: "unavailable" };
     }
+    // The staging directory is a sibling of the lock. A fresh npm root has no
+    // `.bailian-update-lock` parent, and mkdir does not create that parent.
+    mkdirSync(dirname(lockDirectory), { recursive: true });
     mkdirSync(staging);
     writeFileSync(join(staging, markerName), "");
     renameSync(staging, lockDirectory);
@@ -1165,9 +1223,38 @@ function probeEntry(run: SpawnRunner, executable: string): EntryProbe {
   };
 }
 
-/** Stdout already containing the target version counts, even when the exit code is not 0. */
+/** Exit 0 and this version. A crash after the version line is not a successful start. */
 function entryReports(probe: EntryProbe, version: string | null): boolean {
-  return Boolean(version) && probe.version === version;
+  return Boolean(version) && probe.ok && probe.version === version;
+}
+
+interface EntryCheck {
+  drives: boolean;
+  probe: EntryProbe;
+}
+
+function inspectEntries(
+  run: SpawnRunner,
+  entries: string[],
+  platform: NodeJS.Platform,
+): EntryCheck[] {
+  return entries.map((executable) => ({
+    drives: entryDrivesVerification(executable, platform),
+    probe: probeEntry(run, executable),
+  }));
+}
+
+function drivingReport(checks: EntryCheck[], version: string | null): boolean {
+  const driving = checks.filter((check) => check.drives);
+  return driving.length > 0 && driving.every((check) => entryReports(check.probe, version));
+}
+
+/** Every npm-managed entry must exit 0 on the restored version. A regular file still has to start. */
+function rollbackReports(checks: EntryCheck[], version: string): boolean {
+  if (checks.length === 0) return false;
+  const driving = checks.filter((check) => check.drives);
+  const required = driving.length > 0 ? driving : checks.slice(0, 1);
+  return required.every((check) => entryReports(check.probe, version));
 }
 
 /**
@@ -1306,11 +1393,8 @@ export async function performNpmPackageUpdate(
       });
     }
     const binDirectory = resolved.prefix ? globalBinDirectory(resolved.prefix, platform) : null;
-    const executable = binDirectory ? entryPath(binDirectory, request.binName, platform) : null;
-    const entries = executable ? [executable] : [];
-    if (platform === "win32" && binDirectory) {
-      entries.push(join(binDirectory, `${request.binName}.ps1`));
-    }
+    const savedNames = declaredBinNames(packageDir, request.binName);
+    const entries = binDirectory ? trackedCommandPaths(binDirectory, savedNames, platform) : [];
     const installPrefix = resolved.prefix ?? resolved.root;
     const prepared =
       previousVersion && packageDir
@@ -1355,8 +1439,12 @@ export async function performNpmPackageUpdate(
     const spec = installSpec(request.npmPackage, request.targetVersion);
     const installed = runInstall(run, resolved.npmPath, spec);
     const installedVersion = packageDir ? readInstalledVersion(packageDir) : null;
-    const probe = executable ? probeEntry(run, executable) : probeNotStarted;
-    const drives = executable ? entryDrivesVerification(executable, platform) : false;
+    const installedNames = declaredBinNames(packageDir, request.binName);
+    const verifyEntries = binDirectory
+      ? uniquePaths([...entries, ...trackedCommandPaths(binDirectory, installedNames, platform)])
+      : [];
+    const checks = inspectEntries(run, verifyEntries, platform);
+    const anyDriving = checks.some((check) => check.drives);
     const currentEntryUnchanged = entryLocation === "outside";
     const targetMatched =
       request.targetVersion === null
@@ -1364,9 +1452,8 @@ export async function performNpmPackageUpdate(
         : installedVersion === request.targetVersion;
     const diagnostics = [resolved.diagnostics, installed.stderr].filter(Boolean).join("\n");
     const reportedTarget = request.targetVersion ?? installedVersion;
-    const verified =
-      targetMatched &&
-      ((drives && entryReports(probe, reportedTarget)) || (!drives && installed.status === 0));
+    const reported = anyDriving ? drivingReport(checks, reportedTarget) : installed.status === 0;
+    const verified = targetMatched && reported;
 
     if (verified) {
       return finish({
@@ -1376,7 +1463,7 @@ export async function performNpmPackageUpdate(
         currentEntryUnchanged,
       });
     }
-    if (targetMatched && drives && probe.locked) {
+    if (targetMatched && checks.some((check) => check.drives && check.probe.locked)) {
       return finish({
         status: "failed",
         version: installedVersion ?? undefined,
@@ -1391,7 +1478,7 @@ export async function performNpmPackageUpdate(
           : {}),
       });
     }
-    if (targetMatched && drives && probe.timedOut) {
+    if (targetMatched && checks.some((check) => check.drives && check.probe.timedOut)) {
       return finish({
         status: "failed",
         version: installedVersion ?? undefined,
@@ -1409,8 +1496,8 @@ export async function performNpmPackageUpdate(
     const previousEntryHealthy =
       previousVersion !== null &&
       installedVersion === previousVersion &&
-      (!drives || entryReports(probe, previousVersion)) &&
-      !probe.missing;
+      (anyDriving ? drivingReport(checks, previousVersion) : true) &&
+      checks.every((check) => !check.probe.missing);
     if (installed.status !== 0 && previousEntryHealthy) {
       return finish({
         status: "failed",
@@ -1439,7 +1526,7 @@ export async function performNpmPackageUpdate(
         currentEntryUnchanged,
       });
     }
-    if (!entryReports(probe, reportedTarget) || !targetMatched || installed.status !== 0) {
+    if (!reported || !targetMatched || installed.status !== 0) {
       const attempt = restorePrepared(prepared, request.onBeforeEntryRestore);
       const layout = classifyRestore(packageDir, entries, prepared.snapshotDir, previousVersion);
       const diskVersion = readInstalledVersion(packageDir) ?? installedVersion ?? undefined;
@@ -1456,8 +1543,8 @@ export async function performNpmPackageUpdate(
         });
       }
       if (layout === "previous" && attempt.committed) {
-        const restoredProbe = executable ? probeEntry(run, executable) : probeNotStarted;
-        if (entryReports(restoredProbe, previousVersion)) {
+        const restoredChecks = inspectEntries(run, entries, platform);
+        if (rollbackReports(restoredChecks, previousVersion)) {
           for (const aside of attempt.asides) rmSync(aside, { recursive: true, force: true });
           return finish({
             status: "rolled-back",

@@ -57,7 +57,12 @@ vi.mock("child_process", async (importOriginal) => {
 });
 
 import { buildSettings, httpTransport } from "bailian-cli-core";
-import { checkForUpdate, getPendingUpdatePlan } from "bailian-cli-runtime";
+import {
+  checkForUpdate,
+  getPendingUpdatePlan,
+  readPinnedVersion,
+  writePinnedVersion,
+} from "bailian-cli-runtime";
 import { withCommandOutput } from "./output/command-context.ts";
 
 import updateCommand from "../src/commands/update.ts";
@@ -473,6 +478,59 @@ test("a pre-release latest with an unreadable stable list is not installed", asy
   await updateCommand.run(context as never);
   expect(result.mock.calls[0]?.[0]).toMatchObject({ status: "unchanged", reason: "unavailable" });
   expect(runtimeMocks.performNpmPackageUpdate).not.toHaveBeenCalled();
+});
+
+test("an explicit update without --to installs the stable release and asks to clear a pin", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  writePinnedVersion("2.0.0", "bailian-cli");
+  runtimeMocks.resolveStableInstallTarget.mockResolvedValueOnce({
+    status: "stable",
+    version: "5.0.0",
+  });
+  runtimeMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "updated",
+    version: "5.0.0",
+  });
+  const context = withCommandOutput({
+    identity: { ...identity, version: "2.0.0" },
+    flags: {},
+    settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
+  });
+  const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  expect(runtimeMocks.performNpmPackageUpdate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      targetVersion: "5.0.0",
+      currentVersion: "2.0.0",
+      mode: "explicit",
+      pin: null,
+    }),
+  );
+  expect(result.mock.calls[0]?.[0]).toMatchObject({ status: "updated", version: "5.0.0" });
+});
+
+test("an explicit update without --to releases a pin when the local install is newer", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  writePinnedVersion("2.0.0", "bailian-cli");
+  runtimeMocks.resolveStableInstallTarget.mockResolvedValueOnce({
+    status: "stable",
+    version: "1.0.0",
+  });
+  const context = withCommandOutput({
+    identity: { ...identity, version: "3.0.0" },
+    flags: {},
+    settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
+  });
+  const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  expect(runtimeMocks.performNpmPackageUpdate).not.toHaveBeenCalled();
+  expect(result.mock.calls[0]?.[0]).toMatchObject({
+    status: "unchanged",
+    reason: "ahead",
+    current_version: "3.0.0",
+    target_version: "1.0.0",
+  });
+  expect(readPinnedVersion("bailian-cli")).toBeNull();
 });
 
 test("an explicit update without --to leaves a newer local install unchanged", async () => {

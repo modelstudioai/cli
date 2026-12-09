@@ -19,12 +19,11 @@ import {
   isPrerelease,
   isValidUpdateTargetVersion,
   normalizeBinaryVersion,
-  NPM_REGISTRY,
   npmPackageRestoreCommand,
   performBinaryUpdate,
+  clearPinnedVersion,
   performNpmPackageUpdate,
   pinRecordStatus,
-  readPinnedVersion,
   recordInstalledVersion,
   resolveStableInstallTarget,
   writePinnedVersion,
@@ -312,8 +311,12 @@ export default defineCommand({
     }
 
     const finishUpToDate = (version: string) => {
-      if (pinnedVersion && !writePinnedVersion(pinnedVersion, npmPackage)) {
-        throw pinSaveFailure((copy) => ctx.localize(copy), version);
+      if (pinnedVersion) {
+        if (!writePinnedVersion(pinnedVersion, npmPackage)) {
+          throw pinSaveFailure((copy) => ctx.localize(copy), version);
+        }
+      } else if (!clearPinnedVersion(npmPackage)) {
+        throw pinClearFailure((copy) => ctx.localize(copy), version);
       }
       const skillUpdate =
         method === "npm" ? updateAgentSkill(ctx.output, skillCommandPrefix) : undefined;
@@ -386,8 +389,12 @@ export default defineCommand({
           { cause: error },
         );
       }
-      if (pinnedVersion && !writePinnedVersion(pinnedVersion, npmPackage)) {
-        throw pinSaveFailure((copy) => ctx.localize(copy), installedVersion);
+      if (pinnedVersion) {
+        if (!writePinnedVersion(pinnedVersion, npmPackage)) {
+          throw pinSaveFailure((copy) => ctx.localize(copy), installedVersion);
+        }
+      } else if (!clearPinnedVersion(npmPackage)) {
+        throw pinClearFailure((copy) => ctx.localize(copy), installedVersion);
       }
       const skillUpdate = updateAgentSkill(ctx.output, skillCommandPrefix);
       ctx.output.result(
@@ -457,6 +464,9 @@ export default defineCommand({
       }
       targetVersion = resolved.version;
       if (compareVersion(currentVersion, targetVersion) > 0) {
+        if (!clearPinnedVersion(npmPackage)) {
+          throw pinClearFailure((copy) => ctx.localize(copy), currentVersion);
+        }
         ctx.output.result(
           {
             status: "unchanged",
@@ -474,26 +484,6 @@ export default defineCommand({
         );
         return;
       }
-      const savedPin = readPinnedVersion(npmPackage);
-      if (savedPin) {
-        ctx.output.result(
-          {
-            status: "unchanged",
-            current_version: currentVersion,
-            target_version: targetVersion,
-            install_method: method,
-            pinned_version: savedPin,
-            reason: "pinned",
-          },
-          {
-            text: ctx.localize({
-              "en-US": `Version ${savedPin} is pinned. It was left unchanged.`,
-              "zh-CN": `版本 ${savedPin} 已固定。没有改动。`,
-            }),
-          },
-        );
-        return;
-      }
     }
     if (!pinnedVersion) info(`Latest version: ${targetVersion}`, `最新版本：${targetVersion}`);
     const outcome = await performNpmPackageUpdate({
@@ -502,7 +492,7 @@ export default defineCommand({
       targetVersion,
       currentVersion,
       mode: "explicit",
-      ...(pinnedVersion ? { pin: pinnedVersion } : {}),
+      pin: pinnedVersion ?? null,
       runningEntry: process.argv[1],
       onBeforeInstall: () => {
         const restoreCommand = npmPackageRestoreCommand(npmPackage);
@@ -577,7 +567,7 @@ export default defineCommand({
       outcome.version
         ? outcome.version
         : targetVersion;
-    const manual = `npm install -g ${npmPackage}@${manualVersion} --registry=${NPM_REGISTRY}`;
+    const manual = `npm install -g ${npmPackage}@${manualVersion}`;
     if (outcome.currentEntryUnchanged && outcome.status === "updated") {
       info(
         "The global package was updated. This running command is a different installation and was not replaced.",

@@ -595,7 +595,7 @@ export async function performAutoUpdate(
       ? process.platform === "win32"
         ? `irm ${DEFAULT_INSTALL_PS1_URL} | iex`
         : `curl -fsSL ${DEFAULT_INSTALL_SCRIPT_URL} | bash`
-      : `npm install -g ${npmPackage}@${latestVersion} --registry=${NPM_REGISTRY}`;
+      : `npm install -g ${npmPackage}@${latestVersion}`;
   try {
     let installedVersion: string | null = null;
     if (method === "binary") {
@@ -666,7 +666,7 @@ export async function performAutoUpdate(
         blockAutoInstall(latestVersion, npmPackage);
         const previous = outcome.version ?? currentVersion;
         const onDisk = outcome.diskVersion ?? latestVersion;
-        const recover = `npm install -g ${npmPackage}@${previous} --registry=${NPM_REGISTRY}`;
+        const recover = `npm install -g ${npmPackage}@${previous}`;
         const detail = diagnosticTail(outcome.diagnostics);
         const savedZh = outcome.localRestore ? `可先运行：${outcome.localRestore}。` : "";
         const savedEn = outcome.localRestore

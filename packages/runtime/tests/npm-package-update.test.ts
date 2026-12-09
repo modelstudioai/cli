@@ -25,8 +25,6 @@ import {
   type SpawnResult,
 } from "../src/utils/npm-package-update.ts";
 
-const REGISTRY = "https://registry.npmjs.org";
-
 let configDir: string;
 let rootDir: string;
 let prefixDir: string;
@@ -50,8 +48,13 @@ afterEach(() => {
   rmSync(configDir, { recursive: true, force: true });
 });
 
-function writePackage(version: string): void {
-  writeFileSync(join(packageDir, "package.json"), JSON.stringify({ version }));
+function writePackage(version: string, bins?: Record<string, string>): void {
+  const manifest: { name: string; version: string; bin?: Record<string, string> } = {
+    name: "bailian-cli",
+    version,
+  };
+  if (bins) manifest.bin = bins;
+  writeFileSync(join(packageDir, "package.json"), JSON.stringify(manifest));
 }
 
 function entryTarget(): string {
@@ -62,11 +65,15 @@ function entryTarget(): string {
 function writeEntry(body = "entry"): void {
   mkdirSync(packageDir, { recursive: true });
   writeFileSync(entryTarget(), body);
-  const bin = join(prefixDir, "bin", "bl");
+  linkBin("bl");
+  writeFileSync(join(prefixDir, "bl.cmd"), body);
+}
+
+function linkBin(name: string): void {
+  const bin = join(prefixDir, "bin", name);
   mkdirSync(dirname(bin), { recursive: true });
   rmSync(bin, { force: true });
   symlinkSync(entryTarget(), bin);
-  writeFileSync(join(prefixDir, "bl.cmd"), body);
 }
 
 function savedBackup(...segments: string[]): string {
@@ -78,6 +85,8 @@ interface InstallStep {
   version: string | null;
   /** Remove package.json and the entry, as a failed npm install can. */
   drop?: boolean;
+  /** Extra bin names removed together with `bl` when `drop` is set. */
+  dropNames?: string[];
 }
 
 type ProbeStep = string | { status: number | null; stdout: string; errorCode?: string };
@@ -105,7 +114,9 @@ function scripted(options: {
       const step = options.installs.shift() ?? { status: 0, version: "2.0.0" };
       if (step.drop) {
         rmSync(join(packageDir, "package.json"), { force: true });
-        rmSync(join(prefixDir, "bin", "bl"), { force: true });
+        for (const name of ["bl", ...(step.dropNames ?? [])]) {
+          rmSync(join(prefixDir, "bin", name), { force: true });
+        }
       } else if (step.version) {
         writePackage(step.version);
         writeEntry();
@@ -153,12 +164,7 @@ test("a verified install runs one global install and then the package entry", as
   const installs = installCalls(calls);
   expect(installs).toHaveLength(1);
   expect(installs[0]?.command).toBe("/usr/bin/npm");
-  expect(installs[0]?.args).toEqual([
-    "install",
-    "-g",
-    "bailian-cli@2.0.0",
-    `--registry=${REGISTRY}`,
-  ]);
+  expect(installs[0]?.args).toEqual(["install", "-g", "bailian-cli@2.0.0"]);
   const probe = calls.find((request) => request.args[0] === "--version");
   expect(probe?.command).toBe(join(prefixDir, "bin", "bl"));
   expect(probe?.env?.NO_UPDATE_NOTIFIER).toBe("1");
@@ -995,7 +1001,7 @@ test("a missing lock helper does not install", async () => {
   expect(installCalls(calls)).toHaveLength(0);
 });
 
-test("an entry that prints the target version counts as verified even when it exits non-zero", async () => {
+test("an entry that prints the target version and exits non-zero is restored", async () => {
   writePackage("1.0.0");
   writeEntry();
   const calls: SpawnRequest[] = [];
@@ -1010,12 +1016,88 @@ test("an entry that prints the target version counts as verified even when it ex
     run: scripted({
       calls,
       installs: [{ status: 0, version: "2.0.0" }],
-      probes: [{ status: 42, stdout: "bl 2.0.0\n" }],
+      probes: [
+        { status: 42, stdout: "bl 2.0.0\n" },
+        { status: 0, stdout: "bl 1.0.0\n" },
+      ],
     }),
   });
-  expect(outcome.status).toBe("updated");
+  expect(outcome.status).toBe("rolled-back");
+  expect(outcome.version).toBe("1.0.0");
   expect(installCalls(calls)).toHaveLength(1);
-  expect(readFileSync(join(packageDir, "package.json"), "utf8")).toContain("2.0.0");
+  expect(readFileSync(join(packageDir, "package.json"), "utf8")).toContain("1.0.0");
+});
+
+test("a fresh npm root creates the lock parent and installs", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "automatic",
+    platform: "linux",
+    run: scripted({ calls, installs: [{ status: 0, version: "2.0.0" }], probes: ["2.0.0"] }),
+  });
+  expect(outcome).toMatchObject({ status: "updated", version: "2.0.0" });
+  expect(installCalls(calls)).toHaveLength(1);
+  expect(installLockPath(rootDir, "bailian-cli").includes(".bailian-update-lock")).toBe(true);
+});
+
+test("a failed install restores every bin declared by the package", async () => {
+  writePackage("1.0.0", { bl: "entry.js", bailian: "entry.js" });
+  writeEntry();
+  linkBin("bailian");
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls,
+      installs: [{ status: 1, version: null, drop: true, dropNames: ["bailian"] }],
+      probes: ["1.0.0", "1.0.0"],
+    }),
+  });
+  expect(outcome).toMatchObject({ status: "rolled-back", version: "1.0.0" });
+  expect(lstatSync(join(prefixDir, "bin", "bl")).isSymbolicLink()).toBe(true);
+  expect(lstatSync(join(prefixDir, "bin", "bailian")).isSymbolicLink()).toBe(true);
+  expect(readFileSync(join(packageDir, "package.json"), "utf8")).toContain("1.0.0");
+});
+
+test("a declared alias that exits non-zero rolls the install back", async () => {
+  writePackage("1.0.0", { bl: "entry.js", bailian: "entry.js" });
+  writeEntry();
+  linkBin("bailian");
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "explicit",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({
+      calls,
+      installs: [{ status: 0, version: "2.0.0" }],
+      probes: [
+        { status: 0, stdout: "bl 2.0.0\n" },
+        { status: 42, stdout: "bailian 2.0.0\n" },
+        { status: 0, stdout: "bl 1.0.0\n" },
+        { status: 0, stdout: "bailian 1.0.0\n" },
+      ],
+    }),
+  });
+  expect(outcome).toMatchObject({ status: "rolled-back", version: "1.0.0" });
+  expect(lstatSync(join(prefixDir, "bin", "bailian")).isSymbolicLink()).toBe(true);
+  expect(readFileSync(join(packageDir, "package.json"), "utf8")).toContain("1.0.0");
 });
 
 test("a regular-file entry does not roll back when package.json is already the target", async () => {
