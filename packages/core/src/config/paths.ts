@@ -1,3 +1,4 @@
+import { existsSync } from "fs";
 import { homedir } from "os";
 import { basename, join } from "path";
 import type { PreControlPlane } from "./control-plane.ts";
@@ -8,6 +9,18 @@ const PRE_CONFIG_FILE_NAME = "control-pre.json";
 export function getConfigDir(): string {
   if (process.env.BAILIAN_CONFIG_DIR) return process.env.BAILIAN_CONFIG_DIR;
   return join(homedir(), CONFIG_DIR_NAME);
+}
+
+/**
+ * Whether the user already has a CLI state directory. Reach uses this to tell whether keeping the
+ * diff baseline fresh would create a directory from nothing — a plain script run must not do that.
+ */
+export function configDirExists(): boolean {
+  try {
+    return existsSync(getConfigDir());
+  } catch {
+    return false;
+  }
 }
 
 export function getConfigPath(preControlPlane?: PreControlPlane): string {

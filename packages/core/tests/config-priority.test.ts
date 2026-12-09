@@ -1,5 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { parseConfigFile, type ConfigFile, type Settings } from "../src/config/schema.ts";
+import { GLOBAL_FLAGS } from "../src/types/command.ts";
 import { buildSettings, type ResolutionSources } from "../src/config/loader.ts";
 import {
   isModelConnectionSourceMismatch,
@@ -349,6 +350,21 @@ test("telemetry:DO_NOT_TRACK=1 一票否决 > file > 默认 true", () => {
   expect(resolve({ env: { DO_NOT_TRACK: "1" }, file: { telemetry: true } }).telemetry).toBe(false);
   expect(resolve({ file: { telemetry: false } }).telemetry).toBe(false);
   expect(resolve({}).telemetry).toBe(true);
+});
+
+test("update_mode:env > file > automatic 默认;无命令 flag;非法值回落默认", () => {
+  expect(resolve({ env: { BAILIAN_UPDATE_MODE: "notify" } }).updateMode).toBe("notify");
+  expect(
+    resolve({ env: { BAILIAN_UPDATE_MODE: "disabled" }, file: { update_mode: "notify" } })
+      .updateMode,
+  ).toBe("disabled");
+  expect(resolve({ file: { update_mode: "disabled" } }).updateMode).toBe("disabled");
+  expect(resolve({}).updateMode).toBe("automatic");
+  // A dirty value neither throws nor silences the whole layer: it falls back to the default tier.
+  expect(resolve({ env: { BAILIAN_UPDATE_MODE: "sometimes" } }).updateMode).toBe("automatic");
+  expect(resolve({ file: { update_mode: "sometimes" as never } }).updateMode).toBe("automatic");
+  // The tier is upgrade policy, not a per-invocation override, so it is absent from the global flag table entirely.
+  expect(Object.hasOwn(GLOBAL_FLAGS, "updateMode")).toBe(false);
 });
 
 test("apiKey 凭证:flag > env > file,source 字段随之;无 key 抛 AUTH", () => {

@@ -50,6 +50,8 @@ tools/generated
 /.ci-test-inventory.json
 /.ci-test-summary.json
 packages/cli/scene/**/outputs/
+/packages/commands/tests/.deploy-wait-no-user-config-*/
+/packages/*/test/output/
 
 # Environment variables (sensitive data)
 .env

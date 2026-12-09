@@ -25,7 +25,7 @@ consent — it does not re-implement gates or guess flags.
 
 > **CRITICAL — shared protocol first.** Before executing anything, Read
 > `../bailian-protocol/SKILL.md` and follow it: mandatory version pre-flight
-> before the first `bl` call, consent classes, attribution, error reporting,
+> before the first `bl` call, consent classes, attribution, capability reach, error reporting,
 > output conventions. If the protocol skill is missing, stop and prompt
 > `bl skill init`. Business context for OPD flags lives in skill
 > `bailian-finetune` (its `reference/finetune.md`) or `bl finetune opd --help` —

@@ -61,6 +61,19 @@ const OBJECT_FILE_RE = /^sha256-[0-9a-f]{64}\.tar\.br$/;
 
 const INSTALL_RECORD_FILE = "install.json";
 const INSTALL_CHANNEL = "npm";
+/**
+ * Files that prove this machine was used *before* this install, and that this package's own
+ * postinstall never writes. The reach decision uses this stricter set so a first attempt that
+ * failed to start `bl` (missing bundle, killed child, no network) can retry on the next install
+ * instead of being locked out by the records that very install left behind.
+ */
+const PRIOR_USE_MARKERS = [
+  "config.json",
+  "credentials.json",
+  "install-method",
+  "install-method.bailian-cli",
+];
+
 /** Same prior-use files the binary installer treats as an existing machine. */
 const EXISTING_INSTALL_MARKERS = [
   "config.json",
@@ -99,6 +112,10 @@ function machineAlreadyUsed(configDir) {
   return EXISTING_INSTALL_MARKERS.some((name) => existsSync(join(configDir, name)));
 }
 
+function machineUsedBefore(configDir) {
+  return PRIOR_USE_MARKERS.some((name) => existsSync(join(configDir, name)));
+}
+
 function launchFirstInstallReport() {
   try {
     const entry = join(dirname(fileURLToPath(import.meta.url)), "dist", "bailian.mjs");
@@ -115,65 +132,116 @@ function launchFirstInstallReport() {
 }
 
 /**
- * Write install.json once, before wiki state exists.
- * Global installs only. DO_NOT_TRACK=1 writes nothing.
- * An existing or unreadable file is left untouched so an upgrade cannot become today's install.
- * A newly written first install then launches one first_install report.
+ * Write install.json once, before wiki state exists, and return whether this call just
+ * recorded a brand-new install. Global installs only; an existing or unreadable file is
+ * left untouched so an upgrade cannot become today's install.
+ */
+function writeInstallRecord(configDir, recordPath, existing) {
+  const observedAt = new Date().toISOString();
+  const firstVersion = readOwnPackageVersion();
+  if (!existing && !firstVersion) return false;
+
+  const record = existing
+    ? {
+        version: 1,
+        observed_at: observedAt,
+        install_channel: INSTALL_CHANNEL,
+      }
+    : {
+        version: 1,
+        first_installed_at: observedAt,
+        observed_at: observedAt,
+        first_version: firstVersion,
+        install_channel: INSTALL_CHANNEL,
+      };
+
+  mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  if (existsSync(recordPath)) return false;
+
+  const temporaryPath = `${recordPath}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporaryPath, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+    if (existsSync(recordPath)) return false;
+    renameSync(temporaryPath, recordPath);
+    return !existing;
+  } finally {
+    try {
+      if (existsSync(temporaryPath)) rmSync(temporaryPath, { force: true });
+    } catch {
+      /* a leftover temp file is not an install failure */
+    }
+  }
+}
+
+/**
+ * Records the npm install and, for a genuinely new machine, launches the one-shot
+ * side effects: the first_install telemetry report and the first-install capability reach.
+ *
+ * The new-install decision is deliberately decoupled from the telemetry switch:
+ * DO_NOT_TRACK=1 turns off the record and the report only, never reach — reach is product
+ * behavior, not telemetry. "Once per machine" is enforced by the CLI's local reach ledger
+ * (exclusive marker creation); this function only fires the attempt at install time.
  */
 export function recordNpmInstall(options = {}) {
   const launch = options.launchFirstInstallReport ?? launchFirstInstallReport;
+  const launchReach = options.launchCapabilityReach ?? launchCapabilityReach;
   let reportNewInstall = false;
+  let reachNewInstall = false;
   try {
-    if (process.env.DO_NOT_TRACK === "1") return;
-    if (!isGlobalNpmInstall()) return;
-
-    const configDir = getConfigDir();
-    const recordPath = join(configDir, INSTALL_RECORD_FILE);
-    if (existsSync(recordPath)) return;
-
-    const observedAt = new Date().toISOString();
-    const existing = machineAlreadyUsed(configDir);
-    const firstVersion = readOwnPackageVersion();
-    if (!existing && !firstVersion) return;
-
-    const record = existing
-      ? {
-          version: 1,
-          observed_at: observedAt,
-          install_channel: INSTALL_CHANNEL,
-        }
-      : {
-          version: 1,
-          first_installed_at: observedAt,
-          observed_at: observedAt,
-          first_version: firstVersion,
-          install_channel: INSTALL_CHANNEL,
-        };
-
-    mkdirSync(configDir, { recursive: true, mode: 0o700 });
-    if (existsSync(recordPath)) return;
-
-    const temporaryPath = `${recordPath}.${process.pid}.tmp`;
-    try {
-      writeFileSync(temporaryPath, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
-      if (existsSync(recordPath)) return;
-      renameSync(temporaryPath, recordPath);
-      reportNewInstall = !existing;
-    } finally {
-      try {
-        if (existsSync(temporaryPath)) rmSync(temporaryPath, { force: true });
-      } catch {
-        /* a leftover temp file is not an install failure */
+    if (isGlobalNpmInstall()) {
+      const configDir = getConfigDir();
+      const recordPath = join(configDir, INSTALL_RECORD_FILE);
+      // The reach decision is independent of install.json: that record may itself have been written by a
+      // previous install whose `bl` never started. "Once per machine" is enforced by the CLI's T1 marker,
+      // so firing one extra time here is the safer mistake (extra fires are silent).
+      reachNewInstall = !machineUsedBefore(configDir);
+      // An existing record (even a broken one) is left alone, so an upgrade never looks like today's install.
+      if (!existsSync(recordPath)) {
+        const existing = machineAlreadyUsed(configDir);
+        if (process.env.DO_NOT_TRACK !== "1")
+          reportNewInstall = writeInstallRecord(configDir, recordPath, existing);
       }
     }
   } catch {
     /* permission and disk errors must not fail npm install */
   }
-  if (!reportNewInstall || process.env.npm_lifecycle_event !== "postinstall") return;
+  if (process.env.npm_lifecycle_event !== "postinstall") return;
+  if (reachNewInstall) {
+    try {
+      launchReach();
+    } catch {
+      /* reach failure never changes the install result */
+    }
+  }
+  if (!reportNewInstall) return;
   try {
     launch();
   } catch {
     /* reporting must not fail npm install */
+  }
+}
+
+/**
+ * First-install reach: let the freshly installed CLI render and record it itself.
+ *
+ * It goes through the hidden entry (no middleware, no telemetry, no credentials) and
+ * inherits the install session's stdio so a real terminal sees it in place. If npm hides
+ * lifecycle-script output by default, this attempt is simply not re-delivered later — an
+ * agreed product decision, not a gap. The CLI's exclusive-creation ledger keeps reinstalls
+ * and channel switches from repeating it.
+ */
+function launchCapabilityReach() {
+  try {
+    const entry = join(dirname(fileURLToPath(import.meta.url)), "dist", "bailian.mjs");
+    if (!existsSync(entry)) return;
+    spawnSync(process.execPath, [entry, "--bailian-capability-reach=t1"], {
+      env: { ...process.env, BAILIAN_CAPABILITY_REACH: "1" },
+      timeout: 8000,
+      stdio: "inherit",
+      windowsHide: true,
+    });
+  } catch {
+    /* reach must never fail npm install */
   }
 }
 

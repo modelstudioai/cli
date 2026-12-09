@@ -120,3 +120,17 @@ export type { PipelineDefinition, PipelineLifecycleEvent } from "./pipeline/type
 
 export { createOutputReporter } from "./output/reporter.ts";
 export type { OutputReporter, OutputReporterOptions, OutputWriter } from "./output/reporter.ts";
+
+// Capability reach subsystem (installed-catalog reads + one-shot touch ledger)
+export {
+  CapabilityReachService,
+  capabilityReachStage,
+  presentReachClaim,
+  reachBlockLocalized,
+  reachBlockText,
+  runCapabilityReachLaunch,
+  CAPABILITY_REACH_ARGUMENT,
+  CAPABILITY_REACH_ENV,
+  CAPABILITY_REACH_MARKER,
+} from "./capability-reach/index.ts";
+export type { CapabilityReachLaunchDeps } from "./capability-reach/index.ts";

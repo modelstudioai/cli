@@ -501,3 +501,7 @@ export {
   managedAgentMemoryVersionGet,
   managedAgentMemoryVersionRedact,
 } from "./commands/managed-agent/memory-store/api.ts";
+
+// Capability reach read entries (bundled catalog; offline, auth-free)
+export { default as capabilityList } from "./commands/capability/list.ts";
+export { default as capabilityUpdates } from "./commands/capability/updates.ts";

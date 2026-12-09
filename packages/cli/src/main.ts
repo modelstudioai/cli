@@ -2,6 +2,7 @@ import { createCli, runToExit } from "bailian-cli-runtime";
 import { resolvePreControlPlane } from "bailian-cli-core";
 import { commandAliases, commands } from "./commands.ts";
 import { commandPackPolicy } from "./command-pack-policy.ts";
+import { capabilityCatalog } from "./capabilities/catalog.ts";
 import pkg from "../package.json" with { type: "json" };
 import { resolveAliyunIntegration } from "./integrations/aliyun.ts";
 
@@ -24,6 +25,8 @@ void runToExit(
       npmPackage: "bailian-cli",
       quickStartTasks,
       commandPacks: commandPackPolicy,
+      // Capability reach layer: the list ships with the release, is readable offline and is hard-locked to the installed version.
+      capabilityReach: { catalog: capabilityCatalog },
       preControlPlane: () => resolvePreControlPlane(process.env),
     },
   ),

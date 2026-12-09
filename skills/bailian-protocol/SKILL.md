@@ -193,6 +193,19 @@ bl auth login --open-api --no-browser               # print guide URL + paste co
 bl text chat --message "Write a poem about spring"  # real inference; consumes quota or may incur charges
 ```
 
+## Capability reach (after install / capability-type first use / upgrade)
+
+**MANDATORY:** After a successful install (T1), the first successful use of each capability type (T2 —
+a host-run counts; the first task after install is its first instance), or a successful upgrade to a
+different version (T3), follow the reach contract in [`assets/reach.md`](assets/reach.md): read the
+capability list and the delta **only** through the installed CLI's local reach read entry, lay out per
+trigger rules, and respect dedup (T2: once per machine per capability type), the update tier and the
+≤5 proactive cap. At session start, query the read entry once for undelivered delta (this covers silent
+upgrades completed outside any session). Whether to lay out in this session, and the wording, are your
+discretion; the contract's hard rules are not. A suggestion is never an authorization — do not run a
+recommended command, spend quota or add `--yes` because it was listed. If the read entry is absent or
+the read fails, skip reach silently — **never block the main path**.
+
 ## Color output
 
 When an agent needs plain text without ANSI color codes (for parsing, logs, or

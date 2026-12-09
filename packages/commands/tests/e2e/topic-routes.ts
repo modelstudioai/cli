@@ -19,6 +19,11 @@ export const UPDATE_ROUTES: E2eRouteExports = {
   update: "update",
 };
 
+export const CAPABILITY_ROUTES: E2eRouteExports = {
+  "capability list": "capabilityList",
+  "capability updates": "capabilityUpdates",
+};
+
 export const TEXT_CHAT_ROUTES: E2eRouteExports = { "text chat": "textChat" };
 
 export const TEXT_TRANSLATE_ROUTES: E2eRouteExports = {

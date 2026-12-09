@@ -39,6 +39,7 @@ import {
 } from "bailian-cli-core";
 import { maybeShowStatusBar } from "./output/status-bar.ts";
 import { createTranslator } from "./i18n.ts";
+import type { CapabilityReachService } from "./capability-reach/service.ts";
 import {
   checkForUpdate,
   getPendingUpdateNotification,
@@ -83,6 +84,13 @@ export interface RunContext {
   authStore: AuthStore;
   /** Command Pack 管理能力；lint 限定 commands/plugin/** 使用。 */
   commandPacks: CommandPackManager;
+  /**
+   * Capability reach facade; present only for product entries that explicitly inject a
+   * catalog (undefined for kscli and similar, where the whole layer stays silent).
+   * Command implementations do not read it directly; only the reach stage and the
+   * `capability` read entries use it.
+   */
+  capabilityReach?: CapabilityReachService;
   /** Network surface with the credential baked in — set by {@link authStage}. */
   client: Client;
   /** Rewrite the profile pinned in runtime recovery hints (API Key fallback). */

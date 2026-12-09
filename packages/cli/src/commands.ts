@@ -40,6 +40,8 @@ import {
   configUi,
   configAgent,
   update,
+  capabilityList,
+  capabilityUpdates,
   appCall,
   appList,
   appCreate,
@@ -515,6 +517,9 @@ export const commands: Record<string, AnyCommand> = {
   "config ui": configUi,
   "config agent": configAgent,
   update,
+  // Capability reach read entries: offline, auth-free; list is read-only, updates claims and records.
+  "capability list": capabilityList,
+  "capability updates": capabilityUpdates,
   // Deprecated app group: only call/list remain, pointing at the flow-agent group.
   "app call": deprecatedCommand(appCall, "flow-agent call"),
   "app list": deprecatedCommand(appList, "flow-agent list"),

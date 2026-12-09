@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { withFileLock } from "../utils/file-lock.ts";
 import { CONFIG_FILE_KEYS, parseConfigFile, type ConfigFile, type Settings } from "./schema.ts";
+import { DEFAULT_UPDATE_MODE, UPDATE_MODES, type UpdateMode } from "../capability-reach/types.ts";
 import { ensureConfigDir, getConfigPath, isPreConfigPath } from "./paths.ts";
 import type { PreControlPlane } from "./control-plane.ts";
 import { detectOutputFormat } from "../output/formatter.ts";
@@ -471,6 +472,31 @@ export function buildSettings(s: ResolutionSources): Settings {
     consoleSwitchAgent: flags.consoleSwitchAgent || file.console_switch_agent || undefined,
     dryRun: flags.dryRun || false,
     telemetry: env.DO_NOT_TRACK === "1" ? false : (file.telemetry ?? true),
+    updateMode: resolveUpdateMode(s),
     bizFrom: flags.bizFrom ?? undefined,
   };
+}
+
+/**
+ * Silent-upgrade tier: env BAILIAN_UPDATE_MODE > config file > automatic.
+ *
+ * There is no command flag for it: the tier is an upgrade policy, not an output option
+ * to be overridden per invocation. An invalid value falls back to the default tier
+ * instead of throwing — reach would rather offer one extra suggestion than go silent
+ * because of dirty config.
+ * Declared after buildSettings so that function keeps its original doc comment.
+ */
+function asUpdateMode(value: unknown): UpdateMode | undefined {
+  return typeof value === "string" && (UPDATE_MODES as readonly string[]).includes(value)
+    ? (value as UpdateMode)
+    : undefined;
+}
+
+export function resolveUpdateMode(s: Pick<ResolutionSources, "file" | "env">): UpdateMode {
+  // Validate both sources independently: consumers of Settings must not assume the file value went through parseConfigFile.
+  return (
+    asUpdateMode(s.env.BAILIAN_UPDATE_MODE?.trim()) ??
+    asUpdateMode(s.file.update_mode) ??
+    DEFAULT_UPDATE_MODE
+  );
 }

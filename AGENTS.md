@@ -82,6 +82,7 @@ Skill / 命令手册随 `skills/bailian-*/` 经 `bl skill init` 安装（装齐 
 | Command Pack      | 扩展包 / 白名单 / plugin 管理命令                                         | [docs/agents/command-pack.md](docs/agents/command-pack.md)                   |
 | dsh 插件          | 改 `packages/bailian-kb-dsh` / `bailian-memo-dsh`、dsh 依赖、插件发布     | [docs/agents/dsh-plugin.md](docs/agents/dsh-plugin.md)                       |
 | RL / OPD 沙箱     | 改 `bl finetune rl` / `opd` / `runtime`、执行隔离、托管运行时、授权状态机 | [docs/agents/rl-sandbox.md](docs/agents/rl-sandbox.md)                       |
+| 能力触达层        | 改能力清单 / T1 T2 T3 触发去重 / `bl capability` 读取入口 / 首装判定      | [docs/agents/capability-reach.md](docs/agents/capability-reach.md)           |
 
 如果当前任务无法对应任何场景,先按经验完成,然后**回来评估这是不是一类新场景** —— 是就新增 `docs/agents/<scenario>.md`,把清单沉淀下来。
 

@@ -10,6 +10,9 @@ import {
   runCommandStage,
   type RunContext,
 } from "./middleware.ts";
+import { capabilityReachStage } from "./capability-reach/stage.ts";
+import { CapabilityReachService } from "./capability-reach/service.ts";
+import { runCapabilityReachLaunch } from "./capability-reach/install-launch.ts";
 import type {
   AnyCommand,
   FlagsDef,
@@ -21,6 +24,7 @@ import type {
   ResolutionSources,
   OutputDiagnostic,
   PreControlPlane,
+  CapabilityCatalog,
 } from "bailian-cli-core";
 import {
   formatCommand,
@@ -67,6 +71,12 @@ export interface CliOptions {
   npmPackage: string;
   /** Root-help suggestions shown after credentials are configured. */
   quickStartTasks?: readonly string[];
+  /**
+   * Capability reach layer. Injecting the list snapshot shipped with the release enables
+   * it; product entries that do not inject one (kscli and similar) stay silent for the
+   * whole layer — no `capability` paths registered and no reach content printed.
+   */
+  capabilityReach?: { catalog: CapabilityCatalog };
   /** Command Packs accepted by this product. Omit when the product supports none. */
   commandPacks?: CommandPackPolicy;
   /** Resolve pre-release routing once per invocation; omitted by hosts without a control-plane switch. */
@@ -255,12 +265,16 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
   const hasCommand = (path: string) => path in commands;
   const commandPackPolicy = opts.commandPacks ?? { supported: {} };
   let loadedCommandPacksPromise: ReturnType<typeof loadCommandPacks> | undefined;
+  const capabilityReach = opts.capabilityReach
+    ? new CapabilityReachService(identity, opts.capabilityReach.catalog)
+    : undefined;
 
   const runMiddleware = compose([
     telemetryStage,
     confirmationStage,
     versionCheckStage,
     authStage,
+    ...(capabilityReach ? [capabilityReachStage] : []),
     runCommandStage,
   ]);
 
@@ -430,6 +444,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
               warning: (diagnostic) => reporter.output.warning(diagnostic),
             }),
             commandPacks: createCommandPackManager(identity, commandPackPolicy, reporter.output),
+            ...(capabilityReach ? { capabilityReach } : {}),
             setRecoveryConfigName: (name) => reporter.setRecoveryConfigName(name),
             client: new Client({
               identity,
@@ -469,6 +484,17 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
           // An invalid proxy must not fail installation. The report then uses a direct connection.
         }
         await reportFirstInstallNow(identity);
+        return;
+      }
+      // Installers launch `bl --bailian-capability-reach=t1` (plus the matching env var)
+      // after confirming a new install. Separate channel: no middleware, no telemetry, no
+      // credentials, and a failure here must never affect the install result. Without an
+      // injected catalog (kscli and similar) the whole layer stays silent and the argument
+      // is treated as an ordinary unknown flag.
+      if (
+        capabilityReach &&
+        runCapabilityReachLaunch(argv, { service: capabilityReach, commandPrefix })
+      ) {
         return;
       }
       const flags = presentationFlags(argv);

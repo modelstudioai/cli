@@ -4,6 +4,7 @@ import type { AliyunOAuthProfile } from "../auth/aliyun-types.ts";
 import type { PreControlPlane } from "./control-plane.ts";
 import { UsageError } from "../errors/base.ts";
 import { parseTelemetryAccount, type TelemetryAccount } from "./telemetry-account.ts";
+import { UPDATE_MODES, type UpdateMode } from "../capability-reach/types.ts";
 
 export const REGIONS = {
   cn: "https://dashscope.aliyuncs.com",
@@ -59,6 +60,12 @@ export interface ConfigFile {
   telemetry?: boolean;
   /** Internal, session-bound telemetry identity. */
   _telemetry_account?: TelemetryAccount;
+  /**
+   * Silent-upgrade tier. Capability reach only reads it to suppress T3; the writer is
+   * the auto-update project, and this project exposes no write path, so the absence of
+   * the key behaves as `automatic`.
+   */
+  update_mode?: UpdateMode;
 }
 
 export const CONFIG_FILE_KEYS = [
@@ -89,10 +96,12 @@ export const CONFIG_FILE_KEYS = [
   "console_switch_agent",
   "telemetry",
   "_telemetry_account",
+  "update_mode",
 ] as const satisfies readonly (keyof ConfigFile)[];
 
 const VALID_OUTPUTS = new Set<string>(["text", "json"]);
 const VALID_CONSOLE_SITES = new Set<string>(["domestic", "international"]);
+const VALID_UPDATE_MODES = new Set<string>(UPDATE_MODES);
 export const API_KEY_CAPABILITY_PATTERN = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
 
 export function isApiKeyCapability(value: string): boolean {
@@ -225,6 +234,8 @@ export function parseConfigFile(
   if (typeof obj.telemetry === "boolean") out.telemetry = obj.telemetry;
   const telemetryAccount = parseTelemetryAccount(obj._telemetry_account, out);
   if (telemetryAccount) out._telemetry_account = telemetryAccount;
+  if (typeof obj.update_mode === "string" && VALID_UPDATE_MODES.has(obj.update_mode))
+    out.update_mode = obj.update_mode as UpdateMode;
 
   return out;
 }
@@ -285,6 +296,13 @@ export interface Settings {
   quiet: boolean;
   dryRun: boolean;
   telemetry: boolean;
+  /**
+   * Silent-upgrade tier (env BAILIAN_UPDATE_MODE > config file > automatic). Real runs
+   * always get it from buildSettings; it is optional here because the writer belongs to
+   * the auto-update project while reach only reads it, so absence behaves as `automatic`.
+   * No command flag. Capability reach uses it only to suppress T3; T1 and T2 lay out at any tier.
+   */
+  updateMode?: UpdateMode;
   /** Per-invocation business source label (--biz-from) for usage analytics; not persisted. */
   bizFrom?: string;
 }

@@ -28,6 +28,7 @@ export {
   buildSources,
   buildSettings,
   buildOutputSettings,
+  resolveUpdateMode,
   resolveRecoveryConfigName,
   resolveWorkspaceId,
   selectApiKeyResolutionSources,
@@ -35,7 +36,13 @@ export {
   type ResolutionSources,
 } from "./loader.ts";
 export { makeConfigStore, type ConfigStore } from "./store.ts";
-export { ensureConfigDir, getConfigDir, getConfigPath, getCredentialsPath } from "./paths.ts";
+export {
+  configDirExists,
+  ensureConfigDir,
+  getConfigDir,
+  getConfigPath,
+  getCredentialsPath,
+} from "./paths.ts";
 export {
   getApiKeyLoginKind,
   getModelProfilePreset,

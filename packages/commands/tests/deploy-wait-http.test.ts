@@ -1,6 +1,6 @@
 import { spawn } from "child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { createServer, type RequestListener, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -196,9 +196,11 @@ async function runCli(url: string, args: string[], interruptAfter?: Promise<void
       child.kill("SIGKILL");
       await closed;
     }
-    expect(existsSync(CONFIG_DIRECTORY), "The CLI must not create config or cache files").toBe(
-      false,
-    );
+    const createdConfig = existsSync(CONFIG_DIRECTORY);
+    // Remove the scratch config directory before asserting, so a failing run cannot leave
+    // litter in the worktree (the assertion used to short-circuit the cleanup).
+    rmSync(CONFIG_DIRECTORY, { recursive: true, force: true });
+    expect(createdConfig, "The CLI must not create config or cache files").toBe(false);
   }
 }
 

@@ -4,6 +4,7 @@ import type { ConfigStore } from "../config/store.ts";
 import type { AuthStore } from "../auth/store.ts";
 import type { Client } from "../client/client.ts";
 import type { CommandPackManager } from "./command-pack-manager.ts";
+import type { CapabilityReachAccess } from "../capability-reach/access.ts";
 
 export type LocalizedText = string | { readonly "en-US": string; readonly "zh-CN": string };
 
@@ -293,6 +294,12 @@ export interface CommandContext<F extends FlagsDef = FlagsDef, Prepared = undefi
   authStore: AuthStore;
   /** Command Pack 管理能力；lint 限定 commands/plugin/** 使用。 */
   commandPacks: CommandPackManager;
+  /**
+   * Capability reach read surface; present only for product entries that explicitly inject
+   * a catalog (undefined for kscli and similar entries). Proactive lay-out is the runtime
+   * stage's job; commands use this only to read the list and claim the delta.
+   */
+  capabilityReach?: CapabilityReachAccess;
 }
 
 // ── Command ──────────────────────────────────────────────────────────────────
