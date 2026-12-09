@@ -1,18 +1,28 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { ContextError } from "../shared/index.ts";
 
-export type SupportedConnectorAgent = "claude" | "cursor" | "codex" | "desktop";
+export type SupportedConnectorAgent =
+  | "claude"
+  | "cursor"
+  | "codex"
+  | "agy"
+  | "antigravity"
+  | "orca"
+  | "desktop";
 
 export interface InstallConnectorOptions {
   agent: SupportedConnectorAgent;
-  projectDir: string;
+  projectDir?: string;
+  global?: boolean;
   daemonUrl?: string;
   type?: "skill" | "mcp" | "all";
 }
 
 export interface InstallConnectorResult {
-  agent: SupportedConnectorAgent;
+  agent: "claude" | "cursor" | "codex" | "agy" | "desktop";
+  scope: "global" | "project";
   writtenFiles: string[];
 }
 
@@ -107,20 +117,39 @@ function deepMerge(
 }
 
 export function installConnector(options: InstallConnectorOptions): InstallConnectorResult {
-  const { agent, projectDir } = options;
+  const rawAgent = options.agent;
+  const normalizedAgent = rawAgent === "antigravity" || rawAgent === "orca" ? "agy" : rawAgent;
+  const userHome = homedir();
+  const isGlobal =
+    options.global === true ||
+    (options.projectDir !== undefined && resolve(options.projectDir) === resolve(userHome));
+  const projectDir = resolve(options.projectDir ?? (isGlobal ? userHome : process.cwd()));
+  const scope: "global" | "project" = isGlobal ? "global" : "project";
   const daemonUrl = options.daemonUrl ?? "http://127.0.0.1:4321";
-  const mode = options.type ?? (agent === "desktop" ? "mcp" : "skill");
+  const mode = options.type ?? (normalizedAgent === "desktop" ? "mcp" : "skill");
   const writtenFiles: string[] = [];
 
-  if (agent === "claude") {
+  if (normalizedAgent === "claude") {
     if (mode === "skill" || mode === "all") {
       const skillPath = join(projectDir, ".claude", "skills", "bailian-context", "SKILL.md");
       writeWithMkdir(skillPath, PCTX_SKILL_MD);
       writtenFiles.push(skillPath);
 
-      const settingsPath = join(projectDir, ".claude", "settings.local.json");
+      const settingsFile = isGlobal ? "settings.json" : "settings.local.json";
+      const settingsPath = join(projectDir, ".claude", settingsFile);
       mergeJsonFile(settingsPath, {
         hooks: {
+          SessionStart: [
+            {
+              matcher: "",
+              hooks: [
+                {
+                  type: "command",
+                  command: "pctx hook claude-session-start --host claude-code || true",
+                },
+              ],
+            },
+          ],
           PreCompact: [
             {
               matcher: "",
@@ -151,7 +180,7 @@ export function installConnector(options: InstallConnectorOptions): InstallConne
               hooks: [
                 {
                   type: "command",
-                  command: "pctx status --quiet || true",
+                  command: "pctx hook stop || true",
                 },
               ],
             },
@@ -173,10 +202,10 @@ export function installConnector(options: InstallConnectorOptions): InstallConne
       });
       writtenFiles.push(mcpPath);
     }
-    return { agent, writtenFiles };
+    return { agent: "claude", scope, writtenFiles };
   }
 
-  if (agent === "cursor") {
+  if (normalizedAgent === "cursor") {
     if (mode === "skill" || mode === "all") {
       const skillPath = join(projectDir, ".cursor", "skills", "bailian-context", "SKILL.md");
       writeWithMkdir(skillPath, PCTX_SKILL_MD);
@@ -198,17 +227,77 @@ export function installConnector(options: InstallConnectorOptions): InstallConne
       });
       writtenFiles.push(mcpPath);
     }
-    return { agent, writtenFiles };
+    return { agent: "cursor", scope, writtenFiles };
   }
 
-  if (agent === "codex") {
+  if (normalizedAgent === "codex") {
     const skillPath = join(projectDir, ".agents", "skills", "bailian-context", "SKILL.md");
     writeWithMkdir(skillPath, PCTX_SKILL_MD);
     writtenFiles.push(skillPath);
-    return { agent, writtenFiles };
+    return { agent: "codex", scope, writtenFiles };
   }
 
-  if (agent === "desktop") {
+  if (normalizedAgent === "agy") {
+    // Antigravity / Orca workspace root is `<projectDir>/.agents`, global config root is `<home>/.gemini/config`
+    const agyRoot = isGlobal ? join(projectDir, ".gemini", "config") : join(projectDir, ".agents");
+
+    if (mode === "skill" || mode === "all") {
+      const skillPath = join(agyRoot, "skills", "bailian-context", "SKILL.md");
+      writeWithMkdir(skillPath, PCTX_SKILL_MD);
+      writtenFiles.push(skillPath);
+
+      // For global installs, also write ~/.agents/skills/bailian-context/SKILL.md so Orca/Codex workspace-home discovery sees it too
+      if (isGlobal) {
+        const homeAgentsSkill = join(
+          projectDir,
+          ".agents",
+          "skills",
+          "bailian-context",
+          "SKILL.md",
+        );
+        writeWithMkdir(homeAgentsSkill, PCTX_SKILL_MD);
+        writtenFiles.push(homeAgentsSkill);
+      }
+
+      const hooksPath = join(agyRoot, "hooks.json");
+      mergeJsonFile(hooksPath, {
+        "bailian-context": {
+          enabled: true,
+          SessionStart: [
+            {
+              type: "command",
+              command: "pctx hook agy-session-start",
+              timeout: 5,
+            },
+          ],
+          Stop: [
+            {
+              type: "command",
+              command: "pctx hook agy-stop",
+              timeout: 10,
+            },
+          ],
+        },
+      });
+      writtenFiles.push(hooksPath);
+    }
+
+    if (mode === "mcp" || mode === "all") {
+      const mcpPath = join(agyRoot, "mcp_config.json");
+      mergeJsonFile(mcpPath, {
+        mcpServers: {
+          "bailian-context": {
+            url: `${daemonUrl}/mcp`,
+          },
+        },
+      });
+      writtenFiles.push(mcpPath);
+    }
+
+    return { agent: "agy", scope, writtenFiles };
+  }
+
+  if (normalizedAgent === "desktop") {
     const mcpPath = join(projectDir, "claude_desktop_mcp.json");
     mergeJsonFile(mcpPath, {
       mcpServers: {
@@ -219,12 +308,12 @@ export function installConnector(options: InstallConnectorOptions): InstallConne
       },
     });
     writtenFiles.push(mcpPath);
-    return { agent, writtenFiles };
+    return { agent: "desktop", scope, writtenFiles };
   }
 
   throw new ContextError(
     "INVALID_INPUT",
-    `Unsupported connector target: ${String(agent)}. Expected claude | cursor | codex | desktop.`,
+    `Unsupported connector target: ${String(rawAgent)}. Expected claude | cursor | codex | agy | desktop.`,
     400,
   );
 }

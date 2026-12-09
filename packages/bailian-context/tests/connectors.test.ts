@@ -1,10 +1,12 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { installConnector } from "../src/cli/connectors.ts";
+import { runCli } from "../src/cli/main.ts";
+import { initPctxHome } from "../src/store/index.ts";
 
-describe("pctx connectors install", () => {
+describe("pctx connectors install & lifecycle hooks", () => {
   const dirs: string[] = [];
   const makeDir = () => {
     const dir = mkdtempSync(join(tmpdir(), "pctx-conn-"));
@@ -13,16 +15,18 @@ describe("pctx connectors install", () => {
   };
 
   afterEach(() => {
+    vi.restoreAllMocks();
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   });
 
-  it("installs Claude SKILL.md, PreCompact/Stop hooks, and optional .mcp.json", () => {
+  it("installs Claude SKILL.md, SessionStart/PreCompact/Stop hooks, and optional .mcp.json", () => {
     const dir = makeDir();
     const res = installConnector({ agent: "claude", projectDir: dir, type: "all" });
     expect(res.writtenFiles).toHaveLength(3);
     expect(existsSync(join(dir, ".claude", "skills", "bailian-context", "SKILL.md"))).toBe(true);
 
     const settings = JSON.parse(readFileSync(join(dir, ".claude", "settings.local.json"), "utf-8"));
+    expect(settings.hooks.SessionStart).toBeDefined();
     expect(settings.hooks.PreCompact).toBeDefined();
     expect(settings.hooks.UserPromptSubmit).toBeDefined();
     expect(settings.hooks.Stop).toBeDefined();
@@ -42,5 +46,70 @@ describe("pctx connectors install", () => {
     const desktopCfg = JSON.parse(readFileSync(join(dir, "claude_desktop_mcp.json"), "utf-8"));
     expect(desktopCfg.mcpServers["bailian-context"].command).toBe("pctx");
     expect(desktopCfg.mcpServers["bailian-context"].args).toEqual(["mcp-stdio"]);
+  });
+
+  it("installs Antigravity / Orca (`agy`) project & global connectors with hooks.json and executes `pctx hook` fail-open", async () => {
+    const projDir = makeDir();
+    const projRes = installConnector({ agent: "orca", projectDir: projDir, type: "all" });
+    expect(projRes.agent).toBe("agy");
+    expect(projRes.scope).toBe("project");
+    expect(existsSync(join(projDir, ".agents", "skills", "bailian-context", "SKILL.md"))).toBe(
+      true,
+    );
+    const projHooks = JSON.parse(readFileSync(join(projDir, ".agents", "hooks.json"), "utf-8"));
+    expect(projHooks["bailian-context"].SessionStart[0].command).toBe(
+      "pctx hook agy-session-start",
+    );
+    expect(projHooks["bailian-context"].Stop[0].command).toBe("pctx hook agy-stop");
+    expect(existsSync(join(projDir, ".agents", "mcp_config.json"))).toBe(true);
+
+    // Global agy install writes to <home>/.gemini/config/{skills,hooks.json,mcp_config.json} + <home>/.agents/skills
+    const fakeUserHome = makeDir();
+    const globalRes = installConnector({
+      agent: "agy",
+      projectDir: fakeUserHome,
+      global: true,
+      type: "all",
+    });
+    expect(globalRes.scope).toBe("global");
+    expect(existsSync(join(fakeUserHome, ".gemini", "config", "hooks.json"))).toBe(true);
+    expect(
+      existsSync(join(fakeUserHome, ".gemini", "config", "skills", "bailian-context", "SKILL.md")),
+    ).toBe(true);
+    expect(existsSync(join(fakeUserHome, ".agents", "skills", "bailian-context", "SKILL.md"))).toBe(
+      true,
+    );
+
+    // 1. Fail-open when pctx home is not initialized yet: returns `{}` without creating files or throwing
+    const uninitHome = join(makeDir(), "not-initialized");
+    const outChunks: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+      outChunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf-8"));
+      return true;
+    });
+
+    expect(await runCli(["hook", "agy-session-start", "--home", uninitHome])).toBe(0);
+    expect(JSON.parse(outChunks.join(""))).toEqual({});
+    expect(existsSync(uninitHome)).toBe(false);
+
+    // 2. When initialized, `agy-session-start` emits Antigravity `injectSteps` JSON with `<pctx_bootstrap>`
+    const pctxHome = makeDir();
+    initPctxHome({ home: pctxHome });
+    outChunks.length = 0;
+    expect(await runCli(["hook", "agy-session-start", "--home", pctxHome, "--local"])).toBe(0);
+    const agyStartJson = JSON.parse(outChunks.join("")) as {
+      injectSteps: Array<{ systemMessage: { systemMessage: string } }>;
+    };
+    expect(agyStartJson.injectSteps[0]?.systemMessage.systemMessage).toContain("<pctx_bootstrap>");
+
+    // 3. `agy-stop` emits `{"decision":"allow_stop"}`
+    outChunks.length = 0;
+    expect(await runCli(["hook", "agy-stop", "--home", pctxHome, "--local"])).toBe(0);
+    expect(JSON.parse(outChunks.join(""))).toEqual({ decision: "allow_stop" });
+
+    // 4. `claude-session-start` outputs plain-text `<pctx_bootstrap>`
+    outChunks.length = 0;
+    expect(await runCli(["hook", "claude-session-start", "--home", pctxHome, "--local"])).toBe(0);
+    expect(outChunks.join("")).toContain("<pctx_bootstrap>");
   });
 });

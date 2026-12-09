@@ -24,7 +24,7 @@ export const MCP_TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        scope: { type: "string", enum: ["dev", "work", "private"] },
+        scope: { type: "string", enum: ["default", "private"] },
         host: { type: "string" },
       },
     },
@@ -39,7 +39,7 @@ export const MCP_TOOLS = [
       properties: {
         query: { type: "string" },
         mode: { type: "string", enum: ["memories", "chunks", "hybrid"], default: "memories" },
-        scope: { type: "string", enum: ["dev", "work", "private"] },
+        scope: { type: "string", enum: ["default", "private"] },
         host: { type: "string" },
         topK: { type: "number" },
         asOf: { type: "string", description: "Optional ISO timestamp for point-in-time recall" },
@@ -56,7 +56,7 @@ export const MCP_TOOLS = [
       properties: {
         ids: { type: "array", items: { type: "string" }, minItems: 1 },
         host: { type: "string" },
-        scope: { type: "string", enum: ["dev", "work", "private"] },
+        scope: { type: "string", enum: ["default", "private"] },
       },
     },
   },
@@ -82,7 +82,7 @@ export const MCP_TOOLS = [
       properties: {
         text: { type: "string" },
         title: { type: "string" },
-        scope: { type: "string", enum: ["dev", "work", "private"] },
+        scope: { type: "string", enum: ["default", "private"] },
         kind: { type: "string", enum: ["daily", "personal", "procedure", "wiki", "skill"] },
         files: { type: "array", items: { type: "string" } },
         host: { type: "string" },

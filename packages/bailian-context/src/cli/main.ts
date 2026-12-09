@@ -35,6 +35,7 @@ import {
   formatBytesHuman,
   formatDateYmd,
   formatLogLineHuman,
+  getPctxPaths,
   isLogLevelAtLeast,
   LogLevelSchema,
   LogRecordSchema,
@@ -282,7 +283,8 @@ Usage:
   pctx plugin <list|enable|disable|add|remove|doctor> [args...] [--json]
   pctx reindex [--local] [--json]
   pctx mcp-stdio [--home <dir>]
-  pctx connectors install <claude|cursor|codex|desktop> [--dir <path>] [--type <skill|mcp|all>] [--json]
+  pctx hook <agy-session-start|agy-stop|claude-session-start|stop> [--host <profile>] [--home <dir>]
+  pctx connectors install <claude|cursor|codex|agy|desktop> [--global|-g] [--dir <path>] [--type <skill|mcp|all>] [--json]
 
 Global options:
   --debug      Stream live structured diagnostic logs to stderr for the current command
@@ -408,6 +410,26 @@ async function followRawTextFile(filePath: string, signal?: AbortSignal): Promis
   });
 }
 
+function formatBootstrapContextBlock(data: ProfileResponse): string {
+  const skillsLine =
+    data.catalog.skills.length > 0
+      ? data.catalog.skills.map((s) => `${s.id} (${s.name}: ${s.description})`).join("; ")
+      : "(none)";
+  const interestsLine = data.interests.length > 0 ? data.interests.join(", ") : "(none)";
+  return [
+    "<pctx_bootstrap>",
+    `# Personal Agent Context (scopes: ${data.scopes.join(", ")}, digest=${data.catalog.digestCount}, daily=${data.catalog.dailyCount})`,
+    data.profile.trim(),
+    data.active.trim(),
+    `Recent Interests: ${interestsLine}`,
+    `Available Skills: ${skillsLine}`,
+    'Tip: Use `pctx query "<topic>" --json` for historical recall and `pctx curate "<summary>" --detach` to persist key learnings.',
+    "</pctx_bootstrap>",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promise<number> {
   const parsed = parseArgv(argv);
   const [command, ...restPos] = parsed.positionals;
@@ -443,25 +465,135 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     if (sub !== "install" || !agent) {
       throw new ContextError(
         "INVALID_INPUT",
-        "Usage: pctx connectors install <claude|cursor|codex|desktop> [--dir <path>] [--type <skill|mcp|all>]",
+        "Usage: pctx connectors install <claude|cursor|codex|agy|desktop> [--global|-g] [--dir <path>] [--type <skill|mcp|all>]",
         400,
       );
     }
-    const projectDir = resolve(strFlag(parsed.flags, "dir") ?? process.cwd());
+    const isGlobal = boolFlag(parsed.flags, "global") || boolFlag(parsed.flags, "g");
+    const rawDir = strFlag(parsed.flags, "dir");
+    const projectDir = rawDir ? resolve(rawDir) : undefined;
     const type = strFlag(parsed.flags, "type") as "skill" | "mcp" | "all" | undefined;
     const daemonUrl = strFlag(parsed.flags, "url");
     const res = installConnector({
       agent: agent as SupportedConnectorAgent,
       projectDir,
+      global: isGlobal,
       type,
       daemonUrl,
     });
     writeOut(
       res,
       asJson,
-      `Installed ${res.agent} connector:\n${res.writtenFiles.map((f) => `  - ${f}`).join("\n")}`,
+      `Installed ${res.agent} (${res.scope}) connector:\n${res.writtenFiles.map((f) => `  - ${f}`).join("\n")}`,
     );
     return 0;
+  }
+
+  if (command === "hook") {
+    const [hookEvent] = restPos;
+    // Drain piped stdin non-blockingly so host runners (e.g. Antigravity hooks.json) never see EPIPE
+    if (typeof process.stdin?.resume === "function" && !process.stdin.isTTY) {
+      process.stdin.resume();
+    }
+
+    const paths = getPctxPaths(home);
+    const initialized = existsSync(paths.config);
+
+    if (hookEvent === "agy-session-start") {
+      if (!initialized) {
+        process.stdout.write("{}\n");
+        return 0;
+      }
+      try {
+        const hookBundle = hooks.createBundle
+          ? hooks.createBundle(home)
+          : createRuntimeBundle({ home, blConfigPath });
+        const hookCfg = hookBundle.engine.getConfig();
+        const hostProfile = strFlag(parsed.flags, "host") ?? "desktop";
+        const { client } = forceLocal
+          ? { client: undefined }
+          : await resolveMatchingDaemon(paths.home, hookCfg.daemon.host, hookCfg.daemon.port, 250);
+        const profileData = client
+          ? await client.request<ProfileResponse>(
+              "GET",
+              `/v1/profile?host=${encodeURIComponent(hostProfile)}`,
+            )
+          : await hookBundle.engine.profile({ host: hostProfile });
+        const payload = {
+          injectSteps: [
+            {
+              systemMessage: {
+                systemMessage: formatBootstrapContextBlock(profileData),
+              },
+            },
+          ],
+        };
+        process.stdout.write(`${JSON.stringify(payload)}\n`);
+      } catch {
+        process.stdout.write("{}\n");
+      }
+      return 0;
+    }
+
+    if (hookEvent === "claude-session-start") {
+      if (!initialized) return 0;
+      try {
+        const hookBundle = hooks.createBundle
+          ? hooks.createBundle(home)
+          : createRuntimeBundle({ home, blConfigPath });
+        const hookCfg = hookBundle.engine.getConfig();
+        const hostProfile = strFlag(parsed.flags, "host") ?? "claude-code";
+        const { client } = forceLocal
+          ? { client: undefined }
+          : await resolveMatchingDaemon(paths.home, hookCfg.daemon.host, hookCfg.daemon.port, 250);
+        const profileData = client
+          ? await client.request<ProfileResponse>(
+              "GET",
+              `/v1/profile?host=${encodeURIComponent(hostProfile)}`,
+            )
+          : await hookBundle.engine.profile({ host: hostProfile });
+        process.stdout.write(`${formatBootstrapContextBlock(profileData)}\n`);
+      } catch {
+        // fail-open so agent startup is never blocked
+      }
+      return 0;
+    }
+
+    if (hookEvent === "agy-stop" || hookEvent === "stop") {
+      if (initialized) {
+        try {
+          const hookBundle = hooks.createBundle
+            ? hooks.createBundle(home)
+            : createRuntimeBundle({ home, blConfigPath });
+          const hookCfg = hookBundle.engine.getConfig();
+          const { client } = forceLocal
+            ? { client: undefined }
+            : await resolveMatchingDaemon(
+                paths.home,
+                hookCfg.daemon.host,
+                hookCfg.daemon.port,
+                250,
+              );
+          if (client) {
+            await client.request("POST", "/v1/dream", { ifDue: true });
+          } else {
+            await hookBundle.dream.maybeCatchUp();
+          }
+        } catch {
+          // fail-open
+        }
+      }
+      if (hookEvent === "agy-stop") {
+        process.stdout.write(`${JSON.stringify({ decision: "allow_stop" })}\n`);
+      }
+      return 0;
+    }
+
+    throw new ContextError(
+      "INVALID_INPUT",
+      "Usage: pctx hook <agy-session-start|agy-stop|claude-session-start|stop> [--host <profile>]",
+      400,
+    );
   }
 
   const bundle = hooks.createBundle

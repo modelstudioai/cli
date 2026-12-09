@@ -21,7 +21,8 @@ pctx cloud init --type all
 # Manual credential or cloud resource ID overrides are also supported:
 pctx setup --api-key <key> --workspace-id <ws> --library-id <lib> --index-id <idx> --agent-id <agent>
 
-# 3. Install connectors for your coding agents
+# 3. Install connectors (Skill + Lifecycle Hooks) for your agents (use --global or --dir <repo>)
+pctx connectors install agy --global
 pctx connectors install claude --dir /path/to/repo
 pctx connectors install cursor --dir /path/to/repo
 
