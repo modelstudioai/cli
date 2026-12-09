@@ -1,7 +1,7 @@
 ---
 name: bailian-opd
 metadata:
-  version: "2.15.0"
+  version: "2.20.0"
   requires:
     bins: ["bl", "node"]
 description: >-

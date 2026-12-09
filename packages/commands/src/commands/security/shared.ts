@@ -19,11 +19,11 @@ export { resolveWorkspaceId, WORKSPACE_FLAG };
 /**
  * Resolve the AgentStudio host these commands talk to.
  *
- * Default: derive the per-workspace production host from --workspace-id (or
- * BAILIAN_WORKSPACE_ID / config). But when the model base URL has been pointed
- * at a non-DashScope origin — an explicit --base-url / DASHSCOPE_BASE_URL for a
- * pre-release, private, or mock deployment — honor it as the host override and
- * skip the workspace requirement (that origin is already fully qualified).
+ * Default: derive the per-workspace MaaS host from --workspace-id (or
+ * BAILIAN_WORKSPACE_ID / config). Public DashScope gateways (online REGIONS and
+ * the BAILIAN_PRE rewrite to pre-dashscope) are ignored so security stays on
+ * AgentStudio. An explicit non-gateway --base-url / DASHSCOPE_BASE_URL (private
+ * or mock) is honored as the host override and skips the workspace requirement.
  */
 export function resolveSecurityHost(ctx: {
   client: { baseUrl: string };

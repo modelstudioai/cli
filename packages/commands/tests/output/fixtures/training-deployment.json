@@ -637,15 +637,14 @@
     "requests": []
   },
   "training price preview": {
-    "stdout": "{\n  \"action\": \"finetune.price\",\n  \"model\": \"qwen-fixture\",\n  \"datasets\": [\n    \"file-fixture\"\n  ],\n  \"trainingType\": \"sft\",\n  \"nEpochs\": 3,\n  \"batchSize\": 16,\n  \"maxLength\": 8192\n}\n",
+    "stdout": "{\n  \"action\": \"finetune.price\",\n  \"model\": \"qwen-fixture\",\n  \"billing_mode\": \"token\",\n  \"datasets\": [\n    \"file-fixture\"\n  ],\n  \"trainingType\": \"sft\",\n  \"hyperParams\": {\n    \"nEpochs\": 3,\n    \"batchSize\": 16,\n    \"maxLength\": 8192\n  }\n}\n",
     "data": {
       "action": "finetune.price",
       "model": "qwen-fixture",
+      "billing_mode": "token",
       "datasets": ["file-fixture"],
       "trainingType": "sft",
-      "nEpochs": 3,
-      "batchSize": 16,
-      "maxLength": 8192
+      "hyperParams": { "nEpochs": 3, "batchSize": 16, "maxLength": 8192 }
     },
     "requests": []
   },

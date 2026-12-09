@@ -9,6 +9,8 @@ export { default as authLogout } from "./commands/auth/logout.ts";
 export { default as authGenerateAccessToken } from "./commands/auth/generate-access-token.ts";
 export { default as textChat } from "./commands/text/chat.ts";
 export { default as textTranslate } from "./commands/text/translate.ts";
+export { default as embeddingCreate } from "./commands/embedding/create.ts";
+export { default as rerank } from "./commands/rerank.ts";
 export { default as batchConvert } from "./commands/batch/convert.ts";
 export { default as batchCreate } from "./commands/batch/create.ts";
 export { default as batchList } from "./commands/batch/list.ts";
@@ -215,6 +217,52 @@ export { default as datasetDelete } from "./commands/dataset/delete.ts";
 export { default as datasetValidate } from "./commands/dataset/validate.ts";
 export { default as datasetSplit } from "./commands/dataset/split.ts";
 export { default as datasetGenerate } from "./commands/dataset/generate.ts";
+export { default as datasetCreate } from "./commands/dataset/create.ts";
+export { default as datasetPublish } from "./commands/dataset/publish.ts";
+export { default as evalTargetList } from "./commands/eval/target-list.ts";
+export { default as evalTargetGet } from "./commands/eval/target-get.ts";
+export { default as evalBenchmarkList } from "./commands/eval/benchmark-list.ts";
+export { default as evalBenchmarkGet } from "./commands/eval/benchmark-get.ts";
+export { default as evalDimensionList } from "./commands/eval/dimension-list.ts";
+export { default as evalDimensionGet } from "./commands/eval/dimension-get.ts";
+export { default as evalDimensionCreate } from "./commands/eval/dimension-create.ts";
+export { default as evalDimensionUpdate } from "./commands/eval/dimension-update.ts";
+export { default as evalDimensionCopy } from "./commands/eval/dimension-copy.ts";
+export { default as evalDimensionPublish } from "./commands/eval/dimension-publish.ts";
+export { default as evalDimensionDelete } from "./commands/eval/dimension-delete.ts";
+export { default as evalDimensionOptimize } from "./commands/eval/dimension-optimize.ts";
+export { default as evalDimensionTest } from "./commands/eval/dimension-test.ts";
+export { default as evalDimensionTemplateList } from "./commands/eval/dimension-template-list.ts";
+export { default as evalDimensionTemplateGet } from "./commands/eval/dimension-template-get.ts";
+export { default as evalDimensionVersionList } from "./commands/eval/dimension-version-list.ts";
+export { default as evalDimensionVersionGet } from "./commands/eval/dimension-version-get.ts";
+export { default as evalDimensionVersionUpdate } from "./commands/eval/dimension-version-update.ts";
+export { default as evalDimensionVersionRestore } from "./commands/eval/dimension-version-restore.ts";
+export { default as evalTaskList } from "./commands/eval/task-list.ts";
+export { default as evalTaskGet } from "./commands/eval/task-get.ts";
+export { default as evalTaskCreate } from "./commands/eval/task-create.ts";
+export { default as evalTaskRename } from "./commands/eval/task-rename.ts";
+export { default as evalTaskAbort } from "./commands/eval/task-abort.ts";
+export { default as evalTaskDelete } from "./commands/eval/task-delete.ts";
+export { default as evalTaskDimensionAdd } from "./commands/eval/task-dimension-add.ts";
+export { default as evalTaskDimensionRemove } from "./commands/eval/task-dimension-remove.ts";
+export { default as evalBaselineCreate } from "./commands/eval/baseline-create.ts";
+export { default as evalReportGet } from "./commands/eval/report-get.ts";
+export { default as evalReportCompare } from "./commands/eval/report-compare.ts";
+export { default as evalCaseList } from "./commands/eval/case-list.ts";
+export { default as evalCaseGet } from "./commands/eval/case-get.ts";
+export { default as evalCaseExport } from "./commands/eval/case-export.ts";
+export { default as evalCaseSaveDataset } from "./commands/eval/case-save-dataset.ts";
+export { default as evalAnnotationSet } from "./commands/eval/annotation-set.ts";
+export { default as evalAnnotationImport } from "./commands/eval/annotation-import.ts";
+export { default as evalBucketApply } from "./commands/eval/bucket-apply.ts";
+export { default as evalBucketClear } from "./commands/eval/bucket-clear.ts";
+export { default as evalRankingList } from "./commands/eval/ranking-list.ts";
+export { default as evalRankingGet } from "./commands/eval/ranking-get.ts";
+export { default as evalRankingCreate } from "./commands/eval/ranking-create.ts";
+export { default as evalRankingDelete } from "./commands/eval/ranking-delete.ts";
+export { default as evalRankingTaskAdd } from "./commands/eval/ranking-task-add.ts";
+export { default as evalRankingTaskRemove } from "./commands/eval/ranking-task-remove.ts";
 export {
   finetuneTextCreate,
   finetuneAudioCreate,
@@ -244,6 +292,18 @@ export { default as finetuneCompressWatch } from "./commands/finetune/compress-w
 export { default as finetuneCompressLogs } from "./commands/finetune/compress-logs.ts";
 export { default as finetuneCompressCancel } from "./commands/finetune/compress-cancel.ts";
 export { default as finetuneCompressDelete } from "./commands/finetune/compress-delete.ts";
+export { default as finetuneMtuSpecs } from "./commands/finetune/mtu-specs.ts";
+export { default as finetuneMtuInstancesList } from "./commands/finetune/mtu-instances-list.ts";
+export { default as finetuneMtuInstancesGet } from "./commands/finetune/mtu-instances-get.ts";
+export { default as finetuneMtuInstancesPurchase } from "./commands/finetune/mtu-instances-purchase.ts";
+export { default as finetuneMtuInstancesScale } from "./commands/finetune/mtu-instances-scale.ts";
+export { default as finetuneMtuInstancesRenew } from "./commands/finetune/mtu-instances-renew.ts";
+export { default as finetuneMtuInstancesUnsubscribe } from "./commands/finetune/mtu-instances-unsubscribe.ts";
+export {
+  finetuneMtuUsageRecords,
+  finetuneMtuUsageTotal,
+  finetuneMtuUsageSummary,
+} from "./commands/finetune/mtu-usage.ts";
 export { default as finetuneRlAuthorize } from "./commands/finetune/rl-authorize.ts";
 export { default as finetuneRlRun } from "./commands/finetune/rl-run.ts";
 export { default as finetuneRlGet } from "./commands/finetune/rl-get.ts";
@@ -286,6 +346,7 @@ export { default as deployOverflow } from "./commands/deploy/overflow.ts";
 export { default as deployOperationGet } from "./commands/deploy/operation-get.ts";
 export { default as deployOperationWait } from "./commands/deploy/operation-wait.ts";
 export { default as deployModels } from "./commands/deploy/models.ts";
+export { default as deployPrice } from "./commands/deploy/price.ts";
 export { default as deployScale } from "./commands/deploy/scale.ts";
 export { default as deployUpdate } from "./commands/deploy/update.ts";
 export { default as deployDelete } from "./commands/deploy/delete.ts";
@@ -383,6 +444,10 @@ export {
   managedAgentFileSearch,
   managedAgentFileUpload,
 } from "./commands/managed-agent/file.ts";
+export {
+  managedAgentUsageSummary,
+  managedAgentUsageTrend,
+} from "./commands/managed-agent/usage.ts";
 export {
   managedAgentWebhookCreate,
   managedAgentWebhookList,

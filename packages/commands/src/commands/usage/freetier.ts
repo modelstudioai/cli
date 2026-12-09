@@ -139,12 +139,17 @@ export default defineCommand({
 
     if (!modelFlag) {
       // Align with Web: only issued free-tier models (by modelType tabs), not the full catalog.
+      // Enabling further restricts to VALID quotas with remaining grant (server rejects the rest).
       const bundle = await fetchFreeTierQuotasByModelTypes(ctx.client, {
         needFreeTierOnlyStatus: true,
         returnUnissuedModels: false,
       });
-      models = bundle.quotas.map((quota) => quota.model);
       stopMap = bundle.stopMap;
+      models = off
+        ? bundle.quotas.map((quota) => quota.model)
+        : bundle.quotas
+            .filter((quota) => quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0)
+            .map((quota) => quota.model);
     } else if (off) {
       const stopResult = await ctx.client.console(FREE_TIER_ONLY_STATUS_API, {
         queryFreeTierOnlyStatusRequest: { models },

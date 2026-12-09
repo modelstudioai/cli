@@ -1,18 +1,25 @@
 /**
  * Best-effort actual training fee calculation using the model catalog's
- * "ft" (fine-tune) price entry. Pure API-key domain — no console auth needed.
+ * "ft" (fine-tune) price entry. Pure API-key domain — no console auth needed
+ * for the catalog path.
  *
  * The model catalog (`listFoundationModels` via public gateway) returns a
  * `prices[]` array **only when `queryPrice: true` is passed** (the same flag
  * `fetchModelDetail` uses). Combined with the job's `output.usage` (actual
  * consumed tokens, present on SUCCEEDED / CANCELED), this gives the exact
  * training cost without any console-domain login.
+ *
+ * Models whose catalog entry lacks an "ft" price (e.g. CosyVoice) fall back
+ * to the console-domain `getModelPrice` unit price when a console caller is
+ * available; without one the fee field is simply omitted.
  */
 import {
   callConsoleGateway,
   effectiveConsoleGatewayConfig,
   unwrapResponse,
   MODEL_LIST_API,
+  fetchTrainingModelPrice,
+  type ConsoleCall,
   type HttpDeps,
   type Settings,
   type ModelPriceInfo,
@@ -57,7 +64,7 @@ async function fetchTrainingPrice(
         },
       },
     },
-    diagnostics,
+    { ...diagnostics, preControlPlane: settings.preControlPlane },
   );
   const responseData = unwrapResponse(result as Record<string, unknown>);
   const list = (responseData.list as Record<string, unknown>[]) ?? [];
@@ -84,25 +91,38 @@ async function fetchTrainingPrice(
  * Returns null when the price is unavailable (network error, model not in
  * catalog, or no "ft" entry). Never throws.
  *
- * Only uses the public model catalog (model metadata) — does NOT call
- * console-domain pricing APIs (modelCenter.getModelPrice). Models whose
- * catalog entry lacks a "ft" price (e.g. CosyVoice) will simply omit the
- * training_cost field until the platform adds it to the catalog.
+ * Primary source is the public model catalog (model metadata). When the
+ * catalog has no "ft" entry and a console caller is provided, the
+ * console-domain `getModelPrice` unit price (yuan per 1000 tokens) is used
+ * as a fallback and converted to the per-million-tokens basis exported in
+ * `ActualFee`; without a console caller those models simply omit the fee.
  */
 export async function computeActualFee(
   settings: Settings,
   model: string,
   usageTokens: number,
   diagnostics: Pick<HttpDeps, "debug"> = {},
+  consoleCall?: ConsoleCall,
 ): Promise<ActualFee | null> {
   try {
     const ftEntry = await fetchTrainingPrice(settings, model, diagnostics);
-    const unitPrice = Number(ftEntry?.price);
-    if (!Number.isFinite(unitPrice) || unitPrice <= 0) return null;
-    const priceUnit = ftEntry?.priceUnit ?? "每百万tokens";
-    // Catalog price is yuan per million tokens.
+    if (ftEntry) {
+      const unitPrice = Number(ftEntry.price);
+      if (!Number.isFinite(unitPrice) || unitPrice <= 0) return null;
+      const priceUnit = ftEntry.priceUnit ?? "每百万tokens";
+      // Catalog price is yuan per million tokens.
+      const cost = (usageTokens / 1_000_000) * unitPrice;
+      return { cost: Number(cost.toFixed(4)), unitPrice, priceUnit };
+    }
+
+    // Fallback: console getModelPrice (yuan per 1000 tokens → per million).
+    if (!consoleCall) return null;
+    const priceInfo = await fetchTrainingModelPrice(consoleCall, model);
+    const perThousand = Number(priceInfo.price);
+    if (!Number.isFinite(perThousand) || perThousand <= 0) return null;
+    const unitPrice = perThousand * 1000;
     const cost = (usageTokens / 1_000_000) * unitPrice;
-    return { cost: Number(cost.toFixed(4)), unitPrice, priceUnit };
+    return { cost: Number(cost.toFixed(4)), unitPrice, priceUnit: "每百万tokens" };
   } catch {
     return null;
   }

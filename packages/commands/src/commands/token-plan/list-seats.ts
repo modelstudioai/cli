@@ -12,6 +12,7 @@ import {
   appendCommonQueryParams,
   callTokenPlanApi,
   prepareTokenPlanRequest,
+  TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   type TokenPlanQueryParams,
 } from "./utils.ts";
 
@@ -79,6 +80,7 @@ export default defineCommand({
   usageArgs: "[flags]",
   flags: LIST_SEATS_FLAGS,
   exampleArgs: ["", "--page-size 20 --status NORMAL", "--query-assigned true --seat-type standard"],
+  notes: TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   async run(ctx) {
     const { settings, flags } = ctx;
     const format = settings.output;
@@ -86,7 +88,7 @@ export default defineCommand({
 
     if (settings.dryRun) {
       const { endpoint, queryParams: query } = prepareTokenPlanRequest(
-        ctx.client.baseUrl,
+        ctx.client,
         API_PATH,
         queryParams,
       );
@@ -96,7 +98,6 @@ export default defineCommand({
 
     const data = await callTokenPlanApi<GetSubscriptionSeatDetailsResponse>({
       client: ctx.client,
-      baseUrl: ctx.client.baseUrl,
       action: API_ACTION,
       path: API_PATH,
       method: "GET",

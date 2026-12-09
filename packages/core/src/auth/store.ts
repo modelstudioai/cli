@@ -1,16 +1,39 @@
 import type { ConfigFile } from "../config/schema.ts";
 import type { ResolutionSources } from "../config/loader.ts";
-import { readConfigFile, writeConfigFile } from "../config/loader.ts";
+import { readConfigFile, mutateConfigFile } from "../config/loader.ts";
+import { dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { withFileLock } from "../utils/file-lock.ts";
+import { createOAuthSecretStore, type OAuthSecretStore } from "./secure-store.ts";
+import {
+  oauthSessionLockPath,
+  parseOAuthSession,
+  oauthConfigurationFingerprint,
+  assertOAuthConfiguration,
+} from "./openapi-provider.ts";
+import { oauthLockTimeout, revokeAliyunTokens, type AliyunOAuthDeps } from "./aliyun-oauth.ts";
+import { profileSite, parseAliyunOAuthProfile } from "./aliyun-config.ts";
+import type { AliyunOAuthProfile, AliyunOAuthSession } from "./aliyun-types.ts";
+import { CredentialError } from "../errors/credential.ts";
 import { getConfigPath } from "../config/paths.ts";
+import { validatePreAliyunProfile } from "../config/control-plane.ts";
 import { normalizeModelBaseUrl } from "../config/model-base-url.ts";
 import { resolveApiKeyLoginConfigName } from "../config/profile-presets.ts";
 import type { AuthState } from "./types.ts";
 import { describeAuthState, resolveModelBaseUrl } from "./resolver.ts";
+import {
+  normalizeAccountUid,
+  telemetryAccountBinding,
+  telemetryConsoleScope,
+} from "../config/telemetry-account.ts";
+import type { ConsoleGatewayTarget, ConsoleSite } from "../console/gateway.ts";
 
 const LOGOUT_KEYS = {
   console: ["access_token"],
   openapi: ["access_key_id", "access_key_secret", "security_token"],
+  aliyun: [],
   all: [
+    "aliyun_oauth",
     "api_key",
     "base_url",
     "access_token",
@@ -41,13 +64,41 @@ export type AuthPersistPatch = Pick<
   | "default_speech_model"
   | "default_speech_recognition_model"
   | "api_key_capabilities"
->;
+> & {
+  accountUid?: string;
+  accountScope?: Pick<ConsoleGatewayTarget, "region" | "site" | "switchAgent">;
+};
+
+type AuthLoginResult = { configName: string } & (
+  | { kind: "console"; site: ConsoleSite; uid?: string }
+  | { kind: "apiKey"; baseUrl?: string }
+);
+
+function replaceTelemetryAccount(
+  file: ConfigFile,
+  accountUid?: string,
+  scope?: AuthPersistPatch["accountScope"],
+): ConfigFile {
+  const selected = telemetryConsoleScope(file);
+  const matches =
+    !scope ||
+    (selected.region === scope.region &&
+      selected.site === scope.site &&
+      selected.switchAgent === scope.switchAgent);
+  const uid = matches && file.telemetry !== false ? normalizeAccountUid(accountUid) : undefined;
+  const binding = uid && telemetryAccountBinding(file);
+  if (binding) file._telemetry_account = { uid, binding };
+  else delete file._telemetry_account;
+  return file;
+}
 
 /**
  * auth 命令族的凭证能力面(lint 限定 commands/auth/** 使用)。
  * 登录产生的全部落盘走 login,不放宽 configStore 的边界。
  */
 export interface AuthStore {
+  /** Result of the last login committed by this store instance. */
+  readonly lastLogin?: AuthLoginResult;
   /** 各域"将会解析出"的凭证快照(auth status 用)。 */
   describe(): AuthState;
   /** 磁盘上当前是否存有各域凭证，以及 model baseUrl/capability 配置（只看 file，不含 flag/env 源）。 */
@@ -57,67 +108,325 @@ export interface AuthStore {
     openapi: boolean;
     baseUrl?: string;
     apiKeyCapabilities?: string[];
+    aliyunOAuth?: boolean;
   };
   /** model 域 baseUrl 链(flag > env > config file > fallback)。 */
   resolveBaseUrl(fallback?: string): string;
   /** 登录落盘:合并写入,undefined 键忽略；显式 --config 成功后同时激活目标 Profile。 */
   login(patch: AuthPersistPatch): Promise<void>;
+  loginAliyun(
+    profile: Omit<AliyunOAuthProfile, "session_ref">,
+    session: AliyunOAuthSession,
+    accountUid?: string,
+  ): Promise<void>;
   /** 清凭证:console/openapi 只删对应域;all 清全部登录凭证和 model baseUrl。返回是否有变更。 */
-  logout(scope: "console" | "openapi" | "all"): Promise<boolean>;
+  logout(scope: "console" | "openapi" | "aliyun" | "all"): Promise<boolean>;
   /** 实际写入的 config.json 路径(不受命名配置影响,一直是同一个文件)。 */
   path: string;
 }
 
-export function makeAuthStore(sources: ResolutionSources): AuthStore {
+export function makeAuthStore(
+  sources: ResolutionSources,
+  oauthDeps?: AliyunOAuthDeps,
+  options: { store?: OAuthSecretStore; directory?: string } = {},
+): AuthStore {
   const configName = sources.configName;
   const activateAfterLogin = sources.flags.config !== undefined;
+  const pre = sources.preControlPlane;
+  const configurationPath = sources.configPath ?? getConfigPath(pre);
+  const directory = options.directory ?? dirname(configurationPath);
+  const readBoundConfig = (name = configName) => readConfigFile(name, configurationPath);
+  // Recovery reads/writes tolerate a corrupted aliyun_oauth block so logout and
+  // re-login stay usable; normal reads stay strict to surface the corruption.
+  const readRecoverableConfig = () =>
+    readConfigFile(configName, configurationPath, { tolerateInvalidOAuth: true });
+  const strictOAuthProfile = (value: unknown): AliyunOAuthProfile | undefined => {
+    if (value === undefined) return undefined;
+    try {
+      return parseAliyunOAuthProfile(value);
+    } catch {
+      return undefined;
+    }
+  };
+  let secretStore = options.store;
+  const getSecretStore = () => (secretStore ??= createOAuthSecretStore(directory));
+  let lastLogin: AuthLoginResult | undefined;
   return {
+    get lastLogin() {
+      return lastLogin;
+    },
     // Read the config block live (not the startup `sources.file` snapshot) so
     // long-lived processes like `config ui` reflect a fresh login without a
     // restart. For one-shot commands this reads the same content the snapshot
     // held, so behavior is unchanged.
-    describe: () => describeAuthState({ ...sources, file: readConfigFile(configName) }),
+    describe: () => describeAuthState({ ...sources, file: readBoundConfig() }),
     stored() {
-      const file = readConfigFile(configName);
+      const file = readRecoverableConfig();
       return {
         apiKey: !!file.api_key,
-        console: !!file.access_token,
-        openapi: !!(file.access_key_id || file.access_key_secret || file.security_token),
+        console: !!(file.access_token || file.aliyun_oauth?.console_enabled),
+        openapi: !!(
+          file.access_key_id ||
+          file.access_key_secret ||
+          file.security_token ||
+          file.aliyun_oauth?.openapi_enabled
+        ),
+        ...(file.aliyun_oauth ? { aliyunOAuth: true } : {}),
         baseUrl: file.base_url,
         apiKeyCapabilities: file.api_key_capabilities,
       };
     },
     resolveBaseUrl: (fallback) => resolveModelBaseUrl(sources, fallback),
-    async login(patch) {
+    async login({ accountUid, accountScope, ...patch }) {
       const targetConfigName = patch.api_key
         ? resolveApiKeyLoginConfigName(patch.api_key, configName, activateAfterLogin)
         : configName;
       const shouldActivate = activateAfterLogin || targetConfigName !== configName;
-      const existing = readConfigFile(targetConfigName) as Record<string, unknown>;
-
-      for (const [key, value] of Object.entries(patch)) {
-        if (value !== undefined) {
-          if (key === "api_key_capabilities" && Array.isArray(value)) {
-            const storedCapabilities = Array.isArray(existing[key]) ? existing[key] : [];
-            existing[key] = [...new Set([...storedCapabilities, ...value])];
-          } else {
-            existing[key] = key === "base_url" ? normalizeModelBaseUrl(String(value)) : value;
+      let result: AuthLoginResult | undefined;
+      await mutateConfigFile(
+        (current) => {
+          const existing = { ...current } as Record<string, unknown>;
+          for (const [key, value] of Object.entries(patch)) {
+            if (value !== undefined) {
+              if (key === "api_key_capabilities" && Array.isArray(value)) {
+                const storedCapabilities = Array.isArray(existing[key]) ? existing[key] : [];
+                existing[key] = [...new Set([...storedCapabilities, ...value])];
+              } else
+                existing[key] = key === "base_url" ? normalizeModelBaseUrl(String(value)) : value;
+            }
           }
+          if (current.aliyun_oauth) {
+            existing.aliyun_oauth = {
+              ...current.aliyun_oauth,
+              ...(patch.access_token !== undefined ? { console_enabled: false } : {}),
+              ...(patch.access_key_id !== undefined || patch.access_key_secret !== undefined
+                ? { openapi_enabled: false }
+                : {}),
+            };
+          }
+          const next = existing as ConfigFile;
+          const profileName = targetConfigName ?? "default";
+          if (patch.access_token !== undefined) {
+            replaceTelemetryAccount(next, accountUid, accountScope);
+            result = {
+              kind: "console",
+              configName: profileName,
+              site: telemetryConsoleScope(next).site,
+              uid: next._telemetry_account?.uid,
+            };
+          } else if (patch.api_key !== undefined) {
+            result = { kind: "apiKey", configName: profileName, baseUrl: next.base_url };
+          }
+          return next;
+        },
+        targetConfigName,
+        { activate: shouldActivate, path: configurationPath, tolerateInvalidOAuth: true },
+      );
+      lastLogin = result;
+    },
+    async loginAliyun(profile, session, accountUid) {
+      if (pre) validatePreAliyunProfile(profile);
+      const reference = randomUUID();
+      let previous: AliyunOAuthProfile | undefined;
+      let verifiedUid: string | undefined;
+      const metadata: AliyunOAuthProfile = {
+        ...profile,
+        session_ref: reference,
+        console_enabled: true,
+        openapi_enabled: true,
+        access_token_expires_at: session.accessTokenExpiresAt,
+        sts_expires_at: session.sts?.expiresAt,
+      };
+      await withFileLock(oauthSessionLockPath(directory, reference), async () => {
+        await getSecretStore().write(
+          reference,
+          JSON.stringify({
+            ...session,
+            configurationFingerprint: oauthConfigurationFingerprint(metadata),
+          }),
+        );
+        try {
+          await mutateConfigFile(
+            (current) => {
+              previous = strictOAuthProfile(current.aliyun_oauth);
+              const next = replaceTelemetryAccount(
+                {
+                  ...current,
+                  aliyun_oauth: metadata,
+                  console_region: profile.console_region,
+                  console_site: profileSite(profile),
+                  console_switch_agent: undefined,
+                },
+                accountUid,
+              );
+              verifiedUid = next._telemetry_account?.uid;
+              return next;
+            },
+            configName,
+            { activate: activateAfterLogin, path: configurationPath, tolerateInvalidOAuth: true },
+          );
+        } catch (error) {
+          await getSecretStore()
+            .remove(reference)
+            .catch(() => {});
+          throw error;
+        }
+      });
+      lastLogin = {
+        kind: "console",
+        configName: configName ?? "default",
+        site: profileSite(profile),
+        uid: verifiedUid,
+      };
+      if (previous) {
+        const previousProfile = previous;
+        const referenceToRemove = previous.session_ref;
+        try {
+          await withFileLock(
+            oauthSessionLockPath(directory, referenceToRemove),
+            async () => {
+              // The old refresh token stays valid on the server for its full
+              // lifetime unless revoked; failure here must not block the new login.
+              if (oauthDeps) {
+                try {
+                  const raw = await getSecretStore().read(referenceToRemove);
+                  const previousSession = raw ? parseOAuthSession(raw) : undefined;
+                  if (previousSession?.refreshToken) {
+                    assertOAuthConfiguration(previousProfile, previousSession);
+                    await revokeAliyunTokens(
+                      previousProfile,
+                      previousSession.refreshToken,
+                      oauthDeps,
+                    );
+                  }
+                } catch {
+                  oauthDeps.warning?.({
+                    message: {
+                      "en-US":
+                        "Signed in, but the previous refresh token could not be revoked; it remains valid on the server until it expires.",
+                      "zh-CN": "登录成功，但未能撤销之前的刷新令牌；它在服务端到期前仍然有效。",
+                    },
+                  });
+                }
+              }
+              await getSecretStore().remove(referenceToRemove);
+            },
+            oauthLockTimeout(oauthDeps?.timeout),
+          );
+        } catch {
+          oauthDeps?.warning?.({
+            message: {
+              "en-US": "Signed in, but the previous OAuth session file could not be removed.",
+              "zh-CN": "登录成功，但未能清理之前的 OAuth 会话文件。",
+            },
+          });
         }
       }
-      await writeConfigFile(existing, targetConfigName, { activate: shouldActivate });
     },
     async logout(scope) {
-      const existing = readConfigFile(configName) as Record<string, unknown>;
-      const keys = LOGOUT_KEYS[scope];
-      const had = keys.some((key) => existing[key] !== undefined);
-      if (!had) return false;
-      for (const key of keys) delete existing[key];
-      await writeConfigFile(existing, configName);
-      return true;
+      const profile = readRecoverableConfig().aliyun_oauth;
+      const validProfile = strictOAuthProfile(profile);
+      const reference = validProfile?.session_ref;
+      const removeOAuth = scope === "all" || scope === "aliyun";
+      const keys =
+        pre && scope === "all"
+          ? [...LOGOUT_KEYS.console, ...LOGOUT_KEYS.openapi]
+          : LOGOUT_KEYS[scope];
+      const changedSession = () =>
+        new CredentialError(
+          "changed-openapi-identity",
+          "The OAuth login changed during logout. / 退出期间 OAuth 登录已变更。",
+        );
+      const clearConfig = () =>
+        mutateConfigFile(
+          (current) => {
+            if (validProfile) {
+              if (current.aliyun_oauth?.session_ref !== reference) throw changedSession();
+            } else if (strictOAuthProfile(current.aliyun_oauth)) {
+              throw changedSession();
+            }
+            const invalidOAuthPresent =
+              current.aliyun_oauth !== undefined && !strictOAuthProfile(current.aliyun_oauth);
+            if (
+              !reference &&
+              !invalidOAuthPresent &&
+              !keys.some((key) => current[key] !== undefined)
+            )
+              return undefined;
+            const existing = { ...current };
+            for (const key of keys) delete existing[key];
+            if (removeOAuth) delete existing.aliyun_oauth;
+            else if (existing.aliyun_oauth)
+              existing.aliyun_oauth = {
+                ...existing.aliyun_oauth,
+                ...(scope === "console" ? { console_enabled: false } : {}),
+                ...(scope === "openapi" ? { openapi_enabled: false } : {}),
+              };
+            return existing;
+          },
+          configName,
+          { path: configurationPath, tolerateInvalidOAuth: true },
+        );
+      if (!profile || scope === "openapi") return clearConfig();
+      if (!validProfile) {
+        // A corrupted profile cannot be revoked; drop its secret by raw reference.
+        const rawReference =
+          typeof profile.session_ref === "string" ? profile.session_ref : undefined;
+        if (removeOAuth && rawReference)
+          await getSecretStore()
+            .remove(rawReference)
+            .catch(() => {});
+        return clearConfig();
+      }
+      const sessionReference = validProfile.session_ref;
+      return withFileLock(
+        oauthSessionLockPath(directory, sessionReference),
+        async () => {
+          const current = readRecoverableConfig().aliyun_oauth;
+          if (current?.session_ref !== sessionReference) throw changedSession();
+          const currentValid = strictOAuthProfile(current);
+          if (pre && currentValid) validatePreAliyunProfile(currentValid);
+          const raw = await getSecretStore().read(sessionReference);
+          if (removeOAuth) {
+            if (raw && currentValid) {
+              const session = parseOAuthSession(raw);
+              assertOAuthConfiguration(currentValid, session);
+              if (session.refreshToken) {
+                if (!oauthDeps)
+                  throw new CredentialError(
+                    "missing-aliyun-session",
+                    "OAuth logout requires OAuth transport dependencies. / OAuth 退出需要 OAuth 传输配置。",
+                  );
+                // Local sign-out must work offline; a failed revoke only leaves the
+                // server-side token alive until it expires, so warn instead of blocking.
+                try {
+                  await revokeAliyunTokens(currentValid, session.refreshToken, oauthDeps);
+                } catch {
+                  oauthDeps.warning?.({
+                    message: {
+                      "en-US":
+                        "Signed out locally, but the refresh token could not be revoked; it remains valid on the server until it expires.",
+                      "zh-CN": "已在本地退出，但未能撤销刷新令牌；它在服务端到期前仍然有效。",
+                    },
+                  });
+                }
+              }
+            }
+            await getSecretStore().remove(sessionReference);
+          } else if (raw) {
+            const session = parseOAuthSession(raw);
+            await getSecretStore().write(
+              sessionReference,
+              JSON.stringify({ ...session, consoleTokens: {} }),
+            );
+          }
+          return clearConfig();
+        },
+        oauthLockTimeout(oauthDeps?.timeout),
+      );
     },
     get path() {
-      return sources.configPath ?? getConfigPath();
+      return configurationPath;
     },
   };
 }

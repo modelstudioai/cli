@@ -124,9 +124,7 @@ for (const language of ["en-US", "zh-CN"] as const) {
         expect(result.stdout).toBe("");
         expect(result.stderr).toContain(language === "en-US" ? "Help fixture" : "帮助测试");
         expect(result.stderr.includes("Fixture task")).toBe(scenario.authenticated);
-        expect(result.stderr.includes("test-cli auth login --console")).toBe(
-          !scenario.authenticated,
-        );
+        expect(result.stderr.includes("test-cli auth login --oauth")).toBe(!scenario.authenticated);
         expect(result.stderr).not.toContain("fixture-profile-key");
         const configReads = vi
           .mocked(readFileSync)

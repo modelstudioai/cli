@@ -1,10 +1,12 @@
 import {
   formatCommand,
   REGIONS,
+  PRE_INTL_MODEL_STUDIO_HOST,
   buildAcsCanonicalQuery,
   type Client,
   type AcsQueryParams,
   type FlagsDef,
+  type LocalizedText,
   type ParsedFlags,
   type Region,
   type Settings,
@@ -13,6 +15,22 @@ import {
 } from "bailian-cli-core";
 
 export const TOKEN_PLAN_API_VERSION = "2026-02-10";
+
+/** Shared auth notes for Token Plan OpenAPI-domain commands. */
+export const TOKEN_PLAN_OPENAPI_AUTH_NOTES: LocalizedText[] = [
+  {
+    "en-US":
+      "Interactive use: prefer `auth login --oauth`. The AK/SK auth label means OpenAPI credentials are needed; OAuth STS counts — you do not have to create a permanent AccessKey. See `auth login --help`.",
+    "zh-CN":
+      "交互使用优先 `auth login --oauth`。鉴权标成 AK/SK，表示需要 OpenAPI 凭证；OAuth 换来的 STS 即可，不必专门申请长期 AccessKey。详见 `auth login --help`。",
+  },
+  {
+    "en-US":
+      "CI with STS: set AccessKey ID, Secret, and Security Token together — BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or the ALIBABA_CLOUD_* equivalents. Keep them valid for the whole job.",
+    "zh-CN":
+      "CI 使用 STS：AccessKey ID、Secret、Security Token 要成套设置（BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN，或对应的 ALIBABA_CLOUD_*），并保证任务跑完前仍然有效。",
+  },
+];
 
 export const TOKEN_PLAN_COMMON_QUERY_FLAGS = {
   callerUacAccountId: {
@@ -52,6 +70,14 @@ function resolveRegion(baseUrl: string): Region {
   for (const [region, url] of Object.entries(REGIONS) as Array<[Region, string]>) {
     if (baseUrl === url || baseUrl.startsWith(`${url}/`)) return region;
   }
+  // OAuth login persists the ModelStudio host as the base URL; pre-release
+  // hosts are not REGIONS presets, so recognize the intl site explicitly.
+  const hostname = URL.canParse(baseUrl) ? new URL(baseUrl).hostname : baseUrl;
+  if (
+    hostname === "modelstudio.ap-southeast-1.aliyuncs.com" ||
+    (PRE_INTL_MODEL_STUDIO_HOST !== undefined && hostname === PRE_INTL_MODEL_STUDIO_HOST)
+  )
+    return "intl";
   return "cn";
 }
 
@@ -94,27 +120,25 @@ export function appendCommonQueryParams(
 }
 
 export function prepareTokenPlanRequest(
-  baseUrl: string,
+  client: Client,
   path: string,
   queryParams: TokenPlanQueryParams,
 ): { host: string; endpoint: string; queryString: string; queryParams: TokenPlanQueryParams } {
   const queryString = buildAcsCanonicalQuery(queryParams);
-  const host = modelStudioHost(baseUrl);
+  const host = client.resolveOpenApiHost(modelStudioHost(client.baseUrl));
   const endpoint = `https://${host}${path}${queryString ? `?${queryString}` : ""}`;
   return { host, endpoint, queryString, queryParams };
 }
 
 export async function callTokenPlanApi<T extends TokenPlanApiResponse>(opts: {
   client: Client;
-  /** Model-domain base URL (from ctx.client.baseUrl) — only used to pick the OpenAPI host region. */
-  baseUrl: string;
   action: string;
   path: string;
   method: "GET" | "POST";
   queryParams: TokenPlanQueryParams;
 }): Promise<T> {
-  const { client, baseUrl, action, path, method, queryParams } = opts;
-  const { host } = prepareTokenPlanRequest(baseUrl, path, queryParams);
+  const { client, action, path, method, queryParams } = opts;
+  const host = modelStudioHost(client.baseUrl);
   return client.openApiQueryJson<T>({
     host,
     path,

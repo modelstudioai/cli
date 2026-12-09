@@ -6,6 +6,7 @@ import {
   appendCommonQueryParams,
   callTokenPlanApi,
   prepareTokenPlanRequest,
+  TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   type TokenPlanQueryParams,
 } from "./utils.ts";
 
@@ -60,6 +61,7 @@ export default defineCommand({
     "--account-name admin_user --org-id org_123 --org-role-code ORG_ADMIN",
     "--account-name member1 --org-id org_123 --spec-type standard",
   ],
+  notes: TOKEN_PLAN_OPENAPI_AUTH_NOTES,
   async run(ctx) {
     const { settings, flags } = ctx;
     const format = settings.output;
@@ -67,7 +69,7 @@ export default defineCommand({
 
     if (settings.dryRun) {
       const { endpoint, queryParams: query } = prepareTokenPlanRequest(
-        ctx.client.baseUrl,
+        ctx.client,
         API_PATH,
         queryParams,
       );
@@ -77,7 +79,6 @@ export default defineCommand({
 
     const data = await callTokenPlanApi<AddOrganizationMemberResponse>({
       client: ctx.client,
-      baseUrl: ctx.client.baseUrl,
       action: API_ACTION,
       path: API_PATH,
       method: "POST",

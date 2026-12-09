@@ -1,3 +1,4 @@
+import { rewriteUrlForPre } from "../config/control-plane.ts";
 import { REGIONS } from "../config/schema.ts";
 import { normalizeModelBaseUrl } from "../config/model-base-url.ts";
 import type { ResolutionSources } from "../config/loader.ts";
@@ -51,15 +52,23 @@ export function isModelConnectionSourceMismatch(provenance: ModelConnectionProve
   return Boolean(apiKeySource && baseUrlSource && apiKeySource !== baseUrlSource);
 }
 
-/** Preserve whether the shared base URL chain selected a configured origin or its default. */
+/**
+ * Preserve whether the shared base URL chain selected a configured origin or its default.
+ *
+ * apiKey commands under BAILIAN_PRE keep `sources.preControlPlane` unset (online
+ * Profile) and rely on Client `settings.preControlPlane` + applyPreHost /
+ * exportApiCredential for outbound host rewrite. This rewrite only runs when
+ * sources themselves carry the pre plane (non-apiKey control-plane loads).
+ */
 export function resolveModelBaseUrlState(
   sources: ResolutionSources,
   fallback: string = REGIONS.cn,
 ): { baseUrl: string; baseUrlIsDefault: boolean } {
   const configuredBaseUrl =
     sources.flags.baseUrl || sources.env.DASHSCOPE_BASE_URL || sources.file.base_url;
+  const baseUrl = normalizeModelBaseUrl(configuredBaseUrl || fallback);
   return {
-    baseUrl: normalizeModelBaseUrl(configuredBaseUrl || fallback),
+    baseUrl: sources.preControlPlane ? rewriteUrlForPre(baseUrl) : baseUrl,
     baseUrlIsDefault: !configuredBaseUrl,
   };
 }
@@ -88,6 +97,11 @@ export function resolveApiKey(s: ResolutionSources): ApiKeyCredential {
 
 /** Console-domain credential from sources — access token + 连接目标(flag > file > 默认)。 */
 export function resolveConsole(s: ResolutionSources): ConsoleCredential {
+  if (s.file.aliyun_oauth?.console_enabled)
+    throw new CredentialError(
+      "aliyun-oauth-session",
+      "Console credentials are managed by the Aliyun OAuth session. / 控制台凭据由阿里云 OAuth 会话管理。",
+    );
   const token = s.file.access_token?.trim();
   if (!token) {
     throw new CredentialError("missing-console-token", "No console access token found.");
@@ -123,6 +137,12 @@ export function resolveOpenApi(s: ResolutionSources): OpenApiCredential {
     "BAILIAN",
   );
   if (envCred) return envCred;
+
+  if (s.file.aliyun_oauth?.openapi_enabled)
+    throw new CredentialError(
+      "aliyun-oauth-session",
+      "OpenAPI credentials are managed by the Aliyun OAuth session. / OpenAPI 凭据由阿里云 OAuth 会话管理。",
+    );
 
   const configCred = resolveOpenApiPair(
     "config",
@@ -195,6 +215,7 @@ function openApiPairHint(source: OpenApiCredential["source"], envPrefix: string)
 /** Full auth snapshot from sources — what would resolve per domain (or undefined). */
 export function describeAuthState(s: ResolutionSources): AuthState {
   const state: AuthState = {};
+  if (s.file.aliyun_oauth) state.aliyunOAuth = s.file.aliyun_oauth;
   try {
     state.apiKey = resolveApiKey(s);
   } catch {

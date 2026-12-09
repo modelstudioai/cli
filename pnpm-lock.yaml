@@ -302,8 +302,8 @@ importers:
   packages/commands:
     dependencies:
       '@openagentpack/sdk':
-        specifier: 0.9.0
-        version: 0.9.0
+        specifier: 0.12.0
+        version: 0.12.0
       ajv:
         specifier: 'catalog:'
         version: 8.20.0
@@ -901,8 +901,8 @@ packages:
       '@cfworker/json-schema':
         optional: true
 
-  '@openagentpack/sdk@0.9.0':
-    resolution: {integrity: sha512-Y99LtN1gpXK8vSnvHx/4NspL0BJtFYwJNkpwhMzBMY8rRwkmP4QOSUX24ovboBzQTXAgEU3n3QFusjHDbxdeQg==}
+  '@openagentpack/sdk@0.12.0':
+    resolution: {integrity: sha512-xCH/O253llHm6TfLml+rofa/Uwww319kBwQMx6PXiERbr0FkSWMrnE4L9+0mBkbpFu1zCSSiR6oynm3dHlFF+g==}
     engines: {node: '>=18.17.0'}
 
   '@oxc-project/runtime@0.150.0':
@@ -2968,6 +2968,9 @@ packages:
   zod@4.4.3:
     resolution: {integrity: sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
 snapshots:
 
   '@babel/code-frame@7.29.7':
@@ -3306,11 +3309,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@openagentpack/sdk@0.9.0':
+  '@openagentpack/sdk@0.12.0':
     dependencies:
       jszip: 3.10.1
       yaml: 2.9.0
-      zod: 4.4.3
+      zod: 4.6.7
 
   '@oxc-project/runtime@0.150.0': {}
 
@@ -5552,3 +5555,5 @@ snapshots:
   zod@3.25.76: {}
 
   zod@4.4.3: {}
+
+  zod@4.6.7: {}

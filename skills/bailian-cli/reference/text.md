@@ -25,26 +25,29 @@ Index: [index.md](index.md)
 
 #### Flags
 
-| Flag                              | Type    | Required | Description                                                                           |
-| --------------------------------- | ------- | -------- | ------------------------------------------------------------------------------------- |
-| `--api <chat\|responses>`         | string  | no       | API to call (default: chat)                                                           |
-| `--model <model>`                 | string  | no       | Model ID (default: qwen3.8-max)                                                       |
-| `--message <text>`                | array   | no       | Message text (repeatable, prefix role: to set role); or use --messages-file           |
-| `--messages-file <path>`          | string  | no       | Messages array for one request (use - for stdin)                                      |
-| `--system <text>`                 | string  | no       | System prompt                                                                         |
-| `--max-tokens <n>`                | number  | no       | Maximum tokens to generate (default: 4096)                                            |
-| `--temperature <n>`               | number  | no       | Sampling temperature (0.0, 2.0]                                                       |
-| `--top-p <n>`                     | number  | no       | Nucleus sampling threshold                                                            |
-| `--enable-search <true\|false>`   | boolean | no       | Enable built-in web search (Chat Completions API only; default: true for qwen3.8-max) |
-| `--stream`                        | switch  | no       | Stream response tokens (default: on in TTY)                                           |
-| `--tool <json-or-path>`           | array   | no       | Tool definition as JSON or file path (repeatable)                                     |
-| `--enable-thinking [true\|false]` | boolean | no       | Set thinking/reasoning mode; bare flag means true (model support is service-defined)  |
-| `--thinking-budget <n>`           | number  | no       | Max tokens for thinking (default: 4096)                                               |
-| `--batch`                         | switch  | no       | Single synchronous Batch Chat request (non-streaming)                                 |
-| `--prime`                         | switch  | no       | Use Prime mode with a workspace-scoped endpoint                                       |
-| `--workspace-id <id>`             | string  | no       | Workspace ID for the default Prime endpoint (or set BAILIAN_WORKSPACE_ID)             |
-| `--api-key <key>`                 | string  | no       | API key                                                                               |
-| `--base-url <url>`                | string  | no       | API base URL                                                                          |
+| Flag                                                                                           | Type    | Required | Description                                                                                           |
+| ---------------------------------------------------------------------------------------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------- |
+| `--api <chat\|responses>`                                                                      | string  | no       | API to call (default: chat)                                                                           |
+| `--model <model>`                                                                              | string  | no       | Model ID (default: qwen3.8-max)                                                                       |
+| `--message <text>`                                                                             | array   | no       | Message text (repeatable, prefix role: to set role); or use --messages-file                           |
+| `--messages-file <path>`                                                                       | string  | no       | Messages array for one request (use - for stdin)                                                      |
+| `--system <text>`                                                                              | string  | no       | System prompt                                                                                         |
+| `--max-tokens <n>`                                                                             | number  | no       | Maximum tokens to generate (default: 4096)                                                            |
+| `--temperature <n>`                                                                            | number  | no       | Sampling temperature (0.0, 2.0]                                                                       |
+| `--top-p <n>`                                                                                  | number  | no       | Nucleus sampling threshold                                                                            |
+| `--enable-search <true\|false>`                                                                | boolean | no       | Enable built-in web search (Chat Completions API only; default: true for qwen3.8-max)                 |
+| `--builtin-tool <web_search\|web_extractor\|code_interpreter\|web_search_image\|image_search>` | array   | no       | Built-in model tool (repeatable). Responses: tools[].type; Chat maps web_search/code_interpreter only |
+| `--image <path-or-url>`                                                                        | array   | no       | Image for Responses input_image (repeatable; --api responses only; required for image_search)         |
+| `--stream`                                                                                     | switch  | no       | Stream response tokens (default: on in TTY)                                                           |
+| `--no-stream`                                                                                  | switch  | no       | Disable streaming (needed for structured tool JSON such as image_search)                              |
+| `--tool <json-or-path>`                                                                        | array   | no       | Tool definition as JSON or file path (repeatable)                                                     |
+| `--enable-thinking [true\|false]`                                                              | boolean | no       | Set thinking/reasoning mode; bare flag means true (model support is service-defined)                  |
+| `--thinking-budget <n>`                                                                        | number  | no       | Max tokens for thinking (default: 4096)                                                               |
+| `--batch`                                                                                      | switch  | no       | Single synchronous Batch Chat request (non-streaming)                                                 |
+| `--prime`                                                                                      | switch  | no       | Use Prime mode with a workspace-scoped endpoint                                                       |
+| `--workspace-id <id>`                                                                          | string  | no       | Workspace ID for the default Prime endpoint (or set BAILIAN_WORKSPACE_ID)                             |
+| `--api-key <key>`                                                                              | string  | no       | API key                                                                                               |
+| `--base-url <url>`                                                                             | string  | no       | API base URL                                                                                          |
 
 #### Notes
 
@@ -52,7 +55,8 @@ Index: [index.md](index.md)
 - Batch Chat total request timeout defaults to 300s; --timeout must be 60–3600s.
 - Prime mode requires an explicit model and currently supports only the Chat Completions API.
 - Prime endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise workspace is resolved from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.
-- --enable-search maps to the Chat Completions enable_search parameter and requires a model with built-in web search support; whitelisted models (qwen3.8-max) enable it by default unless --enable-search false is passed; for the Responses API use --tool '{"type":"web_search"}' instead.
+- --enable-search maps to Chat Completions enable_search and requires a model with built-in web search; whitelisted models (qwen3.8-max) enable it by default unless --enable-search false is passed. Responses: use --builtin-tool web_search or --tool '{"type":"web_search"}'.
+- --builtin-tool enables Responses tools (web_search, web_extractor, code_interpreter, web_search_image, image_search). Chat only maps web_search→enable_search and code_interpreter→enable_code_interpreter (forced streaming; conflicts with --no-stream). --builtin-tool web_extractor auto-adds web_search; the --tool path does not auto-add companions—bare --tool {"type":"web_extractor"} requires an explicit web_search (or use --builtin-tool web_extractor). Responses code_interpreter does not require streaming. When --enable-thinking is omitted, Responses web_extractor/code_interpreter and Chat code_interpreter default enable_thinking=true (billable reasoning tokens); pass --enable-thinking false to opt out where the API allows. image_search requires --image (or messages-file input_image) and --api responses. Tool call details appear only in non-streaming --output json (streaming JSON returns { content } only): in a TTY use --no-stream --output json for structured results such as image_search_call. web_search_image / image_search can be slow—raise --timeout; keep streaming only when you want progressive text rather than the full tool payload. Image shortest side must be >10px (service-enforced). Token Plan connections are unverified for these tools.
 - For dedicated Qwen-MT text translation, use `text translate` instead of this chat entry.
 
 #### Examples
@@ -63,6 +67,22 @@ bl text chat --message "What is Qwen?"
 
 ```bash
 bl text chat --api responses --model qwen3.8-max --tool '{"type":"web_search"}' --message "Search for recent Alibaba Cloud news"
+```
+
+```bash
+bl text chat --api responses --builtin-tool web_extractor --message "Summarize the linked doc" --enable-thinking
+```
+
+```bash
+bl text chat --api responses --builtin-tool web_search_image --message "Find a tech PPT cover image"
+```
+
+```bash
+bl text chat --api responses --builtin-tool image_search --image https://example.com/a.png --message "Find similar scenic images" --no-stream --output json
+```
+
+```bash
+bl text chat --builtin-tool code_interpreter --message "Compute 12 cubed"
 ```
 
 ```bash

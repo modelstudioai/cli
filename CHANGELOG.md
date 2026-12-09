@@ -6,6 +6,91 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.20.0] - 2026-12-08
+
+### Added
+
+- Query Managed Agent totals by workspace, Agent, or Session with `bl managed-agent usage summary`. Use `bl managed-agent usage trend` for workspace or Agent trends. Text output uses tables, and JSON output includes the full result.
+- Bind a deployed knowledge retrieval service with `bl managed-agent agent create --knowledge-application-id` or `agents.<key>.knowledge_application_id` in `agents.yaml`.
+- Mount a Bailian memory library with `--resource` on `bl managed-agent session create` or `bl managed-agent session run`, or set the Agent's default resource in `agents.yaml`.
+
+## [2.19.0] - 2026-12-07
+
+### Changed
+
+- **AEM command telemetry**: Report the primary account ID verified through Console or OAuth as `uid` for account-level deduplication. The existing installation UUID is now reported as `device_id`.
+
+## [2.18.2] - 2026-12-04
+
+### Added
+
+- **`bl finetune mtu`**: Manage prepaid Model Training Units (MTU) end to end. `bl finetune mtu specs` lists purchasable specs with capacity, stock, supported models and adaptation; `bl finetune mtu instances list` / `get` inspect holdings and consumption, and `bl finetune mtu usage records` / `total` / `summary` report usage per spec or instance. `bl finetune mtu instances purchase` / `scale` / `renew` / `unsubscribe` place real billing orders — each prints a plan and requires `--yes` (use `--dry-run` to preview without ordering); `purchase --follow` polls the order until it turns active.
+
+## [2.18.1] - 2026-12-04
+
+### Fixed
+
+- **`bl usage freetier --all`**: When enabling auto-stop without `--model`, only models with a valid free quota are targeted, so the batch no longer stops early on models without free-tier support.
+- **ParseX help**: Notes no longer mention the pre-release workspace host; help text matches the public API surface.
+
+## [2.18.0] - 2026-12-03
+
+### Added
+
+- **`bl embedding create`**: Create text or multimodal embeddings (`--text` / `--image` / `--video`). Defaults to `text-embedding-v4` for text-only input and `qwen3-vl-embedding` when media is present; use `--fuse` for multimodal fusion and `--out` / `--output json` for full vectors.
+- **`bl rerank`**: Rerank candidate documents with text or multimodal models (default `qwen3-rerank`; also `gte-rerank-v2`, `qwen3.7-text-rerank`, `qwen3-vl-rerank`). Pass documents via repeatable `--document` or `--documents-file`.
+- **`bl text chat` built-in tools**: `--builtin-tool` enables Responses tools (`web_search`, `web_extractor`, `code_interpreter`, `web_search_image`, `image_search`); Chat maps `web_search` and `code_interpreter`. Responses-only `--image` attaches `input_image` to the last user message.
+- **`bl vision describe` OCR tasks**: `--ocr-task` switches to the native DashScope OCR API for built-in tasks (`advanced_recognition`, `key_information_extraction`, `table_parsing`, `document_parsing`, `formula_recognition`, `text_recognition`, `multi_lan`). OCR default model is `qwen-vl-ocr`; plain describe without `--ocr-task` is unchanged.
+
+### Changed
+
+- **Auth recommendation**: Welcome banner, recovery hints, config UI, and docs recommend `bl auth login --oauth` first. Model API key gaps still point to `--api-key` / `DASHSCOPE_API_KEY` (OAuth does not provision inference keys); console browser login remains a compatible fallback.
+- **`BAILIAN_PRE` pre-release routing**: With `BAILIAN_PRE=1`, the CLI rewrites known DashScope, batch DashScope, and workspace MaaS hosts to their pre-release counterparts and no longer blocks commands at entry. Missing pre-release backends surface as normal request errors. Exception: `finetune rl` / `opd` still use the sandbox SDK’s online management gateway under `BAILIAN_PRE`.
+
+## [2.17.0] - 2026-12-03
+
+### Added
+
+- **Model evaluation**: Add `bl eval` commands for evaluation targets, benchmarks, dimensions, tasks, baselines, reports, cases, annotations, buckets and rankings.
+- **Evaluation datasets**: Add schema-aware local validation and the `bl dataset create` / `bl dataset publish` lifecycle commands. Extend dataset group filtering and version status polling for evaluation workflows.
+
+### Fixed
+
+- **Evaluation task safety**: Validate merged configuration and benchmark selections, apply scenario-specific concurrency defaults, and find evaluation targets across all result pages.
+- **Async operations**: Honor timeouts and interrupts during in-flight requests, and surface failed or expired tasks instead of reporting success.
+- **Evaluation dataset handling**: Correct sampled validation around blank lines, check media references in unsampled records, enforce directory-aware media paths, and avoid synchronously loading large uploads into memory.
+
+## [2.16.0] - 2026-12-02
+
+> Aliyun OAuth login: `bl auth login --oauth` exchanges a browser authorization for an auto-renewing console session.
+
+### Added
+
+- **Aliyun OAuth login**: `bl auth login --oauth` signs in with an Aliyun account (China site by default; `--console-site international` for the international site) and keeps the console session and OpenAPI credentials renewed automatically. OAuth credentials coexist with API key, console and AK/SK credentials.
+  - `--no-browser` prints the authorization URL for another device; paste the full callback URL back to finish login without a local port listener.
+
+### Changed
+
+- **`bl auth generate-access-token`**: AK/SK flags are now optional — the command reuses saved OpenAPI credentials (including OAuth-managed sessions); `--access-key-id` / `--access-key-secret` are only needed when no credentials are stored.
+- **`bl auth status`**: reports the Aliyun OAuth session and OAuth-managed console/OpenAPI credentials.
+
+### Fixed
+
+- **Token Plan international routing**: `bl token-plan` commands recognize the international Model Studio endpoint (`modelstudio.ap-southeast-1.aliyuncs.com`) and route to the intl OpenAPI host instead of misrouting by region preset.
+
+## [2.15.1] - 2026-12-02
+
+### Added
+
+- **`bl deploy price`**: New command quoting the console dedicated-deployment pricing for six plans — `lora` / `cu` / `ptu` via the catalog unit price, `tpm-mu` / `mu` via the prepaid or postpaid order quote, and `ptu-v2` via the console reserved-throughput order quote (kTPM ×1000, prepaid day and 8-hour windows). Flags mirror the console creation form, and quotes, quota constraints and error gates align with the console.
+- **`bl finetune price` MTU billing**: `--mtu-spec-code` quotes postpaid training-unit billing (`--unit-count`, `--duration-hours`, priced per unit per hour); `--datasets` is not required in this mode.
+- **`bl finetune price` vision & mixed-training inputs**: New `--max-pixels`, `--max-steps`, `--max-token-length` and `--mixed-strategy code:ratio,...` flags align the estimate with the planned create request. Image models (wan2.7-image*) are epoch-independent; when the server cannot estimate a configuration, cost fields are omitted and the actual bill prevails.
+
+### Changed
+
+- **Fine-tune fee fallback price**: When a model's catalog entry has no "ft" price (e.g. CosyVoice), `bl finetune fee` / `get` / `watch` fall back to the console unit price instead of omitting the fee.
+- **MTU-billed jobs**: `bl finetune watch` / `get` no longer compute a token-based fee for MTU-billed jobs (their fee accrues per training unit, not per token).
+
 ## [2.15.0] - 2026-12-01
 
 ### Added

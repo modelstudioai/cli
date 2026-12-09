@@ -6,6 +6,91 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.20.0] - 2026-12-08
+
+### 新增
+
+- 使用 `bl managed-agent usage summary` 查询工作空间、Agent 或会话的用量汇总，使用 `bl managed-agent usage trend` 查询工作空间或 Agent 的用量趋势。文本输出使用表格，JSON 输出包含完整结果。
+- 使用 `bl managed-agent agent create --knowledge-application-id` 或 `agents.yaml` 中的 `agents.<key>.knowledge_application_id` 绑定已发布的知识检索服务。
+- 使用 `bl managed-agent session create` 或 `bl managed-agent session run` 的 `--resource` 挂载百炼记忆库，也可以在 `agents.yaml` 中配置 Agent 的默认资源。
+
+## [2.19.0] - 2026-12-07
+
+### 变更
+
+- **AEM 命令埋点**：将通过 Console 或 OAuth 验证的主账号 ID 写入 `uid`，用于跨设备统计账号 UV。原安装 UUID 改为写入 `device_id`。
+
+## [2.18.2] - 2026-12-04
+
+### 新增
+
+- **`bl finetune mtu`**：端到端管理预付费模型训练单元（MTU）。`bl finetune mtu specs` 查询可购规格的容量、库存、支持模型与适配情况；`bl finetune mtu instances list` / `get` 查看持有实例与消耗，`bl finetune mtu usage records` / `total` / `summary` 按规格或实例汇报用量。`bl finetune mtu instances purchase` / `scale` / `renew` / `unsubscribe` 会产生真实计费订单——每个命令先输出计划并要求 `--yes` 确认（`--dry-run` 可只预览不下单）；`purchase --follow` 会轮询订单直至生效。
+
+## [2.18.1] - 2026-12-04
+
+### 修复
+
+- **`bl usage freetier --all`**：启用自动停止且未指定 `--model` 时，仅针对有有效免费额度的模型，批量操作不再因无免费额度模型提前中断。
+- **ParseX 帮助**：说明中不再提及预发业务空间域名，与公开 API 面一致。
+
+## [2.18.0] - 2026-12-03
+
+### 新增
+
+- **`bl embedding create`**：创建文本或多模态向量（`--text` / `--image` / `--video`）。纯文本默认 `text-embedding-v4`，含媒体时默认 `qwen3-vl-embedding`；多模态融合用 `--fuse`，完整向量用 `--out` / `--output json`。
+- **`bl rerank`**：对候选文档做文本或多模态重排序（默认 `qwen3-rerank`；另支持 `gte-rerank-v2`、`qwen3.7-text-rerank`、`qwen3-vl-rerank`）。文档可通过可重复的 `--document` 或 `--documents-file` 传入。
+- **`bl text chat` 内置工具**：`--builtin-tool` 启用 Responses 工具（`web_search`、`web_extractor`、`code_interpreter`、`web_search_image`、`image_search`）；Chat 侧映射 `web_search` 与 `code_interpreter`。Responses 专用 `--image` 会把 `input_image` 挂到最后一条用户消息。
+- **`bl vision describe` OCR 任务**：`--ocr-task` 切换到 DashScope 原生 OCR 接口，支持内置任务（`advanced_recognition`、`key_information_extraction`、`table_parsing`、`document_parsing`、`formula_recognition`、`text_recognition`、`multi_lan`）。OCR 默认模型为 `qwen-vl-ocr`；不带 `--ocr-task` 的普通描述行为不变。
+
+### 变更
+
+- **鉴权推荐**：欢迎横幅、恢复提示、配置 UI 与文档优先推荐 `bl auth login --oauth`。缺少模型 API Key 时仍引导 `--api-key` / `DASHSCOPE_API_KEY`（OAuth 不会发放推理密钥）；控制台浏览器登录保留为兼容备选。
+- **`BAILIAN_PRE` 预发路由**：设置 `BAILIAN_PRE=1` 时，CLI 将已知的 DashScope、batch DashScope 与工作空间 MaaS 主机改写为预发对应域名，入口不再拦截命令；预发后端未就绪时按普通请求错误暴露。例外：`finetune rl` / `opd` 在 `BAILIAN_PRE` 下仍走沙箱 SDK 自带的线上管理面网关。
+
+## [2.17.0] - 2026-12-03
+
+### 新增
+
+- **模型评测**：新增 `bl eval` 命令，覆盖评测对象、基线、评测维度、任务、基线任务、报告、用例、标注、分桶和排行榜。
+- **评测数据集**：新增按 schema 的本地校验，以及 `bl dataset create` / `bl dataset publish` 生命周期命令；扩展数据集组筛选和版本状态轮询，支持完整评测工作流。
+
+### 修复
+
+- **评测任务安全**：校验合并后的配置与基线选择，按场景应用默认并发，并跨全部分页查找评测对象。
+- **异步操作**：在途请求现在受超时与中断控制；失败或过期任务不再误报成功。
+- **评测数据集处理**：修复空行附近的采样校验，检查未采样记录的媒体引用，按目录匹配媒体路径，并避免同步将大型上传文件读入内存。
+
+## [2.16.0] - 2026-12-02
+
+> 阿里云 OAuth 登录：`bl auth login --oauth` 通过浏览器授权换取自动续期的控制台会话。
+
+### 新增
+
+- **阿里云 OAuth 登录**：`bl auth login --oauth` 使用阿里云账号登录（默认中国站；国际站使用 `--console-site international`），控制台会话与 OpenAPI 凭证自动续期。OAuth 凭证与 API Key、控制台、AK/SK 凭证可共存。
+  - `--no-browser` 打印授权地址供其它设备授权，粘贴完整回调 URL 即可完成登录，不监听本地端口。
+
+### 变更
+
+- **`bl auth generate-access-token`**：AK/SK 参数改为可选——命令复用已保存的 OpenAPI 凭证（含 OAuth 托管会话）；仅在未保存凭证时才需要 `--access-key-id` / `--access-key-secret`。
+- **`bl auth status`**：展示阿里云 OAuth 会话与 OAuth 托管的控制台/OpenAPI 凭证。
+
+### 修复
+
+- **Token Plan 国际站路由**：`bl token-plan` 命令识别国际站 Model Studio 端点（`modelstudio.ap-southeast-1.aliyuncs.com`），正确路由到 intl OpenAPI 主机，不再因区域预设误判。
+
+## [2.15.1] - 2026-12-02
+
+### 新增
+
+- **`bl deploy price`**：新增控制台专属部署询价命令，覆盖六种计费方案——`lora` / `cu` / `ptu` 按目录单价、`tpm-mu` / `mu` 按预付费或后付费订单询价、`ptu-v2` 按控制台预置吞吐订单询价（kTPM ×1000，含预付费按天与 8 小时时段）。参数与控制台创建页表单对齐，出价、配额约束与错误门控均与控制台一致。
+- **`bl finetune price` 训练单元（MTU）计费**：`--mtu-spec-code` 改为按训练单元后付费询价（`--unit-count`、`--duration-hours`，单价为每单元每小时）；此模式下不再需要 `--datasets`。
+- **`bl finetune price` 视觉与混训估价参数**：新增 `--max-pixels`、`--max-steps`、`--max-token-length` 与 `--mixed-strategy code:ratio,...`，使估价与计划创建任务参数一致。图片模型（wan2.7-image*）与训练轮数无关；服务端无法预估某配置时，费用字段省略，以实际账单为准。
+
+### 变更
+
+- **精调费用兜底价**：模型目录缺少 "ft" 价格时（如 CosyVoice），`bl finetune fee` / `get` / `watch` 回退到控制台单价计算，不再直接省略费用。
+- **MTU 计费任务**：`bl finetune watch` / `get` 对 MTU 计费任务不再按 token 估算费用（其费用按训练单元计，按 token 单价相乘会得出误导结果）。
+
 ## [2.15.0] - 2026-12-01
 
 ### 新增

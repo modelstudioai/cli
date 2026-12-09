@@ -2,7 +2,7 @@ import { httpTransport, buildSettings } from "bailian-cli-core";
 import http from "node:http";
 import { Readable } from "node:stream";
 import { expect, test, vi } from "vite-plus/test";
-import { ExitCode, type AuthStore, type Identity } from "bailian-cli-core";
+import { ExitCode, type AuthStore, type Identity, type Settings } from "bailian-cli-core";
 
 const openInBrowser = vi.hoisted(() => vi.fn<(url: string) => Promise<void>>());
 
@@ -76,7 +76,11 @@ test.each([false, true])(
       "https://bailian.console.aliyun.com",
       {
         identity: { binName: "bl" } as Identity,
-        settings: buildSettings({ flags: { output: "text", quiet }, file: {}, env: {} }),
+        settings: buildSettings({
+          flags: { output: "text", quiet },
+          file: { telemetry: false },
+          env: {},
+        }),
         output: createOutputReporter({
           settings: buildSettings({ flags: { output: "text", quiet }, file: {}, env: {} }),
           localize: (text) => (typeof text === "string" ? text : text["zh-CN"]),
@@ -123,8 +127,9 @@ test.each([false, true])(
 );
 
 async function startLoginProbe(
-  options: { noBrowser?: boolean } = {},
+  options: { noBrowser?: boolean; onListening?: () => void | Promise<void> } = {},
   browser: "normal" | "failed" | "fast" | "pending" = "normal",
+  settingsOverrides: Partial<Settings> = {},
 ) {
   const output: string[] = [];
   const stderr = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
@@ -148,7 +153,10 @@ async function startLoginProbe(
     "https://modelstudio.console.alibabacloud.com",
     {
       identity: { binName: "bl" } as Identity,
-      settings: buildSettings({ flags: { output: "text" }, file: {}, env: {} }),
+      settings: {
+        ...buildSettings({ flags: { output: "text" }, file: { telemetry: false }, env: {} }),
+        ...settingsOverrides,
+      },
       output: createOutputReporter({
         settings: buildSettings({ flags: { output: "text" }, file: {}, env: {} }),
         localize: (text) => (typeof text === "string" ? text : text["zh-CN"]),
@@ -190,6 +198,75 @@ async function startLoginProbe(
 }
 
 const INTERNATIONAL_ORIGIN = "https://modelstudio.console.alibabacloud.com";
+
+test.each(["disabled", "lookup-failed", "verified"] as const)(
+  "缺少回调站点和地域时始终保存登录目标，遥测=%s",
+  async (mode) => {
+    const uid = "123456789012345678";
+    const transport = vi.spyOn(httpTransport, "fetch").mockImplementation(async () => {
+      if (mode !== "verified") throw new Error("fixture lookup unavailable");
+      return Response.json({
+        data: {
+          success: true,
+          DataV2: {
+            data: { success: true, data: { loginStatus: "ALIYUN_LOGINED", aliyun: { uid } } },
+          },
+        },
+      });
+    });
+    const probe = await startLoginProbe({}, "normal", {
+      consoleRegion: "ap-southeast-1",
+      consoleSite: "international",
+      telemetry: mode !== "disabled",
+    });
+    try {
+      const result = await fetch(probe.callbackUrl, {
+        method: "POST",
+        body: JSON.stringify({ access_token: "fixture-token" }),
+      });
+      expect(result.status).toBe(200);
+      expect(await probe.pending).toBeUndefined();
+      expect(probe.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          access_token: "fixture-token",
+          console_site: "international",
+          console_region: "ap-southeast-1",
+        }),
+      );
+      const patch = probe.save.mock.calls[0]?.[0] as { accountUid?: string } | undefined;
+      expect(patch?.accountUid).toBe(mode === "verified" ? uid : undefined);
+      expect(transport).toHaveBeenCalledTimes(mode === "disabled" ? 0 : 1);
+    } finally {
+      await probe.cleanup();
+      transport.mockRestore();
+    }
+  },
+);
+
+test("onListening 在本机回调端口 bind 成功后触发，早于浏览器回调完成", async () => {
+  let listening = false;
+  const probe = await startLoginProbe({
+    onListening: () => {
+      listening = true;
+    },
+  });
+  try {
+    expect(listening).toBe(true);
+    const response = await fetch(probe.callbackUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: INTERNATIONAL_ORIGIN,
+      },
+      body: JSON.stringify({ access_token: "listen-ready-token" }),
+    });
+    expect(response.status).toBe(200);
+    await probe.pending;
+    expect(probe.save).toHaveBeenCalled();
+  } finally {
+    await probe.cleanup();
+  }
+});
 
 test("回调只允许登录站点的 Origin，按需响应 PNA，并保留 state 校验", async () => {
   const probe = await startLoginProbe();
@@ -372,10 +449,13 @@ test.each(["tty", "json", "bearer", "multiple"])(
     const fetchSpy = vi.spyOn(httpTransport, "fetch");
     try {
       await expect(
-        runConsoleTokenLogin({} as LoginDeps, {
-          site: "international",
-          region: "ap-southeast-1",
-        }),
+        runConsoleTokenLogin(
+          { settings: buildSettings({ flags: {}, file: {}, env: {} }) } as LoginDeps,
+          {
+            site: "international",
+            region: "ap-southeast-1",
+          },
+        ),
       ).rejects.toMatchObject({ exitCode: ExitCode.USAGE });
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {

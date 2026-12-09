@@ -13,8 +13,18 @@ export {
   resolveDatasetMaxBytes,
   parseDatasetSchemaFlag,
   formatIssue,
+  validateEvalDataset,
+  inspectEvalRecord,
+  EVAL_DATASET_SCHEMAS,
+  EVAL_DATASET_SCHEMA_NAMES,
+  evalSchemaByGroupType,
+  isEvalDatasetSchema,
+  EVAL_DATASET_SCENARIOS,
+  evalGroupTypesByScenario,
 } from "./validate/index.ts";
 export type {
+  EvalDatasetSchema,
+  EvalDatasetSchemaSpec,
   ValidatorSpec,
   ValidateOpts,
   DatasetSchema,

@@ -86,6 +86,8 @@ Index: [index.md](index.md)
 | `bl managed-agent state list`                   | No Auth        | List resources tracked in agents state                                       |
 | `bl managed-agent state rm`                     | No Auth        | Remove a resource from state without destroying it remotely                  |
 | `bl managed-agent state show`                   | No Auth        | Show details of a resource in agents state                                   |
+| `bl managed-agent usage summary`                | API Key        | Query workspace, Agent, or Session usage totals and model/tool breakdowns    |
+| `bl managed-agent usage trend`                  | API Key        | Query one page of workspace or Agent usage by time bucket                    |
 | `bl managed-agent validate`                     | No Auth        | Validate an agents.yaml configuration (offline)                              |
 | `bl managed-agent vault create`                 | API Key        | Declare and create one empty Managed Agent Vault through a scoped YAML apply |
 | `bl managed-agent vault credential create`      | API Key        | Append and create one environment-variable Credential in a tracked Vault     |
@@ -107,32 +109,33 @@ Index: [index.md](index.md)
 
 ### `bl managed-agent agent create`
 
-| Field              | Value                                                                                                                                                                                                                                                                                                    |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `managed-agent agent create`                                                                                                                                                                                                                                                                             |
-| **Description**    | Declare and create one Managed Agent through an isolated YAML apply                                                                                                                                                                                                                                      |
-| **Authentication** | API Key                                                                                                                                                                                                                                                                                                  |
-| **Usage**          | `bl managed-agent agent create --name <name> --model <model> --instructions <text\|path> [--description <text>] [--skill <id>...] [--type custom\|official] [--skill-dir <path>...] [--tool <name>...] [--environment <yaml-key>] [--vault <yaml-key>] [--mcp <server-code>...] [--file <path>] [--yes]` |
+| Field              | Value                                                                                                                                                                                                                                                                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Name**           | `managed-agent agent create`                                                                                                                                                                                                                                                                                                               |
+| **Description**    | Declare and create one Managed Agent through an isolated YAML apply                                                                                                                                                                                                                                                                        |
+| **Authentication** | API Key                                                                                                                                                                                                                                                                                                                                    |
+| **Usage**          | `bl managed-agent agent create --name <name> --model <model> --instructions <text\|path> [--description <text>] [--skill <id>...] [--type custom\|official] [--skill-dir <path>...] [--tool <name>...] [--knowledge-application-id <id>] [--environment <yaml-key>] [--vault <yaml-key>] [--mcp <server-code>...] [--file <path>] [--yes]` |
 
 #### Flags
 
-| Flag                          | Type   | Required | Description                                                                                             |
-| ----------------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------- |
-| `--name <name>`               | string | yes      | Remote Agent display name; the YAML key is generated automatically                                      |
-| `--model <model>`             | string | yes      | Model ID                                                                                                |
-| `--instructions <text\|path>` | string | yes      | Inline instructions or a ./, ../, or absolute file path                                                 |
-| `--description <text>`        | string | no       | Agent description                                                                                       |
-| `--skill <id>`                | array  | no       | Existing remote Skill ID (repeatable)                                                                   |
-| `--skill-dir <path>`          | array  | no       | Local Skill directory or ZIP to declare, upload, and attach through the same scoped create (repeatable) |
-| `--type <custom\|official>`   | string | no       | Type applied to every --skill value (default: custom)                                                   |
-| `--tool <name>`               | array  | no       | Builtin tool name (repeatable)                                                                          |
-| `--environment <yaml-key>`    | string | no       | Existing Environment key from agents.yaml, used as the default Session/Deployment environment           |
-| `--vault <yaml-key>`          | string | no       | Existing Vault key from agents.yaml, used as the default Session/Deployment vault                       |
-| `--mcp <server-code>`         | array  | no       | MCP market server code; all of its tools are enabled (repeatable)                                       |
-| `--file <path>`               | string | no       | Config file path (default: agents.yaml)                                                                 |
-| `--yes`                       | switch | no       | Write YAML and run the scoped remote create                                                             |
-| `--api-key <key>`             | string | no       | API key                                                                                                 |
-| `--base-url <url>`            | string | no       | API base URL                                                                                            |
+| Flag                              | Type   | Required | Description                                                                                             |
+| --------------------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------- |
+| `--name <name>`                   | string | yes      | Remote Agent display name; the YAML key is generated automatically                                      |
+| `--model <model>`                 | string | yes      | Model ID                                                                                                |
+| `--instructions <text\|path>`     | string | yes      | Inline instructions or a ./, ../, or absolute file path                                                 |
+| `--description <text>`            | string | no       | Agent description                                                                                       |
+| `--skill <id>`                    | array  | no       | Existing remote Skill ID (repeatable)                                                                   |
+| `--skill-dir <path>`              | array  | no       | Local Skill directory or ZIP to declare, upload, and attach through the same scoped create (repeatable) |
+| `--type <custom\|official>`       | string | no       | Type applied to every --skill value (default: custom)                                                   |
+| `--tool <name>`                   | array  | no       | Builtin tool name (repeatable)                                                                          |
+| `--knowledge-application-id <id>` | string | no       | Published knowledge retrieval service ID to bind to this Agent                                          |
+| `--environment <yaml-key>`        | string | no       | Existing Environment key from agents.yaml, used as the default Session/Deployment environment           |
+| `--vault <yaml-key>`              | string | no       | Existing Vault key from agents.yaml, used as the default Session/Deployment vault                       |
+| `--mcp <server-code>`             | array  | no       | MCP market server code; all of its tools are enabled (repeatable)                                       |
+| `--file <path>`                   | string | no       | Config file path (default: agents.yaml)                                                                 |
+| `--yes`                           | switch | no       | Write YAML and run the scoped remote create                                                             |
+| `--api-key <key>`                 | string | no       | API key                                                                                                 |
+| `--base-url <url>`                | string | no       | API base URL                                                                                            |
 
 #### Notes
 
@@ -144,6 +147,7 @@ Index: [index.md](index.md)
 - --skill-dir accepts a local Skill directory or ZIP, writes it as a top-level custom Skill declaration, and writes its generated YAML key into the Agent skills list. Skill and Agent are created together in dependency order. --type applies only to --skill IDs.
 - --environment and --vault write existing YAML keys into the Agent declaration as default runtime bindings; they are not sent to the Agent API. session create|run and deployment create use them unless those commands pass their own. The referenced Environment and Vault must already be created.
 - --mcp accepts MCP market server codes (see mcp list) and enables all of their tools. To toggle individual tools, edit tools.mcp in YAML and run a full apply.
+- --knowledge-application-id writes agents.<key>.knowledge_application_id. To detach the service, remove this field and any explicit search_knowledgebases entries in tools.builtin and tools.permissions, then apply.
 
 #### Examples
 
@@ -165,6 +169,10 @@ bl managed-agent agent create --name reviewer --model qwen3.8-max --instructions
 
 ```bash
 bl managed-agent agent create --name researcher --model qwen3.8-max --instructions ./prompts/researcher.md --environment dev --vault secrets --mcp market-cmgjmcp00074952 --yes
+```
+
+```bash
+bl managed-agent agent create --name support --model qwen3.8-max --instructions ./prompts/support.md --knowledge-application-id aid-example --dry-run
 ```
 
 ### `bl managed-agent agent get`
@@ -1962,18 +1970,18 @@ bl managed-agent session archive --session-id sess_abc --yes
 
 #### Flags
 
-| Flag                                  | Type   | Required | Description                                                                               |
-| ------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------- |
-| `--environment_variables <KEY=VALUE>` | array  | no       | Runtime environment variable; repeat for multiple values (last value wins)                |
-| `--resource <json\|@path>`            | array  | no       | Session resource JSON (repeatable); memory_store uses a YAML key, access and instructions |
-| `--file <path>`                       | string | no       | Config file path (default: agents.yaml)                                                   |
-| `--agent <name>`                      | string | no       | Agent name (auto-detected when only one agent is configured)                              |
-| `--environment <name>`                | string | no       | Override agent's declared environment                                                     |
-| `--vault <name>`                      | string | no       | Override agent's declared vault                                                           |
-| `--memory-stores <names>`             | string | no       | Override memory stores with comma-separated YAML keys                                     |
-| `--title <title>`                     | string | no       | Session title                                                                             |
-| `--api-key <key>`                     | string | no       | API key                                                                                   |
-| `--base-url <url>`                    | string | no       | API base URL                                                                              |
+| Flag                                  | Type   | Required | Description                                                                                                       |
+| ------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `--environment_variables <KEY=VALUE>` | array  | no       | Runtime environment variable; repeat for multiple values (last value wins)                                        |
+| `--resource <json\|@path>`            | array  | no       | Session resource JSON (repeatable). memory_store uses a YAML key. memory_library uses a library ID and entity ID. |
+| `--file <path>`                       | string | no       | Config file path (default: agents.yaml)                                                                           |
+| `--agent <name>`                      | string | no       | Agent name (auto-detected when only one agent is configured)                                                      |
+| `--environment <name>`                | string | no       | Override agent's declared environment                                                                             |
+| `--vault <name>`                      | string | no       | Override agent's declared vault                                                                                   |
+| `--memory-stores <names>`             | string | no       | Override memory bindings with comma-separated YAML keys for builtin Memory Stores                                 |
+| `--title <title>`                     | string | no       | Session title                                                                                                     |
+| `--api-key <key>`                     | string | no       | API key                                                                                                           |
+| `--base-url <url>`                    | string | no       | API base URL                                                                                                      |
 
 #### Notes
 
@@ -1989,6 +1997,10 @@ bl managed-agent session create --agent assistant --environment_variables LOG_LE
 
 ```bash
 bl managed-agent session create --agent assistant --resource '{"type":"memory_store","memory_store":"notes","access":"read_only"}'
+```
+
+```bash
+bl managed-agent session create --agent assistant --resource '{"type":"memory_library","memory_store_id":"library_example","entity_id":"customer_001"}'
 ```
 
 ```bash
@@ -2346,20 +2358,20 @@ bl managed-agent session list --all
 
 #### Flags
 
-| Flag                                  | Type   | Required | Description                                                                               |
-| ------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------- |
-| `--environment_variables <KEY=VALUE>` | array  | no       | Runtime environment variable; repeat for multiple values (last value wins)                |
-| `--resource <json\|@path>`            | array  | no       | Session resource JSON (repeatable); memory_store uses a YAML key, access and instructions |
-| `--prompt <text>`                     | string | yes      | Prompt to send (required)                                                                 |
-| `--file <path>`                       | string | no       | Config file path (default: agents.yaml)                                                   |
-| `--agent <name>`                      | string | no       | Agent name (auto-detected when only one agent is configured)                              |
-| `--environment <name>`                | string | no       | Override agent's declared environment                                                     |
-| `--vault <name>`                      | string | no       | Override agent's declared vault                                                           |
-| `--memory-stores <names>`             | string | no       | Override memory stores with comma-separated YAML keys                                     |
-| `--title <title>`                     | string | no       | Session title                                                                             |
-| `--no-stream`                         | switch | no       | Use polling instead of SSE streaming                                                      |
-| `--api-key <key>`                     | string | no       | API key                                                                                   |
-| `--base-url <url>`                    | string | no       | API base URL                                                                              |
+| Flag                                  | Type   | Required | Description                                                                                                       |
+| ------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `--environment_variables <KEY=VALUE>` | array  | no       | Runtime environment variable; repeat for multiple values (last value wins)                                        |
+| `--resource <json\|@path>`            | array  | no       | Session resource JSON (repeatable). memory_store uses a YAML key. memory_library uses a library ID and entity ID. |
+| `--prompt <text>`                     | string | yes      | Prompt to send (required)                                                                                         |
+| `--file <path>`                       | string | no       | Config file path (default: agents.yaml)                                                                           |
+| `--agent <name>`                      | string | no       | Agent name (auto-detected when only one agent is configured)                                                      |
+| `--environment <name>`                | string | no       | Override agent's declared environment                                                                             |
+| `--vault <name>`                      | string | no       | Override agent's declared vault                                                                                   |
+| `--memory-stores <names>`             | string | no       | Override memory bindings with comma-separated YAML keys for builtin Memory Stores                                 |
+| `--title <title>`                     | string | no       | Session title                                                                                                     |
+| `--no-stream`                         | switch | no       | Use polling instead of SSE streaming                                                                              |
+| `--api-key <key>`                     | string | no       | API key                                                                                                           |
+| `--base-url <url>`                    | string | no       | API base URL                                                                                                      |
 
 #### Notes
 
@@ -2380,6 +2392,10 @@ bl managed-agent session run --agent assistant --resource '{"type":"memory_store
 
 ```bash
 bl managed-agent session run --prompt "hello"
+```
+
+```bash
+bl managed-agent session run --agent assistant --resource @memory-library.json --prompt "Recall my preferences"
 ```
 
 ```bash
@@ -2872,6 +2888,89 @@ bl managed-agent state rm --address bailian.agent.assistant --yes
 
 ```bash
 bl managed-agent state show --address bailian.agent.assistant
+```
+
+### `bl managed-agent usage summary`
+
+| Field              | Value                                                                            |
+| ------------------ | -------------------------------------------------------------------------------- |
+| **Name**           | `managed-agent usage summary`                                                    |
+| **Description**    | Query workspace, Agent, or Session usage totals and model/tool breakdowns        |
+| **Authentication** | API Key                                                                          |
+| **Usage**          | `bl managed-agent usage summary --dimension <workspace\|agent\|session> [flags]` |
+
+#### Flags
+
+| Flag                                      | Type   | Required | Description                                          |
+| ----------------------------------------- | ------ | -------- | ---------------------------------------------------- |
+| `--dimension <workspace\|agent\|session>` | string | yes      | Usage query dimension                                |
+| `--workspace-id <id>`                     | string | no       | Workspace ID (optional with an AgentStudio Base URL) |
+| `--agent-id <id>`                         | string | no       | Remote Agent ID for the agent dimension              |
+| `--agent-version <version>`               | string | no       | Exact Agent version (omit to combine all versions)   |
+| `--start-time <timestamp>`                | string | no       | Range start in RFC 3339 seconds with time zone       |
+| `--end-time <timestamp>`                  | string | no       | Range end in RFC 3339 seconds with time zone         |
+| `--granularity <hour\|day\|month>`        | string | no       | Bucket size (automatically selected when omitted)    |
+| `--session-id <id>`                       | string | no       | Remote Session ID for the session dimension          |
+| `--api-key <key>`                         | string | no       | API key                                              |
+| `--base-url <url>`                        | string | no       | API base URL                                         |
+
+#### Notes
+
+- Workspace and Agent queries require a time range. Session queries cover the Session's lifetime.
+- Use --workspace-id, BAILIAN_WORKSPACE_ID, or workspace_id to select a workspace. The default AgentStudio endpoint is in Beijing. A configured AgentStudio workspace hostname must match the selected workspace ID.
+
+#### Examples
+
+```bash
+bl managed-agent usage summary --dimension workspace --start-time 2026-11-02T10:15:30+08:00 --end-time 2026-11-02T14:00:01+08:00
+```
+
+```bash
+bl managed-agent usage summary --dimension agent --agent-id agent_example --agent-version 1 --start-time 2026-11-02T10:15:30+08:00 --end-time 2026-11-02T14:00:01+08:00 --granularity hour
+```
+
+```bash
+bl managed-agent usage summary --workspace-id ws-example --dimension session --session-id sesn_example --output json
+```
+
+### `bl managed-agent usage trend`
+
+| Field              | Value                                                                                                                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `managed-agent usage trend`                                                                                           |
+| **Description**    | Query one page of workspace or Agent usage by time bucket                                                             |
+| **Authentication** | API Key                                                                                                               |
+| **Usage**          | `bl managed-agent usage trend --dimension <workspace\|agent> --start-time <timestamp> --end-time <timestamp> [flags]` |
+
+#### Flags
+
+| Flag                               | Type   | Required | Description                                          |
+| ---------------------------------- | ------ | -------- | ---------------------------------------------------- |
+| `--dimension <workspace\|agent>`   | string | yes      | Usage query dimension                                |
+| `--workspace-id <id>`              | string | no       | Workspace ID (optional with an AgentStudio Base URL) |
+| `--agent-id <id>`                  | string | no       | Remote Agent ID for the agent dimension              |
+| `--agent-version <version>`        | string | no       | Exact Agent version (omit to combine all versions)   |
+| `--start-time <timestamp>`         | string | no       | Range start in RFC 3339 seconds with time zone       |
+| `--end-time <timestamp>`           | string | no       | Range end in RFC 3339 seconds with time zone         |
+| `--granularity <hour\|day\|month>` | string | no       | Bucket size (automatically selected when omitted)    |
+| `--page-size <n>`                  | number | no       | Time buckets per page (1–100, default 100)           |
+| `--page-token <cursor>`            | string | no       | Exact next_page_token from the previous response     |
+| `--api-key <key>`                  | string | no       | API key                                              |
+| `--base-url <url>`                 | string | no       | API base URL                                         |
+
+#### Notes
+
+- Use --workspace-id, BAILIAN_WORKSPACE_ID, or workspace_id to select a workspace. The default AgentStudio endpoint is in Beijing. A configured AgentStudio workspace hostname must match the selected workspace ID.
+- To continue, pass next_page_token to --page-token with the original query and page size.
+
+#### Examples
+
+```bash
+bl managed-agent usage trend --dimension workspace --start-time 2026-11-02T10:15:30+08:00 --end-time 2026-11-02T14:00:01+08:00 --granularity hour --page-size 1 --output json
+```
+
+```bash
+bl managed-agent usage trend --dimension agent --agent-id agent_example --start-time 2026-11-02T10:15:30+08:00 --end-time 2026-11-02T14:00:01+08:00 --page-size 1 --page-token <cursor>
 ```
 
 ### `bl managed-agent validate`

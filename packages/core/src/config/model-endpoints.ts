@@ -3,6 +3,12 @@
  * Shared by API-key login candidate generation and telemetry site classification.
  */
 
+import {
+  ONLINE_BATCH_DASHSCOPE_HOST,
+  PRE_BATCH_DASHSCOPE_HOST,
+  PRE_DASHSCOPE_HOST,
+} from "./control-plane.ts";
+
 export const ORDINARY_WORKSPACE_REGIONS = [
   "cn-beijing",
   "ap-southeast-1",
@@ -76,15 +82,22 @@ export function classifyModelHost(hostOrUrl: string | undefined): ModelHostClass
   const hostname = hostnameOf(hostOrUrl);
   if (!hostname) return "unknown";
 
-  if (DOMESTIC_HOSTS.has(hostname)) return "domestic";
+  if (DOMESTIC_HOSTS.has(hostname) || hostname === PRE_DASHSCOPE_HOST) return "domestic";
   if (INTERNATIONAL_HOSTS.has(hostname)) return "international";
+  if (hostname === ONLINE_BATCH_DASHSCOPE_HOST || hostname === PRE_BATCH_DASHSCOPE_HOST) {
+    return "domestic";
+  }
 
-  const tokenPlanMatch = hostname.match(/^token-plan\.([a-z0-9-]+)\.maas\.aliyuncs\.com$/i);
+  const tokenPlanMatch = hostname.match(
+    /^token-plan\.([a-z0-9-]+)\.(?:pre-)?maas\.aliyuncs\.com$/i,
+  );
   if (tokenPlanMatch) {
     return classifyWorkspaceRegion(tokenPlanMatch[1]!);
   }
 
-  const workspaceMaasMatch = hostname.match(/^[a-z0-9-]+\.([a-z0-9-]+)\.maas\.aliyuncs\.com$/i);
+  const workspaceMaasMatch = hostname.match(
+    /^[a-z0-9-]+\.([a-z0-9-]+)\.(?:pre-)?maas\.aliyuncs\.com$/i,
+  );
   if (workspaceMaasMatch) {
     return classifyWorkspaceRegion(workspaceMaasMatch[1]!);
   }
@@ -101,4 +114,9 @@ function classifyWorkspaceRegion(region: string): ModelHostClass {
   if (DOMESTIC_REGION_SET.has(region)) return "domestic";
   if (INTERNATIONAL_REGION_SET.has(region)) return "international";
   return "unknown";
+}
+
+/** True for known official international / non-Beijing model endpoints. */
+export function isNonBeijingDashScopeEndpoint(endpointUrl: string): boolean {
+  return classifyModelHost(endpointUrl) === "international";
 }

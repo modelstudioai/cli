@@ -1,11 +1,13 @@
 import {
   maskToken,
+  profileSite,
   type AuthStore,
   type CommandOutput,
   type Identity,
   type LocalizedText,
   type Settings,
 } from "bailian-cli-core";
+import { runAliyunOAuthLogin } from "./aliyun.ts";
 import { runConsoleLogin, resolveConsoleOrigin } from "./login-console.ts";
 
 /** Read-only auth snapshot the config UI account widget renders. bl stores no
@@ -14,7 +16,10 @@ import { runConsoleLogin, resolveConsoleOrigin } from "./login-console.ts";
 export interface AuthUiStatus {
   authenticated: boolean;
   methods: { apiKey: boolean; console: boolean; openapi: boolean };
+  /** Model API key state, shown separately from console / OAuth login. */
+  modelApiKey: { configured: boolean; masked?: string };
   primary: "console" | "apiKey" | "openapi" | null;
+  environment?: "pre";
   region?: string;
   site?: "domestic" | "international";
   masked?: string;
@@ -28,9 +33,19 @@ export interface AuthUiStatus {
  */
 export interface AuthUiBridge {
   status(): AuthUiStatus;
-  /** Start browser-based console login (fire-and-forget; UI polls status). */
-  startConsoleLogin(): void;
-  /** Clear all stored credentials. Returns whether anything changed. */
+  /**
+   * Start Aliyun OAuth login. Resolves once the local callback port is listening
+   * (or the --no-browser paste prompt is ready); rejects on startup / bind
+   * failure so the UI must not show "waiting for login". Later callback
+   * failures are warned only.
+   */
+  startOAuthLogin(): Promise<void>;
+  /**
+   * Start console browser login (compatible fallback). Same startup contract as
+   * {@link startOAuthLogin}.
+   */
+  startConsoleLogin(): Promise<void>;
+  /** Log out of the bound profile; pre-release leaves model credentials intact. */
   logout(): Promise<boolean>;
 }
 
@@ -39,50 +54,133 @@ export function makeAuthUiBridge(ctx: {
   identity: Identity;
   settings: Settings;
   authStore: AuthStore;
-  output: Pick<CommandOutput, "info" | "warning" | "debug">;
+  output: Pick<CommandOutput, "info" | "warning" | "debug" | "result">;
   localize?: (text: LocalizedText) => string;
 }): AuthUiBridge {
   const { identity, settings, authStore, localize, output } = ctx;
+  const pre = settings.preControlPlane !== undefined;
+  const warnLoginFailure = (kind: "oauth" | "console", error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    if (kind === "oauth") {
+      output.warning({
+        message: {
+          "en-US": `OAuth login failed: ${message}. Try console browser login (compatible) or auth login --api-key.`,
+          "zh-CN": `OAuth 登录失败：${message}。可改用控制台浏览器登录（兼容）或 auth login --api-key。`,
+        },
+        code: "OAUTH_LOGIN_FAILED",
+      });
+      return;
+    }
+    output.warning({
+      message: {
+        "en-US": `Console login failed: ${message}`,
+        "zh-CN": `控制台登录失败：${message}`,
+      },
+      code: "CONSOLE_LOGIN_FAILED",
+    });
+  };
+
+  /**
+   * Wait until the login flow reports the callback listener is ready. Preflight
+   * / bind failures reject the login promise before onListening and surface
+   * here; later callback failures are warned only.
+   */
+  async function launchLogin(
+    kind: "oauth" | "console",
+    start: (notifyListening: () => void) => Promise<void>,
+  ): Promise<void> {
+    let notifyListening!: () => void;
+    const listening = new Promise<void>((resolve) => {
+      notifyListening = resolve;
+    });
+    let loginPromise: Promise<void>;
+    try {
+      loginPromise = start(notifyListening);
+    } catch (error) {
+      warnLoginFailure(kind, error);
+      throw error;
+    }
+    try {
+      const outcome = await Promise.race([
+        listening.then(() => "listening" as const),
+        loginPromise.then(
+          () => "completed" as const,
+          (error: unknown) => {
+            throw error;
+          },
+        ),
+      ]);
+      if (outcome === "completed") return;
+    } catch (error) {
+      warnLoginFailure(kind, error);
+      throw error;
+    }
+    void loginPromise.catch((error) => warnLoginFailure(kind, error));
+  }
+
   return {
     status() {
       const a = authStore.describe();
-      const methods = { apiKey: !!a.apiKey, console: !!a.console, openapi: !!a.openapi };
+      const methods = {
+        apiKey: !!a.apiKey,
+        console: !!(a.console || a.aliyunOAuth?.console_enabled),
+        openapi: !!(a.openapi || a.aliyunOAuth?.openapi_enabled),
+      };
       let masked: string | undefined;
       if (a.console) masked = maskToken(a.console.token);
       else if (a.apiKey) masked = maskToken(a.apiKey.token);
       else if (a.openapi) masked = maskToken(a.openapi.accessKeyId);
-      const primary = a.console ? "console" : a.apiKey ? "apiKey" : a.openapi ? "openapi" : null;
+      const primary = methods.console
+        ? "console"
+        : methods.apiKey
+          ? "apiKey"
+          : methods.openapi
+            ? "openapi"
+            : null;
       return {
         authenticated: methods.apiKey || methods.console || methods.openapi,
         methods,
+        modelApiKey: {
+          configured: methods.apiKey,
+          ...(a.apiKey ? { masked: maskToken(a.apiKey.token) } : {}),
+        },
         primary,
-        region: a.console?.region,
-        site: a.console?.site,
+        ...(pre ? { environment: "pre" as const } : {}),
+        region:
+          a.console?.region ??
+          (a.aliyunOAuth?.console_enabled ? a.aliyunOAuth.console_region : undefined),
+        site:
+          a.console?.site ??
+          (a.aliyunOAuth?.console_enabled ? profileSite(a.aliyunOAuth) : undefined),
         masked,
       };
     },
+    startOAuthLogin() {
+      // Keep launch Profile and environment bound for the entire callback.
+      return launchLogin("oauth", (notifyListening) =>
+        runAliyunOAuthLogin({
+          identity,
+          settings,
+          authStore,
+          localize,
+          output,
+          onListening: notifyListening,
+        }),
+      );
+    },
     startConsoleLogin() {
-      const origin = resolveConsoleOrigin(authStore.describe().console?.site);
-      // Mirror the CLI (`bl auth login --console`): request an api_key from the
-      // console only when one isn't already stored, so a first console login in
-      // the config UI also provisions the model api_key (not just access_token).
-      const hasApiKey = !!authStore.stored().apiKey;
-      // runConsoleLogin opens the browser and runs its own callback server
-      // (up to 15 min). We don't await it — the config UI polls the status
-      // endpoint to detect completion. Errors are logged, not surfaced.
-      void runConsoleLogin(
-        origin,
-        { identity, settings, authStore, localize, output },
-        {
-          needApiKey: !hasApiKey,
-        },
-      ).catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        output.warning({
-          message: { "en-US": `Console login failed: ${msg}`, "zh-CN": `控制台登录失败：${msg}` },
-          code: "CONSOLE_LOGIN_FAILED",
-        });
-      });
+      const origin = pre ? undefined : resolveConsoleOrigin(authStore.describe().console?.site);
+      // Keep launch Profile and environment bound for the entire callback.
+      return launchLogin("console", (notifyListening) =>
+        runConsoleLogin(
+          origin,
+          { identity, settings, authStore, localize, output },
+          {
+            needApiKey: !pre && !authStore.stored().apiKey,
+            onListening: notifyListening,
+          },
+        ),
+      );
     },
     logout() {
       return authStore.logout("all");

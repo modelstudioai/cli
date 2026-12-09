@@ -1,7 +1,7 @@
 ---
 name: bailian-protocol
 metadata:
-  version: "2.15.0"
+  version: "2.20.0"
   requires:
     bins: ["bl"]
 description: >-
@@ -166,20 +166,31 @@ Reuse the same four-variable shape on every later **inline agent** `bl`, but cha
 
 ## Setup & auth
 
-Install, API key / console login, endpoint override, and config keys:
+Install, Aliyun OAuth / API key / console login, endpoint override, and config keys:
 [`assets/setup.md`](assets/setup.md).
 
-**Console login (recommended):** The browser flow may create an ordinary API Key. For the China site, run `bl auth login --console`; for the international site, add `--console-site international`.
+**Aliyun OAuth (recommended):** Prefer `bl auth login --oauth` for China; add `--console-site international` for the international site. For first interactive Console or OpenAPI use, prefer OAuth: it obtains a Console session with automatic renewal and derives temporary STS credentials for OpenAPI signing, so a long-lived AccessKey is not required upfront. Credentials do not imply full business permissions.
 
-**API Key login:** Token Plan and other subscription plans cannot use `--console`. For them, or when the user already has an ordinary API Key, run `bl auth login --api-key <key>`.
+**API Key login:** Token Plan and other subscription plans cannot use `--console` / OAuth for model consumption. For them, or when the user already has an ordinary API Key, run `bl auth login --api-key <key>`. API Key auth is separate from OAuth; Token Plan management commands (seats/members/keys) use OpenAPI/OAuth, not the subscription API Key.
 
-**OpenAPI AK/SK:** When the user asks to configure AccessKey / AK/SK, run `bl auth login --open-api` (browser guide). If they already have keys, pass `--access-key-id` / `--access-key-secret`.
+**Console login (compatible):** Browser callback path. It may create an ordinary API Key. Prefer OAuth above; keep `--console` only when the user asks for console browser login or OAuth is unavailable.
+
+**OpenAPI AK/SK:** Prefer OAuth above for OpenAPI-domain commands (including Token Plan management). When the user asks to configure a static AccessKey / AK/SK, run `bl auth login --open-api` (prints the `/aksk-guide` URL and a paste-ready follow-up command). Add `--no-browser` to print both without opening a browser. Guide pages: China `https://bailian.console.aliyun.com/aksk-guide`, International `https://modelstudio.console.alibabacloud.com/aksk-guide`. If they already have keys, pass `--access-key-id` / `--access-key-secret`.
+
+**No-browser / headless:** Unattended control-plane use injects `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET` (or `ALIBABA_CLOUD_*`). Interactive OAuth without a local browser uses `bl auth login --oauth --no-browser`, then paste the full callback URL from another device. Details: [`assets/setup.md` → Headless / no-browser authentication](assets/setup.md#headless--no-browser-authentication).
+
+**Authentication checks:** `bl auth status` reports local credential configuration, sources, and OAuth session status. It is not server-side validation of credential validity or business permissions. Verify only the specific business operation authorized by the user; a successful query does not establish permissions for other operations.
+
+**Model smoke tests:** `bl text chat` sends a real inference request and consumes quota or may incur charges. Do not describe it as a read-only authentication check. Run it only when a model call is within the user's authorization, and do not infer negligible cost from a short prompt.
 
 ```bash
-bl auth status                                      # check current auth
-bl auth login --console --console-site international  # example: international console
+bl auth status                                      # inspect local auth configuration; not server-side validation
+bl auth login --oauth                               # recommended
+bl auth login --oauth --console-site international  # example: international OAuth
+bl auth login --oauth --no-browser                  # cross-device OAuth (paste callback URL)
 bl auth login --open-api                            # OpenAPI AK/SK browser guide
-bl text chat --message "Write a poem about spring"  # explicit text-model smoke test
+bl auth login --open-api --no-browser               # print guide URL + paste command only
+bl text chat --message "Write a poem about spring"  # real inference; consumes quota or may incur charges
 ```
 
 ## Color output

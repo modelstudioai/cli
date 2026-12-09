@@ -1,4 +1,9 @@
 import { normalizeModelBaseUrl } from "./model-base-url.ts";
+import { parseAliyunOAuthProfile } from "../auth/aliyun-config.ts";
+import type { AliyunOAuthProfile } from "../auth/aliyun-types.ts";
+import type { PreControlPlane } from "./control-plane.ts";
+import { UsageError } from "../errors/base.ts";
+import { parseTelemetryAccount, type TelemetryAccount } from "./telemetry-account.ts";
 
 export const REGIONS = {
   cn: "https://dashscope.aliyuncs.com",
@@ -25,6 +30,7 @@ export interface ConfigFile {
   api_key?: string;
   /** OAuth-style token from `bl auth login --console` callback; sent as `Authorization: Bearer …` */
   access_token?: string;
+  aliyun_oauth?: AliyunOAuthProfile;
   /** Alibaba Cloud OpenAPI AccessKey ID from `bl auth login --open-api`. */
   access_key_id?: string;
   /** Alibaba Cloud OpenAPI AccessKey secret from `bl auth login --open-api`. */
@@ -51,12 +57,15 @@ export interface ConfigFile {
   console_region?: string;
   console_switch_agent?: number;
   telemetry?: boolean;
+  /** Internal, session-bound telemetry identity. */
+  _telemetry_account?: TelemetryAccount;
 }
 
 export const CONFIG_FILE_KEYS = [
   "language",
   "api_key",
   "access_token",
+  "aliyun_oauth",
   "access_key_id",
   "access_key_secret",
   "security_token",
@@ -79,6 +88,7 @@ export const CONFIG_FILE_KEYS = [
   "console_region",
   "console_switch_agent",
   "telemetry",
+  "_telemetry_account",
 ] as const satisfies readonly (keyof ConfigFile)[];
 
 const VALID_OUTPUTS = new Set<string>(["text", "json"]);
@@ -121,10 +131,28 @@ function parseModelBaseUrl(value: string): string | undefined {
   }
 }
 
-export function parseConfigFile(raw: unknown): ConfigFile {
+export function parseConfigFile(
+  raw: unknown,
+  options: { tolerateInvalidOAuth?: boolean } = {},
+): ConfigFile {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const obj = raw as Record<string, unknown>;
   const out: ConfigFile = {};
+  if (obj.aliyun_oauth !== undefined) {
+    try {
+      out.aliyun_oauth = parseAliyunOAuthProfile(obj.aliyun_oauth);
+    } catch (error) {
+      if (!options.tolerateInvalidOAuth || !(error instanceof UsageError)) throw error;
+      // Recovery-only: keep an invalid object block as-is so logout/re-login can
+      // remove or replace it; non-object garbage is dropped.
+      if (
+        obj.aliyun_oauth &&
+        typeof obj.aliyun_oauth === "object" &&
+        !Array.isArray(obj.aliyun_oauth)
+      )
+        out.aliyun_oauth = obj.aliyun_oauth as AliyunOAuthProfile;
+    }
+  }
 
   if (
     typeof obj.language === "string" &&
@@ -195,6 +223,8 @@ export function parseConfigFile(raw: unknown): ConfigFile {
   if (typeof obj.console_switch_agent === "number" && obj.console_switch_agent > 0)
     out.console_switch_agent = obj.console_switch_agent;
   if (typeof obj.telemetry === "boolean") out.telemetry = obj.telemetry;
+  const telemetryAccount = parseTelemetryAccount(obj._telemetry_account, out);
+  if (telemetryAccount) out._telemetry_account = telemetryAccount;
 
   return out;
 }
@@ -218,6 +248,8 @@ export interface Identity {
  * 真实调用走 ConsoleCredential(同链解析,受控重叠)。
  */
 export interface Settings {
+  /** Control-plane routing only; model configuration may still come from the production file. */
+  preControlPlane?: PreControlPlane;
   configPath?: string;
   configName?: string;
   /**

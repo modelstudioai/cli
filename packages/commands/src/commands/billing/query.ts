@@ -372,7 +372,7 @@ export function billingActionPath(
     case "ListBillingDetails":
       return "/modelstudio/billing/details";
     case "ListBillingDimensionValues":
-      return "/modelstudio/billing/dimension-values";
+      return "/modelstudio/billing/dimensionvalues";
     case "GetBillingUsageBreakdown":
       return "/modelstudio/billing/usage-breakdown";
   }

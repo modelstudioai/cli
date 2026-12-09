@@ -10,7 +10,7 @@ import {
   ExitCode,
   normalizeConfigName,
   readConfigFile,
-  writeConfigFile,
+  mutateConfigFile,
   deleteConfigProfile,
   DEFAULT_LANGUAGE,
   REGIONS,
@@ -29,6 +29,7 @@ import {
   SECRET_KEYS,
   resolveKey,
   validateAndCoerceUi,
+  visibleConfig,
 } from "./shared.ts";
 import {
   listSkills,
@@ -183,7 +184,7 @@ export function createConfigUiServer(
   const uiLanguage = (): Language => {
     if (activatedUiProfile === null) return configUiLanguage(configStore);
     const configName = activatedUiProfile === "default" ? undefined : activatedUiProfile;
-    return readConfigFile(configName).language ?? DEFAULT_LANGUAGE;
+    return readConfigFile(configName, configStore.path).language ?? DEFAULT_LANGUAGE;
   };
 
   return http.createServer(async (req, res) => {
@@ -255,8 +256,10 @@ export function createConfigUiServer(
           },
           modelCatalog: UI_MODEL_CATALOG,
           activeProfile: profiles.active,
-          default: profiles.default,
-          named: profiles.named,
+          default: visibleConfig(profiles.default),
+          named: Object.fromEntries(
+            Object.entries(profiles.named).map(([name, file]) => [name, visibleConfig(file)]),
+          ),
         });
         return;
       }
@@ -417,6 +420,7 @@ export function createConfigUiServer(
             : {
                 authenticated: false,
                 methods: { apiKey: false, console: false, openapi: false },
+                modelApiKey: { configured: false },
                 primary: null,
               },
         );
@@ -428,8 +432,15 @@ export function createConfigUiServer(
           sendJson(res, 400, { error: "login unavailable" });
           return;
         }
-        authBridge.startConsoleLogin();
-        sendJson(res, 200, { started: true });
+        try {
+          const body = JSON.parse((await readBody(req)) || "{}") as { method?: string };
+          const loginMethod = body.method === "console" ? "console" : "oauth";
+          if (loginMethod === "console") await authBridge.startConsoleLogin();
+          else await authBridge.startOAuthLogin();
+          sendJson(res, 200, { started: true, method: loginMethod });
+        } catch (err) {
+          sendJson(res, 400, { error: errMessage(err) });
+        }
         return;
       }
 
@@ -646,16 +657,25 @@ export function createConfigUiServer(
           sendJson(res, 400, { error: errMessage(err) });
           return;
         }
-        const existing = readConfigFile(normalized) as Record<string, unknown>;
-        const saved = mergeUnmanagedProfileFields(existing, cleaned);
-        await writeConfigFile(saved, normalized);
+        let saved: Record<string, unknown> = {};
+        await mutateConfigFile(
+          (current) => {
+            saved = mergeUnmanagedProfileFields(current as Record<string, unknown>, cleaned);
+            return saved;
+          },
+          normalized,
+          { path: configStore.path },
+        );
         sendJson(res, 200, { saved, uiLanguage: uiLanguage() });
         return;
       }
 
       if (path === "/api/profile" && method === "DELETE") {
         try {
-          const deleted = await deleteConfigProfile(u.searchParams.get("name") ?? undefined);
+          const deleted = await deleteConfigProfile(
+            u.searchParams.get("name") ?? undefined,
+            configStore.path,
+          );
           sendJson(res, 200, { deleted, activeProfile: configStore.profiles().active });
         } catch (err) {
           sendJson(res, 400, { error: errMessage(err) });
@@ -709,7 +729,7 @@ export default defineCommand({
           "GET /api/agent     -> one agent's config detail (secrets masked)",
           "POST /api/agent/open -> open one agent's config file with the OS default app",
           "GET /api/auth/status -> current auth state",
-          "POST /api/auth/login -> start console login (opens browser)",
+          "POST /api/auth/login -> start Aliyun OAuth login (opens browser)",
           "POST /api/auth/logout -> clear all stored credentials",
           "GET /api/assets   -> list generated assets",
           "GET /api/asset/file -> stream one asset file",

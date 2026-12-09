@@ -14,7 +14,7 @@ import { buildIsolatedCliEnv } from "e2e/isolation";
 import { runInProcess } from "e2e/in-process";
 import { CommandRegistry, createCli, resolve } from "bailian-cli-runtime";
 import { loadRouteCommands } from "./harness/routes.ts";
-import { E2E_HARNESS_IDENTITY } from "./harness/identity.ts";
+import { E2E_HARNESS_CLI_OPTIONS, E2E_HARNESS_IDENTITY } from "./harness/identity.ts";
 import { withHarnessUpdateFixture } from "./harness/update-fixture.ts";
 import type { E2eRouteExports } from "./topic-routes.ts";
 
@@ -157,7 +157,10 @@ export async function runCommandInProcess(
   try {
     const commands = await loadRouteCommands(routes);
     return await runInProcess(
-      () => withHarnessUpdateFixture(() => createCli(commands, E2E_HARNESS_IDENTITY).run(args)),
+      () =>
+        withHarnessUpdateFixture(() =>
+          createCli(commands, { ...E2E_HARNESS_IDENTITY, ...E2E_HARNESS_CLI_OPTIONS }).run(args),
+        ),
       args,
       { cwd: options.cwd ?? commandsPackageRoot, env: isolated.env, entrypoint: harnessMainTs },
     );

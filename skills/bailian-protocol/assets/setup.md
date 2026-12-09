@@ -56,29 +56,67 @@ Verify: `bl --version` (prints `bl X.Y.Z`).
 
 For the exact command-to-auth mapping, read the owning skill's `reference/index.md` or run `bl <command> --help`.
 
-| Auth          | How                                                                                                                                                                  | Used by                                         |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| Console       | `bl auth login --console` or `... --console-site international`                                                                                                      | Recommended; may create an ordinary API Key     |
-| API key       | `bl auth login --api-key <key>`                                                                                                                                      | Existing keys, including Token Plan consumption |
-| OpenAPI AK/SK | Setup guide: `bl auth login --open-api`; if you already have keys: `bl auth login --open-api --access-key-id <id> --access-key-secret <secret>`; or Alibaba env vars | Token Plan management / console recovery        |
+Recommended login order: **OAuth → API Key → Console (compatible) → OpenAPI AK/SK**.
+
+For first interactive **Console** or **OpenAPI** commands, prefer **OAuth**. OAuth obtains a Console session and derives temporary **STS** credentials for OpenAPI request signing, so you do not need a long-lived AccessKey upfront. **API Key** commands still need a suitable API Key; a **Token Plan** subscription API Key is for **model consumption**, not every Token Plan operation (seat/member/key management uses OpenAPI / OAuth). Command auth domains describe runtime needs, not the login method. Having credentials does not imply full business permissions.
+
+| Auth          | How                                                                                                                                                                                                                                                          | Used by                                                             |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| Aliyun OAuth  | `bl auth login --oauth` or `... --console-site international`                                                                                                                                                                                                | Recommended; Console session + OpenAPI STS (covers both domains)    |
+| API key       | `bl auth login --api-key <key>`                                                                                                                                                                                                                              | Model commands; Token Plan **consumption** keys                     |
+| Console       | `bl auth login --console` or `... --console-site international`                                                                                                                                                                                              | Compatible; may create an ordinary API Key                          |
+| OpenAPI AK/SK | Prefer OAuth (`bl auth login --oauth`) for Token Plan management; or setup guide `bl auth login --open-api` (or `--no-browser`); if you already have keys: `bl auth login --open-api --access-key-id <id> --access-key-secret <secret>`; or Alibaba env vars | Token Plan management / OpenAPI signing (OAuth STS or static AK/SK) |
 
 ```bash
 bl auth status
+bl auth login --oauth
+bl auth login --open-api
+bl auth login --open-api --no-browser
 bl auth logout
 bl auth logout --console
 bl auth logout --open-api
+bl auth logout --aliyun
 ```
 
 - Get a DashScope API key: https://bailian.console.aliyun.com/cn-beijing/?spm=a2ty07.github&tab=app#/api-key
 - Get a Token Plan API key: https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview
-- Get an Alibaba Cloud AccessKey for OpenAPI AK/SK: run `bl auth login --open-api` and follow the guide, then paste with `--access-key-id` / `--access-key-secret`; if you already have keys, pass them directly; or https://ram.console.aliyun.com/manage/ak
-- Console login: China site https://bailian.console.aliyun.com?spm=a2ty07.github or international site https://modelstudio.console.alibabacloud.com
+- Get an Alibaba Cloud AccessKey for OpenAPI AK/SK: run `bl auth login --open-api` (prints the guide URL and a paste-ready follow-up command; add `--no-browser` to skip opening a browser). Guide pages: China https://bailian.console.aliyun.com/aksk-guide , International https://modelstudio.console.alibabacloud.com/aksk-guide . If you already have keys, pass `--access-key-id` / `--access-key-secret`; or use https://ram.console.aliyun.com/manage/ak
+- Console / OAuth login sites: China https://bailian.console.aliyun.com?spm=a2ty07.github or international https://modelstudio.console.alibabacloud.com
+- No local browser / unattended control-plane use: see [Headless / no-browser authentication](#headless--no-browser-authentication)
+
+### Headless / no-browser authentication
+
+Two supported paths:
+
+1. **Unattended (console / OpenAPI control plane):** inject a complete AccessKey pair via environment variables. This environment-injection path does not require `bl auth login` or interactive browser authorization.
+
+```bash
+export BAILIAN_ACCESS_KEY_ID="YOUR_ACCESS_KEY_ID"
+export BAILIAN_ACCESS_KEY_SECRET="YOUR_ACCESS_KEY_SECRET"
+# For temporary STS credentials, also set:
+# export BAILIAN_SECURITY_TOKEN="YOUR_SECURITY_TOKEN"
+# or ALIBABA_CLOUD_ACCESS_KEY_ID / ALIBABA_CLOUD_ACCESS_KEY_SECRET / ALIBABA_CLOUD_SECURITY_TOKEN
+bl auth status --output json
+```
+
+For OpenAPI commands, credential precedence is: command parameters → `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET` → the selected Bailian config → `ALIBABA_CLOUD_ACCESS_KEY_ID` / `ALIBABA_CLOUD_ACCESS_KEY_SECRET`. Prefer a complete `BAILIAN_*` credential group for this CI path. If using `ALIBABA_CLOUD_*`, check that higher-priority parameters or configuration do not override it. See [AK/SK for OpenAPI and Console tokens](#aksk-for-openapi-and-console-tokens) for complete-group and Security Token rules.
+
+For externally supplied temporary STS credentials, inject the AccessKey ID, AccessKey Secret, and Security Token from the same session. Ensure they remain valid when each scheduled job runs, and obtain updated credentials from the credential provider before expiry. Do not assume that injecting STS environment variables configures OAuth automatic renewal.
+
+2. **OAuth cross-device authorization:** on the headless host run `bl auth login --oauth --no-browser`, open the printed authorization URL on a phone or another computer, then paste the **full callback URL** (including `code` and `state`) back into the same CLI session. This is interactive cross-device authorization, not device-code login or unattended CI authentication.
+
+```bash
+bl auth login --oauth --no-browser
+# International: bl auth login --oauth --no-browser --console-site international
+```
+
+For the AccessKey setup guide without opening a browser: `bl auth login --open-api --no-browser` (prints the `/aksk-guide` URL and a paste-ready follow-up command).
 
 ### Token Plan model consumption
 
 Get or copy the Token Plan API key from the [subscription overview](https://bailian.console.aliyun.com/cn-beijing?spm=a2ty07.github&tab=plan#/efm/subscription/overview). A `PlainApiKey` returned by `bl token-plan create-key` is the same credential type. It is separate from the OpenAPI AK/SK used by Token Plan management commands.
 
-Token Plan and other subscription plans cannot use `--console`; log in directly with the subscription API Key:
+Token Plan and other subscription plans cannot use `--console` or OAuth for model consumption; log in directly with the subscription API Key:
 
 ```bash
 bl auth login --api-key sk-sp-xxx
@@ -160,16 +198,16 @@ The usual priority applies to this profile too: per-command `--api-key` / `--bas
 
 ### Console site selection
 
-Console login and console-gateway commands (`app list`, `usage *`, `quota *`, `workspace list`, `console call`) target one of two Bailian consoles:
+OAuth login, compatible console browser login, and console-gateway commands (`app list`, `usage *`, `quota *`, `workspace list`, `console call`) target one of two Bailian consoles:
 
-Console login may create an **ordinary** API Key. Token Plan and other subscription plans cannot use `--console`; run `bl auth login --api-key <key>` instead.
+Prefer `bl auth login --oauth`. Compatible `bl auth login --console` may create an **ordinary** API Key. Token Plan and other subscription plans cannot use `--console` or OAuth for model consumption; run `bl auth login --api-key <key>` instead.
 
 | Site              | Value           | Login URL                                      |
 | ----------------- | --------------- | ---------------------------------------------- |
 | Domestic (中国站) | `domestic`      | `https://bailian.console.aliyun.com`           |
 | International     | `international` | `https://modelstudio.console.alibabacloud.com` |
 
-Use `bl auth login --console` for the China site. Add `--console-site international` for the international site. When the flag is omitted, a saved `console_site` continues to apply; otherwise the CLI defaults to `domestic`.
+Use `bl auth login --oauth` for the China site. Add `--console-site international` for the international site. When the flag is omitted, a saved `console_site` continues to apply; otherwise the CLI defaults to `domestic`. Keep `bl auth login --console` only as a compatible path.
 
 **How to choose the site** (first match wins):
 
@@ -182,13 +220,17 @@ Use `bl auth login --console` for the China site. Add `--console-site internatio
 5. **Still unclear** — ask the user which console they use; do not assume domestic.
 
 ```bash
-bl auth login --console
+bl auth login --oauth
 
 # International
+bl auth login --oauth --console-site international
+
+# Compatible console browser login
+bl auth login --console
 bl auth login --console --console-site international
 ```
 
-After a successful console login, the callback may persist `console_site` in `~/.bailian/config.json`. You can also set it manually:
+After a successful OAuth or console login, the CLI may persist `console_site` in `~/.bailian/config.json`. You can also set it manually:
 
 ```json
 { "console_site": "international" }
@@ -197,6 +239,8 @@ After a successful console login, the callback may persist `console_site` in `~/
 Use the same `--console-site` on console-gateway commands when it differs from the saved default, e.g. `bl flow-agent list --console-site international`.
 
 ### AK/SK for OpenAPI and Console tokens
+
+To obtain and configure AccessKey online, run `bl auth login --open-api` (or `--no-browser`). The CLI prints the `/aksk-guide` URL and a paste-ready follow-up command. Direct guide pages: China https://bailian.console.aliyun.com/aksk-guide , International https://modelstudio.console.alibabacloud.com/aksk-guide .
 
 OpenAPI commands resolve AK/SK as a complete group in this order: command parameters,
 `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET`, the selected Bailian config,
@@ -216,7 +260,7 @@ Client share token issuance and execute their business requests independently.
 Late failures for an old token reuse an already refreshed token. Automatically acquired tokens
 and environment credentials stay in memory; refreshing an existing local token
 with local config AK/SK retains the existing save-after-success behavior.
-`auth status` remains read-only. Model commands still require a separate API Key.
+`auth status` remains read-only. It reports locally resolved credential configuration and sources, plus OAuth session status when configured; it does not validate server-side credential acceptance or business permissions. `OAuth managed` indicates how credentials are managed, not that a business request has succeeded. Verify the specific operation authorized by the user with an actual business request. Model commands still require a separate API Key.
 
 ---
 
