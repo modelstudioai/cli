@@ -146,7 +146,7 @@ test("manual reconciliation runs alone with no OSS identity and the delivery wri
     "receipt_pr",
     "reconciliation_pr",
   ]);
-  assert.equal(w.concurrency.group, "release-prepared-writers");
+  assert.match(w.concurrency.group, /release-prepared-writers/);
   assert.deepEqual(w.jobs.reconcile.permissions, {
     contents: "write",
     actions: "read",

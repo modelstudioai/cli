@@ -1,3 +1,4 @@
+import { ALL_PACKAGES } from "../lib/packages.mjs";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -15,31 +16,86 @@ export function repositoryLedger(repository) {
   function snapshot() {
     const refs = request("GET", "git/matching-refs/" + ref);
     const head = refs.find((r) => r.ref === "refs/" + ref);
-    if (!head) return { parent: null, state: null };
+    assert.ok(head, "Protected release ledger is missing");
+    const root = process.env.RELEASE_LEDGER_ROOT;
+    assert.match(root ?? "", /^[0-9a-f]{40}$/, "Missing pinned initial ledger commit");
+    if (head.object.sha === root) return { parent: root, state: null };
     const commit = request("GET", "git/commits/" + head.object.sha);
     assert.ok(commit.message.startsWith(prefix));
-    return {
-      parent: head.object.sha,
-      state: JSON.parse(commit.message.slice(prefix.length)).state,
-    };
+    const { state } = JSON.parse(commit.message.slice(prefix.length));
+    assert.ok(state && typeof state.done === "boolean");
+    assert.ok(Number.isSafeInteger(state.id?.generation) && state.id.generation > 0);
+    validateIdentity(state);
+    assert.equal(typeof state.github, "boolean");
+    assert.ok(state.grants && typeof state.grants === "object" && !Array.isArray(state.grants));
+    if (state.oss !== null) {
+      assert.equal(state.github, true);
+      assert.equal(typeof state.oss.complete, "boolean");
+      assert.match(state.oss.execution, /^[1-9]\d*\/[1-9]\d*$/);
+    }
+    if (state.done) requireFinished(state);
+    return { parent: head.object.sha, state };
   }
   return {
     read: () => snapshot().state,
     change(fn, source) {
       const { parent, state } = snapshot();
       const next = fn(state);
-      const base = parent ?? source;
+      const base = parent;
       const tree = request("GET", "git/commits/" + base).tree.sha;
       const commit = request("POST", "git/commits", {
         parents: [base],
         tree,
         message: prefix + JSON.stringify({ transaction: randomUUID(), state: next }),
       });
-      if (parent) request("PATCH", "git/refs/" + ref, { sha: commit.sha, force: false });
-      else request("POST", "git/refs", { ref: "refs/" + ref, sha: commit.sha });
+      request("PATCH", "git/refs/" + ref, { sha: commit.sha, force: false });
       return next;
     },
   };
+}
+
+function validateIdentity(state) {
+  const { generation, mode, version, distTag, digest, source } = state.id;
+  assert.ok(Number.isSafeInteger(generation) && generation > 0);
+  assert.match(source, /^[a-f0-9]{40}$/);
+  assert.match(digest, /^[a-f0-9]{64}$/);
+  assert.ok(mode === "stable" || mode === "channel");
+  assert.match(
+    version,
+    mode === "stable" ? /^\d+\.\d+\.\d+$/ : /^0\.0\.0-beta-[a-f0-9]{7}-\d{12}$/,
+  );
+  assert.match(distTag, /^[a-z0-9][a-z0-9-]*$/);
+  if (mode === "stable") assert.equal(distTag, "latest");
+}
+
+export function requireFinished(state) {
+  if (state === null) return; // Only snapshot() can authenticate the pinned idle root.
+  assert.equal(state.done, true, "Prepared generation requires original approved repair");
+  assert.equal(state.github, true);
+  assert.equal(state.oss?.complete, true);
+  assert.match(state.oss.execution, /^[1-9]\d*\/[1-9]\d*$/);
+  const { version, distTag } = state.id;
+  for (const { name } of ALL_PACKAGES) {
+    const key = "npm/" + name + "/" + distTag;
+    const grant = state.grants[key];
+    assert.equal(grant.key, key);
+    assert.equal(grant.expected, version);
+    assert.match(grant.execution, /^[1-9]\d*\/[1-9]\d*$/);
+  }
+}
+
+export function checkManualWindow(operation, env = process.env) {
+  assert.equal(env.GITHUB_REPOSITORY, "modelstudioai/cli");
+  assert.equal(env.GITHUB_REF, "refs/heads/main");
+  assert.ok(operation === "manual" || operation === "maintenance");
+  const selected = env.RELEASE_ENTRY || "manual";
+  assert.equal(selected, operation);
+  const head = JSON.parse(
+    execFileSync("gh", ["api", "repos/modelstudioai/cli/git/ref/heads/main"]),
+  );
+  assert.match(env.GITHUB_SHA ?? "", /^[a-f0-9]{40}$/);
+  assert.equal(head.object.sha, env.GITHUB_SHA, "Dispatch SHA is stale");
+  requireFinished(repositoryLedger(env.GITHUB_REPOSITORY).read());
 }
 
 export function begin(previous, id) {

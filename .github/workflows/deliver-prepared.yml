@@ -13,9 +13,10 @@ on:
         }
 permissions: {}
 concurrency:
-  group: release-prepared-writers
+  group: ${{ (github.ref == 'refs/heads/main' && vars.RELEASE_ENTRY == 'prepared') && 'release-prepared-writers' || github.run_id }}
   cancel-in-progress: false
 env:
+  RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
   RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
   RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
   RECEIPT_PR: ${{ inputs.receipt_pr }}

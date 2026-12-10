@@ -28,6 +28,13 @@ test("local bare remote preserves owner across processes and rejects conflicting
   const claim = { version: "2.21.0", source, owner: "prepared", digest: "a".repeat(64) };
   const ref = claimRelease(remote, claim);
   assert.equal(claimRelease(remote, claim), ref);
+  let reserved = false;
+  assert.throws(() =>
+    claimRelease(remote, { ...claim, digest: "b".repeat(64) }, () => {
+      reserved = true;
+    }),
+  );
+  assert.equal(reserved, false);
   assert.throws(() => claimRelease(remote, { ...claim, owner: "manual", digest: null }));
   assert.throws(() => claimRelease(remote, { ...claim, digest: "b".repeat(64) }));
   assert.equal(

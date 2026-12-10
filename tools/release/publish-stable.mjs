@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "util";
 
+import { checkManualWindow } from "./migration/repository-ledger.mjs";
 import { claimRelease } from "./migration/ownership.mjs";
 import { runCheck } from "./check.mjs";
 import { createTag, currentBranch, isWorkingTreeClean, pushTag, tagExists } from "./lib/git.mjs";
@@ -62,6 +63,7 @@ try {
   }
 
   if (!dryRun && process.env.RELEASE_ENFORCE_OWNERSHIP === "true") {
+    checkManualWindow("manual");
     claimRelease("origin", {
       version: version,
       source: process.env.GITHUB_SHA,

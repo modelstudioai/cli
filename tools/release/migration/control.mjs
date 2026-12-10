@@ -81,8 +81,21 @@ try {
     requireDistTagOidc(execFileSync("npm", ["--version"], { encoding: "utf8" }));
   }
   const digest = receipt.digest.slice(7);
+  const id = {
+    generation: run.run_number,
+    source,
+    digest,
+    mode: plan.mode,
+    version: plan.version,
+    distTag: plan.distTag,
+  };
+  const ledger = repositoryLedger(repo);
   if (phase === "claim") {
-    claimRelease("origin", { version: plan.version, source, owner: "prepared", digest });
+    const reserve = () =>
+      destination === "all"
+        ? ledger.change((state) => begin(state, id), source)
+        : requireOwner(ledger.read(), id);
+    claimRelease("origin", { version: plan.version, source, owner: "prepared", digest }, reserve);
   } else {
     const tag = api("git/ref/tags/release-ownership/" + plan.version).object;
     assert.equal(tag.type, "tag");
@@ -94,20 +107,11 @@ try {
       owner: "prepared",
       digest,
     });
-    const id = {
-      generation: run.run_number,
-      source,
-      digest,
-      mode: plan.mode,
-      version: plan.version,
-      distTag: plan.distTag,
-    };
-    const ledger = repositoryLedger(repo);
+    requireOwner(ledger.read(), id);
     const execution = process.env.GITHUB_RUN_ID + "/" + process.env.GITHUB_RUN_ATTEMPT;
     assert.match(execution, /^[1-9]\d*\/[1-9]\d*$/);
     const change = (fn) => ledger.change((state) => fn(requireOwner(state, id)), source);
     if (phase === "github-pointer") {
-      ledger.change((state) => begin(state, id), source);
       await promoteGithub(grantsFor(ledger, id, phase, execution), id, plan, dir, repo);
       change((state) => ({ ...state, github: true }));
     } else if (phase === "oss-reserve") {

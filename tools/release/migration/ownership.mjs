@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 // Both entry points must acquire this claim before their first destination write.
 // Retries use the identical tag object. Git refuses to update an existing tag
 // without force. A transport error is resolved by reading the authoritative ref.
-export function claimRelease(remote, { version, source, owner, digest }) {
+export function claimRelease(remote, { version, source, owner, digest }, reserve) {
   assert.match(version, /^(?:\d+\.\d+\.\d+|0\.0\.0-beta-[a-f0-9]{7}-\d{12})$/);
   assert.match(source, /^[a-f0-9]{40}$/);
   assert.ok(["manual", "prepared"].includes(owner));
@@ -24,6 +24,16 @@ export function claimRelease(remote, { version, source, owner, digest }) {
       metadata +
       "\n",
   }).trim();
+  if (reserve) {
+    const existing = execFileSync("git", ["ls-remote", "--refs", remote, ref], {
+      encoding: "utf8",
+    }).trim();
+    assert.ok(
+      !existing || existing === object + "\t" + ref,
+      "Version already owned by a different release",
+    );
+    reserve();
+  }
   const push = spawnSync("git", ["push", "--no-follow-tags", remote, object + ":" + ref], {
     encoding: "utf8",
   });
