@@ -259,5 +259,9 @@ test("GitHub keeps previous asset by ID and can finish a gap without deleting or
   await run();
   assert.equal(assets.find((x) => x.name === canonical).id, 2);
   assert.equal(assets[0].name, "prior-" + h(data(previous)) + ".json");
+  const renames = commands.filter((args) => args.includes("PATCH")).length;
+  assets.find((x) => x.name === canonical).bytes = Buffer.from(JSON.stringify({version, changed: true}));
+  await assert.rejects(run(), /Different rolling bytes/);
+  assert.equal(commands.filter((args) => args.includes("PATCH")).length, renames);
   assert.ok(commands.every((args) => !args.includes("DELETE") && !args.includes("--clobber")));
 });
