@@ -38,7 +38,7 @@ export function repositoryLedger(repository) {
   }
   return {
     read: () => snapshot().state,
-    change(fn, source) {
+    change(fn) {
       const { parent, state } = snapshot();
       const next = fn(state);
       const base = parent;
