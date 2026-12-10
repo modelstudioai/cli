@@ -72,8 +72,9 @@ export function makeGithub({ repository, token, apiUrl = "https://api.github.com
       error.status = response.status;
       throw error;
     }
+    const payload = await response.text();
     return {
-      data: response.status === 204 ? null : await response.json(),
+      data: payload ? JSON.parse(payload) : null,
       next: response.headers.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1],
     };
   }
@@ -256,8 +257,36 @@ async function restart(api, config, pr) {
     ),
     workflowRuns(api, "release-start.yml", "Prepare stable release [replace #" + pr.number + "]"),
   ]);
-  if (runs.some((run) => run.actor?.login === ACTIONS_BOT) || legacyRuns.length)
-    return "restart-already-dispatched";
+  const restarts = runs.filter((run) => run.actor?.login === ACTIONS_BOT);
+  const receipts = [...restarts, ...legacyRuns];
+  if (receipts.some((run) => !run.conclusion)) return "restart-already-dispatched";
+  if (receipts.length) {
+    // A successor may have appeared since the first lookup, including one already closed.
+    if (await previousRequest(api, config, "r", String(pr.number)))
+      return "restart-already-replaced";
+    const latest = receipts.reduce((a, b) => (a.id > b.id ? a : b));
+    const path = "/actions/runs/" + validNumber(latest.id);
+    const run = await api.get(path);
+    if (run.status !== "completed") return "restart-already-dispatched";
+    requireThat(
+      restarts.includes(latest) && run.conclusion === "failure" && run.run_attempt === 1,
+      "Replacement Start run " +
+        latest.id +
+        " ended with " +
+        run.conclusion +
+        " without a replacement PR. Inspect the original run before retrying.",
+    );
+    try {
+      await api.write(path + "/rerun-failed-jobs", "POST");
+    } catch (error) {
+      // Another request may have queued a rerun before this POST was acknowledged.
+      const fresh = await api.get(path);
+      if (fresh.status !== "completed" || fresh.run_attempt > run.run_attempt)
+        return "restart-already-dispatched";
+      throw error;
+    }
+    return "restart-rerun-requested";
+  }
   await api.write("/dispatches", "POST", {
     event_type: "stable-release-restart",
     client_payload: { supersedes: String(pr.number) },

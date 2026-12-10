@@ -106,6 +106,7 @@ function fixture() {
       throw new Error("Unexpected listing: " + path);
     },
     async get(path) {
+      if (path === "/actions/runs/41") return { ...dispatchedRuns.find((run) => run.id === 41) };
       if (path === "/git/ref/heads/main") return { object: { sha: state.main } };
       if (path === "/rules/branches/main") {
         return [
@@ -168,6 +169,16 @@ function fixture() {
     },
     async write(path, method, body, actor = "github-actions[bot]") {
       calls.push({ path, method, body });
+      if (path === "/actions/runs/41/rerun-failed-jobs" && method === "POST") {
+        const run = dispatchedRuns.find((item) => item.id === 41);
+        if (run.status !== "completed") throw new Error("run already active");
+        Object.assign(run, {
+          status: "queued",
+          conclusion: null,
+          run_attempt: run.run_attempt + 1,
+        });
+        return null;
+      }
       if (path === "/pulls" && method === "POST") {
         const number = Math.max(0, ...prs.map((pr) => pr.number)) + 1;
         return addPull(number, { head: { ref: body.head, repo, sha: editedHead } });
@@ -670,3 +681,70 @@ test("dismissing approval during preview proof creation stops the dispatch", asy
   expect(await gate({ ...config, preview: true })).toBe("candidate-changed");
   expect(calls.map(({ path }) => path)).toEqual(["/check-runs"]);
 });
+
+test("a failed replacement Start before PR creation is retried on the original run", async () => {
+  const { api, gate, state, calls, addPull, dispatchedRuns } = fixture();
+  addPull(8);
+  state.main = nextBase;
+  await gate();
+  Object.assign(dispatchedRuns[0], {
+    id: 41,
+    status: "completed",
+    conclusion: "failure",
+    run_attempt: 1,
+  });
+  expect(await gate()).toBe("restart-rerun-requested");
+  expect(await gate()).toBe("restart-already-dispatched");
+  const plan = await prepare(api, config, { runId: "41", supersedes: "8" });
+  const successor = await openPreparedRelease(api, config, {
+    ...plan,
+    supersedes: "8",
+    version: "2.0.1",
+    body: "Replacement",
+  });
+  Object.assign(dispatchedRuns[0], { status: "completed", conclusion: "success" });
+  expect(await prepare(api, config, { runId: "41", supersedes: "8" })).toEqual({
+    existing: successor,
+  });
+  expect(await gate()).toBe("waiting-for-ci");
+  expect(calls.filter(({ path }) => path === "/pulls")).toHaveLength(1);
+  expect(calls.filter(({ path }) => path === "/dispatches")).toHaveLength(1);
+  expect(calls.filter(({ path }) => path === "/actions/runs/41/rerun-failed-jobs")).toHaveLength(1);
+});
+
+test("two concurrent reconciliations of a failed Start accept one queued retry", async () => {
+  const { gate, state, addPull, dispatchedRuns, calls } = fixture();
+  addPull(8);
+  state.main = nextBase;
+  await gate();
+  Object.assign(dispatchedRuns[0], {
+    id: 41,
+    status: "completed",
+    conclusion: "failure",
+    run_attempt: 1,
+  });
+  expect((await Promise.all([gate(), gate()])).sort()).toEqual([
+    "restart-already-dispatched",
+    "restart-rerun-requested",
+  ]);
+  expect(dispatchedRuns[0].run_attempt).toBe(2);
+  expect(calls.filter(({ path }) => path === "/dispatches")).toHaveLength(1);
+});
+
+test.each([
+  ["success", 1],
+  ["failure", 2],
+  ["cancelled", 1],
+])(
+  "a completed %s on attempt %i without a successor calls for inspection",
+  async (conclusion, run_attempt) => {
+    const { gate, state, addPull, dispatchedRuns, calls } = fixture();
+    addPull(8);
+    state.main = nextBase;
+    await gate();
+    Object.assign(dispatchedRuns[0], { id: 41, status: "completed", conclusion, run_attempt });
+    const writes = calls.length;
+    await expect(gate()).rejects.toThrow("Replacement Start run 41 ended with " + conclusion);
+    expect(calls).toHaveLength(writes);
+  },
+);
