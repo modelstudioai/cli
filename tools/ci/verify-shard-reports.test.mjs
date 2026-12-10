@@ -1,3 +1,6 @@
+import { realpathSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +15,7 @@ afterEach(() => {
 });
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "bl-shard-reports-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-shard-reports-")));
   directories.push(root);
   const reportsDirectory = join(root, "reports");
   for (const format of ["blob", "json"])
@@ -71,6 +74,45 @@ test("accepts complete disjoint files, including existing pending cases and dupl
     tests: 9,
     skipped: 1,
   });
+});
+
+test("partial rerun replaces one failed shard and requires all three retained shards", () => {
+  const current = fixture();
+  function verify() {
+    return spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("./verify-shard-reports.mjs", import.meta.url)),
+        "--reports",
+        current.reportsDirectory,
+        "--inventory",
+        current.inventoryPath,
+        "--shards",
+        "4",
+      ],
+      {
+        cwd: current.root,
+        env: { QUALITY_RESULT: "success", TEST_RESULT: "success" },
+        encoding: "utf8",
+      },
+    );
+  }
+  current.writeReport(2, { success: false, numFailedTests: 1 });
+  expect(verify().status).toBe(1);
+  current.writeReport(2);
+  const complete = verify();
+  expect(complete.status, complete.stderr).toBe(0);
+  for (const retained of [1, 3, 4]) {
+    for (const format of ["blob", "json"]) {
+      const path = join(current.reportsDirectory, format, "shard-" + retained + ".json");
+      const original = readFileSync(path);
+      unlinkSync(path);
+      const missing = verify();
+      expect(missing.status).toBe(1);
+      expect(missing.stderr).toContain("Expected 4 " + format + " reports");
+      writeFileSync(path, original);
+    }
+  }
 });
 
 test.each(["qualityResult", "testResult"])("rejects every unsuccessful %s state", (resultKey) => {

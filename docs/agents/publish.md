@@ -126,6 +126,8 @@ node tools/release/publish-channel.mjs --channel test --dry-run
 
 ## CI 基础设施
 
+若部分重跑后，必需检查 `lint + typecheck + test` 提示分片报告缺失，请在同一提交的 **CI** 运行中选择 **Re-run all jobs**，重新生成全部四份报告。分片报告保留 3 天。此操作仅针对 CI，请勿重跑 Publish。
+
 ### 批量清理 npm dist-tags
 
 独立入口：GitHub Actions → **Clean npm tags**（`.github/workflows/cleanup-npm-tags.yml`）。
