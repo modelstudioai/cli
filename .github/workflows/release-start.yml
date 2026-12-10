@@ -1,5 +1,5 @@
 name: 发布预演
-run-name: >
+run-name: >-
   发布预演 · ${{ inputs.operation }} · ${{ inputs.operation == 'prepare' && (inputs.channel || 'stable') || format('申请 #{0}', inputs.source_run) }}
 on:
   workflow_dispatch:

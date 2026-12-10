@@ -264,6 +264,7 @@ test("a merged version bump starts the first-parent changelog at the merge", () 
   expect(notes).not.toContain("improve input validation");
 });
 test("decision titles reference the request while prepare titles preserve channel identity", () => {
+  expect(workflow["run-name"]).toBe(workflow["run-name"].trim());
   expect(workflow["run-name"]).toContain(
     "inputs.operation == 'prepare' && (inputs.channel || 'stable') || format('申请 #{0}', inputs.source_run)",
   );
