@@ -3,7 +3,6 @@ import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
-  resolveModelStudioRegionId,
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
 import {
@@ -60,24 +59,21 @@ export default defineCommand({
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
       defaults: [{ code: "FEE_TYPE", values: ["billing"], selectType: "IN" }],
     });
-    const regionId = resolveModelStudioRegionId({
-      baseUrl: ctx.client.baseUrl,
-      regionOverride: query.regionOverride,
-    });
     const linkedDimensions = (query.filter?.dimensions ?? []).filter(
       (dimension) => dimension.code !== dimensionCode,
     );
 
+    // Align with Web one-console params (and usage dimensions): no regionId in
+    // business body — region only selects the OpenAPI host.
     const body: Record<string, unknown> = {
-      locale: query.locale,
-      regionId,
       dimensionCode,
       granularity: query.granularity,
       timePeriod: query.timePeriod,
       // Frontend: "维度候选值不过滤 0 金额，展示全部候选项"
       zeroFilter: false,
+      ...(linkedDimensions.length > 0 ? { filter: { dimensions: linkedDimensions } } : {}),
+      locale: query.locale,
     };
-    if (linkedDimensions.length > 0) body.filter = { dimensions: linkedDimensions };
 
     if (settings.dryRun) {
       const path = billingActionPath("ListBillingDimensionValues");

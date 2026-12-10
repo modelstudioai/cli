@@ -56,8 +56,10 @@ export const BILLING_GROUP_BY_CLI_TO_CODE: Record<string, BillingDimensionCode> 
 
 export const BILLING_DIMENSION_CLI_TO_CODE: Record<string, BillingDimensionCode> = {
   "maas-type": "MAAS_TYPE",
-  model: "MODEL_NAME",
+  // Web filter-panel "model" → BASE_MODEL (not MODEL_NAME).
+  model: "BASE_MODEL",
   "base-model": "BASE_MODEL",
+  "model-name": "MODEL_NAME",
   "api-key-id": "API_KEY_ID",
   workspace: "WORKSPACE_ID",
   "business-region": "BUSINESS_REGION",
@@ -118,16 +120,17 @@ export const BILLING_COMMON_QUERY_FLAGS = {
     type: "string",
     valueHint: "<code,...>",
     description: {
-      "en-US": "Model code filter (MODEL_NAME). Discover via: billing dimensions --dimension model",
-      "zh-CN": "模型 Code 筛选（MODEL_NAME）。候选：billing dimensions --dimension model",
+      "en-US": "Base model filter (BASE_MODEL). Discover via: billing dimensions --dimension model",
+      "zh-CN": "基础模型筛选（BASE_MODEL）。候选：billing dimensions --dimension model",
     },
   },
   baseModel: {
     type: "string",
     valueHint: "<code,...>",
     description: {
-      "en-US": "Base model filter. Discover via: billing dimensions --dimension base-model",
-      "zh-CN": "基础模型筛选。候选：billing dimensions --dimension base-model",
+      "en-US":
+        "Base model filter (alias of --model). Discover via: billing dimensions --dimension base-model",
+      "zh-CN": "基础模型筛选（--model 别名）。候选：billing dimensions --dimension base-model",
     },
   },
   modelCategory: {
@@ -269,8 +272,10 @@ export function buildBillingFilterDimensions(opts: {
     push(item.code, item.values, item.selectType);
   }
 
-  push("MODEL_NAME", parseCsv(opts.flags.model));
-  push("BASE_MODEL", parseCsv(opts.flags.baseModel));
+  // Web overview-filters: model → BASE_MODEL (--model / --base-model share the code).
+  push("BASE_MODEL", [
+    ...new Set([...parseCsv(opts.flags.model), ...parseCsv(opts.flags.baseModel)]),
+  ]);
   push("MODEL_CATEGORY", parseCsv(opts.flags.modelCategory));
   push("API_KEY_ID", parseCsv(opts.flags.apiKeyId));
   push("WORKSPACE_ID", parseCsv(opts.flags.workspaceId));
@@ -375,6 +380,8 @@ export function billingActionPath(
     case "ListBillingDetails":
       return "/modelstudio/billing/details";
     case "ListBillingDimensionValues":
+      // ROA path uses hyphens (same family as model-usage/dimension-values).
+      // Web one-console only sends Action; do not collapse to "dimensionvalues".
       return "/modelstudio/billing/dimensionvalues";
     case "GetBillingUsageBreakdown":
       return "/modelstudio/billing/usage-breakdown";

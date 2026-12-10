@@ -15,8 +15,8 @@ const BREAKDOWN_FLAGS = {
     valueHint: "<code>",
     required: true,
     description: {
-      "en-US": "Model code (MODEL_NAME). Discover via: billing dimensions --dimension model",
-      "zh-CN": "模型 Code（MODEL_NAME）。候选：billing dimensions --dimension model",
+      "en-US": "Model code (MODEL_NAME). Discover via: billing dimensions --dimension model-name",
+      "zh-CN": "模型 Code（MODEL_NAME）。候选：billing dimensions --dimension model-name",
     },
   },
   currency: {

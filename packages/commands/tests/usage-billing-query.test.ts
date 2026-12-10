@@ -9,6 +9,7 @@ import {
 } from "../src/commands/usage/model-usage-query.ts";
 import {
   buildBillingFilterDimensions,
+  mapBillingDimension,
   mapBillingGroupBy,
   resolveBillingQuery,
 } from "../src/commands/billing/query.ts";
@@ -110,6 +111,18 @@ describe("model usage query helpers", () => {
 });
 
 describe("billing query helpers", () => {
+  test("maps --dimension model to BASE_MODEL (web filter-panel)", () => {
+    expect(mapBillingDimension("model")).toBe("BASE_MODEL");
+    expect(mapBillingDimension("base-model")).toBe("BASE_MODEL");
+    expect(mapBillingDimension("model-name")).toBe("MODEL_NAME");
+    const dimensions = buildBillingFilterDimensions({
+      flags: { model: "qwen-plus", baseModel: "qwen-max,qwen-plus" },
+    });
+    expect(dimensions).toEqual([
+      { code: "BASE_MODEL", values: ["qwen-plus", "qwen-max"], selectType: "IN" },
+    ]);
+  });
+
   test("maps group-by and lets explicit flags override defaults", () => {
     expect(mapBillingGroupBy("fee-type", "BASE_MODEL")).toBe("FEE_TYPE");
     const dimensions = buildBillingFilterDimensions({
