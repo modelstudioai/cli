@@ -205,15 +205,20 @@ async function putWithRetry({ putUrl, contentType, body }, maxRetries = MAX_RETR
  *   label: string,
  * }} params
  */
-async function uploadViaFc({ ctx, prefix, jobs, label }) {
-  const prepare = await fcCall(ctx, "release-prepare", {
-    files: jobs.map((job) => ({
-      prefix,
-      tag: job.tag,
-      name: job.name,
-      contentType: contentTypeFor(job.name),
-    })),
-  });
+async function uploadViaFc({ ctx, prefix, jobs, label, maxRetries }) {
+  const prepare = await fcCall(
+    ctx,
+    "release-prepare",
+    {
+      files: jobs.map((job) => ({
+        prefix,
+        tag: job.tag,
+        name: job.name,
+        contentType: contentTypeFor(job.name),
+      })),
+    },
+    maxRetries,
+  );
   const uploads = prepare.uploads ?? [];
   if (uploads.length !== jobs.length) {
     throw new Error(
@@ -221,16 +226,39 @@ async function uploadViaFc({ ctx, prefix, jobs, label }) {
     );
   }
 
+  if (maxRetries === 0) {
+    const keys = new Set();
+    const urls = new Set();
+    for (const [index, item] of uploads.entries()) {
+      const job = jobs[index];
+      const suffix = [job.tag, job.name].filter(Boolean).join("/");
+      if (
+        typeof item?.key !== "string" ||
+        !(item.key === suffix || item.key.endsWith("/" + suffix)) ||
+        item.contentType !== contentTypeFor(job.name) ||
+        new URL(item.putUrl).protocol !== "https:" ||
+        keys.has(item.key) ||
+        urls.has(item.putUrl)
+      )
+        throw new Error("Ambiguous release-prepare tickets");
+      keys.add(item.key);
+      urls.add(item.putUrl);
+    }
+  }
+
   const results = await runWithConcurrency(
     jobs.map((job, index) => async () => {
       const startedAt = Date.now();
       try {
         const body = readFileSync(job.path);
-        await putWithRetry({
-          putUrl: uploads[index].putUrl,
-          contentType: uploads[index].contentType,
-          body,
-        });
+        await putWithRetry(
+          {
+            putUrl: uploads[index].putUrl,
+            contentType: uploads[index].contentType,
+            body,
+          },
+          maxRetries,
+        );
         process.stdout.write(
           `  [oss] ok ${uploads[index].key} (${(body.length / 1024 / 1024).toFixed(1)}MB, ${Date.now() - startedAt}ms)\n`,
         );
@@ -254,9 +282,14 @@ async function uploadViaFc({ ctx, prefix, jobs, label }) {
 
   // HEAD byte-size reconciliation now happens FC-side (it holds the only OSS
   // credentials); the runner reports local sizes as ground truth.
-  await fcCall(ctx, "release-finalize", {
-    files: jobs.map((job, index) => ({ key: uploads[index].key, size: statSync(job.path).size })),
-  });
+  await fcCall(
+    ctx,
+    "release-finalize",
+    {
+      files: jobs.map((job, index) => ({ key: uploads[index].key, size: statSync(job.path).size })),
+    },
+    maxRetries,
+  );
   process.stdout.write(
     `${label} reconcile ok: ${jobs.length}/${jobs.length} object(s) verified by FC\n`,
   );
@@ -272,7 +305,11 @@ async function uploadViaFc({ ctx, prefix, jobs, label }) {
  * }} options `paths` may be bare basenames in dry-run planning mode.
  * @returns {Promise<{ uploaded: number, skipped: boolean }>}
  */
-export async function mirrorReleaseAssetsToOss({ plans, dryRun = false }) {
+export async function mirrorReleaseAssetsToOss({
+  plans,
+  dryRun = false,
+  maxRetries = MAX_RETRIES,
+}) {
   const ctx = fcContext();
   if (!ctx) {
     process.stdout.write("\n[warn] FC_TRIGGER_URL unset; skip the OSS release channel entirely\n");
@@ -297,7 +334,7 @@ export async function mirrorReleaseAssetsToOss({ plans, dryRun = false }) {
     return { uploaded: 0, skipped: false };
   }
 
-  await uploadViaFc({ ctx, prefix: "release", jobs, label: "release" });
+  await uploadViaFc({ ctx, prefix: "release", jobs, maxRetries, label: "release" });
   return { uploaded: jobs.length, skipped: false };
 }
 
@@ -313,7 +350,13 @@ export async function mirrorReleaseAssetsToOss({ plans, dryRun = false }) {
  * }} options `channelJsonPath` is required outside dry-run.
  * @returns {Promise<{ updated: boolean, latest: string | null }>}
  */
-export async function maintainReleaseManifest({ tag, channelJsonPath = null, dryRun = false }) {
+export async function maintainReleaseManifest({
+  tag,
+  channelJsonPath = null,
+  dryRun = false,
+  maxRetries = MAX_RETRIES,
+  strict = false,
+}) {
   const ctx = fcContext();
   if (!ctx) {
     process.stdout.write("[info] FC_TRIGGER_URL unset; skip manifest.json maintenance\n");
@@ -331,10 +374,35 @@ export async function maintainReleaseManifest({ tag, channelJsonPath = null, dry
   }
 
   const body = JSON.parse(readFileSync(channelJsonPath, "utf-8"));
-  const result = await fcCall(ctx, "release-finalize", {
-    files: [],
-    manifest: { tag, body },
-  });
+  const result = await fcCall(
+    ctx,
+    "release-finalize",
+    {
+      files: [],
+      manifest: { tag, body },
+    },
+    maxRetries,
+  );
+  if (strict) {
+    if (typeof result.manifestUpdated !== "boolean")
+      throw new Error("Ambiguous stable finalize result");
+    // Legacy servers may omit latest after a successful advance.
+    if (!result.manifestUpdated || result.latest != null) {
+      const parse = (value) => {
+        if (
+          typeof value !== "string" ||
+          !/^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value)
+        )
+          throw new Error("Invalid stable finalize version");
+        return value.replace(/^v/, "").split(".").map(BigInt);
+      };
+      const actual = parse(result.latest),
+        desired = parse(tag);
+      const index = desired.findIndex((part, i) => part !== actual[i]);
+      if (index >= 0 && (result.manifestUpdated || actual[index] < desired[index]))
+        throw new Error("Inconsistent stable finalize version");
+    }
+  }
   if (result.manifestUpdated) {
     process.stdout.write(`manifest.json → latest=${result.latest ?? tag}\n`);
     process.stdout.write(`latest.json → ${result.latest ?? tag}\n`);
@@ -357,7 +425,11 @@ export async function maintainReleaseManifest({ tag, channelJsonPath = null, dry
  * }} options
  * @returns {Promise<{ uploaded: number, skipped: boolean }>}
  */
-export async function syncStaticFilesToOss({ filePaths, dryRun = false }) {
+export async function syncStaticFilesToOss({
+  filePaths,
+  dryRun = false,
+  maxRetries = MAX_RETRIES,
+}) {
   const ctx = fcContext();
   if (!ctx) {
     process.stdout.write("\n[warn] FC_TRIGGER_URL unset; skip static-files sync to OSS\n");
@@ -378,6 +450,6 @@ export async function syncStaticFilesToOss({ filePaths, dryRun = false }) {
     return { uploaded: 0, skipped: false };
   }
 
-  await uploadViaFc({ ctx, prefix: "static", jobs, label: "static-files" });
+  await uploadViaFc({ ctx, prefix: "static", jobs, maxRetries, label: "static-files" });
   return { uploaded: jobs.length, skipped: false };
 }

@@ -49,7 +49,7 @@ export function compareVersion(mode, current, desired) {
   }
 }
 
-export async function promoteNpm(service, id, plan, dir) {
+export async function promoteNpm(service, id, plan, dir, planOnly = false) {
   const registry = "https://registry.npmjs.org/";
   for (const { name } of ALL_PACKAGES) {
     const file = tarballFileName(name, plan.version);
@@ -65,6 +65,10 @@ export async function promoteNpm(service, id, plan, dir) {
       compareVersion(plan.mode, value, plan.version);
       return value;
     };
+    if (planOnly) {
+      await service.reserve(id, "npm/" + name + "/" + plan.distTag, plan.version, await observe());
+      continue;
+    }
     await advance(service, id, "npm/" + name + "/" + plan.distTag, plan.version, observe, () => {
       execFileSync(
         "npm",

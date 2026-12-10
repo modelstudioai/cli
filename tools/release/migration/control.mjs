@@ -8,11 +8,17 @@ import { claimRelease } from "./ownership.mjs";
 import { deliverGithubAsset } from "./github-delivery.mjs";
 import { deliverNpmArchive } from "./npm-delivery.mjs";
 import { ALL_PACKAGES } from "../lib/packages.mjs";
-import { promoteGithub, promoteNpm, promoteOss } from "./promotion.mjs";
-import { repairOssPointer } from "./rolling.mjs";
-import { fcService } from "./fc-service.mjs";
+import { promoteGithub, promoteNpm } from "./promotion.mjs";
+import { deliverLegacyOss } from "./legacy-oss.mjs";
+import {
+  repositoryLedger,
+  begin,
+  requireOwner,
+  reserveOss,
+  requireOssExecution,
+  grantsFor,
+} from "./repository-ledger.mjs";
 import { validateSelection, requireDistTagOidc } from "./dispatch-policy.mjs";
-import { deliverOssObject } from "./oss-delivery.mjs";
 import { matrixAssetNames } from "../lib/binary-build.mjs";
 
 const repo = "modelstudioai/cli";
@@ -20,9 +26,18 @@ const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" }).trim();
 const api = (path) => JSON.parse(gh("api", "repos/" + repo + "/" + path));
 const [phase, selector] = process.argv.slice(2);
 assert.ok(
-  ["claim", "github", "oss", "npm", "activate-oss", "activate-github", "activate-npm"].includes(
-    phase,
-  ),
+  [
+    "claim",
+    "github",
+    "github-pointer",
+    "oss-reserve",
+    "oss-once",
+    "oss-confirm",
+    "npm",
+    "npm-plan",
+    "npm-write",
+    "npm-confirm",
+  ].includes(phase),
 );
 assert.equal(process.env.GITHUB_REPOSITORY, repo);
 assert.equal(process.env.GITHUB_REF, "refs/heads/main");
@@ -57,8 +72,10 @@ try {
   gh("run", "download", String(runId), "--repo", repo, "--name", art.name, "--dir", dir);
   const plan = verifyApprovedBundle(dir, receipt, source, reviewers);
   const destination = phase === "claim" ? process.env.RELEASE_DESTINATION : phase;
-  validateSelection(destination, phase === "claim" ? process.env.ITEM : selector, plan.version);
-  if (phase === "activate-npm" || (phase === "claim" && ["all", "promote"].includes(destination))) {
+  if (["claim", "github", "npm"].includes(phase))
+    validateSelection(destination, phase === "claim" ? process.env.ITEM : selector, plan.version);
+  else assert.equal(selector, "all");
+  if (phase === "npm-write" || (phase === "claim" && ["all", "promote"].includes(destination))) {
     requireDistTagOidc(execFileSync("npm", ["--version"], { encoding: "utf8" }));
   }
   const digest = receipt.digest.slice(7);
@@ -75,60 +92,6 @@ try {
       owner: "prepared",
       digest,
     });
-    if (phase === "github") {
-      // A tag creation race is resolved by observing the authoritative ref.
-      const releaseTag = "refs/tags/" + plan.tag;
-      const matches = gh("api", "repos/" + repo + "/git/matching-refs/tags/" + plan.tag);
-      if (!JSON.parse(matches).some((r) => r.ref === releaseTag)) {
-        try {
-          gh(
-            "api",
-            "--method",
-            "POST",
-            "repos/" + repo + "/git/refs",
-            "-f",
-            "ref=" + releaseTag,
-            "-f",
-            "sha=" + source,
-          );
-        } catch {}
-      }
-      const t = api("git/ref/tags/" + plan.tag).object;
-      const commit = t.type === "tag" ? api("git/tags/" + t.sha).object : t;
-      assert.equal(commit.type, "commit");
-      assert.equal(commit.sha, source);
-      let release;
-      try {
-        release = gh("release", "view", plan.tag, "--repo", repo, "--json", "tagName,isPrerelease");
-      } catch {
-        const notes = readFileSync(join(dir, "CHANGELOG.md"), "utf8")
-          .split(/^## /m)
-          .find((s) => s.startsWith("[" + plan.version + "]"));
-        const body = plan.prerelease
-          ? "Beta build (npm dist-tag `" +
-            plan.distTag +
-            "`). CDN rolling pointer: sync-release.json."
-          : notes?.split("\n").slice(1).join("\n").trim();
-        assert.ok(body);
-        try {
-          gh(
-            "release",
-            "create",
-            plan.tag,
-            "--repo",
-            repo,
-            "--verify-tag",
-            "--title",
-            plan.tag,
-            "--notes",
-            body,
-            ...(plan.prerelease ? ["--prerelease"] : []),
-          );
-        } catch {}
-        release = gh("release", "view", plan.tag, "--repo", repo, "--json", "tagName,isPrerelease");
-      }
-      assert.deepEqual(JSON.parse(release), { tagName: plan.tag, isPrerelease: plan.prerelease });
-    }
     const id = {
       generation: run.run_number,
       source,
@@ -137,32 +100,103 @@ try {
       version: plan.version,
       distTag: plan.distTag,
     };
-    const service =
-      phase === "oss" || phase.startsWith("activate-")
-        ? fcService(process.env.FC_TRIGGER_URL, process.env.FC_RELEASE_AUDIENCE, {
-            repository: repo,
-            source,
-            digest,
-            artifactId,
-            reviewId: receipt.reviewId,
-          })
-        : null;
-    if (phase.startsWith("activate-")) {
-      await service.begin(id);
-      const dest = phase.slice(9);
-      if (dest === "oss") {
-        for (const item of [
-          "CHANGELOG.md",
-          "CHANGELOG.zh.md",
-          ...(plan.mode === "channel" ? ["sync-release.json"] : []),
-        ])
-          await repairOssPointer(dir, plan, item, run.run_number, service);
-        await promoteOss(service, id, plan, dir);
-      } else if (dest === "github") await promoteGithub(service, id, plan, dir, repo);
-      else if (dest === "npm") await promoteNpm(service, id, plan, dir);
-      else throw Error("Unknown promotion destination");
-      await service.finish(id, dest);
+    const ledger = repositoryLedger(repo);
+    const execution = process.env.GITHUB_RUN_ID + "/" + process.env.GITHUB_RUN_ATTEMPT;
+    assert.match(execution, /^[1-9]\d*\/[1-9]\d*$/);
+    const change = (fn) => ledger.change((state) => fn(requireOwner(state, id)), source);
+    if (phase === "github-pointer") {
+      ledger.change((state) => begin(state, id), source);
+      await promoteGithub(grantsFor(ledger, id, phase, execution), id, plan, dir, repo);
+      change((state) => ({ ...state, github: true }));
+    } else if (phase === "oss-reserve") {
+      change((state) => reserveOss(state, id, execution));
+    } else if (phase === "oss-once" || phase === "oss-confirm") {
+      requireOssExecution(ledger.read(), id, execution);
+      if (phase === "oss-once") await deliverLegacyOss(dir, plan);
+      else change((state) => ({ ...state, oss: { ...state.oss, complete: true } }));
+    } else if (phase.startsWith("npm-")) {
+      assert.ok(requireOwner(ledger.read(), id).oss?.complete);
+      await promoteNpm(
+        grantsFor(ledger, id, phase, execution),
+        id,
+        plan,
+        dir,
+        phase === "npm-plan",
+      );
+      if (phase === "npm-confirm") change((state) => ({ ...state, done: true }));
     } else {
+      if (phase === "npm")
+        assert.ok(requireOwner(ledger.read(), id).oss?.complete, "OSS outcome unresolved");
+      if (phase === "github") {
+        // A tag creation race is resolved by observing the authoritative ref.
+        const releaseTag = "refs/tags/" + plan.tag;
+        const matches = gh("api", "repos/" + repo + "/git/matching-refs/tags/" + plan.tag);
+        if (!JSON.parse(matches).some((r) => r.ref === releaseTag)) {
+          try {
+            gh(
+              "api",
+              "--method",
+              "POST",
+              "repos/" + repo + "/git/refs",
+              "-f",
+              "ref=" + releaseTag,
+              "-f",
+              "sha=" + source,
+            );
+          } catch {}
+        }
+        const t = api("git/ref/tags/" + plan.tag).object;
+        const commit = t.type === "tag" ? api("git/tags/" + t.sha).object : t;
+        assert.equal(commit.type, "commit");
+        assert.equal(commit.sha, source);
+        let release;
+        try {
+          release = gh(
+            "release",
+            "view",
+            plan.tag,
+            "--repo",
+            repo,
+            "--json",
+            "tagName,isPrerelease",
+          );
+        } catch {
+          const notes = readFileSync(join(dir, "CHANGELOG.md"), "utf8")
+            .split(/^## /m)
+            .find((s) => s.startsWith("[" + plan.version + "]"));
+          const body = plan.prerelease
+            ? "Beta build (npm dist-tag `" +
+              plan.distTag +
+              "`). CDN rolling pointer: sync-release.json."
+            : notes?.split("\n").slice(1).join("\n").trim();
+          assert.ok(body);
+          try {
+            gh(
+              "release",
+              "create",
+              plan.tag,
+              "--repo",
+              repo,
+              "--verify-tag",
+              "--title",
+              plan.tag,
+              "--notes",
+              body,
+              ...(plan.prerelease ? ["--prerelease"] : []),
+            );
+          } catch {}
+          release = gh(
+            "release",
+            "view",
+            plan.tag,
+            "--repo",
+            repo,
+            "--json",
+            "tagName,isPrerelease",
+          );
+        }
+        assert.deepEqual(JSON.parse(release), { tagName: plan.tag, isPrerelease: plan.prerelease });
+      }
       const names =
         phase === "npm"
           ? ALL_PACKAGES.map((p) => p.name)
@@ -171,16 +205,9 @@ try {
       assert.ok(selected.every((x) => names.includes(x)));
       for (const item of selected) {
         const status =
-          phase === "oss"
-            ? await deliverOssObject({
-                key: plan.tag + "/" + item,
-                bytes: readFileSync(join(dir, "native", item)),
-                approvedSha256: plan.files["native/" + item],
-                service,
-              })
-            : phase === "npm"
-              ? await deliverNpmArchive(dir, plan, item)
-              : await deliverGithubAsset(dir, plan, item, repo);
+          phase === "npm"
+            ? await deliverNpmArchive(dir, plan, item)
+            : await deliverGithubAsset(dir, plan, item, repo);
         console.log(JSON.stringify({ phase, item, status, digest, source, artifactId }));
       }
     }
