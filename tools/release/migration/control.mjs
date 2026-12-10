@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
+import {mkdtempSync,rmSync,readFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {authenticatedReceipt,verifyApprovedBundle} from "./approved-bundle.mjs";
+import {claimRelease} from "./ownership.mjs";
+import {deliverGithubAsset} from "./github-delivery.mjs";
+import {deliverNpmArchive} from "./npm-delivery.mjs";
+import {ALL_PACKAGES} from "../lib/packages.mjs";
+import {fcService} from "./fc-service.mjs";
+import {deliverOssObject} from "./oss-delivery.mjs";
+import {matrixAssetNames} from "../lib/binary-build.mjs";
+
+const repo="modelstudioai/cli";
+const gh=(...args)=>execFileSync("gh",args,{encoding:"utf8"}).trim();
+const api=path=>JSON.parse(gh("api","repos/"+repo+"/"+path));
+const [phase,selector]=process.argv.slice(2);
+assert.ok(["claim","github","oss","npm"].includes(phase));
+assert.equal(process.env.GITHUB_REPOSITORY,repo);
+assert.equal(process.env.GITHUB_REF,"refs/heads/main");
+assert.equal(process.env.RELEASE_ENTRY,"prepared");
+const reviewers=JSON.parse(process.env.RELEASE_REVIEWER_IDS);
+assert.ok(Array.isArray(reviewers) && reviewers.length && reviewers.every(n=>Number.isSafeInteger(n)&&n>0));
+const receipt=authenticatedReceipt(repo,Number(process.env.RECEIPT_PR),reviewers);
+const {runId,attempt,artifactId,artifactDigest,source}=receipt;
+for(const n of [runId,attempt,artifactId])assert.ok(Number.isSafeInteger(n)&&n>0);
+assert.match(artifactDigest,/^sha256:[0-9a-f]{64}$/);
+const run=api("actions/runs/"+runId+"/attempts/"+attempt);
+assert.equal(run.repository.full_name,repo);assert.equal(run.head_branch,"main");assert.equal(run.event,"workflow_dispatch");
+assert.equal(run.path,".github/workflows/prepare-release.yml");assert.equal(run.conclusion,"success");
+assert.equal(run.head_sha,source);assert.equal(run.run_attempt,attempt);
+const art=api("actions/artifacts/"+artifactId);
+assert.equal(art.expired,false);assert.equal(art.workflow_run.id,runId);assert.equal(art.digest,artifactDigest);
+assert.equal(art.name,"prepared-"+runId+"-"+attempt);
+assert.equal(api("git/ref/heads/main").object.sha,source,"Source is stale");
+const dir=mkdtempSync(join(tmpdir(),"release-control-"));
+try{
+  gh("run","download",String(runId),"--repo",repo,"--name",art.name,"--dir",dir);
+  const plan=verifyApprovedBundle(dir,receipt,source,reviewers);
+  const digest=receipt.digest.slice(7);
+  if(phase==="claim"){
+    claimRelease("origin",{version:plan.version,source,owner:"prepared",digest});
+  }else{
+    const tag=api("git/ref/tags/release-ownership/"+plan.version).object;
+    assert.equal(tag.type,"tag");
+    const ownership=api("git/tags/"+tag.sha);
+    assert.equal(ownership.object.sha,source);
+    assert.deepEqual(JSON.parse(ownership.message),{version:plan.version,source,owner:"prepared",digest});
+    if(phase==="github"){
+      // A tag creation race is resolved by observing the authoritative ref.
+      const releaseTag="refs/tags/"+plan.tag;
+      const matches=gh("api","repos/"+repo+"/git/matching-refs/tags/"+plan.tag);
+      if(!JSON.parse(matches).some(r=>r.ref===releaseTag)){
+        try{gh("api","--method","POST","repos/"+repo+"/git/refs","-f","ref="+releaseTag,"-f","sha="+source);}catch{}
+      }
+      const t=api("git/ref/tags/"+plan.tag).object;
+      const commit=t.type==="tag"?api("git/tags/"+t.sha).object:t;
+      assert.equal(commit.type,"commit");assert.equal(commit.sha,source);
+      let release;
+      try{release=gh("release","view",plan.tag,"--repo",repo,"--json","tagName,isPrerelease");}
+      catch{
+        const notes=readFileSync(join(dir,"CHANGELOG.md"),"utf8").split(/^## /m).find(s=>s.startsWith("["+plan.version+"]"));
+        const body=plan.prerelease?"Beta build (npm dist-tag `"+plan.distTag+"`). CDN rolling pointer: sync-release.json.":notes?.split("\n").slice(1).join("\n").trim();
+        assert.ok(body);
+        try{gh("release","create",plan.tag,"--repo",repo,"--verify-tag","--title",plan.tag,"--notes",body,...(plan.prerelease?["--prerelease"]:[]));}catch{}
+        release=gh("release","view",plan.tag,"--repo",repo,"--json","tagName,isPrerelease");
+      }
+      assert.deepEqual(JSON.parse(release),{tagName:plan.tag,isPrerelease:plan.prerelease});
+    }
+    const service=phase==="oss"?fcService(process.env.FC_TRIGGER_URL,process.env.FC_RELEASE_AUDIENCE,{repository:repo,source,digest,artifactId,reviewId:receipt.reviewId}):null;
+    const names=phase==="npm"?ALL_PACKAGES.map(p=>p.name):[...matrixAssetNames(plan.version),"SHA256SUMS"];
+    const selected=selector==="all"?names:[selector];
+    assert.ok(selected.every(x=>names.includes(x)));
+    for(const item of selected){
+      const status=phase==="oss"?await deliverOssObject({
+        key:plan.tag+"/"+item,bytes:readFileSync(join(dir,"native",item)),approvedSha256:plan.files["native/"+item],service
+      }):phase==="npm"?await deliverNpmArchive(dir,plan,item):await deliverGithubAsset(dir,plan,item,repo);
+      console.log(JSON.stringify({phase,item,status,digest,source,artifactId}));
+    }
+  }
+}finally{rmSync(dir,{recursive:true,force:true});}

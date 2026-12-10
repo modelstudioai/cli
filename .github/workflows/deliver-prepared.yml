@@ -1,0 +1,74 @@
+name: Deliver prepared release objects
+on:
+  workflow_dispatch:
+    inputs:
+      receipt_pr: {type: string, required: true, description: "Reviewed receipt pull request"}
+      destination: {type: choice, required: true, options: [all, github, oss, npm]}
+      item: {type: string, required: true, default: all, description: "Exact package or asset for a single-destination repair"}
+permissions: {}
+concurrency:
+  group: release-prepared-writers
+  cancel-in-progress: false
+env:
+  RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+  RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
+  RECEIPT_PR: ${{ inputs.receipt_pr }}
+  ITEM: ${{ inputs.item }}
+jobs:
+  claim:
+    runs-on: ubuntu-latest
+    permissions: {contents: write, actions: read, pull-requests: read}
+    steps:
+      - name: Require selected entry and main
+        env: {DEST: "${{ inputs.destination }}"}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$RELEASE_ENTRY" = prepared
+          test "$DEST" != all || test "$ITEM" = all
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {ref: "${{ github.sha }}"}
+      - uses: actions/setup-node@v6
+        with: {node-version: '24', package-manager-cache: false}
+      - run: node tools/release/migration/control.mjs claim all
+        env: {GH_TOKEN: "${{ github.token }}"}
+  github:
+    needs: [claim]
+    if: always() && needs.claim.result == 'success' && (inputs.destination == 'github' || (inputs.destination == 'all'))
+    runs-on: ubuntu-latest
+    permissions: {contents: write, actions: read, pull-requests: read}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {ref: "${{ github.sha }}", persist-credentials: false}
+      - uses: actions/setup-node@v6
+        with: {node-version: '24', package-manager-cache: false}
+      - run: node tools/release/migration/control.mjs github "$ITEM"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  oss:
+    needs: [claim, github]
+    if: always() && needs.claim.result == 'success' && (inputs.destination == 'oss' || (inputs.destination == 'all' && needs.github.result == 'success'))
+    runs-on: ubuntu-latest
+    permissions: {contents: read, id-token: write, actions: read, pull-requests: read}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {ref: "${{ github.sha }}", persist-credentials: false}
+      - uses: actions/setup-node@v6
+        with: {node-version: '24', package-manager-cache: false}
+      - run: node tools/release/migration/control.mjs oss "$ITEM"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+          FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
+  npm:
+    needs: [claim, github, oss]
+    if: always() && needs.claim.result == 'success' && (inputs.destination == 'npm' || (inputs.destination == 'all' && needs.github.result == 'success' && needs.oss.result == 'success'))
+    runs-on: ubuntu-latest
+    permissions: {contents: read, id-token: write, actions: read, pull-requests: read}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {ref: "${{ github.sha }}", persist-credentials: false}
+      - uses: actions/setup-node@v6
+        with: {node-version: '24', package-manager-cache: false}
+      - run: node tools/release/migration/control.mjs npm "$ITEM"
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -20,8 +20,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  prepared-owner:
+    if: vars.RELEASE_ENTRY == 'prepared'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: |
+          echo "::error::Prepared delivery owns this repository. Use the prepared repair dispatch with the approved bundle."
+          exit 1
   publish-stable:
-    if: inputs.mode == 'stable'
+    if: inputs.mode == 'stable' && vars.RELEASE_ENTRY != 'prepared'
     name: publish stable (bailian-cli + kscli + dsh plugins) to npm + binary + tag
     runs-on: ubuntu-latest
     environment: production # Required Reviewers gate
@@ -91,7 +99,7 @@ jobs:
         run: node tools/release/publish-stable.mjs
 
   publish-channel:
-    if: inputs.mode == 'channel'
+    if: inputs.mode == 'channel' && vars.RELEASE_ENTRY != 'prepared'
     name: publish channel (bailian-cli + kscli + dsh plugins) to npm + binary
     runs-on: ubuntu-latest
     permissions:
