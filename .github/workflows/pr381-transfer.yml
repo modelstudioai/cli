@@ -11,8 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      SOURCE: ${{ github.run_id }}
-      CHECKOUT_SHA: ${{ github.event.pull_request.head.sha }}
+      SOURCE: "48483531889"
+      CHECKOUT_SHA: 4d4a9429c82d416f992ae62ecd67de519eebd282
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -25,15 +25,38 @@ jobs:
         run: |
           set -eu
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE" > "$RUNNER_TEMP/actual.json"
-          jq -e --arg sha "$CHECKOUT_SHA" '.event == "pull_request" and .head_sha == $sha and .head_repository.full_name == "modelstudioai/cli" and .head_branch == "feat/release-automation-migration" and .path == ".github/workflows/pr381-transfer.yml" and any(.pull_requests[]; .number == 381)' "$RUNNER_TEMP/actual.json"
+          jq -e --arg sha "$CHECKOUT_SHA" '.conclusion == "success" and .event == "pull_request" and .head_sha == $sha and .head_repository.full_name == "modelstudioai/cli" and .head_branch == "feat/release-automation-migration" and .path == ".github/workflows/pr381-transfer.yml" and any(.pull_requests[]; .number == 381)' "$RUNNER_TEMP/actual.json"
           # Model main-only dispatch fields; artifact storage and download are real.
           jq '.event="workflow_dispatch" | .head_branch="main" | .path=".github/workflows/release-start.yml" | .display_title="发布预演 · prepare · mcp"' "$RUNNER_TEMP/actual.json" > "$RUNNER_TEMP/rehearsal-run.json"
           echo "$CHECKOUT_SHA" > "$RUNNER_TEMP/rehearsal-main"
-      - name: Generate channel plan
-        run: GITHUB_REF=refs/heads/main GITHUB_SHA="$CHECKOUT_SHA" PREVIEW_RUN="$SOURCE" CHANNEL=mcp node tools/release/rehearsal.mjs prepare
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - name: Download previous run's artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE }}
           name: release-rehearsal-${{ env.SOURCE }}
           path: ${{ runner.temp }}/release-rehearsal
-          if-no-files-found: error
-          retention-days: 7
+      - name: Exercise decisions and verify negative outcomes
+        run: |
+          set -eu
+          export GITHUB_REF=refs/heads/main GITHUB_SHA="$CHECKOUT_SHA" PREVIEW_RUN="$SOURCE"
+          jq -e --arg sha "$CHECKOUT_SHA" '.sourceSha == $sha and .channel == "mcp" and (.packages | length == 7)' "$RUNNER_TEMP/release-rehearsal/plan.json"
+          for op in approve reject cancel approve; do node tools/release/rehearsal.mjs "$op"; done
+          printf '%040d\n' 0 > "$RUNNER_TEMP/rehearsal-main"
+          if node tools/release/rehearsal.mjs approve 2>"$RUNNER_TEMP/rejected"; then exit 1; fi
+          grep -F 'Main advanced' "$RUNNER_TEMP/rejected"
+          echo "$CHECKOUT_SHA" > "$RUNNER_TEMP/rehearsal-main"
+          echo modified >> "$RUNNER_TEMP/release-rehearsal/CHANGELOG.zh.txt"
+          if node tools/release/rehearsal.mjs approve 2>"$RUNNER_TEMP/rejected"; then exit 1; fi
+          grep -F 'Rehearsal artifact mismatch' "$RUNNER_TEMP/rejected"
+      - name: Recover original artifact into a fresh directory
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE }}
+          name: release-rehearsal-${{ env.SOURCE }}
+          path: ${{ runner.temp }}/recovered/release-rehearsal
+      - name: Verify recovered decision
+        run: |
+          cp "$RUNNER_TEMP"/rehearsal-{main,run.json} "$RUNNER_TEMP/recovered/"
+          RUNNER_TEMP="$RUNNER_TEMP/recovered" GITHUB_REF=refs/heads/main GITHUB_SHA="$CHECKOUT_SHA" PREVIEW_RUN="$SOURCE" node tools/release/rehearsal.mjs approve
