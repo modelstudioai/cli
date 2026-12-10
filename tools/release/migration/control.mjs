@@ -11,6 +11,7 @@ import { ALL_PACKAGES } from "../lib/packages.mjs";
 import { promoteGithub, promoteNpm, promoteOss } from "./promotion.mjs";
 import { repairOssPointer } from "./rolling.mjs";
 import { fcService } from "./fc-service.mjs";
+import { validateSelection, requireDistTagOidc } from "./dispatch-policy.mjs";
 import { deliverOssObject } from "./oss-delivery.mjs";
 import { matrixAssetNames } from "../lib/binary-build.mjs";
 
@@ -55,6 +56,11 @@ const dir = mkdtempSync(join(tmpdir(), "release-control-"));
 try {
   gh("run", "download", String(runId), "--repo", repo, "--name", art.name, "--dir", dir);
   const plan = verifyApprovedBundle(dir, receipt, source, reviewers);
+  const destination = phase === "claim" ? process.env.RELEASE_DESTINATION : phase;
+  validateSelection(destination,phase === "claim" ? process.env.ITEM : selector,plan.version);
+  if (phase === "activate-npm" || (phase === "claim" && ["all","promote"].includes(destination))) {
+    requireDistTagOidc(execFileSync("npm",["--version"],{encoding:"utf8"}));
+  }
   const digest = receipt.digest.slice(7);
   if (phase === "claim") {
     claimRelease("origin", { version: plan.version, source, owner: "prepared", digest });

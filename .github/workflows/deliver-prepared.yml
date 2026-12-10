@@ -14,6 +14,7 @@ env:
   RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
   RECEIPT_PR: ${{ inputs.receipt_pr }}
   ITEM: ${{ inputs.item }}
+  RELEASE_DESTINATION: ${{ inputs.destination }}
 jobs:
   claim:
     runs-on: ubuntu-latest
