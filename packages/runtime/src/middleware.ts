@@ -288,17 +288,20 @@ export const authStage: Middleware = async (ctx, next) => {
       (!settings.preControlPlane || apiSources.preControlPlane)
     )
       ctx.telemetryAccountSources = apiSources;
+    // In pre-release mode never fall back from an unavailable Console source to
+    // the model Profile, even when that Profile has valid Console credentials.
+    const controlSources = settings.preControlPlane ? ctx.controlSources : sources;
+    const signingProvider =
+      command.optionalOpenApi && controlSources ? createProvider(controlSources) : undefined;
     const apiClientDeps = {
       ...base,
       ...resolveModelBaseUrlState(apiSources),
       apiCred: cred,
       modelWorkspaceId: resolveWorkspaceId(apiSources),
       modelConfigName: apiSources.configName ?? "default",
+      openApiProvider: signingProvider,
     };
     ctx.client = new Client(apiClientDeps);
-    // In pre-release mode never fall back from an unavailable Console source to
-    // the model Profile, even when that Profile has valid Console credentials.
-    const controlSources = settings.preControlPlane ? ctx.controlSources : sources;
     if (command.optionalConsole && controlSources) {
       try {
         if (settings.preControlPlane) {
@@ -316,7 +319,7 @@ export const authStage: Middleware = async (ctx, next) => {
         const provider =
           settings.preControlPlane ||
           (!consoleCred && controlSources.file.aliyun_oauth?.console_enabled)
-            ? createProvider(controlSources)
+            ? (signingProvider ?? createProvider(controlSources))
             : undefined;
         if (!consoleCred) provider?.assertAvailable("console");
         if (consoleCred || provider) {
@@ -414,6 +417,9 @@ export const authStage: Middleware = async (ctx, next) => {
 
 /** Record command execution (start / success / failure) around the command. */
 export const telemetryStage: Middleware = (ctx, next) => {
+  // Offline diagnostics must not emit a beacon. Dry-run still tracks — the
+  // event carries `dryRun: true` so Agent planning volume stays measurable.
+  if (ctx.command.offline) return next();
   const isLogin = ctx.path.length === 2 && ctx.path[0] === "auth" && ctx.path[1] === "login";
   return trackCommandExecution(
     {
@@ -470,8 +476,13 @@ export const telemetryStage: Middleware = (ctx, next) => {
  * if `next()` throws, the notice is skipped (no update nag on failure).
  */
 export const versionCheckStage: Middleware = async (ctx, next) => {
-  // Planning and explicitly disabled update checks must not trigger background writes.
-  if (ctx.command.prepare || process.env.NO_UPDATE_NOTIFIER === "1") {
+  // Planning, dry-run, and explicitly disabled update checks must not trigger background writes.
+  if (
+    ctx.command.prepare ||
+    ctx.command.offline ||
+    ctx.settings.dryRun ||
+    process.env.NO_UPDATE_NOTIFIER === "1"
+  ) {
     await next();
     return;
   }

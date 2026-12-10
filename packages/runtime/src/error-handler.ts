@@ -4,6 +4,7 @@ import {
   BailianError,
   ExitCode,
   isSandboxNetworkDenialCode,
+  openApiTimestampHint,
   type LocalizedText,
 } from "bailian-cli-core";
 import type { OutputReporter } from "./output/reporter.ts";
@@ -135,6 +136,11 @@ export function errorHint(
 ): string | undefined {
   const configName = options.configName;
   let hint = error.hint;
+  const timestampHint = openApiTimestampHint(error);
+  if (timestampHint) {
+    const recovery = localize(timestampHint);
+    return hint && !hint.includes(recovery) ? `${hint}\n${recovery}` : hint || recovery;
+  }
   if (error instanceof CredentialError) {
     switch (error.reason) {
       case "changed-openapi-identity":

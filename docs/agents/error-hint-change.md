@@ -24,6 +24,8 @@
 
 **判断标准**:错误信息的"权威来源"在哪一侧 —— 来自服务端响应 → 服务错误,透传;来自本地(OS / Node / CLI 自己)→ 内部错误,包装。
 
+签名 OpenAPI 返回 `InvalidTimeStamp.Expired` 或 `RequestTimeTooSkewed` 时，仅追加本机自动校时提示。不对响应文本做模糊匹配；同名的非 OpenAPI 错误、普通 401/403 和 `SignatureDoesNotMatch` 不触发此提示。退出码、服务端错误码、message 和 request ID 均不修改。
+
 ### 反面 case(为什么这条原则是必要的)
 
 历史上的几个错误处理 bug 都是因为越过了这条边界:
@@ -105,7 +107,7 @@ process.exit(err.exitCode)
 ### B. runtime 增强(`errorHint`)
 
 - [ ] `packages/runtime/src/error-handler.ts:errorHint`:**主要为 internal AUTH 增强**(resolver / authStage 等内部位置会发 AUTH)
-- [ ] **允许的有限扩展**:对已知可恢复的服务端错误,**追加**恢复 hint(保留原 message / exitCode)。当前仅 `AllocationQuota.FreeTierOnly`(及同义英文 message 短语)。message / apiCode 匹配**只用于追加**,不参与分类、归并或替换 message(勿与下方反面 case 3 的关键词归并混淆)
+- [ ] **允许的有限扩展**:对已知可恢复的服务端错误,**追加**恢复 hint(保留原 message / exitCode)。当前包括 `AllocationQuota.FreeTierOnly`（及同义英文 message 短语）以及上文列出的签名 OpenAPI 时间戳错误码。匹配仅用于排障提示，不替换消息或退出码。
 - [ ] 追加时若已有 hint(如 video task id),拼接并对**完整恢复文本**去重;不要 `hint` 非空就跳过，也不要用 `"usage freetier"` 子串匹配
 - [ ] 命令层不得自行拼 `usage free` / `usage freetier` 恢复指引；该指引只由 runtime `errorHint` 生成
 - [ ] 渲染产品命令前须经能力门控(`hasCommand(path)`),不要对 `kscli` 等缺命令的产品硬拼 `usage freetier`

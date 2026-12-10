@@ -41,6 +41,50 @@ async function render(
   return stderr;
 }
 
+test("signed OpenAPI timestamp refusal adds a localized hint without rewriting the service error", async () => {
+  const original = new BailianError("Original service message", ExitCode.GENERAL, "Existing hint", {
+    api: {
+      source: "openapi",
+      httpStatus: 403,
+      apiCode: "InvalidTimeStamp.Expired",
+      requestId: "fixture",
+    },
+  });
+  const expected = {
+    code: ExitCode.GENERAL,
+    message: original.message,
+    http_status: 403,
+    api_code: "InvalidTimeStamp.Expired",
+    request_id: "fixture",
+    hint: expect.stringMatching(/Existing hint\n.*time synchronization/),
+  };
+  expect(JSON.parse(await render(original)).error).toEqual(expected);
+  expect(await render(original, "text")).toContain("automatic time synchronization");
+  expect(
+    errorHint(original, "bl", (text) => (typeof text === "string" ? text : text["zh-CN"])),
+  ).toContain("自动校时");
+});
+
+test.each([
+  "Forbidden",
+  "SignatureDoesNotMatch",
+  "InvalidTimeStamp.Format",
+  "ExpiredToken",
+  undefined,
+])("does not infer clock skew from HTTP 403, free text or code %s", (apiCode) => {
+  const error = new BailianError("InvalidTimeStamp.Expired", ExitCode.GENERAL, undefined, {
+    api: { source: "openapi", httpStatus: 403, apiCode },
+  });
+  expect(errorHint(error, "bl", String)).toBeUndefined();
+});
+
+test("an unsigned API returning the same code does not get a signing hint", () => {
+  const error = new BailianError("service response", ExitCode.GENERAL, undefined, {
+    api: { httpStatus: 401, apiCode: "RequestTimeTooSkewed" },
+  });
+  expect(errorHint(error, "bl", String)).toBeUndefined();
+});
+
 const FREE_TIER_ONLY_API_CODE = "AllocationQuota.FreeTierOnly";
 const FREE_TIER_MESSAGE =
   'The free tier of the model has been exhausted. If you wish to continue access the model on a paid basis, please disable the "use free tier only" mode in the management console.';

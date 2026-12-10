@@ -1,0 +1,297 @@
+import { expect, test } from "vite-plus/test";
+import {
+  DoctorReason,
+  DoctorSection,
+  DoctorStatus,
+  buildDoctorReport,
+  type DoctorCheckResult,
+  type DoctorReport,
+  type Language,
+  type LocalizedText,
+} from "bailian-cli-core";
+import { displayWidth } from "bailian-cli-runtime";
+import {
+  renderDoctorText,
+  reportExitCode,
+  type DoctorRenderMeta,
+} from "../src/commands/doctor/render.ts";
+
+const META: DoctorRenderMeta = { version: "2.18.2", platform: "darwin", arch: "arm64" };
+const WIDTH = 80;
+const plain = (text: string) => text;
+
+function localizeFor(language: Language) {
+  return (text: LocalizedText) => (typeof text === "string" ? text : text[language]);
+}
+
+const LONG_PATH = `~/Workspace/very/long/path/that/keeps/going/and/going/and/going/packages/cli/src/main.ts`;
+
+function sampleReport(): DoctorReport {
+  const checks: DoctorCheckResult[] = [
+    {
+      id: "path",
+      section: DoctorSection.Install,
+      scope: "entry",
+      status: DoctorStatus.Warn,
+      reason: null,
+      headline: `${LONG_PATH} · npm`,
+      evidence: [`入口 ${LONG_PATH}`, "PATH 上有 2 份安装：/usr/local/bin/bl"],
+      suggestion:
+        "PATH 上存在多份 `bl`，请确认命中的是预期副本（调整 PATH 顺序或删除旧副本），再重跑 doctor。",
+    },
+    {
+      id: "version",
+      section: DoctorSection.Install,
+      scope: "version",
+      status: DoctorStatus.Pass,
+      reason: null,
+      headline: "2.18.2 (npm)",
+      evidence: ["2.18.2 (npm)"],
+    },
+    {
+      id: "compat",
+      section: DoctorSection.Install,
+      scope: "compat",
+      status: DoctorStatus.Fail,
+      reason: null,
+      headline: "darwin arm64 · Node 16.14.0 (< 18.17.0)",
+      evidence: ["Node 16.14.0 低于要求 18.17.0"],
+      suggestion: "请将 Node 升级到 >=18.17.0。",
+      subchecks: [
+        {
+          name: "binary_arch_match",
+          status: DoctorStatus.Unknown,
+          reason: DoctorReason.NotApplicable,
+          detail: "npm 渠道，二进制/架构检查不适用",
+        },
+      ],
+    },
+    {
+      id: "identity",
+      section: DoctorSection.Credentials,
+      scope: "identity",
+      status: DoctorStatus.Pass,
+      reason: null,
+      headline: "本地已配置 · 未联网核验",
+      evidence: ["api-key  config · sk-w...4zZM", "console  oauth", "openapi  oauth"],
+      subchecks: [
+        {
+          name: "server_side_verify",
+          status: DoctorStatus.Unknown,
+          reason: DoctorReason.NotRun,
+          detail: "离线运行，未校验有效性与权限",
+        },
+      ],
+    },
+    {
+      id: "config",
+      section: DoctorSection.Environment,
+      scope: "config",
+      status: DoctorStatus.Unknown,
+      reason: DoctorReason.NoData,
+      headline: "无法读取配置文件",
+      evidence: [
+        "profile  default",
+        "file     ~/.bailian/config.json",
+        "api-key  unset",
+        "base-url default",
+      ],
+      suggestion: "用 bl config show 核对配置文件路径与权限",
+    },
+  ];
+  return buildDoctorReport({ command: "doctor", mode: "offline", checks });
+}
+
+function render(language: Language): string[] {
+  return renderDoctorText(sampleReport(), {
+    localize: localizeFor(language),
+    meta: META,
+    colorize: plain,
+    width: WIDTH,
+  }).split("\n");
+}
+
+/** Rows that carry a status tag, i.e. the check lines. */
+function statusRows(lines: string[]): string[] {
+  return lines.filter((line) => /^ {2}[\u2713\u26a0\u2717?]/.test(line));
+}
+
+test("status markers stay one display column in both locales", () => {
+  for (const language of ["en-US", "zh-CN"] as const) {
+    for (const row of statusRows(render(language))) {
+      expect(row.slice(2, 3)).toMatch(/^[\u2713\u26a0\u2717?]$/);
+      expect(row.slice(3, 4)).toBe(" ");
+      expect(displayWidth(row.slice(2, 4))).toBe(2);
+    }
+  }
+});
+
+test("every check is listed uniformly with a shared headline column", () => {
+  const report = sampleReport();
+  const ids = report.checks.map((check) => check.id);
+  for (const language of ["en-US", "zh-CN"] as const) {
+    const lines = render(language);
+    const starts: number[] = [];
+    for (const id of ids) {
+      const row = lines.find(
+        (line) => /^ {2}[\u2713\u26a0\u2717?]/.test(line) && line.includes(` ${id} `),
+      );
+      expect(row, `row for ${id}`).toBeDefined();
+      const idIndex = row!.indexOf(id);
+      const afterId = row!.slice(idIndex + id.length);
+      const padding = afterId.length - afterId.trimStart().length;
+      starts.push(displayWidth(row!.slice(0, idIndex)) + id.length + padding);
+    }
+    // 2 indent + 2 marker column + 8 name column + 1 space
+    expect(new Set(starts)).toEqual(new Set([13]));
+    expect(statusRows(lines).length).toBe(ids.length);
+  }
+});
+
+test("layout lists pass and fail checks by section with evidence", () => {
+  const lines = render("en-US");
+  const text = lines.join("\n");
+  expect(statusRows(lines).some((line) => line.includes(" version "))).toBe(true);
+  expect(statusRows(lines).some((line) => line.includes(" identity "))).toBe(true);
+  expect(statusRows(lines).some((line) => line.includes(" path "))).toBe(true);
+  expect(text).toContain("api-key");
+  expect(text).toContain("console");
+  expect(text).toContain("openapi");
+  expect(text).toContain("profile");
+  const order = ["Install", "Credentials", "Environment"].map((title) =>
+    lines.findIndex((line) => line.includes(title)),
+  );
+  expect(order[0]).toBeLessThan(order[1]!);
+  expect(order[1]).toBeLessThan(order[2]!);
+});
+
+test("stable ids stay verbatim so text rows map onto the JSON contract", () => {
+  for (const language of ["en-US", "zh-CN"] as const) {
+    const text = render(language).join("\n");
+    for (const id of ["path", "version", "compat", "identity", "config"]) {
+      expect(text).toContain(id);
+    }
+  }
+});
+
+test("problem checks carry fix details under the same uniform rows", () => {
+  const lines = render("zh-CN");
+  const fixRows = lines.filter((line) => line.includes("修复"));
+  expect(fixRows.length).toBeGreaterThanOrEqual(2);
+  expect(statusRows(lines).some((line) => line.includes(" version "))).toBe(true);
+  expect(lines.some((line) => line.includes("api-key"))).toBe(true);
+});
+
+test("an unjudged row is labelled as a next step, not as a fix", () => {
+  const lines = render("en-US");
+  const configIndex = lines.findIndex(
+    (line) => /^ {2}[\u2713\u26a0\u2717?]/.test(line) && line.includes(" config "),
+  );
+  const following = lines.slice(configIndex + 1, configIndex + 8).join("\n");
+  expect(following).toContain("Next:");
+  expect(following).not.toContain("Fix:");
+  expect(following).toContain("profile");
+  const isStatusRow = (line: string): boolean => /^ {2}[\u2713\u26a0\u2717?]/.test(line);
+  const compatIndex = lines.findIndex((line) => isStatusRow(line) && line.includes(" compat "));
+  const block = lines.slice(compatIndex + 1, compatIndex + 5).join("\n");
+  expect(block).toContain("Fix:");
+  expect(block).not.toContain("Next:");
+});
+
+test("pass evidence is shown in the same list without --verbose", () => {
+  const lines = render("zh-CN");
+  expect(statusRows(lines).some((line) => line.includes(" version "))).toBe(true);
+  const identityIndex = lines.findIndex(
+    (line) => /^ {2}[\u2713\u26a0\u2717?]/.test(line) && line.includes(" identity "),
+  );
+  const following = lines.slice(identityIndex + 1, identityIndex + 4).join("\n");
+  expect(following).toContain("api-key");
+  expect(following).toContain("console");
+  expect(following).toContain("openapi");
+});
+
+test("a label column always leaves a space before its value", () => {
+  for (const language of ["en-US", "zh-CN"] as const) {
+    const lines = render(language);
+    const labelled = lines.filter((line) => /^( {6})(修复|下一步|Fix|Next):/.test(line));
+    expect(labelled.length, "expected some suggestion rows").toBeGreaterThan(0);
+    const gutters = new Set<number>();
+    for (const line of labelled) {
+      const value = line.replace(/^( {6})(修复|下一步|Fix|Next):/, "");
+      expect(value).toMatch(/^\s+\S/);
+      gutters.add(displayWidth(line) - displayWidth(value.trimStart()));
+    }
+    expect(gutters.size).toBe(1);
+  }
+});
+
+test("no rendered line exceeds the requested width", () => {
+  for (const language of ["en-US", "zh-CN"] as const) {
+    for (const line of render(language)) {
+      expect(displayWidth(line)).toBeLessThanOrEqual(WIDTH);
+    }
+  }
+});
+
+test("a too-long path in a check headline is shortened or elided", () => {
+  const row = statusRows(render("en-US")).find((line) => line.includes("path"))!;
+  expect(row.includes(LONG_PATH)).toBe(false);
+  expect(displayWidth(row)).toBeLessThanOrEqual(WIDTH);
+});
+
+test("wrapping a suggestion keeps the sentence intact and invents no spaces", () => {
+  const lines = render("zh-CN");
+  const pathIndex = lines.findIndex(
+    (line, index) =>
+      index > 0 &&
+      /^ {2}[\u2713\u26a0\u2717?]/.test(line) &&
+      line.includes(" path ") &&
+      lines.slice(0, index).some((header) => header.includes("安装")),
+  );
+  const fixIndex = lines.findIndex(
+    (line, index) => index > pathIndex && line.includes("修复") && line.includes("PATH"),
+  );
+  expect(fixIndex).toBeGreaterThan(pathIndex);
+  const first = lines[fixIndex]!.replace(/^ {6}\S+\s+/, "");
+  let joined = first;
+  for (let index = fixIndex + 1; index < lines.length; index++) {
+    const line = lines[index]!;
+    if (!line.startsWith(" ".repeat(12))) break;
+    joined += line.trim();
+  }
+  const original = sampleReport().checks[0]!.suggestion!;
+  expect(joined.replace(/\s/g, "")).toBe(original.replace(/\s/g, ""));
+  expect(joined).not.toBe(first.trim());
+});
+
+test("not-verified footer lists subcheck gaps and skips body-duplicated top-level ids", () => {
+  const text = render("en-US").join("\n");
+  expect(text).toContain("identity.server_side_verify");
+  expect(text).not.toContain("compat.binary_arch_match");
+  const stillOpen = text.slice(text.indexOf("Still open"));
+  expect(stillOpen).not.toMatch(/^ {2}config\b/m);
+  expect(stillOpen).toContain("identity.server_side_verify");
+});
+
+test("footer uses one human summary with remaining open-gap count", () => {
+  const text = render("en-US").join("\n");
+  expect(text).toMatch(/issue\(s\) to handle/);
+  expect(text).toMatch(/\b\d+ still open\b/);
+  expect(text).not.toMatch(/report (partially )?complete/);
+  expect(text).not.toContain("Needs attention");
+});
+
+test("unknown reason wording stays product-facing", () => {
+  const zh = render("zh-CN").join("\n");
+  const en = render("en-US").join("\n");
+  expect(zh).toMatch(/未能核验|无数据/);
+  expect(zh).not.toContain("未运行");
+  expect(en).toMatch(/not verified|no data/);
+  expect(en).not.toMatch(/\bnot run\b/);
+});
+
+test("exit code follows fail only", () => {
+  const report = sampleReport();
+  expect(report.summary).toEqual({ pass: 2, warn: 1, fail: 1, unknown: 1, unverified: 2 });
+  expect(reportExitCode(report)).toBe(1);
+});

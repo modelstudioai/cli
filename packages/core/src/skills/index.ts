@@ -29,6 +29,7 @@ export {
   getAgentTargets,
   detectInstalledAgents,
   isHostSystemDetectDir,
+  isUnderCanonicalDir,
   linkSkillToAgents,
   fanOutSkillToAgents,
   planUnlinkSkillFromAgents,

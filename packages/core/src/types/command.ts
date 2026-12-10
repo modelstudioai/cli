@@ -249,9 +249,14 @@ export type SourceFlags = ParsedFlags<
 export function credentialFlagDefs(cmd: {
   auth: AuthRequirement;
   optionalConsole?: boolean;
+  optionalOpenApi?: boolean;
 }): FlagsDef {
   if (cmd.auth === "apiKey") {
-    return cmd.optionalConsole ? { ...MODEL_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS } : MODEL_AUTH_FLAGS;
+    return {
+      ...MODEL_AUTH_FLAGS,
+      ...(cmd.optionalConsole ? CONSOLE_AUTH_FLAGS : {}),
+      ...(cmd.optionalOpenApi ? OPENAPI_AUTH_FLAGS : {}),
+    };
   }
   if (cmd.auth === "console") return CONSOLE_AUTH_FLAGS;
   if (cmd.auth === "openapi") return OPENAPI_AUTH_FLAGS;
@@ -345,6 +350,14 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   /** Credential this command requires. See {@link AuthRequirement}. */
   auth: AuthRequirement;
   /**
+   * Declares the command performs no implicit side effects: no background
+   * update-check / auto-update, and no telemetry emission (its own explicit
+   * requests are unaffected). The runtime uses this to keep diagnostics (e.g.
+   * `doctor`) runnable under a read-only HOME and no network without a stray
+   * update probe or beacon. It does NOT change auth resolution or output.
+   */
+  offline?: boolean;
+  /**
    * Capability key used for Profile API-key selection (see
    * `selectApiKeyResolutionSources`). Defaults to the command path joined with
    * ".". Commands whose network target switches with a flag supply a resolver
@@ -363,6 +376,8 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
    * be selected explicitly.
    */
   optionalConsole?: boolean;
+  /** Inject a lazy signing provider from the selected control profile, without requiring a login. */
+  optionalOpenApi?: boolean;
   /**
    * Runtime-classified operation risk and its user-facing consequence message.
    * Omit for normal commands.

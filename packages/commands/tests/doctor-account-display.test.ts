@@ -1,0 +1,72 @@
+import { describe, expect, test } from "vite-plus/test";
+import type { LocalizedText } from "bailian-cli-core";
+import { describeDelivery, describePlanUsage } from "../src/commands/doctor/account-display.ts";
+import { readTokenPlanWindows } from "../src/commands/usage/token-plan.ts";
+
+const zh = (text: LocalizedText) => (typeof text === "string" ? text : text["zh-CN"]);
+const en = (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]);
+
+describe("账号诊断展示", () => {
+  test("月度零用量是数据；两种语言保留同一份原始比例", () => {
+    const windows = readTokenPlanWindows({ per1MonthPercentage: 0 });
+    const chinese = describePlanUsage(windows, zh);
+    const english = describePlanUsage(windows, en);
+    expect(chinese).toMatchObject({
+      headline: "月度额度已用 0%",
+      status: "pass",
+      reason: null,
+      structured: { windows: { per1MonthPercentage: 0 } },
+    });
+    expect(english.headline).toBe("Monthly quota: 0% used");
+    expect(english.structured).toEqual(chinese.structured);
+  });
+  test("多个窗口按实际使用比例选摘要，不把五小时或周窗口写成月度", () => {
+    const windows = readTokenPlanWindows({
+      per1MonthPercentage: 0.201,
+      per1WeekPercentage: 0.2,
+      per5HourPercentage: 0.91,
+      per1MonthResetTime: 1800000000000,
+    });
+    const report = describePlanUsage(windows, zh);
+    expect(report.headline).toBe("5 小时额度已用 91%");
+    expect(report.structured).toMatchObject({ windows: { per1MonthResetTime: 1800000000000 } });
+    expect(report.evidence).toEqual([
+      "5 小时额度已用 91%",
+      "1 周额度已用 20%",
+      expect.stringContaining("月度额度已用 20.1%；重置时间："),
+    ]);
+  });
+  test("只有重置时间并不等于用量为零", () => {
+    const report = describePlanUsage(
+      readTokenPlanWindows({ per1MonthResetTime: 1800000000000 }),
+      zh,
+    );
+    expect(report).toMatchObject({
+      status: "unknown",
+      reason: "no_data",
+      evidence: [expect.stringContaining("重置时间")],
+    });
+    expect(JSON.stringify(report)).not.toContain("%");
+  });
+  test.each([
+    [true, "Ready", true, true, "实例已就绪，投递开关已开启", "pass"],
+    [true, "Ready", false, true, "实例已就绪，投递开关已关闭", "warn"],
+    [true, "NotExist", null, true, "未创建实例，投递开关未配置", "warn"],
+    [true, "NotReady", true, true, "实例未就绪，投递开关已开启", "warn"],
+    [true, "Ready", true, false, "实例已就绪，投递开关已开启", "warn"],
+    [false, undefined, false, true, "服务未开通，投递开关已关闭", "warn"],
+    [true, undefined, true, true, "实例状态未知，投递开关已开启", "unknown"],
+  ] as const)(
+    "投递：服务 %s / 实例 %s / 开关 %s / 授权 %s",
+    (openStatus, instanceStatus, deliverySwitch, authorized, detail, status) => {
+      expect(
+        describeDelivery({ openStatus, instanceStatus }, deliverySwitch, authorized, zh),
+      ).toEqual({ detail, status, reason: status === "unknown" ? "inconclusive" : null });
+    },
+  );
+  test("英文回退仍显示英文投递状态", () => {
+    expect(
+      describeDelivery({ openStatus: true, instanceStatus: "Ready" }, null, true, en).detail,
+    ).toBe("instance ready, delivery switch not configured");
+  });
+});

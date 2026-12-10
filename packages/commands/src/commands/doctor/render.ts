@@ -1,0 +1,502 @@
+import {
+  DoctorReason,
+  DoctorStatus,
+  formatCommand,
+  type DoctorCheckResult,
+  type DoctorReport,
+  type DoctorReason as DoctorReasonType,
+  type DoctorStatus as DoctorStatusType,
+  type Identity,
+  type LocalizedText,
+} from "bailian-cli-core";
+import { displayWidth, padEnd } from "bailian-cli-runtime";
+import { shortenPath } from "./checks.ts";
+
+export type Localize = (text: LocalizedText) => string;
+type Tone = "green" | "yellow" | "red" | "dim" | "bold";
+
+/**
+ * Status markers are one display column each, chosen from Unicode data rather
+ * than taste — the column only holds:
+ *
+ * - `✓` U+2713 and `✗` U+2717: East_Asian_Width=Neutral and not Emoji at all.
+ * - `⚠` U+26A0: East_Asian_Width=Neutral and Emoji, but *without*
+ *   Emoji_Presentation, so its default presentation is the 1-cell text glyph.
+ * - `?` U+003F for "no verdict": ASCII, always one cell.
+ *
+ * Deliberately excluded from this column: `○` U+25CB, `↑` U+2191, `·` U+00B7 and
+ * `…` U+2026 are East_Asian_Width=Ambiguous — a terminal configured to render
+ * ambiguous characters as wide turns them into two cells and shifts every row
+ * below. `✅` / `❌` / `✖` carry Emoji or Emoji_Presentation and land on the
+ * 2-cell colour-emoji path. A localized word tag (`通过`) is worse still: two
+ * full-width characters, and the column drifts by locale.
+ */
+const STATUS_TAG: Record<DoctorStatusType, string> = {
+  [DoctorStatus.Pass]: "\u2713",
+  [DoctorStatus.Warn]: "\u26a0",
+  [DoctorStatus.Fail]: "\u2717",
+  [DoctorStatus.Unknown]: "?",
+};
+
+const STATUS_TONE: Record<DoctorStatusType, Tone> = {
+  [DoctorStatus.Pass]: "green",
+  [DoctorStatus.Warn]: "yellow",
+  [DoctorStatus.Fail]: "red",
+  [DoctorStatus.Unknown]: "dim",
+};
+
+const STATUS_WORD: Record<DoctorStatusType, LocalizedText> = {
+  [DoctorStatus.Pass]: { "en-US": "ok", "zh-CN": "通过" },
+  [DoctorStatus.Warn]: { "en-US": "warn", "zh-CN": "警告" },
+  [DoctorStatus.Fail]: { "en-US": "fail", "zh-CN": "失败" },
+  [DoctorStatus.Unknown]: { "en-US": "unknown", "zh-CN": "无法判定" },
+};
+
+const REASON_WORD: Record<DoctorReasonType, LocalizedText> = {
+  // Product wording: avoid "not run" / 「未运行」 which reads like a bug.
+  [DoctorReason.NotRun]: {
+    "en-US": "not verified",
+    "zh-CN": "未能核验",
+  },
+  [DoctorReason.NotApplicable]: {
+    "en-US": "not checked",
+    "zh-CN": "本次不检查",
+  },
+  [DoctorReason.NoPermission]: { "en-US": "no permission", "zh-CN": "无权查看" },
+  [DoctorReason.Timeout]: { "en-US": "timeout", "zh-CN": "超时" },
+  [DoctorReason.NoData]: { "en-US": "no data", "zh-CN": "无数据" },
+  [DoctorReason.Inconclusive]: { "en-US": "inconclusive", "zh-CN": "证据不足" },
+};
+
+const SECTION_WORD: Record<string, LocalizedText> = {
+  install: { "en-US": "Install", "zh-CN": "安装" },
+  environment: { "en-US": "Environment", "zh-CN": "运行环境" },
+  credentials: { "en-US": "Credentials", "zh-CN": "凭证" },
+  access: { "en-US": "Access", "zh-CN": "接入" },
+  account: { "en-US": "Account", "zh-CN": "账号" },
+  resource: { "en-US": "Resource", "zh-CN": "资源" },
+};
+
+const LABELS = {
+  title: { "en-US": "Bailian CLI doctor", "zh-CN": "百炼 CLI 体检" },
+  offline: { "en-US": "offline", "zh-CN": "离线" },
+  online: { "en-US": "online", "zh-CN": "联网" },
+  notVerified: { "en-US": "Still open", "zh-CN": "仍待核验" },
+  fix: { "en-US": "Fix", "zh-CN": "修复" },
+  // An `unknown` row was never judged, so its suggestion is a next step to get
+  // an answer elsewhere — calling that "Fix" implies the row found something
+  // broken, which is exactly the signal the status was built to avoid.
+  nextStep: { "en-US": "Next", "zh-CN": "下一步" },
+  more: { "en-US": "more", "zh-CN": "项" },
+  allClear: { "en-US": "No local issue found", "zh-CN": "本机未发现需要处理的问题" },
+  issuesFound: { "en-US": "issue(s) to handle", "zh-CN": "项待处理" },
+  checks: { "en-US": "Checks", "zh-CN": "检查项" },
+  localOnly: {
+    "en-US": "configured locally · not verified online",
+    "zh-CN": "本地已配置 · 未联网核验",
+  },
+  openGaps: {
+    "en-US": "still open",
+    "zh-CN": "项仍待核验",
+  },
+} satisfies Record<string, LocalizedText>;
+
+const TAG_WIDTH = 2; // marker + separating space
+const CHECK_INDENT = 2;
+const DETAIL_INDENT = 6;
+const MIN_NAME_WIDTH = 8;
+const MAX_NAME_WIDTH = 34;
+const RULE_WIDTH = 60;
+/** How many open-gap ids are listed before the list collapses. */
+const MAX_NOT_VERIFIED_LINES = 8;
+/** Collapse absolute path segments that remain after `~` substitution. */
+const MAX_PATH_SEGMENT = 48;
+
+export interface DoctorRenderMeta {
+  /** Version of the running copy, without a leading `v`. */
+  version: string;
+  platform: string;
+  arch: string;
+}
+
+export interface RenderOptions {
+  localize: Localize;
+  meta: DoctorRenderMeta;
+  /** Tone painter; must degrade to identity when colour is off. */
+  colorize: (text: string, tone: Tone) => string;
+  /** Reserved; text report always lists every check uniformly. */
+  verbose?: boolean;
+  /** Terminal columns used to keep one fact per line; defaults to 80. */
+  width?: number;
+  /** Pre-formatted follow-up command hints (bin name resolved by the caller). */
+  hints?: string[];
+}
+
+/** Middle-elide `text` to `maxWidth` display columns so a fact never wraps. */
+function fitLine(text: string, maxWidth: number): string {
+  if (maxWidth <= 1 || displayWidth(text) <= maxWidth) return text;
+  const chars = Array.from(text);
+  const budget = maxWidth - 1;
+  const headBudget = Math.floor(budget / 2);
+  const tailBudget = budget - headBudget;
+  const head: string[] = [];
+  let headWidth = 0;
+  for (const char of chars) {
+    const next = displayWidth(char);
+    if (headWidth + next > headBudget) break;
+    head.push(char);
+    headWidth += next;
+  }
+  const tail: string[] = [];
+  let tailWidth = 0;
+  for (let index = chars.length - 1; index >= 0; index--) {
+    const char = chars[index]!;
+    const next = displayWidth(char);
+    if (tailWidth + next > tailBudget) break;
+    tail.unshift(char);
+    tailWidth += next;
+  }
+  return `${head.join("")}\u2026${tail.join("")}`;
+}
+
+/**
+ * Shorten home-relative paths and middle-elide remaining long path-like atoms so
+ * triage lines stay readable without changing the JSON evidence contract.
+ */
+function displayText(text: string): string {
+  const withHome = shortenPath(text);
+  return withHome.replace(/(~|\/)[^\s，。；：]+/g, (segment) => {
+    if (displayWidth(segment) <= MAX_PATH_SEGMENT) return segment;
+    return fitLine(segment, MAX_PATH_SEGMENT);
+  });
+}
+
+interface TextAtom {
+  text: string;
+  /** True when the source had a space before this atom, so wrapping never invents one. */
+  spaced: boolean;
+  width: number;
+}
+
+/**
+ * Split into wrap atoms: a wide (CJK) code point is its own breakable atom, a
+ * run of narrow code points stays one atom. That keeps a path or an English
+ * word from being cut in half while letting Chinese prose wrap, and records
+ * whether the source actually had a space before each atom so wrapping never
+ * invents the spaces CJK typography does not use.
+ */
+function splitAtoms(text: string): TextAtom[] {
+  const atoms: TextAtom[] = [];
+  const emit = (value: string, spaced: boolean) => {
+    atoms.push({ text: value, spaced, width: displayWidth(value) });
+  };
+  let buffer = "";
+  let bufferSpaced = false;
+  let pendingSpace = false;
+  const flushBuffer = () => {
+    if (!buffer) return;
+    emit(buffer, bufferSpaced);
+    buffer = "";
+    bufferSpaced = false;
+  };
+  for (const char of Array.from(text)) {
+    if (char === " ") {
+      flushBuffer();
+      pendingSpace = true;
+      continue;
+    }
+    if (displayWidth(char) > 1) {
+      flushBuffer();
+      emit(char, pendingSpace);
+      pendingSpace = false;
+      continue;
+    }
+    if (!buffer) bufferSpaced = pendingSpace;
+    buffer += char;
+    pendingSpace = false;
+  }
+  flushBuffer();
+  return atoms;
+}
+
+/**
+ * Greedy display-width wrap. Prose (a fix suggestion, a long evidence line) is
+ * more useful wrapped than truncated, because the actionable half of a sentence
+ * is usually at the end. An atom too long for one line is elided, never split.
+ */
+function wrapText(text: string, maxWidth: number): string[] {
+  if (maxWidth <= 1) return [text];
+  const lines: string[] = [];
+  let line = "";
+  let lineWidth = 0;
+  for (const atom of splitAtoms(text)) {
+    const joiner = lineWidth > 0 && atom.spaced ? " " : "";
+    const needed = atom.width + joiner.length;
+    if (lineWidth + needed <= maxWidth) {
+      line += `${joiner}${atom.text}`;
+      lineWidth += needed;
+      continue;
+    }
+    if (line) lines.push(line);
+    if (atom.width <= maxWidth) {
+      line = atom.text;
+      lineWidth = atom.width;
+      continue;
+    }
+    lines.push(fitLine(atom.text, maxWidth));
+    line = "";
+    lineWidth = 0;
+  }
+  if (line) lines.push(line);
+  return lines.length > 0 ? lines : [""];
+}
+
+/** Compact display headline for body rows (paths shortened). */
+function bodyHeadline(check: DoctorCheckResult, localize: Localize): string {
+  const headline = check.headline ?? (check.evidence ?? []).join(" \u00b7 ");
+  if (
+    check.id === "identity" &&
+    /服务端核验未运行|server[- ]?side verify not run/i.test(headline)
+  ) {
+    return localize(LABELS.localOnly);
+  }
+  return displayText(headline);
+}
+
+/** One check row: `  [ OK ]  id        headline`. */
+function checkRow(
+  check: DoctorCheckResult,
+  nameWidth: number,
+  headlineBudget: number,
+  options: RenderOptions,
+  headlineOverride?: string,
+): string {
+  const { colorize, localize } = options;
+  const tag = colorize(padEnd(STATUS_TAG[check.status], TAG_WIDTH - 1), STATUS_TONE[check.status]);
+  // Ids are a machine contract: never elide one, even when it overflows the column.
+  const name = check.id.length > nameWidth ? check.id : padEnd(check.id, nameWidth);
+  const headline = headlineOverride ?? bodyHeadline(check, localize);
+  const reasonWord =
+    check.status === DoctorStatus.Unknown && check.reason
+      ? localize(REASON_WORD[check.reason])
+      : "";
+  const suffix = reasonWord && !headline.includes(reasonWord) ? ` (${reasonWord})` : "";
+  const body = fitLine(headline + suffix, headlineBudget);
+  return `${" ".repeat(CHECK_INDENT)}${tag} ${name} ${body}`.trimEnd();
+}
+
+function suggestionLabelWidth(localize: Localize): number {
+  return Math.max(
+    displayWidth(`${localize(LABELS.fix)}:`),
+    displayWidth(`${localize(LABELS.nextStep)}:`),
+  );
+}
+
+/** Indented next-step / fix lines under a check. */
+function suggestionRows(
+  check: DoctorCheckResult,
+  options: RenderOptions,
+  budget: number,
+): string[] {
+  if (!check.suggestion || check.status === DoctorStatus.Pass) return [];
+  const { colorize, localize } = options;
+  const indent = " ".repeat(DETAIL_INDENT);
+  const isVerdict = check.status === DoctorStatus.Warn || check.status === DoctorStatus.Fail;
+  const label = `${localize(isVerdict ? LABELS.fix : LABELS.nextStep)}:`;
+  const gutterWidth = suggestionLabelWidth(localize) + 1;
+  const painted = colorize(padEnd(label, gutterWidth), "dim");
+  const suggestionLines = wrapText(
+    displayText(check.suggestion),
+    Math.max(budget - gutterWidth, 12),
+  );
+  return suggestionLines.map((line, index) => {
+    const gutter = index === 0 ? painted : " ".repeat(gutterWidth);
+    return `${indent}${gutter}${line}`;
+  });
+}
+
+/** Indented evidence under a check. */
+function detailRows(check: DoctorCheckResult, options: RenderOptions, budget: number): string[] {
+  const indent = " ".repeat(DETAIL_INDENT);
+  const rows: string[] = [];
+  const headline = check.headline ?? "";
+  for (const fact of check.evidence ?? []) {
+    if (fact === headline) continue;
+    for (const line of wrapText(displayText(fact), budget)) rows.push(`${indent}${line}`);
+  }
+  rows.push(...suggestionRows(check, options, budget));
+  return rows;
+}
+
+interface UnjudgedEntry {
+  id: string;
+  detail: string;
+}
+
+/**
+ * Gaps still open after this report. Default layout skips top-level unknowns
+ * already expanded in the body so the footer does not restate the same rows.
+ */
+function unjudgedEntries(
+  report: DoctorReport,
+  localize: Localize,
+  options: { skipTopLevelIds?: ReadonlySet<string> } = {},
+): UnjudgedEntry[] {
+  const skipTop = options.skipTopLevelIds ?? new Set<string>();
+  const entries: UnjudgedEntry[] = [];
+  for (const check of report.checks) {
+    if (
+      check.status === DoctorStatus.Unknown &&
+      check.reason !== DoctorReason.NotApplicable &&
+      !skipTop.has(check.id)
+    ) {
+      entries.push({
+        id: check.id,
+        detail: check.reason ? localize(REASON_WORD[check.reason]) : "",
+      });
+    }
+    for (const sub of check.subchecks ?? []) {
+      if (sub.status === DoctorStatus.Unknown && sub.reason !== DoctorReason.NotApplicable) {
+        const why = sub.reason ? localize(REASON_WORD[sub.reason]) : "";
+        entries.push({ id: `${check.id}.${sub.name}`, detail: sub.detail ?? why });
+      }
+    }
+  }
+  return entries;
+}
+
+/** Sections in first-seen order, so the check array owns the reading order. */
+function sectionOrder(checks: DoctorCheckResult[]): string[] {
+  const seen: string[] = [];
+  for (const check of checks) {
+    const key = check.section ?? "";
+    if (!seen.includes(key)) seen.push(key);
+  }
+  return seen;
+}
+
+function sectionTitle(section: string, localize: Localize): string {
+  const known = SECTION_WORD[section];
+  return known ? localize(known) : section || localize(LABELS.checks);
+}
+
+function isProblem(check: DoctorCheckResult): boolean {
+  return check.status === DoctorStatus.Fail || check.status === DoctorStatus.Warn;
+}
+
+/** One human footer line: health first, then remaining verify gaps. */
+function footerSummaryLine(
+  report: DoctorReport,
+  problems: DoctorCheckResult[],
+  localize: Localize,
+  colorize: RenderOptions["colorize"],
+  dot: string,
+): string {
+  const open = report.summary.unverified;
+  const health =
+    problems.length === 0
+      ? localize(LABELS.allClear)
+      : `${problems.length} ${localize(LABELS.issuesFound)}`;
+  if (open <= 0) return colorize(health, "dim");
+  return colorize(`${health}${dot}${open} ${localize(LABELS.openGaps)}`, "dim");
+}
+
+/**
+ * Render the human report. JSON contract is unchanged; this only shapes text.
+ *
+ * Layout matches common CLI doctors (Codex / Qwen / Hermes style): every check
+ * is listed uniformly by section — pass and fail alike — with aligned status,
+ * id, headline, and indented evidence. Footer stays short and does not restate
+ * top-level rows already shown above.
+ */
+export function renderDoctorText(report: DoctorReport, options: RenderOptions): string {
+  const { colorize, localize, meta } = options;
+  const width = Math.max(options.width && options.width > 0 ? options.width : 80, 48);
+  const nameWidth = Math.min(
+    Math.max(...report.checks.map((check) => displayWidth(check.id)), MIN_NAME_WIDTH),
+    MAX_NAME_WIDTH,
+  );
+  const headlineBudget = width - CHECK_INDENT - TAG_WIDTH - 2 - nameWidth;
+  const detailBudget = width - DETAIL_INDENT - 1;
+  const rule = "-".repeat(Math.min(width, RULE_WIDTH));
+  const dot = colorize(" \u00b7 ", "dim");
+
+  const rows: string[] = [];
+  rows.push(
+    [
+      colorize(localize(LABELS.title), "bold"),
+      `v${meta.version}`,
+      `${meta.platform}-${meta.arch}`,
+      localize(report.mode === "offline" ? LABELS.offline : LABELS.online),
+    ].join(dot),
+  );
+  rows.push("");
+
+  for (const section of sectionOrder(report.checks)) {
+    rows.push(colorize(sectionTitle(section, localize), "bold"));
+    for (const check of report.checks.filter((item) => (item.section ?? "") === section)) {
+      rows.push(checkRow(check, nameWidth, headlineBudget, options));
+      rows.push(...detailRows(check, options, detailBudget));
+    }
+    rows.push("");
+  }
+
+  const problems = report.checks.filter(isProblem);
+  rows.push(colorize(rule, "dim"));
+  const { pass, warn, fail, unknown } = report.summary;
+  const counts = [
+    colorize(`${pass} ${localize(STATUS_WORD[DoctorStatus.Pass])}`, "green"),
+    colorize(`${warn} ${localize(STATUS_WORD[DoctorStatus.Warn])}`, warn > 0 ? "yellow" : "dim"),
+    colorize(`${fail} ${localize(STATUS_WORD[DoctorStatus.Fail])}`, fail > 0 ? "red" : "dim"),
+    colorize(`${unknown} ${localize(STATUS_WORD[DoctorStatus.Unknown])}`, "dim"),
+  ].join(dot);
+  rows.push(counts);
+  rows.push(footerSummaryLine(report, problems, localize, colorize, dot));
+
+  // Top-level unknowns already appear in the uniform list; footer keeps
+  // subcheck-only gaps (e.g. identity.server_side_verify).
+  const shownTopLevelUnknown = new Set(
+    report.checks
+      .filter(
+        (check) =>
+          check.status === DoctorStatus.Unknown && check.reason !== DoctorReason.NotApplicable,
+      )
+      .map((check) => check.id),
+  );
+  const unjudged = unjudgedEntries(report, localize, {
+    skipTopLevelIds: shownTopLevelUnknown,
+  });
+  if (unjudged.length > 0) {
+    rows.push("");
+    rows.push(colorize(localize(LABELS.notVerified), "bold"));
+    for (const entry of unjudged.slice(0, MAX_NOT_VERIFIED_LINES)) {
+      const head = `  ${entry.id}`;
+      if (!entry.detail) {
+        rows.push(head);
+        continue;
+      }
+      const gap = width - displayWidth(head) - 3;
+      const chunks = wrapText(entry.detail, Math.max(gap, 12));
+      rows.push(`${head} \u2014 ${chunks[0]}`);
+      for (const chunk of chunks.slice(1)) rows.push(`    ${chunk}`);
+    }
+    const hidden = unjudged.length - MAX_NOT_VERIFIED_LINES;
+    if (hidden > 0) rows.push(`  +${hidden} ${localize(LABELS.more)}`);
+  }
+
+  if (options.hints && options.hints.length > 0) {
+    rows.push("");
+    for (const hint of options.hints) rows.push(colorize(hint, "dim"));
+  }
+  return rows.join("\n");
+}
+
+/** Exit code is health, not completion: only a top-level `fail` returns 1. */
+export function reportExitCode(report: DoctorReport): number {
+  return report.summary.fail > 0 ? 1 : 0;
+}
+
+/** Suggest a follow-up doctor command without hardcoding a bin name. */
+export function doctorHint(identity: Identity, sub: string): string {
+  return formatCommand(identity, sub);
+}

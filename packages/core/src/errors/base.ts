@@ -2,6 +2,8 @@ import { sanitizeDiagnosticDetails } from "../output/diagnostics.ts";
 import { ExitCode } from "./codes.ts";
 
 export interface ApiErrorContext {
+  /** Internal provenance for recovery hints; not part of the serialized error contract. */
+  source?: "openapi";
   httpStatus?: number;
   apiCode?: string;
   requestId?: string;

@@ -66,25 +66,51 @@ const MODEL_STUDIO_HOSTS: Partial<Record<Region, string>> = {
   intl: "modelstudio.ap-southeast-1.aliyuncs.com",
 };
 
-function resolveRegion(baseUrl: string): Region {
+/**
+ * Resolve the ModelStudio region from a model-domain base URL.
+ * Returns undefined when the host cannot be attributed safely — callers that
+ * must not guess (doctor) should skip conclusions instead of defaulting to cn.
+ */
+export function resolveModelStudioRegion(baseUrl: string): Region | undefined {
   for (const [region, url] of Object.entries(REGIONS) as Array<[Region, string]>) {
     if (baseUrl === url || baseUrl.startsWith(`${url}/`)) return region;
   }
   // OAuth login persists the ModelStudio host as the base URL; pre-release
-  // hosts are not REGIONS presets, so recognize the intl site explicitly.
+  // hosts are not REGIONS presets, so recognize known intl / cn hosts explicitly.
   const hostname = URL.canParse(baseUrl) ? new URL(baseUrl).hostname : baseUrl;
   if (
     hostname === "modelstudio.ap-southeast-1.aliyuncs.com" ||
-    (PRE_INTL_MODEL_STUDIO_HOST !== undefined && hostname === PRE_INTL_MODEL_STUDIO_HOST)
-  )
+    (PRE_INTL_MODEL_STUDIO_HOST !== undefined && hostname === PRE_INTL_MODEL_STUDIO_HOST) ||
+    /\.ap-southeast-1\.(?:pre-)?maas\.aliyuncs\.com$/i.test(hostname) ||
+    /^token-plan\.ap-southeast-1\./i.test(hostname)
+  ) {
     return "intl";
-  return "cn";
+  }
+  if (
+    hostname === "modelstudio.cn-beijing.aliyuncs.com" ||
+    /\.cn-beijing\.(?:pre-)?maas\.aliyuncs\.com$/i.test(hostname) ||
+    /^token-plan\.cn-beijing\./i.test(hostname) ||
+    hostname === "dashscope.aliyuncs.com"
+  ) {
+    return "cn";
+  }
+  return undefined;
+}
+
+function resolveRegion(baseUrl: string): Region {
+  return resolveModelStudioRegion(baseUrl) ?? "cn";
 }
 
 /** ModelStudio OpenAPI host for the given DashScope base URL preset. */
-function modelStudioHost(baseUrl: string): string {
+export function modelStudioHost(baseUrl: string): string {
   const region = resolveRegion(baseUrl);
   return MODEL_STUDIO_HOSTS[region] ?? MODEL_STUDIO_HOSTS.cn!;
+}
+
+/** Like {@link modelStudioHost}, but undefined when the site cannot be attributed. */
+export function tryModelStudioHost(baseUrl: string): string | undefined {
+  const region = resolveModelStudioRegion(baseUrl);
+  return region ? MODEL_STUDIO_HOSTS[region] : undefined;
 }
 
 export interface TokenPlanApiResponse {
