@@ -89,6 +89,8 @@ function fixture() {
         const status = new URLSearchParams(path.split("?")[1]).get("state");
         return prs.filter((pr) => status === "all" || pr.state === status);
       }
+      if (key === "jobs" && path === "/actions/runs/123/jobs?filter=latest")
+        return state.publishJobs;
       if (key === "workflow_runs") return (await api.get(path)).workflow_runs;
       if (key === "check_runs") {
         const head = path.split("/")[2];
@@ -595,16 +597,26 @@ test("a forged repository event cannot suppress a real stable dispatch", async (
 });
 
 test("the previous successful manual-dispatch receipt remains recognized after cutover", async () => {
-  const { api, gate, addPull, reviews, dispatchedRuns } = fixture();
+  const { api, gate, addPull, reviews, dispatchedRuns, state } = fixture();
   addPull(8);
   reviews.set(8, [review(initialHead)]);
   expect(await gate()).toBe("publish-dispatched");
   dispatchedRuns[0].conclusion = "failure";
   dispatchedRuns.push({
     ...dispatchedRuns[0],
+    id: 123,
     event: "workflow_dispatch",
     conclusion: "success",
   });
+  state.publishJobs = [{ conclusion: "skipped" }];
+  await expect(recoverStablePublish(api, config)).rejects.toThrow("Inspect the original run");
+  expect(dispatchedRuns).toHaveLength(2);
+  await expect(prepare(api, config, { runId: "42" })).rejects.toThrow("needs to finish publishing");
+  state.publishJobs = [
+    { conclusion: "success", steps: [{ name: "publish-stable", conclusion: "skipped" }] },
+  ];
+  await expect(prepare(api, config, { runId: "42" })).rejects.toThrow("needs to finish publishing");
+  state.publishJobs[0].steps[0].conclusion = "success";
   await expect(prepare(api, config, { runId: "42" })).resolves.toMatchObject({ base });
 });
 
@@ -624,7 +636,37 @@ test("a preview needs CI and approval, dispatches once, and can never become a l
   await expect(
     verifyPreview(api, settings, pr.number, initialHead, "2.0.1"),
   ).resolves.toBeUndefined();
+  await expect(verifyPreview(api, config, pr.number, initialHead, "2.0.1")).rejects.toThrow(
+    "preview mode",
+  );
   await expect(gate(config)).resolves.toBe("no-release");
   expect(calls.some(({ path }) => path.endsWith("/merge"))).toBe(false);
   expect(calls.filter(({ path }) => path === "/dispatches")).toHaveLength(1);
+});
+
+test("preview gate ignores a merged preview candidate and recovery is disabled", async () => {
+  const { api, gate, addPull, calls } = fixture();
+  const settings = { ...config, preview: true };
+  const pr = addPull(8, {
+    state: "closed",
+    merged: true,
+    merged_by: { login: "github-actions[bot]" },
+    merge_commit_sha: squashHead,
+  });
+  pr.head.ref = "release/stable-preview/" + base + "-s100";
+  expect(await gate(settings)).toBe("no-release");
+  await expect(recoverStablePublish(api, settings)).rejects.toThrow(
+    "Live stable publishing is disabled",
+  );
+  expect(calls).toEqual([]);
+});
+
+test("dismissing approval during preview proof creation stops the dispatch", async () => {
+  const { gate, addPull, reviews, state, calls } = fixture();
+  const pr = addPull(8);
+  pr.head.ref = "release/stable-preview/" + base + "-s100";
+  reviews.set(pr.number, [review(initialHead)]);
+  state.dismissOnProof = true;
+  expect(await gate({ ...config, preview: true })).toBe("candidate-changed");
+  expect(calls.map(({ path }) => path)).toEqual(["/check-runs"]);
 });

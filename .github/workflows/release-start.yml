@@ -58,7 +58,7 @@ jobs:
             fi
             [[ "$START_ACTION" == stable-release-restart && "$RELEASE_SUPERSEDES" =~ ^[1-9][0-9]*$ ]]
           elif [[ "$START_MODE" == channel ]]; then
-            if [[ "$GITHUB_REF_TYPE" != branch || ! "$START_CHANNEL" =~ ^[a-z][a-z0-9-]{1,30}$ || "$START_CHANNEL" == latest || "$START_CHANNEL" == stable ]]; then
+            if [[ "$GITHUB_REF_TYPE" != branch || ! "$START_CHANNEL" =~ ^[a-z][a-z0-9-]{1,30}$ || "$START_CHANNEL" =~ ^(latest|stable|manifest|beta|alpha|next|rc|canary|dev)$ ]]; then
               echo "::error::请从分支发起渠道发布，并填写有效的 npm 标签。"
               exit 1
             fi

@@ -393,8 +393,15 @@ async function stablePublishRuns(api, number, sha) {
 }
 
 async function publish(api, config, number, sha) {
+  requireThat(!config.preview, "Live stable publishing is disabled");
   const runs = await stablePublishRuns(api, number, sha);
-  if (runs.length) return "publish-already-dispatched";
+  if (runs.length) {
+    if (runs.some((run) => !run.conclusion) || (await finishedStablePublish(api, runs)))
+      return "publish-already-dispatched";
+    throw new Error(
+      "Stable publish was dispatched but did not finish. Inspect the original run before retrying.",
+    );
+  }
   const version = await verifyMerge(api, config, number, sha);
   await api.write("/dispatches", "POST", {
     event_type: "stable-release-approved",
@@ -416,8 +423,30 @@ async function latestGateMerge(api, config) {
 }
 
 export async function recoverStablePublish(api, config) {
+  requireThat(!config.preview, "Live stable publishing is disabled");
   const pr = await latestGateMerge(api, config);
   return pr ? publish(api, config, pr.number, pr.merge_commit_sha) : "no-merged-release";
+}
+
+async function finishedStablePublish(api, runs) {
+  for (const run of runs) {
+    if (run.conclusion !== "success") continue;
+    const jobs = await api.list(
+      "/actions/runs/" + validNumber(run.id) + "/jobs?filter=latest",
+      "jobs",
+    );
+    if (
+      jobs.some(
+        (job) =>
+          job.conclusion === "success" &&
+          job.steps?.some(
+            (step) => step.name === "publish-stable" && step.conclusion === "success",
+          ),
+      )
+    )
+      return true;
+  }
+  return false;
 }
 
 export async function prepare(api, config, { runId, supersedes = "" }) {
@@ -438,7 +467,7 @@ export async function prepare(api, config, { runId, supersedes = "" }) {
       "Automatic restart requires a stale PR closed by the release workflow",
     );
   }
-  const previousMerge = await latestGateMerge(api, config);
+  const previousMerge = config.preview ? null : await latestGateMerge(api, config);
   if (previousMerge) {
     const published = await stablePublishRuns(
       api,
@@ -446,7 +475,7 @@ export async function prepare(api, config, { runId, supersedes = "" }) {
       previousMerge.merge_commit_sha,
     );
     requireThat(
-      published.some((run) => run.conclusion === "success"),
+      await finishedStablePublish(api, published),
       "The previous stable release still needs to finish publishing",
     );
   }
@@ -480,6 +509,7 @@ async function recordGate(proofApi, api, config, number, base, sha) {
 }
 
 export async function verifyPreview(api, config, number, sha, version) {
+  requireThat(config.preview, "Preview requires preview mode");
   const pr = await readPull(api, number);
   const metadata = candidate(pr, config);
   requireThat(
@@ -510,7 +540,7 @@ export async function runGate(api, config, proofApi) {
   if (!open) {
     for (const closed of await latestClosed(api, config)) {
       const pr = await readPull(api, closed.number);
-      if (pr.merged && pr.merged_by?.login === ACTIONS_BOT)
+      if (!config.preview && pr.merged && pr.merged_by?.login === ACTIONS_BOT)
         return publish(api, config, pr.number, pr.merge_commit_sha);
       if (!pr.merged && (await restartRequested(api, pr))) return restart(api, config, pr);
     }
@@ -571,6 +601,8 @@ export async function runGate(api, config, proofApi) {
     const runs = await workflowRuns(api, "publish.yml", title, "repository_dispatch");
     if (runs.some((run) => run.actor?.login === ACTIONS_BOT)) return "preview-already-dispatched";
     await recordGate(proofApi, api, config, open.number, main, sha);
+    if (!approved(await api.list("/pulls/" + open.number + "/reviews"), config.reviewers, sha))
+      return "candidate-changed";
     await api.write("/dispatches", "POST", {
       event_type: "stable-release-preview",
       client_payload: { release_pr: String(open.number), head_sha: sha, release_version: version },

@@ -33,7 +33,8 @@ function setup() {
     `
     import { readFileSync } from "node:fs";
     export const npmViewExists = () => process.env.TEST_PUBLISHED === 'yes';
-    export const pnpmPublish = (pkg) => {
+    export const pnpmPublish = (pkg, { dryRun }) => {
+      if (dryRun) { console.log("NPM_DRY_RUN", pkg.name); return; }
       const version = JSON.parse(readFileSync(new URL('../../../' + pkg.dir + '/package.json', import.meta.url))).version;
       console.log('NPM_PUBLISH', pkg.name, version);
     };
@@ -49,7 +50,8 @@ function setup() {
   );
   write(
     "lib/binary-release.mjs",
-    `export async function releaseBinaryArtifacts() {
+    `export async function releaseBinaryArtifacts({ dryRun }) {
+    if (dryRun) { console.log("BINARY_DRY_RUN"); return; }
     if (process.env.TEST_BINARY_FAIL) throw new Error('binary failed');
     console.log('BINARY');
   }`,
@@ -184,4 +186,14 @@ test("an automated channel retry stays on the requested version and skips comple
   const invalid = publish({ RELEASE_EXPECTED_SHA: "f".repeat(40) });
   expect(invalid.status).toBe(1);
   expect(invalid.stdout).not.toMatch(/BINARY|NPM_PUBLISH/);
+});
+
+test.each(["stable", "channel"])("%s preview passes dry-run to every writer", (mode) => {
+  const fixture = setup();
+  const args = mode === "stable" ? ["--dry-run"] : ["--channel", "mcp", "--dry-run"];
+  const result = fixture.run("publish-" + mode + ".mjs", args);
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout.match(/^NPM_DRY_RUN /gm)).toHaveLength(7);
+  expect(result.stdout).toMatch(/^BINARY_DRY_RUN$/m);
+  expect(result.stdout).not.toMatch(/^(CREATE_TAG|PUSH_TAG|NPM_PUBLISH|BINARY)\b/m);
 });
