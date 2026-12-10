@@ -18,6 +18,21 @@ const git = (...args) =>
     encoding: "utf8",
   }).trim();
 
+function commit(message) {
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "-c",
+    "commit.gpgSign=false",
+    "commit",
+    "-qm",
+    message,
+  );
+}
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "release-rehearsal-"));
   cwd = join(root, "repo");
@@ -26,20 +41,6 @@ beforeEach(() => {
   for (const { dir } of ALL_PACKAGES) {
     mkdirSync(join(cwd, dir), { recursive: true });
     writeFileSync(join(cwd, dir, "package.json"), JSON.stringify({ version: "2.10.9" }));
-  }
-  function commit(message) {
-    git("add", ".");
-    git(
-      "-c",
-      "user.name=fixture",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "-c",
-      "commit.gpgSign=false",
-      "commit",
-      "-qm",
-      message,
-    );
   }
   commit("prepare release");
   writeFileSync(join(cwd, "packages/core/change.txt"), "local change");
@@ -213,4 +214,57 @@ test.each([
     },
   });
   expect(result.status).toBe(expected);
+});
+
+test("reformatting the manifest after a feature preserves the release boundary", () => {
+  const release = git("rev-parse", "HEAD^");
+  writeFileSync(
+    join(cwd, "packages/core/package.json"),
+    JSON.stringify({ name: "core", version: "2.10.9" }, null, 2),
+  );
+  commit("format manifest");
+  sha = git("rev-parse", "HEAD");
+  const x = context();
+  expect(x.run("prepare").status).toBe(0);
+  expect(JSON.parse(readFileSync(join(x.directory, "plan.json"))).base).toBe(release);
+  expect(readFileSync(join(x.directory, "CHANGELOG.en.txt"), "utf8")).toContain(
+    "improve input validation",
+  );
+});
+test("a merged version bump starts the first-parent changelog at the merge", () => {
+  const original = git("branch", "--show-current");
+  git("checkout", "-qb", "fixture-bump");
+  for (const { dir } of ALL_PACKAGES)
+    writeFileSync(join(cwd, dir, "package.json"), JSON.stringify({ version: "2.11.0" }));
+  commit("bump on release branch");
+  git("checkout", "-q", original);
+  git(
+    "-c",
+    "user.name=fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "merge",
+    "--no-ff",
+    "-qm",
+    "merge release",
+    "fixture-bump",
+  );
+  const boundary = git("rev-parse", "HEAD");
+  writeFileSync(join(cwd, "packages/core/feature"), "new");
+  commit("feature after release");
+  sha = git("rev-parse", "HEAD");
+  const x = context();
+  expect(x.run("prepare").status).toBe(0);
+  expect(JSON.parse(readFileSync(join(x.directory, "plan.json")))).toMatchObject({
+    version: "2.11.1",
+    base: boundary,
+  });
+  const notes = readFileSync(join(x.directory, "CHANGELOG.zh.txt"), "utf8");
+  expect(notes).toContain("feature after release");
+  expect(notes).not.toContain("improve input validation");
+});
+test("decision titles reference the request while prepare titles preserve channel identity", () => {
+  expect(workflow["run-name"]).toContain(
+    "inputs.operation == 'prepare' && (inputs.channel || 'stable') || format('申请 #{0}', inputs.source_run)",
+  );
 });

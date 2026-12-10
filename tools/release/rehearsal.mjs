@@ -59,19 +59,22 @@ assert.ok(match, "Expected a stable source version");
 const version = channel
   ? "0.0.0-beta-" + run.head_sha.slice(0, 7) + "-" + run.id
   : match[1] + "." + match[2] + "." + (BigInt(match[3]) + 1n);
-// A version change on first-parent history is immutable for this checkout, even if tags move.
-const base = git(
-  "log",
-  "--first-parent",
-  "-1",
-  "--format=%H",
-  "-G",
-  '"version"[[:space:]]*:',
-  "HEAD",
-  "--",
-  "packages/core/package.json",
-);
-assert.match(base, /^[0-9a-f]{40}$/, "Missing version history");
+// Walk manifest changes on main, including merges, and compare the JSON value.
+const manifest = "packages/core/package.json";
+const history = git("log", "--first-parent", "--format=%H", "HEAD", "--", manifest);
+let base;
+for (const commit of history.split("\n")) {
+  const [, parent] = git("rev-list", "--parents", "-1", commit).split(" ");
+  if (
+    !parent ||
+    !git("ls-tree", parent, "--", manifest) ||
+    JSON.parse(git("show", parent + ":" + manifest)).version !== versions[0]
+  ) {
+    base = commit;
+    break;
+  }
+}
+assert.ok(base, "Missing version history");
 const changes = git("log", "--first-parent", "--format=%H %s", base + "..HEAD");
 const paths = git("diff", "--name-only", base + "..HEAD")
   .split("\n")
