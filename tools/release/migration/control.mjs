@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mjs";
+import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconciliation.mjs";
 import { claimRelease } from "./ownership.mjs";
 import { deliverGithubAsset } from "./github-delivery.mjs";
 import { deliverNpmArchive } from "./npm-delivery.mjs";
@@ -33,6 +34,7 @@ assert.ok(
     "oss-reserve",
     "oss-once",
     "oss-confirm",
+    "oss-reconcile",
     "npm",
     "npm-plan",
     "npm-write",
@@ -109,7 +111,53 @@ try {
       await promoteGithub(grantsFor(ledger, id, phase, execution), id, plan, dir, repo);
       change((state) => ({ ...state, github: true }));
     } else if (phase === "oss-reserve") {
-      change((state) => reserveOss(state, id, execution));
+      change((state) => {
+        reserveOss(state, id, execution);
+        state.oss.approval = approvalBinding(Number(process.env.RECEIPT_PR), receipt);
+        return state;
+      });
+    } else if (phase === "oss-reconcile") {
+      const pr = Number(process.env.RECONCILIATION_PR);
+      assert.notEqual(pr, Number(process.env.RECEIPT_PR));
+      const getReview = () => authenticatedReceipt(repo, pr, reviewers, undefined, true);
+      const evidence = getReview();
+      const approval = approvalBinding(Number(process.env.RECEIPT_PR), receipt);
+      const validate = () => {
+        assert.deepEqual(getReview(), evidence);
+        assert.deepEqual(authenticatedReceipt(repo, approval.pr, reviewers), receipt);
+        assert.equal(api("git/ref/heads/main").object.sha, source);
+        assert.equal(api("actions/artifacts/" + artifactId).expired, false);
+        verifyApprovedBundle(dir, receipt, source, reviewers);
+        const execution = evidence.target.execution;
+        assert.match(execution, /^[1-9]\d*\/[1-9]\d*$/);
+        const [runId, attempt] = execution.split("/");
+        const stopped = api("actions/runs/" + runId + "/attempts/" + attempt);
+        assert.equal(stopped.repository.full_name, repo);
+        assert.equal(stopped.id, Number(runId));
+        assert.equal(stopped.run_attempt, Number(attempt));
+        assert.equal(stopped.path, ".github/workflows/deliver-prepared.yml");
+        assert.equal(stopped.event, "workflow_dispatch");
+        assert.equal(stopped.head_branch, "main");
+        assert.equal(stopped.head_sha, source);
+        assert.equal(stopped.status, "completed");
+        assert.ok(["failure", "cancelled", "timed_out"].includes(stopped.conclusion));
+      };
+      validate();
+      await reconcileOss({
+        ledger,
+        id,
+        plan,
+        dir,
+        approval,
+        read: readPublicObject,
+        validate,
+        review: {
+          pr,
+          target: evidence.target,
+          commit: evidence.reviewCommit,
+          reviewId: evidence.reviewId,
+        },
+      });
     } else if (phase === "oss-once" || phase === "oss-confirm") {
       requireOssExecution(ledger.read(), id, execution);
       if (phase === "oss-once") await deliverLegacyOss(dir, plan);

@@ -15,6 +15,7 @@ export function authenticatedReceipt(
   pr,
   allowedIds,
   api = (path) => JSON.parse(execFileSync("gh", ["api", path])),
+  reconciliation = false,
 ) {
   assert.match(repo, /^[\w.-]+\/[\w.-]+$/);
   assert.ok(Number.isSafeInteger(pr) && pr > 0);
@@ -40,11 +41,17 @@ export function authenticatedReceipt(
     (r) => r.state === "APPROVED" && r.commit_id === pull.head.sha,
   );
   assert.ok(review, "Missing independent approval of this receipt commit");
-  const file = api(base + "/contents/release-approval.json?ref=" + pull.head.sha);
+  const file = api(
+    base +
+      (reconciliation
+        ? "/contents/oss-reconciliation.json?ref="
+        : "/contents/release-approval.json?ref=") +
+      pull.head.sha,
+  );
   assert.equal(file.type, "file");
   const binding = JSON.parse(Buffer.from(file.content, "base64"));
   assert.equal(binding.repository, repo);
-  assert.equal(binding.decision, "approve");
+  assert.equal(binding.decision, reconciliation ? "reconcile-oss" : "approve");
   return {
     ...binding,
     reviewer: review.user.id,
