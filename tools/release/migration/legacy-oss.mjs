@@ -9,6 +9,8 @@ import {
 
 // The caller authenticates and verifies the complete bundle before reserving this delivery.
 export async function deliverLegacyOss(bundle, plan, dryRun = false) {
+  if (!dryRun && !process.env.FC_TRIGGER_URL?.trim())
+    throw new Error("Full delivery requires FC_TRIGGER_URL");
   const dir = join(bundle, "native");
   const plans = ossMirrorPlans({
     dir,
@@ -22,6 +24,7 @@ export async function deliverLegacyOss(bundle, plan, dryRun = false) {
     filePaths: ["CHANGELOG.md", "CHANGELOG.zh.md"].map((name) => join(bundle, name)),
   });
   const result = await mirrorReleaseAssetsToOss({ ...options, plans });
+  if (!dryRun && result.skipped) throw new Error("Required OSS delivery skipped");
   if (plan.mode === "stable" && !result.skipped) {
     await maintainReleaseManifest({
       ...options,

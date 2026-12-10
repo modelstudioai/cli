@@ -27,11 +27,12 @@ jobs:
     permissions: { contents: write, actions: read, pull-requests: read }
     steps:
       - name: Require selected entry and main
-        env: { DEST: "${{ inputs.destination }}" }
+        env: { DEST: "${{ inputs.destination }}", FC_TRIGGER_URL: "${{ vars.FC_TRIGGER_URL }}" }
         run: |
           test "$GITHUB_REF" = refs/heads/main
           test "$RELEASE_ENTRY" = prepared
           test "$DEST" != all || test "$ITEM" = all
+          if [ "$DEST" = all ]; then [[ "$FC_TRIGGER_URL" =~ [^[:space:]] ]]; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}" }
       - uses: actions/setup-node@v6

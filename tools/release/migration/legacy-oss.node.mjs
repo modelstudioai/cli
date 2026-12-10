@@ -12,6 +12,7 @@ for (const mode of ["stable", "channel"]) {
   for (const scenario of [
     "ok",
     "disabled",
+    "offline preflight",
     "dry-run",
     "lost prepare",
     "ambiguous tickets",
@@ -34,7 +35,9 @@ for (const mode of ["stable", "channel"]) {
       for (const file of ["CHANGELOG.md", "CHANGELOG.zh.md"])
         writeFileSync(join(bundle, file), file);
       const env = {
-        FC_TRIGGER_URL: scenario === "disabled" ? "" : "https://fc.invalid",
+        FC_TRIGGER_URL: ["disabled", "offline preflight"].includes(scenario)
+          ? ""
+          : "https://fc.invalid",
         FC_RELEASE_AUDIENCE: "lab",
         ACTIONS_ID_TOKEN_REQUEST_TOKEN: "fixture",
         ACTIONS_ID_TOKEN_REQUEST_URL: "https://oidc.invalid/token",
@@ -134,11 +137,17 @@ for (const mode of ["stable", "channel"]) {
           throw TypeError("fetch failed");
         return Response.json({ success: true });
       });
-      const run = () => deliverLegacyOss(bundle, { version, tag, mode }, scenario === "dry-run");
-      if (["ok", "older version", "disabled", "dry-run"].includes(scenario)) await run();
+      const run = () =>
+        deliverLegacyOss(
+          bundle,
+          { version, tag, mode },
+          ["dry-run", "offline preflight"].includes(scenario),
+        );
+      if (["ok", "older version", "offline preflight", "dry-run"].includes(scenario)) await run();
       else await assert.rejects(run);
       const counts = {
         disabled: 0,
+        "offline preflight": 0,
         "dry-run": 0,
         "lost prepare": 1,
         "ambiguous tickets": 1,
@@ -215,4 +224,36 @@ test("workflow gates npm on acknowledged one-shot OSS and keeps provider identit
   assert.equal(jobs["npm-write"].environment, "production");
   for (const job of ["oss-reserve", "oss-confirm", "npm-plan", "npm-confirm"])
     assert.equal(jobs[job].permissions["id-token"], undefined);
+});
+
+test("full dispatch rejects missing FC before checkout; isolated preflight is independent", async () => {
+  const { parse } = await import("yaml");
+  const { readFileSync } = await import("node:fs");
+  const { spawnSync } = await import("node:child_process");
+  const workflow = parse(
+    readFileSync(
+      new URL("../../../.github/workflows/deliver-prepared.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  const step = workflow.jobs.claim.steps[0];
+  assert.equal(step.env.FC_TRIGGER_URL, "${{ vars.FC_TRIGGER_URL }}");
+  for (const [dest, url, ok] of [
+    ["all", "", false],
+    ["all", "   ", false],
+    ["all", "https://fc.invalid", true],
+    ["npm", "", true],
+  ]) {
+    const result = spawnSync("bash", ["-e", "-c", step.run], {
+      env: {
+        ...process.env,
+        DEST: dest,
+        FC_TRIGGER_URL: url,
+        ITEM: "all",
+        GITHUB_REF: "refs/heads/main",
+        RELEASE_ENTRY: "prepared",
+      },
+    });
+    assert.equal(result.status === 0, ok);
+  }
 });
