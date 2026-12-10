@@ -1,0 +1,39 @@
+name: PR381 rehearsal transfer acceptance
+on:
+  pull_request:
+    types: [synchronize]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transfer:
+    if: github.event.pull_request.number == 381 && github.event.pull_request.head.repo.full_name == 'modelstudioai/cli'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SOURCE: ${{ github.run_id }}
+      CHECKOUT_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.CHECKOUT_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Bind acceptance fixture to actual same-PR source workflow run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE" > "$RUNNER_TEMP/actual.json"
+          jq -e --arg sha "$CHECKOUT_SHA" '.event == "pull_request" and .head_sha == $sha and .head_repository.full_name == "modelstudioai/cli" and .head_branch == "feat/release-automation-migration" and .path == ".github/workflows/pr381-transfer.yml" and any(.pull_requests[]; .number == 381)' "$RUNNER_TEMP/actual.json"
+          # Model main-only dispatch fields; artifact storage and download are real.
+          jq '.event="workflow_dispatch" | .head_branch="main" | .path=".github/workflows/release-start.yml" | .display_title="发布预演 · prepare · mcp"' "$RUNNER_TEMP/actual.json" > "$RUNNER_TEMP/rehearsal-run.json"
+          echo "$CHECKOUT_SHA" > "$RUNNER_TEMP/rehearsal-main"
+      - name: Generate channel plan
+        run: GITHUB_REF=refs/heads/main GITHUB_SHA="$CHECKOUT_SHA" PREVIEW_RUN="$SOURCE" CHANNEL=mcp node tools/release/rehearsal.mjs prepare
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-rehearsal-${{ env.SOURCE }}
+          path: ${{ runner.temp }}/release-rehearsal
+          if-no-files-found: error
+          retention-days: 7
