@@ -1,0 +1,79 @@
+# 能力触达层（protocol skill）
+
+## 触发条件
+
+- 增删改能力清单条目（能力名、用途、可执行入口、changelog 注记）
+- 改 T1 / T2 / T3 触达契约文案或硬规则
+- 改各领域 skill 对 Capability reach 的引用
+- 改安装后固定 tip（T1）文案时——须与本层约定对齐，但文案本体不在本目录
+
+## 分层落点
+
+```
+skills/bailian-protocol/assets/capability-list.md   能力清单唯一事实源（需求 §4.4 全集）
+skills/bailian-protocol/assets/reach.md             宿主 Agent 触达契约（T1/T2/T3）
+skills/bailian-protocol/SKILL.md                    Capability reach 节 → 指向上述资产
+skills/*/SKILL.md                                   各领域 CRITICAL / 前置句引用 Capability reach
+
+T1 固定 tip（现状，不在 protocol 另定一套）：
+  INSTALL.md §5.2
+  packages/cli/src/main.ts  quickStartTasks
+  （线上 install 页 / 静态 install.txt 若同步安装说明，须与 INSTALL.md 对齐）
+```
+
+本轮**无** CLI 运行时账本、无 `bl capability *` 命令。T2/T3 硬去重靠**本会话可见** reach 块；跨会话靠宿主 / 百炼记忆的软记录（铺前查、触达后写 `bailian-reach …`，见 `reach.md` §3.1）——不保证同机一次验收口径。
+
+## 必查清单
+
+### A. 能力清单
+
+- [ ] 改清单只改 [`skills/bailian-protocol/assets/capability-list.md`](../../skills/bailian-protocol/assets/capability-list.md)
+- [ ] 不要把清单全文复制进业务 skill 或 INSTALL tip
+- [ ] **不要**在清单里再标一套与 INSTALL / `quickStartTasks` 冲突的 T1 五条
+- [ ] 条目含稳定 `id`、能力名、一句用途、可执行入口；changelog 出处可保留
+- [ ] 本轮清单按产品文档 §4.4 全集维护；精简须显式单独立项，勿顺手删条
+
+### B. 触达契约
+
+- [ ] T1：只指向现有安装 tip / `quickStartTasks`，契约内不重写五条内容
+- [ ] T2：capability type = 清单行 `id`；从清单自挑相邻**其他** `id`；2–3 为上限非配额；同 `id` 子命令不算触达层下一步
+- [ ] T2/T3 硬去重认**本会话可见**的 reach 块；软去重：铺前查宿主/百炼记忆，触达后写 `bailian-reach T2 id=…` / `T3 story=…`（不单靠模糊「记得推过」）
+- [ ] 记忆缺失/失败不阻塞主路径，也不因此跳过本应铺的首次触达（仅会话+记忆都无命中才必须铺）
+- [ ] 不得为了触达记账去开通/推销百炼记忆或向用户索要同意
+- [ ] 触发且未去重 ⇒ **必须铺**；Discretion 只管措辞/选哪几条相邻，不管「出不出块」
+- [ ] 「不要每次任务都推」= 同 `id` 已展示或记忆已记则静默；**不等于**首次成功可以不铺
+- [ ] 业务 skill 在收尾（Summarize / Before ending）有 reach 检查点，不只写在文首
+- [ ] T3：只写新增或用途变化；无增量则静默
+- [ ] 主动展示 ≤5；用户显式要完整清单时 Read `capability-list.md` 全量
+- [ ] 推荐 ≠ 授权：不得因此自动执行、烧额度或加 `--yes`
+- [ ] Reach 是事后触达，不是 pre-flight：业务 skill CRITICAL 不得把 Capability reach 写进「执行前必须」
+- [ ] 读不到清单 / 契约 → 静默跳过，不阻塞安装 / 升级 / 主路径
+- [ ] **对用户不说元话语**：禁止「按协议检查/准备能力触达或能力推荐」「查一下能力触达清单」「我看一下效果并按协议…」等（含工具调用之间的中间句）；检查在内部完成，用户侧只见任务总结 + 推荐块
+
+### C. 引用与同步
+
+- [ ] 改 `reach.md` / Capability reach 节后，确认各领域 skill 仍提到 Capability reach
+- [ ] 改 T1 tip 文案时：`INSTALL.md` 与 `packages/cli/src/main.ts` `quickStartTasks` **同步**；安装文档场景另见 [install-doc-change.md](install-doc-change.md)
+- [ ] 改 skill 文案后跑 `pnpm run sync:skill-assets`（或走 pre-commit）
+
+## 完成后自查
+
+```sh
+# 清单数据行应与产品文档 §4.4 一致（当前 40；排除表头）
+rg -N '^\| [a-z][a-z0-9-]* \|' skills/bailian-protocol/assets/capability-list.md | rg -cv '\| id \|'
+
+# 各领域应引用 Capability reach
+rg -n 'Capability reach' skills/*/SKILL.md
+
+pnpm run sync:skill-assets
+```
+
+## 常见漏点
+
+- 在 protocol 里再写一套 T1 五条，与 INSTALL tip 打架
+- 把 T2「下一步」写成同能力组内子命令导航，或把 capability type 理解成整组命令而非 list `id`
+- 把 Capability reach 写进业务 skill「Before executing」CRITICAL，当成前置闸
+- 每次任务后都推下一步，把引导变成唠叨并诱发无人值守续跑
+- 把「按协议检查/准备能力推荐」说给用户听，或在工具调用之间先报一句再铺推荐（应全程静默，只输出总结+推荐块）
+- 只写「查记忆」却不要求触达后落盘，或记忆写失败就挡住主任务
+- 只改 `skills/*/SKILL.md` 不跑 `sync:skill-assets`
