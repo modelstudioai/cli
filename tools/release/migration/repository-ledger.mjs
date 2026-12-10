@@ -13,11 +13,19 @@ export function repositoryLedger(repository) {
       execFileSync("gh", args, { encoding: "utf8", input: body && JSON.stringify(body) }),
     );
   }
-  function snapshot() {
+  function snapshot(allowVirgin = false) {
     const refs = request("GET", "git/matching-refs/" + ref);
     const head = refs.find((r) => r.ref === "refs/" + ref);
-    assert.ok(head, "Protected release ledger is missing");
+    const markerRef = "tags/release-control/activated";
+    const markers = request("GET", "git/matching-refs/" + markerRef);
+    const marker = markers.find((r) => r.ref === "refs/" + markerRef);
     const root = process.env.RELEASE_LEDGER_ROOT;
+    if (allowVirgin && !marker && !head && !root) return { parent: null, state: null };
+    assert.ok(head, "Protected release ledger is missing");
+    assert.ok(
+      marker && marker.object.type === "commit" && marker.object.sha === root,
+      "Missing or inconsistent protected activation tag",
+    );
     assert.match(root ?? "", /^[0-9a-f]{40}$/, "Missing pinned initial ledger commit");
     if (head.object.sha === root) return { parent: root, state: null };
     const commit = request("GET", "git/commits/" + head.object.sha);
@@ -38,6 +46,7 @@ export function repositoryLedger(repository) {
   }
   return {
     read: () => snapshot().state,
+    readManual: () => snapshot(true).state,
     change(fn) {
       const { parent, state } = snapshot();
       const next = fn(state);
@@ -95,7 +104,8 @@ export function checkManualWindow(operation, env = process.env) {
   );
   assert.match(env.GITHUB_SHA ?? "", /^[a-f0-9]{40}$/);
   assert.equal(head.object.sha, env.GITHUB_SHA, "Dispatch SHA is stale");
-  requireFinished(repositoryLedger(env.GITHUB_REPOSITORY).read());
+  const ledger = repositoryLedger(env.GITHUB_REPOSITORY);
+  requireFinished(operation === "manual" ? ledger.readManual() : ledger.read());
 }
 
 export function begin(previous, id) {
@@ -114,6 +124,16 @@ export function begin(previous, id) {
 export function requireOwner(state, id) {
   assert.deepEqual(state?.id, id, "Missing or superseded release owner");
   return state;
+}
+// A newer workflow may continue only the recorded active admission. The
+// payload remains the immutable artefact from its original prepare attempt.
+export function requireRecovery(state, id, binding, compare) {
+  requireOwner(state, id);
+  assert.equal(state.done, false, "Generation already finished");
+  assert.deepEqual(state.approval, binding, "Original approved admission required");
+  const lineage = compare();
+  assert.equal(lineage.status, "ahead");
+  assert.equal(lineage.merge_base_commit.sha, id.source, "Prepared source is not an ancestor");
 }
 export function reserveOss(state, id, execution) {
   requireOwner(state, id);

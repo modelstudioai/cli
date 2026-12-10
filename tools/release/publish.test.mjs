@@ -163,7 +163,8 @@ test.each(["stable", "channel"])(
       `#!/usr/bin/env node
 const p=process.argv.at(-1),e=process.env;
 if(p.endsWith("heads/main")) console.log(JSON.stringify({object:{sha:e.MAIN}}));
-else if(p.includes("matching-refs")) console.log(JSON.stringify([{ref:"refs/heads/release-control/prepared-ledger",object:{sha:e.HEAD}}]));
+else if(p.includes("matching-refs/tags/release-control/activated"))console.log(JSON.stringify(e.VIRGIN?[]:[{ref:"refs/tags/release-control/activated",object:{type:"commit",sha:e.MARKER||e.RELEASE_LEDGER_ROOT}}]));
+else if(p.includes("matching-refs")) console.log(JSON.stringify(e.VIRGIN?[]:[{ref:"refs/heads/release-control/prepared-ledger",object:{sha:e.HEAD}}]));
 else if(p.includes("git/commits")) console.log(JSON.stringify({message:"prepared release state v1\\n"+e.RECORD}));
 else process.exit(1);`,
       { mode: 0o755 },
@@ -187,7 +188,7 @@ else process.exit(1);`,
         ...env,
         ...overrides,
       });
-    const result = run({});
+    const result = run({ VIRGIN: "1", RELEASE_LEDGER_ROOT: "" });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout.indexOf("CLAIM_VERSION")).toBeGreaterThan(-1);
     expect(result.stdout.indexOf("BINARY")).toBeGreaterThan(result.stdout.indexOf("CLAIM_VERSION"));

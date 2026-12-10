@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, chmodSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { requireRecovery } from "./repository-ledger.mjs";
 import { ALL_PACKAGES } from "../lib/packages.mjs";
 
 const workflow = (name) =>
@@ -23,7 +24,8 @@ test("real read-only admission against isolated GitHub responses", (t) => {
     `#!/usr/bin/env node
 const a=process.argv.slice(2),p=a.at(-1),e=process.env;
 if(e.FAIL_API)process.exit(1);
-if(p.includes("matching-refs"))console.log(JSON.stringify(e.MISSING?[]:[{ref:"refs/heads/release-control/prepared-ledger",object:{sha:e.HEAD}}]));
+if(p.includes("matching-refs/tags/release-control/activated"))console.log(JSON.stringify(e.VIRGIN?[]:[{ref:"refs/tags/release-control/activated",object:{type:"commit",sha:e.MARKER||e.RELEASE_LEDGER_ROOT}}]));
+else if(p.includes("matching-refs"))console.log(JSON.stringify(e.MISSING||e.VIRGIN?[]:[{ref:"refs/heads/release-control/prepared-ledger",object:{sha:e.HEAD}}]));
 else if(p.includes("git/commits"))console.log(JSON.stringify({message:"prepared release state v1\\n"+e.STATE}));
 else if(p.endsWith("heads/main"))console.log(JSON.stringify({object:{sha:e.MAIN}}));
 else process.exit(1);`,
@@ -51,6 +53,13 @@ else process.exit(1);`,
       { env: { ...base, ...extra } },
     ).status;
   assert.equal(run({}), 0);
+  assert.equal(run({ VIRGIN: "1", RELEASE_LEDGER_ROOT: "" }), 0);
+  assert.notEqual(
+    run({ VIRGIN: "1", RELEASE_LEDGER_ROOT: "", RELEASE_ENTRY: "maintenance" }, "maintenance"),
+    0,
+  );
+  assert.notEqual(run({ MARKER: "f".repeat(40) }), 0);
+  assert.notEqual(run({ MISSING: "1", MARKER: root, RELEASE_LEDGER_ROOT: "" }), 0);
   assert.equal(run({ RELEASE_ENTRY: "maintenance" }, "maintenance"), 0);
   for (const extra of [
     { HEAD: "3".repeat(40), STATE: "{}" },
@@ -140,3 +149,38 @@ test("destructive cleanup verifies quiet window before joining the common writer
     assert.match(script, /checkManualWindow\("manual"\);\s*claimRelease/);
   }
 });
+
+for (const mode of ["stable", "channel"])
+  test(mode + " recovery after main advances only for the original unfinished generation", () => {
+    const id = {
+      source: "a".repeat(40),
+      generation: 5,
+      mode,
+      version: mode === "stable" ? "2.1.0" : "0.0.0-beta-aaaaaaa-202612100000",
+    };
+    const binding = {
+      pr: 41,
+      commit: "b".repeat(40),
+      reviewId: 13,
+      artifactId: 8,
+      artifactDigest: "sha256:" + "c".repeat(64),
+      runId: 77,
+      attempt: 2,
+    };
+    const state = { id, done: false, approval: binding },
+      ahead = () => ({ status: "ahead", merge_base_commit: { sha: id.source } });
+    requireRecovery(state, id, binding, ahead);
+    for (const changed of [
+      null,
+      { ...state, done: true },
+      { ...state, id: { ...id, generation: 6 } },
+      { ...state, approval: { ...binding, attempt: 1 } },
+      { ...state, approval: { ...binding, commit: "d".repeat(40) } },
+    ])
+      assert.throws(() => requireRecovery(changed, id, binding, ahead));
+    for (const lineage of [
+      { status: "diverged", merge_base_commit: { sha: id.source } },
+      { status: "ahead", merge_base_commit: { sha: "d".repeat(40) } },
+    ])
+      assert.throws(() => requireRecovery(state, id, binding, () => lineage));
+  });

@@ -13,6 +13,7 @@ import { promoteGithub, promoteNpm } from "./promotion.mjs";
 import { deliverLegacyOss } from "./legacy-oss.mjs";
 import {
   repositoryLedger,
+  requireRecovery,
   begin,
   requireOwner,
   reserveOss,
@@ -67,8 +68,7 @@ assert.equal(art.expired, false);
 assert.equal(art.workflow_run.id, runId);
 assert.equal(art.digest, artifactDigest);
 assert.equal(art.name, "prepared-" + runId + "-" + attempt);
-assert.equal(api("git/ref/heads/main").object.sha, source, "Source is stale");
-assert.equal(process.env.GITHUB_SHA, source, "Dispatch must run at the prepared source");
+
 const dir = mkdtempSync(join(tmpdir(), "release-control-"));
 try {
   gh("run", "download", String(runId), "--repo", repo, "--name", art.name, "--dir", dir);
@@ -90,11 +90,33 @@ try {
     distTag: plan.distTag,
   };
   const ledger = repositoryLedger(repo);
-  if (phase === "claim") {
-    const reserve = () =>
-      destination === "all"
-        ? ledger.change((state) => begin(state, id), source)
-        : requireOwner(ledger.read(), id);
+  const binding = { ...approvalBinding(Number(process.env.RECEIPT_PR), receipt), runId, attempt };
+  const currentTip = () => {
+    const tip = api("git/ref/heads/main").object.sha;
+    assert.match(tip, /^[a-f0-9]{40}$/);
+    assert.equal(process.env.GITHUB_SHA, tip, "Redispatch using current main workflow code");
+    return tip;
+  };
+  const tip = currentTip();
+  function checkRecovery() {
+    requireRecovery(ledger.read(), id, binding, () => api("compare/" + source + "..." + tip));
+  }
+  if (tip !== source) checkRecovery();
+  if (phase === "claim" && tip === source) {
+    const reserve = () => {
+      assert.equal(currentTip(), source, "Fresh admission requires current main");
+      if (destination !== "all") {
+        const state = requireOwner(ledger.read(), id);
+        assert.deepEqual(state.approval, binding);
+        return;
+      }
+      ledger.change((previous) => {
+        const state = begin(previous, id);
+        if (state === previous) assert.deepEqual(state.approval, binding);
+        else state.approval = binding;
+        return state;
+      }, source);
+    };
     claimRelease("origin", { version: plan.version, source, owner: "prepared", digest }, reserve);
   } else {
     const tag = api("git/ref/tags/release-ownership/" + plan.version).object;
@@ -107,16 +129,19 @@ try {
       owner: "prepared",
       digest,
     });
-    requireOwner(ledger.read(), id);
+    assert.deepEqual(requireOwner(ledger.read(), id).approval, binding);
     const execution = process.env.GITHUB_RUN_ID + "/" + process.env.GITHUB_RUN_ATTEMPT;
     assert.match(execution, /^[1-9]\d*\/[1-9]\d*$/);
     const change = (fn) => ledger.change((state) => fn(requireOwner(state, id)), source);
-    if (phase === "github-pointer") {
+    if (phase === "claim") {
+      // Recovery already verified the existing ownership tag; no create or push.
+    } else if (phase === "github-pointer") {
       await promoteGithub(grantsFor(ledger, id, phase, execution), id, plan, dir, repo);
       change((state) => ({ ...state, github: true }));
     } else if (phase === "oss-reserve") {
       change((state) => {
         reserveOss(state, id, execution);
+        state.oss.workflowSha = tip;
         state.oss.approval = approvalBinding(Number(process.env.RECEIPT_PR), receipt);
         return state;
       });
@@ -129,7 +154,8 @@ try {
       const validate = () => {
         assert.deepEqual(getReview(), evidence);
         assert.deepEqual(authenticatedReceipt(repo, approval.pr, reviewers), receipt);
-        assert.equal(api("git/ref/heads/main").object.sha, source);
+        assert.equal(currentTip(), tip);
+        if (tip !== source) checkRecovery();
         assert.equal(api("actions/artifacts/" + artifactId).expired, false);
         verifyApprovedBundle(dir, receipt, source, reviewers);
         const execution = evidence.target.execution;
@@ -142,7 +168,7 @@ try {
         assert.equal(stopped.path, ".github/workflows/deliver-prepared.yml");
         assert.equal(stopped.event, "workflow_dispatch");
         assert.equal(stopped.head_branch, "main");
-        assert.equal(stopped.head_sha, source);
+        assert.equal(stopped.head_sha, requireOwner(ledger.read(), id).oss.workflowSha);
         assert.equal(stopped.status, "completed");
         assert.ok(["failure", "cancelled", "timed_out"].includes(stopped.conclusion));
       };
