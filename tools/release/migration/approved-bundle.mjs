@@ -70,10 +70,7 @@ export function verifyApprovedBundle(dir, receipt, source, allowedIds, now = Dat
     "native",
     "npm",
   ]);
-  for (const [sub, expected] of [
-    ["native", native],
-    ["npm", npm],
-  ]) {
+  for (const [sub, expected] of Object.entries({ native, npm })) {
     assert.ok(lstatSync(join(dir, sub)).isDirectory());
     assert.deepEqual(readdirSync(join(dir, sub)).sort(), [...expected].sort());
   }
