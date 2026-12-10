@@ -225,10 +225,10 @@ export function recordNpmInstall(options = {}) {
  * First-install reach: let the freshly installed CLI render and record it itself.
  *
  * It goes through the hidden entry (no middleware, no telemetry, no credentials) and
- * inherits the install session's stdio so a real terminal sees it in place. If npm hides
- * lifecycle-script output by default, this attempt is simply not re-delivered later — an
- * agreed product decision, not a gap. The CLI's exclusive-creation ledger keeps reinstalls
- * and channel switches from repeating it.
+ * inherits the install session's stdio so a real terminal sees it in place. When the
+ * install-time surface cannot deliver (npm hides lifecycle-script output; no agent
+ * attribution), the CLI parks T1 as pending and the first successful real command
+ * delivers it. The exclusive-creation ledger keeps reinstalls from repeating a delivered T1.
  */
 function launchCapabilityReach() {
   try {
