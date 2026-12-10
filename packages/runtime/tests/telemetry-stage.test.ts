@@ -164,16 +164,15 @@ test.each([false, true])(
     const isolated = enterIsolatedHome();
     const transport = vi.spyOn(httpTransport, "fetch");
     try {
-      await makeAuthStore({ flags: {}, file: {}, env: {} }).login({
-        access_token: "fixture-console-token",
-        accountUid,
-      });
       if (temporary) {
-        transport
-          .mockResolvedValueOnce(
-            Response.json({ data: { success: false, errorCode: "NotLogined" } }),
-          )
-          .mockResolvedValueOnce(Response.json({ cliAccessToken: "fixture-temporary-token" }));
+        transport.mockResolvedValueOnce(
+          Response.json({ cliAccessToken: "fixture-temporary-token" }),
+        );
+      } else {
+        await makeAuthStore({ flags: {}, file: {}, env: {} }).login({
+          access_token: "fixture-console-token",
+          accountUid,
+        });
       }
       transport.mockResolvedValueOnce(Response.json({ data: { success: true } }));
       const sources: ResolutionSources = {
@@ -192,7 +191,7 @@ test.each([false, true])(
       });
       await telemetryStage(ctx, () =>
         authStage(ctx, async () => {
-          await ctx.client.withConsoleSwitchAgent(123).console("fixture.console", {});
+          await ctx.client.console("fixture.console", {});
         }),
       );
       const tracking = trackerMocks.trackCommandExecution.mock.calls[0]?.[0] as Parameters<
@@ -202,12 +201,12 @@ test.each([false, true])(
       expect(await tracking.resolveAccountUid!(site, true)).toBe(
         temporary ? undefined : accountUid,
       );
-      expect(transport).toHaveBeenCalledTimes(temporary ? 3 : 1);
+      expect(transport).toHaveBeenCalledTimes(temporary ? 2 : 1);
       const sent = new Headers(transport.mock.calls.at(-1)?.[1]?.headers);
       expect(sent.get("authorization")).toBe(
         temporary ? "Bearer fixture-temporary-token" : "Bearer fixture-console-token",
       );
-      expect(readConfigFile().access_token).toBe("fixture-console-token");
+      expect(readConfigFile().access_token).toBe(temporary ? undefined : "fixture-console-token");
     } finally {
       transport.mockRestore();
       isolated.restore();

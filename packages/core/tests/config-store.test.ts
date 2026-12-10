@@ -1,3 +1,4 @@
+import { consoleTokenSignerBinding } from "../src/config/telemetry-account.ts";
 import { httpTransport } from "../src/client/transport.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -397,6 +398,10 @@ test.each([
     await writeConfigFile(
       {
         access_token: "old-token",
+        _console_token_signer: consoleTokenSignerBinding("old-token", {
+          accessKeyId: "mock-ak",
+          accessKeySecret: "mock-secret",
+        }),
         access_key_id: "mock-ak",
         access_key_secret: "mock-secret",
         console_region: "ap-southeast-1",
@@ -455,7 +460,9 @@ test.each([
         await expect(client.console("test.api", {})).resolves.toMatchObject({
           data: { value: "ok" },
         });
-        expect(readConfigFile("token-plan").access_token).toBe("new-token");
+        expect(readConfigFile("token-plan").access_token).toBe(
+          switchAgent === undefined ? "new-token" : "old-token",
+        );
         await client.console("test.api", {});
         expect(authorizations).toEqual([
           "Bearer old-token",

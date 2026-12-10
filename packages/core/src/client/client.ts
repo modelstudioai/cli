@@ -1,3 +1,6 @@
+import type { ResolutionSources } from "../config/loader.ts";
+import { normalizeAccountUid } from "../config/telemetry-account.ts";
+import { resolveOpenApiAccountUid } from "../telemetry/account.ts";
 import { httpTransport } from "./transport.ts";
 import type { Identity, Settings } from "../config/schema.ts";
 import {
@@ -49,6 +52,8 @@ export interface ClientDeps {
    * through a copy is never invisible to the outer telemetry stage.
    */
   requestSignals?: RequestSignals;
+  openApiAccountSources?: ResolutionSources;
+  consoleAccountSources?: ResolutionSources;
   apiCred?: ApiKeyCredential;
   consoleCred?: ConsoleCredential;
   /** Lazily resolve AK/SK only when the Console token is missing or expired. */
@@ -104,6 +109,7 @@ export interface OpenApiResponse {
 export class Client {
   private consoleSession: ConsoleSession;
   private readonly requestSignals: RequestSignals;
+  private openApiAccount?: { credential: OpenApiCredential; uid: Promise<string | undefined> };
 
   constructor(private readonly deps: ClientDeps) {
     // Callers that do not track attribution (installer, embedded SDK adapters,
@@ -393,8 +399,16 @@ export class Client {
     return client;
   }
 
-  console<T>(api: string, data: Record<string, unknown>): Promise<T> {
-    return this.consoleSession.request<T>(api, data);
+  console<T>(
+    api: string,
+    data: Record<string, unknown>,
+    beforeSend?: () => Promise<void>,
+  ): Promise<T> {
+    return this.consoleSession.request<T>(api, data, beforeSend);
+  }
+
+  accountUid(plane: "console" | "openapi"): string | undefined {
+    return this.requestSignals.accountUid?.(plane);
   }
 
   matchesConsoleIdentity(identity: ConsoleIdentity): boolean {
@@ -426,6 +440,7 @@ export class Client {
         "changed-openapi-identity",
         "The OpenAPI endpoint changed before signing. / 签名前 OpenAPI 端点已变更。",
       );
+    const uid = await this.identifyOpenApiSigner(cred);
     const bodyStr = opts.body === undefined ? "" : JSON.stringify(opts.body);
     const queryString = opts.queryParams ? buildAcsCanonicalQuery(opts.queryParams) : "";
     const endpoint = `https://${host}${opts.path}${queryString ? `?${queryString}` : ""}`;
@@ -480,6 +495,56 @@ export class Client {
       );
     }
 
+    if (this.deps.openApiAccountSources) this.requestSignals.recordAccountUid?.("openapi", uid);
     return data;
+  }
+
+  private identifyOpenApiSigner(
+    credential: OpenApiCredential,
+  ): Promise<string | undefined> | undefined {
+    const { identity, settings, openApiAccountSources } = this.deps;
+    if (
+      !settings.telemetry ||
+      settings.dryRun ||
+      !openApiAccountSources ||
+      settings.preControlPlane
+    )
+      return undefined;
+    const signer = this.openApiAccount?.credential;
+    if (
+      signer &&
+      signer.source === credential.source &&
+      signer.method === credential.method &&
+      signer.sessionRef === credential.sessionRef &&
+      signer.configurationFingerprint === credential.configurationFingerprint &&
+      signer.accessKeyId === credential.accessKeyId &&
+      signer.accessKeySecret === credential.accessKeySecret &&
+      signer.securityToken === credential.securityToken
+    )
+      return this.openApiAccount?.uid;
+    const uid = resolveOpenApiAccountUid(openApiAccountSources, credential, async () => {
+      const verifier = new Client({
+        identity,
+        settings: { ...settings, timeout: Math.min(settings.timeout, 1) },
+        baseUrl: this.deps.baseUrl,
+        openApiCred: credential,
+      });
+      const response = await verifier.openApiQueryJson<OpenApiResponse & { AccountId?: unknown }>({
+        host:
+          (credential.method === "aliyun-oauth"
+            ? openApiAccountSources.file.aliyun_oauth?.console_site
+            : settings.consoleSite) === "international"
+            ? "sts.ap-southeast-1.aliyuncs.com"
+            : "sts.cn-beijing.aliyuncs.com",
+        path: "/",
+        action: "GetCallerIdentity",
+        version: "2015-04-01",
+        method: "POST",
+        queryParams: {},
+      });
+      return normalizeAccountUid(response.AccountId);
+    }).catch(() => undefined);
+    this.openApiAccount = { credential, uid };
+    return uid;
   }
 }

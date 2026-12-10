@@ -69,6 +69,8 @@ export interface CliOptions {
   quickStartTasks?: readonly string[];
   /** Command Packs accepted by this product. Omit when the product supports none. */
   commandPacks?: CommandPackPolicy;
+  /** First-party inference commands allowed to provision a missing ordinary model key. */
+  modelKeyProvisioning?: ReadonlySet<AnyCommand>;
   /** Resolve pre-release routing once per invocation; omitted by hosts without a control-plane switch. */
   preControlPlane?: () => PreControlPlane | undefined;
 }
@@ -416,6 +418,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             output: reporter.output,
             path: res.path,
             command: res.command,
+            provisionModelKey: opts.modelKeyProvisioning?.has(res.command),
             flags: ownFlags,
             confirmed: parsedFlags.yes === true,
             localize,

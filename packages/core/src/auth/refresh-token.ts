@@ -1,5 +1,5 @@
 import type { HttpDeps } from "../client/http.ts";
-import type { Identity, Settings } from "../config/schema.ts";
+import type { ConfigFile, Identity, Settings } from "../config/schema.ts";
 import { validatePreConsoleScope } from "../config/control-plane.ts";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
@@ -12,7 +12,15 @@ import { readConfigFile, mutateConfigFile } from "../config/loader.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { Client } from "../client/client.ts";
 import type { OpenApiCredential } from "./types.ts";
-import { normalizeAccountUid } from "../config/telemetry-account.ts";
+import {
+  bindVerifiedConsoleAccount,
+  consoleTokenSignerBinding,
+  normalizeAccountUid,
+  openApiAccountBinding,
+  sameConsoleScope,
+  telemetryAccountBinding,
+  telemetryConsoleScope,
+} from "../config/telemetry-account.ts";
 
 const API_VERSION = "2026-02-10";
 const API_ACTION = "GenerateCLIAccessToken";
@@ -105,6 +113,17 @@ export async function validateConsoleAccessToken(
   if (result?.success === false || account?.loginStatus !== "ALIYUN_LOGINED") return undefined;
   const uid = normalizeAccountUid(account.aliyun?.uid);
   return uid && (normalizeAccountUid(account.aliyun?.parentUid) ?? uid);
+}
+
+/** Best-effort account lookup must not turn a working business credential into an auth failure. */
+export async function identifyConsoleAccount(
+  target: ConsoleGatewayTarget,
+  settings: Pick<Settings, "timeout" | "preControlPlane">,
+): Promise<string | undefined> {
+  return validateConsoleAccessToken(target, {
+    ...settings,
+    timeout: Math.min(settings.timeout, 1),
+  }).catch(() => undefined);
 }
 
 export type GenerateCLIAccessTokenOptions = {
@@ -242,6 +261,12 @@ export async function persistConsoleAccessToken(
   configName?: string,
   path = getConfigPath(),
   expected?: { token?: string; accessKeyId?: string; accessKeySecret?: string },
+  verified?: {
+    file: ConfigFile;
+    signer: OpenApiCredential;
+    scope: ConsoleGatewayTarget;
+    uid?: string;
+  },
 ): Promise<void> {
   await mutateConfigFile(
     (current) => {
@@ -253,9 +278,60 @@ export async function persistConsoleAccessToken(
             current.access_key_secret !== expected.accessKeySecret))
       )
         return undefined;
-      return { ...current, access_token: token };
+      if (!verified) return { ...current, access_token: token };
+      const { file, signer, scope, uid } = verified;
+      const binding = openApiAccountBinding(file, signer);
+      if (
+        !binding ||
+        binding !== openApiAccountBinding(current, signer) ||
+        current.aliyun_oauth?.console_enabled ||
+        !sameConsoleScope(telemetryConsoleScope(current), telemetryConsoleScope(file)) ||
+        !sameConsoleScope(telemetryConsoleScope(current), scope)
+      )
+        return undefined;
+      return bindVerifiedConsoleAccount(
+        {
+          ...current,
+          access_token: token,
+          _console_token_signer: consoleTokenSignerBinding(token, signer),
+        },
+        uid,
+        scope,
+        current._telemetry_account?.uid === uid &&
+          current._telemetry_account?.modelKeyVerified === true,
+      );
     },
     configName,
     { path },
+  );
+}
+
+/** The refreshed secure OAuth entry and its verified account must still belong to the same Profile. */
+export async function persistOAuthConsoleAccount(
+  credential: ConsoleGatewayTarget & { sessionRef?: string },
+  uid: string,
+  original: ConfigFile,
+  configName: string | undefined,
+  path: string,
+): Promise<void> {
+  await mutateConfigFile(
+    (current) => {
+      if (
+        !current.aliyun_oauth?.console_enabled ||
+        credential.sessionRef !== current.aliyun_oauth.session_ref ||
+        telemetryAccountBinding(original) !== telemetryAccountBinding(current) ||
+        !sameConsoleScope(telemetryConsoleScope(current), credential)
+      )
+        return undefined;
+      return bindVerifiedConsoleAccount(
+        { ...current },
+        uid,
+        credential,
+        current._telemetry_account?.uid === uid &&
+          current._telemetry_account?.modelKeyVerified === true,
+      );
+    },
+    configName,
+    { path, lockTimeoutMs: 100 },
   );
 }

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { OpenApiCredential } from "../auth/types.ts";
 import type { ConsoleGatewayTarget } from "../console/gateway.ts";
 import type { ConfigFile } from "./schema.ts";
 
@@ -6,6 +7,7 @@ export interface TelemetryAccount {
   binding: string;
   uid?: string;
   retryAfter?: number;
+  modelKeyVerified?: boolean;
 }
 
 export function normalizeAccountUid(value: unknown): string | undefined {
@@ -54,10 +56,93 @@ export function parseTelemetryAccount(
   file: ConfigFile,
 ): TelemetryAccount | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { binding, uid, retryAfter } = value as Partial<TelemetryAccount>;
+  const { binding, uid, retryAfter, modelKeyVerified } = value as Partial<TelemetryAccount>;
   if (!binding || binding !== telemetryAccountBinding(file)) return undefined;
   const accountUid = normalizeAccountUid(uid);
-  if (accountUid) return { binding, uid: accountUid };
-  if (Number.isSafeInteger(retryAfter)) return { binding, retryAfter };
+  const key = modelKeyVerified === true ? { modelKeyVerified } : {};
+  if (accountUid) return { binding, uid: accountUid, ...key };
+  if (Number.isSafeInteger(retryAfter)) return { binding, retryAfter, ...key };
+  if (modelKeyVerified === true) return { binding, ...key };
   return undefined;
+}
+
+/** Compare the actual signer with the selected Profile without retaining credential material. */
+export function openApiAccountBinding(
+  file: ConfigFile,
+  credential: OpenApiCredential,
+): string | undefined {
+  if (credential.source !== "config") return undefined;
+  if (credential.method === "aliyun-oauth") {
+    const profile = file.aliyun_oauth;
+    if (!profile?.openapi_enabled || profile.session_ref !== credential.sessionRef)
+      return undefined;
+    return hashBinding([
+      profile.session_ref,
+      profile.client_id,
+      profile.scope,
+      profile.authorization_url,
+      profile.oauth_base_url,
+      profile.modelstudio_host,
+      profile.bailiancontrol_host,
+      profile.console_gateway,
+      profile.console_region,
+      profile.console_site,
+    ]);
+  }
+  if (
+    file.access_key_id?.trim() !== credential.accessKeyId ||
+    file.access_key_secret?.trim() !== credential.accessKeySecret ||
+    (file.security_token?.trim() || undefined) !== credential.securityToken
+  )
+    return undefined;
+  return hashBinding([
+    credential.accessKeyId,
+    credential.accessKeySecret,
+    credential.securityToken,
+  ]);
+}
+
+/** Proof that a refresh uses the same signing principal as the stored Console token. */
+export function consoleTokenSignerBinding(
+  token: string,
+  credential: Pick<OpenApiCredential, "accessKeyId" | "accessKeySecret" | "securityToken">,
+): string {
+  return hashBinding([
+    token,
+    credential.accessKeyId.trim(),
+    credential.accessKeySecret.trim(),
+    credential.securityToken?.trim() || undefined,
+  ]);
+}
+
+function hashBinding(values: unknown[]): string {
+  return createHash("sha256").update(JSON.stringify(values)).digest("hex");
+}
+
+export function sameConsoleScope(
+  left: Pick<ConsoleGatewayTarget, "region" | "site" | "switchAgent">,
+  right: Pick<ConsoleGatewayTarget, "region" | "site" | "switchAgent">,
+): boolean {
+  return (
+    left.region === right.region &&
+    left.site === right.site &&
+    left.switchAgent === right.switchAgent
+  );
+}
+
+export function bindVerifiedConsoleAccount(
+  file: ConfigFile,
+  accountUid?: string,
+  scope?: Pick<ConsoleGatewayTarget, "region" | "site" | "switchAgent">,
+  modelKeyVerified = false,
+): ConfigFile {
+  const uid =
+    file.telemetry !== false && (!scope || sameConsoleScope(telemetryConsoleScope(file), scope))
+      ? normalizeAccountUid(accountUid)
+      : undefined;
+  const binding = (uid || modelKeyVerified) && telemetryAccountBinding(file);
+  if (binding)
+    file._telemetry_account = { binding, uid, ...(modelKeyVerified ? { modelKeyVerified } : {}) };
+  else delete file._telemetry_account;
+  return file;
 }

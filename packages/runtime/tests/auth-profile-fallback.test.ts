@@ -2,7 +2,7 @@ import { createOutputReporter } from "../src/output/reporter.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   Client,
   buildSettings,
@@ -10,6 +10,8 @@ import {
   defineCommand,
   makeAuthStore,
   makeConfigStore,
+  httpTransport,
+  readConfigFile,
   resolveModelBaseUrl,
   writeConfigFile,
   type AnyCommand,
@@ -23,6 +25,7 @@ const tempDirs: string[] = [];
 const originalConfigDir = process.env.BAILIAN_CONFIG_DIR;
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const tempDir of tempDirs.splice(0)) {
     rmSync(tempDir, { recursive: true, force: true });
   }
@@ -507,4 +510,117 @@ test("authStage fallback 后鉴权失败或 dry-run 时仍提供降级反馈", a
   const dryRun = await captureStderr(() => runAuth(dryRunContext));
   expect(dryRun.error).toBeUndefined();
   expect(dryRun.output).toContain('command "text chat"');
+});
+
+test("missing ordinary key is created through Zelda once for concurrent model calls", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+  const create = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+    const request = new URL(input instanceof Request ? input.url : input);
+    if (request.searchParams.get("api")?.endsWith(".loginInfo")) {
+      return Response.json({ data: { success: true } });
+    }
+    expect(request.searchParams.get("api")).toBe(
+      "zeldaEasy.bailian-dash-workspace.api-key.createApiKey4AgentV4",
+    );
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer saved-console-token");
+    return Response.json({
+      data: {
+        success: true,
+        DataV2: {
+          data: {
+            success: true,
+            data: { key: "sk-fixture-model-key" },
+          },
+        },
+      },
+    });
+  });
+  const first = makeContext(["text", "chat"]);
+  first.provisionModelKey = true;
+  const second = makeContext(["text", "chat"]);
+  second.provisionModelKey = true;
+  await Promise.all([runAuth(first), runAuth(second)]);
+  expect(
+    create.mock.calls.filter(([input]) =>
+      (input instanceof Request ? input.url : input.toString()).includes("createApiKey4AgentV4"),
+    ),
+  ).toHaveLength(1);
+  expect(first.client.exportApiCredential()?.token).toBe("sk-fixture-model-key");
+  expect(second.client.exportApiCredential()?.token).toBe("sk-fixture-model-key");
+  expect(first.client.baseUrlIsDefault).toBe(true);
+  expect(
+    first.client.withDefaultBaseUrl(() => "https://fixture.cn-beijing.maas.aliyuncs.com").baseUrl,
+  ).toBe("https://fixture.cn-beijing.maas.aliyuncs.com");
+  expect(readConfigFile("company-plan")).toMatchObject({
+    api_key: "sk-fixture-model-key",
+    access_token: "saved-console-token",
+    _model_key_origin: { origin: "https://dashscope.aliyuncs.com" },
+  });
+});
+
+test("a command with its own endpoint cannot implicitly provision a model key", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+  const create = vi.spyOn(httpTransport, "fetch");
+  await expect(runAuth(makeContext(["mcp", "call"]))).rejects.toThrow("No API key found");
+  expect(create).not.toHaveBeenCalled();
+});
+
+test("an uncertain Zelda key creation is not repeated on the next invocation", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+  const create = vi
+    .spyOn(httpTransport, "fetch")
+    .mockRejectedValue(new TypeError("connection lost"));
+  const invoke = () => {
+    const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+    ctx.provisionModelKey = true;
+    return runAuth(ctx);
+  };
+  await expect(invoke()).rejects.toThrow("connection lost");
+  await expect(invoke()).rejects.toThrow("API key creation has an unknown result");
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(readConfigFile("company-plan").api_key).toBeUndefined();
+});
+
+test("an explicit workspace does not create a key in the default Console workspace", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+  const create = vi.spyOn(httpTransport, "fetch");
+  const ctx = makeContext(["text", "chat"]);
+  ctx.provisionModelKey = true;
+  ctx.flags.workspaceId = "fixture-workspace";
+  await expect(runAuth(ctx)).rejects.toThrow("No API key found");
+  expect(create).not.toHaveBeenCalled();
+});
+
+test("an explicit Zelda rejection permits a later retry", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+  const create = vi
+    .spyOn(httpTransport, "fetch")
+    .mockResolvedValueOnce(new Response("rate limited", { status: 429 }))
+    .mockResolvedValueOnce(
+      Response.json({
+        data: {
+          success: true,
+          DataV2: {
+            data: {
+              success: true,
+              data: { key: "sk-fixture-retry" },
+            },
+          },
+        },
+      }),
+    );
+  const invoke = () => {
+    const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+    ctx.provisionModelKey = true;
+    return runAuth(ctx);
+  };
+  await expect(invoke()).rejects.toThrow("HTTP 429");
+  await invoke();
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(readConfigFile("company-plan").api_key).toBe("sk-fixture-retry");
 });

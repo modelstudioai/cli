@@ -96,9 +96,9 @@ export default defineCommand({
       type: "switch",
       description: {
         "en-US":
-          "Compatible: sign in via console browser callback (China by default; use --console-site international for the international site). Outside pre-release, creates an ordinary API key if needed; subscription plans require --api-key",
+          "Compatible: sign in via console browser callback (China by default; use --console-site international for the international site). Outside pre-release, the first model command can create an ordinary API key; subscription plans require --api-key",
         "zh-CN":
-          "兼容：通过控制台浏览器回调登录（默认中国站；国际站使用 --console-site international）。非预发环境下按需创建普通 API Key；订阅计划必须使用 --api-key 登录",
+          "兼容：通过控制台浏览器回调登录（默认中国站；国际站使用 --console-site international）。非预发环境下首次调用模型时可创建普通 API Key；订阅计划必须使用 --api-key 登录",
       },
     },
     noBrowser: {
@@ -195,9 +195,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Model API Key: OAuth does not create or replace it. Reuse an existing key; use --api-key only when you need to set one. Token Plan subscription keys are for calling models, not for seat/member management.",
+        "Model API Key: the first model command can create an ordinary key when the Profile lacks one. Use --api-key to import an existing key. Token Plan subscription keys are for calling models, not for seat/member management.",
       "zh-CN":
-        "模型 API Key：OAuth 不会创建或替代它。已有 Key 直接复用；需要配置时再用 --api-key。Token Plan 订阅 Key 只用于调模型，不用于席位/成员管理。",
+        "模型 API Key：Profile 缺少 Key 时，首次调用模型可创建普通 Key。可用 --api-key 导入已有 Key。Token Plan 订阅 Key 只用于调模型，不用于席位/成员管理。",
     },
     {
       "en-US":
@@ -569,7 +569,7 @@ export default defineCommand({
         accessKeySecret: flags.accessKeySecret!,
       });
       const accessToken = resp.cliAccessToken;
-      await validateConsoleAccessToken(
+      const accountUid = await validateConsoleAccessToken(
         { ...target, ...(gateway ? { gateway } : {}), token: accessToken },
         effectiveSettings,
         { debug: deps.debug },
@@ -580,6 +580,8 @@ export default defineCommand({
         access_token: accessToken,
         console_region: target.region,
         console_site: target.site,
+        accountUid: effectiveSettings.telemetry ? accountUid : undefined,
+        accountScope: target,
       });
       finish(
         "openapi",

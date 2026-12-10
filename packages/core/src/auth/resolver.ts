@@ -66,7 +66,9 @@ export function resolveModelBaseUrlState(
 ): { baseUrl: string; baseUrlIsDefault: boolean } {
   const configuredBaseUrl =
     sources.flags.baseUrl || sources.env.DASHSCOPE_BASE_URL || sources.file.base_url;
-  const baseUrl = normalizeModelBaseUrl(configuredBaseUrl || fallback);
+  const explicitKey = sources.flags.apiKey || sources.env.DASHSCOPE_API_KEY?.trim();
+  const provisionedOrigin = explicitKey ? undefined : sources.file._model_key_origin?.origin;
+  const baseUrl = normalizeModelBaseUrl(configuredBaseUrl || provisionedOrigin || fallback);
   return {
     baseUrl: sources.preControlPlane ? rewriteUrlForPre(baseUrl) : baseUrl,
     baseUrlIsDefault: !configuredBaseUrl,

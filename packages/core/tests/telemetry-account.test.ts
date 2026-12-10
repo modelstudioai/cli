@@ -3,7 +3,7 @@ import { makeAuthStore } from "../src/auth/store.ts";
 import { httpTransport } from "../src/client/transport.ts";
 import { readConfigFile, writeConfigFile, type ResolutionSources } from "../src/config/loader.ts";
 import { makeConfigStore } from "../src/config/store.ts";
-import { resolveTelemetryAccountUid } from "../src/telemetry/account.ts";
+import { resolveOpenApiAccountUid, resolveTelemetryAccountUid } from "../src/telemetry/account.ts";
 import { enterIsolatedHome, type IsolatedHomeHandle } from "./helpers/isolation.ts";
 
 const accountUid = "193456789012345678";
@@ -115,4 +115,60 @@ test("sign-out clears the legacy default-profile token before a command can back
   expect(readConfigFile().access_token).toBeUndefined();
   expect(await resolveTelemetryAccountUid(sources(), lookup)).toBeUndefined();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("an independently imported model key does not inherit the Console account", async () => {
+  const store = makeAuthStore(sources("work"));
+  await store.login({ api_key: "sk-independent" });
+  await store.login({ access_token: "session", accountUid });
+  expect(await resolveTelemetryAccountUid(sources("work"), lookup)).toBe(accountUid);
+  expect(
+    await resolveTelemetryAccountUid(sources("work"), {
+      ...lookup,
+      requireVerifiedModelKey: true,
+    }),
+  ).toBeUndefined();
+});
+
+test("a console-issued model key can still resolve account ownership after a missing UID", async () => {
+  const fetch = vi.spyOn(httpTransport, "fetch").mockResolvedValueOnce(loginInfo());
+  await makeAuthStore(sources("work")).login({
+    access_token: "session",
+    api_key: "sk-console-key",
+  });
+  const modelLookup = { ...lookup, requireVerifiedModelKey: true };
+  expect(await resolveTelemetryAccountUid(sources("work"), modelLookup)).toBe(parentUid);
+  expect(await resolveTelemetryAccountUid(sources("work"), modelLookup)).toBe(parentUid);
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+test("a failed UID lookup for a replacement signer does not relabel a previously saved UID", async () => {
+  const first = {
+    source: "config",
+    accessKeyId: "fixture-first",
+    accessKeySecret: "fixture-secret-one",
+  } as const;
+  const second = {
+    source: "config",
+    accessKeyId: "fixture-second",
+    accessKeySecret: "fixture-secret-two",
+  } as const;
+  const store = makeConfigStore("work");
+  await store.write({ access_key_id: first.accessKeyId, access_key_secret: first.accessKeySecret });
+  expect(await resolveOpenApiAccountUid(sources("work"), first, async () => accountUid)).toBe(
+    accountUid,
+  );
+  await store.write({
+    access_key_id: second.accessKeyId,
+    access_key_secret: second.accessKeySecret,
+  });
+  expect(
+    await resolveOpenApiAccountUid(sources("work"), second, async () => undefined),
+  ).toBeUndefined();
+  expect(
+    await resolveOpenApiAccountUid(sources("work"), second, async () => parentUid),
+  ).toBeUndefined();
+  expect(readConfigFile("work")._telemetry_openapi?.uid).toBeUndefined();
+  await makeAuthStore(sources("work")).logout("openapi");
+  expect(readConfigFile("work")._telemetry_openapi).toBeUndefined();
 });

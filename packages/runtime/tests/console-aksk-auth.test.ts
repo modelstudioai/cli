@@ -20,6 +20,7 @@ import {
 } from "bailian-cli-core";
 import { authStage, type RunContext } from "../src/middleware.ts";
 import { createOutputReporter } from "../src/output/reporter.ts";
+import { consoleTokenSignerBinding } from "../../core/src/config/telemetry-account.ts";
 import { createCli } from "../src/create-cli.ts";
 
 const identity = { binName: "bl", version: "test", npmPackage: "test", clientName: "test" };
@@ -33,6 +34,11 @@ const hostCredentials = {
   ALIBABA_CLOUD_ACCESS_KEY_SECRET: "host-sk",
   ALIBABA_CLOUD_SECURITY_TOKEN: "host-sts",
 };
+const hostSigner = consoleTokenSignerBinding("old-token", {
+  accessKeyId: "host-ak",
+  accessKeySecret: "host-sk",
+  securityToken: "host-sts",
+});
 afterEach(() => vi.restoreAllMocks());
 
 async function context(
@@ -43,7 +49,7 @@ async function context(
 ) {
   await writeConfigFile({ ...file }, "selected");
   const sources: ResolutionSources = { file, env, flags, configName: "selected" };
-  const settings = buildSettings(sources);
+  const settings = buildSettings({ ...sources, env: { DO_NOT_TRACK: "1", ...env } });
   return {
     identity,
     settings,
@@ -171,8 +177,8 @@ test.each([
   },
   { name: "host-env", env: hostCredentials, file: {}, key: "host-ak", sts: "host-sts" },
 ])(
-  "empty token exchanges selected credentials once and stays in memory: $name",
-  async ({ env, file, key, sts }) => {
+  "first exchange persists only long-lived Profile credentials: $name",
+  async ({ name, env, file, key, sts }) => {
     await withIsolatedHome(async () => {
       const ctx = await context(file, env);
       const before = readConfigFile("selected");
@@ -193,11 +199,80 @@ test.each([
         "Bearer fresh-token",
         "Bearer fresh-token",
       ]);
-      expect(readConfigFile("selected")).toEqual(before);
+      if (name === "config")
+        expect(readConfigFile("selected")).toMatchObject({
+          ...before,
+          access_token: "fresh-token",
+        });
+      else expect(readConfigFile("selected")).toEqual(before);
       expect(readConfigFile().access_token).toBeUndefined();
     });
   },
 );
+
+test("first Console exchange from Profile AK/SK saves the token and verified UID", async () => {
+  await withIsolatedHome(async () => {
+    const file = { access_key_id: "local-ak", access_key_secret: "local-sk" };
+    const requests = backend({
+      gateway: async () =>
+        Response.json({
+          data: {
+            success: true,
+            DataV2: {
+              data: {
+                data: {
+                  loginStatus: "ALIYUN_LOGINED",
+                  aliyun: { uid: "1234", parentUid: "3456" },
+                },
+              },
+            },
+          },
+        }),
+    });
+    const original = await context(file);
+    const ctx = { ...original, settings: { ...original.settings, telemetry: true } };
+    await authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
+    expect(readConfigFile("selected")).toMatchObject({
+      access_token: "fresh-token",
+      _telemetry_account: { uid: "3456" },
+    });
+    const next = await context(readConfigFile("selected"));
+    await authStage(next, () => next.client.console("test.api", {}).then(() => {}));
+    expect(requests.generations()).toHaveLength(1);
+  });
+});
+
+test("OpenAPI records AccountId from the effective signer before the business call", async () => {
+  await withIsolatedHome(async () => {
+    const original = await context({ access_key_id: "local-ak", access_key_secret: "local-sk" });
+    const ctx: RunContext = {
+      ...original,
+      settings: { ...original.settings, telemetry: true },
+      command: defineCommand({ auth: "openapi", description: "fixture", async run() {} }),
+    };
+    const actions: Array<string | null> = [];
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      const action = headers.get("x-acs-action");
+      actions.push(action);
+      expect(headers.get("authorization")).toContain("Credential=local-ak");
+      return Response.json({ AccountId: "5678", UserId: "9012" });
+    });
+    const call = async () => {
+      await ctx.client.openApiQueryJson({
+        host: "modelstudio.cn-beijing.aliyuncs.com",
+        path: "/fixture",
+        action: "Fixture",
+        method: "POST",
+        version: "2026-02-10",
+        queryParams: {},
+      });
+    };
+    await authStage(ctx, call);
+    await authStage(ctx, call);
+    expect(actions).toEqual(["GetCallerIdentity", "Fixture", "Fixture"]);
+  });
+});
 
 test("mixed OpenAPI commands derive Console credentials from their primary identity", async () => {
   await withIsolatedHome(async () => {
@@ -248,6 +323,10 @@ test("static Console refresh remains bound to the original directory", async () 
   await withIsolatedHome(async () => {
     const ctx = await context({
       access_token: "old-token",
+      _console_token_signer: consoleTokenSignerBinding("old-token", {
+        accessKeyId: "local-ak",
+        accessKeySecret: "local-sk",
+      }),
       access_key_id: "local-ak",
       access_key_secret: "local-sk",
     });
@@ -279,6 +358,10 @@ test("a late static Console refresh cannot restore a logged-out token", async ()
   await withIsolatedHome(async () => {
     const ctx = await context({
       access_token: "old-token",
+      _console_token_signer: consoleTokenSignerBinding("old-token", {
+        accessKeyId: "local-ak",
+        accessKeySecret: "local-sk",
+      }),
       access_key_id: "local-ak",
       access_key_secret: "local-sk",
     });
@@ -330,6 +413,11 @@ test.each([false, true])(
     await withIsolatedHome(async () => {
       const file = {
         access_token: "old-token",
+        _console_token_signer: consoleTokenSignerBinding("old-token", {
+          accessKeyId: "bailian-ak",
+          accessKeySecret: "bailian-sk",
+          securityToken: "bailian-sts",
+        }),
         console_region: "ap-southeast-1",
         console_site: "international",
         console_switch_agent: 77,
@@ -479,7 +567,7 @@ test("CLI output remains the business result with no extra auth diagnostics", as
 });
 
 test.each([false, true])(
-  "automatically acquired config token remains temporary after refresh, clone=%s",
+  "automatically acquired config token is persistent only in its original scope, clone=%s",
   async (clone) => {
     await withIsolatedHome(async () => {
       const file = { access_key_id: "local-ak", access_key_secret: "local-sk" };
@@ -507,7 +595,10 @@ test.each([false, true])(
       });
       expect(generations).toBe(2);
       expect(gateways).toBe(3);
-      expect(readConfigFile("selected")).toEqual(file);
+      expect(readConfigFile("selected")).toMatchObject({
+        ...file,
+        access_token: clone ? "token-1" : "token-2",
+      });
     });
   },
 );
@@ -524,7 +615,7 @@ test.each([false, true])(
   "concurrent Console requests share one exchange, expired=%s",
   async (expired) => {
     await withIsolatedHome(async () => {
-      const file = expired ? { access_token: "old-token" } : {};
+      const file = expired ? { access_token: "old-token", _console_token_signer: hostSigner } : {};
       const ctx = await context(file, hostCredentials);
       const started = deferred<void>();
       const release = deferred<void>();
@@ -554,7 +645,10 @@ test.each([false, true])(
 
 test("a late expired response reuses the token refreshed by another request", async () => {
   await withIsolatedHome(async () => {
-    const ctx = await context({ access_token: "old-token" }, hostCredentials);
+    const ctx = await context(
+      { access_token: "old-token", _console_token_signer: hostSigner },
+      hostCredentials,
+    );
     const lateStarted = deferred<void>();
     const releaseLate = deferred<void>();
     const requests = backend({
@@ -641,6 +735,10 @@ test("concurrent local refresh saves only after a successful business request", 
   await withIsolatedHome(async () => {
     const file = {
       access_token: "old-token",
+      _console_token_signer: consoleTokenSignerBinding("old-token", {
+        accessKeyId: "local-ak",
+        accessKeySecret: "local-sk",
+      }),
       access_key_id: "local-ak",
       access_key_secret: "local-sk",
     };
@@ -665,7 +763,11 @@ test("concurrent local refresh saves only after a successful business request", 
       expect(results.map((result) => result.status)).toEqual(["rejected", "fulfilled"]);
     });
     expect(requests.generations()).toHaveLength(1);
-    expect(readConfigFile("selected")).toEqual({ ...file, access_token: "fresh-token" });
+    expect(readConfigFile("selected")).toMatchObject({
+      access_token: "fresh-token",
+      access_key_id: file.access_key_id,
+      access_key_secret: file.access_key_secret,
+    });
   });
 });
 
@@ -673,6 +775,10 @@ test("rejected shared token is not retried again and leaves no cached credential
   await withIsolatedHome(async () => {
     const file = {
       access_token: "old-token",
+      _console_token_signer: consoleTokenSignerBinding("old-token", {
+        accessKeyId: "local-ak",
+        accessKeySecret: "local-sk",
+      }),
       access_key_id: "local-ak",
       access_key_secret: "local-sk",
     };
@@ -717,3 +823,133 @@ test("different switch-agent Clients keep their exchanges and target scopes sepa
     expect(readConfigFile("selected").access_token).toBeUndefined();
   });
 });
+
+test("an expired unbound browser token cannot be replayed with a different AK/SK even with telemetry off", async () => {
+  await withIsolatedHome(async () => {
+    const file = {
+      access_token: "old-token",
+      access_key_id: "other-ak",
+      access_key_secret: "other-sk",
+    };
+    const ctx = await context(file);
+    const requests = backend();
+    await expect(
+      authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {})),
+    ).rejects.toMatchObject({ reason: "changed-openapi-identity" });
+    expect(requests.generations()).toHaveLength(0);
+    expect(requests.gateways()).toHaveLength(1);
+    expect(readConfigFile("selected")).toEqual(file);
+  });
+});
+
+test.each(["console", "aksk", "oauth"] as const)(
+  "%s provisions through Zelda, then real CLI invocations send the saved key to Dash",
+  async (method) => {
+    const isolated = buildIsolatedCliEnv({
+      overrides: { NO_UPDATE_NOTIFIER: "1", DO_NOT_TRACK: "1" },
+    });
+    const args = ["probe", "--output", "json", "--quiet"];
+    const probe = defineCommand({
+      auth: "apiKey",
+      description: "first party inference fixture",
+      async run(ctx) {
+        ctx.output.result(
+          await ctx.client.requestJson({
+            method: "POST",
+            path: "/api/v1/fixture",
+            body: { input: "fixture" },
+          }),
+        );
+      },
+    });
+    const calls: string[] = [];
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      const headers = new Headers(init?.headers);
+      if (url.pathname === "/modelstudio/cli/generateAccessToken") {
+        calls.push("exchange");
+        expect(headers.get("authorization")).toContain(
+          method === "oauth" ? "Credential=fixture-sts-ak" : "Credential=fixture-ak",
+        );
+        return Response.json({ cliAccessToken: "fixture-console-token" });
+      }
+      if (url.pathname === "/cli/api.json") {
+        calls.push("create");
+        expect(url.searchParams.get("api")).toBe(
+          "zeldaEasy.bailian-dash-workspace.api-key.createApiKey4AgentV4",
+        );
+        expect(headers.get("authorization")).toBe("Bearer fixture-console-token");
+        return Response.json({
+          data: {
+            success: true,
+            DataV2: {
+              data: {
+                success: true,
+                data: { key: "sk-fixture-ordinary" },
+              },
+            },
+          },
+        });
+      }
+      expect(url.origin).toBe("https://dashscope.aliyuncs.com");
+      expect(url.pathname).toBe("/api/v1/fixture");
+      expect(headers.get("authorization")).toBe("Bearer sk-fixture-ordinary");
+      calls.push("dash");
+      return Response.json({ result: true });
+    });
+    try {
+      const result = await runInProcess(
+        async () => {
+          if (method === "oauth") {
+            const expiry = Date.now() + 3600_000;
+            await makeAuthStore({ flags: {}, file: {}, env: {} }).loginAliyun(
+              {
+                client_id: "fixture-client",
+                scope: "openid /internal/bailian/cli",
+                authorization_url: "https://authorize.example.test/authorize",
+                oauth_base_url: "https://oauth.example.test",
+                modelstudio_host: "modelstudio.example.test",
+                console_gateway: "https://console.example.test",
+                console_region: "cn-beijing",
+                console_enabled: true,
+                openapi_enabled: true,
+              },
+              {
+                accessToken: "fixture-access",
+                refreshToken: "fixture-refresh",
+                accessTokenExpiresAt: expiry,
+                sts: {
+                  accessKeyId: "fixture-sts-ak",
+                  accessKeySecret: "fixture-sts-secret",
+                  securityToken: "fixture-sts-token",
+                  expiresAt: expiry,
+                },
+              },
+            );
+          } else {
+            await writeConfigFile(
+              method === "console"
+                ? { access_token: "fixture-console-token" }
+                : { access_key_id: "fixture-ak", access_key_secret: "fixture-sk" },
+            );
+          }
+          const cli = createCli({ probe }, { ...identity, modelKeyProvisioning: new Set([probe]) });
+          await cli.run(args);
+          await cli.run(args);
+          expect(readConfigFile().api_key).toBe("sk-fixture-ordinary");
+        },
+        args,
+        { env: isolated.env },
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(calls).toEqual([
+        ...(method === "console" ? [] : ["exchange"]),
+        "create",
+        "dash",
+        "dash",
+      ]);
+    } finally {
+      isolated.dispose();
+    }
+  },
+);

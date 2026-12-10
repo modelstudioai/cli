@@ -21,6 +21,7 @@ import {
   Client,
   createRequestSignals,
   DEFAULT_LANGUAGE,
+  ensureModelApiKey,
   isModelConnectionSourceMismatch,
   resolveApiKey,
   resolveConsole,
@@ -77,6 +78,7 @@ export interface RunContext {
   controlSources?: ResolutionSources;
   /** Profile whose credentials were selected for account-level telemetry. */
   telemetryAccountSources?: ResolutionSources;
+  provisionModelKey?: boolean;
   /** 配置持久化能力；lint 限定 commands/config/** 使用。 */
   configStore: ConfigStore;
   /** 鉴权持久化能力；lint 限定 commands/auth/** 使用。 */
@@ -200,12 +202,6 @@ export function compose(stack: Middleware[]): (ctx: RunContext) => Promise<void>
  */
 export const authStage: Middleware = async (ctx, next) => {
   const { command, settings, sources } = ctx;
-  const openApiOverride =
-    sources.flags.accessKeyId !== undefined ||
-    sources.flags.accessKeySecret !== undefined ||
-    Boolean(
-      sources.env.BAILIAN_ACCESS_KEY_ID?.trim() || sources.env.BAILIAN_ACCESS_KEY_SECRET?.trim(),
-    );
   const debug = (diagnostic: Parameters<CommandOutput["debug"]>[0]) => ctx.output.debug(diagnostic);
   const controlRecoveryConfigName = (controlSources: ResolutionSources) =>
     controlSources === sources
@@ -254,7 +250,7 @@ export const authStage: Middleware = async (ctx, next) => {
       ? command.authCapability(ctx.flags)
       : ctx.path.join(".");
     const selection = selectApiKeyResolutionSources(sources, capability);
-    const apiSources = selection.sources;
+    let apiSources = selection.sources;
     if (selection.fallbackFrom) {
       writeApiKeyFallbackNotice(ctx, selection.fallbackFrom);
       // API Key now comes from default; recovery commands must pin default, not
@@ -273,11 +269,29 @@ export const authStage: Middleware = async (ctx, next) => {
     try {
       cred = resolveApiKey(apiSources);
     } catch (err) {
-      const optionalMissing =
-        apiKeyRequirement === "optional" &&
-        err instanceof CredentialError &&
-        err.reason === "missing-api-key";
-      if (!optionalMissing && (!settings.dryRun || command.prepare)) throw err;
+      const missing = err instanceof CredentialError && err.reason === "missing-api-key";
+      if (
+        missing &&
+        apiKeyRequirement === true &&
+        ctx.provisionModelKey &&
+        ctx.flags.workspaceId === undefined &&
+        !selection.fallbackFrom
+      ) {
+        const provisioned = await ensureModelApiKey(apiSources, {
+          identity: ctx.identity,
+          settings,
+        });
+        if (provisioned) {
+          apiSources = { ...apiSources, file: provisioned };
+          cred = resolveApiKey(apiSources);
+        }
+      }
+      if (
+        !cred &&
+        !(missing && apiKeyRequirement === "optional") &&
+        (!settings.dryRun || command.prepare)
+      )
+        throw err;
     }
     if (
       cred?.source === "config" &&
@@ -379,11 +393,10 @@ export const authStage: Middleware = async (ctx, next) => {
     ctx.client = new Client({
       ...base,
       consoleCred: cred,
+      consoleAccountSources: sources,
       openApiProvider: provider,
       resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
     });
-    if (cred || (sources.file.aliyun_oauth?.console_enabled && !openApiOverride))
-      ctx.telemetryAccountSources = sources;
   } else if (command.auth === "openapi") {
     const provider = createProvider(sources);
     try {
@@ -400,10 +413,9 @@ export const authStage: Middleware = async (ctx, next) => {
         consoleSite: settings.consoleSite ?? "domestic",
       },
       openApiProvider: boundProvider,
+      openApiAccountSources: sources,
       resolveConsoleOpenApiCredential: () => boundProvider.getCredential(),
     });
-    if (sources.file.aliyun_oauth?.openapi_enabled && !openApiOverride)
-      ctx.telemetryAccountSources = sources;
   }
   const defaultOrigin = command.defaultApiBaseUrl;
   if (defaultOrigin) ctx.client = ctx.client.withDefaultBaseUrl(() => defaultOrigin(ctx));
@@ -425,19 +437,15 @@ export const telemetryStage: Middleware = (ctx, next) => {
           return success && login?.kind === "console" ? login.uid : undefined;
         }
         if (siteReason === "unknown-host") return undefined;
+        if (ctx.command.auth === "openapi") return ctx.client.accountUid("openapi");
+        if (ctx.command.auth === "console") return ctx.client.accountUid("console");
         const sources = ctx.command.auth === "none" ? ctx.sources : ctx.telemetryAccountSources;
         if (!sources) return undefined;
-        if (ctx.command.auth === "console") {
-          const oauth = sources.file.aliyun_oauth;
-          const identity = oauth?.console_enabled
-            ? { sessionRef: oauth.session_ref }
-            : { token: sources.file.access_token?.trim() };
-          if (!ctx.client.matchesConsoleIdentity(identity)) return undefined;
-        }
         return resolveTelemetryAccountUid(sources, {
           identity: ctx.identity,
           site,
           allowBackfill: success && ctx.command.auth !== "none",
+          requireVerifiedModelKey: ctx.command.auth === "apiKey",
         });
       },
       resolveSite: () => {
