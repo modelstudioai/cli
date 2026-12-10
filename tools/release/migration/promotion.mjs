@@ -227,7 +227,9 @@ export async function promoteGithub(
       "Accept: application/octet-stream",
     );
     assert.equal(sha(raw), old.digest.slice(7));
-    compareVersion("channel", JSON.parse(raw).version, plan.version);
+    const previousVersion = JSON.parse(raw).version;
+    assert.notEqual(previousVersion, plan.version, "Different rolling bytes for the same channel version");
+    compareVersion("channel", previousVersion, plan.version);
     const backup = "prior-" + old.digest.slice(7) + ".json";
     await advance(
       service,
