@@ -337,7 +337,8 @@ function samePath(left: string, right: string): boolean {
 }
 
 /** Whether absPath is the canonical skills dir or lives inside it (case-aware on Windows) */
-function isUnderCanonicalDir(absPath: string): boolean {
+/** Whether a path falls under this product's canonical skills dir (case-insensitive on Windows). */
+export function isUnderCanonicalDir(absPath: string): boolean {
   const skillsDir = getSkillsDir();
   if (process.platform === "win32") {
     const lowerPath = absPath.toLowerCase();

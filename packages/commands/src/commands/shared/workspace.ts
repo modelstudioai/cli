@@ -169,14 +169,8 @@ export async function resolveConsoleWorkspaceAgent(
       ctx.localize(workspaceMismatchHint({ workspaceId, matches: matches.length, workspaces })),
     );
   }
-  const tenantId = matches[0].tenantId;
-  const switchAgent =
-    typeof tenantId === "number"
-      ? tenantId
-      : typeof tenantId === "string" && /^\d+$/.test(tenantId)
-        ? Number(tenantId)
-        : NaN;
-  if (!Number.isSafeInteger(switchAgent) || switchAgent <= 0) {
+  const switchAgent = workspaceSwitchAgent(matches[0]);
+  if (switchAgent === undefined) {
     throw new BailianError(
       ctx.localize({
         "en-US": "The requested workspace has no valid tenantId for its query identity.",
@@ -191,6 +185,17 @@ export async function resolveConsoleWorkspaceAgent(
     );
   }
   return switchAgent;
+}
+
+export function workspaceSwitchAgent(workspace: ConsoleWorkspaceInfo): number | undefined {
+  const tenantId = workspace.tenantId;
+  const value =
+    typeof tenantId === "number"
+      ? tenantId
+      : typeof tenantId === "string" && /^\d+$/.test(tenantId)
+        ? Number(tenantId)
+        : NaN;
+  return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
 /** dry-run 仅展示解析计划，不联网，也不把配置中的旧身份当成解析结果。 */

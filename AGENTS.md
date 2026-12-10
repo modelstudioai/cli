@@ -63,6 +63,7 @@ Skill / 命令手册随 `skills/bailian-*/` 经 `bl skill init` 安装（装齐 
 | 命令增删改        | 增加 / 删除 / 重命名 `bl xxx` 或入口命令路径                              | [docs/agents/command-add-remove.md](docs/agents/command-add-remove.md)       |
 | 测试维护与性能    | 新增/修改任意单测、输出契约测试或 E2E；选择 runner、fixture、计时方式     | [docs/agents/cli-e2e-tests.md](docs/agents/cli-e2e-tests.md)                 |
 | 测试隔离          | 单测/E2E 受本地 HOME、语言、系统目录干扰；统一隔离基建                    | [docs/agents/test-isolation.md](docs/agents/test-isolation.md)               |
+| CLI 体检诊断      | 维护 `bl doctor` 的探针、证据口径、报告契约与验收边界                     | [docs/agents/doctor-design.md](docs/agents/doctor-design.md)                 |
 | 输出契约          | 新增输出、quiet/verbose、JSON 错误或流式输出                              | [docs/agents/output-contract.md](docs/agents/output-contract.md)             |
 | 批量压测          | 改/跑多能力并发压测、`test:stress`、fixtures                              | [docs/agents/stress-batch-tests.md](docs/agents/stress-batch-tests.md)       |
 | 选项变更          | 给已有命令加 `--flag` 或改默认值                                          | [docs/agents/command-flag-change.md](docs/agents/command-flag-change.md)     |

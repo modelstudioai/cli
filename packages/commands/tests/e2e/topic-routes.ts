@@ -850,3 +850,10 @@ export const MANAGED_AGENT_MEMORY_ROUTES: E2eRouteExports = {
   "managed-agent session create": "managedAgentSessionCreate",
   "managed-agent session run": "managedAgentSessionRun",
 };
+
+export const DOCTOR_ROUTES: E2eRouteExports = {
+  doctor: "doctor",
+  "doctor account": "doctorAccount",
+  "doctor agent": "doctorAgent",
+  "doctor auth": "doctorAuth",
+};

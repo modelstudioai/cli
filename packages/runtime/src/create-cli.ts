@@ -387,15 +387,25 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             settings.consoleSite =
               (globalFlags.consoleSite as Settings["consoleSite"]) || undefined;
             settings.consoleSwitchAgent = globalFlags.consoleSwitchAgent || undefined;
-            if (res.command.optionalConsole) {
+            if (res.command.optionalConsole || res.command.optionalOpenApi) {
               try {
                 const selected = buildSources(
                   globalFlags,
                   (warning) => reporter.output.warning(warning),
                   preControlPlane,
                 );
-                const { consoleRegion, consoleSite, consoleSwitchAgent } = buildSettings(selected);
-                Object.assign(settings, { consoleRegion, consoleSite, consoleSwitchAgent });
+                const controlSettings = buildSettings(selected);
+                Object.assign(settings, {
+                  consoleRegion: controlSettings.consoleRegion,
+                  consoleSite: controlSettings.consoleSite,
+                  consoleSwitchAgent: controlSettings.consoleSwitchAgent,
+                });
+                // Explicit --workspace-id wins. Otherwise take the pre Profile's
+                // workspace — never keep a production Profile workspace as the
+                // default Console/OpenAPI target on the pre-release gateway.
+                if (!globalFlags.workspaceId) {
+                  settings.workspaceId = controlSettings.workspaceId;
+                }
                 controlSources = selected;
               } catch {
                 reporter.output.warning({

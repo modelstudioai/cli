@@ -1,0 +1,200 @@
+import {
+  DoctorReason,
+  DoctorStatus,
+  modelsLimitsPath,
+  unwrapResponse,
+  type CommandContext,
+  type DoctorCheckResult,
+} from "bailian-cli-core";
+import { tryModelStudioHost, TOKEN_PLAN_API_VERSION } from "../token-plan/utils.ts";
+import { buildQuery } from "../shared/params.ts";
+import { pollTelemetryApi } from "../shared/telemetry.ts";
+
+type Surface = Pick<CommandContext, "client" | "settings" | "localize">;
+type Finding = Omit<DoctorCheckResult, "id" | "section" | "scope">;
+type RecordValue = Record<string, unknown>;
+
+function record(value: unknown): RecordValue {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as RecordValue) : {};
+}
+
+function finite(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function limitSpec(value: unknown) {
+  const spec = record(value);
+  const unit = spec.usageLimitField ?? spec.usage_limit_field;
+  return {
+    requests: finite(spec.requestLimit ?? spec.request_limit),
+    request_period_seconds: finite(spec.requestLimitPeriod ?? spec.request_limit_period),
+    usage: finite(spec.usageLimit ?? spec.usage_limit),
+    usage_period_seconds: finite(spec.usageLimitPeriod ?? spec.usage_limit_period),
+    usage_unit: typeof unit === "string" ? unit : null,
+  };
+}
+
+function rowWorkspaceId(row: RecordValue): string | null {
+  const value = row.workspaceId ?? row.workspace_id;
+  return typeof value === "string" ? value : null;
+}
+
+/** Keep account-scoped rows even when a workspace filter is set; only filter workspace limits. */
+function rowMatchesWorkspace(row: RecordValue, workspace: string | undefined): boolean {
+  if (!workspace) return row.model !== undefined;
+  const rowWorkspace = rowWorkspaceId(row);
+  // Account-level records often omit workspace_id; keep them as account evidence.
+  if (rowWorkspace === null || rowWorkspace === undefined || rowWorkspace === "") return true;
+  return rowWorkspace === workspace;
+}
+
+/** Never join an account limit to usage for another workspace (or vice versa). */
+export async function readModelLimits(
+  { client, settings, localize }: Surface,
+  model: string,
+): Promise<Finding> {
+  const workspace = settings.workspaceId;
+  const signed = client.hasCredential("openapi");
+  let result: unknown;
+  if (signed) {
+    const host = tryModelStudioHost(client.baseUrl);
+    if (!host) {
+      return {
+        status: DoctorStatus.Unknown,
+        reason: DoctorReason.Inconclusive,
+        headline: localize({
+          "en-US": "ModelStudio site could not be determined from the base URL",
+          "zh-CN": "无法从 Base URL 判定 ModelStudio 站点",
+        }),
+        evidence: [
+          localize({
+            "en-US": `base URL host did not map to cn/intl; no ListModelLimits request was sent (${client.baseUrl})`,
+            "zh-CN": `Base URL 未能映射到 cn/intl；未发送 ListModelLimits（${client.baseUrl}）`,
+          }),
+        ],
+        structured: { model, source: "ListModelLimits", limits: [] },
+      };
+    }
+    const response = await client.openApiQueryJson<{ success?: boolean; limits?: unknown[] }>({
+      host,
+      action: "ListModelLimits",
+      version: TOKEN_PLAN_API_VERSION,
+      method: "GET",
+      path: "/modelstudio/models/limits",
+      queryParams: { model, ...(workspace ? { workspaceId: workspace } : {}), maxResults: 100 },
+    });
+    result = response.limits;
+  } else {
+    const response = await client.requestJson<{ output?: { quotas?: unknown[] } }>({
+      path: modelsLimitsPath() + buildQuery({ model, page_size: 100 }),
+    });
+    result = response.output?.quotas;
+  }
+  const rows = (Array.isArray(result) ? result : [])
+    .map(record)
+    .filter((row) => row.model === model && rowMatchesWorkspace(row, workspace))
+    .flatMap((row) => {
+      const workspaceId = rowWorkspaceId(row);
+      return (
+        [
+          ["account", row.modelLimit ?? row.model_limit],
+          ["workspace", row.workspaceLimit ?? row.workspace_limit],
+        ] as const
+      ).flatMap(([scope, value]) => {
+        const spec = limitSpec(value);
+        if (spec.requests === null && spec.usage === null) return [];
+        // Workspace-scoped limits must match the requested workspace when set.
+        if (scope === "workspace" && workspace && workspaceId !== workspace) return [];
+        return [{ scope, workspace: workspaceId, ...spec }];
+      });
+    });
+  const verified =
+    rows.length > 0 &&
+    rows.every(
+      (row) =>
+        (row.requests === null || Boolean(row.request_period_seconds)) &&
+        (row.usage === null || (row.usage_unit && row.usage_period_seconds)),
+    );
+  return {
+    status: verified ? DoctorStatus.Pass : DoctorStatus.Unknown,
+    reason: verified ? null : rows.length ? DoctorReason.Inconclusive : DoctorReason.NoData,
+    headline: localize({
+      "en-US": `${model}: ${rows.length} scoped rate limits on this page`,
+      "zh-CN": `${model}：本页 ${rows.length} 项分范围限额`,
+    }),
+    structured: { model, source: signed ? "ListModelLimits" : "models/limits", limits: rows },
+    evidence: rows.map((row) =>
+      localize({
+        "en-US": `${row.scope} (${row.workspace ?? "—"}): requests ${row.requests ?? "?"}/${row.request_period_seconds ?? "?"}s; usage ${row.usage ?? "?"} ${row.usage_unit ?? "?"}/${row.usage_period_seconds ?? "?"}s`,
+        "zh-CN": `${row.scope === "account" ? "账号" : "空间"}（${row.workspace ?? "—"}）：请求 ${row.requests ?? "?"}/${row.request_period_seconds ?? "?"} 秒；用量 ${row.usage ?? "?"} ${row.usage_unit ?? "?"}/${row.usage_period_seconds ?? "?"} 秒`,
+      }),
+    ),
+  };
+}
+
+export async function readModelSamples(
+  { client, localize, settings }: Surface,
+  model: string,
+): Promise<Finding> {
+  const end = Date.now();
+  const start = end - 5 * 60_000;
+  const result = await pollTelemetryApi(
+    client,
+    "zeldaEasy.bailian-telemetry.monitor.getMonitorData",
+    {
+      monitorType: "Advanced",
+      startTime: start,
+      endTime: end,
+      labelFilters: { resourceId: model, resourceType: "model" },
+      metricFilters: [
+        { metricName: "model_call_count", aggMethod: "sum_pm" },
+        { metricName: "model_total_amount", aggMethod: "sum_pm" },
+      ],
+      ...(settings.workspaceId ? { filterWorkspaceId: settings.workspaceId } : {}),
+    },
+  );
+  if (!result) {
+    return {
+      status: DoctorStatus.Unknown,
+      reason: DoctorReason.Timeout,
+      headline: localize({
+        "en-US": `${model}: monitor samples timed out`,
+        "zh-CN": `${model}：分钟采样超时`,
+      }),
+      structured: { model, pressure_percent: null, samples: [] },
+    };
+  }
+  const payload = unwrapResponse(result as Record<string, unknown>) as unknown;
+  const series = Array.isArray(payload) ? payload.map(record) : [];
+  const callMetric = series.find(
+    (row) => row.metricName === "model_call_count" && row.aggMethod === "sum_pm",
+  );
+  const points = Array.isArray(callMetric?.points) ? callMetric.points.map(record) : [];
+  const samples = points
+    .map((point) => ({
+      timestamp: typeof point.timestamp === "number" ? point.timestamp : null,
+      value: typeof point.value === "number" ? point.value : null,
+    }))
+    .filter((point) => point.timestamp !== null && point.value !== null);
+  return {
+    status: samples.length ? DoctorStatus.Pass : DoctorStatus.Unknown,
+    reason: samples.length ? null : DoctorReason.NoData,
+    headline: localize({
+      "en-US": `${model}: ${samples.length} minute sample(s) in the last 5 minutes`,
+      "zh-CN": `${model}：近 5 分钟 ${samples.length} 个分钟采样点`,
+    }),
+    structured: {
+      model,
+      window_start: start,
+      window_end: end,
+      pressure_percent: null,
+      samples,
+    },
+    evidence: [
+      localize({
+        "en-US": `window ${new Date(start).toISOString()} → ${new Date(end).toISOString()}`,
+        "zh-CN": `窗口 ${new Date(start).toISOString()} → ${new Date(end).toISOString()}`,
+      }),
+    ],
+  };
+}

@@ -1,7 +1,7 @@
 import { defineCommand, unwrapResponse } from "bailian-cli-core";
 import { renderQuotaBox, readNumber, type QuotaSection } from "./quota-box.ts";
 
-const TOKEN_PLAN_USAGE_API = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";
+export const TOKEN_PLAN_USAGE_API = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";
 
 /** Quota window fields look like per5HourPercentage / per1WeekResetTime / per1MonthPercentage. */
 const WINDOW_FIELD_PATTERN = /^per(\d+)(Hour|Day|Week|Month)(Percentage|ResetTime)$/;
@@ -11,7 +11,7 @@ const DEFAULT_WINDOW_KEY = "per1Month";
 
 const UNIT_HOURS: Record<string, number> = { Hour: 1, Day: 24, Week: 24 * 7, Month: 24 * 30 };
 
-interface TokenPlanWindow {
+export interface TokenPlanWindow {
   /** Field prefix, e.g. per1Month. */
   key: string;
   count: number;
@@ -27,7 +27,7 @@ interface TokenPlanWindow {
 type TokenPlanUsage = Record<string, number | boolean>;
 
 /** Discover windows from the per* fields actually present, so metering changes don't break parsing. */
-function readWindows(response: Record<string, unknown>): TokenPlanWindow[] {
+export function readTokenPlanWindows(response: Record<string, unknown>): TokenPlanWindow[] {
   const windows = new Map<string, TokenPlanWindow>();
   for (const [field, value] of Object.entries(response)) {
     const match = WINDOW_FIELD_PATTERN.exec(field);
@@ -96,7 +96,7 @@ export default defineCommand({
     }
 
     const result = await ctx.client.console(TOKEN_PLAN_USAGE_API, {});
-    const windows = readWindows(unwrapResponse(result as Record<string, unknown>));
+    const windows = readTokenPlanWindows(unwrapResponse(result as Record<string, unknown>));
 
     ctx.output.result(
       toJson(windows),

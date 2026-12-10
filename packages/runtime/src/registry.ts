@@ -18,6 +18,7 @@ import {
 } from "bailian-cli-core";
 
 import { camelToKebab } from "./args.ts";
+import { displayWidth, padEnd } from "./output/cjk-width.ts";
 import type { Translator } from "./i18n.ts";
 import { printQuickStart, printWelcomeBanner } from "./output/banner.ts";
 import { ansi } from "./output/color.ts";
@@ -37,6 +38,13 @@ interface CommandNode {
   command?: AnyCommand;
   children: Map<string, CommandNode>;
 }
+
+/** Subcommand names listed in an error before the message collapses. */
+const MAX_LISTED_SUBCOMMANDS = 12;
+
+const HELP_TEXT_EXTRA = {
+  subcommandGroup: { "en-US": "subcommands", "zh-CN": "子命令组" },
+};
 
 const AUTH_LABELS = {
   apiKey: { "en-US": "API Key", "zh-CN": "API Key" },
@@ -227,7 +235,10 @@ export class CommandRegistry {
       return {
         kind: "unknown",
         error: new UsageError(
-          `Unexpected argument: ${leftover.join(" ")}`,
+          // A command that also owns subcommands must say which ones it owns.
+          // Otherwise a stale or renamed path ("doctor model") reads as a
+          // syntax error with no way to discover what is actually available.
+          `Unexpected argument: ${leftover.join(" ")}${this.describeAvailableChildren(node, matched)}`,
           `${this.cliName} ${matched.join(" ")} --help`,
         ),
       };
@@ -264,18 +275,53 @@ export class CommandRegistry {
     };
   }
 
+  /**
+   * "Available commands:" block for a node that owns children, capped so a wide
+   * group still fits one screen. Shared by both unknown-path branches so the
+   * wording cannot drift between them.
+   */
+  private describeAvailableChildren(node: CommandNode, matched: string[]): string {
+    if (node.children.size === 0) return "";
+    const entries = Array.from(node.children.entries());
+    const shown = entries.slice(0, MAX_LISTED_SUBCOMMANDS);
+    const labelOf = (name: string, child: CommandNode): string =>
+      child.command
+        ? `${matched.join(" ")} ${name}`
+        : `${matched.join(" ")} ${name} [${Array.from(child.children.keys()).join(", ")}]`;
+    const labels = shown.map(([name, child]) => labelOf(name, child));
+    // Pad by display columns: these descriptions are Chinese, and a length-based
+    // padEnd shifts the column by one cell per full-width character.
+    const labelWidth = Math.max(...labels.map((label) => displayWidth(label)));
+    const lines = labels.map((label, index) => {
+      const child = shown[index]![1];
+      const description = child.command
+        ? this.localize(child.command.description)
+        : this.localize(HELP_TEXT_EXTRA.subcommandGroup);
+      return `  ${padEnd(label, labelWidth)}    ${description}`;
+    });
+    if (entries.length > shown.length) {
+      lines.push(`  +${entries.length - shown.length} more (see --help)`);
+    }
+    return `\n\nAvailable commands:\n${lines.join("\n")}`;
+  }
+
   private buildCommandLines(
     entries: Array<{ path: string; auth: keyof typeof AUTH_LABELS; desc: string }>,
     accent: (text: string) => string,
     dim: (text: string) => string,
   ): string {
-    const maxPathLength = Math.max(...entries.map((entry) => entry.path.length));
-    const maxAuthLength = Math.max(
-      ...entries.map((entry) => `[${this.localize(AUTH_LABELS[entry.auth])}]`.length),
+    // Pad by display columns, not string length: `[无需鉴权]` is 6 code units
+    // but 10 columns, while `[按来源使用 API Key]` is 15 units and 20 columns.
+    // Length-based padding makes the description column drift by the number of
+    // CJK characters in the auth label, which is exactly what readers see as
+    // "the descriptions are not left-aligned".
+    const maxPathWidth = Math.max(...entries.map((entry) => displayWidth(entry.path)));
+    const maxAuthWidth = Math.max(
+      ...entries.map((entry) => displayWidth(`[${this.localize(AUTH_LABELS[entry.auth])}]`)),
     );
     const rows = entries.map((entry) => {
       const authLabel = `[${this.localize(AUTH_LABELS[entry.auth])}]`;
-      return `  ${accent(entry.path.padEnd(maxPathLength + 2))} ${accent(authLabel.padEnd(maxAuthLength + 2))} ${dim(entry.desc)}`;
+      return `  ${accent(padEnd(entry.path, maxPathWidth + 2))} ${accent(padEnd(authLabel, maxAuthWidth + 2))} ${dim(entry.desc)}`;
     });
     return rows.join("\n");
   }
@@ -315,8 +361,8 @@ export class CommandRegistry {
       flag: flagDisplay(k, def),
       desc: this.localize(def.description),
     }));
-    const maxLen = Math.max(...lines.map((l) => l.flag.length));
-    return lines.map((l) => `  ${a(l.flag.padEnd(maxLen + 2))} ${d(l.desc)}`).join("\n");
+    const maxLen = Math.max(...lines.map((line) => displayWidth(line.flag)));
+    return lines.map((line) => `  ${a(padEnd(line.flag, maxLen + 2))} ${d(line.desc)}`).join("\n");
   }
 
   private buildAuthFlagSection(
@@ -510,10 +556,10 @@ ${authFlagSections ? `${authFlagSections}\n\n` : ""}${b(this.localize(HELP_TEXT.
         flag: flagDisplay(key, def),
         desc: this.localize(def.description),
       }));
-      const maxLen = Math.max(...lines.map((l) => l.flag.length));
+      const maxLen = Math.max(...lines.map((line) => displayWidth(line.flag)));
       out.write(`\n${b(this.localize(HELP_TEXT.flags))}\n`);
       for (const l of lines) {
-        out.write(`  ${a(l.flag.padEnd(maxLen + 2))} ${d(l.desc)}\n`);
+        out.write(`  ${a(padEnd(l.flag, maxLen + 2))} ${d(l.desc)}\n`);
       }
     }
     out.write(`\n${b(this.localize(HELP_TEXT.globalFlags))}\n`);
