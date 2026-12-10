@@ -84,6 +84,7 @@ jobs:
 
       - name: publish-stable
         env:
+          RELEASE_ENFORCE_OWNERSHIP: "true"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # OSS release channel goes through the FC release function (presigned
           # upload + reconcile + manifest.json): this repo holds no OSS
@@ -159,6 +160,7 @@ jobs:
 
       - name: publish-channel
         env:
+          RELEASE_ENFORCE_OWNERSHIP: "true"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # OSS release channel — same FC-backed flow as stable; no OSS
           # credentials in this repo (see publish-stable env notes).
