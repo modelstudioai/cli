@@ -8,6 +8,7 @@ import {claimRelease} from "./ownership.mjs";
 import {deliverGithubAsset} from "./github-delivery.mjs";
 import {deliverNpmArchive} from "./npm-delivery.mjs";
 import {ALL_PACKAGES} from "../lib/packages.mjs";
+import {repairOssPointer} from "./rolling.mjs";
 import {fcService} from "./fc-service.mjs";
 import {deliverOssObject} from "./oss-delivery.mjs";
 import {matrixAssetNames} from "../lib/binary-build.mjs";
@@ -69,11 +70,12 @@ try{
       assert.deepEqual(JSON.parse(release),{tagName:plan.tag,isPrerelease:plan.prerelease});
     }
     const service=phase==="oss"?fcService(process.env.FC_TRIGGER_URL,process.env.FC_RELEASE_AUDIENCE,{repository:repo,source,digest,artifactId,reviewId:receipt.reviewId}):null;
-    const names=phase==="npm"?ALL_PACKAGES.map(p=>p.name):[...matrixAssetNames(plan.version),"SHA256SUMS"];
+    const pointerItems=["CHANGELOG.md","CHANGELOG.zh.md",...(plan.mode==="channel"?["sync-release.json"]:[])];
+    const names=phase==="npm"?ALL_PACKAGES.map(p=>p.name):[...matrixAssetNames(plan.version),"SHA256SUMS",...(phase==="oss"?pointerItems:[])];
     const selected=selector==="all"?names:[selector];
     assert.ok(selected.every(x=>names.includes(x)));
     for(const item of selected){
-      const status=phase==="oss"?await deliverOssObject({
+      const status=phase==="oss" && pointerItems.includes(item)?await repairOssPointer(dir,plan,item,run.run_number,service):phase==="oss"?await deliverOssObject({
         key:plan.tag+"/"+item,bytes:readFileSync(join(dir,"native",item)),approvedSha256:plan.files["native/"+item],service
       }):phase==="npm"?await deliverNpmArchive(dir,plan,item):await deliverGithubAsset(dir,plan,item,repo);
       console.log(JSON.stringify({phase,item,status,digest,source,artifactId}));
