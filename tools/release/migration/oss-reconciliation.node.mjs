@@ -18,6 +18,8 @@ for (const mode of ["stable", "channel"])
     "unbound older reservation",
     "review revoked",
     "changed ledger",
+    "changelog advanced during review",
+    "pointer advanced during review",
     ...(mode === "stable" ? ["alias differs"] : []),
   ]) {
     test(mode + " reconciliation: " + scenario, async (t) => {
@@ -87,7 +89,13 @@ for (const mode of ["stable", "channel"])
             assert.ok(objects.has(key));
             return objects.get(key);
           },
-          validate: () => assert.notEqual(scenario, "review revoked"),
+          validate: () => {
+            assert.notEqual(scenario, "review revoked");
+            if (scenario === "changelog advanced during review")
+              objects.set("static/CHANGELOG.md", Buffer.from("new"));
+            if (scenario === "pointer advanced during review")
+              objects.set("release/" + pointer, Buffer.from("new"));
+          },
         });
       if (scenario === "ok") {
         await run();
@@ -100,7 +108,7 @@ for (const mode of ["stable", "channel"])
       }
     });
   }
-test("public reader only uses the repository release origin; unbound static keys fail before GET", async (t) => {
+test("public reader only uses the repository release origin; only the two fixed static keys are readable", async (t) => {
   const seen = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     seen.push(url);
@@ -110,8 +118,10 @@ test("public reader only uses the repository release origin; unbound static keys
     return new Response("bytes");
   });
   assert.equal((await readPublicObject("release/v1.0.0/SHA256SUMS")).toString(), "bytes");
+  for (const key of ["static/CHANGELOG.md", "static/CHANGELOG.zh.md"])
+    assert.equal((await readPublicObject(key)).toString(), "bytes");
   for (const bad of [
-    "static/CHANGELOG.md",
+    "static/CHANGELOG.en.md",
     "https://other.invalid/x",
     "release/../x",
     "release/key?signature=test",
@@ -119,6 +129,8 @@ test("public reader only uses the repository release origin; unbound static keys
     await assert.rejects(() => readPublicObject(bad));
   assert.deepEqual(seen, [
     "https://bailian-wiki.oss-cn-hangzhou.aliyuncs.com/release/v1.0.0/SHA256SUMS",
+    "https://bailian-wiki.oss-cn-hangzhou.aliyuncs.com/static/CHANGELOG.md",
+    "https://bailian-wiki.oss-cn-hangzhou.aliyuncs.com/static/CHANGELOG.zh.md",
   ]);
 });
 test("manual reconciliation runs alone with no OSS identity and the delivery writer lock", async () => {

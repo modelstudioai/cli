@@ -7,14 +7,12 @@ import { requireOwner } from "./repository-ledger.mjs";
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 // The release origin is documented in packages/core/src/install/cdn.ts.
-// OSS_STATIC_PREFIX is independently configured at FC and has no attested
-// public origin/path in this repository. Never infer it from a prepare ticket.
+// Publish #329 returned these two static keys. Anonymous reads on the same
+// OSS origin matched the exact changelogs from the v2.21.0 release commit.
+const staticKeys = ["static/CHANGELOG.md", "static/CHANGELOG.zh.md"];
 export async function readPublicObject(key) {
-  assert.ok(
-    !key.startsWith("static/"),
-    "Trusted public OSS_STATIC_PREFIX read mapping is unavailable",
-  );
-  assert.match(key, /^release\/(?:[a-zA-Z0-9.-]+\/)?[a-zA-Z0-9.-]+$/);
+  if (!staticKeys.includes(key))
+    assert.match(key, /^release\/(?:[a-zA-Z0-9.-]+\/)?[a-zA-Z0-9.-]+$/);
   assert.ok(key.split("/").every((s) => s !== "." && s !== ".."));
   const response = await fetch("https://bailian-wiki.oss-cn-hangzhou.aliyuncs.com/" + key, {
     method: "GET",
@@ -66,6 +64,10 @@ export async function reconcileOss({ ledger, id, plan, dir, approval, review, re
     proofs[key] = expected;
   }
   await validate(); // Recheck both reviews, run and source immediately before CAS.
+  for (const [key] of files) {
+    if (!key.startsWith("release/" + plan.tag + "/"))
+      assert.equal(sha(await read(key)), proofs[key], "Rolling bytes changed: " + key);
+  }
   ledger.change((current) => {
     assert.deepEqual(current, previous, "Release changed during reconciliation");
     return {
