@@ -22,6 +22,12 @@ const LEGACY_STATE_FILE = () => join(getConfigDir(), "update-state.json");
 const STATE_LOCK_WAIT_MS = 2_000;
 const STATE_LOCK_STALE_MS = 10_000;
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24h
+/**
+ * Confirm the running npm version is still published. A yanked release must
+ * not sit out the 24h upgrade cache. Up-to-date commands skip the registry
+ * inside this window.
+ */
+const RELEASE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 3000;
 
 /**
@@ -129,6 +135,8 @@ export function isNewerVersion(a: string, b: string): boolean {
 }
 
 export type SilentUpdateReason = "major" | "minor" | "patch";
+/** `unpublished` replaces a running version the registry no longer serves. */
+export type UpdateInstallReason = SilentUpdateReason | "unpublished";
 
 /**
  * Unattended upgrade when the target is a stable release and the gap is large
@@ -159,8 +167,8 @@ export function shouldAutoUpdate(latest: string, current: string): boolean {
 }
 
 export type UpdatePlan =
-  | { action: "install"; version: string; reason: SilentUpdateReason }
-  | { action: "notify"; version: string }
+  | { action: "install"; version: string; reason: UpdateInstallReason }
+  | { action: "notify"; version: string; reason?: UpdateInstallReason }
   | { action: "none" };
 
 interface PackageUpdateState {
@@ -169,7 +177,18 @@ interface PackageUpdateState {
   pinnedVersion?: string;
   autoInstallBlockedUntil?: number;
   autoInstallBlockedTarget?: string;
+  /** Running version last compared with the registry's published set. */
+  releaseVersion?: string;
+  /** When that comparison finished, including a packument that could not be read. */
+  releaseCheckedAt?: number;
+  /** Stable version that replaces `releaseVersion` because it was unpublished. */
+  unpublishedReplacement?: string;
 }
+
+type StatePatch = Partial<Omit<PackageUpdateState, "unpublishedReplacement">> & {
+  /** `null` removes a stored replacement. Omitting the field leaves it alone. */
+  unpublishedReplacement?: string | null;
+};
 
 /** Only a named `packages` entry is trusted. Top-level fields have no package name. */
 interface UpdateStateFile {
@@ -332,16 +351,23 @@ function readPackageState(npmPackage: string): PackageUpdateState | null {
   return readOwnFile(npmPackage) ?? legacy;
 }
 
-function mergePackageState(npmPackage: string, patch: Partial<PackageUpdateState>): boolean {
+function mergePackageState(npmPackage: string, patch: StatePatch): boolean {
   let wrote = false;
   withStateLock(npmPackage, () => {
     const existing = readOwnFile(npmPackage) ?? readLegacyRecord(npmPackage);
-    wrote = writeOwnFile(npmPackage, {
+    const { unpublishedReplacement, ...rest } = patch;
+    const next: PackageUpdateState = {
       lastChecked: existing?.lastChecked ?? Date.now(),
       latestVersion: existing?.latestVersion ?? "",
       ...existing,
-      ...patch,
-    });
+      ...rest,
+    };
+    if (typeof unpublishedReplacement === "string") {
+      next.unpublishedReplacement = unpublishedReplacement;
+    } else if (unpublishedReplacement === null) {
+      delete next.unpublishedReplacement;
+    }
+    wrote = writeOwnFile(npmPackage, next);
   });
   return wrote;
 }
@@ -428,6 +454,43 @@ function planFor(
   return { action: "none" };
 }
 
+/** A yanked release installs the highest remaining stable version without the upgrade gap. */
+function planForMissingRelease(
+  version: string,
+  state: PackageUpdateState | null,
+  now: number,
+): UpdatePlan {
+  if (state?.pinnedVersion) return { action: "none" };
+  if (installBlocked(state, version, now)) {
+    return { action: "notify", version, reason: "unpublished" };
+  }
+  return { action: "install", version, reason: "unpublished" };
+}
+
+function publicationIsFresh(
+  state: PackageUpdateState,
+  currentVersion: string,
+  now: number,
+): boolean {
+  return (
+    state.releaseVersion === currentVersion &&
+    typeof state.releaseCheckedAt === "number" &&
+    now - state.releaseCheckedAt < RELEASE_CHECK_INTERVAL_MS
+  );
+}
+
+function publishCachedPlan(state: PackageUpdateState, currentVersion: string, now: number): void {
+  if (
+    state.unpublishedReplacement &&
+    state.releaseVersion === currentVersion &&
+    state.unpublishedReplacement !== currentVersion
+  ) {
+    publishPlan(planForMissingRelease(state.unpublishedReplacement, state, now));
+    return;
+  }
+  publishPlan(planFor(state.latestVersion, currentVersion, state, now));
+}
+
 /** Keep silent installs away from this target for 24 hours. An explicit update still runs. */
 export function blockAutoInstall(target: string, npmPackage: string = NPM_PACKAGE): void {
   mergePackageState(npmPackage, {
@@ -481,7 +544,60 @@ export async function resolveStableInstallTarget(
 }
 
 export function recordInstalledVersion(version: string, npmPackage: string = NPM_PACKAGE): void {
-  mergePackageState(npmPackage, { lastChecked: Date.now(), latestVersion: version });
+  mergePackageState(npmPackage, {
+    lastChecked: Date.now(),
+    latestVersion: version,
+    releaseCheckedAt: Date.now(),
+    releaseVersion: version,
+    unpublishedReplacement: null,
+  });
+}
+
+/** Version keys from the packument. `null` means the list could not be read. */
+async function fetchPublishedVersions(
+  timeoutMs: number,
+  npmPackage: string,
+): Promise<string[] | null> {
+  try {
+    const encoded = npmPackage.replace("/", "%2f");
+    const res = await httpTransport.fetch(`${NPM_REGISTRY}/${encoded}`, {
+      headers: { Accept: "application/vnd.npm.install-v1+json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { versions?: Record<string, unknown> };
+    return Object.keys(data.versions ?? {});
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * When the running stable version is gone, replace it with the highest
+ * remaining stable version. A newer install that is still published stays.
+ * A pre-release build is left to the normal upgrade rules.
+ */
+async function resolveMissingRelease(
+  currentVersion: string,
+  latest: string,
+  npmPackage: string,
+): Promise<{ latest: string; replacement: string | null; checked: boolean }> {
+  if (isPrerelease(currentVersion)) {
+    return { latest, replacement: null, checked: compareVersion(currentVersion, latest) >= 0 };
+  }
+  const versions = await fetchPublishedVersions(FETCH_TIMEOUT_MS, npmPackage);
+  if (!versions) return { latest, replacement: null, checked: true };
+  const stable = selectLatestStable(versions);
+  if (!stable || stable === currentVersion) {
+    return { latest, replacement: null, checked: true };
+  }
+  if (!versions.includes(currentVersion)) {
+    return { latest: stable, replacement: stable, checked: true };
+  }
+  if (compareVersion(stable, latest) > 0) {
+    return { latest: stable, replacement: null, checked: true };
+  }
+  return { latest, replacement: null, checked: true };
 }
 
 export async function fetchLatestStableVersion(
@@ -583,13 +699,21 @@ export async function performAutoUpdate(
   latestVersion: string,
   npmPackage: string = NPM_PACKAGE,
   clientName: string = NPM_PACKAGE,
-  options: { output: UpdateOutput; binName: string; commandPrefix?: string },
+  options: {
+    output: UpdateOutput;
+    binName: string;
+    commandPrefix?: string;
+    /** Install `latestVersion` even though it is older. Set for an unpublished release. */
+    allowDowngrade?: boolean;
+  },
 ): Promise<AutoUpdateResult> {
   const { output, binName, commandPrefix } = options;
   const invocation = commandPrefix ?? binName;
   const method = getUpdateInstallMethod({ clientName, npmPackage });
   if (method === "brew" || method === "winget") return "skipped";
-  if (compareVersion(currentVersion, latestVersion) > 0) return "reported";
+  if (!options.allowDowngrade && compareVersion(currentVersion, latestVersion) > 0) {
+    return "reported";
+  }
   const manual =
     method === "binary"
       ? process.platform === "win32"
@@ -612,6 +736,7 @@ export async function performAutoUpdate(
         currentVersion,
         mode: "automatic",
         runningEntry: process.argv[1],
+        ...(options.allowDowngrade ? { allowDowngrade: true } : {}),
         onBeforeInstall: () => {
           announceAutoUpdate(output, currentVersion, latestVersion);
           const restoreCommand = npmPackageRestoreCommand(npmPackage);
@@ -767,12 +892,15 @@ export async function checkForUpdate(
     return;
   }
 
+  const method = getUpdateInstallMethod({ clientName, npmPackage });
   if (state?.latestVersion && now - state.lastChecked < CHECK_INTERVAL_MS) {
-    publishPlan(planFor(state.latestVersion, currentVersion, state, now));
-    return;
+    const cachedIsNewer = compareVersion(state.latestVersion, currentVersion) > 0;
+    if (method !== "npm" || cachedIsNewer || publicationIsFresh(state, currentVersion, now)) {
+      publishCachedPlan(state, currentVersion, now);
+      return;
+    }
   }
 
-  const method = getUpdateInstallMethod({ clientName, npmPackage });
   let latest: string | null = null;
   if (method === "binary") {
     try {
@@ -792,6 +920,25 @@ export async function checkForUpdate(
     return;
   }
 
-  mergePackageState(npmPackage, { lastChecked: now, latestVersion: latest });
-  publishPlan(planFor(latest, currentVersion, readPackageState(npmPackage), now));
+  const resolved =
+    method === "npm"
+      ? await resolveMissingRelease(currentVersion, latest, npmPackage)
+      : { latest, replacement: null, checked: false };
+  mergePackageState(npmPackage, {
+    lastChecked: now,
+    latestVersion: resolved.latest,
+    ...(resolved.checked
+      ? {
+          releaseCheckedAt: now,
+          releaseVersion: currentVersion,
+          unpublishedReplacement: resolved.replacement,
+        }
+      : { unpublishedReplacement: null }),
+  });
+  const saved = readPackageState(npmPackage);
+  if (resolved.replacement) {
+    publishPlan(planForMissingRelease(resolved.replacement, saved, now));
+    return;
+  }
+  publishPlan(planFor(resolved.latest, currentVersion, saved, now));
 }

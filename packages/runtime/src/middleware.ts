@@ -495,20 +495,28 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
           output: ctx.output,
           binName: ctx.identity.binName,
           ...(ctx.identity.commandInvocation ? { commandPrefix: formatCommand(ctx.identity) } : {}),
+          ...(plan.reason === "unpublished" ? { allowDowngrade: true } : {}),
         },
       );
       if (result !== "skipped") return;
     }
+    const switchCommand = formatCommand(ctx.identity, "update");
+    const unpublished = plan.reason === "unpublished";
     ctx.output.warning({
       code: "UPDATE_AVAILABLE",
-      message: {
-        "en-US": `Update available: ${ctx.identity.version} → ${plan.version}. Run ${formatCommand(ctx.identity, "update")} to upgrade.`,
-        "zh-CN": `发现新版本：${ctx.identity.version} → ${plan.version}。运行 ${formatCommand(ctx.identity, "update")} 升级。`,
-      },
+      message: unpublished
+        ? {
+            "en-US": `Installed ${ctx.identity.version} is no longer published. Switch to ${plan.version} with ${switchCommand}.`,
+            "zh-CN": `当前版本 ${ctx.identity.version} 已从发布源撤回。运行 ${switchCommand} 切换到 ${plan.version}。`,
+          }
+        : {
+            "en-US": `Update available: ${ctx.identity.version} → ${plan.version}. Run ${switchCommand} to upgrade.`,
+            "zh-CN": `发现新版本：${ctx.identity.version} → ${plan.version}。运行 ${switchCommand} 升级。`,
+          },
       details: {
         current_version: ctx.identity.version,
         latest_version: plan.version,
-        upgrade_command: `${formatCommand(ctx.identity, "update")}`,
+        upgrade_command: switchCommand,
       },
     });
   } catch {

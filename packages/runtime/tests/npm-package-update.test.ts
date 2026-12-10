@@ -1206,6 +1206,118 @@ test("automatic update skips when the lock cannot be acquired", async () => {
   expect(installCalls(calls)).toHaveLength(0);
 });
 
+test("automatic update installs an older version when that release was unpublished", async () => {
+  writePackage("2.22.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.21.1",
+    currentVersion: "2.22.0",
+    mode: "automatic",
+    allowDowngrade: true,
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 0, version: "2.21.1" }], probes: ["2.21.1"] }),
+  });
+  expect(outcome).toMatchObject({ status: "updated", version: "2.21.1" });
+  expect(installCalls(calls).map((request) => request.args[2])).toEqual(["bailian-cli@2.21.1"]);
+});
+
+test("windows launches a PowerShell shim with powershell.exe and keeps a running update", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const ps1 = join(prefixDir, "bl.ps1");
+  writeFileSync(ps1, "shim");
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "automatic",
+    platform: "win32",
+    acquireLock: async () => openLock,
+    run: (request) => {
+      calls.push(request);
+      if (request.command === "where.exe") {
+        return { status: 0, stdout: "/usr/bin/npm\n", stderr: "" };
+      }
+      if (request.args[0] === "root") return { status: 0, stdout: `${rootDir}\n`, stderr: "" };
+      if (request.args[0] === "prefix") return { status: 0, stdout: `${prefixDir}\n`, stderr: "" };
+      if (request.args[0] === "install") {
+        writePackage("2.0.0");
+        writeEntry();
+        writeFileSync(ps1, "shim");
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      if (request.command === "powershell.exe") {
+        return { status: 0, stdout: "bl 2.0.0\n", stderr: "" };
+      }
+      if (request.command === ps1) {
+        return { status: null, stdout: "", stderr: "spawn ENOENT", errorCode: "ENOENT" };
+      }
+      return { status: 0, stdout: "bl 2.0.0\n", stderr: "" };
+    },
+  });
+  expect(outcome).toMatchObject({ status: "updated", version: "2.0.0" });
+  expect(calls.some((request) => request.command === ps1)).toBe(false);
+  const powershell = calls.find((request) => request.command === "powershell.exe");
+  expect(powershell?.args).toEqual([
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    ps1,
+    "--version",
+  ]);
+  expect(readFileSync(join(packageDir, "package.json"), "utf8")).toContain("2.0.0");
+});
+
+test("windows still rolls back when the PowerShell shim exits after a correct launch", async () => {
+  writePackage("1.0.0");
+  writeEntry();
+  const ps1 = join(prefixDir, "bl.ps1");
+  writeFileSync(ps1, "shim");
+  const calls: SpawnRequest[] = [];
+  let powershellCalls = 0;
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.0.0",
+    currentVersion: "1.0.0",
+    mode: "automatic",
+    platform: "win32",
+    acquireLock: async () => openLock,
+    run: (request) => {
+      calls.push(request);
+      if (request.command === "where.exe") {
+        return { status: 0, stdout: "/usr/bin/npm\n", stderr: "" };
+      }
+      if (request.args[0] === "root") return { status: 0, stdout: `${rootDir}\n`, stderr: "" };
+      if (request.args[0] === "prefix") return { status: 0, stdout: `${prefixDir}\n`, stderr: "" };
+      if (request.args[0] === "install") {
+        writePackage("2.0.0");
+        writeEntry();
+        writeFileSync(ps1, "shim");
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      if (request.command === "powershell.exe") {
+        powershellCalls += 1;
+        if (powershellCalls === 1) return { status: 42, stdout: "", stderr: "exit" };
+        return { status: 0, stdout: "bl 1.0.0\n", stderr: "" };
+      }
+      if (powershellCalls === 0) return { status: 0, stdout: "bl 2.0.0\n", stderr: "" };
+      return { status: 0, stdout: "bl 1.0.0\n", stderr: "" };
+    },
+  });
+  expect(outcome).toMatchObject({ status: "rolled-back", version: "1.0.0" });
+  expect(calls.some((request) => request.command === ps1)).toBe(false);
+  expect(readFileSync(join(packageDir, "package.json"), "utf8")).toContain("1.0.0");
+});
+
 test("automatic update keeps a newer install while explicit --to replaces it", async () => {
   writePackage("3.1.0");
   writeEntry();

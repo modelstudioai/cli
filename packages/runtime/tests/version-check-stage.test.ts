@@ -118,6 +118,39 @@ test.each([undefined, "1"])(
   },
 );
 
+test("an unpublished release installs the older version and says so when install is skipped", async () => {
+  updateMocks.getPendingUpdatePlan.mockReturnValue({
+    action: "install",
+    version: "2.21.1",
+    reason: "unpublished",
+  });
+  const context = makeContext();
+  context.identity.version = "2.22.0";
+  await versionCheckStage(context, async () => {});
+  expect(updateMocks.performAutoUpdate).toHaveBeenCalledWith(
+    "2.22.0",
+    "2.21.1",
+    "bailian-cli",
+    "bailian-cli-test",
+    { output: context.output, binName: "bl", allowDowngrade: true },
+  );
+
+  updateMocks.canSilentlyInstall.mockReturnValue(false);
+  updateMocks.performAutoUpdate.mockClear();
+  const quiet = makeContext();
+  quiet.identity.version = "2.22.0";
+  const warning = vi.spyOn(quiet.output, "warning").mockImplementation(() => {});
+  await versionCheckStage(quiet, async () => {});
+  expect(updateMocks.performAutoUpdate).not.toHaveBeenCalled();
+  const notice = warning.mock.calls[0]?.[0] as {
+    message: { "en-US": string; "zh-CN": string };
+  };
+  expect(notice.message["en-US"]).toContain("no longer published");
+  expect(notice.message["en-US"]).toContain("2.21.1");
+  expect(notice.message["zh-CN"]).toContain("撤回");
+  expect(notice.message["zh-CN"]).toContain("2.21.1");
+});
+
 test("a pin equal to the running version reports the update instead of installing it", async () => {
   updateMocks.readPinnedVersion.mockReturnValue("1.24.0");
   const context = makeContext();

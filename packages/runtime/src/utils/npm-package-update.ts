@@ -80,6 +80,12 @@ export interface NpmPackageUpdateRequest {
   runningEntry?: string;
   platform?: NodeJS.Platform;
   /**
+   * Automatic mode may install an older target. Set only when the installed
+   * version is no longer published. A newer install that is still published
+   * stays in place.
+   */
+  allowDowngrade?: boolean;
+  /**
    * Runs after the saved package is in place and before the command entry is
    * replaced. Tests use it to fail the later swap.
    */
@@ -1189,16 +1195,40 @@ const probeNotStarted: EntryProbe = {
   timedOut: false,
 };
 
-function probeEntry(run: SpawnRunner, executable: string): EntryProbe {
+function probeLaunch(
+  executable: string,
+  platform: NodeJS.Platform,
+): { command: string; args: string[] } {
+  if (platform === "win32" && /\.ps1$/i.test(executable)) {
+    // CreateProcess cannot run a .ps1, and cmd.exe does not either. A failed
+    // probe here used to roll back an update whose .cmd shim already ran.
+    return {
+      command: "powershell.exe",
+      args: [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        executable,
+        "--version",
+      ],
+    };
+  }
+  return { command: executable, args: ["--version"] };
+}
+
+function probeEntry(run: SpawnRunner, executable: string, platform: NodeJS.Platform): EntryProbe {
   try {
     const stats = lstatSync(executable);
     if (!stats.isFile() && !stats.isSymbolicLink()) return probeNotStarted;
   } catch {
     return probeNotStarted;
   }
+  const launched = probeLaunch(executable, platform);
   const result = run({
-    command: executable,
-    args: ["--version"],
+    command: launched.command,
+    args: launched.args,
     env: { ...process.env, NO_UPDATE_NOTIFIER: "1" },
     timeoutMs: ENTRY_TIMEOUT_MS,
   });
@@ -1240,7 +1270,7 @@ function inspectEntries(
 ): EntryCheck[] {
   return entries.map((executable) => ({
     drives: entryDrivesVerification(executable, platform),
-    probe: probeEntry(run, executable),
+    probe: probeEntry(run, executable, platform),
   }));
 }
 
@@ -1359,7 +1389,7 @@ export async function performNpmPackageUpdate(
       previousVersion !== null &&
       request.targetVersion !== null &&
       compareVersion(previousVersion, request.targetVersion) > 0;
-    if (request.mode === "automatic" && diskAhead) {
+    if (request.mode === "automatic" && diskAhead && !request.allowDowngrade) {
       return {
         status: "skipped",
         reason: "ahead",

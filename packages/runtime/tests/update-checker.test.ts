@@ -630,7 +630,15 @@ test("an unscoped legacy state file is not a version cache for any product", asy
     expect(getPendingUpdatePlan()).toEqual({ action: "notify", version: "1.2.0" });
     await checkForUpdate("1.0.0");
     expect(getPendingUpdatePlan()).toEqual({ action: "notify", version: "1.2.0" });
-    expect(network).toHaveBeenCalledTimes(2);
+    // kscli is an npm install, so the check reads latest and the packument.
+    // bailian-cli follows the binary channel. The legacy file supplies neither.
+    expect(network).toHaveBeenCalledTimes(3);
+    expect(String(network.mock.calls[0]?.[0])).toBe(
+      "https://registry.npmjs.org/knowledge-studio-cli/latest",
+    );
+    expect(String(network.mock.calls[1]?.[0])).toBe(
+      "https://registry.npmjs.org/knowledge-studio-cli",
+    );
     expect(readPinnedVersion()).toBeNull();
   } finally {
     network.mockRestore();
@@ -771,4 +779,197 @@ test("fetchLatestStableVersion reads the packument only after a confirmed pre-re
   } finally {
     network.mockRestore();
   }
+});
+
+function npmRegistry(latest: string, versions: Record<string, unknown> | null) {
+  return async (url: string | URL | Request) => {
+    const target = String(url);
+    if (target.endsWith("/latest")) {
+      return new Response(JSON.stringify({ version: latest }), { status: 200 });
+    }
+    if (versions === null) throw new Error("packument offline");
+    return new Response(JSON.stringify({ versions }), { status: 200 });
+  };
+}
+
+test("an unpublished npm release is replaced by the highest remaining stable version", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  const network = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(npmRegistry("2.21.1", { "2.21.1": {}, "2.21.0": {} }));
+  try {
+    await checkForUpdate("2.22.0");
+    expect(getPendingUpdatePlan()).toEqual({
+      action: "install",
+      version: "2.21.1",
+      reason: "unpublished",
+    });
+    const calls = network.mock.calls.length;
+    await checkForUpdate("2.22.0");
+    expect(getPendingUpdatePlan()).toEqual({
+      action: "install",
+      version: "2.21.1",
+      reason: "unpublished",
+    });
+    expect(network.mock.calls.length).toBe(calls);
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("a yanked release moves to a newer stable version without waiting for the upgrade gap", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  const network = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(npmRegistry("2.23.0", { "2.23.0": {}, "2.21.1": {} }));
+  try {
+    await checkForUpdate("2.22.0");
+    expect(getPendingUpdatePlan()).toEqual({
+      action: "install",
+      version: "2.23.0",
+      reason: "unpublished",
+    });
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("a newer install that is still published stays when the latest tag moves backward", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  const network = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(npmRegistry("2.21.1", { "2.22.0": {}, "2.21.1": {} }));
+  try {
+    await checkForUpdate("2.22.0");
+    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("a packument failure does not replace a newer local install", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  const network = vi.spyOn(httpTransport, "fetch").mockImplementation(npmRegistry("2.21.1", null));
+  try {
+    await checkForUpdate("2.22.0");
+    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
+    const calls = network.mock.calls.length;
+    await checkForUpdate("2.22.0");
+    expect(network.mock.calls.length).toBe(calls);
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("a stale publication check asks the registry again after a yank", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  mkdirSync(join(configDir, "update-state"), { recursive: true });
+  writeFileSync(
+    join(configDir, "update-state", "bailian-cli.json"),
+    JSON.stringify({
+      lastChecked: Date.now(),
+      latestVersion: "2.22.0",
+      releaseVersion: "2.22.0",
+      releaseCheckedAt: Date.now() - 16 * 60 * 1000,
+    }),
+  );
+  const network = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(npmRegistry("2.21.1", { "2.21.1": {} }));
+  try {
+    await checkForUpdate("2.22.0");
+    expect(network).toHaveBeenCalled();
+    expect(getPendingUpdatePlan()).toEqual({
+      action: "install",
+      version: "2.21.1",
+      reason: "unpublished",
+    });
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("a fresh publication check leaves an up-to-date npm install without another request", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  mkdirSync(join(configDir, "update-state"), { recursive: true });
+  writeFileSync(
+    join(configDir, "update-state", "bailian-cli.json"),
+    JSON.stringify({
+      lastChecked: Date.now(),
+      latestVersion: "2.22.0",
+      releaseVersion: "2.22.0",
+      releaseCheckedAt: Date.now(),
+    }),
+  );
+  const network = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("offline"));
+  try {
+    await checkForUpdate("2.22.0");
+    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
+    expect(network).not.toHaveBeenCalled();
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("a pin keeps an unpublished npm release in place", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  writePinnedVersion("2.22.0");
+  const network = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(npmRegistry("2.21.1", { "2.21.1": {} }));
+  try {
+    await checkForUpdate("2.22.0");
+    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
+    expect(network).not.toHaveBeenCalled();
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("a local pre-release that is ahead of stable is not replaced as a yanked release", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  const network = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(npmRegistry("2.22.0", { "2.22.0": {} }));
+  try {
+    await checkForUpdate("2.23.0-beta.1");
+    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
+    expect(network.mock.calls.map((call) => String(call[0]))).toEqual([
+      "https://registry.npmjs.org/bailian-cli/latest",
+    ]);
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("automatic downgrade runs only when the missing release asks for it", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  const output = { info: vi.fn(), warning: vi.fn() };
+  npmUpdateMocks.performNpmPackageUpdate.mockImplementationOnce(async (request) => {
+    request?.onBeforeInstall?.();
+    return { status: "updated", version: "2.21.1" };
+  });
+  expect(
+    await performAutoUpdate("2.22.0", "2.21.1", "bailian-cli", "bailian-cli", {
+      output,
+      binName: "bl",
+      allowDowngrade: true,
+    }),
+  ).toBe("updated");
+  expect(npmUpdateMocks.performNpmPackageUpdate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      mode: "automatic",
+      targetVersion: "2.21.1",
+      allowDowngrade: true,
+    }),
+  );
+
+  npmUpdateMocks.performNpmPackageUpdate.mockClear();
+  expect(
+    await performAutoUpdate("2.22.0", "2.21.1", "bailian-cli", "bailian-cli", {
+      output,
+      binName: "bl",
+    }),
+  ).toBe("reported");
+  expect(npmUpdateMocks.performNpmPackageUpdate).not.toHaveBeenCalled();
 });
