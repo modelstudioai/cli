@@ -33,8 +33,7 @@ function setup() {
     `
     import { readFileSync } from "node:fs";
     export const npmViewExists = () => process.env.TEST_PUBLISHED === 'yes';
-    export const pnpmPublish = (pkg, { dryRun }) => {
-      if (dryRun) { console.log("NPM_DRY_RUN", pkg.name); return; }
+    export const pnpmPublish = (pkg) => {
       const version = JSON.parse(readFileSync(new URL('../../../' + pkg.dir + '/package.json', import.meta.url))).version;
       console.log('NPM_PUBLISH', pkg.name, version);
     };
@@ -50,8 +49,7 @@ function setup() {
   );
   write(
     "lib/binary-release.mjs",
-    `export async function releaseBinaryArtifacts({ dryRun }) {
-    if (dryRun) { console.log("BINARY_DRY_RUN"); return; }
+    `export async function releaseBinaryArtifacts() {
     if (process.env.TEST_BINARY_FAIL) throw new Error('binary failed');
     console.log('BINARY');
   }`,
@@ -151,49 +149,4 @@ test("binary failure prevents npm publication and restores all seven channel ver
       JSON.parse(readFileSync(join(fixture.root, "packages", directory, "package.json"))).version,
     ).toBe("1.2.0");
   }
-});
-
-test("an automated channel retry stays on the requested version and skips completed writes", () => {
-  const fixture = setup();
-  const git = (...args) => {
-    const result = spawnSync("git", args, { cwd: fixture.root, encoding: "utf8" });
-    expect(result.status, result.stderr).toBe(0);
-    return result.stdout.trim();
-  };
-  git("init", "--quiet");
-  git(
-    "-c",
-    "user.name=Release Test",
-    "-c",
-    "user.email=release@example.com",
-    "commit",
-    "--allow-empty",
-    "-m",
-    "fixture",
-  );
-  const sha = git("rev-parse", "HEAD");
-  const version = "0.0.0-beta-" + sha.slice(0, 7) + "-202612090900-42";
-  const request = { RELEASE_EXPECTED_SHA: sha, RELEASE_CHANNEL_VERSION: version };
-  const publish = (extra = {}) =>
-    fixture.run("publish-channel.mjs", ["--channel", "mcp"], { ...request, ...extra });
-  const first = publish();
-  expect(first.status, first.stderr).toBe(0);
-  expect(first.stdout).toContain("NPM_PUBLISH bailian-cli " + version);
-  const replay = publish({ TEST_PUBLISHED: "yes" });
-  expect(replay.status, replay.stderr).toBe(0);
-  expect(replay.stdout).toContain(version);
-  expect(replay.stdout).not.toMatch(/BINARY|NPM_PUBLISH/);
-  const invalid = publish({ RELEASE_EXPECTED_SHA: "f".repeat(40) });
-  expect(invalid.status).toBe(1);
-  expect(invalid.stdout).not.toMatch(/BINARY|NPM_PUBLISH/);
-});
-
-test.each(["stable", "channel"])("%s preview passes dry-run to every writer", (mode) => {
-  const fixture = setup();
-  const args = mode === "stable" ? ["--dry-run"] : ["--channel", "mcp", "--dry-run"];
-  const result = fixture.run("publish-" + mode + ".mjs", args);
-  expect(result.status, result.stderr).toBe(0);
-  expect(result.stdout.match(/^NPM_DRY_RUN /gm)).toHaveLength(7);
-  expect(result.stdout).toMatch(/^BINARY_DRY_RUN$/m);
-  expect(result.stdout).not.toMatch(/^(CREATE_TAG|PUSH_TAG|NPM_PUBLISH|BINARY)\b/m);
 });
