@@ -1,0 +1,269 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mjs";
+import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconciliation.mjs";
+import { claimRelease } from "./ownership.mjs";
+import { deliverGithubAsset } from "./github-delivery.mjs";
+import { deliverNpmArchive } from "./npm-delivery.mjs";
+import { ALL_PACKAGES } from "../lib/packages.mjs";
+import { promoteGithub, promoteNpm } from "./promotion.mjs";
+import { deliverLegacyOss } from "./legacy-oss.mjs";
+import {
+  repositoryLedger,
+  begin,
+  requireOwner,
+  reserveOss,
+  requireOssExecution,
+  grantsFor,
+} from "./repository-ledger.mjs";
+import { validateSelection, requireDistTagOidc } from "./dispatch-policy.mjs";
+import { matrixAssetNames } from "../lib/binary-build.mjs";
+
+const repo = "modelstudioai/cli";
+const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" }).trim();
+const api = (path) => JSON.parse(gh("api", "repos/" + repo + "/" + path));
+const [phase, selector] = process.argv.slice(2);
+assert.ok(
+  [
+    "claim",
+    "github",
+    "github-pointer",
+    "oss-reserve",
+    "oss-once",
+    "oss-confirm",
+    "oss-reconcile",
+    "npm",
+    "npm-plan",
+    "npm-write",
+    "npm-confirm",
+  ].includes(phase),
+);
+assert.equal(process.env.GITHUB_REPOSITORY, repo);
+assert.equal(process.env.GITHUB_REF, "refs/heads/main");
+assert.equal(process.env.RELEASE_ENTRY, "prepared");
+const reviewers = JSON.parse(process.env.RELEASE_REVIEWER_IDS);
+assert.ok(
+  Array.isArray(reviewers) &&
+    reviewers.length &&
+    reviewers.every((n) => Number.isSafeInteger(n) && n > 0),
+);
+const receipt = authenticatedReceipt(repo, Number(process.env.RECEIPT_PR), reviewers);
+const { runId, attempt, artifactId, artifactDigest, source } = receipt;
+for (const n of [runId, attempt, artifactId]) assert.ok(Number.isSafeInteger(n) && n > 0);
+assert.match(artifactDigest, /^sha256:[0-9a-f]{64}$/);
+const run = api("actions/runs/" + runId + "/attempts/" + attempt);
+assert.equal(run.repository.full_name, repo);
+assert.equal(run.head_branch, "main");
+assert.equal(run.event, "workflow_dispatch");
+assert.equal(run.path, ".github/workflows/prepare-release.yml");
+assert.equal(run.conclusion, "success");
+assert.equal(run.head_sha, source);
+assert.equal(run.run_attempt, attempt);
+const art = api("actions/artifacts/" + artifactId);
+assert.equal(art.expired, false);
+assert.equal(art.workflow_run.id, runId);
+assert.equal(art.digest, artifactDigest);
+assert.equal(art.name, "prepared-" + runId + "-" + attempt);
+assert.equal(api("git/ref/heads/main").object.sha, source, "Source is stale");
+assert.equal(process.env.GITHUB_SHA, source, "Dispatch must run at the prepared source");
+const dir = mkdtempSync(join(tmpdir(), "release-control-"));
+try {
+  gh("run", "download", String(runId), "--repo", repo, "--name", art.name, "--dir", dir);
+  const plan = verifyApprovedBundle(dir, receipt, source, reviewers);
+  const destination = phase === "claim" ? process.env.RELEASE_DESTINATION : phase;
+  if (["claim", "github", "npm"].includes(phase))
+    validateSelection(destination, phase === "claim" ? process.env.ITEM : selector, plan.version);
+  else assert.equal(selector, "all");
+  if (phase === "npm-write" || (phase === "claim" && ["all", "promote"].includes(destination))) {
+    requireDistTagOidc(execFileSync("npm", ["--version"], { encoding: "utf8" }));
+  }
+  const digest = receipt.digest.slice(7);
+  const id = {
+    generation: run.run_number,
+    source,
+    digest,
+    mode: plan.mode,
+    version: plan.version,
+    distTag: plan.distTag,
+  };
+  const ledger = repositoryLedger(repo);
+  if (phase === "claim") {
+    const reserve = () =>
+      destination === "all"
+        ? ledger.change((state) => begin(state, id), source)
+        : requireOwner(ledger.read(), id);
+    claimRelease("origin", { version: plan.version, source, owner: "prepared", digest }, reserve);
+  } else {
+    const tag = api("git/ref/tags/release-ownership/" + plan.version).object;
+    assert.equal(tag.type, "tag");
+    const ownership = api("git/tags/" + tag.sha);
+    assert.equal(ownership.object.sha, source);
+    assert.deepEqual(JSON.parse(ownership.message), {
+      version: plan.version,
+      source,
+      owner: "prepared",
+      digest,
+    });
+    requireOwner(ledger.read(), id);
+    const execution = process.env.GITHUB_RUN_ID + "/" + process.env.GITHUB_RUN_ATTEMPT;
+    assert.match(execution, /^[1-9]\d*\/[1-9]\d*$/);
+    const change = (fn) => ledger.change((state) => fn(requireOwner(state, id)), source);
+    if (phase === "github-pointer") {
+      await promoteGithub(grantsFor(ledger, id, phase, execution), id, plan, dir, repo);
+      change((state) => ({ ...state, github: true }));
+    } else if (phase === "oss-reserve") {
+      change((state) => {
+        reserveOss(state, id, execution);
+        state.oss.approval = approvalBinding(Number(process.env.RECEIPT_PR), receipt);
+        return state;
+      });
+    } else if (phase === "oss-reconcile") {
+      const pr = Number(process.env.RECONCILIATION_PR);
+      assert.notEqual(pr, Number(process.env.RECEIPT_PR));
+      const getReview = () => authenticatedReceipt(repo, pr, reviewers, undefined, true);
+      const evidence = getReview();
+      const approval = approvalBinding(Number(process.env.RECEIPT_PR), receipt);
+      const validate = () => {
+        assert.deepEqual(getReview(), evidence);
+        assert.deepEqual(authenticatedReceipt(repo, approval.pr, reviewers), receipt);
+        assert.equal(api("git/ref/heads/main").object.sha, source);
+        assert.equal(api("actions/artifacts/" + artifactId).expired, false);
+        verifyApprovedBundle(dir, receipt, source, reviewers);
+        const execution = evidence.target.execution;
+        assert.match(execution, /^[1-9]\d*\/[1-9]\d*$/);
+        const [runId, attempt] = execution.split("/");
+        const stopped = api("actions/runs/" + runId + "/attempts/" + attempt);
+        assert.equal(stopped.repository.full_name, repo);
+        assert.equal(stopped.id, Number(runId));
+        assert.equal(stopped.run_attempt, Number(attempt));
+        assert.equal(stopped.path, ".github/workflows/deliver-prepared.yml");
+        assert.equal(stopped.event, "workflow_dispatch");
+        assert.equal(stopped.head_branch, "main");
+        assert.equal(stopped.head_sha, source);
+        assert.equal(stopped.status, "completed");
+        assert.ok(["failure", "cancelled", "timed_out"].includes(stopped.conclusion));
+      };
+      validate();
+      await reconcileOss({
+        ledger,
+        id,
+        plan,
+        dir,
+        approval,
+        read: readPublicObject,
+        validate,
+        review: {
+          pr,
+          target: evidence.target,
+          commit: evidence.reviewCommit,
+          reviewId: evidence.reviewId,
+        },
+      });
+    } else if (phase === "oss-once" || phase === "oss-confirm") {
+      requireOssExecution(ledger.read(), id, execution);
+      if (phase === "oss-once") await deliverLegacyOss(dir, plan);
+      else change((state) => ({ ...state, oss: { ...state.oss, complete: true } }));
+    } else if (phase.startsWith("npm-")) {
+      assert.ok(requireOwner(ledger.read(), id).oss?.complete);
+      await promoteNpm(
+        grantsFor(ledger, id, phase, execution),
+        id,
+        plan,
+        dir,
+        phase === "npm-plan",
+      );
+      if (phase === "npm-confirm") change((state) => ({ ...state, done: true }));
+    } else {
+      if (phase === "npm")
+        assert.ok(requireOwner(ledger.read(), id).oss?.complete, "OSS outcome unresolved");
+      if (phase === "github") {
+        // A tag creation race is resolved by observing the authoritative ref.
+        const releaseTag = "refs/tags/" + plan.tag;
+        const matches = gh("api", "repos/" + repo + "/git/matching-refs/tags/" + plan.tag);
+        if (!JSON.parse(matches).some((r) => r.ref === releaseTag)) {
+          try {
+            gh(
+              "api",
+              "--method",
+              "POST",
+              "repos/" + repo + "/git/refs",
+              "-f",
+              "ref=" + releaseTag,
+              "-f",
+              "sha=" + source,
+            );
+          } catch {}
+        }
+        const t = api("git/ref/tags/" + plan.tag).object;
+        const commit = t.type === "tag" ? api("git/tags/" + t.sha).object : t;
+        assert.equal(commit.type, "commit");
+        assert.equal(commit.sha, source);
+        let release;
+        try {
+          release = gh(
+            "release",
+            "view",
+            plan.tag,
+            "--repo",
+            repo,
+            "--json",
+            "tagName,isPrerelease",
+          );
+        } catch {
+          const notes = readFileSync(join(dir, "CHANGELOG.md"), "utf8")
+            .split(/^## /m)
+            .find((s) => s.startsWith("[" + plan.version + "]"));
+          const body = plan.prerelease
+            ? "Beta build (npm dist-tag `" +
+              plan.distTag +
+              "`). CDN rolling pointer: sync-release.json."
+            : notes?.split("\n").slice(1).join("\n").trim();
+          assert.ok(body);
+          try {
+            gh(
+              "release",
+              "create",
+              plan.tag,
+              "--repo",
+              repo,
+              "--verify-tag",
+              "--title",
+              plan.tag,
+              "--notes",
+              body,
+              ...(plan.prerelease ? ["--prerelease"] : []),
+            );
+          } catch {}
+          release = gh(
+            "release",
+            "view",
+            plan.tag,
+            "--repo",
+            repo,
+            "--json",
+            "tagName,isPrerelease",
+          );
+        }
+        assert.deepEqual(JSON.parse(release), { tagName: plan.tag, isPrerelease: plan.prerelease });
+      }
+      const names =
+        phase === "npm"
+          ? ALL_PACKAGES.map((p) => p.name)
+          : [...matrixAssetNames(plan.version), "SHA256SUMS"];
+      const selected = selector === "all" ? names : [selector];
+      assert.ok(selected.every((x) => names.includes(x)));
+      for (const item of selected) {
+        const status =
+          phase === "npm"
+            ? await deliverNpmArchive(dir, plan, item)
+            : await deliverGithubAsset(dir, plan, item, repo);
+        console.log(JSON.stringify({ phase, item, status, digest, source, artifactId }));
+      }
+    }
+  }
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}

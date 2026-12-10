@@ -40,12 +40,33 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: cleanup-npm-tags
-  cancel-in-progress: false
+env:
+  RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
+  RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
 
 jobs:
+  admit:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read }
+    steps:
+      - name: Check maintenance admission outside the release queue
+        if: inputs.dry_run == false
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -eu
+          test "$GITHUB_REF" = refs/heads/main
+          test "$RELEASE_ENTRY" = maintenance
+          for workflow in publish.yml deliver-prepared.yml reconcile-prepared-oss.yml; do
+            for status in queued pending requested waiting in_progress; do
+              count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?status=$status&per_page=1" --jq .total_count)
+              test "$count" = 0
+            done
+          done
   cleanup:
+    needs: admit
+    concurrency:
+      group: ${{ (!inputs.dry_run && github.ref == 'refs/heads/main' && vars.RELEASE_ENTRY == 'maintenance') && 'release-prepared-writers' || github.run_id }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -58,6 +79,10 @@ jobs:
           node-version: "24"
           registry-url: "https://registry.npmjs.org/"
           package-manager-cache: false
+      - name: Require idle maintenance window before deleting tags
+        if: inputs.dry_run == false
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: node --input-type=module -e 'import { checkManualWindow } from "./tools/release/migration/repository-ledger.mjs"; checkManualWindow("maintenance")'
       - name: Install npm with OIDC dist-tag support
         run: npm install --global npm@11.21.0
       - name: Clean selected tags

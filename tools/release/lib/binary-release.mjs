@@ -144,7 +144,7 @@ function planDryRunWithoutArtifacts({ version, mode, channel }) {
  * upload. `files == null` means dry-run planning without artifacts on disk,
  * so bare basenames stand in for real paths.
  */
-function ossMirrorPlans({ dir, version, mode, files }) {
+export function ossMirrorPlans({ dir, version, mode, files }) {
   const paths = files
     ? versionBinaryAssets(dir, version, files)
     : [...matrixAssetNames(version), "SHA256SUMS"];

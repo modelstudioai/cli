@@ -16,12 +16,24 @@ on:
         type: string
 
 concurrency:
-  group: publish-${{ inputs.mode }}-${{ inputs.channel }}
+  group: ${{ (github.ref == 'refs/heads/main' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')) && 'release-prepared-writers' || github.run_id }}
   cancel-in-progress: false
 
+env:
+  RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
+  RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+
 jobs:
+  prepared-owner:
+    if: github.ref != 'refs/heads/main' || (vars.RELEASE_ENTRY != '' && vars.RELEASE_ENTRY != 'manual')
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: |
+          echo "::error::Manual release requires current main and the manual release window."
+          exit 1
   publish-stable:
-    if: inputs.mode == 'stable'
+    if: inputs.mode == 'stable' && github.ref == 'refs/heads/main' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')
     name: publish stable (bailian-cli + kscli + dsh plugins) to npm + binary + tag
     runs-on: ubuntu-latest
     environment: production # Required Reviewers gate
@@ -76,6 +88,7 @@ jobs:
 
       - name: publish-stable
         env:
+          RELEASE_ENFORCE_OWNERSHIP: "true"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # OSS release channel goes through the FC release function (presigned
           # upload + reconcile + manifest.json): this repo holds no OSS
@@ -91,7 +104,7 @@ jobs:
         run: node tools/release/publish-stable.mjs
 
   publish-channel:
-    if: inputs.mode == 'channel'
+    if: inputs.mode == 'channel' && github.ref == 'refs/heads/main' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')
     name: publish channel (bailian-cli + kscli + dsh plugins) to npm + binary
     runs-on: ubuntu-latest
     permissions:
@@ -151,6 +164,7 @@ jobs:
 
       - name: publish-channel
         env:
+          RELEASE_ENFORCE_OWNERSHIP: "true"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # OSS release channel — same FC-backed flow as stable; no OSS
           # credentials in this repo (see publish-stable env notes).

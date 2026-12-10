@@ -1,0 +1,259 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { matrixAssetNames } from "../lib/binary-build.mjs";
+import { deliverLegacyOss } from "./legacy-oss.mjs";
+import { begin, reserveOss, requireOssExecution, grantsFor } from "./repository-ledger.mjs";
+import { validateSelection } from "./dispatch-policy.mjs";
+
+for (const mode of ["stable", "channel"]) {
+  for (const scenario of [
+    "ok",
+    "disabled",
+    "offline preflight",
+    "dry-run",
+    "lost prepare",
+    "ambiguous tickets",
+    "partial PUT",
+    "lost finalize",
+    "lost release finalize",
+    ...(mode === "stable" ? ["unknown pointer", "older version"] : []),
+  ]) {
+    test(mode + " " + scenario, async (t) => {
+      const bundle = mkdtempSync(join(tmpdir(), "legacy-client-"));
+      t.after(() => rmSync(bundle, { recursive: true, force: true }));
+      const version = mode === "stable" ? "2.0.1" : "0.0.0-beta-abcdef1-202612100000";
+      const tag = "v" + version;
+      const files = [...matrixAssetNames(version), "SHA256SUMS"];
+      const pointer = mode === "stable" ? "latest.json" : "sync-release.json";
+      mkdirSync(join(bundle, "native"));
+      const body = { version };
+      for (const file of files) writeFileSync(join(bundle, "native", file), file);
+      writeFileSync(join(bundle, "native", pointer), JSON.stringify(body));
+      for (const file of ["CHANGELOG.md", "CHANGELOG.zh.md"])
+        writeFileSync(join(bundle, file), file);
+      const env = {
+        FC_TRIGGER_URL: ["disabled", "offline preflight"].includes(scenario)
+          ? ""
+          : "https://fc.invalid",
+        FC_RELEASE_AUDIENCE: "lab",
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: "fixture",
+        ACTIONS_ID_TOKEN_REQUEST_URL: "https://oidc.invalid/token",
+      };
+      for (const [key, value] of Object.entries(env)) {
+        const before = process.env[key];
+        process.env[key] = value;
+        t.after(() =>
+          before === undefined ? delete process.env[key] : (process.env[key] = before),
+        );
+      }
+      let oidc = 0;
+      const calls = [],
+        put = [],
+        expected = new Map();
+      t.mock.method(globalThis, "fetch", async (url, req) => {
+        if (url === "https://oidc.invalid/token?audience=lab") {
+          assert.equal(req.headers.Authorization, "bearer fixture");
+          return Response.json({ value: "proof-" + ++oidc });
+        }
+        if (req.method === "PUT") {
+          const slot = expected.get(url);
+          assert.deepEqual(req.headers, { "Content-Type": slot.contentType });
+          assert.equal(req.body.toString(), slot.bytes);
+          put.push(slot.key);
+          if (scenario === "partial PUT" && slot.name === "CHANGELOG.zh.md")
+            throw TypeError("fetch failed");
+          return new Response();
+        }
+        assert.equal(req.method, "POST");
+        assert.equal(req.headers.Authorization, "Bearer proof-" + oidc);
+        const data = JSON.parse(req.body);
+        calls.push(data);
+        if (url === "https://fc.invalid/release-prepare") {
+          if (scenario === "lost prepare") throw TypeError("fetch failed");
+          const prefix = calls.length === 1 ? "static" : "release";
+          const names =
+            prefix === "static"
+              ? ["CHANGELOG.md", "CHANGELOG.zh.md"]
+              : [...files.sort(), ...(mode === "channel" ? [pointer] : [])];
+          assert.deepEqual(
+            data.files.map((f) => f.name),
+            names,
+          );
+          return Response.json({
+            success: true,
+            uploads: data.files.map((f) => {
+              const expectedTag = prefix === "static" || f.name === pointer ? "" : tag;
+              const contentType = f.name.endsWith(".md")
+                ? "text/markdown; charset=utf-8"
+                : f.name.endsWith(".zip")
+                  ? "application/zip"
+                  : f.name.endsWith(".gz")
+                    ? "application/gzip"
+                    : f.name.endsWith(".json")
+                      ? "application/json"
+                      : "application/octet-stream";
+              assert.deepEqual(f, { name: f.name, tag: expectedTag, prefix, contentType });
+              const key = [prefix, expectedTag, f.name].filter(Boolean).join("/");
+              const putUrl = "https://oss.invalid/" + key;
+              expected.set(putUrl, {
+                key,
+                contentType,
+                name: f.name,
+                bytes: f.name === pointer ? JSON.stringify(body) : f.name,
+              });
+              return {
+                key: scenario === "ambiguous tickets" ? "duplicate" : key,
+                contentType,
+                putUrl,
+              };
+            }),
+          });
+        }
+        assert.equal(url, "https://fc.invalid/release-finalize");
+        if (data.manifest) {
+          assert.deepEqual(data, { files: [], manifest: { tag, body } });
+          return Response.json(
+            scenario === "unknown pointer"
+              ? { success: true }
+              : {
+                  success: true,
+                  manifestUpdated: scenario !== "older version",
+                  latest: scenario === "older version" ? "v3.0.0" : tag,
+                },
+          );
+        }
+        for (const f of data.files)
+          assert.deepEqual(f, {
+            key: f.key,
+            size: Buffer.byteLength(expected.get("https://oss.invalid/" + f.key).bytes),
+          });
+        if (
+          scenario === "lost finalize" ||
+          (scenario === "lost release finalize" && calls.length === 4)
+        )
+          throw TypeError("fetch failed");
+        return Response.json({ success: true });
+      });
+      const run = () =>
+        deliverLegacyOss(
+          bundle,
+          { version, tag, mode },
+          ["dry-run", "offline preflight"].includes(scenario),
+        );
+      if (["ok", "older version", "offline preflight", "dry-run"].includes(scenario)) await run();
+      else await assert.rejects(run);
+      const counts = {
+        disabled: 0,
+        "offline preflight": 0,
+        "dry-run": 0,
+        "lost prepare": 1,
+        "ambiguous tickets": 1,
+        "partial PUT": 1,
+        "lost finalize": 2,
+        "lost release finalize": 4,
+      };
+      assert.equal(calls.length, counts[scenario] ?? (mode === "stable" ? 5 : 4));
+      if (scenario === "ambiguous tickets") assert.equal(put.length, 0);
+      assert.equal(new Set(put).size, put.length);
+      assert.equal(oidc, calls.length);
+    });
+  }
+}
+test("exclusive OSS execution, no selective repair, later generations blocked until completion", () => {
+  const id = { generation: 3 },
+    state = begin(null, id);
+  assert.throws(() => reserveOss(state, id, "42/1"));
+  state.github = true;
+  reserveOss(state, id, "42/1");
+  requireOssExecution(state, id, "42/1");
+  for (const execution of ["42/2", "43/1"]) {
+    assert.throws(() => reserveOss(state, id, execution));
+    assert.throws(() => requireOssExecution(state, id, execution));
+  }
+  assert.throws(() => begin(state, { generation: 4 }));
+  for (const dest of ["oss", "oss-once", "activate-oss"])
+    assert.throws(() => validateSelection(dest, "all", "2.0.1"));
+  state.oss.complete = true;
+  assert.throws(() => requireOssExecution(state, id, "42/1"));
+});
+test("npm grants bind predecessor, release and invocation; read-only verification cannot issue", () => {
+  const id = { generation: 1 };
+  let state = begin(null, id);
+  const ledger = { read: () => state, change: (fn) => (state = fn(structuredClone(state))) };
+  const reserve = (phase, run, before) =>
+    grantsFor(ledger, id, phase, run).reserve(id, "npm/pkg/latest", "2", before);
+  reserve("npm-plan", "1/1", "1");
+  assert.equal(reserve("npm-write", "1/1", "1").issue, true);
+  assert.throws(() => reserve("npm-write", "1/2", "1"));
+  assert.throws(() => reserve("npm-write", "1/1", "3"));
+  assert.throws(() => reserve("npm-confirm", "1/1", "1"));
+  assert.equal(reserve("npm-confirm", "2/1", "2").issue, false);
+});
+test("workflow gates npm on acknowledged one-shot OSS and keeps provider identities separate", async () => {
+  const { parse } = await import("yaml");
+  const { readFileSync } = await import("node:fs");
+  const w = parse(
+    readFileSync(
+      new URL("../../../.github/workflows/deliver-prepared.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(w.on.workflow_dispatch.inputs.destination.options, [
+    "all",
+    "github",
+    "npm",
+    "promote",
+  ]);
+  const jobs = w.jobs;
+  for (const [job, previous] of [
+    ["oss-reserve", "github-pointer"],
+    ["oss-once", "oss-reserve"],
+    ["oss-confirm", "oss-once"],
+    ["npm-write", "npm-plan"],
+    ["npm-confirm", "npm-write"],
+  ]) {
+    assert.deepEqual(jobs[job].needs, [previous]);
+    assert.equal(jobs[job].if, "success()");
+  }
+  assert.match(jobs.npm.if, /needs\.oss-confirm\.result == 'success'/);
+  assert.equal(jobs["oss-once"].permissions.contents, "read");
+  assert.equal(jobs["npm-write"].permissions.contents, "read");
+  assert.equal(jobs["npm-write"].environment, "production");
+  for (const job of ["oss-reserve", "oss-confirm", "npm-plan", "npm-confirm"])
+    assert.equal(jobs[job].permissions["id-token"], undefined);
+});
+
+test("full dispatch rejects missing FC before checkout; isolated preflight is independent", async () => {
+  const { parse } = await import("yaml");
+  const { readFileSync } = await import("node:fs");
+  const { spawnSync } = await import("node:child_process");
+  const workflow = parse(
+    readFileSync(
+      new URL("../../../.github/workflows/deliver-prepared.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  const step = workflow.jobs.claim.steps[0];
+  assert.equal(step.env.FC_TRIGGER_URL, "${{ vars.FC_TRIGGER_URL }}");
+  for (const [dest, url, ok] of [
+    ["all", "", false],
+    ["all", "   ", false],
+    ["all", "https://fc.invalid", true],
+    ["npm", "", true],
+  ]) {
+    const result = spawnSync("bash", ["-e", "-c", step.run], {
+      env: {
+        ...process.env,
+        DEST: dest,
+        FC_TRIGGER_URL: url,
+        ITEM: "all",
+        GITHUB_REF: "refs/heads/main",
+        RELEASE_ENTRY: "prepared",
+      },
+    });
+    assert.equal(result.status === 0, ok);
+  }
+});

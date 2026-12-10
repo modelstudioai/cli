@@ -2,6 +2,8 @@
 import { readFileSync, writeFileSync } from "fs";
 import { parseArgs } from "util";
 
+import { checkManualWindow } from "./migration/repository-ledger.mjs";
+import { claimRelease } from "./migration/ownership.mjs";
 import { runCheck } from "./check.mjs";
 import { headSha7, utcDateStamp } from "./lib/git.mjs";
 import { npmViewExists, pnpmPublish } from "./lib/npm.mjs";
@@ -75,6 +77,16 @@ try {
     published.set(pkg.key, exists);
     log(`${pkg.name}@${betaVersion}: ${exists ? "already published" : "to publish"}`);
   }
+  if (!dryRun && process.env.RELEASE_ENFORCE_OWNERSHIP === "true") {
+    checkManualWindow("manual");
+    claimRelease("origin", {
+      version: betaVersion,
+      source: process.env.GITHUB_SHA,
+      owner: "manual",
+      digest: null,
+    });
+  }
+
   // 1) binary GitHub Release before npm, and before finally restores package.json.
   // OSS sync-release.json can fail on a network blip; npm must not land first.
   if (skipBinary) {
