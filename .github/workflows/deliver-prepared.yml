@@ -30,6 +30,9 @@ jobs:
         with: {ref: "${{ github.sha }}"}
       - uses: actions/setup-node@v6
         with: {node-version: '24', package-manager-cache: false}
+      - name: Install integrity-pinned npm for OIDC dist-tag preflight
+        if: inputs.destination == 'all' || inputs.destination == 'promote'
+        run: bash tools/release/migration/setup-npm.sh
       - run: node tools/release/migration/control.mjs claim all
         env: {GH_TOKEN: "${{ github.token }}"}
   github:
@@ -114,6 +117,8 @@ jobs:
         with: {ref: "${{ github.sha }}", persist-credentials: false}
       - uses: actions/setup-node@v6
         with: {node-version: '24', package-manager-cache: false}
+      - name: Install integrity-pinned npm for OIDC dist-tags
+        run: bash tools/release/migration/setup-npm.sh
       - run: node tools/release/migration/control.mjs activate-npm all
         env:
           GH_TOKEN: ${{ github.token }}
