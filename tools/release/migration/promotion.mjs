@@ -228,7 +228,11 @@ export async function promoteGithub(
     );
     assert.equal(sha(raw), old.digest.slice(7));
     const previousVersion = JSON.parse(raw).version;
-    assert.notEqual(previousVersion, plan.version, "Different rolling bytes for the same channel version");
+    assert.notEqual(
+      previousVersion,
+      plan.version,
+      "Different rolling bytes for the same channel version",
+    );
     compareVersion("channel", previousVersion, plan.version);
     const backup = "prior-" + old.digest.slice(7) + ".json";
     await advance(

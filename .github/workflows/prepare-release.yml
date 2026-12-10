@@ -2,9 +2,9 @@ name: Prepare release bundle
 on:
   workflow_dispatch:
     inputs:
-      mode: {type: choice, required: true, options: [stable, channel]}
-      channel: {type: string, required: false, description: "npm dist-tag for channel mode"}
-permissions: {contents: read}
+      mode: { type: choice, required: true, options: [stable, channel] }
+      channel: { type: string, required: false, description: "npm dist-tag for channel mode" }
+permissions: { contents: read }
 jobs:
   prepare:
     if: github.ref == 'refs/heads/main'
@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: {ref: "${{ github.sha }}", persist-credentials: false}
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v6

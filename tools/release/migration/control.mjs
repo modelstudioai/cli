@@ -57,9 +57,9 @@ try {
   gh("run", "download", String(runId), "--repo", repo, "--name", art.name, "--dir", dir);
   const plan = verifyApprovedBundle(dir, receipt, source, reviewers);
   const destination = phase === "claim" ? process.env.RELEASE_DESTINATION : phase;
-  validateSelection(destination,phase === "claim" ? process.env.ITEM : selector,plan.version);
-  if (phase === "activate-npm" || (phase === "claim" && ["all","promote"].includes(destination))) {
-    requireDistTagOidc(execFileSync("npm",["--version"],{encoding:"utf8"}));
+  validateSelection(destination, phase === "claim" ? process.env.ITEM : selector, plan.version);
+  if (phase === "activate-npm" || (phase === "claim" && ["all", "promote"].includes(destination))) {
+    requireDistTagOidc(execFileSync("npm", ["--version"], { encoding: "utf8" }));
   }
   const digest = receipt.digest.slice(7);
   if (phase === "claim") {

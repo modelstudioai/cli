@@ -77,7 +77,12 @@ try {
     log(`${pkg.name}@${betaVersion}: ${exists ? "already published" : "to publish"}`);
   }
   if (!dryRun && process.env.RELEASE_ENFORCE_OWNERSHIP === "true") {
-    claimRelease("origin", { version: betaVersion, source: process.env.GITHUB_SHA, owner: "manual", digest: null });
+    claimRelease("origin", {
+      version: betaVersion,
+      source: process.env.GITHUB_SHA,
+      owner: "manual",
+      digest: null,
+    });
   }
 
   // 1) binary GitHub Release before npm, and before finally restores package.json.

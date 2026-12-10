@@ -2,9 +2,15 @@ name: Deliver prepared release objects
 on:
   workflow_dispatch:
     inputs:
-      receipt_pr: {type: string, required: true, description: "Reviewed receipt pull request"}
-      destination: {type: choice, required: true, options: [all, github, oss, npm, promote]}
-      item: {type: string, required: true, default: all, description: "Exact package or asset for a single-destination repair"}
+      receipt_pr: { type: string, required: true, description: "Reviewed receipt pull request" }
+      destination: { type: choice, required: true, options: [all, github, oss, npm, promote] }
+      item:
+        {
+          type: string,
+          required: true,
+          default: all,
+          description: "Exact package or asset for a single-destination repair",
+        }
 permissions: {}
 concurrency:
   group: release-prepared-writers
@@ -18,33 +24,33 @@ env:
 jobs:
   claim:
     runs-on: ubuntu-latest
-    permissions: {contents: write, actions: read, pull-requests: read}
+    permissions: { contents: write, actions: read, pull-requests: read }
     steps:
       - name: Require selected entry and main
-        env: {DEST: "${{ inputs.destination }}"}
+        env: { DEST: "${{ inputs.destination }}" }
         run: |
           test "$GITHUB_REF" = refs/heads/main
           test "$RELEASE_ENTRY" = prepared
           test "$DEST" != all || test "$ITEM" = all
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: {ref: "${{ github.sha }}"}
+        with: { ref: "${{ github.sha }}" }
       - uses: actions/setup-node@v6
-        with: {node-version: '24', package-manager-cache: false}
+        with: { node-version: "24", package-manager-cache: false }
       - name: Install integrity-pinned npm for OIDC dist-tag preflight
         if: inputs.destination == 'all' || inputs.destination == 'promote'
         run: bash tools/release/migration/setup-npm.sh
       - run: node tools/release/migration/control.mjs claim all
-        env: {GH_TOKEN: "${{ github.token }}"}
+        env: { GH_TOKEN: "${{ github.token }}" }
   github:
     needs: [claim]
     if: always() && needs.claim.result == 'success' && (inputs.destination == 'github' || (inputs.destination == 'all'))
     runs-on: ubuntu-latest
-    permissions: {contents: write, actions: read, pull-requests: read}
+    permissions: { contents: write, actions: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: {ref: "${{ github.sha }}", persist-credentials: false}
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
-        with: {node-version: '24', package-manager-cache: false}
+        with: { node-version: "24", package-manager-cache: false }
       - run: node tools/release/migration/control.mjs github "$ITEM"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -52,12 +58,12 @@ jobs:
     needs: [claim, github]
     if: always() && needs.claim.result == 'success' && (inputs.destination == 'oss' || (inputs.destination == 'all' && needs.github.result == 'success'))
     runs-on: ubuntu-latest
-    permissions: {contents: read, id-token: write, actions: read, pull-requests: read}
+    permissions: { contents: read, id-token: write, actions: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: {ref: "${{ github.sha }}", persist-credentials: false}
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
-        with: {node-version: '24', package-manager-cache: false}
+        with: { node-version: "24", package-manager-cache: false }
       - run: node tools/release/migration/control.mjs oss "$ITEM"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -67,12 +73,12 @@ jobs:
     needs: [claim, github, oss]
     if: always() && needs.claim.result == 'success' && (inputs.destination == 'npm' || (inputs.destination == 'all' && needs.github.result == 'success' && needs.oss.result == 'success'))
     runs-on: ubuntu-latest
-    permissions: {contents: read, id-token: write, actions: read, pull-requests: read}
+    permissions: { contents: read, id-token: write, actions: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: {ref: "${{ github.sha }}", persist-credentials: false}
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
-        with: {node-version: '24', package-manager-cache: false}
+        with: { node-version: "24", package-manager-cache: false }
       - run: node tools/release/migration/control.mjs npm "$ITEM"
         env:
           GH_TOKEN: ${{ github.token }}
@@ -80,12 +86,12 @@ jobs:
     needs: [claim, npm]
     if: always() && needs.claim.result == 'success' && (inputs.destination == 'promote' || (inputs.destination == 'all' && needs.npm.result == 'success'))
     runs-on: ubuntu-latest
-    permissions: {contents: read, actions: read, pull-requests: read, id-token: write}
+    permissions: { contents: read, actions: read, pull-requests: read, id-token: write }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: {ref: "${{ github.sha }}", persist-credentials: false}
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
-        with: {node-version: '24', package-manager-cache: false}
+        with: { node-version: "24", package-manager-cache: false }
       - run: node tools/release/migration/control.mjs activate-oss all
         env:
           GH_TOKEN: ${{ github.token }}
@@ -95,12 +101,12 @@ jobs:
     needs: [claim, activate-oss]
     if: always() && needs.claim.result == 'success' && needs.activate-oss.result == 'success'
     runs-on: ubuntu-latest
-    permissions: {contents: write, actions: read, pull-requests: read, id-token: write}
+    permissions: { contents: write, actions: read, pull-requests: read, id-token: write }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: {ref: "${{ github.sha }}", persist-credentials: false}
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
-        with: {node-version: '24', package-manager-cache: false}
+        with: { node-version: "24", package-manager-cache: false }
       - run: node tools/release/migration/control.mjs activate-github all
         env:
           GH_TOKEN: ${{ github.token }}
@@ -111,12 +117,12 @@ jobs:
     if: always() && needs.claim.result == 'success' && needs.activate-github.result == 'success'
     environment: production
     runs-on: ubuntu-latest
-    permissions: {contents: read, actions: read, pull-requests: read, id-token: write}
+    permissions: { contents: read, actions: read, pull-requests: read, id-token: write }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: {ref: "${{ github.sha }}", persist-credentials: false}
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
-        with: {node-version: '24', package-manager-cache: false}
+        with: { node-version: "24", package-manager-cache: false }
       - name: Install integrity-pinned npm for OIDC dist-tags
         run: bash tools/release/migration/setup-npm.sh
       - run: node tools/release/migration/control.mjs activate-npm all

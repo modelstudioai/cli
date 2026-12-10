@@ -12,13 +12,13 @@ Release engineering candidate. Keep manual Publish selected for production. The 
 
 ## Scope of delivery
 
-| Destination | Implemented | Remaining before live pilot |
-| --- | --- | --- |
-| npm | Read immutable package integrity, publish an exact approved tarball with provenance to a version-specific staging tag, reconcile lost responses | Seven-tag promotion uses individually journaled grants; configure and verify registry-side provenance and dedicated environment-bound dist-tag trust |
-| GitHub | Release tag pinned to source, versioned release/prerelease, each of nine archives plus SHA256SUMS without clobber | Qualification of staged asset upload and guarded forward-only rolling rename against the live API; historical workflow restrictions |
-| OSS | Immutable objects and conditional channel/static pointers via proposed FC v2; source prepare sequence governs repair | Deploy authoritative digest and signed conditions, linearizable promotion journal, and one readable head for both stable manifests |
-| Skills | Existing independent skills/** push workflow stays separate | No release dispatch triggers this flow |
-| Recovery | Claimed version, independently reviewed source and manifest digest, per-item delivery | Qualify authoritative phase receipts and reconciliation after main advancement |
+| Destination | Implemented                                                                                                                                     | Remaining before live pilot                                                                                                                          |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| npm         | Read immutable package integrity, publish an exact approved tarball with provenance to a version-specific staging tag, reconcile lost responses | Seven-tag promotion uses individually journaled grants; configure and verify registry-side provenance and dedicated environment-bound dist-tag trust |
+| GitHub      | Release tag pinned to source, versioned release/prerelease, each of nine archives plus SHA256SUMS without clobber                               | Qualification of staged asset upload and guarded forward-only rolling rename against the live API; historical workflow restrictions                  |
+| OSS         | Immutable objects and conditional channel/static pointers via proposed FC v2; source prepare sequence governs repair                            | Deploy authoritative digest and signed conditions, linearizable promotion journal, and one readable head for both stable manifests                   |
+| Skills      | Existing independent skills/** push workflow stays separate                                                                                     | No release dispatch triggers this flow                                                                                                               |
+| Recovery    | Claimed version, independently reviewed source and manifest digest, per-item delivery                                                           | Qualify authoritative phase receipts and reconciliation after main advancement                                                                       |
 
 The existing FC release-prepare/release-finalize signs content-type and checks length. It cannot meet the v2 observation/conditional-update contract. A backend must reject mismatched release identity, digest or generation before issuing write authority, enforce that authority at the object store, and preserve a durable result for ambiguous responses. Stable pointer pairs need a transactional or journaled server-side operation. A same-size object is insufficient evidence.
 

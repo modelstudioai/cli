@@ -62,7 +62,12 @@ try {
   }
 
   if (!dryRun && process.env.RELEASE_ENFORCE_OWNERSHIP === "true") {
-    claimRelease("origin", { version: version, source: process.env.GITHUB_SHA, owner: "manual", digest: null });
+    claimRelease("origin", {
+      version: version,
+      source: process.env.GITHUB_SHA,
+      owner: "manual",
+      digest: null,
+    });
   }
 
   // 1) git tag — must be on origin before the GitHub Release step (--verify-tag)
