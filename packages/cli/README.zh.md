@@ -359,7 +359,7 @@ bl update
 
 ## 相关链接
 
-Memory 用户文档：[能力矩阵](https://github.com/modelstudioai/cli/blob/main/docs/memory/cli-matrix.md) · [命令指南](https://github.com/modelstudioai/cli/blob/main/docs/memory/memory-cli-guide.md)。
+用 `bl memory library` 和 `bl memory rule` 管理应用记忆库与抽取规则，用 `bl memory entity` 定位用户。Memory 用户文档：[能力矩阵](https://github.com/modelstudioai/cli/blob/main/docs/memory/cli-matrix.md) · [命令指南](https://github.com/modelstudioai/cli/blob/main/docs/memory/memory-cli-guide.md)。
 
 | 资源                       | 地址                                                                                                |
 | :------------------------- | :-------------------------------------------------------------------------------------------------- |
