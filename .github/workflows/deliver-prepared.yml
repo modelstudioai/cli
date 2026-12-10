@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       receipt_pr: {type: string, required: true, description: "Reviewed receipt pull request"}
-      destination: {type: choice, required: true, options: [all, github, oss, npm]}
+      destination: {type: choice, required: true, options: [all, github, oss, npm, promote]}
       item: {type: string, required: true, default: all, description: "Exact package or asset for a single-destination repair"}
 permissions: {}
 concurrency:
@@ -72,3 +72,49 @@ jobs:
       - run: node tools/release/migration/control.mjs npm "$ITEM"
         env:
           GH_TOKEN: ${{ github.token }}
+  activate-oss:
+    needs: [claim, npm]
+    if: always() && needs.claim.result == 'success' && (inputs.destination == 'promote' || (inputs.destination == 'all' && needs.npm.result == 'success'))
+    runs-on: ubuntu-latest
+    permissions: {contents: read, actions: read, pull-requests: read, id-token: write}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {ref: "${{ github.sha }}", persist-credentials: false}
+      - uses: actions/setup-node@v6
+        with: {node-version: '24', package-manager-cache: false}
+      - run: node tools/release/migration/control.mjs activate-oss all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+          FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
+  activate-github:
+    needs: [claim, activate-oss]
+    if: always() && needs.claim.result == 'success' && needs.activate-oss.result == 'success'
+    runs-on: ubuntu-latest
+    permissions: {contents: write, actions: read, pull-requests: read, id-token: write}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {ref: "${{ github.sha }}", persist-credentials: false}
+      - uses: actions/setup-node@v6
+        with: {node-version: '24', package-manager-cache: false}
+      - run: node tools/release/migration/control.mjs activate-github all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+          FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
+  activate-npm:
+    needs: [claim, activate-github]
+    if: always() && needs.claim.result == 'success' && needs.activate-github.result == 'success'
+    environment: production
+    runs-on: ubuntu-latest
+    permissions: {contents: read, actions: read, pull-requests: read, id-token: write}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {ref: "${{ github.sha }}", persist-credentials: false}
+      - uses: actions/setup-node@v6
+        with: {node-version: '24', package-manager-cache: false}
+      - run: node tools/release/migration/control.mjs activate-npm all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+          FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
