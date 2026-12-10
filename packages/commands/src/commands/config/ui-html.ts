@@ -1249,7 +1249,8 @@ const PAGE_HTML = `<!doctype html>
       } else {
         var textInput = el('input'); textInput.id = 'f_' + key; textInput.name = key;
         textInput.type = 'text';
-        textInput.value = strVal || (FIELD_DEFAULTS[key] || '');
+        textInput.value = strVal;
+        textInput.placeholder = FIELD_DEFAULTS[key] || '';
         row.appendChild(label); row.appendChild(textInput);
         if (MODEL_CATALOG[key]) row.appendChild(modelCatalogBlock(key, textInput));
       }
@@ -1262,9 +1263,13 @@ const PAGE_HTML = `<!doctype html>
   }
   function modelCatNote(key) {
     if (key === 'default_video_model') {
-      return 'Applies to <code>${commandRef("video generate")}</code> only (text/image-to-video). '
-        + '<code>${commandRef("video ref")}</code> (multi-image) and <code>${commandRef("video edit")}</code> keep their own '
-        + 'fixed models — pass <code>--model</code> to override those per run.';
+      return 'Used by <code>${commandRef("video generate")}</code> for text-to-video.';
+    }
+    if (key === 'default_image_to_video_model') {
+      return 'Used by <code>${commandRef("video generate")}</code> when a first or last frame is provided.';
+    }
+    if (key === 'default_reference_to_video_model') {
+      return 'Used by <code>${commandRef("video ref")}</code> for reference-to-video.';
     }
     return '';
   }
@@ -1274,6 +1279,7 @@ const PAGE_HTML = `<!doctype html>
     box.appendChild(el('div', 'model-cat-hint', translateUiText('Available ' + modelCatLabel(key) + ' models · click to use')));
     var chips = el('div', 'model-chips');
     function mark() {
+      // Highlight only an explicit value; placeholders are not the Profile's saved model.
       var cur = input.value.trim();
       Array.prototype.forEach.call(chips.children, function (c) {
         c.className = c.getAttribute('data-id') === cur ? 'mchip active' : 'mchip';

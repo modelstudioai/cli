@@ -88,6 +88,7 @@ let pauseStage:
 let revokeFails: boolean;
 let stsExpiresAt: number;
 let accessTokenIssuedAt: number;
+let returnAccount: boolean;
 let activeProbes: { controller: AbortController; outcome: Promise<unknown> }[];
 let fetchMock: MockInstance<typeof httpTransport.fetch>;
 let unexpectedStdout: MockInstance<typeof process.stdout.write>;
@@ -122,6 +123,7 @@ beforeEach(() => {
   revokeFails = false;
   stsExpiresAt = Date.now() + 3600_000;
   accessTokenIssuedAt = 0;
+  returnAccount = false;
   // Injected writers own module output; accidental global writes are a regression.
   unexpectedStdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   unexpectedStderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
@@ -206,6 +208,21 @@ beforeEach(() => {
       case "generate":
         return jsonResponse({ cliAccessToken: SECRETS.cliAccessToken });
       case "gateway":
+        if (returnAccount)
+          return jsonResponse({
+            data: {
+              success: true,
+              DataV2: {
+                data: {
+                  success: true,
+                  data: {
+                    loginStatus: "ALIYUN_LOGINED",
+                    aliyun: { uid: "193456789012345678", parentUid: "123456789012345678" },
+                  },
+                },
+              },
+            },
+          });
         return jsonResponse({ data: { success: true } });
     }
   });
@@ -273,6 +290,7 @@ function launch(
       (
         profile: Omit<AliyunOAuthProfile, "session_ref">,
         session: AliyunOAuthSession,
+        accountUid?: string,
       ) => Promise<void>
     >()
     .mockResolvedValue(undefined);
@@ -1204,6 +1222,7 @@ test.each([
 });
 
 test("线上首次登录零参数使用内置默认端点完成全链路", async () => {
+  returnAccount = true;
   const probe = launch({}, { omitEndpoints: true });
   const { authUrl } = await finish(probe);
   const authorization = new URL(authUrl);
@@ -1225,6 +1244,7 @@ test("线上首次登录零参数使用内置默认端点完成全链路", async
       console_region: "cn-beijing",
     }),
     expect.any(Object),
+    "123456789012345678",
   );
   assertNoSecrets(probe);
   assertSignalCleanup(probe);
@@ -1361,6 +1381,7 @@ test("预发 OAuth 登录绑定预设端点，不请求线上网关", async () =
       bailiancontrol_host: PRE_BAILIAN_CONTROL_HOST,
     }),
     expect.any(Object),
+    undefined,
   );
   assertNoSecrets(probe);
 });
@@ -1469,6 +1490,7 @@ test("国际站线上 OAuth 登录绑定国际线上端点，不请求国内或�
       console_gateway: INTL_DEFAULT_ENDPOINTS.consoleGateway,
     }),
     expect.any(Object),
+    undefined,
   );
   assertNoSecrets(probe);
   assertSignalCleanup(probe);
@@ -1515,6 +1537,7 @@ test("国际预发 OAuth 登录绑定国际预设端点，不请求国内或线�
       bailiancontrol_host: PRE_INTL_BAILIAN_CONTROL_HOST,
     }),
     expect.any(Object),
+    undefined,
   );
   assertNoSecrets(probe);
 });

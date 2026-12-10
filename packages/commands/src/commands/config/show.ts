@@ -11,7 +11,7 @@ import {
   type ResolutionSources,
 } from "bailian-cli-core";
 import { ansi } from "bailian-cli-runtime";
-import { SECRET_KEYS } from "./shared.ts";
+import { SECRET_KEYS, visibleConfig } from "./shared.ts";
 
 function markActive(value: string, isActive: boolean, suffix: string): string {
   return isActive ? `${value}${suffix}` : value;
@@ -45,7 +45,7 @@ export default defineCommand({
     const envBaseUrl = process.env.DASHSCOPE_BASE_URL?.trim();
 
     const result: Record<string, unknown> = {
-      ...file,
+      ...visibleConfig(file),
       language: file.language ?? DEFAULT_LANGUAGE,
       output: settings.output,
       timeout: settings.timeout,

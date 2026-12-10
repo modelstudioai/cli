@@ -11,8 +11,8 @@ Index: [index.md](index.md)
 | ------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `bl video download` | API Key        | Download a completed video by task ID                                                                                 |
 | `bl video edit`     | API Key        | Edit a video with happyhorse-1.0-video-edit (prompt-based style/object edits; preset comic/ink restyle → video style) |
-| `bl video generate` | API Key        | Generate a video from text or image (wan3.0-video / wan2.6-t2v / happyhorse-1.1-i2v)                                  |
-| `bl video ref`      | API Key        | Reference-to-video generation (wan3.0-video / happyhorse-1.1-r2v / wan2.6-r2v): multi-subject, multi-shot with voice  |
+| `bl video generate` | API Key        | Generate a video from text or image (happywan / wan3.0-video / happyhorse-1.1-i2v)                                    |
+| `bl video ref`      | API Key        | Reference-to-video generation (happywan / wan3.0-video / happyhorse-1.1-r2v): multi-subject, multi-shot with voice    |
 | `bl video retalk`   | API Key        | Drive a talking-head video with audio (VideoRetalk)                                                                   |
 | `bl video style`    | API Key        | Restyle a video with 8 presets (video-style-transform); for prompt-based edit use video edit                          |
 | `bl video task get` | API Key        | Query async task status                                                                                               |
@@ -37,6 +37,10 @@ Index: [index.md](index.md)
 | `--api-key <key>`  | string | no       | API key                  |
 | `--base-url <url>` | string | no       | API base URL             |
 
+#### Notes
+
+- For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
+
 #### Examples
 
 ```bash
@@ -60,7 +64,7 @@ bl video download --task-id 3b256896-xxxx --out video.mp4 --quiet
 
 | Flag                             | Type    | Required | Description                                                                                |
 | -------------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------ |
-| `--model <model>`                | string  | no       | Model ID (default: happyhorse-1.0-video-edit)                                              |
+| `--model <model>`                | string  | no       | Model ID (default: happyhorse-1.0-video-edit; also wan2.7-videoedit)                       |
 | `--video <url>`                  | string  | yes      | Input video URL or local file (mp4/mov, 2-10s)                                             |
 | `--prompt <text>`                | string  | no       | Edit instruction (e.g. "Convert the scene to a claymation style")                          |
 | `--ref-image <url>`              | string  | no       | Reference image URL (up to 4, comma-separated)                                             |
@@ -78,6 +82,10 @@ bl video download --task-id 3b256896-xxxx --out video.mp4 --quiet
 | `--poll-interval <seconds>`      | number  | no       | Polling interval when waiting (default: 15)                                                |
 | `--api-key <key>`                | string  | no       | API key                                                                                    |
 | `--base-url <url>`               | string  | no       | API base URL                                                                               |
+
+#### Notes
+
+- Only compatible edit models are accepted (happyhorse-1.0-video-edit, wan2.7-videoedit). Use video generate / video ref for HappyWan or Wan generation models.
 
 #### Examples
 
@@ -99,25 +107,25 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 
 ### `bl video generate`
 
-| Field              | Value                                                                                |
-| ------------------ | ------------------------------------------------------------------------------------ |
-| **Name**           | `video generate`                                                                     |
-| **Description**    | Generate a video from text or image (wan3.0-video / wan2.6-t2v / happyhorse-1.1-i2v) |
-| **Authentication** | API Key                                                                              |
-| **Usage**          | `bl video generate --prompt <text> [--image <url>] [flags]`                          |
+| Field              | Value                                                                              |
+| ------------------ | ---------------------------------------------------------------------------------- |
+| **Name**           | `video generate`                                                                   |
+| **Description**    | Generate a video from text or image (happywan / wan3.0-video / happyhorse-1.1-i2v) |
+| **Authentication** | API Key                                                                            |
+| **Usage**          | `bl video generate --prompt <text> [--image <url>] [flags]`                        |
 
 #### Flags
 
 | Flag                        | Type    | Required | Description                                                                                                          |
 | --------------------------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------------- |
-| `--model <model>`           | string  | no       | Model ID (default: wan3.0-video)                                                                                     |
+| `--model <model>`           | string  | no       | Model ID (built-in default: happywan)                                                                                |
 | `--prompt <text>`           | string  | yes      | Video description                                                                                                    |
 | `--image <url>`             | string  | no       | Input image URL for image-to-video generation                                                                        |
-| `--last-frame <url>`        | string  | no       | Last frame image URL (with --image, enables kf2v first+last frame mode)                                              |
+| `--last-frame <url>`        | string  | no       | Last frame image URL (alone with HappyWan, or with --image for first+last frame mode)                                |
 | `--negative-prompt <text>`  | string  | no       | Negative prompt to exclude unwanted content                                                                          |
 | `--resolution <res>`        | string  | no       | Resolution: 720P or 1080P (default: 1080P)                                                                           |
 | `--ratio <ratio>`           | string  | no       | Aspect ratio (e.g. 16:9, 9:16, 1:1)                                                                                  |
-| `--duration <seconds>`      | number  | no       | Video duration in seconds (default: 5)                                                                               |
+| `--duration <seconds>`      | number  | no       | Video duration in seconds (omit for model API default / HappyWan smart duration; HappyWan: integer -1 or 2–45)       |
 | `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag to omit the parameter (DashScope default).                              |
 | `--watermark <bool>`        | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).                           |
 | `--seed <n>`                | number  | no       | Random seed for reproducible generation                                                                              |
@@ -134,7 +142,11 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 #### Notes
 
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
+- Without a model override, --file, --negative-prompt, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.
+- Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45.
 - Prime mode requires an explicit model.
+- HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
+- For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
 - Prime endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise workspace is resolved from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.
 
 #### Examples
@@ -165,35 +177,42 @@ bl video generate --prime --workspace-id <id> --model wan3.0-video-prime --promp
 
 ### `bl video ref`
 
-| Field              | Value                                                                                                                |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `video ref`                                                                                                          |
-| **Description**    | Reference-to-video generation (wan3.0-video / happyhorse-1.1-r2v / wan2.6-r2v): multi-subject, multi-shot with voice |
-| **Authentication** | API Key                                                                                                              |
-| **Usage**          | `bl video ref --prompt <text> --image <url>... [--ref-video <url>...] [flags]`                                       |
+| Field              | Value                                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| **Name**           | `video ref`                                                                                                        |
+| **Description**    | Reference-to-video generation (happywan / wan3.0-video / happyhorse-1.1-r2v): multi-subject, multi-shot with voice |
+| **Authentication** | API Key                                                                                                            |
+| **Usage**          | `bl video ref --prompt <text> --image <url>... [--ref-video <url>...] [flags]`                                     |
 
 #### Flags
 
-| Flag                        | Type    | Required | Description                                                                                                                                 |
-| --------------------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--model <model>`           | string  | no       | Model ID (default: wan3.0-video)                                                                                                            |
-| `--prompt <text>`           | string  | yes      | Video description with reference markers (image1, video1, etc.)                                                                             |
-| `--image <url>`             | array   | no       | Reference image URL or local file (repeatable for multiple subjects)                                                                        |
-| `--ref-video <url>`         | array   | no       | Reference video URL or local file (repeatable)                                                                                              |
-| `--image-voice <url>`       | array   | no       | Voice URL for corresponding image (pairs by position). On wan3.0-video emitted as reference_audio (refer to Audio 1, Audio 2 in prompt)     |
-| `--video-voice <url>`       | array   | no       | Voice URL for corresponding ref-video (pairs by position). On wan3.0-video emitted as reference_audio (refer to Audio 1, Audio 2 in prompt) |
-| `--resolution <res>`        | string  | no       | Resolution: 720P or 1080P (default: 1080P)                                                                                                  |
-| `--ratio <ratio>`           | string  | no       | Aspect ratio (16:9, 9:16, 1:1)                                                                                                              |
-| `--duration <seconds>`      | number  | no       | Video duration in seconds (default: 5)                                                                                                      |
-| `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag to omit the parameter (DashScope default).                                                     |
-| `--watermark <bool>`        | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).                                                  |
-| `--seed <n>`                | number  | no       | Random seed for reproducible generation                                                                                                     |
-| `--download <path>`         | string  | no       | Save video to file on completion                                                                                                            |
-| `--async`                   | switch  | no       | Return async task id without waiting                                                                                                        |
-| `--concurrent <n>`          | number  | no       | Run N parallel requests (default: 1)                                                                                                        |
-| `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 15)                                                                                                 |
-| `--api-key <key>`           | string  | no       | API key                                                                                                                                     |
-| `--base-url <url>`          | string  | no       | API base URL                                                                                                                                |
+| Flag                        | Type    | Required | Description                                                                                                                                              |
+| --------------------------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--model <model>`           | string  | no       | Model ID (built-in default: happywan)                                                                                                                    |
+| `--prompt <text>`           | string  | yes      | Video description with reference markers (image1, video1, etc.)                                                                                          |
+| `--image <url>`             | array   | no       | Reference image URL or local file (repeatable for multiple subjects)                                                                                     |
+| `--ref-video <url>`         | array   | no       | Reference video URL or local file (repeatable)                                                                                                           |
+| `--image-voice <url>`       | array   | no       | Voice URL for corresponding image (pairs by position). On happywan and wan3.0-video emitted as reference_audio (refer to Audio 1, Audio 2 in prompt)     |
+| `--video-voice <url>`       | array   | no       | Voice URL for corresponding ref-video (pairs by position). On happywan and wan3.0-video emitted as reference_audio (refer to Audio 1, Audio 2 in prompt) |
+| `--resolution <res>`        | string  | no       | Resolution: 720P or 1080P (default: 1080P)                                                                                                               |
+| `--ratio <ratio>`           | string  | no       | Aspect ratio (16:9, 9:16, 1:1)                                                                                                                           |
+| `--duration <seconds>`      | number  | no       | Video duration in seconds (omit for model API default / HappyWan smart duration; HappyWan: integer -1 or 2–45)                                           |
+| `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag to omit the parameter (DashScope default).                                                                  |
+| `--watermark <bool>`        | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).                                                               |
+| `--seed <n>`                | number  | no       | Random seed for reproducible generation                                                                                                                  |
+| `--download <path>`         | string  | no       | Save video to file on completion                                                                                                                         |
+| `--async`                   | switch  | no       | Return async task id without waiting                                                                                                                     |
+| `--concurrent <n>`          | number  | no       | Run N parallel requests (default: 1)                                                                                                                     |
+| `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 15)                                                                                                              |
+| `--api-key <key>`           | string  | no       | API key                                                                                                                                                  |
+| `--base-url <url>`          | string  | no       | API base URL                                                                                                                                             |
+
+#### Notes
+
+- Without a model override, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.
+- Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45. --image-voice / --video-voice pair by position and must not exceed the matching media count.
+- HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
+- For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
 
 #### Examples
 
@@ -310,6 +329,10 @@ bl video style --video https://example.com/clip.mp4 --style 4 --fps 15 --min-len
 | `--task-id <id>`   | string | yes      | Async task ID |
 | `--api-key <key>`  | string | no       | API key       |
 | `--base-url <url>` | string | no       | API base URL  |
+
+#### Notes
+
+- For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
 
 #### Examples
 

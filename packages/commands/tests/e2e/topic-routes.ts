@@ -580,6 +580,11 @@ export const SANDBOX_ROUTES: E2eRouteExports = {
   "sandbox template delete": "sandboxTemplateDelete",
 };
 
+export const MANAGED_AGENT_USAGE_ROUTES: E2eRouteExports = {
+  "managed-agent usage summary": "managedAgentUsageSummary",
+  "managed-agent usage trend": "managedAgentUsageTrend",
+};
+
 export const MANAGED_AGENT_WEBHOOK_ROUTES: E2eRouteExports = {
   "managed-agent webhook create": "managedAgentWebhookCreate",
   "managed-agent webhook list": "managedAgentWebhookList",

@@ -18,12 +18,7 @@ import { UsageError } from "../errors/base.ts";
  * it is spelled out exactly once here.
  */
 function workspaceEndpoint(workspaceId: string, path: string): string {
-  if (!/^[a-zA-Z0-9_-]+$/.test(workspaceId)) {
-    throw new UsageError(
-      "Workspace ID must contain only letters, digits, hyphens or underscores. / Workspace ID 只能包含字母、数字、连字符或下划线。",
-    );
-  }
-  return `${workspaceMaaSOrigin(workspaceId, "cn-beijing")}${path}`;
+  return `${workspaceMaaSBaseUrl(workspaceId)}${path}`;
 }
 
 // ---- ParseX (workspace-scoped document/media parsing and extraction) ----
@@ -260,6 +255,11 @@ export function userProfileValuesPath(schemaId: string): string {
 // ---- Workspace-scoped MaaS endpoints (cn-beijing by default) ----
 
 export function workspaceMaaSBaseUrl(workspaceId: string, region = "cn-beijing"): string {
+  if (!/^[a-zA-Z0-9_-]+$/.test(workspaceId)) {
+    throw new UsageError(
+      "Workspace ID must contain only letters, digits, hyphens or underscores. / Workspace ID 只能包含字母、数字、连字符或下划线。",
+    );
+  }
   return workspaceMaaSOrigin(workspaceId, region);
 }
 

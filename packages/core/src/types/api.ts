@@ -420,6 +420,7 @@ export interface DashScopeVideoRequest {
     }>;
   };
   parameters?: {
+    reference_task_type?: "auto";
     resolution?: string;
     ratio?: string;
     duration?: number;
@@ -440,6 +441,7 @@ export interface DashScopeVideoRefRequest {
     }>;
   };
   parameters?: {
+    reference_task_type?: "reference";
     resolution?: string;
     ratio?: string;
     duration?: number;

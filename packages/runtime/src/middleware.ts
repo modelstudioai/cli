@@ -31,7 +31,9 @@ import {
   resolveModelBaseUrlState,
   resolveModelConnectionProvenance,
   resolveRecoveryConfigName,
+  resolveTelemetryAccountUid,
   resolveTelemetrySite,
+  resolveWorkspaceId,
   selectApiKeyResolutionSources,
   trackCommandExecution,
 } from "bailian-cli-core";
@@ -73,6 +75,8 @@ export interface RunContext {
   sources: ResolutionSources;
   /** Optional pre-release Console sources for a model command. Missing means no Console auth. */
   controlSources?: ResolutionSources;
+  /** Profile whose credentials were selected for account-level telemetry. */
+  telemetryAccountSources?: ResolutionSources;
   /** 配置持久化能力；lint 限定 commands/config/** 使用。 */
   configStore: ConfigStore;
   /** 鉴权持久化能力；lint 限定 commands/auth/** 使用。 */
@@ -196,6 +200,12 @@ export function compose(stack: Middleware[]): (ctx: RunContext) => Promise<void>
  */
 export const authStage: Middleware = async (ctx, next) => {
   const { command, settings, sources } = ctx;
+  const openApiOverride =
+    sources.flags.accessKeyId !== undefined ||
+    sources.flags.accessKeySecret !== undefined ||
+    Boolean(
+      sources.env.BAILIAN_ACCESS_KEY_ID?.trim() || sources.env.BAILIAN_ACCESS_KEY_SECRET?.trim(),
+    );
   const debug = (diagnostic: Parameters<CommandOutput["debug"]>[0]) => ctx.output.debug(diagnostic);
   const controlRecoveryConfigName = (controlSources: ResolutionSources) =>
     controlSources === sources
@@ -269,7 +279,20 @@ export const authStage: Middleware = async (ctx, next) => {
         err.reason === "missing-api-key";
       if (!optionalMissing && (!settings.dryRun || command.prepare)) throw err;
     }
-    const apiClientDeps = { ...base, ...resolveModelBaseUrlState(apiSources), apiCred: cred };
+    if (
+      cred?.source === "config" &&
+      provenance.baseUrlSource !== "flag" &&
+      provenance.baseUrlSource !== "env" &&
+      (!settings.preControlPlane || apiSources.preControlPlane)
+    )
+      ctx.telemetryAccountSources = apiSources;
+    const apiClientDeps = {
+      ...base,
+      ...resolveModelBaseUrlState(apiSources),
+      apiCred: cred,
+      modelWorkspaceId: resolveWorkspaceId(apiSources),
+      modelConfigName: apiSources.configName ?? "default",
+    };
     ctx.client = new Client(apiClientDeps);
     // In pre-release mode never fall back from an unavailable Console source to
     // the model Profile, even when that Profile has valid Console credentials.
@@ -359,6 +382,8 @@ export const authStage: Middleware = async (ctx, next) => {
       openApiProvider: provider,
       resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
     });
+    if (cred || (sources.file.aliyun_oauth?.console_enabled && !openApiOverride))
+      ctx.telemetryAccountSources = sources;
   } else if (command.auth === "openapi") {
     const provider = createProvider(sources);
     try {
@@ -377,6 +402,8 @@ export const authStage: Middleware = async (ctx, next) => {
       openApiProvider: boundProvider,
       resolveConsoleOpenApiCredential: () => boundProvider.getCredential(),
     });
+    if (sources.file.aliyun_oauth?.openapi_enabled && !openApiOverride)
+      ctx.telemetryAccountSources = sources;
   }
   const defaultOrigin = command.defaultApiBaseUrl;
   if (defaultOrigin) ctx.client = ctx.client.withDefaultBaseUrl(() => defaultOrigin(ctx));
@@ -385,21 +412,49 @@ export const authStage: Middleware = async (ctx, next) => {
 
 /** Record command execution (start / success / failure) around the command. */
 export const telemetryStage: Middleware = (ctx, next) => {
+  const isLogin = ctx.path.length === 2 && ctx.path[0] === "auth" && ctx.path[1] === "login";
   return trackCommandExecution(
     {
       identity: ctx.identity,
       settings: ctx.settings,
       authMethod: ctx.command.auth,
       caller: readCaller(process.env),
-      resolveSite: () =>
-        resolveTelemetrySite({
+      resolveAccountUid: async ({ site, siteReason }, success) => {
+        if (isLogin) {
+          const login = ctx.authStore.lastLogin;
+          return success && login?.kind === "console" ? login.uid : undefined;
+        }
+        if (siteReason === "unknown-host") return undefined;
+        const sources = ctx.command.auth === "none" ? ctx.sources : ctx.telemetryAccountSources;
+        if (!sources) return undefined;
+        if (ctx.command.auth === "console") {
+          const oauth = sources.file.aliyun_oauth;
+          const identity = oauth?.console_enabled
+            ? { sessionRef: oauth.session_ref }
+            : { token: sources.file.access_token?.trim() };
+          if (!ctx.client.matchesConsoleIdentity(identity)) return undefined;
+        }
+        return resolveTelemetryAccountUid(sources, {
+          identity: ctx.identity,
+          site,
+          allowBackfill: success && ctx.command.auth !== "none",
+        });
+      },
+      resolveSite: () => {
+        const login = isLogin ? ctx.authStore.lastLogin : undefined;
+        if (login?.kind === "console")
+          return resolveTelemetrySite({ auth: "console", consoleSite: login.site });
+        if (login?.kind === "apiKey")
+          return resolveTelemetrySite({ auth: "apiKey", baseUrl: login.baseUrl });
+        return resolveTelemetrySite({
           auth: ctx.command.auth,
           consoleSite: ctx.settings.consoleSite,
           productSite: ctx.client.productSite,
           lastResolvedOrigin: ctx.client.lastResolvedOrigin,
           baseUrl: ctx.client.baseUrl,
           baseUrlIsDefault: ctx.client.baseUrlIsDefault,
-        }),
+        });
+      },
     },
     ctx.path,
     ctx.flags,

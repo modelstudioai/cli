@@ -3,6 +3,7 @@ import { parseAliyunOAuthProfile } from "../auth/aliyun-config.ts";
 import type { AliyunOAuthProfile } from "../auth/aliyun-types.ts";
 import type { PreControlPlane } from "./control-plane.ts";
 import { UsageError } from "../errors/base.ts";
+import { parseTelemetryAccount, type TelemetryAccount } from "./telemetry-account.ts";
 
 export const REGIONS = {
   cn: "https://dashscope.aliyuncs.com",
@@ -56,6 +57,8 @@ export interface ConfigFile {
   console_region?: string;
   console_switch_agent?: number;
   telemetry?: boolean;
+  /** Internal, session-bound telemetry identity. */
+  _telemetry_account?: TelemetryAccount;
 }
 
 export const CONFIG_FILE_KEYS = [
@@ -85,6 +88,7 @@ export const CONFIG_FILE_KEYS = [
   "console_region",
   "console_switch_agent",
   "telemetry",
+  "_telemetry_account",
 ] as const satisfies readonly (keyof ConfigFile)[];
 
 const VALID_OUTPUTS = new Set<string>(["text", "json"]);
@@ -219,6 +223,8 @@ export function parseConfigFile(
   if (typeof obj.console_switch_agent === "number" && obj.console_switch_agent > 0)
     out.console_switch_agent = obj.console_switch_agent;
   if (typeof obj.telemetry === "boolean") out.telemetry = obj.telemetry;
+  const telemetryAccount = parseTelemetryAccount(obj._telemetry_account, out);
+  if (telemetryAccount) out._telemetry_account = telemetryAccount;
 
   return out;
 }

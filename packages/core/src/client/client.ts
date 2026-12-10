@@ -25,7 +25,11 @@ import { debugRequest, debugResponse } from "./diagnostics.ts";
 import { getApiKeyLoginKind } from "../config/profile-presets.ts";
 import { trackingHeaders } from "./headers.ts";
 import type { ProductSite } from "./service-planes.ts";
-import { createRequestSignals, type RequestSignals } from "./request-signals.ts";
+import {
+  createRequestSignals,
+  type ConsoleIdentity,
+  type RequestSignals,
+} from "./request-signals.ts";
 
 /** Client 的结构化依赖:身份 + 有效配置 + 各域凭证(按命令的 auth 注入)。 */
 export interface ClientDeps {
@@ -36,6 +40,9 @@ export interface ClientDeps {
   baseUrl: string;
   /** True only when the shared URL chain used its default; explicit origins win over service defaults. */
   baseUrlIsDefault?: boolean;
+  /** Workspace and Profile selected by the model credential resolver. */
+  modelWorkspaceId?: string;
+  modelConfigName?: string;
   /**
    * Per-run record of the origins and service planes this command actually
    * touched. Shared by reference with derived Clients, so a request made
@@ -99,11 +106,11 @@ export class Client {
   private readonly requestSignals: RequestSignals;
 
   constructor(private readonly deps: ClientDeps) {
-    this.consoleSession = new ConsoleSession(deps);
     // Callers that do not track attribution (installer, embedded SDK adapters,
     // tests) still get a coherent private record. The per-run record injected
     // by authStage is preferred, because derived Clients must share it.
     this.requestSignals = deps.requestSignals ?? createRequestSignals();
+    this.consoleSession = new ConsoleSession({ ...deps, requestSignals: this.requestSignals });
   }
 
   private get http(): HttpDeps {
@@ -141,6 +148,14 @@ export class Client {
   /** True when the model base URL came from the built-in default (nothing configured). */
   get baseUrlIsDefault(): boolean {
     return this.deps.baseUrlIsDefault === true;
+  }
+
+  get modelWorkspaceId(): string | undefined {
+    return this.deps.modelWorkspaceId;
+  }
+
+  get modelConfigName(): string | undefined {
+    return this.deps.modelConfigName;
   }
 
   /**
@@ -380,6 +395,10 @@ export class Client {
 
   console<T>(api: string, data: Record<string, unknown>): Promise<T> {
     return this.consoleSession.request<T>(api, data);
+  }
+
+  matchesConsoleIdentity(identity: ConsoleIdentity): boolean {
+    return this.requestSignals.matchesConsoleIdentity?.(identity) ?? false;
   }
 
   resolveOpenApiHost(host: string, credential?: OpenApiCredential): string {

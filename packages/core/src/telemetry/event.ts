@@ -6,6 +6,8 @@ import type { CallerAttribution } from "./caller.ts";
 import type { TelemetrySite, TelemetrySiteReason } from "./site.ts";
 
 export interface TrackingEvent {
+  /** Verified account UID. The remote sink uses it as a Tracker common field. */
+  uid?: string;
   command: string;
   timestamp: string;
   durationMs: number;
@@ -186,7 +188,7 @@ function aemText(value: unknown): string | undefined {
 }
 
 export function buildRemoteAemOptions(event: TrackingEvent): Record<string, unknown> {
-  const { command: _command, params, ...extFields } = event;
+  const { command: _command, uid: _uid, params, ...extFields } = event;
 
   const opts: Record<string, unknown> = {
     et: "EXP",

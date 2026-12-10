@@ -449,6 +449,10 @@ export {
   managedAgentFileUpload,
 } from "./commands/managed-agent/file.ts";
 export {
+  managedAgentUsageSummary,
+  managedAgentUsageTrend,
+} from "./commands/managed-agent/usage.ts";
+export {
   managedAgentWebhookCreate,
   managedAgentWebhookList,
   managedAgentWebhookGet,
