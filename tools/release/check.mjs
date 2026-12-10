@@ -18,7 +18,7 @@ function step(msg) {
  * Pure-validation pipeline. Reusable from publish-stable / publish-channel.
  * Returns { coreJson, cliJson } for callers that need the parsed package.jsons.
  *
- * @param {{ channel?: boolean }} [options]
+ * @param {{ channel?: boolean, archiveDir?: string }} [options]
  * @param {boolean} [options.channel] — When true (publish-channel): regenerate
  *   `reference/` and assert it matches git, but do not sync `SKILL.md` from the
  *   temporary beta `package.json` version (repo skill stays aligned with stable).
@@ -90,7 +90,7 @@ export async function runCheck(options = {}) {
   }
 
   step("pack + scan (publint, gitleaks)");
-  packAndScan({ log, packages });
+  packAndScan({ log, packages, archiveDir: options.archiveDir });
 
   log("\nrelease check passed.");
   return { coreJson, cliJson };
