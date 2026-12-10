@@ -80,9 +80,9 @@ export interface NpmPackageUpdateRequest {
   runningEntry?: string;
   platform?: NodeJS.Platform;
   /**
-   * Automatic mode may install an older target. Set only when the installed
-   * version is no longer published. A newer install that is still published
-   * stays in place.
+   * Set only when the installed version is no longer published. A downgrade
+   * then replaces that version, and skips if a different version is on disk
+   * when the lock is acquired. A newer install that is still published stays.
    */
   allowDowngrade?: boolean;
   /**
@@ -1389,7 +1389,25 @@ export async function performNpmPackageUpdate(
       previousVersion !== null &&
       request.targetVersion !== null &&
       compareVersion(previousVersion, request.targetVersion) > 0;
-    if (request.mode === "automatic" && diskAhead && !request.allowDowngrade) {
+    // A downgrade may replace only the release that was judged unpublished.
+    // A newer install that landed before the lock is left alone.
+    const yankedReleaseStillInstalled =
+      previousVersion !== null && previousVersion === request.currentVersion;
+    const downgradeStillOnDisk = request.allowDowngrade === true && yankedReleaseStillInstalled;
+    if (request.mode === "automatic" && diskAhead && !downgradeStillOnDisk) {
+      return {
+        status: "skipped",
+        reason: "ahead",
+        version: previousVersion ?? undefined,
+        diagnostics: resolved.diagnostics,
+      };
+    }
+    if (
+      request.mode === "explicit" &&
+      request.allowDowngrade &&
+      diskAhead &&
+      !downgradeStillOnDisk
+    ) {
       return {
         status: "skipped",
         reason: "ahead",

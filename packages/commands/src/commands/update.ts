@@ -417,6 +417,7 @@ export default defineCommand({
     }
 
     let targetVersion: string;
+    let replaceUnpublished = false;
     if (pinnedVersion) targetVersion = pinnedVersion;
     else {
       if (pinRecordStatus(npmPackage) === "unreadable") {
@@ -432,7 +433,7 @@ export default defineCommand({
           }),
         );
       }
-      const resolved = await resolveStableInstallTarget(5000, npmPackage);
+      const resolved = await resolveStableInstallTarget(5000, npmPackage, currentVersion);
       if (resolved.status !== "stable") {
         const message = ctx.localize(
           resolved.status === "none"
@@ -463,7 +464,8 @@ export default defineCommand({
         return;
       }
       targetVersion = resolved.version;
-      if (compareVersion(currentVersion, targetVersion) > 0) {
+      replaceUnpublished = resolved.unpublished === true;
+      if (compareVersion(currentVersion, targetVersion) > 0 && !replaceUnpublished) {
         if (!clearPinnedVersion(npmPackage)) {
           throw pinClearFailure((copy) => ctx.localize(copy), currentVersion);
         }
@@ -493,6 +495,7 @@ export default defineCommand({
       currentVersion,
       mode: "explicit",
       pin: pinnedVersion ?? null,
+      ...(replaceUnpublished ? { allowDowngrade: true } : {}),
       runningEntry: process.argv[1],
       onBeforeInstall: () => {
         const restoreCommand = npmPackageRestoreCommand(npmPackage);

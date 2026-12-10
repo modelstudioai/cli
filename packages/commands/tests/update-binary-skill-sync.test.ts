@@ -24,7 +24,7 @@ const runtimeMocks = vi.hoisted(() => ({
   ),
   resolveStableInstallTarget: vi.fn(
     async (): Promise<
-      | { status: "stable"; version: string }
+      | { status: "stable"; version: string; unpublished?: boolean }
       | { status: "unknown" }
       | { status: "unavailable" }
       | { status: "none" }
@@ -531,6 +531,36 @@ test("an explicit update without --to releases a pin when the local install is n
     target_version: "1.0.0",
   });
   expect(readPinnedVersion("bailian-cli")).toBeNull();
+});
+
+test("an explicit update without --to installs the replacement for an unpublished release", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  runtimeMocks.resolveStableInstallTarget.mockResolvedValueOnce({
+    status: "stable",
+    version: "2.21.1",
+    unpublished: true,
+  });
+  runtimeMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "updated",
+    version: "2.21.1",
+  });
+  const context = withCommandOutput({
+    identity: { ...identity, version: "2.22.0" },
+    flags: {},
+    settings: buildSettings({ flags: { output: "json" }, file: {}, env: {} }),
+  });
+  const result = vi.spyOn(context.output, "result").mockImplementation(() => {});
+  await updateCommand.run(context as never);
+  expect(runtimeMocks.performNpmPackageUpdate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      targetVersion: "2.21.1",
+      currentVersion: "2.22.0",
+      mode: "explicit",
+      pin: null,
+      allowDowngrade: true,
+    }),
+  );
+  expect(result.mock.calls[0]?.[0]).toMatchObject({ status: "updated", version: "2.21.1" });
 });
 
 test("an explicit update without --to leaves a newer local install unchanged", async () => {

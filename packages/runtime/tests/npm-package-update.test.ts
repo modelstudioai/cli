@@ -1206,6 +1206,60 @@ test("automatic update skips when the lock cannot be acquired", async () => {
   expect(installCalls(calls)).toHaveLength(0);
 });
 
+test("a downgrade does not replace a different version that arrived before the lock", async () => {
+  writePackage("2.23.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const automatic = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.21.1",
+    currentVersion: "2.22.0",
+    mode: "automatic",
+    allowDowngrade: true,
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 0, version: "2.21.1" }], probes: ["2.21.1"] }),
+  });
+  expect(automatic).toMatchObject({ status: "skipped", reason: "ahead", version: "2.23.0" });
+  expect(installCalls(calls)).toHaveLength(0);
+  expect(readFileSync(join(packageDir, "package.json"), "utf8")).toContain("2.23.0");
+
+  const explicit = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.21.1",
+    currentVersion: "2.22.0",
+    mode: "explicit",
+    pin: null,
+    allowDowngrade: true,
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 0, version: "2.21.1" }], probes: ["2.21.1"] }),
+  });
+  expect(explicit).toMatchObject({ status: "skipped", reason: "ahead", version: "2.23.0" });
+  expect(installCalls(calls)).toHaveLength(0);
+});
+
+test("an explicit --to still replaces a newer install", async () => {
+  writePackage("2.23.0");
+  writeEntry();
+  const calls: SpawnRequest[] = [];
+  const outcome = await performNpmPackageUpdate({
+    npmPackage: "bailian-cli",
+    binName: "bl",
+    targetVersion: "2.21.1",
+    currentVersion: "2.22.0",
+    mode: "explicit",
+    pin: "2.21.1",
+    platform: "linux",
+    acquireLock: async () => openLock,
+    run: scripted({ calls, installs: [{ status: 0, version: "2.21.1" }], probes: ["2.21.1"] }),
+  });
+  expect(outcome).toMatchObject({ status: "updated", version: "2.21.1" });
+  expect(installCalls(calls)).toHaveLength(1);
+});
+
 test("automatic update installs an older version when that release was unpublished", async () => {
   writePackage("2.22.0");
   writeEntry();

@@ -781,6 +781,25 @@ test("fetchLatestStableVersion reads the packument only after a confirmed pre-re
   }
 });
 
+test("resolveStableInstallTarget replaces an unpublished release and keeps one that is still published", async () => {
+  const network = vi.spyOn(httpTransport, "fetch");
+  try {
+    network.mockImplementation(npmRegistry("2.21.1", { "2.21.1": {}, "2.21.0": {} }));
+    await expect(resolveStableInstallTarget(5000, "bailian-cli", "2.22.0")).resolves.toEqual({
+      status: "stable",
+      version: "2.21.1",
+      unpublished: true,
+    });
+    network.mockImplementation(npmRegistry("2.21.1", { "2.22.0": {}, "2.21.1": {} }));
+    await expect(resolveStableInstallTarget(5000, "bailian-cli", "2.22.0")).resolves.toEqual({
+      status: "stable",
+      version: "2.22.0",
+    });
+  } finally {
+    network.mockRestore();
+  }
+});
+
 function npmRegistry(latest: string, versions: Record<string, unknown> | null) {
   return async (url: string | URL | Request) => {
     const target = String(url);

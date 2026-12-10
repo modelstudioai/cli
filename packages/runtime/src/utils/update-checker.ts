@@ -511,7 +511,7 @@ export function selectLatestStable(versions: readonly string[]): string | null {
 }
 
 export type StableInstallTarget =
-  | { status: "stable"; version: string }
+  | { status: "stable"; version: string; unpublished?: boolean }
   | { status: "unknown" }
   | { status: "unavailable" }
   | { status: "none" };
@@ -519,28 +519,31 @@ export type StableInstallTarget =
 /**
  * Explicit install target. Only a confirmed stable version is installed.
  * A failed `latest` lookup, a pre-release `latest`, or an unreadable stable
- * list leaves the installation unchanged.
+ * list leaves the installation unchanged. When `currentVersion` is set, an
+ * unpublished release is replaced by the highest remaining stable version.
+ * A newer install that is still published is returned as that version.
  */
 export async function resolveStableInstallTarget(
   timeoutMs: number = FETCH_TIMEOUT_MS,
   npmPackage: string = NPM_PACKAGE,
+  currentVersion?: string,
 ): Promise<StableInstallTarget> {
   const latest = await fetchLatestVersion(timeoutMs, npmPackage);
-  if (latest && !isPrerelease(latest)) return { status: "stable", version: latest };
   if (!latest) return { status: "unknown" };
-  try {
-    const encoded = npmPackage.replace("/", "%2f");
-    const res = await httpTransport.fetch(`${NPM_REGISTRY}/${encoded}`, {
-      headers: { Accept: "application/vnd.npm.install-v1+json" },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) return { status: "unavailable" };
-    const data = (await res.json()) as { versions?: Record<string, unknown> };
-    const stable = selectLatestStable(Object.keys(data.versions ?? {}));
-    return stable ? { status: "stable", version: stable } : { status: "none" };
-  } catch {
-    return { status: "unavailable" };
+  let stable = latest;
+  if (isPrerelease(latest)) {
+    const versions = await fetchPublishedVersions(timeoutMs, npmPackage);
+    if (!versions) return { status: "unavailable" };
+    const selected = selectLatestStable(versions);
+    if (!selected) return { status: "none" };
+    stable = selected;
   }
+  if (!currentVersion) return { status: "stable", version: stable };
+  const resolved = await resolveMissingRelease(currentVersion, stable, npmPackage, timeoutMs);
+  if (resolved.replacement) {
+    return { status: "stable", version: resolved.replacement, unpublished: true };
+  }
+  return { status: "stable", version: resolved.latest };
 }
 
 export function recordInstalledVersion(version: string, npmPackage: string = NPM_PACKAGE): void {
@@ -581,20 +584,19 @@ async function resolveMissingRelease(
   currentVersion: string,
   latest: string,
   npmPackage: string,
+  timeoutMs: number = FETCH_TIMEOUT_MS,
 ): Promise<{ latest: string; replacement: string | null; checked: boolean }> {
   if (isPrerelease(currentVersion)) {
     return { latest, replacement: null, checked: compareVersion(currentVersion, latest) >= 0 };
   }
-  const versions = await fetchPublishedVersions(FETCH_TIMEOUT_MS, npmPackage);
+  const versions = await fetchPublishedVersions(timeoutMs, npmPackage);
   if (!versions) return { latest, replacement: null, checked: true };
   const stable = selectLatestStable(versions);
-  if (!stable || stable === currentVersion) {
-    return { latest, replacement: null, checked: true };
-  }
+  if (!stable) return { latest, replacement: null, checked: true };
   if (!versions.includes(currentVersion)) {
     return { latest: stable, replacement: stable, checked: true };
   }
-  if (compareVersion(stable, latest) > 0) {
+  if (stable === currentVersion || compareVersion(stable, latest) > 0) {
     return { latest: stable, replacement: null, checked: true };
   }
   return { latest, replacement: null, checked: true };
