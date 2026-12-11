@@ -937,6 +937,69 @@ test("automatic authorization binds the original live Start, independent reviewe
   start.display_title = "Agent release live (stable)";
   state.mergeTree = editedHead;
   await expect(check()).rejects.toThrow("tree");
+  state.mergeTree = initialHead;
+  const { recoverAgentReceipt } = await import("./migration/agent-authorization.mjs");
+  const terminal = {
+    ...run,
+    run_number: 12,
+    status: "completed",
+    conclusion: "failure",
+    display_title: "Agent release live PR #8 at " + squashHead,
+  };
+  const request = api.get;
+  api.get = (path) =>
+    ["/actions/runs/7", "/actions/runs/7/attempts/1"].includes(path) ? terminal : request(path);
+  const recorded = {
+    done: false,
+    id: {
+      generation: 12,
+      mode: "stable",
+      version: "2.0.1",
+      source: squashHead,
+      digest: "1".repeat(64),
+    },
+    approval: {
+      pr: 8,
+      runId: 7,
+      attempt: 1,
+      reviewId: decision.id,
+      commit: initialHead,
+      artifactId: 39,
+      artifactDigest: "sha256:" + "2".repeat(64),
+    },
+  };
+  const repairEnv = {
+    ...env,
+    GITHUB_SHA: nextBase,
+    RECEIPT_PR: "8",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_WORKFLOW_REF: productionRepo + "/.github/workflows/deliver-prepared.yml@refs/heads/main",
+  };
+  const recover = (owner = recorded) => recoverAgentReceipt(api, repairEnv, owner);
+  expect(await recover()).toMatchObject({
+    artifactId: 39,
+    source: squashHead,
+    reviewCommit: initialHead,
+  });
+  for (const other of [
+    null,
+    { ...recorded, done: true },
+    { ...recorded, id: { ...recorded.id, generation: 13 } },
+    { ...recorded, approval: { ...recorded.approval, pr: 9 } },
+    { ...recorded, approval: { ...recorded.approval, reviewId: 99 } },
+  ])
+    await expect(recover(other)).rejects.toThrow();
+  for (const field of [
+    { status: "in_progress" },
+    { run_attempt: 2 },
+    { path: "different.yml" },
+    { conclusion: "success" },
+    { head_sha: nextBase },
+  ]) {
+    Object.assign(terminal, field);
+    await expect(recover()).rejects.toThrow();
+    Object.assign(terminal, run, { run_number: 12, status: "completed", conclusion: "failure" });
+  }
 });
 
 test("live generation and Gate accept precisely the repository generator's skill version changes", async () => {
@@ -956,4 +1019,32 @@ test("live generation and Gate accept precisely the repository generator's skill
     validateSkillVersion(before, after, "9.0.1");
     expect(() => validateSkillVersion(before, after + "unrelated edit", "9.0.1")).toThrow();
   }
+});
+
+test("Gate recognizes repaired completion only for its exact failed generation", async () => {
+  const { repairedCompletion } = await import("./release-automation.mjs");
+  const state = {
+    id: { mode: "stable", source: squashHead, generation: 17 },
+    approval: { pr: 8, runId: 107, attempt: 1 },
+    done: true,
+    github: true,
+    oss: { complete: true },
+  };
+  const run = {
+    id: 107,
+    run_attempt: 1,
+    run_number: 17,
+    status: "completed",
+    head_sha: squashHead,
+    conclusion: "failure",
+  };
+  expect(repairedCompletion(state, 8, squashHead, [run])).toBe(true);
+  for (const change of [
+    { id: 108 },
+    { run_attempt: 2 },
+    { head_sha: editedHead },
+    { run_number: 18 },
+  ])
+    expect(repairedCompletion(state, 8, squashHead, [{ ...run, ...change }])).toBe(false);
+  expect(repairedCompletion({ ...state, done: false }, 8, squashHead, [run])).toBe(false);
 });

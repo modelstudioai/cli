@@ -14,7 +14,17 @@ on:
       manifest_digest: { type: string, required: true }
   workflow_dispatch:
     inputs:
-      receipt_pr: { type: string, required: true, description: "Reviewed receipt pull request" }
+      approval_source:
+        type: choice
+        description: Select agent only for an already claimed Agent Release PR
+        options: [manual, agent]
+        default: manual
+      receipt_pr:
+        {
+          type: string,
+          required: true,
+          description: "Original manual receipt PR or Agent Release PR",
+        }
       destination: { type: choice, required: true, options: [all, github, npm, promote] }
       item:
         {
@@ -28,6 +38,7 @@ concurrency:
   group: ${{ (github.ref == 'refs/heads/main' && vars.RELEASE_ENTRY == 'prepared') && 'release-prepared-writers' || github.run_id }}
   cancel-in-progress: false
 env:
+  APPROVAL_SOURCE: ${{ inputs.approval_source }}
   AGENT_ARTIFACT_ID: ${{ inputs.artifact_id }}
   AGENT_ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
   AGENT_MANIFEST_DIGEST: ${{ inputs.manifest_digest }}

@@ -478,6 +478,29 @@ export async function originalTestStart(api, config, number) {
   requireThat(start.mode === "test", "Original Start did not select test");
   return start.id;
 }
+// An operator repair completes a separate workflow; the original producer
+// remains failed. Only a final protected ledger record for its exact attempt counts.
+export function repairedCompletion(state, number, source, runs) {
+  if (
+    !state?.done ||
+    state.id?.mode !== "stable" ||
+    !state.github ||
+    !state.oss?.complete ||
+    state.id.source !== source ||
+    state.approval?.pr !== Number(number)
+  )
+    return false;
+  return runs.some(
+    (run) =>
+      run.id === state.approval.runId &&
+      run.run_attempt === state.approval.attempt &&
+      run.run_number === state.id.generation &&
+      run.head_sha === source &&
+      run.status === "completed" &&
+      ["failure", "cancelled", "timed_out"].includes(run.conclusion),
+  );
+}
+
 async function stablePublishRuns(api, number, sha, mode = "test") {
   if (mode === "live")
     return (
@@ -502,7 +525,11 @@ async function publish(api, config, number, sha) {
   requireThat(mode !== "live" || config.allowLive, "Automatic delivery is disabled");
   const runs = await stablePublishRuns(api, number, sha, mode);
   if (runs.length) {
-    if (runs.some((run) => !run.conclusion) || (await finishedStablePublish(api, runs)))
+    if (
+      runs.some((run) => !run.conclusion) ||
+      (await finishedStablePublish(api, runs)) ||
+      (mode === "live" && config.repaired?.(number, sha, runs))
+    )
       return "publish-already-dispatched";
     throw new Error(
       "Stable publish was dispatched but did not finish. Inspect the original run before retrying.",
@@ -577,14 +604,17 @@ export async function prepare(api, config, { runId, supersedes = "" }) {
   }
   const previousMerge = config.preview ? null : await latestGateMerge(api, config);
   if (previousMerge) {
+    const mode = config.resolveMode ? await config.resolveMode(previousMerge.number) : "test";
     const published = await stablePublishRuns(
       api,
       previousMerge.number,
       previousMerge.merge_commit_sha,
-      config.resolveMode ? await config.resolveMode(previousMerge.number) : "test",
+      mode,
     );
     requireThat(
-      await finishedStablePublish(api, published),
+      (await finishedStablePublish(api, published)) ||
+        (mode === "live" &&
+          config.repaired?.(previousMerge.number, previousMerge.merge_commit_sha, published)),
       "The previous stable release still needs to finish publishing",
     );
   }
@@ -842,6 +872,11 @@ async function main() {
     apiUrl: env.GITHUB_API_URL,
   });
   config.resolveMode = async (number) => (await originalStart(api, config, number)).mode;
+  if (["plan", "gate", "recover-publish"].includes(action)) {
+    const { repositoryLedger } = await import("./migration/repository-ledger.mjs");
+    config.repaired = (number, source, runs) =>
+      repairedCompletion(repositoryLedger(config.repository).read(), number, source, runs);
+  }
   config.reviewerIds = [];
   if (env.AGENT_RELEASE_LIVE_ENABLED === "true" && env.RELEASE_ENTRY === "prepared") {
     try {

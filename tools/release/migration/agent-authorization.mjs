@@ -36,6 +36,15 @@ export async function authorizeAgentRun(api, env, event) {
   assert.equal(run.event, env.GITHUB_EVENT_NAME);
   assert.equal(run.actor.login, event.sender.login);
   assert.equal(run.status, "in_progress");
+  return approvedMergeReceipt(api, env, { release_pr, release_version, merge_sha, id, attempt });
+}
+
+async function approvedMergeReceipt(
+  api,
+  env,
+  { release_pr, release_version, merge_sha, id, attempt },
+) {
+  const repo = "modelstudioai/cli";
   const config = {
     repository: repo,
     bot: env.RELEASE_BOT_LOGIN,
@@ -71,6 +80,69 @@ export async function authorizeAgentRun(api, env, event) {
     reviewCommit: pr.head.sha,
     decision: "approve",
   };
+}
+// Select the artifact exclusively from the protected, unfinished admission.
+export async function recoverAgentReceipt(api, env, state) {
+  const repo = "modelstudioai/cli";
+  assert.equal(env.GITHUB_REPOSITORY, repo);
+  assert.equal(env.GITHUB_EVENT_NAME, "workflow_dispatch");
+  assert.equal(env.GITHUB_REF, "refs/heads/main");
+  assert.equal(env.AGENT_RELEASE_LIVE_ENABLED, "true");
+  assert.equal(env.RELEASE_ENTRY, "prepared");
+  assert.ok(
+    ["deliver-prepared", "reconcile-prepared-oss"].some(
+      (name) =>
+        env.GITHUB_WORKFLOW_REF === repo + "/.github/workflows/" + name + ".yml@refs/heads/main",
+    ),
+  );
+  assert.equal(state?.done, false, "No active admission");
+  const { id, approval } = state;
+  assert.equal(id.mode, "stable");
+  assert.equal(String(approval.pr), env.RECEIPT_PR, "Wrong Release PR");
+  assert.equal(approval.attempt, 1);
+  for (const n of [approval.runId, approval.artifactId, approval.pr])
+    assert.ok(Number.isSafeInteger(n) && n > 0);
+  const path = "/actions/runs/" + approval.runId;
+  for (const suffix of ["", "/attempts/" + approval.attempt]) {
+    const run = await api.get(path + suffix);
+    assert.equal(run.id, approval.runId);
+    assert.equal(run.run_attempt, approval.attempt);
+    assert.equal(run.run_number, id.generation);
+    assert.equal(run.repository.full_name, repo);
+    assert.equal(run.event, "repository_dispatch");
+    assert.equal(run.path, ".github/workflows/prepare-release.yml");
+    assert.equal(run.actor.login, "github-actions[bot]");
+    assert.equal(run.head_branch, "main");
+    assert.equal(run.head_sha, id.source);
+    assert.equal(run.display_title, "Agent release live PR #" + approval.pr + " at " + id.source);
+    assert.equal(run.status, "completed");
+    assert.ok(
+      ["failure", "cancelled", "timed_out"].includes(run.conclusion),
+      "Producer must be terminal and unsuccessful",
+    );
+  }
+  const receipt = await approvedMergeReceipt(api, env, {
+    release_pr: String(approval.pr),
+    release_version: id.version,
+    merge_sha: id.source,
+    id: approval.runId,
+    attempt: approval.attempt,
+  });
+  assert.equal(receipt.reviewId, approval.reviewId);
+  assert.equal(receipt.reviewCommit, approval.commit);
+  return {
+    ...receipt,
+    digest: "sha256:" + id.digest,
+    artifactId: approval.artifactId,
+    artifactDigest: approval.artifactDigest,
+  };
+}
+export function recordedAgentReceipt(env, state) {
+  return recoverAgentReceipt(
+    makeGithub({ repository: env.GITHUB_REPOSITORY, token: env.GH_TOKEN }),
+    env,
+    state,
+  );
 }
 export function currentAgentReceipt(env) {
   return authorizeAgentRun(
