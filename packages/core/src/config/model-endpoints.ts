@@ -110,7 +110,7 @@ export function classifyModelHost(hostOrUrl: string | undefined): ModelHostClass
   return "unknown";
 }
 
-function classifyWorkspaceRegion(region: string): ModelHostClass {
+export function classifyWorkspaceRegion(region: string): ModelHostClass {
   if (DOMESTIC_REGION_SET.has(region)) return "domestic";
   if (INTERNATIONAL_REGION_SET.has(region)) return "international";
   return "unknown";
