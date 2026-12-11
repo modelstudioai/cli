@@ -414,6 +414,41 @@ export async function verifyMerge(api, config, number, sha, expectedVersion) {
   return version;
 }
 
+export async function originalTestStart(api, config, number) {
+  const seen = new Set();
+  while (!seen.has(String(number)) && seen.size < 100) {
+    seen.add(String(number));
+    const pr = await readPull(api, number);
+    const meta = candidate(pr, config);
+    requireThat(meta, "Not a release App candidate");
+    if (meta.kind === "r") {
+      const old = await readPull(api, meta.key);
+      requireThat(
+        old.state === "closed" && !old.merged && (await restartRequested(api, old)),
+        "Replacement must inherit a closed stale candidate",
+      );
+      number = meta.key;
+      continue;
+    }
+    const run = await api.get("/actions/runs/" + validNumber(meta.key));
+    requireThat(
+      run.id === Number(meta.key) &&
+        run.repository?.full_name === config.repository &&
+        run.path === ".github/workflows/agent-release-start.yml" &&
+        run.head_branch === "main" &&
+        run.event === "workflow_dispatch" &&
+        run.conclusion === "success",
+      "Untrusted original Start",
+    );
+    requireThat(
+      run.display_title === "Agent release test (stable)",
+      "Original Start did not select test",
+    );
+    return run.id;
+  }
+  throw new Error("Invalid replacement lineage");
+}
+
 async function stablePublishRuns(api, number, sha) {
   const title = publishTitle(number, sha);
   const [newRuns, legacyRuns] = await Promise.all([
@@ -798,6 +833,7 @@ async function main() {
       !config.preview && VERSION.test(version),
       "Live stable publishing is disabled or has no target version",
     );
+    await originalTestStart(api, config, pr);
     log(
       "Verified stable release " +
         (await verifyMerge(api, config, pr, sha, version)) +

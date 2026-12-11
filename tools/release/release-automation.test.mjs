@@ -4,6 +4,7 @@ import {
   approved,
   authorizeSignal,
   openPreparedRelease,
+  originalTestStart,
   prepare,
   recoverStablePublish,
   requestReleaseReview,
@@ -723,4 +724,95 @@ test("only current signals for the active bot PR can enter the write job", async
     expect(await authorizeSignal(api, config, { ...run, ...changed })).toBe(false);
   pr.user = { login: "contributor", type: "User" };
   expect(await authorizeSignal(api, config, run)).toBe(false);
+});
+
+test("read-only mode evidence comes from the authenticated original Start", async () => {
+  const { api, addPull } = fixture();
+  const pr = addPull(8);
+  const run = {
+    id: 100,
+    event: "workflow_dispatch",
+    conclusion: "success",
+    path: ".github/workflows/agent-release-start.yml",
+    head_branch: "main",
+    repository: { full_name: config.repository },
+    display_title: "Agent release test (stable)",
+  };
+  const upstream = api.get;
+  api.get = (path) => (path === "/actions/runs/100" ? run : upstream(path));
+  pr.title = "Agent release live (stable)";
+  expect(await originalTestStart(api, config, 8)).toBe(100);
+  run.display_title = "Agent release live (stable)";
+  await expect(originalTestStart(api, config, 8)).rejects.toThrow("did not select test");
+  run.display_title = "Agent release test (stable)";
+  for (const [key, value] of Object.entries({
+    id: 101,
+    event: "push",
+    conclusion: "failure",
+    path: "other",
+    head_branch: "other",
+    repository: { full_name: "other/repo" },
+    display_title: "unknown",
+  })) {
+    const old = run[key];
+    run[key] = value;
+    await expect(originalTestStart(api, config, 8)).rejects.toThrow();
+    run[key] = old;
+  }
+});
+
+test("offline destination accepts only bytes belonging to the inspected merge and build attempt", async () => {
+  const { inspectTestBundle } = await import("./test-bundle-evidence.mjs");
+  const { createHash } = await import("node:crypto");
+  const { api, addPull, checks, reviews, state } = fixture();
+  addPull(8, {
+    merged: true,
+    state: "closed",
+    merge_commit_sha: squashHead,
+    merged_by: { login: "github-actions[bot]" },
+  });
+  state.main = squashHead;
+  state.mergeParent = base;
+  checks.push(gateCheck());
+  reviews.set(8, [review(initialHead)]);
+  await verifyMerge(api, config, 8, squashHead);
+  const merge = {
+    repository: config.repository,
+    sha: squashHead,
+    tree: (await api.get("/git/commits/" + squashHead)).tree.sha,
+  };
+  const bytes = Buffer.from("synthetic archive");
+  const producer = {
+    repository: config.repository,
+    runId: 17,
+    attempt: 2,
+    source: merge.sha,
+    tree: merge.tree,
+    result: "success",
+  };
+  const artifact = {
+    repository: config.repository,
+    id: 38,
+    runId: 17,
+    name: "prepared-17-2",
+    expired: false,
+    digest: "sha256:" + createHash("sha256").update(bytes).digest("hex"),
+  };
+  const records = { merge, producer, artifact, bytes };
+  expect(inspectTestBundle(records)).toEqual({
+    mode: "test",
+    source: squashHead,
+    artifactId: 38,
+    digest: artifact.digest,
+  });
+  for (const change of [
+    { bytes: Buffer.from("different") },
+    { producer: { ...producer, source: initialHead } },
+    { producer: { ...producer, tree: editedHead } },
+    { producer: { ...producer, attempt: 1 } },
+    { artifact: { ...artifact, expired: true } },
+    { artifact: { ...artifact, runId: 18 } },
+    { artifact: { ...artifact, repository: "other/repo" } },
+  ])
+    expect(() => inspectTestBundle({ ...records, ...change })).toThrow();
 });
