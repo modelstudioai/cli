@@ -1,0 +1,77 @@
+name: 发布预演
+run-name: >-
+  发布预演 · ${{ inputs.operation }} · ${{ inputs.operation == 'prepare' && (inputs.channel || 'stable') || format('申请 #{0}', inputs.source_run) }}
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 演练步骤。先 prepare，查看工件后可另行模拟审批。
+        type: choice
+        options: [prepare, approve, reject, cancel]
+        required: true
+      channel:
+        description: prepare 时可选渠道名；留空生成稳定版预案。
+        type: string
+      source_run:
+        description: 模拟审批时填写 prepare 的运行编号。
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-rehearsal-${{ inputs.source_run || github.run_id }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OPERATION: ${{ inputs.operation }}
+      CHANNEL: ${{ inputs.channel }}
+      SOURCE_RUN: ${{ inputs.source_run }}
+    steps:
+      - name: 校验预演入口
+        run: |
+          set -eu
+          [[ "$GITHUB_REPOSITORY" == modelstudioai/cli && "$GITHUB_REF" == refs/heads/main ]] || exit 1
+          if [[ "$OPERATION" == prepare ]]; then
+            [[ -z "$SOURCE_RUN" ]] || exit 1
+            source_id="$GITHUB_RUN_ID"
+          else
+            [[ "$OPERATION" =~ ^(approve|reject|cancel)$ && "$SOURCE_RUN" =~ ^[1-9][0-9]*$ && -z "$CHANNEL" ]] || exit 1
+            source_id="$SOURCE_RUN"
+          fi
+          echo "PREVIEW_RUN=$source_id" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 读取原运行记录
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREVIEW_RUN" > "$RUNNER_TEMP/rehearsal-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha > "$RUNNER_TEMP/rehearsal-main"
+      - uses: actions/download-artifact@v8
+        if: inputs.operation != 'prepare'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          name: release-rehearsal-${{ inputs.source_run }}
+          path: ${{ runner.temp }}/release-rehearsal
+      - name: 执行发布预演
+        run: node tools/release/rehearsal.mjs "$OPERATION"
+      - uses: actions/upload-artifact@v7
+        if: inputs.operation == 'prepare'
+        with:
+          name: release-rehearsal-${{ github.run_id }}
+          path: ${{ runner.temp }}/release-rehearsal
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

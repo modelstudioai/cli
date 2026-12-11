@@ -1,0 +1,45 @@
+name: Reconcile manually repaired OSS
+on:
+  workflow_dispatch:
+    inputs:
+      approval_source:
+        type: choice
+        description: Select agent only for an already claimed Agent Release PR
+        options: [manual, agent]
+        default: manual
+      receipt_pr:
+        {
+          type: string,
+          required: true,
+          description: "Original manual receipt PR or Agent Release PR",
+        }
+      reconciliation_pr: { type: string, required: true, description: "Reviewed reconciliation PR" }
+permissions: {}
+concurrency:
+  group: ${{ (github.ref == 'refs/heads/main' && vars.RELEASE_ENTRY == 'prepared') && 'release-prepared-writers' || github.run_id }}
+  cancel-in-progress: false
+env:
+  AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
+  APPROVAL_SOURCE: ${{ inputs.approval_source }}
+  RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+  RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+  RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
+  RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+
+jobs:
+  reconcile:
+    if: github.ref == 'refs/heads/main' && vars.RELEASE_ENTRY == 'prepared'
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - run: node tools/release/migration/control.mjs oss-reconcile all
+        env:
+          RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+          RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
+          RECEIPT_PR: ${{ inputs.receipt_pr }}
+          RECONCILIATION_PR: ${{ inputs.reconciliation_pr }}
+          GH_TOKEN: ${{ github.token }}
