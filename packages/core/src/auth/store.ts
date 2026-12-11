@@ -254,6 +254,8 @@ export function makeAuthStore(
                 {
                   ...current,
                   aliyun_oauth: metadata,
+                  access_token: undefined,
+                  _console_token_signer: undefined,
                   _telemetry_openapi: undefined,
                   console_region: profile.console_region,
                   console_site: profileSite(profile),

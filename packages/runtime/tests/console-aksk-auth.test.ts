@@ -835,10 +835,232 @@ test("an expired unbound browser token cannot be replayed with a different AK/SK
     const requests = backend();
     await expect(
       authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {})),
-    ).rejects.toMatchObject({ reason: "changed-openapi-identity" });
+    ).rejects.toMatchObject({ reason: "unverified-console-renewal" });
     expect(requests.generations()).toHaveLength(0);
-    expect(requests.gateways()).toHaveLength(1);
+    const gatewayBodies = requests.gateways().map((call) => call.body);
+    expect(gatewayBodies).toHaveLength(2);
+    expect(gatewayBodies[0]).toContain("test.api");
+    expect(gatewayBodies[1]).toContain("cs-console.loginInfo");
     expect(readConfigFile("selected")).toEqual(file);
+  });
+});
+
+test.each(["same", "different"] as const)(
+  "unbound Console renewal checks the actual RAM user under the same main account (%s)",
+  async (caller) => {
+    await withIsolatedHome(async () => {
+      const file = {
+        access_token: "old-token",
+        access_key_id: "local-ak",
+        access_key_secret: "local-sk",
+      };
+      const ctx = await context(file);
+      const backendCalls = backend();
+      const reply = vi.mocked(httpTransport.fetch).getMockImplementation()!;
+      vi.mocked(httpTransport.fetch).mockImplementation(async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.hostname === "sts.cn-beijing.aliyuncs.com") {
+          const headers = new Headers(init?.headers);
+          expect(headers.get("authorization")).toContain("Credential=local-ak,");
+          expect(headers.get("x-acs-action")).toBe("GetCallerIdentity");
+          return Response.json({
+            IdentityType: "RAMUser",
+            AccountId: "700",
+            UserId: caller === "same" ? "123" : "456",
+          });
+        }
+        if (typeof init?.body === "string" && init.body.includes("cs-console.loginInfo"))
+          return Response.json({
+            data: {
+              success: true,
+              DataV2: {
+                data: {
+                  data: {
+                    loginStatus: "ALIYUN_LOGINED",
+                    aliyun: { uid: "123", parentUid: "700" },
+                  },
+                },
+              },
+            },
+          });
+        return reply(input, init);
+      });
+      const outcome = authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
+      if (caller === "different") {
+        await expect(outcome).rejects.toMatchObject({ reason: "unverified-console-renewal" });
+        expect(backendCalls.generations()).toHaveLength(0);
+        expect(readConfigFile("selected")).toEqual(file);
+      } else {
+        await outcome;
+        expect(backendCalls.generations()).toHaveLength(1);
+        expect(readConfigFile("selected")).toMatchObject({
+          access_token: "fresh-token",
+          _console_token_signer: consoleTokenSignerBinding("fresh-token", {
+            accessKeyId: "local-ak",
+            accessKeySecret: "local-sk",
+          }),
+        });
+      }
+    });
+  },
+);
+
+test.each([true, false])(
+  "unknown legacy identity requires a single approval before exchange (accepted=%s)",
+  async (accepted) => {
+    await withIsolatedHome(async () => {
+      const file = {
+        access_token: "old-token",
+        access_key_id: "local-ak",
+        access_key_secret: "local-sk",
+      };
+      const requests = backend();
+      const confirmConsoleMigration = vi.fn(async () => {
+        expect(requests.generations()).toHaveLength(0);
+        return accepted;
+      });
+      const ctx = await context(file);
+      const createClient = (token: string) =>
+        new Client({
+          identity,
+          settings: ctx.settings,
+          baseUrl: "https://dashscope.aliyuncs.com",
+          consoleCred: { token, region: "cn-beijing", site: "domestic", source: "config" },
+          confirmConsoleMigration,
+        });
+      const outcome = createClient("old-token").console("test.api", {});
+      if (!accepted) {
+        await expect(outcome).rejects.toMatchObject({ reason: "unverified-console-renewal" });
+        expect(requests.generations()).toHaveLength(0);
+        expect(readConfigFile("selected")).toEqual(file);
+      } else {
+        await outcome;
+        expect(readConfigFile("selected").access_token).toBe("fresh-token");
+        vi.mocked(httpTransport.fetch).mockRestore();
+        const secondRequests = backend({
+          generation: async () => Response.json({ cliAccessToken: "later-token" }),
+          gateway: async (_url, headers) =>
+            headers.get("authorization") === "Bearer fresh-token"
+              ? Response.json({
+                  data: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
+                })
+              : Response.json({ data: { success: true } }),
+        });
+        await createClient("fresh-token").console("test.api", {});
+        expect(secondRequests.generations()).toHaveLength(1);
+        expect(readConfigFile("selected").access_token).toBe("later-token");
+      }
+      expect(confirmConsoleMigration).toHaveBeenCalledExactlyOnceWith("aksk");
+    });
+  },
+);
+
+test.each(["oauth-first", "static-fallback", "bound-oauth", "bound-static"] as const)(
+  "Console credential selection preserves the selected Profile identity (%s)",
+  async (scenario) => {
+    await withIsolatedHome(async () => {
+      const staticSigner = { accessKeyId: "local-ak", accessKeySecret: "local-sk" };
+      const host = "https://console.example.test";
+      const expiry = Date.now() + 3600_000;
+      await makeAuthStore({ flags: {}, file: {}, env: {}, configName: "selected" }).loginAliyun(
+        {
+          client_id: "fixture-client",
+          scope: "openid /internal/bailian/cli",
+          authorization_url: "https://authorize.example.test/authorize",
+          oauth_base_url: "https://oauth.example.test",
+          modelstudio_host: "modelstudio.example.test",
+          console_gateway: host,
+          console_region: "cn-beijing",
+          console_enabled: true,
+          openapi_enabled: true,
+        },
+        {
+          accessToken: "fixture-access",
+          refreshToken: "fixture-refresh",
+          accessTokenExpiresAt: expiry,
+          refreshPending: scenario === "static-fallback" || scenario === "bound-oauth",
+          sts: {
+            accessKeyId: "fixture-sts-ak",
+            accessKeySecret: "fixture-sts-secret",
+            securityToken: "fixture-sts-token",
+            expiresAt: expiry,
+          },
+          ...(scenario === "bound-oauth"
+            ? {
+                consoleTokens: {
+                  [JSON.stringify(["cn-beijing", "domestic", null, host])]: {
+                    token: "old-token",
+                    expiresAt: Date.now() - 60_000,
+                  },
+                },
+              }
+            : {}),
+        },
+      );
+      const file = {
+        ...readConfigFile("selected"),
+        access_key_id: staticSigner.accessKeyId,
+        access_key_secret: staticSigner.accessKeySecret,
+        ...(scenario === "bound-static"
+          ? {
+              access_token: "old-token",
+              _console_token_signer: consoleTokenSignerBinding("old-token", staticSigner),
+            }
+          : {}),
+      };
+      const ctx = await context(file);
+      const requests = backend();
+      const call = () => authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
+      if (scenario === "bound-oauth") {
+        await expect(call()).rejects.toMatchObject({ reason: "aliyun-refresh-uncertain" });
+        expect(requests.calls).toHaveLength(0);
+        expect(readConfigFile("selected")).toEqual(file);
+        return;
+      }
+      await call();
+      expect(requests.generations()).toHaveLength(1);
+      const authorization = requests.generations()[0]!.headers.get("authorization");
+      if (scenario === "oauth-first") {
+        expect(authorization).toContain("Credential=fixture-sts-ak,");
+        expect(requests.gateways()[0]!.url.origin).toBe(host);
+        expect(readConfigFile("selected").aliyun_oauth?.console_enabled).toBe(true);
+        expect(readConfigFile("selected").access_token).toBeUndefined();
+      } else {
+        expect(authorization).toContain("Credential=local-ak,");
+        expect(readConfigFile("selected")).toMatchObject({
+          access_token: "fresh-token",
+          _console_token_signer: consoleTokenSignerBinding("fresh-token", staticSigner),
+          aliyun_oauth: { console_enabled: false, openapi_enabled: true },
+        });
+      }
+    });
+  },
+);
+
+test("a Profile changed while the user is confirming is never used for a legacy renewal", async () => {
+  await withIsolatedHome(async () => {
+    const file = {
+      access_token: "old-token",
+      access_key_id: "local-ak",
+      access_key_secret: "local-sk",
+    };
+    const ctx = await context(file);
+    const requests = backend();
+    const client = new Client({
+      identity,
+      settings: ctx.settings,
+      baseUrl: "https://dashscope.aliyuncs.com",
+      consoleCred: { token: "old-token", region: "cn-beijing", site: "domestic", source: "config" },
+      async confirmConsoleMigration() {
+        await writeConfigFile({ ...file, access_key_id: "different-ak" }, "selected");
+        return true;
+      },
+    });
+    await expect(client.console("test.api", {})).rejects.toMatchObject({
+      reason: "changed-openapi-identity",
+    });
+    expect(requests.generations()).toHaveLength(0);
+    expect(readConfigFile("selected").access_token).toBe("old-token");
   });
 });
 

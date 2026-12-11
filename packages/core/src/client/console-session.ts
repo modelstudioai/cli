@@ -10,19 +10,24 @@ import { resolveTelemetryAccountUid } from "../telemetry/account.ts";
 import { readConfigFile, type ResolutionSources } from "../config/loader.ts";
 import {
   consoleTokenSignerBinding,
+  openApiAccountBinding,
   sameConsoleScope,
   telemetryConsoleScope,
 } from "../config/telemetry-account.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { requirePreConsoleGateway } from "../config/control-plane.ts";
 import { callConsoleGateway } from "../console/gateway.ts";
+import { oauthConfigurationFingerprint } from "../auth/openapi-provider.ts";
 import {
   identifyConsoleAccount,
+  verifyLegacyConsoleCaller,
   persistConsoleAccessToken,
   persistOAuthConsoleAccount,
   generateCLIAccessToken,
   resolveCLIAccessTokenTarget,
 } from "../auth/refresh-token.ts";
+
+export type ConsoleMigrationConfirmation = (method: "oauth" | "aksk") => Promise<boolean>;
 
 interface ConsoleSessionOptions {
   identity: Identity;
@@ -33,6 +38,7 @@ interface ConsoleSessionOptions {
   resolveConsoleOpenApiCredential?: () => OpenApiCredential | Promise<OpenApiCredential>;
   openApiProvider?: OpenApiCredentialProvider;
   consoleRecoveryHint?: string;
+  confirmConsoleMigration?: ConsoleMigrationConfirmation;
   requestSignals?: RequestSignals;
   consoleAccountSources?: ResolutionSources;
 }
@@ -44,6 +50,7 @@ interface ConsoleTokenExchange {
   file: ConfigFile;
   signer?: OpenApiCredential;
   signerBinding: string;
+  allowStaticConsole: boolean;
 }
 
 interface ConsoleTokenRefresh {
@@ -71,10 +78,20 @@ function assertSameConsoleIdentity(
     );
 }
 
+function oauthUnavailable(error: unknown): boolean {
+  return (
+    error instanceof BailianError &&
+    ((error instanceof CredentialError &&
+      (error.reason === "missing-aliyun-session" || error.reason === "aliyun-refresh-uncertain")) ||
+      error.api?.apiCode === "invalid_grant")
+  );
+}
+
 /** Internal Console credential lifecycle; each instance owns its cache and in-flight exchange. */
 export class ConsoleSession {
   private verifiedAccount?: { credential: ConsoleCredential; uid?: string; signerBinding: string };
   private consoleRefresh?: ConsoleTokenRefresh;
+  private legacyMigration?: { previous: ConsoleCredential; credential: ConsoleCredential };
   private readonly configurationPath: string;
 
   constructor(private readonly deps: ConsoleSessionOptions) {
@@ -152,27 +169,60 @@ export class ConsoleSession {
 
   /** Shared credential lifecycle: lazy issuance and expired-session refresh. */
   private async dispatch<T>(invoke: (credential: ConsoleCredential) => Promise<T>): Promise<T> {
+    const { openApiProvider, confirmConsoleMigration } = this.deps;
+    const previous = this.deps.consoleCred;
+    const profileRenewal = openApiProvider?.getStaticConsoleSigner && confirmConsoleMigration;
+    const legacyMayCoexistWithOAuth =
+      profileRenewal && this.deps.consoleAccountSources?.file.aliyun_oauth?.console_enabled;
     if (
-      this.deps.openApiProvider &&
-      (!this.deps.consoleCred || this.deps.consoleCred.method === "aliyun-oauth")
+      openApiProvider &&
+      (!previous || previous.method === "aliyun-oauth" || legacyMayCoexistWithOAuth)
     ) {
-      const target =
-        this.deps.consoleCred ?? resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
-      const cached = await this.deps.openApiProvider.getConsoleCredential(target);
-      if (
-        !cached ||
-        cached.token !== this.deps.consoleCred?.token ||
-        cached.gateway !== this.deps.consoleCred?.gateway ||
-        cached.sessionRef !== this.deps.consoleCred?.sessionRef ||
-        cached.configurationFingerprint !== this.deps.consoleCred?.configurationFingerprint
-      )
-        this.deps.consoleCred = cached;
+      const target = previous ?? resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
+      const cached = await openApiProvider
+        .getConsoleCredential(target, profileRenewal ? { includeExpired: true } : undefined)
+        .catch((error: unknown) => {
+          if (
+            profileRenewal &&
+            previous &&
+            previous.method !== "aliyun-oauth" &&
+            oauthUnavailable(error)
+          )
+            return undefined;
+          throw error;
+        });
+      if (cached) {
+        if (profileRenewal && previous?.method === "aliyun-oauth")
+          assertSameConsoleIdentity(previous, cached);
+        if (
+          cached.token !== previous?.token ||
+          cached.gateway !== previous.gateway ||
+          cached.sessionRef !== previous.sessionRef ||
+          cached.configurationFingerprint !== previous.configurationFingerprint
+        )
+          this.deps.consoleCred = cached;
+      } else if (previous?.method === "aliyun-oauth") {
+        openApiProvider.resolveConsoleTarget(previous);
+        if (!profileRenewal) this.deps.consoleCred = undefined;
+      }
     }
     const credential = this.deps.consoleCred;
     if (!credential) {
       const failure = new BailianError("This command needs a console access token.", ExitCode.AUTH);
       if (!this.deps.resolveConsoleOpenApiCredential) throw failure;
       return this.refreshConsole<T>(invoke, failure);
+    }
+    if (
+      profileRenewal &&
+      credential.expiresAt !== undefined &&
+      credential.expiresAt <= Date.now() + 30_000
+    ) {
+      const recovery = new CredentialError(
+        "expired-console-session",
+        "The Console token has expired. / 控制台 Token 已过期。",
+        this.deps.consoleRecoveryHint,
+      );
+      return this.refreshConsole<T>(invoke, recovery, credential);
     }
     try {
       return await invoke(credential);
@@ -190,7 +240,12 @@ export class ConsoleSession {
     previous?: ConsoleCredential,
   ): Promise<T> {
     const retry = (credential: ConsoleCredential) => {
-      assertSameConsoleIdentity(previous, credential);
+      if (
+        !this.legacyMigration ||
+        this.legacyMigration.previous !== previous ||
+        this.legacyMigration.credential !== credential
+      )
+        assertSameConsoleIdentity(previous, credential);
       if (credential.method === "aliyun-oauth")
         this.deps.openApiProvider?.resolveConsoleTarget(credential);
       return invoke(credential);
@@ -211,6 +266,12 @@ export class ConsoleSession {
         throw error;
       });
       if (!exchange) throw failure;
+      if (
+        previous &&
+        previous.method !== "aliyun-oauth" &&
+        exchange.credential.method === "aliyun-oauth"
+      )
+        this.legacyMigration = { previous, credential: exchange.credential };
       this.verifiedAccount = {
         credential: exchange.credential,
         uid: exchange.uid,
@@ -222,25 +283,28 @@ export class ConsoleSession {
         if (exchange.persist) {
           if (exchange.credential.method === "aliyun-oauth") {
             await this.deps.openApiProvider?.saveConsoleCredential(exchange.credential);
-            if (exchange.uid)
+            const migrated = previous?.method !== "aliyun-oauth" ? previous?.token : undefined;
+            if (exchange.uid || migrated)
               await persistOAuthConsoleAccount(
                 exchange.credential,
                 exchange.uid,
                 exchange.file,
                 this.deps.settings.configName,
                 this.configurationPath,
+                migrated,
               ).catch(() => undefined);
           } else
             await persistConsoleAccessToken(
               exchange.credential.token,
               this.deps.settings.configName,
               this.configurationPath,
-              { token: previous?.token },
+              { token: exchange.file.access_token },
               exchange.signer && {
                 file: exchange.file,
                 signer: exchange.signer,
                 scope: exchange.credential,
                 uid: exchange.uid,
+                allowStaticConsole: exchange.allowStaticConsole,
               },
             );
         }
@@ -260,30 +324,80 @@ export class ConsoleSession {
     if (previous?.method === "aliyun-oauth")
       this.deps.openApiProvider?.resolveConsoleTarget(previous);
     const file = readConfigFile(this.deps.settings.configName, this.configurationPath);
-    const credential = this.deps.resolveConsoleOpenApiCredential
-      ? await this.deps.resolveConsoleOpenApiCredential()
-      : file.access_key_id && file.access_key_secret
-        ? {
-            source: "config" as const,
-            accessKeyId: file.access_key_id,
-            accessKeySecret: file.access_key_secret,
-            securityToken: file.security_token,
-          }
+    const configToken = file.access_token?.trim();
+    const savedSigner = configToken === previous?.token ? file._console_token_signer : undefined;
+    const retainedSigner =
+      this.verifiedAccount?.credential === previous
+        ? this.verifiedAccount?.signerBinding
         : undefined;
+    const expectedSigner = retainedSigner ?? savedSigner;
+    const selectedProfile = this.deps.confirmConsoleMigration;
+    const provider = this.deps.openApiProvider;
+    const accountChanged = () =>
+      new CredentialError(
+        "changed-openapi-identity",
+        "The Profile credentials changed during Console renewal. / 续期期间 Profile 凭据已变更。",
+      );
+    const staticSigner = () => {
+      try {
+        const signer = provider?.getStaticConsoleSigner?.();
+        return signer?.source === "config" && !signer.securityToken ? signer : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    let credential: OpenApiCredential | undefined;
+    if (selectedProfile && previous && expectedSigner && previous.method !== "aliyun-oauth") {
+      const candidate = staticSigner();
+      if (candidate && consoleTokenSignerBinding(previous.token, candidate) === expectedSigner)
+        credential = candidate;
+    }
+    if (!credential) {
+      try {
+        credential = this.deps.resolveConsoleOpenApiCredential
+          ? await this.deps.resolveConsoleOpenApiCredential()
+          : file.access_key_id && file.access_key_secret
+            ? {
+                source: "config",
+                accessKeyId: file.access_key_id,
+                accessKeySecret: file.access_key_secret,
+                securityToken: file.security_token,
+              }
+            : undefined;
+      } catch (error) {
+        if (
+          !selectedProfile ||
+          previous?.method === "aliyun-oauth" ||
+          expectedSigner ||
+          !oauthUnavailable(error)
+        )
+          throw error;
+        credential = staticSigner();
+        if (!credential) throw error;
+      }
+    }
     if (!credential) return null;
-    assertSameConsoleIdentity(previous, credential);
+    if (previous?.method === "aliyun-oauth") assertSameConsoleIdentity(previous, credential);
+    if (previous && credential.method === "aliyun-oauth" && previous.source !== "config")
+      throw accountChanged();
     const unresolvedTarget = previous
       ? {
           region: previous.region,
           site: previous.site,
           ...(previous.switchAgent !== undefined ? { switchAgent: previous.switchAgent } : {}),
           ...(previous.gateway !== undefined ? { gateway: previous.gateway } : {}),
+          ...(previous.method === "aliyun-oauth"
+            ? {
+                method: previous.method,
+                sessionRef: previous.sessionRef,
+                configurationFingerprint: previous.configurationFingerprint,
+              }
+            : {}),
         }
       : resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
     const target =
-      this.deps.openApiProvider?.resolveConsoleTarget(unresolvedTarget) ?? unresolvedTarget;
-    const defaultScope = telemetryConsoleScope(file);
-    const sameScope = sameConsoleScope(defaultScope, target);
+      provider?.resolveConsoleTarget(unresolvedTarget, "console", credential) ?? unresolvedTarget;
+    const sameScope = sameConsoleScope(telemetryConsoleScope(file), target);
     const signer =
       credential.source === "config" &&
       credential.method !== "aliyun-oauth" &&
@@ -292,28 +406,56 @@ export class ConsoleSession {
         ? credential
         : undefined;
     const persist = credential.method === "aliyun-oauth" || Boolean(signer);
-    const previousSigner = previous
-      ? consoleTokenSignerBinding(previous.token, credential)
-      : undefined;
-    const retainedSigner =
-      this.verifiedAccount?.credential === previous
-        ? this.verifiedAccount?.signerBinding
-        : undefined;
-    const verifyReplacement =
+    const migrate =
+      previous?.method !== "aliyun-oauth" && previous?.source === "config" && !expectedSigner;
+    if (
       previous?.method !== "aliyun-oauth" &&
       previous &&
-      previous.source === "config" &&
-      file._console_token_signer !== previousSigner &&
-      retainedSigner !== previousSigner;
-    const previousUid =
-      sameScope && file.access_token === previous?.token ? file._telemetry_account?.uid : undefined;
-    const accountChanged = () =>
-      new CredentialError(
-        "changed-openapi-identity",
-        "The expired Console login cannot be refreshed with a verified matching signer. / 无法用已验证的同一身份刷新过期的控制台登录。",
-        this.deps.consoleRecoveryHint,
-      );
-    if (verifyReplacement && !previousUid) throw accountChanged();
+      expectedSigner &&
+      consoleTokenSignerBinding(previous.token, credential) !== expectedSigner
+    )
+      throw accountChanged();
+    if (previous && migrate) {
+      const unverified = () =>
+        new CredentialError(
+          "unverified-console-renewal",
+          "The expired Console login could not be renewed under a verified or confirmed identity. / 过期的控制台登录需要验证原调用身份，或确认后重新兑换。",
+          this.deps.consoleRecoveryHint,
+        );
+      // An interactive migration can only select a reusable credential from the same Profile.
+      if (!persist || configToken !== previous.token || !sameScope || this.deps.settings.dryRun)
+        throw unverified();
+      const sameCaller = await verifyLegacyConsoleCaller(previous, credential, this.deps);
+      if (
+        !sameCaller &&
+        !(await selectedProfile?.(credential.method === "aliyun-oauth" ? "oauth" : "aksk"))
+      )
+        throw unverified();
+    }
+    const allowStaticConsole = Boolean(
+      signer && selectedProfile && file.aliyun_oauth?.console_enabled,
+    );
+    // A prompt or a fallback may outlive the selected Profile. Validate it before
+    // issuing the token and again before any replay.
+    const assertCurrentProfile = () => {
+      if (!migrate && !allowStaticConsole) return;
+      const current = readConfigFile(this.deps.settings.configName, this.configurationPath);
+      const oauth = current.aliyun_oauth;
+      const originalOAuth = file.aliyun_oauth;
+      if (
+        configToken !== current.access_token?.trim() ||
+        file._console_token_signer !== current._console_token_signer ||
+        !sameConsoleScope(telemetryConsoleScope(current), target) ||
+        originalOAuth?.console_enabled !== oauth?.console_enabled ||
+        originalOAuth?.session_ref !== oauth?.session_ref ||
+        (oauth &&
+          originalOAuth &&
+          oauthConfigurationFingerprint(oauth) !== oauthConfigurationFingerprint(originalOAuth)) ||
+        (signer && !openApiAccountBinding(current, signer))
+      )
+        throw accountChanged();
+    };
+    assertCurrentProfile();
 
     const { cliAccessToken: token } = await generateCLIAccessToken({
       identity: this.deps.identity,
@@ -341,11 +483,10 @@ export class ConsoleSession {
       this.deps.settings.telemetry &&
       !this.deps.settings.dryRun &&
       sameScope;
-    const uid =
-      verifyReplacement || mayAttribute
-        ? await identifyConsoleAccount({ ...target, token }, this.deps.settings)
-        : undefined;
-    if (verifyReplacement && uid !== previousUid) throw accountChanged();
+    const uid = mayAttribute
+      ? await identifyConsoleAccount({ ...target, token }, this.deps.settings)
+      : undefined;
+    assertCurrentProfile();
     return {
       credential: {
         ...target,
@@ -364,6 +505,7 @@ export class ConsoleSession {
       file,
       signer,
       signerBinding: consoleTokenSignerBinding(token, credential),
+      allowStaticConsole,
     };
   }
 }

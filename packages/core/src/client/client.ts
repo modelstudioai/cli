@@ -23,7 +23,8 @@ import {
   type McpConnectedClient,
 } from "./mcp.ts";
 import { SdkMcpAdapter } from "./mcp-sdk.ts";
-import { ConsoleSession } from "./console-session.ts";
+import { ConsoleSession, type ConsoleMigrationConfirmation } from "./console-session.ts";
+import { getOpenApiCallerIdentity } from "../auth/refresh-token.ts";
 import { debugRequest, debugResponse } from "./diagnostics.ts";
 import { getApiKeyLoginKind } from "../config/profile-presets.ts";
 import { trackingHeaders } from "./headers.ts";
@@ -61,6 +62,7 @@ export interface ClientDeps {
   openApiProvider?: OpenApiCredentialProvider;
   /** Optional host-provided recovery text; core does not construct CLI instructions. */
   consoleRecoveryHint?: string;
+  confirmConsoleMigration?: ConsoleMigrationConfirmation;
   openApiCred?: OpenApiCredential;
 }
 
@@ -523,25 +525,15 @@ export class Client {
     )
       return this.openApiAccount?.uid;
     const uid = resolveOpenApiAccountUid(openApiAccountSources, credential, async () => {
-      const verifier = new Client({
-        identity,
-        settings: { ...settings, timeout: Math.min(settings.timeout, 1) },
-        baseUrl: this.deps.baseUrl,
-        openApiCred: credential,
-      });
-      const response = await verifier.openApiQueryJson<OpenApiResponse & { AccountId?: unknown }>({
-        host:
-          (credential.method === "aliyun-oauth"
-            ? openApiAccountSources.file.aliyun_oauth?.console_site
-            : settings.consoleSite) === "international"
-            ? "sts.ap-southeast-1.aliyuncs.com"
-            : "sts.cn-beijing.aliyuncs.com",
-        path: "/",
-        action: "GetCallerIdentity",
-        version: "2015-04-01",
-        method: "POST",
-        queryParams: {},
-      });
+      const site =
+        credential.method === "aliyun-oauth"
+          ? openApiAccountSources.file.aliyun_oauth?.console_site
+          : settings.consoleSite;
+      const response = await getOpenApiCallerIdentity(
+        { identity, settings, baseUrl: this.deps.baseUrl },
+        credential,
+        site,
+      );
       return normalizeAccountUid(response.AccountId);
     }).catch(() => undefined);
     this.openApiAccount = { credential, uid };

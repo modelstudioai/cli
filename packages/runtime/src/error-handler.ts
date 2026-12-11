@@ -74,7 +74,11 @@ export function consoleRecoveryHint(
   localize: Localize = english,
 ): string {
   if (aliyun) return aliyunRecoveryHint(commandPrefix, configName, localize);
-  return `Run \`${recoveryCommand(commandPrefix, "auth login --oauth", configName)}\` to sign in or refresh your console session.`;
+  const command = recoveryCommand(commandPrefix, "auth login --oauth", configName);
+  return localize({
+    "en-US": `Run \`${command}\` to sign in or refresh your console session.`,
+    "zh-CN": `请运行 \`${command}\` 登录或刷新控制台会话。`,
+  });
 }
 
 /** Native DashScope code for free-tier-only exhaustion (not TPS/TPM insufficient_quota). */
@@ -164,6 +168,8 @@ export function errorHint(
         ].join("\n");
       case "missing-console-token":
         return `Run \`${recoveryCommand(commandPrefix, "auth login --oauth", configName)}\`.`;
+      case "unverified-console-renewal":
+        return hint ?? consoleRecoveryHint(commandPrefix, configName, false, localize);
       case "expired-console-session":
         return consoleRecoveryHint(commandPrefix, configName);
       case "missing-openapi-pair":

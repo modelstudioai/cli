@@ -98,8 +98,11 @@ export function resolveApiKey(s: ResolutionSources): ApiKeyCredential {
 }
 
 /** Console-domain credential from sources — access token + 连接目标(flag > file > 默认)。 */
-export function resolveConsole(s: ResolutionSources): ConsoleCredential {
-  if (s.file.aliyun_oauth?.console_enabled)
+export function resolveConsole(
+  s: ResolutionSources,
+  options?: { includeLegacyToken?: boolean },
+): ConsoleCredential {
+  if (s.file.aliyun_oauth?.console_enabled && !options?.includeLegacyToken)
     throw new CredentialError(
       "aliyun-oauth-session",
       "Console credentials are managed by the Aliyun OAuth session. / 控制台凭据由阿里云 OAuth 会话管理。",

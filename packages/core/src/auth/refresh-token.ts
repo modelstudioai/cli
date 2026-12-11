@@ -12,6 +12,7 @@ import { readConfigFile, mutateConfigFile } from "../config/loader.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { Client } from "../client/client.ts";
 import type { OpenApiCredential } from "./types.ts";
+import { oauthConfigurationFingerprint } from "./openapi-provider.ts";
 import {
   bindVerifiedConsoleAccount,
   consoleTokenSignerBinding,
@@ -84,6 +85,15 @@ export async function validateConsoleAccessToken(
   settings: Pick<Settings, "timeout" | "preControlPlane">,
   options: Pick<HttpDeps, "debug"> & { signal?: AbortSignal } = {},
 ): Promise<string | undefined> {
+  const caller = await readConsoleCaller(target, settings, options);
+  return caller?.accountId;
+}
+
+async function readConsoleCaller(
+  target: ConsoleGatewayTarget,
+  settings: Pick<Settings, "timeout" | "preControlPlane">,
+  options: Pick<HttpDeps, "debug"> & { signal?: AbortSignal } = {},
+): Promise<{ userId: string; accountId: string } | undefined> {
   const response = (await callConsoleGateway(
     target,
     settings.timeout,
@@ -112,7 +122,9 @@ export async function validateConsoleAccessToken(
   const account = result?.data;
   if (result?.success === false || account?.loginStatus !== "ALIYUN_LOGINED") return undefined;
   const uid = normalizeAccountUid(account.aliyun?.uid);
-  return uid && (normalizeAccountUid(account.aliyun?.parentUid) ?? uid);
+  return uid
+    ? { userId: uid, accountId: normalizeAccountUid(account.aliyun?.parentUid) ?? uid }
+    : undefined;
 }
 
 /** Best-effort account lookup must not turn a working business credential into an auth failure. */
@@ -124,6 +136,50 @@ export async function identifyConsoleAccount(
     ...settings,
     timeout: Math.min(settings.timeout, 1),
   }).catch(() => undefined);
+}
+
+/** Only compare identities that both services can identify at the user level. */
+export async function verifyLegacyConsoleCaller(
+  previous: ConsoleGatewayTarget,
+  signer: OpenApiCredential,
+  deps: { identity: Identity; settings: Settings; baseUrl: string },
+): Promise<boolean> {
+  if (deps.settings.preControlPlane || previous.switchAgent !== undefined) return false;
+  const settings = { ...deps.settings, timeout: Math.min(deps.settings.timeout, 1) };
+  const caller = await readConsoleCaller(previous, settings).catch(() => undefined);
+  if (!caller) return false;
+  const signedCaller = await getOpenApiCallerIdentity(deps, signer, previous.site).catch(
+    () => undefined,
+  );
+  return Boolean(
+    signedCaller &&
+    ((signedCaller.IdentityType === "Account" && caller.userId === caller.accountId) ||
+      (signedCaller.IdentityType === "RAMUser" && caller.userId !== caller.accountId)) &&
+    normalizeAccountUid(signedCaller.UserId) === caller.userId &&
+    normalizeAccountUid(signedCaller.AccountId) === caller.accountId,
+  );
+}
+
+export function getOpenApiCallerIdentity(
+  deps: { identity: Identity; settings: Settings; baseUrl: string },
+  signer: OpenApiCredential,
+  site: ConsoleGatewayTarget["site"] | undefined,
+): Promise<{ IdentityType?: unknown; UserId?: unknown; AccountId?: unknown; Success?: boolean }> {
+  const client = new Client({
+    identity: deps.identity,
+    settings: { ...deps.settings, timeout: Math.min(deps.settings.timeout, 1) },
+    baseUrl: deps.baseUrl,
+    openApiCred: signer,
+  });
+  return client.openApiQueryJson({
+    host:
+      site === "international" ? "sts.ap-southeast-1.aliyuncs.com" : "sts.cn-beijing.aliyuncs.com",
+    path: "/",
+    action: "GetCallerIdentity",
+    version: "2015-04-01",
+    method: "POST",
+    queryParams: {},
+  });
 }
 
 export type GenerateCLIAccessTokenOptions = {
@@ -266,6 +322,7 @@ export async function persistConsoleAccessToken(
     signer: OpenApiCredential;
     scope: ConsoleGatewayTarget;
     uid?: string;
+    allowStaticConsole?: boolean;
   },
 ): Promise<void> {
   await mutateConfigFile(
@@ -281,10 +338,19 @@ export async function persistConsoleAccessToken(
       if (!verified) return { ...current, access_token: token };
       const { file, signer, scope, uid } = verified;
       const binding = openApiAccountBinding(file, signer);
+      const originalOAuth = file.aliyun_oauth;
+      const currentOAuth = current.aliyun_oauth;
+      const consoleRouteUnchanged = verified.allowStaticConsole
+        ? originalOAuth?.console_enabled &&
+          currentOAuth?.console_enabled &&
+          originalOAuth.session_ref === currentOAuth.session_ref &&
+          oauthConfigurationFingerprint(originalOAuth) ===
+            oauthConfigurationFingerprint(currentOAuth)
+        : !currentOAuth?.console_enabled;
       if (
         !binding ||
         binding !== openApiAccountBinding(current, signer) ||
-        current.aliyun_oauth?.console_enabled ||
+        !consoleRouteUnchanged ||
         !sameConsoleScope(telemetryConsoleScope(current), telemetryConsoleScope(file)) ||
         !sameConsoleScope(telemetryConsoleScope(current), scope)
       )
@@ -294,6 +360,9 @@ export async function persistConsoleAccessToken(
           ...current,
           access_token: token,
           _console_token_signer: consoleTokenSignerBinding(token, signer),
+          ...(current.aliyun_oauth?.console_enabled
+            ? { aliyun_oauth: { ...current.aliyun_oauth, console_enabled: false } }
+            : {}),
         },
         uid,
         scope,
@@ -309,10 +378,11 @@ export async function persistConsoleAccessToken(
 /** The refreshed secure OAuth entry and its verified account must still belong to the same Profile. */
 export async function persistOAuthConsoleAccount(
   credential: ConsoleGatewayTarget & { sessionRef?: string },
-  uid: string,
+  uid: string | undefined,
   original: ConfigFile,
   configName: string | undefined,
   path: string,
+  previousToken?: string,
 ): Promise<void> {
   await mutateConfigFile(
     (current) => {
@@ -320,11 +390,17 @@ export async function persistOAuthConsoleAccount(
         !current.aliyun_oauth?.console_enabled ||
         credential.sessionRef !== current.aliyun_oauth.session_ref ||
         telemetryAccountBinding(original) !== telemetryAccountBinding(current) ||
+        (previousToken !== undefined && current.access_token?.trim() !== previousToken) ||
         !sameConsoleScope(telemetryConsoleScope(current), credential)
       )
         return undefined;
+      const next = { ...current };
+      if (previousToken !== undefined) {
+        delete next.access_token;
+        delete next._console_token_signer;
+      }
       return bindVerifiedConsoleAccount(
-        { ...current },
+        next,
         uid,
         credential,
         current._telemetry_account?.uid === uid &&

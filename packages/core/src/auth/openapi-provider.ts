@@ -212,11 +212,13 @@ export function bindOpenApiConsoleCredentials(
     getCredential,
     assertAvailable: () => provider.assertAvailable(),
     resolveHost: (host, credential) => provider.resolveHost(host, credential, "openapi"),
-    resolveConsoleTarget: (target) => provider.resolveConsoleTarget(target, "openapi"),
-    async getConsoleCredential(target) {
+    getStaticConsoleSigner: undefined,
+    resolveConsoleTarget: (target, _purpose, signer) =>
+      provider.resolveConsoleTarget(target, "openapi", signer),
+    async getConsoleCredential(target, options) {
       const credential = await getCredential();
       if (credential.method !== "aliyun-oauth") return undefined;
-      const cached = await provider.getConsoleCredential(target);
+      const cached = await provider.getConsoleCredential(target, options);
       return cached &&
         cached.sessionRef === credential.sessionRef &&
         cached.configurationFingerprint === credential.configurationFingerprint
@@ -306,8 +308,12 @@ export function createOpenApiCredentialProvider(
       if (purpose === "console" && boundSources.file.aliyun_oauth?.console_enabled) return;
       if (!selectedOAuth(boundSources, purpose)) staticCredential(boundSources);
     },
-    resolveConsoleTarget(target, purpose = "console") {
-      const profile = selectedOAuth(currentSources(), purpose);
+    getStaticConsoleSigner: () => staticCredential(currentSources()),
+    resolveConsoleTarget(target, purpose = "console", signer) {
+      const profile =
+        signer && signer.method !== "aliyun-oauth"
+          ? undefined
+          : selectedOAuth(currentSources(), purpose);
       assertOAuthRouteBinding(profile, target);
       if (profile) validateTarget(profile, target);
       const gateway = pre
@@ -427,9 +433,22 @@ export function createOpenApiCredentialProvider(
         if (pending.get(profile.session_ref) === exchange) pending.delete(profile.session_ref);
       }
     },
-    async getConsoleCredential(target) {
+    async getConsoleCredential(target, options) {
       const current = currentSources();
       const profile = current.file.aliyun_oauth;
+      if (options?.includeExpired && profile?.console_enabled) {
+        const original = boundSources.file.aliyun_oauth;
+        if (
+          !original ||
+          original.session_ref !== profile.session_ref ||
+          oauthConfigurationFingerprint(original) !== oauthConfigurationFingerprint(profile)
+        )
+          throw new CredentialError(
+            "changed-openapi-identity",
+            "The Console login changed during this command. / 命令执行期间控制台登录已变更。",
+            deps.recoveryHint,
+          );
+      }
       if (!profile?.console_enabled || hasCompleteCredentialOverride(current)) return undefined;
       validateTarget(profile, target);
       const scopedTarget = {
@@ -446,7 +465,12 @@ export function createOpenApiCredentialProvider(
       assertReference(profile, "console");
       assertOAuthConfiguration(profile, session);
       const cached = session.consoleTokens?.[consoleCredentialKey(scopedTarget)];
-      if (!cached || (cached.expiresAt !== undefined && cached.expiresAt <= now() + 30_000))
+      if (
+        !cached ||
+        (!options?.includeExpired &&
+          cached.expiresAt !== undefined &&
+          cached.expiresAt <= now() + 30_000)
+      )
         return undefined;
       return {
         ...scopedTarget,

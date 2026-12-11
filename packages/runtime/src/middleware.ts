@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline/promises";
 import { consoleRecoveryHint, aliyunRecoveryHint } from "./error-handler.ts";
 import type {
   AnyCommand,
@@ -377,7 +378,7 @@ export const authStage: Middleware = async (ctx, next) => {
     const provider = createProvider(sources);
     let cred: ConsoleCredential | undefined;
     try {
-      cred = resolveConsole(sources);
+      cred = resolveConsole(sources, { includeLegacyToken: true });
     } catch (error) {
       try {
         provider.assertAvailable("console");
@@ -394,6 +395,37 @@ export const authStage: Middleware = async (ctx, next) => {
       ...base,
       consoleCred: cred,
       consoleAccountSources: sources,
+      confirmConsoleMigration: async (method: "oauth" | "aksk") => {
+        if (
+          settings.quiet ||
+          settings.dryRun ||
+          settings.output === "json" ||
+          (sources.env.CI && sources.env.CI !== "false" && sources.env.CI !== "0") ||
+          !process.stdin.isTTY ||
+          !process.stderr.isTTY
+        )
+          return false;
+        const profile = settings.configName ?? "default";
+        const credential = method === "oauth" ? "OAuth" : "AK/SK";
+        const prompt = createInterface({ input: process.stdin, output: process.stderr });
+        const abort = new AbortController();
+        prompt.once("SIGINT", () => abort.abort());
+        prompt.once("close", () => abort.abort());
+        try {
+          const answer = await prompt.question(
+            ctx.localize({
+              "en-US": `The old Console identity could not be verified. This may change the account or RAM user. Use ${credential} from Profile "${profile}" to renew the login and run this command? [y/N] `,
+              "zh-CN": `无法验证旧控制台登录的调用身份，重新兑换可能切换账号或 RAM 用户。是否使用 Profile「${profile}」的 ${credential} 重新兑换并执行本命令？[y/N] `,
+            }),
+            { signal: abort.signal },
+          );
+          return /^y(?:es)?$/iu.test(answer.trim());
+        } catch {
+          return false;
+        } finally {
+          prompt.close();
+        }
+      },
       openApiProvider: provider,
       resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
     });
