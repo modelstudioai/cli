@@ -1,8 +1,10 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from "fs";
+import { execFileSync } from "child_process";
 import { homedir } from "os";
 import { join } from "path";
 import { enterIsolatedHome, type IsolatedHomeHandle } from "e2e/isolation";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { parse as parseToml } from "smol-toml";
 import claudeCode from "../src/commands/config/agent/writers/claude-code.ts";
 import qwenCode from "../src/commands/config/agent/writers/qwen-code.ts";
 import opencode from "../src/commands/config/agent/writers/opencode.ts";
@@ -527,22 +529,27 @@ describe("config agent writers", () => {
     }
   });
 
-  test("codex 写入 config.toml 与 auth.json（官方 env_key 结构，合并保留）", () => {
+  test("codex 使用 provider 专属凭据且保留全局登录与存储配置", () => {
     // 预置 config.toml 无关顶层键与另一个 provider，验证非破坏性合并
     mkdirSync(join(home, ".codex"), { recursive: true });
     writeFileSync(
       join(home, ".codex", "config.toml"),
       [
         'approval_policy = "on-request"',
+        'cli_auth_credentials_store = "ephemeral"',
         "",
         "[model_providers.other]",
         'name = "other"',
         'base_url = "https://other.example.com/v1"',
         "",
+        "[model_providers.bailian-cli]",
+        'env_key = "OPENAI_API_KEY"',
+        "",
       ].join("\n"),
     );
-    // 预置 auth.json 无关键，验证合并保留
-    writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify({ EXISTING: "keep" }));
+    // Existing ChatGPT login state must remain untouched.
+    const existingAuth = { auth_mode: "chatgpt", tokens: { access_token: "existing" } };
+    writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify(existingAuth));
 
     const summary = codex.write({
       baseUrl: OAI_URL,
@@ -556,17 +563,24 @@ describe("config agent writers", () => {
     expect(toml).toContain('model = "qwen3-coder-plus"');
     expect(toml).toContain("[model_providers.bailian-cli]");
     expect(toml).toContain(`base_url = "${OAI_URL}"`);
-    expect(toml).toContain('env_key = "OPENAI_API_KEY"');
+    expect(toml).not.toContain('env_key = "OPENAI_API_KEY"');
     // 未传 --wire-api 时默认 responses（新版 Codex 已不支持 chat）
     expect(toml).toContain('wire_api = "responses"');
-    expect(toml).toContain("requires_openai_auth = true");
+    expect(toml).not.toContain("requires_openai_auth");
     // 合并：保留用户已有的无关配置
     expect(toml).toContain('approval_policy = "on-request"');
+    expect(toml).toContain('cli_auth_credentials_store = "ephemeral"');
     expect(toml).toContain("[model_providers.other]");
 
-    const auth = readJsonAt(".codex", "auth.json");
-    expect(auth.OPENAI_API_KEY).toBe("sk-x");
-    expect(auth.EXISTING).toBe("keep");
+    expect(readJsonAt(".codex", "auth.json")).toEqual(existingAuth);
+    expect(readJsonAt(".codex", "bailian-cli-auth.json")).toEqual({ api_key: "sk-x" });
+    const codexConfig = parseToml(toml) as {
+      model_providers: Record<string, { auth: { command: string; args: string[] } }>;
+    };
+    const authCommand = codexConfig.model_providers["bailian-cli"].auth;
+    expect(authCommand.command).toBe(process.execPath);
+    expect(authCommand.args).toEqual([join(home, ".codex", "codex-auth.mjs")]);
+    expect(execFileSync(authCommand.command, authCommand.args, { encoding: "utf8" })).toBe("sk-x");
 
     // --wire-api chat：仅旧版 Codex <= 0.80.0 可用，附带警告
     const summary2 = codex.write({
@@ -579,6 +593,24 @@ describe("config agent writers", () => {
     const toml2 = readFileSync(join(home, ".codex", "config.toml"), "utf8");
     expect(toml2).toContain('wire_api = "chat"');
     expect(toml2).toContain('model = "glm-5"');
+  });
+
+  test("codex 的 provider 凭据不依赖 keyring 存储", () => {
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    writeFileSync(join(home, ".codex", "config.toml"), 'cli_auth_credentials_store = "keyring"\n');
+    const existingAuth = { auth_mode: "chatgpt", tokens: { access_token: "existing" } };
+    writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify(existingAuth));
+
+    codex.write({ baseUrl: OAI_URL, apiKey: "sk-keyring-test", model: "qwen3-coder-plus" });
+
+    const toml = readFileSync(join(home, ".codex", "config.toml"), "utf8");
+    expect(toml).toContain('cli_auth_credentials_store = "keyring"');
+    expect(readJsonAt(".codex", "auth.json")).toEqual(existingAuth);
+    const config = parseToml(toml) as {
+      model_providers: Record<string, { auth: { command: string; args: string[] } }>;
+    };
+    const auth = config.model_providers["bailian-cli"].auth;
+    expect(execFileSync(auth.command, auth.args, { encoding: "utf8" })).toBe("sk-keyring-test");
   });
 
   test("已存在的配置文件会被备份为 .bak.<epoch>", () => {
