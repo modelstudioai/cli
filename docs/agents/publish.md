@@ -193,4 +193,6 @@ node tools/release/publish-channel.mjs --channel test --dry-run
 
 Gate 发现 main 已前进会保留旧 PR 历史，关闭并重建候选。main 未变时，Gate 使用通过审查的 head SHA 请求 squash merge，再交给 Agent Release Test Receipt 核验合并提交的父提交、文件树及版本。最后在 Actions summary 查看版本、实际合并 SHA 和双语 changelog 的 SHA-256。测试会真实更新 main 上的版本文件与 changelog；只允许这九个文件进入测试 PR，以免触发 skills 同步。成功路径只需一次 Start 和一次 PR 审批。
 
-启用前需配置 RELEASE_AUTOMATION_ENABLED、RELEASE_BOT_LOGIN、RELEASE_APPROVERS、RELEASE_APP_ID、RELEASE_APP_PRIVATE_KEY 以及 RELEASE_CODEX_BASE_URL、RELEASE_CODEX_MODEL、RELEASE_CODEX_API_KEY。须允许 squash merge，给 main 配置严格的最新分支必需 CI 检查及独立审批，禁止 Gate 身份绕过。release-automation 环境的保护配置须与单次 PR 审批流程兼容。模型端点需支持 Responses API；GitHub App 需能创建候选分支、PR、请求评审和记录检查。正式 npm、OSS、GitHub Release 交付仍走现有入口。此测试没有生产发布开关。
+启用前需配置 RELEASE_AUTOMATION_ENABLED、RELEASE_BOT_LOGIN、RELEASE_APPROVERS、RELEASE_APP_ID、RELEASE_APP_PRIVATE_KEY 以及 RELEASE_CODEX_BASE_URL、RELEASE_CODEX_MODEL、RELEASE_CODEX_API_KEY。须允许 squash merge，给 main 配置严格的最新分支必需 CI 检查及独立审批，禁止 Gate 身份绕过。release-automation 环境的保护配置须与单次 PR 审批流程兼容。模型端点需支持 Responses API；GitHub App 需能创建候选分支、PR、请求评审和记录检查。test 始终只生成回执。正式模式须在发起时显式选 live，同时启用 AGENT_RELEASE_LIVE_ENABLED=true 和 RELEASE_ENTRY=prepared。一次 Release PR 审批后，Gate 自动把实际合并 SHA 交给 Prepare release bundle；该作业验证最初的 Start 和审批身份，构建一次，再调用已有的 GitHub Release → OSS → npm 交付作业。每个交付作业按原始 artifact ID 下载并校验 ZIP 和文件清单，不需要另开审批收据 PR。渠道发布和手动 prepared 的审批保持原流程。
+
+启用前还需核准生产环境、可信发布身份、七个包的 dist-tag 权限、FC 与受保护账本。生产环境如设有人工审核，会保留平台审核。若 main 在构建入场前前进、工件过期、来源不一致或 OSS 结果不明，流水线停止。部分交付后保留原 run、attempt、artifact ID、摘要和账本；禁止通过新建一次 Start 覆盖现场。当前手动收据修复入口只识别自身的审批来源，自动流程的部分失败需独立核对原现场。

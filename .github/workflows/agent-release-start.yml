@@ -1,14 +1,14 @@
 name: Agent Release Start
 run-name: >-
-  ${{ github.event.action == 'agent-release-test-restart' && format('重建稳定版发布 PR（替代 #{0}）', github.event.client_payload.supersedes) || 'Agent release test (stable)' }}
+  ${{ github.event.action == 'agent-release-test-restart' && format('重建稳定版发布 PR（替代 #{0}）', github.event.client_payload.supersedes) || (inputs.mode == 'live' && 'Agent release live (stable)' || 'Agent release test (stable)') }}
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Select test to merge approved version and changelogs into main and record a receipt
+        description: Both modes merge into main. Test records a receipt. Live also publishes to GitHub, OSS and npm.
         type: choice
         required: true
-        options: [select-mode, test]
+        options: [select-mode, test, live]
   repository_dispatch:
     types: [agent-release-test-restart]
 permissions: {}
@@ -16,6 +16,12 @@ concurrency:
   group: agent-release-test-main
   cancel-in-progress: false
 env:
+  AGENT_START_MODE: ${{ inputs.mode }}
+  RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
+  RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
+  FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+  AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
+  RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
   RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
   RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
   RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
@@ -26,13 +32,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - env:
+          FC: ${{ vars.FC_TRIGGER_URL }}
           MODE: ${{ inputs.mode }}
           SENDER: ${{ github.event.sender.login }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
             [[ "$SENDER" == 'github-actions[bot]' && "$RELEASE_SUPERSEDES" =~ ^[1-9][0-9]*$ ]]
           else
-            [[ "$MODE" == test ]]
+            [[ "$MODE" == test || ( "$MODE" == live && "$AGENT_RELEASE_LIVE_ENABLED" == true && "$RELEASE_ENTRY" == prepared && -n "$FC" ) ]]
           fi
   plan:
     name: 锁定稳定版源码
@@ -41,7 +48,7 @@ jobs:
       github.repository == 'modelstudioai/cli' &&
       github.ref == 'refs/heads/main' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
       (github.event.action == 'agent-release-test-restart' ||
-       (github.event_name == 'workflow_dispatch' && inputs.mode == 'test'))
+       (github.event_name == 'workflow_dispatch' && (inputs.mode == 'test' || inputs.mode == 'live')))
     runs-on: ubuntu-latest
     permissions:
       contents: read

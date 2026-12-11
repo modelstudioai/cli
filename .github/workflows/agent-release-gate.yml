@@ -61,6 +61,11 @@ jobs:
       - name: Reconcile pending release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+          RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
+          RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+          AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
           RELEASE_PROOF_TOKEN: ${{ steps.release-app.outputs.token }}
           RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
           RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}

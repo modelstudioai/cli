@@ -414,7 +414,7 @@ export async function verifyMerge(api, config, number, sha, expectedVersion) {
   return version;
 }
 
-export async function originalTestStart(api, config, number) {
+export async function originalStart(api, config, number) {
   const seen = new Set();
   while (!seen.has(String(number)) && seen.size < 100) {
     seen.add(String(number));
@@ -440,16 +440,28 @@ export async function originalTestStart(api, config, number) {
         run.conclusion === "success",
       "Untrusted original Start",
     );
-    requireThat(
-      run.display_title === "Agent release test (stable)",
-      "Original Start did not select test",
-    );
-    return run.id;
+    for (const mode of ["test", "live"])
+      if (run.display_title === "Agent release " + mode + " (stable)") return { id: run.id, mode };
+    throw new Error("Unknown original Start mode");
   }
   throw new Error("Invalid replacement lineage");
 }
 
-async function stablePublishRuns(api, number, sha) {
+export async function originalTestStart(api, config, number) {
+  const start = await originalStart(api, config, number);
+  requireThat(start.mode === "test", "Original Start did not select test");
+  return start.id;
+}
+async function stablePublishRuns(api, number, sha, mode = "test") {
+  if (mode === "live")
+    return (
+      await workflowRuns(
+        api,
+        "prepare-release.yml",
+        "Agent release live PR #" + number + " at " + sha,
+        "repository_dispatch",
+      )
+    ).filter((run) => run.actor?.login === ACTIONS_BOT);
   const title = publishTitle(number, sha);
   const [newRuns, legacyRuns] = await Promise.all([
     workflowRuns(api, "agent-release-test-receipt.yml", title, "repository_dispatch"),
@@ -460,7 +472,9 @@ async function stablePublishRuns(api, number, sha) {
 
 async function publish(api, config, number, sha) {
   requireThat(!config.preview, "Live stable publishing is disabled");
-  const runs = await stablePublishRuns(api, number, sha);
+  const mode = config.resolveMode ? await config.resolveMode(number) : "test";
+  requireThat(mode !== "live" || config.allowLive, "Automatic delivery is disabled");
+  const runs = await stablePublishRuns(api, number, sha, mode);
   if (runs.length) {
     if (runs.some((run) => !run.conclusion) || (await finishedStablePublish(api, runs)))
       return "publish-already-dispatched";
@@ -470,7 +484,7 @@ async function publish(api, config, number, sha) {
   }
   const version = await verifyMerge(api, config, number, sha);
   await api.write("/dispatches", "POST", {
-    event_type: "agent-release-test-receipt",
+    event_type: mode === "live" ? "agent-release-live" : "agent-release-test-receipt",
     client_payload: {
       release_pr: String(number),
       release_version: version,
@@ -506,7 +520,9 @@ async function finishedStablePublish(api, runs) {
         (job) =>
           job.conclusion === "success" &&
           job.steps?.some(
-            (step) => step.name === "Record tested source" && step.conclusion === "success",
+            (step) =>
+              ["Record tested source", "Confirm automatic delivery"].includes(step.name) &&
+              step.conclusion === "success",
           ),
       )
     )
@@ -539,6 +555,7 @@ export async function prepare(api, config, { runId, supersedes = "" }) {
       api,
       previousMerge.number,
       previousMerge.merge_commit_sha,
+      config.resolveMode ? await config.resolveMode(previousMerge.number) : "test",
     );
     requireThat(
       await finishedStablePublish(api, published),
@@ -586,6 +603,8 @@ export async function runGate(api, config, proofApi) {
     return "no-release";
   }
   if (open.draft) return "draft";
+  if (config.resolveMode && (await config.resolveMode(open.number)) === "live")
+    requireThat(config.allowLive, "Automatic delivery is disabled");
 
   const metadata = candidate(open, config);
   const main = await currentMain(api);
@@ -635,6 +654,17 @@ export async function runGate(api, config, proofApi) {
     await requestRestart(api, config, fresh, main, finalMain);
     return "stale-restarted";
   }
+  if (config.resolveMode && (await config.resolveMode(open.number)) === "live") {
+    const reviews = await api.list("/pulls/" + open.number + "/reviews");
+    const qualified = reviews.some(
+      (review) =>
+        config.reviewerIds.includes(review.user?.id) &&
+        review.user.id !== open.user.id &&
+        config.reviewers.has(review.user.login.toLowerCase()) &&
+        approved(reviews, new Set([review.user.login.toLowerCase()]), sha),
+    );
+    requireThat(qualified, "Live merge requires approval by a configured independent reviewer ID");
+  }
   const rules = await api.get("/rules/branches/main");
   requireThat(
     rules.some(
@@ -683,7 +713,7 @@ export async function openPreparedRelease(
   const existing = await activePull(api, config);
   if (existing) return existing.html_url;
   const pr = await api.write("/pulls", "POST", {
-    title: "[Agent 发布测试] Release v" + version,
+    title: (config.liveStart ? "[Agent 正式发布] " : "[Agent 发布测试] ") + "Release v" + version,
     head: branch,
     base: "main",
     body:
@@ -782,13 +812,31 @@ async function main() {
     token: env.GH_TOKEN,
     apiUrl: env.GITHUB_API_URL,
   });
+  config.resolveMode = async (number) => (await originalStart(api, config, number)).mode;
+  config.reviewerIds = [];
+  if (env.AGENT_RELEASE_LIVE_ENABLED === "true" && env.RELEASE_ENTRY === "prepared") {
+    try {
+      config.reviewerIds = JSON.parse(env.RELEASE_REVIEWER_IDS);
+    } catch {}
+  }
+  config.allowLive =
+    env.AGENT_RELEASE_LIVE_ENABLED === "true" &&
+    env.RELEASE_ENTRY === "prepared" &&
+    Array.isArray(config.reviewerIds) &&
+    config.reviewerIds.length > 0 &&
+    config.reviewerIds.every((n) => Number.isSafeInteger(n) && n > 0) &&
+    SHA.test(env.RELEASE_LEDGER_ROOT ?? "") &&
+    Boolean(env.FC_TRIGGER_URL?.trim());
   if (action === "signal") {
     const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
     out("eligible", String(await authorizeSignal(api, config, event.workflow_run)));
   } else if (action === "plan") {
     if (!env.RELEASE_SUPERSEDES) {
       const run = await api.get("/actions/runs/" + validNumber(env.GITHUB_RUN_ID));
-      const expected = "Agent release test (stable)";
+      const expected =
+        env.AGENT_START_MODE === "live" && config.allowLive
+          ? "Agent release live (stable)"
+          : "Agent release test (stable)";
       requireThat(
         run.event === "workflow_dispatch" && run.display_title === expected,
         "Release mode changed since this request was created. Start a new release.",
@@ -801,6 +849,9 @@ async function main() {
     if (plan.existing) log("已有待审 Release PR " + plan.existing);
     else Object.entries(plan).forEach(([name, value]) => out(name, value));
   } else if (action === "open") {
+    config.liveStart = env.RELEASE_SUPERSEDES
+      ? (await config.resolveMode(env.RELEASE_SUPERSEDES)) === "live"
+      : env.AGENT_START_MODE === "live";
     log(
       await openPreparedRelease(api, config, {
         branch: env.RELEASE_BRANCH,

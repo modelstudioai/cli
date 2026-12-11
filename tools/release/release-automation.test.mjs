@@ -239,6 +239,17 @@ function fixture() {
             });
             return null;
           }
+          if (body.event_type === "agent-release-live") {
+            dispatchedRuns.push({
+              workflow: "prepare-release.yml",
+              event: "repository_dispatch",
+              actor: { login: "github-actions[bot]" },
+              display_title:
+                "Agent release live PR #" + payload.release_pr + " at " + payload.merge_sha,
+              head_branch: "main",
+            });
+            return null;
+          }
           if (body.event_type === "stable-release-preview") {
             dispatchedRuns.push({
               workflow: "agent-release-test-receipt.yml",
@@ -815,4 +826,115 @@ test("offline destination accepts only bytes belonging to the inspected merge an
     { artifact: { ...artifact, repository: "other/repo" } },
   ])
     expect(() => inspectTestBundle({ ...records, ...change })).toThrow();
+});
+
+test("live handoff requires opt-in, delivers only the approved squash SHA, and deduplicates", async () => {
+  const { api, addPull, checks, reviews, calls } = fixture();
+  addPull(8, {
+    merged: true,
+    state: "closed",
+    merge_commit_sha: squashHead,
+    merged_by: { login: "github-actions[bot]" },
+  });
+  checks.push(gateCheck());
+  reviews.set(8, [review(initialHead)]);
+  const live = { ...config, resolveMode: async () => "live", allowLive: false };
+  await expect(recoverStablePublish(api, live)).rejects.toThrow("disabled");
+  expect(calls).toEqual([]);
+  live.allowLive = true;
+  expect(await recoverStablePublish(api, live)).toBe("publish-dispatched");
+  expect(calls.at(-1).body).toEqual({
+    event_type: "agent-release-live",
+    client_payload: { release_pr: "8", release_version: "2.0.1", merge_sha: squashHead },
+  });
+  expect(await recoverStablePublish(api, live)).toBe("publish-already-dispatched");
+  expect(calls).toHaveLength(1);
+});
+
+test("automatic authorization binds the original live Start, independent reviewer, merge tree and current build run", async () => {
+  const { authorizeAgentRun } = await import("./migration/agent-authorization.mjs");
+  const { api, addPull, checks, reviews, state } = fixture();
+  const repo = config.repository;
+  const productionRepo = "modelstudioai/cli";
+  const pr = addPull(8, {
+    merged: true,
+    state: "closed",
+    merge_commit_sha: squashHead,
+    merged_by: { login: "github-actions[bot]" },
+  });
+  pr.head.repo.full_name = productionRepo;
+  pr.user.id = 17;
+  const decision = review(initialHead);
+  decision.user.id = 19;
+  reviews.set(8, [decision]);
+  checks.push(gateCheck());
+  const original = api.get;
+  const start = {
+    id: 100,
+    path: ".github/workflows/agent-release-start.yml",
+    repository: { full_name: productionRepo },
+    event: "workflow_dispatch",
+    head_branch: "main",
+    conclusion: "success",
+    display_title: "Agent release live (stable)",
+  };
+  const run = {
+    id: 7,
+    run_attempt: 1,
+    repository: { full_name: productionRepo },
+    head_branch: "main",
+    head_sha: squashHead,
+    path: ".github/workflows/prepare-release.yml",
+    event: "repository_dispatch",
+    actor: { login: "github-actions[bot]" },
+    status: "in_progress",
+  };
+  api.get = async (path) => {
+    if (path === "/actions/runs/100") return start;
+    if (path === "/actions/runs/7/attempts/1") return run;
+    const result = await original(path);
+    if (path.startsWith("/actions/workflows/ci.yml/runs?"))
+      result.workflow_runs[0].head_repository = { full_name: productionRepo };
+    return result;
+  };
+  const env = {
+    GITHUB_REPOSITORY: productionRepo,
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_EVENT_NAME: run.event,
+    GITHUB_WORKFLOW_REF: productionRepo + "/" + run.path + "@refs/heads/main",
+    AGENT_RELEASE_LIVE_ENABLED: "true",
+    RELEASE_ENTRY: "prepared",
+    GITHUB_SHA: squashHead,
+    GITHUB_RUN_ID: "7",
+    GITHUB_RUN_ATTEMPT: "1",
+    RELEASE_BOT_LOGIN: config.bot,
+    RELEASE_APPROVERS: "reviewer",
+    RELEASE_REVIEWER_IDS: "[19]",
+  };
+  const event = {
+    action: "agent-release-live",
+    sender: { login: run.actor.login, type: "Bot" },
+    client_payload: { release_pr: "8", release_version: "2.0.1", merge_sha: squashHead },
+  };
+  const check = (override = {}) => authorizeAgentRun(api, { ...env, ...override }, event);
+  expect(await check()).toMatchObject({
+    reviewer: 19,
+    reviewCommit: initialHead,
+    source: squashHead,
+    runId: 7,
+    attempt: 1,
+  });
+  for (const override of [
+    { AGENT_RELEASE_LIVE_ENABLED: "false" },
+    { GITHUB_RUN_ATTEMPT: "2" },
+    { GITHUB_SHA: initialHead },
+    { RELEASE_REVIEWER_IDS: "[17]" },
+    { GITHUB_WORKFLOW_REF: repo + "/other" },
+  ])
+    await expect(check(override)).rejects.toThrow();
+  start.display_title = "Agent release test (stable)";
+  await expect(check()).rejects.toThrow();
+  start.display_title = "Agent release live (stable)";
+  state.mergeTree = editedHead;
+  await expect(check()).rejects.toThrow("tree");
 });

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, openSync, closeSync, createReadStream } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { currentAgentReceipt } from "./agent-authorization.mjs";
 import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mjs";
 import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconciliation.mjs";
 import { claimRelease } from "./ownership.mjs";
@@ -51,16 +53,31 @@ assert.ok(
     reviewers.length &&
     reviewers.every((n) => Number.isSafeInteger(n) && n > 0),
 );
-const receipt = authenticatedReceipt(repo, Number(process.env.RECEIPT_PR), reviewers);
+const automatic = process.env.GITHUB_EVENT_NAME === "repository_dispatch";
+let receipt;
+if (automatic) {
+  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+  assert.equal(process.env.RECEIPT_PR, event.client_payload.release_pr);
+  const authority = await currentAgentReceipt(process.env);
+  receipt = {
+    ...authority,
+    digest: process.env.AGENT_MANIFEST_DIGEST,
+    artifactId: Number(process.env.AGENT_ARTIFACT_ID),
+    artifactDigest: process.env.AGENT_ARTIFACT_DIGEST,
+  };
+  assert.match(receipt.digest, /^sha256:[0-9a-f]{64}$/);
+} else {
+  receipt = authenticatedReceipt(repo, Number(process.env.RECEIPT_PR), reviewers);
+}
 const { runId, attempt, artifactId, artifactDigest, source } = receipt;
 for (const n of [runId, attempt, artifactId]) assert.ok(Number.isSafeInteger(n) && n > 0);
 assert.match(artifactDigest, /^sha256:[0-9a-f]{64}$/);
 const run = api("actions/runs/" + runId + "/attempts/" + attempt);
 assert.equal(run.repository.full_name, repo);
 assert.equal(run.head_branch, "main");
-assert.equal(run.event, "workflow_dispatch");
+assert.equal(run.event, automatic ? "repository_dispatch" : "workflow_dispatch");
 assert.equal(run.path, ".github/workflows/prepare-release.yml");
-assert.equal(run.conclusion, "success");
+if (!automatic) assert.equal(run.conclusion, "success");
 assert.equal(run.head_sha, source);
 assert.equal(run.run_attempt, attempt);
 const art = api("actions/artifacts/" + artifactId);
@@ -71,8 +88,29 @@ assert.equal(art.name, "prepared-" + runId + "-" + attempt);
 
 const dir = mkdtempSync(join(tmpdir(), "release-control-"));
 try {
-  gh("run", "download", String(runId), "--repo", repo, "--name", art.name, "--dir", dir);
+  if (automatic) {
+    const zip = join(dir, "artifact.zip");
+    const fd = openSync(zip, "wx", 0o600);
+    try {
+      execFileSync("gh", ["api", "repos/" + repo + "/actions/artifacts/" + artifactId + "/zip"], {
+        stdio: ["ignore", fd, "pipe"],
+      });
+    } finally {
+      closeSync(fd);
+    }
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(zip)) hash.update(chunk);
+    assert.equal("sha256:" + hash.digest("hex"), artifactDigest, "Artifact archive digest changed");
+    execFileSync("unzip", ["-q", zip, "-d", dir]);
+    rmSync(zip);
+  } else {
+    gh("run", "download", String(runId), "--repo", repo, "--name", art.name, "--dir", dir);
+  }
   const plan = verifyApprovedBundle(dir, receipt, source, reviewers);
+  if (automatic) {
+    assert.equal(plan.mode, "stable");
+    assert.equal(plan.version, receipt.version);
+  }
   const destination = phase === "claim" ? process.env.RELEASE_DESTINATION : phase;
   if (["claim", "github", "npm"].includes(phase))
     validateSelection(destination, phase === "claim" ? process.env.ITEM : selector, plan.version);

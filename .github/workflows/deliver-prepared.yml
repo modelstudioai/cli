@@ -1,5 +1,17 @@
 name: Deliver prepared release objects
 on:
+  workflow_call:
+    outputs:
+      confirmed:
+        description: All package promotions and final ledger confirmation succeeded
+        value: ${{ jobs.npm-confirm.outputs.confirmed }}
+    inputs:
+      receipt_pr: { type: string, required: true }
+      destination: { type: string, required: true }
+      item: { type: string, required: true }
+      artifact_id: { type: string, required: true }
+      artifact_digest: { type: string, required: true }
+      manifest_digest: { type: string, required: true }
   workflow_dispatch:
     inputs:
       receipt_pr: { type: string, required: true, description: "Reviewed receipt pull request" }
@@ -16,6 +28,12 @@ concurrency:
   group: ${{ (github.ref == 'refs/heads/main' && vars.RELEASE_ENTRY == 'prepared') && 'release-prepared-writers' || github.run_id }}
   cancel-in-progress: false
 env:
+  AGENT_ARTIFACT_ID: ${{ inputs.artifact_id }}
+  AGENT_ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
+  AGENT_MANIFEST_DIGEST: ${{ inputs.manifest_digest }}
+  AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
+  RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+  RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
   RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
   RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
   RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
@@ -25,7 +43,7 @@ env:
 jobs:
   claim:
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, pull-requests: read }
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
       - name: Require selected entry and main
         env: { DEST: "${{ inputs.destination }}", FC_TRIGGER_URL: "${{ vars.FC_TRIGGER_URL }}" }
@@ -47,7 +65,7 @@ jobs:
     needs: [claim]
     if: always() && needs.claim.result == 'success' && (inputs.destination == 'github' || (inputs.destination == 'all'))
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, pull-requests: read }
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
@@ -60,7 +78,7 @@ jobs:
     needs: [github]
     if: inputs.destination == 'all'
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, pull-requests: read }
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
@@ -73,7 +91,7 @@ jobs:
     needs: [github-pointer]
     if: success()
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, pull-requests: read }
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
@@ -86,7 +104,15 @@ jobs:
     needs: [oss-reserve]
     if: success()
     runs-on: ubuntu-latest
-    permissions: { contents: read, actions: read, pull-requests: read, id-token: write }
+    permissions:
+      {
+        contents: read,
+        actions: read,
+        checks: read,
+        issues: read,
+        pull-requests: read,
+        id-token: write,
+      }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
@@ -101,7 +127,7 @@ jobs:
     needs: [oss-once]
     if: success()
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, pull-requests: read }
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
@@ -114,7 +140,15 @@ jobs:
     needs: [claim, oss-confirm]
     if: always() && needs.claim.result == 'success' && (inputs.destination == 'npm' || (inputs.destination == 'all' && needs.oss-confirm.result == 'success'))
     runs-on: ubuntu-latest
-    permissions: { contents: read, actions: read, pull-requests: read, id-token: write }
+    permissions:
+      {
+        contents: read,
+        actions: read,
+        checks: read,
+        issues: read,
+        pull-requests: read,
+        id-token: write,
+      }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
@@ -127,7 +161,7 @@ jobs:
     needs: [claim, npm]
     if: always() && needs.claim.result == 'success' && (inputs.destination == 'promote' || (inputs.destination == 'all' && needs.npm.result == 'success'))
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, pull-requests: read }
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
@@ -141,7 +175,15 @@ jobs:
     if: success()
     runs-on: ubuntu-latest
     environment: production
-    permissions: { contents: read, actions: read, pull-requests: read, id-token: write }
+    permissions:
+      {
+        contents: read,
+        actions: read,
+        checks: read,
+        issues: read,
+        pull-requests: read,
+        id-token: write,
+      }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
@@ -152,15 +194,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
   npm-confirm:
+    outputs:
+      confirmed: ${{ steps.confirm.outputs.confirmed }}
     needs: [npm-write]
     if: success()
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, pull-requests: read }
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
-      - run: node tools/release/migration/control.mjs npm-confirm all
+      - id: confirm
+        run: |
+          node tools/release/migration/control.mjs npm-confirm all
+          echo "confirmed=true" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
