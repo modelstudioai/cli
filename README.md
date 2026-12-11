@@ -246,7 +246,7 @@ Aliyun OAuth credentials are stored as **plaintext** in a separate `oauth/<sessi
 
 ### Console Browser Login (Compatible)
 
-Console capability commands (model list, flow-agent list, workspace, account usage and quota, rate-limit increases, direct console calls) can use this browser login or Aliyun OAuth above. Browser login can create an ordinary API key when needed outside pre-release. Token Plan and other subscription plans cannot use `--console` for inference; use the API Key login below.
+Console capability commands (model list, flow-agent list, workspace, account usage and quota, rate-limit increases, direct console calls) can use this browser login or Aliyun OAuth above. Outside pre-release, the first supported inference command creates and saves an ordinary API key through the Console gateway when the selected Profile lacks a key and has a saved OAuth session, Console login, or long-term AccessKey pair. An existing key or explicit connection override takes precedence. Token Plan and other subscription plans cannot use `--console` for inference; use the API Key login below.
 
 ```bash
 bl auth login --console

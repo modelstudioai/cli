@@ -1,9 +1,14 @@
-import { normalizeModelBaseUrl } from "./model-base-url.ts";
+import type { AuthExchangeCooldown } from "../auth/exchange.ts";
+import { modelKeyOriginBinding, normalizeModelBaseUrl } from "./model-base-url.ts";
 import { parseAliyunOAuthProfile } from "../auth/aliyun-config.ts";
 import type { AliyunOAuthProfile } from "../auth/aliyun-types.ts";
 import type { PreControlPlane } from "./control-plane.ts";
 import { UsageError } from "../errors/base.ts";
-import { parseTelemetryAccount, type TelemetryAccount } from "./telemetry-account.ts";
+import {
+  normalizeAccountUid,
+  parseTelemetryAccount,
+  type TelemetryAccount,
+} from "./telemetry-account.ts";
 
 export const REGIONS = {
   cn: "https://dashscope.aliyuncs.com",
@@ -59,6 +64,13 @@ export interface ConfigFile {
   telemetry?: boolean;
   /** Internal, session-bound telemetry identity. */
   _telemetry_account?: TelemetryAccount;
+  _telemetry_openapi?: TelemetryAccount;
+  /** Fingerprint of a Console token and the signing credential that issued it. */
+  _console_token_signer?: string;
+  _model_key_request?: string;
+  _rejected_console_tokens?: string[];
+  _auth_exchange_cooldowns?: Record<string, AuthExchangeCooldown>;
+  _model_key_origin?: { origin: typeof REGIONS.cn | typeof REGIONS.intl; binding: string };
 }
 
 export const CONFIG_FILE_KEYS = [
@@ -89,6 +101,12 @@ export const CONFIG_FILE_KEYS = [
   "console_switch_agent",
   "telemetry",
   "_telemetry_account",
+  "_telemetry_openapi",
+  "_console_token_signer",
+  "_model_key_request",
+  "_rejected_console_tokens",
+  "_auth_exchange_cooldowns",
+  "_model_key_origin",
 ] as const satisfies readonly (keyof ConfigFile)[];
 
 const VALID_OUTPUTS = new Set<string>(["text", "json"]);
@@ -225,6 +243,62 @@ export function parseConfigFile(
   if (typeof obj.telemetry === "boolean") out.telemetry = obj.telemetry;
   const telemetryAccount = parseTelemetryAccount(obj._telemetry_account, out);
   if (telemetryAccount) out._telemetry_account = telemetryAccount;
+  if (
+    out.access_token &&
+    typeof obj._console_token_signer === "string" &&
+    /^[a-f0-9]{64}$/u.test(obj._console_token_signer)
+  )
+    out._console_token_signer = obj._console_token_signer;
+  if (
+    !out.api_key &&
+    typeof obj._model_key_request === "string" &&
+    /^[a-f0-9-]{36}$/u.test(obj._model_key_request)
+  )
+    out._model_key_request = obj._model_key_request;
+  if (Array.isArray(obj._rejected_console_tokens)) {
+    const rejected = obj._rejected_console_tokens
+      .filter(
+        (value): value is string => typeof value === "string" && /^[a-f0-9]{64}$/u.test(value),
+      )
+      .slice(-16);
+    if (rejected.length) out._rejected_console_tokens = rejected;
+  }
+  if (obj._auth_exchange_cooldowns && typeof obj._auth_exchange_cooldowns === "object") {
+    const cooldowns: Record<string, AuthExchangeCooldown> = {};
+    for (const [binding, value] of Object.entries(obj._auth_exchange_cooldowns)) {
+      if (!/^[a-f0-9]{64}$/u.test(binding) || value === null || typeof value !== "object") continue;
+      const { until, reason } = value as Partial<AuthExchangeCooldown>;
+      if (
+        typeof until === "number" &&
+        Number.isSafeInteger(until) &&
+        (reason === "timeout" || reason === "connection" || reason === "rateLimit")
+      )
+        cooldowns[binding] = { until, reason };
+    }
+    if (Object.keys(cooldowns).length) out._auth_exchange_cooldowns = cooldowns;
+  }
+  const keyOrigin = obj._model_key_origin as
+    | Partial<NonNullable<ConfigFile["_model_key_origin"]>>
+    | undefined;
+  if (
+    out.api_key &&
+    keyOrigin?.binding === modelKeyOriginBinding(out.api_key) &&
+    (keyOrigin.origin === REGIONS.cn || keyOrigin.origin === REGIONS.intl)
+  )
+    out._model_key_origin = { origin: keyOrigin.origin, binding: keyOrigin.binding };
+  const openApiAccount = obj._telemetry_openapi as Partial<TelemetryAccount> | undefined;
+  if (
+    typeof openApiAccount?.binding === "string" &&
+    /^[a-f0-9]{64}$/u.test(openApiAccount.binding)
+  ) {
+    const uid = normalizeAccountUid(openApiAccount.uid);
+    if (uid) out._telemetry_openapi = { binding: openApiAccount.binding, uid };
+    else if (Number.isSafeInteger(openApiAccount.retryAfter))
+      out._telemetry_openapi = {
+        binding: openApiAccount.binding,
+        retryAfter: openApiAccount.retryAfter,
+      };
+  }
 
   return out;
 }

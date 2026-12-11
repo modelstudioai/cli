@@ -1,6 +1,7 @@
 import { consoleRecoveryHint, aliyunRecoveryHint } from "./error-handler.ts";
 import type {
   AnyCommand,
+  AuthExchangeReporter,
   CommandOutput,
   ApiKeyCredential,
   AuthStore,
@@ -21,6 +22,7 @@ import {
   Client,
   createRequestSignals,
   DEFAULT_LANGUAGE,
+  ensureModelApiKey,
   isModelConnectionSourceMismatch,
   resolveApiKey,
   resolveConsole,
@@ -77,8 +79,7 @@ export interface RunContext {
   sources: ResolutionSources;
   /** Optional pre-release Console sources for a model command. Missing means no Console auth. */
   controlSources?: ResolutionSources;
-  /** Profile whose credentials were selected for account-level telemetry. */
-  telemetryAccountSources?: ResolutionSources;
+  provisionModelKey?: boolean;
   /** 配置持久化能力；lint 限定 commands/config/** 使用。 */
   configStore: ConfigStore;
   /** 鉴权持久化能力；lint 限定 commands/auth/** 使用。 */
@@ -202,13 +203,34 @@ export function compose(stack: Middleware[]): (ctx: RunContext) => Promise<void>
  */
 export const authStage: Middleware = async (ctx, next) => {
   const { command, settings, sources } = ctx;
-  const openApiOverride =
-    sources.flags.accessKeyId !== undefined ||
-    sources.flags.accessKeySecret !== undefined ||
-    Boolean(
-      sources.env.BAILIAN_ACCESS_KEY_ID?.trim() || sources.env.BAILIAN_ACCESS_KEY_SECRET?.trim(),
-    );
   const debug = (diagnostic: Parameters<CommandOutput["debug"]>[0]) => ctx.output.debug(diagnostic);
+  const onAuthExchange: AuthExchangeReporter = ({ kind, profile, persisted }) => {
+    const labels = {
+      "oauth-sts": ["OAuth STS credentials", "OAuth STS 凭证"],
+      "console-token": ["Console Token", "控制台 Token"],
+      "model-api-key": ["model API Key", "模型 API Key"],
+    } as const;
+    const [english, chinese] = labels[kind];
+    ctx.output.warning({
+      code: "AUTH_CREDENTIAL_EXCHANGED",
+      message: persisted
+        ? {
+            "en-US": `Automatically obtained ${english} and saved it to Profile "${profile}".`,
+            "zh-CN": `已自动获取${chinese}并保存到 Profile「${profile}」。`,
+          }
+        : {
+            "en-US": `Automatically obtained temporary ${english} for this command.`,
+            "zh-CN": `已为本次命令自动获取临时${chinese}。`,
+          },
+      details: { kind, profile, persisted },
+    });
+  };
+  const consoleRetryHint = () =>
+    ctx.localize({
+      "en-US":
+        "Run the command again to try renewing the Console session before sending the request.",
+      "zh-CN": "请重新执行命令，下次请求前将尝试续期控制台会话。",
+    });
   const controlRecoveryConfigName = (controlSources: ResolutionSources) =>
     controlSources === sources
       ? settings.recoveryConfigName
@@ -218,6 +240,8 @@ export const authStage: Middleware = async (ctx, next) => {
       identity: ctx.identity,
       timeout: settings.timeout,
       debug,
+      onAuthExchange,
+      dryRun: settings.dryRun,
       recoveryHint: ctx.hasCommand?.("auth")
         ? aliyunRecoveryHint(
             formatCommand(ctx.identity),
@@ -241,6 +265,8 @@ export const authStage: Middleware = async (ctx, next) => {
     identity: ctx.identity,
     settings,
     requestSignals: createRequestSignals(),
+    onAuthExchange,
+    consoleRetryHint,
     consoleRecoveryHint:
       settings.preControlPlane && command.auth === "apiKey"
         ? undefined
@@ -256,7 +282,7 @@ export const authStage: Middleware = async (ctx, next) => {
       ? command.authCapability(ctx.flags)
       : ctx.path.join(".");
     const selection = selectApiKeyResolutionSources(sources, capability);
-    const apiSources = selection.sources;
+    let apiSources = selection.sources;
     if (selection.fallbackFrom) {
       writeApiKeyFallbackNotice(ctx, selection.fallbackFrom);
       // API Key now comes from default; recovery commands must pin default, not
@@ -275,19 +301,33 @@ export const authStage: Middleware = async (ctx, next) => {
     try {
       cred = resolveApiKey(apiSources);
     } catch (err) {
-      const optionalMissing =
-        apiKeyRequirement === "optional" &&
-        err instanceof CredentialError &&
-        err.reason === "missing-api-key";
-      if (!optionalMissing && (!settings.dryRun || command.prepare)) throw err;
+      const missing = err instanceof CredentialError && err.reason === "missing-api-key";
+      if (
+        missing &&
+        apiKeyRequirement === true &&
+        ctx.provisionModelKey &&
+        ctx.flags.workspaceId === undefined &&
+        !selection.fallbackFrom
+      ) {
+        const provisioned = await ensureModelApiKey(apiSources, {
+          identity: ctx.identity,
+          settings,
+          onAuthExchange,
+          consoleRecoveryHint: controlRecoveryHint(apiSources),
+          consoleRetryHint,
+        });
+        if (provisioned) {
+          apiSources = { ...apiSources, file: provisioned };
+          cred = resolveApiKey(apiSources);
+        }
+      }
+      if (
+        !cred &&
+        !(missing && apiKeyRequirement === "optional") &&
+        (!settings.dryRun || command.prepare)
+      )
+        throw err;
     }
-    if (
-      cred?.source === "config" &&
-      provenance.baseUrlSource !== "flag" &&
-      provenance.baseUrlSource !== "env" &&
-      (!settings.preControlPlane || apiSources.preControlPlane)
-    )
-      ctx.telemetryAccountSources = apiSources;
     const apiClientDeps = {
       ...base,
       ...resolveModelBaseUrlState(apiSources),
@@ -309,39 +349,30 @@ export const authStage: Middleware = async (ctx, next) => {
         }
         let consoleCred: ConsoleCredential | undefined;
         try {
-          consoleCred = resolveConsole(controlSources);
+          consoleCred = resolveConsole(controlSources, { includeLegacyToken: true });
         } catch {
           /* An OAuth profile or static AK/SK may still supply a Console session. */
         }
-        const provider =
-          settings.preControlPlane ||
-          (!consoleCred && controlSources.file.aliyun_oauth?.console_enabled)
-            ? createProvider(controlSources)
-            : undefined;
-        if (!consoleCred) provider?.assertAvailable("console");
-        if (consoleCred || provider) {
-          ctx.client = new Client({
-            ...apiClientDeps,
-            settings:
-              controlSources === sources
-                ? settings
-                : {
-                    ...settings,
-                    // Console refresh must persist only to the selected pre-release Profile.
-                    configPath: controlSources.configPath,
-                    configName: controlSources.configName,
-                    recoveryConfigName: controlRecoveryConfigName(controlSources),
-                  },
-            consoleRecoveryHint: controlRecoveryHint(controlSources),
-            consoleCred,
-            ...(provider
-              ? {
-                  openApiProvider: provider,
-                  resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
-                }
-              : {}),
-          });
-        }
+        const provider = createProvider(controlSources);
+        if (!consoleCred) provider.assertAvailable("console");
+        ctx.client = new Client({
+          ...apiClientDeps,
+          settings:
+            controlSources === sources
+              ? settings
+              : {
+                  ...settings,
+                  // Console refresh must persist only to the selected pre-release Profile.
+                  configPath: controlSources.configPath,
+                  configName: controlSources.configName,
+                  recoveryConfigName: controlRecoveryConfigName(controlSources),
+                },
+          consoleRecoveryHint: controlRecoveryHint(controlSources),
+          consoleCred,
+          openApiProvider: provider,
+          consoleAccountSources: controlSources,
+          resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
+        });
       } catch {
         if (settings.preControlPlane) {
           ctx.output.warning({
@@ -356,16 +387,26 @@ export const authStage: Middleware = async (ctx, next) => {
     }
     if (cred && !command.prepare) maybeShowStatusBar(settings, cred.token, cred, ctx.output);
   } else if (command.auth === "console") {
-    if (settings.preControlPlane && (!settings.dryRun || command.prepare)) {
-      requirePreConsoleGateway(settings.preControlPlane, {
-        region: settings.consoleRegion,
-        site: settings.consoleSite,
+    const oauth = sources.file.aliyun_oauth;
+    const consoleSettings = oauth?.console_enabled
+      ? {
+          ...settings,
+          consoleRegion: sources.flags.consoleRegion || oauth.console_region,
+          consoleSite: sources.flags.consoleSite
+            ? settings.consoleSite
+            : (oauth.console_site ?? "domestic"),
+        }
+      : settings;
+    if (consoleSettings.preControlPlane && (!settings.dryRun || command.prepare)) {
+      requirePreConsoleGateway(consoleSettings.preControlPlane, {
+        region: consoleSettings.consoleRegion,
+        site: consoleSettings.consoleSite,
       });
     }
     const provider = createProvider(sources);
     let cred: ConsoleCredential | undefined;
     try {
-      cred = resolveConsole(sources);
+      cred = resolveConsole(sources, { includeLegacyToken: true });
     } catch (error) {
       try {
         provider.assertAvailable("console");
@@ -380,12 +421,12 @@ export const authStage: Middleware = async (ctx, next) => {
     }
     ctx.client = new Client({
       ...base,
+      settings: consoleSettings,
       consoleCred: cred,
+      consoleAccountSources: sources,
       openApiProvider: provider,
       resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
     });
-    if (cred || (sources.file.aliyun_oauth?.console_enabled && !openApiOverride))
-      ctx.telemetryAccountSources = sources;
   } else if (command.auth === "openapi") {
     const provider = createProvider(sources);
     try {
@@ -402,10 +443,9 @@ export const authStage: Middleware = async (ctx, next) => {
         consoleSite: settings.consoleSite ?? "domestic",
       },
       openApiProvider: boundProvider,
+      openApiAccountSources: sources,
       resolveConsoleOpenApiCredential: () => boundProvider.getCredential(),
     });
-    if (sources.file.aliyun_oauth?.openapi_enabled && !openApiOverride)
-      ctx.telemetryAccountSources = sources;
   }
   const defaultOrigin = command.defaultApiBaseUrl;
   if (defaultOrigin) ctx.client = ctx.client.withDefaultBaseUrl(() => defaultOrigin(ctx));
@@ -422,24 +462,19 @@ export const telemetryStage: Middleware = (ctx, next) => {
       authMethod: ctx.command.auth,
       caller: readCaller(process.env),
       resolveAccountUid: async ({ site, siteReason }, success) => {
+        if (ctx.command.auth === "apiKey") return undefined;
         if (isLogin) {
           const login = ctx.authStore.lastLogin;
           return success && login?.kind === "console" ? login.uid : undefined;
         }
         if (siteReason === "unknown-host") return undefined;
-        const sources = ctx.command.auth === "none" ? ctx.sources : ctx.telemetryAccountSources;
-        if (!sources) return undefined;
-        if (ctx.command.auth === "console") {
-          const oauth = sources.file.aliyun_oauth;
-          const identity = oauth?.console_enabled
-            ? { sessionRef: oauth.session_ref }
-            : { token: sources.file.access_token?.trim() };
-          if (!ctx.client.matchesConsoleIdentity(identity)) return undefined;
-        }
-        return resolveTelemetryAccountUid(sources, {
+        if (ctx.command.auth === "openapi") return ctx.client.accountUid("openapi");
+        if (ctx.command.auth === "console") return ctx.client.accountUid("console");
+        if (!ctx.sources) return undefined;
+        return resolveTelemetryAccountUid(ctx.sources, {
           identity: ctx.identity,
           site,
-          allowBackfill: success && ctx.command.auth !== "none",
+          allowBackfill: false,
         });
       },
       resolveSite: () => {

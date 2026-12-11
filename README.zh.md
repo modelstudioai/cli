@@ -245,7 +245,7 @@ BAILIAN_PRE=1 bl auth status
 
 ### 控制台浏览器登录（兼容）
 
-控制台能力命令（模型列表、应用列表、工作空间、账号用量与额度、限流提额、控制台直调）可使用此浏览器登录或上面的阿里云 OAuth。非预发环境下，浏览器登录可按需创建普通 API Key。Token Plan 等订阅计划推理不能使用 `--console`，请使用下面的 API Key 登录方式。
+控制台能力命令（模型列表、应用列表、工作空间、账号用量与额度、限流提额、控制台直调）可使用此浏览器登录或上面的阿里云 OAuth。非预发环境下，Profile 缺少 Key 且已保存 OAuth 会话、Console 登录态或长期 AK/SK 时，首次执行支持的推理命令会通过控制台网关创建并保存普通 API Key。已有 Key 和显式连接参数优先。Token Plan 等订阅计划推理不能使用 `--console`，请使用下面的 API Key 登录方式。
 
 ```bash
 bl auth login --console

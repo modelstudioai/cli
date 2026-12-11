@@ -11,8 +11,23 @@ import { HAPPYWAN_VIDEO_MODEL } from "../video/model-defaults.ts";
 
 export function visibleConfig({
   _telemetry_account: _account,
+  _telemetry_openapi: _openapiAccount,
+  _console_token_signer: _consoleSigner,
+  _model_key_request: _keyRequest,
+  _rejected_console_tokens: _rejectedConsoleTokens,
+  _auth_exchange_cooldowns: _authExchangeCooldowns,
+  _model_key_origin: _keyOrigin,
   ...file
-}: ConfigFile): Omit<ConfigFile, "_telemetry_account"> {
+}: ConfigFile): Omit<
+  ConfigFile,
+  | "_telemetry_account"
+  | "_telemetry_openapi"
+  | "_console_token_signer"
+  | "_model_key_request"
+  | "_rejected_console_tokens"
+  | "_auth_exchange_cooldowns"
+  | "_model_key_origin"
+> {
   return file;
 }
 

@@ -31,7 +31,7 @@
 | ----------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `auth: "apiKey"`  | API Key；DashScope / OpenAI-compatible 模型域       | `Client.request/requestJson`、`McpClient`、Managed Agent / Advisor instrumented fetch、上传策略 | 有：`User-Agent`、`x-dashscope-source-config`、`X-Dashscope-Service: bailian-cli` | 有：先按 service plane 产品归属、否则按模型 host 分流 `bailian-cli-node` / `bailian-cli-node-intl`、`authMethod=apiKey` |
 | `auth: "console"` | Console access token；Bailian Console Gateway       | `callConsoleGateway()` → `/cli/api.json`                                                        | 有：Console Gateway 后端直接标识                                                  | 有：按 `consoleSite` 分流 pid、`authMethod=console`                                                                     |
-| `auth: "openapi"` | AccessKey ID/Secret，可选 STS token；阿里云 OpenAPI | `Client.openApiJson()`                                                                          | 有：`x-dashscope-source-config`、`X-Dashscope-Service: bailian-cli`               | 有：按模型域 baseUrl 分流 pid、`authMethod=openapi`（不用 ACS host）                                                    |
+| `auth: "openapi"` | AccessKey ID/Secret，可选 STS token；阿里云 OpenAPI | `Client.openApiJson()`                                                                          | 有：`x-dashscope-source-config`、`X-Dashscope-Service: bailian-cli`               | 有：先按产品站点，否则按实际地域化 POP host 分流 pid，`authMethod=openapi`                                              |
 | `auth: "none"`    | 无凭证域                                            | 本地逻辑或命令自行管理的登录/配置流程                                                           | 无                                                                                | 有：service plane ∨ `consoleSite` ∨ 模型 host 分流、`authMethod=none`                                                   |
 
 `authMethod` 记录的是命令声明的鉴权域，不是凭证来源。它不会区分 API Key 来自 flag、env 还是 config。
@@ -158,14 +158,15 @@ mmstat 网关对任何 POST 都返回 `200` + GIF，端点或 pid 写错不会�
 
 国际站数据在 [AEM 新加坡站](https://sg.aem.alibaba-inc.com/) 查看；用 `aem` CLI 取数必须带 `--region sg`（AK 按 region 隔离存储），否则查的是 cn 租户 —— "查不到数据"不等于"埋点坏了"。
 
-判定（D4=B + 产品归属优先：console=账号站；其余先 service plane 产品归属，再模型 host/region）：
+判定（D4=B + 产品归属优先：console=账号站；其余先 service plane 产品归属，再按鉴权域选择 host/region 信号）：
 
-| `auth`                                     | 信号                                                          | 国际条件                                       | 缺省                                                                                         |
-| ------------------------------------------ | ------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| **任意（`console` 除外，优先于下面各行）** | `Client.productSite`（`service-planes.ts` 产品声明）          | 声明 `international` → `product-international` | 声明 `domestic` → `product-domestic`；无声明（`follow` 面、纯模型域）→ 落到下面各行          |
-| `console`                                  | `settings.consoleSite`（不看 `consoleRegion`）                | `international`                                | 未设置 → domestic + `default-fallback`；显式 `domestic` → `positive-domestic`                |
-| `apiKey` / `openapi`                       | `Client.lastResolvedOrigin` 优先，否则非默认 `client.baseUrl` | 已知国际 host/region（含 `cn-hongkong`）       | 无有效 host / `baseUrlIsDefault` → domestic + `default-fallback`；未知 host → `unknown-host` |
-| `none`                                     | consoleSite **或** 模型 host（OR）                            | 任一侧国际                                     | 同上两侧兜底                                                                                 |
+| `auth`                                     | 信号                                                           | 国际条件                                       | 缺省                                                                                         |
+| ------------------------------------------ | -------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| **任意（`console` 除外，优先于下面各行）** | `Client.productSite`（`service-planes.ts` 产品声明）           | 声明 `international` → `product-international` | 声明 `domestic` → `product-domestic`；无声明（`follow` 面、纯模型域）→ 落到下面各行          |
+| `console`                                  | `settings.consoleSite`（不看 `consoleRegion`）                 | `international`                                | 未设置 → domestic + `default-fallback`；显式 `domestic` → `positive-domestic`                |
+| `apiKey`                                   | `Client.lastResolvedOrigin` 优先，否则非默认 `client.baseUrl`  | 已知国际 host/region（含 `cn-hongkong`）       | 无有效 host / `baseUrlIsDefault` → domestic + `default-fallback`；未知 host → `unknown-host` |
+| `openapi`                                  | 实际请求的 `<product>.<region>.aliyuncs.com`，复用公共地域归类 | 地域归类为国际                                 | 无地域化地址时沿用模型 host 兜底；未识别的地域 → `unknown-host`                              |
+| `none`                                     | consoleSite **或** 模型 host（OR）                             | 任一侧国际                                     | 同上两侧兜底                                                                                 |
 
 - `siteReason`：`positive-*` 仅表示有明确信号（显式 consoleSite / 非默认 model host / `lastResolvedOrigin`）；内置默认 `baseUrl`（`baseUrlIsDefault`）不计为 positive，走 `default-fallback`。
 - 模型 host 分类清单上收在 `packages/core/src/config/model-endpoints.ts`（与 API Key 登录候选共用）；`site.ts` 只调用 helper，禁止再写第四份。
@@ -179,7 +180,7 @@ mmstat 网关对任何 POST 都返回 `200` + GIF，端点或 pid 写错不会�
   - 真正缺产品归属信号的只有「预览且一个请求都没发」：命令拼出 endpoint 后在 dry-run 分支直接 `output.result` 返回（如 `bl knowledge list --dry-run`），`RequestSignals` 为空，站点退到用户配置的 `baseUrl`——国际 baseUrl 下会报 `international`，尽管它预览的是北京 workspace 出口。这类事件在看板上不能读成「国际站对该产品有需求」，判据是 `siteReason` 非 `product-*`，**不是** `dryRun`。
   - `follow` 面（ParseX / Sandbox / Security / 模型域）的 dry-run 按 baseUrl 判本来就是正确口径，不在此列。
   - **执行前提**：`siteReason` 与 `dryRun` 目前只存在于 `ext`（和本地 JSONL），两站都还没给它们建自定义维度（见下方「看板元数据还没跟上」）。维度补齐前，上面的判据只能在 `~/.bailian/telemetry.jsonl` 或 ext 原始导出里用；要在看板上筛预览、筛归属，必须先补这两个维度，否则规则落不了地。
-- openapi **禁止**用 ACS `opts.host` 分类。
+- OpenAPI 只从实际记录的请求 origin 提取 POP 地域，产品名前缀不参与归类。签名前的 ACS `opts.host` 和仅出现在配置里的 POP base URL 不作为 POP 站点信号。
 - `remoteSink` 按 site 使用 keyed `Map` 持有 Tracker。同进程可同时存在国内与国际实例，两站共用安装 `device_id`。账号 `uid` 仅在事件站点与登录身份匹配时设置。切换账号或发匿名事件前，Tracker 先按原 `uid` 排空旧批次。
 - vendored tracker 仅保留本仓对 `send` 的本地改造（登记于此）；国际 path 与国内同为 `/aes.1.1`，**不加** `endpointPath` patch。升级 SDK 时必须保留 `send` 改造。
 - 看板元数据还没跟上：`site` / `siteReason` 两站都未建自定义维度；`callerType` / `callerName` / `cliVersion` / `cliVersionCode` / `commandPrefix` 国内项目有、国际项目一个都没有。数据已经在 `ext` 里，但国际站要做筛选/聚合（含 Agent 调用率、入口区分）必须先补这些维度。
@@ -291,7 +292,7 @@ vp test packages/core/tests/telemetry-uid.test.ts packages/core/tests/telemetry-
 - ✗ 新增绝对 URL 出口（workspace 网关、硬编码公共 host）却没登记 `service-planes.ts`，产品归属静默丢失——#349 的 bug 类
 - ✗ 把国内-only 产品的站点归到用户配置的模型域名上；判定顺序是产品声明 → 实际 host → baseUrl
 - ✗ 把允许 `--base-url` / region 覆盖的面声明成 `domestic`，等于替用户否认他显式选择的海外站点
-- ✗ 用 openapi ACS host 或「非 cn- 前缀」推断国际站（`cn-hongkong` 是国际）
+- ✗ 用未实际发出请求的 ACS host 或地域名称前缀推断国际站（`cn-hongkong` 是国际）
 - ✗ 把 AEM 分流叙事写成「国际数据绝不出境」硬保证；实际是 best-effort 声明口径
 - ✗ 用 `dryRun` 反推「有没有发请求」：带 `prepare` 的命令预览时照样读远端，事件同时带 `dryRun=true` 和 `product-*`
 - ✗ 把国内-only family 里 `siteReason` 非 `product-*` 的预览事件算进真实调用量，进而误判国际站产品需求

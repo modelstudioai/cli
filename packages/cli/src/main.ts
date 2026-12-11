@@ -13,6 +13,28 @@ const quickStartTasks = [
   "介绍一下 Bailian CLI 能帮我完成哪些任务，并根据我的需求推荐使用方式。\n   Explain what Bailian CLI can help me accomplish, and recommend how to use it based on my needs.",
 ] as const;
 
+// Only bundled inference commands that target DashScope may receive an automatically created Key.
+const modelKeyProvisioning = new Set([
+  commands["text chat"],
+  commands["text translate"],
+  commands["embedding create"],
+  commands.rerank,
+  commands.omni,
+  commands["omni translate"],
+  commands["vision describe"],
+  commands["image generate"],
+  commands["image edit"],
+  commands["image translate"],
+  commands["video generate"],
+  commands["video edit"],
+  commands["video ref"],
+  commands["video retalk"],
+  commands["video style"],
+  commands["speech synthesize"],
+  commands["speech recognize"],
+  commands["speech generate"],
+]);
+
 void runToExit(
   createCli(
     { ...commands, ...commandAliases },
@@ -24,6 +46,7 @@ void runToExit(
       npmPackage: "bailian-cli",
       quickStartTasks,
       commandPacks: commandPackPolicy,
+      modelKeyProvisioning,
       preControlPlane: () => resolvePreControlPlane(process.env),
     },
   ),

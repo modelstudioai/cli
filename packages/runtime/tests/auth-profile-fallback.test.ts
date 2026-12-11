@@ -2,7 +2,7 @@ import { createOutputReporter } from "../src/output/reporter.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   Client,
   buildSettings,
@@ -10,6 +10,8 @@ import {
   defineCommand,
   makeAuthStore,
   makeConfigStore,
+  httpTransport,
+  readConfigFile,
   resolveModelBaseUrl,
   writeConfigFile,
   type AnyCommand,
@@ -23,6 +25,7 @@ const tempDirs: string[] = [];
 const originalConfigDir = process.env.BAILIAN_CONFIG_DIR;
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const tempDir of tempDirs.splice(0)) {
     rmSync(tempDir, { recursive: true, force: true });
   }
@@ -164,8 +167,6 @@ test("authStage 为不支持的 capability 注入 default API Key，同时保留
     recoveryConfigName: "company-plan",
     defaultTextModel: "plan-text-model",
   });
-  expect(context.telemetryAccountSources?.configName).toBeUndefined();
-  expect(context.telemetryAccountSources?.file.api_key).toBe("sk-default");
 });
 
 test("authStage 为支持的 capability 保留所选 Profile API Key", async () => {
@@ -180,7 +181,6 @@ test("authStage 为支持的 capability 保留所选 Profile API Key", async () 
   await runAuth(context);
 
   expect(context.client.exportApiCredential()?.token).toBe("sk-plan");
-  expect(context.telemetryAccountSources?.configName).toBe("company-plan");
 });
 
 test("authStage 不为缺少 capability 字段的旧 token-plan 注入内置 preset", async () => {
@@ -507,4 +507,163 @@ test("authStage fallback 后鉴权失败或 dry-run 时仍提供降级反馈", a
   const dryRun = await captureStderr(() => runAuth(dryRunContext));
   expect(dryRun.error).toBeUndefined();
   expect(dryRun.output).toContain('command "text chat"');
+});
+
+test("missing ordinary key is created through Zelda once for concurrent model calls", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+  const create = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+    const request = new URL(input instanceof Request ? input.url : input);
+    if (request.searchParams.get("api")?.endsWith(".loginInfo")) {
+      return Response.json({ data: { success: true } });
+    }
+    expect(request.searchParams.get("api")).toBe(
+      "zeldaEasy.bailian-dash-workspace.api-key.createApiKey4AgentV4",
+    );
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer saved-console-token");
+    return Response.json({
+      data: {
+        success: true,
+        DataV2: {
+          data: {
+            success: true,
+            data: { key: "sk-fixture-model-key" },
+          },
+        },
+      },
+    });
+  });
+  const first = makeContext(["text", "chat"]);
+  first.provisionModelKey = true;
+  const second = makeContext(["text", "chat"]);
+  second.provisionModelKey = true;
+  await Promise.all([runAuth(first), runAuth(second)]);
+  expect(
+    create.mock.calls.filter(([input]) =>
+      (input instanceof Request ? input.url : input.toString()).includes("createApiKey4AgentV4"),
+    ),
+  ).toHaveLength(1);
+  expect(first.client.exportApiCredential()?.token).toBe("sk-fixture-model-key");
+  expect(second.client.exportApiCredential()?.token).toBe("sk-fixture-model-key");
+  expect(first.client.baseUrlIsDefault).toBe(true);
+  expect(
+    first.client.withDefaultBaseUrl(() => "https://fixture.cn-beijing.maas.aliyuncs.com").baseUrl,
+  ).toBe("https://fixture.cn-beijing.maas.aliyuncs.com");
+  expect(readConfigFile("company-plan")).toMatchObject({
+    api_key: "sk-fixture-model-key",
+    access_token: "saved-console-token",
+    _model_key_origin: { origin: "https://dashscope.aliyuncs.com" },
+  });
+});
+
+test("a command with its own endpoint cannot implicitly provision a model key", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+  const create = vi.spyOn(httpTransport, "fetch");
+  await expect(runAuth(makeContext(["mcp", "call"]))).rejects.toThrow("No API key found");
+  expect(create).not.toHaveBeenCalled();
+});
+
+test("Zelda key creation retries one transient failure and shares its cooldown with later invocations", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+  const create = vi
+    .spyOn(httpTransport, "fetch")
+    .mockRejectedValue(new TypeError("connection lost"));
+  const invoke = () => {
+    const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+    ctx.provisionModelKey = true;
+    return runAuth(ctx);
+  };
+  await expect(invoke()).rejects.toThrow("connection lost");
+  await expect(invoke()).rejects.toThrow(/cooldown|retry in/i);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(readConfigFile("company-plan").api_key).toBeUndefined();
+});
+
+test("an explicit workspace does not create a key in the default Console workspace", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+  const create = vi.spyOn(httpTransport, "fetch");
+  const ctx = makeContext(["text", "chat"]);
+  ctx.provisionModelKey = true;
+  ctx.flags.workspaceId = "fixture-workspace";
+  await expect(runAuth(ctx)).rejects.toThrow("No API key found");
+  expect(create).not.toHaveBeenCalled();
+});
+
+test("Zelda rate limiting retries within the same invocation and saves the ordinary key", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+  const create = vi
+    .spyOn(httpTransport, "fetch")
+    .mockResolvedValueOnce(new Response("rate limited", { status: 429 }))
+    .mockResolvedValueOnce(
+      Response.json({
+        data: {
+          success: true,
+          DataV2: {
+            data: {
+              success: true,
+              data: { key: "sk-fixture-retry" },
+            },
+          },
+        },
+      }),
+    );
+  const invoke = () => {
+    const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+    ctx.provisionModelKey = true;
+    return runAuth(ctx);
+  };
+  await invoke();
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(readConfigFile("company-plan").api_key).toBe("sk-fixture-retry");
+});
+
+test("a rejected Console Token stops key creation, and the next invocation saves the key under the renewed token", async () => {
+  useTempConfigDir();
+  await writeConfigFile(
+    {
+      access_token: "old-console-token",
+      access_key_id: "fixture-ak",
+      access_key_secret: "fixture-sk",
+    },
+    "company-plan",
+  );
+  const calls: string[] = [];
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+    const request = new URL(input instanceof Request ? input.url : input);
+    if (request.pathname.endsWith("/generateAccessToken")) {
+      calls.push("exchange");
+      return Response.json({ cliAccessToken: "fresh-console-token" });
+    }
+    expect(request.searchParams.get("api")).toContain("createApiKey4AgentV4");
+    const authorization = new Headers(init?.headers).get("authorization");
+    calls.push(authorization ?? "");
+    if (authorization === "Bearer old-console-token")
+      return Response.json({
+        data: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
+      });
+    expect(readConfigFile("company-plan").access_token).toBe("fresh-console-token");
+    return Response.json({
+      data: {
+        success: true,
+        DataV2: { data: { success: true, data: { key: "sk-fixture-renewed" } } },
+      },
+    });
+  });
+  const invoke = () => {
+    const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+    ctx.provisionModelKey = true;
+    return runAuth(ctx);
+  };
+  await expect(invoke()).rejects.toMatchObject({ reason: "expired-console-session" });
+  expect(calls).toEqual(["Bearer old-console-token"]);
+  await invoke();
+  expect(calls).toEqual(["Bearer old-console-token", "exchange", "Bearer fresh-console-token"]);
+  expect(readConfigFile("company-plan")).toMatchObject({
+    access_token: "fresh-console-token",
+    api_key: "sk-fixture-renewed",
+  });
 });

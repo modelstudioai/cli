@@ -22,16 +22,16 @@ import { resolveApiKeyLoginConfigName } from "../config/profile-presets.ts";
 import type { AuthState } from "./types.ts";
 import { describeAuthState, resolveModelBaseUrl } from "./resolver.ts";
 import {
-  normalizeAccountUid,
-  telemetryAccountBinding,
+  bindVerifiedConsoleAccount,
+  consoleTokenSignerBinding,
   telemetryConsoleScope,
 } from "../config/telemetry-account.ts";
 import type { ConsoleGatewayTarget, ConsoleSite } from "../console/gateway.ts";
 
 const LOGOUT_KEYS = {
-  console: ["access_token"],
-  openapi: ["access_key_id", "access_key_secret", "security_token"],
-  aliyun: [],
+  console: ["access_token", "_console_token_signer"],
+  openapi: ["access_key_id", "access_key_secret", "security_token", "_telemetry_openapi"],
+  aliyun: ["_telemetry_openapi"],
   all: [
     "aliyun_oauth",
     "api_key",
@@ -40,6 +40,10 @@ const LOGOUT_KEYS = {
     "access_key_id",
     "access_key_secret",
     "security_token",
+    "_console_token_signer",
+    "_telemetry_openapi",
+    "_model_key_request",
+    "_model_key_origin",
   ],
 } as const;
 
@@ -73,24 +77,6 @@ type AuthLoginResult = { configName: string } & (
   | { kind: "console"; site: ConsoleSite; uid?: string }
   | { kind: "apiKey"; baseUrl?: string }
 );
-
-function replaceTelemetryAccount(
-  file: ConfigFile,
-  accountUid?: string,
-  scope?: AuthPersistPatch["accountScope"],
-): ConfigFile {
-  const selected = telemetryConsoleScope(file);
-  const matches =
-    !scope ||
-    (selected.region === scope.region &&
-      selected.site === scope.site &&
-      selected.switchAgent === scope.switchAgent);
-  const uid = matches && file.telemetry !== false ? normalizeAccountUid(accountUid) : undefined;
-  const binding = uid && telemetryAccountBinding(file);
-  if (binding) file._telemetry_account = { uid, binding };
-  else delete file._telemetry_account;
-  return file;
-}
 
 /**
  * auth 命令族的凭证能力面(lint 限定 commands/auth/** 使用)。
@@ -205,9 +191,24 @@ export function makeAuthStore(
             };
           }
           const next = existing as ConfigFile;
+          if (patch.api_key) {
+            delete next._model_key_request;
+            delete next._model_key_origin;
+          }
+          if (patch.access_key_id && patch.access_key_secret) {
+            delete next._telemetry_openapi;
+            if (patch.security_token === undefined) delete next.security_token;
+          }
           const profileName = targetConfigName ?? "default";
           if (patch.access_token !== undefined) {
-            replaceTelemetryAccount(next, accountUid, accountScope);
+            if (patch.access_key_id && patch.access_key_secret) {
+              next._console_token_signer = consoleTokenSignerBinding(patch.access_token, {
+                accessKeyId: patch.access_key_id,
+                accessKeySecret: patch.access_key_secret,
+                securityToken: patch.security_token,
+              });
+            } else delete next._console_token_signer;
+            bindVerifiedConsoleAccount(next, accountUid, accountScope);
             result = {
               kind: "console",
               configName: profileName,
@@ -249,10 +250,13 @@ export function makeAuthStore(
           await mutateConfigFile(
             (current) => {
               previous = strictOAuthProfile(current.aliyun_oauth);
-              const next = replaceTelemetryAccount(
+              const next = bindVerifiedConsoleAccount(
                 {
                   ...current,
                   aliyun_oauth: metadata,
+                  access_token: undefined,
+                  _console_token_signer: undefined,
+                  _telemetry_openapi: undefined,
                   console_region: profile.console_region,
                   console_site: profileSite(profile),
                   console_switch_agent: undefined,

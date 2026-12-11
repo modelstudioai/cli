@@ -59,5 +59,8 @@ export {
   refreshAccessToken,
   resolveCLIAccessTokenTarget,
   resolveModelStudioHost,
+  identifyConsoleAccount,
   validateConsoleAccessToken,
 } from "./refresh-token.ts";
+
+export { ensureModelApiKey } from "./model-api-key.ts";

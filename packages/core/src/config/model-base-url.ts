@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 
@@ -29,4 +30,9 @@ function invalidModelBaseUrl(input: unknown): BailianError {
     ExitCode.USAGE,
     "Use an absolute http(s) URL.",
   );
+}
+
+/** A regional inference default applies only to the key created alongside it. */
+export function modelKeyOriginBinding(key: string): string {
+  return createHash("sha256").update(key).digest("hex");
 }

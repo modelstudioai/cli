@@ -66,7 +66,9 @@ export function resolveModelBaseUrlState(
 ): { baseUrl: string; baseUrlIsDefault: boolean } {
   const configuredBaseUrl =
     sources.flags.baseUrl || sources.env.DASHSCOPE_BASE_URL || sources.file.base_url;
-  const baseUrl = normalizeModelBaseUrl(configuredBaseUrl || fallback);
+  const explicitKey = sources.flags.apiKey || sources.env.DASHSCOPE_API_KEY?.trim();
+  const provisionedOrigin = explicitKey ? undefined : sources.file._model_key_origin?.origin;
+  const baseUrl = normalizeModelBaseUrl(configuredBaseUrl || provisionedOrigin || fallback);
   return {
     baseUrl: sources.preControlPlane ? rewriteUrlForPre(baseUrl) : baseUrl,
     baseUrlIsDefault: !configuredBaseUrl,
@@ -96,8 +98,11 @@ export function resolveApiKey(s: ResolutionSources): ApiKeyCredential {
 }
 
 /** Console-domain credential from sources — access token + 连接目标(flag > file > 默认)。 */
-export function resolveConsole(s: ResolutionSources): ConsoleCredential {
-  if (s.file.aliyun_oauth?.console_enabled)
+export function resolveConsole(
+  s: ResolutionSources,
+  options?: { includeLegacyToken?: boolean },
+): ConsoleCredential {
+  if (s.file.aliyun_oauth?.console_enabled && !options?.includeLegacyToken)
     throw new CredentialError(
       "aliyun-oauth-session",
       "Console credentials are managed by the Aliyun OAuth session. / 控制台凭据由阿里云 OAuth 会话管理。",
