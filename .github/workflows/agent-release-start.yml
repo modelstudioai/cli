@@ -56,6 +56,7 @@ jobs:
       issues: read
       actions: read
     outputs:
+      mode: ${{ steps.plan.outputs.mode }}
       base: ${{ steps.plan.outputs.base }}
       branch: ${{ steps.plan.outputs.branch }}
     steps:
@@ -79,6 +80,7 @@ jobs:
     outputs:
       version: ${{ steps.validate.outputs.version }}
     env:
+      CANDIDATE_MODE: ${{ needs.plan.outputs.mode }}
       RELEASE_BASE: ${{ needs.plan.outputs.base }}
     steps:
       - uses: actions/checkout@v6
@@ -86,6 +88,8 @@ jobs:
           ref: ${{ needs.plan.outputs.base }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
       - name: 安装 Codex CLI
         run: npm install --global @openai/codex@0.162.1
       - name: 用发版 Skill 生成版本和中英文更新日志
@@ -95,6 +99,9 @@ jobs:
           RELEASE_CODEX_API_KEY: ${{ secrets.RELEASE_CODEX_API_KEY }}
           RELEASE_BODY_FILE: ${{ runner.temp }}/release-candidate/body.md
         run: node tools/release/generate-stable-candidate.mjs
+      - name: 同步正式版本的 Skill 元数据
+        if: needs.plan.outputs.mode == 'live'
+        run: node tools/sync-skill-metadata.ts
       - name: 校验并打包发版变更
         id: validate
         run: |
@@ -118,6 +125,7 @@ jobs:
     permissions:
       contents: read
     env:
+      CANDIDATE_MODE: ${{ needs.plan.outputs.mode }}
       RELEASE_BASE: ${{ needs.plan.outputs.base }}
       RELEASE_BRANCH: ${{ needs.plan.outputs.branch }}
       RELEASE_VERSION: ${{ needs.generate.outputs.version }}

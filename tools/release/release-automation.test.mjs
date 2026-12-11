@@ -938,3 +938,22 @@ test("automatic authorization binds the original live Start, independent reviewe
   state.mergeTree = editedHead;
   await expect(check()).rejects.toThrow("tree");
 });
+
+test("live generation and Gate accept precisely the repository generator's skill version changes", async () => {
+  const { SKILL_MANIFESTS, validatePaths, validateSkillVersion } =
+    await import("./release-automation.mjs");
+  const { readFileSync } = await import("node:fs");
+  const files = [
+    ...changedFiles,
+    ...SKILL_MANIFESTS.map((filename) => ({ filename, status: "modified" })),
+  ];
+  expect(() => validatePaths(files, true)).not.toThrow();
+  expect(() => validatePaths(changedFiles, true)).toThrow();
+  expect(() => validatePaths(files, false)).toThrow();
+  for (const path of SKILL_MANIFESTS) {
+    const before = readFileSync(path, "utf8");
+    const after = before.replace(/^( *version: *")[^"\n]+(" *)$/m, (_, a, b) => a + "9.0.1" + b);
+    validateSkillVersion(before, after, "9.0.1");
+    expect(() => validateSkillVersion(before, after + "unrelated edit", "9.0.1")).toThrow();
+  }
+});

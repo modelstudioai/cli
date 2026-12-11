@@ -6,6 +6,8 @@ import {
   validateChangelog,
   validateManifest,
   validatePaths,
+  SKILL_MANIFESTS,
+  validateSkillVersion,
 } from "./release-automation.mjs";
 
 const base = process.env.RELEASE_BASE;
@@ -25,7 +27,7 @@ if (patch) {
         throw new Error("Release patch must contain only text edits");
       return { filename, status: "modified" };
     });
-  validatePaths(files);
+  validatePaths(files, process.env.CANDIDATE_MODE === "live");
   process.exit(0);
 }
 const before = (path) => git(["show", base + ":" + path]);
@@ -41,11 +43,13 @@ const names = { A: "added", D: "removed", M: "modified" };
 const files = parts.flatMap((part, index) =>
   index % 2 === 0 ? [{ status: names[part], filename: parts[index + 1] }] : [],
 );
-validatePaths(files);
+validatePaths(files, process.env.CANDIDATE_MODE === "live");
 const manifests = ALL_PACKAGES.map(({ dir }) => dir + "/package.json");
 const version = JSON.parse(now(manifests[0])).version;
 const previous = JSON.parse(before(manifests[0])).version;
 compareVersions(previous, version);
+if (process.env.CANDIDATE_MODE === "live")
+  for (const file of SKILL_MANIFESTS) validateSkillVersion(before(file), now(file), version);
 for (const file of manifests)
   validateManifest(JSON.parse(before(file)), JSON.parse(now(file)), version);
 const dates = ["CHANGELOG.md", "CHANGELOG.zh.md"].map((file) =>

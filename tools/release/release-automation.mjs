@@ -114,15 +114,41 @@ function parseReleaseBranch(branch) {
     : null;
 }
 
-export function validatePaths(files) {
+export const SKILL_MANIFESTS = [
+  "skills/bailian-cli/SKILL.md",
+  "skills/bailian-finetune/SKILL.md",
+  "skills/bailian-gen/SKILL.md",
+  "skills/bailian-knowledge/SKILL.md",
+  "skills/bailian-managed-agent/SKILL.md",
+  "skills/bailian-memory/SKILL.md",
+  "skills/bailian-opd/SKILL.md",
+  "skills/bailian-protocol/SKILL.md",
+  "skills/bailian-sandbox/SKILL.md",
+  "skills/bailian-web-search/SKILL.md",
+];
+
+export function validateSkillVersion(before, after, version) {
+  const end = before.indexOf("\n---\n", 4);
+  requireThat(before.startsWith("---\n") && end > 0, "Invalid skill frontmatter");
+  const header = before.slice(0, end);
+  const field = /^( *version: *")[^"\n]+(" *)$/gm;
+  requireThat([...header.matchAll(field)].length === 1, "Expected one skill version field");
+  requireThat(
+    after ===
+      header.replace(field, (_, prefix, suffix) => prefix + version + suffix) + before.slice(end),
+    "Only the generated skill version may change",
+  );
+}
+export function validatePaths(files, live = false) {
+  const required = live ? [...REQUIRED_FILES, ...SKILL_MANIFESTS] : REQUIRED_FILES;
   const names = new Set(files.map(({ filename }) => filename));
   requireThat(
-    REQUIRED_FILES.every((name) => names.has(name)),
+    required.every((name) => names.has(name)),
     "Release must update every package version and both changelogs",
   );
   for (const { filename, status } of files) {
     requireThat(
-      REQUIRED_FILES.includes(filename) && status === "modified",
+      required.includes(filename) && status === "modified",
       "Unexpected release file: " + filename,
     );
   }
@@ -603,8 +629,8 @@ export async function runGate(api, config, proofApi) {
     return "no-release";
   }
   if (open.draft) return "draft";
-  if (config.resolveMode && (await config.resolveMode(open.number)) === "live")
-    requireThat(config.allowLive, "Automatic delivery is disabled");
+  const live = config.resolveMode && (await config.resolveMode(open.number)) === "live";
+  if (live) requireThat(config.allowLive, "Automatic delivery is disabled");
 
   const metadata = candidate(open, config);
   const main = await currentMain(api);
@@ -623,9 +649,12 @@ export async function runGate(api, config, proofApi) {
     status === "ahead" && files.length < 300,
     "Release head must descend from its recorded base",
   );
-  validatePaths(files);
+  validatePaths(files, live);
   const version = await releaseVersion(api, sha);
   compareVersions(await releaseVersion(api, main), version);
+  if (live)
+    for (const path of SKILL_MANIFESTS)
+      validateSkillVersion(await content(api, path, main), await content(api, path, sha), version);
   const expectedDate = await Promise.all(
     CHANGELOGS.map(async (name) =>
       validateChangelog(await content(api, name, main), await content(api, name, sha), version),
@@ -842,6 +871,11 @@ async function main() {
         "Release mode changed since this request was created. Start a new release.",
       );
     }
+    const mode = env.RELEASE_SUPERSEDES
+      ? await config.resolveMode(env.RELEASE_SUPERSEDES)
+      : env.AGENT_START_MODE;
+    requireThat(mode === "test" || (mode === "live" && config.allowLive), "Release mode disabled");
+    out("mode", mode);
     const plan = await prepare(api, config, {
       runId: env.GITHUB_RUN_ID,
       supersedes: env.RELEASE_SUPERSEDES,
