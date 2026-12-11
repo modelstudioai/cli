@@ -79,28 +79,6 @@ export async function promoteNpm(service, id, plan, dir, planOnly = false) {
   }
 }
 
-// The backend must enforce capabilities before accepting a release. Joint stable
-// publication uses a single committed generation for both public readers.
-export async function promoteOss(service, id, plan, dir) {
-  if (plan.mode === "stable") {
-    const bytes = readFileSync(join(dir, "native/latest.json"));
-    const expected = sha(bytes);
-    assert.equal(expected, plan.files["native/latest.json"]);
-    const observe = async () => {
-      const pair = await service.readStablePair();
-      if (pair === null) return null;
-      assert.equal(pair.latestGeneration, pair.manifestGeneration, "Split stable generation");
-      assert.equal(pair.latestVersion, pair.manifestVersion);
-      compareVersion("stable", pair.latestVersion, plan.version);
-      if (pair.latestVersion === plan.version) assert.equal(pair.latestDigest, expected);
-      return pair.latestDigest;
-    };
-    await advance(service, id, "oss/stable-pair", expected, observe, (g) =>
-      service.commitStablePair(id, g.id, bytes.toString("base64")),
-    );
-  }
-}
-
 export async function promoteGithub(
   service,
   id,
