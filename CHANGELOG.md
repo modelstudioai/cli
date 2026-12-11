@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.22.0] - 2026-12-11
+
+### Added
+
+- Manage application memory libraries and extraction rules with `bl memory library` and `bl memory rule`. Use `library get --statistics` to check usage and `bl memory entity list/get` to look up users. Deleting a rule requires both `--library-id` and `--project-id`. To delete a library, use the Bailian console.
+- Import local memories with `bl memory sync --user-id <id>` and either `--file <path>` or `--dir <path>`. Use `--dry-run` to preview the writes. By default, sync stores the text directly. Add `--extract` to extract facts from it. Each run submits the selected input again.
+
+### Changed
+
+- Knowledge Agent creation, updates and reads now use JSON booleans for the six `enable_*` switches. The CLI accepts legacy `"true"` and `"false"` strings in configuration files and normalizes them on readback. `bl knowledge service list --status` accepts `draft`, `deployed` and `edited`. To verify a deletion, replace `--status deleted` with a lookup by `--agent-id` and check for an empty result.
+
+### Fixed
+
+- `bl memory search` validates `--top-k` as an integer from 1 to 100 and accepts case-insensitive `pro` and `lite` values for `--plan-version`.
+- Pressing Ctrl+Z during hidden callback input for `bl auth login --oauth --no-browser` now cancels the login and restores the terminal on Unix-like systems.
+
 ## [2.21.0] - 2026-12-09
 
 ### Changed
