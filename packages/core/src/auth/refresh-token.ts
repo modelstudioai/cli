@@ -361,7 +361,12 @@ export async function persistConsoleAccessToken(
           access_token: token,
           _console_token_signer: consoleTokenSignerBinding(token, signer),
           ...(current.aliyun_oauth?.console_enabled
-            ? { aliyun_oauth: { ...current.aliyun_oauth, console_enabled: false } }
+            ? {
+                aliyun_oauth: { ...current.aliyun_oauth, console_enabled: false },
+                console_region: scope.region,
+                console_site: scope.site,
+                console_switch_agent: scope.switchAgent,
+              }
             : {}),
         },
         uid,

@@ -955,13 +955,24 @@ test.each([true, false])(
   },
 );
 
-test.each(["oauth-first", "static-fallback", "bound-oauth", "bound-static"] as const)(
+test.each([
+  "oauth-first",
+  "static-fallback",
+  "bound-oauth",
+  "bound-other-scope",
+  "bound-static",
+  "intl-fallback",
+] as const)(
   "Console credential selection preserves the selected Profile identity (%s)",
   async (scenario) => {
     await withIsolatedHome(async () => {
       const staticSigner = { accessKeyId: "local-ak", accessKeySecret: "local-sk" };
       const host = "https://console.example.test";
       const expiry = Date.now() + 3600_000;
+      const international = scenario === "intl-fallback";
+      const cachedOAuth = scenario === "bound-oauth" || scenario === "bound-other-scope";
+      const region = international ? "ap-southeast-1" : "cn-beijing";
+      const site = international ? "international" : "domestic";
       await makeAuthStore({ flags: {}, file: {}, env: {}, configName: "selected" }).loginAliyun(
         {
           client_id: "fixture-client",
@@ -970,7 +981,8 @@ test.each(["oauth-first", "static-fallback", "bound-oauth", "bound-static"] as c
           oauth_base_url: "https://oauth.example.test",
           modelstudio_host: "modelstudio.example.test",
           console_gateway: host,
-          console_region: "cn-beijing",
+          console_region: region,
+          console_site: site,
           console_enabled: true,
           openapi_enabled: true,
         },
@@ -978,17 +990,22 @@ test.each(["oauth-first", "static-fallback", "bound-oauth", "bound-static"] as c
           accessToken: "fixture-access",
           refreshToken: "fixture-refresh",
           accessTokenExpiresAt: expiry,
-          refreshPending: scenario === "static-fallback" || scenario === "bound-oauth",
+          refreshPending: scenario === "static-fallback" || cachedOAuth || international,
           sts: {
             accessKeyId: "fixture-sts-ak",
             accessKeySecret: "fixture-sts-secret",
             securityToken: "fixture-sts-token",
             expiresAt: expiry,
           },
-          ...(scenario === "bound-oauth"
+          ...(cachedOAuth
             ? {
                 consoleTokens: {
-                  [JSON.stringify(["cn-beijing", "domestic", null, host])]: {
+                  [JSON.stringify([
+                    region,
+                    site,
+                    scenario === "bound-other-scope" ? 77 : null,
+                    host,
+                  ])]: {
                     token: "old-token",
                     expiresAt: Date.now() - 60_000,
                   },
@@ -999,6 +1016,9 @@ test.each(["oauth-first", "static-fallback", "bound-oauth", "bound-static"] as c
       );
       const file = {
         ...readConfigFile("selected"),
+        ...(international
+          ? { console_region: "cn-beijing" as const, console_site: "domestic" as const }
+          : {}),
         access_key_id: staticSigner.accessKeyId,
         access_key_secret: staticSigner.accessKeySecret,
         ...(scenario === "bound-static"
@@ -1011,7 +1031,7 @@ test.each(["oauth-first", "static-fallback", "bound-oauth", "bound-static"] as c
       const ctx = await context(file);
       const requests = backend();
       const call = () => authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
-      if (scenario === "bound-oauth") {
+      if (cachedOAuth) {
         await expect(call()).rejects.toMatchObject({ reason: "aliyun-refresh-uncertain" });
         expect(requests.calls).toHaveLength(0);
         expect(readConfigFile("selected")).toEqual(file);
@@ -1029,9 +1049,20 @@ test.each(["oauth-first", "static-fallback", "bound-oauth", "bound-static"] as c
         expect(authorization).toContain("Credential=local-ak,");
         expect(readConfigFile("selected")).toMatchObject({
           access_token: "fresh-token",
+          console_region: region,
+          console_site: site,
           _console_token_signer: consoleTokenSignerBinding("fresh-token", staticSigner),
           aliyun_oauth: { console_enabled: false, openapi_enabled: true },
         });
+        if (international) {
+          const next = await context(readConfigFile("selected"));
+          await authStage(next, () => next.client.console("test.api", {}).then(() => {}));
+          expect(requests.generations()).toHaveLength(1);
+          expect(requests.gateways().map((call) => call.url.hostname)).toEqual([
+            "bailian-singapore-cs.alibabacloud.com",
+            "bailian-singapore-cs.alibabacloud.com",
+          ]);
+        }
       }
     });
   },

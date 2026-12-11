@@ -178,7 +178,10 @@ export class ConsoleSession {
       openApiProvider &&
       (!previous || previous.method === "aliyun-oauth" || legacyMayCoexistWithOAuth)
     ) {
-      const target = previous ?? resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
+      const target =
+        previous && (previous.method === "aliyun-oauth" || !legacyMayCoexistWithOAuth)
+          ? previous
+          : resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
       const cached = await openApiProvider
         .getConsoleCredential(target, profileRenewal ? { includeExpired: true } : undefined)
         .catch((error: unknown) => {
@@ -338,9 +341,9 @@ export class ConsoleSession {
         "changed-openapi-identity",
         "The Profile credentials changed during Console renewal. / 续期期间 Profile 凭据已变更。",
       );
-    const staticSigner = () => {
+    const staticSigner = (requireNoOAuthToken = false) => {
       try {
-        const signer = provider?.getStaticConsoleSigner?.();
+        const signer = provider?.getStaticConsoleSigner?.({ requireNoOAuthToken });
         return signer?.source === "config" && !signer.securityToken ? signer : undefined;
       } catch {
         return undefined;
@@ -372,7 +375,7 @@ export class ConsoleSession {
           !oauthUnavailable(error)
         )
           throw error;
-        credential = staticSigner();
+        credential = staticSigner(true);
         if (!credential) throw error;
       }
     }
@@ -380,21 +383,22 @@ export class ConsoleSession {
     if (previous?.method === "aliyun-oauth") assertSameConsoleIdentity(previous, credential);
     if (previous && credential.method === "aliyun-oauth" && previous.source !== "config")
       throw accountChanged();
-    const unresolvedTarget = previous
-      ? {
-          region: previous.region,
-          site: previous.site,
-          ...(previous.switchAgent !== undefined ? { switchAgent: previous.switchAgent } : {}),
-          ...(previous.gateway !== undefined ? { gateway: previous.gateway } : {}),
-          ...(previous.method === "aliyun-oauth"
-            ? {
-                method: previous.method,
-                sessionRef: previous.sessionRef,
-                configurationFingerprint: previous.configurationFingerprint,
-              }
-            : {}),
-        }
-      : resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
+    const unresolvedTarget =
+      previous && (previous.method === "aliyun-oauth" || credential.method !== "aliyun-oauth")
+        ? {
+            region: previous.region,
+            site: previous.site,
+            ...(previous.switchAgent !== undefined ? { switchAgent: previous.switchAgent } : {}),
+            ...(previous.gateway !== undefined ? { gateway: previous.gateway } : {}),
+            ...(previous.method === "aliyun-oauth"
+              ? {
+                  method: previous.method,
+                  sessionRef: previous.sessionRef,
+                  configurationFingerprint: previous.configurationFingerprint,
+                }
+              : {}),
+          }
+        : resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
     const target =
       provider?.resolveConsoleTarget(unresolvedTarget, "console", credential) ?? unresolvedTarget;
     const sameScope = sameConsoleScope(telemetryConsoleScope(file), target);
@@ -425,7 +429,9 @@ export class ConsoleSession {
       // An interactive migration can only select a reusable credential from the same Profile.
       if (!persist || configToken !== previous.token || !sameScope || this.deps.settings.dryRun)
         throw unverified();
-      const sameCaller = await verifyLegacyConsoleCaller(previous, credential, this.deps);
+      const sameCaller =
+        sameConsoleScope(previous, target) &&
+        (await verifyLegacyConsoleCaller(previous, credential, this.deps));
       if (
         !sameCaller &&
         !(await selectedProfile?.(credential.method === "aliyun-oauth" ? "oauth" : "aksk"))

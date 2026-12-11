@@ -369,10 +369,20 @@ export const authStage: Middleware = async (ctx, next) => {
     }
     if (cred && !command.prepare) maybeShowStatusBar(settings, cred.token, cred, ctx.output);
   } else if (command.auth === "console") {
-    if (settings.preControlPlane && (!settings.dryRun || command.prepare)) {
-      requirePreConsoleGateway(settings.preControlPlane, {
-        region: settings.consoleRegion,
-        site: settings.consoleSite,
+    const oauth = sources.file.aliyun_oauth;
+    const consoleSettings = oauth?.console_enabled
+      ? {
+          ...settings,
+          consoleRegion: sources.flags.consoleRegion || oauth.console_region,
+          consoleSite: sources.flags.consoleSite
+            ? settings.consoleSite
+            : (oauth.console_site ?? "domestic"),
+        }
+      : settings;
+    if (consoleSettings.preControlPlane && (!settings.dryRun || command.prepare)) {
+      requirePreConsoleGateway(consoleSettings.preControlPlane, {
+        region: consoleSettings.consoleRegion,
+        site: consoleSettings.consoleSite,
       });
     }
     const provider = createProvider(sources);
@@ -393,6 +403,7 @@ export const authStage: Middleware = async (ctx, next) => {
     }
     ctx.client = new Client({
       ...base,
+      settings: consoleSettings,
       consoleCred: cred,
       consoleAccountSources: sources,
       confirmConsoleMigration: async (method: "oauth" | "aksk") => {

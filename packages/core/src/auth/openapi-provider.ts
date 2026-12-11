@@ -308,7 +308,15 @@ export function createOpenApiCredentialProvider(
       if (purpose === "console" && boundSources.file.aliyun_oauth?.console_enabled) return;
       if (!selectedOAuth(boundSources, purpose)) staticCredential(boundSources);
     },
-    getStaticConsoleSigner: () => staticCredential(currentSources()),
+    getStaticConsoleSigner(options) {
+      const current = currentSources();
+      const profile = selectedOAuth(current, "console");
+      if (options?.requireNoOAuthToken && profile) {
+        const tokens = sessions.get(profile.session_ref)?.consoleTokens;
+        if (tokens && Object.keys(tokens).length > 0) return undefined;
+      }
+      return staticCredential(current);
+    },
     resolveConsoleTarget(target, purpose = "console", signer) {
       const profile =
         signer && signer.method !== "aliyun-oauth"

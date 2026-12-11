@@ -38,7 +38,9 @@ export interface AliyunOAuthSession extends AliyunOAuthTokens {
 
 export interface OpenApiCredentialProvider {
   getCredential(purpose?: "openapi" | "console"): Promise<OpenApiCredential>;
-  getStaticConsoleSigner?(): OpenApiCredential;
+  getStaticConsoleSigner?(options?: {
+    requireNoOAuthToken?: boolean;
+  }): OpenApiCredential | undefined;
   assertAvailable(purpose?: "openapi" | "console"): void;
   resolveHost(
     host: string,
