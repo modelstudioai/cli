@@ -15,6 +15,10 @@ import { createOutputReporter } from "../src/output/reporter.ts";
 vi.mock("../src/utils/update-checker.ts", () => ({
   checkForUpdate: vi.fn(async () => {}),
   getPendingUpdateNotification: vi.fn(() => undefined),
+  getPendingUpdatePlan: vi.fn(() => ({ action: "none" })),
+  canSilentlyInstall: vi.fn(() => false),
+  pinRecordStatus: vi.fn(() => "missing"),
+  readPinnedVersion: vi.fn(() => null),
   performAutoUpdate: vi.fn(),
   shouldAutoUpdate: vi.fn(),
 }));

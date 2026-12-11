@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { expect, test } from "vite-plus/test";
 import { runNodeMain } from "e2e/runner";
@@ -12,8 +12,9 @@ test.each(["en-US", "zh-CN"])("createCli injects per-call JSON reporter (%s)", a
   const configDir = mkdtempSync(join(tmpdir(), "bl-output-reporter-"));
   try {
     writeFileSync(join(configDir, "config.json"), JSON.stringify({ language, output: "json" }));
+    mkdirSync(join(configDir, "update-state"), { recursive: true });
     writeFileSync(
-      join(configDir, "update-state.json"),
+      join(configDir, "update-state", "output-reporter-test.json"),
       JSON.stringify({ lastChecked: Date.now(), latestVersion: "0.0.0" }),
     );
     const result = await runNodeMain(main, ["probe", "--verbose"], {

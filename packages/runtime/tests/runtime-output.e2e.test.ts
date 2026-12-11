@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { expect, test } from "vite-plus/test";
 import { runNodeMain } from "e2e/runner";
@@ -32,8 +32,9 @@ async function invoke(
         ? "{invalid"
         : JSON.stringify({ language: "en-US", output: options.output ?? "text" }),
     );
+    mkdirSync(join(configDir, "update-state"), { recursive: true });
     writeFileSync(
-      join(configDir, "update-state.json"),
+      join(configDir, "update-state", "output-reporter-test.json"),
       JSON.stringify({ lastChecked: Date.now(), latestVersion: "0.0.0" }),
     );
     const environment = {
@@ -266,8 +267,9 @@ test.each(["shared", "separate", "interrupt", "stdout-error"])(
         join(configDir, "config.json"),
         JSON.stringify({ telemetry: false, language: "en-US" }),
       );
+      mkdirSync(join(configDir, "update-state"), { recursive: true });
       writeFileSync(
-        join(configDir, "update-state.json"),
+        join(configDir, "update-state", "process-handler-test.json"),
         JSON.stringify({ lastChecked: Date.now(), latestVersion: "0.0.0" }),
       );
       const result = await runNodeMain(

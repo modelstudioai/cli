@@ -40,10 +40,12 @@ import {
 import { maybeShowStatusBar } from "./output/status-bar.ts";
 import { createTranslator } from "./i18n.ts";
 import {
+  canSilentlyInstall,
   checkForUpdate,
-  getPendingUpdateNotification,
+  getPendingUpdatePlan,
   performAutoUpdate,
-  shouldAutoUpdate,
+  pinRecordStatus,
+  readPinnedVersion,
 } from "./utils/update-checker.ts";
 import { ConfirmationRequiredError, confirmationHint } from "./confirm.ts";
 import { runPreparedCommand } from "./preparation.ts";
@@ -479,38 +481,53 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
     ctx.identity.clientName,
   ).catch(() => {});
   await next();
-  await pending;
+  try {
+    await pending;
 
-  const isUpdateCommand = ctx.path.length === 1 && ctx.path[0] === "update";
-  const newVersion = getPendingUpdateNotification();
-  if (newVersion && !isUpdateCommand) {
-    if (shouldAutoUpdate(newVersion, ctx.identity.version)) {
-      // 大版本差距且目标为稳定版,自动更新
-      await performAutoUpdate(
+    const isUpdateCommand = ctx.path.length === 1 && ctx.path[0] === "update";
+    const plan = getPendingUpdatePlan();
+    if (plan.action === "none" || isUpdateCommand) return;
+    const pinStatus = pinRecordStatus(ctx.identity.npmPackage);
+    const silentAllowed =
+      canSilentlyInstall(process.env, process.stdout.isTTY === true) &&
+      pinStatus !== "unreadable" &&
+      readPinnedVersion(ctx.identity.npmPackage) === null;
+    if (plan.action === "install" && silentAllowed) {
+      const result = await performAutoUpdate(
         ctx.identity.version,
-        newVersion,
+        plan.version,
         ctx.identity.npmPackage,
         ctx.identity.clientName,
         {
           output: ctx.output,
           binName: ctx.identity.binName,
           ...(ctx.identity.commandInvocation ? { commandPrefix: formatCommand(ctx.identity) } : {}),
+          ...(plan.reason === "unpublished" ? { allowDowngrade: true } : {}),
         },
       );
-    } else {
-      ctx.output.warning({
-        code: "UPDATE_AVAILABLE",
-        message: {
-          "en-US": `Update available: ${ctx.identity.version} → ${newVersion}. Run ${formatCommand(ctx.identity, "update")} to upgrade.`,
-          "zh-CN": `发现新版本：${ctx.identity.version} → ${newVersion}。运行 ${formatCommand(ctx.identity, "update")} 升级。`,
-        },
-        details: {
-          current_version: ctx.identity.version,
-          latest_version: newVersion,
-          upgrade_command: `${formatCommand(ctx.identity, "update")}`,
-        },
-      });
+      if (result !== "skipped") return;
     }
+    const switchCommand = formatCommand(ctx.identity, "update");
+    const unpublished = plan.reason === "unpublished";
+    ctx.output.warning({
+      code: "UPDATE_AVAILABLE",
+      message: unpublished
+        ? {
+            "en-US": `Installed ${ctx.identity.version} is no longer published. Switch to ${plan.version} with ${switchCommand}.`,
+            "zh-CN": `当前版本 ${ctx.identity.version} 已从发布源撤回。运行 ${switchCommand} 切换到 ${plan.version}。`,
+          }
+        : {
+            "en-US": `Update available: ${ctx.identity.version} → ${plan.version}. Run ${switchCommand} to upgrade.`,
+            "zh-CN": `发现新版本：${ctx.identity.version} → ${plan.version}。运行 ${switchCommand} 升级。`,
+          },
+      details: {
+        current_version: ctx.identity.version,
+        latest_version: plan.version,
+        upgrade_command: switchCommand,
+      },
+    });
+  } catch {
+    /* Update state and install failures stay inside the update. The command already finished. */
   }
 };
 
