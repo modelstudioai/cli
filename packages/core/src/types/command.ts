@@ -30,6 +30,8 @@ export interface ValueFlag {
    * survive inference: `choices: ["mp3", "wav"] as const`.
    */
   choices?: readonly string[];
+  /** Match choices without regard to case and return the declared spelling. */
+  caseInsensitiveChoices?: boolean;
 }
 export type FlagDef = SwitchFlag | ValueFlag;
 export type FlagsDef = Record<string, FlagDef>;

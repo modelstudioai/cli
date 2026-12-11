@@ -13,6 +13,12 @@ Use this index for the skill-scoped quick index and global flags.
 | -------------------------- | -------------- | ------------------------------------------------------------- | ---------------------- |
 | `bl memory add`            | API Key        | Add memory from messages or custom content (async extraction) | [memory.md](memory.md) |
 | `bl memory delete`         | API Key        | Delete a memory node                                          | [memory.md](memory.md) |
+| `bl memory entity get`     | API Key        | Get a memory entity                                           | [memory.md](memory.md) |
+| `bl memory entity list`    | API Key        | List memory entities                                          | [memory.md](memory.md) |
+| `bl memory library create` | API Key        | Create a memory library                                       | [memory.md](memory.md) |
+| `bl memory library get`    | API Key        | Get a memory library                                          | [memory.md](memory.md) |
+| `bl memory library list`   | API Key        | List memory libraries                                         | [memory.md](memory.md) |
+| `bl memory library update` | API Key        | Update a memory library                                       | [memory.md](memory.md) |
 | `bl memory list`           | API Key        | List memory nodes for a user                                  | [memory.md](memory.md) |
 | `bl memory node show`      | API Key        | Show a single memory node with full detail                    | [memory.md](memory.md) |
 | `bl memory profile create` | API Key        | Create a user profile schema for memory profiling             | [memory.md](memory.md) |
@@ -21,15 +27,21 @@ Use this index for the skill-scoped quick index and global flags.
 | `bl memory profile list`   | API Key        | List profile schemas                                          | [memory.md](memory.md) |
 | `bl memory profile show`   | API Key        | Show a profile schema definition with attribute IDs           | [memory.md](memory.md) |
 | `bl memory profile update` | API Key        | Update a profile schema, extraction scene, or billing tier    | [memory.md](memory.md) |
+| `bl memory rule create`    | API Key        | Create an extraction rule                                     | [memory.md](memory.md) |
+| `bl memory rule delete`    | API Key        | Delete an extraction rule                                     | [memory.md](memory.md) |
+| `bl memory rule get`       | API Key        | Get an extraction rule                                        | [memory.md](memory.md) |
+| `bl memory rule list`      | API Key        | List extraction rules                                         | [memory.md](memory.md) |
+| `bl memory rule update`    | API Key        | Update an extraction rule                                     | [memory.md](memory.md) |
 | `bl memory search`         | API Key        | Search memory nodes by query or messages                      | [memory.md](memory.md) |
 | `bl memory skill export`   | API Key        | Export a skill memory node                                    | [memory.md](memory.md) |
+| `bl memory sync`           | API Key        | Sync local memory files to a memory library                   | [memory.md](memory.md) |
 | `bl memory update`         | API Key        | Update a memory node content                                  | [memory.md](memory.md) |
 
 ## By group
 
-| Group    | Commands                                                                                                                                                                      | Reference              |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `memory` | `add`, `delete`, `list`, `node show`, `profile create`, `profile delete`, `profile get`, `profile list`, `profile show`, `profile update`, `search`, `skill export`, `update` | [memory.md](memory.md) |
+| Group    | Commands                                                                                                                                                                                                                                                                                                                                                    | Reference              |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `memory` | `add`, `delete`, `entity get`, `entity list`, `library create`, `library get`, `library list`, `library update`, `list`, `node show`, `profile create`, `profile delete`, `profile get`, `profile list`, `profile show`, `profile update`, `rule create`, `rule delete`, `rule get`, `rule list`, `rule update`, `search`, `skill export`, `sync`, `update` | [memory.md](memory.md) |
 
 ## Global flags
 

@@ -42,7 +42,7 @@ bl memory skill export --node-id '<skill-node-id>' --output json > meeting-summa
 
 ## 写入、检索和更新Skill节点
 
-先取得已有skill类型规则ID；CLI不提供规则创建或管理命令。内容直存时传齐skill-name、skill-description、skill-tags；标签可重复。
+用 `memory rule list --memory-type skill` 查找技能规则，或用 `memory rule create --name <name> --memory-type skill --plan-version pro --extract-scene intelligent` 创建。内容直存时传齐skill-name、skill-description、skill-tags；标签可重复。
 
 ```bash
 bl memory add --user-id demo_user --project-id '<skill-project-id>' \

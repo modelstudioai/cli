@@ -50,7 +50,13 @@ const profiles = {
   request_id: "request-list",
   ...extra,
   profile_schemas: [
-    { profile_schema_id: "schema-one", name: "Profile", plan_version: "pro", description: "About" },
+    {
+      profile_schema_id: "schema-one",
+      name: "Profile",
+      plan_version: "pro",
+      description: "About",
+      extract_scene: "intelligent",
+    },
     { profile_schema_id: "schema-two", name: "Other" },
   ],
   total: 2,
@@ -60,6 +66,7 @@ const profile = {
   ...extra,
   name: "Profile",
   description: "About",
+  extract_scene: "intelligent",
   attributes: [
     { attribute_id: "attr-one", name: "Flag", description: "Enabled", default_value: false },
     { attribute_id: "attr-two", name: "Count", default_value: 0 },
@@ -473,6 +480,64 @@ for (const empty of empties) {
     },
   );
 }
+test("schema detail supplies the attribute ID for a scoped update", async () => {
+  const show = cases.find((candidate) => candidate.command === commands.memoryProfileShow)!;
+  const update = cases.find((candidate) => candidate.command === commands.memoryProfileUpdate)!;
+  const displayed = await invoke(show, { format: "json" });
+  expect(displayed.exitCode, displayed.stderr).toBe(0);
+  const schema = JSON.parse(displayed.stdout) as {
+    attributes: { name: string; attribute_id: string }[];
+  };
+  const count = schema.attributes.find((attribute) => attribute.name === "Count")!;
+  const updated = await invoke(
+    {
+      ...update,
+      flags: {
+        ...show.flags,
+        attributesOperations: JSON.stringify([
+          { op: "update", attribute_id: count.attribute_id, description: "Number of visits" },
+        ]),
+      },
+    },
+    { format: "json" },
+  );
+  expect(updated.exitCode, updated.stderr).toBe(0);
+  expect(requests).toEqual([
+    { method: "GET", url: `https://ws-test.cn-beijing.maas.aliyuncs.com${show.path}` },
+    {
+      method: "PATCH",
+      url: `https://ws-test.cn-beijing.maas.aliyuncs.com${update.path}`,
+      body: {
+        memory_library_id: "lib-one",
+        attributes_operations: [
+          { op: "update", attribute_id: "attr-two", description: "Number of visits" },
+        ],
+      },
+    },
+  ]);
+});
+
+test("profile list returns the page beyond the fiftieth schema and retains the service total", async () => {
+  const profileSchemas = Array.from({ length: 5 }, (_, index) => ({
+    profile_schema_id: `schema-${index + 51}`,
+    name: `Profile ${index + 51}`,
+  }));
+  const scenario = {
+    ...cases.find((candidate) => candidate.command === commands.memoryProfileList)!,
+    flags: { libraryId: "lib-one", pageSize: 10, page: 6 },
+  };
+  const response = { request_id: "request-large-page", profile_schemas: profileSchemas, total: 55 };
+  const result = await invoke(scenario, { format: "json" }, response);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual(response);
+  expect(requests).toHaveLength(1);
+  expect(Object.fromEntries(new URL(requests[0]!.url).searchParams)).toEqual({
+    page_num: "6",
+    page_size: "10",
+    memory_library_id: "lib-one",
+  });
+});
+
 test("JSON does not evaluate text-only details", async () => {
   for (const index of [0, 1, 2, 3, 6, 7]) {
     const response = {

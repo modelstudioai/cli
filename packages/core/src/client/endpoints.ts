@@ -170,6 +170,24 @@ export function memoryEndpoint(workspaceId: string, path: string): string {
   return workspaceEndpoint(workspaceId, path);
 }
 
+export function memoryLibraryPath(id?: string): string {
+  const path = "/api/v2/apps/memory/libraries";
+  return id === undefined ? path : path + "/" + encodeURIComponent(id);
+}
+
+export function memoryProjectPath(id?: string): string {
+  const path = "/api/v2/apps/memory/memory_projects";
+  return id === undefined ? path : path + "/" + encodeURIComponent(id);
+}
+
+export function memoryEntitiesPath(): string {
+  return "/api/v2/apps/memory/entities";
+}
+
+export function memoryEntityPath(): string {
+  return "/api/v2/apps/memory/entity";
+}
+
 export function memoryAddAsyncPath(): string {
   return "/api/v2/apps/memory/add-async";
 }

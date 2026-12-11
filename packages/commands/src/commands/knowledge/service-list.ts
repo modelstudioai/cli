@@ -20,9 +20,10 @@ const SERVICE_LIST_FLAGS = {
   status: {
     type: "string",
     valueHint: "<status>",
+    choices: ["draft", "deployed", "edited"] as const,
     description: {
-      "en-US": "Filter by status: draft, deployed (includes edited) or deleted",
-      "zh-CN": "按状态筛选：draft、deployed（包含 edited）或 deleted",
+      "en-US": "Filter by status: draft, deployed or edited",
+      "zh-CN": "按状态筛选：draft、deployed 或 edited",
     },
   },
   name: {
@@ -48,7 +49,6 @@ const SERVICE_LIST_FLAGS = {
 } satisfies FlagsDef;
 
 const SCENES = ["chat", "search"];
-const STATUSES = ["draft", "deployed", "deleted"];
 
 export default defineCommand({
   description: {
@@ -72,9 +72,6 @@ export default defineCommand({
   exampleArgs: ["--scene chat --workspace-id ws-xxx", "--scene search --status deployed"],
   validate(flags) {
     if (!SCENES.includes(flags.scene)) return "--scene must be chat or search";
-    if (flags.status !== undefined && !STATUSES.includes(flags.status)) {
-      return "--status must be draft, deployed or deleted";
-    }
     if (flags.pageSize !== undefined && (flags.pageSize < 1 || flags.pageSize > 100)) {
       return "--page-size must be between 1 and 100";
     }

@@ -153,7 +153,12 @@ test("workflow keeps the required check, complete four-way matrix, and failure-s
   );
   expect(workflow.jobs.check.name).toBe("lint + typecheck + test");
   expect(workflow.jobs.check.if).toBe("${{ always() }}");
-  expect(workflow.jobs.check.needs).toEqual(["quality", "test"]);
+  expect(workflow.jobs.check.needs).toEqual(["quality", "test", "memory-sync"]);
+  const verifyMemorySync = workflow.jobs.check.steps.find(
+    (step) => step.name === "Verify native memory sync tests",
+  );
+  expect(verifyMemorySync.if).toBe("${{ always() && needs.memory-sync.result != 'success' }}");
+  expect(verifyMemorySync.run).toBe("exit 1");
   expect(workflow.jobs.test.strategy.matrix.shard).toEqual([1, 2, 3, 4]);
   expect(workflow.jobs.test.strategy["fail-fast"]).toBe(false);
   expect(workflow.jobs.test["continue-on-error"]).not.toBe(true);

@@ -1,4 +1,5 @@
 import { validateNonemptyFlags } from "./nonempty-flags.ts";
+import { getKnowledgeService } from "./operations/service.ts";
 import {
   defineCommand,
   ragEndpoint,
@@ -6,7 +7,6 @@ import {
   type FlagsDef,
   type RagAgentDetail,
   type LocalizedText,
-  type RagAgentGetResponse,
 } from "bailian-cli-core";
 import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
 
@@ -127,22 +127,23 @@ export default defineCommand({
     const workspaceId = resolveWorkspaceId(ctx);
     const format = settings.output;
 
-    const body = {
-      agent_id: flags.agentId,
-      ...(flags.agentVersion ? { agent_version: flags.agentVersion } : {}),
-    };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.agentGet);
-
     if (settings.dryRun) {
-      ctx.output.result({ endpoint, request: body });
+      ctx.output.result({
+        endpoint: ragEndpoint(workspaceId, RAG_PATHS.agentGet),
+        request: {
+          agent_id: flags.agentId,
+          ...(flags.agentVersion ? { agent_version: flags.agentVersion } : {}),
+        },
+      });
       return;
     }
 
-    const response = await ctx.client.requestJson<RagAgentGetResponse>({
-      path: endpoint,
-      method: "POST",
-      body,
-    });
+    const response = await getKnowledgeService(
+      ctx.client,
+      workspaceId,
+      flags.agentId,
+      flags.agentVersion,
+    );
 
     let text: string | undefined;
     if (format === "text") {

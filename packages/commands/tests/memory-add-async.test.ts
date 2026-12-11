@@ -33,11 +33,13 @@ function setup(
   });
   const receipt = { request_id: "submit1", event_id: "event1", events: [] };
   const requestJson = vi.fn().mockResolvedValueOnce(receipt);
-  const run = () =>
+  const run = (
+    input: { content: string } | { messages: string; profileSchema: string } = { content: "fact" },
+  ) =>
     memoryAdd.run({
       flags: {
         userId: "user1",
-        content: "fact",
+        ...input,
         workspaceId: "ws1",
         ...(wait === undefined ? {} : { wait }),
       },
@@ -83,6 +85,43 @@ test("default wait polls all tasks and preserves JSON results", async () => {
   });
   expect(fixture.output()).toEqual({ ...fixture.receipt, events });
 });
+
+test.each(["json", "text"] as const)(
+  "profile changes retain update and delete details in %s",
+  async (output) => {
+    const fixture = setup(undefined, { output });
+    const events = [
+      {
+        resource_type: "user_profile",
+        resource_id: "preferences",
+        status: "SUCCEEDED",
+        result: [
+          {
+            event: "UPDATE",
+            memory_type: "user_profile",
+            name: "hobby",
+            old_content: "reading",
+            content: "cycling",
+          },
+          { event: "DELETE", memory_type: "user_profile", name: "food", content: "pears" },
+        ],
+      },
+    ];
+    fixture.requestJson.mockResolvedValueOnce({ request_id: "poll", events });
+    await fixture.run({
+      messages: JSON.stringify([
+        { role: "user", content: "I switched to cycling. Forget my food preference." },
+      ]),
+      profileSchema: "preferences",
+    });
+    expect(fixture.requestJson).toHaveBeenCalledTimes(2);
+    if (output === "json") expect(fixture.output()).toEqual({ ...fixture.receipt, events });
+    else
+      expect(fixture.stdout()).toBe(
+        "[UPDATE] user_profile hobby cycling\n[DELETE] user_profile food pears\n",
+      );
+  },
+);
 
 test("partial failure emits completed data and retains server failure details", async () => {
   const fixture = setup();

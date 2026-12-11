@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vite-plus/test";
-import { isMemoryE2EReady, parseStdoutJson, runCommandE2e } from "../helpers.ts";
-import { MEMORY_ADD_ROUTES } from "../topic-routes.ts";
+import {
+  isMemoryE2EReady,
+  parseStdoutJson,
+  runCommandE2e,
+  runCommandInProcess,
+} from "../helpers.ts";
+import { MEMORY_ADD_ROUTES, MEMORY_SEARCH_ROUTES } from "../topic-routes.ts";
 import { memoryJourney } from "./live-helpers.ts";
 import { TEST_WORKSPACE_ARGS, type MemoryNodeDetailBody } from "./shared.ts";
 
@@ -30,6 +35,47 @@ test("memory multimodal dry-run preserves ordered text/images and metadata", asy
   expect(result.exitCode, result.stderr).toBe(0);
   const body = parseStdoutJson<{ request: Record<string, unknown> }>(result.stdout);
   expect(body.request).toEqual({ user_id: "multimodal-offline", ...fixture });
+});
+
+test.each([
+  {
+    command: "add",
+    routes: MEMORY_ADD_ROUTES,
+    args: ["--profile-schema", "schema-one"],
+    fields: { profile_schema: "schema-one" },
+  },
+  {
+    command: "search",
+    routes: MEMORY_SEARCH_ROUTES,
+    args: ["--memory-types", "observation"],
+    fields: { memory_types: ["observation"] },
+  },
+])("multimodal $command preserves message order and target scope", async (scenario) => {
+  const result = await runCommandInProcess(scenario.routes, [
+    "memory",
+    scenario.command,
+    "--user-id",
+    "user-one",
+    "--library-id",
+    "lib-one",
+    "--project-id",
+    "vision-rule",
+    "--messages",
+    JSON.stringify(fixture.messages),
+    ...scenario.args,
+    ...TEST_WORKSPACE_ARGS,
+    "--dry-run",
+    "--output",
+    "json",
+  ]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(parseStdoutJson<{ request: unknown }>(result.stdout).request).toEqual({
+    user_id: "user-one",
+    memory_library_id: "lib-one",
+    project_ids: ["vision-rule"],
+    messages: fixture.messages,
+    ...scenario.fields,
+  });
 });
 
 // Fixture prerequisite: the selected library's default observation rule must
