@@ -20,6 +20,7 @@ import {
 } from "bailian-cli-core";
 import { authStage, type RunContext } from "../src/middleware.ts";
 import { createOutputReporter } from "../src/output/reporter.ts";
+import { rejectedConsoleBinding } from "../../core/src/auth/exchange.ts";
 import { consoleTokenSignerBinding } from "../../core/src/config/telemetry-account.ts";
 import { createCli } from "../src/create-cli.ts";
 
@@ -40,6 +41,21 @@ const hostSigner = consoleTokenSignerBinding("old-token", {
   securityToken: "host-sts",
 });
 afterEach(() => vi.restoreAllMocks());
+
+function invalidated(file: ConfigFile): ConfigFile {
+  return {
+    ...file,
+    _rejected_console_tokens: [
+      rejectedConsoleBinding({
+        source: "config",
+        token: file.access_token!,
+        region: file.console_region ?? "cn-beijing",
+        site: file.console_site ?? "domestic",
+        switchAgent: file.console_switch_agent,
+      }),
+    ],
+  };
+}
 
 async function context(
   file: ConfigFile = {},
@@ -231,7 +247,17 @@ test("first Console exchange from Profile AK/SK saves the token and verified UID
     });
     const original = await context(file);
     const ctx = { ...original, settings: { ...original.settings, telemetry: true } };
-    await authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
+    await authStage(ctx, async () => {
+      await Promise.all([
+        ctx.client.console("test.api", {}),
+        ctx.client.console("test.anotherApi", {}),
+      ]);
+      expect(ctx.client.accountUid("console")).toBe("3456");
+    });
+    const gatewayApis = requests.gateways().map(({ url }) => url.searchParams.get("api"));
+    expect(gatewayApis).toHaveLength(3);
+    expect(gatewayApis[0]).toBe("zeldaEasy.cornerstone-portal.cs-console.loginInfo");
+    expect(gatewayApis.slice(1)).toEqual(expect.arrayContaining(["test.anotherApi", "test.api"]));
     expect(readConfigFile("selected")).toMatchObject({
       access_token: "fresh-token",
       _telemetry_account: { uid: "3456" },
@@ -242,7 +268,7 @@ test("first Console exchange from Profile AK/SK saves the token and verified UID
   });
 });
 
-test("OpenAPI records AccountId from the effective signer before the business call", async () => {
+test("OpenAPI resolves AccountId before the business call and reuses it across commands", async () => {
   await withIsolatedHome(async () => {
     const original = await context({ access_key_id: "local-ak", access_key_secret: "local-sk" });
     const ctx: RunContext = {
@@ -269,6 +295,8 @@ test("OpenAPI records AccountId from the effective signer before the business ca
       });
     };
     await authStage(ctx, call);
+    expect(ctx.client.accountUid("openapi")).toBe("5678");
+    expect(readConfigFile("selected")._telemetry_openapi?.uid).toBe("5678");
     await authStage(ctx, call);
     expect(actions).toEqual(["GetCallerIdentity", "Fixture", "Fixture"]);
   });
@@ -321,27 +349,25 @@ test("mixed OpenAPI commands derive Console credentials from their primary ident
 
 test("static Console refresh remains bound to the original directory", async () => {
   await withIsolatedHome(async () => {
-    const ctx = await context({
-      access_token: "old-token",
-      _console_token_signer: consoleTokenSignerBinding("old-token", {
-        accessKeyId: "local-ak",
-        accessKeySecret: "local-sk",
+    const ctx = await context(
+      invalidated({
+        access_token: "old-token",
+        _console_token_signer: consoleTokenSignerBinding("old-token", {
+          accessKeyId: "local-ak",
+          accessKeySecret: "local-sk",
+        }),
+        access_key_id: "local-ak",
+        access_key_secret: "local-sk",
       }),
-      access_key_id: "local-ak",
-      access_key_secret: "local-sk",
-    });
+    );
     const originalPath = getConfigPath();
     let another: ReturnType<typeof enterIsolatedHome> | undefined;
     try {
       backend({
-        gateway: async (_url, headers) => {
-          if (headers.get("authorization") === "Bearer old-token")
-            return Response.json({
-              data: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
-            });
+        generation: async () => {
           another = enterIsolatedHome();
           await writeConfigFile({ access_token: "other-directory-token" });
-          return Response.json({ data: { success: true } });
+          return Response.json({ cliAccessToken: "fresh-token" });
         },
       });
       await authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
@@ -356,15 +382,17 @@ test("static Console refresh remains bound to the original directory", async () 
 
 test("a late static Console refresh cannot restore a logged-out token", async () => {
   await withIsolatedHome(async () => {
-    const ctx = await context({
-      access_token: "old-token",
-      _console_token_signer: consoleTokenSignerBinding("old-token", {
-        accessKeyId: "local-ak",
-        accessKeySecret: "local-sk",
+    const ctx = await context(
+      invalidated({
+        access_token: "old-token",
+        _console_token_signer: consoleTokenSignerBinding("old-token", {
+          accessKeyId: "local-ak",
+          accessKeySecret: "local-sk",
+        }),
+        access_key_id: "local-ak",
+        access_key_secret: "local-sk",
       }),
-      access_key_id: "local-ak",
-      access_key_secret: "local-sk",
-    });
+    );
     let entered!: () => void;
     let release!: () => void;
     const freshEntered = new Promise<void>((resolve) => {
@@ -374,21 +402,17 @@ test("a late static Console refresh cannot restore a logged-out token", async ()
       release = resolve;
     });
     backend({
-      gateway: async (_url, headers) => {
-        if (headers.get("authorization") === "Bearer old-token")
-          return Response.json({
-            data: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
-          });
+      generation: async () => {
         entered();
         await freshRelease;
-        return Response.json({ data: { success: true } });
+        return Response.json({ cliAccessToken: "fresh-token" });
       },
     });
     const request = authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
     await freshEntered;
     await makeAuthStore(ctx.sources).logout("all");
     release();
-    await request;
+    await expect(request).rejects.toMatchObject({ reason: "changed-openapi-identity" });
     expect(readConfigFile("selected").access_token).toBeUndefined();
     expect(readConfigFile("selected").access_key_id).toBeUndefined();
   });
@@ -411,7 +435,7 @@ test.each([false, true])(
   "expired local token uses environment credentials without persisting them, rejectNew=%s",
   async (rejectNew) => {
     await withIsolatedHome(async () => {
-      const file = {
+      const file = invalidated({
         access_token: "old-token",
         _console_token_signer: consoleTokenSignerBinding("old-token", {
           accessKeyId: "bailian-ak",
@@ -421,7 +445,7 @@ test.each([false, true])(
         console_region: "ap-southeast-1",
         console_site: "international",
         console_switch_agent: 77,
-      } as const;
+      });
       const ctx = await context(file, envCredentials);
       const requests = backend({ rejectNew });
       const run = () => authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
@@ -431,7 +455,7 @@ test.each([false, true])(
       expect(requests.generations()[0]!.url.hostname).toBe(
         "modelstudio.ap-southeast-1.aliyuncs.com",
       );
-      expect(requests.gateways()).toHaveLength(2);
+      expect(requests.gateways()).toHaveLength(1);
       for (const call of requests.gateways()) {
         expect(call.url.hostname).toBe("bailian-singapore-cs.alibabacloud.com");
         expect(
@@ -446,14 +470,17 @@ test.each([false, true])(
 
 test("a rejected newly acquired token does not trigger another exchange", async () => {
   await withIsolatedHome(async () => {
-    const ctx = await context({}, hostCredentials);
+    const ctx = await context({ access_key_id: "local-ak", access_key_secret: "local-sk" });
     const requests = backend({ rejectNew: true });
     await expect(
       authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {})),
     ).rejects.toBeInstanceOf(CredentialError);
     expect(requests.generations()).toHaveLength(1);
     expect(requests.gateways()).toHaveLength(1);
-    expect(readConfigFile("selected").access_token).toBeUndefined();
+    expect(readConfigFile("selected")).toMatchObject({
+      access_token: "fresh-token",
+      _rejected_console_tokens: [expect.any(String)],
+    });
   });
 });
 
@@ -500,10 +527,10 @@ test("token generation denial passes through without a business request or confi
 
 test("expired token with partial Bailian credentials fails without falling back to host credentials", async () => {
   await withIsolatedHome(async () => {
-    const ctx = await context(
-      { access_token: "old-token" },
-      { ...hostCredentials, BAILIAN_ACCESS_KEY_ID: "partial" },
-    );
+    const ctx = await context(invalidated({ access_token: "old-token" }), {
+      ...hostCredentials,
+      BAILIAN_ACCESS_KEY_ID: "partial",
+    });
     const requests = backend();
     await expect(
       authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {})),
@@ -512,7 +539,7 @@ test("expired token with partial Bailian credentials fails without falling back 
       hint: expect.stringContaining("BAILIAN_ACCESS_KEY_SECRET"),
     });
     expect(requests.generations()).toHaveLength(0);
-    expect(requests.gateways()).toHaveLength(1);
+    expect(requests.gateways()).toHaveLength(0);
     expect(readConfigFile("selected").access_token).toBe("old-token");
   });
 });
@@ -539,7 +566,7 @@ test("static dry-run and read-only auth snapshot never exchange tokens", async (
   });
 });
 
-test("CLI output remains the business result with no extra auth diagnostics", async () => {
+test("CLI output remains the business result and emits a machine-readable credential exchange notice on stderr", async () => {
   const isolated = buildIsolatedCliEnv({
     overrides: { ...envCredentials, NO_UPDATE_NOTIFIER: "1", DO_NOT_TRACK: "1" },
   });
@@ -558,7 +585,12 @@ test("CLI output remains the business result with no extra auth diagnostics", as
     });
     expect(result.exitCode, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({ data: { success: true, value: "result" } });
-    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      warning: {
+        code: "AUTH_CREDENTIAL_EXCHANGED",
+        details: { kind: "console-token", persisted: false },
+      },
+    });
     expect(requests.generations()).toHaveLength(1);
     expect(requests.gateways()).toHaveLength(1);
   } finally {
@@ -591,13 +623,15 @@ test.each([false, true])(
       await authStage(ctx, async () => {
         await ctx.client.console("test.first", {});
         const client = clone ? ctx.client.withConsoleSwitchAgent(9) : ctx.client;
-        await client.console("test.second", {});
+        await expect(client.console("test.second", {})).rejects.toMatchObject({
+          reason: "expired-console-session",
+        });
       });
-      expect(generations).toBe(2);
-      expect(gateways).toBe(3);
+      expect(generations).toBe(1);
+      expect(gateways).toBe(2);
       expect(readConfigFile("selected")).toMatchObject({
         ...file,
-        access_token: clone ? "token-1" : "token-2",
+        access_token: "token-1",
       });
     });
   },
@@ -615,7 +649,9 @@ test.each([false, true])(
   "concurrent Console requests share one exchange, expired=%s",
   async (expired) => {
     await withIsolatedHome(async () => {
-      const file = expired ? { access_token: "old-token", _console_token_signer: hostSigner } : {};
+      const file = expired
+        ? invalidated({ access_token: "old-token", _console_token_signer: hostSigner })
+        : {};
       const ctx = await context(file, hostCredentials);
       const started = deferred<void>();
       const release = deferred<void>();
@@ -637,13 +673,13 @@ test.each([false, true])(
         await ctx.client.console("test.cached", {});
       });
       expect(requests.generations()).toHaveLength(1);
-      expect(requests.gateways()).toHaveLength(expired ? 5 : 3);
+      expect(requests.gateways()).toHaveLength(3);
       expect(readConfigFile("selected")).toEqual(file);
     });
   },
 );
 
-test("a late expired response reuses the token refreshed by another request", async () => {
+test("a late expired response does not replay or invalidate the newer token", async () => {
   await withIsolatedHome(async () => {
     const ctx = await context(
       { access_token: "old-token", _console_token_signer: hostSigner },
@@ -668,9 +704,19 @@ test("a late expired response reuses the token refreshed by another request", as
     await authStage(ctx, async () => {
       const late = ctx.client.console("test.late", {});
       await lateStarted.promise;
-      await ctx.client.console("test.fast", {});
-      releaseLate.resolve();
-      await late;
+      await expect(ctx.client.console("test.fast", {})).rejects.toMatchObject({
+        reason: "expired-console-session",
+      });
+      await expect(ctx.client.console("test.sameCommand", {})).rejects.toMatchObject({
+        reason: "expired-console-session",
+      });
+      const next = await context(readConfigFile("selected"), hostCredentials);
+      await authStage(next, async () => {
+        await next.client.console("test.next", {});
+        releaseLate.resolve();
+        await expect(late).rejects.toMatchObject({ reason: "expired-console-session" });
+        await next.client.console("test.cached", {});
+      });
     });
     expect(requests.generations()).toHaveLength(1);
     expect(requests.gateways()).toHaveLength(4);
@@ -731,9 +777,9 @@ test("failed shared exchange is released so a later call can retry", async () =>
   });
 });
 
-test("concurrent local refresh saves only after a successful business request", async () => {
+test("concurrent local refresh persists once before sending any business request", async () => {
   await withIsolatedHome(async () => {
-    const file = {
+    const file = invalidated({
       access_token: "old-token",
       _console_token_signer: consoleTokenSignerBinding("old-token", {
         accessKeyId: "local-ak",
@@ -741,15 +787,11 @@ test("concurrent local refresh saves only after a successful business request", 
       }),
       access_key_id: "local-ak",
       access_key_secret: "local-sk",
-    };
+    });
     const ctx = await context(file);
     const requests = backend({
-      gateway: async (url, headers) => {
-        expect(readConfigFile("selected").access_token).toBe("old-token");
-        if (headers.get("authorization") === "Bearer old-token")
-          return Response.json({
-            data: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
-          });
+      gateway: async (url) => {
+        expect(readConfigFile("selected").access_token).toBe("fresh-token");
         return url.searchParams.get("api") === "test.denied"
           ? Response.json({ data: { success: false, errorCode: "Original.Permission.Denied" } })
           : Response.json({ data: { success: true } });
@@ -771,9 +813,9 @@ test("concurrent local refresh saves only after a successful business request", 
   });
 });
 
-test("rejected shared token is not retried again and leaves no cached credential", async () => {
+test("rejected shared token marks each request rejected, and only a later invocation attempts preparation", async () => {
   await withIsolatedHome(async () => {
-    const file = {
+    const file = invalidated({
       access_token: "old-token",
       _console_token_signer: consoleTokenSignerBinding("old-token", {
         accessKeyId: "local-ak",
@@ -781,7 +823,7 @@ test("rejected shared token is not retried again and leaves no cached credential
       }),
       access_key_id: "local-ak",
       access_key_secret: "local-sk",
-    };
+    });
     const ctx = await context(file);
     const requests = backend({ rejectNew: true });
     await authStage(ctx, async () => {
@@ -791,12 +833,13 @@ test("rejected shared token is not retried again and leaves no cached credential
       ]);
       expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
       expect(requests.generations()).toHaveLength(1);
-      expect(requests.gateways()).toHaveLength(4);
-      await expect(ctx.client.console("test.retry", {})).rejects.toBeInstanceOf(CredentialError);
+      expect(requests.gateways()).toHaveLength(2);
     });
-    expect(requests.generations()).toHaveLength(2);
-    expect(requests.gateways()).toHaveLength(6);
-    expect(readConfigFile("selected")).toEqual(file);
+    expect(requests.generations()).toHaveLength(1);
+    expect(readConfigFile("selected")).toMatchObject({
+      access_token: "fresh-token",
+      _rejected_console_tokens: expect.arrayContaining([expect.any(String), expect.any(String)]),
+    });
   });
 });
 
@@ -824,136 +867,26 @@ test("different switch-agent Clients keep their exchanges and target scopes sepa
   });
 });
 
-test("an expired unbound browser token cannot be replayed with a different AK/SK even with telemetry off", async () => {
+test("a known Console binding rejects a different signing identity before exchange", async () => {
   await withIsolatedHome(async () => {
-    const file = {
+    const file = invalidated({
       access_token: "old-token",
-      access_key_id: "other-ak",
-      access_key_secret: "other-sk",
-    };
+      _console_token_signer: consoleTokenSignerBinding("old-token", {
+        accessKeyId: "original-ak",
+        accessKeySecret: "original-sk",
+      }),
+      access_key_id: "different-ak",
+      access_key_secret: "different-sk",
+    });
     const ctx = await context(file);
     const requests = backend();
     await expect(
       authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {})),
-    ).rejects.toMatchObject({ reason: "unverified-console-renewal" });
-    expect(requests.generations()).toHaveLength(0);
-    const gatewayBodies = requests.gateways().map((call) => call.body);
-    expect(gatewayBodies).toHaveLength(2);
-    expect(gatewayBodies[0]).toContain("test.api");
-    expect(gatewayBodies[1]).toContain("cs-console.loginInfo");
+    ).rejects.toMatchObject({ reason: "changed-openapi-identity" });
+    expect(requests.calls).toHaveLength(0);
     expect(readConfigFile("selected")).toEqual(file);
   });
 });
-
-test.each(["same", "different"] as const)(
-  "unbound Console renewal checks the actual RAM user under the same main account (%s)",
-  async (caller) => {
-    await withIsolatedHome(async () => {
-      const file = {
-        access_token: "old-token",
-        access_key_id: "local-ak",
-        access_key_secret: "local-sk",
-      };
-      const ctx = await context(file);
-      const backendCalls = backend();
-      const reply = vi.mocked(httpTransport.fetch).getMockImplementation()!;
-      vi.mocked(httpTransport.fetch).mockImplementation(async (input, init) => {
-        const url = new URL(input instanceof Request ? input.url : input);
-        if (url.hostname === "sts.cn-beijing.aliyuncs.com") {
-          const headers = new Headers(init?.headers);
-          expect(headers.get("authorization")).toContain("Credential=local-ak,");
-          expect(headers.get("x-acs-action")).toBe("GetCallerIdentity");
-          return Response.json({
-            IdentityType: "RAMUser",
-            AccountId: "700",
-            UserId: caller === "same" ? "123" : "456",
-          });
-        }
-        if (typeof init?.body === "string" && init.body.includes("cs-console.loginInfo"))
-          return Response.json({
-            data: {
-              success: true,
-              DataV2: {
-                data: {
-                  data: {
-                    loginStatus: "ALIYUN_LOGINED",
-                    aliyun: { uid: "123", parentUid: "700" },
-                  },
-                },
-              },
-            },
-          });
-        return reply(input, init);
-      });
-      const outcome = authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
-      if (caller === "different") {
-        await expect(outcome).rejects.toMatchObject({ reason: "unverified-console-renewal" });
-        expect(backendCalls.generations()).toHaveLength(0);
-        expect(readConfigFile("selected")).toEqual(file);
-      } else {
-        await outcome;
-        expect(backendCalls.generations()).toHaveLength(1);
-        expect(readConfigFile("selected")).toMatchObject({
-          access_token: "fresh-token",
-          _console_token_signer: consoleTokenSignerBinding("fresh-token", {
-            accessKeyId: "local-ak",
-            accessKeySecret: "local-sk",
-          }),
-        });
-      }
-    });
-  },
-);
-
-test.each([true, false])(
-  "unknown legacy identity requires a single approval before exchange (accepted=%s)",
-  async (accepted) => {
-    await withIsolatedHome(async () => {
-      const file = {
-        access_token: "old-token",
-        access_key_id: "local-ak",
-        access_key_secret: "local-sk",
-      };
-      const requests = backend();
-      const confirmConsoleMigration = vi.fn(async () => {
-        expect(requests.generations()).toHaveLength(0);
-        return accepted;
-      });
-      const ctx = await context(file);
-      const createClient = (token: string) =>
-        new Client({
-          identity,
-          settings: ctx.settings,
-          baseUrl: "https://dashscope.aliyuncs.com",
-          consoleCred: { token, region: "cn-beijing", site: "domestic", source: "config" },
-          confirmConsoleMigration,
-        });
-      const outcome = createClient("old-token").console("test.api", {});
-      if (!accepted) {
-        await expect(outcome).rejects.toMatchObject({ reason: "unverified-console-renewal" });
-        expect(requests.generations()).toHaveLength(0);
-        expect(readConfigFile("selected")).toEqual(file);
-      } else {
-        await outcome;
-        expect(readConfigFile("selected").access_token).toBe("fresh-token");
-        vi.mocked(httpTransport.fetch).mockRestore();
-        const secondRequests = backend({
-          generation: async () => Response.json({ cliAccessToken: "later-token" }),
-          gateway: async (_url, headers) =>
-            headers.get("authorization") === "Bearer fresh-token"
-              ? Response.json({
-                  data: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
-                })
-              : Response.json({ data: { success: true } }),
-        });
-        await createClient("fresh-token").console("test.api", {});
-        expect(secondRequests.generations()).toHaveLength(1);
-        expect(readConfigFile("selected").access_token).toBe("later-token");
-      }
-      expect(confirmConsoleMigration).toHaveBeenCalledExactlyOnceWith("aksk");
-    });
-  },
-);
 
 test.each([
   "oauth-first",
@@ -1028,7 +961,7 @@ test.each([
             }
           : {}),
       };
-      const ctx = await context(file);
+      const ctx = await context(scenario === "bound-static" ? invalidated(file) : file);
       const requests = backend();
       const call = () => authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
       if (cachedOAuth) {
@@ -1067,33 +1000,6 @@ test.each([
     });
   },
 );
-
-test("a Profile changed while the user is confirming is never used for a legacy renewal", async () => {
-  await withIsolatedHome(async () => {
-    const file = {
-      access_token: "old-token",
-      access_key_id: "local-ak",
-      access_key_secret: "local-sk",
-    };
-    const ctx = await context(file);
-    const requests = backend();
-    const client = new Client({
-      identity,
-      settings: ctx.settings,
-      baseUrl: "https://dashscope.aliyuncs.com",
-      consoleCred: { token: "old-token", region: "cn-beijing", site: "domestic", source: "config" },
-      async confirmConsoleMigration() {
-        await writeConfigFile({ ...file, access_key_id: "different-ak" }, "selected");
-        return true;
-      },
-    });
-    await expect(client.console("test.api", {})).rejects.toMatchObject({
-      reason: "changed-openapi-identity",
-    });
-    expect(requests.generations()).toHaveLength(0);
-    expect(readConfigFile("selected").access_token).toBe("old-token");
-  });
-});
 
 test.each(["console", "aksk", "oauth"] as const)(
   "%s provisions through Zelda, then real CLI invocations send the saved key to Dash",
@@ -1206,3 +1112,130 @@ test.each(["console", "aksk", "oauth"] as const)(
     }
   },
 );
+
+test("Zelda rejection is saved for the next invocation without replaying the business request", async () => {
+  await withIsolatedHome(async () => {
+    const file = {
+      access_token: "old-token",
+      access_key_id: "local-ak",
+      access_key_secret: "local-sk",
+    };
+    const requests = backend();
+    const first = await context(file);
+    await expect(
+      authStage(first, () => first.client.console("test.api", {}).then(() => {})),
+    ).rejects.toMatchObject({ reason: "expired-console-session" });
+    expect(requests.generations()).toHaveLength(0);
+    expect(requests.gateways()).toHaveLength(1);
+
+    const second = await context(readConfigFile("selected"));
+    const notice = vi.spyOn(second.output, "warning").mockImplementation(() => {});
+    await authStage(second, () => second.client.console("test.api", {}).then(() => {}));
+    expect(requests.generations()).toHaveLength(1);
+    expect(requests.gateways().map(({ headers }) => headers.get("authorization"))).toEqual([
+      "Bearer old-token",
+      "Bearer fresh-token",
+    ]);
+    expect(notice).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        code: "AUTH_CREDENTIAL_EXCHANGED",
+        details: expect.objectContaining({ kind: "console-token", profile: "selected" }),
+      }),
+    );
+  });
+});
+
+test("Console waits for the UID lookup before business and continues on a lookup timeout", async () => {
+  await withIsolatedHome(async () => {
+    const original = await context({ access_key_id: "local-ak", access_key_secret: "local-sk" });
+    const ctx = { ...original, settings: { ...original.settings, telemetry: true } };
+    const lookup = Promise.withResolvers<Response>();
+    const lookupStarted = Promise.withResolvers<void>();
+    const requests = backend({
+      gateway: async (url) => {
+        if (url.searchParams.get("api")?.endsWith(".loginInfo")) {
+          lookupStarted.resolve();
+          return lookup.promise;
+        }
+        return Response.json({ data: { success: true } });
+      },
+    });
+    const run = authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
+    try {
+      await lookupStarted.promise;
+      expect(readConfigFile("selected").access_token).toBe("fresh-token");
+      expect(requests.gateways().map(({ url }) => url.searchParams.get("api"))).toEqual([
+        "zeldaEasy.cornerstone-portal.cs-console.loginInfo",
+      ]);
+    } finally {
+      lookup.reject(new DOMException("UID lookup timed out", "TimeoutError"));
+      await run;
+    }
+    expect(ctx.client.accountUid("console")).toBeUndefined();
+    expect(requests.gateways().at(-1)?.url.searchParams.get("api")).toBe("test.api");
+
+    const next = await context(readConfigFile("selected"));
+    next.settings.telemetry = true;
+    await authStage(next, () => next.client.console("test.api", {}).then(() => {}));
+    expect(requests.gateways()).toHaveLength(3);
+  });
+});
+
+test("OpenAPI waits for an unsuccessful UID lookup and still sends the business request", async () => {
+  await withIsolatedHome(async () => {
+    const original = await context({ access_key_id: "local-ak", access_key_secret: "local-sk" });
+    const ctx: RunContext = {
+      ...original,
+      command: defineCommand({ auth: "openapi", description: "fixture", async run() {} }),
+      settings: { ...original.settings, telemetry: true },
+    };
+    const lookup = Promise.withResolvers<Response>();
+    const lookupStarted = Promise.withResolvers<void>();
+    const business = vi.fn();
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (_input, init) => {
+      const action = new Headers(init?.headers).get("x-acs-action");
+      if (action === "GetCallerIdentity") {
+        lookupStarted.resolve();
+        return lookup.promise;
+      }
+      business();
+      return Response.json({ Success: true });
+    });
+    const run = authStage(ctx, async () => {
+      await ctx.client.openApiJson({
+        host: "modelstudio.cn-beijing.aliyuncs.com",
+        path: "/fixture",
+        action: "Fixture",
+        version: "2026-02-10",
+        method: "GET",
+      });
+    });
+    try {
+      await lookupStarted.promise;
+      expect(business).not.toHaveBeenCalled();
+    } finally {
+      lookup.resolve(Response.json({ Success: false, Code: "Denied" }));
+      await run;
+    }
+    expect(business).toHaveBeenCalledOnce();
+    expect(ctx.client.accountUid("openapi")).toBeUndefined();
+  });
+});
+
+test("a Retry-After longer than the command timeout returns the remaining rate limit without a second request", async () => {
+  await withIsolatedHome(async () => {
+    const ctx = await context({ access_key_id: "local-ak", access_key_secret: "local-sk" });
+    const requests = backend({
+      generation: async () =>
+        new Response("limited", { status: 429, headers: { "Retry-After": "3600" } }),
+    });
+    const invoke = () => authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
+    await expect(invoke()).rejects.toMatchObject({
+      api: { httpStatus: 429, retryAfterMs: 3_600_000 },
+      hint: expect.stringMatching(/rate limited.*3600s/u),
+    });
+    await expect(invoke()).rejects.toThrow(/rate limited.*Retry in/u);
+    expect(requests.generations()).toHaveLength(1);
+    expect(requests.gateways()).toHaveLength(0);
+  });
+});

@@ -564,7 +564,7 @@ test("a command with its own endpoint cannot implicitly provision a model key", 
   expect(create).not.toHaveBeenCalled();
 });
 
-test("an uncertain Zelda key creation is not repeated on the next invocation", async () => {
+test("Zelda key creation retries one transient failure and shares its cooldown with later invocations", async () => {
   useTempConfigDir();
   await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
   const create = vi
@@ -576,8 +576,8 @@ test("an uncertain Zelda key creation is not repeated on the next invocation", a
     return runAuth(ctx);
   };
   await expect(invoke()).rejects.toThrow("connection lost");
-  await expect(invoke()).rejects.toThrow("API key creation has an unknown result");
-  expect(create).toHaveBeenCalledTimes(1);
+  await expect(invoke()).rejects.toThrow(/cooldown|retry in/i);
+  expect(create).toHaveBeenCalledTimes(2);
   expect(readConfigFile("company-plan").api_key).toBeUndefined();
 });
 
@@ -592,7 +592,7 @@ test("an explicit workspace does not create a key in the default Console workspa
   expect(create).not.toHaveBeenCalled();
 });
 
-test("an explicit Zelda rejection permits a later retry", async () => {
+test("Zelda rate limiting retries within the same invocation and saves the ordinary key", async () => {
   useTempConfigDir();
   await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
   const create = vi
@@ -616,8 +616,54 @@ test("an explicit Zelda rejection permits a later retry", async () => {
     ctx.provisionModelKey = true;
     return runAuth(ctx);
   };
-  await expect(invoke()).rejects.toThrow("HTTP 429");
   await invoke();
   expect(create).toHaveBeenCalledTimes(2);
   expect(readConfigFile("company-plan").api_key).toBe("sk-fixture-retry");
+});
+
+test("a rejected Console Token stops key creation, and the next invocation saves the key under the renewed token", async () => {
+  useTempConfigDir();
+  await writeConfigFile(
+    {
+      access_token: "old-console-token",
+      access_key_id: "fixture-ak",
+      access_key_secret: "fixture-sk",
+    },
+    "company-plan",
+  );
+  const calls: string[] = [];
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+    const request = new URL(input instanceof Request ? input.url : input);
+    if (request.pathname.endsWith("/generateAccessToken")) {
+      calls.push("exchange");
+      return Response.json({ cliAccessToken: "fresh-console-token" });
+    }
+    expect(request.searchParams.get("api")).toContain("createApiKey4AgentV4");
+    const authorization = new Headers(init?.headers).get("authorization");
+    calls.push(authorization ?? "");
+    if (authorization === "Bearer old-console-token")
+      return Response.json({
+        data: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
+      });
+    expect(readConfigFile("company-plan").access_token).toBe("fresh-console-token");
+    return Response.json({
+      data: {
+        success: true,
+        DataV2: { data: { success: true, data: { key: "sk-fixture-renewed" } } },
+      },
+    });
+  });
+  const invoke = () => {
+    const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+    ctx.provisionModelKey = true;
+    return runAuth(ctx);
+  };
+  await expect(invoke()).rejects.toMatchObject({ reason: "expired-console-session" });
+  expect(calls).toEqual(["Bearer old-console-token"]);
+  await invoke();
+  expect(calls).toEqual(["Bearer old-console-token", "exchange", "Bearer fresh-console-token"]);
+  expect(readConfigFile("company-plan")).toMatchObject({
+    access_token: "fresh-console-token",
+    api_key: "sk-fixture-renewed",
+  });
 });

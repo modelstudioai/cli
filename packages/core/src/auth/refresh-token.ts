@@ -138,28 +138,6 @@ export async function identifyConsoleAccount(
   }).catch(() => undefined);
 }
 
-/** Only compare identities that both services can identify at the user level. */
-export async function verifyLegacyConsoleCaller(
-  previous: ConsoleGatewayTarget,
-  signer: OpenApiCredential,
-  deps: { identity: Identity; settings: Settings; baseUrl: string },
-): Promise<boolean> {
-  if (deps.settings.preControlPlane || previous.switchAgent !== undefined) return false;
-  const settings = { ...deps.settings, timeout: Math.min(deps.settings.timeout, 1) };
-  const caller = await readConsoleCaller(previous, settings).catch(() => undefined);
-  if (!caller) return false;
-  const signedCaller = await getOpenApiCallerIdentity(deps, signer, previous.site).catch(
-    () => undefined,
-  );
-  return Boolean(
-    signedCaller &&
-    ((signedCaller.IdentityType === "Account" && caller.userId === caller.accountId) ||
-      (signedCaller.IdentityType === "RAMUser" && caller.userId !== caller.accountId)) &&
-    normalizeAccountUid(signedCaller.UserId) === caller.userId &&
-    normalizeAccountUid(signedCaller.AccountId) === caller.accountId,
-  );
-}
-
 export function getOpenApiCallerIdentity(
   deps: { identity: Identity; settings: Settings; baseUrl: string },
   signer: OpenApiCredential,
@@ -324,8 +302,8 @@ export async function persistConsoleAccessToken(
     uid?: string;
     allowStaticConsole?: boolean;
   },
-): Promise<void> {
-  await mutateConfigFile(
+): Promise<boolean> {
+  return mutateConfigFile(
     (current) => {
       if (
         expected &&

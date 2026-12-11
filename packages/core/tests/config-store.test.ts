@@ -392,99 +392,113 @@ test.each([
   ["success", 987],
   ["NotLogined", 987],
   ["network", 987],
-] as const)("Console 刷新后重试 %s (临时 agent %s)：成功才落盘", async (outcome, switchAgent) => {
-  await withIsolatedHome(async () => {
-    await writeConfigFile({ access_token: "default-token" });
-    await writeConfigFile(
-      {
-        access_token: "old-token",
-        _console_token_signer: consoleTokenSignerBinding("old-token", {
-          accessKeyId: "mock-ak",
-          accessKeySecret: "mock-secret",
-        }),
-        access_key_id: "mock-ak",
-        access_key_secret: "mock-secret",
-        console_region: "ap-southeast-1",
-        console_site: "international",
-        console_switch_agent: 123,
-      },
-      "token-plan",
-    );
-    const settings = buildSettings({ flags: {}, file: {}, env: {}, configName: "token-plan" });
-    const originalClient = new Client({
-      identity: tokenTestIdentity,
-      settings,
-      baseUrl: "https://proxy.example.com",
-      consoleCred: {
-        token: "old-token",
-        region: "ap-southeast-1",
-        site: "international",
-        switchAgent: 123,
-        source: "config",
-      },
-    });
-    const client =
-      switchAgent === undefined
-        ? originalClient
-        : originalClient.withConsoleSwitchAgent(switchAgent);
-    const originalFetch = httpTransport.fetch;
-    const authorizations: string[] = [];
-    let generations = 0;
-    httpTransport.fetch = async (input, init) => {
-      const endpoint = new URL(input instanceof Request ? input.url : input);
-      if (endpoint.pathname === "/modelstudio/cli/generateAccessToken") {
-        generations++;
-        expect(endpoint.hostname).toBe("modelstudio.ap-southeast-1.aliyuncs.com");
-        return new Response(JSON.stringify({ cliAccessToken: "new-token" }));
-      }
-      expect(endpoint.hostname).toBe("bailian-singapore-cs.alibabacloud.com");
-      const authorization = new Headers(init?.headers).get("authorization")!;
-      authorizations.push(authorization);
-      const payload = JSON.parse(new URLSearchParams(init?.body as string).get("params")!);
-      expect(payload.Data.cornerstoneParam.switchAgent).toBe(switchAgent ?? 123);
-      if (authorizations.length <= 2) {
-        expect(readConfigFile("token-plan").access_token).toBe("old-token");
-      }
-      if (authorization === "Bearer old-token" || outcome === "NotLogined") {
-        return new Response(
-          JSON.stringify({
-            data: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
+] as const)(
+  "Console 下次请求前续期 %s（临时 agent %s）：只保存原作用域的 Token",
+  async (outcome, switchAgent) => {
+    await withIsolatedHome(async () => {
+      await writeConfigFile({ access_token: "default-token" });
+      await writeConfigFile(
+        {
+          access_token: "old-token",
+          _console_token_signer: consoleTokenSignerBinding("old-token", {
+            accessKeyId: "mock-ak",
+            accessKeySecret: "mock-secret",
           }),
-        );
-      }
-      if (outcome === "network") throw new TypeError("fetch failed");
-      return new Response(JSON.stringify({ data: { success: true, value: "ok" } }));
-    };
-    try {
-      if (outcome === "success") {
-        await expect(client.console("test.api", {})).resolves.toMatchObject({
-          data: { value: "ok" },
+          access_key_id: "mock-ak",
+          access_key_secret: "mock-secret",
+          console_region: "ap-southeast-1",
+          console_site: "international",
+          console_switch_agent: 123,
+        },
+        "token-plan",
+      );
+      const settings = buildSettings({ flags: {}, file: {}, env: {}, configName: "token-plan" });
+      const createClient = () =>
+        new Client({
+          identity: tokenTestIdentity,
+          settings,
+          baseUrl: "https://proxy.example.com",
+          consoleCred: {
+            token: "old-token",
+            region: "ap-southeast-1",
+            site: "international",
+            switchAgent: 123,
+            source: "config",
+          },
         });
+      const forAgent = () => {
+        const client = createClient();
+        return switchAgent === undefined ? client : client.withConsoleSwitchAgent(switchAgent);
+      };
+      const originalFetch = httpTransport.fetch;
+      const authorizations: string[] = [];
+      let generations = 0;
+      httpTransport.fetch = async (input, init) => {
+        const endpoint = new URL(input instanceof Request ? input.url : input);
+        if (endpoint.pathname === "/modelstudio/cli/generateAccessToken") {
+          generations++;
+          expect(endpoint.hostname).toBe("modelstudio.ap-southeast-1.aliyuncs.com");
+          return new Response(JSON.stringify({ cliAccessToken: "new-token" }));
+        }
+        expect(endpoint.hostname).toBe("bailian-singapore-cs.alibabacloud.com");
+        const authorization = new Headers(init?.headers).get("authorization")!;
+        authorizations.push(authorization);
+        const payload = JSON.parse(new URLSearchParams(init?.body as string).get("params")!);
+        expect(payload.Data.cornerstoneParam.switchAgent).toBe(switchAgent ?? 123);
         expect(readConfigFile("token-plan").access_token).toBe(
-          switchAgent === undefined ? "new-token" : "old-token",
+          authorization === "Bearer new-token" && switchAgent === undefined
+            ? "new-token"
+            : "old-token",
         );
-        await client.console("test.api", {});
-        expect(authorizations).toEqual([
-          "Bearer old-token",
-          "Bearer new-token",
-          "Bearer new-token",
-        ]);
-      } else {
-        await expect(client.console("test.api", {})).rejects.toThrow(
-          outcome === "network" ? "fetch failed" : "not logged in",
-        );
-        expect(readConfigFile("token-plan").access_token).toBe("old-token");
-        expect(authorizations).toEqual(["Bearer old-token", "Bearer new-token"]);
+        if (authorization === "Bearer old-token" || outcome === "NotLogined") {
+          return new Response(
+            JSON.stringify({
+              data: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
+            }),
+          );
+        }
+        if (outcome === "network") throw new TypeError("fetch failed");
+        return new Response(JSON.stringify({ data: { success: true, value: "ok" } }));
+      };
+      try {
+        await expect(forAgent().console("test.api", {})).rejects.toMatchObject({
+          reason: "expired-console-session",
+        });
+        expect(generations).toBe(0);
+        expect(authorizations).toEqual(["Bearer old-token"]);
+        const client = forAgent();
+        if (outcome === "success") {
+          await expect(client.console("test.api", {})).resolves.toMatchObject({
+            data: { value: "ok" },
+          });
+          expect(readConfigFile("token-plan").access_token).toBe(
+            switchAgent === undefined ? "new-token" : "old-token",
+          );
+          await client.console("test.api", {});
+          expect(authorizations).toEqual([
+            "Bearer old-token",
+            "Bearer new-token",
+            "Bearer new-token",
+          ]);
+        } else {
+          await expect(client.console("test.api", {})).rejects.toThrow(
+            outcome === "network" ? "fetch failed" : "not logged in",
+          );
+          expect(readConfigFile("token-plan").access_token).toBe(
+            switchAgent === undefined ? "new-token" : "old-token",
+          );
+          expect(authorizations).toEqual(["Bearer old-token", "Bearer new-token"]);
+        }
+        expect(generations).toBe(1);
+        expect(readConfigFile("token-plan").console_switch_agent).toBe(123);
+        expect(settings.consoleSwitchAgent).toBeUndefined();
+        expect(readConfigFile().access_token).toBe("default-token");
+      } finally {
+        httpTransport.fetch = originalFetch;
       }
-      expect(generations).toBe(1);
-      expect(readConfigFile("token-plan").console_switch_agent).toBe(123);
-      expect(settings.consoleSwitchAgent).toBeUndefined();
-      expect(readConfigFile().access_token).toBe("default-token");
-    } finally {
-      httpTransport.fetch = originalFetch;
-    }
-  });
-});
+    });
+  },
+);
 
 test("ConfigStore:命名 config 与默认配置隔离且写入保留其它 block", async () => {
   await inTempConfigDir(async () => {

@@ -1,3 +1,4 @@
+import { reportAuthExchange, retryAuthExchange, type AuthExchangeReporter } from "./exchange.ts";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { readConfigFile, mutateConfigFile, type ResolutionSources } from "../config/loader.ts";
@@ -230,7 +231,7 @@ export function bindOpenApiConsoleCredentials(
 
 export function createOpenApiCredentialProvider(
   sources: ResolutionSources,
-  deps: AliyunOAuthDeps,
+  deps: AliyunOAuthDeps & { onAuthExchange?: AuthExchangeReporter; dryRun?: boolean },
   options: { store?: OAuthSecretStore; directory?: string } = {},
 ): OpenApiCredentialProvider {
   const boundSources: ResolutionSources = {
@@ -405,7 +406,17 @@ export function createOpenApiCredentialProvider(
             }
             session = {
               ...session,
-              sts: await exchangeAliyunSts(profile, session.accessToken, deps),
+              sts: await retryAuthExchange(
+                {
+                  path: configurationPath,
+                  configName: boundSources.configName,
+                  kind: "oauth-sts",
+                  scope: [profile.session_ref, oauthConfigurationFingerprint(profile)],
+                  timeout: deps.timeout,
+                  dryRun: deps.dryRun,
+                },
+                () => exchangeAliyunSts(profile, session.accessToken, deps),
+              ),
             };
             await save(profile, session);
             await mutateConfigFile(
@@ -428,6 +439,12 @@ export function createOpenApiCredentialProvider(
               sources.configName,
               { path: configurationPath },
             );
+            if (!deps.dryRun)
+              reportAuthExchange(deps.onAuthExchange, {
+                kind: "oauth-sts",
+                profile: boundSources.configName ?? "default",
+                persisted: true,
+              });
           }
           assertReference(profile, purpose);
           return credentialFrom(profile, session);

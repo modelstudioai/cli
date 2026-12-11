@@ -1,3 +1,4 @@
+import { authRetryAfter } from "../auth/exchange.ts";
 import { CredentialError } from "../errors/credential.ts";
 import { normalizeOAuthUrl } from "../auth/aliyun-config.ts";
 import { debugRequest, debugResponse } from "../client/diagnostics.ts";
@@ -221,7 +222,7 @@ async function interpretGatewayResponse(
       `Console CLI gateway failed: HTTP ${res.status} ${res.statusText}`,
       ExitCode.GENERAL,
       t.slice(0, 500),
-      { api: { httpStatus: res.status } },
+      { api: { httpStatus: res.status, retryAfterMs: authRetryAfter(res.headers) } },
     );
   }
 
@@ -259,7 +260,12 @@ async function interpretGatewayResponse(
       ExitCode.GENERAL,
       undefined,
       {
-        api: { httpStatus: res.status, apiCode: errorCode, requestId },
+        api: {
+          httpStatus: res.status,
+          apiCode: errorCode,
+          requestId,
+          retryAfterMs: authRetryAfter(res.headers),
+        },
         rawResponse,
       },
     );

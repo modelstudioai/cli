@@ -756,40 +756,63 @@ describe("OAuth STS lifecycle, durable rotation and single-flight", () => {
     expect(instance.store.write).toHaveBeenCalledTimes(3);
   });
 
-  test("rotated RT survives a dependent STS business failure and provider recreation never replays old RT", async () => {
-    const instance = await setup({ oauthSession: session({ accessTokenExpiresAt: NOW }) });
-    transport.mockImplementation(async (endpoint) => {
-      if (endpointUrl(endpoint).endsWith("/v1/token")) return tokenResponse();
-      expect(instance.saved().refreshToken).toBe(ROTATED_REFRESH);
-      return json(
-        {
-          error: "fixture_business_error",
-          error_description: "STS unavailable verbatim",
+  test.each([429, 503])(
+    "rotated RT survives an STS failure with HTTP %d and is never replayed",
+    async (status) => {
+      const instance = await setup({ oauthSession: session({ accessTokenExpiresAt: NOW }) });
+      transport.mockImplementation(async (endpoint) => {
+        if (endpointUrl(endpoint).endsWith("/v1/token")) return tokenResponse();
+        expect(instance.saved().refreshToken).toBe(ROTATED_REFRESH);
+        return json(
+          {
+            error: "fixture_business_error",
+            error_description: "STS unavailable verbatim",
+            requestId: "fixture-sts-request",
+          },
+          status,
+        );
+      });
+      await expect(instance.provider.getCredential()).rejects.toMatchObject({
+        message: "STS unavailable verbatim",
+        api: {
+          httpStatus: status,
+          apiCode: "fixture_business_error",
           requestId: "fixture-sts-request",
         },
-        503,
+      });
+      expect(instance.saved()).toMatchObject({
+        refreshToken: ROTATED_REFRESH,
+        refreshPending: false,
+      });
+      const recreated = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+      });
+      expect(
+        transport.mock.calls.map(([endpoint]) => new URL(endpointUrl(endpoint)).pathname),
+      ).toEqual(["/v1/token", "/v1/exchange", ...(status === 429 ? ["/v1/exchange"] : [])]);
+      transport.mockClear().mockResolvedValue(stsResponse());
+      if (status === 429) {
+        await expect(recreated.getCredential()).rejects.toThrow("Retry in");
+        expect(transport).not.toHaveBeenCalled();
+
+        const now = Date.now();
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now + 5 * 60 * 1000);
+        try {
+          await recreated.getCredential();
+        } finally {
+          clock.mockRestore();
+        }
+      } else {
+        await recreated.getCredential();
+      }
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(endpointUrl(transport.mock.calls[0]![0])).toMatch(/\/v1\/exchange$/);
+      expect(new Headers(transport.mock.calls[0]![1]?.headers).get("authorization")).toBe(
+        `Bearer ${ROTATED_ACCESS}`,
       );
-    });
-    await expect(instance.provider.getCredential()).rejects.toMatchObject({
-      message: "STS unavailable verbatim",
-      api: { httpStatus: 503, apiCode: "fixture_business_error", requestId: "fixture-sts-request" },
-    });
-    expect(instance.saved()).toMatchObject({
-      refreshToken: ROTATED_REFRESH,
-      refreshPending: false,
-    });
-    const recreated = createOpenApiCredentialProvider(instance.sources, deps, {
-      store: instance.store,
-      directory: isolation.configDir,
-    });
-    transport.mockClear().mockResolvedValue(stsResponse());
-    await recreated.getCredential();
-    expect(transport).toHaveBeenCalledTimes(1);
-    expect(endpointUrl(transport.mock.calls[0]![0])).toMatch(/\/v1\/exchange$/);
-    expect(new Headers(transport.mock.calls[0]![1]?.headers).get("authorization")).toBe(
-      `Bearer ${ROTATED_ACCESS}`,
-    );
-  });
+    },
+  );
 
   test("refresh failure leaves a durable pending marker; same and new providers refuse RT replay", async () => {
     const instance = await setup({ oauthSession: session({ accessTokenExpiresAt: NOW }) });
@@ -1188,14 +1211,15 @@ describe("Console retry identity pinning", () => {
         consoleTokens: { [key]: { token: "fixture-console-token" } },
       }),
     });
-    const client = new Client({
-      identity: deps.identity,
-      settings: buildSettings(instance.sources),
-      baseUrl: "https://dashscope.aliyuncs.com",
-      openApiProvider: instance.provider,
-      resolveConsoleOpenApiCredential: () => instance.provider.getCredential("console"),
-    });
-    return { ...instance, client, key };
+    const createClient = () =>
+      new Client({
+        identity: deps.identity,
+        settings: buildSettings(instance.sources),
+        baseUrl: "https://dashscope.aliyuncs.com",
+        openApiProvider: instance.provider,
+        resolveConsoleOpenApiCredential: () => instance.provider.getCredential("console"),
+      });
+    return { ...instance, client: createClient(), createClient, key };
   }
 
   test.each(["new OAuth session", "static credentials"] as const)(
@@ -1226,7 +1250,7 @@ describe("Console retry identity pinning", () => {
     },
   );
 
-  test("checks the fingerprint again before replay when OAuth endpoints change during issuance", async () => {
+  test("checks the fingerprint before the next business call when OAuth endpoints change during issuance", async () => {
     const instance = await setupConsoleRetry();
     transport.mockResolvedValueOnce(expired()).mockImplementationOnce(async () => {
       await writeConfigFile({
@@ -1235,6 +1259,9 @@ describe("Console retry identity pinning", () => {
       return json({ cliAccessToken: "fixture-unused-token" });
     });
     await expect(instance.client.console("fixture.readOnly", {})).rejects.toBeInstanceOf(
+      CredentialError,
+    );
+    await expect(instance.createClient().console("fixture.nextRead", {})).rejects.toBeInstanceOf(
       CredentialError,
     );
     expect(transport).toHaveBeenCalledTimes(2);
@@ -1257,7 +1284,7 @@ describe("Console retry identity pinning", () => {
       )
       .mockResolvedValueOnce(json(success));
     const pending = expect(instance.client.console("fixture.firstRead", {})).rejects.toMatchObject({
-      reason: "changed-openapi-identity",
+      reason: "expired-console-session",
     });
     await firstStarted.promise;
     try {
@@ -1268,21 +1295,30 @@ describe("Console retry identity pinning", () => {
           consoleTokens: { [instance.key]: { token: "fixture-replacement-console" } },
         }),
       );
-      await expect(instance.client.console("fixture.nextRead", {})).resolves.toEqual(success);
+      await expect(instance.client.console("fixture.nextRead", {})).rejects.toMatchObject({
+        reason: "changed-openapi-identity",
+      });
     } finally {
       firstResponse.resolve(expired());
       await pending;
     }
-    expect(transport).toHaveBeenCalledTimes(3);
+    expect(transport).toHaveBeenCalledTimes(2);
   });
 
-  test("exchanges once and replays normally within the same OAuth session", async () => {
+  test("the next call exchanges before sending under the same OAuth session", async () => {
     const instance = await setupConsoleRetry();
     transport
       .mockResolvedValueOnce(expired())
       .mockResolvedValueOnce(json({ cliAccessToken: "fixture-refreshed-console" }))
       .mockResolvedValueOnce(json(success));
-    await expect(instance.client.console("fixture.readOnly", {})).resolves.toEqual(success);
+    await expect(instance.client.console("fixture.readOnly", {})).rejects.toMatchObject({
+      reason: "expired-console-session",
+    });
+    await expect(instance.client.console("fixture.sameCommand", {})).rejects.toMatchObject({
+      reason: "expired-console-session",
+    });
+    expect(transport).toHaveBeenCalledTimes(1);
+    await expect(instance.createClient().console("fixture.readOnly", {})).resolves.toEqual(success);
     expect(transport).toHaveBeenCalledTimes(3);
     expect(transport.mock.calls[2]?.[0]).toBe(transport.mock.calls[0]?.[0]);
     expect(instance.saved().consoleTokens?.[instance.key]?.token).toBe("fixture-refreshed-console");

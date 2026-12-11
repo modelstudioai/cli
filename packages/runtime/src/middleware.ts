@@ -1,7 +1,7 @@
-import { createInterface } from "node:readline/promises";
 import { consoleRecoveryHint, aliyunRecoveryHint } from "./error-handler.ts";
 import type {
   AnyCommand,
+  AuthExchangeReporter,
   CommandOutput,
   ApiKeyCredential,
   AuthStore,
@@ -202,6 +202,33 @@ export function compose(stack: Middleware[]): (ctx: RunContext) => Promise<void>
 export const authStage: Middleware = async (ctx, next) => {
   const { command, settings, sources } = ctx;
   const debug = (diagnostic: Parameters<CommandOutput["debug"]>[0]) => ctx.output.debug(diagnostic);
+  const onAuthExchange: AuthExchangeReporter = ({ kind, profile, persisted }) => {
+    const labels = {
+      "oauth-sts": ["OAuth STS credentials", "OAuth STS 凭证"],
+      "console-token": ["Console Token", "控制台 Token"],
+      "model-api-key": ["model API Key", "模型 API Key"],
+    } as const;
+    const [english, chinese] = labels[kind];
+    ctx.output.warning({
+      code: "AUTH_CREDENTIAL_EXCHANGED",
+      message: persisted
+        ? {
+            "en-US": `Automatically obtained ${english} and saved it to Profile "${profile}".`,
+            "zh-CN": `已自动获取${chinese}并保存到 Profile「${profile}」。`,
+          }
+        : {
+            "en-US": `Automatically obtained temporary ${english} for this command.`,
+            "zh-CN": `已为本次命令自动获取临时${chinese}。`,
+          },
+      details: { kind, profile, persisted },
+    });
+  };
+  const consoleRetryHint = () =>
+    ctx.localize({
+      "en-US":
+        "Run the command again to try renewing the Console session before sending the request.",
+      "zh-CN": "请重新执行命令，下次请求前将尝试续期控制台会话。",
+    });
   const controlRecoveryConfigName = (controlSources: ResolutionSources) =>
     controlSources === sources
       ? settings.recoveryConfigName
@@ -211,6 +238,8 @@ export const authStage: Middleware = async (ctx, next) => {
       identity: ctx.identity,
       timeout: settings.timeout,
       debug,
+      onAuthExchange,
+      dryRun: settings.dryRun,
       recoveryHint: ctx.hasCommand?.("auth")
         ? aliyunRecoveryHint(
             formatCommand(ctx.identity),
@@ -234,6 +263,8 @@ export const authStage: Middleware = async (ctx, next) => {
     identity: ctx.identity,
     settings,
     requestSignals: createRequestSignals(),
+    onAuthExchange,
+    consoleRetryHint,
     consoleRecoveryHint:
       settings.preControlPlane && command.auth === "apiKey"
         ? undefined
@@ -279,6 +310,9 @@ export const authStage: Middleware = async (ctx, next) => {
         const provisioned = await ensureModelApiKey(apiSources, {
           identity: ctx.identity,
           settings,
+          onAuthExchange,
+          consoleRecoveryHint: controlRecoveryHint(apiSources),
+          consoleRetryHint,
         });
         if (provisioned) {
           apiSources = { ...apiSources, file: provisioned };
@@ -313,39 +347,30 @@ export const authStage: Middleware = async (ctx, next) => {
         }
         let consoleCred: ConsoleCredential | undefined;
         try {
-          consoleCred = resolveConsole(controlSources);
+          consoleCred = resolveConsole(controlSources, { includeLegacyToken: true });
         } catch {
           /* An OAuth profile or static AK/SK may still supply a Console session. */
         }
-        const provider =
-          settings.preControlPlane ||
-          (!consoleCred && controlSources.file.aliyun_oauth?.console_enabled)
-            ? createProvider(controlSources)
-            : undefined;
-        if (!consoleCred) provider?.assertAvailable("console");
-        if (consoleCred || provider) {
-          ctx.client = new Client({
-            ...apiClientDeps,
-            settings:
-              controlSources === sources
-                ? settings
-                : {
-                    ...settings,
-                    // Console refresh must persist only to the selected pre-release Profile.
-                    configPath: controlSources.configPath,
-                    configName: controlSources.configName,
-                    recoveryConfigName: controlRecoveryConfigName(controlSources),
-                  },
-            consoleRecoveryHint: controlRecoveryHint(controlSources),
-            consoleCred,
-            ...(provider
-              ? {
-                  openApiProvider: provider,
-                  resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
-                }
-              : {}),
-          });
-        }
+        const provider = createProvider(controlSources);
+        if (!consoleCred) provider.assertAvailable("console");
+        ctx.client = new Client({
+          ...apiClientDeps,
+          settings:
+            controlSources === sources
+              ? settings
+              : {
+                  ...settings,
+                  // Console refresh must persist only to the selected pre-release Profile.
+                  configPath: controlSources.configPath,
+                  configName: controlSources.configName,
+                  recoveryConfigName: controlRecoveryConfigName(controlSources),
+                },
+          consoleRecoveryHint: controlRecoveryHint(controlSources),
+          consoleCred,
+          openApiProvider: provider,
+          consoleAccountSources: controlSources,
+          resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
+        });
       } catch {
         if (settings.preControlPlane) {
           ctx.output.warning({
@@ -397,37 +422,6 @@ export const authStage: Middleware = async (ctx, next) => {
       settings: consoleSettings,
       consoleCred: cred,
       consoleAccountSources: sources,
-      confirmConsoleMigration: async (method: "oauth" | "aksk") => {
-        if (
-          settings.quiet ||
-          settings.dryRun ||
-          settings.output === "json" ||
-          (sources.env.CI && sources.env.CI !== "false" && sources.env.CI !== "0") ||
-          !process.stdin.isTTY ||
-          !process.stderr.isTTY
-        )
-          return false;
-        const profile = settings.configName ?? "default";
-        const credential = method === "oauth" ? "OAuth" : "AK/SK";
-        const prompt = createInterface({ input: process.stdin, output: process.stderr });
-        const abort = new AbortController();
-        prompt.once("SIGINT", () => abort.abort());
-        prompt.once("close", () => abort.abort());
-        try {
-          const answer = await prompt.question(
-            ctx.localize({
-              "en-US": `The old Console identity could not be verified. This may change the account or RAM user. Use ${credential} from Profile "${profile}" to renew the login and run this command? [y/N] `,
-              "zh-CN": `无法验证旧控制台登录的调用身份，重新兑换可能切换账号或 RAM 用户。是否使用 Profile「${profile}」的 ${credential} 重新兑换并执行本命令？[y/N] `,
-            }),
-            { signal: abort.signal },
-          );
-          return /^y(?:es)?$/iu.test(answer.trim());
-        } catch {
-          return false;
-        } finally {
-          prompt.close();
-        }
-      },
       openApiProvider: provider,
       resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
     });

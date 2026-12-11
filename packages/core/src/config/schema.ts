@@ -1,3 +1,4 @@
+import type { AuthExchangeCooldown } from "../auth/exchange.ts";
 import { modelKeyOriginBinding, normalizeModelBaseUrl } from "./model-base-url.ts";
 import { parseAliyunOAuthProfile } from "../auth/aliyun-config.ts";
 import type { AliyunOAuthProfile } from "../auth/aliyun-types.ts";
@@ -67,6 +68,8 @@ export interface ConfigFile {
   /** Fingerprint of a Console token and the signing credential that issued it. */
   _console_token_signer?: string;
   _model_key_request?: string;
+  _rejected_console_tokens?: string[];
+  _auth_exchange_cooldowns?: Record<string, AuthExchangeCooldown>;
   _model_key_origin?: { origin: typeof REGIONS.cn | typeof REGIONS.intl; binding: string };
 }
 
@@ -101,6 +104,8 @@ export const CONFIG_FILE_KEYS = [
   "_telemetry_openapi",
   "_console_token_signer",
   "_model_key_request",
+  "_rejected_console_tokens",
+  "_auth_exchange_cooldowns",
   "_model_key_origin",
 ] as const satisfies readonly (keyof ConfigFile)[];
 
@@ -250,6 +255,28 @@ export function parseConfigFile(
     /^[a-f0-9-]{36}$/u.test(obj._model_key_request)
   )
     out._model_key_request = obj._model_key_request;
+  if (Array.isArray(obj._rejected_console_tokens)) {
+    const rejected = obj._rejected_console_tokens
+      .filter(
+        (value): value is string => typeof value === "string" && /^[a-f0-9]{64}$/u.test(value),
+      )
+      .slice(-16);
+    if (rejected.length) out._rejected_console_tokens = rejected;
+  }
+  if (obj._auth_exchange_cooldowns && typeof obj._auth_exchange_cooldowns === "object") {
+    const cooldowns: Record<string, AuthExchangeCooldown> = {};
+    for (const [binding, value] of Object.entries(obj._auth_exchange_cooldowns)) {
+      if (!/^[a-f0-9]{64}$/u.test(binding) || value === null || typeof value !== "object") continue;
+      const { until, reason } = value as Partial<AuthExchangeCooldown>;
+      if (
+        typeof until === "number" &&
+        Number.isSafeInteger(until) &&
+        (reason === "timeout" || reason === "connection" || reason === "rateLimit")
+      )
+        cooldowns[binding] = { until, reason };
+    }
+    if (Object.keys(cooldowns).length) out._auth_exchange_cooldowns = cooldowns;
+  }
   const keyOrigin = obj._model_key_origin as
     | Partial<NonNullable<ConfigFile["_model_key_origin"]>>
     | undefined;

@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { makeAuthStore } from "../src/auth/store.ts";
@@ -181,3 +183,88 @@ test("a failed UID lookup for a replacement signer does not relabel a previously
   await makeAuthStore(sources("work")).logout("openapi");
   expect(readConfigFile("work")._telemetry_openapi).toBeUndefined();
 });
+
+const fixtureSigner = {
+  source: "config",
+  accessKeyId: "lookup-fixture-ak",
+  accessKeySecret: "lookup-fixture-sk",
+} as const;
+
+test("an interrupted process leaves the same UID eligible for immediate lookup", async () => {
+  await writeConfigFile({
+    access_key_id: fixtureSigner.accessKeyId,
+    access_key_secret: fixtureSigner.accessKeySecret,
+  });
+  const resolverUrl = new URL("../src/telemetry/account.ts", import.meta.url).href;
+  const configUrl = new URL("../src/config/loader.ts", import.meta.url).href;
+  // A subprocess is required because normal promise cleanup would release the lock.
+  const child = `
+    import { resolveOpenApiAccountUid } from ${JSON.stringify(resolverUrl)};
+    import { readConfigFile } from ${JSON.stringify(configUrl)};
+    await resolveOpenApiAccountUid({ flags: {}, env: {}, file: readConfigFile() },
+      ${JSON.stringify(fixtureSigner)}, async () => process.exit(130));
+    process.exit(98);
+  `;
+  await expect(
+    promisify(execFile)(
+      process.execPath,
+      ["--import", import.meta.resolve("tsx"), "--input-type=module", "--eval", child],
+      { env: process.env, timeout: 5_000 },
+    ),
+  ).rejects.toMatchObject({ code: 130 });
+
+  expect(await resolveOpenApiAccountUid(sources(), fixtureSigner, async () => accountUid)).toBe(
+    accountUid,
+  );
+});
+
+test("concurrent UID calls perform one lookup while the first call owns it", async () => {
+  await writeConfigFile({
+    access_key_id: fixtureSigner.accessKeyId,
+    access_key_secret: fixtureSigner.accessKeySecret,
+  });
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  let respond!: (uid: string) => void;
+  const result = new Promise<string>((resolve) => {
+    respond = resolve;
+  });
+  const fetchUid = vi.fn(() => {
+    markStarted();
+    return result;
+  });
+  const first = resolveOpenApiAccountUid(sources(), fixtureSigner, fetchUid);
+  await started;
+  try {
+    expect(readConfigFile()._telemetry_openapi?.retryAfter).toBeUndefined();
+    expect(await resolveOpenApiAccountUid(sources(), fixtureSigner, fetchUid)).toBeUndefined();
+    expect(fetchUid).toHaveBeenCalledOnce();
+  } finally {
+    respond(accountUid);
+    await first;
+  }
+  expect(await resolveOpenApiAccountUid(sources(), fixtureSigner, fetchUid)).toBe(accountUid);
+  expect(fetchUid).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ["cancellation", "AbortError", accountUid, 2],
+  ["timeout", "TimeoutError", undefined, 1],
+] as const)(
+  "a UID lookup %s applies the appropriate retry policy",
+  async (_kind, errorName, expected, attempts) => {
+    await writeConfigFile({
+      access_key_id: fixtureSigner.accessKeyId,
+      access_key_secret: fixtureSigner.accessKeySecret,
+    });
+    const fetchUid = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(new DOMException("Lookup stopped", errorName))
+      .mockResolvedValue(accountUid);
+    expect(await resolveOpenApiAccountUid(sources(), fixtureSigner, fetchUid)).toBeUndefined();
+    expect(await resolveOpenApiAccountUid(sources(), fixtureSigner, fetchUid)).toBe(expected);
+    expect(fetchUid).toHaveBeenCalledTimes(attempts);
+  },
+);

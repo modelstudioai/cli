@@ -1,3 +1,4 @@
+import { authRetryAfter, type AuthExchangeReporter } from "../auth/exchange.ts";
 import type { ResolutionSources } from "../config/loader.ts";
 import { normalizeAccountUid } from "../config/telemetry-account.ts";
 import { resolveOpenApiAccountUid } from "../telemetry/account.ts";
@@ -23,7 +24,7 @@ import {
   type McpConnectedClient,
 } from "./mcp.ts";
 import { SdkMcpAdapter } from "./mcp-sdk.ts";
-import { ConsoleSession, type ConsoleMigrationConfirmation } from "./console-session.ts";
+import { ConsoleSession } from "./console-session.ts";
 import { getOpenApiCallerIdentity } from "../auth/refresh-token.ts";
 import { debugRequest, debugResponse } from "./diagnostics.ts";
 import { getApiKeyLoginKind } from "../config/profile-presets.ts";
@@ -62,7 +63,8 @@ export interface ClientDeps {
   openApiProvider?: OpenApiCredentialProvider;
   /** Optional host-provided recovery text; core does not construct CLI instructions. */
   consoleRecoveryHint?: string;
-  confirmConsoleMigration?: ConsoleMigrationConfirmation;
+  onAuthExchange?: AuthExchangeReporter;
+  consoleRetryHint?: () => string;
   openApiCred?: OpenApiCredential;
 }
 
@@ -401,6 +403,10 @@ export class Client {
     return client;
   }
 
+  prepareConsoleCredential(): Promise<ConsoleCredential> {
+    return this.consoleSession.prepare();
+  }
+
   console<T>(
     api: string,
     data: Record<string, unknown>,
@@ -486,6 +492,8 @@ export class Client {
       throw new BailianError(
         redact(`${res.status} ${res.statusText} - ${rawText.slice(0, 500)}`),
         ExitCode.GENERAL,
+        undefined,
+        { api: { httpStatus: res.status, retryAfterMs: authRetryAfter(res.headers) } },
       );
     }
     if (!res.ok || data.Success === false) {
@@ -493,7 +501,14 @@ export class Client {
         redact(`${data.Code || res.status} - ${data.Message || res.statusText}`),
         ExitCode.GENERAL,
         undefined,
-        { api: { httpStatus: res.status, apiCode: data.Code, requestId: data.RequestId } },
+        {
+          api: {
+            httpStatus: res.status,
+            apiCode: data.Code,
+            requestId: data.RequestId,
+            retryAfterMs: authRetryAfter(res.headers),
+          },
+        },
       );
     }
 

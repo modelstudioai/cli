@@ -1,6 +1,11 @@
 import { createOpenApiCredentialProvider } from "../auth/openapi-provider.ts";
 import { validateConsoleAccessToken } from "../auth/refresh-token.ts";
-import { mutateConfigFile, readConfigFile, type ResolutionSources } from "../config/loader.ts";
+import {
+  mutateConfigFile,
+  normalizeConfigName,
+  readConfigFile,
+  type ResolutionSources,
+} from "../config/loader.ts";
 import { getConfigPath } from "../config/paths.ts";
 import {
   openApiAccountBinding,
@@ -9,7 +14,8 @@ import {
   telemetryConsoleScope,
 } from "../config/telemetry-account.ts";
 import type { ConsoleCredential, OpenApiCredential } from "../auth/types.ts";
-import type { Identity } from "../config/schema.ts";
+import type { ConfigFile, Identity } from "../config/schema.ts";
+import { withFileLock } from "../utils/file-lock.ts";
 import type { TelemetrySite } from "./site.ts";
 
 const LOOKUP_TIMEOUT_SEC = 1;
@@ -91,7 +97,7 @@ export async function resolveOpenApiAccountUid(
   return binding && resolveBoundAccount(sources, "_telemetry_openapi", binding, bindingFor, lookup);
 }
 
-/** Reserve a best-effort lookup across concurrent CLI commands without holding a lock over I/O. */
+/** Serialize lookup per credential with a recoverable lock distinct from the config lock. */
 async function resolveBoundAccount(
   sources: ResolutionSources,
   field: "_telemetry_account" | "_telemetry_openapi",
@@ -101,46 +107,49 @@ async function resolveBoundAccount(
 ): Promise<string | undefined> {
   const { configName, preControlPlane } = sources;
   const path = sources.configPath ?? getConfigPath(preControlPlane);
-  const file = readConfigFile(configName, path);
-  if (file.telemetry === false || bindingFor(file) !== binding) return undefined;
-  const cached = file[field];
-  if (cached?.binding === binding) {
-    if (cached.uid) return cached.uid;
-    if ((cached.retryAfter ?? 0) > Date.now()) return undefined;
-  }
-  const retryAfter = Date.now() + RETRY_INTERVAL_MS;
-  const options = { path, lockTimeoutMs: CONFIG_LOCK_TIMEOUT_MS };
-  const reserved = await mutateConfigFile(
-    (current) => {
-      if (
-        bindingFor(current) !== binding ||
-        current.telemetry === false ||
-        (current[field]?.binding === binding &&
-          (current[field]?.uid || (current[field]?.retryAfter ?? 0) > Date.now()))
-      )
-        return undefined;
-      return { ...current, [field]: { binding, retryAfter } };
-    },
-    configName,
-    options,
-  );
-  if (!reserved) return undefined;
+  const isBound = (file: ConfigFile) => file.telemetry !== false && bindingFor(file) === binding;
+  const cachedAccount = (file: ConfigFile) => {
+    const entry = file[field];
+    return entry?.binding === binding && (entry.uid || (entry.retryAfter ?? 0) > Date.now())
+      ? entry
+      : undefined;
+  };
 
-  const uid = await lookup();
-  if (!uid) return undefined;
-  const saved = await mutateConfigFile(
-    (current) => {
-      if (
-        bindingFor(current) !== binding ||
-        current.telemetry === false ||
-        current[field]?.binding !== binding ||
-        current[field]?.retryAfter !== retryAfter
-      )
-        return undefined;
-      return { ...current, [field]: { ...current[field], uid, binding, retryAfter: undefined } };
+  const file = readConfigFile(configName, path);
+  if (!isBound(file)) return undefined;
+  const cached = cachedAccount(file);
+  if (cached) return cached.uid;
+
+  const profile = normalizeConfigName(configName) ?? "default";
+  // A process can disappear mid-lookup. Only a completed attempt may set retryAfter.
+  return withFileLock(
+    `${path}.uid-${profile}-${field}-${binding}.lock`,
+    async () => {
+      const current = readConfigFile(configName, path);
+      if (!isBound(current)) return undefined;
+      const cached = cachedAccount(current);
+      if (cached) return cached.uid;
+
+      let uid: string | undefined;
+      try {
+        uid = await lookup();
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") return undefined;
+      }
+
+      const result = uid
+        ? { binding, uid }
+        : { binding, retryAfter: Date.now() + RETRY_INTERVAL_MS };
+      const saved = await mutateConfigFile(
+        (current) => {
+          if (!isBound(current) || cachedAccount(current)) return undefined;
+          return { ...current, [field]: result };
+        },
+        configName,
+        { path, lockTimeoutMs: CONFIG_LOCK_TIMEOUT_MS },
+      );
+      return saved ? uid : undefined;
     },
-    configName,
-    options,
-  );
-  return saved ? uid : undefined;
+    CONFIG_LOCK_TIMEOUT_MS,
+  ).catch(() => undefined);
 }

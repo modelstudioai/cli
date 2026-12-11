@@ -1,15 +1,10 @@
 import { modelKeyOriginBinding } from "../config/model-base-url.ts";
-import { randomUUID } from "node:crypto";
 import { Client } from "../client/client.ts";
 import type { ResolutionSources } from "../config/loader.ts";
 import { mutateConfigFile, readConfigFile } from "../config/loader.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { REGIONS, type ConfigFile, type Identity, type Settings } from "../config/schema.ts";
-import {
-  openApiAccountBinding,
-  sameConsoleScope,
-  telemetryConsoleScope,
-} from "../config/telemetry-account.ts";
+import { sameConsoleScope, telemetryConsoleScope } from "../config/telemetry-account.ts";
 import { unwrapConsoleResponse } from "../console/response.ts";
 import { BailianError } from "../errors/base.ts";
 import { CredentialError } from "../errors/credential.ts";
@@ -20,20 +15,9 @@ import {
   oauthConfigurationFingerprint,
 } from "./openapi-provider.ts";
 import { resolveConsole, resolveOpenApi } from "./resolver.ts";
+import { reportAuthExchange, retryAuthExchange, type AuthExchangeReporter } from "./exchange.ts";
 
 const CREATE_ORDINARY_API_KEY = "zeldaEasy.bailian-dash-workspace.api-key.createApiKey4AgentV4";
-const DEFINITE_REJECTION_STATUSES = new Set([400, 401, 403, 404, 405, 422, 429]);
-
-function definitivelyRejected(error: unknown): boolean {
-  if (error instanceof CredentialError) return error.reason === "expired-console-session";
-  if (!(error instanceof BailianError) || !error.api) return false;
-  const status = error.api.httpStatus;
-  return (
-    (status !== undefined && DEFINITE_REJECTION_STATUSES.has(status)) ||
-    Boolean(error.api.apiCode && (status === undefined || status < 300))
-  );
-}
-
 function hasConnectionOverride(sources: ResolutionSources): boolean {
   const { flags, env } = sources;
   return Boolean(
@@ -55,7 +39,13 @@ function hasConnectionOverride(sources: ResolutionSources): boolean {
 /** Missing ordinary model access is provisioned once, in the selected durable Console Profile. */
 export async function ensureModelApiKey(
   sources: ResolutionSources,
-  options: { identity: Identity; settings: Settings },
+  options: {
+    identity: Identity;
+    settings: Settings;
+    onAuthExchange?: AuthExchangeReporter;
+    consoleRecoveryHint?: string;
+    consoleRetryHint?: () => string;
+  },
 ): Promise<ConfigFile | undefined> {
   const { settings, identity } = options;
   const { configName } = sources;
@@ -85,153 +75,155 @@ export async function ensureModelApiKey(
       try {
         const signer = resolveOpenApi(reusableSources({ ...file, aliyun_oauth: undefined }));
         if (signer.source !== "config" || signer.securityToken) return undefined;
-        return { origin, signer };
+        return { origin, token };
       } catch (error) {
         if (error instanceof CredentialError) return undefined;
         throw error;
       }
     }
-    return { origin, oauth, token };
+    return { origin, token };
   };
 
   if (!eligible(sources.file)) return undefined;
   // This lock only serializes API-key creation. Keep the config and OAuth locks available to the exchange.
-  return withFileLock(`${path}.model-key-${configName ?? "default"}.lock`, async () => {
-    const file = readConfigFile(configName, path);
-    if (file.api_key?.trim()) return file;
-    const selected = eligible(file);
-    if (!selected) return undefined;
-    if (file._model_key_request)
-      throw new BailianError(
-        "The previous API key creation has an unknown result. / 上次创建 API Key 的结果未确认。",
-        ExitCode.GENERAL,
-        "Check the Console API key list and import an existing key before retrying. / 请检查控制台 API Key 列表，并导入已有 Key。",
-      );
-    const { origin, oauth, token, signer } = selected;
-    const scope = telemetryConsoleScope(file);
-    const boundSources = reusableSources(file);
-    const provider = oauth
-      ? createOpenApiCredentialProvider(boundSources, { identity, timeout: settings.timeout })
-      : undefined;
-    const client = new Client({
-      identity,
-      settings: {
-        ...settings,
-        configName,
-        configPath: path,
-        consoleRegion: scope.region,
-        consoleSite: scope.site,
-        consoleSwitchAgent: scope.switchAgent,
-      },
-      baseUrl: origin,
-      consoleCred: !oauth && token ? resolveConsole(boundSources) : undefined,
-      openApiProvider: provider,
-      // Imported Console login cannot silently switch to a coexisting AK/SK if it expires.
-      resolveConsoleOpenApiCredential: provider
-        ? () => provider.getCredential("console")
-        : signer
-          ? () => signer
-          : undefined,
-    });
-    const unchanged = (current: ConfigFile): boolean =>
-      Boolean(
-        sameConsoleScope(scope, telemetryConsoleScope(current)) &&
-        current.base_url === file.base_url &&
-        (oauth
-          ? current.aliyun_oauth?.console_enabled &&
-            current.aliyun_oauth.session_ref === oauth.session_ref &&
-            oauthConfigurationFingerprint(current.aliyun_oauth) ===
-              oauthConfigurationFingerprint(oauth)
-          : !current.aliyun_oauth?.console_enabled &&
-            (token
-              ? current.access_token === file.access_token
-              : signer &&
-                openApiAccountBinding(file, signer) === openApiAccountBinding(current, signer))),
-      );
-    const request = randomUUID();
-    let reserved = false;
-    let existing: ConfigFile | undefined;
-    const cannotSave = () =>
-      new CredentialError(
-        "changed-openapi-identity",
-        "The Profile changed during API key creation. / 创建 API Key 期间 Profile 已变更。",
-      );
-    const beforeSend = async () => {
-      if (reserved) {
+  return withFileLock(
+    `${path}.model-key-${configName ?? "default"}.lock`,
+    async () => {
+      const file = readConfigFile(configName, path);
+      if (file.api_key?.trim()) return file;
+      const selected = eligible(file);
+      if (!selected) return undefined;
+      const { origin, token } = selected;
+      const scope = telemetryConsoleScope(file);
+      const boundSources = reusableSources(file);
+      const provider = createOpenApiCredentialProvider(boundSources, {
+        identity,
+        timeout: settings.timeout,
+        onAuthExchange: options.onAuthExchange,
+      });
+      const client = new Client({
+        identity,
+        settings: {
+          ...settings,
+          configName,
+          configPath: path,
+          consoleRegion: scope.region,
+          consoleSite: scope.site,
+          consoleSwitchAgent: scope.switchAgent,
+        },
+        baseUrl: origin,
+        consoleCred: token ? resolveConsole(boundSources, { includeLegacyToken: true }) : undefined,
+        openApiProvider: provider,
+        consoleAccountSources: boundSources,
+        consoleRecoveryHint: options.consoleRecoveryHint,
+        consoleRetryHint: options.consoleRetryHint,
+        onAuthExchange: options.onAuthExchange,
+        resolveConsoleOpenApiCredential: async () => {
+          const signer = await provider.getCredential("console");
+          if (
+            signer.source !== "config" ||
+            (signer.securityToken && signer.method !== "aliyun-oauth")
+          )
+            throw new CredentialError(
+              "missing-openapi-pair",
+              "A durable Profile credential is required to create an API Key. / 创建 API Key 需要当前 Profile 中可复用的凭据。",
+            );
+          return signer;
+        },
+      });
+      const prepared = await client.prepareConsoleCredential();
+      const unchanged = (current: ConfigFile): boolean => {
+        if (
+          current.base_url !== file.base_url ||
+          !sameConsoleScope(telemetryConsoleScope(current), prepared)
+        )
+          return false;
+        const oauth = current.aliyun_oauth;
+        return prepared.method === "aliyun-oauth"
+          ? Boolean(
+              oauth?.console_enabled &&
+              oauth.session_ref === prepared.sessionRef &&
+              oauthConfigurationFingerprint(oauth) === prepared.configurationFingerprint,
+            )
+          : current.access_token?.trim() === prepared.token;
+      };
+      let existing: ConfigFile | undefined;
+      const cannotSave = () =>
+        new CredentialError(
+          "changed-openapi-identity",
+          "The Profile changed during API key creation. / 创建 API Key 期间 Profile 已变更。",
+        );
+      const beforeSend = async () => {
         const current = readConfigFile(configName, path);
         if (current.api_key?.trim()) existing = current;
-        if (existing || current._model_key_request !== request || !unchanged(current))
-          throw cannotSave();
-        return;
+        if (existing || !unchanged(current)) throw cannotSave();
+      };
+
+      let result: { key?: unknown } | null;
+      try {
+        result = unwrapConsoleResponse(
+          await retryAuthExchange(
+            {
+              path,
+              configName,
+              kind: "model-api-key",
+              scope: [origin, prepared.sessionRef ?? prepared.token, prepared.switchAgent],
+              timeout: settings.timeout,
+            },
+            () =>
+              client.console(
+                CREATE_ORDINARY_API_KEY,
+                { description: `${identity.binName} CLI`, authSetModel: { authSetMode: "All" } },
+                beforeSend,
+              ),
+          ),
+        ) as { key?: unknown } | null;
+      } catch (error) {
+        if (existing) return existing;
+        throw error;
       }
-      reserved = await mutateConfigFile(
+      const apiKey = typeof result?.key === "string" ? result.key.trim() : "";
+      if (!/^sk-(?!sp-)[A-Za-z0-9_-]+$/u.test(apiKey))
+        throw new BailianError(
+          "Console did not return an ordinary model API key. / 控制台未返回普通模型 API Key。",
+          ExitCode.GENERAL,
+        );
+
+      let saved: ConfigFile | undefined;
+      let created = false;
+      await mutateConfigFile(
         (current) => {
-          if (current.api_key?.trim()) existing = current;
-          if (existing || current._model_key_request || !unchanged(current)) return undefined;
-          return { ...current, _model_key_request: request };
+          if (current.api_key?.trim()) {
+            saved = current;
+            return undefined;
+          }
+          const usedSelectedConsole = client.matchesConsoleIdentity(
+            prepared.method === "aliyun-oauth"
+              ? { sessionRef: prepared.sessionRef }
+              : { token: prepared.token },
+          );
+          if (!usedSelectedConsole || !unchanged(current)) return undefined;
+          created = true;
+          saved = {
+            ...current,
+            api_key: apiKey,
+            _model_key_request: undefined,
+            _model_key_origin: { origin, binding: modelKeyOriginBinding(apiKey) },
+          };
+          return saved;
         },
         configName,
         { path },
       );
-      if (!reserved) throw cannotSave();
-    };
-
-    let result: { key?: unknown } | null;
-    try {
-      result = unwrapConsoleResponse(
-        await client.console(
-          CREATE_ORDINARY_API_KEY,
-          { description: `${identity.binName} CLI`, authSetModel: { authSetMode: "All" } },
-          beforeSend,
-        ),
-      ) as { key?: unknown } | null;
-    } catch (error) {
-      if (existing) return existing;
-      if (reserved && definitivelyRejected(error)) {
-        // The gateway explicitly rejected the request, so no key was issued.
-        await mutateConfigFile(
-          (current) =>
-            current._model_key_request === request
-              ? { ...current, _model_key_request: undefined }
-              : undefined,
-          configName,
-          { path },
-        );
-      }
-      // On uncertainty, do not blindly repeat a secret-creating POST on the next run.
-      throw error;
-    }
-    const apiKey = typeof result?.key === "string" ? result.key.trim() : "";
-    if (!/^sk-(?!sp-)[A-Za-z0-9_-]+$/u.test(apiKey))
-      throw new BailianError(
-        "Console did not return an ordinary model API key. / 控制台未返回普通模型 API Key。",
-        ExitCode.GENERAL,
-      );
-
-    let saved: ConfigFile | undefined;
-    await mutateConfigFile(
-      (current) => {
-        if (current.api_key?.trim()) {
-          saved = current;
-          return undefined;
-        }
-        const usedSelectedConsole = client.matchesConsoleIdentity(
-          oauth ? { sessionRef: oauth.session_ref } : { token: current.access_token?.trim() },
-        );
-        if (!usedSelectedConsole || !unchanged(current) || current._model_key_request !== request)
-          return undefined;
-        saved = {
-          ...current,
-          api_key: apiKey,
-          _model_key_request: undefined,
-          _model_key_origin: { origin, binding: modelKeyOriginBinding(apiKey) },
-        };
-        return saved;
-      },
-      configName,
-      { path },
-    );
-    if (!saved) throw cannotSave();
-    return saved;
-  });
+      if (!saved) throw cannotSave();
+      if (created)
+        reportAuthExchange(options.onAuthExchange, {
+          kind: "model-api-key",
+          profile: configName ?? "default",
+          persisted: true,
+        });
+      return saved;
+    },
+    (5 * settings.timeout + 5) * 1000,
+  );
 }
