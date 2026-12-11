@@ -214,6 +214,44 @@ test.each([false, true])(
   },
 );
 
+test.each(["sk-console-key", "sk-sp-token-plan", "sk-ws-fixture"])(
+  "API Key commands leave UID empty even with a saved Console UID (%s)",
+  async (apiKey) => {
+    const isolated = enterIsolatedHome();
+    const transport = vi.spyOn(httpTransport, "fetch");
+    try {
+      const profile = { flags: { config: "work" }, configName: "work", env: {} };
+      await makeAuthStore({ ...profile, file: {} }).login({
+        access_token: "fixture-console-token",
+        api_key: apiKey,
+        api_key_capabilities: ["text.chat"],
+        accountUid,
+      });
+      const sources: ResolutionSources = { ...profile, file: readConfigFile("work") };
+      const ctx = makeContext({
+        path: ["text", "chat"],
+        command: { auth: "apiKey" },
+        sources,
+        settings: buildSettings(sources),
+        output: { debug: () => {} },
+      });
+      await telemetryStage(ctx, () =>
+        authStage(ctx, async () => {
+          expect(ctx.client.exportApiCredential()?.token).toBe(apiKey);
+        }),
+      );
+      const tracking = trackerMocks.trackCommandExecution.mock.calls[0]?.[0] as Parameters<
+        typeof trackCommandExecution
+      >[0];
+      expect(await tracking.resolveAccountUid!(tracking.resolveSite!(), true)).toBeUndefined();
+      expect(transport).not.toHaveBeenCalled();
+    } finally {
+      transport.mockRestore();
+      isolated.restore();
+    }
+  },
+);
+
 test("login telemetry uses the committed Profile, site and UID even after a later config write", async () => {
   const isolated = enterIsolatedHome();
   try {

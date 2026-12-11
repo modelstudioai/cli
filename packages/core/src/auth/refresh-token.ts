@@ -371,8 +371,6 @@ export async function persistConsoleAccessToken(
         },
         uid,
         scope,
-        current._telemetry_account?.uid === uid &&
-          current._telemetry_account?.modelKeyVerified === true,
       );
     },
     configName,
@@ -404,13 +402,7 @@ export async function persistOAuthConsoleAccount(
         delete next.access_token;
         delete next._console_token_signer;
       }
-      return bindVerifiedConsoleAccount(
-        next,
-        uid,
-        credential,
-        current._telemetry_account?.uid === uid &&
-          current._telemetry_account?.modelKeyVerified === true,
-      );
+      return bindVerifiedConsoleAccount(next, uid, credential);
     },
     configName,
     { path, lockTimeoutMs: 100 },

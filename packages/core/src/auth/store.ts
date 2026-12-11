@@ -208,7 +208,7 @@ export function makeAuthStore(
                 securityToken: patch.security_token,
               });
             } else delete next._console_token_signer;
-            bindVerifiedConsoleAccount(next, accountUid, accountScope, Boolean(patch.api_key));
+            bindVerifiedConsoleAccount(next, accountUid, accountScope);
             result = {
               kind: "console",
               configName: profileName,

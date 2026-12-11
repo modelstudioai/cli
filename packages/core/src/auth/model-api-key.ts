@@ -6,7 +6,6 @@ import { mutateConfigFile, readConfigFile } from "../config/loader.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { REGIONS, type ConfigFile, type Identity, type Settings } from "../config/schema.ts";
 import {
-  bindVerifiedConsoleAccount,
   openApiAccountBinding,
   sameConsoleScope,
   telemetryConsoleScope,
@@ -126,7 +125,6 @@ export async function ensureModelApiKey(
       },
       baseUrl: origin,
       consoleCred: !oauth && token ? resolveConsole(boundSources) : undefined,
-      consoleAccountSources: boundSources,
       openApiProvider: provider,
       // Imported Console login cannot silently switch to a coexisting AK/SK if it expires.
       resolveConsoleOpenApiCredential: provider
@@ -222,17 +220,12 @@ export async function ensureModelApiKey(
         );
         if (!usedSelectedConsole || !unchanged(current) || current._model_key_request !== request)
           return undefined;
-        saved = bindVerifiedConsoleAccount(
-          {
-            ...current,
-            api_key: apiKey,
-            _model_key_request: undefined,
-            _model_key_origin: { origin, binding: modelKeyOriginBinding(apiKey) },
-          },
-          current._telemetry_account?.uid ?? client.accountUid("console"),
-          scope,
-          true,
-        );
+        saved = {
+          ...current,
+          api_key: apiKey,
+          _model_key_request: undefined,
+          _model_key_origin: { origin, binding: modelKeyOriginBinding(apiKey) },
+        };
         return saved;
       },
       configName,

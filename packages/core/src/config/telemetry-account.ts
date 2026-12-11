@@ -7,7 +7,6 @@ export interface TelemetryAccount {
   binding: string;
   uid?: string;
   retryAfter?: number;
-  modelKeyVerified?: boolean;
 }
 
 export function normalizeAccountUid(value: unknown): string | undefined {
@@ -27,8 +26,13 @@ export function telemetryConsoleScope(file: ConfigFile): Omit<ConsoleGatewayTarg
   };
 }
 
-/** Detect local credential/scope changes and bind the UID without storing a secret twice. */
+/** Detect local Console credential/scope changes without including model credentials. */
 export function telemetryAccountBinding(file: ConfigFile): string | undefined {
+  const fields = telemetryAccountBindingFields(file);
+  return fields && hashBinding(fields);
+}
+
+function telemetryAccountBindingFields(file: ConfigFile): unknown[] | undefined {
   const oauth = file.aliyun_oauth?.console_enabled ? file.aliyun_oauth : undefined;
   const token = file.access_token?.trim();
   if (!oauth?.session_ref && !token) return undefined;
@@ -46,9 +50,7 @@ export function telemetryAccountBinding(file: ConfigFile): string | undefined {
         file.console_region,
       ]
     : ["console", token];
-  return createHash("sha256")
-    .update(JSON.stringify([credential, telemetryConsoleScope(file), file.api_key, file.base_url]))
-    .digest("hex");
+  return [credential, telemetryConsoleScope(file)];
 }
 
 export function parseTelemetryAccount(
@@ -56,13 +58,19 @@ export function parseTelemetryAccount(
   file: ConfigFile,
 ): TelemetryAccount | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { binding, uid, retryAfter, modelKeyVerified } = value as Partial<TelemetryAccount>;
-  if (!binding || binding !== telemetryAccountBinding(file)) return undefined;
+  const fields = telemetryAccountBindingFields(file);
+  if (!fields) return undefined;
+  const { binding: storedBinding, uid, retryAfter } = value as Partial<TelemetryAccount>;
+  const binding = hashBinding(fields);
+  // Verify the previous binding against the same Profile before migrating its UID.
+  if (
+    storedBinding !== binding &&
+    storedBinding !== hashBinding([...fields, file.api_key, file.base_url])
+  )
+    return undefined;
   const accountUid = normalizeAccountUid(uid);
-  const key = modelKeyVerified === true ? { modelKeyVerified } : {};
-  if (accountUid) return { binding, uid: accountUid, ...key };
-  if (Number.isSafeInteger(retryAfter)) return { binding, retryAfter, ...key };
-  if (modelKeyVerified === true) return { binding, ...key };
+  if (accountUid) return { binding, uid: accountUid };
+  if (Number.isSafeInteger(retryAfter)) return { binding, retryAfter };
   return undefined;
 }
 
@@ -134,15 +142,13 @@ export function bindVerifiedConsoleAccount(
   file: ConfigFile,
   accountUid?: string,
   scope?: Pick<ConsoleGatewayTarget, "region" | "site" | "switchAgent">,
-  modelKeyVerified = false,
 ): ConfigFile {
   const uid =
     file.telemetry !== false && (!scope || sameConsoleScope(telemetryConsoleScope(file), scope))
       ? normalizeAccountUid(accountUid)
       : undefined;
-  const binding = (uid || modelKeyVerified) && telemetryAccountBinding(file);
-  if (binding)
-    file._telemetry_account = { binding, uid, ...(modelKeyVerified ? { modelKeyVerified } : {}) };
+  const binding = uid && telemetryAccountBinding(file);
+  if (binding) file._telemetry_account = { binding, uid };
   else delete file._telemetry_account;
   return file;
 }

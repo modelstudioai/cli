@@ -24,13 +24,11 @@ export async function resolveTelemetryAccountUid(
     site,
     allowBackfill,
     credential: effectiveCredential,
-    requireVerifiedModelKey,
   }: {
     identity: Identity;
     site: TelemetrySite;
     allowBackfill: boolean;
     credential?: ConsoleCredential;
-    requireVerifiedModelKey?: boolean;
   },
 ): Promise<string | undefined> {
   const { configName, preControlPlane, flags } = sources;
@@ -59,7 +57,6 @@ export async function resolveTelemetryAccountUid(
         : effectiveCredential.token !== file.access_token?.trim()))
   )
     return undefined;
-  if (requireVerifiedModelKey && !file._telemetry_account?.modelKeyVerified) return undefined;
   if (file._telemetry_account?.uid) return file._telemetry_account.uid;
   if (!allowBackfill || (file._telemetry_account?.retryAfter ?? 0) > Date.now()) return undefined;
 
@@ -122,12 +119,7 @@ async function resolveBoundAccount(
           (current[field]?.uid || (current[field]?.retryAfter ?? 0) > Date.now()))
       )
         return undefined;
-      const existing = current[field];
-      const modelKeyVerified = existing?.binding === binding && existing.modelKeyVerified;
-      return {
-        ...current,
-        [field]: { binding, retryAfter, ...(modelKeyVerified ? { modelKeyVerified } : {}) },
-      };
+      return { ...current, [field]: { binding, retryAfter } };
     },
     configName,
     options,

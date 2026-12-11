@@ -77,8 +77,6 @@ export interface RunContext {
   sources: ResolutionSources;
   /** Optional pre-release Console sources for a model command. Missing means no Console auth. */
   controlSources?: ResolutionSources;
-  /** Profile whose credentials were selected for account-level telemetry. */
-  telemetryAccountSources?: ResolutionSources;
   provisionModelKey?: boolean;
   /** 配置持久化能力；lint 限定 commands/config/** 使用。 */
   configStore: ConfigStore;
@@ -294,13 +292,6 @@ export const authStage: Middleware = async (ctx, next) => {
       )
         throw err;
     }
-    if (
-      cred?.source === "config" &&
-      provenance.baseUrlSource !== "flag" &&
-      provenance.baseUrlSource !== "env" &&
-      (!settings.preControlPlane || apiSources.preControlPlane)
-    )
-      ctx.telemetryAccountSources = apiSources;
     const apiClientDeps = {
       ...base,
       ...resolveModelBaseUrlState(apiSources),
@@ -475,6 +466,7 @@ export const telemetryStage: Middleware = (ctx, next) => {
       authMethod: ctx.command.auth,
       caller: readCaller(process.env),
       resolveAccountUid: async ({ site, siteReason }, success) => {
+        if (ctx.command.auth === "apiKey") return undefined;
         if (isLogin) {
           const login = ctx.authStore.lastLogin;
           return success && login?.kind === "console" ? login.uid : undefined;
@@ -482,13 +474,11 @@ export const telemetryStage: Middleware = (ctx, next) => {
         if (siteReason === "unknown-host") return undefined;
         if (ctx.command.auth === "openapi") return ctx.client.accountUid("openapi");
         if (ctx.command.auth === "console") return ctx.client.accountUid("console");
-        const sources = ctx.command.auth === "none" ? ctx.sources : ctx.telemetryAccountSources;
-        if (!sources) return undefined;
-        return resolveTelemetryAccountUid(sources, {
+        if (!ctx.sources) return undefined;
+        return resolveTelemetryAccountUid(ctx.sources, {
           identity: ctx.identity,
           site,
-          allowBackfill: success && ctx.command.auth !== "none",
-          requireVerifiedModelKey: ctx.command.auth === "apiKey",
+          allowBackfill: false,
         });
       },
       resolveSite: () => {

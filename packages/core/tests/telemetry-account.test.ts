@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { makeAuthStore } from "../src/auth/store.ts";
 import { httpTransport } from "../src/client/transport.ts";
@@ -65,7 +66,7 @@ test("backfills the parent UID on the selected profile only and reuses it withou
   expect(readConfigFile()._telemetry_account).toBeUndefined();
   expect(fetch).toHaveBeenCalledOnce();
   await makeConfigStore("work").write({ api_key: "replacement-key" });
-  expect(readConfigFile("work")._telemetry_account).toBeUndefined();
+  expect(readConfigFile("work")._telemetry_account?.uid).toBe(parentUid);
 });
 
 test("a gateway success without an account is retried later without leaking another profile UID", async () => {
@@ -117,29 +118,37 @@ test("sign-out clears the legacy default-profile token before a command can back
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test("an independently imported model key does not inherit the Console account", async () => {
-  const store = makeAuthStore(sources("work"));
-  await store.login({ api_key: "sk-independent" });
-  await store.login({ access_token: "session", accountUid });
-  expect(await resolveTelemetryAccountUid(sources("work"), lookup)).toBe(accountUid);
-  expect(
-    await resolveTelemetryAccountUid(sources("work"), {
-      ...lookup,
-      requireVerifiedModelKey: true,
-    }),
-  ).toBeUndefined();
-});
-
-test("a console-issued model key can still resolve account ownership after a missing UID", async () => {
-  const fetch = vi.spyOn(httpTransport, "fetch").mockResolvedValueOnce(loginInfo());
-  await makeAuthStore(sources("work")).login({
+test("reads a legacy Console UID bound to a key and preserves it across model connection changes", async () => {
+  const transport = vi.spyOn(httpTransport, "fetch");
+  const file = {
     access_token: "session",
-    api_key: "sk-console-key",
+    api_key: "sk-legacy",
+    base_url: "https://dashscope.aliyuncs.com",
+  };
+  const binding = createHash("sha256")
+    .update(
+      JSON.stringify([
+        ["console", file.access_token],
+        { region: "cn-beijing", site: "domestic" },
+        file.api_key,
+        file.base_url,
+      ]),
+    )
+    .digest("hex");
+  await writeConfigFile(
+    {
+      ...file,
+      _telemetry_account: { binding, uid: accountUid, modelKeyVerified: true },
+    },
+    "work",
+  );
+  expect(await resolveTelemetryAccountUid(sources("work"), lookup)).toBe(accountUid);
+  await makeConfigStore("work").write({
+    api_key: "sk-other",
+    base_url: "https://dashscope-intl.aliyuncs.com",
   });
-  const modelLookup = { ...lookup, requireVerifiedModelKey: true };
-  expect(await resolveTelemetryAccountUid(sources("work"), modelLookup)).toBe(parentUid);
-  expect(await resolveTelemetryAccountUid(sources("work"), modelLookup)).toBe(parentUid);
-  expect(fetch).toHaveBeenCalledOnce();
+  expect(await resolveTelemetryAccountUid(sources("work"), lookup)).toBe(accountUid);
+  expect(transport).not.toHaveBeenCalled();
 });
 
 test("a failed UID lookup for a replacement signer does not relabel a previously saved UID", async () => {
