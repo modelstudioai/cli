@@ -2,14 +2,40 @@ import { homedir } from "os";
 import { join } from "path";
 import { existsSync, readFileSync } from "fs";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import { backup, readJson, writeJsonAtomic, writeTextAtomic, type AgentDef } from "./utils.ts";
+import { backup, writeJsonAtomic, writeTextAtomic, type AgentDef } from "./utils.ts";
 
 const PROVIDER_KEY = "bailian-cli";
+const AUTH_COMMAND_SOURCE = `import { readFileSync } from "node:fs";
+
+const credentialPath = new URL("./bailian-cli-auth.json", import.meta.url);
+let credential;
+try {
+  credential = JSON.parse(readFileSync(credentialPath, "utf8"));
+} catch {
+  process.stderr.write("Bailian Codex provider credential is unavailable. Re-run bl config agent --agent codex.\\n");
+  process.exit(1);
+}
+
+if (
+  typeof credential !== "object" ||
+  credential === null ||
+  typeof credential.api_key !== "string" ||
+  !credential.api_key.trim()
+) {
+  process.stderr.write("Bailian Codex provider credential is invalid. Re-run bl config agent --agent codex.\\n");
+  process.exit(1);
+}
+
+process.stdout.write(credential.api_key);
+`;
 
 export default {
   label: "Codex",
   write({ baseUrl, apiKey, model, wireApi: wireApiParam }) {
-    const configPath = join(homedir(), ".codex", "config.toml");
+    const providerDir = join(homedir(), ".codex");
+    const configPath = join(providerDir, "config.toml");
+    const credentialPath = join(providerDir, "bailian-cli-auth.json");
+    const authCommandPath = join(providerDir, "codex-auth.mjs");
     const warnings: string[] = [];
 
     // config.toml — merge into existing config so unrelated settings
@@ -47,25 +73,25 @@ export default {
       name: PROVIDER_KEY,
       base_url: baseUrl,
       wire_api: wireApi,
-      requires_openai_auth: true,
+      auth: {
+        command: process.execPath,
+        args: [authCommandPath],
+      },
     };
-    // Codex treats env_key as mandatory and does not fall back to auth.json when
-    // it is present, so remove stale values written by older versions.
+    // Provider auth is separate from Codex's global ChatGPT/API-key login.
     delete provider.env_key;
+    delete provider.requires_openai_auth;
     providers[PROVIDER_KEY] = provider;
     config.model_providers = providers;
 
+    // Write provider support files before activating the provider in config.toml.
+    backup(credentialPath);
+    writeJsonAtomic(credentialPath, { api_key: apiKey });
+    writeTextAtomic(authCommandPath, AUTH_COMMAND_SOURCE);
     writeTextAtomic(configPath, stringifyToml(config) + "\n");
 
-    // auth.json — Codex reads OPENAI_API_KEY from here when the env var is unset.
-    const authPath = join(homedir(), ".codex", "auth.json");
-    backup(authPath);
-    const auth = readJson(authPath);
-    auth.OPENAI_API_KEY = apiKey;
-    writeJsonAtomic(authPath, auth);
-
     return {
-      paths: [configPath, authPath],
+      paths: [configPath, credentialPath, authCommandPath],
       nextStep: "Run `codex` to start using Codex with DashScope.",
       warnings: warnings.length > 0 ? warnings : undefined,
     };
