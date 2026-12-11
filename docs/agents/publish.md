@@ -186,3 +186,11 @@ node tools/release/publish-channel.mjs --channel test --dry-run
 | darwin 二进制编完后没有 ad-hoc 重签                                 | Apple Silicon / macOS 27 对失效的 linker 签名直接 SIGKILL（`Killed: 9`）                   |
 | npm 先于二进制 / OSS 成功                                           | latest 已发出，CDN 上没有对应 zip/tar.gz；OSS 网络失败时无法回滚 npm                       |
 | stable 未先推 tag 就建 Release                                      | `--verify-tag` 失败                                                                        |
+
+### Agent 自动发布试跑（稳定版）
+
+#381 合入后，在 Actions 的 **Agent Release Start** 选择 main，将 mode 设为 test，点击 Run workflow。已有候选会返回原 PR。没有候选时，Codex 读取固定 main 与上个稳定标签之间的提交和源码，在单独的只读权限作业生成七个包的版本及两份 changelog。独立 GitHub App 校验变更并开 Release PR。审批人核对 diff，在该 PR 点击 Approve。新提交需要重新通过 CI 和审批。
+
+Gate 发现 main 已前进会保留旧 PR 历史，关闭并重建候选。main 未变时，Gate 使用通过审查的 head SHA 请求 squash merge，再交给 Agent Release Test Receipt 核验合并提交的父提交、文件树及版本。最后在 Actions summary 查看版本、实际合并 SHA 和双语 changelog 的 SHA-256。测试会真实更新 main 上的版本文件与 changelog；只允许这九个文件进入测试 PR，以免触发 skills 同步。成功路径只需一次 Start 和一次 PR 审批。
+
+启用前需配置 RELEASE_AUTOMATION_ENABLED、RELEASE_BOT_LOGIN、RELEASE_APPROVERS、RELEASE_APP_ID、RELEASE_APP_PRIVATE_KEY 以及 RELEASE_CODEX_BASE_URL、RELEASE_CODEX_MODEL、RELEASE_CODEX_API_KEY。须允许 squash merge，给 main 配置严格的最新分支必需 CI 检查及独立审批，禁止 Gate 身份绕过。release-automation 环境的保护配置须与单次 PR 审批流程兼容。模型端点需支持 Responses API；GitHub App 需能创建候选分支、PR、请求评审和记录检查。正式 npm、OSS、GitHub Release 交付仍走现有入口。此测试没有生产发布开关。

@@ -1,0 +1,177 @@
+name: Agent Release Start
+run-name: >-
+  ${{ github.event.action == 'agent-release-test-restart' && format('重建稳定版发布 PR（替代 #{0}）', github.event.client_payload.supersedes) || 'Agent release test (stable)' }}
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Select test to merge approved version and changelogs into main and record a receipt
+        type: choice
+        required: true
+        options: [select-mode, test]
+  repository_dispatch:
+    types: [agent-release-test-restart]
+permissions: {}
+concurrency:
+  group: agent-release-test-main
+  cancel-in-progress: false
+env:
+  RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+  RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+  RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+  RELEASE_SUPERSEDES: ${{ github.event.action == 'agent-release-test-restart' && github.event.client_payload.supersedes || '' }}
+jobs:
+  validate-entry:
+    if: github.repository == 'modelstudioai/cli' && github.ref == 'refs/heads/main' && vars.RELEASE_AUTOMATION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          MODE: ${{ inputs.mode }}
+          SENDER: ${{ github.event.sender.login }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
+            [[ "$SENDER" == 'github-actions[bot]' && "$RELEASE_SUPERSEDES" =~ ^[1-9][0-9]*$ ]]
+          else
+            [[ "$MODE" == test ]]
+          fi
+  plan:
+    name: 锁定稳定版源码
+    needs: validate-entry
+    if: >-
+      github.repository == 'modelstudioai/cli' &&
+      github.ref == 'refs/heads/main' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
+      (github.event.action == 'agent-release-test-restart' ||
+       (github.event_name == 'workflow_dispatch' && inputs.mode == 'test'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      actions: read
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      branch: ${{ steps.plan.outputs.branch }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: plan
+        run: node tools/release/release-automation.mjs plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  generate:
+    name: 生成版本和更新日志
+    environment: release-automation
+    needs: plan
+    if: needs.plan.outputs.base != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+    env:
+      RELEASE_BASE: ${{ needs.plan.outputs.base }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 安装 Codex CLI
+        run: npm install --global @openai/codex@0.162.1
+      - name: 用发版 Skill 生成版本和中英文更新日志
+        env:
+          RELEASE_CODEX_BASE_URL: ${{ vars.RELEASE_CODEX_BASE_URL }}
+          RELEASE_CODEX_MODEL: ${{ vars.RELEASE_CODEX_MODEL }}
+          RELEASE_CODEX_API_KEY: ${{ secrets.RELEASE_CODEX_API_KEY }}
+          RELEASE_BODY_FILE: ${{ runner.temp }}/release-candidate/body.md
+        run: node tools/release/generate-stable-candidate.mjs
+      - name: 校验并打包发版变更
+        id: validate
+        run: |
+          set -euo pipefail
+          node tools/release/validate-prepared-release.mjs
+          body="$RUNNER_TEMP/release-candidate/body.md"
+          test -s "$body"
+          test "$(wc -c < "$body")" -le 24000
+          git diff --binary --no-ext-diff "$RELEASE_BASE" > "$RUNNER_TEMP/release-candidate/changes.patch"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate
+          retention-days: 7
+
+  open:
+    name: 创建稳定版发布 PR
+    environment: release-automation
+    needs: [plan, generate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      RELEASE_BASE: ${{ needs.plan.outputs.base }}
+      RELEASE_BRANCH: ${{ needs.plan.outputs.branch }}
+      RELEASE_VERSION: ${{ needs.generate.outputs.version }}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.base }}
+          token: ${{ steps.app.outputs.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate
+      - name: 推送已校验的变更并创建 PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          export RELEASE_BODY_FILE="$RUNNER_TEMP/release-candidate/body.md"
+          node tools/release/validate-prepared-release.mjs "$RUNNER_TEMP/release-candidate/changes.patch"
+          git apply --index "$RUNNER_TEMP/release-candidate/changes.patch"
+          node tools/release/validate-prepared-release.mjs
+          git config user.name "$RELEASE_BOT_LOGIN"
+          git config user.email "$RELEASE_BOT_LOGIN@users.noreply.github.com"
+          existing="$(git ls-remote origin "refs/heads/$RELEASE_BRANCH")"
+          if [[ -n "$existing" ]]; then
+            git fetch origin "refs/heads/$RELEASE_BRANCH"
+            [[ "$(git rev-parse 'FETCH_HEAD^')" == "$RELEASE_BASE" ]]
+            [[ "$(git rev-parse 'FETCH_HEAD^{tree}')" == "$(git write-tree)" ]]
+          else
+            git commit -m "chore: prepare release v$RELEASE_VERSION"
+            git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
+          fi
+          node tools/release/release-automation.mjs open
+  request-review:
+    name: 发送审批通知
+    environment: release-automation
+    needs: [plan, open]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.open.result == 'success' || needs.open.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-pull-requests: write
+      - name: 请求名单内人员审批
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: node tools/release/release-automation.mjs request-review

@@ -1,0 +1,68 @@
+name: Agent Release Gate
+
+on:
+  workflow_run:
+    workflows: [CI, Release Review Signal]
+    types: [completed]
+  schedule:
+    - cron: "17,47 * * * *"
+
+permissions: {}
+
+jobs:
+  signal:
+    if: github.event_name == 'workflow_run' && github.repository == 'modelstudioai/cli' && vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'release/agent-test/') && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.signal.outputs.eligible }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: signal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+          RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+        run: node tools/release/release-automation.mjs signal
+  gate:
+    environment: release-automation
+    needs: signal
+    if: >-
+      !cancelled() && github.repository == 'modelstudioai/cli' &&
+      vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || needs.signal.outputs.eligible == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: agent-release-test-gate
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+      checks: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: release-app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-checks: write
+      - name: Reconcile pending release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PROOF_TOKEN: ${{ steps.release-app.outputs.token }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+          RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+        run: node tools/release/release-automation.mjs gate

@@ -1,0 +1,20 @@
+name: Release Review Signal
+
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: >-
+      github.repository == 'modelstudioai/cli' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
+      github.event.review.state == 'approved' &&
+      github.event.pull_request.user.login == vars.RELEASE_BOT_LOGIN &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'release/agent-test/')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'A review was submitted. The Gate will verify the current state.'

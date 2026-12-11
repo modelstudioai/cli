@@ -1,0 +1,43 @@
+name: Agent Release Test Receipt
+run-name: "Agent release test PR #${{ github.event.client_payload.release_pr }} at ${{ github.event.client_payload.merge_sha }}"
+on:
+  repository_dispatch:
+    types: [agent-release-test-receipt]
+permissions: {}
+jobs:
+  receipt:
+    if: github.repository == 'modelstudioai/cli' && github.ref == 'refs/heads/main' && github.event.sender.login == 'github-actions[bot]' && vars.RELEASE_AUTOMATION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify gate and merged source
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+          RELEASE_PR: ${{ github.event.client_payload.release_pr }}
+          RELEASE_VERSION: ${{ github.event.client_payload.release_version }}
+          RELEASE_MERGE_SHA: ${{ github.event.client_payload.merge_sha }}
+        run: node tools/release/release-automation.mjs verify-publish
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.verify.outputs.sha }}
+          persist-credentials: false
+      - name: Record tested source
+        env:
+          APPROVED_SHA: ${{ steps.verify.outputs.sha }}
+          RELEASE_VERSION: ${{ github.event.client_payload.release_version }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          echo "Agent release test · $RELEASE_VERSION · $APPROVED_SHA" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum CHANGELOG.md CHANGELOG.zh.md >> "$GITHUB_STEP_SUMMARY"
