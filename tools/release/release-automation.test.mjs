@@ -19,6 +19,7 @@ const editedHead = "d".repeat(40);
 const squashHead = "e".repeat(40);
 const config = {
   repository: "example/release-lab",
+  publication: async () => ({ version: "2.0.0", sha: base }),
   bot: "release-app[bot]",
   reviewers: new Set(["reviewer"]),
 };
@@ -147,7 +148,17 @@ function fixture() {
           ),
         };
       }
-      if (path.startsWith("/compare/")) return { status: "ahead", files: changedFiles };
+      if (path.startsWith("/compare/"))
+        return {
+          status: "ahead",
+          files: changedFiles,
+          commits: [
+            {
+              parents: [{ sha: state.main }],
+              commit: { message: "Published-stable: 2.0.0 " + base },
+            },
+          ],
+        };
       if (path === "/git/commits/" + squashHead)
         return {
           parents: [{ sha: state.mergeParent ?? state.main }],
@@ -252,7 +263,7 @@ function fixture() {
           }
           if (body.event_type === "stable-release-preview") {
             dispatchedRuns.push({
-              workflow: "agent-release-test-receipt.yml",
+              workflow: "agent-release-start.yml",
               event: "repository_dispatch",
               actor: { login: "github-actions[bot]" },
               display_title:
@@ -263,7 +274,7 @@ function fixture() {
           }
           expect(body.event_type).toBe("agent-release-test-receipt");
           dispatchedRuns.push({
-            workflow: "agent-release-test-receipt.yml",
+            workflow: "agent-release-start.yml",
             event: "repository_dispatch",
             actor: { login: "github-actions[bot]" },
             display_title:
@@ -333,10 +344,85 @@ test("an eligible stale Release PR is closed and Start is called automatically; 
   expect(await gate()).toBe("publish-already-dispatched");
   expect(dispatchedRuns.map((run) => run.workflow)).toEqual([
     "agent-release-start.yml",
-    "agent-release-test-receipt.yml",
+    "agent-release-start.yml",
   ]);
   expect(state.receipt).toMatchObject({ simulated: true, release_pr: "9", merge_sha: squashHead });
   await expect(prepare(api, config, { runId: "42" })).rejects.toThrow("needs to finish publishing");
+});
+
+test("a new publication between review and merge stops the Gate", async () => {
+  const { gate, addPull, reviews, calls } = fixture();
+  addPull(8);
+  reviews.set(8, [review(initialHead)]);
+  let lookups = 0;
+  await expect(
+    gate({
+      ...config,
+      publication: async () =>
+        ++lookups === 1 ? { version: "2.0.0", sha: base } : { version: "2.0.1", sha: nextBase },
+    }),
+  ).rejects.toThrow("Published baseline changed");
+  expect(calls.some((c) => c.path.endsWith("/merge"))).toBe(false);
+});
+
+test("a completed test receipt permits a fresh 2.23.0 review against published 2.22.0", async () => {
+  const { api, gate, addPull, calls, reviews, state, dispatchedRuns } = fixture();
+  const publishedSha = "f".repeat(40);
+  addPull(7, {
+    state: "closed",
+    merged: true,
+    merged_by: { login: "github-actions[bot]" },
+    merge_commit_sha: base,
+  });
+  await api.write("/dispatches", "POST", {
+    event_type: "agent-release-test-receipt",
+    client_payload: { release_pr: "7", release_version: "2.23.0", merge_sha: base },
+  });
+  Object.assign(dispatchedRuns.at(-1), { id: 123, conclusion: "success" });
+  state.publishJobs = [
+    { conclusion: "success", steps: [{ name: "Record tested source", conclusion: "skipped" }] },
+  ];
+  await expect(prepare(api, config, { runId: "200" })).rejects.toThrow(
+    "needs to finish publishing",
+  );
+  state.publishJobs[0].steps[0].conclusion = "success";
+  await expect(prepare(api, config, { runId: "200" })).resolves.toMatchObject({ base });
+  addPull(8);
+  const releaseConfig = {
+    ...config,
+    publication: async () => ({ version: "2.22.0", sha: publishedSha }),
+  };
+  expect(await gate(releaseConfig)).toBe("waiting-for-approval");
+  reviews.set(8, [review(initialHead)]);
+  const original = api.get;
+  const history = "## [2.22.0] - 2026-12-10\n\n- Published.\n";
+  api.get = async (path) => {
+    if (path === "/compare/" + base + "..." + initialHead)
+      return {
+        status: "ahead",
+        files: changedFiles.filter((f) => f.filename.startsWith("CHANGELOG")),
+        commits: [
+          {
+            parents: [{ sha: base }],
+            commit: { message: "Published-stable: 2.22.0 " + publishedSha },
+          },
+        ],
+      };
+    if (path.startsWith("/contents/")) {
+      const ref = path.split("?ref=")[1];
+      const text = path.includes("CHANGELOG")
+        ? (ref === publishedSha
+            ? ""
+            : "## [2.23.0] - 2026-12-12\n\n- " +
+              (ref === base ? "Draft" : "Revised") +
+              " change.\n\n") + history
+        : JSON.stringify({ version: ref === publishedSha ? "2.22.0" : "2.23.0" });
+      return { encoding: "base64", content: Buffer.from(text).toString("base64") };
+    }
+    return original(path);
+  };
+  expect(await gate(releaseConfig)).toBe("publish-dispatched");
+  expect(calls.at(-1).body.client_payload.release_version).toBe("2.23.0");
 });
 
 test("a stale stable Release PR restarts before CI or approval", async () => {
@@ -366,7 +452,7 @@ test("a failed dispatch is recovered from the closed PR without repeating the cl
   expect(await gate()).toBe("restart-dispatched");
   expect(await gate()).toBe("restart-already-dispatched");
   expect(calls.filter(({ method }) => method === "PATCH")).toHaveLength(1);
-  expect(calls.some(({ path }) => path.includes("agent-release-test-receipt.yml"))).toBe(false);
+  expect(calls.some(({ path }) => path.includes("449307194"))).toBe(false);
 });
 
 test("an earlier automatic restart dispatched through the old Start form remains recognized", async () => {
@@ -613,7 +699,7 @@ test("a forged repository event cannot suppress a real stable dispatch", async (
   addPull(8);
   reviews.set(8, [review(initialHead)]);
   dispatchedRuns.push({
-    workflow: "agent-release-test-receipt.yml",
+    workflow: "agent-release-start.yml",
     event: "repository_dispatch",
     actor: { login: "developer" },
     display_title: "Agent release test PR #8 at " + squashHead,
@@ -633,6 +719,7 @@ test("the previous successful manual-dispatch receipt remains recognized after c
   dispatchedRuns.push({
     ...dispatchedRuns[0],
     id: 123,
+    workflow: "449307194",
     event: "workflow_dispatch",
     conclusion: "success",
   });
@@ -1011,7 +1098,7 @@ test("live generation and Gate accept precisely the repository generator's skill
     ...SKILL_MANIFESTS.map((filename) => ({ filename, status: "modified" })),
   ];
   expect(() => validatePaths(files, true)).not.toThrow();
-  expect(() => validatePaths(changedFiles, true)).toThrow();
+  expect(() => validatePaths(changedFiles, true)).not.toThrow();
   expect(() => validatePaths(files, false)).toThrow();
   for (const path of SKILL_MANIFESTS) {
     const before = readFileSync(path, "utf8");
@@ -1047,4 +1134,36 @@ test("Gate recognizes repaired completion only for its exact failed generation",
   ])
     expect(repairedCompletion(state, 8, squashHead, [{ ...run, ...change }])).toBe(false);
   expect(repairedCompletion({ ...state, done: false }, 8, squashHead, [run])).toBe(false);
+});
+
+test("Start routes trusted gate and receipt events without starting generation", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { parse } = await import("yaml");
+  const readWorkflow = (name) =>
+    parse(
+      readFileSync(new URL("../../.github/workflows/" + name + ".yml", import.meta.url), "utf8"),
+    );
+  const start = readWorkflow("agent-release-start");
+  expect(Object.keys(start.on).sort()).toEqual([
+    "repository_dispatch",
+    "schedule",
+    "workflow_dispatch",
+    "workflow_run",
+  ]);
+  expect(start.on.workflow_dispatch.inputs.mode.options).toEqual(["select-mode", "test", "live"]);
+  expect(start.jobs["validate-entry"].if).toContain(
+    "(github.event_name == 'workflow_dispatch' || github.event.action == 'agent-release-test-restart')",
+  );
+  expect(start.jobs.plan.needs).toBe("validate-entry");
+  expect(start.jobs.gate.if).toContain(
+    "github.event_name == 'schedule' || needs.signal.outputs.eligible == 'true'",
+  );
+  expect(start.jobs.gate.environment).toBe("release-automation");
+  expect(start.jobs.receipt.if).toContain("github.event.action == 'agent-release-test-receipt'");
+  expect(start.jobs.receipt.if).toContain("github.event.sender.login == 'github-actions[bot]'");
+  expect(Object.values(start.jobs.receipt.permissions).every((v) => v === "read")).toBe(true);
+  const review = readWorkflow("release-review-signal");
+  expect(review.permissions).toEqual({});
+  expect(review.jobs.notify.steps).toHaveLength(1);
+  expect(review.jobs.notify.steps[0].uses).toBeUndefined();
 });

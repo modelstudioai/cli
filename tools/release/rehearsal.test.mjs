@@ -9,7 +9,7 @@ import { ALL_PACKAGES } from "./lib/packages.mjs";
 
 const script = fileURLToPath(new URL("./rehearsal.mjs", import.meta.url));
 const workflow = parse(
-  readFileSync(new URL("../../.github/workflows/release-start.yml", import.meta.url), "utf8"),
+  readFileSync(new URL("./fixtures/release-rehearsal.yml", import.meta.url), "utf8"),
 );
 let root, cwd, sha;
 const git = (...args) =>
