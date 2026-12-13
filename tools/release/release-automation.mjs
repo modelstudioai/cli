@@ -512,11 +512,16 @@ async function stablePublishRuns(api, number, sha, mode = "test") {
       )
     ).filter((run) => run.actor?.login === ACTIONS_BOT);
   const title = publishTitle(number, sha);
-  const [newRuns, legacyRuns] = await Promise.all([
-    workflowRuns(api, "agent-release-test-receipt.yml", title, "repository_dispatch"),
-    workflowRuns(api, "agent-release-test-receipt.yml", title),
+  // Keep looking up pre-consolidation receipts by their immutable GitHub workflow ID.
+  const [current, prior, legacyRuns] = await Promise.all([
+    workflowRuns(api, "agent-release-start.yml", title, "repository_dispatch"),
+    workflowRuns(api, "449307194", title, "repository_dispatch"),
+    workflowRuns(api, "449307194", title),
   ]);
-  return [...newRuns.filter((run) => run.actor?.login === ACTIONS_BOT), ...legacyRuns];
+  return [
+    ...[...current, ...prior].filter((run) => run.actor?.login === ACTIONS_BOT),
+    ...legacyRuns,
+  ];
 }
 
 async function publish(api, config, number, sha) {

@@ -206,6 +206,7 @@ test("workflow gates npm on acknowledged one-shot OSS and keeps provider identit
     "github",
     "npm",
     "promote",
+    "reconcile-oss",
   ]);
   const jobs = w.jobs;
   for (const [job, previous] of [

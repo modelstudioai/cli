@@ -137,16 +137,16 @@ test("manual reconciliation runs alone with no OSS identity and the delivery wri
   const { parse } = await import("yaml");
   const w = parse(
     (await import("node:fs")).readFileSync(
-      new URL("../../../.github/workflows/reconcile-prepared-oss.yml", import.meta.url),
+      new URL("../../../.github/workflows/deliver-prepared.yml", import.meta.url),
       "utf8",
     ),
   );
-  assert.deepEqual(Object.keys(w.on), ["workflow_dispatch"]);
-  assert.deepEqual(Object.keys(w.on.workflow_dispatch.inputs).sort(), [
-    "approval_source",
-    "receipt_pr",
-    "reconciliation_pr",
-  ]);
+  assert.match(
+    w.jobs.reconcile.if,
+    /github.event_name == 'workflow_dispatch' && inputs.destination == 'reconcile-oss'/,
+  );
+  assert.equal(w.jobs.claim.if, "inputs.destination != 'reconcile-oss'");
+  assert.ok(w.on.workflow_dispatch.inputs.destination.options.includes("reconcile-oss"));
   assert.equal(w.on.workflow_dispatch.inputs.approval_source.default, "manual");
   assert.deepEqual(w.on.workflow_dispatch.inputs.approval_source.options, ["manual", "agent"]);
   assert.match(w.concurrency.group, /release-prepared-writers/);

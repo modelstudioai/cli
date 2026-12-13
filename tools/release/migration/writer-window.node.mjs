@@ -124,8 +124,8 @@ test("destructive cleanup verifies quiet window before joining the common writer
     }).status;
   assert.equal(run({}), 0);
   for (const status of ["queued", "pending", "requested", "waiting", "in_progress"])
-    for (const name of ["publish", "deliver-prepared", "reconcile-prepared-oss"])
-      assert.notEqual(run({ BLOCK: name + ".yml/runs?status=" + status + "&" }), 0);
+    for (const name of ["publish.yml", "deliver-prepared.yml", "449307198"])
+      assert.notEqual(run({ BLOCK: name + "/runs?status=" + status + "&" }), 0);
   for (const extra of [
     { RELEASE_ENTRY: "prepared" },
     { BLOCK: "runs?", COUNT: "null" },
@@ -135,9 +135,7 @@ test("destructive cleanup verifies quiet window before joining the common writer
     assert.notEqual(run(extra), 0);
   for (const group of [
     w.jobs.cleanup.concurrency,
-    ...["publish", "deliver-prepared", "reconcile-prepared-oss"].map(
-      (n) => workflow(n).concurrency,
-    ),
+    ...["publish", "deliver-prepared"].map((n) => workflow(n).concurrency),
   ]) {
     assert.match(group.group, /release-prepared-writers/);
     assert.equal(group["cancel-in-progress"], false);

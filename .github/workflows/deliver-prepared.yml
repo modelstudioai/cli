@@ -25,7 +25,14 @@ on:
           required: true,
           description: "Original manual receipt PR or Agent Release PR",
         }
-      destination: { type: choice, required: true, options: [all, github, npm, promote] }
+      destination:
+        { type: choice, required: true, options: [all, github, npm, promote, reconcile-oss] }
+      reconciliation_pr:
+        {
+          type: string,
+          required: false,
+          description: "Reviewed reconciliation PR for reconcile-oss only",
+        }
       item:
         {
           type: string,
@@ -53,6 +60,7 @@ env:
   RELEASE_DESTINATION: ${{ inputs.destination }}
 jobs:
   claim:
+    if: inputs.destination != 'reconcile-oss'
     runs-on: ubuntu-latest
     permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
@@ -221,4 +229,21 @@ jobs:
           node tools/release/migration/control.mjs npm-confirm all
           echo "confirmed=true" >> "$GITHUB_OUTPUT"
         env:
+          GH_TOKEN: ${{ github.token }}
+
+  reconcile:
+    if: github.event_name == 'workflow_dispatch' && inputs.destination == 'reconcile-oss' && github.ref == 'refs/heads/main' && vars.RELEASE_ENTRY == 'prepared'
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - run: node tools/release/migration/control.mjs oss-reconcile all
+        env:
+          RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+          RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
+          RECEIPT_PR: ${{ inputs.receipt_pr }}
+          RECONCILIATION_PR: ${{ inputs.reconciliation_pr }}
           GH_TOKEN: ${{ github.token }}
