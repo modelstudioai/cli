@@ -6,6 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.23.0] - 2026-12-14
+
+> npm installs now update with a local backup, start verification and automatic rollback; `--to` pins the installed version; CI and script environments no longer upgrade silently (breaking).
+
+### Added
+
+- **Updates · Unpublished release replacement**. When the installed stable release is no longer published on npm, the CLI now switches to the highest stable version still published, even if its version number is lower, without waiting for the upgrade gap. Non-interactive sessions show a notice that the installed version is no longer published; run `bl update` to switch. A pinned version is left in place.
+- **Updates · Concurrent update lock**. Two updates no longer rewrite the same npm install at once. A manual `bl update` waits for an in-progress install to finish; an automatic update skips when the lock is busy and reports that another update is already installing the package and nothing was changed.
+
+### Changed
+
+- **Updates · CI and scripts**. **Breaking:** Ordinary commands no longer upgrade silently in CI, when stdout is piped or redirected, or in sessions declared as agent/script through `BAILIAN_CALLER_TYPE`; they only report that an update is available. npm and standalone binary installations that relied on silent upgrades need an explicit `bl update` step in their scripts. Interactive terminals keep silent upgrades.
+- **Updates · Version pinning with --to**. `bl update --to <version>` now pins that version: until the next update without `--to`, the CLI neither upgrades silently nor reports newer versions, and a pinned version stays even if it is unpublished. Run `bl update` to clear the pin and resume automatic upgrades. Pins are per product, so `bl` and `kscli` do not affect each other. Homebrew and WinGet installs still do not support `--to`.
+- **Updates · Silent upgrade thresholds**. In interactive terminals, silent upgrades trigger sooner: within the same major, a minor gap greater than 2 (previously greater than 3) upgrades, and within the same minor, a patch gap greater than 5 also upgrades; a gap of exactly 2 or 5 still only notifies. Pre-release targets are never installed silently. No action is needed; to stay on the current version, pin it with `bl update --to <version>`.
+- **Updates · Stable-only targets**. `bl update` without `--to` and silent upgrades now install stable releases only. When the registry's `latest` tag is a pre-release, the CLI selects the highest published stable version instead; if the stable list cannot be read, nothing is installed and the reason is reported. To install a pre-release, use `bl update --to <version>` explicitly.
+- **Updates · Silent retry after failure**. After an automatic update fails, the same target version is not retried silently for 24 hours; the CLI reports that an update is available instead. A manual `bl update` is not restricted and can retry at any time.
+- **Updates · No backup, no change**. An automatic update now saves the current installation's files locally before making any change; when that backup cannot be made, the installation is left unchanged and a manual update command is shown.
+
+### Fixed
+
+- **Updates · Automatic rollback**. A failed npm update could previously leave an installation that would not start. The CLI now saves the current files locally before updating and puts them back when the new version does not start; if the restored previous version starts successfully, the CLI reports the restored version and the failed version is not left installed.
+- **Updates · Manual recovery**. If the restored files still do not start, or only part of them was restored, the CLI reports the version left on disk and lists the saved files, leftover copies and a restore command. When the notice lists them, follow the instructions for that installation.
+- **Updates · Install registry**. For users with a mirror or private npm registry, updates previously forced installation from registry.npmjs.org, which could fail or bypass the mirror. Installation now follows the registry configured for npm on the machine; version detection still queries the official registry.
+- **Updates · Newer installs kept**. When the installed version is newer than the latest stable release (for example a pre-release build), `bl update` previously downgraded it. It now keeps that version and reports that the installed version is ahead and was left unchanged; to downgrade deliberately, use `bl update --to <version>`.
+- **Updates · Other installations**. With several global npm installations on one machine, an automatic update could previously rewrite a different installation than the running command. Automatic updates now only touch the installation the running command belongs to and skip with a notice when ownership cannot be determined; a manual update still updates the global package and reports that the running command comes from a different installation and was not replaced.
+
 ## [2.22.0] - 2026-12-11
 
 ### Added
