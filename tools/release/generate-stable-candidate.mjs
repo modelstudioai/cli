@@ -39,7 +39,8 @@ if (baseline === target) throw new Error("No code changes since " + tag);
 mkdirSync(dirname(body), { recursive: true });
 const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
 const prompt = [
-  "你在百炼 CLI 的发布准备工作区。读取并遵循 tools/release/skills/bailian-release-changelog/SKILL.md。",
+  "你在百炼 CLI 的发布准备工作区。按以下固定提交的 Skill 写作，并在输出前完成其中的逐条自查。",
+  git("show", target + ":tools/release/skills/bailian-release-changelog/SKILL.md"),
   "上次稳定版 " + tag + " 的提交是 " + baseline + "，本次 main 固定提交是 " + target + "。",
   "自己使用 Git 及仓库源码核对这个区间，直接填写七个包的版本与中英文 changelog。日期用 " +
     date +

@@ -26,6 +26,19 @@ description: 准备百炼 CLI 正式发布时，按固定 Git 版本范围直接
 
 写法示例。**对话 · 思考模式**。现在可以显式关闭思考模式。省略参数时沿用原有行为。用法 `bl text chat --enable-thinking=false`。
 
+### 对照示例与交稿自查
+
+仅在固定版本区间的实现与测试支持时采用以下写法。反例：「新增 · --to：调整升级、回滚和 CI 流程。」「Added · --to: Updated upgrade, rollback and CI flows.」这样的摘要没有说明哪些用户需要采取什么行动。按实际影响拆条：
+
+| 分类           | 中文                                                                                                                                                                   | English                                                                                                                                                                                                                                        |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 新增 / Added   | **更新 · 版本固定**。npm 或独立二进制用户可以安装指定版本并保持到下次主动更新。固定：`bl update --to 0.1.14`；解除固定：`bl update`。Homebrew 和 WinGet 不支持此参数。 | **Updates · Version pinning**. npm and standalone binary users can keep a specific version until the next explicit update. Pin with `bl update --to 0.1.14` and unpin with `bl update`. Homebrew and WinGet do not support this option.        |
+| 变更 / Changed | **更新 · CI 脚本**。【不兼容】在 CI 中运行普通命令会保留已安装版本。原先依赖静默升级的 npm 安装用户，需要在脚本中显式执行 `bl update`。普通交互终端仍可静默升级。      | **Updates · CI scripts**. **Breaking:** Ordinary commands in CI keep the installed version. For npm installations that relied on silent upgrades, add an explicit `bl update` step. Interactive terminals remain eligible for silent upgrades. |
+| 修复 / Fixed   | **更新 · 自动回滚**。更新后的二进制无法启动时，如果上一版本已恢复且能启动，CLI 会报告恢复后的版本。                                                                    | **Updates · Automatic rollback**. If the updated binary fails to start and the previous version is restored and starts successfully, the CLI reports the restored version.                                                                     |
+| 修复 / Fixed   | **更新 · 手动恢复**。换回的文件仍无法启动时，CLI 会提示如何恢复。若提示中列出了备份文件和恢复命令，请按本机提示操作。                                                  | **Updates · Manual recovery**. If the restored files still fail to start, the CLI shows recovery instructions. When it lists saved files and a restore command, follow the instructions for that installation.                                 |
+
+先按故障结果拆草稿，再翻译。自动回滚成功、自动回滚失败后由用户手动恢复、失败版本的静默重试冷却，是三个独立结果；即使来自同一函数，也分别写条目。不要把回退失败或重试限制附在回滚成功条目的末尾。交稿前逐行对照中英文：遮住命令，读者还能看出谁会看到什么变化吗？每条是否只有一个结果，修复是否先提现象？两种语言的分类、对象、例外和迁移动作是否对应？即使建议 minor，也须标出每个不兼容场景并给出可执行的迁移动作。逐条删除没有用户可观察差异的条目，例如仅锁文件或传递依赖版本号变化；若确实修复用户问题，改写为可证实的现象和结果。内部发布编排、提交依据和验证记录只放 PR 正文，不新设 Internal 或内部小节。回滚成功的结果必须附成功条件，不保证恢复失败时磁盘状态。公开命令文档链接只使用仓库内已核实的公开地址及锚点；无法核实时省略链接，不联网补查，不推测 URL。
+
 ## 3. 判断兼容性并建议版本号
 
 先核对命令、参数、默认值、输出结构、退出码、配置、鉴权和库导出。每条列出受影响的公共接口，接口声明不完整时记录待确认项。

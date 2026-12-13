@@ -108,6 +108,13 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
   const draft = "## [2.23.0] - 2026-12-11\n\n- Draft.\n\n" + old;
   try {
     git("init", "-q");
+    const skillDir = "skills/bailian-release-changelog";
+    const skill = readFileSync(
+      new URL("./" + skillDir + "/SKILL.md", import.meta.url),
+      "utf8",
+    ).trim();
+    mkdirSync(join(dir, "tools/release", skillDir), { recursive: true });
+    writeFileSync(join(dir, "tools/release", skillDir, "SKILL.md"), skill);
     for (const { dir: pkg } of ALL_PACKAGES) {
       mkdirSync(join(dir, pkg), { recursive: true });
       writeFileSync(join(dir, pkg, "package.json"), JSON.stringify({ version }));
@@ -146,7 +153,13 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
       },
     );
     expect(generate.status).toBe(0);
-    expect(readFileSync(prompt, "utf8")).toContain("v2.22.0 的提交是 " + published);
+    const input = readFileSync(prompt, "utf8");
+    expect(input.split(skill)).toHaveLength(2);
+    for (const anchor of ["版本固定", "CI 脚本", "自动回滚", "手动恢复"])
+      expect(input).toContain("**更新 · " + anchor + "**");
+    expect(input).toContain("**Breaking:**");
+    expect(input).toContain("不要把回退失败或重试限制附在回滚成功条目的末尾");
+    expect(input).toContain("v2.22.0 的提交是 " + published);
     const validate = () => {
       writeFileSync(out, "");
       return spawnSync(
