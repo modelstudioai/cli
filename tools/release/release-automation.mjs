@@ -293,7 +293,7 @@ async function requestRestart(api, config, pr, previousBase, nextBase) {
   return restart(api, config, closed);
 }
 
-async function restart(api, config, pr) {
+async function restart(api, config, pr, manualRetry = false) {
   if (await previousRequest(api, config, "r", String(pr.number))) return "restart-already-replaced";
   const [runs, legacyRuns] = await Promise.all([
     workflowRuns(
@@ -319,6 +319,15 @@ async function restart(api, config, pr) {
     const path = "/actions/runs/" + validNumber(latest.id);
     const run = await api.get(path);
     if (run.status !== "completed") return "restart-already-dispatched";
+    // Deliberate Start after a terminal failure/cancellation needs a fresh plan
+    // on current main. Scheduled recovery remains bounded to one failed-job rerun.
+    if (
+      manualRetry &&
+      restarts.includes(latest) &&
+      ["failure", "cancelled"].includes(run.conclusion)
+    ) {
+      return dispatchRestart(api, pr);
+    }
     requireThat(
       restarts.includes(latest) && run.conclusion === "failure" && run.run_attempt === 1,
       "Replacement Start run " +
@@ -338,6 +347,10 @@ async function restart(api, config, pr) {
     }
     return "restart-rerun-requested";
   }
+  return dispatchRestart(api, pr);
+}
+
+async function dispatchRestart(api, pr) {
   await api.write("/dispatches", "POST", {
     event_type: "agent-release-test-restart",
     client_payload: { supersedes: String(pr.number) },
@@ -614,7 +627,7 @@ async function finishedStablePublish(api, runs) {
 
 // Called only by the serialized Gate job. A manual refresh may retire the
 // selected candidate, but cannot approve, merge or deliver a release.
-export async function refreshCandidate(api, config, number, mode) {
+export async function refreshCandidate(api, config, number, mode, manualRetry = false) {
   const pr = await readPull(api, validNumber(number));
   const meta = candidate(pr, config);
   requireThat(
@@ -627,7 +640,14 @@ export async function refreshCandidate(api, config, number, mode) {
   requireThat(main !== meta.base, "Candidate is current");
   if (pr.state === "closed") {
     requireThat(await restartRequested(api, pr), "Closed candidate has no trusted restart marker");
-    return restart(api, config, pr);
+    if (await previousRequest(api, config, "r", String(pr.number)))
+      return "restart-already-replaced";
+    const [latest] = await latestClosed(api, config);
+    requireThat(
+      latest?.number === pr.number && !(await activePull(api, config)),
+      "Candidate has been superseded",
+    );
+    return restart(api, config, pr, manualRetry);
   }
   const open = await activePull(api, config);
   requireThat(
@@ -903,7 +923,7 @@ export async function requestReleaseReview(api, config, { runId, supersedes = ""
     supersedes ? "r" : "s",
     validNumber(supersedes || runId),
   );
-  const selected = previous ?? (await activePull(api, config));
+  const selected = previous;
   if (!selected) return null;
 
   const pr = await readPull(api, selected.number);
@@ -1082,7 +1102,13 @@ async function main() {
       "候选 #" +
         validNumber(env.REFRESH_PR) +
         " 重建状态：" +
-        (await refreshCandidate(api, config, env.REFRESH_PR, env.REFRESH_MODE)),
+        (await refreshCandidate(
+          api,
+          config,
+          env.REFRESH_PR,
+          env.REFRESH_MODE,
+          env.GITHUB_EVENT_NAME === "workflow_dispatch",
+        )),
     );
   } else if (action === "gate") {
     const proofApi = makeGithub({

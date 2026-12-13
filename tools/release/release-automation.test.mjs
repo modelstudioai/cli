@@ -320,6 +320,21 @@ test("manual Start selects the exact stale candidate and delegates only retireme
   original.merged = true;
   expect(await refreshCandidate(api, settings, "8", "test")).toBe("already-merged");
 });
+test.each(["failure", "cancelled"])(
+  "an explicit Start recovers a %s replacement with a fresh plan only once",
+  async (conclusion) => {
+    const { api, addPull, state, calls, dispatchedRuns } = fixture();
+    addPull(8);
+    state.main = nextBase;
+    const settings = { ...config, resolveMode: async () => "test" };
+    const refresh = () => refreshCandidate(api, settings, "8", "test", true);
+    expect(await refresh()).toBe("restart-dispatched");
+    Object.assign(dispatchedRuns[0], { id: 41, status: "completed", conclusion, run_attempt: 2 });
+    expect(await refresh()).toBe("restart-dispatched");
+    expect(await refresh()).toBe("restart-already-dispatched");
+    expect(calls.filter(({ path }) => path === "/dispatches")).toHaveLength(2);
+  },
+);
 test("serialized refresh refuses current, draft, mode mismatch and ordinary pull requests", async () => {
   const { api, addPull, calls, state } = fixture();
   const pr = addPull(8);
