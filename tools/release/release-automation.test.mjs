@@ -19,6 +19,7 @@ const editedHead = "d".repeat(40);
 const squashHead = "e".repeat(40);
 const config = {
   repository: "example/release-lab",
+  publication: async () => ({ version: "2.0.0", sha: base }),
   bot: "release-app[bot]",
   reviewers: new Set(["reviewer"]),
 };
@@ -147,7 +148,17 @@ function fixture() {
           ),
         };
       }
-      if (path.startsWith("/compare/")) return { status: "ahead", files: changedFiles };
+      if (path.startsWith("/compare/"))
+        return {
+          status: "ahead",
+          files: changedFiles,
+          commits: [
+            {
+              parents: [{ sha: state.main }],
+              commit: { message: "Published-stable: 2.0.0 " + base },
+            },
+          ],
+        };
       if (path === "/git/commits/" + squashHead)
         return {
           parents: [{ sha: state.mergeParent ?? state.main }],
@@ -1011,7 +1022,7 @@ test("live generation and Gate accept precisely the repository generator's skill
     ...SKILL_MANIFESTS.map((filename) => ({ filename, status: "modified" })),
   ];
   expect(() => validatePaths(files, true)).not.toThrow();
-  expect(() => validatePaths(changedFiles, true)).toThrow();
+  expect(() => validatePaths(changedFiles, true)).not.toThrow();
   expect(() => validatePaths(files, false)).toThrow();
   for (const path of SKILL_MANIFESTS) {
     const before = readFileSync(path, "utf8");
@@ -1047,4 +1058,83 @@ test("Gate recognizes repaired completion only for its exact failed generation",
   ])
     expect(repairedCompletion(state, 8, squashHead, [{ ...run, ...change }])).toBe(false);
   expect(repairedCompletion({ ...state, done: false }, 8, squashHead, [run])).toBe(false);
+});
+
+test("a new publication between review and merge stops the Gate", async () => {
+  const { gate, addPull, reviews, calls } = fixture();
+  addPull(8);
+  reviews.set(8, [review(initialHead)]);
+  let lookups = 0;
+  await expect(
+    gate({
+      ...config,
+      publication: async () =>
+        ++lookups === 1 ? { version: "2.0.0", sha: base } : { version: "2.0.1", sha: nextBase },
+    }),
+  ).rejects.toThrow("Published baseline changed");
+  expect(calls.some((c) => c.path.endsWith("/merge"))).toBe(false);
+});
+
+test("a completed test receipt permits a fresh 2.23.0 review against published 2.22.0", async () => {
+  const { api, gate, addPull, calls, reviews, state, dispatchedRuns } = fixture();
+  const publishedSha = "f".repeat(40);
+  addPull(7, {
+    state: "closed",
+    merged: true,
+    merged_by: { login: "github-actions[bot]" },
+    merge_commit_sha: base,
+  });
+  dispatchedRuns.push({
+    workflow: "agent-release-test-receipt.yml",
+    event: "repository_dispatch",
+    actor: { login: "github-actions[bot]" },
+    display_title: "Agent release test PR #7 at " + base,
+    head_branch: "main",
+    id: 123,
+    conclusion: "success",
+  });
+  state.publishJobs = [
+    { conclusion: "success", steps: [{ name: "Record tested source", conclusion: "skipped" }] },
+  ];
+  await expect(prepare(api, config, { runId: "200" })).rejects.toThrow(
+    "needs to finish publishing",
+  );
+  state.publishJobs[0].steps[0].conclusion = "success";
+  await expect(prepare(api, config, { runId: "200" })).resolves.toMatchObject({ base });
+  addPull(8);
+  const releaseConfig = {
+    ...config,
+    publication: async () => ({ version: "2.22.0", sha: publishedSha }),
+  };
+  expect(await gate(releaseConfig)).toBe("waiting-for-approval");
+  reviews.set(8, [review(initialHead)]);
+  const original = api.get;
+  const history = "## [2.22.0] - 2026-12-10\n\n- Published.\n";
+  api.get = async (path) => {
+    if (path === "/compare/" + base + "..." + initialHead)
+      return {
+        status: "ahead",
+        files: changedFiles.filter((f) => f.filename.startsWith("CHANGELOG")),
+        commits: [
+          {
+            parents: [{ sha: base }],
+            commit: { message: "Published-stable: 2.22.0 " + publishedSha },
+          },
+        ],
+      };
+    if (path.startsWith("/contents/")) {
+      const ref = path.split("?ref=")[1];
+      const text = path.includes("CHANGELOG")
+        ? (ref === publishedSha
+            ? ""
+            : "## [2.23.0] - 2026-12-12\n\n- " +
+              (ref === base ? "Draft" : "Revised") +
+              " change.\n\n") + history
+        : JSON.stringify({ version: ref === publishedSha ? "2.22.0" : "2.23.0" });
+      return { encoding: "base64", content: Buffer.from(text).toString("base64") };
+    }
+    return original(path);
+  };
+  expect(await gate(releaseConfig)).toBe("publish-dispatched");
+  expect(calls.at(-1).body.client_payload.release_version).toBe("2.23.0");
 });

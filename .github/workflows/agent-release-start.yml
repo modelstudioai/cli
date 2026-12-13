@@ -59,6 +59,8 @@ jobs:
       mode: ${{ steps.plan.outputs.mode }}
       base: ${{ steps.plan.outputs.base }}
       branch: ${{ steps.plan.outputs.branch }}
+      published_sha: ${{ steps.plan.outputs.published_sha }}
+      published_version: ${{ steps.plan.outputs.published_version }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -82,6 +84,8 @@ jobs:
     env:
       CANDIDATE_MODE: ${{ needs.plan.outputs.mode }}
       RELEASE_BASE: ${{ needs.plan.outputs.base }}
+      RELEASE_PUBLISHED_SHA: ${{ needs.plan.outputs.published_sha }}
+      RELEASE_PUBLISHED_VERSION: ${{ needs.plan.outputs.published_version }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -107,11 +111,16 @@ jobs:
         run: |
           set -euo pipefail
           node tools/release/validate-prepared-release.mjs
+          if ! grep -q '^version=' "$GITHUB_OUTPUT"; then
+            echo "No candidate changes; no PR or approval created." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           body="$RUNNER_TEMP/release-candidate/body.md"
           test -s "$body"
           test "$(wc -c < "$body")" -le 24000
           git diff --binary --no-ext-diff "$RELEASE_BASE" > "$RUNNER_TEMP/release-candidate/changes.patch"
-      - uses: actions/upload-artifact@v7
+      - if: steps.validate.outputs.version != ''
+        uses: actions/upload-artifact@v7
         with:
           name: release-candidate
           path: ${{ runner.temp }}/release-candidate
@@ -121,12 +130,15 @@ jobs:
     name: 创建稳定版发布 PR
     environment: release-automation
     needs: [plan, generate]
+    if: needs.generate.outputs.version != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
       CANDIDATE_MODE: ${{ needs.plan.outputs.mode }}
       RELEASE_BASE: ${{ needs.plan.outputs.base }}
+      RELEASE_PUBLISHED_SHA: ${{ needs.plan.outputs.published_sha }}
+      RELEASE_PUBLISHED_VERSION: ${{ needs.plan.outputs.published_version }}
       RELEASE_BRANCH: ${{ needs.plan.outputs.branch }}
       RELEASE_VERSION: ${{ needs.generate.outputs.version }}
     steps:
@@ -140,6 +152,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.plan.outputs.base }}
+          fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
       - uses: actions/download-artifact@v8
         with:
@@ -151,6 +164,7 @@ jobs:
         run: |
           set -euo pipefail
           export RELEASE_BODY_FILE="$RUNNER_TEMP/release-candidate/body.md"
+          node tools/release/release-automation.mjs check-publication
           node tools/release/validate-prepared-release.mjs "$RUNNER_TEMP/release-candidate/changes.patch"
           git apply --index "$RUNNER_TEMP/release-candidate/changes.patch"
           node tools/release/validate-prepared-release.mjs
@@ -160,9 +174,10 @@ jobs:
           if [[ -n "$existing" ]]; then
             git fetch origin "refs/heads/$RELEASE_BRANCH"
             [[ "$(git rev-parse 'FETCH_HEAD^')" == "$RELEASE_BASE" ]]
+            [[ "$(git log -1 --format='%(trailers:key=Published-stable,valueonly)' FETCH_HEAD)" == "$RELEASE_PUBLISHED_VERSION $RELEASE_PUBLISHED_SHA" ]]
             [[ "$(git rev-parse 'FETCH_HEAD^{tree}')" == "$(git write-tree)" ]]
           else
-            git commit -m "chore: prepare release v$RELEASE_VERSION"
+            git commit -m "chore: prepare release v$RELEASE_VERSION" -m "Published-stable: $RELEASE_PUBLISHED_VERSION $RELEASE_PUBLISHED_SHA"
             git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
           fi
           node tools/release/release-automation.mjs open
