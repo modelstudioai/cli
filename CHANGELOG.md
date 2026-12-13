@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.23.0] - 2026-12-13
+
+### Added
+
+- **Update · Unpublished release replacement**: When the installed stable version is no longer published on npm, `bl update` and the background update check now switch to the highest remaining stable version, downgrading if needed. The update notice states that the current version was withdrawn. A newer installed version that is still published is left unchanged.
+- **Update · Rollback and local restore**: Before an npm install is replaced, the update saves the installed files under `~/.bailian/npm-backup/` and holds an install lock so concurrent updates do not overlap. If the install fails or the new version's command does not start, the previous version is restored from the local copy without downloading it again. A restore command is printed before the update so the saved files can also be put back manually. This applies to both `bl update` and silent auto-updates.
+
+### Changed
+
+- **Update · Version pinning**: `bl update --to <version>` now pins the installed version, and background auto-updates skip a pinned package. Running `bl update` without `--to` clears the pin and returns to the latest version. Previously `--to` only installed the requested version and did not affect later auto-updates; scripts that relied on auto-update after `--to` should run `bl update` once to clear the pin. When the pin record cannot be read, auto-update is skipped and `bl update` reports an error instead of treating the package as unpinned.
+- **Update · Auto-update policy**: Silent auto-updates now run only in an interactive terminal (stdout is a TTY), outside `CI`, and when `BAILIAN_CALLER_TYPE` does not mark the caller as an agent or script. The trigger gap widens from "major bump or minor gap greater than 3" to "major bump, minor gap greater than 2, or patch gap greater than 5 within the same minor version". Pre-releases are still never installed silently. After a failed automatic install, the same target is not retried automatically for 24 hours and only a notice is shown. `NO_UPDATE_NOTIFIER=1` still disables update checks entirely. Scripts and CI that relied on background auto-updates should run `bl update` explicitly.
+- **Update · Stable targets**: `bl update` without `--to` now installs only stable releases. When the `latest` tag is a pre-release, it selects the highest published stable version instead, and a pre-release on the binary channel is likewise no longer the default target. An installed version newer than the target is no longer downgraded; the command reports `status: "unchanged"` with `reason: "ahead"`. Previously `bl update` installed `latest` directly, which could be a pre-release or an older version. To install a specific version, use `bl update --to <version>`.
+- **Update · npm registry**: The install step of `bl update` and auto-update now uses the registry configured in the user's npm instead of forcing `--registry=https://registry.npmjs.org`. Version detection still queries the official registry. Installs that go through a mirror need that mirror to have the target version synced.
+- **Dependencies · fast-uri**: The bundled `fast-uri` is upgraded from 3.1.2 to 3.1.9, and a workspace override pins the transitive dependency of `ajv@8` to the same version.
+
+### Internal
+
+- **Release · Staged release automation**: Added the Agent Release workflows (candidate generation, review gate, test receipts, staged delivery and OSS reconciliation) and the `tools/release` automation scripts. CLI command behavior is unchanged.
+
 ## [2.22.0] - 2026-12-11
 
 ### Added
