@@ -158,6 +158,7 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
     for (const anchor of ["版本固定", "CI 脚本", "自动回滚", "手动恢复"])
       expect(input).toContain("**更新 · " + anchor + "**");
     expect(input).toContain("**Breaking:**");
+    expect(input).toContain("不要把回退失败或重试限制附在回滚成功条目的末尾");
     expect(input).toContain("v2.22.0 的提交是 " + published);
     const validate = () => {
       writeFileSync(out, "");
