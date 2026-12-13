@@ -85,6 +85,12 @@ workflow 的 `channel` 输入**只决定 npm dist-tag**（如 `mcp` / `plugin` /
 2. CI 自动：生成 `0.0.0-beta-<sha7>-<YYYYMMDDHHMM>`（UTC 到分钟；同 commit 同分钟重跑会覆盖同号）→ 临时 bump → 自检 →（bailian-cli）**Bun 编二进制 + GH prerelease + 覆盖 `sync-release.json`** → **npm 发到 dist-tag** → 还原 package.json
 3. 对应脚本：`tools/release/publish-channel.mjs`
 
+### Agent 候选的稳定版基准
+
+生成和 Gate 使用同一份已发布版本及其 tag 提交。GitHub 正式 Release、二进制资产、七个 npm 包的 latest 和两个稳定 CDN 指针必须一致；较新版本已被占用、账本未完成或无法核实时，先处理原发布。候选的父提交仍固定为当时的 main。线上基准在生成或审核期间改变时，需要重新生成候选。
+
+例如线上为 2.22.0，main 上一次 test 已合入 2.23.0 且回执完成，下一次仍可更新 2.23.0 的未发布中英文条目。没有实质差异时，Start 在运行摘要中说明原因并结束。正式交付需要有实质变更的新 live 候选和该 head 的独立审批。
+
 ### stable 发布
 
 1. 确保当前 release tooling 覆盖的包(`tools/release/lib/packages.mjs`)已升到目标版本且一致;CLI 发布集合固定为 `packages/core` / `packages/runtime` / `packages/commands` / `packages/cli` / `packages/kscli` / `packages/bailian-kb-dsh` / `packages/bailian-memo-dsh`
@@ -196,9 +202,3 @@ Gate 发现 main 已前进会保留旧 PR 历史，关闭并重建候选。main 
 启用前需配置 RELEASE_AUTOMATION_ENABLED、RELEASE_BOT_LOGIN、RELEASE_APPROVERS、RELEASE_APP_ID、RELEASE_APP_PRIVATE_KEY 以及 RELEASE_CODEX_BASE_URL、RELEASE_CODEX_MODEL、RELEASE_CODEX_API_KEY。须允许 squash merge，给 main 配置严格的最新分支必需 CI 检查及独立审批，禁止 Gate 身份绕过。release-automation 环境的保护配置须与单次 PR 审批流程兼容。模型端点需支持 Responses API；GitHub App 需能创建候选分支、PR、请求评审和记录检查。test 始终只生成回执。正式模式须在发起时显式选 live，同时启用 AGENT_RELEASE_LIVE_ENABLED=true 和 RELEASE_ENTRY=prepared。正式候选还包含现有同步工具生成的十份 Skill 版本字段；Bot 和 Gate 将这些文件逐字与基线比较，只允许版本字段更新。一次 Release PR 审批后，Gate 自动把实际合并 SHA 交给 Prepare release bundle；该作业验证最初的 Start 和审批身份，构建一次，再调用已有的 GitHub Release → OSS → npm 交付作业。每个交付作业按原始 artifact ID 下载并校验 ZIP 和文件清单，不需要另开审批收据 PR。渠道发布和手动 prepared 的审批保持原流程。
 
 启用前还需核准生产环境、可信发布身份、七个包的 dist-tag 权限、FC 与受保护账本。生产环境如设有人工审核，会保留平台审核。若 main 在构建入场前前进、工件过期、来源不一致或 OSS 结果不明，流水线停止。部分交付后保留原 run、attempt、artifact ID、摘要和账本；禁止通过新建一次 Start 覆盖现场。自动运行已认领且以失败、取消或超时结束后，使用 main 上的修复入口，approval_source 选 agent、receipt_pr 填原 Agent Release PR 号。工件、版本和尝试次数由受保护账本指定。OSS 状态不明时，人工按原工件补齐对象，再从 Reconcile manually repaired OSS 指定经独立审批的 reconciliation_pr。核对通过后，在 Deliver prepared release objects 依次选择 npm（缺失的包或 all）和 promote（all），最后核实七个标签与完成记录。agent 修复拒绝全量交付和再次写 OSS。无已认领账本、来源已分叉、当前代已被替换或工件过期时，先停并核实现场；不能借修复入口补建或覆盖历史认领。手动 prepared 的收据仍选择 manual。
-
-### Agent 候选的稳定版基准
-
-生成和 Gate 使用同一份已发布版本及其 tag 提交。GitHub 正式 Release、二进制资产、七个 npm 包的 latest 和两个稳定 CDN 指针必须一致；较新版本已被占用、账本未完成或无法核实时，先处理原发布。候选的父提交仍固定为当时的 main。线上基准在生成或审核期间改变时，需要重新生成候选。
-
-例如线上为 2.22.0，main 上一次 test 已合入 2.23.0 且回执完成，下一次仍可更新 2.23.0 的未发布中英文条目。没有实质差异时，Start 在运行摘要中说明原因并结束。正式交付需要有实质变更的新 live 候选和该 head 的独立审批。
