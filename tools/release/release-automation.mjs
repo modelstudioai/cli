@@ -285,7 +285,12 @@ async function requestRestart(api, config, pr, previousBase, nextBase) {
     });
   }
   await api.write("/pulls/" + pr.number, "PATCH", { state: "closed" });
-  await restart(api, config, pr);
+  const closed = await readPull(api, pr.number);
+  requireThat(
+    closed.state === "closed" && !closed.merged && candidate(closed, config),
+    "Candidate merged or changed during retirement",
+  );
+  return restart(api, config, closed);
 }
 
 async function restart(api, config, pr) {
@@ -607,13 +612,64 @@ async function finishedStablePublish(api, runs) {
   return false;
 }
 
-export async function prepare(api, config, { runId, supersedes = "" }) {
+// Called only by the serialized Gate job. A manual refresh may retire the
+// selected candidate, but cannot approve, merge or deliver a release.
+export async function refreshCandidate(api, config, number, mode) {
+  const pr = await readPull(api, validNumber(number));
+  const meta = candidate(pr, config);
+  requireThat(
+    meta && (await config.resolveMode(pr.number)) === mode,
+    "Candidate identity or mode changed",
+  );
+  requireThat(mode === "test" || (mode === "live" && config.allowLive), "Release mode disabled");
+  if (pr.merged) return "already-merged";
+  const main = await currentMain(api);
+  requireThat(main !== meta.base, "Candidate is current");
+  if (pr.state === "closed") {
+    requireThat(await restartRequested(api, pr), "Closed candidate has no trusted restart marker");
+    return restart(api, config, pr);
+  }
+  const open = await activePull(api, config);
+  requireThat(
+    open?.number === pr.number && open.head.sha === pr.head.sha && !pr.draft,
+    "Active candidate changed",
+  );
+  return requestRestart(api, config, pr, meta.base, main);
+}
+
+export async function prepare(api, config, { runId, supersedes = "", mode }) {
   validNumber(runId);
   const kind = supersedes ? "r" : "s";
   const key = validNumber(supersedes || runId);
   const previous = await previousRequest(api, config, kind, key);
-  if (previous) return { existing: previous.html_url };
   const open = await activePull(api, config);
+  if (mode && open) {
+    requireThat(
+      !open.draft && (await config.resolveMode(open.number)) === mode,
+      "Active candidate is draft or belongs to another mode",
+    );
+    if (candidate(open, config).base !== (await currentMain(api)))
+      return { refresh: validNumber(open.number) };
+    return { existing: open.html_url };
+  }
+  if (mode && !supersedes && !open) {
+    const [latest] = await latestClosed(api, config);
+    if (latest) {
+      const closed = await readPull(api, latest.number);
+      if (
+        !closed.merged &&
+        (await restartRequested(api, closed)) &&
+        !(await previousRequest(api, config, "r", String(closed.number)))
+      ) {
+        requireThat(
+          (await config.resolveMode(closed.number)) === mode,
+          "Pending restart belongs to another mode",
+        );
+        return { refresh: validNumber(closed.number) };
+      }
+    }
+  }
+  if (previous) return mode ? { finished: previous.html_url } : { existing: previous.html_url };
   if (open) return { existing: open.html_url };
   if (supersedes) {
     const old = await readPull(api, supersedes);
@@ -821,6 +877,10 @@ export async function openPreparedRelease(
   if (previous) return previous.html_url;
   const existing = await activePull(api, config);
   if (existing) return existing.html_url;
+  requireThat(
+    (await currentMain(api)) === base,
+    "main advanced during generation; restart from its latest commit",
+  );
   const pr = await api.write("/pulls", "POST", {
     title: (config.liveStart ? "[Agent 正式发布] " : "[Agent 发布测试] ") + "Release v" + version,
     head: branch,
@@ -970,8 +1030,13 @@ async function main() {
     const plan = await prepare(api, config, {
       runId: env.GITHUB_RUN_ID,
       supersedes: env.RELEASE_SUPERSEDES,
+      mode,
     });
-    if (plan.existing) log("已有待审 Release PR " + plan.existing);
+    if (plan.refresh) {
+      out("refresh", plan.refresh);
+      log("候选 #" + plan.refresh + " 的 main 基线已过期；本次运行由 Gate 接续重建。");
+    } else if (plan.finished) log("此请求的候选已经结束：" + plan.finished);
+    else if (plan.existing) log("已有待审 Release PR " + plan.existing);
     else {
       const baseline = await config.publication(api, plan.base);
       if (baseline.sha === plan.base)
@@ -1012,6 +1077,13 @@ async function main() {
     if (!result) log("没有需要请求审批的稳定版发布 PR。");
     else if (!result.requested.length) log("已存在审批请求或评审记录 " + result.url);
     else log("已请求 " + result.requested.join("、") + " 审批 " + result.url);
+  } else if (action === "refresh") {
+    log(
+      "候选 #" +
+        validNumber(env.REFRESH_PR) +
+        " 重建状态：" +
+        (await refreshCandidate(api, config, env.REFRESH_PR, env.REFRESH_MODE)),
+    );
   } else if (action === "gate") {
     const proofApi = makeGithub({
       repository: config.repository,

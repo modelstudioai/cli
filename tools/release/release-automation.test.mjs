@@ -7,6 +7,7 @@ import {
   originalTestStart,
   prepare,
   recoverStablePublish,
+  refreshCandidate,
   requestReleaseReview,
   runGate,
   verifyMerge,
@@ -300,6 +301,40 @@ function fixture() {
     });
   return { api, gate, addPull, calls, checks, reviews, state, dispatchedRuns };
 }
+
+test("manual Start selects the exact stale candidate and delegates only retirement to Gate", async () => {
+  const { api, addPull, calls, state } = fixture();
+  const original = addPull(8);
+  const settings = { ...config, resolveMode: async () => "test" };
+  const plan = (mode = "test") => prepare(api, settings, { runId: "42", mode });
+  expect(await plan()).toEqual({ existing: original.html_url });
+  state.main = nextBase;
+  await expect(plan("live")).rejects.toThrow("another mode");
+  expect(await plan()).toEqual({ refresh: "8" });
+  expect(calls).toHaveLength(0);
+  expect(await refreshCandidate(api, settings, "8", "test")).toBe("restart-dispatched");
+  expect(await plan()).toEqual({ refresh: "8" });
+  expect(await refreshCandidate(api, settings, "8", "test")).toBe("restart-already-dispatched");
+  expect(calls.filter(({ path }) => path === "/dispatches")).toHaveLength(1);
+  expect(original.state).toBe("closed");
+  original.merged = true;
+  expect(await refreshCandidate(api, settings, "8", "test")).toBe("already-merged");
+});
+test("serialized refresh refuses current, draft, mode mismatch and ordinary pull requests", async () => {
+  const { api, addPull, calls, state } = fixture();
+  const pr = addPull(8);
+  const settings = { ...config, resolveMode: async () => "test" };
+  const refresh = (mode = "test") => refreshCandidate(api, settings, "8", mode);
+  await expect(refresh()).rejects.toThrow("current");
+  state.main = nextBase;
+  await expect(refresh("live")).rejects.toThrow("mode");
+  pr.draft = true;
+  await expect(refresh()).rejects.toThrow("changed");
+  pr.draft = false;
+  pr.user.login = "ordinary";
+  await expect(refresh()).rejects.toThrow("identity");
+  expect(calls).toHaveLength(0);
+});
 
 test("an eligible stale Release PR is closed and Start is called automatically; a newly approved successor alone is published", async () => {
   const { api, gate, addPull, calls, reviews, state, dispatchedRuns } = fixture();
