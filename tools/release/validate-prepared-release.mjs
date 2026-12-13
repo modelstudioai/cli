@@ -3,7 +3,8 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { ALL_PACKAGES } from "./lib/packages.mjs";
 import {
   compareVersions,
-  validateChangelog,
+  candidateChangelog,
+  substantiveChangelog,
   validateManifest,
   validatePaths,
   SKILL_MANIFESTS,
@@ -43,20 +44,54 @@ const names = { A: "added", D: "removed", M: "modified" };
 const files = parts.flatMap((part, index) =>
   index % 2 === 0 ? [{ status: names[part], filename: parts[index + 1] }] : [],
 );
+if (!files.length) {
+  if (process.env.RELEASE_VERSION) throw new Error("Downloaded candidate contains no changes");
+  console.log("No release diff; no PR or release approval created.");
+  process.exit(0);
+}
 validatePaths(files, process.env.CANDIDATE_MODE === "live");
 const manifests = ALL_PACKAGES.map(({ dir }) => dir + "/package.json");
 const version = JSON.parse(now(manifests[0])).version;
-const previous = JSON.parse(before(manifests[0])).version;
+if (process.env.RELEASE_VERSION && process.env.RELEASE_VERSION !== version)
+  throw new Error("Downloaded candidate version disagrees with generation");
+const previous = process.env.RELEASE_PUBLISHED_VERSION;
+const published = process.env.RELEASE_PUBLISHED_SHA;
+if (!/^[0-9a-f]{40}$/.test(published ?? "")) throw new Error("Missing published commit");
+git(["merge-base", "--is-ancestor", published, base]);
+for (const file of manifests)
+  if (JSON.parse(git(["show", published + ":" + file])).version !== previous)
+    throw new Error("Invalid published manifests");
 compareVersions(previous, version);
 if (process.env.CANDIDATE_MODE === "live")
   for (const file of SKILL_MANIFESTS) validateSkillVersion(before(file), now(file), version);
 for (const file of manifests)
   validateManifest(JSON.parse(before(file)), JSON.parse(now(file)), version);
 const dates = ["CHANGELOG.md", "CHANGELOG.zh.md"].map((file) =>
-  validateChangelog(before(file), now(file), version),
+  candidateChangelog(
+    git(["show", published + ":" + file]),
+    before(file),
+    now(file),
+    version,
+    previous,
+  ),
 );
 if (dates[0] !== dates[1]) throw new Error("Changelog dates disagree");
 git(["diff", "--check", base]);
+if (
+  !manifests.some((file) => JSON.parse(before(file)).version !== version) &&
+  !["CHANGELOG.md", "CHANGELOG.zh.md"].some((file) =>
+    substantiveChangelog(before(file), now(file)),
+  ) &&
+  !(
+    process.env.CANDIDATE_MODE === "live" &&
+    SKILL_MANIFESTS.some((file) => before(file) !== now(file))
+  )
+) {
+  if (process.env.RELEASE_VERSION)
+    throw new Error("Downloaded candidate has no substantive changes");
+  console.log("Only release formatting or dates changed; no PR or approval created.");
+  process.exit(0);
+}
 if (process.env.GITHUB_OUTPUT)
   appendFileSync(process.env.GITHUB_OUTPUT, "version=" + version + "\n");
 console.log("Prepared stable candidate " + version + " from " + base);

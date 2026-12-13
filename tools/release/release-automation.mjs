@@ -4,6 +4,8 @@ import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { ALL_PACKAGES } from "./lib/packages.mjs";
 
+import { publishedStable } from "./lib/published-stable.mjs";
+
 const ACTIONS_BOT = "github-actions[bot]";
 const BRANCH = /^release\/agent-test(-preview)?\/([0-9a-f]{40})-([sr])([1-9][0-9]*)$/;
 const SHA = /^[0-9a-f]{40}$/;
@@ -141,11 +143,7 @@ export function validateSkillVersion(before, after, version) {
 }
 export function validatePaths(files, live = false) {
   const required = live ? [...REQUIRED_FILES, ...SKILL_MANIFESTS] : REQUIRED_FILES;
-  const names = new Set(files.map(({ filename }) => filename));
-  requireThat(
-    required.every((name) => names.has(name)),
-    "Release must update every package version and both changelogs",
-  );
+  requireThat(files.length > 0, "Empty release diff");
   for (const { filename, status } of files) {
     requireThat(
       required.includes(filename) && status === "modified",
@@ -195,6 +193,26 @@ export function validateChangelog(before, after, version) {
     "Release changelog is empty",
   );
   return heading[2];
+}
+
+// main may already contain one unpublished draft. Only that leading block is replaceable.
+export function substantiveChangelog(before, after) {
+  const normalized = (text) =>
+    text
+      .replace(/^(## \[[0-9.]+\] - )\d{4}-\d{2}-\d{2}/m, "$1")
+      .trim()
+      .replace(/\s+/g, " ");
+  return normalized(before) !== normalized(after);
+}
+
+export function candidateChangelog(published, before, after, version, publishedVersion) {
+  const top = (text) => /^## \[([^\]]+)\] - /m.exec(text)?.[1];
+  requireThat(top(published) === publishedVersion, "Published changelog/tag disagree");
+  if (before !== published) {
+    compareVersions(publishedVersion, top(before));
+    validateChangelog(published, before, top(before));
+  }
+  return validateChangelog(published, after, version);
 }
 
 export function approved(reviews, reviewers, sha) {
@@ -679,22 +697,45 @@ export async function runGate(api, config, proofApi) {
   if (!approved(await api.list("/pulls/" + open.number + "/reviews"), config.reviewers, sha))
     return "waiting-for-approval";
 
-  const { status, files } = await api.get("/compare/" + main + "..." + sha);
+  const { status, files, commits } = await api.get("/compare/" + main + "..." + sha);
   requireThat(
     status === "ahead" && files.length < 300,
     "Release head must descend from its recorded base",
   );
   validatePaths(files, live);
   const version = await releaseVersion(api, sha);
-  compareVersions(await releaseVersion(api, main), version);
-  if (live)
-    for (const path of SKILL_MANIFESTS)
-      validateSkillVersion(await content(api, path, main), await content(api, path, sha), version);
-  const expectedDate = await Promise.all(
-    CHANGELOGS.map(async (name) =>
-      validateChangelog(await content(api, name, main), await content(api, name, sha), version),
-    ),
+  const baseline = await config.publication(api, main);
+  const baselineLine = "Published-stable: " + baseline.version + " " + baseline.sha;
+  requireThat(
+    commits?.[0]?.parents?.[0]?.sha === main &&
+      commits[0].parents.length === 1 &&
+      commits[0].commit.message.trimEnd().split("\n").at(-1) === baselineLine,
+    "Published baseline changed or missing; create a fresh candidate",
   );
+  compareVersions(baseline.version, version);
+  let substantive = (await releaseVersion(api, main)) !== version;
+  if (live)
+    for (const path of SKILL_MANIFESTS) {
+      const before = await content(api, path, main),
+        after = await content(api, path, sha);
+      validateSkillVersion(before, after, version);
+      if (before !== after) substantive = true;
+    }
+  const expectedDate = await Promise.all(
+    CHANGELOGS.map(async (name) => {
+      const before = await content(api, name, main),
+        after = await content(api, name, sha);
+      if (substantiveChangelog(before, after)) substantive = true;
+      return candidateChangelog(
+        await content(api, name, baseline.sha),
+        before,
+        after,
+        version,
+        baseline.version,
+      );
+    }),
+  );
+  requireThat(substantive, "No substantive release changes");
   requireThat(new Set(expectedDate).size === 1, "Changelog dates disagree");
   for (const file of MANIFESTS) {
     validateManifest(
@@ -749,6 +790,10 @@ export async function runGate(api, config, proofApi) {
     await requestRestart(api, config, fresh, main, mergeBase);
     return "stale-restarted";
   }
+  requireThat(
+    isDeepStrictEqual(baseline, await config.publication(api, main)),
+    "Published baseline changed before merge",
+  );
   const result = await api.write("/pulls/" + open.number + "/merge", "PUT", {
     sha,
     merge_method: "squash",
@@ -858,6 +903,12 @@ async function main() {
   requireThat(env.RELEASE_AUTOMATION_ENABLED === "true", "Stable release automation is disabled");
   const config = {
     repository: env.GITHUB_REPOSITORY,
+    publication: async (client, main) => {
+      const { repositoryLedger, requireFinished } =
+        await import("./migration/repository-ledger.mjs");
+      requireFinished(repositoryLedger(env.GITHUB_REPOSITORY).readManual());
+      return publishedStable(client, main);
+    },
     preview: false,
     bot: env.RELEASE_BOT_LOGIN,
     reviewers: new Set(
@@ -921,7 +972,25 @@ async function main() {
       supersedes: env.RELEASE_SUPERSEDES,
     });
     if (plan.existing) log("已有待审 Release PR " + plan.existing);
-    else Object.entries(plan).forEach(([name, value]) => out(name, value));
+    else {
+      const baseline = await config.publication(api, plan.base);
+      if (baseline.sha === plan.base)
+        return log("No commits since the published stable release; no PR or approval created.");
+      requireThat(
+        (await releaseVersion(api, baseline.sha)) === baseline.version,
+        "Published manifests disagree with release",
+      );
+      out("published_sha", baseline.sha);
+      out("published_version", baseline.version);
+      Object.entries(plan).forEach(([name, value]) => out(name, value));
+    }
+  } else if (action === "check-publication") {
+    const baseline = await config.publication(api, validSha(env.RELEASE_BASE));
+    requireThat(
+      baseline.sha === env.RELEASE_PUBLISHED_SHA &&
+        baseline.version === env.RELEASE_PUBLISHED_VERSION,
+      "Published baseline changed during generation",
+    );
   } else if (action === "open") {
     config.liveStart = env.RELEASE_SUPERSEDES
       ? (await config.resolveMode(env.RELEASE_SUPERSEDES)) === "live"
