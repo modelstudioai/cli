@@ -30,13 +30,20 @@ export function resolveWorkspaceId(ctx: {
   flags: { workspaceId?: string };
   settings: { workspaceId?: string };
   identity: { binName: string };
+  localize?: CommandContext["localize"];
 }): string {
   const workspaceId = ctx.flags.workspaceId || ctx.settings.workspaceId;
   if (!workspaceId) {
+    const configCommand = formatCommand(ctx.identity, "config set workspace_id <id>");
+    const hint = {
+      "en-US": `Pass --workspace-id, set BAILIAN_WORKSPACE_ID env, or configure: ${configCommand}`,
+      "zh-CN": `传入 --workspace-id、设置 BAILIAN_WORKSPACE_ID 环境变量，或运行 ${configCommand}。`,
+    };
     throw new BailianError(
-      "Workspace ID is required.",
+      ctx.localize?.({ "en-US": "Workspace ID is required.", "zh-CN": "请指定工作空间 ID。" }) ??
+        "Workspace ID is required.",
       ExitCode.USAGE,
-      `Pass --workspace-id, set BAILIAN_WORKSPACE_ID env, or configure: ${formatCommand(ctx.identity, "config set workspace_id <id>")}`,
+      ctx.localize?.(hint) ?? hint["en-US"],
     );
   }
   return workspaceId;

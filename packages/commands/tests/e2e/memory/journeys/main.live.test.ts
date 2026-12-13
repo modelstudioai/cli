@@ -17,7 +17,7 @@ describe.skipIf(!liveEnabled())("Memory J1–J5 (real cloud, isolated CLI subpro
         expect((await fixture.detail(node.memory_node_id)).memory_node?.content).toMatch(/徒步/);
         await eventually(
           () => fixture.search("我最喜欢什么运动？"),
-          (nodes) => nodes.some((hit) => /徒步/.test(hit.content)),
+          (nodes) => nodes.some((hit) => hit.memory_node_id === node.memory_node_id),
           "semantic recall",
         );
       }),

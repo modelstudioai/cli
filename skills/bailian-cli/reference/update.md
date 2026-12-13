@@ -24,9 +24,9 @@ Index: [index.md](index.md)
 
 #### Flags
 
-| Flag             | Type   | Required | Description                                      |
-| ---------------- | ------ | -------- | ------------------------------------------------ |
-| `--to <version>` | string | no       | Install this exact version instead of the latest |
+| Flag             | Type   | Required | Description                                                                                    |
+| ---------------- | ------ | -------- | ---------------------------------------------------------------------------------------------- |
+| `--to <version>` | string | no       | Install this exact version instead of the latest and pin it until the next update without --to |
 
 #### Examples
 

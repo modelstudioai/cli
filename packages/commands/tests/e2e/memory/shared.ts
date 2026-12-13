@@ -1,9 +1,9 @@
 /**
  * Shared fixtures for the memory E2E suite.
  *
- * The memory API has no "list memory libraries" endpoint, so the library ID
- * cannot be discovered from the CLI — it has to be copied from the console
- * (Bailian → 应用 → 记忆 → 记忆库 card) into `BAILIAN_E2E_MEMORY_LIBRARY_ID`.
+ * Use `bl memory library list` to select the test library for
+ * `BAILIAN_E2E_MEMORY_LIBRARY_ID`, and `bl memory rule list --library-id <id>`
+ * to discover its extraction projects.
  * No hardcoded fallback on purpose: a stale ID would make live cases fail with
  * a confusing InvalidParameter instead of skipping via `isMemoryE2EReady()`.
  *

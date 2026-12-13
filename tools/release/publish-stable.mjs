@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { parseArgs } from "util";
 
+import { checkManualWindow } from "./migration/repository-ledger.mjs";
+import { claimRelease } from "./migration/ownership.mjs";
 import { runCheck } from "./check.mjs";
 import { createTag, currentBranch, isWorkingTreeClean, pushTag, tagExists } from "./lib/git.mjs";
 import { npmViewExists, pnpmPublish } from "./lib/npm.mjs";
@@ -58,6 +60,16 @@ try {
     throw new Error(
       `version ${version} is already published for all target packages; bump the package versions before retrying.`,
     );
+  }
+
+  if (!dryRun && process.env.RELEASE_ENFORCE_OWNERSHIP === "true") {
+    checkManualWindow("manual");
+    claimRelease("origin", {
+      version: version,
+      source: process.env.GITHUB_SHA,
+      owner: "manual",
+      digest: null,
+    });
   }
 
   // 1) git tag — must be on origin before the GitHub Release step (--verify-tag)

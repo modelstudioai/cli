@@ -1,0 +1,138 @@
+name: Prepare release bundle
+run-name: >-
+  ${{ github.event.action == 'agent-release-live' && format('Agent release live PR #{0} at {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) || 'Prepare release bundle' }}
+on:
+  repository_dispatch:
+    types: [agent-release-live]
+  workflow_dispatch:
+    inputs:
+      mode: { type: choice, required: true, options: [stable, channel] }
+      channel: { type: string, required: false, description: "npm dist-tag for channel mode" }
+permissions: { contents: read }
+jobs:
+  admission:
+    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'modelstudioai/cli' && github.event.sender.login == 'github-actions[bot]' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true' && vars.RELEASE_ENTRY == 'prepared'
+    runs-on: ubuntu-latest
+    permissions: { contents: read, pull-requests: read, issues: read, checks: read, actions: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { persist-credentials: false }
+      - name: Authenticate original Start and approved merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+          RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
+          RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+          AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+        run: |
+          test -n "$FC_TRIGGER_URL"
+          node tools/release/migration/agent-authorization.mjs
+  prepare:
+    needs: admission
+    outputs:
+      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
+      artifact_digest: ${{ steps.bundle.outputs.artifact-digest }}
+      manifest_digest: ${{ steps.manifest.outputs.digest }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || needs.admission.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          GITLEAKS_VERSION=8.21.2
+          curl -sSfL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+          gitleaks version
+
+      - name: Ensure zip and tar (per-platform binary archives)
+        run: sudo apt-get update && sudo apt-get install -y zip
+
+      # bun build --compile leaves an invalid darwin linker signature. rcodesign
+      # re-signs those Mach-O files on the Linux runner (binary-codesign.mjs).
+      - name: Install rcodesign (ad-hoc sign darwin binaries)
+        run: |
+          set -euo pipefail
+          RCODESIGN_VERSION=0.29.0
+          asset="apple-codesign-${RCODESIGN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL -o "/tmp/${asset}" \
+            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/${RCODESIGN_VERSION}/${asset}"
+          tar -xzf "/tmp/${asset}" -C /tmp
+          sudo install -m 755 \
+            "/tmp/apple-codesign-${RCODESIGN_VERSION}-x86_64-unknown-linux-musl/rcodesign" \
+            /usr/local/bin/rcodesign
+          rcodesign --version
+
+      - run: pnpm install --frozen-lockfile
+
+      # Binary compile uses `bun build --compile` CLI (not Bun.build API).
+      # Keep this pin in sync with any local smoke tests of binary-compile.mjs.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+
+      - name: Prepare immutable release
+        env:
+          MODE: ${{ github.event_name == 'repository_dispatch' && 'stable' || inputs.mode }}
+          CHANNEL: ${{ inputs.channel }}
+        run: node tools/release/migration/prepared.mjs "$MODE" "${CHANNEL:--}" "$GITHUB_SHA" "$RUNNER_TEMP/bundle"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: bundle
+        with:
+          name: prepared-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bundle
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - id: manifest
+        run: echo "digest=sha256:$(sha256sum "$RUNNER_TEMP/bundle/manifest.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Record approval inputs
+        env:
+          ARTIFACT_ID: ${{ steps.bundle.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
+        run: |
+          sha256sum "$RUNNER_TEMP/bundle/manifest.json" >> "$GITHUB_STEP_SUMMARY"
+          echo "artifact=$ARTIFACT_ID digest=$ARTIFACT_DIGEST source=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+
+  deliver:
+    needs: [admission, prepare]
+    if: github.event_name == 'repository_dispatch' && needs.admission.result == 'success' && needs.prepare.result == 'success'
+    permissions:
+      {
+        contents: write,
+        id-token: write,
+        actions: read,
+        issues: read,
+        checks: read,
+        pull-requests: read,
+      }
+    uses: ./.github/workflows/deliver-prepared.yml
+    with:
+      receipt_pr: ${{ github.event.client_payload.release_pr }}
+      destination: all
+      item: all
+      manifest_digest: ${{ needs.prepare.outputs.manifest_digest }}
+      artifact_id: ${{ needs.prepare.outputs.artifact_id }}
+      artifact_digest: ${{ needs.prepare.outputs.artifact_digest }}
+  complete:
+    needs: deliver
+    permissions: {}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm automatic delivery
+        env:
+          CONFIRMED: ${{ needs.deliver.outputs.confirmed }}
+        run: |
+          test "$CONFIRMED" = true
+          echo 'All delivery jobs completed.' >> "$GITHUB_STEP_SUMMARY"
