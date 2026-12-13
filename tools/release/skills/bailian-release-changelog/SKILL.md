@@ -37,7 +37,7 @@ description: 准备百炼 CLI 正式发布时，按固定 Git 版本范围直接
 | 修复 / Fixed   | **更新 · 自动回滚**。更新后的二进制无法启动时，如果上一版本已恢复且能启动，CLI 会报告恢复后的版本。                                                                    | **Updates · Automatic rollback**. If the updated binary fails to start and the previous version is restored and starts successfully, the CLI reports the restored version.                                                                     |
 | 修复 / Fixed   | **更新 · 手动恢复**。换回的文件仍无法启动时，CLI 会提示如何恢复。若提示中列出了备份文件和恢复命令，请按本机提示操作。                                                  | **Updates · Manual recovery**. If the restored files still fail to start, the CLI shows recovery instructions. When it lists saved files and a restore command, follow the instructions for that installation.                                 |
 
-先按故障结果拆草稿，再翻译。自动回滚成功、自动回滚失败后由用户手动恢复、失败版本的静默重试冷却，是三个独立结果；即使来自同一函数，也分别写条目。不要把回退失败或重试限制附在回滚成功条目的末尾。交稿前逐行对照中英文：遮住命令，读者还能看出谁会看到什么变化吗？每条是否只有一个结果，修复是否先提现象？两种语言的分类、对象、例外和迁移动作是否对应？即使建议 minor，也须标出每个不兼容场景并给出可执行的迁移动作。内部发布编排、提交依据和验证记录只放 PR 正文。公开命令文档链接只使用仓库内已核实的公开地址及锚点；无法核实时省略链接，不联网补查，不推测 URL。
+先按故障结果拆草稿，再翻译。自动回滚成功、自动回滚失败后由用户手动恢复、失败版本的静默重试冷却，是三个独立结果；即使来自同一函数，也分别写条目。不要把回退失败或重试限制附在回滚成功条目的末尾。交稿前逐行对照中英文：遮住命令，读者还能看出谁会看到什么变化吗？每条是否只有一个结果，修复是否先提现象？两种语言的分类、对象、例外和迁移动作是否对应？即使建议 minor，也须标出每个不兼容场景并给出可执行的迁移动作。逐条删除没有用户可观察差异的条目，例如仅锁文件或传递依赖版本号变化；若确实修复用户问题，改写为可证实的现象和结果。内部发布编排、提交依据和验证记录只放 PR 正文，不新设 Internal 或内部小节。回滚成功的结果必须附成功条件，不保证恢复失败时磁盘状态。公开命令文档链接只使用仓库内已核实的公开地址及锚点；无法核实时省略链接，不联网补查，不推测 URL。
 
 ## 3. 判断兼容性并建议版本号
 
