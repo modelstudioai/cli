@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -19,8 +19,9 @@ test.each(["text", "json"] as const)(
         join(configDir, "config.json"),
         JSON.stringify({ language: "en-US", telemetry: false }),
       );
+      mkdirSync(join(configDir, "update-state"), { recursive: true });
       writeFileSync(
-        join(configDir, "update-state.json"),
+        join(configDir, "update-state", "bailian-cli.json"),
         JSON.stringify({
           lastChecked: Date.now(),
           latestVersion,

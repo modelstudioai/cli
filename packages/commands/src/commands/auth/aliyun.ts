@@ -365,6 +365,11 @@ async function receiveManualCode(
     let start = 0;
     for (const [offset, byte] of bytes.entries()) {
       if (finished) return;
+      // Some readline versions consume Ctrl+Z without emitting SIGTSTP.
+      if (hiddenInput && process.platform !== "win32" && byte === 0x1a) {
+        settle(undefined, interrupted(deps));
+        return;
+      }
       if (byte === 10 || byte === 13) {
         pendingBytes = 0;
         callbackInput.write(bytes.subarray(start, offset + 1));

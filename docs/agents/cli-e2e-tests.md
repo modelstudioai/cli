@@ -38,6 +38,11 @@
 - fixtures：`packages/commands/tests/e2e/fixtures/`
 - 路由常量：`topic-routes.ts`（按 topic 维护，**非**全量产品 map）
 
+### 数据变更回读
+
+- 正式执行创建、更新或删除的 CLI 验收用例，使用独立的读命令，在相同工作空间和资源范围内核对持久化结果。创建核对新资源及关键字段，更新先确认原值、再核对新值，删除先确认目标存在、再验证消失或服务约定的删除状态。
+- 异步写入先核对任务回执，再限时轮询读取结果。重试只执行读取。回读超时或结果不符时用例失败。请求映射与 dry-run 继续用离线测试覆盖；报告分别列出预览和实际写入回读的结果。
+
 ### 产品 smoke
 
 - bl：`runCli` from `packages/cli/tests/e2e/helpers.ts`
@@ -155,7 +160,7 @@ describe.skipIf(<ready>)("e2e: <topic>（DashScope …）", () => {
 
 ## Journey 层（用户旅程全链路）
 
-- Memory 主干：`packages/commands/tests/e2e/memory/journeys`（J1–J5 CLI）与 `packages/bailian-memo-dsh/tests/journeys`（J6–J8 受控宿主）；严格入口 `node tools/test-memory-journeys.mjs`。默认库只要求 Key/Workspace，缺环境或跳过必跑项不能当作通过。真实 Agent 会话验收与受控宿主分开报告。
+- Memory 用户旅程位于 `packages/commands/tests/e2e/memory/journeys`，宿主集成用例位于 `packages/bailian-memo-dsh/tests/journeys`。运行入口为 `node tools/test-memory-journeys.mjs`。真实服务用例使用专用测试资源，结束后回读确认清理结果。
 
 - **定位**：命令 E2E 验单命令契约；journey 验“用户带着目标跨命令走通回路”，结构性断言不在 journey 重复
 - **闭环断言**：fixture 埋独特标记词，以“标记词能否被召回”判定回路闭合；硬断言 fail，软断言 `recordSoft` 落报告人工复核

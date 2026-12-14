@@ -11,6 +11,12 @@ Index: [index.md](index.md)
 | -------------------------- | -------------- | ------------------------------------------------------------- |
 | `bl memory add`            | API Key        | Add memory from messages or custom content (async extraction) |
 | `bl memory delete`         | API Key        | Delete a memory node                                          |
+| `bl memory entity get`     | API Key        | Get a memory entity                                           |
+| `bl memory entity list`    | API Key        | List memory entities                                          |
+| `bl memory library create` | API Key        | Create a memory library                                       |
+| `bl memory library get`    | API Key        | Get a memory library                                          |
+| `bl memory library list`   | API Key        | List memory libraries                                         |
+| `bl memory library update` | API Key        | Update a memory library                                       |
 | `bl memory list`           | API Key        | List memory nodes for a user                                  |
 | `bl memory node show`      | API Key        | Show a single memory node with full detail                    |
 | `bl memory profile create` | API Key        | Create a user profile schema for memory profiling             |
@@ -19,8 +25,14 @@ Index: [index.md](index.md)
 | `bl memory profile list`   | API Key        | List profile schemas                                          |
 | `bl memory profile show`   | API Key        | Show a profile schema definition with attribute IDs           |
 | `bl memory profile update` | API Key        | Update a profile schema, extraction scene, or billing tier    |
+| `bl memory rule create`    | API Key        | Create an extraction rule                                     |
+| `bl memory rule delete`    | API Key        | Delete an extraction rule                                     |
+| `bl memory rule get`       | API Key        | Get an extraction rule                                        |
+| `bl memory rule list`      | API Key        | List extraction rules                                         |
+| `bl memory rule update`    | API Key        | Update an extraction rule                                     |
 | `bl memory search`         | API Key        | Search memory nodes by query or messages                      |
 | `bl memory skill export`   | API Key        | Export a skill memory node                                    |
+| `bl memory sync`           | API Key        | Sync local memory files to a memory library                   |
 | `bl memory update`         | API Key        | Update a memory node content                                  |
 
 ## Command details
@@ -123,6 +135,185 @@ bl memory delete --node-id node_xxx --workspace-id ws_xxx
 ```bash
 # Only after explicit user confirmation:
 bl memory delete --node-id node_xxx --yes
+```
+
+### `bl memory entity get`
+
+| Field              | Value                                                             |
+| ------------------ | ----------------------------------------------------------------- |
+| **Name**           | `memory entity get`                                               |
+| **Description**    | Get a memory entity                                               |
+| **Authentication** | API Key                                                           |
+| **Usage**          | `bl memory entity get --library-id <id> --entity-id <id> [flags]` |
+
+#### Flags
+
+| Flag                  | Type   | Required | Description                                                     |
+| --------------------- | ------ | -------- | --------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
+| `--library-id <id>`   | string | yes      | Memory library ID (required)                                    |
+| `--entity-id <id>`    | string | yes      | Entity ID                                                       |
+| `--api-key <key>`     | string | no       | API key                                                         |
+| `--base-url <url>`    | string | no       | API base URL                                                    |
+
+#### Notes
+
+- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+
+#### Examples
+
+```bash
+bl memory entity get --library-id lib_xxx --entity-id user_xxx
+```
+
+### `bl memory entity list`
+
+| Field              | Value                           |
+| ------------------ | ------------------------------- |
+| **Name**           | `memory entity list`            |
+| **Description**    | List memory entities            |
+| **Authentication** | API Key                         |
+| **Usage**          | `bl memory entity list [flags]` |
+
+#### Flags
+
+| Flag                   | Type   | Required | Description                                                     |
+| ---------------------- | ------ | -------- | --------------------------------------------------------------- |
+| `--workspace-id <id>`  | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
+| `--library-id <id>`    | string | no       | Memory library ID (default: the account's default library)      |
+| `--page <n>`           | number | no       | Page number (1–2000)                                            |
+| `--page-size <n>`      | number | no       | Results per page (1–100)                                        |
+| `--keyword <text>`     | string | no       | Match part of the entity ID                                     |
+| `--entity-type <user>` | string | no       | Entity type (user)                                              |
+| `--api-key <key>`      | string | no       | API key                                                         |
+| `--base-url <url>`     | string | no       | API base URL                                                    |
+
+#### Notes
+
+- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+
+#### Examples
+
+```bash
+bl memory entity list --library-id lib_xxx --page 2 --page-size 10
+```
+
+### `bl memory library create`
+
+| Field              | Value                                            |
+| ------------------ | ------------------------------------------------ |
+| **Name**           | `memory library create`                          |
+| **Description**    | Create a memory library                          |
+| **Authentication** | API Key                                          |
+| **Usage**          | `bl memory library create --name <name> [flags]` |
+
+#### Flags
+
+| Flag                   | Type   | Required | Description                                                         |
+| ---------------------- | ------ | -------- | ------------------------------------------------------------------- |
+| `--workspace-id <id>`  | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)     |
+| `--name <name>`        | string | yes      | Name (1–32 characters)                                              |
+| `--description <text>` | string | no       | Optional, recommended: describe the business purpose and data scope |
+| `--api-key <key>`      | string | no       | API key                                                             |
+| `--base-url <url>`     | string | no       | API base URL                                                        |
+
+#### Notes
+
+- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+
+#### Examples
+
+```bash
+bl memory library create --name travel --description "Travel assistant passenger preferences"
+```
+
+### `bl memory library get`
+
+| Field              | Value                                             |
+| ------------------ | ------------------------------------------------- |
+| **Name**           | `memory library get`                              |
+| **Description**    | Get a memory library                              |
+| **Authentication** | API Key                                           |
+| **Usage**          | `bl memory library get --library-id <id> [flags]` |
+
+#### Flags
+
+| Flag                  | Type   | Required | Description                                                     |
+| --------------------- | ------ | -------- | --------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
+| `--library-id <id>`   | string | yes      | Memory library ID (required)                                    |
+| `--statistics`        | switch | no       | Include node, entity and profile counts                         |
+| `--api-key <key>`     | string | no       | API key                                                         |
+| `--base-url <url>`    | string | no       | API base URL                                                    |
+
+#### Notes
+
+- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+
+#### Examples
+
+```bash
+bl memory library get --library-id lib_xxx --statistics
+```
+
+### `bl memory library list`
+
+| Field              | Value                            |
+| ------------------ | -------------------------------- |
+| **Name**           | `memory library list`            |
+| **Description**    | List memory libraries            |
+| **Authentication** | API Key                          |
+| **Usage**          | `bl memory library list [flags]` |
+
+#### Flags
+
+| Flag                  | Type   | Required | Description                                                     |
+| --------------------- | ------ | -------- | --------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
+| `--page <n>`          | number | no       | Page number (1–2000)                                            |
+| `--page-size <n>`     | number | no       | Results per page (1–100)                                        |
+| `--keyword <text>`    | string | no       | Match library name, ID or description                           |
+| `--api-key <key>`     | string | no       | API key                                                         |
+| `--base-url <url>`    | string | no       | API base URL                                                    |
+
+#### Notes
+
+- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+
+#### Examples
+
+```bash
+bl memory library list --page 2 --page-size 10
+```
+
+### `bl memory library update`
+
+| Field              | Value                                                |
+| ------------------ | ---------------------------------------------------- |
+| **Name**           | `memory library update`                              |
+| **Description**    | Update a memory library                              |
+| **Authentication** | API Key                                              |
+| **Usage**          | `bl memory library update --library-id <id> [flags]` |
+
+#### Flags
+
+| Flag                   | Type   | Required | Description                                                     |
+| ---------------------- | ------ | -------- | --------------------------------------------------------------- |
+| `--workspace-id <id>`  | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
+| `--library-id <id>`    | string | yes      | Memory library ID (required)                                    |
+| `--description <text>` | string | no       | Omit to keep the description, pass an empty string to clear it  |
+| `--name <name>`        | string | no       | Name (1–32 characters)                                          |
+| `--api-key <key>`      | string | no       | API key                                                         |
+| `--base-url <url>`     | string | no       | API base URL                                                    |
+
+#### Notes
+
+- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+
+#### Examples
+
+```bash
+bl memory library update --library-id lib_xxx --name travel_v2
 ```
 
 ### `bl memory list`
@@ -420,6 +611,178 @@ bl memory profile update --schema-id schema_xxx --name "user_basic_v2" --workspa
 bl memory profile update --schema-id schema_xxx --attributes-operations '[{"op":"add","name":"plan","default_value":"free"},{"op":"delete","attribute_id":"attr_2"}]'
 ```
 
+### `bl memory rule create`
+
+| Field              | Value                                         |
+| ------------------ | --------------------------------------------- |
+| **Name**           | `memory rule create`                          |
+| **Description**    | Create an extraction rule                     |
+| **Authentication** | API Key                                       |
+| **Usage**          | `bl memory rule create --name <name> [flags]` |
+
+#### Flags
+
+| Flag                                       | Type    | Required | Description                                                                   |
+| ------------------------------------------ | ------- | -------- | ----------------------------------------------------------------------------- |
+| `--workspace-id <id>`                      | string  | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)               |
+| `--library-id <id>`                        | string  | no       | Memory library ID (default: the account's default library)                    |
+| `--name <name>`                            | string  | yes      | Name (1–32 characters)                                                        |
+| `--description <text>`                     | string  | no       | Optional, recommended: describe the inputs and facts to extract               |
+| `--plan-version <pro\|lite>`               | string  | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently    |
+| `--extract-scene <efficient\|intelligent>` | string  | no       | Extraction scene: efficient or intelligent (creation default: efficient)      |
+| `--support-multi-modal <true\|false>`      | boolean | no       | Enable multimodal observation extraction (pro, intelligent)                   |
+| `--custom-instruction <text>`              | string  | no       | Instruction for custom extraction. Pass an empty string to clear it on update |
+| `--expired-in-days <days>`                 | number  | no       | Expiration in days (1–180, or -1 for never)                                   |
+| `--auto-refresh <true\|false>`             | boolean | no       | Refresh expiration when a memory is recalled                                  |
+| `--instruction-type <default\|custom>`     | string  | no       | Extraction instruction mode                                                   |
+| `--memory-type <observation\|skill>`       | string  | no       | Memory type: observation or skill                                             |
+| `--api-key <key>`                          | string  | no       | API key                                                                       |
+| `--base-url <url>`                         | string  | no       | API base URL                                                                  |
+
+#### Notes
+
+- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+
+#### Examples
+
+```bash
+bl memory rule create --library-id lib_xxx --name preferences --description "Extract travel preferences from booking requests"
+```
+
+### `bl memory rule delete`
+
+| Field              | Value                                                                      |
+| ------------------ | -------------------------------------------------------------------------- |
+| **Name**           | `memory rule delete`                                                       |
+| **Description**    | Delete an extraction rule                                                  |
+| **Authentication** | API Key                                                                    |
+| **Usage**          | `bl memory rule delete --library-id <id> --project-id <id> [flags]`        |
+| **Risk**           | `high`                                                                     |
+| **Risk message**   | Permanently delete this extraction project and its deletable memory nodes. |
+
+> **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
+
+#### Flags
+
+| Flag                  | Type   | Required | Description                                                     |
+| --------------------- | ------ | -------- | --------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
+| `--library-id <id>`   | string | yes      | Memory library ID (required)                                    |
+| `--project-id <id>`   | string | yes      | Extraction rule ID (required)                                   |
+| `--yes`               | switch | no       | Confirm this high-risk operation                                |
+| `--api-key <key>`     | string | no       | API key                                                         |
+| `--base-url <url>`    | string | no       | API base URL                                                    |
+
+#### Notes
+
+- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Permanently delete this extraction project and its deletable memory nodes.
+
+#### Examples
+
+```bash
+# Only after explicit user confirmation:
+bl memory rule delete --library-id lib_xxx --project-id project_xxx --yes
+```
+
+### `bl memory rule get`
+
+| Field              | Value                                          |
+| ------------------ | ---------------------------------------------- |
+| **Name**           | `memory rule get`                              |
+| **Description**    | Get an extraction rule                         |
+| **Authentication** | API Key                                        |
+| **Usage**          | `bl memory rule get --project-id <id> [flags]` |
+
+#### Flags
+
+| Flag                  | Type   | Required | Description                                                     |
+| --------------------- | ------ | -------- | --------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)      |
+| `--project-id <id>`   | string | yes      | Extraction rule ID (required)                                   |
+| `--api-key <key>`     | string | no       | API key                                                         |
+| `--base-url <url>`    | string | no       | API base URL                                                    |
+
+#### Notes
+
+- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+
+#### Examples
+
+```bash
+bl memory rule get --library-id lib_xxx --project-id project_xxx
+```
+
+### `bl memory rule list`
+
+| Field              | Value                         |
+| ------------------ | ----------------------------- |
+| **Name**           | `memory rule list`            |
+| **Description**    | List extraction rules         |
+| **Authentication** | API Key                       |
+| **Usage**          | `bl memory rule list [flags]` |
+
+#### Flags
+
+| Flag                                 | Type   | Required | Description                                                     |
+| ------------------------------------ | ------ | -------- | --------------------------------------------------------------- |
+| `--workspace-id <id>`                | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
+| `--library-id <id>`                  | string | no       | Memory library ID (default: the account's default library)      |
+| `--page <n>`                         | number | no       | Page number (1–2000)                                            |
+| `--page-size <n>`                    | number | no       | Results per page (1–100)                                        |
+| `--memory-type <observation\|skill>` | string | no       | Memory type: observation or skill                               |
+| `--api-key <key>`                    | string | no       | API key                                                         |
+| `--base-url <url>`                   | string | no       | API base URL                                                    |
+
+#### Notes
+
+- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+
+#### Examples
+
+```bash
+bl memory rule list --library-id lib_xxx --page 2 --page-size 10
+```
+
+### `bl memory rule update`
+
+| Field              | Value                                             |
+| ------------------ | ------------------------------------------------- |
+| **Name**           | `memory rule update`                              |
+| **Description**    | Update an extraction rule                         |
+| **Authentication** | API Key                                           |
+| **Usage**          | `bl memory rule update --project-id <id> [flags]` |
+
+#### Flags
+
+| Flag                                       | Type    | Required | Description                                                                   |
+| ------------------------------------------ | ------- | -------- | ----------------------------------------------------------------------------- |
+| `--workspace-id <id>`                      | string  | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)               |
+| `--library-id <id>`                        | string  | no       | Memory library ID (default: the account's default library)                    |
+| `--project-id <id>`                        | string  | yes      | Extraction rule ID (required)                                                 |
+| `--name <name>`                            | string  | no       | Name (1–32 characters)                                                        |
+| `--description <text>`                     | string  | no       | Omit to keep the description, pass an empty string to clear it                |
+| `--plan-version <pro\|lite>`               | string  | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently    |
+| `--extract-scene <efficient\|intelligent>` | string  | no       | Extraction scene: efficient or intelligent (creation default: efficient)      |
+| `--support-multi-modal <true\|false>`      | boolean | no       | Enable multimodal observation extraction (pro, intelligent)                   |
+| `--custom-instruction <text>`              | string  | no       | Instruction for custom extraction. Pass an empty string to clear it on update |
+| `--expired-in-days <days>`                 | number  | no       | Expiration in days (1–180, or -1 for never)                                   |
+| `--auto-refresh <true\|false>`             | boolean | no       | Refresh expiration when a memory is recalled                                  |
+| `--instruction-type <default\|custom\|>`   | string  | no       | Extraction instruction mode                                                   |
+| `--api-key <key>`                          | string  | no       | API key                                                                       |
+| `--base-url <url>`                         | string  | no       | API base URL                                                                  |
+
+#### Notes
+
+- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+
+#### Examples
+
+```bash
+bl memory rule update --library-id lib_xxx --project-id project_xxx --auto-refresh false
+```
+
 ### `bl memory search`
 
 | Field              | Value                                                      |
@@ -431,22 +794,22 @@ bl memory profile update --schema-id schema_xxx --attributes-operations '[{"op":
 
 #### Flags
 
-| Flag                                  | Type   | Required | Description                                                                            |
-| ------------------------------------- | ------ | -------- | -------------------------------------------------------------------------------------- |
-| `--user-id <id>`                      | string | yes      | Memory entity ID that owns the memory (required)                                       |
-| `--query <text>`                      | string | no       | Search text; sent as a single user message                                             |
-| `--messages <json>`                   | string | no       | Messages JSON array for context-based search; overrides --query                        |
-| `--top-k <n>`                         | number | no       | Max results, 1-100 (default: 10)                                                       |
-| `--min-score <score>`                 | number | no       | Minimum similarity score, 0-1 (default: 0.3; only effective with pro)                  |
-| `--memory-types <observation\|skill>` | array  | no       | Memory types to search (repeatable; server default: observation only)                  |
-| `--memory-type <observation\|skill>`  | string | no       | Deprecated alias for --memory-types; cannot be combined with --memory-types            |
-| `--project-ids <id>`                  | array  | no       | Memory fragment rule ID (repeatable)                                                   |
-| `--project-id <id>`                   | array  | no       | Deprecated alias for --project-ids (repeatable); cannot be combined with --project-ids |
-| `--plan-version <pro\|lite>`          | string | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently             |
-| `--library-id <id>`                   | string | no       | Memory library ID (default: the account's default library)                             |
-| `--workspace-id <id>`                 | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                        |
-| `--api-key <key>`                     | string | no       | API key                                                                                |
-| `--base-url <url>`                    | string | no       | API base URL                                                                           |
+| Flag                                  | Type   | Required | Description                                                                                          |
+| ------------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------- |
+| `--user-id <id>`                      | string | yes      | Memory entity ID that owns the memory (required)                                                     |
+| `--query <text>`                      | string | no       | Search text; sent as a single user message                                                           |
+| `--messages <json>`                   | string | no       | Messages JSON array for context-based search; overrides --query                                      |
+| `--top-k <n>`                         | number | no       | Maximum number of results, an integer from 1 to 100 (default: 10)                                    |
+| `--min-score <score>`                 | number | no       | Minimum similarity score, 0-1 (default: 0.3; only effective with pro)                                |
+| `--memory-types <observation\|skill>` | array  | no       | Memory types to search (repeatable; server default: observation only)                                |
+| `--memory-type <observation\|skill>`  | string | no       | Deprecated alias for --memory-types; cannot be combined with --memory-types                          |
+| `--project-ids <id>`                  | array  | no       | Memory fragment rule ID (repeatable)                                                                 |
+| `--project-id <id>`                   | array  | no       | Deprecated alias for --project-ids (repeatable); cannot be combined with --project-ids               |
+| `--plan-version <pro\|lite>`          | string | no       | Search strategy, pro (rerank on) or lite (rerank off), case-insensitive. Billing varies by strategy. |
+| `--library-id <id>`                   | string | no       | Memory library ID (default: the account's default library)                                           |
+| `--workspace-id <id>`                 | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                                      |
+| `--api-key <key>`                     | string | no       | API key                                                                                              |
+| `--base-url <url>`                    | string | no       | API base URL                                                                                         |
 
 #### Notes
 
@@ -504,6 +867,47 @@ bl memory skill export --node-id node_xxx --workspace-id ws_xxx
 
 ```bash
 bl memory skill export --node-id node_xxx --output json
+```
+
+### `bl memory sync`
+
+| Field              | Value                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------- |
+| **Name**           | `memory sync`                                                                                     |
+| **Description**    | Sync local memory files to a memory library                                                       |
+| **Authentication** | API Key                                                                                           |
+| **Usage**          | `bl memory sync (--file <path> \| --dir <path>) --user-id <id> [--extract [true\|false]] [flags]` |
+
+#### Flags
+
+| Flag                      | Type    | Required | Description                                                                              |
+| ------------------------- | ------- | -------- | ---------------------------------------------------------------------------------------- |
+| `--file <path>`           | string  | no       | Read one UTF-8 memory file                                                               |
+| `--dir <path>`            | string  | no       | Recursively read memory files from a directory                                           |
+| `--user-id <id>`          | string  | yes      | Target memory entity ID                                                                  |
+| `--extract [true\|false]` | boolean | no       | Store source text directly by default. Pass --extract to have the service extract facts. |
+| `--project-id <id>`       | string  | no       | Memory fragment rule ID (default: the library's default rule)                            |
+| `--library-id <id>`       | string  | no       | Memory library ID (default: the account's default library)                               |
+| `--workspace-id <id>`     | string  | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                          |
+| `--api-key <key>`         | string  | no       | API key                                                                                  |
+| `--base-url <url>`        | string  | no       | API base URL                                                                             |
+
+#### Notes
+
+- Each invocation syncs the full selected source. Preview the content and number of writes with --dry-run.
+
+#### Examples
+
+```bash
+bl memory sync --file ./preferences.md --user-id demo --dry-run
+```
+
+```bash
+bl memory sync --dir ./memories --user-id demo --extract --dry-run
+```
+
+```bash
+bl memory sync --file "topics/project notes.md" --user-id demo --extract false --dry-run
 ```
 
 ### `bl memory update`

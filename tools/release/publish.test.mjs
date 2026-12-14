@@ -150,3 +150,79 @@ test("binary failure prevents npm publication and restores all seven channel ver
     ).toBe("1.2.0");
   }
 });
+
+test.each(["stable", "channel"])(
+  "%s guarded fallback checks the selected branch tip and release window before claiming",
+  (mode) => {
+    const fixture = setup(),
+      sha = "1".repeat(40),
+      initial = "2".repeat(40);
+    const gh = join(fixture.root, "gh");
+    writeFileSync(
+      gh,
+      `#!/usr/bin/env node
+const p=process.argv.at(-1),e=process.env;
+if(p.endsWith("heads/feat/tts-training")) console.log(JSON.stringify({object:{sha:e.FEATURE}}));
+else if(p.endsWith("heads/main")) console.log(JSON.stringify({object:{sha:e.MAIN}}));
+else if(p.includes("matching-refs/tags/release-control/activated"))console.log(JSON.stringify(e.VIRGIN?[]:[{ref:"refs/tags/release-control/activated",object:{type:"commit",sha:e.MARKER||e.RELEASE_LEDGER_ROOT}}]));
+else if(p.includes("matching-refs")) console.log(JSON.stringify(e.VIRGIN?[]:[{ref:"refs/heads/release-control/prepared-ledger",object:{sha:e.HEAD}}]));
+else if(p.includes("git/commits")) console.log(JSON.stringify({message:"prepared release state v1\\n"+e.RECORD}));
+else process.exit(1);`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(fixture.root, "tools/release/migration/ownership.mjs"),
+      'export function claimRelease(){console.log("CLAIM_VERSION")}',
+    );
+    const env = {
+      PATH: fixture.root + ":" + process.env.PATH,
+      RELEASE_ENFORCE_OWNERSHIP: "true",
+      GITHUB_REF: "refs/heads/main",
+      GITHUB_REPOSITORY: "modelstudioai/cli",
+      GITHUB_SHA: sha,
+      RELEASE_LEDGER_ROOT: initial,
+      MAIN: sha,
+      HEAD: initial,
+    };
+    const run = (overrides) =>
+      fixture.run("publish-" + mode + ".mjs", mode === "stable" ? [] : ["--channel", "mcp"], {
+        ...env,
+        ...overrides,
+      });
+    const result = run({ VIRGIN: "1", RELEASE_LEDGER_ROOT: "" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.indexOf("CLAIM_VERSION")).toBeGreaterThan(-1);
+    expect(result.stdout.indexOf("BINARY")).toBeGreaterThan(result.stdout.indexOf("CLAIM_VERSION"));
+    const feature = { GITHUB_REF: "refs/heads/feat/tts-training", FEATURE: sha, MAIN: initial };
+    const branchRun = run(feature);
+    if (mode === "channel") {
+      expect(branchRun.status, branchRun.stderr).toBe(0);
+      expect(branchRun.stdout).toContain("CLAIM_VERSION");
+      expect(branchRun.stdout).toContain("NPM_PUBLISH");
+    } else {
+      expect(branchRun.status).toBe(1);
+      expect(branchRun.stdout).not.toMatch(/CLAIM_VERSION|BINARY|NPM_PUBLISH/);
+    }
+    const stale = run({ ...feature, FEATURE: initial });
+    expect(stale.status).toBe(1);
+    expect(stale.stdout).not.toMatch(/CLAIM_VERSION|BINARY|NPM_PUBLISH/);
+    const same = mode === "stable" ? "1.2.0" : "0.0.0-beta-abcdef0-202610190900";
+    for (const version of [same, mode === "stable" ? "3.2.0" : "0.0.0-beta-abcdef0-202610190901"]) {
+      const id = {
+        mode,
+        version,
+        distTag: mode === "stable" ? "latest" : "mcp",
+        source: sha,
+        digest: "a".repeat(64),
+        generation: 3,
+      };
+      const partial = run({
+        HEAD: sha,
+        RECORD: JSON.stringify({ state: { id, github: true, oss: null, grants: {}, done: false } }),
+      });
+      expect(partial.stderr).toContain("requires original approved repair");
+      expect(partial.status).toBe(1);
+      expect(partial.stdout).not.toMatch(/CLAIM_VERSION|BINARY|NPM_PUBLISH|CREATE_TAG|PUSH_TAG/);
+    }
+  },
+);

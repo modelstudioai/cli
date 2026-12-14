@@ -502,6 +502,14 @@ test.each(cases)(
       .map((line) => JSON.parse(line))
       .filter((record) => record.error);
     expect(errors).toHaveLength(1);
+    if (scenario.command === profileCreate) {
+      expect(errors[0].error).toMatchObject({
+        api_code: "ServiceLimit",
+        http_status: 429,
+        request_id: "failed-request",
+      });
+      expect(requests.map((request) => request.method)).toEqual(["POST"]);
+    }
     expect(errors[0].error.message).toContain(
       scenario.command.auth === "console" ? "Original console failure" : "Original service failure",
     );
@@ -731,6 +739,24 @@ const chineseMemoryCases = [
     },
     text: "hobby: （空） (item empty-item, active)\n",
   },
+  {
+    name: "profile get",
+    response: {
+      profile: {
+        attributes: [
+          {
+            name: "hobby",
+            value_items: [
+              { item_id: "original", value: "reading", status: "active" },
+              { item_id: "appended", value: "cycling", status: "active" },
+            ],
+          },
+          { name: "occupation", value: "teacher" },
+        ],
+      },
+    },
+    text: "hobby: reading (item original, active)\nhobby: cycling (item appended, active)\noccupation: teacher\n",
+  },
   { name: "memory delete", text: "记忆节点 node-test 已删除。\n" },
   { name: "memory update", text: "记忆节点 node-test 已更新。\n" },
   { name: "profile create", text: "画像 Schema 已创建：schema-test\n" },
@@ -739,7 +765,52 @@ const chineseMemoryCases = [
     text: '[skill] [node-test] Hello memory\n  meta: {"city":"Shanghai"}\n\n总计：9\n',
   },
   { name: "memory list", response: {}, text: "未找到记忆节点。\n" },
+  {
+    name: "memory list",
+    response: {
+      request_id: "list-past-end",
+      page_num: 2,
+      page_size: 3,
+      total: 1,
+      memory_nodes: [],
+    },
+    text: "未找到记忆节点。\n",
+  },
   { name: "memory search", response: {}, text: "未找到记忆节点。\n" },
+  {
+    name: "memory search",
+    flags: { planVersion: "pro" },
+    response: { request_id: "empty-search", plan_version: "pro", memory_nodes: [] },
+    text: "未找到记忆节点。\n",
+  },
+  {
+    name: "memory search",
+    flags: { planVersion: "lite", minScore: 0.9, memoryTypes: ["skill", "observation"] },
+    response: {
+      request_id: "lite-search",
+      plan_version: "lite",
+      memory_nodes: [
+        { memory_node_id: "step", memory_type: "skill", content: "Repair steps", score: 0 },
+        { memory_node_id: "fact", memory_type: "observation", content: "Spare wheel", score: 0.7 },
+      ],
+    },
+    text: "[skill] [step] Repair steps (score 0)\n[observation] [fact] Spare wheel (score 0.7)\n",
+  },
+  {
+    name: "profile get",
+    response: {
+      request_id: "profile-read",
+      profile: {
+        schema_name: "Preferences",
+        schema_description: "Preferences used for suggestions",
+        attributes: [
+          { id: "hobby-id", name: "hobby", value: "cycling" },
+          { id: "food-id", name: "food", value: null },
+        ],
+      },
+    },
+    text: "hobby: cycling\nfood: （空）\n",
+  },
   { name: "profile get", response: {}, text: "未找到画像数据。\n" },
   { name: "profile get", text: "hobby: reading (item item-test, active)\nempty: （空）\n" },
   { name: "memory add", text: "已提交：事件 event-test（1 个任务待完成）。\n" },

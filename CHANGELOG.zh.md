@@ -6,6 +6,22 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.22.0] - 2026-12-11
+
+### 新增
+
+- 使用 `bl memory library` 和 `bl memory rule` 管理应用记忆库和抽取规则。通过 `library get --statistics` 查看库内资源数量，通过 `bl memory entity list/get` 查找用户。删除规则时须同时指定 `--library-id` 和 `--project-id`。删除记忆库请使用百炼控制台。
+- 使用 `bl memory sync --user-id <id>` 导入本地记忆，通过 `--file <path>` 或 `--dir <path>` 选择一个文件或目录。可先用 `--dry-run` 预览写入内容。默认直接保存正文，加 `--extract` 可从正文中抽取事实。每次执行都会重新提交所选输入。
+
+### 变更
+
+- Knowledge Agent 创建、更新和查询时，六个 `enable_*` 开关统一使用 JSON 布尔值。CLI 兼容配置文件中的旧字符串 `"true"` 和 `"false"`，读取历史配置时也会将其转为布尔值。`bl knowledge service list --status` 支持 `draft`、`deployed` 和 `edited`。原先使用 `--status deleted` 验证删除的脚本，请改为按 `--agent-id` 查询并确认结果为空。
+
+### 修复
+
+- `bl memory search` 将 `--top-k` 限定为 1 到 100 的整数，`--plan-version` 接受大小写不同的 `pro` 和 `lite`。
+- 在类 Unix 系统上执行 `bl auth login --oauth --no-browser` 时，在隐藏输入的回调地址提示处按 Ctrl+Z 可取消登录并恢复终端。
+
 ## [2.21.0] - 2026-12-09
 
 ### 变更
