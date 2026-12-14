@@ -633,13 +633,6 @@ export interface ModelUsageSummaryRow {
   metrics?: ModelUsageMetric[];
 }
 
-export interface ModelUsageSummaryData {
-  list?: ModelUsageSummaryRow[];
-  totalCount?: number;
-  maxResults?: number;
-  nextToken?: string;
-}
-
 export function findMetric(
   metrics: ModelUsageMetric[] | undefined,
   code: UsageMetricCode,

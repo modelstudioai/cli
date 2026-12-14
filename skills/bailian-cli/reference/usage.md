@@ -34,33 +34,37 @@ Index: [index.md](index.md)
 
 #### Flags
 
-| Flag                                                                                                                                          | Type   | Required | Description                                                                                                                                    |
-| --------------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--model <code>`                                                                                                                              | string | yes      | Single model code. Discover via: usage dimensions --dimension model                                                                            |
-| `--section <summary\|model-usage\|tool-usage\|call-count\|all>`                                                                               | string | no       | Output section (default: all)                                                                                                                  |
-| `--context-length <value>`                                                                                                                    | string | no       | CONTEXT_LENGTH filter for model-usage section                                                                                                  |
-| `--quantity-unit <value>`                                                                                                                     | string | no       | QUANTITY_UNIT filter for tool-usage section                                                                                                    |
-| `--metric <call-count\|token\|image-count\|media-duration\|speech-synthesis-character\|voice-replica-count\|tool-call-count\|pdf-page-count>` | string | no       | Metric for the matching section only. Use call-count for calls, tool-call-count or pdf-page-count for tools, and other metrics for model usage |
-| `--group-by <amount-type\|api-key-id\|workspace\|business-region\|service-site>`                                                              | string | no       | Detail grouping (default: amount-type)                                                                                                         |
-| `--days <n>`                                                                                                                                  | string | no       | Calendar days including today (minute: 1, hour/day: 7). Excludes --start/--end and monthly granularity                                         |
-| `--start <time>`                                                                                                                              | string | no       | Range start (format matches --granularity)                                                                                                     |
-| `--end <time>`                                                                                                                                | string | no       | Range end (format matches --granularity)                                                                                                       |
-| `--granularity <minute\|hour\|day\|month>`                                                                                                    | string | no       | Time granularity (default: day)                                                                                                                |
-| `--api-key-id <id,...>`                                                                                                                       | string | no       | API Key ID filter (comma-separated). Discover via: usage dimensions --dimension api-key-id                                                     |
-| `--inference-type <online\|batch>`                                                                                                            | string | no       | Inference type: online (default) or batch (offline file inference)                                                                             |
-| `--business-region <code,...>`                                                                                                                | string | no       | Business region filter. Discover via: usage dimensions --dimension business-region                                                             |
-| `--service-site <code,...>`                                                                                                                   | string | no       | Service site filter. Discover via: usage dimensions --dimension service-site                                                                   |
-| `--call-source <code,...>`                                                                                                                    | string | no       | Call source filter. Discover via: usage dimensions --dimension call-source                                                                     |
-| `--region-id <cn-beijing\|ap-southeast-1\|us-east-1>`                                                                                         | string | no       | ModelStudio OpenAPI region (env: BAILIAN_MODELSTUDIO_REGION). Pre-release: set BAILIAN_PRE=1 instead of cn-hangzhou                            |
-| `--workspace-id <id>`                                                                                                                         | string | no       | Explicit workspace filter. Omit to query all visible workspaces                                                                                |
-| `--access-key-id <key>`                                                                                                                       | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)                                                                                 |
-| `--access-key-secret <key>`                                                                                                                   | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET)                                                                         |
-| `--security-token <token>`                                                                                                                    | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)                                                                           |
+| Flag                                                                                                                                          | Type   | Required | Description                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--model <code>`                                                                                                                              | string | yes      | Single model code. Discover via: usage dimensions --dimension model                                                                                                               |
+| `--section <summary\|model-usage\|tool-usage\|call-count\|all>`                                                                               | string | no       | Output section (default: all)                                                                                                                                                     |
+| `--context-length <value>`                                                                                                                    | string | no       | CONTEXT_LENGTH filter for model-usage section                                                                                                                                     |
+| `--quantity-unit <value>`                                                                                                                     | string | no       | QUANTITY_UNIT filter for tool-usage section                                                                                                                                       |
+| `--metric <call-count\|token\|image-count\|media-duration\|speech-synthesis-character\|voice-replica-count\|tool-call-count\|pdf-page-count>` | string | no       | Applies to the matching section. Model usage follows the first populated overview metric (fallback: token). Use call-count for calls, tool-call-count or pdf-page-count for tools |
+| `--group-by <amount-type\|api-key-id\|workspace\|business-region\|service-site>`                                                              | string | no       | Group model, tool and call-count trends (default: amount-type)                                                                                                                    |
+| `--days <n>`                                                                                                                                  | string | no       | Calendar days including today (minute: 1, hour/day: 7). Excludes --start/--end and monthly granularity                                                                            |
+| `--start <time>`                                                                                                                              | string | no       | Range start (format matches --granularity)                                                                                                                                        |
+| `--end <time>`                                                                                                                                | string | no       | Range end (format matches --granularity)                                                                                                                                          |
+| `--granularity <minute\|hour\|day\|month>`                                                                                                    | string | no       | Time granularity (default: day)                                                                                                                                                   |
+| `--api-key-id <id,...>`                                                                                                                       | string | no       | API Key ID filter (comma-separated). Discover via: usage dimensions --dimension api-key-id                                                                                        |
+| `--inference-type <online\|batch>`                                                                                                            | string | no       | Inference type: online (default) or batch (offline file inference)                                                                                                                |
+| `--business-region <code,...>`                                                                                                                | string | no       | Business region filter. Discover via: usage dimensions --dimension business-region                                                                                                |
+| `--service-site <code,...>`                                                                                                                   | string | no       | Service site filter. Discover via: usage dimensions --dimension service-site                                                                                                      |
+| `--call-source <code,...>`                                                                                                                    | string | no       | Call source filter. Discover via: usage dimensions --dimension call-source                                                                                                        |
+| `--region-id <cn-beijing\|ap-southeast-1\|us-east-1>`                                                                                         | string | no       | ModelStudio OpenAPI region (env: BAILIAN_MODELSTUDIO_REGION). Pre-release: set BAILIAN_PRE=1 instead of cn-hangzhou                                                               |
+| `--workspace-id <id>`                                                                                                                         | string | no       | Explicit workspace filter. Omit to query all visible workspaces                                                                                                                   |
+| `--access-key-id <key>`                                                                                                                       | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)                                                                                                                    |
+| `--access-key-secret <key>`                                                                                                                   | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET)                                                                                                            |
+| `--security-token <token>`                                                                                                                    | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)                                                                                                              |
 
 #### Examples
 
 ```bash
 bl usage breakdown --model '<model-code>' --days 7
+```
+
+```bash
+bl usage breakdown --model '<model-code>' --section call-count --group-by workspace
 ```
 
 ```bash
@@ -269,12 +273,12 @@ bl usage freetier --off --all --yes
 
 ### `bl usage models`
 
-| Field              | Value                                                                                                                             |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `usage models`                                                                                                                    |
-| **Description**    | List model usage by model with pagination                                                                                         |
-| **Authentication** | AK/SK                                                                                                                             |
-| **Usage**          | `bl usage models [--model <code,...>] [--model-category <category,...>] [--max-results <n>] [--next-token <token>] [query flags]` |
+| Field              | Value                                                                                                                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `usage models`                                                                                                        |
+| **Description**    | List model usage by model with pagination                                                                             |
+| **Authentication** | AK/SK                                                                                                                 |
+| **Usage**          | `bl usage models [--model <code,...>] [--model-category <category,...>] [--page <n>] [--page-size <n>] [query flags]` |
 
 #### Flags
 
@@ -293,8 +297,8 @@ bl usage freetier --off --all --yes
 | `--region-id <cn-beijing\|ap-southeast-1\|us-east-1>` | string | no       | ModelStudio OpenAPI region (env: BAILIAN_MODELSTUDIO_REGION). Pre-release: set BAILIAN_PRE=1 instead of cn-hangzhou |
 | `--workspace-id <id>`                                 | string | no       | Explicit workspace filter. Omit to query all visible workspaces                                                     |
 | `--model-category <category,...>`                     | string | no       | Model category filter (maps to MODEL_CATEGORY)                                                                      |
-| `--max-results <n>`                                   | string | no       | Page size for detail list (default: 20)                                                                             |
-| `--next-token <token>`                                | string | no       | Continuation token from a previous detail page                                                                      |
+| `--page <n>`                                          | number | no       | Page number, starting at 1 (default: 1)                                                                             |
+| `--page-size <n>`                                     | number | no       | Rows per page (default: 20, max: 50)                                                                                |
 | `--access-key-id <key>`                               | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)                                                      |
 | `--access-key-secret <key>`                           | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET)                                              |
 | `--security-token <token>`                            | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)                                                |
@@ -306,11 +310,11 @@ bl usage models --model qwen-plus
 ```
 
 ```bash
-bl usage models --days 7 --model-category Text --max-results 20
+bl usage models --days 7 --model-category Text --page-size 20
 ```
 
 ```bash
-bl usage models --next-token '<token>' --output json
+bl usage models --page 2 --page-size 10 --output json
 ```
 
 ### `bl usage overview`

@@ -50,6 +50,8 @@ interface Scenario {
   want: unknown;
   text: string;
   response?: unknown;
+  pageResponse?: (token?: string) => unknown;
+  quotaByType?: (modelType: string) => unknown;
 }
 const cases: Scenario[] = [
   {
@@ -342,8 +344,10 @@ async function invoke(
             ? { list: modelList, total: modelList.length }
             : { list: [{ model: "qwen-test", capabilities: ["TG"] }], total: 1 };
       const request = (data.queryFreeTierQuotaRequest ?? data.queryFreeTierOnlyStatusRequest) as
-        | { models?: string[] }
+        | { models?: string[]; modelType?: string }
         | undefined;
+      if (scenario.quotaByType && request?.modelType)
+        return scenario.quotaByType(request.modelType);
       if (quotaRead && request?.models) return quotaRead(api, request.models);
       if (api.includes("queryFreeTierQuota") && scenario.response !== undefined)
         return structuredClone(scenario.response);
@@ -408,6 +412,10 @@ async function invoke(
     openApiJson: async (options: Record<string, unknown>) => {
       openCalls.push(structuredClone(options));
       if (failure) throw new BailianError("Original OpenAPI failure", ExitCode.GENERAL);
+      if (scenario.pageResponse) {
+        const params = options.queryParams as { nextToken?: string };
+        return { success: true, data: scenario.pageResponse(params.nextToken) };
+      }
       const path = typeof options.path === "string" ? options.path : "";
       if (
         options.action === "GetModelUsageOverview" ||
@@ -690,7 +698,7 @@ test.each(["text", "json"] as const)(
     if (format === "json")
       expect(JSON.parse(result.stdout)).toMatchObject({
         period: { start: "2026-09-01", end: "2026-09-07" },
-        totalCount: 1,
+        pagination: { total: 1, page: 1, pageSize: 20, totalPages: 1, hasMore: false },
         items: [
           {
             model: "qwen-test",
@@ -971,6 +979,135 @@ test("auto-stop transport error preserves cause.code and verbose ERROR_STACK", a
   expect(result.stderr).toContain("FREETIER_PARTIAL_PROGRESS");
 });
 
+test("named enable preflights the switch state before submitting changes", async () => {
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { model: "qwen-test", on: true },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).items).toEqual([{ model: "qwen-test", status: "skipped" }]);
+  expect(calls.some((call) => call.api.includes("batchActivate"))).toBe(false);
+});
+
+test("all-model enable skips active models and still enables the remaining ones", async () => {
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { all: true, on: true },
+      response: {
+        data: {
+          data: {
+            freeTierQuotas: [
+              { ...quota, model: "enabled", freeTierOnly: true },
+              { ...quota, model: "pending", freeTierOnly: false },
+            ],
+          },
+        },
+      },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(
+    calls.filter((call) => call.api.includes("batchActivate")).map((call) => call.data),
+  ).toEqual([{ BatchActivateFreeTierOnlyRequest: { models: ["pending"] } }]);
+  expect(JSON.parse(result.stdout).items).toEqual([
+    { model: "enabled", status: "skipped" },
+    { model: "pending", status: "confirmed" },
+  ]);
+});
+
+test.each([
+  ["browse", commands.benefitFreeTier, { all: true }],
+  ["enable", commands.benefitFreeQuotaOnly, { all: true, on: true }],
+  ["disable", commands.benefitFreeQuotaOnly, { all: true, off: true }],
+] as const)(
+  "missing Vision quota list stops %s before partial output or writes",
+  async (_name, command, flags) => {
+    const result = await invoke(
+      {
+        ...cases[1]!,
+        command,
+        flags,
+        quotaByType: (modelType) =>
+          modelType === "Vision"
+            ? { data: { data: {} } }
+            : {
+                data: {
+                  data: {
+                    freeTierQuotas: [
+                      { ...quota, model: "enabled", freeTierOnly: true },
+                      { ...quota, model: "pending", freeTierOnly: false },
+                    ],
+                  },
+                },
+              },
+      },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode).toBe(ExitCode.GENERAL);
+    expect(result.stderr).toContain("Vision");
+    expect(result.stdout).toBe("");
+    expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+  },
+);
+
+test.each([
+  { model: "only-name" },
+  { ...quota, model: " " },
+  { ...quota, quotaTotal: null },
+  { ...quota, freeTierOnly: "false" },
+])("incomplete quota row %j prevents all switch changes", async (row) => {
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { all: true, off: true },
+      quotaByType: (modelType) => ({
+        data: {
+          data: {
+            freeTierQuotas: modelType === "Vision" ? [row] : [{ ...quota, freeTierOnly: true }],
+          },
+        },
+      }),
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(result.stderr).toContain("Vision");
+  expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+});
+
+test("empty categories are valid and no changes are made if all switches are already enabled", async () => {
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { all: true, on: true },
+      quotaByType: (modelType) => ({
+        data: {
+          DataV2: {
+            data: {
+              data: {
+                freeTierQuotas: modelType === "Text" ? [{ ...quota, freeTierOnly: true }] : [],
+              },
+            },
+          },
+        },
+      }),
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).items).toEqual([{ model: quota.model, status: "skipped" }]);
+  expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+});
+
 test("benefit reports each model and stops after the first rejection", async () => {
   batchHandler = (_api, data) => {
     const model = (data.BatchActivateFreeTierOnlyRequest as { models: string[] }).models[0];
@@ -1032,14 +1169,16 @@ test.each([commands.benefitFreeTier, commands.usageFree, commands.usageSummary])
       sizes.push(models.length);
       return quotaResponse(models);
     };
-    const flags = command === commands.benefitFreeTier ? { model: names.join(",") } : {};
+    const flags = command === commands.benefitFreeTier ? { model: names.join(","), all: true } : {};
     const result = await invoke({ ...cases[0]!, command, flags }, { format: "json" });
     expect(result.exitCode, result.stderr).toBe(0);
     expect(sizes).toEqual([100, 100, 100, 100, 5]);
     expect(peak).toBe(2);
     expect(statusSizes).toEqual(command === commands.usageFree ? [100, 100, 100, 100, 5] : []);
     const payload = JSON.parse(result.stdout);
-    expect((payload.freeTier ?? payload).map((row: { model: string }) => row.model)).toEqual(names);
+    expect(
+      (payload.freeTier ?? payload.items ?? payload).map((row: { model: string }) => row.model),
+    ).toEqual(names);
     expect(calls.filter((call) => call.api === MODEL_LIST_API)).toHaveLength(1);
   },
 );
@@ -1055,12 +1194,18 @@ test.each(["模型数量不能超过 25 个", "一次最多支持 25 个模型",
       return quotaResponse(models);
     };
     const result = await invoke(
-      { ...cases[0]!, command: commands.benefitFreeTier, flags: { model: names.join(",") } },
+      {
+        ...cases[0]!,
+        command: commands.benefitFreeTier,
+        flags: { model: names.join(","), all: true },
+      },
       { format: "json" },
     );
     expect(result.exitCode, result.stderr).toBe(0);
     expect(sizes.sort((left, right) => left - right)).toEqual([1, 25, 25, 25, 25, 50, 50, 100]);
-    expect(JSON.parse(result.stdout).map((row: { model: string }) => row.model)).toEqual(names);
+    expect(JSON.parse(result.stdout).items.map((row: { model: string }) => row.model)).toEqual(
+      names,
+    );
   },
 );
 
@@ -1073,14 +1218,18 @@ test("a failed single model is reported separately from successful rows after sp
     return quotaResponse(models);
   };
   const result = await invoke(
-    { ...cases[0]!, command: commands.benefitFreeTier, flags: { model: names.join(",") } },
+    {
+      ...cases[0]!,
+      command: commands.benefitFreeTier,
+      flags: { model: names.join(","), all: true },
+    },
     { format: "json", quiet: true },
   );
   expect(result.exitCode).toBe(ExitCode.GENERAL);
   expect(requests.filter((models) => models.length === 1 && models[0] === names[0])).toHaveLength(
     1,
   );
-  expect(JSON.parse(result.stdout).map((row: { model: string }) => row.model)).toEqual(
+  expect(JSON.parse(result.stdout).items.map((row: { model: string }) => row.model)).toEqual(
     names.slice(1),
   );
   expect(result.stderr).toContain("test-model-0");
@@ -1103,7 +1252,11 @@ test.each([
     throw error;
   };
   const result = await invoke(
-    { ...cases[0]!, command: commands.benefitFreeTier, flags: { model: names.join(",") } },
+    {
+      ...cases[0]!,
+      command: commands.benefitFreeTier,
+      flags: { model: names.join(","), all: true },
+    },
     { format: "json" },
   );
   expect(result.exitCode).toBe(error.exitCode);
@@ -1221,7 +1374,7 @@ test.each([
       { ...cases[0]!, command: commands.benefitFreeTier },
       { format: "json", quiet: true },
     );
-    expect(JSON.parse(result.stdout)[0]).toMatchObject({ usageBand: band, remaining });
+    expect(JSON.parse(result.stdout).items[0]).toMatchObject({ usageBand: band, remaining });
   } finally {
     quota.quotaTotal = previous;
   }
@@ -1265,7 +1418,7 @@ test.each([
 ] as const)(
   "quota selection %j matches console status and usage boundaries",
   async (flags, expected) => {
-    const rows = JSON.parse(await queryQuota(flags)) as { model: string }[];
+    const rows = JSON.parse(await queryQuota(flags)).items as { model: string }[];
     expect(rows.map((row) => row.model).sort()).toEqual([...expected].sort());
   },
 );
@@ -1275,7 +1428,7 @@ test("model type, status and stop state narrow the same rows in text and JSON", 
     quotaStatus: "exhausted-or-expired",
     freeQuotaOnly: "unsupported",
   };
-  const rows = JSON.parse(await queryQuota(flags));
+  const rows = JSON.parse(await queryQuota(flags)).items;
   expect(rows).toHaveLength(2);
   expect(rows).toContainEqual(
     expect.objectContaining({ model: "empty", autoStop: "unsupported", type: "Vision" }),
@@ -1289,7 +1442,7 @@ test("model type, status and stop state narrow the same rows in text and JSON", 
 });
 
 test("expanding a filtered list preserves the current query", async () => {
-  const records = Array.from({ length: 16 }, (_, index) => ({
+  const records = Array.from({ length: 21 }, (_, index) => ({
     ...quota,
     model: "spent-" + index,
     quotaTotal: 0,
@@ -1300,9 +1453,9 @@ test("expanding a filtered list preserves the current query", async () => {
   const page = await queryQuota(flags, "text", records);
   expect(page).toContain("--all");
   expect(page).not.toContain("benefit free-tier --all");
-  expect(page).not.toContain("spent-15");
+  expect(page).not.toContain("spent-20");
   const expanded = await queryQuota({ ...flags, all: true }, "text", records);
-  expect(expanded).toContain("spent-15");
+  expect(expanded).toContain("spent-20");
 });
 test("an expired model with a positive balance can still have auto-stop enabled", async () => {
   const records = [
@@ -1318,10 +1471,178 @@ test("an expired model with a positive balance can still have auto-stop enabled"
   const rows = JSON.parse(
     await queryQuota({ quotaStatus: "exhausted-or-expired", freeQuotaOnly: "on" }, "json", records),
   );
-  expect(rows).toEqual([
+  expect(rows.items).toEqual([
     expect.objectContaining({ model: "expired", autoStop: true, usageBand: null }),
   ]);
-  expect(JSON.parse(await queryQuota({ quotaStatus: "available" }, "json", records))).toEqual([]);
+  expect(JSON.parse(await queryQuota({ quotaStatus: "available" }, "json", records)).items).toEqual(
+    [],
+  );
+});
+
+test.each([
+  [undefined, "47", "MEDIA_DURATION"],
+  ["call-count", "47", "MEDIA_DURATION"],
+  ["pdf-page-count", "47", "MEDIA_DURATION"],
+  [undefined, "0", "MEDIA_DURATION"],
+  [undefined, "", "TOKEN"],
+  ["token", "47", "TOKEN"],
+  ["image-count", "47", "IMAGE_COUNT"],
+] as const)(
+  "breakdown resolves metric %s with duration %j to %s",
+  async (metric, value, expected) => {
+    overviewResult = {
+      success: true,
+      data: {
+        metrics: [
+          { usageCategory: "TOOL_USAGE", metricCode: "TOOL_CALL_COUNT", groups: [{ value: "2" }] },
+          { usageCategory: "MODEL_USAGE", metricCode: "TOKEN", groups: [{ value: null }] },
+          { usageCategory: "MODEL_USAGE", metricCode: "MEDIA_DURATION", groups: [{ value }] },
+        ],
+      },
+    };
+    const result = await invoke(
+      {
+        ...cases[2]!,
+        command: commands.usageBreakdown,
+        flags: { model: "video-model", metric, start: "2026-09-01", end: "2026-09-07" },
+      },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    const trends = openCalls.filter((request) => request.action === "GetModelUsageTrend");
+    expect(trends[0]?.queryParams).toMatchObject({ metricCode: expected });
+    expect(openCalls).toHaveLength(6);
+  },
+);
+
+test.each([
+  ["usage models", commands.usageModels],
+  ["billing details", commands.billingDetails],
+] as const)(
+  "%s jumps across cursor windows without losing filters or exposing tokens",
+  async (name, command) => {
+    const flags = {
+      page: 8,
+      pageSize: 1,
+      start: "2026-09-01",
+      end: "2026-09-07",
+      workspaceId: "ws-test",
+      ...(name === "billing details"
+        ? { sort: "period:asc", zeroFilter: "true" }
+        : { modelCategory: "Text" }),
+    };
+    const target = {
+      modelName: "item-eight",
+      dimensions: [{ code: "MODEL_NAME", value: "item-eight" }],
+    };
+    const pageResponse = (token?: string) => {
+      const base = { totalCount: 11, list: [{ modelName: "intermediate" }] };
+      if (!token)
+        return {
+          ...base,
+          nextToken: "token-two",
+          nextTokens: ["token-two", "token-three", "token-four", "token-five", "token-six"],
+        };
+      if (token === "token-six")
+        return { ...base, nextTokens: ["token-seven", "token-eight", "token-nine"] };
+      if (token === "token-eight") return { ...base, list: [target], nextToken: "token-nine" };
+      throw new Error("Unexpected cursor");
+    };
+    const scenario = { ...cases[2]!, command, flags, pageResponse };
+    const result = await invoke(scenario, { format: "json", quiet: true });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const data = JSON.parse(result.stdout);
+    expect(data.pagination).toEqual({
+      page: 8,
+      pageSize: 1,
+      total: 11,
+      totalPages: 11,
+      hasMore: true,
+    });
+    expect(data.items).toHaveLength(1);
+    expect(data.items[0].model ?? data.items[0].modelName).toBe("item-eight");
+    expect(data).not.toHaveProperty("list");
+    expect(result.stdout).not.toMatch(/token-|nextToken|maxResults|intermediate/);
+    const first = openCalls[0]?.queryParams;
+    expect(first).toMatchObject({ maxResults: 1 });
+    expect(openCalls.map((request) => request.queryParams)).toEqual([
+      first,
+      { ...(first as object), nextToken: "token-six" },
+      { ...(first as object), nextToken: "token-eight" },
+    ]);
+    const human = await invoke(scenario, { format: "text" });
+    expect(human.stdout).toContain("item-eight");
+    expect(human.stdout).toContain("--page 9 --page-size 1");
+    expect(human.stdout).not.toMatch(/token-|next-token|intermediate/);
+  },
+);
+
+test("a single cursor can reach the last page and detects repeated cursors", async () => {
+  const scenario = {
+    ...cases[2]!,
+    command: commands.billingDetails,
+    flags: { page: 3, pageSize: 1 },
+  };
+  const last = await invoke(
+    {
+      ...scenario,
+      pageResponse: (token) => ({
+        totalCount: 3,
+        list: [{ modelName: token ?? "one" }],
+        nextToken: token === "three" ? undefined : token ? "three" : "two",
+      }),
+    },
+    { format: "json" },
+  );
+  expect(last.exitCode, last.stderr).toBe(0);
+  expect(JSON.parse(last.stdout)).toMatchObject({
+    items: [{ modelName: "three" }],
+    pagination: { page: 3, totalPages: 3, hasMore: false },
+  });
+  for (const nextToken of ["repeat", undefined]) {
+    const bad = await invoke(
+      { ...scenario, pageResponse: () => ({ list: [{}], totalCount: 3, nextToken }) },
+      { format: "json" },
+    );
+    expect(bad.exitCode).toBe(ExitCode.GENERAL);
+    expect(bad.stdout).toBe("");
+    expect(bad.stderr).not.toContain('"repeat"');
+  }
+});
+
+test("an out-of-range page returns no rows and skips further requests", async () => {
+  const result = await invoke(
+    {
+      ...cases[2]!,
+      command: commands.usageModels,
+      flags: { page: 100, pageSize: 1, start: "2026-09-01", end: "2026-09-07" },
+      pageResponse: () => ({ totalCount: 2, list: [{}], nextToken: "two" }),
+    },
+    { format: "json" },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(openCalls).toHaveLength(1);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    items: [],
+    pagination: { page: 100, total: 2, totalPages: 2, hasMore: false },
+  });
+});
+
+test("quota pagination applies after filtering and sorting in JSON and text", async () => {
+  const flags = { page: 2, pageSize: 1 };
+  const data = JSON.parse(await queryQuota(flags));
+  expect(data.pagination).toEqual({ page: 2, pageSize: 1, total: 3, totalPages: 3, hasMore: true });
+  expect(data.items.map((row: { model: string }) => row.model)).toEqual(["half"]);
+  const text = await queryQuota(flags, "text");
+  expect(text).toContain("half");
+  expect(text).not.toMatch(/near-limit|fresh/);
+  expect(text).toContain("--page 3 --page-size 1");
+  const all = JSON.parse(await queryQuota({ all: true }));
+  expect(all.items).toHaveLength(3);
+  expect(all.pagination).toMatchObject({ page: 1, total: 3, totalPages: 1, hasMore: false });
+  const empty = JSON.parse(await queryQuota({ page: 4, pageSize: 1 }));
+  expect(empty.items).toEqual([]);
+  expect(empty.pagination).toMatchObject({ total: 3, hasMore: false });
 });
 
 const queryCases = [
@@ -1445,7 +1766,7 @@ test.each(["text", "json"] as const)(
       { format, quiet: true },
     );
     expect(result.exitCode, result.stderr).toBe(0);
-    if (format === "json") expect(JSON.parse(result.stdout).list).toEqual([row]);
+    if (format === "json") expect(JSON.parse(result.stdout).items).toEqual([row]);
     else expect(result.stdout).toMatch(/qwen-test.*\b0\s+tokens\s+0\.00\s+CNY/);
   },
 );

@@ -63,9 +63,9 @@ const BREAKDOWN_FLAGS = {
     choices: Object.keys(USAGE_METRIC_CLI_TO_CODE),
     description: {
       "en-US":
-        "Metric for the matching section only. Use call-count for calls, tool-call-count or pdf-page-count for tools, and other metrics for model usage",
+        "Applies to the matching section. Model usage follows the first populated overview metric (fallback: token). Use call-count for calls, tool-call-count or pdf-page-count for tools",
       "zh-CN":
-        "指标只作用于对应区块。call-count 用于调用次数，tool-call-count 和 pdf-page-count 用于工具，其他指标用于模型用量",
+        "指标只作用于对应区块。模型用量默认取概览中首个有数据的模型指标，无数据时用 token。call-count 用于调用次数，tool-call-count 和 pdf-page-count 用于工具",
     },
   },
   groupBy: {
@@ -73,8 +73,8 @@ const BREAKDOWN_FLAGS = {
     valueHint: "<dimension>",
     choices: ["amount-type", "api-key-id", "workspace", "business-region", "service-site"],
     description: {
-      "en-US": "Detail grouping (default: amount-type)",
-      "zh-CN": "详情分组（默认：amount-type）",
+      "en-US": "Group model, tool and call-count trends (default: amount-type)",
+      "zh-CN": "模型用量、工具用量和调用次数的趋势分组（默认：amount-type）",
     },
   },
   ...USAGE_COMMON_QUERY_FLAGS,
@@ -89,6 +89,16 @@ interface TrendData {
   unit?: string;
   resultByTime?: unknown[];
   groupByTotal?: unknown[];
+}
+
+function modelTrendMetric(overview: ModelUsageOverviewData | undefined): string | undefined {
+  // Match the console: a zero-valued group is present, an empty group is not.
+  const populated = overview?.metrics?.find(
+    (metric) =>
+      metric.usageCategory === "MODEL_USAGE" &&
+      metric.groups?.some((group) => group.value != null && group.value !== ""),
+  );
+  return populated?.metricCode;
 }
 
 function metricSection(metric: string) {
@@ -140,15 +150,16 @@ export default defineCommand({
           "en-US": "--quantity-unit requires --section tool-usage or all.",
           "zh-CN": "--quantity-unit 仅适用于 --section tool-usage 或 all。",
         };
-      if (flags.groupBy && ["summary", "call-count"].includes(flags.section))
+      if (flags.groupBy && flags.section === "summary")
         return {
-          "en-US": "--group-by requires a model or tool usage trend.",
-          "zh-CN": "--group-by 仅适用于模型或工具用量趋势。",
+          "en-US": "--group-by requires a model, tool or call-count trend.",
+          "zh-CN": "--group-by 仅适用于模型用量、工具用量或调用次数趋势。",
         };
     }
   },
   exampleArgs: [
     "--model '<model-code>' --days 7",
+    "--model '<model-code>' --section call-count --group-by workspace",
     "--model '<model-code>' --section model-usage --context-length '<value>' --metric token",
     "--model '<model-code>' --section tool-usage --quantity-unit '<value>' --output json",
   ],
@@ -176,6 +187,7 @@ export default defineCommand({
     const requests: Array<{
       section: string;
       action: DetailUsageAction;
+      metricResolution?: { source: "model-usage.overview"; fallback: "TOKEN" };
       body: Record<string, unknown>;
     }> = [];
 
@@ -223,6 +235,10 @@ export default defineCommand({
       requests.push({
         section: "model-usage.trend",
         action: "GetModelUsageTrend",
+        metricResolution:
+          override === "model-usage"
+            ? undefined
+            : { source: "model-usage.overview", fallback: "TOKEN" },
         body: {
           locale: baseQuery.locale,
           granularity: baseQuery.granularity,
@@ -291,7 +307,7 @@ export default defineCommand({
           granularity: baseQuery.granularity,
           timePeriod: baseQuery.timePeriod,
           metricCode: "MODEL_USAGE_CALL_COUNT",
-          groupBy: [{ code: "MODEL_NAME" }],
+          groupBy: [{ code: groupByCode }],
           filter: baseQuery.filter,
           zeroFilter: false,
         },
@@ -315,6 +331,7 @@ export default defineCommand({
             method: "GET",
             endpoint: prepared.endpoint,
             query: request.body,
+            ...(request.metricResolution ? { metricResolution: request.metricResolution } : {}),
             regionId: prepared.regionId,
           };
         }),
@@ -327,6 +344,13 @@ export default defineCommand({
 
     const sectionData: Record<string, unknown> = {};
     for (const request of requests) {
+      if (request.metricResolution) {
+        // The section overview is already fetched before its trend, including any context filter.
+        const overview = sectionData[request.metricResolution.source] as
+          | ModelUsageOverviewData
+          | undefined;
+        request.body.metricCode = modelTrendMetric(overview) || request.metricResolution.fallback;
+      }
       const data = await callModelStudioOpenApi<ModelUsageOverviewData | TrendData>({
         client: ctx.client,
         baseUrl: ctx.client.baseUrl,

@@ -181,11 +181,13 @@ bl eval ranking list --dimension-ids <id,id> --output json
 
 ```sh
 bl usage overview --days 7
-bl usage models --model qwen-plus --max-results 20
-bl billing details --days 7 --zero-filter true
-bl benefit free-tier --model qwen-plus
+bl usage models --days 7 --page 1 --page-size 20
+bl billing details --days 7 --zero-filter true --page 2 --page-size 10
+bl benefit free-tier --quota-status all --page 1 --page-size 20
 bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
 ```
+
+这三条列表命令默认查询第 1 页，每页 20 条。模型用量每页最多 50 条，账单明细最多 20 条。查询较远的页面可能需要多次请求。翻页时保持时间范围、筛选、排序和每页条数不变。免费额度先筛选和排序，再分页。查询全部匹配结果时用 `--all` 代替分页参数。JSON 的 `items` 返回当前页，`pagination.hasMore` 表示是否还有下一页。
 
 用完即停须指定范围（`--model` 或 `--all`）和方向（`--on` 或 `--off`）。确认后才将 `--dry-run` 换成 `--yes`。关闭后可能继续产生费用。
 

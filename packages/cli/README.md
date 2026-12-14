@@ -182,11 +182,13 @@ Sign in with `bl auth login --oauth`. Usage and billing use OpenAPI. Free quota 
 
 ```sh
 bl usage overview --days 7
-bl usage models --model qwen-plus --max-results 20
-bl billing details --days 7 --zero-filter true
-bl benefit free-tier --model qwen-plus
+bl usage models --days 7 --page 1 --page-size 20
+bl billing details --days 7 --zero-filter true --page 2 --page-size 10
+bl benefit free-tier --quota-status all --page 1 --page-size 20
 bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
 ```
+
+The three list commands default to page 1 with 20 rows per page. Model usage supports up to 50 rows per page and billing details up to 20. Later pages may require multiple requests. Keep dates, filters, sort order and page size unchanged when paging. Free quota is filtered and sorted before pagination. Use `--all` instead of pagination flags to return all matching quotas. JSON includes the current page in `items` and indicates whether another page exists in `pagination.hasMore`.
 
 Choose one scope (`--model` or `--all`) and one direction (`--on` or `--off`). Replace `--dry-run` with `--yes` after confirmation. Turning the setting off allows paid usage.
 

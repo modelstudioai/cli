@@ -5,6 +5,7 @@ import {
   ExitCode,
   unwrapResponse,
   type Client,
+  type LocalizedText,
   type Settings,
 } from "bailian-cli-core";
 
@@ -138,13 +139,14 @@ export interface FreeTierOnlyStatus {
   freeTierOnly: boolean;
 }
 
-export interface QueryFreeTierQuotaAsynOptions {
-  models?: string[];
-  modelType?: FreeTierModelType;
+export type QueryFreeTierQuotaAsynOptions = {
   needOverviewInfo?: boolean;
   needFreeTierOnlyStatus?: boolean;
   returnUnissuedModels?: boolean;
-}
+} & (
+  | { models: string[]; modelType?: never }
+  | { modelType: FreeTierModelType; models?: never; localize: (text: LocalizedText) => string }
+);
 
 export interface FreeTierQuotaBundle {
   quotas: FreeTierQuota[];
@@ -174,6 +176,20 @@ export function extractQuotas(result: unknown): FreeTierQuota[] {
 
 export function extractFreeTierOnlyStatuses(result: unknown): FreeTierOnlyStatus[] {
   return extractFreeTierField<FreeTierOnlyStatus>(result, "freeTierOnlyStatuses");
+}
+
+function isCategoryQuota(row: unknown): row is FreeTierQuota {
+  const quota = row as Partial<FreeTierQuota> | null;
+  return (
+    typeof quota?.model === "string" &&
+    quota.model.trim().length > 0 &&
+    typeof quota.quotaStatus === "string" &&
+    quota.quotaStatus.trim().length > 0 &&
+    Number.isFinite(quota.quotaInitTotal) &&
+    Number.isFinite(quota.quotaTotal) &&
+    Number.isFinite(quota.quotaValidityPeriod) &&
+    (quota.freeTierOnly === undefined || typeof quota.freeTierOnly === "boolean")
+  );
 }
 
 /**
@@ -209,6 +225,20 @@ export async function queryFreeTierQuotaAsyn(
     throw new BailianError("Timed out waiting for free-tier quota query.", ExitCode.TIMEOUT);
   }
 
+  if (options.modelType) {
+    // A missing category must never turn into an empty set of mutation targets.
+    const rows = unwrapResponse(raw as Record<string, unknown>).freeTierQuotas;
+    if (!Array.isArray(rows) || !rows.every(isCategoryQuota)) {
+      throw new BailianError(
+        options.localize({
+          "en-US": `Invalid free quota list for model type "${options.modelType}".`,
+          "zh-CN": `模型分类“${options.modelType}”返回的免费额度列表缺失或格式异常。`,
+        }),
+        ExitCode.GENERAL,
+      );
+    }
+    return rows;
+  }
   return extractQuotas(raw);
 }
 
@@ -218,20 +248,22 @@ export async function queryFreeTierQuotaAsyn(
  */
 export async function fetchFreeTierQuotasByModelTypes(
   client: Client,
-  options?: {
+  options: {
+    localize: (text: LocalizedText) => string;
     modelTypes?: readonly FreeTierModelType[];
     needFreeTierOnlyStatus?: boolean;
     returnUnissuedModels?: boolean;
   },
 ): Promise<FreeTierQuotaBundle> {
-  const needFreeTierOnlyStatus = options?.needFreeTierOnlyStatus ?? true;
-  const returnUnissuedModels = options?.returnUnissuedModels ?? false;
+  const needFreeTierOnlyStatus = options.needFreeTierOnlyStatus ?? true;
+  const returnUnissuedModels = options.returnUnissuedModels ?? false;
 
   const groups = await Promise.all(
-    (options?.modelTypes ?? FREE_TIER_MODEL_TYPES).map(async (modelType) => ({
+    (options.modelTypes ?? FREE_TIER_MODEL_TYPES).map(async (modelType) => ({
       modelType,
       quotas: await queryFreeTierQuotaAsyn(client, {
         modelType,
+        localize: options.localize,
         needFreeTierOnlyStatus,
         returnUnissuedModels,
       }),

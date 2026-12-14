@@ -7,25 +7,18 @@ import {
   resolveModelStudioRegionId,
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
+import {
+  loadUsagePage,
+  pageFlags,
+  pageRequest,
+  pageSummary,
+  validatePage,
+  type CursorPage,
+} from "../shared/usage-pagination.ts";
 import { BILLING_DETAILS_QUERY_FLAGS, billingActionPath, resolveBillingQuery } from "./query.ts";
 
 const DETAILS_FLAGS = {
-  maxResults: {
-    type: "string",
-    valueHint: "<n>",
-    description: {
-      "en-US": "Page size (default: 20, max: 20)",
-      "zh-CN": "每页条数（默认：20，最大：20）",
-    },
-  },
-  nextToken: {
-    type: "string",
-    valueHint: "<token>",
-    description: {
-      "en-US": "Continuation token from a previous page",
-      "zh-CN": "上一页返回的续页标记",
-    },
-  },
+  ...pageFlags(20),
   sort: {
     type: "string",
     valueHint: "<period:asc|period:desc>",
@@ -62,14 +55,6 @@ interface DetailRow {
   stepQuantityUnit?: string;
 }
 
-interface DetailsData {
-  list?: DetailRow[];
-  totalCount?: number;
-  maxResults?: number;
-  nextToken?: string;
-  nextTokens?: string[];
-}
-
 export default defineCommand({
   description: {
     "en-US": "Query paginated billing detail rows",
@@ -77,12 +62,14 @@ export default defineCommand({
   },
   auth: "openapi",
   usageArgs:
-    "[--max-results <n>] [--next-token <token>] [--sort period:asc|period:desc] [--zero-filter <true|false>] [query flags]",
+    "[--page <n>] [--page-size <n>] [--sort period:asc|period:desc] [--zero-filter <true|false>] [query flags]",
   flags: DETAILS_FLAGS,
-  validate: validateQueryFilters,
+  validate(flags) {
+    return validateQueryFilters(flags) ?? validatePage(flags, 20);
+  },
   exampleArgs: [
-    "--days 7 --max-results 20 --output json",
-    "--workspace-id '<workspace-id>' --days 7 --next-token '<token>'",
+    "--days 7 --page-size 20 --output json",
+    "--workspace-id '<workspace-id>' --days 7 --page 2 --page-size 10",
   ],
   async run(ctx) {
     const { settings, flags } = ctx;
@@ -90,16 +77,7 @@ export default defineCommand({
       flags: flags as DetailsFlags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
-    const maxResults = Number(flags.maxResults ?? 20);
-    if (!Number.isInteger(maxResults) || maxResults <= 0 || maxResults > 20) {
-      throw new BailianError(
-        ctx.localize({
-          "en-US": "--max-results must be an integer from 1 to 20.",
-          "zh-CN": "--max-results 必须是 1 到 20 之间的整数。",
-        }),
-        ExitCode.USAGE,
-      );
-    }
+    const request = pageRequest(flags);
     const sortRaw = flags.sort || "period:desc";
     const [, sortOrder] = sortRaw.split(":");
     if (sortRaw !== "period:asc" && sortRaw !== "period:desc") {
@@ -116,12 +94,11 @@ export default defineCommand({
       regionId,
       granularity: query.granularity,
       timePeriod: query.timePeriod,
-      maxResults,
+      maxResults: request.pageSize,
       zeroFilter,
       sort: { field: "PERIOD", order: sortOrder.toUpperCase() },
     };
     if (query.filter) body.filter = query.filter;
-    if (flags.nextToken) body.nextToken = flags.nextToken;
 
     if (settings.dryRun) {
       const path = billingActionPath("ListBillingDetails");
@@ -133,6 +110,7 @@ export default defineCommand({
       });
       ctx.output.result({
         action: "ListBillingDetails",
+        pagination: request,
         method: "GET",
         endpoint: prepared.endpoint,
         query: body,
@@ -141,18 +119,22 @@ export default defineCommand({
       return;
     }
 
-    const data = await callModelStudioOpenApi<DetailsData>({
-      client: ctx.client,
-      baseUrl: ctx.client.baseUrl,
-      action: "ListBillingDetails",
-      path: billingActionPath("ListBillingDetails"),
-      method: "GET",
-      body,
-      regionOverride: query.regionOverride,
-    });
+    const { items: list, pagination } = await loadUsagePage<DetailRow>(
+      request,
+      (nextToken) =>
+        callModelStudioOpenApi<CursorPage<DetailRow>>({
+          client: ctx.client,
+          baseUrl: ctx.client.baseUrl,
+          action: "ListBillingDetails",
+          path: billingActionPath("ListBillingDetails"),
+          method: "GET",
+          body: nextToken ? { ...body, nextToken } : body,
+          regionOverride: query.regionOverride,
+        }),
+      ctx.localize,
+    );
 
     const color = ansi(process.stdout);
-    const list = data.list ?? [];
     const lines: string[] = [
       `${color.dim("Period:")} ${query.timePeriod.start} ~ ${query.timePeriod.end}`,
       "",
@@ -185,20 +167,14 @@ export default defineCommand({
       for (const row of rows) {
         lines.push(row.map((cell, col) => padEnd(cell, widths[col])).join("  "));
       }
-      lines.push(color.dim(`\nTotal: ${data.totalCount ?? list.length}`));
-      if (data.nextToken) {
-        lines.push(color.dim(`Next page: --next-token ${data.nextToken}`));
-      }
     }
+    lines.push("", color.dim(pageSummary(pagination, ctx.localize)));
 
     ctx.output.result(
       {
         period: query.timePeriod,
-        totalCount: data.totalCount ?? list.length,
-        maxResults: data.maxResults ?? maxResults,
-        nextToken: data.nextToken,
-        nextTokens: data.nextTokens,
-        list,
+        pagination,
+        items: list,
       },
       settings.output === "text" ? { text: lines.join("\n") } : undefined,
     );

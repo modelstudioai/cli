@@ -7,13 +7,20 @@ import {
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
 import {
+  loadUsagePage,
+  pageFlags,
+  pageRequest,
+  pageSummary,
+  validatePage,
+  type CursorPage,
+} from "../shared/usage-pagination.ts";
+import {
   USAGE_COMMON_QUERY_FLAGS,
   USAGE_WORKSPACE_FLAG,
   findMetric,
   resolveUsageQuery,
   usageActionPath,
   type ModelUsageOverviewData,
-  type ModelUsageSummaryData,
   type ModelUsageSummaryRow,
 } from "./model-usage-query.ts";
 
@@ -40,22 +47,7 @@ const MODELS_FLAGS = {
       "zh-CN": "模型分类筛选（映射 MODEL_CATEGORY）",
     },
   },
-  maxResults: {
-    type: "string",
-    valueHint: "<n>",
-    description: {
-      "en-US": "Page size for detail list (default: 20)",
-      "zh-CN": "明细分页大小（默认：20）",
-    },
-  },
-  nextToken: {
-    type: "string",
-    valueHint: "<token>",
-    description: {
-      "en-US": "Continuation token from a previous detail page",
-      "zh-CN": "上一页明细返回的续页标记",
-    },
-  },
+  ...pageFlags(50),
 } as const;
 
 function renderOverviewText(opts: {
@@ -119,16 +111,16 @@ function rowModelCategory(row: ModelUsageSummaryRow): string {
 
 function renderDetailsText(opts: {
   period: { start: string; end: string };
-  data: ModelUsageSummaryData;
-  nextToken?: string;
+  list: ModelUsageSummaryRow[];
+  summary: string;
 }): string {
   const color = ansi(process.stdout);
   const lines: string[] = [];
   lines.push(`${color.dim("Time Range:")} ${opts.period.start} ~ ${opts.period.end}\n`);
 
-  const list = opts.data.list ?? [];
+  const { list } = opts;
   if (list.length === 0) {
-    lines.push("No usage data found.");
+    lines.push("No usage data found.", color.dim(opts.summary));
     return lines.join("\n");
   }
 
@@ -151,10 +143,7 @@ function renderDetailsText(opts: {
   for (const row of rows) {
     lines.push(row.map((cell, col) => padEnd(cell, widths[col])).join("  "));
   }
-  lines.push(color.dim(`\nTotal: ${opts.data.totalCount ?? list.length}`));
-  if (opts.nextToken) {
-    lines.push(color.dim(`Next page: --next-token ${opts.nextToken}`));
-  }
+  lines.push("", color.dim(opts.summary));
   return lines.join("\n");
 }
 
@@ -241,24 +230,15 @@ export const usageModels = defineCommand({
   },
   auth: "openapi",
   usageArgs:
-    "[--model <code,...>] [--model-category <category,...>] [--max-results <n>] [--next-token <token>] [query flags]",
+    "[--model <code,...>] [--model-category <category,...>] [--page <n>] [--page-size <n>] [query flags]",
   flags: MODELS_FLAGS,
   exampleArgs: [
     "--model qwen-plus",
-    "--days 7 --model-category Text --max-results 20",
-    "--next-token '<token>' --output json",
+    "--days 7 --model-category Text --page-size 20",
+    "--page 2 --page-size 10 --output json",
   ],
   validate(flags) {
-    const invalidFilter = validateQueryFilters(flags);
-    if (invalidFilter) return invalidFilter;
-    if (
-      flags.maxResults !== undefined &&
-      (!Number.isSafeInteger(Number(flags.maxResults)) || Number(flags.maxResults) < 1)
-    )
-      return {
-        "en-US": "--max-results must be a positive integer.",
-        "zh-CN": "--max-results 必须为正整数。",
-      };
+    return validateQueryFilters(flags) ?? validatePage(flags, 50);
   },
   async run(ctx) {
     const { settings, flags } = ctx;
@@ -266,17 +246,16 @@ export const usageModels = defineCommand({
       flags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
-    const maxResults = Number(flags.maxResults || 20);
+    const request = pageRequest(flags);
     const body: Record<string, unknown> = {
       locale: query.locale,
       granularity: query.granularity,
       timePeriod: query.timePeriod,
       groupBy: [{ code: "MODEL_NAME" }],
-      maxResults,
+      maxResults: request.pageSize,
       zeroFilter: false,
     };
     if (query.filter) body.filter = query.filter;
-    if (flags.nextToken) body.nextToken = flags.nextToken;
 
     if (settings.dryRun) {
       const prepared = prepareModelStudioRequest({
@@ -287,6 +266,7 @@ export const usageModels = defineCommand({
       });
       ctx.output.result({
         action: "ListModelUsageSummary",
+        pagination: request,
         method: "GET",
         endpoint: prepared.endpoint,
         query: body,
@@ -295,24 +275,27 @@ export const usageModels = defineCommand({
       return;
     }
 
-    const data = await callModelStudioOpenApi<ModelUsageSummaryData>({
-      client: ctx.client,
-      baseUrl: ctx.client.baseUrl,
-      action: "ListModelUsageSummary",
-      path: usageActionPath("ListModelUsageSummary"),
-      method: "GET",
-      body,
-      regionOverride: query.regionOverride,
-    });
+    const { items, pagination } = await loadUsagePage<ModelUsageSummaryRow>(
+      request,
+      (nextToken) =>
+        callModelStudioOpenApi<CursorPage<ModelUsageSummaryRow>>({
+          client: ctx.client,
+          baseUrl: ctx.client.baseUrl,
+          action: "ListModelUsageSummary",
+          path: usageActionPath("ListModelUsageSummary"),
+          method: "GET",
+          body: nextToken ? { ...body, nextToken } : body,
+          regionOverride: query.regionOverride,
+        }),
+      ctx.localize,
+    );
 
     const payload = {
       period: query.timePeriod,
       requestedPeriod: query.requestedPeriod,
       adjusted: query.adjusted,
-      totalCount: data.totalCount ?? data.list?.length ?? 0,
-      maxResults: data.maxResults ?? maxResults,
-      nextToken: data.nextToken,
-      items: (data.list ?? []).map((row) => ({
+      pagination,
+      items: items.map((row) => ({
         model: rowModelCode(row),
         modelCategory: rowModelCategory(row),
         metrics: row.metrics ?? [],
@@ -327,8 +310,8 @@ export const usageModels = defineCommand({
         ? {
             text: renderDetailsText({
               period: query.timePeriod,
-              data,
-              nextToken: data.nextToken,
+              list: items,
+              summary: pageSummary(pagination, ctx.localize),
             }),
           }
         : undefined,

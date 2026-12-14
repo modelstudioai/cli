@@ -16,12 +16,12 @@ Index: [index.md](index.md)
 
 ### `bl benefit free-tier`
 
-| Field              | Value                                                                                                                                                                     |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `benefit free-tier`                                                                                                                                                       |
-| **Description**    | Query free-tier balances and auto-stop status by model                                                                                                                    |
-| **Authentication** | Console                                                                                                                                                                   |
-| **Usage**          | `bl benefit free-tier [--model <model,...>] [--model-type <type,...>] [--quota-status <status>] [--free-quota-only <state>] [--expiring <days>] [--sort <field>] [--all]` |
+| Field              | Value                                                                                                                                                                                                    |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `benefit free-tier`                                                                                                                                                                                      |
+| **Description**    | Query free-tier balances and auto-stop status by model                                                                                                                                                   |
+| **Authentication** | Console                                                                                                                                                                                                  |
+| **Usage**          | `bl benefit free-tier [--model <model,...>] [--model-type <type,...>] [--quota-status <status>] [--free-quota-only <state>] [--expiring <days>] [--sort <field>] [--page <n>] [--page-size <n>] [--all]` |
 
 #### Flags
 
@@ -30,10 +30,12 @@ Index: [index.md](index.md)
 | `--quota-status <available\|used-50-to-80\|used-80-plus\|exhausted-or-expired\|all>` | string | no       | Quota status. Browse available balances by default. Use all to include exhausted and expired models. |
 | `--model-type <type,...>`                                                            | string | no       | Model types, comma-separated. Choose text, vision, multimodal, audio or embedding.                   |
 | `--free-quota-only <on\|off\|unsupported>`                                           | string | no       | Filter by the free quota only setting. This query does not change the setting.                       |
+| `--page <n>`                                                                         | number | no       | Page number, starting at 1 (default: 1)                                                              |
+| `--page-size <n>`                                                                    | number | no       | Rows per page (default: 20)                                                                          |
 | `--model <model>`                                                                    | string | no       | Model name(s) to query, comma-separated for multiple                                                 |
 | `--expiring <days>`                                                                  | string | no       | Only show quotas expiring within N days                                                              |
 | `--sort <remaining\|expires>`                                                        | string | no       | Sort by remaining percentage or expiry date, ascending                                               |
-| `--all`                                                                              | switch | no       | Show all matching rows in text output                                                                |
+| `--all`                                                                              | switch | no       | Return all matching rows. Cannot be combined with --page or --page-size.                             |
 | `--console-region <region>`                                                          | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                                             |
 | `--console-site <site>`                                                              | string | no       | Console site: domestic, international                                                                |
 | `--console-switch-agent <uid>`                                                       | number | no       | Switch agent UID for delegated access                                                                |
@@ -87,7 +89,7 @@ bl benefit free-tier --model-type text,audio --free-quota-only off
 ```
 
 ```bash
-bl benefit free-tier --quota-status all --output json
+bl benefit free-tier --quota-status all --page 2 --page-size 10 --output json
 ```
 
 ### `bl benefit free-tier free-quota-only`

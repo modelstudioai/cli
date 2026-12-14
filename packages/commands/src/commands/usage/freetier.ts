@@ -188,6 +188,7 @@ function createFreeQuotaOnly(legacy: boolean) {
         // Align with Web: only issued free-tier models (by modelType tabs), not the full catalog.
         // Enabling further restricts to VALID quotas with remaining grant (server rejects the rest).
         const bundle = await fetchFreeTierQuotasByModelTypes(ctx.client, {
+          localize: ctx.localize,
           needFreeTierOnlyStatus: true,
           returnUnissuedModels: false,
         });
@@ -200,7 +201,7 @@ function createFreeQuotaOnly(legacy: boolean) {
                   quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0 && quota.quotaTotal > 0,
               )
               .map((quota) => quota.model);
-      } else if (off) {
+      } else if (off || !legacy) {
         const stopStatuses = await queryQuotaStatuses(ctx.client, models);
         stopMap = new Map(stopStatuses.map((status) => [status.model, status.freeTierOnly]));
       }
@@ -250,13 +251,20 @@ function createFreeQuotaOnly(legacy: boolean) {
         });
 
       for (const name of models) {
-        if (off && stopMap.get(name) === false) {
+        if (stopMap.get(name) === !off) {
           outcomes.set(name, "skipped");
           skipped.push(name);
-          ctx.output.info({
-            "en-US": `Auto-stop is already disabled for "${name}".`,
-            "zh-CN": `模型 "${name}" 已停用自动停止。`,
-          });
+          ctx.output.info(
+            off
+              ? {
+                  "en-US": `Auto-stop is already disabled for "${name}".`,
+                  "zh-CN": `模型 "${name}" 已停用自动停止。`,
+                }
+              : {
+                  "en-US": `Auto-stop is already enabled for "${name}".`,
+                  "zh-CN": `模型 "${name}" 已启用自动停止。`,
+                },
+          );
           continue;
         }
 

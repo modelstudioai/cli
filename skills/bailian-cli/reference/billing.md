@@ -62,19 +62,19 @@ bl billing breakdown --model '<model-code>' --days 7 --output json
 
 ### `bl billing details`
 
-| Field              | Value                                                                                                                                        |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `billing details`                                                                                                                            |
-| **Description**    | Query paginated billing detail rows                                                                                                          |
-| **Authentication** | AK/SK                                                                                                                                        |
-| **Usage**          | `bl billing details [--max-results <n>] [--next-token <token>] [--sort period:asc\|period:desc] [--zero-filter <true\|false>] [query flags]` |
+| Field              | Value                                                                                                                            |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `billing details`                                                                                                                |
+| **Description**    | Query paginated billing detail rows                                                                                              |
+| **Authentication** | AK/SK                                                                                                                            |
+| **Usage**          | `bl billing details [--page <n>] [--page-size <n>] [--sort period:asc\|period:desc] [--zero-filter <true\|false>] [query flags]` |
 
 #### Flags
 
 | Flag                                                  | Type   | Required | Description                                                                                                         |
 | ----------------------------------------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------- |
-| `--max-results <n>`                                   | string | no       | Page size (default: 20, max: 20)                                                                                    |
-| `--next-token <token>`                                | string | no       | Continuation token from a previous page                                                                             |
+| `--page <n>`                                          | number | no       | Page number, starting at 1 (default: 1)                                                                             |
+| `--page-size <n>`                                     | number | no       | Rows per page (default: 20, max: 20)                                                                                |
 | `--sort <period:asc\|period:desc>`                    | string | no       | Sort order (default: period:desc)                                                                                   |
 | `--zero-filter <true\|false>`                         | string | no       | Filter zero-amount rows (default: false)                                                                            |
 | `--days <n>`                                          | string | no       | Calendar days including today (minute: 1, hour/day: 7). Excludes --start/--end and monthly granularity              |
@@ -101,11 +101,11 @@ bl billing breakdown --model '<model-code>' --days 7 --output json
 #### Examples
 
 ```bash
-bl billing details --days 7 --max-results 20 --output json
+bl billing details --days 7 --page-size 20 --output json
 ```
 
 ```bash
-bl billing details --workspace-id '<workspace-id>' --days 7 --next-token '<token>'
+bl billing details --workspace-id '<workspace-id>' --days 7 --page 2 --page-size 10
 ```
 
 ### `bl billing dimensions`

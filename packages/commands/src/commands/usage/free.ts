@@ -1,5 +1,12 @@
 import { defineCommand, findModelByName, runWithConcurrency } from "bailian-cli-core";
 import {
+  localPage,
+  pageFlags,
+  pageRequest,
+  pageSummary,
+  validatePage,
+} from "../shared/usage-pagination.ts";
+import {
   finishQuotaReads,
   queryModelQuotas,
   queryQuotaStatuses,
@@ -24,8 +31,8 @@ import {
   type FreeTierQuota,
 } from "./shared.ts";
 
-/** Rows shown by default when listing all models; the rest go behind a hint. */
-const TOP_N = 15;
+/** Preserve the original text preview of the deprecated usage free command. */
+const LEGACY_PREVIEW_SIZE = 15;
 
 function createQuotaQuery(legacy: boolean) {
   return defineCommand({
@@ -36,9 +43,9 @@ function createQuotaQuery(legacy: boolean) {
     auth: "console",
     usageArgs: legacy
       ? "[--model <model>[,model2,...]] [--expiring <days>] [--sort <field>] [--all]"
-      : "[--model <model,...>] [--model-type <type,...>] [--quota-status <status>] [--free-quota-only <state>] [--expiring <days>] [--sort <field>] [--all]",
+      : "[--model <model,...>] [--model-type <type,...>] [--quota-status <status>] [--free-quota-only <state>] [--expiring <days>] [--sort <field>] [--page <n>] [--page-size <n>] [--all]",
     flags: {
-      ...(legacy ? {} : QUOTA_FILTER_FLAGS),
+      ...(legacy ? {} : { ...QUOTA_FILTER_FLAGS, ...pageFlags() }),
       model: {
         type: "string",
         valueHint: "<model>",
@@ -66,10 +73,15 @@ function createQuotaQuery(legacy: boolean) {
       },
       all: {
         type: "switch",
-        description: {
-          "en-US": "Show all matching rows in text output",
-          "zh-CN": "文本输出展开当前筛选的全部结果",
-        },
+        description: legacy
+          ? {
+              "en-US": "Show all matching rows in text output",
+              "zh-CN": "文本输出展开当前筛选的全部结果",
+            }
+          : {
+              "en-US": "Return all matching rows. Cannot be combined with --page or --page-size.",
+              "zh-CN": "返回当前筛选的全部结果，与 --page 和 --page-size 互斥。",
+            },
       },
     },
     notes: legacy
@@ -102,11 +114,18 @@ function createQuotaQuery(legacy: boolean) {
         : [
             "--quota-status exhausted-or-expired --all",
             "--model-type text,audio --free-quota-only off",
-            "--quota-status all --output json",
+            "--quota-status all --page 2 --page-size 10 --output json",
           ]),
     ],
     validate(flags) {
       if (legacy) return;
+      if (flags.all && (flags.page !== undefined || flags.pageSize !== undefined))
+        return {
+          "en-US": "--all cannot be combined with --page or --page-size.",
+          "zh-CN": "--all 不能与 --page 或 --page-size 同时使用。",
+        };
+      const invalidPage = validatePage(flags);
+      if (invalidPage) return invalidPage;
       if (flags.modelType !== undefined && !parseQuotaModelTypes(flags.modelType))
         return {
           "en-US":
@@ -170,6 +189,7 @@ function createQuotaQuery(legacy: boolean) {
               },
           ...(!legacy
             ? {
+                pagination: showAll ? { all: true } : pageRequest(flags),
                 filters: {
                   quotaStatus,
                   freeQuotaOnly: flags.freeQuotaOnly,
@@ -214,6 +234,7 @@ function createQuotaQuery(legacy: boolean) {
         if (!quotas.length && failures.length) throw failures[0]!.error;
       } else {
         const bundle = await fetchFreeTierQuotasByModelTypes(ctx.client, {
+          localize: ctx.localize,
           modelTypes,
           needFreeTierOnlyStatus: true,
           returnUnissuedModels: false,
@@ -269,7 +290,9 @@ function createQuotaQuery(legacy: boolean) {
         }
       }
 
-      const items = quotas.map((quota: FreeTierQuota) => {
+      // Filter and sort the complete set before selecting the visible page.
+      const page = legacy ? undefined : localPage(quotas, flags);
+      const items = (page?.items ?? quotas).map((quota: FreeTierQuota) => {
         const hasQuota = quota.quotaInitTotal != null && quota.quotaTotal != null;
         const used = hasQuota ? quota.quotaInitTotal - quota.quotaTotal : 0;
         const usagePercent =
@@ -319,16 +342,31 @@ function createQuotaQuery(legacy: boolean) {
               "zh-CN": "免费额度已用 80% 及以上，尚有剩余的模型包括 ",
             }) + urgent.join(", ")
           : "";
-      const browseAll = !modelFlag && !showAll;
-      const visible = browseAll ? quotas.slice(0, TOP_N) : quotas;
+      const visible =
+        page?.items ?? (!modelFlag && !showAll ? quotas.slice(0, LEGACY_PREVIEW_SIZE) : quotas);
       const remaining = quotas.length - visible.length;
+      const summary = page ? pageSummary(page.pagination, ctx.localize) : "";
+      let moreHint = summary;
+      if (page?.pagination.hasMore) {
+        moreHint +=
+          "\n" +
+          ctx.localize({
+            "en-US": "Replace pagination flags with --all to show all matching rows.",
+            "zh-CN": "可用 --all 代替分页参数，展开当前筛选的全部结果。",
+          });
+      } else if (legacy && remaining > 0) {
+        moreHint = ctx.localize({
+          "en-US": `Add --all to this command to show ${remaining} more matching rows.`,
+          "zh-CN": `在当前命令后追加 --all，展开其余 ${remaining} 条匹配结果。`,
+        });
+      }
 
       const titleSuffix = effectiveSort === "remaining" ? " · sorted by urgency" : "";
       ctx.output.result(
-        items,
+        page ? { items, pagination: page.pagination } : items,
         format === "text"
           ? {
-              text: quotas.length
+              text: visible.length
                 ? renderFreeTierTable({
                     quotas: visible,
                     stopMap,
@@ -337,18 +375,14 @@ function createQuotaQuery(legacy: boolean) {
                       .filter(Boolean)
                       .join("\n"),
                     showExpiry: !legacy,
-                    moreHint:
-                      remaining > 0
-                        ? ctx.localize({
-                            "en-US": `Add --all to this command to show ${remaining} more matching rows.`,
-                            "zh-CN": `在当前命令后追加 --all，展开其余 ${remaining} 条匹配结果。`,
-                          })
-                        : undefined,
+                    moreHint,
                   })
-                : ctx.localize({
-                    "en-US": "No free-tier quota found.",
-                    "zh-CN": "未找到免费额度。",
-                  }),
+                : page && quotas.length
+                  ? summary
+                  : ctx.localize({
+                      "en-US": "No free-tier quota found.",
+                      "zh-CN": "未找到免费额度。",
+                    }),
             }
           : undefined,
       );

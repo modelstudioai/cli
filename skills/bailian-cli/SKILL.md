@@ -142,7 +142,7 @@ bl flow-agent list --output json
 bl flow-agent call --app-id <code> --prompt "Hello"
 bl flow-agent create --name "My agent" --model qwen3-max
 bl usage overview --days 7
-bl billing details --max-results 20
+bl billing details --page 1 --page-size 20
 bl benefit free-tier
 bl model list --model qwen
 ```

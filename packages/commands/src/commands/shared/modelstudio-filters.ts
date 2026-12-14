@@ -7,7 +7,6 @@ export function validateQueryFilters(flags: Record<string, unknown>) {
     "end",
     "billMonth",
     "currency",
-    "nextToken",
     "apiKeyId",
     "model",
     "modelCategory",

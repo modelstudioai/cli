@@ -21,7 +21,7 @@ describe("e2e: usage/billing openapi commands help", () => {
 
   test.each([
     ["usage overview --model qwen-plus --workspace-id ws-a", "GetModelUsageOverview"],
-    ["usage models --model-category Text --next-token abc", "ListModelUsageSummary"],
+    ["usage models --model-category Text --page 3 --page-size 50", "ListModelUsageSummary"],
   ])("%s keeps its response shape", async (args, action) => {
     const result = await runCommandE2e(USAGE_ROUTES, [
       ...args.split(" "),
@@ -37,7 +37,9 @@ describe("e2e: usage/billing openapi commands help", () => {
       expect(JSON.stringify(data.query.filter)).toContain("ws-a");
       expect(data.query.maxResults).toBeUndefined();
     } else {
-      expect(data.query).toMatchObject({ nextToken: "abc", zeroFilter: false });
+      expect(data.query).toMatchObject({ maxResults: 50, zeroFilter: false });
+      expect(data.pagination).toMatchObject({ page: 3, pageSize: 50 });
+      expect(data.query).not.toHaveProperty("nextToken");
       expect(data.query.filter.dimensions).toContainEqual({
         code: "MODEL_CATEGORY",
         values: ["Text"],
@@ -178,8 +180,7 @@ describe("usage and billing request contracts", () => {
       expect(JSON.stringify(query.filter).includes("QUANTITY_UNIT")).toBe(
         section.startsWith("tool-usage."),
       );
-      if (["model-usage.trend", "tool-usage.trend"].includes(section))
-        expect(query.groupBy).toEqual([{ code: "API_KEY_ID" }]);
+      if (section.endsWith(".trend")) expect(query.groupBy).toEqual([{ code: "API_KEY_ID" }]);
     }
   });
   test("dimension filters exclude themselves", async () => {
@@ -199,7 +200,7 @@ describe("usage and billing request contracts", () => {
     ["billing trend", "--end", ""],
     ["billing overview", "--bill-month", " "],
     ["billing breakdown --model foo", "--currency", ""],
-    ["billing details", "--next-token", ""],
+    ["billing details", "--page-size", ""],
     ["usage models", "--model", " , "],
     ["usage trend", "--api-key-id", " "],
     ["usage dimensions --dimension model", "--workspace-id", ","],
@@ -333,12 +334,33 @@ describe("usage and billing request contracts", () => {
     ]);
     expect(JSON.stringify(trends[2].query.filter)).not.toContain("USAGE_CATEGORY");
   });
+  test("offline preview distinguishes a fallback from an explicit metric", async () => {
+    const command = "usage breakdown --model foo --section model-usage";
+    const automatic = await preview(command);
+    expect(automatic.requests[1].metricResolution).toEqual({
+      source: "model-usage.overview",
+      fallback: "TOKEN",
+    });
+    const explicit = await preview(command + " --metric token");
+    expect(explicit.requests[1].metricResolution).toBeUndefined();
+  });
+  test("call-count alone uses workspace grouping while still filtering by model", async () => {
+    const plan = await preview(
+      "usage breakdown --model foo --section call-count --group-by workspace",
+    );
+    const query = plan.requests[0].query;
+    expect(query.groupBy).toEqual([{ code: "WORKSPACE_ID" }]);
+    expect(query.filter.dimensions).toContainEqual(
+      expect.objectContaining({ code: "MODEL_NAME", values: ["foo"] }),
+    );
+  });
   test("explicit matching call-count uses the unfiltered count series", async () => {
     const plan = await preview(
       "usage breakdown --model foo --section call-count --metric call-count",
     );
     expect(plan.requests).toHaveLength(1);
     expect(plan.requests[0].query.metricCode).toBe("MODEL_USAGE_CALL_COUNT");
+    expect(plan.requests[0].query.groupBy).toEqual([{ code: "AMOUNT_TYPE" }]);
     expect(JSON.stringify(plan.requests[0].query.filter)).not.toContain("USAGE_CATEGORY");
   });
   test("benefit filters appear only on quota queries and preview the selected types", async () => {
@@ -371,6 +393,40 @@ describe("usage and billing request contracts", () => {
     expect(result.exitCode, result.stderr).toBe(2);
     expect(result.stdout).toBe("");
   });
+  test.each(["usage models", "billing details", "benefit free-tier"])(
+    "%s exposes page numbers and hides cursor flags",
+    async (command) => {
+      const help = await runCommandHelp(USAGE_ROUTES, [...command.split(" "), "--help"]);
+      expect(help.stderr).toContain("--page ");
+      expect(help.stderr).toContain("--page-size");
+      expect(help.stderr).not.toMatch(/--next-token|--max-results/);
+      const first = await preview(command);
+      expect(first.pagination).toMatchObject({ page: 1, pageSize: 20 });
+      const second = await preview(command + " --page 2 --page-size 4");
+      expect(second.pagination).toMatchObject({ page: 2, pageSize: 4 });
+      for (const args of [
+        "--page 0",
+        "--page 2.5",
+        "--page 9007199254740992",
+        "--page-size 0",
+        "--page-size 1.5",
+        "--page",
+        "--page-size",
+        "--max-results 5",
+        "--next-token old",
+      ]) {
+        const invalid = await runCommandInProcess(USAGE_ROUTES, [
+          ...command.split(" "),
+          ...args.split(" "),
+          "--dry-run",
+          "--output",
+          "json",
+        ]);
+        expect(invalid.exitCode, args).toBe(2);
+        expect(invalid.stdout).toBe("");
+      }
+    },
+  );
   test("billing defaults, period and pagination", async () => {
     const overview = await preview("billing overview --bill-month 2026-10");
     expect(overview.query).toMatchObject({ billMonth: "2026-10", zeroFilter: false });
@@ -379,11 +435,10 @@ describe("usage and billing request contracts", () => {
       zeroFilter: true,
       includeHistoryPeriod: false,
     });
-    expect((await preview("billing details --max-results 5 --next-token n")).query).toMatchObject({
-      zeroFilter: false,
-      maxResults: 5,
-      nextToken: "n",
-    });
+    const page = await preview("billing details --page-size 5 --page 4");
+    expect(page.query).toMatchObject({ zeroFilter: false, maxResults: 5 });
+    expect(page.query).not.toHaveProperty("nextToken");
+    expect(page.pagination).toMatchObject({ page: 4, pageSize: 5 });
   });
   test.each([
     "usage overview --details",
@@ -412,13 +467,17 @@ describe("usage and billing request contracts", () => {
       ["overview", "trend"].map((path) => "billing " + path + " --group-by " + group),
     ),
     "usage models --type Text",
-    "usage models --max-results 0",
+    "usage models --page-size 51",
+    "usage free --page 1",
+    "benefit free-tier --page 1 --all",
+    "benefit free-tier --page-size 20 --all",
+    "benefit free-tier free-quota-only --all --on --page 2",
     "usage trend --group-by api-key",
     "usage breakdown --model m --section summary --quantity-unit page",
     "usage detail --model m",
     "billing overview --model m",
     "billing trend --top-num 11",
-    "billing details --max-results 21",
+    "billing details --page-size 21",
     "billing dimensions --dimension model",
     "benefit free-tier --expiring 0",
   ])("rejects %s", async (args) => {
