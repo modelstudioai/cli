@@ -21,6 +21,7 @@
         └─ 子进程 E2E：runNodeMain → buildIsolatedCliEnv
               │
               ├─ 调用方 HOME，否则临时 HOME；XDG 始终改写到该 HOME
+              ├─ 固定 `npm_config_registry` 为官方源，并把 user/global npmrc 指到隔离 HOME；宿主镜像配置不得泄漏。用例可用 overrides 覆盖 registry
               ├─ 未传 BAILIAN_CONFIG_DIR：空 HOME 写 $HOME/.bailian；已有 config 则用自有临时目录（不覆盖）
               ├─ overrides 的 undefined / 隔离关键键空串忽略，不能拆掉隔离
               ├─ DashScope / OpenAPI 凭证继续走环境变量

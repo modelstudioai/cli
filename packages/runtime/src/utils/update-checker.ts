@@ -4,6 +4,10 @@ import {
   BailianError,
   DEFAULT_INSTALL_PS1_URL,
   DEFAULT_INSTALL_SCRIPT_URL,
+  DEFAULT_NPM_REGISTRY_BASE,
+  npmGlobalInstallCommand,
+  npmRegistryRequestUrl,
+  resolveNpmRegistry,
   getConfigDir,
   getUpdateInstallMethod,
   readCaller,
@@ -13,7 +17,7 @@ import {
 import { join } from "path";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 
-export const NPM_REGISTRY = "https://registry.npmjs.org";
+export { DEFAULT_NPM_REGISTRY as NPM_REGISTRY } from "bailian-cli-core";
 /** Default npm package; products override per-call via the `npmPackage` argument. */
 export const NPM_PACKAGE = "bailian-cli";
 
@@ -174,6 +178,8 @@ export type UpdatePlan =
 interface PackageUpdateState {
   lastChecked: number;
   latestVersion: string;
+  /** npm 版本缓存所属的源；旧记录视为来自官方源。 */
+  npmRegistry?: string;
   pinnedVersion?: string;
   autoInstallBlockedUntil?: number;
   autoInstallBlockedTarget?: string;
@@ -404,8 +410,7 @@ export async function fetchLatestVersion(
   npmPackage: string = NPM_PACKAGE,
 ): Promise<string | null> {
   try {
-    const encoded = npmPackage.replace("/", "%2f");
-    const res = await httpTransport.fetch(`${NPM_REGISTRY}/${encoded}/latest`, {
+    const res = await httpTransport.fetch(npmRegistryRequestUrl(npmPackage, "latest"), {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -493,10 +498,23 @@ function publishCachedPlan(state: PackageUpdateState, currentVersion: string, no
 
 /** Keep silent installs away from this target for 24 hours. An explicit update still runs. */
 export function blockAutoInstall(target: string, npmPackage: string = NPM_PACKAGE): void {
+  const state = readPackageState(npmPackage);
+  const registry = resolveNpmRegistry();
+  const registryMatches = (state?.npmRegistry ?? DEFAULT_NPM_REGISTRY_BASE) === registry;
   mergePackageState(npmPackage, {
     autoInstallBlockedUntil: Date.now() + CHECK_INTERVAL_MS,
     autoInstallBlockedTarget: target,
-    latestVersion: readPackageState(npmPackage)?.latestVersion || target,
+    npmRegistry: registry,
+    latestVersion: (registryMatches && state?.latestVersion) || target,
+    ...(!registryMatches
+      ? {
+          // 切源后旧缓存不能再用。把 lastChecked 置 0，让下一次检查重新打当前源。
+          lastChecked: 0,
+          releaseVersion: undefined,
+          releaseCheckedAt: undefined,
+          unpublishedReplacement: null,
+        }
+      : {}),
   });
 }
 
@@ -550,6 +568,7 @@ export function recordInstalledVersion(version: string, npmPackage: string = NPM
   mergePackageState(npmPackage, {
     lastChecked: Date.now(),
     latestVersion: version,
+    npmRegistry: resolveNpmRegistry(),
     releaseCheckedAt: Date.now(),
     releaseVersion: version,
     unpublishedReplacement: null,
@@ -562,8 +581,7 @@ async function fetchPublishedVersions(
   npmPackage: string,
 ): Promise<string[] | null> {
   try {
-    const encoded = npmPackage.replace("/", "%2f");
-    const res = await httpTransport.fetch(`${NPM_REGISTRY}/${encoded}`, {
+    const res = await httpTransport.fetch(npmRegistryRequestUrl(npmPackage, "packument"), {
       headers: { Accept: "application/vnd.npm.install-v1+json" },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -610,8 +628,7 @@ export async function fetchLatestStableVersion(
   if (!latest) return null;
   if (!isPrerelease(latest)) return latest;
   try {
-    const encoded = npmPackage.replace("/", "%2f");
-    const res = await httpTransport.fetch(`${NPM_REGISTRY}/${encoded}`, {
+    const res = await httpTransport.fetch(npmRegistryRequestUrl(npmPackage, "packument"), {
       headers: { Accept: "application/vnd.npm.install-v1+json" },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -721,7 +738,7 @@ export async function performAutoUpdate(
       ? process.platform === "win32"
         ? `irm ${DEFAULT_INSTALL_PS1_URL} | iex`
         : `curl -fsSL ${DEFAULT_INSTALL_SCRIPT_URL} | bash`
-      : `npm install -g ${npmPackage}@${latestVersion} --registry=${NPM_REGISTRY}`;
+      : npmGlobalInstallCommand(npmPackage, latestVersion);
   try {
     let installedVersion: string | null = null;
     if (method === "binary") {
@@ -793,7 +810,7 @@ export async function performAutoUpdate(
         blockAutoInstall(latestVersion, npmPackage);
         const previous = outcome.version ?? currentVersion;
         const onDisk = outcome.diskVersion ?? latestVersion;
-        const recover = `npm install -g ${npmPackage}@${previous} --registry=${NPM_REGISTRY}`;
+        const recover = npmGlobalInstallCommand(npmPackage, previous);
         const detail = diagnosticTail(outcome.diagnostics);
         const savedZh = outcome.localRestore ? `可先运行：${outcome.localRestore}。` : "";
         const savedEn = outcome.localRestore
@@ -895,7 +912,10 @@ export async function checkForUpdate(
   }
 
   const method = getUpdateInstallMethod({ clientName, npmPackage });
-  if (state?.latestVersion && now - state.lastChecked < CHECK_INTERVAL_MS) {
+  const registry = resolveNpmRegistry();
+  const registryMatches =
+    method !== "npm" || (state?.npmRegistry ?? DEFAULT_NPM_REGISTRY_BASE) === registry;
+  if (registryMatches && state?.latestVersion && now - state.lastChecked < CHECK_INTERVAL_MS) {
     const cachedIsNewer = compareVersion(state.latestVersion, currentVersion) > 0;
     if (method !== "npm" || cachedIsNewer || publicationIsFresh(state, currentVersion, now)) {
       publishCachedPlan(state, currentVersion, now);
@@ -929,6 +949,7 @@ export async function checkForUpdate(
   mergePackageState(npmPackage, {
     lastChecked: now,
     latestVersion: resolved.latest,
+    npmRegistry: method === "npm" ? registry : undefined,
     ...(resolved.checked
       ? {
           releaseCheckedAt: now,

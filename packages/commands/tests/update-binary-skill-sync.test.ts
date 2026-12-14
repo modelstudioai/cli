@@ -63,15 +63,18 @@ import {
   readPinnedVersion,
   writePinnedVersion,
 } from "bailian-cli-runtime";
+import { enterIsolatedHome, type IsolatedHomeHandle } from "e2e/isolation";
 import { withCommandOutput } from "./output/command-context.ts";
 
 import updateCommand from "../src/commands/update.ts";
 
 let configDir: string;
+let isolation: IsolatedHomeHandle;
 let previousConfigDir: string | undefined;
 let previousInstallMethod: string | undefined;
 
 beforeEach(() => {
+  isolation = enterIsolatedHome();
   configDir = mkdtempSync(join(tmpdir(), "bl-update-binary-"));
   previousConfigDir = process.env.BAILIAN_CONFIG_DIR;
   previousInstallMethod = process.env.BAILIAN_INSTALL_METHOD;
@@ -97,6 +100,7 @@ afterEach(() => {
   if (previousInstallMethod === undefined) delete process.env.BAILIAN_INSTALL_METHOD;
   else process.env.BAILIAN_INSTALL_METHOD = previousInstallMethod;
   rmSync(configDir, { recursive: true, force: true });
+  isolation.restore();
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });

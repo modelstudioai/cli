@@ -7,6 +7,7 @@ import {
   defineCommand,
   ExitCode,
   getUpdateInstallMethod,
+  npmGlobalInstallCommand,
   type InstallMethod,
   type CommandOutput,
 } from "bailian-cli-core";
@@ -570,7 +571,7 @@ export default defineCommand({
       outcome.version
         ? outcome.version
         : targetVersion;
-    const manual = `npm install -g ${npmPackage}@${manualVersion}`;
+    const manual = npmGlobalInstallCommand(npmPackage, manualVersion ?? currentVersion);
     if (outcome.currentEntryUnchanged && outcome.status === "updated") {
       info(
         "The global package was updated. This running command is a different installation and was not replaced.",
