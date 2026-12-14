@@ -222,7 +222,15 @@ test("workflow gates npm on acknowledged one-shot OSS and keeps provider identit
   assert.match(jobs.npm.if, /needs\.oss-confirm\.result == 'success'/);
   assert.equal(jobs["oss-once"].permissions.contents, "read");
   assert.equal(jobs["npm-write"].permissions.contents, "read");
-  assert.equal(jobs["npm-write"].environment, "production");
+  assert.equal(jobs.npm.environment, "release-npm-publish");
+  assert.equal(jobs["npm-write"].environment, "release-npm-tags");
+  for (const name of ["npm", "npm-write"]) {
+    assert.equal(jobs[name].permissions["id-token"], "write");
+    assert.deepEqual(
+      Object.keys(jobs).filter((k) => jobs[k].environment === jobs[name].environment),
+      [name],
+    );
+  }
   for (const job of ["oss-reserve", "oss-confirm", "npm-plan", "npm-confirm"])
     assert.equal(jobs[job].permissions["id-token"], undefined);
 });

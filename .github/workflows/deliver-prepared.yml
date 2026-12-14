@@ -156,6 +156,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
   npm:
+    environment: release-npm-publish
     needs: [claim, oss-confirm]
     if: always() && needs.claim.result == 'success' && (inputs.destination == 'npm' || (inputs.destination == 'all' && needs.oss-confirm.result == 'success'))
     runs-on: ubuntu-latest
@@ -193,7 +194,7 @@ jobs:
     needs: [npm-plan]
     if: success()
     runs-on: ubuntu-latest
-    environment: production
+    environment: release-npm-tags
     permissions:
       {
         contents: read,
