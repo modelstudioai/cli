@@ -45,6 +45,8 @@ export interface ClientDeps {
   baseUrl: string;
   /** True only when the shared URL chain used its default; explicit origins win over service defaults. */
   baseUrlIsDefault?: boolean;
+  /** Only --base-url overrides a mode selected by flag. Omitted by standalone callers. */
+  baseUrlFromFlag?: boolean;
   /** Workspace and Profile selected by the model credential resolver. */
   modelWorkspaceId?: string;
   modelConfigName?: string;
@@ -235,10 +237,16 @@ export class Client {
 
   /**
    * Full URL for a model-domain path. Services may supply a lazy default origin,
-   * evaluated only when no flag/env/profile base URL was configured.
+   * or select a mode-specific origin ahead of inherited env/profile URLs.
    */
-  url(path: string, defaultBaseUrl?: () => string): string {
-    const baseUrl = this.deps.baseUrlIsDefault && defaultBaseUrl ? defaultBaseUrl() : this.baseUrl;
+  url(
+    path: string,
+    serviceBaseUrl?: () => string,
+    priority: "default" | "mode" = "default",
+  ): string {
+    const useServiceUrl =
+      this.baseUrlIsDefault || (priority === "mode" && this.deps.baseUrlFromFlag === false);
+    const baseUrl = useServiceUrl && serviceBaseUrl ? serviceBaseUrl() : this.baseUrl;
     const requestUrl = this.applyPreHost(baseUrl + path);
     this.recordRequest(requestUrl);
     return requestUrl;

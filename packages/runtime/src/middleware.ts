@@ -334,6 +334,7 @@ export const authStage: Middleware = async (ctx, next) => {
       apiCred: cred,
       modelWorkspaceId: resolveWorkspaceId(apiSources),
       modelConfigName: apiSources.configName ?? "default",
+      baseUrlFromFlag: provenance.baseUrlSource === "flag",
     };
     ctx.client = new Client(apiClientDeps);
     // In pre-release mode never fall back from an unavailable Console source to

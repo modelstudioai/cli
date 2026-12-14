@@ -204,7 +204,7 @@ bl text chat --batch --model qwen-plus --message "你好" --timeout 3600
 
 `text chat --batch` 发送单次同步请求并等待响应，不创建异步任务 ID。使用 `--message` 或 `--messages-file`；后者表示同一请求的对话上下文，不表示文件中的独立请求。请求总超时默认为 300 秒（`--timeout`：60–3600 秒）。超时、Ctrl-C、断线不保证服务端已取消执行。
 
-同步 Batch Chat 强制非流式；拒绝显式实时/国际站/Token Plan 端点。显式实时 Profile 需指定 `--base-url https://batch.dashscope.aliyuncs.com`。Batch 可用范围和限制取决于服务与模型。dry-run 不调用业务 API、不写产物或目录，框架更新检查/遥测遵循其配置。
+同步 Batch Chat 强制非流式。`--batch` 优先于 `DASHSCOPE_BASE_URL` 和 Profile 中的地址。使用 Batch 地址或代理时可显式传入 `--base-url`。不支持显式指定实时地址、国际站或 Token Plan。Batch 可用范围和限制取决于服务与模型。dry-run 不调用业务 API、不写产物或目录，框架更新检查/遥测遵循其配置。
 
 ## 认证方式
 
