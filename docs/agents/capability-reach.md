@@ -72,7 +72,7 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 ## 完成后自查
 
 ```sh
-# 清单数据行应与产品文档 §4.4 一致（当前 40；排除表头）
+# 清单数据行：产品文档 §4.4 基线 40 + changelog 增量（当前 47；排除表头）
 rg -N '^\| [a-z][a-z0-9-]* \|' skills/bailian-protocol/assets/capability-list.md | rg -cv '\| id \|'
 
 # 各领域应引用 Capability reach
