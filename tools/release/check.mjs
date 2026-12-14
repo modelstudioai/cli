@@ -63,6 +63,7 @@ export async function runCheck(options = {}) {
       : [
           "skills/bailian-protocol/SKILL.md",
           "skills/bailian-cli/SKILL.md",
+          "skills/bailian-usage-and-billing/SKILL.md",
           "skills/bailian-gen/SKILL.md",
           "skills/bailian-finetune/SKILL.md",
           "skills/bailian-managed-agent/SKILL.md",
@@ -73,6 +74,7 @@ export async function runCheck(options = {}) {
           "skills/bailian-opd/SKILL.md",
         ]),
     "skills/bailian-cli/reference/",
+    "skills/bailian-usage-and-billing/reference/",
     "skills/bailian-gen/reference/",
     "skills/bailian-finetune/reference/",
     "skills/bailian-managed-agent/reference/",

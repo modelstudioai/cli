@@ -34,3 +34,50 @@ test("the full generator migrates knowledge ownership and uses the introspection
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("usage and billing own model usage, billing and benefits while plan usage stays in the hub", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "skill-usage-routing-"));
+  try {
+    const hub = join(directory, "bailian-cli", "reference");
+    const domain = join(directory, "bailian-usage-and-billing", "reference");
+    await mkdir(hub, { recursive: true });
+    await writeFile(join(hub, "billing.md"), "previous owner");
+    writeReference(directory);
+    const hubIndex = await readFile(join(hub, "index.md"), "utf8");
+    expect(hubIndex).not.toContain("`bl usage trend`");
+    expect(await readdir(hub)).not.toContain("billing.md");
+    expect(await readdir(hub)).not.toContain("benefit.md");
+    expect((await readdir(domain)).sort()).toEqual([
+      "benefit.md",
+      "billing.md",
+      "index.md",
+      "usage.md",
+    ]);
+    const domainIndex = await readFile(join(domain, "index.md"), "utf8");
+    const hubUsage = await readFile(join(hub, "usage.md"), "utf8");
+    const modelUsage = await readFile(join(domain, "usage.md"), "utf8");
+    for (const plan of ["token-plan", "coding-plan"]) {
+      expect(hubUsage).toContain(`### \`bl usage ${plan}\``);
+      expect(domainIndex).not.toContain(`\`bl usage ${plan}\``);
+    }
+    for (const name of [
+      "overview",
+      "trend",
+      "models",
+      "breakdown",
+      "dimensions",
+      "stats",
+      "free",
+      "freetier",
+      "summary",
+    ]) {
+      expect(modelUsage).toContain(`### \`bl usage ${name}\``);
+      expect(hubUsage).not.toContain(`### \`bl usage ${name}\``);
+    }
+    expect(domainIndex).toContain("`bl billing trend`");
+    expect(domainIndex).toContain("`bl benefit free-tier free-quota-only`");
+    expect(hubIndex).toContain("`bl quota list`");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

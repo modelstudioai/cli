@@ -4,7 +4,7 @@
  *   - `skills/<skill>/reference/index.md` — skill-scoped quick index + global flags
  *   - `skills/<skill>/reference/<group>.md` — per top-level command group details
  *
- * Ownership of each top-level command group is declared in `GROUP_OWNER_SKILL` below.
+ * Group ownership defaults to `GROUP_OWNER_SKILL`. Individual exceptions live in `ownerSkillForCommand`.
  * Unmapped groups fall back to `bailian-cli` (hub) so new commands never block generation.
  *
  * Committed to git; consumed by bailian-* Agent Skills (`bl skill init`).
@@ -44,6 +44,9 @@ const DEFAULT_OWNER_SKILL = "bailian-cli";
  * When adding a new top-level `bl <group>`, either add it here or accept the hub fallback.
  */
 const GROUP_OWNER_SKILL: Readonly<Record<string, string>> = {
+  usage: "bailian-usage-and-billing",
+  billing: "bailian-usage-and-billing",
+  benefit: "bailian-usage-and-billing",
   // bailian-gen — media generation / A/V understanding
   image: "bailian-gen",
   video: "bailian-gen",
@@ -229,8 +232,10 @@ function groupByTopLevel(entries: [string, AnyCommand][]): Map<string, [string, 
   return groups;
 }
 
-function ownerSkillForGroup(group: string): string {
-  return GROUP_OWNER_SKILL[group] ?? DEFAULT_OWNER_SKILL;
+function ownerSkillForCommand(path: string): string {
+  // Subscription quotas share the usage prefix but still belong to the hub.
+  if (path === "usage token-plan" || path === "usage coding-plan") return DEFAULT_OWNER_SKILL;
+  return GROUP_OWNER_SKILL[topLevel(path)] ?? DEFAULT_OWNER_SKILL;
 }
 
 function buildGroupFile(group: string, groupEntries: [string, AnyCommand][]): string {
@@ -382,16 +387,12 @@ function writeSkillReference(
 
 export function writeReference(skillsDirectory: string = SKILLS_DIR): void {
   const entries = Object.entries(commands).sort(([a], [b]) => a.localeCompare(b));
-  const groups = groupByTopLevel(entries);
-
-  // skillName → (group → entries)
-  const bySkill = new Map<string, Map<string, [string, AnyCommand][]>>();
-
-  for (const [group, groupEntries] of groups) {
-    const skillName = ownerSkillForGroup(group);
-    const skillMap = bySkill.get(skillName) ?? new Map<string, [string, AnyCommand][]>();
-    skillMap.set(group, groupEntries);
-    bySkill.set(skillName, skillMap);
+  const bySkill = new Map<string, [string, AnyCommand][]>();
+  for (const entry of entries) {
+    const skillName = ownerSkillForCommand(entry[0]);
+    const owned = bySkill.get(skillName) ?? [];
+    owned.push(entry);
+    bySkill.set(skillName, owned);
   }
 
   // Clear reference dirs for known owner skills that ended up empty (should not happen,
@@ -409,7 +410,11 @@ export function writeReference(skillsDirectory: string = SKILLS_DIR): void {
 
   const summaries: string[] = [];
   for (const skillName of [...bySkill.keys()].sort((a, b) => a.localeCompare(b))) {
-    const result = writeSkillReference(skillName, bySkill.get(skillName)!, skillsDirectory);
+    const result = writeSkillReference(
+      skillName,
+      groupByTopLevel(bySkill.get(skillName)!),
+      skillsDirectory,
+    );
     summaries.push(`${skillName}: ${result.groupCount} groups / ${result.commandCount} commands`);
   }
 

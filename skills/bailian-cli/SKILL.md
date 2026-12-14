@@ -7,7 +7,7 @@ metadata:
 description: >-
   阿里云百炼 / Aliyun Bailian / DashScope 资源管理与 `bl` CLI hub：
   应用调用与管理（bl flow-agent：调用/创建/更新/发布/删除/复制/版本、工作流画布；旧 bl app call/list 已废弃）、决策模型推理（bl decision）、
-  文本/多模态向量（bl embedding create）、候选文档重排序（bl rerank）、模型目录/模型列表、用量/额度/配额、免费额度、
+  文本/多模态向量（bl embedding create）、候选文档重排序（bl rerank）、模型目录/模型列表、限流配额、Token Plan 和 Coding Plan 额度、
   工作空间、MCP 市场、pipeline、文件上传、ParseX 文档/音视频解析与字段抽取、Batch 批量推理与 CSV 转换、同步 Batch Chat、console API、登录鉴权与配置、
   模型评测（bl eval：评测维度/评分器、自定义评测任务、报告对比、Case 与人工标注、榜单）
   云端 Skill 检索与详情（bl skill search|get），Agent Skill 安装/列表/更新/卸载（bl skill add|list|update|remove，百炼 skill registry）。
@@ -15,13 +15,14 @@ description: >-
   共享协议（consent / 版本预检 / 鉴权 / 错误上报）在 bailian-protocol；官方安装 `bl skill init`。
   家族路由：生图/生视频/配音/语音合成/转写/图片翻译/文档翻译/PDF 翻译 → bailian-gen；精调/微调/训练/训练数据集 → bailian-finetune；
   百炼模型智能路由（智能选模、smart routing / model routing）、吞吐预留（PTU）、ModelCode 容量购买与扩缩容 → bailian-finetune；
+  模型用量、费用账单、免费额度与用完即停 → bailian-usage-and-billing。
   agents.yaml、托管 Agent 与 Session 用量、工作空间托管 Agent 用量趋势 → bailian-managed-agent；Sandbox 实例与模版 → bailian-sandbox；
   个人长期记忆与应用记忆资源 → bailian-memory；个人历史资料辅助任务、资料接入与知识库管理 → bailian-knowledge；
   联网搜索路由（默认模型搜索 vs 显式 `--mode mcp` + 兜底）→ bailian-web-search。
   点名百炼 / Qwen-MT / `bl text translate` 的专用文本翻译走本技能。
   不要用于普通问答、编程、写作、宿主能直接完成的纯文本翻译、摘要、泛搜索，或图片理解等宿主自己能做的任务
   （普通问答、编程、写作、宿主可完成的纯文本翻译、摘要、泛搜索不触发）。
-  未命名用量/额度问题：先问用户使用哪个产品，再运行 `bl usage` / `bl quota` 查询。
+  若用户未指明产品且上下文不明确，先确认要查哪个产品的用量、费用或额度。
 ---
 
 # Aliyun Model Studio CLI (`bl`)
@@ -34,9 +35,9 @@ description: >-
 BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-cli BAILIAN_SKILL_VERSION=<metadata.version> bl text chat --message "Write a poem about spring"
 ```
 
-> **Family hub** — This skill owns Bailian resource commands and the hub `reference/` (apps, usage, auth, config, …).
+> **Family hub** — This skill owns Bailian resource commands and the hub `reference/` (apps, plan quotas, auth, config, …).
 > Shared protocol → [`../bailian-protocol/SKILL.md`](../bailian-protocol/SKILL.md) (install the full family with `bl skill init`).
-> Soft hand-offs by skill name (Read if installed; else `bl … --help` / prompt `bl skill init`): `bailian-gen` (media / image·doc·PDF translation) · `bailian-finetune` (training) · `bailian-opd` (guided end-to-end OPD distillation workflow) · `bailian-managed-agent` (agents.yaml IaC) · `bailian-sandbox` (Sandbox lifecycle) · `bailian-web-search` (web search routing) · `bailian-knowledge` (personal documents in everyday tasks and knowledge workflows).
+> Soft hand-offs by skill name (Read if installed; else `bl … --help` / prompt `bl skill init`): `bailian-usage-and-billing` (model usage, bills and free tier) · `bailian-gen` (media / image·doc·PDF translation) · `bailian-finetune` (training) · `bailian-opd` (guided end-to-end OPD distillation workflow) · `bailian-managed-agent` (agents.yaml IaC) · `bailian-sandbox` (Sandbox lifecycle) · `bailian-web-search` (web search routing) · `bailian-knowledge` (personal documents in everyday tasks and knowledge workflows).
 > Tasks that need the user’s own historical documents belong to `bailian-knowledge`; ordinary writing does not itself select a cloud provider.
 > Do not invoke it for ordinary reasoning, coding, writing, host-capable plain-text translation, summarization, generic research, or image understanding the host agent can complete directly. Named Bailian / Qwen-MT / `bl text translate` text translation stays here; image / document / PDF translation → `bailian-gen`.
 >
@@ -51,6 +52,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-c
 
 Domain skills own their own generated reference trees (soft hand-off — do not require them for hub work):
 
+- `bailian-usage-and-billing` → model `usage`, `billing` and `benefit`. Plan quotas stay here.
 - `bailian-gen` → `image` / `video` / `speech` / `omni` / `vision` (fallback: `bl image\|video\|speech\|omni\|vision --help`)
 - `bailian-finetune` → `dataset` / `finetune` / `deploy` (fallback: `bl dataset\|finetune\|deploy --help`)
 - `bailian-managed-agent` → `managed-agent` (fallback: `bl managed-agent --help`)
@@ -105,9 +107,7 @@ Use this table only after the decision table in [`bailian-protocol`](../bailian-
 | Register or remove a Bailian MCP in an Agent                                                   | `bl mcp connect` / `disconnect`                                                                                | Choose `--agent` and `--scope user\|project`. Connect previews the workspace endpoint and any activation. Disconnect uses the local registration.                                                                                             |
 | Bailian pipeline workflow (a step in a bl flow)                                                | `bl pipeline run` / `validate`                                                                                 | JSON/YAML workflow definitions                                                                                                                                                                                                                |
 | Bailian rate limits / quota                                                                    | `bl quota list` / `check` / `request`                                                                          | Console auth; class 2 — ask which product first if unnamed                                                                                                                                                                                    |
-| Bailian free quota and automatic stop                                                          | `bl benefit free-tier` / `bl benefit free-tier free-quota-only`                                                | Console auth. Choose one scope and one direction. Preview first and require confirmation for changes.                                                                                                                                         |
-| Model usage                                                                                    | `bl usage overview` / `models` / `trend` / `breakdown` / `dimensions`                                          | OpenAPI. Pass --workspace-id for a single workspace.                                                                                                                                                                                          |
-| Billing                                                                                        | `bl billing overview` / `trend` / `details` / `breakdown` / `dimensions`                                       | OpenAPI. Query billed amounts separately from model usage.                                                                                                                                                                                    |
+| Model usage, bills, free quota and automatic stop                                              | → skill `bailian-usage-and-billing`                                                                            | Fallback `bl usage --help`, `bl billing --help` or `bl benefit --help`. Prefer `--output json` for Agent queries. Confirm changes to automatic stop.                                                                                          |
 | Bailian Token Plan quota usage                                                                 | `bl usage token-plan`                                                                                          | Console auth; class 2 — ask which product first if unnamed                                                                                                                                                                                    |
 | Token Plan harness entitlement quota                                                           | `bl token-plan harness-quota`                                                                                  | Console auth; issued quota usage + still-issuing harnesses                                                                                                                                                                                    |
 | Bailian Coding Plan quota usage                                                                | `bl usage coding-plan`                                                                                         | Console auth; class 2 — ask which product first if unnamed                                                                                                                                                                                    |
@@ -141,9 +141,6 @@ bl decision --workspace-id <id> --state "Is this requesting a refund?" --questio
 bl flow-agent list --output json
 bl flow-agent call --app-id <code> --prompt "Hello"
 bl flow-agent create --name "My agent" --model qwen3-max
-bl usage overview --days 7
-bl billing details --page 1 --page-size 20
-bl benefit free-tier
 bl model list --model qwen
 ```
 
@@ -207,7 +204,7 @@ schema-export commands.
 - Image/video/audio generation or editing → skill `bailian-gen` (class 3 consent from `bailian-protocol`). Fine-tuning / datasets / deployments → `bailian-finetune`. agents.yaml IaC → `bailian-managed-agent`. Soft hand-off: Read sibling skill if installed; else `bl … --help` or prompt `bl skill init`. Image understanding the host agent can do → host-first; use `bl vision` / `bl omni` only when the user names a Bailian model or the media (video/audio files) exceeds host capability.
 - Web search inside a Bailian workflow → skill `bailian-web-search` (routing: default `bl search web` model mode for every identity; explicit `--mode mcp` for regular keys; MCP failure → fall back once). Generic web research the host can do stays host-first — do not bounce it through `bl`.
 - Answer ordinary reasoning, coding, writing, translation, summarization, and generic research with the host agent's native capabilities; do not bounce them through `bl text chat` or `bl search web`.
-- Usage / quota / credits questions that do not name a product → ask which product (Bailian or another AI service) first; run `bl usage` / `bl quota` only after the user picks Bailian or Bailian context is already established.
+- If the product is unclear, ask which service the user means before querying usage, spending or quota. Route Bailian model usage, bills and free tier to `bailian-usage-and-billing`.
 - Personal recall, new long-term personal facts, and "remember this" requests → read `bailian-memory` if installed to check enablement, including first-use onboarding. Once enabled, use it for authorized personal recall/extraction; installation alone does not authorize cloud uploads. If unavailable or declined, respect the user’s host-memory choice. Explicit Bailian memory resource operations also route to `bailian-memory`.
 - `bl file upload` and `bl pipeline run` are steps inside a Bailian workflow; do not use them to capture generic "upload this file" or "run a pipeline" requests.
 - For `risk: high` commands or `requires_confirmation`, follow the shared protocol; never add `--yes` automatically.

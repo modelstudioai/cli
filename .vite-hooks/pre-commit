@@ -9,6 +9,8 @@ git add \
   skills/bailian-protocol/SKILL.md \
   skills/bailian-cli/SKILL.md \
   skills/bailian-cli/reference \
+  skills/bailian-usage-and-billing/SKILL.md \
+  skills/bailian-usage-and-billing/reference \
   skills/bailian-gen/SKILL.md \
   skills/bailian-gen/reference \
   skills/bailian-finetune/SKILL.md \
