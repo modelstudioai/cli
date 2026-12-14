@@ -9,6 +9,7 @@ import { unwrapConsoleResponse } from "../console/response.ts";
 import { BailianError } from "../errors/base.ts";
 import { CredentialError } from "../errors/credential.ts";
 import { ExitCode } from "../errors/codes.ts";
+import { isModelApiKey } from "../utils/token.ts";
 import { withFileLock } from "../utils/file-lock.ts";
 import {
   createOpenApiCredentialProvider,
@@ -183,7 +184,7 @@ export async function ensureModelApiKey(
         throw error;
       }
       const apiKey = typeof result?.key === "string" ? result.key.trim() : "";
-      if (!/^sk-(?!sp-)[A-Za-z0-9_-]+$/u.test(apiKey))
+      if (!isModelApiKey(apiKey))
         throw new BailianError(
           "Console did not return an ordinary model API key. / 控制台未返回普通模型 API Key。",
           ExitCode.GENERAL,
