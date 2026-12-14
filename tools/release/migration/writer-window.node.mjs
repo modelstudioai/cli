@@ -27,6 +27,7 @@ if(e.FAIL_API)process.exit(1);
 if(p.includes("matching-refs/tags/release-control/activated"))console.log(JSON.stringify(e.VIRGIN?[]:[{ref:"refs/tags/release-control/activated",object:{type:"commit",sha:e.MARKER||e.RELEASE_LEDGER_ROOT}}]));
 else if(p.includes("matching-refs"))console.log(JSON.stringify(e.MISSING||e.VIRGIN?[]:[{ref:"refs/heads/release-control/prepared-ledger",object:{sha:e.HEAD}}]));
 else if(p.includes("git/commits"))console.log(JSON.stringify({message:"prepared release state v1\\n"+e.STATE}));
+else if(p.endsWith("heads/feat/tts-training"))console.log(JSON.stringify({object:{sha:e.FEATURE}}));
 else if(p.endsWith("heads/main"))console.log(JSON.stringify({object:{sha:e.MAIN}}));
 else process.exit(1);`,
   );
@@ -53,6 +54,23 @@ else process.exit(1);`,
       { env: { ...base, ...extra } },
     ).status;
   assert.equal(run({}), 0);
+  const feature = { GITHUB_REF: "refs/heads/feat/tts-training", FEATURE: sha, MAIN: root };
+  const channel = (extra) => run({ ...feature, ...extra }, "manual-channel");
+  assert.equal(channel({}), 0);
+  assert.equal(channel({ VIRGIN: "1", RELEASE_LEDGER_ROOT: "" }), 0);
+  assert.equal(run({}, "manual-channel"), 0);
+  assert.notEqual(run(feature), 0);
+  assert.notEqual(run({ ...feature, RELEASE_ENTRY: "maintenance" }, "maintenance"), 0);
+  for (const extra of [
+    { FEATURE: root, MAIN: sha },
+    { GITHUB_REF: "refs/tags/feat" },
+    { GITHUB_REF: "refs/pull/123/merge" },
+    { RELEASE_ENTRY: "prepared" },
+    { RELEASE_ENTRY: "maintenance" },
+    { MISSING: "1" },
+    { FAIL_API: "1" },
+  ])
+    assert.notEqual(channel(extra), 0);
   assert.equal(run({ VIRGIN: "1", RELEASE_LEDGER_ROOT: "" }), 0);
   assert.notEqual(
     run({ VIRGIN: "1", RELEASE_LEDGER_ROOT: "", RELEASE_ENTRY: "maintenance" }, "maintenance"),
@@ -88,7 +106,9 @@ else process.exit(1);`,
     }
     const args = () => ({ HEAD: "3".repeat(40), STATE: JSON.stringify({ state }) });
     assert.equal(run(args()), 0);
+    assert.equal(channel(args()), 0);
     state.done = false;
+    assert.notEqual(channel(args()), 0);
     for (const op of ["manual", "maintenance"])
       assert.notEqual(run({ ...args(), RELEASE_ENTRY: op }, op), 0);
     state.done = true;
@@ -144,7 +164,13 @@ test("destructive cleanup verifies quiet window before joining the common writer
     const step = workflow("publish").jobs["publish-" + mode].steps.at(-1);
     assert.equal(step.env.RELEASE_ENFORCE_OWNERSHIP, "true");
     const script = readFileSync(new URL("../publish-" + mode + ".mjs", import.meta.url), "utf8");
-    assert.match(script, /checkManualWindow\("manual"\);\s*claimRelease/);
+    const operation = mode === "channel" ? "manual-channel" : "manual";
+    assert.ok(script.includes('checkManualWindow("' + operation + '");\n    claimRelease'));
+    const publish = workflow("publish");
+    const refCheck =
+      mode === "channel" ? "github.ref_type == 'branch'" : "github.ref == 'refs/heads/main'";
+    assert.ok(publish.jobs["publish-" + mode].if.includes(refCheck));
+    assert.ok(publish.concurrency.group.includes(refCheck));
   }
 });
 

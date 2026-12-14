@@ -78,7 +78,7 @@ try {
     log(`${pkg.name}@${betaVersion}: ${exists ? "already published" : "to publish"}`);
   }
   if (!dryRun && process.env.RELEASE_ENFORCE_OWNERSHIP === "true") {
-    checkManualWindow("manual");
+    checkManualWindow("manual-channel");
     claimRelease("origin", {
       version: betaVersion,
       source: process.env.GITHUB_SHA,
