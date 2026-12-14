@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "vite-plus/test";
 import { mkdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { buildStoredZip } from "./helpers/zip.ts";
+import { buildPcmWav, buildStoredZip } from "./helpers/zip.ts";
 import {
   validateDataset,
   parseDatasetSchemaFlag,
@@ -935,5 +935,228 @@ describe("dataset size caps (file upload API: fine-tune 300MB, image/video zip 1
     expect(await resolveDatasetMaxBytesForFile(undefined, brokenZip)).toBe(textCap);
     // An explicit --schema still wins over the content.
     expect(await resolveDatasetMaxBytesForFile("tts", imageZip)).toBe(textCap);
+  });
+});
+
+describe("validateDataset — TTS ZIP (user_data layout / speakers / WAV duration)", () => {
+  function ttsZip(
+    name: string,
+    files: Record<string, string | Buffer>,
+    opts: { schema?: "tts" | undefined; model?: string | undefined } = {},
+  ) {
+    const zipPath = join(tmp, name);
+    writeFileSync(zipPath, buildStoredZip(files));
+    return validateDataset(zipPath, {
+      fullValidate: true,
+      schema: opts.schema ?? "tts",
+      model: opts.model,
+    });
+  }
+
+  const SPEAKERS_OK = '{"speaker":"alice","ref_audios":["train/1.wav"],"language":"zh"}\n';
+
+  test("user_data/data.jsonl is the accepted wrapped layout (no DATA_JSONL_NOT_AT_ROOT error)", async () => {
+    const r = await ttsZip("tts-wrapped-ok.zip", {
+      "user_data/data.jsonl": '{"speaker":"alice","wav_fn":"train/1.wav","text":"hi"}\n',
+      "user_data/train/1.wav": buildPcmWav({ seconds: 1801 }),
+      "user_data/speakers.jsonl": SPEAKERS_OK,
+    });
+    expect(r.valid).toBe(true);
+    expect(codes(r).errors).toEqual([]);
+  });
+
+  test("partial speaker annotation → SPEAKER_PARTIAL error", async () => {
+    const r = await ttsZip("tts-speaker-partial.zip", {
+      "user_data/data.jsonl":
+        '{"speaker":"alice","wav_fn":"train/1.wav","text":"hi"}\n' +
+        '{"wav_fn":"train/2.wav","text":"ho"}\n',
+      "user_data/train/1.wav": buildPcmWav({ seconds: 1801 }),
+      "user_data/train/2.wav": buildPcmWav({ seconds: 1801 }),
+      "user_data/speakers.jsonl": SPEAKERS_OK,
+    });
+    expect(r.valid).toBe(false);
+    expect(codes(r).errors).toContain("SPEAKER_PARTIAL");
+  });
+
+  test("data.jsonl speaker missing from speakers.jsonl → SPEAKER_NOT_IN_SPEAKERS_JSONL error", async () => {
+    const r = await ttsZip("tts-speaker-uncovered.zip", {
+      "user_data/data.jsonl":
+        '{"speaker":"alice","wav_fn":"train/1.wav","text":"hi"}\n' +
+        '{"speaker":"bob","wav_fn":"train/2.wav","text":"ho"}\n',
+      "user_data/train/1.wav": buildPcmWav({ seconds: 1801 }),
+      "user_data/train/2.wav": buildPcmWav({ seconds: 1801 }),
+      "user_data/speakers.jsonl": SPEAKERS_OK,
+    });
+    expect(r.valid).toBe(false);
+    expect(codes(r).errors).toContain("SPEAKER_NOT_IN_SPEAKERS_JSONL");
+  });
+
+  test("speakers.jsonl ref_audios pointing at a missing WAV → SPEAKERS_JSONL_DANGLING_REF", async () => {
+    const r = await ttsZip("tts-speaker-dangling.zip", {
+      "user_data/data.jsonl": '{"speaker":"alice","wav_fn":"train/1.wav","text":"hi"}\n',
+      "user_data/train/1.wav": buildPcmWav({ seconds: 1801 }),
+      "user_data/speakers.jsonl":
+        '{"speaker":"alice","ref_audios":["train/missing.wav"],"language":"zh"}\n',
+    });
+    expect(r.valid).toBe(false);
+    expect(codes(r).errors).toContain("SPEAKERS_JSONL_DANGLING_REF");
+  });
+
+  test("unparseable speakers.jsonl → SPEAKERS_JSONL_PARSE error", async () => {
+    const r = await ttsZip("tts-speakers-parse.zip", {
+      "user_data/data.jsonl": '{"speaker":"alice","wav_fn":"train/1.wav","text":"hi"}\n',
+      "user_data/train/1.wav": buildPcmWav({ seconds: 1801 }),
+      "user_data/speakers.jsonl": "not json\n",
+    });
+    expect(r.valid).toBe(false);
+    expect(codes(r).errors).toContain("SPEAKERS_JSONL_PARSE");
+  });
+
+  test("missing data.jsonl → MISSING_DATA_JSONL error", async () => {
+    const r = await ttsZip("tts-no-manifest.zip", {
+      "user_data/train/1.wav": buildPcmWav({ seconds: 1801 }),
+      "user_data/speakers.jsonl": SPEAKERS_OK,
+    });
+    expect(r.valid).toBe(false);
+    expect(codes(r).errors).toContain("MISSING_DATA_JSONL");
+  });
+
+  test("wav_fn pointing at a missing WAV → DANGLING_MEDIA_REFS error", async () => {
+    const r = await ttsZip("tts-wav-missing.zip", {
+      "user_data/data.jsonl": '{"speaker":"alice","wav_fn":"train/nope.wav","text":"hi"}\n',
+      "user_data/train/1.wav": buildPcmWav({ seconds: 1801 }),
+      "user_data/speakers.jsonl": SPEAKERS_OK,
+    });
+    expect(r.valid).toBe(false);
+    expect(codes(r).errors).toContain("DANGLING_MEDIA_REFS");
+  });
+
+  test("duration gate: qwen model → error; cosyvoice and unknown model → warning only", async () => {
+    const files = {
+      "user_data/data.jsonl": '{"speaker":"alice","wav_fn":"train/1.wav","text":"hi"}\n',
+      "user_data/train/1.wav": buildPcmWav({ seconds: 60 }),
+      "user_data/speakers.jsonl": SPEAKERS_OK,
+    };
+    const qwen = await ttsZip("tts-gate-qwen.zip", files, {
+      model: "qwen-audio-3.0-tts-flash",
+    });
+    expect(qwen.valid).toBe(false);
+    expect(codes(qwen).errors).toContain("TTS_AUDIO_DURATION_BELOW_30MIN");
+
+    const cosy = await ttsZip("tts-gate-cosy.zip", files, { model: "cosyvoice-v2" });
+    expect(cosy.valid).toBe(true);
+    expect(codes(cosy).warnings).toContain("TTS_AUDIO_DURATION_BELOW_30MIN");
+
+    const unknown = await ttsZip("tts-gate-unknown.zip", files);
+    expect(unknown.valid).toBe(true);
+    expect(codes(unknown).warnings).toContain("TTS_AUDIO_DURATION_BELOW_30MIN");
+  });
+
+  test("duration above 30 minutes raises no gate issue", async () => {
+    const r = await ttsZip("tts-gate-pass.zip", {
+      "user_data/data.jsonl": '{"speaker":"alice","wav_fn":"train/1.wav","text":"hi"}\n',
+      "user_data/train/1.wav": buildPcmWav({ seconds: 1801 }),
+      "user_data/speakers.jsonl": SPEAKERS_OK,
+    });
+    expect(r.valid).toBe(true);
+    expect(codes(r).errors).not.toContain("TTS_AUDIO_DURATION_BELOW_30MIN");
+    expect(codes(r).warnings).not.toContain("TTS_AUDIO_DURATION_BELOW_30MIN");
+  });
+
+  test("unparseable WAVs skip the gate and report a single aggregate warning", async () => {
+    const r = await ttsZip("tts-wav-unparsed.zip", {
+      "user_data/data.jsonl": '{"speaker":"alice","wav_fn":"train/1.wav","text":"hi"}\n',
+      // Both files cannot be duration-parsed (corrupt RIFF / compressed fmt).
+      "user_data/train/1.wav": buildPcmWav({ seconds: 60, corruptMagic: true }),
+      "user_data/train/2.wav": buildPcmWav({ seconds: 60, format: 6 }),
+      "user_data/speakers.jsonl": SPEAKERS_OK,
+    });
+    expect(r.valid).toBe(true);
+    expect(codes(r).errors).not.toContain("TTS_AUDIO_DURATION_BELOW_30MIN");
+    expect(codes(r).warnings).toContain("WAV_DURATION_UNPARSED");
+    expect(r.stats.audioSeconds).toBe(0);
+    expect(r.stats.wavCount).toBe(2);
+  });
+
+  test("stats report audioSeconds / wavCount; sub-second and few-clip advice for unknown models", async () => {
+    const r = await ttsZip("tts-soft-advice.zip", {
+      "user_data/data.jsonl":
+        '{"speaker":"alice","wav_fn":"train/1.wav","text":"hi"}\n' +
+        '{"speaker":"alice","wav_fn":"train/2.wav","text":"ho"}\n',
+      "user_data/train/1.wav": buildPcmWav({ seconds: 0.5 }),
+      "user_data/train/2.wav": buildPcmWav({ seconds: 0.5 }),
+      "user_data/speakers.jsonl": SPEAKERS_OK,
+    });
+    expect(r.stats.audioSeconds).toBeCloseTo(1, 6);
+    expect(r.stats.wavCount).toBe(2);
+    expect(codes(r).warnings).toContain("TTS_SHORT_CLIPS");
+    expect(codes(r).warnings).toContain("TTS_FEW_CLIPS");
+  });
+
+  test("CosyVoice validation output stays clean (no soft advice, gate is a warning)", async () => {
+    const r = await ttsZip(
+      "tts-cosy-soft.zip",
+      {
+        "user_data/data.jsonl": '{"wav_fn":"train/1.wav","text":"hi"}\n',
+        "user_data/train/1.wav": buildPcmWav({ seconds: 0.5 }),
+      },
+      { model: "cosyvoice-v2" },
+    );
+    expect(codes(r).warnings).not.toContain("TTS_SHORT_CLIPS");
+    expect(codes(r).warnings).not.toContain("TTS_FEW_CLIPS");
+  });
+});
+
+describe("validateDataset — tts-eval schema", () => {
+  test("parseDatasetSchemaFlag accepts tts-eval", () => {
+    expect(parseDatasetSchemaFlag("tts-eval")).toBe("tts-eval");
+  });
+
+  function evalFile(name: string, lines: string[]): string {
+    return file(name, lines);
+  }
+
+  test("{text, language} records pass with an explicit --schema tts-eval", async () => {
+    const p = evalFile("tts_eval_ok.jsonl", [
+      '{"text":"你好，欢迎回来。","language":"zh"}',
+      '{"text":"Nice to meet you."}',
+    ]);
+    const r = await validateDataset(p, { fullValidate: true, schema: "tts-eval" });
+    expect(r.valid).toBe(true);
+    expect(codes(r).errors).toEqual([]);
+  });
+
+  test("missing text → MISSING_TEXT error", async () => {
+    const p = evalFile("tts_eval_no_text.jsonl", ['{"language":"zh"}']);
+    const r = await validateDataset(p, { fullValidate: true, schema: "tts-eval" });
+    expect(r.valid).toBe(false);
+    expect(codes(r).errors).toContain("MISSING_TEXT");
+  });
+
+  test("more than 100 records → RECORD_LIMIT_EXCEEDED error", async () => {
+    const lines: string[] = [];
+    for (let index = 0; index < 101; index++) {
+      lines.push(`{"text":"clip ${index}"}`);
+    }
+    const p = evalFile("tts_eval_overflow.jsonl", lines);
+    const r = await validateDataset(p, { fullValidate: true, schema: "tts-eval" });
+    expect(r.valid).toBe(false);
+    expect(codes(r).errors).toContain("RECORD_LIMIT_EXCEEDED");
+  });
+
+  test("text over 500 chars → TTS_EVAL_TEXT_TRUNCATED warning", async () => {
+    const p = evalFile("tts_eval_long.jsonl", [`{"text":"${"x".repeat(501)}"}`]);
+    const r = await validateDataset(p, { fullValidate: true, schema: "tts-eval" });
+    expect(r.valid).toBe(true);
+    expect(codes(r).warnings).toContain("TTS_EVAL_TEXT_TRUNCATED");
+  });
+
+  test("auto-detect never routes {text} to tts-eval (CPT still wins)", async () => {
+    const p = evalFile("tts_eval_implicit.jsonl", ['{"text":"plain cpt record"}']);
+    const r = await validateDataset(p, { fullValidate: true });
+    expect(r.valid).toBe(true);
+    expect(codes(r).errors).toEqual([]);
+    // No tts-eval specific warnings should fire under auto-detect.
+    expect(codes(r).warnings).not.toContain("TTS_EVAL_TEXT_TRUNCATED");
   });
 });
