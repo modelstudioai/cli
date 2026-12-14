@@ -52,11 +52,27 @@ test("默认调用读取当前进程的标准 env", () => {
   expect(resolveNpmRegistry()).toBe("https://registry.npmmirror.com/");
 });
 
-test("兼容大写 env，大小写同时存在时小写优先", () => {
-  env.NPM_CONFIG_REGISTRY = "https://upper.example";
-  expect(resolveNpmRegistry({ env })).toBe("https://upper.example/");
-  env.npm_config_registry = "https://lower.example";
-  expect(resolveNpmRegistry({ env })).toBe("https://lower.example/");
+test("兼容大写 env，同名键按 Object.entries 顺序后写覆盖", () => {
+  const upperFirst: NodeJS.ProcessEnv = {
+    HOME: isolation.home,
+    USERPROFILE: isolation.home,
+    npm_config_globalconfig: join(isolation.home, "global.npmrc"),
+    NPM_CONFIG_REGISTRY: "https://upper.example",
+    npm_config_registry: "https://lower.example",
+  };
+  expect(resolveNpmRegistry({ env: upperFirst })).toBe("https://lower.example/");
+
+  const lowerFirst: NodeJS.ProcessEnv = {
+    HOME: isolation.home,
+    USERPROFILE: isolation.home,
+    npm_config_globalconfig: join(isolation.home, "global.npmrc"),
+    npm_config_registry: "https://lower.example",
+    NPM_CONFIG_REGISTRY: "https://upper.example",
+  };
+  expect(resolveNpmRegistry({ env: lowerFirst })).toBe("https://upper.example/");
+
+  env.NPM_CONFIG_REGISTRY = "https://upper-only.example";
+  expect(resolveNpmRegistry({ env })).toBe("https://upper-only.example/");
 });
 
 test("显式 userconfig 和 globalconfig 支持大写 env 与 HOME 路径", () => {

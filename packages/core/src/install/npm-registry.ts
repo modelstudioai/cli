@@ -16,10 +16,27 @@ export interface NpmRegistryOptions {
 
 export type NpmRegistryResource = "latest" | "packument";
 
-/** npm 在脚本环境中优先使用小写配置变量，同时兼容大写变量。 */
-function npmConfigEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const key = `npm_config_${name}`;
-  return env[key]?.trim() || env[key.toUpperCase()]?.trim() || undefined;
+/**
+ * 对齐 npm `@npmcli/config` 的 `loadEnv`：
+ * 键名匹配 `npm_config_` 时忽略大小写，截掉前缀后把中间 `_` 换成 `-` 再小写归一；
+ * 同一配置名多次出现时按 `Object.entries` 顺序后写覆盖。
+ */
+function readNpmConfigEnv(env: NodeJS.ProcessEnv): Map<string, string> {
+  const conf = new Map<string, string>();
+  for (const [envKey, envVal] of Object.entries(env)) {
+    if (envVal === undefined || envVal === "") continue;
+    if (!/^npm_config_/i.test(envKey)) continue;
+    let key = envKey.slice("npm_config_".length);
+    if (!key.startsWith("//")) {
+      key = key.replace(/(?!^)_/g, "-").toLowerCase();
+    }
+    conf.set(key, envVal);
+  }
+  return conf;
+}
+
+function npmConfigEnvValue(npmEnv: Map<string, string>, name: string): string | undefined {
+  return npmEnv.get(name)?.trim() || undefined;
 }
 
 /** 对齐 npm 的 `${VAR}` / `${VAR?}` 插值；未定义且非可选时保留原占位符。 */
@@ -106,24 +123,25 @@ export function resolveNpmRegistry(options: NpmRegistryOptions = {}): string {
   const platform = options.platform ?? process.platform;
   const paths = platform === "win32" ? win32 : posix;
   const home = (platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
+  const npmEnv = readNpmConfigEnv(env);
   const configPath = (value: string): string =>
     value.startsWith("~/") || value.startsWith("~\\") ? paths.join(home, value.slice(2)) : value;
   const user = readNpmConfig(
-    configPath(npmConfigEnv(env, "userconfig") ?? paths.join(home, ".npmrc")),
+    configPath(npmConfigEnvValue(npmEnv, "userconfig") ?? paths.join(home, ".npmrc")),
     env,
   );
   const executableDir = paths.dirname(options.execPath ?? process.execPath);
   const prefix =
-    npmConfigEnv(env, "prefix") ||
+    npmConfigEnvValue(npmEnv, "prefix") ||
     user.get("prefix") ||
     env.PREFIX ||
     (platform === "win32" ? executableDir : paths.dirname(executableDir));
   const globalConfig =
-    npmConfigEnv(env, "globalconfig") ||
+    npmConfigEnvValue(npmEnv, "globalconfig") ||
     user.get("globalconfig") ||
     paths.join(configPath(prefix), "etc", "npmrc");
   return firstValidRegistry([
-    npmConfigEnv(env, "registry"),
+    npmConfigEnvValue(npmEnv, "registry"),
     user.get("registry"),
     readNpmConfig(configPath(globalConfig), env).get("registry"),
   ]);

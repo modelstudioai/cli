@@ -579,12 +579,16 @@ export function recordInstalledVersion(version: string, npmPackage: string = NPM
 async function fetchPublishedVersions(
   timeoutMs: number,
   npmPackage: string,
+  registryBase: string = resolveNpmRegistry(),
 ): Promise<string[] | null> {
   try {
-    const res = await httpTransport.fetch(npmRegistryRequestUrl(npmPackage, "packument"), {
-      headers: { Accept: "application/vnd.npm.install-v1+json" },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const res = await httpTransport.fetch(
+      npmRegistryRequestUrl(npmPackage, "packument", registryBase),
+      {
+        headers: { Accept: "application/vnd.npm.install-v1+json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as { versions?: Record<string, unknown> };
     return Object.keys(data.versions ?? {});
@@ -594,9 +598,28 @@ async function fetchPublishedVersions(
 }
 
 /**
+ * Mirror lag can look like a yank. Only treat the running version as unpublished
+ * when the official registry also omits it. Official-fetch failures fail closed
+ * and refuse the automatic downgrade path.
+ */
+async function isUnpublishedOnOfficial(
+  currentVersion: string,
+  npmPackage: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  if (resolveNpmRegistry() === DEFAULT_NPM_REGISTRY_BASE) return true;
+  const versions = await fetchPublishedVersions(timeoutMs, npmPackage, DEFAULT_NPM_REGISTRY_BASE);
+  if (!versions) return false;
+  return !versions.includes(currentVersion);
+}
+
+/**
  * When the running stable version is gone, replace it with the highest
  * remaining stable version. A newer install that is still published stays.
  * A pre-release build is left to the normal upgrade rules.
+ * The active registry discovers installable versions; a missing current
+ * version only becomes an unpublished replacement after the official
+ * registry confirms the yank.
  */
 async function resolveMissingRelease(
   currentVersion: string,
@@ -612,6 +635,9 @@ async function resolveMissingRelease(
   const stable = selectLatestStable(versions);
   if (!stable) return { latest, replacement: null, checked: true };
   if (!versions.includes(currentVersion)) {
+    if (!(await isUnpublishedOnOfficial(currentVersion, npmPackage, timeoutMs))) {
+      return { latest, replacement: null, checked: true };
+    }
     return { latest: stable, replacement: stable, checked: true };
   }
   if (stable === currentVersion || compareVersion(stable, latest) > 0) {
