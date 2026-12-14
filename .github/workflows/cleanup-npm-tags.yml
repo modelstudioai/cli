@@ -56,7 +56,8 @@ jobs:
           set -eu
           test "$GITHUB_REF" = refs/heads/main
           test "$RELEASE_ENTRY" = maintenance
-          for workflow in publish.yml deliver-prepared.yml reconcile-prepared-oss.yml; do
+          # Include the former standalone OSS reconciliation workflow in the drain check.
+          for workflow in publish.yml deliver-prepared.yml 449307198; do
             for status in queued pending requested waiting in_progress; do
               count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?status=$status&per_page=1" --jq .total_count)
               test "$count" = 0

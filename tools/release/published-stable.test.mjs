@@ -1,0 +1,204 @@
+import { test, expect } from "vite-plus/test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { publishedStable } from "./lib/published-stable.mjs";
+import { matrixAssetNames } from "./lib/binary-build.mjs";
+import { ALL_PACKAGES } from "./lib/packages.mjs";
+
+const version = "2.22.0",
+  sha = "a".repeat(40),
+  main = "b".repeat(40);
+function fixture() {
+  const release = {
+    tag_name: "v" + version,
+    draft: false,
+    prerelease: false,
+    published_at: "2026-12-11",
+    assets: [...matrixAssetNames(version), "SHA256SUMS"].map((name) => ({
+      name,
+      state: "uploaded",
+      size: 1,
+    })),
+  };
+  const releases = [release];
+  const tags = [{ name: release.tag_name, commit: { sha } }];
+  const compare = { status: "ahead", merge_base_commit: { sha } };
+  const data = new Map(
+    ALL_PACKAGES.map(({ name }) => [
+      name,
+      { name, "dist-tags": { latest: version }, versions: { [version]: { version } } },
+    ]),
+  );
+  const pointers = { "manifest.json": { version }, "latest.json": { version } };
+  const api = {
+    get: async (path) => {
+      if (path === "/releases/latest") return release;
+      expect(path).toBe("/compare/" + sha + "..." + main);
+      return compare;
+    },
+    list: async (path) => {
+      if (path === "/releases") return releases;
+      expect(path).toBe("/tags");
+      return tags;
+    },
+  };
+  const read = async (url) => {
+    const name = new URL(url).pathname.split("/").at(-1);
+    return data.get(name) ?? pointers[name];
+  };
+  return {
+    releases,
+    release,
+    tags,
+    compare,
+    data,
+    pointers,
+    run: () => publishedStable(api, main, read),
+  };
+}
+test("official release, complete assets, seven registry tips, ancestry and both CDN pointers agree", async () => {
+  expect(await fixture().run()).toEqual({ version, sha });
+});
+test.each([
+  ["draft", (f) => (f.release.draft = true)],
+  ["prerelease", (f) => (f.release.prerelease = true)],
+  ["newer draft release", (f) => f.releases.push({ tag_name: "v2.23.0", draft: true })],
+  ["missing archive", (f) => f.release.assets.pop()],
+  ["unknown baseline", (f) => f.tags.pop()],
+  ["tag already occupied", (f) => f.tags.push({ name: "v2.23.0" })],
+  ["unfinished owner", (f) => f.tags.push({ name: "release-ownership/2.23.0" })],
+  ["diverged source", (f) => (f.compare.status = "diverged")],
+  ["one package missing", (f) => f.data.delete("bailian-cli")],
+  ["one stale npm tip", (f) => (f.data.get("bailian-memo-dsh")["dist-tags"].latest = "2.21.0")],
+  [
+    "version occupied without dist-tag",
+    (f) => (f.data.get("knowledge-studio-cli").versions["2.23.0"] = {}),
+  ],
+  ["split CDN pointer", (f) => (f.pointers["latest.json"].version = "2.23.0")],
+])("%s stops selection", async (_name, change) => {
+  const f = fixture();
+  change(f);
+  await expect(f.run()).rejects.toThrow();
+});
+
+test("validator entry on pinned main permits revising an unpublished bilingual draft", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cli-release-baseline-"));
+  const out = join(dir, ".git", "release-outputs");
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "user.name=fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgSign=false",
+        ...args,
+      ],
+      { cwd: dir, encoding: "utf8" },
+    ).trim();
+  const logs = ["CHANGELOG.md", "CHANGELOG.zh.md"];
+  const old = "## [2.22.0] - 2026-12-10\n\n- Released.\n";
+  const draft = "## [2.23.0] - 2026-12-11\n\n- Draft.\n\n" + old;
+  try {
+    git("init", "-q");
+    const skillDir = "skills/bailian-release-changelog";
+    const skill = readFileSync(
+      new URL("./" + skillDir + "/SKILL.md", import.meta.url),
+      "utf8",
+    ).trim();
+    mkdirSync(join(dir, "tools/release", skillDir), { recursive: true });
+    writeFileSync(join(dir, "tools/release", skillDir, "SKILL.md"), skill);
+    for (const { dir: pkg } of ALL_PACKAGES) {
+      mkdirSync(join(dir, pkg), { recursive: true });
+      writeFileSync(join(dir, pkg, "package.json"), JSON.stringify({ version }));
+    }
+    for (const name of logs) writeFileSync(join(dir, name), old);
+    git("add", ".");
+    git("commit", "-qm", "published");
+    const published = git("rev-parse", "HEAD");
+    git("tag", "v2.22.0");
+    for (const { dir: pkg } of ALL_PACKAGES)
+      writeFileSync(join(dir, pkg, "package.json"), JSON.stringify({ version: "2.23.0" }));
+    for (const name of logs) writeFileSync(join(dir, name), draft);
+    git("commit", "-qam", "test merge");
+    const base = git("rev-parse", "HEAD");
+    const fakeBin = join(dir, ".git", "bin");
+    mkdirSync(fakeBin);
+    const prompt = join(dir, ".git", "agent-prompt");
+    writeFileSync(join(fakeBin, "codex"), '#!/bin/sh\ncat > "$FIXTURE_PROMPT"\n', { mode: 0o755 });
+    const generate = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL("./generate-stable-candidate.mjs", import.meta.url))],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          PATH: fakeBin + ":" + process.env.PATH,
+          RELEASE_BASE: base,
+          RELEASE_PUBLISHED_VERSION: version,
+          RELEASE_PUBLISHED_SHA: published,
+          RELEASE_CODEX_BASE_URL: "https://fixture.invalid/v1",
+          RELEASE_CODEX_MODEL: "fixture",
+          RELEASE_CODEX_API_KEY: "fake-test-input",
+          RELEASE_BODY_FILE: join(dir, ".git", "body"),
+          FIXTURE_PROMPT: prompt,
+        },
+      },
+    );
+    expect(generate.status).toBe(0);
+    const input = readFileSync(prompt, "utf8");
+    expect(input.split(skill)).toHaveLength(2);
+    for (const anchor of ["版本固定", "CI 脚本", "自动回滚", "手动恢复"])
+      expect(input).toContain("**更新 · " + anchor + "**");
+    expect(input).toContain("**Breaking:**");
+    expect(input).toContain("不要把回退失败或重试限制附在回滚成功条目的末尾");
+    expect(input).toContain("v2.22.0 的提交是 " + published);
+    const validate = () => {
+      writeFileSync(out, "");
+      return spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL("./validate-prepared-release.mjs", import.meta.url))],
+        {
+          cwd: dir,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            RELEASE_BASE: base,
+            RELEASE_PUBLISHED_SHA: published,
+            RELEASE_PUBLISHED_VERSION: version,
+            GITHUB_OUTPUT: out,
+          },
+        },
+      );
+    };
+    expect(validate().status).toBe(0);
+    expect(readFileSync(out, "utf8")).toBe("");
+    for (const name of logs) writeFileSync(join(dir, name), draft.replace("12-11", "12-12"));
+    expect(validate().status).toBe(0);
+    expect(readFileSync(out, "utf8")).toBe("");
+    for (const name of logs)
+      writeFileSync(join(dir, name), draft.replace("Draft.", "Revised candidate."));
+    expect(validate().status).toBe(0);
+    expect(readFileSync(out, "utf8")).toBe("version=2.23.0\n");
+    for (const text of [
+      draft.replace("Released.", "Rewritten history."),
+      draft + draft,
+      draft.replace("2.23.0", "2.22.0"),
+    ]) {
+      writeFileSync(join(dir, logs[0]), text);
+      expect(validate().status).not.toBe(0);
+    }
+    writeFileSync(join(dir, logs[0]), draft);
+    writeFileSync(join(dir, "unexpected.txt"), "unexpected");
+    expect(validate().status).not.toBe(0);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});

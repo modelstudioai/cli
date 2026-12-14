@@ -1,6 +1,6 @@
 name: Agent Release Start
 run-name: >-
-  ${{ github.event.action == 'agent-release-test-restart' && format('重建稳定版发布 PR（替代 #{0}）', github.event.client_payload.supersedes) || (inputs.mode == 'live' && 'Agent release live (stable)' || 'Agent release test (stable)') }}
+  ${{ github.event.action == 'agent-release-test-receipt' && format('Agent release test PR #{0} at {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) || github.event_name == 'schedule' && 'Agent release gate (scheduled)' || github.event_name == 'workflow_run' && 'Agent release gate (signal)' || github.event.action == 'agent-release-test-restart' && format('重建稳定版发布 PR（替代 #{0}）', github.event.client_payload.supersedes) || (inputs.mode == 'live' && 'Agent release live (stable)' || 'Agent release test (stable)') }}
 on:
   workflow_dispatch:
     inputs:
@@ -10,10 +10,16 @@ on:
         required: true
         options: [select-mode, test, live]
   repository_dispatch:
-    types: [agent-release-test-restart]
+    types: [agent-release-test-restart, agent-release-test-receipt]
+  workflow_run:
+    workflows: [CI, Release Review Signal]
+    types: [completed]
+  schedule:
+    - cron: "17,47 * * * *"
+
 permissions: {}
 concurrency:
-  group: agent-release-test-main
+  group: ${{ (github.event_name == 'workflow_dispatch' || github.event.action == 'agent-release-test-restart') && 'agent-release-test-main' || format('agent-release-event-{0}', github.run_id) }}
   cancel-in-progress: false
 env:
   AGENT_START_MODE: ${{ inputs.mode }}
@@ -28,7 +34,7 @@ env:
   RELEASE_SUPERSEDES: ${{ github.event.action == 'agent-release-test-restart' && github.event.client_payload.supersedes || '' }}
 jobs:
   validate-entry:
-    if: github.repository == 'modelstudioai/cli' && github.ref == 'refs/heads/main' && vars.RELEASE_AUTOMATION_ENABLED == 'true'
+    if: (github.event_name == 'workflow_dispatch' || github.event.action == 'agent-release-test-restart') && github.repository == 'modelstudioai/cli' && github.ref == 'refs/heads/main' && vars.RELEASE_AUTOMATION_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -58,7 +64,10 @@ jobs:
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       base: ${{ steps.plan.outputs.base }}
+      refresh: ${{ steps.plan.outputs.refresh }}
       branch: ${{ steps.plan.outputs.branch }}
+      published_sha: ${{ steps.plan.outputs.published_sha }}
+      published_version: ${{ steps.plan.outputs.published_version }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -82,6 +91,8 @@ jobs:
     env:
       CANDIDATE_MODE: ${{ needs.plan.outputs.mode }}
       RELEASE_BASE: ${{ needs.plan.outputs.base }}
+      RELEASE_PUBLISHED_SHA: ${{ needs.plan.outputs.published_sha }}
+      RELEASE_PUBLISHED_VERSION: ${{ needs.plan.outputs.published_version }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -107,11 +118,16 @@ jobs:
         run: |
           set -euo pipefail
           node tools/release/validate-prepared-release.mjs
+          if ! grep -q '^version=' "$GITHUB_OUTPUT"; then
+            echo "No candidate changes; no PR or approval created." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           body="$RUNNER_TEMP/release-candidate/body.md"
           test -s "$body"
           test "$(wc -c < "$body")" -le 24000
           git diff --binary --no-ext-diff "$RELEASE_BASE" > "$RUNNER_TEMP/release-candidate/changes.patch"
-      - uses: actions/upload-artifact@v7
+      - if: steps.validate.outputs.version != ''
+        uses: actions/upload-artifact@v7
         with:
           name: release-candidate
           path: ${{ runner.temp }}/release-candidate
@@ -121,12 +137,15 @@ jobs:
     name: 创建稳定版发布 PR
     environment: release-automation
     needs: [plan, generate]
+    if: needs.generate.outputs.version != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
       CANDIDATE_MODE: ${{ needs.plan.outputs.mode }}
       RELEASE_BASE: ${{ needs.plan.outputs.base }}
+      RELEASE_PUBLISHED_SHA: ${{ needs.plan.outputs.published_sha }}
+      RELEASE_PUBLISHED_VERSION: ${{ needs.plan.outputs.published_version }}
       RELEASE_BRANCH: ${{ needs.plan.outputs.branch }}
       RELEASE_VERSION: ${{ needs.generate.outputs.version }}
     steps:
@@ -140,6 +159,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.plan.outputs.base }}
+          fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
       - uses: actions/download-artifact@v8
         with:
@@ -151,6 +171,7 @@ jobs:
         run: |
           set -euo pipefail
           export RELEASE_BODY_FILE="$RUNNER_TEMP/release-candidate/body.md"
+          node tools/release/release-automation.mjs check-publication
           node tools/release/validate-prepared-release.mjs "$RUNNER_TEMP/release-candidate/changes.patch"
           git apply --index "$RUNNER_TEMP/release-candidate/changes.patch"
           node tools/release/validate-prepared-release.mjs
@@ -160,9 +181,10 @@ jobs:
           if [[ -n "$existing" ]]; then
             git fetch origin "refs/heads/$RELEASE_BRANCH"
             [[ "$(git rev-parse 'FETCH_HEAD^')" == "$RELEASE_BASE" ]]
+            [[ "$(git log -1 --format='%(trailers:key=Published-stable,valueonly)' FETCH_HEAD)" == "$RELEASE_PUBLISHED_VERSION $RELEASE_PUBLISHED_SHA" ]]
             [[ "$(git rev-parse 'FETCH_HEAD^{tree}')" == "$(git write-tree)" ]]
           else
-            git commit -m "chore: prepare release v$RELEASE_VERSION"
+            git commit -m "chore: prepare release v$RELEASE_VERSION" -m "Published-stable: $RELEASE_PUBLISHED_VERSION $RELEASE_PUBLISHED_SHA"
             git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
           fi
           node tools/release/release-automation.mjs open
@@ -170,7 +192,7 @@ jobs:
     name: 发送审批通知
     environment: release-automation
     needs: [plan, open]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.open.result == 'success' || needs.open.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.open.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -190,3 +212,111 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: node tools/release/release-automation.mjs request-review
+
+  signal:
+    if: github.event_name == 'workflow_run' && github.repository == 'modelstudioai/cli' && vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'release/agent-test/') && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.signal.outputs.eligible }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: signal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+          RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+        run: node tools/release/release-automation.mjs signal
+  gate:
+    environment: release-automation
+    needs: [signal, plan]
+    if: >-
+      !cancelled() && github.repository == 'modelstudioai/cli' &&
+      vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || needs.signal.outputs.eligible == 'true' || needs.plan.outputs.refresh != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: agent-release-test-gate
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+      checks: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: release-app
+        if: needs.plan.outputs.refresh == ''
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-checks: write
+      - name: Retire stale candidate and request replacement
+        if: needs.plan.outputs.refresh != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REFRESH_PR: ${{ needs.plan.outputs.refresh }}
+          REFRESH_MODE: ${{ needs.plan.outputs.mode }}
+        run: node tools/release/release-automation.mjs refresh
+      - name: Reconcile pending release
+        if: needs.plan.outputs.refresh == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+          RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
+          RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+          AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
+          RELEASE_PROOF_TOKEN: ${{ steps.release-app.outputs.token }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+          RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+        run: node tools/release/release-automation.mjs gate
+
+  receipt:
+    if: github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-test-receipt' && github.repository == 'modelstudioai/cli' && github.ref == 'refs/heads/main' && github.event.sender.login == 'github-actions[bot]' && vars.RELEASE_AUTOMATION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify gate and merged source
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+          RELEASE_PR: ${{ github.event.client_payload.release_pr }}
+          RELEASE_VERSION: ${{ github.event.client_payload.release_version }}
+          RELEASE_MERGE_SHA: ${{ github.event.client_payload.merge_sha }}
+        run: node tools/release/release-automation.mjs verify-publish
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.verify.outputs.sha }}
+          persist-credentials: false
+      - name: Record tested source
+        env:
+          APPROVED_SHA: ${{ steps.verify.outputs.sha }}
+          RELEASE_VERSION: ${{ github.event.client_payload.release_version }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          echo "Agent release test · $RELEASE_VERSION · $APPROVED_SHA" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum CHANGELOG.md CHANGELOG.zh.md >> "$GITHUB_STEP_SUMMARY"
