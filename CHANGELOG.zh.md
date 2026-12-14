@@ -6,6 +6,13 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.23.0] - 2026-12-14
+
+### 新增
+
+- `bl finetune audio create` 支持 `qwen-audio-3.0-tts-flash` 全参数 sft 训练。数据集支持 `oss://bucket/key` 挂载路径或文件 ID，`--validations` 对应可选的 `evaluation_datasets` 字段，`--lm-epoch`（5–15）是唯一暴露的超参数。`--dry-run` 会按 TTS 计费公式（`(lm_epoch + 50) × 25 × 音频总秒数`，0.1 元/千 token）估算训练 token 量。
+- `bl dataset validate` 新增 `tts` 与 `tts-eval` 校验。它们检查 `wav_fn` 是否引用 `.wav` 文件、从 WAV 头估算每条音频时长、对短于 1 秒的片段给出提示，并在单个说话人超过 30 分钟训练上限时阻断上传。
+
 ## [2.22.0] - 2026-12-11
 
 ### 新增
