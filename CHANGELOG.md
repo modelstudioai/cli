@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.23.0] - 2026-12-14
+
+### CLI updates
+
+- [Changed] **`--to` version pinning (Breaking change)**: For npm and standalone binaries, a one-time version choice now persists and skips automatic updates. To resume automatic updates, run `bl update` without `--to`.
+- [Changed] **Automatic updates in CI and scripts (Breaking change)**: Ordinary commands no longer upgrade silently in CI, scripts, or agent calls; they only notify. Silent upgrades are limited to interactive terminals. Run `bl update` when needed.
+- [Changed] **Stable-only update target**: `bl update` without `--to` no longer installs a pre-release `latest`; it installs the highest published stable version, or nothing if the stable list cannot be read.
+- [Changed] **No npm downgrade**: Without `--to`, a newer install that is still published is kept. Exception: a version unpublished from npm is replaced with the highest remaining stable version, even if lower.
+- [Changed] **Update result verification**: Even a successful `bl update` exit can mean rollback. Check JSON `status`: for `restored`, read `version` for the restored version; `unchanged` means no update, see `reason`.
+- [Fixed] **npm update failure recovery**: A failed update could leave an install that would not start. Installed files are now saved first and restored if the new version fails to start; if restoration fails, follow the printed manual recovery steps.
+- [Changed] **npm update registry**: The npm install in `bl update` now follows your configured registry instead of forcing the official one. Version detection still queries the official registry.
+
 ## [2.22.0] - 2026-12-11
 
 ### Added
