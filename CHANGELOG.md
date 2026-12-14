@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.23.0] - 2026-12-14
+
+> Update mechanism changes: relevant if you install a specific version with `--to` or rely on automatic updates in CI or scripts.
+
+### CLI updates
+
+- [Changed] **`--to` version pinning (Breaking change)**: For npm and standalone binary installs, a one-time version choice now persists and skips automatic updates. To resume automatic updates, run `bl update` without `--to`.
+- [Changed] **Automatic updates in CI and scripts (Breaking change)**: Ordinary commands no longer upgrade silently in CI, pipes, or agent/script invocations; they only notify. Run `bl update` when needed. Interactive terminals still auto-update across large version gaps.
+- [Changed] **Update result verification**: Even a successful `bl update` exit can mean rollback or no update. Check JSON `status`: `restored` means rolled back — read `version` for the restored version; `unchanged` means no update — see `reason`.
+- [Changed] **npm update failure recovery**: Updates save the installed files locally first and verify the new version starts. On failure the CLI attempts to restore them; if that fails, follow the printed manual recovery steps.
+- [Changed] **Update targets and yanked releases**: `bl update` installs only stable releases. If the installed stable version is no longer published, it switches to the highest remaining stable release (possibly older). Newer, still-published installs are not downgraded without `--to`.
+- [Changed] **npm install source**: Updates now install through your configured npm registry instead of forcing the official one; version checks still query the official registry. If the mirror lacks the target version, the update fails — adjust the registry and retry.
+
 ## [2.22.0] - 2026-12-11
 
 ### Added
