@@ -155,10 +155,24 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
     expect(generate.status).toBe(0);
     const input = readFileSync(prompt, "utf8");
     expect(input.split(skill)).toHaveLength(2);
-    for (const anchor of ["版本固定", "CI 脚本", "自动回滚", "手动恢复"])
-      expect(input).toContain("**更新 · " + anchor + "**");
-    expect(input).toContain("**Breaking:**");
-    expect(input).toContain("不要把回退失败或重试限制附在回滚成功条目的末尾");
+    expect(input).not.toMatch(/\*\*(更新|Updates) · /);
+    expect(input).toContain("### CLI 更新\n\n- [变更] **`--to` 版本固定（不兼容变更）**：");
+    expect(input).toContain(
+      "### CLI updates\n\n- [Changed] **`--to` version pinning (Breaking change)**: ",
+    );
+    expect(input).toContain("### Security");
+    expect(input).toContain("- [安全]");
+    for (const field of ["restored", "unchanged", "reason"])
+      expect(input).toContain("`" + field + "`");
+    const examples = skill.split("\n").filter((line) => line.startsWith("- ["));
+    expect(examples.length).toBeGreaterThan(0);
+    for (const line of examples) {
+      const separator = /^- \[[a-z]+\]/i.test(line) ? ": " : "：";
+      expect(line.split("**")[2]?.startsWith(separator)).toBe(true);
+    }
+    expect(skill).not.toMatch(/【不兼容】|\*\*Breaking:\*\*/);
+    expect(input).toContain("先按用户任务归并");
+    expect(input).toContain("必须单列双语 Security / 安全");
     expect(input).toContain("v2.22.0 的提交是 " + published);
     const validate = () => {
       writeFileSync(out, "");
