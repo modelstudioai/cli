@@ -172,6 +172,9 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
     }
     expect(skill).not.toMatch(/【不兼容】|\*\*Breaking:\*\*/);
     expect(input).toContain("先按用户任务归并");
+    expect(input).toContain("全范围证据清单");
+    expect(input).toContain("新增 → 变更 → 已弃用 → 已移除 → 修复");
+    expect(input).toContain("用证据清单反查两份正文");
     expect(input).toContain("必须单列双语 Security / 安全");
     expect(input).toContain("v2.22.0 的提交是 " + published);
     const validate = () => {
