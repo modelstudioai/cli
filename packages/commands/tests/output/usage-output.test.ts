@@ -246,6 +246,7 @@ let failure = false;
 let alreadyOff = false;
 let emptyModelList = false;
 let modelList: unknown[] | undefined;
+let quotaRead: ((api: string, models: string[]) => unknown) | undefined;
 let batchResult: unknown = batch;
 let batchHandler: ((api: string, data: Record<string, unknown>) => unknown) | undefined;
 const modelUsageOverviewResponse = {
@@ -278,6 +279,7 @@ afterEach(() => {
   alreadyOff = false;
   emptyModelList = false;
   modelList = undefined;
+  quotaRead = undefined;
   batchResult = batch;
   batchHandler = undefined;
   overviewResult = modelUsageOverviewResponse;
@@ -339,6 +341,10 @@ async function invoke(
           : modelList
             ? { list: modelList, total: modelList.length }
             : { list: [{ model: "qwen-test", capabilities: ["TG"] }], total: 1 };
+      const request = (data.queryFreeTierQuotaRequest ?? data.queryFreeTierOnlyStatusRequest) as
+        | { models?: string[] }
+        | undefined;
+      if (quotaRead && request?.models) return quotaRead(api, request.models);
       if (api.includes("queryFreeTierQuota") && scenario.response !== undefined)
         return structuredClone(scenario.response);
       if (api.includes("queryFreeTierQuota"))
@@ -987,6 +993,165 @@ test("benefit reports each model and stops after the first rejection", async () 
     { model: "third", status: "not_attempted" },
   ]);
 });
+
+function mockCatalog(count: number) {
+  const names = Array.from({ length: count }, (_, index) => `test-model-${index}`);
+  modelList = [{ items: names.map((model) => ({ model, capabilities: ["TG"] })) }];
+  return names;
+}
+
+function quotaResponse(models: string[]) {
+  return {
+    data: {
+      data: { freeTierQuotas: models.map((model) => ({ ...quota, model, freeTierOnly: true })) },
+    },
+  };
+}
+
+test.each([commands.benefitFreeTier, commands.usageFree, commands.usageSummary])(
+  "quota reads cap model arrays at 100, keep order and never run more than two batches (case %#)",
+  async (command) => {
+    const names = mockCatalog(405);
+    const sizes: number[] = [];
+    const statusSizes: number[] = [];
+    let active = 0;
+    let peak = 0;
+    quotaRead = async (api, models) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await Promise.resolve();
+      active -= 1;
+      if (api.endsWith("OnlyStatus")) {
+        statusSizes.push(models.length);
+        return {
+          data: {
+            data: { freeTierOnlyStatuses: models.map((model) => ({ model, freeTierOnly: true })) },
+          },
+        };
+      }
+      sizes.push(models.length);
+      return quotaResponse(models);
+    };
+    const flags = command === commands.benefitFreeTier ? { model: names.join(",") } : {};
+    const result = await invoke({ ...cases[0]!, command, flags }, { format: "json" });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(sizes).toEqual([100, 100, 100, 100, 5]);
+    expect(peak).toBe(2);
+    expect(statusSizes).toEqual(command === commands.usageFree ? [100, 100, 100, 100, 5] : []);
+    const payload = JSON.parse(result.stdout);
+    expect((payload.freeTier ?? payload).map((row: { model: string }) => row.model)).toEqual(names);
+    expect(calls.filter((call) => call.api === MODEL_LIST_API)).toHaveLength(1);
+  },
+);
+
+test.each(["模型数量不能超过 25 个", "一次最多支持 25 个模型", "Model list size exceeds 25"])(
+  "only the oversized batch splits down to 25 (%s)",
+  async (message) => {
+    const names = mockCatalog(101);
+    const sizes: number[] = [];
+    quotaRead = (_api, models) => {
+      sizes.push(models.length);
+      if (models.length > 25) throw new BailianError(message);
+      return quotaResponse(models);
+    };
+    const result = await invoke(
+      { ...cases[0]!, command: commands.benefitFreeTier, flags: { model: names.join(",") } },
+      { format: "json" },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(sizes.sort((left, right) => left - right)).toEqual([1, 25, 25, 25, 25, 50, 50, 100]);
+    expect(JSON.parse(result.stdout).map((row: { model: string }) => row.model)).toEqual(names);
+  },
+);
+
+test("a failed single model is reported separately from successful rows after splitting", async () => {
+  const names = mockCatalog(3);
+  const requests: string[][] = [];
+  quotaRead = (_api, models) => {
+    requests.push(models);
+    if (models.includes("test-model-0")) throw new BailianError("Too many models in request");
+    return quotaResponse(models);
+  };
+  const result = await invoke(
+    { ...cases[0]!, command: commands.benefitFreeTier, flags: { model: names.join(",") } },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(requests.filter((models) => models.length === 1 && models[0] === names[0])).toHaveLength(
+    1,
+  );
+  expect(JSON.parse(result.stdout).map((row: { model: string }) => row.model)).toEqual(
+    names.slice(1),
+  );
+  expect(result.stderr).toContain("test-model-0");
+  expect(result.stderr).toContain("Too many models in request");
+});
+
+test.each([
+  new BailianError("Invalid parameter models"),
+  new BailianError("Too many models per minute"),
+  new BailianError("Model quota exceeded"),
+  new BailianError("Too many requests for model", ExitCode.GENERAL, undefined, {
+    api: { httpStatus: 429 },
+  }),
+  new BailianError("Not authorized", ExitCode.AUTH),
+])("an unrelated failure is passed through once ($message)", async (error) => {
+  const names = mockCatalog(3);
+  const requests: string[][] = [];
+  quotaRead = (_api, models) => {
+    requests.push(models);
+    throw error;
+  };
+  const result = await invoke(
+    { ...cases[0]!, command: commands.benefitFreeTier, flags: { model: names.join(",") } },
+    { format: "json" },
+  );
+  expect(result.exitCode).toBe(error.exitCode);
+  expect(result.stderr).toContain(error.message);
+  expect(result.stdout).toBe("");
+  expect(requests).toEqual([names]);
+});
+
+test("usage summary fetches switch status for only its ten displayed rows", async () => {
+  const names = mockCatalog(106);
+  const queried: string[][] = [];
+  quotaRead = (api, models) => {
+    if (!api.endsWith("OnlyStatus")) return quotaResponse(models);
+    queried.push(models);
+    return { data: { data: { freeTierOnlyStatuses: [] } } };
+  };
+  const result = await invoke(
+    { ...cases[0]!, command: commands.usageSummary, flags: {} },
+    { format: "text" },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(queried).toEqual([names.slice(0, 10)]);
+});
+
+test.each([commands.benefitFreeQuotaOnly, commands.usageFreetier])(
+  "a failed status batch prevents any switch changes (case %#)",
+  async (command) => {
+    const names = mockCatalog(101);
+    const sizes: number[] = [];
+    quotaRead = (_api, models) => {
+      sizes.push(models.length);
+      if (models.length === 1) throw new BailianError("Status unavailable");
+      return {
+        data: {
+          data: { freeTierOnlyStatuses: models.map((model) => ({ model, freeTierOnly: true })) },
+        },
+      };
+    };
+    const result = await invoke(
+      { ...cases[1]!, command, flags: { model: names.join(","), off: true } },
+      { format: "json" },
+    );
+    expect(sizes).toEqual([100, 1]);
+    expect(result.exitCode).toBe(ExitCode.GENERAL);
+    expect(result.stderr).toContain("Status unavailable");
+    expect(calls.some((call) => call.api.includes("batchDeactivate"))).toBe(false);
+  },
+);
 
 test("usage free retains its released dry-run payload", async () => {
   const result = await invoke(

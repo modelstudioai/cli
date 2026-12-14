@@ -1,13 +1,6 @@
 import { BailianError, ExitCode, defineCommand, unwrapResponse } from "bailian-cli-core";
-import {
-  FREE_TIER_ONLY_STATUS_API,
-  FREE_TIER_API,
-  extractQuotas,
-  fetchAllModels,
-  extractFreeTierOnlyStatuses,
-  fetchFreeTierQuotasByModelTypes,
-  pollFreeTierBatch,
-} from "./shared.ts";
+import { queryModelQuotas, queryQuotaStatuses } from "./quota-batches.ts";
+import { fetchAllModels, fetchFreeTierQuotasByModelTypes, pollFreeTierBatch } from "./shared.ts";
 
 const ACTIVATE_API = "zeldaEasy.bailian-commerce.freeTrial.batchActivateFreeTierOnly";
 const DEACTIVATE_API = "zeldaEasy.bailian-commerce.freeTrial.batchDeactivateFreeTierOnly";
@@ -182,11 +175,9 @@ function createFreeQuotaOnly(legacy: boolean) {
       if (!modelFlag && legacy) {
         models = (await fetchAllModels(ctx.client)).map((item) => item.name);
         if (!off) {
-          const response = await ctx.client.console(FREE_TIER_API, {
-            queryFreeTierQuotaRequest: { models },
-          });
+          const quotas = await queryModelQuotas(ctx.client, models, "legacy");
           const valid = new Set(
-            extractQuotas(response)
+            quotas
               .filter((quota) => quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0)
               .map((quota) => quota.model),
           );
@@ -210,10 +201,7 @@ function createFreeQuotaOnly(legacy: boolean) {
               )
               .map((quota) => quota.model);
       } else if (off) {
-        const stopResult = await ctx.client.console(FREE_TIER_ONLY_STATUS_API, {
-          queryFreeTierOnlyStatusRequest: { models },
-        });
-        const stopStatuses = extractFreeTierOnlyStatuses(stopResult);
+        const stopStatuses = await queryQuotaStatuses(ctx.client, models);
         stopMap = new Map(stopStatuses.map((status) => [status.model, status.freeTierOnly]));
       }
 

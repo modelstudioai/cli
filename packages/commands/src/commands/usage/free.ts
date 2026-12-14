@@ -1,4 +1,10 @@
-import { defineCommand, findModelByName } from "bailian-cli-core";
+import { defineCommand, findModelByName, runWithConcurrency } from "bailian-cli-core";
+import {
+  finishQuotaReads,
+  queryModelQuotas,
+  queryQuotaStatuses,
+  type QuotaReadFailure,
+} from "./quota-batches.ts";
 import {
   QUOTA_FILTER_FLAGS,
   matchesQuotaStatus,
@@ -8,13 +14,9 @@ import {
 import {
   FREE_TIER_QUOTA_ASYN_API,
   FREE_TIER_API,
-  FREE_TIER_ONLY_STATUS_API,
-  extractQuotas,
-  extractFreeTierOnlyStatuses,
   fetchAllModels,
   FREE_TIER_MODEL_TYPES,
   fetchFreeTierQuotasByModelTypes,
-  queryFreeTierQuotaAsyn,
   resolveModelType,
   formatDate,
   renderFreeTierTable,
@@ -183,12 +185,22 @@ function createQuotaQuery(legacy: boolean) {
       }
 
       const typeMap = new Map<string, string>();
+      const failures: QuotaReadFailure[] = [];
       let quotas: FreeTierQuota[];
-      let stopMap = new Map<string, boolean | "unsupported">();
+      const stopMap = new Map<string, boolean | "unsupported">();
 
-      if (byName) {
-        const matches = await Promise.all(
-          models.map((name) => findModelByName((api, data) => ctx.client.console(api, data), name)),
+      // For lists larger than one catalog page, look up types via the paginated
+      // catalog. The quota request still uses the exact names the user supplied.
+      if ((legacy && !modelFlag) || (byName && models.length > 50)) {
+        const catalog = await fetchAllModels(ctx.client);
+        if (!modelFlag) models = catalog.map((item) => item.name);
+        for (const item of catalog) typeMap.set(item.name, item.type);
+      } else if (byName) {
+        const matches = await runWithConcurrency(
+          models.map(
+            (name) => () => findModelByName((api, data) => ctx.client.console(api, data), name),
+          ),
+          2,
         );
         for (let index = 0; index < models.length; index++) {
           const matched = matches[index];
@@ -197,31 +209,9 @@ function createQuotaQuery(legacy: boolean) {
           }
         }
       }
-      if (legacy) {
-        if (!modelFlag) {
-          const catalog = await fetchAllModels(ctx.client);
-          models = catalog.map((item) => item.name);
-          for (const item of catalog) typeMap.set(item.name, item.type);
-        }
-        const [quotaData, statusData] = await Promise.all([
-          ctx.client.console(FREE_TIER_API, { queryFreeTierQuotaRequest: { models } }),
-          ctx.client.console(FREE_TIER_ONLY_STATUS_API, {
-            queryFreeTierOnlyStatusRequest: { models },
-          }),
-        ]);
-        quotas = extractQuotas(quotaData);
-        stopMap = new Map(
-          extractFreeTierOnlyStatuses(statusData).map((status) => [
-            status.model,
-            status.freeTierOnly,
-          ]),
-        );
-      } else if (byName) {
-        quotas = await queryFreeTierQuotaAsyn(ctx.client, {
-          models,
-          needFreeTierOnlyStatus: true,
-          returnUnissuedModels: false,
-        });
+      if (legacy || byName) {
+        quotas = await queryModelQuotas(ctx.client, models, legacy ? "legacy" : "async", failures);
+        if (!quotas.length && failures.length) throw failures[0]!.error;
       } else {
         const bundle = await fetchFreeTierQuotasByModelTypes(ctx.client, {
           modelTypes,
@@ -233,6 +223,10 @@ function createQuotaQuery(legacy: boolean) {
       }
 
       if (legacy) {
+        const statuses = await queryQuotaStatuses(ctx.client, models, failures);
+        for (const status of statuses) {
+          stopMap.set(status.model, status.freeTierOnly);
+        }
         if (!modelFlag)
           quotas = quotas.filter(
             (quota) => quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0,
@@ -354,6 +348,7 @@ function createQuotaQuery(legacy: boolean) {
             }
           : undefined,
       );
+      finishQuotaReads(ctx.output, failures);
     },
   });
 }
