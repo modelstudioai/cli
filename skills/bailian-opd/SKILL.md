@@ -30,9 +30,12 @@ consent — it does not re-implement gates or guess flags.
 > `bl skill init`. After successful install / first successful use of a
 > capability type (list `id`) / upgrade, follow Capability reach — post-success
 > only, not a pre-flight gate. Before ending the turn after a successful `bl`,
-> silently check conversation + host/Bailian memory, map to a list `id`, lay
-> out T2/T3 when triggered and not already reached, then persist `bailian-reach`
-> — do not narrate the protocol/memory step to the user.
+> silently check conversation + host/Bailian memory, map to a list `id`. If T3
+> also applies this turn with a non-empty delta, lay out **T3 only** and do
+> **not** lay out or memory-write T2 for that `id` (`reach.md` §3.2); otherwise,
+> if T2 is not already reached, lay out T2 and persist `bailian-reach T2
+id=<id>`. Persist `bailian-reach T3 story=…` only when T3 was laid out — do
+> not narrate the protocol/memory step to the user.
 > Business context for OPD flags lives in skill
 > `bailian-finetune` (its `reference/finetune.md`) or `bl finetune opd --help` —
 > never guess flags.

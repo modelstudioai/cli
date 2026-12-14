@@ -94,5 +94,6 @@ pnpm run sync:skill-assets
 - 每次任务后都推下一步，把引导变成唠叨并诱发无人值守续跑
 - 把「按协议检查/准备能力推荐」说给用户听，或在工具调用之间先报一句再铺推荐（应全程静默，只输出总结+推荐块）
 - 同轮 T2+T3 两块都铺，或 defer T2 时仍写入 `bailian-reach T2`（应只铺 T3且 T2 保持未触达）
+- 领域 skill 收尾句只写「铺 T2/T3 并 persist」，漏写 §3.2（与 protocol Summarize 打架）
 - 只写「查记忆」却不要求触达后落盘，或记忆写失败就挡住主任务
 - 只改 `skills/*/SKILL.md` 不跑 `sync:skill-assets`
