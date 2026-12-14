@@ -34,12 +34,26 @@ test("a stale path under a hybrid command lists what is actually available", () 
   const located = registry.locate(["doctor", "model"]);
   expect(located.kind).toBe("unknown");
   if (located.kind !== "unknown") return;
-  const message = located.error.message;
-  expect(message).toContain("Unexpected argument: model");
-  // Someone following a removed or renamed path gets the current surface, not
-  // just a syntax error with no way to discover what exists.
-  expect(message).toContain("Available commands:");
-  expect(message).toContain("doctor agent");
+  // Keep message single-line for JSON / telemetry; discovery lives on hint.
+  expect(located.error.message).toBe("Unexpected argument: model");
+  expect(located.error.message).not.toContain("\n");
+  expect(located.error.hint).toContain("Available commands:");
+  expect(located.error.hint).toContain("doctor agent");
+});
+
+test("Unknown command under a group-only node reuses the same discovery list", () => {
+  const agent = defineCommand({ auth: "none", description: "逐宿主软链", async run() {} });
+  const auth = defineCommand({ auth: "none", description: "凭证核验", async run() {} });
+  // No leaf `doctor` — only subcommands, so a bad child is "Unknown command".
+  const registry = new CommandRegistry({ "doctor agent": agent, "doctor auth": auth }, "bl");
+  const located = registry.locate(["doctor", "model"]);
+  expect(located.kind).toBe("unknown");
+  if (located.kind !== "unknown") return;
+  expect(located.error.message).toBe("Unknown command: bl doctor model");
+  expect(located.error.message).not.toContain("\n");
+  expect(located.error.hint).toContain("Available commands:");
+  expect(located.error.hint).toContain("doctor agent");
+  expect(located.error.hint).toContain("doctor auth");
 });
 
 test("a wide subcommand group collapses instead of flooding the error", () => {
@@ -52,7 +66,8 @@ test("a wide subcommand group collapses instead of flooding the error", () => {
   const registry = new CommandRegistry({ group: command, ...many }, "bl");
   const located = registry.locate(["group", "nope"]);
   if (located.kind !== "unknown") throw new Error("expected an unknown path");
-  const listed = (located.error.message.match(/  group sub/g) ?? []).length;
+  expect(located.error.message).toBe("Unexpected argument: nope");
+  const listed = (located.error.hint?.match(/  group sub/g) ?? []).length;
   expect(listed).toBeLessThanOrEqual(12);
-  expect(located.error.message).toContain("more (see --help)");
+  expect(located.error.hint).toMatch(/\+\d+ more \(see --help\)|另有 \d+ 个/);
 });

@@ -1,15 +1,21 @@
 import { existsSync, lstatSync, readlinkSync, readdirSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import {
   DoctorReason,
+  DoctorSection,
   DoctorStatus,
+  formatCommand,
+  getConfigDir,
   getSkillsDir,
   isUnderCanonicalDir,
   type AgentTarget,
   type DoctorCheckResult,
   type DoctorSubcheck,
+  type Identity,
   type LocalizedText,
 } from "bailian-cli-core";
+import { inventoryConnectedMcp } from "../mcp/agent-config.ts";
 import type { Localize } from "./checks.ts";
 
 const SKILL_PREFIX = "bailian";
@@ -204,32 +210,161 @@ export function hostSubcheck(scan: HostScan, localize: Localize): DoctorSubcheck
 }
 
 /**
- * MCP registration and connectivity are reported as unverified, not as healthy.
- *
- * "Registered" would require reading each host's own MCP config format
- * (`config.toml`, `.claude.json`, `mcp.json`, …), which is not modelled in the
- * agent registry yet; "connected" would require spawning the server. Both stay
- * `not_run` so a green `agent` row never implies the MCP path works.
+ * MCP registration is an offline filesystem read of managed `mcp-registrations.json`
+ * joined to native Agent configs (same join as `bl mcp list`). Connectivity still
+ * requires a live MCP session, so it stays `not_run` under offline doctor.
  */
-export function mcpSubchecks(localize: Localize): DoctorSubcheck[] {
-  return [
-    {
+export function observeMcp(
+  identity: Identity,
+  localize: Localize,
+  options: { configDir?: string; home?: string } = {},
+): {
+  subchecks: DoctorSubcheck[];
+  registeredSummary: string;
+  registeredDetail: string;
+  registeredStatus: DoctorCheckResult["status"];
+  serverCodes: string[];
+  agents: string[];
+} {
+  const inventory = inventoryConnectedMcp(
+    options.configDir ?? getConfigDir(),
+    options.home ?? homedir(),
+  );
+  const sampleServers = inventory.serverCodes.slice(0, 5);
+  const sampleAgents = inventory.agents.slice(0, 5);
+  const moreServers =
+    inventory.serverCodes.length > sampleServers.length
+      ? `, +${inventory.serverCodes.length - sampleServers.length}`
+      : "";
+  const moreAgents =
+    inventory.agents.length > sampleAgents.length
+      ? `, +${inventory.agents.length - sampleAgents.length}`
+      : "";
+  const toolsCommand = formatCommand(identity, "mcp tools --server <code>");
+  const listCommand = formatCommand(identity, "mcp list");
+  const connectivityDetail = localize({
+    "en-US": `Offline doctor does not open MCP sessions. Verify online with ${toolsCommand} (or ${listCommand}).`,
+    "zh-CN": `离线不打开 MCP 会话。在线核验请用 ${toolsCommand}（或 ${listCommand}）。`,
+  });
+
+  let registered: DoctorSubcheck;
+  let registeredSummary: string;
+  if (inventory.status === "unreadable") {
+    registeredSummary = localize({
+      "en-US": "MCP registrations unreadable",
+      "zh-CN": "MCP 注册不可读",
+    });
+    registered = {
       name: "mcp_registered",
-      status: DoctorStatus.Unknown,
-      reason: DoctorReason.NotRun,
+      status: DoctorStatus.Warn,
+      reason: null,
       detail: localize({
-        "en-US": "host MCP config formats are not modelled yet; registration is not read",
-        "zh-CN": "宿主 MCP 配置格式尚未建模，注册状态未读取",
+        "en-US": `could not read managed MCP registrations (${inventory.manifest})`,
+        "zh-CN": `无法读取托管 MCP 注册记录（${inventory.manifest}）`,
       }),
-    },
-    {
-      name: "mcp_connectivity",
-      status: DoctorStatus.Unknown,
-      reason: DoctorReason.NotRun,
+    };
+  } else if (inventory.status === "empty") {
+    registeredSummary = localize({
+      "en-US": "no managed MCP registrations",
+      "zh-CN": "无托管 MCP 注册",
+    });
+    registered = {
+      name: "mcp_registered",
+      status: DoctorStatus.Pass,
+      reason: null,
       detail: localize({
-        "en-US": "registered is not reachable; connectivity is never probed offline",
-        "zh-CN": "已注册不等于已连通，离线不验证连接",
+        "en-US": "no managed Bailian MCP registrations on this machine",
+        "zh-CN": "本机无托管的百炼 MCP 注册",
       }),
+    };
+  } else if (inventory.status === "stale") {
+    registeredSummary = localize({
+      "en-US": "MCP registrations stale",
+      "zh-CN": "MCP 注册已失效",
+    });
+    registered = {
+      name: "mcp_registered",
+      status: DoctorStatus.Warn,
+      reason: null,
+      detail: localize({
+        "en-US": `${inventory.managedCount} managed registration(s), but none still match native Agent configs`,
+        "zh-CN": `有 ${inventory.managedCount} 条托管注册，但均已与宿主 MCP 配置不一致`,
+      }),
+    };
+  } else {
+    registeredSummary = localize({
+      "en-US": `${inventory.matchedCount} server(s) → ${sampleAgents.join(", ")}${moreAgents}`,
+      "zh-CN": `${inventory.matchedCount} 个服务 → ${sampleAgents.join(", ")}${moreAgents}`,
+    });
+    registered = {
+      name: "mcp_registered",
+      status: DoctorStatus.Pass,
+      reason: null,
+      detail: localize({
+        "en-US": `${inventory.matchedCount} server(s) registered in ${inventory.agents.length} agent(s) (${sampleServers.join(", ")}${moreServers} → ${sampleAgents.join(", ")}${moreAgents})`,
+        "zh-CN": `${inventory.matchedCount} 个服务已注册到 ${inventory.agents.length} 个宿主（${sampleServers.join(", ")}${moreServers} → ${sampleAgents.join(", ")}${moreAgents}）`,
+      }),
+    };
+  }
+
+  return {
+    registeredSummary,
+    registeredDetail: registered.detail ?? registeredSummary,
+    registeredStatus: registered.status,
+    serverCodes: inventory.serverCodes,
+    agents: inventory.agents,
+    subchecks: [
+      registered,
+      {
+        name: "mcp_connectivity",
+        status: DoctorStatus.Unknown,
+        reason: DoctorReason.NotRun,
+        detail: connectivityDetail,
+      },
+    ],
+  };
+}
+
+/** Top-level `agent.mcp` row: registration offline; connectivity left as an explicit gap. */
+export function buildAgentMcpCheck(
+  identity: Identity,
+  localize: Localize,
+  options: { configDir?: string; home?: string } = {},
+): DoctorCheckResult {
+  const mcp = observeMcp(identity, localize, options);
+  const listCommand = formatCommand(identity, "mcp list");
+  const connectCommand = formatCommand(identity, "mcp connect");
+  const check: DoctorCheckResult = {
+    id: "agent.mcp",
+    section: DoctorSection.Access,
+    scope: localize({
+      "en-US": "Managed Bailian MCP registrations in native Agent configs (offline)",
+      "zh-CN": "托管百炼 MCP 在宿主原生配置中的注册（离线）",
+    }),
+    status: mcp.registeredStatus,
+    reason: null,
+    headline: mcp.registeredSummary,
+    evidence: [mcp.registeredDetail, mcp.subchecks[1]!.detail!],
+    subchecks: mcp.subchecks,
+    structured: {
+      mcp_registered: mcp.registeredStatus,
+      servers: mcp.serverCodes,
+      agents: mcp.agents,
     },
-  ];
+  };
+  if (mcp.registeredStatus !== DoctorStatus.Pass) {
+    check.suggestion = localize({
+      "en-US": `Inspect with ${listCommand}, then reconnect with ${connectCommand} if needed.`,
+      "zh-CN": `请用 ${listCommand} 查看，必要时再用 ${connectCommand} 重新连接。`,
+    });
+  }
+  return check;
+}
+
+export function mcpSubchecks(
+  identity: Identity,
+  localize: Localize,
+  options: { configDir?: string; home?: string } = {},
+): DoctorSubcheck[] {
+  return observeMcp(identity, localize, options).subchecks;
 }

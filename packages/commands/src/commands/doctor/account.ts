@@ -4,6 +4,7 @@ import {
   DoctorStatus,
   buildDoctorReport,
   defineCommand,
+  fetchModelList,
   formatCommand,
   modelsLimitsPath,
   openApiTimestampHint,
@@ -14,6 +15,7 @@ import {
   type LocalizedText,
 } from "bailian-cli-core";
 import { buildQuery } from "../shared/params.ts";
+import { readAccountIdentity } from "./account-identity.ts";
 import { readAccountWorkspace } from "./account-workspace.ts";
 import { readModelLimits, readModelSamples } from "./account-model.ts";
 import {
@@ -31,10 +33,19 @@ import {
   extractOverviewData,
   extractQuotas,
   extractFreeTierOnlyStatuses,
-  fetchAllModels,
 } from "../usage/shared.ts";
-import { TOKEN_PLAN_USAGE_API, readTokenPlanWindows } from "../usage/token-plan.ts";
-import { describePlanUsage, describeDelivery, deliverySuggestion } from "./account-display.ts";
+import {
+  TOKEN_PLAN_SUBSCRIPTION_API,
+  TOKEN_PLAN_USAGE_API,
+  readTokenPlanSubscription,
+  readTokenPlanWindows,
+} from "../usage/token-plan.ts";
+import {
+  describePersonalSubscription,
+  describePlanUsage,
+  describeDelivery,
+  deliverySuggestion,
+} from "./account-display.ts";
 import { fetchLogServiceStatus } from "../log/status.ts";
 import { callTokenPlanApi } from "../token-plan/utils.ts";
 import type { GetSubscriptionSeatDetailsResponse } from "../token-plan/types.ts";
@@ -64,8 +75,8 @@ const ACCOUNT_FIELDS: AccountField[] = [
   {
     id: "account.identity",
     scope: {
-      "en-US": "Which Aliyun account / RAM identity this key belongs to",
-      "zh-CN": "当前 Key 属于哪个阿里云账号 / RAM 身份",
+      "en-US": "Masked account id and main-account relationship from Console loginInfo",
+      "zh-CN": "控制台 loginInfo 返回的脱敏账号 ID 与主账号关系",
     },
   },
   {
@@ -225,13 +236,8 @@ function queryVerdict(
   };
 }
 
-/** The three fields this build cannot read at all, with the exact reason. */
+/** Billing fields this build cannot read at all, with the exact reason. */
 const UNREACHABLE_FIELDS: Record<string, LocalizedText> = {
-  "account.identity": {
-    "en-US":
-      "the CLI does not ship a read-only STS GetCallerIdentity call yet; the account id stays unreported rather than guessed from the key prefix",
-    "zh-CN": "CLI 目前没有只读的 STS GetCallerIdentity 调用；账号身份不做前缀猜测，因此该项无结论",
-  },
   "account.funds": {
     "en-US":
       "balance lives in the billing domain, which has no read-only API wired into this CLI; check the Aliyun billing console",
@@ -344,7 +350,7 @@ async function fieldResult(
   localize: Localize,
   identity: Identity,
   read: () => Promise<Omit<DoctorCheckResult, "id" | "section" | "scope">>,
-  options: { localMeaning?: LocalizedText } = {},
+  options: { localMeaning?: LocalizedText; secrets?: readonly string[] } = {},
 ): Promise<DoctorCheckResult> {
   const base = {
     id: field.id,
@@ -355,7 +361,7 @@ async function fieldResult(
     return { ...base, ...(await read()) };
   } catch (error) {
     const verdict = queryVerdict(error, localize, identity, options);
-    const evidence = [errorText(error)];
+    const evidence = [errorText(error, options.secrets)];
     return {
       ...base,
       status: verdict.status,
@@ -374,14 +380,37 @@ function countValue(value: unknown): number | undefined {
     : undefined;
 }
 
+/** One catalog page only — bare `doctor account` must not page the full model list. */
+const FREE_TIER_CATALOG_QUERY_LIMIT = 20;
+
 /** `account.free_tier` — quota per model, over the catalog this key can see. */
 async function checkFreeTier(
   ctx: ProbeSurface,
   localize: Localize,
   identity: Identity,
   target?: string,
+  secrets: readonly string[] = [],
 ): Promise<Omit<DoctorCheckResult, "id" | "section" | "scope">> {
-  const models = target ? [target] : (await fetchAllModels(ctx.client)).map((model) => model.name);
+  let models: string[];
+  let catalogTotal: number;
+  let sampled: boolean;
+  if (target) {
+    models = [target];
+    catalogTotal = 1;
+    sampled = false;
+  } else {
+    const page = await fetchModelList((api, data) => ctx.client.console(api, data), {
+      pageNo: 1,
+      pageSize: FREE_TIER_CATALOG_QUERY_LIMIT,
+    });
+    models = page.models
+      .map((item) => (typeof item.model === "string" ? item.model.trim() : ""))
+      .filter(Boolean)
+      .slice(0, FREE_TIER_CATALOG_QUERY_LIMIT);
+    catalogTotal =
+      Number.isFinite(page.total) && page.total >= models.length ? page.total : models.length;
+    sampled = catalogTotal > models.length;
+  }
   const result = await ctx.client.console<Record<string, unknown>>(FREE_TIER_API, {
     queryFreeTierQuotaRequest: { models },
   });
@@ -404,6 +433,12 @@ async function checkFreeTier(
   const evidence = [
     localize({ "en-US": "models queried", "zh-CN": "查询模型数" }) +
       ` ${models.length}` +
+      (sampled
+        ? localize({
+            "en-US": ` of ${catalogTotal} (catalog sample)`,
+            "zh-CN": ` / ${catalogTotal}（目录抽样）`,
+          })
+        : "") +
       `, ` +
       localize({ "en-US": "quota rows", "zh-CN": "额度记录" }) +
       ` ${quotas.length}`,
@@ -442,7 +477,7 @@ async function checkFreeTier(
       if (typeof row?.freeTierOnly === "boolean") stops.set(row.model, row.freeTierOnly);
   } catch (error) {
     failure = queryVerdict(error, localize, identity);
-    evidence.push(errorText(error));
+    evidence.push(errorText(error, secrets));
   }
   const details = sample.map((quota) => {
     const expires =
@@ -488,15 +523,17 @@ async function checkFreeTier(
         ? (failure?.reason ?? DoctorReason.Inconclusive)
         : null,
     headline: localize({
-      "en-US": `${active.length} free-tier quota(s) active${exhausted.length > 0 ? `, ${exhausted.length} used up` : ""}${unhealthy.length > exhausted.length ? `, ${unhealthy.length - exhausted.length} expired` : ""}`,
-      "zh-CN": `生效免费额度 ${active.length} 项${exhausted.length > 0 ? `，已用尽 ${exhausted.length} 项` : ""}${unhealthy.length > exhausted.length ? `，已过期 ${unhealthy.length - exhausted.length} 项` : ""}`,
+      "en-US": `${sampled ? "at least " : ""}${active.length} free-tier quota(s) active${exhausted.length > 0 ? `, ${exhausted.length} used up` : ""}${unhealthy.length > exhausted.length ? `, ${unhealthy.length - exhausted.length} expired` : ""}${sampled ? ` (sample ${models.length}/${catalogTotal})` : ""}`,
+      "zh-CN": `${sampled ? "至少 " : ""}生效免费额度 ${active.length} 项${exhausted.length > 0 ? `，已用尽 ${exhausted.length} 项` : ""}${unhealthy.length > exhausted.length ? `，已过期 ${unhealthy.length - exhausted.length} 项` : ""}${sampled ? `（抽样 ${models.length}/${catalogTotal}）` : ""}`,
     }),
     evidence,
     structured: {
       active: active.length,
       exhausted: exhausted.length,
       expired: unhealthy.filter((quota) => expired(quota.quotaValidityPeriod)).length,
-      catalog: models.length,
+      catalog: catalogTotal,
+      catalog_queried: models.length,
+      sampled,
       sample: details,
     },
     subchecks: [
@@ -527,23 +564,47 @@ async function checkPersonalUsage(
   };
 }
 
+/** `account.personal_subscription` — personal Token Plan status / expiry. */
+async function checkPersonalSubscription(
+  ctx: ProbeSurface,
+  localize: Localize,
+  identity: Identity,
+): Promise<Omit<DoctorCheckResult, "id" | "section" | "scope">> {
+  const raw = await ctx.client.console<Record<string, unknown>>(TOKEN_PLAN_SUBSCRIPTION_API, {});
+  return {
+    ...describePersonalSubscription(
+      readTokenPlanSubscription(unwrapResponse(raw as Record<string, unknown>)),
+      localize,
+    ),
+    suggestion: formatCommand(identity, "usage token-plan"),
+  };
+}
+
 /** `account.team_plan` — team seats, on the OpenAPI (AK/SK or OAuth STS) domain. */
 async function checkTeamPlan(
   ctx: ProbeSurface,
   localize: Localize,
   identity: Identity,
+  secrets: readonly string[] = [],
 ): Promise<Omit<DoctorCheckResult, "id" | "section" | "scope">> {
-  const readPage = (action: string, path: string) =>
+  // Released seats often lack cycle surplus fields; doctor only judges active seats.
+  const seatQuery = { PageNo: 1, PageSize: 100, StatusList: ["NORMAL"] };
+  const packageQuery = { PageNo: 1, PageSize: 100 };
+  const pages = await Promise.allSettled([
     callTokenPlanApi<GetSubscriptionSeatDetailsResponse>({
       client: ctx.client,
-      action,
-      path,
+      action: SEAT_DETAIL_ACTION,
+      path: SEAT_DETAIL_PATH,
       method: "GET",
-      queryParams: { PageNo: 1, PageSize: 100 },
-    });
-  const pages = await Promise.allSettled([
-    readPage(SEAT_DETAIL_ACTION, SEAT_DETAIL_PATH),
-    readPage("ListSubscriptionSharedPackages", "/tokenplan/subscription/shared-packages"),
+      queryParams: seatQuery,
+    }),
+    callTokenPlanApi<GetSubscriptionSeatDetailsResponse>({
+      client: ctx.client,
+      action: "ListSubscriptionSharedPackages",
+      path: "/tokenplan/subscription/shared-packages",
+      method: "GET",
+      queryParams: packageQuery,
+    }),
   ]);
   const evidence: string[] = [];
   const structured: Record<string, unknown> = {};
@@ -560,7 +621,7 @@ async function checkTeamPlan(
           "zh-CN": "OpenAPI 签名凭证不可用",
         },
       });
-      const detail = `${label}: ${errorText(page.reason)}`;
+      const detail = `${label}: ${errorText(page.reason, secrets)}`;
       evidence.push(detail);
       return { name, status: verdict.status, reason: verdict.reason, detail };
     }
@@ -909,9 +970,9 @@ async function checkMonitorDelivery(
  * `bl doctor account` — account-side fields, each answered by the cheapest
  * read-only query that exists in this CLI.
  *
- * Three groups stay unreported on purpose (RAM identity, balance, outstanding
- * amount): the CLI has no read-only endpoint for them, so the row says exactly
- * that instead of pretending a probe ran. Unverified contracts are not evidence.
+ * Balance and outstanding amount stay unreported on purpose: the CLI has no
+ * read-only BSS endpoint wired yet, so those rows say exactly that instead of
+ * pretending a probe ran. Account id uses Console loginInfo (not STS).
  */
 export default defineCommand({
   description: {
@@ -941,14 +1002,19 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Without a target workspace only the first page is read. Seat and shared-package details are page-scoped. RAM identity, balance and outstanding amount are not queried.",
+        "Without a target workspace only the first page is read. Seat and shared-package details are page-scoped. Account id comes from Console loginInfo; balance and outstanding amount are not queried.",
       "zh-CN":
-        "未指定目标空间时仅读取空间首页。席位和共享包明细为本页口径。RAM 身份、余额与欠费金额不做查询。",
+        "未指定目标空间时仅读取空间首页。席位和共享包明细为本页口径。账号 ID 来自控制台 loginInfo；余额与欠费金额不做查询。",
     },
     {
       "en-US":
-        "A field that needs a console session reports not_run when none is configured; that is a missing input, not a statement that the account is unhealthy.",
-      "zh-CN": "需要控制台会话的字段在未配置会话时报「未核验」，这是缺少输入，不代表账号不健康。",
+        "Console fields require an already-held session (static token or OAuth cache). Doctor never exchanges or refreshes Console tokens; missing sessions report not_run.",
+      "zh-CN":
+        "控制台字段需要已有会话（静态令牌或 OAuth 缓存）。doctor 不会换取或刷新控制台令牌；缺少会话时报「未核验」。",
+    },
+    {
+      "en-US": "Without --model, free-tier reads a capped catalog sample rather than every model.",
+      "zh-CN": "未指定 --model 时，免费额度只查询目录抽样，不会拉全量模型。",
     },
     {
       "en-US":
@@ -960,98 +1026,123 @@ export default defineCommand({
   async run(ctx) {
     const { identity, settings, localize } = ctx;
     const hasApiKey = ctx.client.hasCredential("apiKey");
-    const canConsole = ctx.client.hasCredential("console");
     const canOpenApi = ctx.client.hasCredential("openapi");
+    // Peek only — never treat "can mint via AK/SK" as an available Console session.
+    const consoleCredential = await ctx.client.peekCachedConsoleCredential();
+    const consoleSurface: ProbeSurface | undefined = consoleCredential
+      ? { ...ctx, client: ctx.client.withReadOnlyConsole(consoleCredential) }
+      : undefined;
+    // Redact peeked Console token; pattern-based redaction still covers Bearer blobs.
+    const secrets = [consoleCredential?.token].filter(
+      (value): value is string => typeof value === "string" && value.length > 0,
+    );
+    const withSecrets = { secrets };
     const model = ctx.flags.model?.trim();
     let workspaceRead: ReturnType<typeof readAccountWorkspace> | undefined;
-    const workspace = () => (workspaceRead ??= readAccountWorkspace(ctx));
+    const workspace = () => (workspaceRead ??= readAccountWorkspace(consoleSurface!));
     let scopedClient: ProbeSurface["client"] | undefined;
     const telemetry = (id: string, read: typeof checkLogDelivery) => {
       const field = fieldOf(id);
-      if (!canConsole)
+      if (!consoleSurface)
         return skippedConsole(field, localize, identity, { openApiConfigured: canOpenApi });
-      return fieldResult(field, localize, identity, async () => {
-        const { region } = ctx.client.consoleTarget;
-        if (!(TELEMETRY_SUPPORTED_REGIONS as readonly string[]).includes(region))
-          return telemetryRegionSkip(field, localize, region);
-        if (!settings.workspaceId) return read(ctx, localize, identity);
-        const { switchAgent } = await workspace();
-        if (switchAgent === undefined)
-          return {
-            status: DoctorStatus.Unknown,
-            reason: DoctorReason.NotRun,
-            headline: localize({
-              "en-US": "Target workspace identity unresolved; no telemetry query sent",
-              "zh-CN": "未确定目标空间查询身份，未发送遥测请求",
-            }),
-            suggestion: formatCommand(identity, "workspace list"),
-          };
-        scopedClient ??= ctx.client.withConsoleSwitchAgent(switchAgent);
-        return read({ ...ctx, client: scopedClient }, localize, identity);
-      });
+      return fieldResult(
+        field,
+        localize,
+        identity,
+        async () => {
+          const { region } = consoleSurface.client.consoleTarget;
+          if (!(TELEMETRY_SUPPORTED_REGIONS as readonly string[]).includes(region))
+            return telemetryRegionSkip(field, localize, region);
+          if (!settings.workspaceId) return read(consoleSurface, localize, identity);
+          const { switchAgent } = await workspace();
+          if (switchAgent === undefined)
+            return {
+              status: DoctorStatus.Unknown,
+              reason: DoctorReason.NotRun,
+              headline: localize({
+                "en-US": "Target workspace identity unresolved; no telemetry query sent",
+                "zh-CN": "未确定目标空间查询身份，未发送遥测请求",
+              }),
+              suggestion: formatCommand(identity, "workspace list"),
+            };
+          scopedClient ??= consoleSurface.client.withConsoleSwitchAgent(switchAgent);
+          return read({ ...consoleSurface, client: scopedClient }, localize, identity);
+        },
+        withSecrets,
+      );
     };
 
     const runners: Record<string, () => Promise<DoctorCheckResult>> = {
-      "account.identity": async () => unreachableCheck(ACCOUNT_FIELDS[0], localize),
-      "account.funds": async () => unreachableCheck(ACCOUNT_FIELDS[2], localize),
-      "account.repayment": async () => unreachableCheck(ACCOUNT_FIELDS[3], localize),
+      "account.identity": async () =>
+        consoleSurface
+          ? fieldResult(
+              fieldOf("account.identity"),
+              localize,
+              identity,
+              () => readAccountIdentity(consoleSurface),
+              withSecrets,
+            )
+          : skippedConsole(fieldOf("account.identity"), localize, identity, {
+              openApiConfigured: canOpenApi,
+            }),
+      "account.funds": async () => unreachableCheck(fieldOf("account.funds"), localize),
+      "account.repayment": async () => unreachableCheck(fieldOf("account.repayment"), localize),
       "account.model_limits": async () =>
-        fieldResult(fieldOf("account.model_limits"), localize, identity, () =>
-          model && (hasApiKey || canOpenApi)
-            ? readModelLimits(ctx, model)
-            : checkModelLimits(ctx, localize, identity, hasApiKey),
+        fieldResult(
+          fieldOf("account.model_limits"),
+          localize,
+          identity,
+          () =>
+            model && (hasApiKey || canOpenApi)
+              ? readModelLimits(ctx, model)
+              : checkModelLimits(ctx, localize, identity, hasApiKey),
+          withSecrets,
         ),
       "account.workspace": async () =>
-        canConsole
+        consoleSurface
           ? fieldResult(
               fieldOf("account.workspace"),
               localize,
               identity,
               async () => (await workspace()).finding,
+              withSecrets,
             )
           : skippedConsole(fieldOf("account.workspace"), localize, identity, {
               openApiConfigured: canOpenApi,
             }),
       "account.free_tier": async () =>
-        canConsole
-          ? fieldResult(fieldOf("account.free_tier"), localize, identity, () =>
-              checkFreeTier(ctx, localize, identity, model),
+        consoleSurface
+          ? fieldResult(
+              fieldOf("account.free_tier"),
+              localize,
+              identity,
+              () => checkFreeTier(consoleSurface, localize, identity, model, secrets),
+              withSecrets,
             )
           : skippedConsole(fieldOf("account.free_tier"), localize, identity, {
               openApiConfigured: canOpenApi,
             }),
       "account.personal_usage": async () =>
-        canConsole
-          ? fieldResult(fieldOf("account.personal_usage"), localize, identity, () =>
-              checkPersonalUsage(ctx, localize, identity),
+        consoleSurface
+          ? fieldResult(
+              fieldOf("account.personal_usage"),
+              localize,
+              identity,
+              () => checkPersonalUsage(consoleSurface, localize, identity),
+              withSecrets,
             )
           : skippedConsole(fieldOf("account.personal_usage"), localize, identity, {
               openApiConfigured: canOpenApi,
             }),
       "account.personal_subscription": async () =>
-        canConsole
-          ? {
-              id: "account.personal_subscription",
-              section: DoctorSection.Account,
-              scope: localize(fieldOf("account.personal_subscription").scope),
-              status: DoctorStatus.Unknown,
-              reason: DoctorReason.NotRun,
-              headline: localize({
-                "en-US": "Personal Token Plan subscription not verified",
-                "zh-CN": "个人 Token Plan 订阅未核验",
-              }),
-              evidence: [
-                localize({
-                  "en-US":
-                    "The personal subscription response contract and permissions have not been verified.",
-                  "zh-CN": "个人订阅接口的返回字段和权限尚未核验。",
-                }),
-              ],
-              suggestion: localize({
-                "en-US": "Check the personal Token Plan subscription in the console.",
-                "zh-CN": "请在控制台核对个人 Token Plan 订阅和到期时间。",
-              }),
-            }
+        consoleSurface
+          ? fieldResult(
+              fieldOf("account.personal_subscription"),
+              localize,
+              identity,
+              () => checkPersonalSubscription(consoleSurface, localize, identity),
+              withSecrets,
+            )
           : skippedConsole(fieldOf("account.personal_subscription"), localize, identity, {
               openApiConfigured: canOpenApi,
             }),
@@ -1061,12 +1152,13 @@ export default defineCommand({
               fieldOf("account.team_plan"),
               localize,
               identity,
-              () => checkTeamPlan(ctx, localize, identity),
+              () => checkTeamPlan(ctx, localize, identity, secrets),
               {
                 localMeaning: {
                   "en-US": "no OpenAPI credential (AK/SK or OAuth STS) was injected for this run",
                   "zh-CN": "本次运行未注入 OpenAPI 凭证（AK/SK 或 OAuth STS）",
                 },
+                ...withSecrets,
               },
             )
           : skippedOpenApi(fieldOf("account.team_plan"), localize, identity),

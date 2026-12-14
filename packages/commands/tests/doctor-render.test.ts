@@ -72,8 +72,8 @@ function sampleReport(): DoctorReport {
       scope: "identity",
       status: DoctorStatus.Pass,
       reason: null,
-      headline: "本地已配置 · 未联网核验",
-      evidence: ["api-key  config · sk-w...4zZM", "console  oauth", "openapi  oauth"],
+      headline: "本地 · api-key(config) · console(oauth) · openapi(oauth)",
+      evidence: ["本地 · api-key(config) · console(oauth) · openapi(oauth)"],
       subchecks: [
         {
           name: "server_side_verify",
@@ -89,13 +89,8 @@ function sampleReport(): DoctorReport {
       scope: "config",
       status: DoctorStatus.Unknown,
       reason: DoctorReason.NoData,
-      headline: "无法读取配置文件",
-      evidence: [
-        "profile  default",
-        "file     ~/.bailian/config.json",
-        "api-key  unset",
-        "base-url default",
-      ],
+      headline: "无法读取配置文件 · ~/.bailian/config.json",
+      evidence: ["profile default · key=unset url=default · ~/.bailian/config.json"],
       suggestion: "用 bl config show 核对配置文件路径与权限",
     },
   ];
@@ -154,10 +149,11 @@ test("layout lists pass and fail checks by section with evidence", () => {
   expect(statusRows(lines).some((line) => line.includes(" version "))).toBe(true);
   expect(statusRows(lines).some((line) => line.includes(" identity "))).toBe(true);
   expect(statusRows(lines).some((line) => line.includes(" path "))).toBe(true);
-  expect(text).toContain("api-key");
-  expect(text).toContain("console");
-  expect(text).toContain("openapi");
-  expect(text).toContain("profile");
+  // Pass rows fold credential facts into the headline; non-pass keeps detail.
+  expect(text).toContain("api-key(config)");
+  expect(text).toContain("console(oauth)");
+  expect(text).toContain("openapi(oauth)");
+  expect(text).toContain("profile default");
   const order = ["Install", "Credentials", "Environment"].map((title) =>
     lines.findIndex((line) => line.includes(title)),
   );
@@ -179,7 +175,7 @@ test("problem checks carry fix details under the same uniform rows", () => {
   const fixRows = lines.filter((line) => line.includes("修复"));
   expect(fixRows.length).toBeGreaterThanOrEqual(2);
   expect(statusRows(lines).some((line) => line.includes(" version "))).toBe(true);
-  expect(lines.some((line) => line.includes("api-key"))).toBe(true);
+  expect(lines.some((line) => line.includes("api-key(config)"))).toBe(true);
 });
 
 test("an unjudged row is labelled as a next step, not as a fix", () => {
@@ -190,7 +186,7 @@ test("an unjudged row is labelled as a next step, not as a fix", () => {
   const following = lines.slice(configIndex + 1, configIndex + 8).join("\n");
   expect(following).toContain("Next:");
   expect(following).not.toContain("Fix:");
-  expect(following).toContain("profile");
+  expect(following).toContain("profile default");
   const isStatusRow = (line: string): boolean => /^ {2}[\u2713\u26a0\u2717?]/.test(line);
   const compatIndex = lines.findIndex((line) => isStatusRow(line) && line.includes(" compat "));
   const block = lines.slice(compatIndex + 1, compatIndex + 5).join("\n");
@@ -198,16 +194,19 @@ test("an unjudged row is labelled as a next step, not as a fix", () => {
   expect(block).not.toContain("Next:");
 });
 
-test("pass evidence is shown in the same list without --verbose", () => {
+test("pass checks keep facts in the headline without indented evidence", () => {
   const lines = render("zh-CN");
   expect(statusRows(lines).some((line) => line.includes(" version "))).toBe(true);
+  const identityRow = statusRows(lines).find((line) => line.includes(" identity "));
+  expect(identityRow).toBeDefined();
+  expect(identityRow).toContain("api-key(config)");
+  expect(identityRow).toContain("console(oauth)");
+  expect(identityRow).toContain("openapi(oauth)");
   const identityIndex = lines.findIndex(
     (line) => /^ {2}[\u2713\u26a0\u2717?]/.test(line) && line.includes(" identity "),
   );
-  const following = lines.slice(identityIndex + 1, identityIndex + 4).join("\n");
-  expect(following).toContain("api-key");
-  expect(following).toContain("console");
-  expect(following).toContain("openapi");
+  const following = lines.slice(identityIndex + 1, identityIndex + 3);
+  expect(following.every((line) => !line.includes("api-key"))).toBe(true);
 });
 
 test("a label column always leaves a space before its value", () => {

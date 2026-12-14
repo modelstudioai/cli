@@ -400,10 +400,11 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
                   consoleSite: controlSettings.consoleSite,
                   consoleSwitchAgent: controlSettings.consoleSwitchAgent,
                 });
-                // Explicit --workspace-id wins. Otherwise take the pre Profile's
-                // workspace — never keep a production Profile workspace as the
-                // default Console/OpenAPI target on the pre-release gateway.
-                if (!globalFlags.workspaceId) {
+                // Only optionalOpenApi (doctor account) adopts the pre Profile
+                // workspace. optionalConsole-only business commands (finetune /
+                // cmodel) keep the model Profile workspace unless --workspace-id
+                // is explicit — production workspace must not be silently swapped.
+                if (res.command.optionalOpenApi && !globalFlags.workspaceId) {
                   settings.workspaceId = controlSettings.workspaceId;
                 }
                 controlSources = selected;

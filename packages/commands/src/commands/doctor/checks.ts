@@ -9,7 +9,6 @@ import {
   formatCommand,
   detectInstalledAgents,
   listSkillDirsOnDisk,
-  maskToken,
   type DoctorCheckResult,
   type DoctorSubcheck,
   type Identity,
@@ -18,10 +17,9 @@ import {
 import type { DoctorLocalContext } from "./local-context.ts";
 import {
   aggregateStatus,
+  buildAgentMcpCheck,
   hostSubcheck,
-  mcpSubchecks,
   scanHost,
-  summarizeStates,
   worstState,
 } from "./hosts.ts";
 
@@ -33,8 +31,8 @@ export type Localize = (text: LocalizedText) => string;
  * layout; mirrors the `engines.node` of the published packages.
  */
 const MIN_NODE_VERSION = "18.17.0";
-/** Hosts listed under the `agent` row before the report collapses to a count. */
-const MAX_AGENT_EVIDENCE_LINES = 6;
+/** Sample host ids named in the compact `agent` evidence line. */
+const MAX_AGENT_SAMPLE_IDS = 3;
 
 function parseSemverParts(version: string): number[] {
   return version
@@ -626,11 +624,6 @@ export function checkVersion(
   };
 }
 
-/** Stable label column for environment / credential evidence lines. */
-function evidenceLabel(label: string, value: string): string {
-  return `${label.padEnd(8)} ${value}`;
-}
-
 /** `compat`: OS/arch and Node runtime vs the distribution floor. */
 export function checkCompat(
   identity: Identity,
@@ -645,22 +638,20 @@ export function checkCompat(
     "zh-CN": "系统、架构与 Node 运行时是否满足安装渠道要求",
   });
   if (!nodeOk) {
+    const headline = `${platform} · Node ${process.versions.node} (< ${MIN_NODE_VERSION})`;
     return {
       id: "compat",
       section: DoctorSection.Install,
       scope,
       status: DoctorStatus.Fail,
       reason: null,
-      headline: `${platform} · Node ${process.versions.node} (< ${MIN_NODE_VERSION})`,
+      headline,
+      // Headline already carries os/node; keep one actionable fact for text/JSON.
       evidence: [
-        evidenceLabel("os", platform),
-        evidenceLabel(
-          "node",
-          localize({
-            "en-US": `${process.versions.node} (< ${MIN_NODE_VERSION} required)`,
-            "zh-CN": `${process.versions.node}（低于要求 ${MIN_NODE_VERSION}）`,
-          }),
-        ),
+        localize({
+          "en-US": `Node ${process.versions.node} is below the required ${MIN_NODE_VERSION}`,
+          "zh-CN": `Node ${process.versions.node} 低于要求 ${MIN_NODE_VERSION}`,
+        }),
       ],
       suggestion: localize({
         "en-US": `Upgrade Node to >=${MIN_NODE_VERSION}.`,
@@ -670,29 +661,28 @@ export function checkCompat(
     };
   }
   const verdict = compatVerdict(binaryArchSubcheck);
+  const headline =
+    verdict.status === DoctorStatus.Fail
+      ? `${platform} · ${binaryArchSubcheck.detail ?? "architecture mismatch"}`
+      : `${platform} · Node ${process.versions.node}`;
   return {
     id: "compat",
     section: DoctorSection.Install,
     scope,
     status: verdict.status,
     reason: verdict.reason,
-    headline:
-      verdict.status === DoctorStatus.Fail
-        ? `${platform} · ${binaryArchSubcheck.detail ?? "architecture mismatch"}`
-        : `${platform} · Node ${process.versions.node}`,
-    evidence: [
-      evidenceLabel("os", platform),
-      evidenceLabel(
-        "node",
-        localize({
-          "en-US": `${process.versions.node} (requires >=${MIN_NODE_VERSION})`,
-          "zh-CN": `${process.versions.node}（要求 >=${MIN_NODE_VERSION}）`,
-        }),
-      ),
-      ...(verdict.status === DoctorStatus.Pass || !binaryArchSubcheck.detail
-        ? []
-        : [evidenceLabel("arch", binaryArchSubcheck.detail)]),
-    ],
+    headline,
+    // Pass/warn text shows headline only; JSON keeps the same compact fact list.
+    evidence:
+      verdict.status === DoctorStatus.Pass
+        ? [headline]
+        : [
+            ...(binaryArchSubcheck.detail ? [binaryArchSubcheck.detail] : []),
+            localize({
+              "en-US": `Node ${process.versions.node} (requires >=${MIN_NODE_VERSION})`,
+              "zh-CN": `Node ${process.versions.node}（要求 >=${MIN_NODE_VERSION}）`,
+            }),
+          ],
     subchecks: [binaryArchSubcheck],
     ...(verdict.status === DoctorStatus.Fail
       ? {
@@ -714,44 +704,36 @@ export function checkConfig(
 ): DoctorCheckResult {
   const keySource = context.provenance.apiKeySource ?? "unset";
   const baseUrlSource = context.provenance.baseUrlSource ?? "default";
+  const shortConfigPath = shortenPath(context.configPath);
   const scope = localize({
     "en-US": "Active profile, config file, and credential/base-URL source overrides",
     "zh-CN": "生效 Profile、配置文件与凭证/Base URL 的来源与覆盖关系",
   });
   const headline = localize({
-    "en-US": `profile ${context.profileName} · key=${keySource} url=${baseUrlSource}`,
-    "zh-CN": `Profile ${context.profileName} · Key=${keySource} URL=${baseUrlSource}`,
+    "en-US": `profile ${context.profileName} · key=${keySource} url=${baseUrlSource} · ${shortConfigPath}`,
+    "zh-CN": `Profile ${context.profileName} · Key=${keySource} URL=${baseUrlSource} · ${shortConfigPath}`,
   });
-  const evidence = [
-    evidenceLabel("profile", context.profileName),
-    evidenceLabel("file", shortenPath(context.configPath)),
-    evidenceLabel("api-key", keySource),
-    evidenceLabel("base-url", baseUrlSource),
-  ];
   if (context.configFileState === "corrupted") {
+    const corruptHeadline = localize({
+      "en-US": `profile ${context.profileName} · config file corrupted · ${shortConfigPath}`,
+      "zh-CN": `Profile ${context.profileName} · 配置文件已损坏 · ${shortConfigPath}`,
+    });
     return {
       id: "config",
       section: DoctorSection.Environment,
       scope,
       status: DoctorStatus.Fail,
       reason: null,
-      headline: localize({
-        "en-US": `profile ${context.profileName} · config file corrupted`,
-        "zh-CN": `Profile ${context.profileName} · 配置文件已损坏`,
-      }),
+      headline: corruptHeadline,
       evidence: [
-        ...evidence,
-        evidenceLabel(
-          "error",
-          localize({
-            "en-US": "JSON parse failed; runtime fell back to defaults",
-            "zh-CN": "JSON 解析失败；运行时已回退到默认配置",
-          }),
-        ),
+        localize({
+          "en-US": "JSON parse failed; runtime fell back to defaults",
+          "zh-CN": "JSON 解析失败；运行时已回退到默认配置",
+        }),
       ],
       suggestion: localize({
-        "en-US": `Fix or recreate ${shortenPath(context.configPath)}, then re-run doctor.`,
-        "zh-CN": `请修复或重建 ${shortenPath(context.configPath)}，再重跑 doctor。`,
+        "en-US": `Fix or recreate ${shortConfigPath}, then re-run doctor.`,
+        "zh-CN": `请修复或重建 ${shortConfigPath}，再重跑 doctor。`,
       }),
     };
   }
@@ -763,7 +745,12 @@ export function checkConfig(
       status: DoctorStatus.Warn,
       reason: null,
       headline,
-      evidence,
+      evidence: [
+        localize({
+          "en-US": `api-key from ${keySource}; base-url from ${baseUrlSource}`,
+          "zh-CN": `api-key 来自 ${keySource}；base-url 来自 ${baseUrlSource}`,
+        }),
+      ],
       suggestion: localize({
         "en-US":
           "API key and base URL resolve from different sources and may not match; verify with config show.",
@@ -778,7 +765,7 @@ export function checkConfig(
     status: DoctorStatus.Pass,
     reason: null,
     headline,
-    evidence,
+    evidence: [headline],
   };
 }
 
@@ -790,24 +777,24 @@ export function checkIdentity(
 ): DoctorCheckResult {
   const { apiKey, console: consoleCred, openapi, aliyunOAuth } = context.auth;
   const configured: string[] = [];
-  const evidence: string[] = [];
+  const parts: string[] = [];
   if (apiKey) {
     configured.push("api-key");
-    evidence.push(evidenceLabel("api-key", `${apiKey.source} · ${maskToken(apiKey.token)}`));
+    parts.push(`api-key(${apiKey.source})`);
   }
   if (consoleCred) {
     configured.push("console");
-    evidence.push(evidenceLabel("console", `${consoleCred.source} · ${consoleCred.region}`));
+    parts.push(`console(${consoleCred.source})`);
   } else if (aliyunOAuth?.console_enabled) {
     configured.push("console");
-    evidence.push(evidenceLabel("console", "oauth"));
+    parts.push("console(oauth)");
   }
   if (openapi) {
     configured.push("openapi");
-    evidence.push(evidenceLabel("openapi", openapi.source));
+    parts.push(`openapi(${openapi.source})`);
   } else if (aliyunOAuth?.openapi_enabled) {
     configured.push("openapi");
-    evidence.push(evidenceLabel("openapi", "oauth"));
+    parts.push("openapi(oauth)");
   }
 
   const serverVerify = {
@@ -825,14 +812,15 @@ export function checkIdentity(
   });
 
   if (configured.length === 0) {
+    const empty = localize({ "en-US": "no credentials configured", "zh-CN": "未配置任何凭证" });
     return {
       id: "identity",
       section: DoctorSection.Credentials,
       scope,
       status: DoctorStatus.Warn,
       reason: null,
-      headline: localize({ "en-US": "no credentials configured", "zh-CN": "未配置任何凭证" }),
-      evidence: [localize({ "en-US": "no credentials configured", "zh-CN": "未配置任何凭证" })],
+      headline: empty,
+      evidence: [empty],
       suggestion: localize({
         "en-US": `Configure credentials with ${formatCommand(identity, "auth login")} to enable platform-side checks.`,
         "zh-CN": `运行 ${formatCommand(identity, "auth login")} 配置凭证，才能进行平台侧检查。`,
@@ -840,17 +828,18 @@ export function checkIdentity(
       subchecks: [serverVerify],
     };
   }
+  const headline = localize({
+    "en-US": `local · ${parts.join(" · ")}`,
+    "zh-CN": `本地 · ${parts.join(" · ")}`,
+  });
   return {
     id: "identity",
     section: DoctorSection.Credentials,
     scope,
     status: DoctorStatus.Pass,
     reason: null,
-    headline: localize({
-      "en-US": "configured locally · not verified online",
-      "zh-CN": "本地已配置 · 未联网核验",
-    }),
-    evidence,
+    headline,
+    evidence: [headline],
     structured: { configured },
     suggestion: localize({
       "en-US": `To confirm the credentials actually work, run ${formatCommand(identity, "doctor auth")}.`,
@@ -861,10 +850,9 @@ export function checkIdentity(
 }
 
 /**
- * `agent` (bare doctor): a *conservative* local-only summary. Legality of each
- * host's skill symlink (legal link / broken link / missing SKILL.md) and MCP
- * connectivity require per-host inspection and a network probe, so they stay
- * `not_run` here and are delegated to `doctor agent --host <host>`.
+ * `agent` (bare doctor): skill-link summary only. MCP registrations are a
+ * separate top-level row (`agent.mcp`) so repair text never mixes skill init
+ * with mcp connect.
  */
 export function checkAgent(identity: Identity, localize: Localize): DoctorCheckResult {
   const canonical = listSkillDirsOnDisk().filter((name) => name.startsWith("bailian"));
@@ -875,13 +863,8 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
 
   const linkCount = scans.reduce((total, scan) => total + scan.entries.length, 0);
   const scope = localize({
-    "en-US":
-      "Per-host skill links, host config readability; MCP registration and connectivity are separate",
-    "zh-CN": "逐宿主技能软链与宿主目录可读性；MCP 注册与连通是另外的判定",
-  });
-  const headline = localize({
-    "en-US": `${canonical.length} skill(s) installed · ${scans.length} host(s), ${linkCount} link(s)`,
-    "zh-CN": `已安装 ${canonical.length} 个技能 · ${scans.length} 个宿主，${linkCount} 个软链`,
+    "en-US": "Per-host skill links and host config readability",
+    "zh-CN": "逐宿主技能软链与宿主目录可读性",
   });
   const incomplete = scans.filter(
     (scan) =>
@@ -889,25 +872,41 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
   );
   const status = aggregateStatus(scans);
 
-  // 59 hosts would drown the report: list the ones that need attention first.
+  // Bare doctor only names a few problem hosts; full per-host detail is doctor agent.
   const attention = scans.filter(
     (scan) => scan.dirState !== "absent" && worstState(scan) !== DoctorStatus.Pass,
   );
-  const listed = attention.length > 0 ? attention : scans;
-  const evidence = [
-    headline,
-    ...listed
-      .slice(0, MAX_AGENT_EVIDENCE_LINES)
-      .map((scan) => `${scan.target.id} ${summarizeStates(scan, localize)}`),
-  ];
-  if (listed.length > MAX_AGENT_EVIDENCE_LINES) {
-    evidence.push(
-      localize({
-        "en-US": `+${listed.length - MAX_AGENT_EVIDENCE_LINES} more host(s); run doctor agent for the full list`,
-        "zh-CN": `另有 ${listed.length - MAX_AGENT_EVIDENCE_LINES} 个宿主，完整列表见 doctor agent`,
-      }),
-    );
-  }
+  const sampleIds = attention
+    .slice(0, MAX_AGENT_SAMPLE_IDS)
+    .map((scan) => scan.target.id)
+    .join(", ");
+  const inventory = localize({
+    "en-US": `${canonical.length} skill(s) · ${scans.length} host(s) · ${linkCount} link(s)`,
+    "zh-CN": `${canonical.length} 个技能 · ${scans.length} 个宿主 · ${linkCount} 个软链`,
+  });
+  const headline =
+    attention.length > 0
+      ? localize({
+          "en-US": `${inventory} · ${attention.length} host(s) need attention`,
+          "zh-CN": `${inventory} · ${attention.length} 个宿主需处理`,
+        })
+      : localize({
+          "en-US": `${canonical.length} skill(s) installed · ${scans.length} host(s), ${linkCount} link(s)`,
+          "zh-CN": `已安装 ${canonical.length} 个技能 · ${scans.length} 个宿主，${linkCount} 个软链`,
+        });
+  const evidence =
+    attention.length === 0
+      ? [headline]
+      : [
+          localize({
+            "en-US": sampleIds
+              ? `${attention.length} host(s) need attention (${sampleIds}${attention.length > MAX_AGENT_SAMPLE_IDS ? ", …" : ""}); run doctor agent for the full list`
+              : `${attention.length} host(s) need attention; run doctor agent for the full list`,
+            "zh-CN": sampleIds
+              ? `${attention.length} 个宿主需处理（${sampleIds}${attention.length > MAX_AGENT_SAMPLE_IDS ? "…" : ""}）；完整列表见 doctor agent`
+              : `${attention.length} 个宿主需处理；完整列表见 doctor agent`,
+          }),
+        ];
 
   const check: DoctorCheckResult = {
     id: "agent",
@@ -917,8 +916,14 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
     reason: null,
     headline,
     evidence,
-    subchecks: [...scans.map((scan) => hostSubcheck(scan, localize)), ...mcpSubchecks(localize)],
-    structured: { canonical_skills: canonical.length, hosts: scans.length, links: linkCount },
+    subchecks: scans.map((scan) => hostSubcheck(scan, localize)),
+    structured: {
+      canonical_skills: canonical.length,
+      hosts: scans.length,
+      links: linkCount,
+      attention_hosts: attention.length,
+      broken_hosts: broken.length,
+    },
   };
   if (status !== DoctorStatus.Pass) {
     check.suggestion = localize(
@@ -939,6 +944,11 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
     );
   }
   return check;
+}
+
+/** Bare-doctor / doctor-agent shared MCP registration row. */
+export function checkAgentMcp(identity: Identity, localize: Localize): DoctorCheckResult {
+  return buildAgentMcpCheck(identity, localize);
 }
 
 // Re-export helpers used by subcommands so they share the same primitives.

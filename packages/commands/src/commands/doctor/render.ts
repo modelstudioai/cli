@@ -319,10 +319,13 @@ function suggestionRows(
 function detailRows(check: DoctorCheckResult, options: RenderOptions, budget: number): string[] {
   const indent = " ".repeat(DETAIL_INDENT);
   const rows: string[] = [];
-  const headline = check.headline ?? "";
-  for (const fact of check.evidence ?? []) {
-    if (fact === headline) continue;
-    for (const line of wrapText(displayText(fact), budget)) rows.push(`${indent}${line}`);
+  // Pass rows keep the headline as the only body line; evidence stays in JSON.
+  if (check.status !== DoctorStatus.Pass) {
+    const headline = check.headline ?? "";
+    for (const fact of check.evidence ?? []) {
+      if (fact === headline) continue;
+      for (const line of wrapText(displayText(fact), budget)) rows.push(`${indent}${line}`);
+    }
   }
   rows.push(...suggestionRows(check, options, budget));
   return rows;
@@ -491,10 +494,8 @@ export function renderDoctorText(report: DoctorReport, options: RenderOptions): 
   return rows.join("\n");
 }
 
-/** Exit code is health, not completion: only a top-level `fail` returns 1. */
-export function reportExitCode(report: DoctorReport): number {
-  return report.summary.fail > 0 ? 1 : 0;
-}
+/** @deprecated Prefer {@link doctorReportExitCode} from bailian-cli-core. */
+export { doctorReportExitCode as reportExitCode } from "bailian-cli-core";
 
 /** Suggest a follow-up doctor command without hardcoding a bin name. */
 export function doctorHint(identity: Identity, sub: string): string {

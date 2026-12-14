@@ -51,5 +51,13 @@ export interface OpenApiCredentialProvider {
   getConsoleCredential(
     target: Omit<ConsoleCredential, "token" | "source">,
   ): Promise<ConsoleCredential | undefined>;
+  /**
+   * Cache-only Console token read. Must never call getCredential / refresh /
+   * STS / save — used by doctor-style peeks even when the provider is the
+   * bound OpenAPI wrapper that otherwise resolves identity first.
+   */
+  peekConsoleCredential(
+    target: Omit<ConsoleCredential, "token" | "source">,
+  ): Promise<ConsoleCredential | undefined>;
   saveConsoleCredential(credential: ConsoleCredential): Promise<void>;
 }

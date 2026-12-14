@@ -58,6 +58,11 @@ export interface ClientDeps {
   /** Optional host-provided recovery text; core does not construct CLI instructions. */
   consoleRecoveryHint?: string;
   openApiCred?: OpenApiCredential;
+  /**
+   * When true, ConsoleSession never exchanges or persists a token (doctor-style
+   * read-only probes). Missing/expired sessions surface as auth failures instead.
+   */
+  consoleReadOnly?: boolean;
 }
 
 /** Like {@link RequestOpts} but with a `path` (credential baseUrl prepended) or an absolute URL. */
@@ -153,9 +158,10 @@ export class Client {
 
   /**
    * Read a Console credential without exchanging or persisting. Prefers the
-   * injected static token; otherwise peeks the OAuth session `consoleTokens`
-   * cache via {@link OpenApiCredentialProvider.getConsoleCredential}. Never
-   * calls refresh / STS / save — for doctor-style read-only probes.
+   * injected static token; otherwise peeks via
+   * {@link OpenApiCredentialProvider.peekConsoleCredential} (never
+   * getCredential / refresh / STS / save) — safe even when the provider is the
+   * bound OpenAPI wrapper used by `auth: "openapi"` commands.
    */
   async peekCachedConsoleCredential(): Promise<ConsoleCredential | undefined> {
     if (this.deps.consoleCred) return this.deps.consoleCred;
@@ -164,7 +170,7 @@ export class Client {
     try {
       const unresolved = resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
       const target = provider.resolveConsoleTarget(unresolved, "console");
-      return await provider.getConsoleCredential(target);
+      return await provider.peekConsoleCredential(target);
     } catch {
       return undefined;
     }
@@ -437,6 +443,20 @@ export class Client {
     });
     client.consoleSession = this.consoleSession.withSwitchAgent(switchAgent);
     return client;
+  }
+
+  /**
+   * Bind an already-held Console credential for probes that must never mint,
+   * refresh, or persist a session (e.g. `doctor account`).
+   */
+  withReadOnlyConsole(credential: ConsoleCredential): Client {
+    return new Client({
+      ...this.deps,
+      requestSignals: this.requestSignals,
+      consoleCred: credential,
+      resolveConsoleOpenApiCredential: undefined,
+      consoleReadOnly: true,
+    });
   }
 
   console<T>(api: string, data: Record<string, unknown>): Promise<T> {

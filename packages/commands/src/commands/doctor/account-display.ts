@@ -1,7 +1,7 @@
 import { DoctorReason, DoctorStatus, type DoctorCheckResult } from "bailian-cli-core";
 import type { TelemetryServiceStatus } from "../shared/telemetry.ts";
 import { formatDateTime } from "../usage/shared.ts";
-import type { TokenPlanWindow } from "../usage/token-plan.ts";
+import type { TokenPlanSubscription, TokenPlanWindow } from "../usage/token-plan.ts";
 import type { Localize } from "./checks.ts";
 
 type Observation = Pick<
@@ -17,6 +17,133 @@ function windowLabel(window: TokenPlanWindow, localize: Localize): string {
     "en-US": `${window.count}-${window.unit.toLowerCase()} quota`,
     "zh-CN": `${window.count} ${units[window.unit]}额度`,
   });
+}
+
+/** Describe personal Token Plan subscription from the verified Console payload. */
+export function describePersonalSubscription(
+  subscription: TokenPlanSubscription | undefined,
+  localize: Localize,
+  nowMs = Date.now(),
+): Observation {
+  if (!subscription) {
+    return {
+      status: DoctorStatus.Unknown,
+      reason: DoctorReason.NoData,
+      headline: localize({
+        "en-US": "No personal Token Plan subscription payload returned",
+        "zh-CN": "未返回个人 Token Plan 订阅数据",
+      }),
+      evidence: [],
+      structured: {},
+    };
+  }
+  const status = subscription.status;
+  const endTime = subscription.endTime;
+  const remainingDays = subscription.remainingDays;
+  const expiredByTime = endTime !== undefined && endTime <= nowMs;
+  const expiredByDays = remainingDays !== undefined && remainingDays <= 0;
+  const expired = expiredByTime || expiredByDays;
+  const knownValid = status === "VALID";
+  const evidence = [
+    ...(status ? [localize({ "en-US": `status ${status}`, "zh-CN": `状态 ${status}` })] : []),
+    ...(subscription.specCode
+      ? [
+          localize({
+            "en-US": `spec ${subscription.specCode}`,
+            "zh-CN": `规格 ${subscription.specCode}`,
+          }),
+        ]
+      : []),
+    ...(subscription.instanceCode
+      ? [
+          localize({
+            "en-US": `instance ${subscription.instanceCode}`,
+            "zh-CN": `实例 ${subscription.instanceCode}`,
+          }),
+        ]
+      : []),
+    ...(endTime !== undefined
+      ? [
+          localize({
+            "en-US": `ends ${formatDateTime(endTime)}`,
+            "zh-CN": `到期 ${formatDateTime(endTime)}`,
+          }),
+        ]
+      : []),
+    ...(remainingDays !== undefined
+      ? [
+          localize({
+            "en-US": `remainingDays ${remainingDays}`,
+            "zh-CN": `剩余天数 ${remainingDays}`,
+          }),
+        ]
+      : []),
+    ...(subscription.autoRenewFlag !== undefined
+      ? [
+          localize({
+            "en-US": subscription.autoRenewFlag ? "auto-renew on" : "auto-renew off",
+            "zh-CN": subscription.autoRenewFlag ? "自动续费已开" : "自动续费已关",
+          }),
+        ]
+      : []),
+  ];
+  const structured = {
+    ...(status ? { status } : {}),
+    ...(subscription.specCode ? { spec_code: subscription.specCode } : {}),
+    ...(subscription.instanceCode ? { instance_code: subscription.instanceCode } : {}),
+    ...(subscription.startTime !== undefined ? { start_time: subscription.startTime } : {}),
+    ...(endTime !== undefined ? { end_time: endTime } : {}),
+    ...(remainingDays !== undefined ? { remaining_days: remainingDays } : {}),
+    ...(subscription.autoRenewFlag !== undefined ? { auto_renew: subscription.autoRenewFlag } : {}),
+  };
+  if (!status && endTime === undefined && remainingDays === undefined) {
+    return {
+      status: DoctorStatus.Unknown,
+      reason: DoctorReason.NoData,
+      headline: localize({
+        "en-US": "Personal subscription fields were empty",
+        "zh-CN": "个人订阅字段为空",
+      }),
+      evidence,
+      structured,
+    };
+  }
+  if (!knownValid) {
+    return {
+      status: DoctorStatus.Unknown,
+      reason: DoctorReason.Inconclusive,
+      headline: localize({
+        "en-US": status
+          ? `Personal subscription status ${status} is not a verified enum`
+          : "Personal subscription status missing",
+        "zh-CN": status ? `个人订阅状态 ${status} 不在已核验枚举内` : "个人订阅状态缺失",
+      }),
+      evidence,
+      structured,
+    };
+  }
+  if (expired) {
+    return {
+      status: DoctorStatus.Warn,
+      reason: null,
+      headline: localize({
+        "en-US": `Personal Token Plan ${subscription.specCode ?? "subscription"} expired`,
+        "zh-CN": `个人 Token Plan ${subscription.specCode ?? "订阅"}已到期`,
+      }),
+      evidence,
+      structured,
+    };
+  }
+  return {
+    status: DoctorStatus.Pass,
+    reason: null,
+    headline: localize({
+      "en-US": `Personal Token Plan ${subscription.specCode ?? "subscription"} VALID${remainingDays !== undefined ? ` · ${remainingDays} day(s) left` : ""}`,
+      "zh-CN": `个人 Token Plan ${subscription.specCode ?? "订阅"} VALID${remainingDays !== undefined ? ` · 剩余 ${remainingDays} 天` : ""}`,
+    }),
+    evidence,
+    structured,
+  };
 }
 
 export function describePlanUsage(windows: TokenPlanWindow[], localize: Localize): Observation {

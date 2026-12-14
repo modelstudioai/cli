@@ -25,6 +25,8 @@ interface ConsoleSessionOptions {
   openApiProvider?: OpenApiCredentialProvider;
   consoleRecoveryHint?: string;
   requestSignals?: RequestSignals;
+  /** Doctor-style probes: never call GenerateCLIAccessToken or persist. */
+  consoleReadOnly?: boolean;
 }
 
 interface ConsoleTokenExchange {
@@ -198,6 +200,8 @@ export class ConsoleSession {
   private async exchangeConsoleToken(
     previous?: ConsoleCredential,
   ): Promise<ConsoleTokenExchange | null> {
+    // Read-only doctor clients must not fall through to config AK/SK minting.
+    if (this.deps.consoleReadOnly) return null;
     if (previous?.method === "aliyun-oauth")
       this.deps.openApiProvider?.resolveConsoleTarget(previous);
     const credential = await this.deps.resolveConsoleOpenApiCredential?.();

@@ -49,8 +49,79 @@ test("dry run with configured credentials keeps 12 rows without network calls", 
   const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("unexpected query"));
   const rows = await report(["--dry-run", "--model", "fixture"], { access_token: "fixture" });
   expect(Object.values(rows)).toHaveLength(12);
+  expect(rows.identity.reason).toBe("not_run");
   expect(Object.values(rows).every((check) => check.reason === "not_run")).toBe(true);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("loginInfo fills account.identity with masked uid and main-account relation", async () => {
+  const fetch = vi.spyOn(httpTransport, "fetch").mockImplementation(async (url) => {
+    const api = requestUrl(url).searchParams.get("api") ?? "";
+    if (api.includes("loginInfo")) {
+      return Response.json({
+        spaceInited: true,
+        loginStatus: "ALIYUN_LOGINED",
+        aliyun: {
+          uid: "1692010951092723",
+          parentUid: "1692010951092723",
+          sessionInfo: JSON.stringify({ accountFrozen: "0", userType: "ACCOUNT" }),
+        },
+      });
+    }
+    // Other console fields are out of scope for this case.
+    return Response.json({}, { status: 403 });
+  });
+  const rows = await report([], { access_token: "fixture-console", language: "en-US" });
+  expect(rows.identity).toMatchObject({
+    status: "pass",
+    reason: null,
+    structured: {
+      uid: "1692010951092723",
+      parent_uid: "1692010951092723",
+      is_main_account: true,
+      user_type: "ACCOUNT",
+      account_frozen: false,
+      login_status: "ALIYUN_LOGINED",
+    },
+  });
+  expect(rows.identity.headline).toContain("1692...2723");
+  expect(rows.identity.headline).toMatch(/main account/);
+  expect(JSON.stringify(rows.identity)).not.toMatch(/sessionCreateTimeStamp|kuv_/);
+  expect(
+    fetch.mock.calls.some((call) =>
+      requestUrl(call[0]).searchParams.get("api")?.includes("loginInfo"),
+    ),
+  ).toBe(true);
+});
+
+test("loginInfo sub-account names the parent uid without leaking sessionInfo", async () => {
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (url) => {
+    const api = requestUrl(url).searchParams.get("api") ?? "";
+    if (api.includes("loginInfo")) {
+      return Response.json({
+        loginStatus: "ALIYUN_LOGINED",
+        aliyun: {
+          uid: "2217656298530123",
+          parentUid: "1692010951092723",
+          sessionInfo: JSON.stringify({
+            accountFrozen: "0",
+            userType: "SUB",
+            id: "secret-session-blob-must-not-appear",
+          }),
+        },
+      });
+    }
+    return Response.json({}, { status: 403 });
+  });
+  const rows = await report([], { access_token: "fixture-console", language: "zh-CN" });
+  expect(rows.identity.status).toBe("pass");
+  expect(rows.identity.structured).toMatchObject({
+    is_main_account: false,
+    uid: "2217656298530123",
+    parent_uid: "1692010951092723",
+  });
+  expect(rows.identity.headline).toContain("子账号");
+  expect(JSON.stringify(rows.identity)).not.toContain("secret-session-blob-must-not-appear");
 });
 
 test("signed timestamp rejection survives both per-field and team-page aggregation", async () => {
@@ -88,11 +159,13 @@ test("explicit model key reaches the model domain; it grants no signing or conso
 
 test("standalone AK/SK signs both team reads; a denied shared package does not hide seat evidence", async () => {
   const actions: string[] = [];
-  vi.spyOn(httpTransport, "fetch").mockImplementation(async (_url, init) => {
+  const seatUrls: string[] = [];
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
     const headers = new Headers(init?.headers);
     expect(headers.get("authorization")).toContain("ACS3");
     const action = headers.get("x-acs-action")!;
     actions.push(action);
+    if (action === "GetSubscriptionSeatDetails") seatUrls.push(requestUrl(input).href);
     if (action === "ListSubscriptionSharedPackages")
       return Response.json(
         { Success: false, Code: "Forbidden", Message: "fixture denied" },
@@ -116,6 +189,8 @@ test("standalone AK/SK signs both team reads; a denied shared package does not h
         Total: 4,
         Items: [
           {
+            Status: "NORMAL",
+            AssignedStatus: "ASSIGNED",
             AccountId: "private-account",
             EndTime: 1800000000000,
             EquityList: [{ EquityType: "CREDITS", CycleSurplusValue: 0, CycleTotalValue: 50 }],
@@ -137,6 +212,7 @@ test("standalone AK/SK signs both team reads; a denied shared package does not h
     "ListModelLimits",
     "ListSubscriptionSharedPackages",
   ]);
+  expect(seatUrls.some((url) => url.includes("StatusList.1=NORMAL"))).toBe(true);
   expect(rows.team_plan).toMatchObject({
     status: "unknown",
     reason: "no_permission",
@@ -153,6 +229,61 @@ test("standalone AK/SK signs both team reads; a denied shared package does not h
   expect(rows.model_limits.structured?.limits).toEqual([
     expect.objectContaining({ scope: "workspace", requests: 7, request_period_seconds: 60 }),
   ]);
+});
+
+test("team seat probe requests NORMAL only so RELEASE rows do not force inconclusive", async () => {
+  const seatUrls: string[] = [];
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+    const action = new Headers(init?.headers).get("x-acs-action");
+    if (action === "GetSubscriptionSeatDetails") {
+      seatUrls.push(requestUrl(input).href);
+      return Response.json({
+        Success: true,
+        Data: {
+          Total: 8,
+          Items: [
+            {
+              Status: "NORMAL",
+              AssignedStatus: "ASSIGNED",
+              EndTime: 1799892000000,
+              EquityList: [
+                {
+                  EquityType: "CREDITS",
+                  CycleSurplusValue: 249775.518392,
+                  CycleTotalValue: 250000,
+                },
+              ],
+            },
+          ],
+        },
+      });
+    }
+    if (action === "ListSubscriptionSharedPackages")
+      return Response.json({ Success: true, Data: { Total: 0, Items: [] } });
+    throw new Error(`unexpected action: ${action}`);
+  });
+  const rows = await report(
+    [],
+    {},
+    {
+      ALIBABA_CLOUD_ACCESS_KEY_ID: "fixture-id",
+      ALIBABA_CLOUD_ACCESS_KEY_SECRET: "fixture-secret",
+    },
+  );
+  expect(seatUrls[0]).toContain("StatusList.1=NORMAL");
+  expect(rows.team_plan).toMatchObject({
+    status: "pass",
+    reason: null,
+    structured: {
+      seats: {
+        total: 8,
+        page_rows: 1,
+        rows: [{ equities: [{ type: "CREDITS", remaining: 249775.518392, total: 250000 }] }],
+      },
+      shared_packages: { total: 0, page_rows: 0 },
+    },
+  });
+  expect(rows.team_plan.headline).toMatch(/2\/2|已核验 2\/2/);
 });
 
 test("shared package remains readable when the seat query fails, without pooling distinct equities", async () => {
@@ -209,6 +340,27 @@ test.each(["visible", "partial", "absent", "ambiguous"] as const)(
       const api = requestUrl(url).searchParams.get("api")!;
       if (typeof init?.body !== "string") throw new Error("Expected Console gateway form data");
       const { Data: data } = JSON.parse(new URLSearchParams(init.body).get("params")!);
+      if (api.includes("loginInfo")) {
+        return Response.json({
+          loginStatus: "ALIYUN_LOGINED",
+          aliyun: {
+            uid: "1692010951092723",
+            parentUid: "1692010951092723",
+            sessionInfo: JSON.stringify({ accountFrozen: "0", userType: "ACCOUNT" }),
+          },
+        });
+      }
+      if (api.includes("/tokenplan/personal/api/v2/subscription")) {
+        return Response.json({
+          instanceCode: "sfm_tokenplansolo_public_cn-fixture",
+          specCode: "pro",
+          remainingDays: 349,
+          startTime: 1785219265000,
+          endTime: 1827417600000,
+          autoRenewFlag: false,
+          status: "VALID",
+        });
+      }
       if (api.includes("listMyWorkSpaces")) {
         pages++;
         const page = data.reqDTO.pageNo;
@@ -289,7 +441,16 @@ test.each(["visible", "partial", "absent", "ambiguous"] as const)(
       for (const row of [rows.recent_usage, rows.log_delivery, rows.monitor_delivery])
         expect(row.reason).toBe("not_run");
     }
-    expect(rows.personal_subscription.reason).toBe("not_run");
+    expect(rows.personal_subscription).toMatchObject({
+      status: "pass",
+      reason: null,
+      structured: {
+        status: "VALID",
+        spec_code: "pro",
+        remaining_days: 349,
+        auto_renew: false,
+      },
+    });
     expect(rows.personal_usage.structured).toMatchObject({ windows: { per1MonthResetTime: now } });
     expect(rows.free_tier.structured).toMatchObject({
       sample: [
@@ -303,3 +464,99 @@ test.each(["visible", "partial", "absent", "ambiguous"] as const)(
     });
   },
 );
+
+test("OAuth console_enabled without a cached session does not mint Console tokens", async () => {
+  const fetch = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+    const url = requestUrl(input);
+    if (url.pathname.includes("generateAccessToken")) {
+      throw new Error("doctor account must not mint console tokens");
+    }
+    return Response.json({ Success: true, Data: { Total: 0, Items: [] } });
+  });
+  const rows = await report([], {
+    language: "en-US",
+    aliyun_oauth: {
+      client_id: "4001958595402383681",
+      scope: "openid /internal/bailian/cli",
+      oauth_base_url: "https://oauth.aliyun.com",
+      authorization_url: "https://signin.aliyun.com/oauth2/v1/auth",
+      modelstudio_host: "modelstudio.cn-beijing.aliyuncs.com",
+      console_gateway: "https://bailian.console.aliyun.com",
+      console_region: "cn-beijing",
+      console_site: "domestic",
+      session_ref: "6f1c9a2e-4b7d-4e1a-9c3f-2a5d8e7b1c40",
+      console_enabled: true,
+      openapi_enabled: true,
+      access_token_expires_at: Date.now() + 60_000,
+    },
+  });
+  expect(rows.identity).toMatchObject({
+    status: "unknown",
+    reason: "not_run",
+  });
+  expect(rows.identity.headline).toMatch(/console|会话|未换取|未配置/i);
+  expect(
+    fetch.mock.calls.every((call) => !requestUrl(call[0]).pathname.includes("generateAccessToken")),
+  ).toBe(true);
+});
+
+test("without --model, free_tier queries only the first catalog page", async () => {
+  const queried: string[][] = [];
+  let modelListPages = 0;
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (url, init) => {
+    const api = requestUrl(url).searchParams.get("api") ?? "";
+    if (api.includes("listFoundationModels")) {
+      modelListPages += 1;
+      const models = Array.from({ length: 25 }, (_, index) => ({
+        model: `fixture-model-${index + 1}`,
+      }));
+      return Response.json({
+        data: { DataV2: { data: { data: { total: 80, list: models } } } },
+      });
+    }
+    if (api.endsWith("queryFreeTierQuota")) {
+      if (typeof init?.body !== "string") throw new Error("Expected Console gateway form data");
+      const { Data: data } = JSON.parse(new URLSearchParams(init.body).get("params")!);
+      const models = data.queryFreeTierQuotaRequest.models as string[];
+      queried.push(models);
+      return Response.json({
+        data: {
+          data: {
+            freeTierQuotas: models.slice(0, 1).map((model) => ({
+              model,
+              quotaStatus: "VALID",
+              quotaInitTotal: 10,
+              quotaTotal: 4,
+              quotaValidityPeriod: Date.now() + 60_000,
+            })),
+          },
+        },
+      });
+    }
+    if (api.endsWith("queryFreeTierOnlyStatus")) {
+      return Response.json({
+        data: {
+          data: { freeTierOnlyStatuses: [{ model: "fixture-model-1", freeTierOnly: true }] },
+        },
+      });
+    }
+    if (api.includes("loginInfo")) {
+      return Response.json({
+        loginStatus: "ALIYUN_LOGINED",
+        aliyun: { uid: "1692010951092723", parentUid: "1692010951092723" },
+      });
+    }
+    return Response.json({}, { status: 403 });
+  });
+  const rows = await report([], { access_token: "fixture-console", language: "en-US" });
+  expect(modelListPages).toBe(1);
+  expect(queried).toHaveLength(1);
+  expect(queried[0]).toHaveLength(20);
+  expect(queried[0]?.[0]).toBe("fixture-model-1");
+  expect(rows.free_tier.structured).toMatchObject({
+    catalog: 80,
+    catalog_queried: 20,
+    sampled: true,
+  });
+  expect(rows.free_tier.headline).toMatch(/sample|抽样|at least|至少/i);
+});

@@ -9,6 +9,7 @@ import { buildDoctorLocalContext } from "./local-context.ts";
 import { doctorRuntimeSources } from "./runtime-sources.ts";
 import {
   checkAgent,
+  checkAgentMcp,
   checkCompat,
   checkConfig,
   checkIdentity,
@@ -35,9 +36,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Offline by design: reports local state only. It does not verify credentials, network reachability, or MCP connectivity; those run only via an explicit subcommand.",
+        "Offline by design: reports local state only. Managed MCP registrations are read from disk; credential validity, network reachability, and MCP connectivity are not probed here.",
       "zh-CN":
-        "默认离线：仅报告本机状态，不核验凭证有效性、网络连通或 MCP 连接；这些只在显式子命令中运行。",
+        "默认离线：仅报告本机状态。托管 MCP 注册会只读核对；凭证有效性、网络可达与 MCP 连通不在此探测。",
     },
   ],
   async run(ctx) {
@@ -50,6 +51,7 @@ export default defineCommand({
       checkConfig(identity, context, localize),
       checkIdentity(identity, context, localize),
       checkAgent(identity, localize),
+      checkAgentMcp(identity, localize),
     ];
 
     const report = buildDoctorReport({

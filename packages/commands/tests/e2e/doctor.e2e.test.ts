@@ -18,6 +18,13 @@ interface DoctorJson {
     reason?: string | null;
     section?: string;
     headline?: string;
+    suggestion?: string;
+    subchecks?: {
+      name: string;
+      status?: string;
+      reason?: string | null;
+      detail?: string;
+    }[];
   }[];
 }
 
@@ -113,7 +120,7 @@ function writeOauthConsoleCache(configDir: string, token: string): void {
   chmodSync(sessionPath, 0o600);
 }
 
-const OFFLINE_IDS = ["path", "version", "compat", "config", "identity", "agent"];
+const OFFLINE_IDS = ["path", "version", "compat", "config", "identity", "agent", "agent.mcp"];
 
 /**
  * Online doctor entries must be proven without a credential here: leaving the
@@ -200,7 +207,8 @@ describe("e2e: doctor", () => {
     expect(statusRows.length).toBeGreaterThanOrEqual(OFFLINE_IDS.length);
     for (const id of OFFLINE_IDS) expect(result.stdout).toContain(id);
     expect(result.stdout).toMatch(/通过|ok/);
-    expect(result.stdout).toMatch(/mcp_registered|mcp_connectivity/);
+    expect(result.stdout).toContain("agent.mcp");
+    expect(result.stdout).toMatch(/mcp_connectivity|mcp tools/);
     expect(result.stdout).toMatch(/server_side_verify/);
     // The deep per-host check is no longer delegated away: the bare report owns it.
     expect(result.stdout).not.toMatch(/per_host_deep_check/);
@@ -234,7 +242,7 @@ describe("e2e: doctor", () => {
     expectVerdictReasonConsistency(report);
   });
 
-  test("裸 doctor 的 agent 项自己做逐宿主软链判定", async () => {
+  test("裸 doctor 的 agent 与 agent.mcp 分列", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(DOCTOR_ROUTES, [
       "doctor",
       "--output",
@@ -243,15 +251,22 @@ describe("e2e: doctor", () => {
     expect(exitCode, stderr).toBe(0);
     const report = parseStdoutJson<DoctorJson>(stdout);
     const agent = report.checks.find((check) => check.id === "agent")!;
-    const subchecks =
+    const mcp = report.checks.find((check) => check.id === "agent.mcp")!;
+    const agentSubs =
       (agent as { subchecks?: { name: string; reason?: string }[] }).subchecks ?? [];
-    // 需求文档要求：MCP 注册与连通必须单列，不能被"已安装 N 个技能"覆盖掉
-    expect(subchecks.map((sub) => sub.name)).toContain("mcp_registered");
-    expect(subchecks.map((sub) => sub.name)).toContain("mcp_connectivity");
-    expect(subchecks.every((sub) => sub.reason === "not_run")).toBe(true);
+    expect(agentSubs.every((sub) => !sub.name.startsWith("mcp_"))).toBe(true);
+    const mcpSubs = mcp.subchecks ?? [];
+    expect(mcpSubs.map((sub) => sub.name)).toEqual(["mcp_registered", "mcp_connectivity"]);
+    const registered = mcpSubs.find((sub) => sub.name === "mcp_registered")!;
+    const connectivity = mcpSubs.find((sub) => sub.name === "mcp_connectivity")!;
+    expect(["pass", "warn"]).toContain(registered.status);
+    expect(registered.reason ?? null).toBeNull();
+    expect(connectivity.status).toBe("unknown");
+    expect(connectivity.reason).toBe("not_run");
+    expect(connectivity.detail).toMatch(/mcp tools|mcp list/i);
   });
 
-  test("doctor agent 逐宿主软链检查保持离线且 ID 稳定", async () => {
+  test("doctor agent 技能与 MCP 分列且保持离线", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(DOCTOR_ROUTES, [
       "doctor",
       "agent",
@@ -262,9 +277,16 @@ describe("e2e: doctor", () => {
     const report = parseStdoutJson<DoctorJson>(stdout);
     expect(report.command).toBe("doctor agent");
     expect(report.mode).toBe("offline");
-    expect(report.checks.map((check) => check.id)).toEqual(["agent.links"]);
-    const subchecks = (report.checks[0] as { subchecks?: { name: string }[] }).subchecks ?? [];
-    expect(subchecks.some((sub) => sub.name === "mcp_connectivity")).toBe(true);
+    expect(report.checks.map((check) => check.id)).toEqual(["agent.links", "agent.mcp"]);
+    const links = report.checks[0]!;
+    expect(links.suggestion ?? "").toMatch(/skill init|^$/);
+    expect(JSON.stringify(links)).not.toMatch(/mcp connect/);
+    const mcpSubs =
+      (report.checks[1] as { subchecks?: { name: string; detail?: string }[] }).subchecks ?? [];
+    expect(mcpSubs.some((sub) => sub.name === "mcp_connectivity")).toBe(true);
+    expect(mcpSubs.find((sub) => sub.name === "mcp_connectivity")?.detail).toMatch(
+      /mcp tools|mcp list/i,
+    );
   });
 
   test("doctor agent --host 未知 ID 报用法错误", async () => {
@@ -377,12 +399,14 @@ describe("e2e: doctor", () => {
       expect(exitCode, stderr).toBe(0);
       const report = parseStdoutJson<DoctorJson>(stdout);
       const byId = new Map(report.checks.map((check) => [check.id, check]));
-      // model_limits rides on the stored key; the rest ride the console session.
+      // model_limits rides on the stored key; identity/workspace/… ride console.
       const attemptedIds = [
+        "account.identity",
         "account.model_limits",
         "account.workspace",
         "account.free_tier",
         "account.personal_usage",
+        "account.personal_subscription",
         "account.recent_usage",
         "account.log_delivery",
         "account.monitor_delivery",
@@ -392,11 +416,6 @@ describe("e2e: doctor", () => {
         expect(row, `${id} missing`).toBeDefined();
         expect(row.reason, `${id} never attempted the query`).not.toBe("not_run");
       }
-      expect(byId.get("account.personal_subscription")).toMatchObject({
-        status: "unknown",
-        reason: "not_run",
-        headline: expect.stringContaining("Token Plan"),
-      });
       // The seat list signs as OpenAPI; a console token alone cannot open it, and
       // the row must say which credential is missing.
       const seats = byId.get("account.team_plan")!;
@@ -404,9 +423,9 @@ describe("e2e: doctor", () => {
       expect(JSON.stringify(seats)).toMatch(/OpenAPI/);
       // A transport black hole is not an account fault.
       expect(report.summary.fail).toBe(0);
-      // The three endpoints the CLI genuinely does not have stay unjudged, and
-      // say so instead of silently disappearing from the report.
-      for (const id of ["account.identity", "account.funds", "account.repayment"]) {
+      // Billing endpoints the CLI does not have stay unjudged, and say so
+      // instead of silently disappearing from the report.
+      for (const id of ["account.funds", "account.repayment"]) {
         expect(byId.get(id)!.reason, id).toBe("not_run");
       }
       expectVerdictReasonConsistency(report);
@@ -481,7 +500,9 @@ describe("e2e: doctor", () => {
       expect(consoleRow.status).not.toBe("pass");
       expect(report.summary.fail).toBe(0);
       const asText = JSON.stringify(report);
-      expect(asText).not.toMatch(/accepted the OAuth session|gateway accepted/);
+      expect(asText).not.toMatch(
+        /accepted the OAuth session|gateway accepted|console session valid|控制台会话有效/,
+      );
       expect(asText).toMatch(/OAuth|oauth/);
       expect(asText).toMatch(/consoleTokens|cache miss|缓存/);
     } finally {

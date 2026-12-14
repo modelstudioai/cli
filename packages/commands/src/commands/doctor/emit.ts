@@ -1,11 +1,12 @@
 import {
   detectOutputFormat,
+  doctorReportExitCode,
   formatCommand,
   type CommandContext,
   type DoctorReport,
 } from "bailian-cli-core";
 import { ansi } from "bailian-cli-runtime";
-import { renderDoctorText, reportExitCode } from "./render.ts";
+import { renderDoctorText } from "./render.ts";
 
 type EmitSurface = Pick<CommandContext, "identity" | "settings" | "localize" | "output">;
 
@@ -26,7 +27,7 @@ export function emitDoctorReport(
   const format = detectOutputFormat(ctx.settings.output);
   if (format === "json") {
     ctx.output.result(report);
-    process.exitCode = reportExitCode(report);
+    process.exitCode = doctorReportExitCode(report);
     return;
   }
   const styles = ansi(process.stdout);
@@ -50,5 +51,5 @@ export function emitDoctorReport(
       hints,
     }),
   });
-  process.exitCode = reportExitCode(report);
+  process.exitCode = doctorReportExitCode(report);
 }

@@ -46,7 +46,7 @@ interface KindVerdict {
 /**
  * Map a probe outcome onto a verdict.
  *
- * Distinguish accepted / rejected / unauthorized-for-this-read / unverified.
+ * Distinguish verified / rejected / unauthorized-for-this-read / unverified.
  * A timeout or permission denial must never be reported as an invalid credential.
  */
 function verdictForKind(
@@ -173,8 +173,8 @@ async function checkApiKeyOnline(
 ): Promise<DoctorCheckResult> {
   const identity = ctx.identity;
   const scope = localize({
-    "en-US": "Model API key accepted by the platform (non-billable read-only probe)",
-    "zh-CN": "模型 API Key 是否被服务端接受（只读、不计费探针）",
+    "en-US": "Whether the model API key can read the catalog (non-billable read-only probe)",
+    "zh-CN": "模型 API Key 能否读取模型目录（只读、不计费探针）",
   });
   const base = { id: "auth.api_key", section: DoctorSection.Credentials, scope };
   // Same sources as authStage via DoctorLocalContext; do not call exportApiCredential
@@ -217,10 +217,10 @@ async function checkApiKeyOnline(
       status: DoctorStatus.Pass,
       reason: null,
       headline: localize({
-        "en-US": `accepted by ${host} (${probed.elapsedMs}ms)`,
-        "zh-CN": `${host} 已接受（${probed.elapsedMs}ms）`,
+        "en-US": `model catalog readable · ${probed.elapsedMs}ms`,
+        "zh-CN": `模型目录可读 · ${probed.elapsedMs}ms`,
       }),
-      // Keep the probe path in structured JSON only; text evidence stays user-facing.
+      // Host stays in structured JSON for scripts; the pass headline stays capability + latency.
       evidence: [keyLine],
       structured: {
         host,
@@ -317,8 +317,8 @@ async function checkConsoleOnline(
 ): Promise<DoctorCheckResult> {
   const identity = ctx.identity;
   const scope = localize({
-    "en-US": "Console credential accepted by the gateway (one read-only workspace page)",
-    "zh-CN": "控制台凭证是否被网关接受（只读拉取一页工作空间）",
+    "en-US": "Whether the console session can read a workspace page (read-only probe)",
+    "zh-CN": "控制台会话能否只读拉取一页工作空间",
   });
   const base = { id: "auth.console", section: DoctorSection.Credentials, scope };
   const oauthManaged = Boolean(context.auth.aliyunOAuth?.console_enabled);
@@ -416,8 +416,8 @@ async function checkConsoleOnline(
       status: DoctorStatus.Pass,
       reason: null,
       headline: localize({
-        "en-US": `gateway accepted the session (${probed.elapsedMs}ms)`,
-        "zh-CN": `网关已接受会话（${probed.elapsedMs}ms）`,
+        "en-US": `console session valid · ${probed.elapsedMs}ms`,
+        "zh-CN": `控制台会话有效 · ${probed.elapsedMs}ms`,
       }),
       evidence: [where],
       structured: {

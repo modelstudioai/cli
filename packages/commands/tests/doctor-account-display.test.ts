@@ -1,12 +1,59 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { LocalizedText } from "bailian-cli-core";
-import { describeDelivery, describePlanUsage } from "../src/commands/doctor/account-display.ts";
-import { readTokenPlanWindows } from "../src/commands/usage/token-plan.ts";
+import {
+  describeDelivery,
+  describePersonalSubscription,
+  describePlanUsage,
+} from "../src/commands/doctor/account-display.ts";
+import {
+  readTokenPlanSubscription,
+  readTokenPlanWindows,
+} from "../src/commands/usage/token-plan.ts";
 
 const zh = (text: LocalizedText) => (typeof text === "string" ? text : text["zh-CN"]);
 const en = (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]);
 
 describe("账号诊断展示", () => {
+  test("个人订阅 VALID 保留规格与剩余天数", () => {
+    const subscription = readTokenPlanSubscription({
+      instanceCode: "sfm_tokenplansolo_public_cn-bi94w24vz21",
+      specCode: "pro",
+      remainingDays: 349,
+      startTime: 1785219265000,
+      endTime: 1827417600000,
+      autoRenewFlag: false,
+      status: "VALID",
+    });
+    const chinese = describePersonalSubscription(subscription, zh, 1_700_000_000_000);
+    const english = describePersonalSubscription(subscription, en, 1_700_000_000_000);
+    expect(chinese).toMatchObject({
+      status: "pass",
+      reason: null,
+      headline: "个人 Token Plan pro VALID · 剩余 349 天",
+      structured: {
+        status: "VALID",
+        spec_code: "pro",
+        remaining_days: 349,
+        auto_renew: false,
+        end_time: 1827417600000,
+      },
+    });
+    expect(english.headline).toContain("349 day(s) left");
+    expect(english.structured).toEqual(chinese.structured);
+  });
+
+  test("未核验的订阅状态不判绿", () => {
+    const report = describePersonalSubscription(
+      readTokenPlanSubscription({ status: "RELEASE", remainingDays: 10 }),
+      zh,
+    );
+    expect(report).toMatchObject({
+      status: "unknown",
+      reason: "inconclusive",
+      structured: { status: "RELEASE", remaining_days: 10 },
+    });
+  });
+
   test("月度零用量是数据；两种语言保留同一份原始比例", () => {
     const windows = readTokenPlanWindows({ per1MonthPercentage: 0 });
     const chinese = describePlanUsage(windows, zh);

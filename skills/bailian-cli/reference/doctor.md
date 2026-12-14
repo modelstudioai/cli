@@ -7,12 +7,12 @@ Index: [index.md](index.md)
 
 ## Commands in this group
 
-| Command             | Authentication                  | Description                                                        |
-| ------------------- | ------------------------------- | ------------------------------------------------------------------ |
-| `bl doctor`         | No Auth                         | Run an offline local checkup of the Bailian CLI                    |
-| `bl doctor account` | API Key when required by source | Report account-side fields with read-only queries                  |
-| `bl doctor agent`   | No Auth                         | Check skill installation links for each local agent host (offline) |
-| `bl doctor auth`    | API Key when required by source | Verify Bailian credentials against the platform (online)           |
+| Command             | Authentication                  | Description                                                            |
+| ------------------- | ------------------------------- | ---------------------------------------------------------------------- |
+| `bl doctor`         | No Auth                         | Run an offline local checkup of the Bailian CLI                        |
+| `bl doctor account` | API Key when required by source | Report account-side fields with read-only queries                      |
+| `bl doctor agent`   | No Auth                         | Check skill installation links and managed MCP registrations (offline) |
+| `bl doctor auth`    | API Key when required by source | Verify Bailian credentials against the platform (online)               |
 
 ## Command details
 
@@ -31,7 +31,7 @@ _No command-specific flags._
 
 #### Notes
 
-- Offline by design: reports local state only. It does not verify credentials, network reachability, or MCP connectivity; those run only via an explicit subcommand.
+- Offline by design: reports local state only. Managed MCP registrations are read from disk; credential validity, network reachability, and MCP connectivity are not probed here.
 
 #### Examples
 
@@ -69,8 +69,9 @@ bl doctor --output json
 
 #### Notes
 
-- Without a target workspace only the first page is read. Seat and shared-package details are page-scoped. RAM identity, balance and outstanding amount are not queried.
-- A field that needs a console session reports not_run when none is configured; that is a missing input, not a statement that the account is unhealthy.
+- Without a target workspace only the first page is read. Seat and shared-package details are page-scoped. Account id comes from Console loginInfo; balance and outstanding amount are not queried.
+- Console fields require an already-held session (static token or OAuth cache). Doctor never exchanges or refreshes Console tokens; missing sessions report not_run.
+- Without --model, free-tier reads a capped catalog sample rather than every model.
 - Telemetry-backed fields (recent usage, log/metrics delivery) only exist in the supported console regions; elsewhere they are not applicable.
 
 #### Examples
@@ -85,12 +86,12 @@ bl doctor account --output json
 
 ### `bl doctor agent`
 
-| Field              | Value                                                              |
-| ------------------ | ------------------------------------------------------------------ |
-| **Name**           | `doctor agent`                                                     |
-| **Description**    | Check skill installation links for each local agent host (offline) |
-| **Authentication** | No Auth                                                            |
-| **Usage**          | `bl doctor agent [--host <id>] [flags]`                            |
+| Field              | Value                                                                  |
+| ------------------ | ---------------------------------------------------------------------- |
+| **Name**           | `doctor agent`                                                         |
+| **Description**    | Check skill installation links and managed MCP registrations (offline) |
+| **Authentication** | No Auth                                                                |
+| **Usage**          | `bl doctor agent [--host <id>] [flags]`                                |
 
 #### Flags
 
@@ -100,7 +101,7 @@ bl doctor account --output json
 
 #### Notes
 
-- Offline by design: reads the filesystem only. It does not start any agent, does not install or relink anything, and does not probe MCP connectivity.
+- Offline by design: reads skill links and managed MCP registrations from disk. It does not start any agent, install or relink skills, or probe MCP connectivity.
 
 #### Examples
 

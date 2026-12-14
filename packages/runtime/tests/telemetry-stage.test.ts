@@ -344,6 +344,22 @@ test("defaults to unknown when caller env is unset", async () => {
   expect(deps.caller).toEqual({ callerType: "unknown" });
 });
 
+test("offline commands skip telemetry; dry-run still tracks", async () => {
+  const next = vi.fn(async () => {});
+
+  await telemetryStage(makeContext({ command: { auth: "none", offline: true } }), next);
+  expect(trackerMocks.trackCommandExecution).not.toHaveBeenCalled();
+  expect(next).toHaveBeenCalledOnce();
+
+  next.mockClear();
+  await telemetryStage(makeContext({ settings: { telemetry: true, dryRun: true } }), next);
+  expect(trackerMocks.trackCommandExecution).toHaveBeenCalledOnce();
+  expect(trackerMocks.trackCommandExecution.mock.calls[0]![0]).toMatchObject({
+    settings: expect.objectContaining({ dryRun: true }),
+  });
+  expect(next).toHaveBeenCalledOnce();
+});
+
 test("wires script caller env without skill fields", async () => {
   vi.stubEnv("BAILIAN_CALLER_TYPE", "script");
   vi.stubEnv("BAILIAN_CALLER_NAME", "cursor");

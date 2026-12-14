@@ -1,0 +1,84 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "vite-plus/test";
+import { withIsolatedHome } from "e2e/isolation";
+import { inventoryConnectedMcp } from "../src/commands/mcp/agent-config.ts";
+import { observeMcp } from "../src/commands/doctor/hosts.ts";
+
+test("inventoryConnectedMcp reports empty when there is no manifest", async () => {
+  await withIsolatedHome(async (_home, configDir) => {
+    const inventory = inventoryConnectedMcp(configDir, _home);
+    expect(inventory).toMatchObject({
+      status: "empty",
+      managedCount: 0,
+      matchedCount: 0,
+      agents: [],
+      serverCodes: [],
+    });
+  });
+});
+
+test("observeMcp marks registration pass when empty and keeps connectivity not_run", async () => {
+  await withIsolatedHome(async (home, configDir) => {
+    const identity = { binName: "bl", version: "0.0.0", clientName: "test", npmPackage: "test" };
+    const observed = observeMcp(
+      identity,
+      (text) => (typeof text === "string" ? text : text["en-US"]),
+      { configDir, home },
+    );
+    expect(observed.registeredStatus).toBe("pass");
+    expect(observed.registeredSummary).toMatch(/no managed MCP registrations/i);
+    expect(observed.subchecks.map((sub) => sub.name)).toEqual([
+      "mcp_registered",
+      "mcp_connectivity",
+    ]);
+    expect(observed.subchecks[0]).toMatchObject({ status: "pass", reason: null });
+    expect(observed.subchecks[1]).toMatchObject({ status: "unknown", reason: "not_run" });
+    expect(observed.subchecks[1]?.detail).toMatch(/mcp tools --server/i);
+  });
+});
+
+test("inventoryConnectedMcp reports stale when manifest has no matching native entry", async () => {
+  await withIsolatedHome(async (home, configDir) => {
+    writeFileSync(
+      join(configDir, "mcp-registrations.json"),
+      JSON.stringify({
+        version: 1,
+        registrations: {
+          "cursor:atlasmcp": {
+            agent: "cursor",
+            name: "atlasmcp",
+            serverCode: "atlasmcp",
+            transport: "streamable-http",
+            endpoint: "https://example.invalid/mcp",
+            path: join(home, ".cursor", "mcp.json"),
+            fingerprint: "stale-fingerprint",
+            cliVersion: "0.0.0",
+            updatedAt: new Date().toISOString(),
+          },
+        },
+      }),
+    );
+    mkdirSync(join(home, ".cursor"), { recursive: true });
+    writeFileSync(
+      join(home, ".cursor", "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          atlasmcp: { url: "https://example.invalid/mcp" },
+        },
+      }),
+    );
+    const inventory = inventoryConnectedMcp(configDir, home);
+    expect(inventory.status).toBe("stale");
+    expect(inventory.managedCount).toBe(1);
+    expect(inventory.matchedCount).toBe(0);
+    const identity = { binName: "bl", version: "0.0.0", clientName: "test", npmPackage: "test" };
+    const observed = observeMcp(
+      identity,
+      (text) => (typeof text === "string" ? text : text["zh-CN"]),
+      { configDir, home },
+    );
+    expect(observed.registeredStatus).toBe("warn");
+    expect(observed.registeredSummary).toMatch(/失效|stale/i);
+  });
+});

@@ -2,6 +2,61 @@ import { defineCommand, unwrapResponse } from "bailian-cli-core";
 import { renderQuotaBox, readNumber, type QuotaSection } from "./quota-box.ts";
 
 export const TOKEN_PLAN_USAGE_API = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";
+/** Personal Token Plan subscription status / expiry (Console). */
+export const TOKEN_PLAN_SUBSCRIPTION_API =
+  "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/subscription";
+
+export interface TokenPlanSubscription {
+  instanceCode?: string;
+  specCode?: string;
+  remainingDays?: number;
+  startTime?: number;
+  endTime?: number;
+  autoRenewFlag?: boolean;
+  status?: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** Parse the personal subscription payload after Console unwrap. */
+export function readTokenPlanSubscription(response: unknown): TokenPlanSubscription | undefined {
+  const root = asRecord(response);
+  if (!root) return undefined;
+  const readTime = (value: unknown): number | undefined => {
+    const numeric = typeof value === "string" && /^-?\d+$/.test(value) ? Number(value) : value;
+    return typeof numeric === "number" && Number.isFinite(numeric) ? numeric : undefined;
+  };
+  const readDays = (value: unknown): number | undefined => {
+    const numeric = typeof value === "string" && /^-?\d+$/.test(value) ? Number(value) : value;
+    return typeof numeric === "number" && Number.isSafeInteger(numeric) ? numeric : undefined;
+  };
+  const status =
+    typeof root.status === "string" && root.status.trim() ? root.status.trim() : undefined;
+  const instanceCode =
+    typeof root.instanceCode === "string" && root.instanceCode.trim()
+      ? root.instanceCode.trim()
+      : undefined;
+  const specCode =
+    typeof root.specCode === "string" && root.specCode.trim() ? root.specCode.trim() : undefined;
+  const autoRenewFlag = typeof root.autoRenewFlag === "boolean" ? root.autoRenewFlag : undefined;
+  const remainingDays = readDays(root.remainingDays);
+  const startTime = readTime(root.startTime);
+  const endTime = readTime(root.endTime);
+  const subscription: TokenPlanSubscription = {
+    ...(instanceCode ? { instanceCode } : {}),
+    ...(specCode ? { specCode } : {}),
+    ...(remainingDays !== undefined ? { remainingDays } : {}),
+    ...(startTime !== undefined ? { startTime } : {}),
+    ...(endTime !== undefined ? { endTime } : {}),
+    ...(autoRenewFlag !== undefined ? { autoRenewFlag } : {}),
+    ...(status ? { status } : {}),
+  };
+  return Object.keys(subscription).length > 0 ? subscription : undefined;
+}
 
 /** Quota window fields look like per5HourPercentage / per1WeekResetTime / per1MonthPercentage. */
 const WINDOW_FIELD_PATTERN = /^per(\d+)(Hour|Day|Week|Month)(Percentage|ResetTime)$/;

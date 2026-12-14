@@ -44,6 +44,7 @@ const MAX_LISTED_SUBCOMMANDS = 12;
 
 const HELP_TEXT_EXTRA = {
   subcommandGroup: { "en-US": "subcommands", "zh-CN": "子命令组" },
+  availableCommands: { "en-US": "Available commands:", "zh-CN": "可用命令：" },
 };
 
 const AUTH_LABELS = {
@@ -238,8 +239,8 @@ export class CommandRegistry {
           // A command that also owns subcommands must say which ones it owns.
           // Otherwise a stale or renamed path ("doctor model") reads as a
           // syntax error with no way to discover what is actually available.
-          `Unexpected argument: ${leftover.join(" ")}${this.describeAvailableChildren(node, matched)}`,
-          `${this.cliName} ${matched.join(" ")} --help`,
+          `Unexpected argument: ${leftover.join(" ")}`,
+          this.unknownCommandHint(matched, node),
         ),
       };
     }
@@ -249,19 +250,11 @@ export class CommandRegistry {
     }
 
     if (matched.length > 0 && node.children.size > 0) {
-      const subcommands = Array.from(node.children.entries())
-        .map(([name, n]) => {
-          if (n.command)
-            return `  ${matched.join(" ")} ${name}    ${this.localize(n.command.description)}`;
-          const subs = Array.from(n.children.keys()).join(", ");
-          return `  ${matched.join(" ")} ${name} [${subs}]`;
-        })
-        .join("\n");
       return {
         kind: "unknown",
         error: new UsageError(
-          `Unknown command: ${this.cliName} ${commandPath.join(" ")}\n\nAvailable commands:\n${subcommands}`,
-          `${this.cliName} ${matched.join(" ")} --help`,
+          `Unknown command: ${this.cliName} ${commandPath.join(" ")}`,
+          this.unknownCommandHint(matched, node),
         ),
       };
     }
@@ -273,6 +266,13 @@ export class CommandRegistry {
         `${this.cliName} --help`,
       ),
     };
+  }
+
+  /** Keep the discovery list on hint so JSON `message` stays a single line. */
+  private unknownCommandHint(matched: string[], node: CommandNode): string {
+    const help = `${this.cliName} ${matched.join(" ")} --help`;
+    const available = this.describeAvailableChildren(node, matched);
+    return available ? `${help}${available}` : help;
   }
 
   /**
@@ -300,9 +300,15 @@ export class CommandRegistry {
       return `  ${padEnd(label, labelWidth)}    ${description}`;
     });
     if (entries.length > shown.length) {
-      lines.push(`  +${entries.length - shown.length} more (see --help)`);
+      const rest = entries.length - shown.length;
+      lines.push(
+        `  ${this.localize({
+          "en-US": `+${rest} more (see --help)`,
+          "zh-CN": `另有 ${rest} 个（见 --help）`,
+        })}`,
+      );
     }
-    return `\n\nAvailable commands:\n${lines.join("\n")}`;
+    return `\n\n${this.localize(HELP_TEXT_EXTRA.availableCommands)}\n${lines.join("\n")}`;
   }
 
   private buildCommandLines(
