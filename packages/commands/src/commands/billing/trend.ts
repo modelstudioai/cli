@@ -4,7 +4,7 @@ import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
-  resolveModelStudioRegionId,
+  resolveModelStudioTarget,
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
 import {
@@ -105,12 +105,10 @@ export default defineCommand({
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
       defaults,
     });
+    const target = resolveModelStudioTarget(ctx.client, query.regionOverride);
     const groupByCode = mapBillingGroupBy(flags.groupBy, "BASE_MODEL");
     const topNum = Number(flags.topNum ?? 10);
-    const regionId = resolveModelStudioRegionId({
-      baseUrl: ctx.client.baseUrl,
-      regionOverride: query.regionOverride,
-    });
+    const { regionId } = target;
 
     const body: Record<string, unknown> = {
       locale: query.locale,
@@ -127,9 +125,8 @@ export default defineCommand({
     if (settings.dryRun) {
       const path = billingActionPath("GetBillingTrend");
       const prepared = prepareModelStudioRequest({
-        baseUrl: ctx.client.baseUrl,
+        target,
         path,
-        regionOverride: query.regionOverride,
         queryParams: toModelStudioQueryParams(body),
       });
       ctx.output.result({
@@ -144,12 +141,11 @@ export default defineCommand({
 
     const data = await callModelStudioOpenApi<TrendData>({
       client: ctx.client,
-      baseUrl: ctx.client.baseUrl,
+      target,
       action: "GetBillingTrend",
       path: billingActionPath("GetBillingTrend"),
       method: "GET",
       body,
-      regionOverride: query.regionOverride,
     });
 
     ctx.output.result(
@@ -161,6 +157,7 @@ export default defineCommand({
       settings.output === "text"
         ? {
             text: renderTrendText({
+              kind: "billing",
               locale: query.locale,
               period: query.timePeriod,
               unit: data.costTotals?.currency,

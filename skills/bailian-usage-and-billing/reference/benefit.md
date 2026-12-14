@@ -9,7 +9,7 @@ Index: [index.md](index.md)
 
 | Command                                | Authentication | Description                                                                      |
 | -------------------------------------- | -------------- | -------------------------------------------------------------------------------- |
-| `bl benefit free-tier`                 | Console        | Query free-tier balances and auto-stop status by model                           |
+| `bl benefit free-tier`                 | Console        | Query account-wide free-tier balances and auto-stop status by model              |
 | `bl benefit free-tier free-quota-only` | Console        | Stop model calls when free quota is exhausted (--on) or allow paid usage (--off) |
 
 ## Command details
@@ -19,7 +19,7 @@ Index: [index.md](index.md)
 | Field              | Value                                                                                                                                                                                                    |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Name**           | `benefit free-tier`                                                                                                                                                                                      |
-| **Description**    | Query free-tier balances and auto-stop status by model                                                                                                                                                   |
+| **Description**    | Query account-wide free-tier balances and auto-stop status by model                                                                                                                                      |
 | **Authentication** | Console                                                                                                                                                                                                  |
 | **Usage**          | `bl benefit free-tier [--model <model,...>] [--model-type <type,...>] [--quota-status <status>] [--free-quota-only <state>] [--expiring <days>] [--sort <field>] [--page <n>] [--page-size <n>] [--all]` |
 
@@ -39,7 +39,6 @@ Index: [index.md](index.md)
 | `--console-region <region>`                                                          | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                                             |
 | `--console-site <site>`                                                              | string | no       | Console site: domestic, international                                                                |
 | `--console-switch-agent <uid>`                                                       | number | no       | Switch agent UID for delegated access                                                                |
-| `--workspace-id <id>`                                                                | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                                             |
 
 #### Notes
 
@@ -94,14 +93,14 @@ bl benefit free-tier --quota-status all --page 2 --page-size 10 --output json
 
 ### `bl benefit free-tier free-quota-only`
 
-| Field              | Value                                                                                                                                                                 |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `benefit free-tier free-quota-only`                                                                                                                                   |
-| **Description**    | Stop model calls when free quota is exhausted (--on) or allow paid usage (--off)                                                                                      |
-| **Authentication** | Console                                                                                                                                                               |
-| **Usage**          | `bl benefit free-tier free-quota-only (--model <model,...> \| --all) (--on \| --off) [--yes]`                                                                         |
-| **Risk**           | `high`                                                                                                                                                                |
-| **Risk message**   | This changes free-tier auto-stop. Enabling it makes calls fail once free quota is exhausted; disabling it allows pay-as-you-go charges after free quota is exhausted. |
+| Field              | Value                                                                                                                                                                                                                   |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `benefit free-tier free-quota-only`                                                                                                                                                                                     |
+| **Description**    | Stop model calls when free quota is exhausted (--on) or allow paid usage (--off)                                                                                                                                        |
+| **Authentication** | Console                                                                                                                                                                                                                 |
+| **Usage**          | `bl benefit free-tier free-quota-only (--model <model,...> \| --all) (--on \| --off) [--yes]`                                                                                                                           |
+| **Risk**           | `high`                                                                                                                                                                                                                  |
+| **Risk message**   | This changes free-tier auto-stop for the current Console account across workspaces. Enabling it makes calls fail once free quota is exhausted; disabling it allows pay-as-you-go charges after free quota is exhausted. |
 
 > **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
 
@@ -117,7 +116,6 @@ bl benefit free-tier --quota-status all --page 2 --page-size 10 --output json
 | `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1) |
 | `--console-site <site>`        | string | no       | Console site: domestic, international                    |
 | `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                    |
-| `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                 |
 
 #### Notes
 

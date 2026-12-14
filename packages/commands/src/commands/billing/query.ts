@@ -69,7 +69,8 @@ export const BILLING_DIMENSION_CLI_TO_CODE: Record<string, BillingDimensionCode>
   "subscription-type": "SUBSCRIPTION_TYPE",
 };
 
-const SUPPORTED_MAAS_TYPES = new Set(["inference", "training"]);
+const DETAIL_MAAS_TYPES = ["inference", "training", "model_units", "capacity_reserved"] as const;
+const SUPPORTED_MAAS_TYPES = new Set<string>(DETAIL_MAAS_TYPES);
 
 const BILLING_USAGE_QUERY_FLAGS = {
   ...USAGE_COMMON_QUERY_FLAGS,
@@ -165,8 +166,31 @@ export const BILLING_COMMON_QUERY_FLAGS = {
   },
 } satisfies FlagsDef;
 
-export const BILLING_DETAILS_QUERY_FLAGS = {
+export const BILLING_DIMENSION_QUERY_FLAGS = {
   ...BILLING_COMMON_QUERY_FLAGS,
+  maasType: {
+    ...BILLING_COMMON_QUERY_FLAGS.maasType,
+    choices: DETAIL_MAAS_TYPES,
+    description: {
+      "en-US": "Product type: inference, training, model_units (DTU) or capacity_reserved (PTU)",
+      "zh-CN":
+        "产品类型，支持推理 inference、训练 training、DTU model_units 和 PTU capacity_reserved",
+    },
+  },
+} satisfies FlagsDef;
+
+export const BILLING_DETAILS_QUERY_FLAGS = {
+  ...BILLING_DIMENSION_QUERY_FLAGS,
+  model: {
+    type: "string",
+    valueHint: "<code,...>",
+    description: {
+      "en-US":
+        "Exact model codes for inference or DTU. Discover via billing dimensions --dimension model-name. Use --base-model for training or PTU.",
+      "zh-CN":
+        "按模型 Code 精确筛选推理或 DTU，逗号分隔。候选见 billing dimensions --dimension model-name。训练和 PTU 使用 --base-model。",
+    },
+  },
   resCode: {
     type: "string",
     valueHint: "<code,...>",
@@ -270,6 +294,7 @@ export function buildBillingFilterDimensions(opts: {
     push(item.code, item.values, item.selectType);
   }
 
+  push("MODEL_NAME", parseCsv(opts.flags.model));
   push("BASE_MODEL", parseCsv(opts.flags.baseModel));
   push("API_KEY_ID", parseCsv(opts.flags.apiKeyId));
   push("WORKSPACE_ID", parseCsv(opts.flags.workspaceId));
@@ -285,7 +310,7 @@ export function buildBillingFilterDimensions(opts: {
   if (opts.flags.maasType) {
     if (!SUPPORTED_MAAS_TYPES.has(opts.flags.maasType)) {
       throw new BailianError(
-        `Unsupported --maas-type "${opts.flags.maasType}". Supported: inference, training.`,
+        `Unsupported --maas-type "${opts.flags.maasType}". Supported: inference, training, model_units, capacity_reserved.`,
         ExitCode.USAGE,
       );
     }

@@ -4,7 +4,7 @@ import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
-  resolveModelStudioRegionId,
+  resolveModelStudioTarget,
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
 import {
@@ -62,13 +62,14 @@ export default defineCommand({
   },
   auth: "openapi",
   usageArgs:
-    "[--page <n>] [--page-size <n>] [--sort period:asc|period:desc] [--zero-filter <true|false>] [query flags]",
+    "[--maas-type <type>] [--model <code,...>] [--page <n>] [--page-size <n>] [--sort period:asc|period:desc] [--zero-filter <true|false>] [query flags]",
   flags: DETAILS_FLAGS,
   validate(flags) {
     return validateQueryFilters(flags) ?? validatePage(flags, 20);
   },
   exampleArgs: [
     "--days 7 --page-size 20 --output json",
+    "--maas-type inference --model qwen-plus --days 7",
     "--workspace-id '<workspace-id>' --days 7 --page 2 --page-size 10",
   ],
   async run(ctx) {
@@ -77,6 +78,7 @@ export default defineCommand({
       flags: flags as DetailsFlags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
+    const target = resolveModelStudioTarget(ctx.client, query.regionOverride);
     const request = pageRequest(flags);
     const sortRaw = flags.sort || "period:desc";
     const [, sortOrder] = sortRaw.split(":");
@@ -84,10 +86,7 @@ export default defineCommand({
       throw new BailianError("--sort must be period:asc or period:desc.", ExitCode.USAGE);
     }
     const zeroFilter = flags.zeroFilter === "true";
-    const regionId = resolveModelStudioRegionId({
-      baseUrl: ctx.client.baseUrl,
-      regionOverride: query.regionOverride,
-    });
+    const { regionId } = target;
 
     const body: Record<string, unknown> = {
       locale: query.locale,
@@ -103,9 +102,8 @@ export default defineCommand({
     if (settings.dryRun) {
       const path = billingActionPath("ListBillingDetails");
       const prepared = prepareModelStudioRequest({
-        baseUrl: ctx.client.baseUrl,
+        target,
         path,
-        regionOverride: query.regionOverride,
         queryParams: toModelStudioQueryParams(body),
       });
       ctx.output.result({
@@ -124,12 +122,11 @@ export default defineCommand({
       (nextToken) =>
         callModelStudioOpenApi<CursorPage<DetailRow>>({
           client: ctx.client,
-          baseUrl: ctx.client.baseUrl,
+          target,
           action: "ListBillingDetails",
           path: billingActionPath("ListBillingDetails"),
           method: "GET",
           body: nextToken ? { ...body, nextToken } : body,
-          regionOverride: query.regionOverride,
         }),
       ctx.localize,
     );

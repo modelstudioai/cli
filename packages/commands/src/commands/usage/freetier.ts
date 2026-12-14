@@ -1,4 +1,5 @@
 import { BailianError, ExitCode, defineCommand, unwrapResponse } from "bailian-cli-core";
+import { quotaSwitchState } from "./quota-filters.ts";
 import { queryModelQuotas, queryQuotaStatuses } from "./quota-batches.ts";
 import { fetchAllModels, fetchFreeTierQuotasByModelTypes, pollFreeTierBatch } from "./shared.ts";
 
@@ -42,14 +43,15 @@ function createFreeQuotaOnly(legacy: boolean) {
           "zh-CN": "开启免费额度用完即停（--on），或允许额度用完后继续付费调用（--off）",
         },
     auth: "console",
+    ...(legacy ? {} : { consoleScope: "account" as const }),
     risk: {
       level: "high",
       reason: "billing",
       message: {
         "en-US":
-          "This changes free-tier auto-stop. Enabling it makes calls fail once free quota is exhausted; disabling it allows pay-as-you-go charges after free quota is exhausted.",
+          "This changes free-tier auto-stop for the current Console account across workspaces. Enabling it makes calls fail once free quota is exhausted; disabling it allows pay-as-you-go charges after free quota is exhausted.",
         "zh-CN":
-          "此操作会变更免费额度自动停止。启用后，免费额度用尽时调用将失败；停用后，免费额度用尽将继续按量计费调用。",
+          "此操作会变更当前控制台账号的用完即停设置，影响该账号下的所有业务空间。启用后，免费额度用尽时调用将失败；停用后，免费额度用尽将继续按量计费调用。",
       },
     },
     usageArgs: legacy
@@ -157,6 +159,7 @@ function createFreeQuotaOnly(legacy: boolean) {
         const unresolvedAll = Boolean(flags.all) && !modelFlag;
         ctx.output.result({
           api,
+          ...(!legacy ? { consoleScope: "account" } : {}),
           data: { [requestKey]: { models } },
           ...(unresolvedAll ? { scope: "all", models_resolved: false } : {}),
         });
@@ -194,19 +197,48 @@ function createFreeQuotaOnly(legacy: boolean) {
         });
         stopMap = bundle.stopMap;
         models = off
-          ? bundle.quotas.map((quota) => quota.model)
+          ? bundle.quotas
+              .filter((quota) => quotaSwitchState(quota) !== "unsupported")
+              .map((quota) => quota.model)
           : bundle.quotas
               .filter(
                 (quota) =>
                   quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0 && quota.quotaTotal > 0,
               )
               .map((quota) => quota.model);
-      } else if (off || !legacy) {
-        const stopStatuses = await queryQuotaStatuses(ctx.client, models);
-        stopMap = new Map(stopStatuses.map((status) => [status.model, status.freeTierOnly]));
       }
 
       if (!legacy) models = [...new Set(models)];
+      // Resolve every pending state before the first write. A missing state
+      // must never be interpreted as permission to turn a switch on or off.
+      if (off || !legacy) {
+        const missing = models.filter((model) => !stopMap.has(model));
+        if (missing.length) {
+          const statuses = await queryQuotaStatuses(ctx.client, missing);
+          for (const status of statuses) {
+            if (stopMap.has(status.model) && stopMap.get(status.model) !== status.freeTierOnly) {
+              throw new BailianError(
+                ctx.localize({
+                  "en-US": "Conflicting free quota only settings. No changes were made.",
+                  "zh-CN": "用完即停状态不一致，未执行任何修改。",
+                }),
+                ExitCode.GENERAL,
+              );
+            }
+            stopMap.set(status.model, status.freeTierOnly);
+          }
+          const unresolved = missing.filter((model) => !stopMap.has(model));
+          if (unresolved.length) {
+            throw new BailianError(
+              ctx.localize({
+                "en-US": `Cannot confirm the free quota only setting for ${unresolved.join(", ")}. No changes were made.`,
+                "zh-CN": `无法确认 ${unresolved.join("、")} 的用完即停状态，未执行任何修改。`,
+              }),
+              ExitCode.GENERAL,
+            );
+          }
+        }
+      }
       let resultWritten = false;
       /** Empty JSON is a valid success; only skip empty output when catching with no progress. */
       const writeBusinessResult = (options?: { requireProgress?: boolean }) => {

@@ -4,6 +4,7 @@ import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
 type TrendRow = { label?: string; value?: string | null };
 type TrendGroup = TrendRow & { key?: string };
 type TrendOptions = {
+  kind: "usage" | "billing";
   locale: "en-US" | "zh-CN";
   period: { start: string; end: string };
   metric?: string;
@@ -142,9 +143,9 @@ export function renderTrendText(
   const color = ansi(process.stdout);
   const zh = options.locale === "zh-CN";
   const dimension = dimensions[groupBy]?.[zh ? 1 : 0] ?? groupBy;
-  const money = !metric;
-  const title = metric ? (zh ? "用量趋势" : "Usage trend") : zh ? "费用趋势" : "Billing trend";
-  const valueHeader = metric ? (zh ? "用量" : "Total") : zh ? "金额" : "Amount";
+  const money = options.kind === "billing";
+  const title = money ? (zh ? "费用趋势" : "Billing trend") : zh ? "用量趋势" : "Usage trend";
+  const valueHeader = money ? (zh ? "金额" : "Amount") : zh ? "用量" : "Total";
   const start = formatPeriod(period.start);
   const end = formatPeriod(period.end);
   const range = `${start} ~ ${end}`;

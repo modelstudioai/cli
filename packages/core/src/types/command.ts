@@ -172,7 +172,7 @@ export const MODEL_AUTH_FLAGS = {
 } satisfies FlagsDef;
 
 /** Console 域目标/作用域 flag,`auth: "console"` 命令可见。 */
-export const CONSOLE_AUTH_FLAGS = {
+const ACCOUNT_CONSOLE_FLAGS = {
   consoleRegion: {
     type: "string",
     valueHint: "<region>",
@@ -197,6 +197,10 @@ export const CONSOLE_AUTH_FLAGS = {
       "zh-CN": "切换代理访问的 UID",
     },
   },
+} satisfies FlagsDef;
+
+export const CONSOLE_AUTH_FLAGS = {
+  ...ACCOUNT_CONSOLE_FLAGS,
   workspaceId: {
     type: "string",
     valueHint: "<id>",
@@ -246,12 +250,15 @@ export type SourceFlags = ParsedFlags<
 /** 该命令可见的凭证域 flag 定义。 */
 export function credentialFlagDefs(cmd: {
   auth: AuthRequirement;
+  /** Account-wide Console operations do not accept a workspace filter. */
+  consoleScope?: "account";
   optionalConsole?: boolean;
 }): FlagsDef {
   if (cmd.auth === "apiKey") {
     return cmd.optionalConsole ? { ...MODEL_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS } : MODEL_AUTH_FLAGS;
   }
-  if (cmd.auth === "console") return CONSOLE_AUTH_FLAGS;
+  if (cmd.auth === "console")
+    return cmd.consoleScope === "account" ? ACCOUNT_CONSOLE_FLAGS : CONSOLE_AUTH_FLAGS;
   if (cmd.auth === "openapi") {
     return cmd.optionalConsole
       ? { ...OPENAPI_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS }
@@ -346,6 +353,8 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   ) => string | undefined;
   /** Credential this command requires. See {@link AuthRequirement}. */
   auth: AuthRequirement;
+  /** Account-wide Console operations do not accept a workspace filter. */
+  consoleScope?: "account";
   /**
    * Capability key used for Profile API-key selection (see
    * `selectApiKeyResolutionSources`). Defaults to the command path joined with

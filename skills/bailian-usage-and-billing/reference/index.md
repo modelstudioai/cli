@@ -11,7 +11,7 @@ Use this index for the skill-scoped quick index and global flags.
 
 | Command                                | Authentication | Description                                                                                             | Detail                   |
 | -------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------- | ------------------------ |
-| `bl benefit free-tier`                 | Console        | Query free-tier balances and auto-stop status by model                                                  | [benefit.md](benefit.md) |
+| `bl benefit free-tier`                 | Console        | Query account-wide free-tier balances and auto-stop status by model                                     | [benefit.md](benefit.md) |
 | `bl benefit free-tier free-quota-only` | Console        | Stop model calls when free quota is exhausted (--on) or allow paid usage (--off)                        | [benefit.md](benefit.md) |
 | `bl billing breakdown`                 | AK/SK          | Query fee composition for a single model (origin → discounts → payable)                                 | [billing.md](billing.md) |
 | `bl billing details`                   | AK/SK          | Query paginated billing detail rows                                                                     | [billing.md](billing.md) |
@@ -20,7 +20,7 @@ Use this index for the skill-scoped quick index and global flags.
 | `bl billing trend`                     | AK/SK          | Query billing amount trends over time                                                                   | [billing.md](billing.md) |
 | `bl usage breakdown`                   | AK/SK          | Query detailed usage breakdown for a single model                                                       | [usage.md](usage.md)     |
 | `bl usage dimensions`                  | AK/SK          | List model-usage filter dimension candidate values                                                      | [usage.md](usage.md)     |
-| `bl usage free`                        | Console        | [Deprecated] Query free-tier balances and auto-stop status by model                                     | [usage.md](usage.md)     |
+| `bl usage free`                        | Console        | [Deprecated] Query account-wide free-tier balances and auto-stop status by model                        | [usage.md](usage.md)     |
 | `bl usage freetier`                    | Console        | [Deprecated] Enable or disable auto-stop for free-tier models. Enables by default; use --off to disable | [usage.md](usage.md)     |
 | `bl usage models`                      | AK/SK          | List model usage by model with pagination                                                               | [usage.md](usage.md)     |
 | `bl usage overview`                    | AK/SK          | Show aggregate model usage for the selected filters                                                     | [usage.md](usage.md)     |

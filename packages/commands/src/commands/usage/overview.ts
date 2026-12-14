@@ -4,6 +4,7 @@ import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
+  resolveModelStudioTarget,
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
 import {
@@ -19,6 +20,7 @@ import {
   USAGE_WORKSPACE_FLAG,
   findMetric,
   resolveUsageQuery,
+  usageOverviewBody,
   usageActionPath,
   type ModelUsageOverviewData,
   type ModelUsageSummaryRow,
@@ -163,21 +165,13 @@ export const usageOverview = defineCommand({
       flags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
-    const body: Record<string, unknown> = {
-      locale: query.locale,
-      granularity: query.granularity,
-      timePeriod: query.timePeriod,
-      groupBy: [{ code: "MODEL_NAME" }],
-      topNum: 10,
-      zeroFilter: true,
-    };
-    if (query.filter) body.filter = query.filter;
+    const target = resolveModelStudioTarget(ctx.client, query.regionOverride);
+    const body = usageOverviewBody(query);
 
     if (settings.dryRun) {
       const prepared = prepareModelStudioRequest({
-        baseUrl: ctx.client.baseUrl,
+        target,
         path: usageActionPath("GetModelUsageOverview"),
-        regionOverride: query.regionOverride,
         queryParams: toModelStudioQueryParams(body),
       });
       ctx.output.result({
@@ -192,12 +186,11 @@ export const usageOverview = defineCommand({
 
     const data = await callModelStudioOpenApi<ModelUsageOverviewData>({
       client: ctx.client,
-      baseUrl: ctx.client.baseUrl,
+      target,
       action: "GetModelUsageOverview",
       path: usageActionPath("GetModelUsageOverview"),
       method: "GET",
       body,
-      regionOverride: query.regionOverride,
     });
 
     const payload = {
@@ -246,6 +239,7 @@ export const usageModels = defineCommand({
       flags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
+    const target = resolveModelStudioTarget(ctx.client, query.regionOverride);
     const request = pageRequest(flags);
     const body: Record<string, unknown> = {
       locale: query.locale,
@@ -259,9 +253,8 @@ export const usageModels = defineCommand({
 
     if (settings.dryRun) {
       const prepared = prepareModelStudioRequest({
-        baseUrl: ctx.client.baseUrl,
+        target,
         path: usageActionPath("ListModelUsageSummary"),
-        regionOverride: query.regionOverride,
         queryParams: toModelStudioQueryParams(body),
       });
       ctx.output.result({
@@ -280,12 +273,11 @@ export const usageModels = defineCommand({
       (nextToken) =>
         callModelStudioOpenApi<CursorPage<ModelUsageSummaryRow>>({
           client: ctx.client,
-          baseUrl: ctx.client.baseUrl,
+          target,
           action: "ListModelUsageSummary",
           path: usageActionPath("ListModelUsageSummary"),
           method: "GET",
           body: nextToken ? { ...body, nextToken } : body,
-          regionOverride: query.regionOverride,
         }),
       ctx.localize,
     );

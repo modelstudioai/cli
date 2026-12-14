@@ -52,6 +52,7 @@ interface Scenario {
   text: string;
   response?: unknown;
   pageResponse?: (token?: string) => unknown;
+  effectiveHost?: string;
   quotaByType?: (modelType: string) => unknown;
 }
 const cases: Scenario[] = [
@@ -332,7 +333,7 @@ async function invoke(
   });
   const client = {
     baseUrl: REGIONS.cn,
-    resolveOpenApiHost: (host: string) => host,
+    resolveOpenApiHost: (host: string) => scenario.effectiveHost ?? host,
     console: async (api: string, data: Record<string, unknown>) => {
       calls.push({ api, data: structuredClone(data) });
       if (failure) {
@@ -363,7 +364,12 @@ async function invoke(
       if (api.includes("queryFreeTierOnlyStatus"))
         return {
           data: {
-            data: { freeTierOnlyStatuses: [{ model: "qwen-test", freeTierOnly: !alreadyOff }] },
+            data: {
+              freeTierOnlyStatuses: request?.models?.map((model) => ({
+                model,
+                freeTierOnly: model !== "qwen-test" || !alreadyOff,
+              })),
+            },
           },
         };
       if (
@@ -439,6 +445,13 @@ async function invoke(
         };
       }
       if (scenario.response !== undefined) return structuredClone(scenario.response);
+      if (options.action === "ListBillingDetails")
+        return { success: true, data: { list: [], totalCount: 0 } };
+      if (
+        options.action === "ListBillingDimensionValues" ||
+        options.action === "ListModelUsageDimensionValues"
+      )
+        return { success: true, data: [] };
       return structuredClone(modelUsageOverviewResponse);
     },
   };
@@ -1110,6 +1123,11 @@ test("empty categories are valid and no changes are made if all switches are alr
 });
 
 test("benefit reports each model and stops after the first rejection", async () => {
+  quotaRead = (_api, models) => ({
+    data: {
+      data: { freeTierOnlyStatuses: models.map((model) => ({ model, freeTierOnly: false })) },
+    },
+  });
   batchHandler = (_api, data) => {
     const model = (data.BatchActivateFreeTierOnlyRequest as { models: string[] }).models[0];
     return model === "first"
@@ -1910,6 +1928,7 @@ test("billing trend separates the remainder from ranked models and preserves raw
 
 test("trend formats compact periods only in date fields and keeps exact numeric strings", () => {
   const options = {
+    kind: "billing" as const,
     locale: "zh-CN" as const,
     period: { start: "20260901", end: "20260902" },
     total: "9007199254740993.00000000000100",
@@ -1975,6 +1994,7 @@ test("narrow Chinese output wraps long labels without losing names or amounts", 
   const label = "研发事业部国际站客户体验业务空间-01";
   const output = renderTrendText(
     {
+      kind: "usage",
       locale: "zh-CN",
       period: { start: "2026-09-01 00:00", end: "2026-09-01 23:59" },
       metric: "调用次数",
@@ -1992,4 +2012,368 @@ test("narrow Chinese output wraps long labels without losing names or amounts", 
   expect(output).toContain("92.00%");
   expect(output.replaceAll("\n", "")).toContain(label);
   for (const line of output.split("\n")) expect(displayWidth(line)).toBeLessThanOrEqual(28);
+});
+
+const usageDates = { start: "2026-10-01", end: "2026-10-02" };
+test.each([
+  commands.usageOverview,
+  commands.usageModels,
+  commands.usageTrend,
+  commands.usageBreakdown,
+  commands.usageDimensions,
+  commands.billingOverview,
+  commands.billingDetails,
+  commands.billingTrend,
+  commands.billingBreakdown,
+  commands.billingDimensions,
+])(
+  "regional query %# rejects an OAuth endpoint conflicting with an explicit region",
+  async (command) => {
+    const scenario = {
+      ...cases[2]!,
+      command,
+      effectiveHost: "modelstudio.cn-beijing.aliyuncs.com",
+      flags: {
+        ...usageDates,
+        model: "qwen-test",
+        dimension: "workspace",
+        regionId: "ap-southeast-1",
+      },
+    };
+    for (const dryRun of [true, false]) {
+      const result = await invoke(scenario, { format: "json", quiet: true, dryRun });
+      expect(result.exitCode, result.stderr).toBe(ExitCode.USAGE);
+      expect(result.stderr).toContain("ap-southeast-1");
+      expect(openCalls).toHaveLength(0);
+    }
+  },
+);
+test.each([
+  ["modelstudio.ap-southeast-1.aliyuncs.com", "ap-southeast-1"],
+  ["modelstudio-pre.aliyuncs.com", "cn-beijing"],
+  ["modelstudio-pre.ap-southeast-1.aliyuncs.com", "ap-southeast-1"],
+  ["modelstudio.us-east-1.aliyuncs.com", "us-east-1"],
+])("preview and live billing both follow the resolved host %s", async (effectiveHost, regionId) => {
+  const scenario = {
+    ...cases[2]!,
+    command: commands.billingDetails,
+    effectiveHost,
+    flags: usageDates,
+    response: { success: true, data: { list: [], totalCount: 0 } },
+  };
+  const preview = await invoke(scenario, { format: "json", dryRun: true, quiet: true });
+  const plan = JSON.parse(preview.stdout);
+  expect(new URL(plan.endpoint).hostname).toBe(effectiveHost);
+  expect(plan.regionId).toBe(regionId);
+  expect(plan.query.regionId).toBe(regionId);
+  const result = await invoke(scenario, { format: "json", quiet: true });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(openCalls[0]).toMatchObject({ host: effectiveHost, queryParams: { regionId } });
+});
+test("empty batch usage trend keeps a usage title when no metric is available", async () => {
+  overviewResult = { success: true, data: { metrics: [{ metricCode: "MODEL_USAGE_CALL_COUNT" }] } };
+  const result = await invoke(
+    {
+      ...cases[2]!,
+      command: commands.usageTrend,
+      flags: { ...usageDates, inferenceType: "batch" },
+    },
+    { format: "text" },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.stdout).toContain("Usage trend");
+  expect(result.stdout).toContain("No trend data found.");
+  expect(result.stdout).not.toContain("Billing trend");
+  expect(openCalls.map((request) => request.action)).toEqual(["GetModelUsageOverview"]);
+});
+test.each([
+  [undefined, "IMAGE_COUNT", "IMAGE_COUNT"],
+  [undefined, undefined, null],
+  ["token", "IMAGE_COUNT", "TOKEN"],
+] as const)("batch trend with %s and %s resolves %s", async (metric, available, expected) => {
+  overviewResult = {
+    success: true,
+    data: {
+      metrics: [
+        { metricCode: "MODEL_USAGE_CALL_COUNT" },
+        ...(available ? [{ metricCode: available }] : []),
+      ],
+    },
+  };
+  const result = await invoke(
+    {
+      ...cases[2]!,
+      command: commands.usageTrend,
+      flags: { ...usageDates, inferenceType: "batch", metric, workspaceId: "ws-a", model: "img" },
+      response: { success: true, data: { resultByTime: [] } },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  if (expected === null) {
+    expect(openCalls.map((row) => row.action)).toEqual(["GetModelUsageOverview"]);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      metricCode: null,
+      groupByTotal: [],
+      resultByTime: [],
+    });
+    return;
+  }
+  expect(openCalls.map((row) => row.action)).toEqual(
+    metric ? ["GetModelUsageTrend"] : ["GetModelUsageOverview", "GetModelUsageTrend"],
+  );
+  const last = openCalls.at(-1)?.queryParams as Record<string, unknown>;
+  expect(last.metricCode).toBe(expected);
+  expect(openCalls[0]?.queryParams).toMatchObject({
+    filter: last.filter,
+    timePeriod: last.timePeriod,
+  });
+  expect(JSON.parse(result.stdout).metricCode).toBe(expected);
+});
+test.each([{}, { freeTierQuotas: {} }, { freeTierQuotas: [{ model: "only-name" }] }])(
+  "named quota rejects malformed %j",
+  async (data) => {
+    const result = await invoke(
+      {
+        ...cases[0]!,
+        command: commands.benefitFreeTier,
+        flags: { model: "named" },
+        response: { data: { data } },
+      },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode).toBe(ExitCode.GENERAL);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("quota");
+  },
+);
+test("a valid empty list for a named quota still succeeds", async () => {
+  const result = await invoke(
+    {
+      ...cases[0]!,
+      command: commands.benefitFreeTier,
+      flags: { model: "none" },
+      response: { data: { data: { freeTierQuotas: [] } } },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(0);
+  expect(JSON.parse(result.stdout).items).toEqual([]);
+});
+test("disable all skips unsupported models but disables an exhausted model still on", async () => {
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { all: true, off: true },
+      response: {
+        data: {
+          data: {
+            freeTierQuotas: [
+              { ...quota, quotaTotal: 0, model: "unknown", quotaStatus: "UNKNOWN" },
+              { ...quota, quotaTotal: 0, model: "enabled", freeTierOnly: true },
+            ],
+          },
+        },
+      },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(
+    calls.filter((call) => call.api.includes("batchDeactivate")).map((call) => call.data),
+  ).toEqual([{ BatchDeactivateFreeTierOnlyRequest: { models: ["enabled"] } }]);
+});
+test.each([
+  {},
+  { freeTierOnlyStatuses: [] },
+  { freeTierOnlyStatuses: [{ model: "first", freeTierOnly: true }] },
+  {
+    freeTierOnlyStatuses: [
+      { model: "first", freeTierOnly: true },
+      { model: "second", freeTierOnly: "false" },
+    ],
+  },
+])("partial switch preflight %j blocks every write", async (data) => {
+  quotaRead = () => ({ data: { data } });
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { model: "first,second", off: true },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+});
+test("all-model operation must resolve missing state before submitting the first eligible model", async () => {
+  quotaRead = () => ({ data: { data: { freeTierOnlyStatuses: [] } } });
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { all: true, on: true },
+      response: {
+        data: {
+          data: {
+            freeTierQuotas: [
+              { ...quota, freeTierOnly: false },
+              { ...quota, model: "missing" },
+            ],
+          },
+        },
+      },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+});
+
+test("legacy disable also stops before writes if the status list omits a model", async () => {
+  quotaRead = () => ({
+    data: { data: { freeTierOnlyStatuses: [{ model: "first", freeTierOnly: true }] } },
+  });
+  const result = await invoke(
+    { ...cases[1]!, flags: { model: "first,second", off: true } },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(result.stderr).toContain("second");
+  expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+});
+test("recover a missing status before changing any switches", async () => {
+  const requests: string[][] = [];
+  quotaRead = (_api, models) => {
+    requests.push(models);
+    return { data: { data: { freeTierOnlyStatuses: [{ model: "probe", freeTierOnly: true }] } } };
+  };
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { all: true, on: true },
+      response: {
+        data: {
+          data: {
+            freeTierQuotas: [
+              { ...quota, freeTierOnly: false },
+              { ...quota, model: "probe" },
+            ],
+          },
+        },
+      },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(requests).toEqual([["probe"]]);
+  expect(JSON.parse(result.stdout).items).toEqual([
+    { model: quota.model, status: "confirmed" },
+    { model: "probe", status: "skipped" },
+  ]);
+});
+
+test("a conflicting duplicate status in two categories prevents all writes", async () => {
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { all: true, off: true },
+      quotaByType: (modelType) => ({
+        data: { data: { freeTierQuotas: [{ ...quota, freeTierOnly: modelType === "Text" }] } },
+      }),
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(result.stderr).toContain("Vision");
+  expect(calls.some((call) => call.api.includes("batch"))).toBe(false);
+});
+test("a known switch state from another category supersedes an omitted state", async () => {
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeTier,
+      flags: { all: true },
+      quotaByType: (modelType) => ({
+        data: {
+          data: {
+            freeTierQuotas: [modelType === "Text" ? quota : { ...quota, freeTierOnly: true }],
+          },
+        },
+      }),
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(0);
+  expect(
+    JSON.parse(result.stdout).items.map((item: { autoStop: boolean }) => item.autoStop),
+  ).toEqual([true]);
+});
+test("a named request cannot silently return a different model", async () => {
+  const result = await invoke(
+    {
+      ...cases[0]!,
+      command: commands.benefitFreeTier,
+      flags: { model: "requested" },
+      response: quotaResponse(["unrequested"]),
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(result.stdout).toBe("");
+});
+test.each([commands.usageModels, commands.billingDetails])(
+  "missing first or subsequent list fails for %#",
+  async (command) => {
+    for (const page of [1, 2]) {
+      const result = await invoke(
+        {
+          ...cases[2]!,
+          command,
+          flags: { ...usageDates, page, pageSize: 1 },
+          pageResponse: (token) =>
+            page === 2 && !token ? { list: [{}], totalCount: 2, nextToken: "two" } : {},
+        },
+        { format: "json", quiet: true },
+      );
+      expect(result.exitCode).toBe(ExitCode.GENERAL);
+      expect(result.stdout).toBe("");
+    }
+    const empty = await invoke(
+      {
+        ...cases[2]!,
+        command,
+        flags: usageDates,
+        pageResponse: () => ({ list: [], totalCount: 0 }),
+      },
+      { format: "json", quiet: true },
+    );
+    expect(empty.exitCode).toBe(0);
+    expect(JSON.parse(empty.stdout).items).toEqual([]);
+  },
+);
+test.each([commands.usageDimensions, commands.billingDimensions])(
+  "malformed candidate payload cannot look like an empty list %#",
+  async (command) => {
+    const result = await invoke(
+      {
+        ...cases[2]!,
+        command,
+        flags: { ...usageDates, dimension: "workspace" },
+        response: { success: true, data: {} },
+      },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode).toBe(ExitCode.GENERAL);
+    expect(result.stdout).toBe("");
+  },
+);
+test("missing quota percentage still applies the usage band from the balance", async () => {
+  const result = await queryQuota({ quotaStatus: "used-80-plus" }, "json", [
+    { ...quotaRecords[2]!, quotaTotalPercentage: undefined },
+  ]);
+  expect(JSON.parse(result).items[0]?.usageBand).toBe("high");
 });

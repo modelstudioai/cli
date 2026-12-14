@@ -4,7 +4,7 @@ import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
-  resolveModelStudioRegionId,
+  resolveModelStudioTarget,
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
 import { BILLING_BREAKDOWN_QUERY_FLAGS, billingActionPath, resolveBillingQuery } from "./query.ts";
@@ -53,7 +53,8 @@ export default defineCommand({
   exampleArgs: ["--model '<model-code>' --days 7", "--model '<model-code>' --days 7 --output json"],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const modelCode = flags.model.trim();
+    const { model, ...queryFlags } = flags;
+    const modelCode = model.trim();
     if (!modelCode || modelCode.includes(",")) {
       throw new BailianError(
         "--model must be a single model code for billing breakdown.",
@@ -62,13 +63,11 @@ export default defineCommand({
     }
 
     const query = resolveBillingQuery({
-      flags,
+      flags: queryFlags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
-    const regionId = resolveModelStudioRegionId({
-      baseUrl: ctx.client.baseUrl,
-      regionOverride: query.regionOverride,
-    });
+    const target = resolveModelStudioTarget(ctx.client, query.regionOverride);
+    const { regionId } = target;
 
     const body: Record<string, unknown> = {
       locale: query.locale,
@@ -83,9 +82,8 @@ export default defineCommand({
     if (settings.dryRun) {
       const path = billingActionPath("GetBillingUsageBreakdown");
       const prepared = prepareModelStudioRequest({
-        baseUrl: ctx.client.baseUrl,
+        target,
         path,
-        regionOverride: query.regionOverride,
         queryParams: toModelStudioQueryParams(body),
       });
       ctx.output.result({
@@ -100,12 +98,11 @@ export default defineCommand({
 
     const data = await callModelStudioOpenApi<BreakdownData>({
       client: ctx.client,
-      baseUrl: ctx.client.baseUrl,
+      target,
       action: "GetBillingUsageBreakdown",
       path: billingActionPath("GetBillingUsageBreakdown"),
       method: "GET",
       body,
-      regionOverride: query.regionOverride,
     });
 
     const color = ansi(process.stdout);

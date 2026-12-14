@@ -3,11 +3,13 @@ import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
 import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
+  dimensionItems,
   prepareModelStudioRequest,
+  resolveModelStudioTarget,
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
 import {
-  BILLING_COMMON_QUERY_FLAGS,
+  BILLING_DIMENSION_QUERY_FLAGS,
   BILLING_DIMENSION_CLI_TO_CODE,
   billingActionPath,
   mapBillingDimension,
@@ -25,7 +27,7 @@ const DIMENSIONS_FLAGS = {
       "zh-CN": "要查询候选值的账单维度",
     },
   },
-  ...BILLING_COMMON_QUERY_FLAGS,
+  ...BILLING_DIMENSION_QUERY_FLAGS,
 } as const;
 
 type DimensionsFlags = ParsedFlags<typeof DIMENSIONS_FLAGS>;
@@ -61,6 +63,7 @@ export default defineCommand({
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
       defaults: [{ code: "FEE_TYPE", values: ["billing"], selectType: "IN" }],
     });
+    const target = resolveModelStudioTarget(ctx.client, query.regionOverride);
     const linkedDimensions = (query.filter?.dimensions ?? []).filter(
       (dimension) => dimension.code !== dimensionCode,
     );
@@ -80,9 +83,8 @@ export default defineCommand({
     if (settings.dryRun) {
       const path = billingActionPath("ListBillingDimensionValues");
       const prepared = prepareModelStudioRequest({
-        baseUrl: ctx.client.baseUrl,
+        target,
         path,
-        regionOverride: query.regionOverride,
         queryParams: toModelStudioQueryParams(body),
       });
       ctx.output.result({
@@ -97,15 +99,14 @@ export default defineCommand({
 
     const data = await callModelStudioOpenApi<DimensionValue[] | { list?: DimensionValue[] }>({
       client: ctx.client,
-      baseUrl: ctx.client.baseUrl,
+      target,
       action: "ListBillingDimensionValues",
       path: billingActionPath("ListBillingDimensionValues"),
       method: "GET",
       body,
-      regionOverride: query.regionOverride,
     });
 
-    const items = Array.isArray(data) ? data : (data.list ?? []);
+    const items = dimensionItems(data);
     const color = ansi(process.stdout);
     let text = "No dimension values found.";
     if (items.length > 0) {

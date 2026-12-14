@@ -41,24 +41,32 @@ function exceedsModelCount(error: BailianError): boolean {
   );
 }
 
-async function readModelBatches<Row>(
+async function readModelBatches<Row extends { model: string }>(
   models: string[],
-  request: (batch: string[]) => Promise<Row[]>,
+  request: (batch: string[], signal: AbortSignal) => Promise<Row[]>,
   failures?: QuotaReadFailure[],
 ): Promise<Row[]> {
   const unique = [...new Set(models)];
-  let stopped = false;
+  const controller = new AbortController();
   async function read(batch: string[]): Promise<Row[]> {
-    if (stopped) return [];
+    if (controller.signal.aborted) return [];
     try {
-      return await request(batch);
+      const rows = await request(batch, controller.signal);
+      const requested = new Set(batch);
+      if (rows.some((row) => !requested.has(row.model))) {
+        throw new BailianError(
+          "Unexpected model in the free quota response. / 免费额度查询返回了当前批次之外的模型。",
+          ExitCode.GENERAL,
+        );
+      }
+      return rows;
     } catch (error) {
       if (
         !(error instanceof BailianError) ||
         error.exitCode === ExitCode.AUTH ||
         [401, 403, 429].includes(error.api?.httpStatus ?? 0)
       ) {
-        stopped = true;
+        controller.abort(error);
         throw error;
       }
       if (batch.length > 1 && exceedsModelCount(error)) {
@@ -70,7 +78,7 @@ async function readModelBatches<Row>(
       // Only read-only commands opt into partial output. Switch preflight must
       // finish successfully for every batch before any mutation can start.
       if (!failures) {
-        stopped = true;
+        controller.abort(error);
         throw error;
       }
       failures.push({ models: batch, error });
@@ -94,10 +102,11 @@ export function queryModelQuotas(
 ) {
   return readModelBatches(
     models,
-    async (batch) => {
+    async (batch, signal) => {
       if (mode === "async") {
         return queryFreeTierQuotaAsyn(client, {
           models: batch,
+          signal,
           needFreeTierOnlyStatus: true,
           returnUnissuedModels: false,
         });

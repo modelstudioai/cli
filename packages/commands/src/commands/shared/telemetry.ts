@@ -74,10 +74,12 @@ export async function pollConsoleUntilDone(
   api: string,
   buildRequest: (taskId: string | undefined) => Record<string, unknown>,
   maxPolls = DEFAULT_MAX_POLLS,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   let nextTaskId: string | undefined;
 
   for (let attempt = 0; attempt < maxPolls; attempt++) {
+    signal?.throwIfAborted();
     const raw = await client.console(api, buildRequest(nextTaskId));
     const resp = unwrapResponse(raw as Record<string, unknown>);
 

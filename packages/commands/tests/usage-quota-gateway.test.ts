@@ -1,0 +1,49 @@
+import { expect, test, vi } from "vite-plus/test";
+import { callConsoleGateway, httpTransport, type Client } from "bailian-cli-core";
+import { queryModelQuotas, type QuotaReadFailure } from "../src/commands/usage/quota-batches.ts";
+
+test.each([401, 403, 429])("real gateway HTTP %i stops pending quota batches", async (status) => {
+  const fetchMock = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(async () => new Response("service reply", { status }));
+  try {
+    const client = {
+      console: (api: string, data: Record<string, unknown>) =>
+        callConsoleGateway({ region: "cn-beijing", site: "domestic" }, 3, { api, data }),
+    } as Client;
+    const failures: QuotaReadFailure[] = [];
+    const models = Array.from({ length: 301 }, (_, index) => "m-" + index);
+    await expect(queryModelQuotas(client, models, "async", failures)).rejects.toMatchObject({
+      api: { httpStatus: status },
+      hint: "service reply",
+    });
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(failures).toHaveLength(0);
+  } finally {
+    fetchMock.mockRestore();
+  }
+});
+
+test("a 429 stops an already queued taskId poll in the other worker", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  const transport = vi
+    .spyOn(httpTransport, "fetch")
+    .mockResolvedValueOnce(new Response(JSON.stringify({ data: { data: { taskId: "pending" } } })))
+    .mockImplementation(async () => new Response("rate limit", { status: 429 }));
+  try {
+    const client = {
+      console: (api: string, data: Record<string, unknown>) =>
+        callConsoleGateway({ region: "cn-beijing", site: "domestic" }, 3, { api, data }),
+    } as Client;
+    const models = Array.from({ length: 201 }, (_, index) => "model-" + index);
+    const result = expect(queryModelQuotas(client, models, "async", [])).rejects.toMatchObject({
+      api: { httpStatus: 429 },
+    });
+    await vi.runAllTimersAsync();
+    await result;
+    expect(transport).toHaveBeenCalledTimes(2);
+  } finally {
+    transport.mockRestore();
+    vi.useRealTimers();
+  }
+});

@@ -4,6 +4,7 @@ import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
+  resolveModelStudioTarget,
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
 import {
@@ -183,6 +184,7 @@ export default defineCommand({
       flags: { ...flags, model: modelCode } as BreakdownFlags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
+    const target = resolveModelStudioTarget(ctx.client, baseQuery.regionOverride);
 
     const requests: Array<{
       section: string;
@@ -320,9 +322,8 @@ export default defineCommand({
         model: modelCode,
         requests: requests.map((request) => {
           const prepared = prepareModelStudioRequest({
-            baseUrl: ctx.client.baseUrl,
+            target,
             path: usageActionPath(request.action),
-            regionOverride: baseQuery.regionOverride,
             queryParams: toModelStudioQueryParams(request.body),
           });
           return {
@@ -353,12 +354,11 @@ export default defineCommand({
       }
       const data = await callModelStudioOpenApi<ModelUsageOverviewData | TrendData>({
         client: ctx.client,
-        baseUrl: ctx.client.baseUrl,
+        target,
         action: request.action,
         path: usageActionPath(request.action),
         method: "GET",
         body: request.body,
-        regionOverride: baseQuery.regionOverride,
       });
       sectionData[request.section] = data;
     }

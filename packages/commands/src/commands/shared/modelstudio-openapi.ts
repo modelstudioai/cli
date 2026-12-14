@@ -1,5 +1,7 @@
 import {
   REGIONS,
+  PRE_MODEL_STUDIO_HOST,
+  PRE_INTL_MODEL_STUDIO_HOST,
   buildAcsCanonicalQuery,
   type AcsQueryParams,
   type Client,
@@ -56,7 +58,7 @@ export function resolveModelStudioRegionId(opts: {
         ExitCode.USAGE,
       );
     }
-    if (override in MODEL_STUDIO_HOSTS) return override as ModelStudioRegionId;
+    if (Object.hasOwn(MODEL_STUDIO_HOSTS, override)) return override as ModelStudioRegionId;
     throw new BailianError(
       `Unsupported ModelStudio region "${override}". Use cn-beijing, ap-southeast-1, or us-east-1.`,
       ExitCode.USAGE,
@@ -69,8 +71,32 @@ export function resolveModelStudioRegionId(opts: {
   return "cn-beijing";
 }
 
-export function modelStudioHost(regionId: ModelStudioRegionId): string {
-  return MODEL_STUDIO_HOSTS[regionId];
+type ModelStudioTarget = { regionId: ModelStudioRegionId; host: string };
+
+// Resolve through the same OAuth / pre-release routing as Client.openApiJson.
+// Keep the endpoint and the billing region together for every page and section.
+export function resolveModelStudioTarget(
+  client: Pick<Client, "baseUrl" | "resolveOpenApiHost">,
+  regionOverride?: string,
+): ModelStudioTarget {
+  const requested = resolveModelStudioRegionId({ baseUrl: client.baseUrl, regionOverride });
+  const host = client.resolveOpenApiHost(MODEL_STUDIO_HOSTS[requested]);
+  const regionId =
+    host === PRE_MODEL_STUDIO_HOST || host === "modelstudio.aliyuncs.com"
+      ? "cn-beijing"
+      : host === PRE_INTL_MODEL_STUDIO_HOST
+        ? "ap-southeast-1"
+        : (Object.keys(MODEL_STUDIO_HOSTS) as ModelStudioRegionId[]).find(
+            (region) => MODEL_STUDIO_HOSTS[region] === host,
+          );
+  const explicit = regionOverride?.trim() || process.env.BAILIAN_MODELSTUDIO_REGION?.trim();
+  if (explicit && regionId !== requested) {
+    throw new BailianError(
+      `Requested region ${requested} conflicts with the current ModelStudio endpoint (${host}). Select a matching profile or remove the region override. / 请求地域 ${requested} 与当前 ModelStudio 端点（${host}）不匹配。请选择对应地域的配置，或取消地域覆盖。`,
+      ExitCode.USAGE,
+    );
+  }
+  return { host, regionId: regionId ?? requested };
 }
 
 export function resolveModelStudioLocale(language?: Language): "zh-CN" | "en-US" {
@@ -96,9 +122,8 @@ export function toModelStudioQueryParams(body: Record<string, unknown>): AcsQuer
 }
 
 export function prepareModelStudioRequest(opts: {
-  baseUrl: string;
+  target: ModelStudioTarget;
   path: string;
-  regionOverride?: string;
   queryParams?: AcsQueryParams;
 }): {
   regionId: ModelStudioRegionId;
@@ -107,11 +132,7 @@ export function prepareModelStudioRequest(opts: {
   queryString: string;
   queryParams: AcsQueryParams;
 } {
-  const regionId = resolveModelStudioRegionId({
-    baseUrl: opts.baseUrl,
-    regionOverride: opts.regionOverride,
-  });
-  const host = modelStudioHost(regionId);
+  const { regionId, host } = opts.target;
   const queryParams = opts.queryParams ?? {};
   const queryString = buildAcsCanonicalQuery(queryParams);
   const endpoint = `https://${host}${opts.path}${queryString ? `?${queryString}` : ""}`;
@@ -134,45 +155,36 @@ export function unwrapModelStudioData<T>(data: ModelStudioOpenApiResponse): T {
   return data as unknown as T;
 }
 
+export function dimensionItems<Row>(data: Row[] | { list?: Row[] }): Row[] {
+  const rows = Array.isArray(data) ? data : data?.list;
+  if (!Array.isArray(rows)) {
+    throw new BailianError(
+      "Missing or invalid dimension list. / 维度候选列表缺失或格式异常。",
+      ExitCode.GENERAL,
+    );
+  }
+  return rows;
+}
+
 export async function callModelStudioOpenApi<T>(opts: {
   client: Client;
-  baseUrl: string;
+  target: ModelStudioTarget;
   action: string;
   path: string;
   method: "GET" | "POST";
   /** JSON body for POST; nested objects for GET are JSON-shrunk into query. */
   body?: Record<string, unknown>;
-  regionOverride?: string;
 }): Promise<T> {
-  const { client, baseUrl, action, path, method, body, regionOverride } = opts;
-
-  if (method === "GET") {
-    const queryParams = toModelStudioQueryParams(body ?? {});
-    const { host } = prepareModelStudioRequest({
-      baseUrl,
-      path,
-      regionOverride,
-      queryParams,
-    });
-    const response = await client.openApiJson<ModelStudioOpenApiResponse>({
-      host,
-      path,
-      action,
-      version: MODELSTUDIO_API_VERSION,
-      method: "GET",
-      queryParams,
-    });
-    return unwrapModelStudioData<T>(response);
-  }
-
-  const { host } = prepareModelStudioRequest({ baseUrl, path, regionOverride });
+  const { client, target, action, path, method, body } = opts;
   const response = await client.openApiJson<ModelStudioOpenApiResponse>({
-    host,
+    host: target.host,
     path,
     action,
     version: MODELSTUDIO_API_VERSION,
-    method: "POST",
-    body: body ?? {},
+    method,
+    ...(method === "GET"
+      ? { queryParams: toModelStudioQueryParams(body ?? {}) }
+      : { body: body ?? {} }),
   });
   return unwrapModelStudioData<T>(response);
 }

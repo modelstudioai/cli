@@ -55,7 +55,9 @@ export function matchesQuotaStatus(quota: FreeTierQuota, status: string) {
   if (status === "exhausted-or-expired") return !available;
   if (!available || status === "available") return available;
   // The console uses the remaining percentage, with 20% and 50% in separate bands.
-  const remaining = quota.quotaTotalPercentage;
+  const remaining =
+    quota.quotaTotalPercentage ??
+    (quota.quotaInitTotal > 0 ? (quota.quotaTotal / quota.quotaInitTotal) * 100 : undefined);
   if (remaining == null) return false;
   if (status === "used-80-plus") return remaining > 0 && remaining <= 20;
   return status === "used-50-to-80" && remaining > 20 && remaining <= 50;

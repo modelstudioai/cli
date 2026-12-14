@@ -286,6 +286,7 @@ describe("usage and billing request contracts", () => {
       "billing breakdown --model qwen-plus-2025 --maas-type inference --workspace-id ws-a",
     );
     expect(plan.query.dimension).toEqual({ code: "MODEL_NAME", value: "qwen-plus-2025" });
+    expect(JSON.stringify(plan.query.filter)).not.toContain("MODEL_NAME");
     expect(plan.query.filter.dimensions).toContainEqual(
       expect.objectContaining({ code: "MAAS_TYPE", values: ["inference"] }),
     );
@@ -484,4 +485,89 @@ describe("usage and billing request contracts", () => {
     const result = await runCommandInProcess(USAGE_ROUTES, [...args.split(" "), "--dry-run"]);
     expect(result.exitCode, result.stderr).not.toBe(0);
   });
+});
+
+describe("billing and quota scopes", () => {
+  test.each(["inference", "model_units", "capacity_reserved", "training"])(
+    "billing details accepts %s and uses the selected model dimension",
+    async (category) => {
+      const exact = category === "model_units" || category === "inference";
+      const plan = await preview(
+        "billing details --maas-type " +
+          category +
+          (exact ? " --model a,b,a" : " --base-model a,b"),
+      );
+      expect(plan.query.filter.dimensions).toEqual(
+        expect.arrayContaining([
+          { code: "MAAS_TYPE", values: [category], selectType: "IN" },
+          { code: exact ? "MODEL_NAME" : "BASE_MODEL", values: ["a", "b"], selectType: "IN" },
+        ]),
+      );
+      const candidates = await preview(
+        "billing dimensions --dimension " +
+          (exact ? "model-name" : "base-model") +
+          " --maas-type " +
+          category,
+      );
+      expect(candidates.query.filter.dimensions).toContainEqual({
+        code: "MAAS_TYPE",
+        values: [category],
+        selectType: "IN",
+      });
+    },
+  );
+  test.each(["benefit free-tier", "benefit free-tier free-quota-only"])(
+    "%s is account scoped even when the profile has a workspace",
+    async (path) => {
+      const write = path.endsWith("free-quota-only");
+      const help = await runCommandHelp(USAGE_ROUTES, [...path.split(" "), "--help"]);
+      expect(help.stderr).not.toContain("--workspace-id");
+      const result = await runCommandInProcess(USAGE_ROUTES, [
+        ...path.split(" "),
+        ...(write ? ["--off", "--all", "--yes"] : []),
+        "--workspace-id",
+        "ws-other",
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr).toContain("--workspace-id");
+      expect(result.stdout).toBe("");
+    },
+  );
+  test("batch trend preview distinguishes a metric selection from an explicit override", async () => {
+    const plan = await preview("usage trend --inference-type batch");
+    expect(plan.query.metricCode).toBeUndefined();
+    expect(plan.metricResolution).toMatchObject({
+      source: "GetModelUsageOverview",
+      whenEmpty: "skip",
+    });
+    const fixed = await preview("usage trend --inference-type batch --metric image-count");
+    expect(fixed.query.metricCode).toBe("IMAGE_COUNT");
+    expect(fixed.metricResolution).toBeUndefined();
+  });
+});
+
+test("account-scoped introspection excludes the workspace across both commands", async () => {
+  const result = await runCommandInProcess(USAGE_ROUTES, ["benefit", "free-tier", "--introspect"]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  const schema = JSON.parse(result.stdout);
+  expect(schema.credentialFlags.console).not.toHaveProperty("--workspace-id");
+  expect(schema.commands.map((entry: { consoleScope: string }) => entry.consoleScope)).toEqual([
+    "account",
+    "account",
+  ]);
+});
+test("quota preview exposes category requests and local date and sort filters", async () => {
+  const plan = await preview(
+    "benefit free-tier --model-type text,audio --sort expires --expiring 3",
+  );
+  expect(
+    plan.requests.map(
+      (request: { queryFreeTierQuotaRequest: { modelType: string } }) =>
+        request.queryFreeTierQuotaRequest.modelType,
+    ),
+  ).toEqual(["Text", "Audio"]);
+  expect(plan.filters).toMatchObject({ sort: "expires", expiring: 3 });
 });

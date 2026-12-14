@@ -4,6 +4,7 @@ import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
+  resolveModelStudioTarget,
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
 import {
@@ -13,6 +14,8 @@ import {
   mapUsageMetric,
   resolveUsageQuery,
   usageActionPath,
+  usageOverviewBody,
+  type ModelUsageOverviewData,
 } from "./model-usage-query.ts";
 
 const TREND_FLAGS = {
@@ -30,8 +33,10 @@ const TREND_FLAGS = {
       "pdf-page-count",
     ],
     description: {
-      "en-US": "Metric to trend (default: call-count)",
-      "zh-CN": "趋势指标（默认：call-count）",
+      "en-US":
+        "Metric to trend. Defaults to call-count for online inference and the first available metric other than call count for batch. An empty selection returns an empty trend.",
+      "zh-CN":
+        "趋势指标。在线推理默认 call-count，离线批量推理默认取概览中除调用次数外的首个指标，无可用指标时返回空趋势。",
     },
   },
   groupBy: {
@@ -94,7 +99,23 @@ export default defineCommand({
       flags: flags as TrendFlags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
-    const metricCode = mapUsageMetric(flags.metric);
+    const target = resolveModelStudioTarget(ctx.client, query.regionOverride);
+    const automatic = flags.inferenceType === "batch" && !flags.metric;
+    let metricCode: string | undefined = automatic ? undefined : mapUsageMetric(flags.metric);
+    if (automatic && !settings.dryRun) {
+      // The console hides call count for batch inference and selects the first remaining tab.
+      const overview = await callModelStudioOpenApi<ModelUsageOverviewData>({
+        client: ctx.client,
+        target,
+        action: "GetModelUsageOverview",
+        path: usageActionPath("GetModelUsageOverview"),
+        method: "GET",
+        body: usageOverviewBody(query),
+      });
+      metricCode = overview.metrics?.find(
+        (metric) => metric.metricCode && metric.metricCode !== "MODEL_USAGE_CALL_COUNT",
+      )?.metricCode;
+    }
     const groupByCode = mapUsageGroupBy(flags.groupBy, "MODEL_NAME");
 
     const topNum = 10;
@@ -112,9 +133,8 @@ export default defineCommand({
 
     if (settings.dryRun) {
       const prepared = prepareModelStudioRequest({
-        baseUrl: ctx.client.baseUrl,
+        target,
         path: usageActionPath("GetModelUsageTrend"),
-        regionOverride: query.regionOverride,
         queryParams: toModelStudioQueryParams(body),
       });
       ctx.output.result({
@@ -122,26 +142,36 @@ export default defineCommand({
         method: "GET",
         endpoint: prepared.endpoint,
         query: body,
+        ...(automatic
+          ? {
+              metricResolution: {
+                source: "GetModelUsageOverview",
+                whenEmpty: "skip",
+                query: usageOverviewBody(query),
+              },
+            }
+          : {}),
         regionId: prepared.regionId,
       });
       return;
     }
 
-    const data = await callModelStudioOpenApi<TrendData>({
-      client: ctx.client,
-      baseUrl: ctx.client.baseUrl,
-      action: "GetModelUsageTrend",
-      path: usageActionPath("GetModelUsageTrend"),
-      method: "GET",
-      body,
-      regionOverride: query.regionOverride,
-    });
+    const data: TrendData = metricCode
+      ? await callModelStudioOpenApi<TrendData>({
+          client: ctx.client,
+          target,
+          action: "GetModelUsageTrend",
+          path: usageActionPath("GetModelUsageTrend"),
+          method: "GET",
+          body,
+        })
+      : {};
 
     const payload = {
       period: query.timePeriod,
       requestedPeriod: query.requestedPeriod,
       adjusted: query.adjusted,
-      metricCode: data.metricCode ?? metricCode,
+      metricCode: data.metricCode ?? metricCode ?? null,
       metricName: data.metricName,
       unit: data.unit,
       groupBy: groupByCode,
@@ -155,6 +185,7 @@ export default defineCommand({
       settings.output === "text"
         ? {
             text: renderTrendText({
+              kind: "usage",
               period: query.timePeriod,
               metric: data.metricName || metricCode,
               unit: data.unit,

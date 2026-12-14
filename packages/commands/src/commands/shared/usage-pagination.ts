@@ -84,8 +84,27 @@ export async function loadUsagePage<Row>(
   fetchPage: (nextToken?: string) => Promise<CursorPage<Row>>,
   localize: Localize,
 ) {
-  let data = await fetchPage();
-  const total = data.totalCount ?? data.list?.length ?? 0;
+  const readPage = async (token?: string) => {
+    const data = await fetchPage(token);
+    if (
+      !Array.isArray(data?.list) ||
+      (data.totalCount !== undefined &&
+        (!Number.isSafeInteger(data.totalCount) || data.totalCount < data.list.length)) ||
+      (data.nextTokens != null && !Array.isArray(data.nextTokens)) ||
+      (data.totalCount === undefined && (data.nextToken || data.nextTokens?.length))
+    ) {
+      throw new BailianError(
+        localize({
+          "en-US": "The service returned an invalid list or invalid pagination metadata.",
+          "zh-CN": "接口返回的列表或分页信息缺失或格式异常。",
+        }),
+        ExitCode.GENERAL,
+      );
+    }
+    return { ...data, list: data.list };
+  };
+  let data = await readPage();
+  const total = data.totalCount ?? data.list.length;
   const pagination = describePage(request, total);
   if (request.page > pagination.totalPages) return { items: [], pagination };
 
@@ -107,10 +126,10 @@ export async function loadUsagePage<Row>(
       );
     }
     visited.add(token);
-    data = await fetchPage(token);
+    data = await readPage(token);
     current += step || 1;
   }
-  return { items: data.list ?? [], pagination };
+  return { items: data.list, pagination };
 }
 
 export function pageSummary(info: Pagination, localize: Localize): string {

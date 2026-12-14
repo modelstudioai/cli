@@ -37,10 +37,11 @@ const LEGACY_PREVIEW_SIZE = 15;
 function createQuotaQuery(legacy: boolean) {
   return defineCommand({
     description: {
-      "en-US": "Query free-tier balances and auto-stop status by model",
-      "zh-CN": "查询模型免费额度及用完即停状态",
+      "en-US": "Query account-wide free-tier balances and auto-stop status by model",
+      "zh-CN": "查询当前账号下模型免费额度及用完即停状态",
     },
     auth: "console",
+    ...(legacy ? {} : { consoleScope: "account" as const }),
     usageArgs: legacy
       ? "[--model <model>[,model2,...]] [--expiring <days>] [--sort <field>] [--all]"
       : "[--model <model,...>] [--model-type <type,...>] [--quota-status <status>] [--free-quota-only <state>] [--expiring <days>] [--sort <field>] [--page <n>] [--page-size <n>] [--all]",
@@ -153,7 +154,7 @@ function createQuotaQuery(legacy: boolean) {
         flags.quotaStatus ??
         (modelFlag || flags.freeQuotaOnly === "unsupported" ? "all" : "available");
       const expiringDays = Number(flags.expiring) || 0;
-      const sortField = flags.sort || undefined;
+      const effectiveSort = flags.sort ?? (modelFlag ? undefined : "remaining");
       const showAll = Boolean(flags.all);
       const format = settings.output;
 
@@ -189,9 +190,24 @@ function createQuotaQuery(legacy: boolean) {
               },
           ...(!legacy
             ? {
+                consoleScope: "account",
+                ...(!byName
+                  ? {
+                      requests: (modelTypes ?? FREE_TIER_MODEL_TYPES).map((modelType) => ({
+                        queryFreeTierQuotaRequest: {
+                          modelType,
+                          needOverviewInfo: false,
+                          needFreeTierOnlyStatus: true,
+                          returnUnissuedModels: false,
+                        },
+                      })),
+                    }
+                  : {}),
                 pagination: showAll ? { all: true } : pageRequest(flags),
                 filters: {
                   quotaStatus,
+                  sort: effectiveSort,
+                  ...(expiringDays ? { expiring: expiringDays } : {}),
                   freeQuotaOnly: flags.freeQuotaOnly,
                   ...(modelTypes && modelFlag ? { models } : {}),
                 },
@@ -269,7 +285,6 @@ function createQuotaQuery(legacy: boolean) {
       }
 
       // Default to urgency ordering (least remaining first) when browsing all models.
-      const effectiveSort = sortField ?? (modelFlag ? undefined : "remaining");
       if (effectiveSort === "remaining") {
         quotas.sort((left, right) => {
           const pctLeft = left.quotaInitTotal ? left.quotaTotal / left.quotaInitTotal : 0;

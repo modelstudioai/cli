@@ -3,7 +3,9 @@ import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
 import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
+  dimensionItems,
   prepareModelStudioRequest,
+  resolveModelStudioTarget,
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
 import {
@@ -102,6 +104,7 @@ export default defineCommand({
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
       skipDefaultInferenceType,
     });
+    const target = resolveModelStudioTarget(ctx.client, query.regionOverride);
     const linkedDimensions = (query.filter?.dimensions ?? []).filter(
       (dimension) => dimension.code !== dimensionCode,
     );
@@ -117,9 +120,8 @@ export default defineCommand({
 
     if (settings.dryRun) {
       const prepared = prepareModelStudioRequest({
-        baseUrl: ctx.client.baseUrl,
+        target,
         path: usageActionPath("ListModelUsageDimensionValues"),
-        regionOverride: query.regionOverride,
         queryParams: toModelStudioQueryParams(body),
       });
       ctx.output.result({
@@ -134,15 +136,14 @@ export default defineCommand({
 
     const data = await callModelStudioOpenApi<DimensionValue[] | { list?: DimensionValue[] }>({
       client: ctx.client,
-      baseUrl: ctx.client.baseUrl,
+      target,
       action: "ListModelUsageDimensionValues",
       path: usageActionPath("ListModelUsageDimensionValues"),
       method: "GET",
       body,
-      regionOverride: query.regionOverride,
     });
 
-    const items = Array.isArray(data) ? data : (data.list ?? []);
+    const items = dimensionItems(data);
     ctx.output.result(
       {
         period: query.timePeriod,

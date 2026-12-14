@@ -221,6 +221,7 @@ async function interpretGatewayResponse(
       `Console CLI gateway failed: HTTP ${res.status} ${res.statusText}`,
       ExitCode.GENERAL,
       t.slice(0, 500),
+      { api: { httpStatus: res.status } },
     );
   }
 

@@ -140,6 +140,7 @@ export interface FreeTierOnlyStatus {
 }
 
 export type QueryFreeTierQuotaAsynOptions = {
+  signal?: AbortSignal;
   needOverviewInfo?: boolean;
   needFreeTierOnlyStatus?: boolean;
   returnUnissuedModels?: boolean;
@@ -154,31 +155,7 @@ export interface FreeTierQuotaBundle {
   stopMap: Map<string, boolean>;
 }
 
-function extractFreeTierField<T>(result: unknown, field: string): T[] {
-  const root = result as Record<string, unknown>;
-  const data = root.data as Record<string, unknown> | undefined;
-  if (!data) return [];
-
-  const dataV2 = data.DataV2 as Record<string, unknown> | undefined;
-  if (dataV2) {
-    const inner = dataV2.data as Record<string, unknown> | undefined;
-    const innerData = inner?.data as Record<string, unknown> | undefined;
-    return (innerData?.[field] as T[]) || [];
-  }
-
-  const direct = data.data as Record<string, unknown> | undefined;
-  return (direct?.[field] as T[]) || [];
-}
-
-export function extractQuotas(result: unknown): FreeTierQuota[] {
-  return extractFreeTierField<FreeTierQuota>(result, "freeTierQuotas");
-}
-
-export function extractFreeTierOnlyStatuses(result: unknown): FreeTierOnlyStatus[] {
-  return extractFreeTierField<FreeTierOnlyStatus>(result, "freeTierOnlyStatuses");
-}
-
-function isCategoryQuota(row: unknown): row is FreeTierQuota {
+function isFreeTierQuota(row: unknown): row is FreeTierQuota {
   const quota = row as Partial<FreeTierQuota> | null;
   return (
     typeof quota?.model === "string" &&
@@ -188,8 +165,51 @@ function isCategoryQuota(row: unknown): row is FreeTierQuota {
     Number.isFinite(quota.quotaInitTotal) &&
     Number.isFinite(quota.quotaTotal) &&
     Number.isFinite(quota.quotaValidityPeriod) &&
+    (quota.quotaTotalPercentage == null || Number.isFinite(quota.quotaTotalPercentage)) &&
     (quota.freeTierOnly === undefined || typeof quota.freeTierOnly === "boolean")
   );
+}
+
+export function extractQuotas(
+  result: unknown,
+  options?: QueryFreeTierQuotaAsynOptions,
+): FreeTierQuota[] {
+  const rows = result && unwrapResponse(result as Record<string, unknown>).freeTierQuotas;
+  // The legacy synchronous API can return unissued models without balances.
+  if (
+    !Array.isArray(rows) ||
+    !rows.every((row) =>
+      options ? isFreeTierQuota(row) : typeof row?.model === "string" && row.model.trim(),
+    )
+  ) {
+    throw new BailianError(
+      options?.modelType
+        ? options.localize({
+            "en-US": `Invalid free quota list for model type "${options.modelType}".`,
+            "zh-CN": `模型分类“${options.modelType}”返回的免费额度列表缺失或格式异常。`,
+          })
+        : "Missing or invalid free quota list for the requested models. / 指定模型的免费额度列表缺失或格式异常。",
+      ExitCode.GENERAL,
+    );
+  }
+  return rows;
+}
+
+export function extractFreeTierOnlyStatuses(result: unknown): FreeTierOnlyStatus[] {
+  const rows = result && unwrapResponse(result as Record<string, unknown>).freeTierOnlyStatuses;
+  if (
+    !Array.isArray(rows) ||
+    !rows.every(
+      (row) =>
+        typeof row?.model === "string" && row.model.trim() && typeof row.freeTierOnly === "boolean",
+    )
+  ) {
+    throw new BailianError(
+      "Missing or invalid free quota only status list. / 用完即停状态列表缺失或格式异常。",
+      ExitCode.GENERAL,
+    );
+  }
+  return rows;
 }
 
 /**
@@ -219,27 +239,14 @@ export async function queryFreeTierQuotaAsyn(
           },
     }),
     FREE_TIER_ASYN_MAX_POLLS,
+    options.signal,
   );
 
   if (!raw) {
     throw new BailianError("Timed out waiting for free-tier quota query.", ExitCode.TIMEOUT);
   }
 
-  if (options.modelType) {
-    // A missing category must never turn into an empty set of mutation targets.
-    const rows = unwrapResponse(raw as Record<string, unknown>).freeTierQuotas;
-    if (!Array.isArray(rows) || !rows.every(isCategoryQuota)) {
-      throw new BailianError(
-        options.localize({
-          "en-US": `Invalid free quota list for model type "${options.modelType}".`,
-          "zh-CN": `模型分类“${options.modelType}”返回的免费额度列表缺失或格式异常。`,
-        }),
-        ExitCode.GENERAL,
-      );
-    }
-    return rows;
-  }
-  return extractQuotas(raw);
+  return extractQuotas(raw, options);
 }
 
 /**
@@ -258,32 +265,47 @@ export async function fetchFreeTierQuotasByModelTypes(
   const needFreeTierOnlyStatus = options.needFreeTierOnlyStatus ?? true;
   const returnUnissuedModels = options.returnUnissuedModels ?? false;
 
+  const controller = new AbortController();
   const groups = await Promise.all(
     (options.modelTypes ?? FREE_TIER_MODEL_TYPES).map(async (modelType) => ({
       modelType,
       quotas: await queryFreeTierQuotaAsyn(client, {
         modelType,
+        signal: controller.signal,
         localize: options.localize,
         needFreeTierOnlyStatus,
         returnUnissuedModels,
       }),
     })),
-  );
+  ).catch((error: unknown) => {
+    controller.abort(error);
+    throw error;
+  });
 
   const quotas: FreeTierQuota[] = [];
   const typeMap = new Map<string, string>();
   const stopMap = new Map<string, boolean>();
-  const seen = new Set<string>();
-
+  const byModel = new Map<string, FreeTierQuota>();
   for (const group of groups) {
     for (const quota of group.quotas) {
-      if (seen.has(quota.model)) continue;
-      seen.add(quota.model);
-      quotas.push(quota);
-      typeMap.set(quota.model, group.modelType);
+      const previous = byModel.get(quota.model);
       if (typeof quota.freeTierOnly === "boolean") {
+        if (previous?.freeTierOnly !== undefined && previous.freeTierOnly !== quota.freeTierOnly) {
+          throw new BailianError(
+            options.localize({
+              "en-US": `Conflicting free quota only states for ${quota.model} in ${typeMap.get(quota.model)} and ${group.modelType}.`,
+              "zh-CN": `模型 ${quota.model} 在 ${typeMap.get(quota.model)} 和 ${group.modelType} 分类中的用完即停状态不一致。`,
+            }),
+            ExitCode.GENERAL,
+          );
+        }
+        if (previous) previous.freeTierOnly = quota.freeTierOnly;
         stopMap.set(quota.model, quota.freeTierOnly);
       }
+      if (previous) continue;
+      byModel.set(quota.model, quota);
+      quotas.push(quota);
+      typeMap.set(quota.model, group.modelType);
     }
   }
 

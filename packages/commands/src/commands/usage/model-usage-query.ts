@@ -177,9 +177,9 @@ export const USAGE_COMMON_QUERY_FLAGS = {
     choices: MODEL_STUDIO_REGION_CHOICES,
     description: {
       "en-US":
-        "ModelStudio OpenAPI region (env: BAILIAN_MODELSTUDIO_REGION). Pre-release: set BAILIAN_PRE=1 instead of cn-hangzhou",
+        "ModelStudio OpenAPI region (env: BAILIAN_MODELSTUDIO_REGION). Must match the OAuth profile region. For pre-release set BAILIAN_PRE=1 instead of cn-hangzhou",
       "zh-CN":
-        "ModelStudio OpenAPI 地域（环境变量：BAILIAN_MODELSTUDIO_REGION）。预发请设 BAILIAN_PRE=1，不要使用 cn-hangzhou",
+        "ModelStudio OpenAPI 地域（环境变量：BAILIAN_MODELSTUDIO_REGION）。使用 OAuth 时需与当前配置的地域一致。预发请设 BAILIAN_PRE=1，不要使用 cn-hangzhou",
     },
   },
 } satisfies FlagsDef;
@@ -529,6 +529,18 @@ export function resolveUsageQuery(opts: {
     adjusted: time.adjusted,
     filter: dimensions.length > 0 ? { dimensions } : undefined,
     regionOverride: opts.flags.regionId,
+  };
+}
+
+export function usageOverviewBody(query: ResolvedUsageQuery): Record<string, unknown> {
+  return {
+    locale: query.locale,
+    granularity: query.granularity,
+    timePeriod: query.timePeriod,
+    groupBy: [{ code: "MODEL_NAME" }],
+    topNum: 10,
+    zeroFilter: true,
+    ...(query.filter ? { filter: query.filter } : {}),
   };
 }
 
