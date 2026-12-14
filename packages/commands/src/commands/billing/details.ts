@@ -1,5 +1,6 @@
 import { BailianError, ExitCode, defineCommand, type ParsedFlags } from "bailian-cli-core";
 import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
@@ -78,6 +79,7 @@ export default defineCommand({
   usageArgs:
     "[--max-results <n>] [--next-token <token>] [--sort period:asc|period:desc] [--zero-filter <true|false>] [query flags]",
   flags: DETAILS_FLAGS,
+  validate: validateQueryFilters,
   exampleArgs: [
     "--days 7 --max-results 20 --output json",
     "--workspace-id '<workspace-id>' --days 7 --next-token '<token>'",

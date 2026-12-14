@@ -192,12 +192,184 @@ describe("usage and billing request contracts", () => {
     expect(billing.query.dimensionCode).toBe("BASE_MODEL");
     expect(JSON.stringify(billing.query.filter ?? {})).not.toContain("BASE_MODEL");
   });
-  test("billing breakdown keeps model name separate from base model", async () => {
-    const plan = await preview("billing breakdown --model qwen-plus-2025 --base-model qwen-plus");
+  test.each([
+    ["usage overview", "--workspace-id", ""],
+    ["usage models", "--days", ""],
+    ["usage overview", "--start", ""],
+    ["billing trend", "--end", ""],
+    ["billing overview", "--bill-month", " "],
+    ["billing breakdown --model foo", "--currency", ""],
+    ["billing details", "--next-token", ""],
+    ["usage models", "--model", " , "],
+    ["usage trend", "--api-key-id", " "],
+    ["usage dimensions --dimension model", "--workspace-id", ","],
+    ["usage breakdown --model foo", "--workspace-id", "   "],
+    ["billing overview --bill-month 2026-10", "--workspace-id", ""],
+    ["billing dimensions --dimension base-model", "--api-key-id", " "],
+    ["billing trend", "--base-model", ",,"],
+    ["billing details", "--workspace-id", " "],
+    ["billing breakdown --model foo", "--res-code", ", "],
+  ])("%s rejects an empty %s before resolving credentials", async (path, flag, value) => {
+    const result = await runCommandInProcess(USAGE_ROUTES, [
+      ...path.split(" "),
+      flag,
+      value,
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stderr).toContain(flag);
+    expect(result.stdout).toBe("");
+  });
+  test.each(["usage", "billing"])(
+    "%s breakdown never suggests omitting its required model",
+    async (group) => {
+      const result = await runCommandInProcess(USAGE_ROUTES, [
+        group,
+        "breakdown",
+        "--model",
+        "",
+        "--output",
+        "json",
+      ]);
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr).toContain("--model");
+      expect(result.stderr).not.toMatch(/omit|省略/i);
+    },
+  );
+  test("omitting the workspace retains visible scope and valid lists stay filtered", async () => {
+    expect((await preview("usage overview")).query.filter.dimensions).toEqual([
+      { code: "INFERENCE_TYPE", values: ["online"], selectType: "IN" },
+    ]);
+    const bill = await preview("billing details --workspace-id first,second,first");
+    expect(bill.query.filter.dimensions).toContainEqual({
+      code: "WORKSPACE_ID",
+      values: ["first", "second"],
+      selectType: "IN",
+    });
+  });
+  test.each(["minute", "hour", "day", "month"])(
+    "usage trend preserves workspace grouping by %s",
+    async (granularity) => {
+      const plan = await preview("usage trend --group-by workspace --granularity " + granularity);
+      expect(plan.query.groupBy).toEqual([{ code: "WORKSPACE_ID" }]);
+      expect(plan.query.granularity).toBe(granularity.toUpperCase());
+    },
+  );
+  test.each([
+    ["--base-model", "base"],
+    ["--charge-type", "postpaid"],
+    ["--fee-type", "billing"],
+    ["--article-code", "article"],
+  ])("only billing breakdown excludes %s", async (flag, value) => {
+    const path = ["billing", "breakdown"];
+    const help = await runCommandHelp(USAGE_ROUTES, [...path, "--help"]);
+    expect(help.stderr).not.toContain(flag);
+    const rejected = await runCommandInProcess(USAGE_ROUTES, [
+      ...path,
+      "--model",
+      "foo",
+      flag,
+      value,
+      "--dry-run",
+    ]);
+    expect(rejected.exitCode, rejected.stderr).toBe(2);
+    expect(rejected.stderr).toContain(flag);
+    const accepted = await preview("billing details " + flag + " " + value);
+    expect(accepted.query.filter.dimensions).toContainEqual(
+      expect.objectContaining({ values: [value] }),
+    );
+  });
+  test("billing breakdown retains supported filters and targets the concrete model", async () => {
+    const plan = await preview(
+      "billing breakdown --model qwen-plus-2025 --maas-type inference --workspace-id ws-a",
+    );
     expect(plan.query.dimension).toEqual({ code: "MODEL_NAME", value: "qwen-plus-2025" });
     expect(plan.query.filter.dimensions).toContainEqual(
-      expect.objectContaining({ code: "BASE_MODEL", values: ["qwen-plus"] }),
+      expect.objectContaining({ code: "MAAS_TYPE", values: ["inference"] }),
     );
+  });
+  test.each([
+    ["model-usage", "call-count", "call-count"],
+    ["model-usage", "tool-call-count", "tool-usage"],
+    ["tool-usage", "token", "model-usage"],
+    ["tool-usage", "image-count", "model-usage"],
+    ["call-count", "pdf-page-count", "tool-usage"],
+  ])(
+    "rejects %s with metric %s and suggests the right section",
+    async (section, metric, expectedSection) => {
+      const result = await runCommandInProcess(USAGE_ROUTES, [
+        "usage",
+        "breakdown",
+        "--model",
+        "foo",
+        "--section",
+        section,
+        "--metric",
+        metric,
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(2);
+      expect(result.stderr).toContain("--section " + expectedSection);
+      expect(result.stdout).toBe("");
+    },
+  );
+  test.each([
+    ["image-count", "IMAGE_COUNT", "TOOL_CALL_COUNT"],
+    ["token", "TOKEN", "TOOL_CALL_COUNT"],
+    ["pdf-page-count", "TOKEN", "PDF_PAGE_COUNT"],
+    ["call-count", "TOKEN", "TOOL_CALL_COUNT"],
+  ])("all sections route %s only to the matching trend", async (metric, model, tool) => {
+    const plan = await preview("usage breakdown --model foo --metric " + metric);
+    const trends = plan.requests.filter((row: { section: string }) =>
+      row.section.endsWith(".trend"),
+    );
+    expect(trends.map((row: { query: { metricCode: string } }) => row.query.metricCode)).toEqual([
+      model,
+      tool,
+      "MODEL_USAGE_CALL_COUNT",
+    ]);
+    expect(JSON.stringify(trends[2].query.filter)).not.toContain("USAGE_CATEGORY");
+  });
+  test("explicit matching call-count uses the unfiltered count series", async () => {
+    const plan = await preview(
+      "usage breakdown --model foo --section call-count --metric call-count",
+    );
+    expect(plan.requests).toHaveLength(1);
+    expect(plan.requests[0].query.metricCode).toBe("MODEL_USAGE_CALL_COUNT");
+    expect(JSON.stringify(plan.requests[0].query.filter)).not.toContain("USAGE_CATEGORY");
+  });
+  test("benefit filters appear only on quota queries and preview the selected types", async () => {
+    const previewData = await preview(
+      "benefit free-tier --quota-status all --model-type text,Audio,text --free-quota-only off",
+    );
+    expect(previewData.data.queryFreeTierQuotaRequest.modelTypes).toEqual(["Text", "Audio"]);
+    expect(previewData.filters).toMatchObject({ quotaStatus: "all", freeQuotaOnly: "off" });
+    const current = await runCommandHelp(USAGE_ROUTES, ["benefit", "free-tier", "--help"]);
+    const legacy = await runCommandHelp(USAGE_ROUTES, ["usage", "free", "--help"]);
+    for (const flag of ["--quota-status", "--model-type", "--free-quota-only"]) {
+      expect(current.stderr).toContain(flag);
+      expect(legacy.stderr).not.toContain(flag);
+    }
+  });
+  test.each([
+    "--model-type bogus",
+    "--model-type text,,audio",
+    "--quota-status unknown",
+    "--free-quota-only yes",
+  ])("rejects invalid quota filters %s", async (args) => {
+    const result = await runCommandInProcess(USAGE_ROUTES, [
+      "benefit",
+      "free-tier",
+      ...args.split(" "),
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stdout).toBe("");
   });
   test("billing defaults, period and pagination", async () => {
     const overview = await preview("billing overview --bill-month 2026-10");

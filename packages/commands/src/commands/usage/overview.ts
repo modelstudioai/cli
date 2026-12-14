@@ -1,5 +1,6 @@
 import { defineCommand } from "bailian-cli-core";
 import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
@@ -165,6 +166,7 @@ export const usageOverview = defineCommand({
   auth: "openapi",
   usageArgs: "[--model <code,...>] [query flags]",
   flags: OVERVIEW_FLAGS,
+  validate: validateQueryFilters,
   exampleArgs: ["", "--days 7 --model qwen-plus", "--workspace-id '<workspace-id>' --output json"],
   async run(ctx) {
     const { settings, flags } = ctx;
@@ -247,6 +249,8 @@ export const usageModels = defineCommand({
     "--next-token '<token>' --output json",
   ],
   validate(flags) {
+    const invalidFilter = validateQueryFilters(flags);
+    if (invalidFilter) return invalidFilter;
     if (
       flags.maxResults !== undefined &&
       (!Number.isSafeInteger(Number(flags.maxResults)) || Number(flags.maxResults) < 1)

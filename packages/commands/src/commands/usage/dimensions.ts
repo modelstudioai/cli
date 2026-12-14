@@ -1,5 +1,6 @@
 import { defineCommand, type ParsedFlags } from "bailian-cli-core";
 import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
@@ -82,6 +83,7 @@ export default defineCommand({
   auth: "openapi",
   usageArgs: "--dimension <code> [--model <code,...>] [query flags]",
   flags: DIMENSIONS_FLAGS,
+  validate: validateQueryFilters,
   exampleArgs: [
     "--dimension api-key-id --days 7",
     "--dimension model --days 7",

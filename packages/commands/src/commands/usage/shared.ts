@@ -126,6 +126,7 @@ export interface FreeTierQuota {
   model: string;
   quotaInitTotal: number;
   quotaTotal: number;
+  quotaTotalPercentage?: number;
   quotaValidityPeriod: number;
   quotaStatus: string;
   /** Present when needFreeTierOnlyStatus was requested on Asyn. */
@@ -218,6 +219,7 @@ export async function queryFreeTierQuotaAsyn(
 export async function fetchFreeTierQuotasByModelTypes(
   client: Client,
   options?: {
+    modelTypes?: readonly FreeTierModelType[];
     needFreeTierOnlyStatus?: boolean;
     returnUnissuedModels?: boolean;
   },
@@ -226,7 +228,7 @@ export async function fetchFreeTierQuotasByModelTypes(
   const returnUnissuedModels = options?.returnUnissuedModels ?? false;
 
   const groups = await Promise.all(
-    FREE_TIER_MODEL_TYPES.map(async (modelType) => ({
+    (options?.modelTypes ?? FREE_TIER_MODEL_TYPES).map(async (modelType) => ({
       modelType,
       quotas: await queryFreeTierQuotaAsyn(client, {
         modelType,
@@ -269,7 +271,7 @@ function isExpired(quota: FreeTierQuota): boolean {
 
 export interface FreeTierTableOptions {
   quotas: FreeTierQuota[];
-  stopMap: Map<string, boolean>;
+  stopMap: ReadonlyMap<string, boolean | "unsupported">;
   typeMap: Map<string, string>;
   /** Optional section title, e.g. "Free Tier Quota · 225 models". */
   title?: string;
@@ -313,7 +315,7 @@ export function renderFreeTierTable(options: FreeTierTableOptions): string {
         ? "ON"
         : stopStatus === false
           ? "OFF"
-          : quota.quotaStatus === "UNKNOWN"
+          : stopStatus === "unsupported" || quota.quotaStatus === "UNKNOWN"
             ? "Unsupported"
             : "-";
 

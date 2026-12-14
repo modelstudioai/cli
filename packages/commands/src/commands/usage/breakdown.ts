@@ -1,5 +1,6 @@
 import { BailianError, ExitCode, defineCommand, type ParsedFlags } from "bailian-cli-core";
 import { ansi } from "bailian-cli-runtime";
+import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
@@ -7,6 +8,7 @@ import {
 } from "../shared/modelstudio-openapi.ts";
 import {
   USAGE_COMMON_QUERY_FLAGS,
+  USAGE_METRIC_CLI_TO_CODE,
   USAGE_WORKSPACE_FLAG,
   findMetric,
   mapUsageGroupBy,
@@ -58,9 +60,12 @@ const BREAKDOWN_FLAGS = {
   metric: {
     type: "string",
     valueHint: "<metric>",
+    choices: Object.keys(USAGE_METRIC_CLI_TO_CODE),
     description: {
-      "en-US": "Trend metric override for model-usage / tool-usage",
-      "zh-CN": "覆盖 model-usage / tool-usage 趋势指标",
+      "en-US":
+        "Metric for the matching section only. Use call-count for calls, tool-call-count or pdf-page-count for tools, and other metrics for model usage",
+      "zh-CN":
+        "指标只作用于对应区块。call-count 用于调用次数，tool-call-count 和 pdf-page-count 用于工具，其他指标用于模型用量",
     },
   },
   groupBy: {
@@ -86,6 +91,12 @@ interface TrendData {
   groupByTotal?: unknown[];
 }
 
+function metricSection(metric: string) {
+  if (metric === "call-count") return "call-count";
+  if (metric === "tool-call-count" || metric === "pdf-page-count") return "tool-usage";
+  return "model-usage";
+}
+
 function sectionsToRun(section?: string): Set<string> {
   const value = section || "all";
   if (value === "all") return new Set(["summary", "model-usage", "tool-usage", "call-count"]);
@@ -109,7 +120,16 @@ export default defineCommand({
     "--model <code> [--section <section>] [--group-by <dimension>] [--metric <metric>] [--context-length <value>] [--quantity-unit <value>] [query flags]",
   flags: BREAKDOWN_FLAGS,
   validate(flags) {
+    const invalidFilter = validateQueryFilters(flags);
+    if (invalidFilter) return invalidFilter;
     if (flags.section && flags.section !== "all") {
+      if (flags.metric && metricSection(flags.metric) !== flags.section) {
+        const expected = metricSection(flags.metric);
+        return {
+          "en-US": `Use --section ${expected} for --metric ${flags.metric}.`,
+          "zh-CN": `查询 --metric ${flags.metric} 请使用 --section ${expected}。`,
+        };
+      }
       if (flags.contextLength && flags.section !== "model-usage")
         return {
           "en-US": "--context-length requires --section model-usage or all.",
@@ -120,10 +140,10 @@ export default defineCommand({
           "en-US": "--quantity-unit requires --section tool-usage or all.",
           "zh-CN": "--quantity-unit 仅适用于 --section tool-usage 或 all。",
         };
-      if ((flags.groupBy || flags.metric) && ["summary", "call-count"].includes(flags.section))
+      if (flags.groupBy && ["summary", "call-count"].includes(flags.section))
         return {
-          "en-US": "--group-by and --metric require a model or tool usage trend.",
-          "zh-CN": "--group-by 和 --metric 仅适用于模型或工具用量趋势。",
+          "en-US": "--group-by requires a model or tool usage trend.",
+          "zh-CN": "--group-by 仅适用于模型或工具用量趋势。",
         };
     }
   },
@@ -143,6 +163,7 @@ export default defineCommand({
     }
 
     const wanted = sectionsToRun(flags.section);
+    const override = flags.metric ? metricSection(flags.metric) : undefined;
     const inferenceType = flags.inferenceType || "online";
     const skipCallCount = inferenceType !== "online" && wanted.has("call-count");
     const groupByCode = mapUsageGroupBy(flags.groupBy, "AMOUNT_TYPE");
@@ -185,7 +206,8 @@ export default defineCommand({
         });
       }
       const filterDimensions = withExtras(baseQuery.filter?.dimensions, extras);
-      const metricCode: UsageMetricCode = flags.metric ? mapUsageMetric(flags.metric) : "TOKEN";
+      const metricCode: UsageMetricCode =
+        override === "model-usage" ? mapUsageMetric(flags.metric) : "TOKEN";
       requests.push({
         section: "model-usage.overview",
         action: "GetModelUsageOverview",
@@ -230,7 +252,8 @@ export default defineCommand({
         flags.quantityUnit && /页|page/i.test(flags.quantityUnit)
           ? "PDF_PAGE_COUNT"
           : "TOOL_CALL_COUNT";
-      const metricCode = flags.metric ? mapUsageMetric(flags.metric) : defaultToolMetric;
+      const metricCode =
+        override === "tool-usage" ? mapUsageMetric(flags.metric) : defaultToolMetric;
       requests.push({
         section: "tool-usage.overview",
         action: "GetModelUsageOverview",

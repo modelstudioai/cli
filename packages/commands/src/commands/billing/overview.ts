@@ -1,5 +1,6 @@
 import { defineCommand, type ParsedFlags } from "bailian-cli-core";
 import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
@@ -78,6 +79,8 @@ export default defineCommand({
     "[--group-by <dimension>] [--top-num <n>] [--bill-month <YYYY-MM>] [--zero-filter <true|false>] [query flags]",
   flags: OVERVIEW_FLAGS,
   validate(flags) {
+    const invalidFilter = validateQueryFilters(flags);
+    if (invalidFilter) return invalidFilter;
     if (flags.topNum !== undefined && !/^(?:[1-9]|10)$/.test(flags.topNum))
       return {
         "en-US": "--top-num must be an integer from 1 to 10.",

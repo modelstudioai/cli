@@ -1,5 +1,6 @@
-import { BailianError, ExitCode, defineCommand, type ParsedFlags } from "bailian-cli-core";
+import { defineCommand, type ParsedFlags } from "bailian-cli-core";
 import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
@@ -38,8 +39,8 @@ const TREND_FLAGS = {
     valueHint: "<dimension>",
     choices: ["model", "api-key-id", "workspace", "business-region", "service-site"],
     description: {
-      "en-US": "Group dimension for day/month trends (default: model)",
-      "zh-CN": "日/月趋势分组维度（默认：model）",
+      "en-US": "Group trends at any time granularity (default: model)",
+      "zh-CN": "各时间粒度的趋势分组维度（默认：model）",
     },
   },
   model: {
@@ -106,8 +107,10 @@ export default defineCommand({
   auth: "openapi",
   usageArgs: "[--model <code,...>] [--metric <metric>] [--group-by <dimension>] [query flags]",
   flags: TREND_FLAGS,
+  validate: validateQueryFilters,
   exampleArgs: [
     "--days 7 --metric token --group-by model",
+    "--granularity hour --days 1 --group-by workspace",
     "--start 2026-09-01 --end 2026-09-07 --metric call-count",
     "--output json",
   ],
@@ -118,14 +121,7 @@ export default defineCommand({
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
     const metricCode = mapUsageMetric(flags.metric);
-    const fineGrain = query.granularity === "MINUTE" || query.granularity === "HOUR";
-    if (fineGrain && flags.groupBy) {
-      throw new BailianError(
-        "Minute/hour trends return totals only. Omit --group-by or use day/month granularity.",
-        ExitCode.USAGE,
-      );
-    }
-    const groupByCode = fineGrain ? "MODEL_NAME" : mapUsageGroupBy(flags.groupBy, "MODEL_NAME");
+    const groupByCode = mapUsageGroupBy(flags.groupBy, "MODEL_NAME");
 
     const body: Record<string, unknown> = {
       locale: query.locale,

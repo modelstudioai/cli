@@ -1,5 +1,10 @@
-import { formatCommand } from "bailian-cli-core";
 import { defineCommand, findModelByName } from "bailian-cli-core";
+import {
+  QUOTA_FILTER_FLAGS,
+  matchesQuotaStatus,
+  parseQuotaModelTypes,
+  quotaSwitchState,
+} from "./quota-filters.ts";
 import {
   FREE_TIER_QUOTA_ASYN_API,
   FREE_TIER_API,
@@ -23,18 +28,21 @@ const TOP_N = 15;
 function createQuotaQuery(legacy: boolean) {
   return defineCommand({
     description: {
-      "en-US": "Query free-tier quota for models (all models if --model is omitted)",
-      "zh-CN": "查询模型免费额度（省略 --model 时查询全部模型）",
+      "en-US": "Query free-tier balances and auto-stop status by model",
+      "zh-CN": "查询模型免费额度及用完即停状态",
     },
     auth: "console",
-    usageArgs: "[--model <model>[,model2,...]] [--expiring <days>] [--sort <field>] [--all]",
+    usageArgs: legacy
+      ? "[--model <model>[,model2,...]] [--expiring <days>] [--sort <field>] [--all]"
+      : "[--model <model,...>] [--model-type <type,...>] [--quota-status <status>] [--free-quota-only <state>] [--expiring <days>] [--sort <field>] [--all]",
     flags: {
+      ...(legacy ? {} : QUOTA_FILTER_FLAGS),
       model: {
         type: "string",
         valueHint: "<model>",
         description: {
-          "en-US": "Model name(s) to query, comma-separated for multiple; omit for all models",
-          "zh-CN": "要查询的模型名称；多个名称以逗号分隔，省略时查询全部模型",
+          "en-US": "Model name(s) to query, comma-separated for multiple",
+          "zh-CN": "要查询的模型名称，多个名称以逗号分隔",
         },
       },
       expiring: {
@@ -49,22 +57,28 @@ function createQuotaQuery(legacy: boolean) {
         type: "string",
         valueHint: "<field>",
         description: {
-          "en-US": "Sort by: remaining (ascending), expires (ascending)",
-          "zh-CN": "排序方式：remaining（剩余额度升序）、expires（到期时间升序）",
+          "en-US": "Sort by remaining percentage or expiry date, ascending",
+          "zh-CN": "排序方式：remaining（剩余比例升序）、expires（到期时间升序）",
         },
         choices: ["remaining", "expires"] as const,
       },
       all: {
         type: "switch",
         description: {
-          "en-US": "Show all models instead of the top rows",
-          "zh-CN": "显示全部模型，而不只显示前几行",
+          "en-US": "Show all matching rows in text output",
+          "zh-CN": "文本输出展开当前筛选的全部结果",
         },
       },
     },
     notes: legacy
       ? []
       : [
+          {
+            "en-US":
+              "used-50-to-80 covers 50% to under 80% used. used-80-plus covers 80% or more with a balance. A model lookup or an unsupported switch filter includes all statuses unless --quota-status is set.",
+            "zh-CN":
+              "used-50-to-80 指已用 50% 至不足 80%，used-80-plus 指已用至少 80% 且有余额。指定模型或筛选 unsupported 时默认包含全部额度状态，可用 --quota-status 缩小范围。",
+          },
           {
             "en-US":
               "JSON usageBand is low (<50% used), medium (50–<80%), high (80–<100%), exhausted or null for unknown/expired quotas.",
@@ -81,9 +95,23 @@ function createQuotaQuery(legacy: boolean) {
       "--all",
       "--model qwen-turbo --output json",
       "--model qwen3-max --console-region cn-beijing",
+      ...(legacy
+        ? []
+        : [
+            "--quota-status exhausted-or-expired --all",
+            "--model-type text,audio --free-quota-only off",
+            "--quota-status all --output json",
+          ]),
     ],
     validate(flags) {
       if (legacy) return;
+      if (flags.modelType !== undefined && !parseQuotaModelTypes(flags.modelType))
+        return {
+          "en-US":
+            "Use --model-type with text, vision, multimodal, audio or embedding. Separate multiple values with commas.",
+          "zh-CN":
+            "--model-type 支持 text、vision、multimodal、audio、embedding，多个值用逗号分隔。",
+        };
       if (
         flags.expiring !== undefined &&
         (!Number.isSafeInteger(Number(flags.expiring)) || Number(flags.expiring) < 1)
@@ -96,8 +124,13 @@ function createQuotaQuery(legacy: boolean) {
         return { "en-US": "--model requires a model name.", "zh-CN": "--model 需要指定模型名称。" };
     },
     async run(ctx) {
-      const { identity, settings, flags } = ctx;
+      const { settings, flags } = ctx;
       const modelFlag = flags.model || undefined;
+      const modelTypes = flags.modelType ? parseQuotaModelTypes(flags.modelType) : undefined;
+      const byName = modelFlag && !modelTypes;
+      const quotaStatus =
+        flags.quotaStatus ??
+        (modelFlag || flags.freeQuotaOnly === "unsupported" ? "all" : "available");
       const expiringDays = Number(flags.expiring) || 0;
       const sortField = flags.sort || undefined;
       const showAll = Boolean(flags.all);
@@ -121,28 +154,39 @@ function createQuotaQuery(legacy: boolean) {
           data: legacy
             ? { queryFreeTierQuotaRequest: { models } }
             : {
-                queryFreeTierQuotaRequest: modelFlag
+                queryFreeTierQuotaRequest: byName
                   ? {
                       models,
                       needFreeTierOnlyStatus: true,
                       returnUnissuedModels: false,
                     }
                   : {
-                      modelTypes: [...FREE_TIER_MODEL_TYPES],
+                      modelTypes: modelTypes ?? FREE_TIER_MODEL_TYPES,
                       needFreeTierOnlyStatus: true,
                       returnUnissuedModels: false,
                     },
               },
-          ...(!modelFlag ? { scope: "all", models_resolved: false } : {}),
+          ...(!legacy
+            ? {
+                filters: {
+                  quotaStatus,
+                  freeQuotaOnly: flags.freeQuotaOnly,
+                  ...(modelTypes && modelFlag ? { models } : {}),
+                },
+              }
+            : {}),
+          ...(!modelFlag
+            ? { scope: modelTypes ? "model-types" : "all", models_resolved: false }
+            : {}),
         });
         return;
       }
 
       const typeMap = new Map<string, string>();
       let quotas: FreeTierQuota[];
-      let stopMap: Map<string, boolean>;
+      let stopMap = new Map<string, boolean | "unsupported">();
 
-      if (modelFlag) {
+      if (byName) {
         const matches = await Promise.all(
           models.map((name) => findModelByName((api, data) => ctx.client.console(api, data), name)),
         );
@@ -172,33 +216,38 @@ function createQuotaQuery(legacy: boolean) {
             status.freeTierOnly,
           ]),
         );
-      } else if (modelFlag) {
+      } else if (byName) {
         quotas = await queryFreeTierQuotaAsyn(ctx.client, {
           models,
           needFreeTierOnlyStatus: true,
           returnUnissuedModels: false,
         });
-        stopMap = new Map(
-          quotas
-            .filter((quota) => typeof quota.freeTierOnly === "boolean")
-            .map((quota) => [quota.model, quota.freeTierOnly as boolean]),
-        );
       } else {
         const bundle = await fetchFreeTierQuotasByModelTypes(ctx.client, {
+          modelTypes,
           needFreeTierOnlyStatus: true,
           returnUnissuedModels: false,
         });
         quotas = bundle.quotas;
-        for (const [name, modelType] of bundle.typeMap) {
-          typeMap.set(name, modelType);
-        }
-        stopMap = bundle.stopMap;
+        for (const [name, modelType] of bundle.typeMap) typeMap.set(name, modelType);
       }
 
-      if (!modelFlag)
-        quotas = quotas.filter(
-          (quota) => quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0,
-        );
+      if (legacy) {
+        if (!modelFlag)
+          quotas = quotas.filter(
+            (quota) => quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0,
+          );
+      } else {
+        const named = modelFlag && modelTypes ? new Set(models) : undefined;
+        quotas = quotas.filter((quota) => {
+          if (named && !named.has(quota.model)) return false;
+          if (!matchesQuotaStatus(quota, quotaStatus)) return false;
+          const state = quotaSwitchState(quota);
+          if (flags.freeQuotaOnly && flags.freeQuotaOnly !== state) return false;
+          stopMap.set(quota.model, state === "unsupported" ? state : state === "on");
+          return true;
+        });
+      }
       if (expiringDays > 0) {
         const cutoff = Date.now() + expiringDays * 24 * 60 * 60 * 1000;
         quotas = quotas.filter(
@@ -231,7 +280,9 @@ function createQuotaQuery(legacy: boolean) {
             : null;
         const remainingPercent = quotaRemainingPercent(quota);
         const usageBand =
-          remainingPercent == null || usagePercent == null
+          (!legacy && quota.quotaStatus !== "VALID") ||
+          remainingPercent == null ||
+          usagePercent == null
             ? null
             : quota.quotaTotal <= 0
               ? "exhausted"
@@ -246,7 +297,7 @@ function createQuotaQuery(legacy: boolean) {
             ? true
             : stopStatus === false
               ? false
-              : quota.quotaStatus === "UNKNOWN"
+              : stopStatus === "unsupported" || quota.quotaStatus === "UNKNOWN"
                 ? "unsupported"
                 : null;
         return {
@@ -290,7 +341,10 @@ function createQuotaQuery(legacy: boolean) {
                     showExpiry: !legacy,
                     moreHint:
                       remaining > 0
-                        ? `+ ${remaining} more · ${formatCommand(identity, "benefit free-tier --all")} to browse all`
+                        ? ctx.localize({
+                            "en-US": `Add --all to this command to show ${remaining} more matching rows.`,
+                            "zh-CN": `在当前命令后追加 --all，展开其余 ${remaining} 条匹配结果。`,
+                          })
                         : undefined,
                   })
                 : ctx.localize({

@@ -9,35 +9,39 @@ Index: [index.md](index.md)
 
 | Command                                | Authentication | Description                                                                      |
 | -------------------------------------- | -------------- | -------------------------------------------------------------------------------- |
-| `bl benefit free-tier`                 | Console        | Query free-tier quota for models (all models if --model is omitted)              |
+| `bl benefit free-tier`                 | Console        | Query free-tier balances and auto-stop status by model                           |
 | `bl benefit free-tier free-quota-only` | Console        | Stop model calls when free quota is exhausted (--on) or allow paid usage (--off) |
 
 ## Command details
 
 ### `bl benefit free-tier`
 
-| Field              | Value                                                                                              |
-| ------------------ | -------------------------------------------------------------------------------------------------- |
-| **Name**           | `benefit free-tier`                                                                                |
-| **Description**    | Query free-tier quota for models (all models if --model is omitted)                                |
-| **Authentication** | Console                                                                                            |
-| **Usage**          | `bl benefit free-tier [--model <model>[,model2,...]] [--expiring <days>] [--sort <field>] [--all]` |
+| Field              | Value                                                                                                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `benefit free-tier`                                                                                                                                                       |
+| **Description**    | Query free-tier balances and auto-stop status by model                                                                                                                    |
+| **Authentication** | Console                                                                                                                                                                   |
+| **Usage**          | `bl benefit free-tier [--model <model,...>] [--model-type <type,...>] [--quota-status <status>] [--free-quota-only <state>] [--expiring <days>] [--sort <field>] [--all]` |
 
 #### Flags
 
-| Flag                           | Type   | Required | Description                                                               |
-| ------------------------------ | ------ | -------- | ------------------------------------------------------------------------- |
-| `--model <model>`              | string | no       | Model name(s) to query, comma-separated for multiple; omit for all models |
-| `--expiring <days>`            | string | no       | Only show quotas expiring within N days                                   |
-| `--sort <remaining\|expires>`  | string | no       | Sort by: remaining (ascending), expires (ascending)                       |
-| `--all`                        | switch | no       | Show all models instead of the top rows                                   |
-| `--console-region <region>`    | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                  |
-| `--console-site <site>`        | string | no       | Console site: domestic, international                                     |
-| `--console-switch-agent <uid>` | number | no       | Switch agent UID for delegated access                                     |
-| `--workspace-id <id>`          | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                  |
+| Flag                                                                                 | Type   | Required | Description                                                                                          |
+| ------------------------------------------------------------------------------------ | ------ | -------- | ---------------------------------------------------------------------------------------------------- |
+| `--quota-status <available\|used-50-to-80\|used-80-plus\|exhausted-or-expired\|all>` | string | no       | Quota status. Browse available balances by default. Use all to include exhausted and expired models. |
+| `--model-type <type,...>`                                                            | string | no       | Model types, comma-separated. Choose text, vision, multimodal, audio or embedding.                   |
+| `--free-quota-only <on\|off\|unsupported>`                                           | string | no       | Filter by the free quota only setting. This query does not change the setting.                       |
+| `--model <model>`                                                                    | string | no       | Model name(s) to query, comma-separated for multiple                                                 |
+| `--expiring <days>`                                                                  | string | no       | Only show quotas expiring within N days                                                              |
+| `--sort <remaining\|expires>`                                                        | string | no       | Sort by remaining percentage or expiry date, ascending                                               |
+| `--all`                                                                              | switch | no       | Show all matching rows in text output                                                                |
+| `--console-region <region>`                                                          | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                                             |
+| `--console-site <site>`                                                              | string | no       | Console site: domestic, international                                                                |
+| `--console-switch-agent <uid>`                                                       | number | no       | Switch agent UID for delegated access                                                                |
+| `--workspace-id <id>`                                                                | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                                             |
 
 #### Notes
 
+- used-50-to-80 covers 50% to under 80% used. used-80-plus covers 80% or more with a balance. A model lookup or an unsupported switch filter includes all statuses unless --quota-status is set.
 - JSON usageBand is low (<50% used), medium (50–<80%), high (80–<100%), exhausted or null for unknown/expired quotas.
 
 #### Examples
@@ -72,6 +76,18 @@ bl benefit free-tier --model qwen-turbo --output json
 
 ```bash
 bl benefit free-tier --model qwen3-max --console-region cn-beijing
+```
+
+```bash
+bl benefit free-tier --quota-status exhausted-or-expired --all
+```
+
+```bash
+bl benefit free-tier --model-type text,audio --free-quota-only off
+```
+
+```bash
+bl benefit free-tier --quota-status all --output json
 ```
 
 ### `bl benefit free-tier free-quota-only`

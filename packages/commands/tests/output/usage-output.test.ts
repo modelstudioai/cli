@@ -339,6 +339,8 @@ async function invoke(
           : modelList
             ? { list: modelList, total: modelList.length }
             : { list: [{ model: "qwen-test", capabilities: ["TG"] }], total: 1 };
+      if (api.includes("queryFreeTierQuota") && scenario.response !== undefined)
+        return structuredClone(scenario.response);
       if (api.includes("queryFreeTierQuota"))
         return {
           data: {
@@ -1013,6 +1015,103 @@ test.each([
   } finally {
     quota.quotaTotal = previous;
   }
+});
+
+const quotaRecords = [
+  { ...quota, model: "fresh", quotaTotal: 900, quotaTotalPercentage: 90, freeTierOnly: false },
+  { ...quota, model: "half", quotaTotal: 500, quotaTotalPercentage: 50, freeTierOnly: false },
+  { ...quota, model: "near-limit", quotaTotal: 200, quotaTotalPercentage: 20, freeTierOnly: true },
+  { ...quota, model: "empty", quotaTotal: 0, quotaTotalPercentage: 0, freeTierOnly: false },
+  { ...quota, model: "stopped", quotaTotal: 0, quotaTotalPercentage: 0, freeTierOnly: true },
+  { ...quota, model: "unknown", quotaStatus: "UNKNOWN", quotaTotal: 0, quotaInitTotal: 0 },
+];
+const queryQuota = async (
+  flags: Record<string, unknown>,
+  format: "text" | "json" = "json",
+  records = quotaRecords,
+) => {
+  const scenario = {
+    ...cases[0]!,
+    command: commands.benefitFreeTier,
+    flags,
+    response: { data: { data: { freeTierQuotas: records } } },
+  };
+  const result = await invoke(scenario, { format, quiet: true });
+  expect(result.exitCode, result.stderr).toBe(0);
+  return result.stdout;
+};
+test.each([
+  [{ all: true }, ["fresh", "half", "near-limit"]],
+  [{ quotaStatus: "available" }, ["fresh", "half", "near-limit"]],
+  [{ quotaStatus: "used-50-to-80" }, ["half"]],
+  [{ quotaStatus: "used-80-plus" }, ["near-limit"]],
+  [{ quotaStatus: "exhausted-or-expired" }, ["empty", "stopped", "unknown"]],
+  [{ quotaStatus: "all" }, ["fresh", "half", "near-limit", "empty", "stopped", "unknown"]],
+  [{ quotaStatus: "all", freeQuotaOnly: "off" }, ["fresh", "half"]],
+  [{ quotaStatus: "all", freeQuotaOnly: "on" }, ["near-limit", "stopped"]],
+  [{ freeQuotaOnly: "unsupported" }, ["empty", "unknown"]],
+  [{ model: "half,unknown", modelType: "audio", quotaStatus: "all" }, ["half", "unknown"]],
+  [{ quotaStatus: "used-80-plus", freeQuotaOnly: "off" }, []],
+] as const)(
+  "quota selection %j matches console status and usage boundaries",
+  async (flags, expected) => {
+    const rows = JSON.parse(await queryQuota(flags)) as { model: string }[];
+    expect(rows.map((row) => row.model).sort()).toEqual([...expected].sort());
+  },
+);
+test("model type, status and stop state narrow the same rows in text and JSON", async () => {
+  const flags = {
+    modelType: "vision",
+    quotaStatus: "exhausted-or-expired",
+    freeQuotaOnly: "unsupported",
+  };
+  const rows = JSON.parse(await queryQuota(flags));
+  expect(rows).toHaveLength(2);
+  expect(rows).toContainEqual(
+    expect.objectContaining({ model: "empty", autoStop: "unsupported", type: "Vision" }),
+  );
+  const text = await queryQuota(flags, "text");
+  expect(text).toContain("empty");
+  expect(text).toContain("Unsupported");
+  expect(text).not.toContain("stopped");
+  expect(text).not.toContain("fresh");
+  expect(text).not.toContain("near-limit");
+});
+
+test("expanding a filtered list preserves the current query", async () => {
+  const records = Array.from({ length: 16 }, (_, index) => ({
+    ...quota,
+    model: "spent-" + index,
+    quotaTotal: 0,
+    quotaTotalPercentage: 0,
+    freeTierOnly: false,
+  }));
+  const flags = { quotaStatus: "exhausted-or-expired" };
+  const page = await queryQuota(flags, "text", records);
+  expect(page).toContain("--all");
+  expect(page).not.toContain("benefit free-tier --all");
+  expect(page).not.toContain("spent-15");
+  const expanded = await queryQuota({ ...flags, all: true }, "text", records);
+  expect(expanded).toContain("spent-15");
+});
+test("an expired model with a positive balance can still have auto-stop enabled", async () => {
+  const records = [
+    {
+      ...quota,
+      model: "expired",
+      quotaStatus: "UNKNOWN",
+      quotaValidityPeriod: now - 1000,
+      quotaTotalPercentage: 75,
+      freeTierOnly: true,
+    },
+  ];
+  const rows = JSON.parse(
+    await queryQuota({ quotaStatus: "exhausted-or-expired", freeQuotaOnly: "on" }, "json", records),
+  );
+  expect(rows).toEqual([
+    expect.objectContaining({ model: "expired", autoStop: true, usageBand: null }),
+  ]);
+  expect(JSON.parse(await queryQuota({ quotaStatus: "available" }, "json", records))).toEqual([]);
 });
 
 const queryCases = [

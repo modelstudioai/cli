@@ -1,5 +1,6 @@
 import { BailianError, ExitCode, defineCommand } from "bailian-cli-core";
 import { ansi, padEnd, displayWidth } from "bailian-cli-runtime";
+import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
@@ -48,6 +49,7 @@ export default defineCommand({
   auth: "openapi",
   usageArgs: "--model <code> [--currency <code>] [query flags]",
   flags: BREAKDOWN_FLAGS,
+  validate: validateQueryFilters,
   exampleArgs: ["--model '<model-code>' --days 7", "--model '<model-code>' --days 7 --output json"],
   async run(ctx) {
     const { settings, flags } = ctx;

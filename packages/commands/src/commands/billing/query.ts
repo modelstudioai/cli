@@ -71,7 +71,7 @@ export const BILLING_DIMENSION_CLI_TO_CODE: Record<string, BillingDimensionCode>
 
 const SUPPORTED_MAAS_TYPES = new Set(["inference", "training"]);
 
-export const BILLING_COMMON_QUERY_FLAGS = {
+const BILLING_USAGE_QUERY_FLAGS = {
   ...USAGE_COMMON_QUERY_FLAGS,
   ...USAGE_WORKSPACE_FLAG,
   inferenceType: {
@@ -116,6 +116,19 @@ export const BILLING_COMMON_QUERY_FLAGS = {
       "zh-CN": "调用来源筛选。候选：billing dimensions --dimension call-source",
     },
   },
+  maasType: {
+    type: "string",
+    valueHint: "<type>",
+    choices: ["inference", "training"],
+    description: {
+      "en-US": "MaaS type filter (inference / training)",
+      "zh-CN": "MaaS 类型筛选（inference / training）",
+    },
+  },
+} satisfies FlagsDef;
+
+export const BILLING_COMMON_QUERY_FLAGS = {
+  ...BILLING_USAGE_QUERY_FLAGS,
   baseModel: {
     type: "string",
     valueHint: "<code,...>",
@@ -142,15 +155,6 @@ export const BILLING_COMMON_QUERY_FLAGS = {
       "zh-CN": "付费类型筛选（postpaid / prepaid）",
     },
   },
-  maasType: {
-    type: "string",
-    valueHint: "<type>",
-    choices: ["inference", "training"],
-    description: {
-      "en-US": "MaaS type filter (inference / training)",
-      "zh-CN": "MaaS 类型筛选（inference / training）",
-    },
-  },
   articleCode: {
     type: "string",
     valueHint: "<code,...>",
@@ -174,7 +178,8 @@ export const BILLING_DETAILS_QUERY_FLAGS = {
 } satisfies FlagsDef;
 
 export const BILLING_BREAKDOWN_QUERY_FLAGS = {
-  ...BILLING_DETAILS_QUERY_FLAGS,
+  ...BILLING_USAGE_QUERY_FLAGS,
+  resCode: BILLING_DETAILS_QUERY_FLAGS.resCode,
   amountType: {
     type: "string",
     valueHint: "<code,...>",
@@ -185,7 +190,9 @@ export const BILLING_BREAKDOWN_QUERY_FLAGS = {
   },
 } satisfies FlagsDef;
 
-export type BillingCommonQueryFlags = ParsedFlags<typeof BILLING_BREAKDOWN_QUERY_FLAGS>;
+export type BillingCommonQueryFlags = ParsedFlags<
+  typeof BILLING_DETAILS_QUERY_FLAGS & typeof BILLING_BREAKDOWN_QUERY_FLAGS
+>;
 
 export interface BillingFilterDimension {
   code: BillingDimensionCode;
