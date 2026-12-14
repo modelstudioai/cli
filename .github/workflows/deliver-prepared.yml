@@ -194,7 +194,7 @@ jobs:
     needs: [npm-plan]
     if: success()
     runs-on: ubuntu-latest
-    environment: release-npm-tags
+    environment: release-npm-publish
     permissions:
       {
         contents: read,
