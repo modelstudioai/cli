@@ -80,7 +80,7 @@ export default defineCommand({
     "zh-CN": "查询模型用量筛选维度候选值",
   },
   auth: "openapi",
-  usageArgs: "--dimension <code> [query flags]",
+  usageArgs: "--dimension <code> [--model <code,...>] [query flags]",
   flags: DIMENSIONS_FLAGS,
   exampleArgs: [
     "--dimension api-key-id --days 7",

@@ -175,6 +175,22 @@ bl eval ranking list --dimension-ids <id,id> --output json
 
 `bl knowledge doc import --index-id <id> --doc-id <fileId>` 将历史文件导入已有库；`doc list --details` 查看文件级处理参数。支持音视频 parser、流式上传，以及检索/切片中的媒体来源展示。问答 JSON 将最终 answer 与 phases/tools/docs/usage/events 分开保存，quiet 只隐藏进度和过程提示，保留最终结果及完整 JSON 字段。参阅 [命令指南](https://github.com/modelstudioai/cli/blob/main/docs/knowledge/knowledge-cli-guide.md)。
 
+## 模型用量、费用账单和免费额度
+
+使用 `bl auth login --oauth` 登录。用量和账单通过 OpenAPI 查询，免费额度使用 Console 会话。用量和账单默认查询全部可见业务空间，指定单个空间请传 `--workspace-id`。
+
+```sh
+bl usage overview --days 7
+bl usage models --model qwen-plus --max-results 20
+bl billing details --days 7 --zero-filter true
+bl benefit free-tier --model qwen-plus
+bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
+```
+
+用完即停须指定范围（`--model` 或 `--all`）和方向（`--on` 或 `--off`）。确认后才将 `--dry-run` 换成 `--yes`。关闭后可能继续产生费用。
+
+兼容期保留已弃用的 `usage stats`、`usage summary`、`usage free` 和 `usage freetier`。统计合计用 `usage overview`，模型列表用 `usage models`，额度查询和设置迁到 `benefit free-tier`。原综合摘要请分别查询用量和额度。
+
 ## ParseX
 
 通过业务空间专属 ParseX API 解析文档、音视频，并按 Schema 抽取结构化字段：

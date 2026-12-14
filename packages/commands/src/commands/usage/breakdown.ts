@@ -20,7 +20,7 @@ import {
 
 type DetailUsageAction = "GetModelUsageOverview" | "GetModelUsageTrend";
 
-const DETAIL_FLAGS = {
+const BREAKDOWN_FLAGS = {
   model: {
     type: "string",
     valueHint: "<code>",
@@ -66,7 +66,7 @@ const DETAIL_FLAGS = {
   groupBy: {
     type: "string",
     valueHint: "<dimension>",
-    choices: ["amount-type", "api-key", "workspace", "business-region", "service-site"],
+    choices: ["amount-type", "api-key-id", "workspace", "business-region", "service-site"],
     description: {
       "en-US": "Detail grouping (default: amount-type)",
       "zh-CN": "详情分组（默认：amount-type）",
@@ -76,7 +76,7 @@ const DETAIL_FLAGS = {
   ...USAGE_WORKSPACE_FLAG,
 } as const;
 
-type DetailFlags = ParsedFlags<typeof DETAIL_FLAGS>;
+type BreakdownFlags = ParsedFlags<typeof BREAKDOWN_FLAGS>;
 
 interface TrendData {
   metricCode?: string;
@@ -106,8 +106,27 @@ export default defineCommand({
   },
   auth: "openapi",
   usageArgs:
-    "--model <code> [--section <section>] [--context-length <value>] [--quantity-unit <value>] [query flags]",
-  flags: DETAIL_FLAGS,
+    "--model <code> [--section <section>] [--group-by <dimension>] [--metric <metric>] [--context-length <value>] [--quantity-unit <value>] [query flags]",
+  flags: BREAKDOWN_FLAGS,
+  validate(flags) {
+    if (flags.section && flags.section !== "all") {
+      if (flags.contextLength && flags.section !== "model-usage")
+        return {
+          "en-US": "--context-length requires --section model-usage or all.",
+          "zh-CN": "--context-length 仅适用于 --section model-usage 或 all。",
+        };
+      if (flags.quantityUnit && flags.section !== "tool-usage")
+        return {
+          "en-US": "--quantity-unit requires --section tool-usage or all.",
+          "zh-CN": "--quantity-unit 仅适用于 --section tool-usage 或 all。",
+        };
+      if ((flags.groupBy || flags.metric) && ["summary", "call-count"].includes(flags.section))
+        return {
+          "en-US": "--group-by and --metric require a model or tool usage trend.",
+          "zh-CN": "--group-by 和 --metric 仅适用于模型或工具用量趋势。",
+        };
+    }
+  },
   exampleArgs: [
     "--model '<model-code>' --days 7",
     "--model '<model-code>' --section model-usage --context-length '<value>' --metric token",
@@ -118,7 +137,7 @@ export default defineCommand({
     const modelCode = flags.model.trim();
     if (!modelCode || modelCode.includes(",")) {
       throw new BailianError(
-        "--model must be a single model code for usage detail.",
+        "--model must be a single model code for usage breakdown.",
         ExitCode.USAGE,
       );
     }
@@ -127,17 +146,11 @@ export default defineCommand({
     const inferenceType = flags.inferenceType || "online";
     const skipCallCount = inferenceType !== "online" && wanted.has("call-count");
     const groupByCode = mapUsageGroupBy(flags.groupBy, "AMOUNT_TYPE");
-    const fineGrain = false; // resolved after query
 
     const baseQuery = resolveUsageQuery({
-      flags: { ...flags, model: modelCode } as DetailFlags,
+      flags: { ...flags, model: modelCode } as BreakdownFlags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
-    const isFine = baseQuery.granularity === "MINUTE" || baseQuery.granularity === "HOUR";
-    if (isFine && flags.groupBy && flags.groupBy !== "amount-type") {
-      // still allowed but backend may return totals only; keep request
-      void fineGrain;
-    }
 
     const requests: Array<{
       section: string;
@@ -155,7 +168,6 @@ export default defineCommand({
           timePeriod: baseQuery.timePeriod,
           groupBy: [{ code: "MODEL_NAME" }],
           filter: baseQuery.filter,
-          topNum: 20,
           zeroFilter: true,
         },
       });
@@ -183,7 +195,6 @@ export default defineCommand({
           timePeriod: baseQuery.timePeriod,
           groupBy: [{ code: "AMOUNT_TYPE" }],
           filter: { dimensions: filterDimensions },
-          topNum: 20,
           zeroFilter: true,
         },
       });
@@ -197,8 +208,8 @@ export default defineCommand({
           metricCode,
           groupBy: [{ code: groupByCode }],
           filter: { dimensions: filterDimensions },
-          topNum: 20,
-          zeroFilter: true,
+          zeroFilter: false,
+          includeHistoryPeriod: true,
         },
       });
     }
@@ -229,7 +240,6 @@ export default defineCommand({
           timePeriod: baseQuery.timePeriod,
           groupBy: [{ code: "AMOUNT_TYPE" }],
           filter: { dimensions: filterDimensions },
-          topNum: 20,
           zeroFilter: true,
         },
       });
@@ -243,8 +253,8 @@ export default defineCommand({
           metricCode,
           groupBy: [{ code: groupByCode }],
           filter: { dimensions: filterDimensions },
-          topNum: 20,
-          zeroFilter: true,
+          zeroFilter: false,
+          includeHistoryPeriod: true,
         },
       });
     }
@@ -260,8 +270,7 @@ export default defineCommand({
           metricCode: "MODEL_USAGE_CALL_COUNT",
           groupBy: [{ code: "MODEL_NAME" }],
           filter: baseQuery.filter,
-          topNum: 20,
-          zeroFilter: true,
+          zeroFilter: false,
         },
       });
     }

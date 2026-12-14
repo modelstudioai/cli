@@ -1,4 +1,4 @@
-import { BailianError, ExitCode, defineCommand, type ParsedFlags } from "bailian-cli-core";
+import { BailianError, ExitCode, defineCommand } from "bailian-cli-core";
 import { ansi, padEnd, displayWidth } from "bailian-cli-runtime";
 import {
   callModelStudioOpenApi,
@@ -6,10 +6,10 @@ import {
   resolveModelStudioRegionId,
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
-import { BILLING_COMMON_QUERY_FLAGS, billingActionPath, resolveBillingQuery } from "./query.ts";
+import { BILLING_BREAKDOWN_QUERY_FLAGS, billingActionPath, resolveBillingQuery } from "./query.ts";
 
 const BREAKDOWN_FLAGS = {
-  ...BILLING_COMMON_QUERY_FLAGS,
+  ...BILLING_BREAKDOWN_QUERY_FLAGS,
   model: {
     type: "string",
     valueHint: "<code>",
@@ -29,8 +29,6 @@ const BREAKDOWN_FLAGS = {
   },
 } as const;
 
-type BreakdownFlags = ParsedFlags<typeof BREAKDOWN_FLAGS>;
-
 interface BreakdownData {
   originFee?: string;
   spnDeductOriginAmount?: string;
@@ -45,7 +43,7 @@ interface BreakdownData {
 export default defineCommand({
   description: {
     "en-US": "Query fee composition for a single model (origin → discounts → payable)",
-    "zh-CN": "查询单模型费用构成（原价 → 抵扣/优惠 → 实付）",
+    "zh-CN": "查询单模型费用构成（原价 → 抵扣/优惠 → 应付）",
   },
   auth: "openapi",
   usageArgs: "--model <code> [--currency <code>] [query flags]",
@@ -62,7 +60,7 @@ export default defineCommand({
     }
 
     const query = resolveBillingQuery({
-      flags: { ...flags, model: undefined } as unknown as BreakdownFlags,
+      flags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
     const regionId = resolveModelStudioRegionId({

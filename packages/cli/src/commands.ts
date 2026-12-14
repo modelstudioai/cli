@@ -146,7 +146,11 @@ import {
   usageSummary,
   usageTrend,
   usageDimensions,
-  usageDetail,
+  usageOverview,
+  usageModels,
+  usageBreakdown,
+  benefitFreeTier,
+  benefitFreeQuotaOnly,
   usageTokenPlan,
   usageCodingPlan,
   billingOverview,
@@ -628,13 +632,33 @@ export const commands: Record<string, AnyCommand> = {
   "console call": consoleCall,
   "agents security overview": securityOverview,
   "agents security alerts": securityAlerts,
-  "usage free": usageFree,
-  "usage freetier": usageFreetier,
-  "usage stats": usageStats,
-  "usage summary": usageSummary,
+  "benefit free-tier": benefitFreeTier,
+  "benefit free-tier free-quota-only": benefitFreeQuotaOnly,
+  "usage overview": usageOverview,
+  "usage models": usageModels,
+  "usage free": deprecatedCommand(usageFree, {
+    "en-US": "Deprecated. Use bl benefit free-tier.",
+    "zh-CN": "已弃用，请改用 bl benefit free-tier。",
+  }),
+  "usage freetier": deprecatedCommand(usageFreetier, {
+    "en-US": "Deprecated. Use bl benefit free-tier free-quota-only with --on or --off.",
+    "zh-CN": "已弃用，请改用 bl benefit free-tier free-quota-only，显式指定 --on 或 --off。",
+  }),
+  "usage stats": deprecatedCommand(usageStats, {
+    "en-US":
+      "Deprecated. Use bl usage overview for totals or bl usage models for rows. Pass --workspace-id to retain scope.",
+    "zh-CN":
+      "已弃用，合计请用 bl usage overview，模型列表请用 bl usage models。显式传 --workspace-id 保持原空间范围。",
+  }),
+  "usage summary": deprecatedCommand(usageSummary, {
+    "en-US":
+      "Deprecated. Use bl benefit free-tier for quota and bl usage overview --workspace-id <id> for usage.",
+    "zh-CN":
+      "已弃用，查额度请用 bl benefit free-tier，查用量请用 bl usage overview --workspace-id <id>。",
+  }),
   "usage trend": usageTrend,
   "usage dimensions": usageDimensions,
-  "usage detail": usageDetail,
+  "usage breakdown": usageBreakdown,
   "usage token-plan": usageTokenPlan,
   "usage coding-plan": usageCodingPlan,
   "billing overview": billingOverview,

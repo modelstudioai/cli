@@ -40,15 +40,15 @@ describe("model usage query helpers", () => {
     ]);
   });
 
-  test("maps batch inference aliases onto OpenAPI batch value", () => {
-    expect(mapUsageInferenceType("batch")).toBe("batch");
-    expect(mapUsageInferenceType("batch-file")).toBe("batch");
-    expect(mapUsageInferenceType("batch-chat")).toBe("batch");
+  test("maps batch inference aliases to the console batch file value", () => {
+    expect(mapUsageInferenceType("batch")).toBe("batchFile");
+    expect(mapUsageInferenceType("batch-file")).toBe("batchFile");
+    expect(mapUsageInferenceType("batch-chat")).toBe("batchChat");
     expect(
       buildUsageFilterDimensions({ flags: { inferenceType: "batch" } }).find(
         (dimension) => dimension.code === "INFERENCE_TYPE",
       )?.values,
-    ).toEqual(["batch"]);
+    ).toEqual(["batchFile"]);
     expect(
       buildUsageFilterDimensions({
         flags: { workspaceId: "ws-a" },
@@ -65,6 +65,19 @@ describe("model usage query helpers", () => {
       });
       expect(seven.timePeriod).toEqual({ start: "2026-12-03", end: "2026-12-09" });
 
+      expect(resolveUsageTimePeriod({ flags: { granularity: "minute" } }).timePeriod.start).toMatch(
+        /^2026-12-09 00:00/,
+      );
+      expect(
+        resolveUsageTimePeriod({ flags: { days: "7", granularity: "hour" } }).timePeriod.start,
+      ).toMatch(/^2026-12-03 00/);
+      expect(resolveUsageTimePeriod({ flags: { granularity: "month" } }).timePeriod).toEqual({
+        start: "2026-12",
+        end: "2026-12",
+      });
+      expect(() => resolveUsageTimePeriod({ flags: { days: "7", granularity: "month" } })).toThrow(
+        /--days/,
+      );
       const thirtyOne = resolveUsageTimePeriod({
         flags: { days: "31", granularity: "day" },
       });
@@ -111,12 +124,12 @@ describe("model usage query helpers", () => {
 });
 
 describe("billing query helpers", () => {
-  test("maps --dimension model to BASE_MODEL (web filter-panel)", () => {
-    expect(mapBillingDimension("model")).toBe("BASE_MODEL");
+  test("distinguishes base models from model names", () => {
+    expect(() => mapBillingDimension("model")).toThrow();
     expect(mapBillingDimension("base-model")).toBe("BASE_MODEL");
     expect(mapBillingDimension("model-name")).toBe("MODEL_NAME");
     const dimensions = buildBillingFilterDimensions({
-      flags: { model: "qwen-plus", baseModel: "qwen-max,qwen-plus" },
+      flags: { baseModel: "qwen-plus,qwen-max" },
     });
     expect(dimensions).toEqual([
       { code: "BASE_MODEL", values: ["qwen-plus", "qwen-max"], selectType: "IN" },
@@ -137,6 +150,14 @@ describe("billing query helpers", () => {
       flags: {},
       billMonth: "2026-09",
     });
+    for (const flags of [
+      { days: "1" },
+      { granularity: "month" },
+      { start: "2026-09-01", end: "2026-09-05" },
+    ]) {
+      expect(() => resolveBillingQuery({ flags, billMonth: "2026-09" })).toThrow(/--bill-month/);
+    }
+    expect(() => resolveBillingQuery({ flags: {}, billMonth: "2026-13" })).toThrow(/--bill-month/);
     expect(query.billMonth).toBe("2026-09");
     expect(query.granularity).toBe("MONTH");
     expect(query.timePeriod).toEqual({ start: "2026-09", end: "2026-09" });

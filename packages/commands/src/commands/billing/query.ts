@@ -40,24 +40,16 @@ export type BillingDimensionCode =
 export const BILLING_GROUP_BY_CLI_TO_CODE: Record<string, BillingDimensionCode> = {
   "fee-type": "FEE_TYPE",
   "base-model": "BASE_MODEL",
-  "model-category": "MODEL_CATEGORY",
-  "api-key": "API_KEY_ID",
+  "api-key-id": "API_KEY_ID",
   "maas-type": "MAAS_TYPE",
   workspace: "WORKSPACE_ID",
   "service-site": "SERVICE_SITE",
   "business-region": "BUSINESS_REGION",
   "article-code": "ARTICLE_CODE",
-  "res-code": "RES_CODE",
-  "line-item-category": "LINE_ITEM_CATEGORY",
-  "line-item-type": "LINE_ITEM_TYPE",
-  "subscription-type": "SUBSCRIPTION_TYPE",
-  "amount-type": "AMOUNT_TYPE",
 };
 
 export const BILLING_DIMENSION_CLI_TO_CODE: Record<string, BillingDimensionCode> = {
   "maas-type": "MAAS_TYPE",
-  // Web filter-panel "model" → BASE_MODEL (not MODEL_NAME).
-  model: "BASE_MODEL",
   "base-model": "BASE_MODEL",
   "model-name": "MODEL_NAME",
   "api-key-id": "API_KEY_ID",
@@ -82,6 +74,14 @@ const SUPPORTED_MAAS_TYPES = new Set(["inference", "training"]);
 export const BILLING_COMMON_QUERY_FLAGS = {
   ...USAGE_COMMON_QUERY_FLAGS,
   ...USAGE_WORKSPACE_FLAG,
+  inferenceType: {
+    ...USAGE_COMMON_QUERY_FLAGS.inferenceType,
+    description: {
+      "en-US":
+        "Filter by online or batch (offline file inference). The default includes all types.",
+      "zh-CN": "推理类型筛选，online 表示在线推理，batch 表示离线批量推理。默认包含全部类型。",
+    },
+  },
   apiKeyId: {
     type: "string",
     valueHint: "<id,...>",
@@ -116,29 +116,12 @@ export const BILLING_COMMON_QUERY_FLAGS = {
       "zh-CN": "调用来源筛选。候选：billing dimensions --dimension call-source",
     },
   },
-  model: {
-    type: "string",
-    valueHint: "<code,...>",
-    description: {
-      "en-US": "Base model filter (BASE_MODEL). Discover via: billing dimensions --dimension model",
-      "zh-CN": "基础模型筛选（BASE_MODEL）。候选：billing dimensions --dimension model",
-    },
-  },
   baseModel: {
     type: "string",
     valueHint: "<code,...>",
     description: {
-      "en-US":
-        "Base model filter (alias of --model). Discover via: billing dimensions --dimension base-model",
-      "zh-CN": "基础模型筛选（--model 别名）。候选：billing dimensions --dimension base-model",
-    },
-  },
-  modelCategory: {
-    type: "string",
-    valueHint: "<code,...>",
-    description: {
-      "en-US": "Model category filter. Discover via: billing dimensions --dimension model-category",
-      "zh-CN": "模型分类筛选。候选：billing dimensions --dimension model-category",
+      "en-US": "Base model filter. Discover via: billing dimensions --dimension base-model",
+      "zh-CN": "基础模型筛选。候选：billing dimensions --dimension base-model",
     },
   },
   feeType: {
@@ -168,14 +151,6 @@ export const BILLING_COMMON_QUERY_FLAGS = {
       "zh-CN": "MaaS 类型筛选（inference / training）",
     },
   },
-  amountType: {
-    type: "string",
-    valueHint: "<code,...>",
-    description: {
-      "en-US": "Amount type filter. Discover via: billing dimensions --dimension amount-type",
-      "zh-CN": "规格/用量类型筛选。候选：billing dimensions --dimension amount-type",
-    },
-  },
   articleCode: {
     type: "string",
     valueHint: "<code,...>",
@@ -184,6 +159,10 @@ export const BILLING_COMMON_QUERY_FLAGS = {
       "zh-CN": "商品 Code 筛选。候选：billing dimensions --dimension article-code",
     },
   },
+} satisfies FlagsDef;
+
+export const BILLING_DETAILS_QUERY_FLAGS = {
+  ...BILLING_COMMON_QUERY_FLAGS,
   resCode: {
     type: "string",
     valueHint: "<code,...>",
@@ -194,7 +173,19 @@ export const BILLING_COMMON_QUERY_FLAGS = {
   },
 } satisfies FlagsDef;
 
-export type BillingCommonQueryFlags = ParsedFlags<typeof BILLING_COMMON_QUERY_FLAGS>;
+export const BILLING_BREAKDOWN_QUERY_FLAGS = {
+  ...BILLING_DETAILS_QUERY_FLAGS,
+  amountType: {
+    type: "string",
+    valueHint: "<code,...>",
+    description: {
+      "en-US": "Amount type filter. Discover via: billing dimensions --dimension amount-type",
+      "zh-CN": "规格/用量类型筛选。候选：billing dimensions --dimension amount-type",
+    },
+  },
+} satisfies FlagsDef;
+
+export type BillingCommonQueryFlags = ParsedFlags<typeof BILLING_BREAKDOWN_QUERY_FLAGS>;
 
 export interface BillingFilterDimension {
   code: BillingDimensionCode;
@@ -272,11 +263,7 @@ export function buildBillingFilterDimensions(opts: {
     push(item.code, item.values, item.selectType);
   }
 
-  // Web overview-filters: model → BASE_MODEL (--model / --base-model share the code).
-  push("BASE_MODEL", [
-    ...new Set([...parseCsv(opts.flags.model), ...parseCsv(opts.flags.baseModel)]),
-  ]);
-  push("MODEL_CATEGORY", parseCsv(opts.flags.modelCategory));
+  push("BASE_MODEL", parseCsv(opts.flags.baseModel));
   push("API_KEY_ID", parseCsv(opts.flags.apiKeyId));
   push("WORKSPACE_ID", parseCsv(opts.flags.workspaceId));
   push("BUSINESS_REGION", parseCsv(opts.flags.businessRegion));
@@ -315,12 +302,26 @@ export function resolveBillingQuery(opts: {
   defaultDays?: number;
   defaults?: BillingFilterDimension[];
   extra?: BillingFilterDimension[];
-  /** Prefer billMonth over start/end/days when provided by caller. */
+  /** Exclusive alternative to a date range. */
   billMonth?: string;
 }): ResolvedBillingQuery & { billMonth?: string } {
-  if (opts.billMonth) {
-    if (!/^\d{4}-\d{2}$/.test(opts.billMonth)) {
-      throw new BailianError("--bill-month must be YYYY-MM.", ExitCode.USAGE);
+  if (opts.billMonth !== undefined) {
+    const { days, start, end, granularity } = opts.flags;
+    if ([days, start, end, granularity].some((value) => value !== undefined)) {
+      throw new BailianError(
+        opts.language === "zh-CN"
+          ? "--bill-month 不能与 --days、--start、--end 或 --granularity 同时使用。"
+          : "--bill-month excludes --days, --start, --end and --granularity.",
+        ExitCode.USAGE,
+      );
+    }
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(opts.billMonth)) {
+      throw new BailianError(
+        opts.language === "zh-CN"
+          ? "--bill-month 必须是有效的 YYYY-MM 月份。"
+          : "--bill-month must be YYYY-MM.",
+        ExitCode.USAGE,
+      );
     }
     const dimensions = buildBillingFilterDimensions({
       flags: opts.flags,
@@ -344,6 +345,7 @@ export function resolveBillingQuery(opts: {
   const time = resolveUsageTimePeriod({
     flags: opts.flags as UsageCommonQueryFlags,
     defaultDays: opts.defaultDays,
+    language: opts.language,
     skipAvailabilityClamp: true,
   });
   const dimensions = buildBillingFilterDimensions({
@@ -380,8 +382,7 @@ export function billingActionPath(
     case "ListBillingDetails":
       return "/modelstudio/billing/details";
     case "ListBillingDimensionValues":
-      // ROA path uses hyphens (same family as model-usage/dimension-values).
-      // Web one-console only sends Action; do not collapse to "dimensionvalues".
+      // Billing uses dimensionvalues, unlike the model usage endpoint.
       return "/modelstudio/billing/dimensionvalues";
     case "GetBillingUsageBreakdown":
       return "/modelstudio/billing/usage-breakdown";

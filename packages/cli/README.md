@@ -176,6 +176,22 @@ Evaluation sets are created with `dataset create --schema eval-<format>` (Consol
 
 `bl knowledge doc import --index-id <id> --doc-id <fileId>` imports an existing file into a knowledge base; `doc list --details` shows per-file processing settings. Media support includes parser options, streaming uploads, and media references in search/chunk output. Chat JSON separates the final answer from phases, tools, docs, usage, and raw events; quiet mode hides progress and informational messages while preserving the final result, including every JSON field. See the [command guide](https://github.com/modelstudioai/cli/blob/main/docs/knowledge/knowledge-cli-guide.md).
 
+## Model usage, billing and free quota
+
+Sign in with `bl auth login --oauth`. Usage and billing use OpenAPI. Free quota uses the Console session. Pass `--workspace-id` to narrow usage and billing to one workspace. By default they cover all visible workspaces.
+
+```sh
+bl usage overview --days 7
+bl usage models --model qwen-plus --max-results 20
+bl billing details --days 7 --zero-filter true
+bl benefit free-tier --model qwen-plus
+bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
+```
+
+Choose one scope (`--model` or `--all`) and one direction (`--on` or `--off`). Replace `--dry-run` with `--yes` after confirmation. Turning the setting off allows paid usage.
+
+The deprecated commands `usage stats`, `usage summary`, `usage free` and `usage freetier` remain available. Use `usage overview` for totals, `usage models` for model rows and `benefit free-tier` for quota queries and settings. Query usage and quota separately for a combined summary.
+
 ## ParseX
 
 Parse documents or audio/video and extract structured fields through the workspace-scoped ParseX API:

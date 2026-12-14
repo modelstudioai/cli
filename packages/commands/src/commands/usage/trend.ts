@@ -36,7 +36,7 @@ const TREND_FLAGS = {
   groupBy: {
     type: "string",
     valueHint: "<dimension>",
-    choices: ["model", "api-key", "workspace", "business-region", "service-site"],
+    choices: ["model", "api-key-id", "workspace", "business-region", "service-site"],
     description: {
       "en-US": "Group dimension for day/month trends (default: model)",
       "zh-CN": "日/月趋势分组维度（默认：model）",
@@ -58,7 +58,7 @@ type TrendFlags = ParsedFlags<typeof TREND_FLAGS>;
 
 interface TrendPoint {
   period?: string;
-  total?: { value?: string | null };
+  total?: string | null;
   periodDetails?: Array<{ key?: string; name?: string; value?: string; percentage?: string }>;
 }
 
@@ -68,6 +68,7 @@ interface TrendData {
   unit?: string;
   groupByTotal?: Array<{ key?: string; name?: string; value?: string }>;
   resultByTime?: TrendPoint[];
+  historyPeriod?: unknown;
 }
 
 function renderTrendText(opts: {
@@ -86,10 +87,7 @@ function renderTrendText(opts: {
     return lines.join("\n");
   }
   const headers = ["Period", "Total"];
-  const rows = opts.points.map((point) => [
-    point.period || "-",
-    point.total?.value == null ? "-" : point.total.value,
-  ]);
+  const rows = opts.points.map((point) => [point.period || "-", point.total ?? "-"]);
   const widths = headers.map((header, col) =>
     Math.max(displayWidth(header), ...rows.map((row) => displayWidth(row[col]))),
   );
@@ -106,7 +104,7 @@ export default defineCommand({
     "zh-CN": "按时间查询单项模型用量指标趋势",
   },
   auth: "openapi",
-  usageArgs: "[--metric <metric>] [--group-by <dimension>] [query flags]",
+  usageArgs: "[--model <code,...>] [--metric <metric>] [--group-by <dimension>] [query flags]",
   flags: TREND_FLAGS,
   exampleArgs: [
     "--days 7 --metric token --group-by model",
@@ -135,8 +133,9 @@ export default defineCommand({
       timePeriod: query.timePeriod,
       metricCode,
       groupBy: [{ code: groupByCode }],
-      topNum: 20,
-      zeroFilter: true,
+      topNum: 10,
+      zeroFilter: false,
+      includeHistoryPeriod: true,
     };
     if (query.filter) body.filter = query.filter;
 
@@ -177,6 +176,7 @@ export default defineCommand({
       groupBy: groupByCode,
       groupByTotal: data.groupByTotal ?? [],
       resultByTime: data.resultByTime ?? [],
+      historyPeriod: data.historyPeriod,
     };
 
     ctx.output.result(

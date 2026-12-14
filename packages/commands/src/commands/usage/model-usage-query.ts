@@ -58,7 +58,7 @@ export const USAGE_METRIC_CLI_TO_CODE: Record<string, UsageMetricCode> = {
 
 export const USAGE_GROUP_BY_CLI_TO_CODE: Record<string, UsageDimensionCode> = {
   model: "MODEL_NAME",
-  "api-key": "API_KEY_ID",
+  "api-key-id": "API_KEY_ID",
   workspace: "WORKSPACE_ID",
   "business-region": "BUSINESS_REGION",
   "service-site": "SERVICE_SITE",
@@ -78,17 +78,14 @@ export const USAGE_DIMENSION_CLI_TO_CODE: Record<string, UsageDimensionCode> = {
   "quantity-unit": "QUANTITY_UNIT",
 };
 
-/**
- * Align with Web InferenceType (`online` | `batch`).
- * Legacy CLI aliases map onto the single batch value the new OpenAPI accepts.
- */
+// The CLI shorthand batch selects the same offline file inference as the console.
 export const USAGE_INFERENCE_TYPE_CLI_TO_VALUE: Record<string, string> = {
   online: "online",
-  batch: "batch",
-  "batch-file": "batch",
-  "batch-chat": "batch",
-  batchFile: "batch",
-  batchChat: "batch",
+  batch: "batchFile",
+  "batch-file": "batchFile",
+  "batch-chat": "batchChat",
+  batchFile: "batchFile",
+  batchChat: "batchChat",
 };
 
 export const USAGE_INFERENCE_TYPE_CHOICES = ["online", "batch"] as const;
@@ -101,8 +98,10 @@ export const USAGE_COMMON_QUERY_FLAGS = {
     type: "string",
     valueHint: "<n>",
     description: {
-      "en-US": "Look-back window in days (default: 7). Mutually exclusive with --start/--end",
-      "zh-CN": "回溯天数（默认：7）。与 --start/--end 互斥",
+      "en-US":
+        "Calendar days including today (minute: 1, hour/day: 7). Excludes --start/--end and monthly granularity",
+      "zh-CN":
+        "含今天的自然日数（分钟默认 1 天，小时和天默认 7 天）。不能与 --start/--end 或月粒度同时使用",
     },
   },
   start: {
@@ -144,8 +143,8 @@ export const USAGE_COMMON_QUERY_FLAGS = {
     valueHint: "<type>",
     choices: USAGE_INFERENCE_TYPE_CHOICES,
     description: {
-      "en-US": "Inference type filter (default: online). Use online or batch",
-      "zh-CN": "推理类型筛选（默认：online）。可选 online 或 batch",
+      "en-US": "Inference type: online (default) or batch (offline file inference)",
+      "zh-CN": "推理类型：online（默认，在线推理）或 batch（离线批量推理）",
     },
   },
   businessRegion: {
@@ -361,6 +360,7 @@ function billingHint(): string {
 export function resolveUsageTimePeriod(opts: {
   flags: Pick<UsageCommonQueryFlags, "days" | "start" | "end" | "granularity">;
   defaultDays?: number;
+  language?: Language;
   /** Billing queries skip the model-usage availability floor. */
   skipAvailabilityClamp?: boolean;
 }): {
@@ -387,21 +387,24 @@ export function resolveUsageTimePeriod(opts: {
     start = parseBound(opts.flags.start!, granularity);
     end = parseBound(opts.flags.end!, granularity);
   } else {
-    const days = Number(opts.flags.days || opts.defaultDays || 7);
+    const days = Number(opts.flags.days || opts.defaultDays || (granularity === "MINUTE" ? 1 : 7));
     if (!Number.isFinite(days) || !Number.isInteger(days) || days <= 0) {
       throw new BailianError("--days must be a positive integer.", ExitCode.USAGE);
     }
     end = new Date(Date.now());
     if (granularity === "MONTH") {
+      if (hasDays)
+        throw new BailianError(
+          opts.language === "zh-CN"
+            ? "月粒度不支持 --days，请用 --start 和 --end 指定月份。"
+            : "--days cannot be used with --granularity month. Use --start and --end.",
+          ExitCode.USAGE,
+        );
       end = new Date(end.getFullYear(), end.getMonth(), 1);
-      // Inclusive month window: --days 1 → current month only.
-      start = new Date(end.getFullYear(), end.getMonth() - (days - 1), 1);
-    } else if (granularity === "DAY") {
-      end = new Date(end.getFullYear(), end.getMonth(), end.getDate());
-      // Inclusive calendar window: --days 7 → today and the previous 6 days.
-      start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - (days - 1));
+      start = new Date(end.getTime());
     } else {
-      start = new Date(end.getTime() - days * 86_400_000);
+      start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - days + 1);
+      if (granularity === "DAY") end.setHours(0, 0, 0, 0);
     }
   }
 
@@ -468,7 +471,7 @@ export function resolveUsageTimePeriod(opts: {
 }
 
 export function buildUsageFilterDimensions(opts: {
-  flags: UsageCommonQueryFlags & { model?: string; type?: string };
+  flags: UsageCommonQueryFlags & { model?: string; modelCategory?: string };
   extra?: UsageFilterDimension[];
   /** When true, skip default inference-type=online injection. */
   skipDefaultInferenceType?: boolean;
@@ -486,8 +489,8 @@ export function buildUsageFilterDimensions(opts: {
   push("SERVICE_SITE", parseCsv(opts.flags.serviceSite));
   push("CALL_SOURCE", parseCsv(opts.flags.callSource));
 
-  if (opts.flags.type) {
-    push("MODEL_CATEGORY", [opts.flags.type]);
+  if (opts.flags.modelCategory) {
+    push("MODEL_CATEGORY", parseCsv(opts.flags.modelCategory));
   }
 
   const inferenceRaw =
@@ -501,7 +504,7 @@ export function buildUsageFilterDimensions(opts: {
 }
 
 export function resolveUsageQuery(opts: {
-  flags: UsageCommonQueryFlags & { model?: string; type?: string };
+  flags: UsageCommonQueryFlags & { model?: string; modelCategory?: string };
   language?: Language;
   defaultDays?: number;
   extraDimensions?: UsageFilterDimension[];
@@ -510,6 +513,7 @@ export function resolveUsageQuery(opts: {
   const time = resolveUsageTimePeriod({
     flags: opts.flags,
     defaultDays: opts.defaultDays,
+    language: opts.language,
   });
   const dimensions = buildUsageFilterDimensions({
     flags: opts.flags,
@@ -559,7 +563,7 @@ export function mapUsageMetric(cli?: string): UsageMetricCode {
   return code;
 }
 
-/** Map CLI inference-type aliases onto OpenAPI values (`online` | `batch`). */
+/** Translate the CLI inference filter into the service enum. */
 export function mapUsageInferenceType(cli: string): string {
   const mapped =
     USAGE_INFERENCE_TYPE_CLI_TO_VALUE[cli] ?? USAGE_INFERENCE_TYPE_CLI_TO_VALUE[cli.toLowerCase()];
@@ -617,9 +621,15 @@ export interface ModelUsageOverviewData {
   metrics?: ModelUsageMetric[];
 }
 
+interface SummaryAttribute {
+  code?: string;
+  value?: string;
+  name?: string;
+}
+
 export interface ModelUsageSummaryRow {
-  dimensions?: Array<{ code?: string; value?: string; name?: string }>;
-  attributes?: Array<{ code?: string; value?: string; name?: string }>;
+  dimensions?: Array<SummaryAttribute & { attributes?: SummaryAttribute[] }>;
+  attributes?: SummaryAttribute[];
   metrics?: ModelUsageMetric[];
 }
 

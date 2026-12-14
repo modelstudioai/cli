@@ -275,6 +275,7 @@ export interface FreeTierTableOptions {
   title?: string;
   /** Optional dim hint printed below the table, e.g. "+ 215 more · bl usage free". */
   moreHint?: string;
+  showExpiry?: boolean;
 }
 
 /** Render a free-tier quota table with a highlighted header and Quota Left gauge. */
@@ -293,6 +294,7 @@ export function renderFreeTierTable(options: FreeTierTableOptions): string {
   const barLabels: (string | null)[] = [];
   const autoStopCol = headers.length - 1;
 
+  if (options.showExpiry) headers.push("Expires");
   const rows = quotas.map((quota) => {
     const hasQuota = quota.quotaInitTotal != null && quota.quotaTotal != null;
     const expired = isExpired(quota);
@@ -315,13 +317,24 @@ export function renderFreeTierTable(options: FreeTierTableOptions): string {
             ? "Unsupported"
             : "-";
 
-    return [quota.model, typeMap.get(quota.model) || "-", remaining, total, "", autoStop];
+    const row = [quota.model, typeMap.get(quota.model) || "-", remaining, total, "", autoStop];
+    if (options.showExpiry)
+      row.push(quota.quotaValidityPeriod ? formatDate(quota.quotaValidityPeriod) : "-");
+    return row;
   });
 
   const lines = renderBoxTable({
     headers,
     rows,
-    align: ["left", "left", "right", "right", "left", "left"],
+    align: [
+      "left",
+      "left",
+      "right",
+      "right",
+      "left",
+      "left",
+      ...(options.showExpiry ? ["left" as const] : []),
+    ],
     barColumns: [{ index: 4, percents, labels: barLabels }],
     cellColor: (_rowIndex, colIndex, value) => {
       if (colIndex !== autoStopCol) return undefined;

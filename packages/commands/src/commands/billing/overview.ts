@@ -33,18 +33,20 @@ const OVERVIEW_FLAGS = {
     },
   },
   zeroFilter: {
-    type: "switch",
+    type: "string",
+    choices: ["true", "false"],
+    valueHint: "<true|false>",
     description: {
-      "en-US": "Filter out zero-amount groups when set",
-      "zh-CN": "传入时过滤 0 金额分组",
+      "en-US": "Exclude zero-amount groups (default: false)",
+      "zh-CN": "是否过滤 0 金额分组（默认 false）",
     },
   },
   billMonth: {
     type: "string",
     valueHint: "<YYYY-MM>",
     description: {
-      "en-US": "Billing month mode (YYYY-MM). Alternative to --start/--end/--days",
-      "zh-CN": "账期月份模式（YYYY-MM）。与 --start/--end/--days 二选一",
+      "en-US": "Billing month mode (YYYY-MM). Excludes --start, --end, --days and --granularity",
+      "zh-CN": "账期月份模式（YYYY-MM）。不能与 --start、--end、--days 或 --granularity 同时使用",
     },
   },
   ...BILLING_COMMON_QUERY_FLAGS,
@@ -72,8 +74,16 @@ export default defineCommand({
     "zh-CN": "查询费用概览总额与分组金额",
   },
   auth: "openapi",
-  usageArgs: "[--group-by <dimension>] [--top-num <n>] [--bill-month <YYYY-MM>] [query flags]",
+  usageArgs:
+    "[--group-by <dimension>] [--top-num <n>] [--bill-month <YYYY-MM>] [--zero-filter <true|false>] [query flags]",
   flags: OVERVIEW_FLAGS,
+  validate(flags) {
+    if (flags.topNum !== undefined && !/^(?:[1-9]|10)$/.test(flags.topNum))
+      return {
+        "en-US": "--top-num must be an integer from 1 to 10.",
+        "zh-CN": "--top-num 必须是 1 到 10 之间的整数。",
+      };
+  },
   exampleArgs: [
     "--days 7 --group-by fee-type",
     "--days 7 --group-by base-model --top-num 10",
@@ -87,7 +97,7 @@ export default defineCommand({
       billMonth: flags.billMonth,
     });
     const groupByCode = mapBillingGroupBy(flags.groupBy, "FEE_TYPE");
-    const topNum = Math.min(Number(flags.topNum || 10), 10);
+    const topNum = Number(flags.topNum ?? 10);
     const regionId = resolveModelStudioRegionId({
       baseUrl: ctx.client.baseUrl,
       regionOverride: query.regionOverride,
@@ -98,7 +108,7 @@ export default defineCommand({
       regionId,
       groupBy: [{ code: groupByCode }],
       topNum,
-      zeroFilter: Boolean(flags.zeroFilter),
+      zeroFilter: flags.zeroFilter === "true",
     };
     if (query.billMonth) {
       body.billMonth = query.billMonth;

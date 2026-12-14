@@ -78,15 +78,13 @@ const cases: Scenario[] = [
     text: 'Enabled auto-stop for "qwen-test".',
   },
   {
-    name: "usage stats",
-    command: commands.usageStats,
+    name: "usage overview",
+    command: commands.usageOverview,
     flags: { start: "2026-09-01", end: "2026-09-07", granularity: "day" },
     want: {
       period: { start: "2026-09-01", end: "2026-09-07" },
       requestedPeriod: { start: "2026-09-01", end: "2026-09-07" },
       adjusted: false,
-      successfulCalls: "3",
-      modelsCalled: null,
       metrics: [
         {
           metricCode: "MODEL_USAGE_CALL_COUNT",
@@ -100,41 +98,36 @@ const cases: Scenario[] = [
     text: "Successful Calls",
   },
   {
+    name: "usage stats",
+    command: commands.usageStats,
+    flags: { days: "7" },
+    want: {
+      period: { start: "2026-01-01", end: "2026-01-08", days: 7 },
+      modelsCalled: 1,
+      successfulCalls: 3,
+      usages: [],
+    },
+    text: "Successful Calls",
+  },
+  {
     name: "usage summary",
     command: commands.usageSummary,
-    flags: { start: "2026-09-01", end: "2026-09-07", granularity: "day" },
+    flags: { days: "7" },
     want: {
-      period: { start: "2026-09-01", end: "2026-09-07" },
-      requestedPeriod: { start: "2026-09-01", end: "2026-09-07" },
-      adjusted: false,
-      freeTier: {
-        total: 1,
-        shown: 1,
-        items: [
-          {
-            model: "qwen-test",
-            type: "Text",
-            remaining: 750,
-            total: 1000,
-            remainingPercent: 75,
-            autoStop: true,
-          },
-        ],
-      },
-      usage: {
-        successfulCalls: "3",
-        metrics: [
-          {
-            metricCode: "MODEL_USAGE_CALL_COUNT",
-            metricName: "Successful Calls",
-            value: "3",
-            unit: "times",
-            groups: [],
-          },
-        ],
-      },
+      period: { start: "2026-01-01", end: "2026-01-08", days: 7 },
+      freeTier: [
+        {
+          model: "qwen-test",
+          type: "Text",
+          remaining: 750,
+          total: 1000,
+          remainingPercent: 75,
+          expires: null,
+        },
+      ],
+      usage: { modelsCalled: 1, successfulCalls: 3, usages: [] },
     },
-    text: "Model Usage Overview",
+    text: "Usage Summary",
   },
   {
     name: "usage token-plan",
@@ -338,10 +331,6 @@ async function invoke(
     console: async (api: string, data: Record<string, unknown>) => {
       calls.push({ api, data: structuredClone(data) });
       if (failure) {
-        // usage summary probes console free-tier first; AUTH lets it fall through to OpenAPI.
-        if (scenario.name === "usage summary") {
-          throw new BailianError("Original console failure", ExitCode.AUTH);
-        }
         throw new BailianError("Original console failure", ExitCode.GENERAL);
       }
       if (api === MODEL_LIST_API)
@@ -371,7 +360,7 @@ async function invoke(
         if (batchHandler) return batchHandler(api, data);
         return structuredClone(batchResult);
       }
-      if (api.includes("getModelUsageStatistic")) return structuredClone(overviewResult);
+      if (api.includes("getModelUsageStatistic")) return structuredClone(stat);
       if (api.includes("listModelUsageStatisticData"))
         return { list: structuredClone(modelRows), totalCount: modelRows.length };
       if (api.endsWith("/usage"))
@@ -511,9 +500,12 @@ test.each(["text", "json"] as const)(
 );
 
 test.each(["text", "json"] as const)(
-  "usage free dry-run without --model marks unresolved full scope in %s",
+  "benefit free-tier dry-run without --model marks unresolved full scope in %s",
   async (format) => {
-    const result = await invoke({ ...cases[0]!, flags: {} }, { format, quiet: true, dryRun: true });
+    const result = await invoke(
+      { ...cases[0]!, command: commands.benefitFreeTier, flags: {} },
+      { format, quiet: true, dryRun: true },
+    );
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.strayOut + result.strayErr).toBe("");
     expect(calls).toEqual([]);
@@ -634,12 +626,20 @@ test("OpenAPI parameters and one-time key disclosure stay unchanged", async () =
 });
 
 test.each(["text", "json"] as const)(
-  "per-model stats keep OpenAPI filter params and result in %s",
+  "usage models keeps OpenAPI filter params and result in %s",
   async (format) => {
     modelRows = [
       {
-        dimensions: [{ code: "MODEL_NAME", value: "qwen-test" }],
-        attributes: [{ code: "MODEL_CATEGORY", value: "Text", name: "Text" }],
+        dimensions: [
+          {
+            code: "MODEL_NAME",
+            value: "qwen-test",
+            attributes: [
+              { code: "MODEL_CATEGORY", value: "Text", name: "Text" },
+              { code: "MODEL_CATEGORY", value: "Audio", name: "Audio" },
+            ],
+          },
+        ],
         metrics: [
           { metricCode: "MODEL_USAGE_CALL_COUNT", value: "3" },
           { metricCode: "TOKEN", value: "8" },
@@ -649,11 +649,12 @@ test.each(["text", "json"] as const)(
     const result = await invoke(
       {
         ...cases[2]!,
+        command: commands.usageModels,
         flags: {
           model: " qwen-test, qwen-other,qwen-test ",
           start: "2026-09-01",
           end: "2026-09-07",
-          type: "Text",
+          modelCategory: "Text",
         },
       },
       { format, quiet: true },
@@ -685,7 +686,7 @@ test.each(["text", "json"] as const)(
         items: [
           {
             model: "qwen-test",
-            modelCategory: "Text",
+            modelCategory: "Text / Audio",
             metrics: [
               { metricCode: "MODEL_USAGE_CALL_COUNT", value: "3" },
               { metricCode: "TOKEN", value: "8" },
@@ -696,11 +697,12 @@ test.each(["text", "json"] as const)(
     else {
       expect(result.stdout).toContain("qwen-test");
       expect(result.stdout).toContain("Total: 1");
+      expect(result.stdout).toContain("Text / Audio");
     }
   },
 );
 test.each(["text", "json"] as const)(
-  "empty stats views remain successful in %s",
+  "empty overview and models remain successful in %s",
   async (format) => {
     overviewResult = { success: true, data: { metrics: [] } };
     const overview = await invoke(cases[2]!, { format, quiet: true });
@@ -711,8 +713,6 @@ test.each(["text", "json"] as const)(
         period: { start: "2026-09-01", end: "2026-09-07" },
         requestedPeriod: { start: "2026-09-01", end: "2026-09-07" },
         adjusted: false,
-        successfulCalls: null,
-        modelsCalled: null,
         metrics: [],
       });
     else {
@@ -721,7 +721,11 @@ test.each(["text", "json"] as const)(
     }
     modelRows = [];
     const model = await invoke(
-      { ...cases[2]!, flags: { model: "qwen-test", start: "2026-09-01", end: "2026-09-07" } },
+      {
+        ...cases[2]!,
+        command: commands.usageModels,
+        flags: { model: "qwen-test", start: "2026-09-01", end: "2026-09-07" },
+      },
       { format, quiet: true },
     );
     expect(model.exitCode, model.stderr).toBe(0);
@@ -957,4 +961,207 @@ test("auto-stop transport error preserves cause.code and verbose ERROR_STACK", a
   };
   expect(errorLine.error.cause?.code).toBe("ENOTFOUND");
   expect(result.stderr).toContain("FREETIER_PARTIAL_PROGRESS");
+});
+
+test("benefit reports each model and stops after the first rejection", async () => {
+  batchHandler = (_api, data) => {
+    const model = (data.BatchActivateFreeTierOnlyRequest as { models: string[] }).models[0];
+    return model === "first"
+      ? { successModels: ["first"] }
+      : { failureModels: [{ failureModelId: model, errorCode: "Rejected" }] };
+  };
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { model: "first,second,third", on: true },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).not.toBe(0);
+  expect(JSON.parse(result.stdout).items).toEqual([
+    { model: "first", status: "confirmed" },
+    { model: "second", status: "failed" },
+    { model: "third", status: "not_attempted" },
+  ]);
+});
+
+test("usage free retains its released dry-run payload", async () => {
+  const result = await invoke(
+    { ...cases[0]!, flags: { model: "qwen-test" } },
+    { format: "json", quiet: true, dryRun: true },
+  );
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    api: "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuota",
+    data: { queryFreeTierQuotaRequest: { models: ["qwen-test"] } },
+  });
+});
+test.each([
+  [1000, "low"],
+  [500, "medium"],
+  [200, "high"],
+  [0, "exhausted"],
+] as const)("benefit usage band with %i left", async (remaining, band) => {
+  const previous = quota.quotaTotal;
+  try {
+    quota.quotaTotal = remaining;
+    const result = await invoke(
+      { ...cases[0]!, command: commands.benefitFreeTier },
+      { format: "json", quiet: true },
+    );
+    expect(JSON.parse(result.stdout)[0]).toMatchObject({ usageBand: band, remaining });
+  } finally {
+    quota.quotaTotal = previous;
+  }
+});
+
+const queryCases = [
+  {
+    name: "usage overview",
+    command: commands.usageOverview,
+    flags: { model: "qwen-test" },
+    action: "GetModelUsageOverview",
+  },
+  {
+    name: "usage models",
+    command: commands.usageModels,
+    flags: { modelCategory: "Text" },
+    action: "ListModelUsageSummary",
+  },
+  {
+    name: "usage trend",
+    command: commands.usageTrend,
+    flags: { metric: "token" },
+    action: "GetModelUsageTrend",
+  },
+  {
+    name: "usage breakdown",
+    command: commands.usageBreakdown,
+    flags: { model: "qwen-test" },
+    action: "GetModelUsageOverview",
+  },
+  {
+    name: "usage dimensions",
+    command: commands.usageDimensions,
+    flags: { dimension: "model" },
+    action: "ListModelUsageDimensionValues",
+  },
+  {
+    name: "billing overview",
+    command: commands.billingOverview,
+    flags: { zeroFilter: "false" },
+    action: "GetBillingOverview",
+  },
+  {
+    name: "billing trend",
+    command: commands.billingTrend,
+    flags: { groupBy: "api-key-id" },
+    action: "GetBillingTrend",
+  },
+  {
+    name: "billing details",
+    command: commands.billingDetails,
+    flags: { sort: "period:asc" },
+    action: "ListBillingDetails",
+  },
+  {
+    name: "billing breakdown",
+    command: commands.billingBreakdown,
+    flags: { model: "qwen-test" },
+    action: "GetBillingUsageBreakdown",
+  },
+  {
+    name: "billing dimensions",
+    command: commands.billingDimensions,
+    flags: { dimension: "model-name" },
+    action: "ListBillingDimensionValues",
+  },
+];
+test.each(queryCases)("$name sends the same OpenAPI query as the preview", async (entry) => {
+  const scenario = {
+    ...cases[2]!,
+    ...entry,
+    flags: {
+      ...entry.flags,
+      start: "2026-09-01",
+      end: "2026-09-07",
+      workspaceId: "ws-test",
+      regionId: "cn-beijing",
+    },
+  };
+  const preview = await invoke(scenario, { format: "json", quiet: true, dryRun: true });
+  expect(preview.exitCode, preview.stderr).toBe(0);
+  expect(openCalls).toHaveLength(0);
+  const plan = JSON.parse(preview.stdout);
+  const requests = plan.requests ?? [plan];
+  const result = await invoke(scenario, { format: "json", quiet: true });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).period).toEqual({ start: "2026-09-01", end: "2026-09-07" });
+  expect(calls).toHaveLength(0);
+  expect(openCalls).toHaveLength(requests.length);
+  expect(openCalls[0]?.action).toBe(entry.action);
+  for (const [index, request] of openCalls.entries()) {
+    const url = new URL(requests[index].endpoint);
+    expect(request).toMatchObject({
+      action: requests[index].action,
+      method: "GET",
+      host: "modelstudio.cn-beijing.aliyuncs.com",
+      path: url.pathname,
+    });
+    const params = request.queryParams as Record<string, string | number>;
+    expect(
+      Object.fromEntries(Object.entries(params).map(([key, value]) => [key, String(value)])),
+    ).toEqual(Object.fromEntries(url.searchParams));
+    expect(JSON.parse(String(params.filter)).dimensions).toContainEqual(
+      expect.objectContaining({ code: "WORKSPACE_ID", values: ["ws-test"] }),
+    );
+  }
+});
+test.each(["text", "json"] as const)(
+  "billing details preserves zero quantities, units and payable amounts in %s",
+  async (format) => {
+    const row = {
+      modelName: "qwen-test",
+      billQuantity: 0,
+      stepQuantityUnit: "tokens",
+      requireAmount: "0.00",
+      currency: "CNY",
+    };
+    const result = await invoke(
+      {
+        ...cases[2]!,
+        command: commands.billingDetails,
+        response: { success: true, data: { list: [row] } },
+      },
+      { format, quiet: true },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    if (format === "json") expect(JSON.parse(result.stdout).list).toEqual([row]);
+    else expect(result.stdout).toMatch(/qwen-test.*\b0\s+tokens\s+0\.00\s+CNY/);
+  },
+);
+
+test("usage trend renders scalar totals including zero and distinguishes missing samples", async () => {
+  const result = await invoke(
+    {
+      ...cases[2]!,
+      command: commands.usageTrend,
+      flags: { start: "2026-09-01", end: "2026-09-03" },
+      response: {
+        success: true,
+        data: {
+          resultByTime: [
+            { period: "2026-09-01", total: "34" },
+            { period: "2026-09-02", total: "0" },
+            { period: "2026-09-03", total: null },
+          ],
+        },
+      },
+    },
+    { format: "text", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.stdout).toMatch(/2026-09-01\s+34/);
+  expect(result.stdout).toMatch(/2026-09-02\s+0/);
+  expect(result.stdout).toMatch(/2026-09-03\s+-/);
 });

@@ -45,7 +45,7 @@ export default defineCommand({
   flags: DIMENSIONS_FLAGS,
   exampleArgs: [
     "--dimension api-key-id --days 7",
-    "--dimension model --days 7",
+    "--dimension base-model --days 7",
     "--dimension fee-type --days 30",
   ],
   async run(ctx) {

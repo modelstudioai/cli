@@ -6,7 +6,7 @@ import {
   resolveModelStudioRegionId,
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
-import { BILLING_COMMON_QUERY_FLAGS, billingActionPath, resolveBillingQuery } from "./query.ts";
+import { BILLING_DETAILS_QUERY_FLAGS, billingActionPath, resolveBillingQuery } from "./query.ts";
 
 const DETAILS_FLAGS = {
   maxResults: {
@@ -39,11 +39,11 @@ const DETAILS_FLAGS = {
     valueHint: "<true|false>",
     choices: ["true", "false"],
     description: {
-      "en-US": "Filter zero-amount rows (default: true)",
-      "zh-CN": "是否过滤 0 金额行（默认：true）",
+      "en-US": "Filter zero-amount rows (default: false)",
+      "zh-CN": "是否过滤 0 金额行（默认：false）",
     },
   },
-  ...BILLING_COMMON_QUERY_FLAGS,
+  ...BILLING_DETAILS_QUERY_FLAGS,
 } as const;
 
 type DetailsFlags = ParsedFlags<typeof DETAILS_FLAGS>;
@@ -57,7 +57,8 @@ interface DetailRow {
   amountTypeName?: string;
   requireAmount?: string;
   currency?: string;
-  billQuantity?: string;
+  billQuantity?: string | number;
+  stepQuantityUnit?: string;
 }
 
 interface DetailsData {
@@ -75,7 +76,7 @@ export default defineCommand({
   },
   auth: "openapi",
   usageArgs:
-    "[--max-results <n>] [--next-token <token>] [--sort period:asc|period:desc] [query flags]",
+    "[--max-results <n>] [--next-token <token>] [--sort period:asc|period:desc] [--zero-filter <true|false>] [query flags]",
   flags: DETAILS_FLAGS,
   exampleArgs: [
     "--days 7 --max-results 20 --output json",
@@ -87,16 +88,22 @@ export default defineCommand({
       flags: flags as DetailsFlags,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
     });
-    const maxResults = Math.min(Number(flags.maxResults || 20), 20);
-    if (!Number.isFinite(maxResults) || maxResults <= 0) {
-      throw new BailianError("--max-results must be a positive number.", ExitCode.USAGE);
+    const maxResults = Number(flags.maxResults ?? 20);
+    if (!Number.isInteger(maxResults) || maxResults <= 0 || maxResults > 20) {
+      throw new BailianError(
+        ctx.localize({
+          "en-US": "--max-results must be an integer from 1 to 20.",
+          "zh-CN": "--max-results 必须是 1 到 20 之间的整数。",
+        }),
+        ExitCode.USAGE,
+      );
     }
     const sortRaw = flags.sort || "period:desc";
-    const [sortField, sortOrder] = sortRaw.split(":");
-    if (sortField !== "period" || (sortOrder !== "asc" && sortOrder !== "desc")) {
+    const [, sortOrder] = sortRaw.split(":");
+    if (sortRaw !== "period:asc" && sortRaw !== "period:desc") {
       throw new BailianError("--sort must be period:asc or period:desc.", ExitCode.USAGE);
     }
-    const zeroFilter = flags.zeroFilter === undefined ? true : flags.zeroFilter !== "false";
+    const zeroFilter = flags.zeroFilter === "true";
     const regionId = resolveModelStudioRegionId({
       baseUrl: ctx.client.baseUrl,
       regionOverride: query.regionOverride,
@@ -151,12 +158,22 @@ export default defineCommand({
     if (list.length === 0) {
       lines.push("No billing details found.");
     } else {
-      const headers = ["Model", "Workspace", "Amount Type", "Payable", "Currency"];
+      const headers = [
+        "Model",
+        "Workspace",
+        "Amount Type",
+        ctx.localize({ "en-US": "Quantity", "zh-CN": "计费用量" }),
+        ctx.localize({ "en-US": "Unit", "zh-CN": "单位" }),
+        "Payable",
+        "Currency",
+      ];
       const rows = list.map((row) => [
         row.modelName || row.baseModel || "-",
         row.workSpaceName || row.workSpaceId || "-",
         row.amountTypeName || "-",
-        row.requireAmount || "-",
+        String(row.billQuantity ?? "-"),
+        row.stepQuantityUnit || "-",
+        String(row.requireAmount ?? "-"),
         row.currency || "-",
       ]);
       const widths = headers.map((header, col) =>

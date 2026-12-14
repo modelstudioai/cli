@@ -8,6 +8,7 @@ import {
 } from "../shared/modelstudio-openapi.ts";
 import {
   BILLING_COMMON_QUERY_FLAGS,
+  BILLING_GROUP_BY_CLI_TO_CODE,
   billingActionPath,
   mapBillingGroupBy,
   resolveBillingQuery,
@@ -18,6 +19,7 @@ const TREND_FLAGS = {
   groupBy: {
     type: "string",
     valueHint: "<dimension>",
+    choices: Object.keys(BILLING_GROUP_BY_CLI_TO_CODE),
     description: {
       "en-US": "Single grouping dimension (default: base-model)",
       "zh-CN": "单一分组维度（默认：base-model）",
@@ -32,10 +34,12 @@ const TREND_FLAGS = {
     },
   },
   zeroFilter: {
-    type: "switch",
+    type: "string",
+    choices: ["true", "false"],
+    valueHint: "<true|false>",
     description: {
-      "en-US": "Filter out zero-amount groups when set",
-      "zh-CN": "传入时过滤 0 金额分组",
+      "en-US": "Exclude zero-amount groups (default: true)",
+      "zh-CN": "是否过滤 0 金额分组（默认 true）",
     },
   },
   noHistory: {
@@ -71,8 +75,16 @@ export default defineCommand({
     "zh-CN": "查询费用趋势",
   },
   auth: "openapi",
-  usageArgs: "[--group-by <dimension>] [--top-num <n>] [--no-history] [query flags]",
+  usageArgs:
+    "[--group-by <dimension>] [--top-num <n>] [--no-history] [--zero-filter <true|false>] [query flags]",
   flags: TREND_FLAGS,
+  validate(flags) {
+    if (flags.topNum !== undefined && !/^(?:[1-9]|10)$/.test(flags.topNum))
+      return {
+        "en-US": "--top-num must be an integer from 1 to 10.",
+        "zh-CN": "--top-num 必须是 1 到 10 之间的整数。",
+      };
+  },
   exampleArgs: [
     "--days 7 --group-by base-model --fee-type billing --charge-type postpaid",
     "--days 30 --group-by fee-type --no-history",
@@ -91,7 +103,7 @@ export default defineCommand({
       defaults,
     });
     const groupByCode = mapBillingGroupBy(flags.groupBy, "BASE_MODEL");
-    const topNum = Math.min(Number(flags.topNum || 10), 10);
+    const topNum = Number(flags.topNum ?? 10);
     const regionId = resolveModelStudioRegionId({
       baseUrl: ctx.client.baseUrl,
       regionOverride: query.regionOverride,
@@ -104,7 +116,7 @@ export default defineCommand({
       timePeriod: query.timePeriod,
       groupBy: [{ code: groupByCode }],
       topNum,
-      zeroFilter: Boolean(flags.zeroFilter),
+      zeroFilter: flags.zeroFilter !== "false",
       includeHistoryPeriod: !flags.noHistory,
     };
     if (query.filter) body.filter = query.filter;
