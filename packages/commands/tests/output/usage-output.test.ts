@@ -8,7 +8,8 @@ import {
   type AnyCommand,
   type LocalizedText,
 } from "bailian-cli-core";
-import { createOutputReporter } from "bailian-cli-runtime";
+import { createOutputReporter, displayWidth } from "bailian-cli-runtime";
+import { renderTrendText } from "../../src/commands/shared/usage-billing-trend.ts";
 import * as commands from "bailian-cli-commands";
 const now = new Date(2026, 0, 8).getTime();
 const batch = { success: true, failureModels: [] };
@@ -1794,4 +1795,201 @@ test("usage trend renders scalar totals including zero and distinguishes missing
   expect(result.stdout).toMatch(/2026-09-01\s+34/);
   expect(result.stdout).toMatch(/2026-09-02\s+0/);
   expect(result.stdout).toMatch(/2026-09-03\s+-/);
+});
+
+test("usage trend shows period totals and ranks groups using the full period total", async () => {
+  const data = {
+    metricCode: "TOKEN",
+    metricName: "Tokens",
+    unit: "tokens",
+    total: "2000000",
+    groupByTotal: [
+      { key: "ws-small", value: "100000" },
+      { key: "ws-a", name: "研发空间", value: "1000000" },
+    ],
+    resultByTime: [
+      { period: "20260901", total: "800000", periodDetails: [{ key: "ws-a", value: "40" }] },
+      { period: "20260902", total: "1200000" },
+    ],
+    historyPeriod: { total: "95" },
+  };
+  const scenario = {
+    ...cases[2]!,
+    command: commands.usageTrend,
+    flags: { start: "2026-09-01", end: "2026-09-02", groupBy: "workspace", metric: "token" },
+    response: { success: true, data },
+  };
+  const text = await invoke(scenario, { format: "text" });
+  expect(text.exitCode, text.stderr).toBe(0);
+  expect(text.stdout).toContain("2,000,000 tokens");
+  expect(text.stdout).toContain("Workspace");
+  expect(text.stdout).toMatch(/2026-09-01\s+800,000\s+█/);
+  expect(text.stdout).toMatch(/研发空间\s+1,000,000\s+50\.00%/);
+  expect(text.stdout).toMatch(/ws-small\s+100,000\s+5\.00%/);
+  expect(text.stdout.indexOf("研发空间")).toBeLessThan(text.stdout.indexOf("ws-small"));
+  const json = await invoke(scenario, { format: "json" });
+  expect(JSON.parse(json.stdout)).toEqual({
+    period: { start: "2026-09-01", end: "2026-09-02" },
+    requestedPeriod: { start: "2026-09-01", end: "2026-09-02" },
+    adjusted: false,
+    metricCode: "TOKEN",
+    metricName: "Tokens",
+    unit: "tokens",
+    groupBy: "WORKSPACE_ID",
+    groupByTotal: data.groupByTotal,
+    resultByTime: data.resultByTime,
+    historyPeriod: data.historyPeriod,
+  });
+});
+
+test("billing trend reports the Top N limit and shares against the server amount, retaining decimal precision", async () => {
+  const data = {
+    costTotals: { amount: "100.0000", currency: "CNY" },
+    groupByTotal: [
+      { key: "small", amount: "3.5000" },
+      { name: "large", amount: "40.0000" },
+    ],
+    resultByTime: [
+      { period: "2026-09-01", total: { amount: "0.00", currency: "CNY" } },
+      {
+        period: "2026-09-02",
+        total: { amount: "100.0000", currency: "CNY" },
+        periodDetails: [{ key: "small", amount: "3.5000" }],
+      },
+    ],
+    historyPeriod: { costTotals: { amount: "150" } },
+  };
+  const scenario = {
+    ...cases[2]!,
+    command: commands.billingTrend,
+    flags: { start: "2026-09-01", end: "2026-09-02", topNum: "2" },
+    response: { success: true, data },
+  };
+  const text = await invoke(scenario, { format: "text" });
+  expect(text.exitCode, text.stderr).toBe(0);
+  expect(text.stdout).toContain("100.00 CNY");
+  expect(text.stdout).toMatch(/2026-09-01 +0\.00$/m);
+  expect(text.stdout).toContain("Base model");
+  expect(text.stdout).toMatch(/Top 2$/m);
+  expect(text.stdout).toMatch(/large\s+40\.00\s+40\.00%/);
+  expect(text.stdout).toMatch(/small\s+3\.50\s+3\.50%/);
+  expect(text.stdout.indexOf("large")).toBeLessThan(text.stdout.indexOf("small"));
+  const json = await invoke(scenario, { format: "json" });
+  expect(JSON.parse(json.stdout)).toEqual({
+    ...data,
+    period: { start: "2026-09-01", end: "2026-09-02" },
+    groupBy: "BASE_MODEL",
+  });
+});
+
+test("billing trend separates the remainder from ranked models and preserves raw JSON", async () => {
+  const data = {
+    costTotals: { amount: "40.309433640000", currency: "CNY" },
+    groupByTotal: [
+      { key: "DIMENSION_GROUP_OTHERS_VALUE", name: "Others", amount: "20.309433640000" },
+      { key: "small", amount: "8.0000" },
+      { key: "large", amount: "12" },
+    ],
+    resultByTime: [{ period: "20260901", total: { amount: "40.309433640000" } }],
+  };
+  const scenario = {
+    ...cases[2]!,
+    command: commands.billingTrend,
+    flags: { start: "2026-09-01", end: "2026-09-01", topNum: "2" },
+    response: { success: true, data },
+  };
+  const text = await invoke(scenario, { format: "text" });
+  expect(text.exitCode, text.stderr).toBe(0);
+  expect(text.stdout).toContain("40.30943364 CNY");
+  expect(text.stdout).toMatch(/2026-09-01 +40\.30943364 +█/);
+  expect(text.stdout).toContain("Top 2 + Others");
+  expect(text.stdout).toMatch(/large +12\.00 .*\nsmall +8\.00 .*\nOthers +20\.30943364 +50\.38%/);
+  const json = await invoke(scenario, { format: "json" });
+  expect(JSON.parse(json.stdout)).toMatchObject(data);
+});
+
+test("trend formats compact periods only in date fields and keeps exact numeric strings", () => {
+  const options = {
+    locale: "zh-CN" as const,
+    period: { start: "20260901", end: "20260902" },
+    total: "9007199254740993.00000000000100",
+    limit: 1,
+    groupBy: "WORKSPACE_ID",
+    points: [
+      { label: "202609", value: "-1234.50" },
+      { label: "2026090115", value: "0.00000000000100" },
+      { label: "202609021530", value: "0" },
+    ],
+    groups: [{ key: "ws-real", label: "Others", value: "12345" }],
+  };
+  const output = renderTrendText(options, 80);
+  expect(output).toContain("2026-09-01 ~ 2026-09-02");
+  expect(output).toContain("9,007,199,254,740,993.000000000001");
+  expect(output).toMatch(/2026-09 +-1,234\.50/);
+  expect(output).toMatch(/2026-09-01 15:00 +0\.000000000001 /);
+  expect(output).toMatch(/2026-09-02 15:30 +0\.00/);
+  expect(output).not.toContain("+ 其他");
+  const grouped = renderTrendText({
+    ...options,
+    groups: [
+      { key: "20260901", label: "20260901", value: "12345" },
+      { key: "DIMENSION_GROUP_OTHERS_VALUE", label: "其他", value: "20" },
+    ],
+  });
+  expect(grouped).toContain("前 1 组 + 其他");
+  expect(grouped).toMatch(/20260901 +12,345\.00/);
+});
+
+test("trend keeps available group rows when amounts are masked or the denominator is zero", async () => {
+  for (const amount of ["0.00", undefined]) {
+    const result = await invoke(
+      {
+        ...cases[2]!,
+        command: commands.billingTrend,
+        flags: { start: "2026-09-01", end: "2026-09-02", groupBy: "workspace" },
+        response: {
+          success: true,
+          data: {
+            costTotals: { amount, currency: "CNY" },
+            groupByTotal: [
+              { name: "masked" },
+              { key: "refund", amount: "-5.00" },
+              { key: "zero", amount: "0.00" },
+            ],
+            resultByTime: [],
+          },
+        },
+      },
+      { format: "text" },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(/masked +- +-$/m);
+    expect(result.stdout).toMatch(/refund +-5\.00 +-$/m);
+    expect(result.stdout).toMatch(/zero +0\.00 +-$/m);
+    expect(result.stdout).not.toMatch(/NaN|Infinity|%/);
+  }
+});
+
+test("narrow Chinese output wraps long labels without losing names or amounts", () => {
+  vi.stubEnv("NO_COLOR", "1");
+  const label = "研发事业部国际站客户体验业务空间-01";
+  const output = renderTrendText(
+    {
+      locale: "zh-CN",
+      period: { start: "2026-09-01 00:00", end: "2026-09-01 23:59" },
+      metric: "调用次数",
+      unit: "次",
+      total: "100",
+      limit: 1,
+      groupBy: "WORKSPACE_ID",
+      points: [{ label: "2026-09-01 15:00", value: "100" }],
+      groups: [{ label, value: "92" }],
+    },
+    28,
+  );
+  expect(output).toContain("按业务空间汇总");
+  expect(output).toContain("100 次");
+  expect(output).toContain("92.00%");
+  expect(output.replaceAll("\n", "")).toContain(label);
+  for (const line of output.split("\n")) expect(displayWidth(line)).toBeLessThanOrEqual(28);
 });

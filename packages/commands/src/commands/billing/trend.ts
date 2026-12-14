@@ -1,5 +1,5 @@
 import { defineCommand, type ParsedFlags } from "bailian-cli-core";
-import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { renderTrendText } from "../shared/usage-billing-trend.ts";
 import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
@@ -62,7 +62,7 @@ interface TrendData {
     taxAmount?: string;
     currency?: string;
   };
-  groupByTotal?: unknown[];
+  groupByTotal?: Array<{ key?: string; name?: string; amount?: string | null }>;
   resultByTime?: Array<{
     period?: string;
     total?: { amount?: string; currency?: string };
@@ -152,34 +152,33 @@ export default defineCommand({
       regionOverride: query.regionOverride,
     });
 
-    const color = ansi(process.stdout);
-    const lines: string[] = [
-      `${color.dim("Period:")} ${query.timePeriod.start} ~ ${query.timePeriod.end}`,
-      `${color.dim("Total:")} ${data.costTotals?.amount ?? "-"} ${data.costTotals?.currency ?? ""}`,
-      "",
-    ];
-    const points = data.resultByTime ?? [];
-    if (points.length === 0) {
-      lines.push("No trend data found.");
-    } else {
-      const headers = ["Period", "Amount"];
-      const rows = points.map((point) => [point.period || "-", point.total?.amount || "-"]);
-      const widths = headers.map((header, col) =>
-        Math.max(displayWidth(header), ...rows.map((row) => displayWidth(row[col]))),
-      );
-      lines.push(headers.map((header, col) => color.bold(padEnd(header, widths[col]))).join("  "));
-      for (const row of rows) {
-        lines.push(row.map((cell, col) => padEnd(cell, widths[col])).join("  "));
-      }
-    }
-
     ctx.output.result(
       {
         period: query.timePeriod,
         groupBy: groupByCode,
         ...data,
       },
-      settings.output === "text" ? { text: lines.join("\n") } : undefined,
+      settings.output === "text"
+        ? {
+            text: renderTrendText({
+              locale: query.locale,
+              period: query.timePeriod,
+              unit: data.costTotals?.currency,
+              total: data.costTotals?.amount,
+              groupBy: groupByCode,
+              limit: topNum,
+              points: (data.resultByTime ?? []).map((point) => ({
+                label: point.period,
+                value: point.total?.amount,
+              })),
+              groups: (data.groupByTotal ?? []).map((group) => ({
+                key: group.key,
+                label: group.name || group.key,
+                value: group.amount,
+              })),
+            }),
+          }
+        : undefined,
     );
   },
 });

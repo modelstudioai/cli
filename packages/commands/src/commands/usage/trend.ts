@@ -1,5 +1,5 @@
 import { defineCommand, type ParsedFlags } from "bailian-cli-core";
-import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { renderTrendText } from "../shared/usage-billing-trend.ts";
 import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
@@ -64,39 +64,13 @@ interface TrendPoint {
 }
 
 interface TrendData {
+  total?: string | null;
   metricCode?: string;
   metricName?: string;
   unit?: string;
-  groupByTotal?: Array<{ key?: string; name?: string; value?: string }>;
+  groupByTotal?: Array<{ key?: string; name?: string; value?: string | null }>;
   resultByTime?: TrendPoint[];
   historyPeriod?: unknown;
-}
-
-function renderTrendText(opts: {
-  period: { start: string; end: string };
-  metric: string;
-  unit?: string;
-  points: TrendPoint[];
-}): string {
-  const color = ansi(process.stdout);
-  const lines: string[] = [];
-  lines.push(`${color.dim("Time Range:")} ${opts.period.start} ~ ${opts.period.end}`);
-  lines.push(`${color.dim("Metric:")} ${opts.metric}${opts.unit ? ` [${opts.unit}]` : ""}`);
-  lines.push("");
-  if (opts.points.length === 0) {
-    lines.push("No trend data found.");
-    return lines.join("\n");
-  }
-  const headers = ["Period", "Total"];
-  const rows = opts.points.map((point) => [point.period || "-", point.total ?? "-"]);
-  const widths = headers.map((header, col) =>
-    Math.max(displayWidth(header), ...rows.map((row) => displayWidth(row[col]))),
-  );
-  lines.push(headers.map((header, col) => color.bold(padEnd(header, widths[col]))).join("  "));
-  for (const row of rows) {
-    lines.push(row.map((cell, col) => padEnd(cell, widths[col])).join("  "));
-  }
-  return lines.join("\n");
 }
 
 export default defineCommand({
@@ -123,13 +97,14 @@ export default defineCommand({
     const metricCode = mapUsageMetric(flags.metric);
     const groupByCode = mapUsageGroupBy(flags.groupBy, "MODEL_NAME");
 
+    const topNum = 10;
     const body: Record<string, unknown> = {
       locale: query.locale,
       granularity: query.granularity,
       timePeriod: query.timePeriod,
       metricCode,
       groupBy: [{ code: groupByCode }],
-      topNum: 10,
+      topNum,
       zeroFilter: false,
       includeHistoryPeriod: true,
     };
@@ -183,7 +158,19 @@ export default defineCommand({
               period: query.timePeriod,
               metric: data.metricName || metricCode,
               unit: data.unit,
-              points: data.resultByTime ?? [],
+              locale: query.locale,
+              total: data.total,
+              groupBy: groupByCode,
+              limit: topNum,
+              points: payload.resultByTime.map((point) => ({
+                label: point.period,
+                value: point.total,
+              })),
+              groups: payload.groupByTotal.map((group) => ({
+                key: group.key,
+                label: group.name || group.key,
+                value: group.value,
+              })),
             }),
           }
         : undefined,
