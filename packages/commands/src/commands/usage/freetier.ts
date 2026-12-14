@@ -205,7 +205,7 @@ function createFreeQuotaOnly(legacy: boolean) {
         stopMap = new Map(stopStatuses.map((status) => [status.model, status.freeTierOnly]));
       }
 
-      models = [...new Set(models)];
+      if (!legacy) models = [...new Set(models)];
       let resultWritten = false;
       /** Empty JSON is a valid success; only skip empty output when catching with no progress. */
       const writeBusinessResult = (options?: { requireProgress?: boolean }) => {

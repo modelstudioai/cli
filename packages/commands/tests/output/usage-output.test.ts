@@ -1153,6 +1153,51 @@ test.each([commands.benefitFreeQuotaOnly, commands.usageFreetier])(
   },
 );
 
+test("usage free --all queries status only for models returned with a valid quota", async () => {
+  modelList = [
+    { model: "qwen-paid", capabilities: ["TG"] },
+    { model: "qwen-test", capabilities: ["TG"] },
+  ];
+  const result = await invoke(
+    { ...cases[0]!, flags: { all: true } },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(calls.slice(1)).toEqual([
+    {
+      api: "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierQuota",
+      data: { queryFreeTierQuotaRequest: { models: ["qwen-paid", "qwen-test"] } },
+    },
+    {
+      api: "zeldaEasy.bailian-commerce.freeTrial.queryFreeTierOnlyStatus",
+      data: { queryFreeTierOnlyStatusRequest: { models: ["qwen-test"] } },
+    },
+  ]);
+  expect(JSON.parse(result.stdout)).toEqual(cases[0]!.want);
+});
+
+test("usage free skips the status lookup when no quota matches --expiring", async () => {
+  const result = await invoke(
+    { ...cases[0]!, flags: { expiring: "7" } },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual([]);
+  expect(calls.some((call) => call.api.endsWith(".queryFreeTierOnlyStatus"))).toBe(false);
+});
+
+test("usage freetier --off --all preserves the released skipped list for repeated catalog rows", async () => {
+  alreadyOff = true;
+  modelList = [{ model: "qwen-test" }, { model: "qwen-test" }];
+  const result = await invoke(
+    { ...cases[1]!, flags: { all: true, off: true } },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({ processed: [], skipped: ["qwen-test", "qwen-test"] });
+  expect(calls.some((call) => call.api.includes("batchDeactivate"))).toBe(false);
+});
+
 test("usage free retains its released dry-run payload", async () => {
   const result = await invoke(
     { ...cases[0]!, flags: { model: "qwen-test" } },

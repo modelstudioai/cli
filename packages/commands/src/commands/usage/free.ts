@@ -223,10 +223,6 @@ function createQuotaQuery(legacy: boolean) {
       }
 
       if (legacy) {
-        const statuses = await queryQuotaStatuses(ctx.client, models, failures);
-        for (const status of statuses) {
-          stopMap.set(status.model, status.freeTierOnly);
-        }
         if (!modelFlag)
           quotas = quotas.filter(
             (quota) => quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0,
@@ -263,6 +259,14 @@ function createQuotaQuery(legacy: boolean) {
         quotas.sort(
           (left, right) => (left.quotaValidityPeriod ?? 0) - (right.quotaValidityPeriod ?? 0),
         );
+      }
+
+      if (legacy && quotas.length > 0) {
+        const filteredModels = quotas.map((quota) => quota.model);
+        const statuses = await queryQuotaStatuses(ctx.client, filteredModels, failures);
+        for (const status of statuses) {
+          stopMap.set(status.model, status.freeTierOnly);
+        }
       }
 
       const items = quotas.map((quota: FreeTierQuota) => {
