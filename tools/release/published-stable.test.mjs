@@ -156,10 +156,14 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
     const input = readFileSync(prompt, "utf8");
     expect(input.split(skill)).toHaveLength(2);
     expect(input).not.toMatch(/\*\*(更新|Updates) · /);
-    expect(input).toContain("### CLI 更新\n\n- [变更] **`--to` 版本固定（不兼容变更）**：");
     expect(input).toContain(
-      "### CLI updates\n\n- [Changed] **`--to` version pinning (Breaking change)**: ",
+      "### 版本升级与自动更新\n\n- [变更] **`--to` 版本固定（不兼容变更）**：",
     );
+    expect(input).toContain(
+      "### Version upgrades and automatic updates\n\n- [Changed] **`--to` version pinning (Breaking change)**: ",
+    );
+    expect(input).not.toMatch(/^### (CLI 更新|CLI updates|功能优化|其他改进)$/im);
+    expect(input).toContain("示例标题不固定，未涉及的能力不写");
     expect(input).not.toMatch(/### (安全|Security)|\[(安全|Security)\]/);
     expect(input).toContain("对应能力下，使用 [修复] / [Fixed]");
     for (const field of ["restored", "unchanged", "reason"])
