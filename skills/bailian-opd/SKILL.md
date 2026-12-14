@@ -173,7 +173,18 @@ Success = terminal `SUCCEEDED` **and** checkpoints listed (the wait script
 includes them). Give the protocol one-line summary. Export / deployment /
 metrics → soft hand-off to skill `bailian-finetune` (`bl finetune checkpoints /
 export / metrics`, then `bl deploy`). Listing jobs: `bl finetune list` (there is
-no `opd list`).
+no `opd list`). Call monitoring / logs / alerts → skill `bailian-cli`
+(`bl monitor` / `bl log` / `bl alert --help`).
+
+## Related capability scope
+
+When recommending next capabilities or looking up workflow-adjacent Bailian
+abilities after this skill’s work, **search only** this prefer list (order =
+priority). Do not scan the full capability list for filler. Source:
+[`related-domains.md`](../bailian-protocol/assets/related-domains.md).
+
+Prefer (ids): `finetune-sft` → `finetune-rl` → `deploy` → `deploy-router` →
+`observability`.
 
 ## Failure triage
 

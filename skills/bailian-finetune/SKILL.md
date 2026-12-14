@@ -248,13 +248,20 @@ bl finetune rl run --model qwen3.5-9b --train-file ./data/train.jsonl --code-dir
 bl finetune opd run --base-model qwen3.5-9b --teacher-model qwen3.5-397b-a17b --datasets ./data/train.jsonl --charge-type mtu_postpaid --mtu-spec MTU4 --mtu-count 24 --watch
 ```
 
+## Related capability scope
+
+When recommending next capabilities or looking up workflow-adjacent Bailian abilities after this skill’s work, **search only** this prefer list (order = priority). Do not scan the full capability list for filler. Source: [`related-domains.md`](../bailian-protocol/assets/related-domains.md).
+
+Prefer (ids): `deploy` → `deploy-router` → `finetune-opd` → `observability`.
+
 ## Common hand-offs
 
 软 hand-off（按 skill **名**；已安装则 Read，否则 `--help` / 提示 `bl skill init`）：
 
 - After deployment, try the model or generate content → skill `bailian-gen` (media) or `bl text chat` (fallback: `bl image\|video\|text --help`).
+- Guided end-to-end OPD distillation → skill `bailian-opd` (fallback: `bl finetune opd --help`).
 - Unsure which base model to pick → `bailian-model-recommend` / `bl advisor recommend`.
-- Training quota / usage questions → skill `bailian-cli` (fallback: `bl quota` / `bl usage --help`).
+- Training quota / usage / call monitoring → skill `bailian-cli` (fallback: `bl quota` / `bl usage` / `bl monitor --help`).
 
 ## references
 

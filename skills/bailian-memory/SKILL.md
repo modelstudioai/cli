@@ -100,6 +100,19 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-m
 
 不创建含对话或画像全文的诊断日志；必要诊断限操作、时间、状态和 request_id/event_id。共享错误上报不得带入个人记忆原文、身份标识或凭证。
 
+## Related capability scope
+
+推荐下一步能力或查找本 skill 工作流上下游相关百炼能力时，**只在**下列 prefer 列表中搜索（顺序即优先级），不要为凑数扫完整能力清单。事实源：[related-domains.md](../bailian-protocol/assets/related-domains.md)。
+
+Prefer（ids）：`managed-agent` → `knowledge-search` → `knowledge-manage`。
+
+## Common hand-offs
+
+软 hand-off（按 skill **名**；已安装则 Read，否则 `--help` / 提示 `bl skill init`）：
+
+- 把记忆接到 agents.yaml / Managed Agent → skill `bailian-managed-agent`（fallback：`bl managed-agent --help`）。
+- 个人资料 / 知识库构建与检索 → skill `bailian-knowledge`（fallback：`bl knowledge --help`）。
+
 ## references
 
 - [共享协议](../bailian-protocol/SKILL.md)：命令执行前读取。

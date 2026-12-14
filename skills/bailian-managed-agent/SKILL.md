@@ -249,10 +249,19 @@ Review the preview and obtain confirmation before removing `--dry-run` and addin
 
 Flags, usage, and examples: see [`reference/`](reference/index.md) or `bl <command> --help` — do not guess flags.
 
+## Related capability scope
+
+When recommending next capabilities or looking up workflow-adjacent Bailian abilities after this skill’s work, **search only** this prefer list (order = priority). Do not scan the full capability list for filler. Source: [`related-domains.md`](../bailian-protocol/assets/related-domains.md).
+
+Prefer (ids): `sandbox` → `memory` → `knowledge-search` → `knowledge-manage`.
+
 ## Common hand-offs
 
 软 hand-off（按 skill **名**；已安装则 Read，否则 `--help` / 提示 `bl skill init`）：
 
+- Sandbox instances / templates for BYOA runtime → skill `bailian-sandbox` (fallback: `bl sandbox --help`).
+- Personal long-term memory → skill `bailian-memory` (fallback: `bl memory --help`).
+- Personal / corpus knowledge workflows → skill `bailian-knowledge` (fallback: `bl knowledge --help`).
 - Call an already published Bailian app/assistant → `bailian-app-call`, or skill `bailian-cli` (`bl flow-agent list` / `call`; fallback: `bl flow-agent --help`).
 - Choosing the model referenced in agents.yaml → `bailian-model-recommend`.
 - Deployment quota / billing questions → skill `bailian-cli` (fallback: `bl quota` / `bl usage --help`).

@@ -3,6 +3,7 @@
 ## 触发条件
 
 - 增删改能力清单条目（能力名、用途、可执行入口、changelog 注记）
+- 改域级 T2 相关能力 prefer 池（`related-domains.md`）或各领域 Related capability scope
 - 改 T1 / T2 / T3 触达契约文案或硬规则
 - 改各领域 skill 对 Capability reach 的引用
 - 改安装后固定 tip（T1）文案时——须与本层约定对齐，但文案本体不在本目录
@@ -11,9 +12,10 @@
 
 ```
 skills/bailian-protocol/assets/capability-list.md   能力清单唯一事实源（需求 §4.4 全集）
+skills/bailian-protocol/assets/related-domains.md   域级 T2 优先搜索池（清单 id；不设 id→id 固定相邻表）
 skills/bailian-protocol/assets/reach.md             宿主 Agent 触达契约（T1/T2/T3）
 skills/bailian-protocol/SKILL.md                    Capability reach 节 → 指向上述资产
-skills/*/SKILL.md                                   各领域 CRITICAL / 前置句引用 Capability reach
+skills/*/SKILL.md                                   各领域 CRITICAL / 前置句引用 Capability reach；领域 skill 含 Related capability scope
 
 T1 固定 tip（现状，不在 protocol 另定一套）：
   INSTALL.md §5.2
@@ -30,18 +32,28 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 - [ ] 改清单只改 [`skills/bailian-protocol/assets/capability-list.md`](../../skills/bailian-protocol/assets/capability-list.md)
 - [ ] 不要把清单全文复制进业务 skill 或 INSTALL tip
 - [ ] **不要**在清单里再标一套与 INSTALL / `quickStartTasks` 冲突的 T1 五条
-- [ ] 条目含稳定 `id`、能力名、一句用途、可执行入口；changelog 出处可保留
+- [ ] 条目含稳定 `id`、能力名、**能力域**（指向关联 `bailian-*` skill 的相对链接）、一句用途、可执行入口；changelog 出处可保留
+- [ ] 能力域与 `tools/generate-reference.ts` 的 `GROUP_OWNER_SKILL` / hub 路由一致（如 `search-web` → `bailian-web-search`，`finetune-opd` → `bailian-opd`）
 - [ ] 本轮清单按产品文档 §4.4 全集维护；精简须显式单独立项，勿顺手删条
+
+### A2. 相关能力域（T2 搜索范围）
+
+- [ ] 域级 prefer 池只改 [`skills/bailian-protocol/assets/related-domains.md`](../../skills/bailian-protocol/assets/related-domains.md)；池内一律用清单 `id`，不写模糊领域名
+- [ ] 不要把整表复制进业务 skill；各领域 skill 只写本域一行 + 链到该文件
+- [ ] prefer `id` 必须能在 `capability-list.md` 找到；增删清单 `id` 时核对 related 池
+- [ ] **不**做 `id`→`id` 固定相邻表；hub `bailian-cli` 无行时走同域 / 既有 soft hand-off
+- [ ] 八个领域 skill（gen / finetune / knowledge / managed-agent / memory / opd / sandbox / web-search）有 `Related capability scope` 短节
 
 ### B. 触达契约
 
 - [ ] T1：只指向现有安装 tip / `quickStartTasks`，契约内不重写五条内容
-- [ ] T2：capability type = 清单行 `id`；从清单自挑相邻**其他** `id`；2–3 为上限非配额；同 `id` 子命令不算触达层下一步
+- [ ] T2：capability type = 清单行 `id`；相邻**其他** `id` **只从** `related-domains.md` 该域 prefer 池（或同域 fallback）挑选，禁止全表凑数；2–3 为上限非配额；同 `id` 子命令不算触达层下一步
 - [ ] T2/T3 硬去重认**本会话可见**的 reach 块；软去重：铺前查宿主/百炼记忆，触达后写 `bailian-reach T2 id=…` / `T3 story=…`（不单靠模糊「记得推过」）
 - [ ] 记忆缺失/失败不阻塞主路径，也不因此跳过本应铺的首次触达（仅会话+记忆都无命中才必须铺）
 - [ ] 不得为了触达记账去开通/推销百炼记忆或向用户索要同意
 - [ ] 触发且未去重 ⇒ **必须铺**；Discretion 只管措辞/选哪几条相邻，不管「出不出块」
-- [ ] 「不要每次任务都推」= 同 `id` 已展示或记忆已记则静默；**不等于**首次成功可以不铺
+- [ ] **同轮 T2+T3**：只铺 T3；该 `id` 的 T2 视为未触达（不铺 T2、不写 `bailian-reach T2`）；下次再用同一 `id` 再走 T2。T3 空增量时不 defer T2
+- [ ] 「不要每次任务都推」= 同 `id` 已展示或记忆已记则静默；**不等于**首次成功可以不铺（§3.2 defer 除外）
 - [ ] 业务 skill 在收尾（Summarize / Before ending）有 reach 检查点，不只写在文首
 - [ ] T3：只写新增或用途变化；无增量则静默
 - [ ] 主动展示 ≤5；用户显式要完整清单时 Read `capability-list.md` 全量
@@ -53,6 +65,7 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 ### C. 引用与同步
 
 - [ ] 改 `reach.md` / Capability reach 节后，确认各领域 skill 仍提到 Capability reach
+- [ ] 改 `related-domains.md` 后，同步八个领域 skill 的 Related capability scope 本行，并核对 hand-off 与 prefer 无明显冲突
 - [ ] 改 T1 tip 文案时：`INSTALL.md` 与 `packages/cli/src/main.ts` `quickStartTasks` **同步**；安装文档场景另见 [install-doc-change.md](install-doc-change.md)
 - [ ] 改 skill 文案后跑 `pnpm run sync:skill-assets`（或走 pre-commit）
 
@@ -65,6 +78,9 @@ rg -N '^\| [a-z][a-z0-9-]* \|' skills/bailian-protocol/assets/capability-list.md
 # 各领域应引用 Capability reach
 rg -n 'Capability reach' skills/*/SKILL.md
 
+# 八个领域 skill 应有 Related capability scope
+rg -n 'Related capability scope' skills/*/SKILL.md
+
 pnpm run sync:skill-assets
 ```
 
@@ -72,8 +88,11 @@ pnpm run sync:skill-assets
 
 - 在 protocol 里再写一套 T1 五条，与 INSTALL tip 打架
 - 把 T2「下一步」写成同能力组内子命令导航，或把 capability type 理解成整组命令而非 list `id`
+- T2 仍在全表扫相邻项，或 prefer 池写成 skill 名 / 模糊词而非清单 `id`
+- 把整份 `related-domains.md` 复制进每个业务 skill（应只挂本行 + 链接）
 - 把 Capability reach 写进业务 skill「Before executing」CRITICAL，当成前置闸
 - 每次任务后都推下一步，把引导变成唠叨并诱发无人值守续跑
 - 把「按协议检查/准备能力推荐」说给用户听，或在工具调用之间先报一句再铺推荐（应全程静默，只输出总结+推荐块）
+- 同轮 T2+T3 两块都铺，或 defer T2 时仍写入 `bailian-reach T2`（应只铺 T3且 T2 保持未触达）
 - 只写「查记忆」却不要求触达后落盘，或记忆写失败就挡住主任务
 - 只改 `skills/*/SKILL.md` 不跑 `sync:skill-assets`

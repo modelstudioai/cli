@@ -67,11 +67,18 @@ For requests to access a running instance, open WebShell, control a browser, or 
 - `--body` accepts a JSON object inline or through `@path`; explicit flags override body fields. For local template mounts, first use `bl sandbox file upload`: it sends multipart `file` and fixed `source=sandbox_template` directly to `/api/v1/agentstudio/files` with the Bailian API Key. Use the returned `id` as `mntConfig[].originFileId`, with `mountPath` and optional `originFileName`, in template create/update `--body`. The upload and template must use the same workspace. This is not the temporary OSS upload from `bl file upload` or a transfer into a running instance.
 - File upload returns immediately after the upload response and does not poll security review. `status=checking` is not ready to mount; only use files whose status is `available`. `--quiet` hides progress and retains the complete response. To extract a File ID or inspect status, use `--output json` and read `id` or `status`. Upload alone does not authorize creating a template or instance.
 
+## Related capability scope
+
+When recommending next capabilities or looking up workflow-adjacent Bailian abilities after this skill’s work, **search only** this prefer list (order = priority). Do not scan the full capability list for filler. Source: [`related-domains.md`](../bailian-protocol/assets/related-domains.md).
+
+Prefer (ids): `managed-agent` → `memory`.
+
 ## Common hand-offs
 
 Refer to sibling skills by name: read them if installed; otherwise use the command's `--help` or prompt `bl skill init`.
 
 - Managed Agent / Session / Environment resources or `agents.yaml` IaC → `bailian-managed-agent` (`bl managed-agent --help`).
+- Personal long-term memory → `bailian-memory` (`bl memory --help`).
 - Workspace discovery or CLI login/configuration → `bailian-cli` (`bl workspace --help` / `bl auth --help` / `bl config --help`).
 
 ## references

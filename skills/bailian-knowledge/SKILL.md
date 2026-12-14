@@ -76,6 +76,22 @@ description: >-
 
 整包安装：`bl skill init`；子集安装：`bl skill add --name bailian-protocol,bailian-knowledge`；更新：`bl skill update --all`（只更新已安装 Skill）。只有 `kscli` 时仍通过现有 `bl skill` 渠道安装，不编造 `kscli skill`。
 
+## Related capability scope
+
+推荐下一步能力或查找本 skill 工作流上下游相关百炼能力时，**只在**下列 prefer 列表中搜索（顺序即优先级），不要为凑数扫完整能力清单。事实源：[related-domains.md](../bailian-protocol/assets/related-domains.md)。
+
+Prefer（ids）：`search-web` → `managed-agent` → `memory`。
+
+## Common hand-offs
+
+软 hand-off（按 skill **名**；已安装则 Read，否则 `--help` / 提示 `bl skill init`）：
+
+- 实时联网检索 → skill `bailian-web-search`（fallback：`bl search web --help`）。
+- 把知识库接入 agents.yaml / Managed Agent → skill `bailian-managed-agent`（fallback：`bl managed-agent --help`）。
+- 个人长期记忆 → skill `bailian-memory`（fallback：`bl memory --help`）。
+
+## references
+
 - [资料绑定](references/bindings.md)：首次读取状态、建立绑定、暂停或恢复时读取。
 - [接入流程](references/setup.md)：首次接入、复用资源、补齐服务、续接初始化时读取。
 - [维护与恢复](references/maintenance.md)：上传、同步、失败恢复、删除与结束使用时读取。
