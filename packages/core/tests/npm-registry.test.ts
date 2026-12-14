@@ -172,6 +172,21 @@ test("npmrc 支持 ${VAR?} 可选插值，缺变量时得到空串并视为非�
   expect(resolveNpmRegistry({ env })).toBe("https://registry.npmmirror.com/");
 });
 
+test("env registry 支持 ${VAR} / ${VAR?} 插值，未展开占位符继续下一层", () => {
+  env.MIRROR_HOST = "registry.npmmirror.com";
+  env.npm_config_registry = "https://${MIRROR_HOST}/npm///";
+  expect(resolveNpmRegistry({ env })).toBe("https://registry.npmmirror.com/npm/");
+
+  env.npm_config_registry = "https://${MISSING_HOST}/npm";
+  fs.writeFileSync(join(isolation.home, ".npmrc"), "registry=https://user.example\n");
+  expect(resolveNpmRegistry({ env })).toBe("https://user.example/");
+
+  env.npm_config_registry = "https://${MISSING_HOST?}";
+  expect(resolveNpmRegistry({ env })).toBe("https://user.example/");
+  env.npm_config_registry = "https://${MIRROR_HOST?}/npm";
+  expect(resolveNpmRegistry({ env })).toBe("https://registry.npmmirror.com/npm/");
+});
+
 test("发现 URL 与安装提示共用 resolver base，scoped 包名只编码第一个斜杠", () => {
   env.npm_config_registry = "https://registry.npmmirror.com/npm";
   expect(encodeNpmPackageName("bailian-cli")).toBe("bailian-cli");

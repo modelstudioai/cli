@@ -35,8 +35,18 @@ function readNpmConfigEnv(env: NodeJS.ProcessEnv): Map<string, string> {
   return conf;
 }
 
-function npmConfigEnvValue(npmEnv: Map<string, string>, name: string): string | undefined {
-  return npmEnv.get(name)?.trim() || undefined;
+/**
+ * 读取 npm_config_* 值，并按 npm `parseField` 做 `${VAR}` / `${VAR?}` 插值。
+ * 插值后仍残留占位符的值视为非法，由下一层继续解析。
+ */
+function npmConfigEnvValue(
+  npmEnv: Map<string, string>,
+  name: string,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const raw = npmEnv.get(name)?.trim();
+  if (!raw) return undefined;
+  return expandEnv(raw, env).trim() || undefined;
 }
 
 /** 对齐 npm 的 `${VAR}` / `${VAR?}` 插值；未定义且非可选时保留原占位符。 */
@@ -127,21 +137,21 @@ export function resolveNpmRegistry(options: NpmRegistryOptions = {}): string {
   const configPath = (value: string): string =>
     value.startsWith("~/") || value.startsWith("~\\") ? paths.join(home, value.slice(2)) : value;
   const user = readNpmConfig(
-    configPath(npmConfigEnvValue(npmEnv, "userconfig") ?? paths.join(home, ".npmrc")),
+    configPath(npmConfigEnvValue(npmEnv, "userconfig", env) ?? paths.join(home, ".npmrc")),
     env,
   );
   const executableDir = paths.dirname(options.execPath ?? process.execPath);
   const prefix =
-    npmConfigEnvValue(npmEnv, "prefix") ||
+    npmConfigEnvValue(npmEnv, "prefix", env) ||
     user.get("prefix") ||
     env.PREFIX ||
     (platform === "win32" ? executableDir : paths.dirname(executableDir));
   const globalConfig =
-    npmConfigEnvValue(npmEnv, "globalconfig") ||
+    npmConfigEnvValue(npmEnv, "globalconfig", env) ||
     user.get("globalconfig") ||
     paths.join(configPath(prefix), "etc", "npmrc");
   return firstValidRegistry([
-    npmConfigEnvValue(npmEnv, "registry"),
+    npmConfigEnvValue(npmEnv, "registry", env),
     user.get("registry"),
     readNpmConfig(configPath(globalConfig), env).get("registry"),
   ]);

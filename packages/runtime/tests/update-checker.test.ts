@@ -324,6 +324,7 @@ test("切换源后的安装失败会使旧缓存失效，下一次检查重新�
   expect(network.mock.calls.map((call) => requestUrl(call[0]))).toEqual([
     "https://new-mirror.example/bailian-cli/latest",
     "https://new-mirror.example/bailian-cli",
+    `${DEFAULT_NPM_REGISTRY}/bailian-cli`,
   ]);
 });
 
@@ -345,19 +346,20 @@ test.each([undefined, "https://old-mirror.example/"])(
     expect(network.mock.calls.map((call) => requestUrl(call[0]))).toEqual([
       "https://new-mirror.example/bailian-cli/latest",
       "https://new-mirror.example/bailian-cli",
+      `${DEFAULT_NPM_REGISTRY}/bailian-cli`,
     ]);
     const state = JSON.parse(
       readFileSync(join(configDir, "update-state", "bailian-cli.json"), "utf8"),
     );
     expect(state.npmRegistry).toBe("https://new-mirror.example/");
     await checkForUpdate("1.0.0");
-    expect(network).toHaveBeenCalledTimes(2);
+    expect(network).toHaveBeenCalledTimes(3);
     writePinnedVersion("1.0.0");
     vi.stubEnv("npm_config_registry", "https://another-mirror.example");
     await checkForUpdate("1.0.0");
     expect(getPendingUpdatePlan()).toEqual({ action: "none" });
     expect(readPinnedVersion()).toBe("1.0.0");
-    expect(network).toHaveBeenCalledTimes(2);
+    expect(network).toHaveBeenCalledTimes(3);
   },
 );
 
@@ -1140,6 +1142,140 @@ test("镜像缺当前版本但官方 packument 不可读时，不按撤回降级
     });
   } finally {
     network.mockRestore();
+  }
+});
+
+test.each([
+  ["缺少 versions", {}],
+  ["versions 为空且无稳定版", { versions: {} }],
+  ["versions 仅有预发布", { versions: { "2.13.0-beta.1": {} } }],
+])("官方 packument %s 时不按撤回降级", async (_label, officialBody) => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  vi.stubEnv("npm_config_registry", "https://mirror.example");
+  const network = vi.spyOn(httpTransport, "fetch").mockImplementation(async (url) => {
+    const target = requestUrl(url);
+    if (target.startsWith("https://mirror.example/")) {
+      if (target.endsWith("/latest")) {
+        return new Response(JSON.stringify({ version: "2.13.0" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ versions: { "2.13.0": {}, "2.12.0": {} } }), {
+        status: 200,
+      });
+    }
+    if (target.startsWith(`${DEFAULT_NPM_REGISTRY}/`)) {
+      return new Response(JSON.stringify(officialBody), { status: 200 });
+    }
+    throw new Error(`unexpected ${target}`);
+  });
+  try {
+    await checkForUpdate("2.14.0");
+    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
+    await expect(resolveStableInstallTarget(5000, "bailian-cli", "2.14.0")).resolves.toEqual({
+      status: "stable",
+      version: "2.13.0",
+    });
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("镜像仍挂着官方已撤回的最新版时，不安装该目标", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  vi.stubEnv("npm_config_registry", "https://mirror.example");
+  const network = vi.spyOn(httpTransport, "fetch").mockImplementation(async (url) => {
+    const target = requestUrl(url);
+    if (target.startsWith("https://mirror.example/")) {
+      if (target.endsWith("/latest")) {
+        return new Response(JSON.stringify({ version: "2.13.0" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ versions: { "2.13.0": {}, "2.12.0": {} } }), {
+        status: 200,
+      });
+    }
+    if (target.startsWith(`${DEFAULT_NPM_REGISTRY}/`)) {
+      return new Response(JSON.stringify({ versions: { "2.12.0": {} } }), { status: 200 });
+    }
+    throw new Error(`unexpected ${target}`);
+  });
+  try {
+    await checkForUpdate("2.12.0");
+    expect(getPendingUpdatePlan()).toEqual({ action: "none" });
+    await expect(resolveStableInstallTarget(5000, "bailian-cli", "2.12.0")).resolves.toEqual({
+      status: "stable",
+      version: "2.12.0",
+    });
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("官方确认撤回后，替换目标也必须仍在官方发布列表中", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  vi.stubEnv("npm_config_registry", "https://mirror.example");
+  const network = vi.spyOn(httpTransport, "fetch").mockImplementation(async (url) => {
+    const target = requestUrl(url);
+    if (target.startsWith("https://mirror.example/")) {
+      if (target.endsWith("/latest")) {
+        return new Response(JSON.stringify({ version: "2.13.0" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ versions: { "2.13.0": {}, "2.12.0": {} } }), {
+        status: 200,
+      });
+    }
+    if (target.startsWith(`${DEFAULT_NPM_REGISTRY}/`)) {
+      return new Response(JSON.stringify({ versions: { "2.12.0": {} } }), { status: 200 });
+    }
+    throw new Error(`unexpected ${target}`);
+  });
+  try {
+    await checkForUpdate("2.14.0");
+    expect(getPendingUpdatePlan()).toEqual({
+      action: "install",
+      version: "2.12.0",
+      reason: "unpublished",
+    });
+    await expect(resolveStableInstallTarget(5000, "bailian-cli", "2.14.0")).resolves.toEqual({
+      status: "stable",
+      version: "2.12.0",
+      unpublished: true,
+    });
+  } finally {
+    network.mockRestore();
+  }
+});
+
+test("env registry 插值后的镜像同时用于查询与恢复提示", async () => {
+  process.env.BAILIAN_INSTALL_METHOD = "npm";
+  vi.unstubAllEnvs();
+  vi.stubEnv("npm_config_userconfig", join(isolation.home, ".npmrc"));
+  vi.stubEnv("npm_config_globalconfig", join(isolation.home, "global.npmrc"));
+  vi.stubEnv("MIRROR_HOST", "https://interp.example");
+  vi.stubEnv("npm_config_registry", "${MIRROR_HOST}");
+  const network = vi
+    .spyOn(httpTransport, "fetch")
+    .mockResolvedValue(new Response(JSON.stringify({ version: "2.0.0" })));
+  expect(await fetchLatestVersion()).toBe("2.0.0");
+  expect(requestUrl(network.mock.calls[0]?.[0])).toBe("https://interp.example/bailian-cli/latest");
+
+  npmUpdateMocks.performNpmPackageUpdate.mockResolvedValueOnce({
+    status: "failed",
+    reason: "npm-failed",
+    version: "1.0.0",
+  });
+  const output = { info: vi.fn(), warning: vi.fn() };
+  expect(
+    await performAutoUpdate("1.0.0", "2.0.0", "bailian-cli", "bailian-cli", {
+      output,
+      binName: "bl",
+    }),
+  ).toBe("reported");
+  const warning = output.warning.mock.calls[0]?.[0] as {
+    message: { "en-US": string; "zh-CN": string };
+  };
+  for (const message of Object.values(warning.message)) {
+    expect(message).toContain(
+      "npm install -g bailian-cli@2.0.0 --registry=https://interp.example/",
+    );
   }
 });
 

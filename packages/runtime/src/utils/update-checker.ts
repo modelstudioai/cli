@@ -575,6 +575,40 @@ export function recordInstalledVersion(version: string, npmPackage: string = NPM
   });
 }
 
+/** Packument `versions` must be an object. Missing or non-object values are unreadable. */
+function readPublishedVersionKeys(payload: unknown): string[] | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const versions = (payload as { versions?: unknown }).versions;
+  if (!versions || typeof versions !== "object" || Array.isArray(versions)) return null;
+  return Object.keys(versions);
+}
+
+/** Highest stable version published on both the active registry and the official list. */
+function highestSharedStable(
+  activeVersions: readonly string[],
+  officialVersions: readonly string[],
+): string | null {
+  const officialPublished = new Set(officialVersions);
+  return selectLatestStable(activeVersions.filter((version) => officialPublished.has(version)));
+}
+
+/**
+ * Prefer the packument stable version when it is ahead of a stale `latest` tag.
+ * When the official table is readable, drop any install target that it no longer lists.
+ */
+function constrainInstallableLatest(
+  latest: string,
+  stable: string,
+  currentVersion: string,
+  activeVersions: readonly string[],
+  officialVersions: string[] | null,
+): string {
+  const installableLatest =
+    stable === currentVersion || compareVersion(stable, latest) > 0 ? stable : latest;
+  if (!officialVersions || officialVersions.includes(installableLatest)) return installableLatest;
+  return highestSharedStable(activeVersions, officialVersions) ?? currentVersion;
+}
+
 /** Version keys from the packument. `null` means the list could not be read. */
 async function fetchPublishedVersions(
   timeoutMs: number,
@@ -590,36 +624,31 @@ async function fetchPublishedVersions(
       },
     );
     if (!res.ok) return null;
-    const data = (await res.json()) as { versions?: Record<string, unknown> };
-    return Object.keys(data.versions ?? {});
+    return readPublishedVersionKeys(await res.json());
   } catch {
     return null;
   }
 }
 
 /**
- * Mirror lag can look like a yank. Only treat the running version as unpublished
- * when the official registry also omits it. Official-fetch failures fail closed
- * and refuse the automatic downgrade path.
+ * A usable official table needs a readable `versions` object and at least one
+ * stable release. Empty or malformed official packuments fail closed.
  */
-async function isUnpublishedOnOfficial(
-  currentVersion: string,
-  npmPackage: string,
+async function fetchUsableOfficialVersions(
   timeoutMs: number,
-): Promise<boolean> {
-  if (resolveNpmRegistry() === DEFAULT_NPM_REGISTRY_BASE) return true;
+  npmPackage: string,
+): Promise<string[] | null> {
   const versions = await fetchPublishedVersions(timeoutMs, npmPackage, DEFAULT_NPM_REGISTRY_BASE);
-  if (!versions) return false;
-  return !versions.includes(currentVersion);
+  return versions && selectLatestStable(versions) ? versions : null;
 }
 
 /**
  * When the running stable version is gone, replace it with the highest
  * remaining stable version. A newer install that is still published stays.
  * A pre-release build is left to the normal upgrade rules.
- * The active registry discovers installable versions; a missing current
- * version only becomes an unpublished replacement after the official
- * registry confirms the yank.
+ * The active registry discovers installable versions. A yank is confirmed
+ * only from a usable official version table; the replacement and any
+ * install target must still be published there.
  */
 async function resolveMissingRelease(
   currentVersion: string,
@@ -634,16 +663,52 @@ async function resolveMissingRelease(
   if (!versions) return { latest, replacement: null, checked: true };
   const stable = selectLatestStable(versions);
   if (!stable) return { latest, replacement: null, checked: true };
-  if (!versions.includes(currentVersion)) {
-    if (!(await isUnpublishedOnOfficial(currentVersion, npmPackage, timeoutMs))) {
-      return { latest, replacement: null, checked: true };
+
+  const usingOfficialRegistry = resolveNpmRegistry() === DEFAULT_NPM_REGISTRY_BASE;
+  const officialVersions = usingOfficialRegistry
+    ? versions
+    : await fetchUsableOfficialVersions(timeoutMs, npmPackage);
+  const currentMissingOnActive = !versions.includes(currentVersion);
+  const currentMissingOnOfficial =
+    !usingOfficialRegistry &&
+    officialVersions !== null &&
+    !officialVersions.includes(currentVersion);
+
+  if (currentMissingOnActive || currentMissingOnOfficial) {
+    if (usingOfficialRegistry) {
+      return { latest: stable, replacement: stable, checked: true };
     }
-    return { latest: stable, replacement: stable, checked: true };
+    if (!officialVersions || officialVersions.includes(currentVersion)) {
+      return {
+        latest: constrainInstallableLatest(
+          latest,
+          stable,
+          currentVersion,
+          versions,
+          officialVersions,
+        ),
+        replacement: null,
+        checked: true,
+      };
+    }
+    const replacement = highestSharedStable(versions, officialVersions);
+    if (!replacement || replacement === currentVersion) {
+      return { latest: replacement ?? currentVersion, replacement: null, checked: true };
+    }
+    return { latest: replacement, replacement, checked: true };
   }
-  if (stable === currentVersion || compareVersion(stable, latest) > 0) {
-    return { latest: stable, replacement: null, checked: true };
-  }
-  return { latest, replacement: null, checked: true };
+
+  return {
+    latest: constrainInstallableLatest(
+      latest,
+      stable,
+      currentVersion,
+      versions,
+      usingOfficialRegistry ? null : officialVersions,
+    ),
+    replacement: null,
+    checked: true,
+  };
 }
 
 export async function fetchLatestStableVersion(
@@ -659,8 +724,8 @@ export async function fetchLatestStableVersion(
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as { versions?: Record<string, unknown> };
-    return selectLatestStable(Object.keys(data.versions ?? {}));
+    const versions = readPublishedVersionKeys(await res.json());
+    return versions ? selectLatestStable(versions) : null;
   } catch {
     return null;
   }
