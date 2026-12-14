@@ -6,6 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.23.0] - 2026-12-14
+
+> Reworked npm updates: version pinning, yanked-release replacement and local recovery. Silent upgrades in CI and scripts now require an explicit update (includes a breaking change).
+
+### Added
+
+- **Updates · Version pinning**. npm and standalone binary users can install a specific version and keep it until the next explicit update. While pinned, ordinary commands neither notify about nor install new versions. Pin with `bl update --to <version>`; unpin with `bl update`. Homebrew and WinGet do not support `--to`.
+- **Updates · Yanked release replacement**. When the installed npm version is no longer published, the CLI now switches to the highest stable version still published, even if it is older. Ordinary commands report the withdrawal and can replace it silently; `bl update` performs the same replacement. A pinned version stays in place.
+
+### Changed
+
+- **Updates · CI and scripts (BREAKING)**. Ordinary commands running in CI, agent, script, or piped sessions keep the installed version and only show the update notice. Scripts that relied on silent upgrades need an explicit `bl update` step. Interactive terminals remain eligible for silent upgrades.
+- **Updates · Silent upgrade thresholds**. Interactive terminals now upgrade silently at smaller gaps: a minor gap greater than 2 (previously greater than 3), or a patch gap greater than 5 within the same minor. Major upgrades are unchanged, and pre-releases are never installed silently.
+- **Updates · npm registry**. npm updates now install through the configured npm registry instead of forcing registry.npmjs.org; version detection still queries the official registry. Installs that follow a mirror or private registry no longer need to work around the forced official source.
+- **Updates · Stable install target**. `bl update` without `--to` now installs only the highest published stable version. When the npm `latest` tag points to a pre-release, the CLI selects the highest stable release instead; when version information cannot be read, the npm installation stays unchanged and the result explains why (JSON `status: "unchanged"`). Previously `@latest` was installed directly, which could be a pre-release.
+
+### Fixed
+
+- **Updates · Automatic rollback**. A failed npm update could previously leave an installation that does not start. The CLI now saves the installed files before replacing them; if the updated command does not start and the previous version is restored and starts successfully, it reports the restored version and does not leave the failed version installed.
+- **Updates · Manual recovery**. If the restored files still do not start, or the restore does not complete, the CLI shows recovery instructions. When it lists saved files, a restore command, and a manual install command, follow the instructions for that installation.
+- **Updates · Failed-target cooldown**. A failed update target previously kept being retried silently by ordinary commands. After a failure, ordinary commands no longer retry that version silently for 24 hours and only keep the update notice. An explicit `bl update` still runs.
+- **Updates · Downgrade protection**. Running `bl update` when the installed version is newer than the published latest previously downgraded the installation. A newer, still-published install now stays unchanged (JSON `reason: "ahead"`); `bl update --to <version>` can still replace it explicitly.
+- **Updates · Concurrent updates**. Two update processes could previously install the same package at the same time and corrupt each other's files. Updates are now serialized by an install lock: an explicit `bl update` waits for the lock and reports when another update is installing; a silent update skips while the lock is busy.
+- **Updates · Per-product update cache**. `bl` and `kscli` previously shared one update-check cache file and could report each other's versions. Update state is now stored per package, so one product's pin or cached version no longer affects the other.
+- **Updates · Multiple installs**. When the running command does not belong to the npm global install that would be updated, the silent update previously modified that other install. It now skips and leaves it unchanged.
+
 ## [2.22.0] - 2026-12-11
 
 ### Added
