@@ -123,7 +123,7 @@ bl dataset delete --file-id file-id-xxx --yes
 | `--unknowable <count>` | number | no       | Extra evidence-free states with uniform targets (default: 0)                                         |
 | `--out-dir <dir>`      | string | no       | Output directory (default: data)                                                                     |
 | `--prefix <name>`      | string | no       | Output file name prefix (default: tickets)                                                           |
-| `--model <model>`      | string | no       | Teacher/generator model (default: qwen3.8-max)                                                       |
+| `--model <model>`      | string | no       | Teacher/generator model (default: qwen4-max)                                                         |
 | `--seed <n>`           | number | no       | Shuffle seed for plans and split (default: 0)                                                        |
 | `--batch <n>`          | number | no       | States per generation call (default: 5)                                                              |
 | `--concurrency <n>`    | number | no       | Parallel API calls (default: 8)                                                                      |

@@ -185,7 +185,7 @@ a successful Token Plan API Key login. It does not replace them at runtime; run 
 command again to persist a newer preset:
 
 - Base URL: the matching domestic or international Token Plan site
-- Text model: `qwen3.8-max`
+- Text model: `qwen4-max`
 - Image model: `wan2.7-image`
 - Text-to-video model (`default_video_model`): `happyhorse-1.1-t2v`
 - Image-to-video model (`default_image_to_video_model`): `happyhorse-1.1-i2v`
@@ -284,7 +284,7 @@ bl config show
 bl config list
 bl config use --name <existing-profile>
 bl config use --name default
-bl config set --key default-text-model --value qwen3.8-max
+bl config set --key default-text-model --value qwen4-max
 bl config set --key output_dir --value ~/bailian-output
 ```
 

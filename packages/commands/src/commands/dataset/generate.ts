@@ -35,7 +35,7 @@ import {
   usageError,
 } from "./shared.ts";
 
-const DEFAULT_MODEL = "qwen3.8-max";
+const DEFAULT_MODEL = "qwen4-max";
 const CHAT_ATTEMPTS = 4;
 
 const GENERATE_FLAGS = {
