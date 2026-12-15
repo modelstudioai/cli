@@ -16,12 +16,13 @@
 ```text
 publish-stable.mjs / publish-channel.mjs   ← 唯一发版入口
         ├─ binary 先走（lib/binary-release
-        │     → binary-build → gh-release
-        │     → oss-direct-upload → FC release 通道）
-        └─ OSS 成功后再 npm（core/runtime/commands/cli/kscli/kb 插件/memo 插件）
+        │     → 复用已发布资产 OR binary-build → gh-release 草稿
+        │     → oss-direct-upload → FC release 通道 → 草稿公开）
+        ├─ OSS 成功后再 npm（core/runtime/commands/cli/kscli/kb 插件/memo 插件）
+        └─ 滚动 CDN 指针最后（finalizeRollingPointers）
 ```
 
-bailian-cli 的二进制（GitHub Release + OSS）在 npm 之前。OSS 上传受网络波动可能失败；若 npm 先成功，会出现 latest 已发出但 CDN 没有对应二进制。stable 仍要先推 `v<version>` tag，因为 GitHub Release 首次创建带 `--verify-tag`。kscli 随 CLI 发布，没有独立二进制；底层 `--skip-binary` 仍可跳过 bl 二进制。
+bailian-cli 的二进制（GitHub Release + OSS）在 npm 之前。OSS 上传受网络波动可能失败；若 npm 先成功，会出现 latest 已发出但 CDN 没有对应二进制。GitHub Release 采用 **draft-first**：资产先传到草稿，OSS 镜像成功后才公开；滚动 CDN 指针在 npm 成功后由 `finalizeRollingPointers` 移动。stable 仍要先推 `v<version>` tag，因为 GitHub Release 首次创建带 `--verify-tag`。kscli 随 CLI 发布，没有独立二进制；底层 `--skip-binary` 仍可跳过 bl 二进制。
 
 `tools/release/lib/binary-release.mjs` 等是实现，一般不要单独当发版入口（调试可用）。
 
@@ -32,7 +33,7 @@ bailian-cli 的二进制（GitHub Release + OSS）在 npm 之前。OSS 上传受
 
 1. CI 用本 job 的 GitHub OIDC token（`id-token: write`）调 `release-prepare`；FC 验签
    （白名单仓库 + ref）后返回 OSS 预签名 PUT URL（30 分钟过期）
-2. runner 拿 URL 直传 OSS（文件体不经过 FC）
+2. runner 拿 URL 直传 OSS（文件体不经过 FC）；预签名 URL 过期（30 分钟）时自动对剩余文件重新调 `release-prepare` 换新签名续传（最多 3 轮），而不是原地重试已失效的 URL
 3. CI 调 `release-finalize`：FC 用函数角色 STS 凭证做 HEAD 字节数对账；stable 额外
    维护 `manifest.json` / `latest.json`（newer-version 守卫在 FC 侧）
 
@@ -69,6 +70,8 @@ bailian-cli 的二进制（GitHub Release + OSS）在 npm 之前。OSS 上传受
 
 workflow 的 `channel` 输入**只决定 npm dist-tag**（如 `mcp` / `plugin` / `sync-release`），**不再**生成 `release-test.json` 这类旁路文件。
 
+GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases 禁止修改已发布 Release）；滚动指针的唯一表面是 CDN `sync-release.json`。GitHub 上现存的 `channel-sync-release` Release 冻结在最后状态，不再更新。
+
 ### Agent 发布入口
 
 在 Actions → **Agent Release Start** 选择 main 和 test 或 live。test 在审批及 CI 通过后会把版本和变更日志合入 main，并记录测试回执。旧的只读发布预演定义归档在 tools/release/fixtures/release-rehearsal.yml。
@@ -80,7 +83,7 @@ Gate 与测试回执现在是 Start 的后台 jobs。Release Review Signal 保�
 1. 在 GitHub 触发 Publish workflow，mode 选 `channel`，channel 填 npm dist-tag 名：
    - **`bailian-cli`**：npm 发到该 tag；二进制同时刷新 CDN `sync-release.json`（与 tag 名无关）。本机验证：`BAILIAN_CHANNEL=sync-release`。
    - **`knowledge-studio-cli` 和两个 dsh 插件**：随上述流程发布 npm，七包使用同一个临时 beta 版本。
-2. CI 自动：生成 `0.0.0-beta-<sha7>-<YYYYMMDDHHMM>`（UTC 到分钟；同 commit 同分钟重跑会覆盖同号）→ 临时 bump → 自检 →（bailian-cli）**Bun 编二进制 + GH prerelease + 覆盖 `sync-release.json`** → **npm 发到 dist-tag** → 还原 package.json
+2. CI 自动：生成 `0.0.0-beta-<sha7>-<YYYYMMDDHHMM>`（UTC 到分钟；同 commit 同分钟重跑复用同号 Release 的已发布字节）→ 临时 bump → 自检 →（bailian-cli）**Bun 编二进制 + GH prerelease 草稿 + OSS 镜像** → 草稿公开 → **npm 发到 dist-tag** → 覆盖 CDN `sync-release.json` → 还原 package.json
 3. 对应脚本：`tools/release/publish-channel.mjs`
 
 ### Agent 候选的稳定版基准
@@ -94,9 +97,20 @@ Gate 与测试回执现在是 Start 的后台 jobs。Release Review Signal 保�
 1. 确保当前 release tooling 覆盖的包(`tools/release/lib/packages.mjs`)已升到目标版本且一致;CLI 发布集合固定为 `packages/core` / `packages/runtime` / `packages/commands` / `packages/cli` / `packages/kscli` / `packages/bailian-kb-dsh` / `packages/bailian-memo-dsh`
 2. 在 GitHub 触发 Publish workflow，mode 选 `stable`
 3. 需要 production environment 审批人批准
-4. CI 自动：自检 → **推送 git tag `v<ver>`** → **Bun 编二进制并创建/更新 GitHub Release**（每平台 `.zip`，darwin/linux 额外 `.tar.gz`）→（bailian-cli）维护 CDN **`manifest.json`**（unix 资产含 `tar` / `tarSha256`，`file` 仍为 zip）→ **npm 发到 latest** → 完成
+4. CI 自动：自检 → **推送 git tag `v<ver>`** → **Bun 编二进制并创建 GitHub Release 草稿**（每平台 `.zip`，darwin/linux 额外 `.tar.gz`）→ OSS 镜像 → **草稿公开** → **npm 发到 latest** →（bailian-cli）维护 CDN **`manifest.json`**（unix 资产含 `tar` / `tarSha256`，`file` 仍为 zip）→ 完成
 5. 如果所选发布集合的当前版本已全部存在于 npm，stable 发布会失败并提示先升级版本号；如果只有部分包已发布，CI 会继续补发缺失包
 6. 对应脚本：`tools/release/publish-stable.mjs`
+
+## 重跑与不可变发布（immutable releases）
+
+**契约：任何版本一旦公开，其字节永不改变；重跑只补缺失渠道，绝不重建、绝不覆盖。**（issue #382）
+
+- **复用闸门**：编译前 `binary-release` 先查目标 Release。已发布且资产齐全 → 下载现有资产，按 SHA256SUMS + GitHub sha256 digest 双重校验，原字节用于后续 OSS / npm，不重编、不重传。已发布但资产不全 → 立即报错（不可变发布无法原地修复，核实现场后发新版本）。
+- **draft-first**：新构建上传到草稿 Release，OSS 镜像成功后才公开；草稿不完整则删除重建（公开面永远不会出现半套资产），git tag 不受影响。
+- **指针后置**：`manifest.json` / `latest.json` / `sync-release.json` 只在 npm 成功后由 `finalizeRollingPointers` 移动。
+- **OSS 签名自愈**：预签名 URL 过期自动对剩余文件重签续传（最多 3 轮）；其它网络错误仍走指数退避重试。
+- **重跑是安全的**：任何一步失败后直接 Re-run Publish job 即可，已公开字节不会变化；npm 侧天然跳过已发布包。
+- **immutable releases 开关**：本契约落地后在 repo Settings 开启 immutable releases（开启后已发布 Release 的资产不可增删改、tag 不可移动；草稿不受影响；已锁定的 Release 即使之后关闭开关也保持锁定）。开启前确认 manual 与 prepared 两条路径都不再依赖覆盖已发布资产：prepared stable 本就是 create-only + digest 对账（`github-delivery.mjs`），滚动 GH prerelease 已从两条路径退役。
 
 ## 自检（`tools/release/check.mjs`）
 
@@ -122,7 +136,7 @@ node tools/release/publish-channel.mjs --channel test --dry-run
 
 ## CI 基础设施
 
-若部分重跑后，必需检查 `lint + typecheck + test` 提示分片报告缺失，请在同一提交的 **CI** 运行中选择 **Re-run all jobs**，重新生成全部四份报告。分片报告保留 3 天。此操作仅针对 CI，请勿重跑 Publish。
+若部分重跑后，必需检查 `lint + typecheck + test` 提示分片报告缺失，请在同一提交的 **CI** 运行中选择 **Re-run all jobs**，重新生成全部四份报告。分片报告保留 3 天。此操作仅针对 CI。Publish 的重跑语义见上文「重跑与不可变发布」：重跑复用已发布字节，只补缺失渠道。
 
 ### 批量清理 npm dist-tags
 

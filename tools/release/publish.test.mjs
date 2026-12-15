@@ -52,7 +52,8 @@ function setup() {
     `export async function releaseBinaryArtifacts() {
     if (process.env.TEST_BINARY_FAIL) throw new Error('binary failed');
     console.log('BINARY');
-  }`,
+  }
+  export async function finalizeRollingPointers() { console.log('POINTERS'); }`,
   );
   for (const directory of [
     "core",
@@ -110,6 +111,7 @@ test.each(["stable", "channel"])(
       ].map((line) => `${line} ${version}`),
     );
     expect(result.stdout.indexOf("BINARY")).toBeLessThan(result.stdout.indexOf("NPM_PUBLISH"));
+    expect(result.stdout.indexOf("NPM_PUBLISH")).toBeLessThan(result.stdout.indexOf("POINTERS"));
     expect(
       JSON.parse(readFileSync(join(fixture.root, "packages/kscli/package.json"))).version,
     ).toBe("1.2.0");

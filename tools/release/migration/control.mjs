@@ -11,7 +11,7 @@ import { claimRelease } from "./ownership.mjs";
 import { deliverGithubAsset } from "./github-delivery.mjs";
 import { deliverNpmArchive } from "./npm-delivery.mjs";
 import { ALL_PACKAGES } from "../lib/packages.mjs";
-import { promoteGithub, promoteNpm } from "./promotion.mjs";
+import { promoteNpm } from "./promotion.mjs";
 import { deliverLegacyOss } from "./legacy-oss.mjs";
 import {
   repositoryLedger,
@@ -191,7 +191,9 @@ try {
     if (phase === "claim") {
       // Recovery already verified the existing ownership tag; no create or push.
     } else if (phase === "github-pointer") {
-      await promoteGithub(grantsFor(ledger, id, phase, execution), id, plan, dir, repo);
+      // Retired: the GitHub rolling prerelease cannot coexist with immutable
+      // releases. The OSS sync-release.json (oss phases) is the sole rolling
+      // channel pointer; this phase only records completion.
       change((state) => ({ ...state, github: true }));
     } else if (phase === "oss-reserve") {
       change((state) => {
