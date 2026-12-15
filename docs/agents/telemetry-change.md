@@ -192,13 +192,17 @@ mmstat 网关对任何 POST 都返回 `200` + GIF，端点或 pid 写错不会�
 
 `device_id` 使用 `~/.bailian/telemetry-uid` 中的 UUID v4，首次远端上报以 `0600` 权限写入。无法取得该文件时，远端保留 Node Tracker 的内置设备字段，本地记录省略 `device_id`。遥测关闭时不生成文件。
 
-`uid` 记录已验证的阿里云主账号 ID，作为 Tracker 公共字段发送。`--console` 和 `--oauth` 登录使用 Console `loginInfo`，存量用户在首个合格的联网命令使用现有会话补录。模型调用按实际使用文件内 API Key 的 Profile 归因，包括命名 Profile 能力回退到 `default`。临时 Key、未关联账号、跨站和预览事件省略 `uid`。纯账号 UV 按新版本的非空账号 `uid` 去重。AEM 内置 UV 会对没有 `uid` 的事件回退到 `device_id`，历史版本的 `uid` 记录的是匿名 UUID。
+`uid` 记录已验证的阿里云主账号 ID，作为 Tracker 公共字段发送。`--console` 和 `--oauth` 登录使用 Console `loginInfo`，存量用户在首个合格的联网命令使用现有会话补录。站点和账号分别归因。跨站调用保留本次签名凭证或 Console 会话已验证的 UID，不能用其他 Profile 的账号补齐。API Key 命令、未关联账号和预览事件省略 `uid`。纯账号 UV 按新版本的非空账号 `uid` 去重。AEM 内置 UV 会对没有 `uid` 的事件回退到 `device_id`，历史版本的 `uid` 记录的是匿名 UUID。
 
-Console 命令只有在成功请求所用的凭证与 Profile 匹配时才附带 `uid`。只要有请求使用临时凭证或不同身份，整条命令事件就按设备统计。`auth login` 事件使用当次成功写入的 Profile 和站点，账号 UID 取自当次登录验证结果。
+`workspace init` 自行管理显式 AK/SK，声明 `telemetryAccountSource: "console"`。只复用本次 `loginInfo` 已确认的身份，优先取主账号 `parentUid`，缺失时取有效的 `uid`。无法确认时留空，不读取或覆盖 Profile 的账号。业务授权仍用实际用户的 `uid`。
+
+Console 与 OpenAPI 分别按实际凭证缓存和记录 `uid`。旧配置中普通 Console Token 与 OAuth 会话并存时，普通 Token 不读写 OAuth 会话的 UID。同一类请求中有 UID 缺失或 UID 不一致时，该类请求不提供账号归因。UID 只用于遥测，不参与建 Key 或保存 Key 的判断。`auth login` 事件使用当次成功写入的 Profile 和站点，账号 UID 取自当次登录验证结果。
+
+同一 Profile 的同一 Console Token 或 OAuth 会话切换业务空间时，`switchAgent` 仅用于业务路由，不参与账号 UID 的缓存和校验。凭证、站点和地域仍需匹配。换票、保存凭证及请求授权继续按各自的空间范围校验。
 
 其他命令按启动时选定的身份归因。运行期间同一个 Profile 换号或更换绑定的凭证时，该次事件只按设备统计。
 
-`ensureUid` 在 UUID 有效时直接读取。首次创建或修复时，通过同目录原子操作选定唯一 UUID，所有并发进程使用该值。选中候选值的进程如果在写盘前退出，后续进程继续用同一个值完成写入。账号补录用配置锁预留同一凭证的尝试，限频 15 分钟，取 UID 的请求最多 1 秒。写回前重新核对绑定，避免并发退出或更换凭证时写回旧 UID。
+`ensureUid` 在 UUID 有效时直接读取。首次创建或修复时，通过同目录原子操作选定唯一 UUID，所有并发进程使用该值。选中候选值的进程如果在写盘前退出，后续进程继续用同一个值完成写入。账号补录按凭证独立加锁，查询失败后限频 15 分钟，取 UID 的请求最多 1 秒。写回前重新核对绑定，避免并发退出或更换凭证时写回旧 UID。
 
 从 2.8.2 起，每条命令事件通过 `commandPrefix` 显式记录调用入口；pid 按上表 `site` 分流，三种入口仍靠 `commandPrefix` 区分：
 

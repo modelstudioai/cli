@@ -4,6 +4,7 @@ import { buildCommandSchema, serializeCommandSchema } from "./introspect.ts";
 import {
   compose,
   authStage,
+  authExchangeReporter,
   telemetryStage,
   versionCheckStage,
   confirmationStage,
@@ -69,8 +70,8 @@ export interface CliOptions {
   quickStartTasks?: readonly string[];
   /** Command Packs accepted by this product. Omit when the product supports none. */
   commandPacks?: CommandPackPolicy;
-  /** First-party inference commands allowed to provision a missing ordinary model key. */
-  modelKeyProvisioning?: ReadonlySet<AnyCommand>;
+  /** Enable ordinary API Key provisioning for this host's built-ins, never Command Packs. */
+  modelKeyProvisioning?: boolean;
   /** Resolve pre-release routing once per invocation; omitted by hosts without a control-plane switch. */
   preControlPlane?: () => PreControlPlane | undefined;
 }
@@ -418,7 +419,8 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             output: reporter.output,
             path: res.path,
             command: res.command,
-            provisionModelKey: opts.modelKeyProvisioning?.has(res.command),
+            provisionModelKey:
+              opts.modelKeyProvisioning === true && commands[res.path.join(" ")] === res.command,
             flags: ownFlags,
             confirmed: parsedFlags.yes === true,
             localize,
@@ -427,6 +429,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             controlSources,
             configStore: makeConfigStore(sources.configName, sources.configPath),
             authStore: makeAuthStore(sources, {
+              onAuthExchange: authExchangeReporter(reporter.output),
               identity,
               timeout: settings.timeout,
               debug: (diagnostic) => reporter.output.debug(diagnostic),

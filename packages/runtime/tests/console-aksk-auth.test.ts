@@ -21,7 +21,10 @@ import {
 import { authStage, type RunContext } from "../src/middleware.ts";
 import { createOutputReporter } from "../src/output/reporter.ts";
 import { rejectedConsoleBinding } from "../../core/src/auth/exchange.ts";
-import { consoleTokenSignerBinding } from "../../core/src/config/telemetry-account.ts";
+import {
+  bindVerifiedConsoleAccount,
+  consoleTokenSignerBinding,
+} from "../../core/src/config/telemetry-account.ts";
 import { createCli } from "../src/create-cli.ts";
 
 const identity = { binName: "bl", version: "test", npmPackage: "test", clientName: "test" };
@@ -468,6 +471,54 @@ test.each([false, true])(
   },
 );
 
+test("a rejected pre-release AK/SK exchange renews on the next command and reuses the replacement", async () => {
+  const isolated = buildIsolatedCliEnv({
+    overrides: { NO_UPDATE_NOTIFIER: "1", DO_NOT_TRACK: "1" },
+  });
+  const pre = { consoleGateway: "https://pre-bailian-cs.console.aliyun.com" };
+  const probe = defineCommand({
+    auth: "console",
+    description: "fixture",
+    async run(ctx) {
+      ctx.output.result(await ctx.client.console("test.api", {}));
+    },
+  });
+  let issued = 0;
+  const requests = backend({
+    generation: async () =>
+      Response.json({ cliAccessToken: ++issued === 1 ? "old-token" : "fresh-token" }),
+  });
+  const args = ["probe", "--output", "json", "--quiet"];
+  try {
+    for (const attempt of [1, 2, 3]) {
+      const result = await runInProcess(
+        async () => {
+          if (attempt === 1)
+            await writeConfigFile(
+              { access_key_id: "fixture-ak", access_key_secret: "fixture-sk" },
+              undefined,
+              { path: getConfigPath(pre) },
+            );
+          await createCli({ probe }, { ...identity, preControlPlane: () => pre }).run(args);
+        },
+        args,
+        { env: isolated.env },
+      );
+      expect(result.exitCode, result.stderr).toBe(attempt === 1 ? ExitCode.AUTH : 0);
+      expect(requests.generations()).toHaveLength(Math.min(attempt, 2));
+      expect(requests.gateways()).toHaveLength(attempt);
+    }
+    expect(requests.gateways().map(({ headers }) => headers.get("authorization"))).toEqual([
+      "Bearer old-token",
+      "Bearer fresh-token",
+      "Bearer fresh-token",
+    ]);
+    expect(requests.gateways().every(({ url }) => url.origin === pre.consoleGateway)).toBe(true);
+  } finally {
+    isolated.dispose();
+  }
+});
+
 test("a rejected newly acquired token does not trigger another exchange", async () => {
   await withIsolatedHome(async () => {
     const ctx = await context({ access_key_id: "local-ak", access_key_secret: "local-sk" });
@@ -509,6 +560,37 @@ test("permission errors are not treated as expired tokens", async () => {
       message: "Original.Permission.Denied (HTTP 200; code=Original.Permission.Denied)",
     });
     expect(requests.generations()).toHaveLength(0);
+  });
+});
+
+test("Console preserves business status fields and never retries a denied outer request", async () => {
+  await withIsolatedHome(async () => {
+    const ctx = await context({ access_token: "valid-token" });
+    const failure = { success: false, errorCode: "BailianGateway.Login.NotLogined" };
+    const success = { data: { success: true, DataV2: { data: { success: true, data: failure } } } };
+    const denial = {
+      data: {
+        success: false,
+        errorCode: "Permission.Denied",
+        errorMsg: "Access denied",
+        DataV2: { data: failure },
+      },
+    };
+    const requests = backend({
+      gateway: vi
+        .fn()
+        .mockResolvedValueOnce(Response.json(success))
+        .mockResolvedValueOnce(Response.json(denial)),
+    });
+    await authStage(ctx, async () => {
+      expect(await ctx.client.console("test.api", {})).toEqual(success);
+      await expect(ctx.client.console("test.api", {})).rejects.toMatchObject({
+        api: { apiCode: "Permission.Denied" },
+        message: expect.stringContaining("Access denied"),
+      });
+    });
+    expect(requests.calls).toHaveLength(2);
+    expect(readConfigFile("selected")._rejected_console_tokens).toBeUndefined();
   });
 });
 
@@ -750,7 +832,7 @@ test("shared exchange does not couple business errors or return another request'
   });
 });
 
-test("failed shared exchange is released so a later call can retry", async () => {
+test("denied exchange is shared across concurrent and serial calls until the next invocation", async () => {
   await withIsolatedHome(async () => {
     const ctx = await context({}, hostCredentials);
     let attempts = 0;
@@ -770,10 +852,106 @@ test("failed shared exchange is released so a later call can retry", async () =>
       expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
       expect(requests.generations()).toHaveLength(1);
       expect(requests.gateways()).toHaveLength(0);
-      await ctx.client.console("test.retry", {});
+      for (let index = 0; index < 4; index++) {
+        await expect(ctx.client.console("test.row", {})).rejects.toMatchObject({
+          message: "Denied - exchange denied",
+          api: { httpStatus: 403 },
+        });
+      }
+      expect(requests.generations()).toHaveLength(1);
+      expect(requests.gateways()).toHaveLength(0);
+    });
+    const nextCommand = await context({}, hostCredentials);
+    await authStage(nextCommand, async () => {
+      await nextCommand.client.console("test.retry", {});
     });
     expect(requests.generations()).toHaveLength(2);
     expect(requests.gateways()).toHaveLength(1);
+  });
+});
+
+test.each([false, true])(
+  "independent Console clients share the persisted exchange, renewal=%s",
+  async (renewal) => {
+    await withIsolatedHome(async () => {
+      const signer = { access_key_id: "local-ak", access_key_secret: "local-sk" };
+      const file = renewal
+        ? invalidated({
+            ...signer,
+            access_token: "old-token",
+            _console_token_signer: consoleTokenSignerBinding("old-token", {
+              accessKeyId: "local-ak",
+              accessKeySecret: "local-sk",
+            }),
+          })
+        : signer;
+      const first = await context(file);
+      const second = await context(file);
+      const requests = backend();
+      await Promise.all(
+        [first, second].map((ctx) =>
+          authStage(ctx, async () => {
+            await ctx.client.console("test.read", {});
+          }),
+        ),
+      );
+      expect(requests.generations()).toHaveLength(1);
+      expect(requests.gateways().map(({ headers }) => headers.get("authorization"))).toEqual([
+        "Bearer fresh-token",
+        "Bearer fresh-token",
+      ]);
+      expect(readConfigFile("selected").access_token).toBe("fresh-token");
+    });
+  },
+);
+
+test("a delayed client reuses a sibling renewal even after it has already reached disk", async () => {
+  await withIsolatedHome(async () => {
+    const file = invalidated({
+      access_key_id: "local-ak",
+      access_key_secret: "local-sk",
+      access_token: "old-token",
+      _console_token_signer: consoleTokenSignerBinding("old-token", {
+        accessKeyId: "local-ak",
+        accessKeySecret: "local-sk",
+      }),
+    });
+    const first = await context(file);
+    const second = await context(file);
+    const requests = backend();
+    await authStage(second, async () => {
+      await authStage(first, async () => {
+        await first.client.console("test.first", {});
+      });
+      await second.client.console("test.second", {});
+    });
+    expect(requests.generations()).toHaveLength(1);
+    expect(requests.gateways()).toHaveLength(2);
+  });
+});
+
+test("a delayed client cannot adopt another Profile signer's replacement token", async () => {
+  await withIsolatedHome(async () => {
+    const ctx = await context({ access_key_id: "local-ak", access_key_secret: "local-sk" });
+    const requests = backend();
+    await expect(
+      authStage(ctx, async () => {
+        await writeConfigFile(
+          {
+            access_token: "different-token",
+            access_key_id: "other-ak",
+            access_key_secret: "other-sk",
+            _console_token_signer: consoleTokenSignerBinding("different-token", {
+              accessKeyId: "other-ak",
+              accessKeySecret: "other-sk",
+            }),
+          },
+          "selected",
+        );
+        await ctx.client.console("test.read", {});
+      }),
+    ).rejects.toMatchObject({ reason: "changed-openapi-identity" });
+    expect(requests.calls).toHaveLength(0);
   });
 });
 
@@ -867,7 +1045,47 @@ test("different switch-agent Clients keep their exchanges and target scopes sepa
   });
 });
 
-test("a known Console binding rejects a different signing identity before exchange", async () => {
+test.each(["before", "during"] as const)(
+  "delegated exchange stays independent when the default token is issued %s it",
+  async (timing) => {
+    await withIsolatedHome(async () => {
+      const file = { access_key_id: "local-ak", access_key_secret: "local-sk" };
+      const primary = await context(file);
+      const delegated = await context(file, {}, { consoleSwitchAgent: 77 });
+      const issueDefault = () =>
+        authStage(primary, async () => {
+          await primary.client.console("test.default", {});
+        });
+      let issued = 0;
+      const requests = backend({
+        generation: async () => {
+          const isDelegated = ++issued === (timing === "during" ? 1 : 2);
+          if (isDelegated && timing === "during") await issueDefault();
+          return Response.json({ cliAccessToken: isDelegated ? "agent-token" : "default-token" });
+        },
+      });
+      await authStage(delegated, async () => {
+        if (timing === "before") await issueDefault();
+        await delegated.client.console("test.agent", {});
+      });
+      expect(requests.generations()).toHaveLength(2);
+      expect(
+        requests
+          .gateways()
+          .map(({ headers, body }) => [
+            headers.get("authorization"),
+            JSON.parse(new URLSearchParams(body).get("params")!).Data.cornerstoneParam.switchAgent,
+          ]),
+      ).toEqual([
+        ["Bearer default-token", undefined],
+        ["Bearer agent-token", 77],
+      ]);
+      expect(readConfigFile("selected").access_token).toBe("default-token");
+    });
+  },
+);
+
+test("expired Console token uses the current AK/SK even if a different signer issued it", async () => {
   await withIsolatedHome(async () => {
     const file = invalidated({
       access_token: "old-token",
@@ -880,11 +1098,112 @@ test("a known Console binding rejects a different signing identity before exchan
     });
     const ctx = await context(file);
     const requests = backend();
+    await authStage(ctx, async () => {
+      await ctx.client.console("test.api", {});
+    });
+    expect(requests.generations()[0]!.headers.get("authorization")).toContain(
+      "Credential=different-ak,",
+    );
+    expect(requests.gateways()[0]!.headers.get("authorization")).toBe("Bearer fresh-token");
+    expect(readConfigFile("selected").access_token).toBe("fresh-token");
+  });
+});
+
+test.each([true, false])(
+  "an automatic account change never inherits the previous UID (loginInfo available: %s)",
+  async (available) => {
+    await withIsolatedHome(async () => {
+      const original = await context(
+        invalidated(
+          bindVerifiedConsoleAccount(
+            {
+              access_token: "old-token",
+              access_key_id: "current-ak",
+              access_key_secret: "current-sk",
+            },
+            "12345",
+          ),
+        ),
+      );
+      const ctx = { ...original, settings: { ...original.settings, telemetry: true } };
+      const requests = backend({
+        gateway: async (url) => {
+          if (!url.searchParams.get("api")?.endsWith(".loginInfo"))
+            return Response.json({ data: { success: true } });
+          if (!available) throw new Error("offline");
+          return Response.json({
+            data: {
+              success: true,
+              DataV2: {
+                data: { data: { loginStatus: "ALIYUN_LOGINED", aliyun: { uid: "67890" } } },
+              },
+            },
+          });
+        },
+      });
+      expect(readConfigFile("selected")._telemetry_account?.uid).toBe("12345");
+      await authStage(ctx, async () => {
+        await ctx.client.console("test.api", {});
+      });
+      expect(requests.gateways().at(-1)?.headers.get("authorization")).toBe("Bearer fresh-token");
+      const uid = available ? "67890" : undefined;
+      expect(readConfigFile("selected")._telemetry_account?.uid).toBe(uid);
+      expect(ctx.client.accountUid("console")).toBe(uid);
+    });
+  },
+);
+
+test("a rejected legacy token renews for the requested agent without overwriting the default token", async () => {
+  await withIsolatedHome(async () => {
+    const file = {
+      access_token: "old-token",
+      access_key_id: "local-ak",
+      access_key_secret: "local-sk",
+    };
+    await writeConfigFile(file, "selected");
+    const requests = backend();
+    const invoke = async () => {
+      const ctx = await context(readConfigFile("selected"), {}, { consoleSwitchAgent: 77 });
+      await authStage(ctx, async () => {
+        await ctx.client.console("test.api", {});
+      });
+    };
+    await expect(invoke()).rejects.toMatchObject({ reason: "expired-console-session" });
+    expect(requests.generations()).toHaveLength(0);
+    await invoke();
+    expect(requests.generations()).toHaveLength(1);
+    expect(requests.gateways()[1]!.headers.get("authorization")).toBe("Bearer fresh-token");
+    expect(
+      JSON.parse(new URLSearchParams(requests.gateways()[1]!.body).get("params")!).Data
+        .cornerstoneParam.switchAgent,
+    ).toBe(77);
+    expect(readConfigFile("selected").access_token).toBe("old-token");
+  });
+});
+
+test("delegated static exchange stops if the Profile changes during issuance", async () => {
+  await withIsolatedHome(async () => {
+    const ctx = await context(
+      { access_key_id: "local-ak", access_key_secret: "local-sk" },
+      {},
+      { consoleSwitchAgent: 77 },
+    );
+    const requests = backend({
+      generation: async () => {
+        await writeConfigFile(
+          { access_key_id: "other-ak", access_key_secret: "other-sk" },
+          "selected",
+        );
+        return Response.json({ cliAccessToken: "fresh-token" });
+      },
+    });
     await expect(
-      authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {})),
+      authStage(ctx, async () => {
+        await ctx.client.console("test.api", {});
+      }),
     ).rejects.toMatchObject({ reason: "changed-openapi-identity" });
-    expect(requests.calls).toHaveLength(0);
-    expect(readConfigFile("selected")).toEqual(file);
+    expect(requests.gateways()).toHaveLength(0);
+    expect(readConfigFile("selected").access_token).toBeUndefined();
   });
 });
 
@@ -895,122 +1214,124 @@ test.each([
   "bound-other-scope",
   "bound-static",
   "intl-fallback",
-] as const)(
-  "Console credential selection preserves the selected Profile identity (%s)",
-  async (scenario) => {
-    await withIsolatedHome(async () => {
-      const staticSigner = { accessKeyId: "local-ak", accessKeySecret: "local-sk" };
-      const host = "https://console.example.test";
-      const expiry = Date.now() + 3600_000;
-      const international = scenario === "intl-fallback";
-      const cachedOAuth = scenario === "bound-oauth" || scenario === "bound-other-scope";
-      const region = international ? "ap-southeast-1" : "cn-beijing";
-      const site = international ? "international" : "domestic";
-      await makeAuthStore({ flags: {}, file: {}, env: {}, configName: "selected" }).loginAliyun(
-        {
-          client_id: "fixture-client",
-          scope: "openid /internal/bailian/cli",
-          authorization_url: "https://authorize.example.test/authorize",
-          oauth_base_url: "https://oauth.example.test",
-          modelstudio_host: "modelstudio.example.test",
-          console_gateway: host,
-          console_region: region,
-          console_site: site,
-          console_enabled: true,
-          openapi_enabled: true,
+] as const)("Console renewal follows current Profile availability (%s)", async (scenario) => {
+  await withIsolatedHome(async () => {
+    const staticSigner = { accessKeyId: "local-ak", accessKeySecret: "local-sk" };
+    const host = "https://console.example.test";
+    const expiry = Date.now() + 3600_000;
+    const international = scenario === "intl-fallback";
+    const cachedOAuth = scenario === "bound-oauth" || scenario === "bound-other-scope";
+    const region = international ? "ap-southeast-1" : "cn-beijing";
+    const site = international ? "international" : "domestic";
+    await makeAuthStore({ flags: {}, file: {}, env: {}, configName: "selected" }).loginAliyun(
+      {
+        client_id: "fixture-client",
+        scope: "openid /internal/bailian/cli",
+        authorization_url: "https://authorize.example.test/authorize",
+        oauth_base_url: "https://oauth.example.test",
+        modelstudio_host: "modelstudio.example.test",
+        console_gateway: host,
+        console_region: region,
+        console_site: site,
+        console_enabled: true,
+        openapi_enabled: true,
+      },
+      {
+        accessToken: "fixture-access",
+        refreshToken: "fixture-refresh",
+        accessTokenExpiresAt: expiry,
+        refreshPending: scenario === "static-fallback" || cachedOAuth || international,
+        sts: {
+          accessKeyId: "fixture-sts-ak",
+          accessKeySecret: "fixture-sts-secret",
+          securityToken: "fixture-sts-token",
+          expiresAt: expiry,
         },
-        {
-          accessToken: "fixture-access",
-          refreshToken: "fixture-refresh",
-          accessTokenExpiresAt: expiry,
-          refreshPending: scenario === "static-fallback" || cachedOAuth || international,
-          sts: {
-            accessKeyId: "fixture-sts-ak",
-            accessKeySecret: "fixture-sts-secret",
-            securityToken: "fixture-sts-token",
-            expiresAt: expiry,
-          },
-          ...(cachedOAuth
-            ? {
-                consoleTokens: {
-                  [JSON.stringify([
-                    region,
-                    site,
-                    scenario === "bound-other-scope" ? 77 : null,
-                    host,
-                  ])]: {
-                    token: "old-token",
-                    expiresAt: Date.now() - 60_000,
-                  },
-                },
-              }
-            : {}),
-        },
-      );
-      const file = {
-        ...readConfigFile("selected"),
-        ...(international
-          ? { console_region: "cn-beijing" as const, console_site: "domestic" as const }
-          : {}),
-        access_key_id: staticSigner.accessKeyId,
-        access_key_secret: staticSigner.accessKeySecret,
-        ...(scenario === "bound-static"
+        ...(cachedOAuth
           ? {
-              access_token: "old-token",
-              _console_token_signer: consoleTokenSignerBinding("old-token", staticSigner),
+              consoleTokens: {
+                [JSON.stringify([
+                  region,
+                  site,
+                  scenario === "bound-other-scope" ? 77 : null,
+                  host,
+                ])]: {
+                  token: "old-token",
+                  expiresAt: Date.now() - 60_000,
+                },
+              },
             }
           : {}),
-      };
-      const ctx = await context(scenario === "bound-static" ? invalidated(file) : file);
-      const requests = backend();
-      const call = () => authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
-      if (cachedOAuth) {
-        await expect(call()).rejects.toMatchObject({ reason: "aliyun-refresh-uncertain" });
-        expect(requests.calls).toHaveLength(0);
-        expect(readConfigFile("selected")).toEqual(file);
-        return;
-      }
-      await call();
-      expect(requests.generations()).toHaveLength(1);
-      const authorization = requests.generations()[0]!.headers.get("authorization");
-      if (scenario === "oauth-first") {
-        expect(authorization).toContain("Credential=fixture-sts-ak,");
-        expect(requests.gateways()[0]!.url.origin).toBe(host);
-        expect(readConfigFile("selected").aliyun_oauth?.console_enabled).toBe(true);
-        expect(readConfigFile("selected").access_token).toBeUndefined();
-      } else {
-        expect(authorization).toContain("Credential=local-ak,");
-        expect(readConfigFile("selected")).toMatchObject({
-          access_token: "fresh-token",
-          console_region: region,
-          console_site: site,
-          _console_token_signer: consoleTokenSignerBinding("fresh-token", staticSigner),
-          aliyun_oauth: { console_enabled: false, openapi_enabled: true },
-        });
-        if (international) {
-          const next = await context(readConfigFile("selected"));
-          await authStage(next, () => next.client.console("test.api", {}).then(() => {}));
-          expect(requests.generations()).toHaveLength(1);
+      },
+    );
+    const file = {
+      ...readConfigFile("selected"),
+      ...(international
+        ? { console_region: "cn-beijing" as const, console_site: "domestic" as const }
+        : {}),
+      access_key_id: staticSigner.accessKeyId,
+      access_key_secret: staticSigner.accessKeySecret,
+      ...(scenario === "bound-static"
+        ? {
+            access_token: "old-token",
+            _console_token_signer: consoleTokenSignerBinding("old-token", staticSigner),
+          }
+        : {}),
+    };
+    const ctx = await context(scenario === "bound-static" ? invalidated(file) : file);
+    const requests = backend();
+    const call = () => authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {}));
+    await call();
+    expect(requests.generations()).toHaveLength(1);
+    const authorization = requests.generations()[0]!.headers.get("authorization");
+    if (scenario === "oauth-first" || scenario === "bound-static") {
+      expect(authorization).toContain("Credential=fixture-sts-ak,");
+      expect(requests.gateways()[0]!.url.origin).toBe(host);
+      expect(readConfigFile("selected").aliyun_oauth?.console_enabled).toBe(true);
+      expect(readConfigFile("selected").access_token).toBeUndefined();
+    } else {
+      expect(authorization).toContain("Credential=local-ak,");
+      expect(readConfigFile("selected")).toMatchObject({
+        access_token: "fresh-token",
+        console_region: region,
+        console_site: site,
+        _console_token_signer: consoleTokenSignerBinding("fresh-token", staticSigner),
+        aliyun_oauth: { console_enabled: true, openapi_enabled: true },
+      });
+      expect(requests.gateways()[0]!.url.origin).not.toBe(host);
+      if (international || cachedOAuth) {
+        const next = await context(readConfigFile("selected"));
+        await authStage(next, () => next.client.console("test.api", {}).then(() => {}));
+        expect(requests.generations()).toHaveLength(1);
+        if (international)
           expect(requests.gateways().map((call) => call.url.hostname)).toEqual([
             "bailian-singapore-cs.alibabacloud.com",
             "bailian-singapore-cs.alibabacloud.com",
           ]);
-        }
       }
-    });
-  },
-);
+    }
+  });
+});
 
-test.each(["console", "aksk", "oauth"] as const)(
-  "%s provisions through Zelda, then real CLI invocations send the saved key to Dash",
-  async (method) => {
+test.each(
+  (["console", "aksk", "oauth"] as const).flatMap((method) =>
+    [false, true].map((scoped) => ({ method, scoped })),
+  ),
+)(
+  "$method provisions through Zelda (workspace=$scoped), then real CLI invocations send the saved key to Dash",
+  async ({ method, scoped }) => {
     const isolated = buildIsolatedCliEnv({
-      overrides: { NO_UPDATE_NOTIFIER: "1", DO_NOT_TRACK: "1" },
+      overrides: {
+        ...(scoped ? { BAILIAN_WORKSPACE_ID: "ws-test" } : {}),
+        NO_UPDATE_NOTIFIER: "1",
+        DO_NOT_TRACK: "1",
+      },
     });
     const args = ["probe", "--output", "json", "--quiet"];
     const probe = defineCommand({
       auth: "apiKey",
       description: "first party inference fixture",
+      authCapability: () => "text.chat",
       async run(ctx) {
         ctx.output.result(
           await ctx.client.requestJson({
@@ -1030,9 +1351,35 @@ test.each(["console", "aksk", "oauth"] as const)(
         expect(headers.get("authorization")).toContain(
           method === "oauth" ? "Credential=fixture-sts-ak" : "Credential=fixture-ak",
         );
-        return Response.json({ cliAccessToken: "fixture-console-token" });
+        return Response.json({
+          cliAccessToken: calls.includes("list") ? "fixture-scoped-token" : "fixture-console-token",
+        });
       }
       if (url.pathname === "/cli/api.json") {
+        const data = JSON.parse(new URLSearchParams(init?.body as string).get("params")!).Data;
+        if (url.searchParams.get("api")?.endsWith(".listMyWorkSpaces")) {
+          calls.push("list");
+          return Response.json({
+            data: {
+              success: true,
+              data: {
+                list: [
+                  {
+                    workspaceId: "ws-test",
+                    tenantId: 222,
+                    endpoint: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+                  },
+                ],
+                total: 1,
+              },
+            },
+          });
+        }
+        expect(data.cornerstoneParam.switchAgent).toBe(scoped ? 222 : undefined);
+        expect(data.reqDTO).toEqual({
+          description: identity.binName + " CLI",
+          authSetModel: { authSetMode: "All" },
+        });
         calls.push("create");
         expect(url.searchParams.get("api")).toBe(
           "zeldaEasy.bailian-dash-workspace.api-key.createApiKey4AgentV4",
@@ -1044,13 +1391,15 @@ test.each(["console", "aksk", "oauth"] as const)(
             DataV2: {
               data: {
                 success: true,
-                data: { key: "sk-fixture-ordinary" },
+                data: { key: "sk-fixture-ordinary", workspace_id: "ws-test" },
               },
             },
           },
         });
       }
-      expect(url.origin).toBe("https://dashscope.aliyuncs.com");
+      expect(url.origin).toBe(
+        scoped ? "https://ws-test.cn-beijing.maas.aliyuncs.com" : "https://dashscope.aliyuncs.com",
+      );
       expect(url.pathname).toBe("/api/v1/fixture");
       expect(headers.get("authorization")).toBe("Bearer sk-fixture-ordinary");
       calls.push("dash");
@@ -1092,7 +1441,7 @@ test.each(["console", "aksk", "oauth"] as const)(
                 : { access_key_id: "fixture-ak", access_key_secret: "fixture-sk" },
             );
           }
-          const cli = createCli({ probe }, { ...identity, modelKeyProvisioning: new Set([probe]) });
+          const cli = createCli({ probe }, { ...identity, modelKeyProvisioning: true });
           await cli.run(args);
           await cli.run(args);
           expect(readConfigFile().api_key).toBe("sk-fixture-ordinary");
@@ -1103,6 +1452,7 @@ test.each(["console", "aksk", "oauth"] as const)(
       expect(result.exitCode, result.stderr).toBe(0);
       expect(calls).toEqual([
         ...(method === "console" ? [] : ["exchange"]),
+        ...(scoped ? ["list"] : []),
         "create",
         "dash",
         "dash",
@@ -1237,5 +1587,99 @@ test("a Retry-After longer than the command timeout returns the remaining rate l
     await expect(invoke()).rejects.toThrow(/rate limited.*Retry in/u);
     expect(requests.generations()).toHaveLength(1);
     expect(requests.gateways()).toHaveLength(0);
+  });
+});
+
+test.each([401, 403])(
+  "HTTP %i with an explicit NotLogined invalidates without replay",
+  async (status) => {
+    await withIsolatedHome(async () => {
+      const ctx = await context({ access_token: "fixture-token" });
+      const requests = backend({
+        gateway: async () =>
+          Response.json(
+            status === 401
+              ? { data: { success: false, errorCode: "BailianGateway.Login.NotLogined" } }
+              : {
+                  data: {
+                    success: true,
+                    DataV2: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
+                  },
+                },
+            { status },
+          ),
+      });
+      await expect(
+        authStage(ctx, () => ctx.client.console<void>("test.api", {})),
+      ).rejects.toMatchObject({ reason: "expired-console-session" });
+      expect(readConfigFile("selected")._rejected_console_tokens).toHaveLength(1);
+      expect(requests.calls).toHaveLength(1);
+    });
+  },
+);
+test.each([401, 403])(
+  "HTTP %i without a structured login rejection keeps the token",
+  async (status) => {
+    await withIsolatedHome(async () => {
+      const ctx = await context({ access_token: "fixture-token" });
+      const requests = backend({ gateway: async () => new Response("NotLogined", { status }) });
+      await expect(
+        authStage(ctx, () => ctx.client.console<void>("test.api", {})),
+      ).rejects.toMatchObject({ api: { httpStatus: status } });
+      expect(readConfigFile("selected")._rejected_console_tokens).toBeUndefined();
+      expect(requests.calls).toHaveLength(1);
+    });
+  },
+);
+
+test("optional Console and scoped clients share failures only for the same target", async () => {
+  await withIsolatedHome(async () => {
+    const original = await context({ api_key: "fixture-key" }, hostCredentials);
+    const ctx = {
+      ...original,
+      path: ["fixture", "precheck"],
+      command: defineCommand({
+        auth: "apiKey",
+        optionalConsole: true,
+        description: "fixture",
+        run: async () => {},
+      }),
+    };
+    const requests = backend({ generationFailure: true });
+    await authStage(ctx, async () => {
+      expect(requests.calls).toHaveLength(0);
+      for (const agent of [17, 17, 18, 18]) {
+        await expect(
+          ctx.client.withConsoleSwitchAgent(agent).console("test.read", {}),
+        ).rejects.toMatchObject({ api: { httpStatus: 403 } });
+      }
+      expect(requests.generations()).toHaveLength(2);
+      expect(requests.gateways()).toHaveLength(0);
+    });
+  });
+});
+
+test("business denials never poison later requests using the same Console credential", async () => {
+  await withIsolatedHome(async () => {
+    const ctx = await context({}, hostCredentials);
+    const requests = backend({
+      gateway: async (url) =>
+        Response.json({
+          data:
+            url.searchParams.get("api") === "test.denied"
+              ? { success: false, errorCode: "Permission.Denied" }
+              : { success: true, value: "ok" },
+        }),
+    });
+    await authStage(ctx, async () => {
+      await expect(ctx.client.console("test.denied", {})).rejects.toMatchObject({
+        api: { apiCode: "Permission.Denied" },
+      });
+      await expect(ctx.client.console("test.allowed", {})).resolves.toMatchObject({
+        data: { value: "ok" },
+      });
+    });
+    expect(requests.generations()).toHaveLength(1);
+    expect(requests.gateways()).toHaveLength(2);
   });
 });

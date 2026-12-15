@@ -184,6 +184,8 @@ export default defineCommand({
     "zh-CN": "发送文本模型请求（OpenAI 兼容，DashScope）",
   },
   auth: "apiKey",
+  usesFixedModelEndpoint: (flags) => flags.batch,
+  requiresModelWorkspace: ({ flags }) => flags.prime,
   usageArgs: "(--message <text> | --messages-file <path>) [flags]",
   flags: CHAT_FLAGS,
   exampleArgs: [

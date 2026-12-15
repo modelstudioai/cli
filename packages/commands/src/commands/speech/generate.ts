@@ -370,6 +370,7 @@ export default defineCommand({
     "zh-CN": "根据文本提示生成播客/对白等音频内容",
   },
   auth: "apiKey",
+  requiresModelWorkspace: () => true,
   usageArgs: "--text-prompt <text> [--audio <url-or-path>] [flags]",
   flags: GENERATE_FLAGS,
   notes: [

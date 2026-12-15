@@ -16,7 +16,7 @@ import {
 import { getConfigPath } from "../config/paths.ts";
 import { requirePreConsoleGateway } from "../config/control-plane.ts";
 import { callConsoleGateway } from "../console/gateway.ts";
-import { oauthConfigurationFingerprint } from "../auth/openapi-provider.ts";
+import { oauthConfigurationFingerprint, sameConsoleProfile } from "../auth/openapi-provider.ts";
 import {
   persistConsoleAccessToken,
   persistOAuthConsoleAccount,
@@ -25,9 +25,11 @@ import {
 } from "../auth/refresh-token.ts";
 
 import {
+  commandCredential,
+  consoleExchangeAgent,
   rejectedConsoleBinding,
   reportAuthExchange,
-  retryAuthExchange,
+  withAuthExchangeLock,
   type AuthExchangeReporter,
 } from "../auth/exchange.ts";
 
@@ -44,20 +46,6 @@ interface ConsoleSessionOptions {
   consoleRetryHint?: () => string;
   requestSignals?: RequestSignals;
   consoleAccountSources?: ResolutionSources;
-}
-
-interface ConsoleTokenExchange {
-  credential: ConsoleCredential;
-  persist: boolean;
-  file: ConfigFile;
-  signer?: OpenApiCredential;
-  signerBinding: string;
-  allowStaticConsole: boolean;
-}
-
-interface ConsoleTokenRefresh {
-  previous?: ConsoleCredential;
-  promise: Promise<ConsoleTokenExchange | null>;
 }
 
 function assertSameConsoleIdentity(
@@ -89,13 +77,12 @@ function oauthUnavailable(error: unknown): boolean {
 
 /** Internal Console credential lifecycle; each instance owns its cache and in-flight exchange. */
 export class ConsoleSession {
-  private boundSigner?: { credential: ConsoleCredential; signerBinding: string };
   private rejected = new Set<string>();
   private readonly pendingAccountUids = new WeakMap<
     ConsoleCredential,
     Promise<string | undefined>
   >();
-  private consoleRefresh?: ConsoleTokenRefresh;
+  private readonly scopes = new Map<number, ConsoleSession>();
   private readonly configurationPath: string;
 
   constructor(private readonly deps: ConsoleSessionOptions) {
@@ -105,6 +92,9 @@ export class ConsoleSession {
 
   /** 创建仅本次调用链使用的 Console 身份；不修改原 Client、Settings 或持久化配置。 */
   withSwitchAgent(switchAgent: number): ConsoleSession {
+    const existing = this.scopes.get(switchAgent);
+    if (existing) return existing;
+    const current = this.deps.consoleCred;
     const session = new ConsoleSession({
       ...this.deps,
       settings: {
@@ -112,18 +102,10 @@ export class ConsoleSession {
         configPath: this.configurationPath,
         consoleSwitchAgent: switchAgent,
       },
-      consoleCred: this.deps.consoleCred ? { ...this.deps.consoleCred, switchAgent } : undefined,
+      consoleCred: current ? { ...current, switchAgent } : undefined,
     });
     session.rejected = this.rejected;
-    if (
-      session.deps.consoleCred &&
-      this.boundSigner &&
-      this.boundSigner.credential === this.deps.consoleCred
-    )
-      session.boundSigner = {
-        ...this.boundSigner,
-        credential: session.deps.consoleCred,
-      };
+    this.scopes.set(switchAgent, session);
     return session;
   }
 
@@ -171,7 +153,6 @@ export class ConsoleSession {
           preControlPlane: pre,
         },
       );
-      this.deps.requestSignals?.recordConsoleCredential?.(credential);
       this.deps.requestSignals?.recordAccountUid?.("console", uid);
       return result as T;
     } catch (error) {
@@ -200,32 +181,22 @@ export class ConsoleSession {
     const previous = this.deps.consoleCred;
     const profileRenewal = typeof openApiProvider?.getStaticConsoleSigner === "function";
     const file = readConfigFile(this.deps.settings.configName, this.configurationPath);
-    const legacyMayCoexistWithOAuth =
-      profileRenewal &&
-      file.aliyun_oauth?.console_enabled &&
-      !(
-        previous?.method !== "aliyun-oauth" &&
-        file.access_token?.trim() === previous?.token &&
-        file._console_token_signer
-      );
+    if (previous && previous.method !== "aliyun-oauth" && this.isUsable(previous, file))
+      return previous;
     if (
       openApiProvider &&
-      (!previous || previous.method === "aliyun-oauth" || legacyMayCoexistWithOAuth)
+      (!previous ||
+        previous.method === "aliyun-oauth" ||
+        (profileRenewal && file.aliyun_oauth?.console_enabled))
     ) {
       const target =
-        previous && (previous.method === "aliyun-oauth" || !legacyMayCoexistWithOAuth)
+        previous?.method === "aliyun-oauth"
           ? previous
           : resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
       const cached = await openApiProvider
         .getConsoleCredential(target, profileRenewal ? { includeExpired: true } : undefined)
         .catch((error: unknown) => {
-          if (
-            profileRenewal &&
-            previous &&
-            previous.method !== "aliyun-oauth" &&
-            oauthUnavailable(error)
-          )
-            return undefined;
+          if (profileRenewal && oauthUnavailable(error)) return undefined;
           throw error;
         });
       if (cached) {
@@ -253,14 +224,7 @@ export class ConsoleSession {
       if (!this.deps.resolveConsoleOpenApiCredential) throw failure;
       return this.renew(failure);
     }
-    const binding = rejectedConsoleBinding(credential);
-    const storedRejections = file._rejected_console_tokens;
-    const rejectedDuringThisRun = this.rejected.has(binding);
-    const unusable =
-      rejectedDuringThisRun ||
-      storedRejections?.includes(binding) ||
-      (credential.expiresAt !== undefined && credential.expiresAt <= Date.now() + 30_000);
-    if (!unusable) return credential;
+    if (this.isUsable(credential, file)) return credential;
 
     const failure = new CredentialError(
       "expired-console-session",
@@ -268,8 +232,18 @@ export class ConsoleSession {
       this.deps.consoleRecoveryHint,
     );
     // Recovery is allowed only when a later command starts credential preparation.
-    if (rejectedDuringThisRun || credential.source !== "config") throw failure;
-    return this.renew(failure, credential);
+    if (this.rejected.has(rejectedConsoleBinding(credential)) || credential.source !== "config")
+      throw failure;
+    return this.renew(failure);
+  }
+
+  private isUsable(credential: ConsoleCredential, file: ConfigFile): boolean {
+    const binding = rejectedConsoleBinding(credential);
+    return (
+      !this.rejected.has(binding) &&
+      !file._rejected_console_tokens?.includes(binding) &&
+      (credential.expiresAt === undefined || credential.expiresAt > Date.now() + 30_000)
+    );
   }
 
   private async markRejected(credential: ConsoleCredential): Promise<void> {
@@ -296,171 +270,68 @@ export class ConsoleSession {
     ).catch(() => undefined);
   }
 
-  private async renew(
-    failure: CredentialError,
-    previous?: ConsoleCredential,
-  ): Promise<ConsoleCredential> {
-    let refresh = this.consoleRefresh;
-    if (!refresh || refresh.previous !== previous) {
-      refresh = { previous, promise: this.exchangeConsoleToken(previous) };
-      this.consoleRefresh = refresh;
-      const pending = refresh;
-      pending.promise = pending.promise
-        .then(async (exchange) => {
-          if (!exchange) return null;
-          const { credential } = exchange;
-          const binding = rejectedConsoleBinding(credential);
-          if (
-            this.rejected.has(binding) ||
-            readConfigFile(
-              this.deps.settings.configName,
-              this.configurationPath,
-            )._rejected_console_tokens?.includes(binding)
-          )
-            throw new CredentialError(
-              "expired-console-session",
-              "The Console exchange returned a token that Zelda already rejected. / 控制台兑换返回了已被 Zelda 拒绝的 Token。",
-              this.deps.consoleRecoveryHint,
-            );
-          if (credential.method === "aliyun-oauth") {
-            this.deps.openApiProvider?.resolveConsoleTarget(credential);
-          }
-          if (exchange.persist && !this.deps.settings.dryRun) {
-            const configName = this.deps.settings.configName;
-            if (credential.method === "aliyun-oauth") {
-              await this.deps.openApiProvider?.saveConsoleCredential(credential);
-              const migrated = previous?.method !== "aliyun-oauth" ? previous?.token : undefined;
-              if (migrated)
-                await persistOAuthConsoleAccount(
-                  credential,
-                  undefined,
-                  exchange.file,
-                  configName,
-                  this.configurationPath,
-                  migrated,
-                );
-            } else {
-              const saved = await persistConsoleAccessToken(
-                credential.token,
-                configName,
-                this.configurationPath,
-                { token: exchange.file.access_token },
-                exchange.signer && {
-                  file: exchange.file,
-                  signer: exchange.signer,
-                  scope: credential,
-                  allowStaticConsole: exchange.allowStaticConsole,
-                },
-              );
-              if (!saved)
-                throw new CredentialError(
-                  "changed-openapi-identity",
-                  "The Profile changed during Console renewal. / 续期期间 Profile 已变更。",
-                );
-            }
-            if (this.deps.consoleAccountSources)
-              this.deps.consoleAccountSources = {
-                ...this.deps.consoleAccountSources,
-                file: readConfigFile(configName, this.configurationPath),
-              };
-          }
-          this.deps.consoleCred = credential;
-          this.boundSigner = { credential, signerBinding: exchange.signerBinding };
-          if (!this.deps.settings.dryRun)
-            reportAuthExchange(this.deps.onAuthExchange, {
-              kind: "console-token",
-              profile: this.deps.settings.configName ?? "default",
-              persisted: exchange.persist,
-            });
-          return exchange;
-        })
-        .finally(() => {
-          if (this.consoleRefresh === pending) this.consoleRefresh = undefined;
-        });
-    }
-    const exchange = await refresh.promise.catch((error: unknown) => {
+  // Remember exchange failures only. A token saved by another invocation can
+  // still become usable, and an individual business error never poisons auth.
+  private readonly exchange = commandCredential(() =>
+    this.exchangeConsoleToken(this.deps.consoleCred),
+  );
+
+  private async renew(failure: CredentialError): Promise<ConsoleCredential> {
+    const exchange = await this.exchange().catch((error: unknown) => {
       if (error instanceof CredentialError && error.reason === "missing-openapi-pair")
         throw failure;
       throw error;
     });
     if (!exchange) throw failure;
-    return exchange.credential;
+    return exchange;
+  }
+
+  /** First acquisition and renewal use the same current credentials. */
+  private async resolveSigner(file: ConfigFile): Promise<OpenApiCredential | undefined> {
+    if (!this.deps.resolveConsoleOpenApiCredential)
+      return file.access_key_id && file.access_key_secret
+        ? {
+            source: "config",
+            accessKeyId: file.access_key_id,
+            accessKeySecret: file.access_key_secret,
+            securityToken: file.security_token,
+          }
+        : undefined;
+    try {
+      return await this.deps.resolveConsoleOpenApiCredential();
+    } catch (error) {
+      if (!oauthUnavailable(error)) throw error;
+      const fallback = this.deps.openApiProvider?.getStaticConsoleSigner?.();
+      if (!fallback) throw error;
+      return fallback;
+    }
   }
 
   private async exchangeConsoleToken(
     previous?: ConsoleCredential,
-  ): Promise<ConsoleTokenExchange | null> {
+  ): Promise<ConsoleCredential | null> {
     if (previous?.method === "aliyun-oauth")
       this.deps.openApiProvider?.resolveConsoleTarget(previous);
-    const file = readConfigFile(this.deps.settings.configName, this.configurationPath);
-    const configToken = file.access_token?.trim();
-    const savedSigner = configToken === previous?.token ? file._console_token_signer : undefined;
-    const retainedSigner =
-      this.boundSigner?.credential === previous ? this.boundSigner?.signerBinding : undefined;
-    const expectedSigner = retainedSigner ?? savedSigner;
-    const selectedProfile = typeof this.deps.openApiProvider?.getStaticConsoleSigner === "function";
+    // Pin the Profile selected by authStage even when a sibling has already renewed on disk.
+    const { configName, dryRun } = this.deps.settings;
+    const readProfile = () => readConfigFile(configName, this.configurationPath);
+    const file = this.deps.consoleAccountSources?.file ?? readProfile();
     const provider = this.deps.openApiProvider;
     const accountChanged = () =>
       new CredentialError(
         "changed-openapi-identity",
         "The Profile credentials changed during Console renewal. / 续期期间 Profile 凭据已变更。",
       );
-    const staticSigner = (requireNoOAuthToken = false) => {
-      try {
-        const signer = provider?.getStaticConsoleSigner?.({ requireNoOAuthToken });
-        return signer?.source === "config" && !signer.securityToken ? signer : undefined;
-      } catch {
-        return undefined;
-      }
-    };
-    let credential: OpenApiCredential | undefined;
-    if (selectedProfile && previous && expectedSigner && previous.method !== "aliyun-oauth") {
-      const candidate = staticSigner();
-      if (candidate && consoleTokenSignerBinding(previous.token, candidate) === expectedSigner)
-        credential = candidate;
-    }
-    if (!credential) {
-      try {
-        credential = this.deps.resolveConsoleOpenApiCredential
-          ? await this.deps.resolveConsoleOpenApiCredential()
-          : file.access_key_id && file.access_key_secret
-            ? {
-                source: "config",
-                accessKeyId: file.access_key_id,
-                accessKeySecret: file.access_key_secret,
-                securityToken: file.security_token,
-              }
-            : undefined;
-      } catch (error) {
-        if (
-          !selectedProfile ||
-          previous?.method === "aliyun-oauth" ||
-          expectedSigner ||
-          !oauthUnavailable(error)
-        )
-          throw error;
-        credential = staticSigner(true);
-        if (!credential) throw error;
-      }
-    }
+    const credential = await this.resolveSigner(file);
     if (!credential) return null;
-    if (previous?.method === "aliyun-oauth") assertSameConsoleIdentity(previous, credential);
-    if (previous && credential.method === "aliyun-oauth" && previous.source !== "config")
-      throw accountChanged();
+    // OAuth gateway and session metadata must never follow a fallback to static AK/SK.
     const unresolvedTarget =
-      previous && (previous.method === "aliyun-oauth" || credential.method !== "aliyun-oauth")
+      previous && previous.method === credential.method
         ? {
             region: previous.region,
             site: previous.site,
-            ...(previous.switchAgent !== undefined ? { switchAgent: previous.switchAgent } : {}),
-            ...(previous.gateway !== undefined ? { gateway: previous.gateway } : {}),
-            ...(previous.method === "aliyun-oauth"
-              ? {
-                  method: previous.method,
-                  sessionRef: previous.sessionRef,
-                  configurationFingerprint: previous.configurationFingerprint,
-                }
-              : {}),
+            switchAgent: previous.switchAgent,
+            gateway: previous.gateway,
           }
         : resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
     const target =
@@ -474,52 +345,19 @@ export class ConsoleSession {
         ? credential
         : undefined;
     const persist = credential.method === "aliyun-oauth" || Boolean(signer);
-    const migrate =
-      previous?.method !== "aliyun-oauth" && previous?.source === "config" && !expectedSigner;
-    if (
-      previous?.method !== "aliyun-oauth" &&
-      previous &&
-      expectedSigner &&
-      consoleTokenSignerBinding(previous.token, credential) !== expectedSigner
-    )
-      throw accountChanged();
-    if (
-      previous &&
-      migrate &&
-      (!selectedProfile ||
-        !persist ||
-        configToken !== previous.token ||
-        !sameScope ||
-        !sameConsoleScope(previous, target) ||
-        this.deps.settings.dryRun)
-    )
-      throw accountChanged();
-    const allowStaticConsole = Boolean(
-      signer && selectedProfile && file.aliyun_oauth?.console_enabled,
-    );
-    // Verify the selected Profile both before issuance and before using the new token.
-    const assertCurrentProfile = () => {
-      if (!migrate && !signer && credential.method !== "aliyun-oauth") return;
-      const current = readConfigFile(this.deps.settings.configName, this.configurationPath);
-      const oauth = current.aliyun_oauth;
-      const originalOAuth = file.aliyun_oauth;
+    // A delegated static exchange neither adopts nor writes the default token. Its
+    // signer may renew the default token independently while this call runs.
+    const allowDefaultRenewal =
+      !sameScope && credential.method !== "aliyun-oauth" && !credential.securityToken;
+    const assertCurrentProfile = (current: ConfigFile) => {
+      if (credential.source !== "config") return;
       if (
-        configToken !== current.access_token?.trim() ||
-        file._console_token_signer !== current._console_token_signer ||
-        !sameConsoleScope(telemetryConsoleScope(current), target) ||
-        originalOAuth?.console_enabled !== oauth?.console_enabled ||
-        originalOAuth?.session_ref !== oauth?.session_ref ||
-        (oauth &&
-          originalOAuth &&
-          oauthConfigurationFingerprint(oauth) !== oauthConfigurationFingerprint(originalOAuth)) ||
-        (signer &&
-          (!openApiAccountBinding(file, signer) || !openApiAccountBinding(current, signer)))
+        !sameConsoleProfile(file, current, allowDefaultRenewal) ||
+        (credential.method !== "aliyun-oauth" && !openApiAccountBinding(file, credential))
       )
         throw accountChanged();
     };
-    assertCurrentProfile();
-
-    const { cliAccessToken: token } = await retryAuthExchange(
+    return withAuthExchangeLock(
       {
         path: this.configurationPath,
         configName: this.deps.settings.configName,
@@ -527,54 +365,127 @@ export class ConsoleSession {
         scope: [
           target.region,
           target.site,
-          target.switchAgent,
+          consoleExchangeAgent(credential.method, target.switchAgent),
           target.gateway,
           credential.sessionRef ?? consoleTokenSignerBinding("console-issuance", credential),
         ],
         timeout: this.deps.settings.timeout,
         dryRun: this.deps.settings.dryRun,
       },
-      () =>
-        generateCLIAccessToken({
-          identity: this.deps.identity,
-          settings: {
-            ...this.deps.settings,
-            configPath: this.configurationPath,
-            consoleRegion: target.region,
-            consoleSite: target.site,
-            consoleSwitchAgent: target.switchAgent,
-          },
-          debug: this.deps.debug,
-          baseUrl: this.deps.baseUrl,
-          accessKeyId: credential.accessKeyId,
-          accessKeySecret: credential.accessKeySecret,
-          securityToken: credential.securityToken,
-          modelStudioHost: this.deps.openApiProvider?.resolveHost(
-            `modelstudio.${target.region}.aliyuncs.com`,
-            credential,
-            "console",
-          ),
-        }),
-    );
-    assertCurrentProfile();
-    return {
-      credential: {
-        ...target,
-        token,
-        source: credential?.source ?? previous?.source ?? "config",
-        ...(credential?.method === "aliyun-oauth"
-          ? {
-              method: "aliyun-oauth" as const,
-              sessionRef: credential.sessionRef,
-              configurationFingerprint: credential.configurationFingerprint,
-            }
-          : {}),
+      async (retry) => {
+        const current = readProfile();
+        const currentToken = current.access_token?.trim();
+        if (
+          !dryRun &&
+          signer &&
+          currentToken &&
+          currentToken !== file.access_token?.trim() &&
+          sameConsoleProfile(file, current, true) &&
+          openApiAccountBinding(file, signer)
+        ) {
+          const cached: ConsoleCredential = { ...target, token: currentToken, source: "config" };
+          if (this.isUsable(cached, current)) return this.adopt(cached, current);
+        }
+        assertCurrentProfile(current);
+        if (!dryRun && credential.method === "aliyun-oauth" && provider) {
+          const cached = await provider.getConsoleCredential(target, { reload: true });
+          if (cached) {
+            assertSameConsoleIdentity(cached, credential);
+            const refreshed = readProfile();
+            assertCurrentProfile(refreshed);
+            if (this.isUsable(cached, refreshed)) return this.adopt(cached, refreshed);
+          }
+        }
+        const { cliAccessToken: token } = await retry(() =>
+          generateCLIAccessToken({
+            identity: this.deps.identity,
+            settings: {
+              ...this.deps.settings,
+              configPath: this.configurationPath,
+              consoleRegion: target.region,
+              consoleSite: target.site,
+              consoleSwitchAgent: target.switchAgent,
+            },
+            debug: this.deps.debug,
+            baseUrl: this.deps.baseUrl,
+            accessKeyId: credential.accessKeyId,
+            accessKeySecret: credential.accessKeySecret,
+            securityToken: credential.securityToken,
+            modelStudioHost: this.deps.openApiProvider?.resolveHost(
+              `modelstudio.${target.region}.aliyuncs.com`,
+              credential,
+              "console",
+            ),
+          }),
+        );
+        const latest = readProfile();
+        assertCurrentProfile(latest);
+        const issued: ConsoleCredential = {
+          ...target,
+          token,
+          source: credential.source,
+          ...(credential.method === "aliyun-oauth"
+            ? {
+                method: credential.method,
+                sessionRef: credential.sessionRef,
+                configurationFingerprint: credential.configurationFingerprint,
+              }
+            : {}),
+        };
+        if (!this.isUsable(issued, latest))
+          throw new CredentialError(
+            "expired-console-session",
+            "The Console exchange returned a token that Zelda already rejected. / 控制台兑换返回了已被 Zelda 拒绝的 Token。",
+            this.deps.consoleRecoveryHint,
+          );
+        if (issued.method === "aliyun-oauth") provider?.resolveConsoleTarget(issued);
+        if (persist && !dryRun) {
+          if (issued.method === "aliyun-oauth") {
+            await provider?.saveConsoleCredential(issued);
+            if (sameScope && file.access_token)
+              await persistOAuthConsoleAccount(
+                issued,
+                undefined,
+                file,
+                configName,
+                this.configurationPath,
+                file.access_token,
+              );
+          } else if (signer) {
+            const saved = await persistConsoleAccessToken(
+              token,
+              configName,
+              this.configurationPath,
+              { token: file.access_token },
+              { file, signer, scope: issued },
+            );
+            if (!saved) throw accountChanged();
+          }
+        }
+        const committed = persist && !dryRun ? readProfile() : undefined;
+        // A concurrent logout can finish after the secure-store write. Allow
+        // migration of a legacy token, but never adopt a disabled OAuth session.
+        if (
+          committed &&
+          issued.method === "aliyun-oauth" &&
+          (!committed.aliyun_oauth?.console_enabled || !sameConsoleProfile(file, committed, true))
+        )
+          throw accountChanged();
+        if (!dryRun)
+          reportAuthExchange(this.deps.onAuthExchange, {
+            kind: "console-token",
+            profile: configName ?? "default",
+            persisted: persist,
+          });
+        return this.adopt(issued, committed);
       },
-      persist,
-      file,
-      signer,
-      signerBinding: consoleTokenSignerBinding(token, credential),
-      allowStaticConsole,
-    };
+    );
+  }
+
+  private adopt(credential: ConsoleCredential, file?: ConfigFile): ConsoleCredential {
+    if (file && this.deps.consoleAccountSources)
+      this.deps.consoleAccountSources = { ...this.deps.consoleAccountSources, file };
+    this.deps.consoleCred = credential;
+    return credential;
   }
 }

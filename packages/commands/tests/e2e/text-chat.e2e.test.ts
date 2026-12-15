@@ -417,7 +417,7 @@ describe("e2e: text chat", () => {
     expect(stderr).toMatch(/--workspace-id.*--prime/i);
   });
 
-  test("Prime dry-run 输出 workspace Endpoint 和请求体", async () => {
+  test("Prime dry-run 输出待解析的 workspace Endpoint 和请求体", async () => {
     const { stdout, stderr, exitCode } = await runIsolatedTextChat(
       [
         "text",
@@ -438,7 +438,7 @@ describe("e2e: text chat", () => {
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<{ endpoint?: string; request?: { model?: string } }>(stdout);
     expect(data.endpoint).toBe(
-      "https://ws_test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
+      "https://workspace-pending.invalid/compatible-mode/v1/chat/completions",
     );
     expect(data.request?.model).toBe("glm-5.3-prime");
   });

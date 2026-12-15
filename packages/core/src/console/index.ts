@@ -1,3 +1,4 @@
+export * from "./workspace.ts";
 export { unwrapConsoleResponse } from "./response.ts";
 export type {
   ConsoleCall,

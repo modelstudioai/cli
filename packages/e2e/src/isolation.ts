@@ -13,7 +13,7 @@ import {
   AGENT_ENV_KEYS,
   SKIP_HOST_AGENTS_ENV,
   buildSources,
-  consoleCredentialKey,
+  cachedOAuthConsoleToken,
   getConfigPath,
   profileSite,
   type AliyunOAuthProfile,
@@ -101,22 +101,17 @@ export interface WithIsolatedHomeOptions {
 function readCachedConsoleToken(
   configPath: string,
   profile: AliyunOAuthProfile,
-  file: ConfigFile,
 ): string | undefined {
   try {
     const sessionPath = join(dirname(configPath), "oauth", `${profile.session_ref}.json`);
     const envelope = JSON.parse(readFileSync(sessionPath, "utf8")) as {
       session?: AliyunOAuthSession;
     };
-    const consoleTokens = envelope.session?.consoleTokens;
-    if (!consoleTokens) return undefined;
-    const key = consoleCredentialKey({
+    const cached = cachedOAuthConsoleToken(envelope.session?.consoleTokens, {
       region: profile.console_region,
       site: profileSite(profile),
-      switchAgent: file.console_switch_agent,
       gateway: profile.console_gateway,
     });
-    const cached = consoleTokens[key];
     if (!cached?.token) return undefined;
     if (cached.expiresAt !== undefined && cached.expiresAt <= Date.now() + 30_000) return undefined;
     return cached.token;
@@ -142,7 +137,6 @@ function readConsoleSeed(): Partial<ConfigFile> {
       const cachedToken = readCachedConsoleToken(
         sources.configPath ?? getConfigPath(sources.preControlPlane),
         profile,
-        file,
       );
       if (cachedToken) {
         seed.access_token = cachedToken;

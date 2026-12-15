@@ -245,7 +245,9 @@ BAILIAN_PRE=1 bl auth status
 
 ### 控制台浏览器登录（兼容）
 
-控制台能力命令（模型列表、应用列表、工作空间、账号用量与额度、限流提额、控制台直调）可使用此浏览器登录或上面的阿里云 OAuth。非预发环境下，浏览器登录可按需创建普通 API Key。Token Plan 等订阅计划推理不能使用 `--console`，请使用下面的 API Key 登录方式。
+同一个 Profile 可以同时保存 API Key、Console 登录态和 OAuth。登录 OAuth 会保留可用的 Console Token。调用控制台时优先复用该 Token，缺失或已知失效时优先用可用的 OAuth 兑换，再尝试静态 AK/SK。
+
+控制台能力命令（模型列表、应用列表、工作空间、账号用量与额度、限流提额、控制台直调）可使用此浏览器登录或上面的阿里云 OAuth。非预发环境下，Profile 缺少 Key 且已保存 OAuth 会话、Console 登录态或长期 AK/SK 时，首次执行必须使用普通 API Key 的内置命令会通过控制台网关创建并保存普通 API Key。已有 Key 和显式连接参数优先。Token Plan 等订阅计划推理不能使用 `--console`，请使用下面的 API Key 登录方式。
 
 ```bash
 bl auth login --console
@@ -270,6 +272,10 @@ bl auth login --console --token-stdin --console-site international --console-reg
 输入只能是一个原始 token（不超过 64 KiB），不接受 JSON 或 `Bearer ...`；为避免凭证回显，不接受终端交互输入。请使用受保护的文件或可信管道，不要把 token 放进命令参数或 shell 历史，使用后清理临时凭证文件。CLI 校验通过才保存；失败时保留原凭证和激活的 Profile。加上 `--config <name>` 可在成功后写入并激活指定 Profile。此方式仅导入控制台会话，不创建模型 API Key。
 
 ### API Key
+
+内置命令优先使用已有的 API Key。命令必须使用普通 API Key 且缺少 Key 时，CLI 可用当前 Profile 的 Console 登录态、OAuth 或静态 AK/SK 自动创建普通 API Key，保存到该 Profile 并提示。切换工作空间不会自动替换已有的 Key，跨空间使用时请确认 Key 有权访问目标空间。
+
+自动创建时，CLI 依次读取命令支持的 `--workspace-id`、环境变量 `BAILIAN_WORKSPACE_ID` 和 Profile 的 `workspace_id`。指定空间后，CLI 在该空间创建 Key。实时推理从首次请求起就优先使用显式配置的 `base_url`，未指定时使用该空间的官方推理地址。无法确定目标空间时停止创建。未指定空间时使用当前 Console 空间，要求专属端点的命令会先提示配置空间。`--dry-run` 不会建 Key。
 
 MCP 管理命令和云端 Skill 命令会用工作空间 ID 自动拼接北京地域的专属域名。可用 `bl config set workspace_id <id>` 配置一次，也可通过 `BAILIAN_WORKSPACE_ID` 或 `--workspace-id` 指定。若已通过参数、环境变量或 Profile 设置模型 Base URL，则优先使用该地址。
 

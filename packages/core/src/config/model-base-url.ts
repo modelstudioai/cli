@@ -36,3 +36,18 @@ function invalidModelBaseUrl(input: unknown): BailianError {
 export function modelKeyOriginBinding(key: string): string {
   return createHash("sha256").update(key).digest("hex");
 }
+
+/** Only permit one public MaaS host label for the selected region, without URL components. */
+export function workspaceEndpointOrigin(endpoint: unknown, region: string): string | undefined {
+  if (typeof endpoint !== "string") return undefined;
+  const host = endpoint
+    .trim()
+    .replace(/^https:\/\//i, "")
+    .replace(/\/$/, "")
+    .toLowerCase();
+  const match = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.([a-z0-9-]+)\.maas\.aliyuncs\.com$/.exec(
+    host,
+  );
+  if (!match || match[1] === "token-plan" || match[2] !== region) return undefined;
+  return "https://" + host;
+}

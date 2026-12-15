@@ -1,5 +1,9 @@
 import type { AuthExchangeCooldown } from "../auth/exchange.ts";
-import { modelKeyOriginBinding, normalizeModelBaseUrl } from "./model-base-url.ts";
+import {
+  modelKeyOriginBinding,
+  normalizeModelBaseUrl,
+  workspaceEndpointOrigin,
+} from "./model-base-url.ts";
 import { parseAliyunOAuthProfile } from "../auth/aliyun-config.ts";
 import type { AliyunOAuthProfile } from "../auth/aliyun-types.ts";
 import type { PreControlPlane } from "./control-plane.ts";
@@ -65,12 +69,21 @@ export interface ConfigFile {
   /** Internal, session-bound telemetry identity. */
   _telemetry_account?: TelemetryAccount;
   _telemetry_openapi?: TelemetryAccount;
-  /** Fingerprint of a Console token and the signing credential that issued it. */
+  /** Proof for concurrent automatic renewal only. Never used to select the next signer. */
   _console_token_signer?: string;
   _model_key_request?: string;
   _rejected_console_tokens?: string[];
   _auth_exchange_cooldowns?: Record<string, AuthExchangeCooldown>;
-  _model_key_origin?: { origin: typeof REGIONS.cn | typeof REGIONS.intl; binding: string };
+  _model_key_origin?: {
+    origin: typeof REGIONS.cn | typeof REGIONS.intl;
+    binding: string;
+    workspaceId?: string;
+    workspaceOrigin?: string;
+    /** Only a public URL selected by login may yield to workspace discovery. */
+    autoDetectedBaseUrl?: true;
+    /** Keep the workspace where login validated the public host across other lookups. */
+    publicWorkspaceId?: string;
+  };
 }
 
 export const CONFIG_FILE_KEYS = [
@@ -241,8 +254,6 @@ export function parseConfigFile(
   if (typeof obj.console_switch_agent === "number" && obj.console_switch_agent > 0)
     out.console_switch_agent = obj.console_switch_agent;
   if (typeof obj.telemetry === "boolean") out.telemetry = obj.telemetry;
-  const telemetryAccount = parseTelemetryAccount(obj._telemetry_account, out);
-  if (telemetryAccount) out._telemetry_account = telemetryAccount;
   if (
     out.access_token &&
     typeof obj._console_token_signer === "string" &&
@@ -263,6 +274,9 @@ export function parseConfigFile(
       .slice(-16);
     if (rejected.length) out._rejected_console_tokens = rejected;
   }
+  const telemetryAccount = parseTelemetryAccount(obj._telemetry_account, out);
+  if (telemetryAccount) out._telemetry_account = telemetryAccount;
+
   if (obj._auth_exchange_cooldowns && typeof obj._auth_exchange_cooldowns === "object") {
     const cooldowns: Record<string, AuthExchangeCooldown> = {};
     for (const [binding, value] of Object.entries(obj._auth_exchange_cooldowns)) {
@@ -285,7 +299,27 @@ export function parseConfigFile(
     keyOrigin?.binding === modelKeyOriginBinding(out.api_key) &&
     (keyOrigin.origin === REGIONS.cn || keyOrigin.origin === REGIONS.intl)
   )
-    out._model_key_origin = { origin: keyOrigin.origin, binding: keyOrigin.binding };
+    out._model_key_origin = {
+      origin: keyOrigin.origin,
+      binding: keyOrigin.binding,
+      ...(keyOrigin.autoDetectedBaseUrl === true && out.base_url === keyOrigin.origin
+        ? { autoDetectedBaseUrl: true }
+        : {}),
+      ...(typeof keyOrigin.publicWorkspaceId === "string" &&
+      /^[a-zA-Z0-9_-]+$/.test(keyOrigin.publicWorkspaceId)
+        ? { publicWorkspaceId: keyOrigin.publicWorkspaceId }
+        : {}),
+      ...(typeof keyOrigin.workspaceId === "string" &&
+      /^[a-zA-Z0-9_-]+$/.test(keyOrigin.workspaceId)
+        ? {
+            workspaceId: keyOrigin.workspaceId,
+            workspaceOrigin: workspaceEndpointOrigin(
+              keyOrigin.workspaceOrigin,
+              keyOrigin.origin === REGIONS.cn ? "cn-beijing" : "ap-southeast-1",
+            ),
+          }
+        : {}),
+    };
   const openApiAccount = obj._telemetry_openapi as Partial<TelemetryAccount> | undefined;
   if (
     typeof openApiAccount?.binding === "string" &&

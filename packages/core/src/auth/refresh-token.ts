@@ -12,7 +12,7 @@ import { readConfigFile, mutateConfigFile } from "../config/loader.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { Client } from "../client/client.ts";
 import type { OpenApiCredential } from "./types.ts";
-import { oauthConfigurationFingerprint } from "./openapi-provider.ts";
+import { sameConsoleProfile } from "./openapi-provider.ts";
 import {
   bindVerifiedConsoleAccount,
   consoleTokenSignerBinding,
@@ -99,17 +99,8 @@ async function readConsoleCaller(
     settings.timeout,
     { api: "zeldaEasy.cornerstone-portal.cs-console.loginInfo", data: {} },
     { ...options, preControlPlane: settings.preControlPlane },
-  )) as {
-    data?: {
-      success?: boolean;
-      DataV2?: {
-        data?: {
-          success?: boolean;
-          data?: { loginStatus?: string; aliyun?: { uid?: unknown; parentUid?: unknown } };
-        };
-      };
-    };
-  } | null;
+  )) as ConsoleLoginResponse;
+
   if (response?.data?.success !== true) {
     throw new BailianError(
       "Console token validation did not return success. / 控制台 token 校验未返回成功结果。",
@@ -118,7 +109,26 @@ async function readConsoleCaller(
       { rawResponse: JSON.stringify(response) },
     );
   }
-  const result = response.data.DataV2?.data;
+  return consoleCallerFromLoginInfo(response);
+}
+
+type ConsoleLoginResponse = {
+  data?: {
+    success?: boolean;
+    DataV2?: {
+      data?: {
+        success?: boolean;
+        data?: { loginStatus?: string; aliyun?: { uid?: unknown; parentUid?: unknown } };
+      };
+    };
+  };
+} | null;
+
+/** Reuse the existing loginInfo response without another UID request or Profile write. */
+export function consoleCallerFromLoginInfo(raw: unknown) {
+  const response = raw as ConsoleLoginResponse;
+  if (response?.data?.success === false) return undefined;
+  const result = response?.data?.DataV2?.data;
   const account = result?.data;
   if (result?.success === false || account?.loginStatus !== "ALIYUN_LOGINED") return undefined;
   const uid = normalizeAccountUid(account.aliyun?.uid);
@@ -300,7 +310,6 @@ export async function persistConsoleAccessToken(
     signer: OpenApiCredential;
     scope: ConsoleGatewayTarget;
     uid?: string;
-    allowStaticConsole?: boolean;
   },
 ): Promise<boolean> {
   return mutateConfigFile(
@@ -315,21 +324,9 @@ export async function persistConsoleAccessToken(
         return undefined;
       if (!verified) return { ...current, access_token: token };
       const { file, signer, scope, uid } = verified;
-      const binding = openApiAccountBinding(file, signer);
-      const originalOAuth = file.aliyun_oauth;
-      const currentOAuth = current.aliyun_oauth;
-      const consoleRouteUnchanged = verified.allowStaticConsole
-        ? originalOAuth?.console_enabled &&
-          currentOAuth?.console_enabled &&
-          originalOAuth.session_ref === currentOAuth.session_ref &&
-          oauthConfigurationFingerprint(originalOAuth) ===
-            oauthConfigurationFingerprint(currentOAuth)
-        : !currentOAuth?.console_enabled;
       if (
-        !binding ||
-        binding !== openApiAccountBinding(current, signer) ||
-        !consoleRouteUnchanged ||
-        !sameConsoleScope(telemetryConsoleScope(current), telemetryConsoleScope(file)) ||
+        !sameConsoleProfile(file, current) ||
+        !openApiAccountBinding(current, signer) ||
         !sameConsoleScope(telemetryConsoleScope(current), scope)
       )
         return undefined;
@@ -340,7 +337,6 @@ export async function persistConsoleAccessToken(
           _console_token_signer: consoleTokenSignerBinding(token, signer),
           ...(current.aliyun_oauth?.console_enabled
             ? {
-                aliyun_oauth: { ...current.aliyun_oauth, console_enabled: false },
                 console_region: scope.region,
                 console_site: scope.site,
                 console_switch_agent: scope.switchAgent,
@@ -371,6 +367,7 @@ export async function persistOAuthConsoleAccount(
         !current.aliyun_oauth?.console_enabled ||
         credential.sessionRef !== current.aliyun_oauth.session_ref ||
         telemetryAccountBinding(original) !== telemetryAccountBinding(current) ||
+        !sameConsoleScope(telemetryConsoleScope(original), telemetryConsoleScope(current)) ||
         (previousToken !== undefined && current.access_token?.trim() !== previousToken) ||
         !sameConsoleScope(telemetryConsoleScope(current), credential)
       )

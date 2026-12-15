@@ -18,11 +18,16 @@ import type {
 } from "bailian-cli-core";
 import {
   CredentialError,
+  UsageError,
+  activeConsoleOAuth,
+  KNOWN_MODEL_BASE_URLS,
   formatCommand,
   Client,
   createRequestSignals,
   DEFAULT_LANGUAGE,
   ensureModelApiKey,
+  hasPinnedModelOrigin,
+  resolveModelWorkspaceOrigin,
   isModelConnectionSourceMismatch,
   resolveApiKey,
   resolveConsole,
@@ -195,23 +200,15 @@ export function compose(stack: Middleware[]): (ctx: RunContext) => Promise<void>
   };
 }
 
-/**
- * Bake the credential for the command's declared `auth` into `ctx.client`, and
- * gate: no credential → throw before the command runs. dry-run 例外:凭证解析失败
- * 不抛(dry-run 只打印请求,无需凭证;console 的 dry-run 展示读 settings.console*)。
- * `auth: "none"` commands keep a credential-less client.
- */
-export const authStage: Middleware = async (ctx, next) => {
-  const { command, settings, sources } = ctx;
-  const debug = (diagnostic: Parameters<CommandOutput["debug"]>[0]) => ctx.output.debug(diagnostic);
-  const onAuthExchange: AuthExchangeReporter = ({ kind, profile, persisted }) => {
+export function authExchangeReporter(output: CommandOutput): AuthExchangeReporter {
+  return ({ kind, profile, persisted }) => {
     const labels = {
       "oauth-sts": ["OAuth STS credentials", "OAuth STS 凭证"],
       "console-token": ["Console Token", "控制台 Token"],
       "model-api-key": ["model API Key", "模型 API Key"],
     } as const;
     const [english, chinese] = labels[kind];
-    ctx.output.warning({
+    output.warning({
       code: "AUTH_CREDENTIAL_EXCHANGED",
       message: persisted
         ? {
@@ -225,6 +222,18 @@ export const authStage: Middleware = async (ctx, next) => {
       details: { kind, profile, persisted },
     });
   };
+}
+
+/**
+ * Bake the credential for the command's declared `auth` into `ctx.client`, and
+ * gate: no credential → throw before the command runs. dry-run 例外:凭证解析失败
+ * 不抛(dry-run 只打印请求,无需凭证;console 的 dry-run 展示读 settings.console*)。
+ * `auth: "none"` commands keep a credential-less client.
+ */
+export const authStage: Middleware = async (ctx, next) => {
+  const { command, settings, sources } = ctx;
+  const debug = (diagnostic: Parameters<CommandOutput["debug"]>[0]) => ctx.output.debug(diagnostic);
+  const onAuthExchange = authExchangeReporter(ctx.output);
   const consoleRetryHint = () =>
     ctx.localize({
       "en-US":
@@ -274,6 +283,56 @@ export const authStage: Middleware = async (ctx, next) => {
     debug,
     ...resolveModelBaseUrlState(sources),
   };
+  // Required and optional Console calls use the same target and provider.
+  // The model credential and its Profile remain independent of this selection.
+  const consoleDependencies = (control: ResolutionSources) => {
+    const oauth = activeConsoleOAuth(control.file, control.preControlPlane?.consoleGateway);
+    const consoleSettings = {
+      ...settings,
+      ...(control !== sources && {
+        configPath: control.configPath,
+        configName: control.configName,
+        recoveryConfigName: controlRecoveryConfigName(control),
+      }),
+      ...(oauth?.console_enabled && {
+        consoleRegion: control.flags.consoleRegion || oauth.console_region,
+        consoleSite: control.flags.consoleSite
+          ? settings.consoleSite
+          : (oauth.console_site ?? "domestic"),
+      }),
+    };
+    const preview = command.auth === "console" && settings.dryRun && !command.prepare;
+    if (consoleSettings.preControlPlane && !preview) {
+      requirePreConsoleGateway(consoleSettings.preControlPlane, {
+        region: consoleSettings.consoleRegion,
+        site: consoleSettings.consoleSite,
+      });
+    }
+    const provider = createProvider(control);
+    let consoleCred: ConsoleCredential | undefined;
+    try {
+      consoleCred = resolveConsole(control, { includeLegacyToken: true });
+    } catch (error) {
+      try {
+        provider.assertAvailable("console");
+      } catch (credentialError) {
+        if (!preview) {
+          throw credentialError instanceof CredentialError &&
+            credentialError.reason === "missing-openapi-pair"
+            ? error
+            : credentialError;
+        }
+      }
+    }
+    return {
+      settings: consoleSettings,
+      consoleRecoveryHint: controlRecoveryHint(control),
+      consoleCred,
+      openApiProvider: provider,
+      consoleAccountSources: control,
+      resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
+    };
+  };
   const apiKeyRequirement = command.requiresApiKey?.(ctx.flags) ?? true;
   if (command.auth === "apiKey" && apiKeyRequirement) {
     // Commands whose network target switches with a flag declare authCapability
@@ -281,8 +340,20 @@ export const authStage: Middleware = async (ctx, next) => {
     const capability = command.authCapability
       ? command.authCapability(ctx.flags)
       : ctx.path.join(".");
+    const route = resolveApiKeyRoute(
+      capability,
+      ctx.flags,
+      command.usesFixedModelEndpoint?.(ctx.flags),
+    );
     const selection = selectApiKeyResolutionSources(sources, capability);
-    let apiSources = selection.sources;
+    // A command-owned --workspace-id is not part of the global credential flags.
+    let apiSources =
+      (ctx.provisionModelKey || settings.dryRun) && typeof ctx.flags?.workspaceId === "string"
+        ? {
+            ...selection.sources,
+            flags: { ...selection.sources.flags, workspaceId: ctx.flags.workspaceId },
+          }
+        : selection.sources;
     if (selection.fallbackFrom) {
       writeApiKeyFallbackNotice(ctx, selection.fallbackFrom);
       // API Key now comes from default; recovery commands must pin default, not
@@ -297,24 +368,24 @@ export const authStage: Middleware = async (ctx, next) => {
     ) {
       writeModelConnectionMismatchNotice(ctx, provenance.apiKeySource, provenance.baseUrlSource);
     }
+    const modelOptions = {
+      localize: ctx.localize,
+      identity: ctx.identity,
+      settings,
+      onAuthExchange,
+      consoleRecoveryHint: controlRecoveryHint(apiSources),
+      consoleRetryHint,
+    };
     let cred: ApiKeyCredential | undefined;
     try {
       cred = resolveApiKey(apiSources);
     } catch (err) {
       const missing = err instanceof CredentialError && err.reason === "missing-api-key";
-      if (
-        missing &&
-        apiKeyRequirement === true &&
-        ctx.provisionModelKey &&
-        ctx.flags.workspaceId === undefined &&
-        !selection.fallbackFrom
-      ) {
+      if (missing && apiKeyRequirement === true && ctx.provisionModelKey && route !== "external") {
         const provisioned = await ensureModelApiKey(apiSources, {
-          identity: ctx.identity,
-          settings,
-          onAuthExchange,
-          consoleRecoveryHint: controlRecoveryHint(apiSources),
-          consoleRetryHint,
+          ...modelOptions,
+          useWorkspaceEndpoint: route === "inference",
+          requiresWorkspace: () => command.requiresModelWorkspace?.(ctx) ?? false,
         });
         if (provisioned) {
           apiSources = { ...apiSources, file: provisioned };
@@ -328,11 +399,39 @@ export const authStage: Middleware = async (ctx, next) => {
       )
         throw err;
     }
+    const modelEndpoint = resolveModelBaseUrlState(apiSources);
+    const workspaceId = resolveWorkspaceId(apiSources);
+    let workspaceOrigin =
+      ctx.provisionModelKey && cred && route === "inference"
+        ? await resolveModelWorkspaceOrigin(apiSources, modelOptions)
+        : undefined;
+    if (
+      !workspaceOrigin &&
+      KNOWN_MODEL_BASE_URLS.ordinary.includes(modelEndpoint.baseUrl) &&
+      command.requiresModelWorkspace?.(ctx)
+    ) {
+      const pending =
+        modelEndpoint.baseUrlIsDefault ||
+        (provenance.baseUrlSource === "config" &&
+          !hasPinnedModelOrigin(apiSources.file, workspaceId));
+      if (settings.dryRun && pending && workspaceId && /^[a-zA-Z0-9_-]+$/.test(workspaceId)) {
+        workspaceOrigin = "https://workspace-pending.invalid";
+      } else if (ctx.provisionModelKey && cred && (!settings.dryRun || !pending)) {
+        throw new UsageError(
+          ctx.localize({
+            "en-US":
+              "This model needs a workspace endpoint. Set --base-url to the workspace API Host or sign in to Console and specify a workspace ID.",
+            "zh-CN":
+              "该模型需要业务空间专属地址。请用 --base-url 指定业务空间的 API Host，或登录控制台并指定业务空间 ID。",
+          }),
+        );
+      }
+    }
     const apiClientDeps = {
       ...base,
-      ...resolveModelBaseUrlState(apiSources),
-      apiCred: cred,
-      modelWorkspaceId: resolveWorkspaceId(apiSources),
+      ...(workspaceOrigin ? { baseUrl: workspaceOrigin, baseUrlIsDefault: false } : modelEndpoint),
+      apiCred: cred && workspaceOrigin ? { ...cred, baseUrl: workspaceOrigin } : cred,
+      modelWorkspaceId: workspaceId,
       modelConfigName: apiSources.configName ?? "default",
       baseUrlFromFlag: provenance.baseUrlSource === "flag",
     };
@@ -342,38 +441,7 @@ export const authStage: Middleware = async (ctx, next) => {
     const controlSources = settings.preControlPlane ? ctx.controlSources : sources;
     if (command.optionalConsole && controlSources) {
       try {
-        if (settings.preControlPlane) {
-          requirePreConsoleGateway(settings.preControlPlane, {
-            region: settings.consoleRegion,
-            site: settings.consoleSite,
-          });
-        }
-        let consoleCred: ConsoleCredential | undefined;
-        try {
-          consoleCred = resolveConsole(controlSources, { includeLegacyToken: true });
-        } catch {
-          /* An OAuth profile or static AK/SK may still supply a Console session. */
-        }
-        const provider = createProvider(controlSources);
-        if (!consoleCred) provider.assertAvailable("console");
-        ctx.client = new Client({
-          ...apiClientDeps,
-          settings:
-            controlSources === sources
-              ? settings
-              : {
-                  ...settings,
-                  // Console refresh must persist only to the selected pre-release Profile.
-                  configPath: controlSources.configPath,
-                  configName: controlSources.configName,
-                  recoveryConfigName: controlRecoveryConfigName(controlSources),
-                },
-          consoleRecoveryHint: controlRecoveryHint(controlSources),
-          consoleCred,
-          openApiProvider: provider,
-          consoleAccountSources: controlSources,
-          resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
-        });
+        ctx.client = new Client({ ...apiClientDeps, ...consoleDependencies(controlSources) });
       } catch {
         if (settings.preControlPlane) {
           ctx.output.warning({
@@ -388,46 +456,7 @@ export const authStage: Middleware = async (ctx, next) => {
     }
     if (cred && !command.prepare) maybeShowStatusBar(settings, cred.token, cred, ctx.output);
   } else if (command.auth === "console") {
-    const oauth = sources.file.aliyun_oauth;
-    const consoleSettings = oauth?.console_enabled
-      ? {
-          ...settings,
-          consoleRegion: sources.flags.consoleRegion || oauth.console_region,
-          consoleSite: sources.flags.consoleSite
-            ? settings.consoleSite
-            : (oauth.console_site ?? "domestic"),
-        }
-      : settings;
-    if (consoleSettings.preControlPlane && (!settings.dryRun || command.prepare)) {
-      requirePreConsoleGateway(consoleSettings.preControlPlane, {
-        region: consoleSettings.consoleRegion,
-        site: consoleSettings.consoleSite,
-      });
-    }
-    const provider = createProvider(sources);
-    let cred: ConsoleCredential | undefined;
-    try {
-      cred = resolveConsole(sources, { includeLegacyToken: true });
-    } catch (error) {
-      try {
-        provider.assertAvailable("console");
-      } catch (credentialError) {
-        if (!settings.dryRun || command.prepare) {
-          throw credentialError instanceof CredentialError &&
-            credentialError.reason === "missing-openapi-pair"
-            ? error
-            : credentialError;
-        }
-      }
-    }
-    ctx.client = new Client({
-      ...base,
-      settings: consoleSettings,
-      consoleCred: cred,
-      consoleAccountSources: sources,
-      openApiProvider: provider,
-      resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
-    });
+    ctx.client = new Client({ ...base, ...consoleDependencies(sources) });
   } else if (command.auth === "openapi") {
     const provider = createProvider(sources);
     try {
@@ -470,7 +499,8 @@ export const telemetryStage: Middleware = (ctx, next) => {
         }
         if (siteReason === "unknown-host") return undefined;
         if (ctx.command.auth === "openapi") return ctx.client.accountUid("openapi");
-        if (ctx.command.auth === "console") return ctx.client.accountUid("console");
+        if (ctx.command.auth === "console" || ctx.command.telemetryAccountSource === "console")
+          return ctx.client.accountUid("console");
         if (!ctx.sources) return undefined;
         return resolveTelemetryAccountUid(ctx.sources, {
           identity: ctx.identity,
@@ -592,3 +622,30 @@ export const confirmationStage: Middleware = async (ctx, next) => {
 export const runCommandStage: Middleware = async (ctx) => {
   await runPreparedCommand(ctx);
 };
+
+/** A Key can be shared by services without overriding their own hosts.
+ * Use the effective capability, e.g. model-backed search resolves to text.chat.
+ * Only MCP uses --url as the recipient of the Key (speech uses it for input). */
+function resolveApiKeyRoute(
+  capability: string,
+  flags: RunContext["flags"],
+  fixed = false,
+): "external" | "service" | "inference" {
+  const [service, , subcommand] = capability.split(".");
+  if (service === "mcp" && flags.url) return "external";
+  if (fixed) return "service";
+  switch (service) {
+    case "text":
+    case "vision":
+    case "embedding":
+    case "rerank":
+    case "omni":
+    case "image":
+    case "video":
+      return "inference";
+    case "speech":
+      return subcommand ? "service" : "inference";
+    default:
+      return "service";
+  }
+}

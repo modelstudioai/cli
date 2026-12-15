@@ -5,6 +5,7 @@ import {
   stripUndefined,
   workspaceMaaSBaseUrl,
   type Client,
+  type Settings,
   type LocalizedText,
 } from "bailian-cli-core";
 
@@ -94,12 +95,30 @@ export function requiredHappyWanRegion(model: string): string | undefined {
   return HAPPYWAN_MODEL_REGIONS[model.toLowerCase()];
 }
 
+export function configuredVideoModel(
+  flags: { model?: string; image?: string; lastFrame?: string },
+  settings: Settings,
+) {
+  return (
+    flags.model ||
+    (flags.image || flags.lastFrame
+      ? settings.defaultImageToVideoModel
+      : settings.defaultVideoModel)
+  );
+}
+
 export function resolveVideoModel(
   configuredModel: string | undefined,
-  legacyFlags: string[],
+  flags: { file?: unknown; negativePrompt?: unknown; promptExtend?: unknown; seed?: unknown },
   usesTokenPlan: boolean,
   localize: Localize,
 ): string {
+  const legacyFlags = [
+    ...(flags.file ? ["--file"] : []),
+    ...(flags.negativePrompt ? ["--negative-prompt"] : []),
+    ...(flags.promptExtend != null ? ["--prompt-extend"] : []),
+    ...(flags.seed != null ? ["--seed"] : []),
+  ];
   if (configuredModel) {
     if (isHappyWanVideoModel(configuredModel) && legacyFlags.length) {
       throw new BailianError(

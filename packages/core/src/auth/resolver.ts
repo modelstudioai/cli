@@ -1,3 +1,4 @@
+import { activeConsoleOAuth } from "./console-token.ts";
 import { rewriteUrlForPre } from "../config/control-plane.ts";
 import { REGIONS } from "../config/schema.ts";
 import { normalizeModelBaseUrl } from "../config/model-base-url.ts";
@@ -102,7 +103,7 @@ export function resolveConsole(
   s: ResolutionSources,
   options?: { includeLegacyToken?: boolean },
 ): ConsoleCredential {
-  if (s.file.aliyun_oauth?.console_enabled && !options?.includeLegacyToken)
+  if (activeConsoleOAuth(s.file, s.preControlPlane?.consoleGateway) && !options?.includeLegacyToken)
     throw new CredentialError(
       "aliyun-oauth-session",
       "Console credentials are managed by the Aliyun OAuth session. / 控制台凭据由阿里云 OAuth 会话管理。",
@@ -113,6 +114,8 @@ export function resolveConsole(
   }
   return {
     token,
+    // Reload the same gateway used at issuance so a rejected pre-release token stays rejected.
+    ...(s.preControlPlane?.consoleGateway ? { gateway: s.preControlPlane.consoleGateway } : {}),
     region: s.flags.consoleRegion || s.file.console_region || "cn-beijing",
     site: (s.flags.consoleSite as ConsoleCredential["site"]) || s.file.console_site || "domestic",
     switchAgent: s.flags.consoleSwitchAgent || s.file.console_switch_agent || undefined,

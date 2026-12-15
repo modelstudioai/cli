@@ -1,5 +1,6 @@
 import { authRetryAfter, type AuthExchangeReporter } from "../auth/exchange.ts";
 import type { ResolutionSources } from "../config/loader.ts";
+import { consoleCallerFromLoginInfo } from "../auth/refresh-token.ts";
 import { normalizeAccountUid } from "../config/telemetry-account.ts";
 import { resolveOpenApiAccountUid } from "../telemetry/account.ts";
 import { httpTransport } from "./transport.ts";
@@ -30,11 +31,7 @@ import { debugRequest, debugResponse } from "./diagnostics.ts";
 import { getApiKeyLoginKind } from "../config/profile-presets.ts";
 import { trackingHeaders } from "./headers.ts";
 import type { ProductSite } from "./service-planes.ts";
-import {
-  createRequestSignals,
-  type ConsoleIdentity,
-  type RequestSignals,
-} from "./request-signals.ts";
+import { createRequestSignals, type RequestSignals } from "./request-signals.ts";
 
 /** Client 的结构化依赖:身份 + 有效配置 + 各域凭证(按命令的 auth 注入)。 */
 export interface ClientDeps {
@@ -423,12 +420,17 @@ export class Client {
     return this.consoleSession.request<T>(api, data, beforeSend);
   }
 
-  accountUid(plane: "console" | "openapi"): string | undefined {
-    return this.requestSignals.accountUid?.(plane);
+  /** Attribute a command-owned Console login to this invocation only. */
+  recordConsoleLoginInfo(response: unknown): void {
+    if (this.deps.settings.telemetry)
+      this.requestSignals.recordAccountUid?.(
+        "console",
+        consoleCallerFromLoginInfo(response)?.accountId,
+      );
   }
 
-  matchesConsoleIdentity(identity: ConsoleIdentity): boolean {
-    return this.requestSignals.matchesConsoleIdentity?.(identity) ?? false;
+  accountUid(plane: "console" | "openapi"): string | undefined {
+    return this.requestSignals.accountUid?.(plane);
   }
 
   resolveOpenApiHost(host: string, credential?: OpenApiCredential): string {

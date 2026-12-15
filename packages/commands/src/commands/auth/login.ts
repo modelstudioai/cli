@@ -608,17 +608,27 @@ export default defineCommand({
       );
       return;
     }
-    const stored = store.stored();
+    const { storedBaseUrl, workspace, autoAddress } = await store.resolveApiKeyLogin(
+      key,
+      deps,
+      baseUrl,
+    );
     const validation = await validateApiKey(deps, key, {
       explicitBaseUrl: baseUrl,
-      storedBaseUrl: stored.baseUrl,
-      workspaceId: settings.workspaceId,
+      storedBaseUrl,
+      workspaceOrigin: workspace?.workspaceOrigin,
     });
     const profilePreset = getModelProfilePreset(
       validation.kind === "token-plan" ? "token-plan" : undefined,
     );
     await persistApiKey(deps, key, {
       persistBaseUrl: validation.baseUrl,
+      persistPatch:
+        workspace?.workspaceOrigin === validation.baseUrl
+          ? { workspaceConnection: workspace }
+          : autoAddress
+            ? { validatedPublic: { workspaceId: workspace?.workspaceId } }
+            : undefined,
       defaultTextModel: profilePreset?.defaultTextModel,
       defaultVideoModel: profilePreset?.defaultVideoModel,
       defaultImageToVideoModel: profilePreset?.defaultImageToVideoModel,

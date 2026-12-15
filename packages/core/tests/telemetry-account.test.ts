@@ -71,6 +71,34 @@ test("backfills the parent UID on the selected profile only and reuses it withou
   expect(readConfigFile("work")._telemetry_account?.uid).toBe(parentUid);
 });
 
+test("workspace changes keep a verified Console UID without accepting another token", async () => {
+  const fetch = vi.spyOn(httpTransport, "fetch").mockResolvedValueOnce(loginInfo());
+  await writeConfigFile({ access_token: "session", console_switch_agent: 10 }, "work");
+  const selected = { ...sources("work"), flags: { consoleSwitchAgent: 20 } };
+  const credential = {
+    source: "config",
+    token: "session",
+    site: "domestic",
+    region: "cn-beijing",
+    switchAgent: 20,
+  } as const;
+  expect(await resolveTelemetryAccountUid(selected, { ...lookup, credential })).toBe(parentUid);
+  expect(readConfigFile("work").console_switch_agent).toBe(10);
+  await makeConfigStore("work").write({ console_switch_agent: 30 });
+  expect(
+    await resolveTelemetryAccountUid(sources("work"), { ...lookup, allowBackfill: false }),
+  ).toBe(parentUid);
+  for (const override of [{ token: "other" }, { region: "cn-shanghai" }]) {
+    expect(
+      await resolveTelemetryAccountUid(selected, {
+        ...lookup,
+        credential: { ...credential, ...override },
+      }),
+    ).toBeUndefined();
+  }
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
 test("a gateway success without an account is retried later without leaking another profile UID", async () => {
   const fetch = vi.spyOn(httpTransport, "fetch").mockResolvedValueOnce(loginInfo(false));
   await writeConfigFile({ access_token: "session" }, "work");
@@ -153,6 +181,24 @@ test("reads a legacy Console UID bound to a key and preserves it across model co
   expect(transport).not.toHaveBeenCalled();
 });
 
+test("a legacy workspace binding migrates only for its original Console session", async () => {
+  const file = { access_token: "legacy-session", console_switch_agent: 42 };
+  const binding = createHash("sha256")
+    .update(
+      JSON.stringify([
+        ["console", file.access_token],
+        { region: "cn-beijing", site: "domestic", switchAgent: 42 },
+      ]),
+    )
+    .digest("hex");
+  const legacy = { ...file, _telemetry_account: { binding, uid: accountUid } };
+  await writeConfigFile(legacy, "work");
+  await writeConfigFile({ ...legacy, access_token: "different" }, "other");
+  expect(readConfigFile("work")._telemetry_account?.uid).toBe(accountUid);
+  expect(readConfigFile("work")._telemetry_account?.binding).not.toBe(binding);
+  expect(readConfigFile("other")._telemetry_account).toBeUndefined();
+});
+
 test("a failed UID lookup for a replacement signer does not relabel a previously saved UID", async () => {
   const first = {
     source: "config",
@@ -189,6 +235,71 @@ const fixtureSigner = {
   accessKeyId: "lookup-fixture-ak",
   accessKeySecret: "lookup-fixture-sk",
 } as const;
+
+test("Console and OpenAPI cache independent UIDs in the same Profile", async () => {
+  await writeConfigFile(
+    {
+      access_token: "console-token",
+      access_key_id: fixtureSigner.accessKeyId,
+      access_key_secret: fixtureSigner.accessKeySecret,
+    },
+    "work",
+  );
+  const fetch = vi.spyOn(httpTransport, "fetch").mockResolvedValueOnce(loginInfo());
+  const identify = vi.fn(async () => accountUid);
+  expect(await resolveOpenApiAccountUid(sources("work"), fixtureSigner, identify)).toBe(accountUid);
+  expect(await resolveTelemetryAccountUid(sources("work"), lookup)).toBe(parentUid);
+  expect(await resolveTelemetryAccountUid(sources("work"), lookup)).toBe(parentUid);
+  await makeAuthStore(sources("work")).logout("console");
+  expect(readConfigFile("work")._telemetry_account).toBeUndefined();
+  expect(await resolveOpenApiAccountUid(sources("work"), fixtureSigner, identify)).toBe(accountUid);
+  expect(identify).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+test("the active Console Token has its own UID when OAuth is also configured", async () => {
+  const sessionRef = "11111111-1111-4111-8111-111111111111";
+  await writeConfigFile(
+    {
+      access_token: "legacy-token",
+      aliyun_oauth: {
+        session_ref: sessionRef,
+        client_id: "fixture-client",
+        scope: "openid /internal/bailian/cli",
+        authorization_url: "https://authorize.example.test/authorize",
+        oauth_base_url: "https://oauth.example.test",
+        modelstudio_host: "modelstudio.example.test",
+        console_gateway: "https://console.example.test",
+        console_region: "cn-beijing",
+        console_enabled: true,
+        openapi_enabled: true,
+      },
+    },
+    "work",
+  );
+  const credential = {
+    source: "config",
+    region: "cn-beijing",
+    site: "domestic",
+    token: "legacy-token",
+  } as const;
+  const oauth = {
+    ...credential,
+    method: "aliyun-oauth",
+    sessionRef,
+    token: "oauth-token",
+  } as const;
+  const fetch = vi.spyOn(httpTransport, "fetch").mockResolvedValueOnce(loginInfo());
+  for (let run = 0; run < 2; run++) {
+    expect(await resolveTelemetryAccountUid(sources("work"), { ...lookup, credential })).toBe(
+      parentUid,
+    );
+    expect(
+      await resolveTelemetryAccountUid(sources("work"), { ...lookup, credential: oauth }),
+    ).toBeUndefined();
+  }
+  expect(fetch).toHaveBeenCalledOnce();
+});
 
 test("an interrupted process leaves the same UID eligible for immediate lookup", async () => {
   await writeConfigFile({

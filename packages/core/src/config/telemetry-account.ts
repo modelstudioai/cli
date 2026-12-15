@@ -1,3 +1,4 @@
+import { activeConsoleOAuth } from "../auth/console-token.ts";
 import { createHash } from "node:crypto";
 import type { OpenApiCredential } from "../auth/types.ts";
 import type { ConsoleGatewayTarget } from "../console/gateway.ts";
@@ -17,7 +18,7 @@ export function normalizeAccountUid(value: unknown): string | undefined {
 }
 
 export function telemetryConsoleScope(file: ConfigFile): Omit<ConsoleGatewayTarget, "token"> {
-  const oauth = file.aliyun_oauth?.console_enabled ? file.aliyun_oauth : undefined;
+  const oauth = activeConsoleOAuth(file);
   return {
     region: oauth?.console_region ?? file.console_region ?? "cn-beijing",
     site: oauth ? (oauth.console_site ?? "domestic") : (file.console_site ?? "domestic"),
@@ -33,7 +34,7 @@ export function telemetryAccountBinding(file: ConfigFile): string | undefined {
 }
 
 function telemetryAccountBindingFields(file: ConfigFile): unknown[] | undefined {
-  const oauth = file.aliyun_oauth?.console_enabled ? file.aliyun_oauth : undefined;
+  const oauth = activeConsoleOAuth(file);
   const token = file.access_token?.trim();
   if (!oauth?.session_ref && !token) return undefined;
   const credential = oauth
@@ -50,7 +51,9 @@ function telemetryAccountBindingFields(file: ConfigFile): unknown[] | undefined 
         file.console_region,
       ]
     : ["console", token];
-  return [credential, telemetryConsoleScope(file)];
+  // switchAgent routes a request to a workspace without changing the login.
+  const { region, site, gateway } = telemetryConsoleScope(file);
+  return [credential, { region, site, gateway }];
 }
 
 export function parseTelemetryAccount(
@@ -62,12 +65,15 @@ export function parseTelemetryAccount(
   if (!fields) return undefined;
   const { binding: storedBinding, uid, retryAfter } = value as Partial<TelemetryAccount>;
   const binding = hashBinding(fields);
-  // Verify the previous binding against the same Profile before migrating its UID.
-  if (
-    storedBinding !== binding &&
-    storedBinding !== hashBinding([...fields, file.api_key, file.base_url])
-  )
-    return undefined;
+  // Older bindings included the configured workspace and, initially, the model key.
+  if (storedBinding !== binding) {
+    const legacy = [fields[0], telemetryConsoleScope(file)];
+    if (
+      storedBinding !== hashBinding(legacy) &&
+      storedBinding !== hashBinding([...legacy, file.api_key, file.base_url])
+    )
+      return undefined;
+  }
   const accountUid = normalizeAccountUid(uid);
   if (accountUid) return { binding, uid: accountUid };
   if (Number.isSafeInteger(retryAfter)) return { binding, retryAfter };
@@ -110,7 +116,7 @@ export function openApiAccountBinding(
   ]);
 }
 
-/** Proof that a refresh uses the same signing principal as the stored Console token. */
+/** Scope exchange locks and recognize a sibling process's freshly saved token. */
 export function consoleTokenSignerBinding(
   token: string,
   credential: Pick<OpenApiCredential, "accessKeyId" | "accessKeySecret" | "securityToken">,
@@ -127,15 +133,18 @@ function hashBinding(values: unknown[]): string {
   return createHash("sha256").update(JSON.stringify(values)).digest("hex");
 }
 
+export function sameConsoleAccountScope(
+  left: Pick<ConsoleGatewayTarget, "region" | "site">,
+  right: Pick<ConsoleGatewayTarget, "region" | "site">,
+): boolean {
+  return left.region === right.region && left.site === right.site;
+}
+
 export function sameConsoleScope(
   left: Pick<ConsoleGatewayTarget, "region" | "site" | "switchAgent">,
   right: Pick<ConsoleGatewayTarget, "region" | "site" | "switchAgent">,
 ): boolean {
-  return (
-    left.region === right.region &&
-    left.site === right.site &&
-    left.switchAgent === right.switchAgent
-  );
+  return sameConsoleAccountScope(left, right) && left.switchAgent === right.switchAgent;
 }
 
 export function bindVerifiedConsoleAccount(
@@ -144,7 +153,8 @@ export function bindVerifiedConsoleAccount(
   scope?: Pick<ConsoleGatewayTarget, "region" | "site" | "switchAgent">,
 ): ConfigFile {
   const uid =
-    file.telemetry !== false && (!scope || sameConsoleScope(telemetryConsoleScope(file), scope))
+    file.telemetry !== false &&
+    (!scope || sameConsoleAccountScope(telemetryConsoleScope(file), scope))
       ? normalizeAccountUid(accountUid)
       : undefined;
   const binding = uid && telemetryAccountBinding(file);

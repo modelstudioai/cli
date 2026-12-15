@@ -1,3 +1,4 @@
+import { activeConsoleOAuth } from "../auth/console-token.ts";
 import { createOpenApiCredentialProvider } from "../auth/openapi-provider.ts";
 import { validateConsoleAccessToken } from "../auth/refresh-token.ts";
 import {
@@ -9,7 +10,7 @@ import {
 import { getConfigPath } from "../config/paths.ts";
 import {
   openApiAccountBinding,
-  sameConsoleScope,
+  sameConsoleAccountScope,
   telemetryAccountBinding,
   telemetryConsoleScope,
 } from "../config/telemetry-account.ts";
@@ -50,14 +51,15 @@ export async function resolveTelemetryAccountUid(
     (file.console_site && file.console_site !== scope.site) ||
     (file.console_region && file.console_region !== scope.region) ||
     (flags.consoleSite && flags.consoleSite !== scope.site) ||
-    (flags.consoleRegion && flags.consoleRegion !== scope.region) ||
-    (flags.consoleSwitchAgent && flags.consoleSwitchAgent !== scope.switchAgent)
+    (flags.consoleRegion && flags.consoleRegion !== scope.region)
   )
     return undefined;
   if (
     effectiveCredential &&
     (effectiveCredential.source !== "config" ||
-      !sameConsoleScope(effectiveCredential, scope) ||
+      !sameConsoleAccountScope(effectiveCredential, scope) ||
+      // Older Profiles can contain a legacy token beside an OAuth-bound UID.
+      (effectiveCredential.method === "aliyun-oauth") !== Boolean(activeConsoleOAuth(file)) ||
       (effectiveCredential.method === "aliyun-oauth"
         ? effectiveCredential.sessionRef !== file.aliyun_oauth?.session_ref
         : effectiveCredential.token !== file.access_token?.trim()))
@@ -68,7 +70,7 @@ export async function resolveTelemetryAccountUid(
 
   const credential =
     effectiveCredential ??
-    (file.aliyun_oauth?.console_enabled
+    (activeConsoleOAuth(file)
       ? await createOpenApiCredentialProvider(
           { ...sources, file },
           {

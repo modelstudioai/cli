@@ -19,6 +19,7 @@ import {
   type LocalizedText,
   type SourceFlags,
 } from "bailian-cli-core";
+import { consoleTokenSignerBinding } from "../../core/src/config/telemetry-account.ts";
 import { authStage, type RunContext } from "../src/middleware.ts";
 
 const tempDirs: string[] = [];
@@ -556,7 +557,91 @@ test("missing ordinary key is created through Zelda once for concurrent model ca
   });
 });
 
-test("a command with its own endpoint cannot implicitly provision a model key", async () => {
+const workspaceHost = "server-assigned-02.cn-beijing.maas.aliyuncs.com";
+test.each(["", workspaceHost])(
+  "built-in services can provision a Key without adopting an inference endpoint (%s)",
+  async (endpoint) => {
+    useTempConfigDir();
+    await writeConfigFile(
+      { access_token: "saved-console-token", workspace_id: "ws_wfixture" },
+      "company-plan",
+    );
+    const calls = mockWorkspaceCreation({ endpoint });
+    for (let run = 0; run < 2; run++) {
+      const ctx = makeContext(["mcp", "call"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+      ctx.provisionModelKey = true;
+      await runAuth(ctx);
+      expect(ctx.client.exportApiCredential()?.token).toBe("sk-test.part-2.fixture");
+      expect(ctx.client.url("/api", () => "https://service.example.test")).toBe(
+        "https://service.example.test/api",
+      );
+    }
+    expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4"]);
+  },
+);
+
+test("capability fallback provisions only the effective default Profile", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ access_token: "saved-console-token", workspace_id: "ws_wfixture" });
+  await writeConfigFile(
+    { api_key: "sk-other-key", api_key_capabilities: ["text.chat"] },
+    "company-plan",
+  );
+  const calls = mockWorkspaceCreation();
+  const ctx = makeContext(["text", "translate"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+  ctx.provisionModelKey = true;
+  await runAuth(ctx);
+  expect(ctx.client.exportApiCredential()).toMatchObject({
+    token: "sk-test.part-2.fixture",
+    baseUrl: "https://" + workspaceHost,
+  });
+  expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4"]);
+  expect(readConfigFile("company-plan").api_key).toBe("sk-other-key");
+  expect(readConfigFile().api_key).toBe("sk-test.part-2.fixture");
+});
+
+test.each([false, "optional"] as const)(
+  "local or optional operations never create a Key (%s)",
+  async (requirement) => {
+    useTempConfigDir();
+    await writeConfigFile(
+      { access_token: "saved-console-token", workspace_id: "ws_wfixture" },
+      "company-plan",
+    );
+    const calls = mockWorkspaceCreation();
+    const ctx = makeContext(
+      ["skill", "add"],
+      { config: "company-plan" },
+      { DO_NOT_TRACK: "1" },
+      defineCommand({
+        auth: "apiKey",
+        description: "local",
+        requiresApiKey: () => requirement,
+        async run() {},
+      }),
+    );
+    ctx.provisionModelKey = true;
+    await runAuth(ctx);
+    expect(calls).toEqual([]);
+    expect(readConfigFile("company-plan").api_key).toBeUndefined();
+  },
+);
+
+test("an explicit MCP destination never receives an automatically issued Key", async () => {
+  useTempConfigDir();
+  await writeConfigFile(
+    { access_token: "saved-console-token", workspace_id: "ws_wfixture" },
+    "company-plan",
+  );
+  const calls = mockWorkspaceCreation();
+  const ctx = makeContext(["mcp", "call"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+  ctx.flags.url = "https://external.example.test/mcp";
+  ctx.provisionModelKey = true;
+  await expect(runAuth(ctx)).rejects.toThrow("No API key found");
+  expect(calls).toEqual([]);
+});
+
+test("a host without provisioning enabled cannot implicitly provision a model key", async () => {
   useTempConfigDir();
   await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
   const create = vi.spyOn(httpTransport, "fetch");
@@ -581,15 +666,384 @@ test("Zelda key creation retries one transient failure and shares its cooldown w
   expect(readConfigFile("company-plan").api_key).toBeUndefined();
 });
 
-test("an explicit workspace does not create a key in the default Console workspace", async () => {
+test.each([undefined, "https://dashscope.aliyuncs.com"])(
+  "a required workspace is checked before any automatic exchange (base URL %s)",
+  async (base_url) => {
+    useTempConfigDir();
+    await writeConfigFile({ access_token: "saved-console-token", base_url }, "company-plan");
+    const fetch = vi
+      .spyOn(httpTransport, "fetch")
+      .mockRejectedValue(new Error("unexpected request"));
+    const cmd = defineCommand({
+      auth: "apiKey",
+      description: "workspace only",
+      requiresModelWorkspace: () => true,
+      async run() {},
+    });
+    const ctx = makeContext(["speech", "generate"], { config: "company-plan" }, {}, cmd);
+    ctx.provisionModelKey = true;
+    await expect(runAuth(ctx)).rejects.toThrow(/workspace ID/i);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(readConfigFile("company-plan").api_key).toBeUndefined();
+  },
+);
+
+function mockWorkspaceCreation(
+  options: {
+    endpoint?: string;
+    returnedId?: string;
+    key?: string;
+    duplicate?: boolean;
+    renewTarget?: boolean;
+  } = {},
+) {
+  const calls: string[] = [];
+  const workspace = {
+    workspaceId: "ws_wfixture",
+    tenantId: "12345",
+    endpoint: options.endpoint ?? workspaceHost,
+  };
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (options.renewTarget && url.pathname.endsWith("/generateAccessToken")) {
+      calls.push("exchange");
+      return Response.json({ cliAccessToken: "renewed-target-token" });
+    }
+    const authorization = new Headers(init?.headers).get("authorization");
+    const api = url.searchParams.get("api")?.split(".").at(-1);
+    const data = JSON.parse(new URLSearchParams(init?.body as string).get("params")!).Data;
+    calls.push(String(api));
+    if (api === "listMyWorkSpaces") {
+      if (options.renewTarget) expect(authorization).toBe("Bearer old-console-token");
+      expect(data.reqDTO).toEqual({ pageNo: 1, pageSize: 100 });
+      const list = options.duplicate ? [workspace, workspace] : [workspace];
+      return Response.json({ data: { success: true, data: { list, total: list.length } } });
+    }
+    expect(api).toBe("createApiKey4AgentV4");
+    expect(data.cornerstoneParam.switchAgent).toBe(12345);
+    expect(data.reqDTO).toEqual({ description: "bl CLI", authSetModel: { authSetMode: "All" } });
+    expect(data.description).toBeUndefined();
+    if (options.renewTarget) {
+      if (authorization === "Bearer old-console-token")
+        return Response.json({
+          data: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
+        });
+      expect(authorization).toBe("Bearer renewed-target-token");
+    }
+    return Response.json({
+      data: {
+        success: true,
+        data: {
+          key: options.key ?? "sk-test.part-2.fixture",
+          workspace_id: options.returnedId ?? workspace.workspaceId,
+        },
+      },
+    });
+  });
+  return calls;
+}
+
+test.each([
+  ["domestic", "cn-beijing", "https://dashscope.aliyuncs.com"],
+  ["international", "ap-southeast-1", "https://dashscope-intl.aliyuncs.com"],
+] as const)(
+  "workspace key creation honors a configured %s base URL until it is unset",
+  async (site, region, baseUrl) => {
+    useTempConfigDir();
+    const profile = "company-plan";
+    await writeConfigFile(
+      {
+        access_token: "saved-console-token",
+        workspace_id: "ws_wfixture",
+        console_site: site,
+        console_region: region,
+      },
+      profile,
+    );
+    const config = makeConfigStore(profile);
+    await config.write({ base_url: baseUrl });
+    const endpoint = "server-assigned-02." + region + ".maas.aliyuncs.com";
+    const calls = mockWorkspaceCreation({ endpoint });
+    const invoke = async (flags: Partial<SourceFlags> = {}) => {
+      const ctx = makeContext(
+        ["text", "chat"],
+        { config: profile, ...flags },
+        { DO_NOT_TRACK: "1" },
+      );
+      ctx.provisionModelKey = true;
+      await runAuth(ctx);
+      expect(ctx.client.exportApiCredential()?.token).toBe("sk-test.part-2.fixture");
+      return ctx.client.url("/api/v1/test");
+    };
+    expect(await invoke()).toBe(baseUrl + "/api/v1/test");
+    expect(await invoke()).toBe(baseUrl + "/api/v1/test");
+    expect(await invoke({ workspaceId: "ws-other" })).toBe(baseUrl + "/api/v1/test");
+    expect(readConfigFile(profile).base_url).toBe(baseUrl);
+    expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4"]);
+    await config.unset(["base_url"]);
+    expect(await invoke()).toBe("https://" + endpoint + "/api/v1/test");
+    expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4", "listMyWorkSpaces"]);
+  },
+);
+
+test.each(["flag", "env", "profile"])(
+  "workspace from %s scopes creation and reuses the V4 key and official endpoint",
+  async (source) => {
+    useTempConfigDir();
+    const workspace_id = source === "profile" ? "ws_wfixture" : "ws-other";
+    await writeConfigFile(
+      { access_token: "saved-console-token", workspace_id, console_switch_agent: 998 },
+      "company-plan",
+    );
+    const calls = mockWorkspaceCreation();
+    for (let run = 0; run < 2; run++) {
+      const ctx = makeContext(
+        ["text", "chat"],
+        { config: "company-plan" },
+        {
+          DO_NOT_TRACK: "1",
+          BAILIAN_WORKSPACE_ID:
+            source === "profile" ? undefined : source === "env" ? "ws_wfixture" : "ws-env",
+        },
+      );
+      ctx.provisionModelKey = true;
+      if (source === "flag") ctx.flags.workspaceId = "ws_wfixture";
+      await runAuth(ctx);
+      expect(ctx.client.exportApiCredential()).toMatchObject({
+        token: "sk-test.part-2.fixture",
+        baseUrl: "https://" + workspaceHost,
+      });
+      expect(
+        ctx.client.url("/api/v1/test", () => "https://ws_wfixture.cn-beijing.maas.aliyuncs.com"),
+      ).toBe("https://" + workspaceHost + "/api/v1/test");
+    }
+    expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4"]);
+    expect(readConfigFile("company-plan")).toMatchObject({
+      api_key: "sk-test.part-2.fixture",
+      workspace_id,
+      console_switch_agent: 998,
+    });
+  },
+);
+
+test.each([
+  { options: { duplicate: true }, creates: 0 },
+  { options: { endpoint: "https://" + workspaceHost + ".invalid" }, creates: 0 },
+  { options: { endpoint: "other.ap-southeast-1.maas.aliyuncs.com" }, creates: 0 },
+  { options: { endpoint: "http://" + workspaceHost }, creates: 0 },
+  { options: { endpoint: "token-plan.cn-beijing.maas.aliyuncs.com" }, creates: 0 },
+  { options: { endpoint: workspaceHost + "/path" }, creates: 0 },
+  { options: { endpoint: "other@" + workspaceHost }, creates: 0 },
+  { options: { endpoint: "" }, creates: 0 },
+  { options: { returnedId: "ws-other" }, creates: 1 },
+  { options: { key: "sk-masked.****" }, creates: 1 },
+  { options: { key: "sk-sp-tokenplan.part" }, creates: 1 },
+])("workspace creation fails closed for $options", async ({ options, creates }) => {
   useTempConfigDir();
   await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
-  const create = vi.spyOn(httpTransport, "fetch");
-  const ctx = makeContext(["text", "chat"]);
+  const calls = mockWorkspaceCreation(options);
+  const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
   ctx.provisionModelKey = true;
-  ctx.flags.workspaceId = "fixture-workspace";
-  await expect(runAuth(ctx)).rejects.toThrow("No API key found");
-  expect(create).not.toHaveBeenCalled();
+  ctx.flags.workspaceId = "ws_wfixture";
+  await expect(runAuth(ctx)).rejects.toThrow(/workspace|ordinary model API key/i);
+  expect(calls).toEqual(["listMyWorkSpaces", ...(creates ? ["createApiKey4AgentV4"] : [])]);
+  expect(readConfigFile("company-plan").api_key).toBeUndefined();
+});
+
+test("the saved workspace endpoint does not override another Key, workspace or custom URL", async () => {
+  useTempConfigDir();
+  await writeConfigFile(
+    { access_token: "saved-console-token", workspace_id: "ws_wfixture" },
+    "company-plan",
+  );
+  const calls = mockWorkspaceCreation();
+  const invoke = async (flags: Partial<SourceFlags>) => {
+    const ctx = makeContext(
+      ["text", "chat"],
+      { config: "company-plan", ...flags },
+      { DO_NOT_TRACK: "1" },
+    );
+    ctx.provisionModelKey = true;
+    await runAuth(ctx);
+    return ctx.client.exportApiCredential();
+  };
+  expect((await invoke({}))?.baseUrl).toBe("https://" + workspaceHost);
+  expect((await invoke({ apiKey: "sk-replacement" }))?.baseUrl).toBe(
+    "https://dashscope.aliyuncs.com",
+  );
+  await expect(invoke({ workspaceId: "ws-other" })).rejects.toThrow(/uniquely resolve/);
+  expect((await invoke({ baseUrl: "https://proxy.example.test" }))?.baseUrl).toBe(
+    "https://proxy.example.test",
+  );
+  expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4", "listMyWorkSpaces"]);
+});
+
+test.each(["custom-url", "dry-run", "pre-release"])(
+  "workspace selection does not enable provisioning in %s",
+  async (mode) => {
+    useTempConfigDir();
+    await writeConfigFile(
+      { access_token: "saved-console-token", workspace_id: "ws_wfixture" },
+      "company-plan",
+    );
+    const calls = mockWorkspaceCreation();
+    const ctx = makeContext(["text", "chat"], {
+      config: "company-plan",
+      baseUrl: mode === "custom-url" ? "https://proxy.example.test" : undefined,
+    });
+    ctx.provisionModelKey = true;
+    if (mode === "dry-run") ctx.settings.dryRun = true;
+    if (mode === "pre-release") ctx.settings.preControlPlane = {};
+    if (mode === "dry-run") await runAuth(ctx);
+    else await expect(runAuth(ctx)).rejects.toThrow("No API key found");
+    expect(calls).toEqual([]);
+    expect(readConfigFile("company-plan").api_key).toBeUndefined();
+  },
+);
+
+test.each([undefined, "https://dashscope.aliyuncs.com"])(
+  "manual Key with Console uses the returned workspace endpoint and caches without creating a Key (saved default=%s)",
+  async (base_url) => {
+    useTempConfigDir();
+    await writeConfigFile(
+      {
+        access_token: "saved-console-token",
+        workspace_id: "ws_wfixture",
+      },
+      "company-plan",
+    );
+    const login = makeContext(["text", "chat"], { config: "company-plan" });
+    await login.authStore.login({
+      api_key: "sk-existing",
+      base_url,
+      validatedPublic: base_url ? {} : undefined,
+    });
+    const calls = mockWorkspaceCreation({ endpoint: "https://" + workspaceHost + "/" });
+    for (let i = 0; i < 2; i++) {
+      const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+      ctx.provisionModelKey = true;
+      await runAuth(ctx);
+      expect(ctx.client.exportApiCredential()).toMatchObject({
+        token: "sk-existing",
+        baseUrl: "https://" + workspaceHost,
+      });
+    }
+    expect(calls).toEqual(["listMyWorkSpaces"]);
+  },
+);
+
+test.each([false, true])(
+  "API Key alone never probes Console or guesses workspace hosts (required=%s)",
+  async (required) => {
+    useTempConfigDir();
+    await writeConfigFile({ api_key: "sk-existing", workspace_id: "ws_wfixture" }, "company-plan");
+    const calls = mockWorkspaceCreation();
+    const ctx = makeContext(
+      ["text", "chat"],
+      { config: "company-plan" },
+      {},
+      defineCommand({
+        description: "fixture",
+        auth: "apiKey",
+        requiresModelWorkspace: () => required,
+        async run() {},
+      }),
+    );
+    ctx.provisionModelKey = true;
+    if (required) await expect(runAuth(ctx)).rejects.toThrow(/--base-url/);
+    else {
+      await runAuth(ctx);
+      expect(ctx.client.exportApiCredential()?.baseUrl).toBe("https://dashscope.aliyuncs.com");
+    }
+    expect(calls).toEqual([]);
+  },
+);
+
+test.each([true, false])(
+  "a public URL saved during API-key login cannot serve a workspace-only model (preview %s)",
+  async (preview) => {
+    useTempConfigDir();
+    await writeConfigFile(
+      {
+        api_key: "sk-existing",
+        workspace_id: "ws_wfixture",
+        base_url: "https://dashscope.aliyuncs.com",
+      },
+      "company-plan",
+    );
+    const ctx = makeContext(
+      ["text", "chat"],
+      { config: "company-plan" },
+      {},
+      defineCommand({
+        description: "fixture",
+        auth: "apiKey",
+        requiresModelWorkspace: () => true,
+        async run() {},
+      }),
+    );
+    ctx.provisionModelKey = true;
+    ctx.settings.dryRun = preview;
+    await expect(runAuth(ctx)).rejects.toThrow(/--base-url/);
+  },
+);
+
+function nestedZeldaFailure(failure: Record<string, unknown>, retryAfter?: string) {
+  return Response.json(
+    {
+      requestId: "fixture-request",
+      data: {
+        success: true,
+        DataV2: { ret: ["SUCCESS::ok"], data: { success: false, ...failure } },
+      },
+    },
+    { headers: retryAfter ? { "Retry-After": retryAfter } : undefined },
+  );
+}
+
+test.each([
+  { errorCode: "Throttling", retryAfter: undefined, attempts: 2 },
+  { errorCode: "TooManyRequests.User", retryAfter: "3600", attempts: 1 },
+])(
+  "nested $errorCode respects Retry-After and cross-command cooldown",
+  async ({ errorCode, retryAfter, attempts }) => {
+    useTempConfigDir();
+    await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+    const create = vi
+      .spyOn(httpTransport, "fetch")
+      .mockImplementation(async () =>
+        nestedZeldaFailure({ errorCode, errorMsg: "limit reached" }, retryAfter),
+      );
+    const invoke = () => {
+      const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+      ctx.provisionModelKey = true;
+      return runAuth(ctx);
+    };
+    await expect(invoke()).rejects.toMatchObject({
+      message: expect.stringContaining("limit reached"),
+      api: { apiCode: errorCode, requestId: "fixture-request" },
+    });
+    expect(create).toHaveBeenCalledTimes(attempts);
+    await expect(invoke()).rejects.toThrow(/cooldown|retry in/i);
+    expect(create).toHaveBeenCalledTimes(attempts);
+    expect(readConfigFile("company-plan").api_key).toBeUndefined();
+  },
+);
+
+test("nested throttling can recover on the single allowed retry", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+  const create = vi
+    .spyOn(httpTransport, "fetch")
+    .mockResolvedValueOnce(nestedZeldaFailure({ code: "Throttling.User" }))
+    .mockResolvedValueOnce(
+      Response.json({ data: { success: true, data: { key: "sk-fixture-retry" } } }),
+    );
+  const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+  ctx.provisionModelKey = true;
+  await runAuth(ctx);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(readConfigFile("company-plan").api_key).toBe("sk-fixture-retry");
 });
 
 test("Zelda rate limiting retries within the same invocation and saves the ordinary key", async () => {
@@ -621,49 +1075,176 @@ test("Zelda rate limiting retries within the same invocation and saves the ordin
   expect(readConfigFile("company-plan").api_key).toBe("sk-fixture-retry");
 });
 
-test("a rejected Console Token stops key creation, and the next invocation saves the key under the renewed token", async () => {
+test.each(["outer", "nested"])(
+  "%s NotLogined stops key creation until the next invocation renews the token",
+  async (layer) => {
+    useTempConfigDir();
+    await writeConfigFile(
+      {
+        access_token: "old-console-token",
+        access_key_id: "fixture-ak",
+        access_key_secret: "fixture-sk",
+      },
+      "company-plan",
+    );
+    const calls: string[] = [];
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+      const request = new URL(input instanceof Request ? input.url : input);
+      if (request.pathname.endsWith("/generateAccessToken")) {
+        calls.push("exchange");
+        return Response.json({ cliAccessToken: "fresh-console-token" });
+      }
+      expect(request.searchParams.get("api")).toContain("createApiKey4AgentV4");
+      const authorization = new Headers(init?.headers).get("authorization");
+      calls.push(authorization ?? "");
+      if (authorization === "Bearer old-console-token")
+        return layer === "nested"
+          ? nestedZeldaFailure({ errorCode: "BailianGateway.Login.NotLogined" })
+          : Response.json({
+              data: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
+            });
+      expect(readConfigFile("company-plan").access_token).toBe("fresh-console-token");
+      return Response.json({
+        data: {
+          success: true,
+          DataV2: { data: { success: true, data: { key: "sk-fixture-renewed" } } },
+        },
+      });
+    });
+    const invoke = () => {
+      const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+      ctx.provisionModelKey = true;
+      return runAuth(ctx);
+    };
+    await expect(invoke()).rejects.toMatchObject({ reason: "expired-console-session" });
+    expect(calls).toEqual(["Bearer old-console-token"]);
+    await invoke();
+    expect(calls).toEqual(["Bearer old-console-token", "exchange", "Bearer fresh-console-token"]);
+    expect(readConfigFile("company-plan")).toMatchObject({
+      access_token: "fresh-console-token",
+      api_key: "sk-fixture-renewed",
+    });
+  },
+);
+
+test("workspace discovery and key creation may use different Console Tokens after renewal", async () => {
   useTempConfigDir();
   await writeConfigFile(
     {
       access_token: "old-console-token",
       access_key_id: "fixture-ak",
       access_key_secret: "fixture-sk",
+      workspace_id: "ws_wfixture",
     },
     "company-plan",
   );
-  const calls: string[] = [];
-  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
-    const request = new URL(input instanceof Request ? input.url : input);
-    if (request.pathname.endsWith("/generateAccessToken")) {
-      calls.push("exchange");
-      return Response.json({ cliAccessToken: "fresh-console-token" });
-    }
-    expect(request.searchParams.get("api")).toContain("createApiKey4AgentV4");
-    const authorization = new Headers(init?.headers).get("authorization");
-    calls.push(authorization ?? "");
-    if (authorization === "Bearer old-console-token")
-      return Response.json({
-        data: { success: false, errorCode: "BailianGateway.Login.NotLogined" },
-      });
-    expect(readConfigFile("company-plan").access_token).toBe("fresh-console-token");
-    return Response.json({
-      data: {
-        success: true,
-        DataV2: { data: { success: true, data: { key: "sk-fixture-renewed" } } },
-      },
-    });
-  });
-  const invoke = () => {
+  const calls = mockWorkspaceCreation({ renewTarget: true });
+  const invoke = async () => {
     const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
     ctx.provisionModelKey = true;
-    return runAuth(ctx);
+    await runAuth(ctx);
+    return ctx.client.exportApiCredential()?.token;
   };
   await expect(invoke()).rejects.toMatchObject({ reason: "expired-console-session" });
-  expect(calls).toEqual(["Bearer old-console-token"]);
-  await invoke();
-  expect(calls).toEqual(["Bearer old-console-token", "exchange", "Bearer fresh-console-token"]);
+  expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4"]);
+  expect(await invoke()).toBe("sk-test.part-2.fixture");
   expect(readConfigFile("company-plan")).toMatchObject({
-    access_token: "fresh-console-token",
-    api_key: "sk-fixture-renewed",
+    access_token: "old-console-token",
+    workspace_id: "ws_wfixture",
+    api_key: "sk-test.part-2.fixture",
   });
+  expect(await invoke()).toBe("sk-test.part-2.fixture");
+  expect(calls).toEqual([
+    "listMyWorkSpaces",
+    "createApiKey4AgentV4",
+    "listMyWorkSpaces",
+    "exchange",
+    "createApiKey4AgentV4",
+  ]);
 });
+
+test.each(["manual", "automatic"])(
+  "key persistence respects a concurrent %s Console Token change",
+  async (change) => {
+    useTempConfigDir();
+    const file = {
+      access_token: "original-token",
+      access_key_id: "fixture-ak",
+      access_key_secret: "fixture-sk",
+    };
+    await writeConfigFile(file, "company-plan");
+    const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+    ctx.provisionModelKey = true;
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      expect(url.searchParams.get("api")).toContain("createApiKey4AgentV4");
+      await writeConfigFile(
+        {
+          ...file,
+          access_token: "replacement-token",
+          _console_token_signer:
+            change === "automatic"
+              ? consoleTokenSignerBinding("replacement-token", {
+                  accessKeyId: file.access_key_id,
+                  accessKeySecret: file.access_key_secret,
+                })
+              : undefined,
+        },
+        "company-plan",
+      );
+      return Response.json({ data: { success: true, data: { key: "sk-fixture-created" } } });
+    });
+    if (change === "manual") {
+      await expect(runAuth(ctx)).rejects.toMatchObject({ reason: "changed-openapi-identity" });
+      expect(readConfigFile("company-plan").api_key).toBeUndefined();
+    } else {
+      await runAuth(ctx);
+      expect(readConfigFile("company-plan").api_key).toBe("sk-fixture-created");
+    }
+    expect(readConfigFile("company-plan").access_token).toBe("replacement-token");
+  },
+);
+
+test.each(
+  (["waiting", "before-send", "saving"] as const).flatMap((phase) => [
+    { phase, change: "console and key" },
+    { phase, change: "key only" },
+  ]),
+)(
+  "automatic key creation cannot adopt a manual change ($change) while $phase",
+  async ({ phase, change }) => {
+    useTempConfigDir();
+    const base_url = "https://dashscope.aliyuncs.com";
+    await writeConfigFile({ access_token: "account-a", base_url }, "company-plan");
+    const ctx = makeContext(
+      ["text", "chat"],
+      { config: "company-plan" },
+      { DO_NOT_TRACK: phase === "before-send" ? "0" : "1" },
+    );
+    ctx.provisionModelKey = true;
+    const expectedToken = change === "key only" ? "account-a" : "account-b";
+    const replaceProfile = () =>
+      change === "key only"
+        ? makeAuthStore(ctx.sources).login({ api_key: "sk-other-account", base_url })
+        : writeConfigFile(
+            { access_token: expectedToken, api_key: "sk-other-account", base_url },
+            "company-plan",
+          );
+    if (phase === "waiting") await replaceProfile();
+    const requests = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+      const request = new URL(input instanceof Request ? input.url : input);
+      await replaceProfile();
+      if (request.searchParams.get("api")?.endsWith(".loginInfo"))
+        return Response.json({ data: { success: true } });
+      return Response.json({
+        data: { success: true, DataV2: { data: { success: true, data: { key: "sk-created" } } } },
+      });
+    });
+    await expect(runAuth(ctx)).rejects.toMatchObject({ reason: "changed-openapi-identity" });
+    expect(requests).toHaveBeenCalledTimes(phase === "waiting" ? 0 : 1);
+    expect(readConfigFile("company-plan")).toMatchObject({
+      access_token: expectedToken,
+      api_key: "sk-other-account",
+    });
+  },
+);

@@ -1,11 +1,11 @@
-import { createHash } from "node:crypto";
+import { exchangeBinding } from "./console-token.ts";
+export { consoleExchangeAgent, rejectedConsoleBinding } from "./console-token.ts";
 import { setTimeout as wait } from "node:timers/promises";
 import { isSandboxNetworkDenialCode, networkCauseCode } from "../client/network-diagnostics.ts";
 import { mutateConfigFile, readConfigFile } from "../config/loader.ts";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import { withFileLock } from "../utils/file-lock.ts";
-import type { ConsoleCredential } from "./types.ts";
 
 export type AuthExchangeKind = "oauth-sts" | "console-token" | "model-api-key";
 export type AuthExchangeReporter = (event: {
@@ -25,24 +25,24 @@ export function reportAuthExchange(
   }
 }
 
+/**
+ * One instance per command and credential target. Share concurrent preparation
+ * and remember its final error so serial probes cannot start new retry budgets.
+ * Success releases the promise: the provider rechecks expiry on the next call.
+ * Never wrap a business request or a lower-level retry with this helper.
+ */
+export function commandCredential<T>(prepare: () => Promise<T>): () => Promise<T> {
+  let attempt: Promise<T> | undefined;
+  return () => {
+    attempt ??= prepare().then((credential) => {
+      attempt = undefined;
+      return credential;
+    });
+    return attempt;
+  };
+}
+
 export const AUTH_EXCHANGE_COOLDOWN_MS = 5 * 60 * 1000;
-
-/** In particular, avoid including the token or signer in errors and diagnostics. */
-function exchangeBinding(parts: readonly unknown[]): string {
-  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-}
-
-export function rejectedConsoleBinding(credential: ConsoleCredential): string {
-  return exchangeBinding([
-    credential.token,
-    credential.sessionRef,
-    credential.configurationFingerprint,
-    credential.gateway,
-    credential.region,
-    credential.site,
-    credential.switchAgent,
-  ]);
-}
 
 export function authRetryAfter(headers: Headers): number | undefined {
   const value = headers.get("retry-after")?.trim();
@@ -62,16 +62,16 @@ export interface AuthExchangeCooldown {
   reason: keyof typeof COOLDOWN_REASONS;
 }
 
+export function isRateLimitCode(code: string | undefined): boolean {
+  return /^(?:Throttling(?:\.|$)|TooManyRequests(?:\.|$))/iu.test(code ?? "");
+}
+
 function transientExchangeReason(error: unknown): AuthExchangeCooldown["reason"] | undefined {
   const networkCode = networkCauseCode(error);
   if (isSandboxNetworkDenialCode(networkCode)) return undefined;
   if (error instanceof BailianError) {
     const status = error.api?.httpStatus;
-    if (
-      status === 429 ||
-      /^(?:Throttling(?:\.|$)|TooManyRequests(?:\.|$))/iu.test(error.api?.apiCode ?? "")
-    )
-      return "rateLimit";
+    if (status === 429 || isRateLimitCode(error.api?.apiCode)) return "rateLimit";
     if (status === 408 || status === 504 || error.exitCode === ExitCode.TIMEOUT) return "timeout";
     if (error.exitCode === ExitCode.NETWORK) return "connection";
   }
@@ -99,16 +99,26 @@ function exchangeRejection(error: unknown): unknown {
   );
 }
 
-export async function retryAuthExchange<Result>(
-  options: {
-    path: string;
-    configName?: string;
-    kind: AuthExchangeKind;
-    scope: readonly unknown[];
-    timeout: number;
-    dryRun?: boolean;
-  },
+interface AuthExchangeOptions {
+  path: string;
+  configName?: string;
+  kind: AuthExchangeKind;
+  scope: readonly unknown[];
+  timeout: number;
+  dryRun?: boolean;
+}
+
+export function retryAuthExchange<Result>(
+  options: AuthExchangeOptions,
   attempt: () => Promise<Result>,
+): Promise<Result> {
+  return withAuthExchangeLock(options, (retry) => retry(attempt));
+}
+
+/** Cache checks and persistence share the exchange lock. Only the remote operation is retryable. */
+export async function withAuthExchangeLock<Result>(
+  options: AuthExchangeOptions,
+  operation: (retry: <Value>(attempt: () => Promise<Value>) => Promise<Value>) => Promise<Result>,
 ): Promise<Result> {
   const { path, configName, kind, timeout, dryRun } = options;
   const binding = exchangeBinding([kind, options.scope]);
@@ -127,7 +137,7 @@ export async function retryAuthExchange<Result>(
       cause ? message : undefined,
     );
   };
-  const run = async () => {
+  const retry = async <Value>(attempt: () => Promise<Value>) => {
     const cooldown = readConfigFile(configName, path)._auth_exchange_cooldowns?.[binding];
     if (!dryRun && cooldown && cooldown.until > Date.now()) throw cooldownError(cooldown);
     const coolDown = async (
@@ -178,6 +188,7 @@ export async function retryAuthExchange<Result>(
       }
     }
   };
+  const run = () => operation(retry);
   return dryRun
     ? run()
     : withFileLock(`${path}.auth-exchange-${binding}.lock`, run, (2 * timeout + 5) * 1000);
