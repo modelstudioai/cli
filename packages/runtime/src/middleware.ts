@@ -475,16 +475,19 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
     await next();
     return;
   }
+  const isUpdateCommand = ctx.path.length === 1 && ctx.path[0] === "update";
+  // Ordinary commands must not wait on official npm after the mirror answers.
+  // Explicit `bl update` still awaits full official confirmation.
   const pending = checkForUpdate(
     ctx.identity.version,
     ctx.identity.npmPackage,
     ctx.identity.clientName,
+    { awaitOfficialConfirm: isUpdateCommand },
   ).catch(() => {});
   await next();
   try {
     await pending;
 
-    const isUpdateCommand = ctx.path.length === 1 && ctx.path[0] === "update";
     const plan = getPendingUpdatePlan();
     if (plan.action === "none" || isUpdateCommand) return;
     const pinStatus = pinRecordStatus(ctx.identity.npmPackage);
