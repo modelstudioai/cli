@@ -243,7 +243,8 @@ test("a Console command keeps its UID when routing the second request to another
     >[0];
     expect(await tracking.resolveAccountUid!(tracking.resolveSite!(), true)).toBe(accountUid);
     expect(transport).toHaveBeenCalledTimes(2);
-    const body = String(transport.mock.calls[1]?.[1]?.body);
+    const body = transport.mock.calls[1]?.[1]?.body;
+    if (typeof body !== "string") throw new Error("Expected a form-encoded gateway request");
     expect(
       JSON.parse(new URLSearchParams(body).get("params")!).Data.cornerstoneParam.switchAgent,
     ).toBe(77);
