@@ -1,37 +1,113 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkFix, assertUnclaimed, resume413 } from "./resume-413.mjs";
+import { createHash } from "node:crypto";
+import { matrixAssetNames } from "../lib/binary-build.mjs";
+import {
+  checkPrior,
+  checkFailure,
+  reserveRepair,
+  resume413,
+  verifyPublished,
+  verifyGithub,
+  checkBeforeUpload,
+} from "./resume-413.mjs";
 const source = "b4ed305ab2745019a4693c4675798c1385ae5d3a";
-const files = [
-  ".github/workflows/prepare-release.yml",
-  ".github/workflows/deliver-prepared.yml",
-  ...["agent-authorization", "control", "legacy-oss.node", "resume-413", "resume-413.node"].map(
-    (name) => "tools/release/migration/" + name + ".mjs",
-  ),
-].map((filename) => ({ filename, status: "modified" }));
-const commit = { parents: [{ sha: source }], files };
-test("only the reviewed workflow fix can follow the original merge", () => {
-  checkFix(commit);
-  for (const other of [
-    { parents: [] },
-    { parents: [{ sha: "a".repeat(40) }] },
-    { files: files.slice(1) },
-    { files: [...files.slice(1), { filename: "packages/cli/package.json", status: "modified" }] },
-    { files: files.map((f) => ({ ...f, status: "renamed" })) },
+const priorSha = "7966caa7157a5a74d0297b05218a48b9224569ba";
+const approval = {
+  pr: 413,
+  runId: 49564278259,
+  attempt: 1,
+  reviewId: 6352726416,
+  commit: "2301e0666f82341dd80ccfe10bf2f0368be5f7a9",
+  artifactId: 16890823802,
+  artifactDigest: "sha256:dbe16e5fd52275df7f545fab8dec2b460e563a6e4f15c384e7dd0212a682c337",
+};
+const prior = {
+  github: true,
+  done: false,
+  approval,
+  id: { source, digest: "57bc93e76430990eafd082765a9b969ccc000cede72aa1a0a7de11be0f257e34" },
+  oss: {
+    execution: "49575575928/1",
+    complete: false,
+    workflowSha: priorSha,
+    resumedFrom: 49564278259,
+  },
+  grants: {},
+};
+test("only the exact pending attempt can be replaced once; retain original execution", () => {
+  checkPrior(prior);
+  for (const patch of [
+    { done: true },
+    { github: false },
+    { approval: { ...approval, runId: 1 } },
+    { oss: { ...prior.oss, complete: true } },
+    { oss: { ...prior.oss, execution: "49575575928/2" } },
+    { grants: { some: {} } },
   ])
-    assert.throws(() => checkFix({ ...commit, ...other }));
+    assert.throws(() => checkPrior({ ...prior, ...patch }));
+  const state = structuredClone(prior);
+  assert.throws(() => reserveRepair(state, "123/2", "c".repeat(40)));
+  reserveRepair(state, "123/1", "c".repeat(40));
+  assert.equal(state.oss.previousExecution, prior.oss.execution);
+  assert.throws(() => reserveRepair(state, "124/1", "c".repeat(40)));
 });
-test("no replacement, reclaim or duplicate even after completion", () => {
-  assertUnclaimed(null, []);
-  for (const state of [{ done: true }, { done: false }, undefined])
-    assert.throws(() => assertUnclaimed(state, []));
-  assert.throws(() => assertUnclaimed(null, [{ ref: "refs/tags/release-ownership/2.23.0" }]));
+test("reject absent, ambiguous and partial upload evidence", () => {
+  const log =
+    "OSS static-files sync via FC: 2 file(s)\nError: Ambiguous release-prepare tickets\nat async syncStaticFilesToOss";
+  checkFailure(log);
+  for (const bad of [
+    "",
+    log + "\n[oss] ok",
+    log + " reconcile ok",
+    log.replace("static-files", "unknown"),
+  ])
+    assert.throws(() => checkFailure(bad));
 });
-test("retry is pinned to the first failed producer before the write step", async () => {
+test("no repair if any rolling object changed", async () => {
+  await assert.rejects(
+    checkBeforeUpload(async () => Buffer.from("changed")),
+    /Shared OSS object changed/,
+  );
+});
+test("match GitHub and verify all fourteen OSS objects before npm", async () => {
+  const digest = createHash("sha256").update("fixture").digest("hex");
+  const names = [...matrixAssetNames("2.23.0"), "SHA256SUMS"];
+  const plan = {
+    files: Object.fromEntries(
+      [
+        ...names.map((n) => "native/" + n),
+        "native/latest.json",
+        "CHANGELOG.md",
+        "CHANGELOG.zh.md",
+      ].map((n) => [n, digest]),
+    ),
+  };
+  const release = {
+    draft: false,
+    prerelease: false,
+    assets: names.map((name) => ({ name, state: "uploaded", digest: "sha256:" + digest })),
+  };
+  const api = (p) => (p.startsWith("git/") ? { object: { sha: source } } : release);
+  verifyGithub(plan, api);
+  release.assets[2].digest = "different";
+  assert.throws(() => verifyGithub(plan, api));
+  const read = new Set();
+  await verifyPublished(plan, async (key) => {
+    read.add(key);
+    return Buffer.from("fixture");
+  });
+  assert.equal(read.size, 14);
+  for (const file of read)
+    await assert.rejects(
+      verifyPublished(plan, async (key) => Buffer.from(key === file ? "wrong" : "fixture")),
+    );
+});
+test("reject unexpected repair dispatch or retry of failed producer", async () => {
   const env = {
     GITHUB_REPOSITORY: "modelstudioai/cli",
-    GITHUB_EVENT_NAME: "workflow_dispatch",
     GITHUB_REF: "refs/heads/main",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
     GITHUB_WORKFLOW_REF: "modelstudioai/cli/.github/workflows/prepare-release.yml@refs/heads/main",
     GITHUB_RUN_ATTEMPT: "1",
     AGENT_RELEASE_LIVE_ENABLED: "true",
@@ -39,36 +115,32 @@ test("retry is pinned to the first failed producer before the write step", async
     RECEIPT_PR: "413",
     RELEASE_DESTINATION: "all",
     ITEM: "all",
-    GITHUB_SHA: "a".repeat(40),
-  };
-  const claim = {
-    id: 152613923978,
-    conclusion: "failure",
-    steps: [
-      { name: "Run node tools/release/migration/control.mjs claim all", conclusion: "skipped" },
-    ],
   };
   const api = {
     get: async (path) => {
-      if (path === "/commits/" + env.GITHUB_SHA) return commit;
-      assert.equal(path, "/actions/runs/49564278259");
+      if (path === "/actions/runs/49575575928")
+        return {
+          run_attempt: 1,
+          head_sha: priorSha,
+          path: ".github/workflows/prepare-release.yml",
+          event: "workflow_dispatch",
+          status: "completed",
+          conclusion: "failure",
+        };
       throw Error("verify original producer");
-    },
-    list: async (path) => {
-      assert.equal(path, "/actions/runs/49564278259/attempts/1/jobs");
-      return [claim, { id: 152612303867, conclusion: "success" }];
     },
   };
   await assert.rejects(resume413(env, api), /verify original producer/);
-  for (const bad of [
+  for (const patch of [
     { GITHUB_RUN_ATTEMPT: "2" },
-    { GITHUB_REF: "refs/heads/dev" },
-    { AGENT_RELEASE_LIVE_ENABLED: "false" },
     { GITHUB_WORKFLOW_REF: "other" },
-    { RECEIPT_PR: "414" },
-    { RELEASE_DESTINATION: "npm" },
+    { RECEIPT_PR: "412" },
+    { AGENT_RELEASE_LIVE_ENABLED: "false" },
+    { GITHUB_REF: "refs/heads/dev" },
   ])
-    await assert.rejects(resume413({ ...env, ...bad }, api), assert.AssertionError);
-  claim.steps[0].conclusion = "failure";
-  await assert.rejects(resume413(env, api), assert.AssertionError);
+    await assert.rejects(resume413({ ...env, ...patch }, api), assert.AssertionError);
+  await assert.rejects(
+    resume413(env, { get: async () => ({ run_attempt: 2 }) }),
+    assert.AssertionError,
+  );
 });

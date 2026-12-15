@@ -7,7 +7,15 @@ import { join } from "node:path";
 import { currentAgentReceipt, recordedAgentReceipt } from "./agent-authorization.mjs";
 import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mjs";
 import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconciliation.mjs";
-import { resume413, assertUnclaimed } from "./resume-413.mjs";
+import {
+  resume413,
+  checkPrior,
+  checkFailure,
+  reserveRepair,
+  checkBeforeUpload,
+  verifyGithub,
+  verifyPublished,
+} from "./resume-413.mjs";
 import { claimRelease } from "./ownership.mjs";
 import { deliverGithubAsset } from "./github-delivery.mjs";
 import { deliverNpmArchive } from "./npm-delivery.mjs";
@@ -135,13 +143,6 @@ try {
   } else {
     gh("run", "download", String(runId), "--repo", repo, "--name", art.name, "--dir", dir);
   }
-  // Only derive this after verifying the complete archive against the pinned GitHub digest.
-  if (resume)
-    receipt.digest =
-      "sha256:" +
-      createHash("sha256")
-        .update(readFileSync(join(dir, "manifest.json")))
-        .digest("hex");
   const plan = verifyApprovedBundle(dir, receipt, source, reviewers);
   if (agentBundle) {
     assert.equal(plan.mode, "stable");
@@ -174,34 +175,16 @@ try {
   function checkRecovery() {
     requireRecovery(ledger.read(), id, binding, () => api("compare/" + source + "..." + tip));
   }
-  const firstClaim = resume && phase === "claim";
-  if (tip !== source && !firstClaim) checkRecovery();
-  if (firstClaim || (phase === "claim" && tip === source && !recovery)) {
+  if (tip !== source) checkRecovery();
+  if (phase === "claim" && tip === source && !recovery && !resume) {
     const reserve = () => {
-      assert.equal(
-        currentTip(),
-        firstClaim ? tip : source,
-        "Fresh admission requires current main",
-      );
-      if (firstClaim) {
-        assertUnclaimed(
-          ledger.read(),
-          api("git/matching-refs/tags/release-ownership/" + plan.version),
-        );
-        assert.deepEqual(
-          api("git/matching-refs/tags/v" + plan.version).filter(
-            (r) => r.ref === "refs/tags/v" + plan.version,
-          ),
-          [],
-        );
-      }
+      assert.equal(currentTip(), source, "Fresh admission requires current main");
       if (destination !== "all") {
         const state = requireOwner(ledger.read(), id);
         assert.deepEqual(state.approval, binding);
         return;
       }
       ledger.change((previous) => {
-        if (firstClaim) assert.equal(previous, null);
         const state = begin(previous, id);
         if (state === previous) assert.deepEqual(state.approval, binding);
         else state.approval = binding;
@@ -224,7 +207,33 @@ try {
     const execution = process.env.GITHUB_RUN_ID + "/" + process.env.GITHUB_RUN_ATTEMPT;
     assert.match(execution, /^[1-9]\d*\/[1-9]\d*$/);
     const change = (fn) => ledger.change((state) => fn(requireOwner(state, id)), source);
-    if (phase === "claim") {
+    if (resume && ["claim", "github", "github-pointer", "oss-reserve"].includes(phase)) {
+      checkPrior(ledger.read());
+      verifyGithub(plan, api);
+      if (phase === "oss-reserve") {
+        const job = api("actions/jobs/152655202287");
+        assert.equal(job.run_id, 49575575928);
+        assert.equal(job.run_attempt, 1);
+        assert.equal(job.conclusion, "failure");
+        // Never print job logs, signed URLs or redirect headers.
+        let log;
+        try {
+          log = execFileSync("gh", ["api", "repos/" + repo + "/actions/jobs/152655202287/logs"], {
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+        } catch {
+          throw Error("Cannot verify original pre-upload failure");
+        }
+        checkFailure(log);
+        await checkBeforeUpload();
+        currentTip();
+        change((state) => {
+          reserveRepair(state, execution, tip);
+          return state;
+        });
+      }
+    } else if (phase === "claim") {
       // Recovery already verified the existing ownership tag; no create or push.
     } else if (phase === "github-pointer") {
       // Retired: the GitHub rolling prerelease cannot coexist with immutable
@@ -235,7 +244,6 @@ try {
       change((state) => {
         reserveOss(state, id, execution);
         state.oss.workflowSha = tip;
-        if (resume) state.oss.resumedFrom = receipt.runId;
         state.oss.approval = approvalBinding(Number(process.env.RECEIPT_PR), receipt);
         return state;
       });
@@ -300,8 +308,24 @@ try {
       });
     } else if (phase === "oss-once" || phase === "oss-confirm") {
       requireOssExecution(ledger.read(), id, execution);
-      if (phase === "oss-once") await deliverLegacyOss(dir, plan);
-      else change((state) => ({ ...state, oss: { ...state.oss, complete: true } }));
+      if (phase === "oss-once") {
+        if (resume) {
+          verifyGithub(plan, api);
+          await checkBeforeUpload();
+          currentTip();
+          requireOssExecution(ledger.read(), id, execution);
+        }
+        await deliverLegacyOss(dir, plan);
+      } else {
+        if (resume) {
+          await verifyPublished(plan);
+          currentTip();
+        }
+        change((state) => {
+          requireOssExecution(state, id, execution);
+          return { ...state, oss: { ...state.oss, complete: true } };
+        });
+      }
     } else if (phase.startsWith("npm-")) {
       assert.ok(requireOwner(ledger.read(), id).oss?.complete);
       await promoteNpm(

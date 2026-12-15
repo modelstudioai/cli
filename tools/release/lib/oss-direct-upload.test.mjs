@@ -218,13 +218,15 @@ describe("OSS upload via FC", () => {
             uploads: [
               {
                 key: "release/test/asset.bin",
-                putUrl: "https://oss.example/asset.bin",
+                putUrl: "https://bailian-wiki.oss-cn-hangzhou.aliyuncs.com/release/test/asset.bin",
                 contentType: "application/octet-stream",
               },
             ],
           });
         }
-        if (url.startsWith("https://oss.example/asset.bin")) {
+        if (
+          url.startsWith("https://bailian-wiki.oss-cn-hangzhou.aliyuncs.com/release/test/asset.bin")
+        ) {
           return new Response("boom", { status: 500 });
         }
         throw new Error(`Unexpected request: ${url}`);

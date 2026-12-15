@@ -59,6 +59,7 @@ for (const mode of ["stable", "channel"]) {
           return Response.json({ value: "proof-" + ++oidc });
         }
         if (req.method === "PUT") {
+          assert.equal(req.redirect, "error");
           const slot = expected.get(url);
           assert.deepEqual(req.headers, { "Content-Type": slot.contentType });
           assert.equal(req.body.toString(), slot.bytes);
@@ -97,7 +98,7 @@ for (const mode of ["stable", "channel"]) {
                       : "application/octet-stream";
               assert.deepEqual(f, { name: f.name, tag: expectedTag, prefix, contentType });
               const key = [prefix, expectedTag, f.name].filter(Boolean).join("/");
-              const putUrl = "https://oss.invalid/" + key;
+              const putUrl = "https://bailian-wiki.oss-cn-hangzhou.aliyuncs.com/" + key;
               expected.set(putUrl, {
                 key,
                 contentType,
@@ -128,7 +129,9 @@ for (const mode of ["stable", "channel"]) {
         for (const f of data.files)
           assert.deepEqual(f, {
             key: f.key,
-            size: Buffer.byteLength(expected.get("https://oss.invalid/" + f.key).bytes),
+            size: Buffer.byteLength(
+              expected.get("https://bailian-wiki.oss-cn-hangzhou.aliyuncs.com/" + f.key).bytes,
+            ),
           });
         if (
           scenario === "lost finalize" ||
@@ -334,10 +337,39 @@ test("live delivery forwards only the ledger environment key and canonicalizes t
     caller.deliver.with.artifact_digest,
     "sha256:${{ needs.prepare.outputs.artifact_digest }}",
   );
-  assert.match(caller.prepare.if, /inputs.mode != 'resume-live-413'/);
+  assert.match(caller.prepare.if, /inputs.mode != 'repair-oss-413'/);
   assert.match(caller.deliver.if, /needs.prepare.result == 'skipped'/);
   assert.equal(
     callee.jobs.claim.steps.find((s) => s.uses?.includes("actions/checkout")).with["fetch-depth"],
     2,
   );
+});
+
+test("strict FC tickets map by exact object, upgrade transport and keep signed headers", async () => {
+  const { normalizeTickets } = await import("../lib/oss-direct-upload.mjs");
+  const jobs = ["CHANGELOG.md", "CHANGELOG.zh.md"].map((name) => ({ job: { name, tag: "" } }));
+  const tickets = jobs.map(({ job }) => ({
+    key: "static/" + job.name,
+    putUrl: "http://bailian-wiki.oss-cn-hangzhou.aliyuncs.com/static/" + job.name + "?fixture=1",
+    contentType: "text/markdown;charset=UTF-8",
+  }));
+  const ordered = normalizeTickets("static", jobs, [...tickets].reverse());
+  assert.deepEqual(
+    ordered,
+    tickets.map((t) => ({ ...t, putUrl: t.putUrl.replace("http:", "https:") })),
+  );
+  const first = tickets[0];
+  for (const change of [
+    { key: "other/CHANGELOG.md" },
+    { contentType: "text/html" },
+    { putUrl: "not a url" },
+    { putUrl: first.putUrl.replace("bailian-wiki", "other") },
+    { putUrl: tickets[1].putUrl },
+    tickets[1],
+  ]) {
+    assert.throws(
+      () => normalizeTickets("static", jobs, [{ ...first, ...change }, tickets[1]]),
+      (e) => e.message.includes("release-prepare") && !e.message.includes("fixture=1"),
+    );
+  }
 });
