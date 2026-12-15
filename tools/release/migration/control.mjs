@@ -7,15 +7,7 @@ import { join } from "node:path";
 import { currentAgentReceipt, recordedAgentReceipt } from "./agent-authorization.mjs";
 import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mjs";
 import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconciliation.mjs";
-import {
-  resume413,
-  checkPrior,
-  checkJob,
-  reserveRepair,
-  checkBeforeUpload,
-  verifyGithub,
-  verifyPublished,
-} from "./resume-413.mjs";
+import { resume413, checkNpmState, verifyGithub, verifyPublished } from "./resume-413.mjs";
 import { claimRelease } from "./ownership.mjs";
 import { deliverGithubAsset } from "./github-delivery.mjs";
 import { deliverNpmArchive } from "./npm-delivery.mjs";
@@ -90,6 +82,7 @@ if (automatic) {
   };
   assert.match(receipt.digest, /^sha256:[0-9a-f]{64}$/);
 } else if (resume) {
+  checkNpmState(ledger.read(), phase);
   receipt = await resume413(process.env);
 } else if (recovery) {
   assert.ok(
@@ -148,7 +141,8 @@ try {
     assert.equal(plan.mode, "stable");
     assert.equal(plan.version, receipt.version);
   }
-  const destination = phase === "claim" ? process.env.RELEASE_DESTINATION : phase;
+  const destination =
+    phase === "claim" ? (resume ? "all" : process.env.RELEASE_DESTINATION) : phase;
   if (["claim", "github", "npm"].includes(phase))
     validateSelection(destination, phase === "claim" ? process.env.ITEM : selector, plan.version);
   else assert.equal(selector, "all");
@@ -207,19 +201,11 @@ try {
     const execution = process.env.GITHUB_RUN_ID + "/" + process.env.GITHUB_RUN_ATTEMPT;
     assert.match(execution, /^[1-9]\d*\/[1-9]\d*$/);
     const change = (fn) => ledger.change((state) => fn(requireOwner(state, id)), source);
-    if (resume && ["claim", "github", "github-pointer", "oss-reserve"].includes(phase)) {
-      checkPrior(ledger.read());
+    if (resume && phase === "claim") {
       verifyGithub(plan, api);
-      if (phase === "oss-reserve") {
-        const job = api("actions/jobs/152655202287");
-        checkJob(job);
-        await checkBeforeUpload();
-        currentTip();
-        change((state) => {
-          reserveRepair(state, execution, tip);
-          return state;
-        });
-      }
+      await verifyPublished(plan);
+      currentTip();
+      checkNpmState(ledger.read(), phase);
     } else if (phase === "claim") {
       // Recovery already verified the existing ownership tag; no create or push.
     } else if (phase === "github-pointer") {
@@ -296,18 +282,8 @@ try {
     } else if (phase === "oss-once" || phase === "oss-confirm") {
       requireOssExecution(ledger.read(), id, execution);
       if (phase === "oss-once") {
-        if (resume) {
-          verifyGithub(plan, api);
-          await checkBeforeUpload();
-          currentTip();
-          requireOssExecution(ledger.read(), id, execution);
-        }
         await deliverLegacyOss(dir, plan);
       } else {
-        if (resume) {
-          await verifyPublished(plan);
-          currentTip();
-        }
         change((state) => {
           requireOssExecution(state, id, execution);
           return { ...state, oss: { ...state.oss, complete: true } };

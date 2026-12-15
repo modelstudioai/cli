@@ -8,7 +8,6 @@ on:
         description: All package promotions and final ledger confirmation succeeded
         value: ${{ jobs.npm-confirm.outputs.confirmed }}
     inputs:
-      repair_log_sha256: { type: string, required: false }
       approval_source: { type: string, required: true }
       receipt_pr: { type: string, required: true }
       destination: { type: string, required: true }
@@ -50,7 +49,6 @@ concurrency:
   cancel-in-progress: false
 env:
   RELEASE_WINDOW: ${{ vars.RELEASE_ENTRY }}
-  REPAIR_LOG_SHA256: ${{ inputs.repair_log_sha256 }}
   APPROVAL_SOURCE: ${{ inputs.approval_source }}
   AGENT_ARTIFACT_ID: ${{ inputs.artifact_id }}
   AGENT_ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
@@ -83,7 +81,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
       - name: Install integrity-pinned npm for OIDC dist-tag preflight
-        if: inputs.destination == 'all' || inputs.destination == 'promote'
+        if: inputs.destination == 'all' || inputs.destination == 'promote' || inputs.destination == 'finish-npm'
         run: bash tools/release/migration/setup-npm.sh
       - &ledger-token
         id: ledger
@@ -183,7 +181,7 @@ jobs:
   npm:
     environment: release-npm-publish
     needs: [claim, oss-confirm]
-    if: always() && needs.claim.result == 'success' && (inputs.destination == 'npm' || (inputs.destination == 'all' && needs.oss-confirm.result == 'success'))
+    if: always() && !cancelled() && needs.claim.result == 'success' && (inputs.destination == 'finish-npm' || inputs.destination == 'npm' || (inputs.destination == 'all' && needs.oss-confirm.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       {
@@ -204,7 +202,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
   npm-plan:
     needs: [claim, npm]
-    if: always() && needs.claim.result == 'success' && (inputs.destination == 'promote' || (inputs.destination == 'all' && needs.npm.result == 'success'))
+    if: always() && !cancelled() && needs.claim.result == 'success' && (inputs.destination == 'promote' || ((inputs.destination == 'finish-npm' || inputs.destination == 'all') && needs.npm.result == 'success'))
     environment: release-automation
     runs-on: ubuntu-latest
     permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
@@ -220,7 +218,7 @@ jobs:
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   npm-write:
     needs: [npm-plan]
-    if: success()
+    if: always() && !cancelled() && needs.npm-plan.result == 'success'
     runs-on: ubuntu-latest
     environment: release-npm-publish
     permissions:
@@ -245,7 +243,7 @@ jobs:
     outputs:
       confirmed: ${{ steps.confirm.outputs.confirmed }}
     needs: [npm-write]
-    if: success()
+    if: always() && !cancelled() && needs.npm-write.result == 'success'
     environment: release-automation
     runs-on: ubuntu-latest
     permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }

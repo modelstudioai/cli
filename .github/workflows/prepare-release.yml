@@ -1,18 +1,12 @@
 name: Prepare release bundle
 run-name: >-
-  ${{ inputs.mode == 'repair-oss-413' && 'Repair OSS and finish npm for approved #413' || github.event.action == 'agent-release-live' && format('Agent release live PR #{0} at {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) || 'Prepare release bundle' }}
+  ${{ inputs.mode == 'finish-npm-413' && 'Finish npm for approved #413' || github.event.action == 'agent-release-live' && format('Agent release live PR #{0} at {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) || 'Prepare release bundle' }}
 on:
   repository_dispatch:
     types: [agent-release-live]
   workflow_dispatch:
     inputs:
-      mode: { type: choice, required: true, options: [stable, channel, repair-oss-413] }
-      repair_log_sha256:
-        {
-          type: string,
-          required: false,
-          description: "Only for repair-oss-413. Verify the original log using check-413-log.mjs",
-        }
+      mode: { type: choice, required: true, options: [stable, channel, finish-npm-413] }
       channel: { type: string, required: false, description: "npm dist-tag for channel mode" }
 permissions: { contents: read }
 jobs:
@@ -41,7 +35,7 @@ jobs:
       artifact_id: ${{ steps.bundle.outputs.artifact-id }}
       artifact_digest: ${{ steps.bundle.outputs.artifact-digest }}
       manifest_digest: ${{ steps.manifest.outputs.digest }}
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.mode != 'repair-oss-413') || needs.admission.result == 'success') }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.mode != 'finish-npm-413') || needs.admission.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -116,7 +110,7 @@ jobs:
     if: >-
       always() && !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'modelstudioai/cli' &&
       ((github.event_name == 'repository_dispatch' && needs.admission.result == 'success' && needs.prepare.result == 'success') ||
-      (github.event_name == 'workflow_dispatch' && inputs.mode == 'repair-oss-413' && inputs.channel == '' &&
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'finish-npm-413' && inputs.channel == '' &&
       github.run_attempt == 1 && vars.AGENT_RELEASE_LIVE_ENABLED == 'true' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
       needs.admission.result == 'skipped' && needs.prepare.result == 'skipped'))
     permissions:
@@ -132,10 +126,9 @@ jobs:
     secrets:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
     with:
-      repair_log_sha256: ${{ inputs.repair_log_sha256 }}
       approval_source: ${{ github.event_name == 'workflow_dispatch' && 'agent' || 'automatic' }}
       receipt_pr: ${{ github.event_name == 'workflow_dispatch' && '413' || github.event.client_payload.release_pr }}
-      destination: all
+      destination: ${{ github.event_name == 'workflow_dispatch' && 'finish-npm' || 'all' }}
       item: all
       manifest_digest: ${{ needs.prepare.outputs.manifest_digest }}
       artifact_id: ${{ needs.prepare.outputs.artifact_id }}
