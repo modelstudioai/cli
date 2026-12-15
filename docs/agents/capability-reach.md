@@ -57,8 +57,10 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 - [ ] 「不要每次任务都推」= 同 `id` 已展示或记忆已记则静默；**不等于**首次成功可以不铺（§3.2 defer 除外）
 - [ ] 业务 skill 在收尾（Summarize / Before ending）有 reach 检查点，不只写在文首
 - [ ] T3：只认**本会话确认的 `from→to`**（如刚跑完的 `bl update`）；会话外升级本轮不覆盖；只写该区间新增或用途变化，无增量则静默
-- [ ] 清单 `entry` 须为最小可执行模板（含必填 flag）；高风险创建可用 `--dry-run` 预览入口
-- [ ] 主动展示 ≤5；用户显式要完整清单时 Read `capability-list.md` **逐条铺满全部 `id`**（行数对齐；可按能力域分组，禁止省略/摘要截断；单条消息放不下则续写并标 `shown x/<total>`）
+- [ ] 收尾检查顺序：**先 T3 后 T2**；纯 `bl update`（无清单 `id`）也必须能走 T3，不得把 T3 挂在「业务成功且能 map id」下面
+- [ ] 清单 `entry` 须为最小可执行模板（含必填 flag）或显式 `--help`；高风险创建可用 `--dry-run` 预览入口；禁止裸 `…`
+- [ ] 主动展示 ≤5；用户显式要完整清单时 Read `capability-list.md` **逐条铺满全部 `id`**（行数对齐；**只能**按能力域分组，标题必须用文件内固定展示名；禁止自创/合并分类；单条消息放不下则续写并标 `shown x/<total>`）
+- [ ] 改能力域归属或新增域时：同步 `capability-list.md` 的 Full-pull section titles 映射表
 - [ ] 推荐 ≠ 授权：不得因此自动执行、烧额度或加 `--yes`
 - [ ] Reach 是事后触达，不是 pre-flight：业务 skill CRITICAL 不得把 Capability reach 写进「执行前必须」
 - [ ] 读不到清单 / 契约 → 静默跳过，不阻塞安装 / 升级 / 主路径
@@ -99,7 +101,9 @@ pnpm run sync:skill-assets
 - 领域 skill 收尾句只写「铺 T2/T3 并 persist」，漏写 §3.2（与 protocol Summarize 打架）
 - 把 `--dry-run` / `--help` / 仅发现类 exit 0 当成 T2 首用成功
 - 会话外升级仍触发 T3，或无 `from→to` 时拿累计 changelog 当增量
-- 清单 `entry` 缺必填 flag（如 speech 缺 `--voice`、router 缺 `--route-version` / `--candidates`）
+- 清单 `entry` 缺必填 flag 或仍写 `…`（如 speech 缺 `--voice`、cmodel 缺 `--weight-type`、opd/rl 省略号）
+- 收尾把 T3 塞进「能 map 到清单 id」分支，导致纯 `bl update` 漏升级推荐
 - 用户要完整清单时只吐部分分类/几行就停，或自称 N 项却铺不满 N 行（应全量对齐并允许分条续写）
+- 完整清单自创章节名或合并能力域（如把 managed-agent + sandbox 合成「Agent 基础设施」）——应只用固定展示名、一域一节
 - 只写「查记忆」却不要求触达后落盘，或记忆写失败就挡住主任务
 - 只改 `skills/*/SKILL.md` 不跑 `sync:skill-assets`

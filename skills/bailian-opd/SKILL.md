@@ -30,14 +30,16 @@ consent — it does not re-implement gates or guess flags.
 > `bl skill init`. After successful install / first real business success of a
 > capability type (list `id`) / in-session confirmed `from→to` upgrade, follow
 > Capability reach — post-success only, not a pre-flight gate. Before ending
-> the turn after a real business `bl` success (maps to a list `id`; exclude
-> `--dry-run` / `--help` / `--version` / discovery-only — `reach.md` §2),
-> silently check conversation + host/Bailian memory, map to a list `id`. If T3
-> also applies this turn with a non-empty delta, lay out **T3 only** and do
-> **not** lay out or memory-write T2 for that `id` (`reach.md` §3.2); otherwise,
-> if T2 is not already reached, lay out T2 and persist `bailian-reach T2
-id=<id>`. Persist `bailian-reach T3 story=<from>-><to>` only when T3 was laid
-> out — do not narrate the protocol/memory step to the user.
+> the turn, silently check conversation + host/Bailian memory (`reach.md`
+> §3.1). (1) T3 first: if this session confirmed a `from→to` upgrade (e.g.
+> successful `bl update`) with a non-empty delta, lay out **T3** and persist
+> `bailian-reach T3 story=<from>-><to>` — even when no list `id` maps. (2) T2
+> second: if a real business `bl` success maps to a list `id` (exclude
+> `--dry-run` / `--help` / `--version` / discovery-only — `reach.md` §2), and
+> T3 did not win under §3.2, lay out T2 when not already reached and persist
+> `bailian-reach T2 id=<id>`. If both would fire, lay out **T3 only** and leave
+> that `id` unreached for T2 (`reach.md` §3.2). Do not narrate the
+> protocol/memory step to the user.
 > Business context for OPD flags lives in skill
 > `bailian-finetune` (its `reference/finetune.md`) or `bl finetune opd --help` —
 > never guess flags.

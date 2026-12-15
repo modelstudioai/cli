@@ -15,9 +15,10 @@ Scope: **host-agent sessions only.** This file is the executable reach contract 
 
 - **T1** = after a successful first-time install path in this session (npm, binary, or host-driven). Content and timing for the fixed install tip follow the existing install docs — see §3 T1. Do not invent a second T1 ladder.
 - **T2** = first **real business success** of a **capability type** in this host session (host-run counts). A capability type is exactly one row `id` in [`capability-list.md`](capability-list.md) (e.g. `image-generate`, not “all image commands”). Exit code 0 alone is not enough: do **not** count `--dry-run` / request preview, `--help` / `--version`, `--list-*` / other discovery-only flags, or commands that do not map to a list `id`.
-- **T3** = this session observed a successful upgrade with a **confirmed `from→to`** version change (e.g. host-run `bl update` that printed `A → B`). Out-of-session upgrades (user upgraded elsewhere; this session only sees the current version) are **out of scope this round** — do not invent a from version or replay the cumulative changelog. Empty incremental story → stay silent.
+- **T3** = this session observed a successful upgrade with a **confirmed `from→to`** version change (e.g. host-run `bl update` that printed `A → B`). Out-of-session upgrades (user upgraded elsewhere; this session only sees the current version) are **out of scope this round** — do not invent a from version or replay the cumulative changelog. Empty incremental story → stay silent. `bl update` has **no** capability-list `id`; T3 must still run on a bare successful upgrade turn.
 - **First success of an `id` is the exception and must lay out** (when not already deduped). “Do not push next step after every task by default” means: do **not** re-lay the same `id` after it was already shown in this conversation — it does **not** mean “prefer silence on first success.”
 - Reach is **post-success**, never a pre-flight gate: do not block or delay the user's main `bl` path to lay out T1/T2/T3.
+- **End-of-turn check order (hard):** (1) **T3 first** — if this session confirmed `from→to`, evaluate T3 (even when no list `id` maps). (2) **T2 second** — only when a real business success maps to a list `id`. Never gate T3 behind a mappable business `id`.
 - When a trigger fires **and** dedup does not apply → **you must lay out** (see §5), except when §3.2 defers T2 because T3 wins the same turn. Silence is allowed only for the reasons in §5 / §3.2.
 
 ## 3. What to lay out (hard)
@@ -68,7 +69,9 @@ When **both** T2 and T3 would lay out in the **same turn** (upgrade/delta succee
 ### Caps and pull
 
 - Proactive lay-out ≤ **5** items (hard).
-- **Full pull (hard):** when the user explicitly asks for the full capability picture / complete list, Read [`capability-list.md`](capability-list.md) and lay out **every** list `id` (row count must match the file — currently 47). The ≤5 cap does **not** apply. You may group by 能力域, but **must not** omit, summarize away, or invent a shorter subset. If one message cannot hold the full table, continue in follow-up messages until all rows are shown, and state progress as `shown x/<total>` after each chunk. Never stop after a partial category while claiming a larger total.
+- **Full pull (hard):** when the user explicitly asks for the full capability picture / complete list, Read [`capability-list.md`](capability-list.md) and lay out **every** list `id` (row count must match the file — currently 47). The ≤5 cap does **not** apply.
+  - **Grouping (hard):** group **only** by each row’s 能力域. Section order and headings **must** follow [`capability-list.md` → Full-pull section titles](capability-list.md#full-pull-section-titles-hard) (固定展示名). One section per 能力域 — even if that domain has a single `id`. **Do not** invent titles, merge domains (e.g. putting `managed-agent` + `sandbox` under「Agent 基础设施」), or add product-style categories outside that map.
+  - **Completeness (hard):** do **not** omit, summarize away, or invent a shorter subset. If one message cannot hold the full table, continue in follow-up messages until all rows are shown, and state progress as `shown x/<total>` after each chunk. Never stop after a partial section while claiming a larger total.
 
 ## 4. Content discipline (hard)
 
