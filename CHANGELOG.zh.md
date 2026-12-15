@@ -6,12 +6,23 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
-## [2.23.0] - 2026-12-14
+## [2.23.0] - 2026-12-15
 
-### 新增
+> 重做 CLI 更新机制（含不兼容变更），并新增 qwen-audio-tts 全参微调与 TTS 数据集校验。
 
-- `bl finetune audio create` 支持 `qwen-audio-3.0-tts-flash` 全参数 sft 训练。数据集支持 `oss://bucket/key` 挂载路径或文件 ID，`--validations` 对应可选的 `evaluation_datasets` 字段，`--lm-epoch`（5–15）是唯一暴露的超参数。`--dry-run` 会按 TTS 计费公式（`(lm_epoch + 50) × 25 × 音频总秒数`，0.1 元/千 token）估算训练 token 量。
-- `bl dataset validate` 新增 `tts` 与 `tts-eval` 校验。它们检查 `wav_fn` 是否引用 `.wav` 文件、从 WAV 头估算每条音频时长、对短于 1 秒的片段给出提示，并在单个说话人超过 30 分钟训练上限时阻断上传。
+### CLI 更新
+
+- [变更] **`--to` 版本固定（不兼容变更）**：npm 和独立二进制安装原先只指定当次安装版本，现在会持续固定并跳过自动更新。要恢复自动更新，运行不带 `--to` 的 `bl update`。
+- [变更] **CI 和脚本中的自动更新（不兼容变更）**：普通命令不再静默升级，仅提示新版本。需要升级时显式运行 `bl update`。
+- [变更] **npm 更新不降级**：未传 `--to` 时，已安装版本新于最新正式版则保持不变（仅限该版本仍在发布）；已撤回的版本会被替换为最新正式版。
+- [变更] **更新结果校验**：即使 `bl update` 成功退出，也可能已回滚。检查 JSON 的 `status`：`restored` 时读 `version` 确认恢复的旧版，`unchanged` 表示未更新，原因见 `reason`。
+- [变更] **npm 安装源**：`bl update` 现在按你配置的 npm registry 安装，不再强制官方源；版本检查仍读官方源。
+- [修复] **npm 更新失败恢复**：修复更新失败后安装可能损坏的问题。更新前保存已安装文件，失败时尝试恢复；恢复失败时按提示手动恢复或重装。
+
+### 语音微调
+
+- [新增] **qwen-audio-tts 全参微调**：`bl finetune audio create` 支持 `qwen-audio-3.0-tts-flash`（邀测）sft 全参训练。`--lm-epoch`（5–15）是唯一超参；OSS 挂载仅限 cn-wulanchabu；`--dry-run` 预估费用。
+- [新增] **TTS 数据集校验**：`bl dataset validate` 新增 `--schema tts-eval`（≤100 条）。`tts` schema 支持 user_data/ 布局与说话人一致性检查，并按 WAV 头估算时长：单说话人不足 30 分钟对 qwen-audio-tts 报错。
 
 ## [2.22.0] - 2026-12-11
 
