@@ -116,6 +116,7 @@ function adaptCommandPack(
       {
         description: command.description,
         auth: command.auth,
+        requiresApiKey: command.requiresApiKey,
         risk: command.risk,
         usageArgs: command.usageArgs,
         exampleArgs: command.exampleArgs,
@@ -132,6 +133,7 @@ function adaptCommandPack(
             settings: ctx.settings,
             flags: ctx.flags,
             client: ctx.client,
+            localize: ctx.localize,
             output: {
               result(data: unknown, options?: { text?: string }) {
                 if (hasResult) {

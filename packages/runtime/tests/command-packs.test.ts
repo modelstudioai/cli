@@ -155,6 +155,7 @@ test("loads an API 1 Command Pack and preserves its command contract", async () 
     "agent ping",
   ]);
   expect(commands["agent credential"]?.auth).toBe("apiKey");
+  expect(commands["agent credential"]?.requiresApiKey?.({ optionalKey: true })).toBe("optional");
   expect(commands["agent ping"]?.auth).toBe("none");
   expect(commands["agent ping"]?.description).toEqual({
     "en-US": "Ping the Command Pack fixture",

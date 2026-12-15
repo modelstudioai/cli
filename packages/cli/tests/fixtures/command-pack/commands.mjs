@@ -42,6 +42,10 @@ const dangerous = {
 const credential = {
   description: "Read an API key through the Command Pack host adapter",
   auth: "apiKey",
+  requiresApiKey: (flags) => (flags.optionalKey ? "optional" : true),
+  flags: {
+    optionalKey: { type: "switch", description: "Make the host API key optional for testing" },
+  },
   async run(ctx) {
     const apiKey = ctx.credentials.apiKey();
     ctx.output.line(`credential-source:${apiKey.source} credential-base-url:${apiKey.baseUrl}`);

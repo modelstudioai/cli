@@ -1,7 +1,7 @@
 import type { ApiKeyCredential } from "../auth/types.ts";
 import type { Client } from "../client/client.ts";
 import type { Identity, Settings } from "../config/schema.ts";
-import type { Command, FlagsDef, ParsedFlags } from "./command.ts";
+import type { Command, FlagsDef, LocalizedText, ParsedFlags } from "./command.ts";
 
 /** Current Command Pack protocol version understood by this release. */
 export const COMMAND_PACK_API_VERSION = 1 as const;
@@ -53,6 +53,7 @@ export interface CommandPackContext<F extends FlagsDef = FlagsDef> {
   client: Client;
   output: CommandPackOutput;
   errors: CommandPackErrors;
+  localize?: (text: LocalizedText) => string;
 }
 
 /** Privileged context available only when product policy grants raw API-key access. */
