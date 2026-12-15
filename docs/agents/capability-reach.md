@@ -48,15 +48,17 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 
 - [ ] T1：只指向现有安装 tip / `quickStartTasks`，契约内不重写五条内容
 - [ ] T2：capability type = 清单行 `id`；相邻**其他** `id` **只从** `related-domains.md` 该域 prefer 池（或同域 fallback）挑选，禁止全表凑数；2–3 为上限非配额；同 `id` 子命令不算触达层下一步
-- [ ] T2/T3 硬去重认**本会话可见**的 reach 块；软去重：铺前查宿主/百炼记忆，触达后写 `bailian-reach T2 id=…` / `T3 story=…`（不单靠模糊「记得推过」）
+- [ ] T2「成功」= **真实业务成功**且能映射到清单 `id`；排除 `--dry-run` / 预览、`--help` / `--version`、`--list-*` 等仅发现类（exit 0 不够）
+- [ ] T2/T3 硬去重认**本会话可见**的 reach 块；软去重：铺前查宿主/百炼记忆，触达后写 `bailian-reach T2 id=…` / `T3 story=<from>-><to>`（不单靠模糊「记得推过」）
 - [ ] 记忆缺失/失败不阻塞主路径，也不因此跳过本应铺的首次触达（仅会话+记忆都无命中才必须铺）
 - [ ] 不得为了触达记账去开通/推销百炼记忆或向用户索要同意
 - [ ] 触发且未去重 ⇒ **必须铺**；Discretion 只管措辞/选哪几条相邻，不管「出不出块」
 - [ ] **同轮 T2+T3**：只铺 T3；该 `id` 的 T2 视为未触达（不铺 T2、不写 `bailian-reach T2`）；下次再用同一 `id` 再走 T2。T3 空增量时不 defer T2
 - [ ] 「不要每次任务都推」= 同 `id` 已展示或记忆已记则静默；**不等于**首次成功可以不铺（§3.2 defer 除外）
 - [ ] 业务 skill 在收尾（Summarize / Before ending）有 reach 检查点，不只写在文首
-- [ ] T3：只写新增或用途变化；无增量则静默
-- [ ] 主动展示 ≤5；用户显式要完整清单时 Read `capability-list.md` 全量
+- [ ] T3：只认**本会话确认的 `from→to`**（如刚跑完的 `bl update`）；会话外升级本轮不覆盖；只写该区间新增或用途变化，无增量则静默
+- [ ] 清单 `entry` 须为最小可执行模板（含必填 flag）；高风险创建可用 `--dry-run` 预览入口
+- [ ] 主动展示 ≤5；用户显式要完整清单时 Read `capability-list.md` **逐条铺满全部 `id`**（行数对齐；可按能力域分组，禁止省略/摘要截断；单条消息放不下则续写并标 `shown x/<total>`）
 - [ ] 推荐 ≠ 授权：不得因此自动执行、烧额度或加 `--yes`
 - [ ] Reach 是事后触达，不是 pre-flight：业务 skill CRITICAL 不得把 Capability reach 写进「执行前必须」
 - [ ] 读不到清单 / 契约 → 静默跳过，不阻塞安装 / 升级 / 主路径
@@ -95,5 +97,9 @@ pnpm run sync:skill-assets
 - 把「按协议检查/准备能力推荐」说给用户听，或在工具调用之间先报一句再铺推荐（应全程静默，只输出总结+推荐块）
 - 同轮 T2+T3 两块都铺，或 defer T2 时仍写入 `bailian-reach T2`（应只铺 T3且 T2 保持未触达）
 - 领域 skill 收尾句只写「铺 T2/T3 并 persist」，漏写 §3.2（与 protocol Summarize 打架）
+- 把 `--dry-run` / `--help` / 仅发现类 exit 0 当成 T2 首用成功
+- 会话外升级仍触发 T3，或无 `from→to` 时拿累计 changelog 当增量
+- 清单 `entry` 缺必填 flag（如 speech 缺 `--voice`、router 缺 `--route-version` / `--candidates`）
+- 用户要完整清单时只吐部分分类/几行就停，或自称 N 项却铺不满 N 行（应全量对齐并允许分条续写）
 - 只写「查记忆」却不要求触达后落盘，或记忆写失败就挡住主任务
 - 只改 `skills/*/SKILL.md` 不跑 `sync:skill-assets`
