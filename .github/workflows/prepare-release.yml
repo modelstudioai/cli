@@ -11,7 +11,7 @@ on:
 permissions: { contents: read }
 jobs:
   admission:
-    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'modelstudioai/cli' && github.event.sender.login == 'github-actions[bot]' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true' && vars.RELEASE_ENTRY == 'prepared'
+    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'modelstudioai/cli' && github.event.sender.login == 'github-actions[bot]' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true' && (vars.RELEASE_ENTRY == 'prepared' || (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true'))
     runs-on: ubuntu-latest
     permissions: { contents: read, pull-requests: read, issues: read, checks: read, actions: read }
     steps:
@@ -23,7 +23,7 @@ jobs:
           RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
           RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
           RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
-          RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+          RELEASE_ENTRY: ${{ (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true') && 'prepared' || vars.RELEASE_ENTRY }}
           AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
           FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
         run: |

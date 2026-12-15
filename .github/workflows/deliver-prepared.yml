@@ -42,9 +42,10 @@ on:
         }
 permissions: {}
 concurrency:
-  group: ${{ (github.ref == 'refs/heads/main' && vars.RELEASE_ENTRY == 'prepared') && 'release-prepared-writers' || github.run_id }}
+  group: ${{ (github.ref == 'refs/heads/main' && (vars.RELEASE_ENTRY == 'prepared' || (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true') && (github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live' || github.event_name == 'workflow_dispatch' && inputs.approval_source == 'agent'))) && 'release-prepared-writers' || github.run_id }}
   cancel-in-progress: false
 env:
+  RELEASE_WINDOW: ${{ vars.RELEASE_ENTRY }}
   APPROVAL_SOURCE: ${{ inputs.approval_source }}
   AGENT_ARTIFACT_ID: ${{ inputs.artifact_id }}
   AGENT_ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
@@ -53,7 +54,7 @@ env:
   RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
   RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
   RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
-  RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+  RELEASE_ENTRY: ${{ (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true') && (github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live' || github.event_name == 'workflow_dispatch' && inputs.approval_source == 'agent') && 'prepared' || vars.RELEASE_ENTRY }}
   RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
   RECEIPT_PR: ${{ inputs.receipt_pr }}
   ITEM: ${{ inputs.item }}
@@ -258,7 +259,7 @@ jobs:
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
 
   reconcile:
-    if: github.event_name == 'workflow_dispatch' && inputs.destination == 'reconcile-oss' && github.ref == 'refs/heads/main' && vars.RELEASE_ENTRY == 'prepared'
+    if: github.event_name == 'workflow_dispatch' && inputs.destination == 'reconcile-oss' && github.ref == 'refs/heads/main' && (vars.RELEASE_ENTRY == 'prepared' || (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true') && (github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live' || github.event_name == 'workflow_dispatch' && inputs.approval_source == 'agent'))
     environment: release-automation
     runs-on: ubuntu-latest
     permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
@@ -270,7 +271,6 @@ jobs:
       - *ledger-token
       - run: node tools/release/migration/control.mjs oss-reconcile all
         env:
-          RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
           RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
           RECEIPT_PR: ${{ inputs.receipt_pr }}
           RECONCILIATION_PR: ${{ inputs.reconciliation_pr }}
