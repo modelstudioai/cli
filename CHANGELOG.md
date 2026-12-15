@@ -6,12 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
-## [2.23.0] - 2026-12-14
+## [2.23.0] - 2026-12-15
 
-### Added
+> Update mechanism rework: `--to` now pins versions and non-interactive calls no longer upgrade silently; adds Qwen-Audio-TTS full-parameter training.
 
-- `bl finetune audio create` supports `qwen-audio-3.0-tts-flash` full-parameter sft training. Datasets accept `oss://bucket/key` mount paths or file IDs, `--validations` maps to the optional `evaluation_datasets` field, and `--lm-epoch` (5–15) is the only exposed hyper-parameter. `--dry-run` estimates training tokens with the TTS billing formula (`(lm_epoch + 50) × 25 × total audio seconds`, 0.1 yuan per 1000 tokens).
-- `bl dataset validate` adds `tts` and `tts-eval` schemas. They check that `wav_fn` entries reference `.wav` files, estimate per-clip durations from WAV headers, warn on clips shorter than 1 second, and block uploads when a single speaker exceeds the 30-minute training limit.
+### CLI updates
+
+- [Changed] **`--to` version pinning (Breaking change)**: For npm and standalone binaries, `--to` used to set the version for one install; it now persists and skips automatic updates. Run `bl update` without `--to` to resume.
+- [Changed] **Automatic updates in CI and scripts (Breaking change)**: In CI, scripts, agent sessions, and pipes, ordinary commands no longer upgrade silently and only notify. Run `bl update` explicitly to upgrade.
+- [Changed] **Update target and downgrade protection**: Without `--to`, `bl update` installs only published stable releases, keeps a newer npm install that is still published, and replaces an unpublished install with the highest remaining stable.
+- [Changed] **Update result verification**: A successful `bl update` exit can still mean rollback. Check JSON `status`: for `restored`, read `version` for the restored version; `unchanged` means no update, see `reason`.
+- [Changed] **Update failure recovery**: npm updates save the current files first and try to restore them on failure. If restoration fails, follow the error hint to restore locally or reinstall manually.
+
+### Fine-tuning
+
+- [Added] **Qwen-Audio-TTS full-parameter training**: `bl finetune audio create` now supports the invite-only qwen-audio-tts-flash family with sft full-parameter training; `--lm-epoch` (5–15, default 5) is the only hyper-parameter.
+- [Added] **TTS data and cost preview**: Training data accepts a local ZIP, file ID, or `oss://` mount (region locked to cn-wulanchabu); `--validations` accepts OSS-mounted evaluation sets only (≤100 records); `--dry-run` estimates tokens and cost.
+
+### Datasets
+
+- [Added] **`tts-eval` schema**: `bl dataset validate` adds `--schema tts-eval` for qwen-audio-tts evaluation sets (`{"text", "language"}`, ≤100 records, explicit schema only).
+- [Changed] **`tts` ZIP checks**: `--schema tts` accepts the qwen-audio-tts `user_data/` layout, checks speaker consistency, and flags speakers under 30 minutes (error for qwen-audio-tts, warning otherwise) plus clips under 1 second.
 
 ## [2.22.0] - 2026-12-11
 
