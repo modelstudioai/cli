@@ -220,7 +220,12 @@ test("workflow gates npm on acknowledged one-shot OSS and keeps provider identit
     ["npm-confirm", "npm-write"],
   ]) {
     assert.deepEqual(jobs[job].needs, [previous]);
-    assert.equal(jobs[job].if, "success()");
+    assert.equal(
+      jobs[job].if,
+      job.startsWith("npm-")
+        ? "always() && !cancelled() && needs." + previous + ".result == 'success'"
+        : "success()",
+    );
   }
   assert.match(jobs.npm.if, /needs\.oss-confirm\.result == 'success'/);
   assert.equal(jobs["oss-once"].permissions.contents, "read");
@@ -337,7 +342,11 @@ test("live delivery forwards only the ledger environment key and canonicalizes t
     caller.deliver.with.artifact_digest,
     "sha256:${{ needs.prepare.outputs.artifact_digest }}",
   );
-  assert.match(caller.prepare.if, /inputs.mode != 'repair-oss-413'/);
+  assert.match(caller.prepare.if, /inputs.mode != 'finish-npm-413'/);
+  assert.match(caller.deliver.with.destination, /workflow_dispatch.*finish-npm.*all/);
+  assert.doesNotMatch(callee.jobs.github.if, /finish-npm/);
+  assert.match(callee.jobs.npm.if, /finish-npm/);
+  assert.match(callee.jobs["npm-plan"].if, /finish-npm.*needs.npm.result == 'success'/);
   assert.match(caller.deliver.if, /needs.prepare.result == 'skipped'/);
   assert.equal(
     callee.jobs.claim.steps.find((s) => s.uses?.includes("actions/checkout")).with["fetch-depth"],

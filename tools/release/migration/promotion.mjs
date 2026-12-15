@@ -1,3 +1,4 @@
+import { readBack } from "./npm-delivery.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -23,7 +24,8 @@ export async function advance(service, identity, key, expected, observe, apply) 
     } catch (error) {
       cause = error;
     }
-    if ((await observe()) !== expected) throw cause ?? Error("Promotion not confirmed: " + key);
+    if ((await readBack(observe, before)) !== expected)
+      throw cause ?? Error("Promotion not confirmed: " + key);
   }
   await service.confirm(identity, key, expected, grant.id);
 }
@@ -56,10 +58,18 @@ export async function promoteNpm(service, id, plan, dir, planOnly = false) {
     const bytes = readFileSync(join(dir, "npm", file));
     assert.equal(sha(bytes), plan.files["npm/" + file]);
     const integrity = "sha512-" + createHash("sha512").update(bytes).digest("base64");
-    const observe = async () => {
-      const result = await fetch(registry + encodeURIComponent(name), { cache: "no-store" });
+    const metadata = async () => {
+      const result = await fetch(registry + encodeURIComponent(name), {
+        cache: "no-store",
+        signal: AbortSignal.timeout(15000),
+      });
       assert.ok(result.ok);
       const data = await result.json();
+      return data.versions[plan.version] ? data : null;
+    };
+    const observe = async () => {
+      const data = await readBack(metadata, null);
+      assert.ok(data, "Package version missing from registry metadata");
       assert.equal(data.versions[plan.version]?.dist.integrity, integrity);
       const value = data["dist-tags"][plan.distTag] ?? null;
       compareVersion(plan.mode, value, plan.version);

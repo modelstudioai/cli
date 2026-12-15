@@ -2,19 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { matrixAssetNames } from "../lib/binary-build.mjs";
-import {
-  checkPrior,
-  checkFailure,
-  attestLog,
-  checkJob,
-  reserveRepair,
-  resume413,
-  verifyPublished,
-  verifyGithub,
-  checkBeforeUpload,
-} from "./resume-413.mjs";
+import { checkNpmState, resume413, verifyPublished, verifyGithub } from "./resume-413.mjs";
 const source = "b4ed305ab2745019a4693c4675798c1385ae5d3a";
-const priorSha = "7966caa7157a5a74d0297b05218a48b9224569ba";
+const priorSha = "94134e3cf2969d4956f2d23f4973979ca9ae6d4e";
 const approval = {
   pr: 413,
   runId: 49564278259,
@@ -28,50 +18,35 @@ const prior = {
   github: true,
   done: false,
   approval,
-  id: { source, digest: "57bc93e76430990eafd082765a9b969ccc000cede72aa1a0a7de11be0f257e34" },
+  id: {
+    source,
+    version: "2.23.0",
+    mode: "stable",
+    distTag: "latest",
+    digest: "57bc93e76430990eafd082765a9b969ccc000cede72aa1a0a7de11be0f257e34",
+  },
   oss: {
-    execution: "49575575928/1",
-    complete: false,
+    execution: "49586239992/1",
+    complete: true,
     workflowSha: priorSha,
     resumedFrom: 49564278259,
   },
   grants: {},
 };
-test("only the exact pending attempt can be replaced once; retain original execution", () => {
-  checkPrior(prior);
+test("npm continuation requires the completed OSS attempt and never permits another writer", () => {
+  for (const phase of ["claim", "npm", "npm-plan", "npm-write", "npm-confirm"])
+    checkNpmState(prior, phase);
+  for (const phase of ["github", "oss-reserve", "oss-confirm", "oss-once", "oss-reconcile"])
+    assert.throws(() => checkNpmState(prior, phase));
   for (const patch of [
     { done: true },
     { github: false },
+    { id: { ...prior.id, digest: "other" } },
     { approval: { ...approval, runId: 1 } },
-    { oss: { ...prior.oss, complete: true } },
-    { oss: { ...prior.oss, execution: "49575575928/2" } },
-    { grants: { some: {} } },
+    { oss: { ...prior.oss, complete: false } },
+    { oss: { ...prior.oss, execution: "49586239992/2" } },
   ])
-    assert.throws(() => checkPrior({ ...prior, ...patch }));
-  const state = structuredClone(prior);
-  assert.throws(() => reserveRepair(state, "123/2", "c".repeat(40)));
-  reserveRepair(state, "123/1", "c".repeat(40));
-  assert.equal(state.oss.previousExecution, prior.oss.execution);
-  assert.throws(() => reserveRepair(state, "124/1", "c".repeat(40)));
-});
-test("reject absent, ambiguous and partial upload evidence", () => {
-  const log =
-    "OSS static-files sync via FC: 2 file(s)\nError: Ambiguous release-prepare tickets\nat async syncStaticFilesToOss";
-  checkFailure(log);
-  assert.throws(() => attestLog(Buffer.from(log)), /digest mismatch/);
-  for (const bad of [
-    "",
-    log + "\n[oss] ok",
-    log + " reconcile ok",
-    log.replace("static-files", "unknown"),
-  ])
-    assert.throws(() => checkFailure(bad));
-});
-test("no repair if any rolling object changed", async () => {
-  await assert.rejects(
-    checkBeforeUpload(async () => Buffer.from("changed")),
-    /Shared OSS object changed/,
-  );
+    assert.throws(() => checkNpmState({ ...prior, ...patch }, "claim"));
 });
 test("match GitHub and verify all fourteen OSS objects before npm", async () => {
   const digest = createHash("sha256").update("fixture").digest("hex");
@@ -114,16 +89,15 @@ test("reject unexpected repair dispatch or retry of failed producer", async () =
     GITHUB_WORKFLOW_REF: "modelstudioai/cli/.github/workflows/prepare-release.yml@refs/heads/main",
     GITHUB_RUN_ATTEMPT: "1",
     GITHUB_ACTOR_ID: "92624196",
-    REPAIR_LOG_SHA256: "83b48c9576927e5b02b8798766d86ac9cd598aec03977d9d38380209386bdece",
     AGENT_RELEASE_LIVE_ENABLED: "true",
     RELEASE_ENTRY: "prepared",
     RECEIPT_PR: "413",
-    RELEASE_DESTINATION: "all",
+    RELEASE_DESTINATION: "finish-npm",
     ITEM: "all",
   };
   const api = {
     get: async (path) => {
-      if (path === "/actions/runs/49575575928")
+      if (path === "/actions/runs/49586239992")
         return {
           actor: { id: 92624196 },
           run_attempt: 1,
@@ -139,7 +113,7 @@ test("reject unexpected repair dispatch or retry of failed producer", async () =
   await assert.rejects(resume413(env, api), /verify original producer/);
   for (const patch of [
     { GITHUB_ACTOR_ID: "1" },
-    { REPAIR_LOG_SHA256: "wrong" },
+    { RELEASE_DESTINATION: "all" },
     { GITHUB_RUN_ATTEMPT: "2" },
     { GITHUB_WORKFLOW_REF: "other" },
     { RECEIPT_PR: "412" },
@@ -151,27 +125,4 @@ test("reject unexpected repair dispatch or retry of failed producer", async () =
     resume413(env, { get: async () => ({ run_attempt: 2 }) }),
     assert.AssertionError,
   );
-});
-
-test("the exact failed OSS job still needs verification in Actions", () => {
-  const job = {
-    id: 152655202287,
-    run_id: 49575575928,
-    run_attempt: 1,
-    head_sha: priorSha,
-    name: "deliver / oss-once",
-    conclusion: "failure",
-    steps: [
-      { name: "Run node tools/release/migration/control.mjs oss-once all", conclusion: "failure" },
-    ],
-  };
-  checkJob(job);
-  for (const change of [
-    { id: 1 },
-    { run_attempt: 2 },
-    { steps: [] },
-    { head_sha: "other" },
-    { conclusion: "success" },
-  ])
-    assert.throws(() => checkJob({ ...job, ...change }));
 });
