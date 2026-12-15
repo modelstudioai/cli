@@ -513,7 +513,8 @@ function publishCachedPlan(state: PackageUpdateState, currentVersion: string, no
     state.unpublishedReplacement !== currentVersion
       ? planForMissingRelease(state.unpublishedReplacement, state, now)
       : planFor(state.latestVersion, currentVersion, state, now);
-  // Hot cache must use the same trust gate as a fresh resolve.
+  // Hot cache must not silent-install without a confirmed trust bit (legacy
+  // records omit it). Explicit `installTrusted: false` also marks notifies.
   if (plan.action === "install" && state.installTrusted !== true) {
     publishPlan({
       action: "notify",
@@ -523,7 +524,7 @@ function publishCachedPlan(state: PackageUpdateState, currentVersion: string, no
     });
     return;
   }
-  if (plan.action === "notify" && state.installTrusted !== true) {
+  if (plan.action === "notify" && state.installTrusted === false) {
     publishPlan({ ...plan, unconfirmed: true });
     return;
   }
@@ -1149,7 +1150,10 @@ export async function checkForUpdate(
 
   const method = getUpdateInstallMethod({ clientName, npmPackage });
   const registry = resolveNpmRegistry();
-  const methodMatches = (state?.installMethod ?? "npm") === method;
+  // Legacy records omit installMethod. Reuse them for npm/brew/winget, but never
+  // for binary — that was the cross-channel cache bug.
+  const methodMatches =
+    state?.installMethod === undefined ? method !== "binary" : state.installMethod === method;
   const registryMatches =
     method !== "npm" || (state?.npmRegistry ?? DEFAULT_NPM_REGISTRY_BASE) === registry;
   if (
