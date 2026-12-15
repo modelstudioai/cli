@@ -4,6 +4,8 @@
 // Entrypoint factory + identity
 export {
   createCli,
+  forceExitAfterGrace,
+  needsWindowsLibuvExitGrace,
   NODE_DISPATCHER_CLOSE_TIMEOUT_MS,
   NODE_EXIT_FORCE_MS,
   registerInterruptHandler,
