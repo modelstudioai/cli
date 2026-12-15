@@ -13,31 +13,48 @@ description: 准备百炼 CLI 正式发布时，按固定 Git 版本范围直接
 2. 把基线和目标解析为完整提交 SHA，用 `git merge-base --is-ancestor` 验证祖先关系。先用 `git diff --name-status <基线> <目标>` 看完整变更文件，再用 `git log <基线>..<目标>` 了解改动意图。
 3. 自行用 `git diff`、`git show <提交>:<路径>` 和仓库搜索核对命令注册、参数校验、配置优先级、实际执行路径及测试断言。共享逻辑追到真实调用方。历史回放以代码为事实源，排除目标版本已发布的 changelog 和 Release 正文。
 4. 每条记录最短的有效源码范围，包括完整提交 SHA、仓库相对路径和起止行。描述前后差异时引用两端。默认值、限制、输出字段和迁移动作要和实际实现对得上。无法核实的具体说法留在待核实项。
+5. 起草前建立全范围证据清单。按合入变更逐项核对两端的净差异，记录受影响的入口、用户可见结果、迁移、安全依据和来源。逐项标注写入、合并到哪条或省略理由。不要把区间外的 PR、开发期已消失的问题或内部工作写成发布内容。
 
 ## 2. 写中英文更新日志
 
-- 一条只讲一个用户可观察的行为。多个行为拆条，多处实现带来同一结果时合为一条。
+- 先按用户任务归并，优先写主功能、必须迁移的用法、重要修复（含已核实的安全修复）。同一主题的分支合写，每条用短标题和一两句回答用户要做什么。一次更新机制调整通常只需 3–5 条核心变化，整版不设条数上限。
 - 用户收益或现象放前面，用动作起句，例如「现在可以……」。只有影响理解或使用时才补充背后的机制。修复先写用户遇到的现象，再写修复后的行为。
-- 分类小节按 `Added`、`Changed`、`Deprecated`、`Removed`、`Fixed`、`Security` 排布，对应「新增」「变更」「已弃用」「已移除」「修复」「安全」。省略空组。每条的短标题用「能力域 · 对象」，例如「精调 · 任务创建」「对话 · 思考模式」。能力域沿用 CLI 文档或仓库命令参考。
+- 版本标题下按能力分组，同一能力只写一个三级标题，例如 `### CLI 更新` / `### CLI updates`。组内只用一级列表，每条以一个类型标签和能独立读懂的具体变化开头。对照官网更新日志，按实际内容选类型，常见顺序为新增 → 变更 → 修复（Added → Changed → Fixed）。同类集中，列完变更再写修复，不凑类型或空组，不重复能力名前缀。中英文每组的标签和条目顺序一一对应。
+- 标题用简短的具体对象，变化和操作放在正文。每条按「类型标签 + 粗体标题 + 冒号 + 正文」排版。中文用全角冒号，英文用半角冒号加空格。仅在不兼容时把「（不兼容变更）」或「 (Breaking change)」放在粗体标题末尾，冒号在粗体外。交稿时逐条核对。
 - 先把正文说清楚，再在句尾或单独的用法行给命令、flag 或 JSON 字段。示例保留完成操作所需的参数和已核实的限制。
 - 行为变更回答「用不用改」。写清哪些旧用法受影响、应该怎么迁移。仍能保留旧行为时，给出经核实的开关或配置。影响脚本时可直接写「原先依赖该行为的脚本，需改为……」。
 - 补丁版需要版本摘要时，用一句话说明哪些用户值得升级。中英文的条目、类型、顺序和关键限制一一对应。下游转述以仓库的中英文 changelog 为内容源。
-- 有对应帮助文档时，每种语言附一个经核对的「详见」链接，优先链接到章节或命令锚点，其次链接到能力页。缺少可核实的帮助文档时链接填 `null`。
+- 只引用仓库内已核实、直接解释该用法的公开帮助文档。无对应说明时省略链接，不联网补查、不猜地址。
 
-写法示例。**对话 · 思考模式**。现在可以显式关闭思考模式。省略参数时沿用原有行为。用法 `bl text chat --enable-thinking=false`。
+### 对照上个正式版，检查容易遗漏的行为变化
+
+- 逐个对照变动命令两端的注册和执行路径。旧参数是否改变默认值、作用范围或持续时间？分别检查显式传入、省略、再次运行和解除设置的结果。原有用法产生新副作用时归入变更，写明旧行为、受影响的调用方及恢复方法。
+- 对照两端实际返回给脚本的 JSON 字段、状态集合和退出码。按层级区分顶层结果、嵌套字段和内部状态。逐项核查后合写脚本需要采取的动作，尤其说明退出成功是否保证目标已达成。
 
 ### 对照示例与交稿自查
 
-仅在固定版本区间的实现与测试支持时采用以下写法。反例：「新增 · --to：调整升级、回滚和 CI 流程。」「Added · --to: Updated upgrade, rollback and CI flows.」这样的摘要没有说明哪些用户需要采取什么行动。按实际影响拆条：
+以下示例仅在本次区间确有对应变化时使用。中英文按同一提纲输出。
 
-| 分类           | 中文                                                                                                                                                                   | English                                                                                                                                                                                                                                        |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 新增 / Added   | **更新 · 版本固定**。npm 或独立二进制用户可以安装指定版本并保持到下次主动更新。固定：`bl update --to 0.1.14`；解除固定：`bl update`。Homebrew 和 WinGet 不支持此参数。 | **Updates · Version pinning**. npm and standalone binary users can keep a specific version until the next explicit update. Pin with `bl update --to 0.1.14` and unpin with `bl update`. Homebrew and WinGet do not support this option.        |
-| 变更 / Changed | **更新 · CI 脚本**。【不兼容】在 CI 中运行普通命令会保留已安装版本。原先依赖静默升级的 npm 安装用户，需要在脚本中显式执行 `bl update`。普通交互终端仍可静默升级。      | **Updates · CI scripts**. **Breaking:** Ordinary commands in CI keep the installed version. For npm installations that relied on silent upgrades, add an explicit `bl update` step. Interactive terminals remain eligible for silent upgrades. |
-| 修复 / Fixed   | **更新 · 自动回滚**。更新后的二进制无法启动时，如果上一版本已恢复且能启动，CLI 会报告恢复后的版本。                                                                    | **Updates · Automatic rollback**. If the updated binary fails to start and the previous version is restored and starts successfully, the CLI reports the restored version.                                                                     |
-| 修复 / Fixed   | **更新 · 手动恢复**。换回的文件仍无法启动时，CLI 会提示如何恢复。若提示中列出了备份文件和恢复命令，请按本机提示操作。                                                  | **Updates · Manual recovery**. If the restored files still fail to start, the CLI shows recovery instructions. When it lists saved files and a restore command, follow the instructions for that installation.                                 |
+### CLI 更新
 
-先按故障结果拆草稿，再翻译。自动回滚成功、自动回滚失败后由用户手动恢复、失败版本的静默重试冷却，是三个独立结果；即使来自同一函数，也分别写条目。不要把回退失败或重试限制附在回滚成功条目的末尾。交稿前逐行对照中英文：遮住命令，读者还能看出谁会看到什么变化吗？每条是否只有一个结果，修复是否先提现象？两种语言的分类、对象、例外和迁移动作是否对应？即使建议 minor，也须标出每个不兼容场景并给出可执行的迁移动作。逐条删除没有用户可观察差异的条目，例如仅锁文件或传递依赖版本号变化；若确实修复用户问题，改写为可证实的现象和结果。内部发布编排、提交依据和验证记录只放 PR 正文，不新设 Internal 或内部小节。回滚成功的结果必须附成功条件，不保证恢复失败时磁盘状态。公开命令文档链接只使用仓库内已核实的公开地址及锚点；无法核实时省略链接，不联网补查，不推测 URL。
+- [变更] **`--to` 版本固定（不兼容变更）**：npm 和独立二进制安装原先只指定当次安装版本，现在会持续固定。要恢复自动更新，运行不带 `--to` 的 `bl update`。
+- [变更] **CI 和脚本中的自动更新（不兼容变更）**：普通命令不再静默升级。需要升级时显式运行 `bl update`。
+- [变更] **更新结果校验**：即使 `bl update` 成功退出，也可能已回滚。检查 JSON 的 `status`：`restored` 时读 `version` 确认恢复的旧版，`unchanged` 表示未更新，原因见 `reason`。
+
+### CLI updates
+
+- [Changed] **`--to` version pinning (Breaking change)**: For npm and standalone binaries, a one-time version choice now persists. To resume automatic updates, run `bl update` without `--to`.
+- [Changed] **Automatic updates in CI and scripts (Breaking change)**: Ordinary commands no longer upgrade silently. Run `bl update` when needed.
+- [Changed] **Update result verification**: Even a successful `bl update` exit can mean rollback. Check JSON `status`. For `restored`, read `version` for the restored version. For `unchanged`, see `reason` for why no update occurred.
+
+交稿前用证据清单反查两份正文：逐项补齐遗漏、删掉无依据的断言。主功能先讲清楚，同主题合并时保留影响安装、默认行为或脚本判断的变化。核对适用范围并压缩：
+
+- 保留决定结论的条件。例如写 npm 更新不降级时，注明仅限未传 `--to` 且已安装版本仍在发布的情况，已撤回版本例外。
+
+- 只保留影响用户决策的主题，每条中文正文尽量不超过 80 字，英文不超过 40 词。超长时删次要细节，禁止把多条拼成长段。阈值、时间、锁及实现步骤留给 PR 正文。改变默认安装目标或安装来源时简述影响，不展开实现。脚本读结果只说明状态和实际版本，不列原因枚举。
+- 同一主题按用户行动列提纲。例如本次若集中在升级，可只写锁版、脚本显式升级、脚本确认结果和失败恢复四个主题。失败恢复用「尝试恢复，失败时按提示手动恢复」，不得保证一定回滚成功。交稿前删除重复说明。
+- 逐项复核安全修复。共享指南中的 Security 仅供内部核查。仓库证据或已核实的上游公告确认、且用户需要知道的安全修复，写在对应能力下，使用 [修复] / [Fixed]，不设独立安全组或标签。随包依赖的修复可归入「依赖 / Dependencies」，不要混入 CLI 更新。简述实际修复，不推断产品可被利用。证据不足时仅在 PR 正文列为待核实，不写入日志。无用户影响的纯版本升级省略。
+- 逐条检查两种语言是否保留相同的用户影响、关键限制和迁移动作。常规不兼容即使走 minor 也要标记并写清迁移。
 
 ## 3. 判断兼容性并建议版本号
 
@@ -49,7 +66,7 @@ description: 准备百炼 CLI 正式发布时，按固定 Git 版本范围直接
 | `FEATURE`   | 增加命令、参数或可选行为，或增加可用能力，已有用法继续有效。                                               |
 | `DEPRECATE` | 宣布弃用，当前仍可使用。                                                                                   |
 | `FIX`       | 修正错误行为，已有正确用法保持兼容。                                                                       |
-| `SECURITY`  | 兼容性不变的安全修复。影响兼容性的安全修复在内容类型上仍为 `Security`，变更分类标 `BREAKING`。             |
+| `SECURITY`  | 仅用于兼容性不变的安全修复的内部判断。影响兼容性时标 `BREAKING`，日志中注明不兼容变更和迁移方式。          |
 
 `BREAKING` 在中英条目中都要标出，写清受影响的用法、前后变化和实际可执行的迁移动作。CLI 和 pipeline 等入口分别核对。弃用时同步更新文档。移除前至少发布一个带弃用公告的 `minor`，移除时写清替代方案。
 
