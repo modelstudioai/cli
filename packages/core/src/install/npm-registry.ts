@@ -71,7 +71,8 @@ function readNpmConfig(file: string, env: NodeJS.ProcessEnv): Map<string, string
         continue;
       }
       if (inSection) continue;
-      const matched = /^(registry|prefix|globalconfig)\s*=\s*(.*)$/i.exec(line);
+      // npm ignores mixed-case keys such as `Registry=`; only lowercase names apply.
+      const matched = /^(registry|prefix|globalconfig)\s*=\s*(.*)$/.exec(line);
       if (!matched) continue;
       let value = matched[2].trim();
       if (value.startsWith('"') || value.startsWith("'")) {
@@ -84,7 +85,7 @@ function readNpmConfig(file: string, env: NodeJS.ProcessEnv): Map<string, string
           .replace(/\\([;#])/g, "$1")
           .trim();
       }
-      config.set(matched[1].toLowerCase(), expandEnv(value, env));
+      config.set(matched[1], expandEnv(value, env));
     }
   } catch {
     // 缺失、无权限或不可读的 npmrc 不应阻断更新检查。
@@ -181,5 +182,6 @@ export function npmGlobalInstallCommand(
   version: string,
   registryBase: string = resolveNpmRegistry(),
 ): string {
-  return `npm install -g ${npmPackage}@${version} --registry=${registryBase}`;
+  // Quote the registry so shells on Windows and POSIX keep the URL intact.
+  return `npm install -g ${npmPackage}@${version} --registry=${JSON.stringify(registryBase)}`;
 }

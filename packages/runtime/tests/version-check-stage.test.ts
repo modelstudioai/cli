@@ -51,7 +51,7 @@ test("hosted auto-update keeps product identity and derives the display prefix",
   );
 });
 
-test("显式 update 命令会等待官方确认，普通命令不会", async () => {
+test("显式 update 命令跳过后台检查，普通命令不请求官方确认", async () => {
   const ordinary = makeContext();
   await versionCheckStage(ordinary, async () => {});
   expect(updateMocks.checkForUpdate).toHaveBeenCalledWith(
@@ -65,12 +65,7 @@ test("显式 update 命令会等待官方确认，普通命令不会", async () 
   updateMocks.performAutoUpdate.mockClear();
   const explicit = makeContext(["update"]);
   await versionCheckStage(explicit, async () => {});
-  expect(updateMocks.checkForUpdate).toHaveBeenCalledWith(
-    "1.24.0",
-    "bailian-cli",
-    "bailian-cli-test",
-    { awaitOfficialConfirm: true },
-  );
+  expect(updateMocks.checkForUpdate).not.toHaveBeenCalled();
   expect(updateMocks.performAutoUpdate).not.toHaveBeenCalled();
 });
 

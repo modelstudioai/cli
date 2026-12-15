@@ -476,20 +476,25 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
     return;
   }
   const isUpdateCommand = ctx.path.length === 1 && ctx.path[0] === "update";
+  // `bl update` resolves the install target itself — skip the background check
+  // so cold-cache explicit updates do not double-fetch latest + packuments.
+  if (isUpdateCommand) {
+    await next();
+    return;
+  }
   // Ordinary commands must not wait on official npm after the mirror answers.
-  // Explicit `bl update` still awaits full official confirmation.
   const pending = checkForUpdate(
     ctx.identity.version,
     ctx.identity.npmPackage,
     ctx.identity.clientName,
-    { awaitOfficialConfirm: isUpdateCommand },
+    { awaitOfficialConfirm: false },
   ).catch(() => {});
   await next();
   try {
     await pending;
 
     const plan = getPendingUpdatePlan();
-    if (plan.action === "none" || isUpdateCommand) return;
+    if (plan.action === "none") return;
     const pinStatus = pinRecordStatus(ctx.identity.npmPackage);
     const silentAllowed =
       canSilentlyInstall(process.env, process.stdout.isTTY === true) &&
@@ -512,6 +517,7 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
     }
     const switchCommand = formatCommand(ctx.identity, "update");
     const unpublished = plan.reason === "unpublished";
+    const unconfirmed = plan.action === "notify" && plan.unconfirmed === true;
     ctx.output.warning({
       code: "UPDATE_AVAILABLE",
       message: unpublished
@@ -519,14 +525,20 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
             "en-US": `Installed ${ctx.identity.version} is no longer published. Switch to ${plan.version} with ${switchCommand}.`,
             "zh-CN": `当前版本 ${ctx.identity.version} 已从发布源撤回。运行 ${switchCommand} 切换到 ${plan.version}。`,
           }
-        : {
-            "en-US": `Update available: ${ctx.identity.version} → ${plan.version}. Run ${switchCommand} to upgrade.`,
-            "zh-CN": `发现新版本：${ctx.identity.version} → ${plan.version}。运行 ${switchCommand} 升级。`,
-          },
+        : unconfirmed
+          ? {
+              "en-US": `Update available: ${ctx.identity.version} → ${plan.version}. Run ${switchCommand} when the official npm registry is reachable to confirm before installing.`,
+              "zh-CN": `发现新版本：${ctx.identity.version} → ${plan.version}。请在官方 npm 源可达时运行 ${switchCommand}，确认后再安装。`,
+            }
+          : {
+              "en-US": `Update available: ${ctx.identity.version} → ${plan.version}. Run ${switchCommand} to upgrade.`,
+              "zh-CN": `发现新版本：${ctx.identity.version} → ${plan.version}。运行 ${switchCommand} 升级。`,
+            },
       details: {
         current_version: ctx.identity.version,
         latest_version: plan.version,
         upgrade_command: switchCommand,
+        ...(unconfirmed ? { official_confirm_required: true } : {}),
       },
     });
   } catch {

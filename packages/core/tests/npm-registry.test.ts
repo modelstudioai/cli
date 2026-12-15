@@ -123,6 +123,14 @@ test.each([
   expect(resolveNpmRegistry({ env })).toBe("https://user.example/");
 });
 
+test("user npmrc 大写 Registry= 与 npm 一样被忽略", () => {
+  fs.writeFileSync(env.npm_config_globalconfig!, "registry=https://global.example/npm/\n");
+  fs.writeFileSync(join(isolation.home, ".npmrc"), "Registry=https://upper.example/npm/\n");
+  expect(resolveNpmRegistry({ env })).toBe("https://global.example/npm/");
+  fs.writeFileSync(join(isolation.home, ".npmrc"), "registry=https://user.example/npm/\n");
+  expect(resolveNpmRegistry({ env })).toBe("https://user.example/npm/");
+});
+
 test("空 env 不遮蔽 user npmrc，非法 user registry 继续使用 global", () => {
   env.npm_config_registry = "  ";
   fs.writeFileSync(join(isolation.home, ".npmrc"), "registry=https://user.example\n");
@@ -155,12 +163,19 @@ test("不读取项目 .npmrc、产品专属 env、scope 或 section 配置", () 
   expect(cwd).not.toHaveBeenCalled();
 });
 
-test("npmrc 键名大小写不敏感，section 之后的顶层键不再读取", () => {
+test("npmrc 仅接受小写键名，section 之后的顶层键不再读取", () => {
+  fs.writeFileSync(env.npm_config_globalconfig!, "registry=https://global.example/npm/\n");
   fs.writeFileSync(
     join(isolation.home, ".npmrc"),
     "Registry=https://cased.example/npm\n[other]\nregistry=https://section.example\n",
   );
-  expect(resolveNpmRegistry({ env })).toBe("https://cased.example/npm/");
+  // Uppercase Registry= is ignored (npm 11+); keys after a section are ignored too.
+  expect(resolveNpmRegistry({ env })).toBe("https://global.example/npm/");
+  fs.writeFileSync(
+    join(isolation.home, ".npmrc"),
+    "registry=https://user.example/npm\n[other]\nregistry=https://section.example\n",
+  );
+  expect(resolveNpmRegistry({ env })).toBe("https://user.example/npm/");
 });
 
 test("npmrc 支持 ${VAR?} 可选插值，缺变量时得到空串并视为非法后继续下一层", () => {
@@ -198,7 +213,7 @@ test("发现 URL 与安装提示共用 resolver base，scoped 包名只编码第
     "https://registry.npmmirror.com/npm/@scope%2fcli",
   );
   expect(npmGlobalInstallCommand("bailian-cli", "1.2.3", resolveNpmRegistry({ env }))).toBe(
-    "npm install -g bailian-cli@1.2.3 --registry=https://registry.npmmirror.com/npm/",
+    'npm install -g bailian-cli@1.2.3 --registry="https://registry.npmmirror.com/npm/"',
   );
 });
 
