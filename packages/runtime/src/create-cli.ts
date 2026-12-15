@@ -45,6 +45,7 @@ import {
   Client,
   createRequestSignals,
 } from "bailian-cli-core";
+import { getGlobalDispatcher } from "undici";
 import { setupProxyFromEnv } from "./proxy.ts";
 import { handleError } from "./error-handler.ts";
 import { flushOutput, INTERRUPT_FLUSH_TIMEOUT_MS, trackStreamWrites } from "./output/flush.ts";
@@ -53,6 +54,16 @@ import { loadCommandPacks } from "./command-packs/load.ts";
 import { createCommandPackManager } from "./command-packs/manager.ts";
 import type { CommandPackPolicy } from "./command-packs/types.ts";
 import { createTranslator } from "./i18n.ts";
+
+/**
+ * Node success-path bound before forcing `process.exit` when residual handles
+ * remain (keep-alive / tests). Also past the sub-50ms Windows libuv race window
+ * on Node builds before the upstream fix (24.20+ / 26.7+). See issue #356.
+ */
+export const NODE_EXIT_FORCE_MS = 100;
+
+/** Cap for awaiting undici `close()` so a stuck in-flight request cannot hang exit. */
+export const NODE_DISPATCHER_CLOSE_TIMEOUT_MS = 100;
 
 /** Per-product identity injected by each CLI entrypoint (bl / rag / …). */
 export interface CliOptions {
@@ -577,8 +588,11 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
 
 /**
  * Product entry helper: await the invocation, flush tracked stdout/stderr, then
- * exit. Forces the process to leave after a successful run so Bun keep-alive
- * sockets cannot linger (~50 s on Windows release binaries).
+ * exit. Bun force-exits immediately so keep-alive sockets cannot linger
+ * (~50 s on Windows release binaries). Node best-effort closes the undici
+ * dispatcher (time-bounded), sets `exitCode`, and schedules a short referenced
+ * force-exit so residual handles cannot hang the process while avoiding an
+ * immediate `process.exit()` right after fetch on older Windows Node (#356).
  *
  * `run()` itself stays unchanged for in-process harnesses. Install write
  * tracking before `run()` so every real write's callback is awaited; an empty
@@ -592,5 +606,32 @@ export async function runToExit(cli: Cli, argv?: string[]): Promise<void> {
   trackStreamWrites(process.stderr);
   await cli.run(argv);
   await flushOutput(null);
-  process.exit(process.exitCode ?? 0);
+  const code = process.exitCode ?? 0;
+  if (process.versions.bun) {
+    process.exit(code);
+    return;
+  }
+  try {
+    // Bound close(): in-flight work on the global dispatcher must not delay the
+    // force-exit timer below. Unref the timeout so losing the race cannot keep
+    // the process alive after NODE_EXIT_FORCE_MS fires.
+    await Promise.race([
+      getGlobalDispatcher().close(),
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, NODE_DISPATCHER_CLOSE_TIMEOUT_MS);
+        timer.unref?.();
+      }),
+    ]);
+  } catch {
+    // Closing the pool must not block exit.
+  }
+  process.exitCode = code;
+  // Keep the timer referenced so residual handles cannot hang forever, and do
+  // not return until it fires so callers that `await runToExit` observe exit.
+  await new Promise<void>((resolve) => {
+    setTimeout(() => {
+      process.exit(code);
+      resolve();
+    }, NODE_EXIT_FORCE_MS);
+  });
 }
