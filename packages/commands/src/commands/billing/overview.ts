@@ -1,5 +1,7 @@
+import { dimensionName } from "../shared/usage-billing-trend.ts";
 import { defineCommand, type ParsedFlags } from "bailian-cli-core";
-import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { ansi } from "bailian-cli-runtime";
+import { cell, formatValue, heading, usageTable, wrapLines } from "../shared/usage-display.ts";
 import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
@@ -151,32 +153,44 @@ export default defineCommand({
       body,
     });
 
+    const zh = query.locale === "zh-CN";
     const color = ansi(process.stdout);
-    const lines: string[] = [
-      `${color.dim("Currency:")} ${data.currency ?? "-"}`,
-      `${color.dim("Total:")} ${data.totalAmount ?? "-"}`,
-      `${color.dim("Pretax:")} ${data.pretaxAmount ?? "-"}`,
-      `${color.dim("Tax:")} ${data.taxAmount ?? "-"}`,
+    const title = zh ? "费用总览" : "Billing overview";
+    const lines = [
+      query.billMonth
+        ? heading(`${title} · ${query.billMonth}`)
+        : heading(title, query.timePeriod, zh),
+      "",
+      color.bold(
+        wrapLines(
+          `${zh ? "合计" : "Total"}  ${formatValue(data.totalAmount, true)} ${cell(data.currency)}`,
+        ),
+      ),
+      wrapLines(
+        `${zh ? "税前" : "Pretax"}  ${formatValue(data.pretaxAmount, true)}   ·   ${zh ? "税额" : "Tax"}  ${formatValue(data.taxAmount, true)}`,
+      ),
       "",
     ];
     const groups = data.groups ?? [];
-    if (groups.length === 0) {
-      lines.push("No billing groups found.");
-    } else {
-      const headers = ["Key", "Name", "Amount", "Share"];
-      const rows = groups.map((group) => [
-        group.key || "-",
-        group.name || "-",
-        group.amount || "-",
-        formatShare(group.percentage),
-      ]);
-      const widths = headers.map((header, col) =>
-        Math.max(displayWidth(header), ...rows.map((row) => displayWidth(row[col]))),
+    if (!groups.length) lines.push(zh ? "暂无费用分组" : "No billing groups found.");
+    else {
+      const showName = groups.some((group) => group.name && group.name !== group.key);
+      const keyLabel = dimensionName(groupByCode, zh);
+      const headers = zh
+        ? [keyLabel, ...(showName ? ["名称"] : []), "金额", "占比"]
+        : [keyLabel, ...(showName ? ["Name"] : []), "Amount", "Share"];
+      lines.push(
+        usageTable(
+          headers,
+          groups.map((group) => [
+            cell(group.key),
+            ...(showName ? [cell(group.name)] : []),
+            formatValue(group.amount, true),
+            formatShare(group.percentage),
+          ]),
+          [headers.length - 2, headers.length - 1],
+        ),
       );
-      lines.push(headers.map((header, col) => color.bold(padEnd(header, widths[col]))).join("  "));
-      for (const row of rows) {
-        lines.push(row.map((cell, col) => padEnd(cell, widths[col])).join("  "));
-      }
     }
 
     ctx.output.result(

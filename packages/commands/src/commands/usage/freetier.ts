@@ -1,3 +1,5 @@
+import { heading, cell, wrapLines, usageTable } from "../shared/usage-display.ts";
+import { ansi } from "bailian-cli-runtime";
 import { BailianError, ExitCode, defineCommand } from "bailian-cli-core";
 import { quotaSwitchState } from "./quota-filters.ts";
 import { queryModelQuotas, requireQuotaStatuses } from "./quota-batches.ts";
@@ -172,12 +174,34 @@ function createFreeQuotaOnly(legacy: boolean) {
 
       if (settings.dryRun) {
         const unresolvedAll = Boolean(flags.all) && !modelFlag;
-        ctx.output.result({
-          api,
-          ...(!legacy ? { consoleScope: "account" } : {}),
-          data: { [requestKey]: { models } },
-          ...(unresolvedAll ? { scope: "all", models_resolved: false } : {}),
-        });
+        const zh = ctx.localize({ "en-US": "en", "zh-CN": "zh" }) === "zh";
+        const title = zh ? "用完即停 · 预览（未提交）" : "Free quota only · Dry run (no changes)";
+        const scope = unresolvedAll
+          ? zh
+            ? "全部符合条件的模型，执行时确定"
+            : "All eligible models (resolved at execution)"
+          : models.map(cell).join(", ");
+        ctx.output.result(
+          {
+            api,
+            ...(!legacy ? { consoleScope: "account" } : {}),
+            data: { [requestKey]: { models } },
+            ...(unresolvedAll ? { scope: "all", models_resolved: false } : {}),
+          },
+          !legacy && format === "text"
+            ? {
+                text: [
+                  heading(title),
+                  "",
+                  usageTable(zh ? ["范围", "目标状态", "模型"] : ["Scope", "Target", "Models"], [
+                    [zh ? "账号" : "Account", off ? "OFF" : "ON", scope],
+                  ]),
+                  "",
+                  ansi(process.stdout).dim(wrapLines(`API  ${api}`)),
+                ].join("\n"),
+              }
+            : undefined,
+        );
         return;
       }
 
@@ -257,7 +281,16 @@ function createFreeQuotaOnly(legacy: boolean) {
                   status: outcomes.get(model) ?? "not_attempted",
                 })),
               },
-          format === "text" ? { text: textLines.join("\n") } : undefined,
+          format === "text"
+            ? {
+                text: legacy
+                  ? textLines.join("\n")
+                  : [
+                      heading(ctx.localize({ "en-US": "Free quota only", "zh-CN": "用完即停" })),
+                      ...textLines.map((line) => ansi(process.stdout).green(wrapLines(cell(line)))),
+                    ].join("\n"),
+              }
+            : undefined,
         );
         resultWritten = true;
       };

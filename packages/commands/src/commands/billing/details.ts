@@ -1,6 +1,6 @@
-import { stripVTControlCharacters } from "node:util";
 import { BailianError, ExitCode, defineCommand, type ParsedFlags } from "bailian-cli-core";
-import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { ansi, displayWidth, renderTableHeader } from "bailian-cli-runtime";
+import { cell, formatValue, heading, quantity, usageTable } from "../shared/usage-display.ts";
 import { wrapByWidth } from "../shared/format.ts";
 import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
@@ -165,12 +165,7 @@ export default defineCommand({
     const wrap = (line: string) => wrapDetailLine(line, width);
     const month = query.granularity === "MONTH";
     const zh = query.locale === "zh-CN";
-    const lines = [
-      color.dim(
-        wrap(`${zh ? "查询区间" : "Period"}  ${query.timePeriod.start} ~ ${query.timePeriod.end}`),
-      ),
-      "",
-    ];
+    const lines = [heading(zh ? "账单明细" : "Billing details", query.timePeriod, zh), ""];
     if (!list.length) {
       lines.push(wrap(zh ? "暂无账单明细" : "No billing details found."));
     } else {
@@ -201,16 +196,11 @@ export default defineCommand({
           row.modelName || row.baseModel,
           row.workSpaceName || row.workSpaceId,
           row.amountTypeName,
-          row.billQuantity,
+          quantity(row.billQuantity),
           row.stepQuantityUnit,
-          row.requireAmount,
+          formatValue(row.requireAmount, true),
           row.currency,
-        ].map(
-          (value) =>
-            stripVTControlCharacters(String(value ?? ""))
-              .replace(/\s+/g, " ")
-              .trim() || "-",
-        ),
+        ].map(cell),
       );
       const widths = headers.map((header, column) =>
         Math.max(displayWidth(header), ...rows.map((row) => displayWidth(row[column]))),
@@ -218,12 +208,7 @@ export default defineCommand({
       const tableWidth =
         widths.reduce((total, value) => total + value, 0) + 2 * (headers.length - 1);
       if (tableWidth <= width) {
-        const formatRow = (row: string[]) =>
-          row
-            .map((value, column) => padEnd(value, widths[column]))
-            .join("  ")
-            .trimEnd();
-        lines.push(color.bold(formatRow(headers)), ...rows.map(formatRow));
+        lines.push(usageTable(headers, rows, [4, 6]));
       } else {
         // Keep the date and charge together. Long labels wrap without truncating identifiers.
         const pair = (left: string, right: string, separator = "  ") => {
@@ -236,7 +221,7 @@ export default defineCommand({
           if (index) lines.push("");
           const [date, model, workspace, amountType, quantity, unit, payable, currency] = row;
           lines.push(
-            color.bold(pair(date, pair(headers[6], `${payable} ${currency}`))),
+            renderTableHeader(pair(date, pair(headers[6], `${payable} ${currency}`))),
             wrap(`${headers[1]}  ${model}`),
             wrap(`${headers[2]}  ${workspace}`),
             pair(`${headers[3]}  ${amountType}`, pair(headers[4], `${quantity} ${unit}`), "  ·  "),

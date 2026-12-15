@@ -1,5 +1,5 @@
-import { stripVTControlCharacters } from "node:util";
-import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { cell, formatValue } from "./usage-display.ts";
+import { ansi, displayWidth, padEnd, renderTableHeader } from "bailian-cli-runtime";
 import { wrapByWidth } from "./format.ts";
 
 type TrendRow = { label?: string; value?: string | null };
@@ -9,6 +9,7 @@ type TrendOptions = {
   locale: "en-US" | "zh-CN";
   period: { start: string; end: string };
   metric?: string;
+  embedded?: boolean;
   unit?: string;
   total?: string | null;
   groupBy: string;
@@ -18,6 +19,7 @@ type TrendOptions = {
 };
 
 const dimensions: Record<string, [string, string]> = {
+  AMOUNT_TYPE: ["Amount type", "计费项"],
   MODEL_NAME: ["Model", "模型"],
   BASE_MODEL: ["Base model", "基础模型"],
   API_KEY_ID: ["API Key ID", "API Key ID"],
@@ -29,18 +31,14 @@ const dimensions: Record<string, [string, string]> = {
   ARTICLE_CODE: ["Article code", "商品编码"],
 };
 
+export function dimensionName(code: string, zh: boolean) {
+  return dimensions[code]?.[zh ? 1 : 0] ?? code;
+}
+
 function numeric(value: TrendRow["value"]) {
   if (value == null || String(value).trim() === "") return undefined;
   const number = Number(value);
   return Number.isFinite(number) ? number : undefined;
-}
-
-function cell(value: TrendRow["value"]) {
-  return (
-    stripVTControlCharacters(String(value ?? ""))
-      .replace(/\s+/g, " ")
-      .trim() || "-"
-  );
 }
 
 function formatPeriod(value?: string) {
@@ -52,23 +50,12 @@ function formatPeriod(value?: string) {
   return hour ? `${date} ${hour}:${minute ?? "00"}` : date;
 }
 
-// Format the API's decimal strings directly so even sub-cent amounts retain all digits.
-function formatValue(value: TrendRow["value"], money: boolean) {
-  const text = cell(value);
-  const parts = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(text);
-  if (!parts) return text;
-  const [, sign, digits, decimals = ""] = parts;
-  const whole = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  const fraction = money ? decimals.replace(/0+$/, "").padEnd(2, "0") : decimals;
-  return sign + whole + (fraction ? "." + fraction : "");
-}
-
 function isRemainder(group: TrendGroup) {
   if (group.key) return group.key === "DIMENSION_GROUP_OTHERS_VALUE";
   return /^(Others|其他|其它)$/i.test(cell(group.label));
 }
 
-function table(
+function trendTable(
   headers: string[],
   rows: TrendRow[],
   width: number,
@@ -107,7 +94,7 @@ function table(
       return `${wrapByWidth(label, width)}\n${wrapByWidth("  " + suffix, width)}`;
     return `${padEnd(label, widths[0])}  ${suffix}`;
   };
-  const lines = [color.bold(format(headers))];
+  const lines = [renderTableHeader(format(headers).trimEnd())];
   for (const [index, row] of cells.entries()) {
     const ratio = ratios[index];
     let line = format(row);
@@ -127,36 +114,42 @@ export function renderTrendText(
   const { period, metric, groupBy, groups, points, total, limit } = options;
   const color = ansi(process.stdout);
   const zh = options.locale === "zh-CN";
-  const dimension = dimensions[groupBy]?.[zh ? 1 : 0] ?? groupBy;
+  const dimension = dimensionName(groupBy, zh);
   const money = options.kind === "billing";
   const title = money ? (zh ? "费用趋势" : "Billing trend") : zh ? "用量趋势" : "Usage trend";
   const valueHeader = money ? (zh ? "金额" : "Amount") : zh ? "用量" : "Total";
   const start = formatPeriod(period.start);
   const end = formatPeriod(period.end);
   const range = `${start} ~ ${end}`;
-  const lines = [color.bold(title)];
-  if (displayWidth(title + " · " + range) <= width) {
-    lines[0] += " · " + range;
-  } else if (displayWidth(range) <= width) {
-    lines.push(range);
-  } else {
-    lines.push(wrapByWidth(start, width), wrapByWidth("~ " + end, width));
+  const lines: string[] = [];
+  if (!options.embedded) {
+    lines.push(color.purple(wrapByWidth(title, width)));
+    if (displayWidth(title + " · " + range) <= width) {
+      lines[0] += " · " + range;
+    } else if (displayWidth(range) <= width) {
+      lines.push(range);
+    } else {
+      lines.push(wrapByWidth(start, width), wrapByWidth("~ " + end, width));
+    }
   }
   if (metric) lines.push(wrapByWidth(`${zh ? "指标" : "Metric"}  ${cell(metric)}`, width));
   lines.push(
-    wrapByWidth(
-      `${zh ? "合计" : "Total"}  ${formatValue(total, money)}${options.unit ? " " + cell(options.unit) : ""}`,
-      width,
+    color.bold(
+      wrapByWidth(
+        `${zh ? "合计" : "Total"}  ${formatValue(total, money)}${options.unit ? " " + cell(options.unit) : ""}`,
+        width,
+      ),
     ),
   );
-  lines.push("", color.bold(zh ? "── 趋势" : "── Trend"));
+  lines.push("", color.bold(wrapByWidth(zh ? "── 趋势" : "── Trend", width)));
   if (points.length) {
-    lines.push(...table([zh ? "时间" : "Period", valueHeader], points, width, money));
+    lines.push(...trendTable([zh ? "时间" : "Period", valueHeader], points, width, money));
   } else {
-    lines.push(zh ? "暂无趋势数据" : "No trend data found.");
+    lines.push(wrapByWidth(zh ? "暂无趋势数据" : "No trend data found.", width));
   }
 
   const heading = zh ? `按${dimension}汇总` : `By ${dimension}`;
+  if (options.embedded && !groups.length) return lines.join("\n");
   const ranked: TrendRow[] = [];
   const others: TrendRow[] = [];
   for (const group of groups) {
@@ -178,10 +171,16 @@ export function renderTrendText(
     );
     const rows = [...ranked, ...others];
     lines.push(
-      ...table([dimension, valueHeader, zh ? "占比" : "Share"], rows, width, money, numeric(total)),
+      ...trendTable(
+        [dimension, valueHeader, zh ? "占比" : "Share"],
+        rows,
+        width,
+        money,
+        numeric(total),
+      ),
     );
   } else {
-    lines.push(zh ? "暂无分组数据" : "No group data found.");
+    lines.push(wrapByWidth(zh ? "暂无分组数据" : "No group data found.", width));
   }
   return lines.join("\n");
 }

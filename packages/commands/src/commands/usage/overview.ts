@@ -1,5 +1,7 @@
 import { defineCommand } from "bailian-cli-core";
-import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { ansi } from "bailian-cli-runtime";
+import { formatValue, heading, usageTable, wrapLines } from "../shared/usage-display.ts";
+import { metricTable } from "./usage-text.ts";
 import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
@@ -18,7 +20,6 @@ import {
 import {
   USAGE_COMMON_QUERY_FLAGS,
   USAGE_WORKSPACE_FLAG,
-  findMetric,
   resolveUsageQuery,
   usageOverviewBody,
   usageActionPath,
@@ -53,38 +54,27 @@ const MODELS_FLAGS = {
 } as const;
 
 function renderOverviewText(opts: {
+  zh: boolean;
   period: { start: string; end: string };
   adjusted: boolean;
   requestedPeriod: { start: string; end: string };
   data: ModelUsageOverviewData;
 }): string {
-  const color = ansi(process.stdout);
-  const lines: string[] = [];
-  lines.push(`${color.dim("Time Range:")} ${opts.period.start} ~ ${opts.period.end}`);
+  const { zh, period, requestedPeriod } = opts;
+  const lines = [heading(zh ? "用量总览" : "Usage overview", period, zh)];
   if (opts.adjusted) {
+    const range = `${requestedPeriod.start} ~ ${requestedPeriod.end}`;
     lines.push(
-      color.dim(
-        `Adjusted from requested ${opts.requestedPeriod.start} ~ ${opts.requestedPeriod.end} (model usage available from 2026-09-01)`,
+      ansi(process.stdout).dim(
+        wrapLines(
+          zh
+            ? `原始查询区间 ${range}，模型用量从 2026-09-01 起提供`
+            : `Adjusted from requested ${range} (model usage available from 2026-09-01)`,
+        ),
       ),
     );
   }
-  lines.push("");
-
-  const rows: Array<[string, string]> = [];
-  for (const metric of opts.data.metrics ?? []) {
-    const label = metric.metricName || metric.metricCode || "-";
-    const unit = metric.unit ? ` [${metric.unit}]` : "";
-    const value = metric.value == null ? "-" : metric.value;
-    rows.push([`${label}${unit}`, value]);
-  }
-  if (rows.length === 0) {
-    lines.push("No usage data found.");
-    return lines.join("\n");
-  }
-  const maxLabel = Math.max(...rows.map(([label]) => displayWidth(label)));
-  for (const [label, value] of rows) {
-    lines.push(`${color.bold(padEnd(label, maxLabel + 2))}${value}`);
-  }
+  lines.push("", metricTable(opts.data.metrics ?? [], zh));
   return lines.join("\n");
 }
 
@@ -112,40 +102,61 @@ function rowModelCategory(row: ModelUsageSummaryRow): string {
 }
 
 function renderDetailsText(opts: {
+  zh: boolean;
   period: { start: string; end: string };
   list: ModelUsageSummaryRow[];
   summary: string;
 }): string {
-  const color = ansi(process.stdout);
-  const lines: string[] = [];
-  lines.push(`${color.dim("Time Range:")} ${opts.period.start} ~ ${opts.period.end}\n`);
-
-  const { list } = opts;
-  if (list.length === 0) {
-    lines.push("No usage data found.", color.dim(opts.summary));
-    return lines.join("\n");
+  const { list, zh } = opts;
+  const lines = [heading(zh ? "模型用量" : "Usage by model", opts.period, zh), ""];
+  if (!list.length) lines.push(zh ? "暂无用量数据" : "No usage data found.");
+  else {
+    // A metric can use different units on different models.
+    const columns = new Map<string, string>();
+    const names: Record<string, string> = zh
+      ? {
+          MODEL_USAGE_CALL_COUNT: "调用次数",
+          TOKEN: "Token",
+          TOOL_CALL_COUNT: "工具调用",
+          MEDIA_DURATION: "音视频时长",
+        }
+      : {
+          MODEL_USAGE_CALL_COUNT: "Calls",
+          TOKEN: "Token",
+          TOOL_CALL_COUNT: "Tool Calls",
+          MEDIA_DURATION: "Duration",
+        };
+    const values = list.map((row) => {
+      const byMetric = new Map<string, string>();
+      for (const metric of row.metrics ?? []) {
+        const code = metric.metricCode || metric.metricName || "-";
+        const rawUnit = metric.unit?.trim() ?? "";
+        const implicit =
+          (code === "TOKEN" && rawUnit.toLowerCase() === "tokens") ||
+          (code.endsWith("CALL_COUNT") && ["times", "次"].includes(rawUnit.toLowerCase()));
+        const unit = implicit ? "" : rawUnit;
+        const key = JSON.stringify([code, unit]);
+        const name = Object.hasOwn(names, code) ? names[code] : metric.metricName || code;
+        const suffix = unit ? ` (${unit})` : "";
+        if (!columns.has(key)) columns.set(key, name + suffix);
+        byMetric.set(key, formatValue(metric.value));
+      }
+      return byMetric;
+    });
+    const keys = [...columns.keys()];
+    lines.push(
+      usageTable(
+        [...(zh ? ["模型", "分类"] : ["Model", "Category"]), ...columns.values()],
+        list.map((row, index) => [
+          rowModelCode(row),
+          rowModelCategory(row),
+          ...keys.map((key) => values[index].get(key) ?? "-"),
+        ]),
+        keys.map((_, index) => index + 2),
+      ),
+    );
   }
-
-  const headers = ["Model", "Category", "Calls", "Token", "Tool Calls"];
-  const rows = list.map((row) => {
-    const metrics = row.metrics ?? [];
-    return [
-      rowModelCode(row),
-      rowModelCategory(row),
-      findMetric(metrics, "MODEL_USAGE_CALL_COUNT")?.value ?? "-",
-      findMetric(metrics, "TOKEN")?.value ?? "-",
-      findMetric(metrics, "TOOL_CALL_COUNT")?.value ?? "-",
-    ];
-  });
-  const widths = headers.map((header, col) =>
-    Math.max(displayWidth(header), ...rows.map((row) => displayWidth(row[col]))),
-  );
-  lines.push(headers.map((header, col) => color.bold(padEnd(header, widths[col]))).join("  "));
-  lines.push(widths.map((width) => color.dim("─".repeat(width))).join("──"));
-  for (const row of rows) {
-    lines.push(row.map((cell, col) => padEnd(cell, widths[col])).join("  "));
-  }
-  lines.push("", color.dim(opts.summary));
+  lines.push("", ansi(process.stdout).dim(wrapLines(opts.summary)));
   return lines.join("\n");
 }
 
@@ -205,6 +216,7 @@ export const usageOverview = defineCommand({
       settings.output === "text"
         ? {
             text: renderOverviewText({
+              zh: query.locale === "zh-CN",
               period: query.timePeriod,
               adjusted: query.adjusted,
               requestedPeriod: query.requestedPeriod,
@@ -301,6 +313,7 @@ export const usageModels = defineCommand({
       settings.output === "text"
         ? {
             text: renderDetailsText({
+              zh: query.locale === "zh-CN",
               period: query.timePeriod,
               list: items,
               summary: pageSummary(pagination, ctx.localize),

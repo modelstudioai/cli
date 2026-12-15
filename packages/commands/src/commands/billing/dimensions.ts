@@ -1,5 +1,5 @@
 import { defineCommand, type ParsedFlags } from "bailian-cli-core";
-import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { dimensionText } from "../shared/usage-display.ts";
 import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
@@ -107,36 +107,23 @@ export default defineCommand({
     });
 
     const items = dimensionItems(data);
-    const color = ansi(process.stdout);
-    let text = "No dimension values found.";
-    if (items.length > 0) {
-      const headers = ["Value", "Name", "Description"];
-      const rows = items.map((item) => [
-        item.value || "-",
-        item.name || "-",
-        item.description || "-",
-      ]);
-      const widths = headers.map((header, col) =>
-        Math.max(displayWidth(header), ...rows.map((row) => displayWidth(row[col]))),
-      );
-      const lines = [
-        headers.map((header, col) => color.bold(padEnd(header, widths[col]))).join("  "),
-        widths.map((width) => color.dim("─".repeat(width))).join("──"),
-      ];
-      for (const row of rows) {
-        lines.push(row.map((cell, col) => padEnd(cell, widths[col])).join("  "));
-      }
-      lines.push(color.dim(`\nTotal: ${items.length}`));
-      text = lines.join("\n");
-    }
-
+    const zh = query.locale === "zh-CN";
     ctx.output.result(
       {
         period: query.timePeriod,
         dimension: dimensionCode,
         items,
       },
-      settings.output === "text" ? { text } : undefined,
+      settings.output === "text"
+        ? {
+            text: dimensionText(
+              items,
+              `${zh ? "账单筛选项" : "Billing dimensions"} · ${dimensionCode}`,
+              query.timePeriod,
+              zh,
+            ),
+          }
+        : undefined,
     );
   },
 });

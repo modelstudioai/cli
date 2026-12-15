@@ -1,5 +1,5 @@
 import { BailianError, ExitCode, defineCommand, type ParsedFlags } from "bailian-cli-core";
-import { ansi } from "bailian-cli-runtime";
+import { breakdownText, type UsageTrendSection } from "./usage-text.ts";
 import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
@@ -83,14 +83,6 @@ const BREAKDOWN_FLAGS = {
 } as const;
 
 type BreakdownFlags = ParsedFlags<typeof BREAKDOWN_FLAGS>;
-
-interface TrendData {
-  metricCode?: string;
-  metricName?: string;
-  unit?: string;
-  resultByTime?: unknown[];
-  groupByTotal?: unknown[];
-}
 
 function modelTrendMetric(overview: ModelUsageOverviewData | undefined): string | undefined {
   // Match the console: a zero-valued group is present, an empty group is not.
@@ -352,7 +344,7 @@ export default defineCommand({
           | undefined;
         request.body.metricCode = modelTrendMetric(overview) || request.metricResolution.fallback;
       }
-      const data = await callModelStudioOpenApi<ModelUsageOverviewData | TrendData>({
+      const data = await callModelStudioOpenApi<ModelUsageOverviewData | UsageTrendSection>({
         client: ctx.client,
         target,
         action: request.action,
@@ -376,18 +368,6 @@ export default defineCommand({
       );
     }
 
-    const color = ansi(process.stdout);
-    const textLines: string[] = [
-      `${color.dim("Model:")} ${modelCode}`,
-      `${color.dim("Time Range:")} ${baseQuery.timePeriod.start} ~ ${baseQuery.timePeriod.end}`,
-      "",
-    ];
-    for (const [key, value] of Object.entries(sectionData)) {
-      textLines.push(color.bold(key));
-      textLines.push(JSON.stringify(value, null, 2));
-      textLines.push("");
-    }
-
     ctx.output.result(
       {
         period: baseQuery.timePeriod,
@@ -396,7 +376,9 @@ export default defineCommand({
         model: modelCode,
         sections: sectionData,
       },
-      settings.output === "text" ? { text: textLines.join("\n").trimEnd() } : undefined,
+      settings.output === "text"
+        ? { text: breakdownText(modelCode, baseQuery, groupByCode, sectionData) }
+        : undefined,
     );
   },
 });

@@ -2705,3 +2705,271 @@ test("very narrow details keep dates, option names and numeric values intact", a
     else Reflect.deleteProperty(process.stdout, "columns");
   }
 });
+
+test("model list includes media duration and keeps non-token units", async () => {
+  const metrics = [
+    { metricCode: "MODEL_USAGE_CALL_COUNT", value: "4" },
+    { metricCode: "MEDIA_DURATION", unit: "seconds", value: "47" },
+    { metricCode: "PDF_PAGE_COUNT", metricName: "PDF pages", unit: "pages", value: "0" },
+  ];
+  modelRows = [{ dimensions: [{ code: "MODEL_NAME", value: "video-model" }], metrics }];
+  const scenario = { ...cases[2]!, command: commands.usageModels };
+  const text = await invoke(scenario, { format: "text" });
+  expect(text.stdout).toContain("47");
+  expect(text.stdout).toContain("seconds");
+  expect(text.stdout).toContain("PDF pages");
+  const json = await invoke(scenario, { format: "json" });
+  expect(JSON.parse(json.stdout).items[0].metrics).toEqual(metrics);
+});
+
+test("usage breakdown renders the requested section without JSON syntax", async () => {
+  const scenario = {
+    ...cases[2]!,
+    command: commands.usageBreakdown,
+    flags: { ...usageDates, model: "video", section: "summary" },
+  };
+  const text = await invoke(scenario, { format: "text" });
+  expect(text.exitCode, text.stderr).toBe(0);
+  expect(text.stdout).toContain("Successful Calls");
+  expect(text.stdout).not.toContain('"metrics"');
+  expect(
+    JSON.parse((await invoke(scenario, { format: "json" })).stdout).sections.summary.metrics[0]
+      .value,
+  ).toBe("3");
+});
+
+test("billing breakdown keeps the metric amount separate from the quantities", async () => {
+  const usageMetrics = [
+    {
+      metricName: "Media",
+      requireAmount: "28.20",
+      amountTypes: [
+        { amountTypeName: "720P", billQuantity: "47.000000", unit: "seconds" },
+        { amountType: "HD", billQuantity: "0", unit: "seconds" },
+      ],
+    },
+  ];
+  const scenario = {
+    ...cases[2]!,
+    command: commands.billingBreakdown,
+    flags: { ...usageDates, model: "video" },
+    response: { success: true, data: { requireAmount: "28.20", currency: "CNY", usageMetrics } },
+  };
+  const text = await invoke(scenario, { format: "text" });
+  expect(text.exitCode, text.stderr).toBe(0);
+  expect(text.stdout).toMatch(/720P.*47.*seconds/);
+  expect(text.stdout).toMatch(/HD.*0.*seconds/);
+  expect(JSON.parse((await invoke(scenario, { format: "json" })).stdout).usageMetrics).toEqual(
+    usageMetrics,
+  );
+});
+
+test("compact quota output preserves names, balances and state in 42 columns", async () => {
+  const original = Object.getOwnPropertyDescriptor(process.stdout, "columns");
+  Object.defineProperty(process.stdout, "columns", { value: 42, configurable: true });
+  try {
+    const text = await queryQuota({ quotaStatus: "all", pageSize: 5 }, "text");
+    expect(text).toContain("near-limit");
+    expect(text).toContain("ON");
+    for (const line of text.split("\n")) expect(displayWidth(line)).toBeLessThanOrEqual(42);
+  } finally {
+    if (original) Object.defineProperty(process.stdout, "columns", original);
+    else Reflect.deleteProperty(process.stdout, "columns");
+  }
+});
+
+test("account switch dry-run states the proposed action without sending a change", async () => {
+  const scenario = {
+    ...cases[1]!,
+    command: commands.benefitFreeQuotaOnly,
+    flags: { model: "video", on: true },
+  };
+  const text = await invoke(scenario, { format: "text", dryRun: true });
+  expect(text.exitCode, text.stderr).toBe(0);
+  expect(text.stdout).toContain("Dry run");
+  expect(text.stdout).toContain("video");
+  expect(text.stdout).toContain("ON");
+  expect(calls).toHaveLength(0);
+});
+
+test("usage and billing titles and headers use terminal colors only for interactive output", async () => {
+  const original = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+  Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+  try {
+    vi.stubEnv("NO_COLOR", undefined);
+    vi.stubEnv("FORCE_COLOR", undefined);
+    vi.stubEnv("COLORTERM", "truecolor");
+    const output = await invoke(cases[2]!, { format: "text" });
+    expect(output.stdout).toContain("\x1b[38;2;147;51;234m");
+    expect(output.stdout).toContain("48;2;0;150;160m");
+    vi.stubEnv("NO_COLOR", "1");
+    expect((await invoke(cases[2]!, { format: "text" })).stdout).not.toContain("\x1b[");
+  } finally {
+    if (original) Object.defineProperty(process.stdout, "isTTY", original);
+    else Reflect.deleteProperty(process.stdout, "isTTY");
+  }
+});
+
+test("billing detail removes padding zeros while retaining fractional charges and raw JSON", async () => {
+  const row = {
+    modelName: "video",
+    billQuantity: "47.000000000000",
+    stepQuantityUnit: "seconds",
+    requireAmount: "0.000030000000",
+    currency: "CNY",
+  };
+  const scenario = {
+    ...cases[2]!,
+    command: commands.billingDetails,
+    response: { success: true, data: { list: [row] } },
+  };
+  const text = await invoke(scenario, { format: "text" });
+  expect(text.stdout).toMatch(/47\s+seconds\s+0\.00003\s+CNY/);
+  expect(JSON.parse((await invoke(scenario, { format: "json" })).stdout).items).toEqual([row]);
+});
+
+test("breakdown avoids repeating equal metric totals and shows trend points", async () => {
+  const metric = {
+    metricCode: "MEDIA_DURATION",
+    metricName: "Duration",
+    unit: "seconds",
+    value: "47",
+    usageCategory: "MODEL_USAGE",
+    groups: [{ name: "720P", value: "47" }],
+  };
+  overviewResult = { success: true, data: { metrics: [metric] } };
+  const result = await invoke(
+    {
+      ...cases[2]!,
+      command: commands.usageBreakdown,
+      flags: { ...usageDates, model: "video", section: "model-usage" },
+      response: {
+        success: true,
+        data: {
+          metricCode: "MEDIA_DURATION",
+          metricName: "Duration",
+          unit: "seconds",
+          total: "47",
+          resultByTime: [{ period: "20261001", total: "15" }],
+          groupByTotal: [{ name: "720P", value: "47" }],
+        },
+      },
+    },
+    { format: "text" },
+  );
+  expect(result.stdout).toContain("2026-10-01");
+  expect(result.stdout).toMatch(/720P\s+47/);
+  expect(result.stdout.match(/47\s+seconds/g)).toHaveLength(1);
+});
+
+test("an ANSI quota header is measured only by its visible columns", async () => {
+  const columns = Object.getOwnPropertyDescriptor(process.stdout, "columns");
+  const terminal = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+  Object.defineProperty(process.stdout, "columns", { value: 120, configurable: true });
+  Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+  try {
+    vi.stubEnv("COLORTERM", "truecolor");
+    vi.stubEnv("NO_COLOR", undefined);
+    vi.stubEnv("FORCE_COLOR", undefined);
+    const wide = await queryQuota({ quotaStatus: "all" }, "text");
+    expect(wide).toMatch(/Model.*Type.*Remaining.*Auto-Stop/);
+    expect(wide).toContain("\x1b[32mON");
+    vi.stubEnv("NO_COLOR", "1");
+    expect(await queryQuota({ quotaStatus: "all" }, "text")).not.toContain("\x1b[");
+  } finally {
+    if (columns) Object.defineProperty(process.stdout, "columns", columns);
+    else Reflect.deleteProperty(process.stdout, "columns");
+    if (terminal) Object.defineProperty(process.stdout, "isTTY", terminal);
+    else Reflect.deleteProperty(process.stdout, "isTTY");
+  }
+});
+
+test("a grouped trend does not hide the itemization rolled up under Others", async () => {
+  const metric = {
+    metricCode: "MEDIA_DURATION",
+    metricName: "Duration",
+    unit: "seconds",
+    value: "47",
+    usageCategory: "MODEL_USAGE",
+    groups: [
+      { name: "HD", value: "15" },
+      { name: "Low", value: "32" },
+    ],
+  };
+  overviewResult = { success: true, data: { metrics: [metric] } };
+  const result = await invoke(
+    {
+      ...cases[2]!,
+      command: commands.usageBreakdown,
+      flags: { ...usageDates, model: "video", section: "model-usage" },
+      response: {
+        success: true,
+        data: {
+          metricCode: "MEDIA_DURATION",
+          metricName: "Duration",
+          unit: "seconds",
+          total: "47.000",
+          groupByTotal: [
+            { name: "HD", value: "15" },
+            { key: "DIMENSION_GROUP_OTHERS_VALUE", value: "32" },
+          ],
+        },
+      },
+    },
+    { format: "text" },
+  );
+  expect(result.stdout).toMatch(/Low\s+32/);
+  expect(result.stdout.match(/47(?:\.000)?\s+seconds/g)).toHaveLength(1);
+});
+test("control characters in cell values do not leak into quota alerts or tables", async () => {
+  const records = [{ ...quotaRecords[2]!, model: "example\u0007\u0008\u0000\nmodel" }];
+  const text = await queryQuota({ all: true }, "text", records);
+  expect(text).toContain("example model");
+  expect(text).not.toContain("\u0007");
+  expect(text).not.toContain("\u0008");
+  expect(text).not.toContain("\u0000");
+  const json = JSON.parse(await queryQuota({ all: true }, "json", records));
+  expect(json.items[0].model).toBe(records[0].model);
+});
+
+test("implicit token units share one header without duplicate columns", async () => {
+  modelRows = ["tokens", undefined, "Tokens"].map((unit, index) => ({
+    dimensions: [{ code: "MODEL_NAME", value: "text-" + index }],
+    metrics: [{ metricCode: "TOKEN", unit, value: "45" }],
+  }));
+  const text = await invoke({ ...cases[2]!, command: commands.usageModels }, { format: "text" });
+  expect(text.stdout.match(/\bToken\b/g)).toHaveLength(1);
+});
+test("billing item rows duplicated in the total and a metric are displayed once", async () => {
+  const amounts = [{ amountType: "720P", billQuantity: "47", unit: "seconds" }];
+  const result = await invoke(
+    {
+      ...cases[2]!,
+      command: commands.billingBreakdown,
+      flags: { ...usageDates, model: "movie" },
+      response: {
+        success: true,
+        data: {
+          usageMetrics: [{ metricCode: "MEDIA_DURATION", amountTypes: amounts }],
+          amountTypes: [...amounts, { amountType: "SD", billQuantity: "10" }],
+        },
+      },
+    },
+    { format: "text" },
+  );
+  expect(result.stdout.match(/720P/g)).toHaveLength(1);
+  expect(result.stdout).toContain("SD");
+});
+test("billing breakdown JSON does not run display logic on unknown nested data", async () => {
+  const result = await invoke(
+    {
+      ...cases[2]!,
+      command: commands.billingBreakdown,
+      flags: { ...usageDates, model: "movie" },
+      response: { success: true, data: { usageMetrics: [null] } },
+    },
+    { format: "json" },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).usageMetrics).toEqual([null]);
+});

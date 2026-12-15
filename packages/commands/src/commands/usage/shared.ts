@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import {
   formatCommand,
   fetchModelListAll,
@@ -9,7 +10,15 @@ import {
   type Settings,
 } from "bailian-cli-core";
 
-import { ansi, renderBoxTable, displayWidth, padEnd } from "bailian-cli-runtime";
+import {
+  renderTableHeader,
+  renderGauge,
+  ansi,
+  renderBoxTable,
+  displayWidth,
+  padEnd,
+} from "bailian-cli-runtime";
+import { cell, wrapLines } from "../shared/usage-display.ts";
 import { formatNumber } from "../shared/format.ts";
 import { pollConsoleUntilDone } from "../shared/telemetry.ts";
 
@@ -334,36 +343,40 @@ export interface FreeTierTableOptions {
   /** Optional dim hint printed below the table, e.g. "+ 215 more · bl usage free". */
   moreHint?: string;
   showExpiry?: boolean;
+  zh?: boolean;
 }
 
 /** Render a free-tier quota table with a highlighted header and Quota Left gauge. */
 export function renderFreeTierTable(options: FreeTierTableOptions): string {
   const textChunks: string[] = [];
 
-  const { quotas, stopMap, typeMap } = options;
+  const { quotas, stopMap, typeMap, zh } = options;
+  const width = process.stdout.columns || 80;
   const color = ansi(process.stdout);
 
   if (options.title) {
-    textChunks.push(color.purple(options.title) + "\n");
+    textChunks.push(color.purple(wrapLines(stripVTControlCharacters(options.title))) + "\n");
   }
 
-  const headers = ["Model", "Type", "Remaining", "Total", "Quota Left", "Auto-Stop"];
+  const headers = zh
+    ? ["模型", "类型", "剩余", "总量", "剩余比例", "用完即停"]
+    : ["Model", "Type", "Remaining", "Total", "Quota Left", "Auto-Stop"];
   const percents: (number | null)[] = [];
   const barLabels: (string | null)[] = [];
   const autoStopCol = headers.length - 1;
 
-  if (options.showExpiry) headers.push("Expires");
+  if (options.showExpiry) headers.push(zh ? "到期日" : "Expires");
   const rows = quotas.map((quota) => {
     const hasQuota = quota.quotaInitTotal != null && quota.quotaTotal != null;
     const expired = isExpired(quota);
     const remaining = hasQuota
-      ? `${formatNumber(quota.quotaTotal)}${expired ? " (expired)" : ""}`
+      ? `${formatNumber(quota.quotaTotal)}${expired ? (zh ? " (已过期)" : " (expired)") : ""}`
       : "-";
     const total = hasQuota ? formatNumber(quota.quotaInitTotal) : "-";
 
     const percent = quotaRemainingPercent(quota);
     percents.push(percent);
-    barLabels.push(expired ? "expired" : percent == null ? "-" : null);
+    barLabels.push(expired ? (zh ? "已过期" : "expired") : percent == null ? "-" : null);
 
     const stopStatus = stopMap.get(quota.model);
     const autoStop =
@@ -372,10 +385,12 @@ export function renderFreeTierTable(options: FreeTierTableOptions): string {
         : stopStatus === false
           ? "OFF"
           : stopStatus === "unsupported" || quota.quotaStatus === "UNKNOWN"
-            ? "Unsupported"
+            ? zh
+              ? "不支持"
+              : "Unsupported"
             : "-";
 
-    const row = [quota.model, typeMap.get(quota.model) || "-", remaining, total, "", autoStop];
+    const row = [cell(quota.model), cell(typeMap.get(quota.model)), remaining, total, "", autoStop];
     if (options.showExpiry)
       row.push(quota.quotaValidityPeriod ? formatDate(quota.quotaValidityPeriod) : "-");
     return row;
@@ -402,10 +417,35 @@ export function renderFreeTierTable(options: FreeTierTableOptions): string {
     },
   });
 
-  for (const line of lines) textChunks.push(line + "\n");
+  if (options.showExpiry && displayWidth(stripVTControlCharacters(lines[0])) > width) {
+    rows.forEach(([model, type, remaining, total, , state, expires], index) => {
+      const percent = percents[index];
+      const label = barLabels[index] ?? `${percent}%`;
+      const gauge = renderGauge(
+        percent ?? null,
+        label,
+        Math.max(1, Math.min(20, width - displayWidth(label) - 2)),
+      );
+      const stop = `${headers[5]}  ${state}`;
+      const date = `${headers[6]}  ${expires}`;
+      const status = state === "ON" ? color.green : state === "OFF" ? color.yellow : color.dim;
+      if (index) textChunks.push("\n");
+      textChunks.push(
+        renderTableHeader(wrapLines(`${model} · ${type}`)) + "\n",
+        wrapLines(`${headers[2]}  ${remaining} / ${total}`) + "\n",
+        (displayWidth(gauge.plain) <= width ? gauge.colored : wrapLines(label)) + "\n",
+        status(wrapLines(stop)) +
+          (displayWidth(stop + "   " + date) <= width ? "   " : "\n") +
+          wrapLines(date) +
+          "\n",
+      );
+    });
+  } else {
+    for (const line of lines) textChunks.push(line + "\n");
+  }
 
   if (options.moreHint) {
-    textChunks.push(color.dim(options.moreHint) + "\n");
+    textChunks.push(color.dim(wrapLines(options.moreHint)) + "\n");
   }
 
   return textChunks.join("").replace(/\n$/, "");

@@ -1,3 +1,4 @@
+import { cell, heading, wrapLines } from "../shared/usage-display.ts";
 import { defineCommand, findModelByName, runWithConcurrency } from "bailian-cli-core";
 import {
   localPage,
@@ -375,7 +376,7 @@ function createQuotaQuery(legacy: boolean) {
           ? ctx.localize({
               "en-US": "At least 80% used: ",
               "zh-CN": "免费额度已用 80% 及以上，尚有剩余的模型包括 ",
-            }) + urgent.join(", ")
+            }) + urgent.map(cell).join(", ")
           : "";
       const visible =
         page?.items ?? (!modelFlag && !showAll ? quotas.slice(0, LEGACY_PREVIEW_SIZE) : quotas);
@@ -396,7 +397,12 @@ function createQuotaQuery(legacy: boolean) {
         });
       }
 
-      const titleSuffix = effectiveSort === "remaining" ? " · sorted by urgency" : "";
+      const zh = !legacy && ctx.localize({ "en-US": "en", "zh-CN": "zh" }) === "zh";
+      const titleSuffix =
+        effectiveSort === "remaining" ? (zh ? " · 按紧迫程度排序" : " · sorted by urgency") : "";
+      const title = zh
+        ? `免费额度 · ${quotas.length} 个模型${titleSuffix}`
+        : `Free Tier Quota · ${quotas.length} models${titleSuffix}`;
       ctx.output.result(
         page ? { items, pagination: page.pagination } : items,
         format === "text"
@@ -406,18 +412,20 @@ function createQuotaQuery(legacy: boolean) {
                     quotas: visible,
                     stopMap,
                     typeMap,
-                    title: [`Free Tier Quota · ${quotas.length} models${titleSuffix}`, alert]
-                      .filter(Boolean)
-                      .join("\n"),
+                    zh,
+                    title: [title, alert].filter(Boolean).join("\n"),
                     showExpiry: !legacy,
                     moreHint,
                   })
-                : page && quotas.length
-                  ? summary
-                  : ctx.localize({
-                      "en-US": "No free-tier quota found.",
-                      "zh-CN": "未找到免费额度。",
-                    }),
+                : (legacy ? "" : heading(title) + "\n") +
+                  wrapLines(
+                    page && quotas.length
+                      ? summary
+                      : ctx.localize({
+                          "en-US": "No free-tier quota found.",
+                          "zh-CN": "未找到免费额度。",
+                        }),
+                  ),
             }
           : undefined,
       );

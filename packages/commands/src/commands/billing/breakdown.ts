@@ -1,5 +1,13 @@
 import { BailianError, ExitCode, defineCommand } from "bailian-cli-core";
-import { ansi, padEnd, displayWidth } from "bailian-cli-runtime";
+import { ansi } from "bailian-cli-runtime";
+import {
+  cell,
+  formatValue,
+  heading,
+  quantity,
+  usageTable,
+  wrapLines,
+} from "../shared/usage-display.ts";
 import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
@@ -30,6 +38,12 @@ const BREAKDOWN_FLAGS = {
   },
 } as const;
 
+interface AmountType {
+  amountTypeName?: string;
+  amountType?: string;
+  billQuantity?: string | number;
+  unit?: string;
+}
 interface BreakdownData {
   originFee?: string;
   spnDeductOriginAmount?: string;
@@ -37,8 +51,13 @@ interface BreakdownData {
   voucherAmount?: string;
   requireAmount?: string;
   currency?: string;
-  usageMetrics?: unknown[];
-  amountTypes?: unknown[];
+  usageMetrics?: {
+    metricCode?: string;
+    metricName?: string;
+    requireAmount?: string;
+    amountTypes?: AmountType[];
+  }[];
+  amountTypes?: AmountType[];
 }
 
 export default defineCommand({
@@ -105,30 +124,80 @@ export default defineCommand({
       body,
     });
 
+    const payload = { period: query.timePeriod, model: modelCode, ...data };
+    if (settings.output !== "text") {
+      ctx.output.result(payload);
+      return;
+    }
+    const zh = query.locale === "zh-CN";
     const color = ansi(process.stdout);
-    const rows: Array<[string, string]> = [
-      ["Origin fee", data.originFee ?? "-"],
-      ["SPN deduct", data.spnDeductOriginAmount ?? "-"],
-      ["Promotion", data.promotionAmount ?? "-"],
-      ["Voucher", data.voucherAmount ?? "-"],
-      ["Payable", data.requireAmount ?? "-"],
-      ["Currency", data.currency ?? "-"],
-    ];
-    const maxLabel = Math.max(...rows.map(([label]) => displayWidth(label)));
+    const currency = cell(data.currency);
     const lines = [
-      `${color.dim("Model:")} ${modelCode}`,
-      `${color.dim("Period:")} ${query.timePeriod.start} ~ ${query.timePeriod.end}`,
+      heading(`${zh ? "费用构成" : "Billing breakdown"} · ${modelCode}`, query.timePeriod, zh),
       "",
-      ...rows.map(([label, value]) => `${color.bold(padEnd(label, maxLabel + 2))}${value}`),
+      color.bold(
+        wrapLines(
+          `${zh ? "应付金额" : "Payable"}  ${formatValue(data.requireAmount, true)} ${currency}`,
+        ),
+      ),
+      usageTable(
+        zh
+          ? ["原价", "节省计划抵扣", "优惠", "代金券"]
+          : ["Origin fee", "SPN deduct", "Promotion", "Voucher"],
+        [
+          [
+            data.originFee,
+            data.spnDeductOriginAmount,
+            data.promotionAmount,
+            data.voucherAmount,
+          ].map((value) => formatValue(value, true)),
+        ],
+        [0, 1, 2, 3],
+      ),
     ];
-
-    ctx.output.result(
-      {
-        period: query.timePeriod,
-        model: modelCode,
-        ...data,
-      },
-      settings.output === "text" ? { text: lines.join("\n") } : undefined,
+    const quantities = (items: AmountType[]) =>
+      usageTable(
+        zh ? ["计费项", "计费用量", "单位"] : ["Amount type", "Quantity", "Unit"],
+        items.map((item) => [
+          cell(item.amountTypeName || item.amountType),
+          formatValue(quantity(item.billQuantity)),
+          cell(item.unit),
+        ]),
+        [1],
+      );
+    const amountKey = (item: AmountType) =>
+      JSON.stringify([
+        item.amountType || item.amountTypeName,
+        quantity(item.billQuantity),
+        item.unit,
+      ]);
+    const nested = new Set<string>();
+    for (const metric of data.usageMetrics ?? []) {
+      if (!metric) continue;
+      const amount =
+        metric.requireAmount == null
+          ? ""
+          : `  ·  ${formatValue(metric.requireAmount, true)} ${currency}`;
+      lines.push(
+        "",
+        color.bold(wrapLines(`── ${cell(metric.metricName || metric.metricCode)}${amount}`)),
+      );
+      const items = metric.amountTypes?.filter(Boolean) ?? [];
+      if (items.length) {
+        for (const item of items) nested.add(amountKey(item));
+        lines.push(quantities(items));
+      }
+    }
+    // Some responses mirror per-metric rows in the top-level collection.
+    const remaining = (data.amountTypes ?? []).filter(
+      (item) => item && !nested.has(amountKey(item)),
     );
+    if (remaining.length)
+      lines.push(
+        "",
+        color.bold(zh ? "── 其他计费项" : "── Additional amount types"),
+        quantities(remaining),
+      );
+    ctx.output.result(payload, { text: lines.join("\n") });
   },
 });
