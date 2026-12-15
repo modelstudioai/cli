@@ -387,15 +387,26 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             settings.consoleSite =
               (globalFlags.consoleSite as Settings["consoleSite"]) || undefined;
             settings.consoleSwitchAgent = globalFlags.consoleSwitchAgent || undefined;
-            if (res.command.optionalConsole) {
+            if (res.command.optionalConsole || res.command.optionalOpenApi) {
               try {
                 const selected = buildSources(
                   globalFlags,
                   (warning) => reporter.output.warning(warning),
                   preControlPlane,
                 );
-                const { consoleRegion, consoleSite, consoleSwitchAgent } = buildSettings(selected);
-                Object.assign(settings, { consoleRegion, consoleSite, consoleSwitchAgent });
+                const controlSettings = buildSettings(selected);
+                Object.assign(settings, {
+                  consoleRegion: controlSettings.consoleRegion,
+                  consoleSite: controlSettings.consoleSite,
+                  consoleSwitchAgent: controlSettings.consoleSwitchAgent,
+                });
+                // Only optionalOpenApi (doctor account) adopts the pre Profile
+                // workspace. optionalConsole-only business commands (finetune /
+                // cmodel) keep the model Profile workspace unless --workspace-id
+                // is explicit — production workspace must not be silently swapped.
+                if (res.command.optionalOpenApi && !globalFlags.workspaceId) {
+                  settings.workspaceId = controlSettings.workspaceId;
+                }
                 controlSources = selected;
               } catch {
                 reporter.output.warning({

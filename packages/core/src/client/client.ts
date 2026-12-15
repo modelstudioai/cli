@@ -10,6 +10,7 @@ import type { OpenApiCredentialProvider } from "../auth/aliyun-types.ts";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import { CredentialError } from "../errors/credential.ts";
+import { resolveCLIAccessTokenTarget } from "../auth/refresh-token.ts";
 import { request, requestJson, type HttpDeps, type RequestOpts } from "./http.ts";
 import { buildAcsCanonicalQuery, signAcsRequest, type AcsQueryParams } from "./acs.ts";
 import { imageFileToDataUri, isLocalFile, resolveFileUrl } from "../files/upload.ts";
@@ -57,6 +58,11 @@ export interface ClientDeps {
   /** Optional host-provided recovery text; core does not construct CLI instructions. */
   consoleRecoveryHint?: string;
   openApiCred?: OpenApiCredential;
+  /**
+   * When true, ConsoleSession never exchanges or persists a token (doctor-style
+   * read-only probes). Missing/expired sessions surface as auth failures instead.
+   */
+  consoleReadOnly?: boolean;
 }
 
 /** Like {@link RequestOpts} but with a `path` (credential baseUrl prepended) or an absolute URL. */
@@ -91,6 +97,10 @@ export interface OpenApiResponse {
   Success?: boolean;
   Code?: string;
   Message?: string;
+  success?: boolean;
+  code?: string;
+  errorMessage?: string;
+  requestId?: string;
 }
 
 /**
@@ -122,6 +132,48 @@ export class Client {
       throw new BailianError("This command needs a model-domain API key.", ExitCode.AUTH);
     }
     return this.deps.apiCred;
+  }
+
+  /** Local availability only: never exchange credentials, send a request or expose a token. */
+  hasCredential(domain: "apiKey" | "console" | "openapi"): boolean {
+    if (domain === "apiKey") return Boolean(this.deps.apiCred);
+    if (domain === "console")
+      return Boolean(this.deps.consoleCred || this.deps.resolveConsoleOpenApiCredential);
+    if (!this.deps.openApiProvider) return Boolean(this.deps.openApiCred);
+    try {
+      this.deps.openApiProvider.assertAvailable("openapi");
+      return true;
+    } catch (error) {
+      if (error instanceof CredentialError) return false;
+      throw error;
+    }
+  }
+
+  /** Site and region used by the injected Console session (never its secret). */
+  get consoleTarget() {
+    const { region, site } =
+      this.deps.consoleCred ?? resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
+    return { region, site };
+  }
+
+  /**
+   * Read a Console credential without exchanging or persisting. Prefers the
+   * injected static token; otherwise peeks via
+   * {@link OpenApiCredentialProvider.peekConsoleCredential} (never
+   * getCredential / refresh / STS / save) — safe even when the provider is the
+   * bound OpenAPI wrapper used by `auth: "openapi"` commands.
+   */
+  async peekCachedConsoleCredential(): Promise<ConsoleCredential | undefined> {
+    if (this.deps.consoleCred) return this.deps.consoleCred;
+    const provider = this.deps.openApiProvider;
+    if (!provider) return undefined;
+    try {
+      const unresolved = resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
+      const target = provider.resolveConsoleTarget(unresolved, "console");
+      return await provider.peekConsoleCredential(target);
+    } catch {
+      return undefined;
+    }
   }
 
   private async requireOpenApi(): Promise<OpenApiCredential> {
@@ -393,6 +445,20 @@ export class Client {
     return client;
   }
 
+  /**
+   * Bind an already-held Console credential for probes that must never mint,
+   * refresh, or persist a session (e.g. `doctor account`).
+   */
+  withReadOnlyConsole(credential: ConsoleCredential): Client {
+    return new Client({
+      ...this.deps,
+      requestSignals: this.requestSignals,
+      consoleCred: credential,
+      resolveConsoleOpenApiCredential: undefined,
+      consoleReadOnly: true,
+    });
+  }
+
   console<T>(api: string, data: Record<string, unknown>): Promise<T> {
     return this.consoleSession.request<T>(api, data);
   }
@@ -471,12 +537,20 @@ export class Client {
         ExitCode.GENERAL,
       );
     }
-    if (!res.ok || data.Success === false) {
+    if (!res.ok || data.Success === false || data.success === false) {
+      const code = data.Code ?? data.code;
       throw new BailianError(
-        redact(`${data.Code || res.status} - ${data.Message || res.statusText}`),
+        redact(`${code || res.status} - ${data.Message || data.errorMessage || res.statusText}`),
         ExitCode.GENERAL,
         undefined,
-        { api: { httpStatus: res.status, apiCode: data.Code, requestId: data.RequestId } },
+        {
+          api: {
+            source: "openapi",
+            httpStatus: res.status,
+            apiCode: code,
+            requestId: data.RequestId ?? data.requestId,
+          },
+        },
       );
     }
 

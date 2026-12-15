@@ -223,6 +223,8 @@ export function bindOpenApiConsoleCredentials(
         ? cached
         : undefined;
     },
+    // Doctor peeks must not pay the getCredential() tax (refresh / STS).
+    peekConsoleCredential: (target) => provider.peekConsoleCredential(target),
   };
 }
 
@@ -457,6 +459,10 @@ export function createOpenApiCredentialProvider(
         configurationFingerprint: session.configurationFingerprint,
         ...(cached.expiresAt !== undefined ? { expiresAt: cached.expiresAt } : {}),
       };
+    },
+    // Raw provider already cache-only; expose the same path for doctor peeks.
+    async peekConsoleCredential(target) {
+      return this.getConsoleCredential(target);
     },
     async saveConsoleCredential(credential) {
       const profile = currentSources().file.aliyun_oauth;
