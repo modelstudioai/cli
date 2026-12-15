@@ -1101,7 +1101,7 @@ describe("e2e: auth", () => {
     expect(config["token-plan"]).toMatchObject({
       api_key: "sk-sp-e2e-placeholder",
       base_url: modelsOrigin,
-      default_text_model: "qwen3.8-max",
+      default_text_model: "qwen4-max",
       default_video_model: "happyhorse-1.1-t2v",
       default_image_to_video_model: "happyhorse-1.1-i2v",
       default_reference_to_video_model: "happyhorse-1.1-r2v",
@@ -1172,7 +1172,7 @@ describe("e2e: auth", () => {
     expect(config["token-plan"]).toMatchObject({
       api_key: "sk-sp-e2e-placeholder",
       base_url: modelsOrigin,
-      default_text_model: "qwen3.8-max",
+      default_text_model: "qwen4-max",
       default_video_model: "happyhorse-1.1-t2v",
       default_image_to_video_model: "happyhorse-1.1-i2v",
       default_reference_to_video_model: "happyhorse-1.1-r2v",
@@ -1236,7 +1236,7 @@ describe("e2e: auth", () => {
     expect(config["token-plan"]).toMatchObject({
       api_key: "sk-sp-e2e-inferred",
       base_url: modelsOrigin,
-      default_text_model: "qwen3.8-max",
+      default_text_model: "qwen4-max",
       api_key_capabilities: [
         "text.chat",
         "vision.describe",
@@ -1282,7 +1282,7 @@ describe("e2e: auth", () => {
     expect(config["custom-plan"]).toMatchObject({
       api_key: "sk-sp-e2e-explicit",
       base_url: modelsOrigin,
-      default_text_model: "qwen3.8-max",
+      default_text_model: "qwen4-max",
       api_key_capabilities: [
         "text.chat",
         "vision.describe",
