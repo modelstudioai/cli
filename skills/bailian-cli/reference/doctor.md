@@ -69,7 +69,7 @@ bl doctor --output json
 
 #### Notes
 
-- Without a target workspace only the first page is read. Seat and shared-package details are page-scoped. Account id comes from Console loginInfo; balance and outstanding amount are not queried.
+- Without a target workspace only the first page is read. Seat and shared-package details are page-scoped. Account id comes from Console loginInfo. Balance uses BSS QueryAccountBalance; outstanding uses QueryBillOverview for the current and previous Asia/Shanghai billing cycles.
 - Console fields require an already-held session (static token or OAuth cache). Doctor never exchanges or refreshes Console tokens; missing sessions report not_run.
 - Without --model, free-tier reads a capped catalog sample rather than every model.
 - Telemetry-backed fields (recent usage, log/metrics delivery) only exist in the supported console regions; elsewhere they are not applicable.

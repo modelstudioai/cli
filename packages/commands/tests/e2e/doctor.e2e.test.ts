@@ -351,11 +351,10 @@ describe("e2e: doctor", () => {
     }
     expect(report.completion).toBe("none");
 
-    // The gap must be attributed to a missing input or a missing CLI endpoint,
-    // never dressed up as a health verdict.
+    // The gap must be attributed to a missing input, never dressed up as health.
     const asText = JSON.stringify(report);
-    expect(asText).toMatch(/needs a console session|no model API key|not reachable from this CLI/);
-    expect(asText).not.toMatch(/probe not wired|未接入探针/);
+    expect(asText).toMatch(/needs a console session|no model API key|needs OpenAPI credentials/);
+    expect(asText).not.toMatch(/probe not wired|未接入探针|not reachable from this CLI/);
   });
 
   test("配置了控制台会话时，账号字段不得整片报「未运行」", async () => {
@@ -423,10 +422,10 @@ describe("e2e: doctor", () => {
       expect(JSON.stringify(seats)).toMatch(/OpenAPI/);
       // A transport black hole is not an account fault.
       expect(report.summary.fail).toBe(0);
-      // Billing endpoints the CLI does not have stay unjudged, and say so
-      // instead of silently disappearing from the report.
+      // BSS balance / outstanding rows need OpenAPI signing; console alone is not enough.
       for (const id of ["account.funds", "account.repayment"]) {
         expect(byId.get(id)!.reason, id).toBe("not_run");
+        expect(JSON.stringify(byId.get(id))).toMatch(/OpenAPI/);
       }
       expectVerdictReasonConsistency(report);
     } finally {

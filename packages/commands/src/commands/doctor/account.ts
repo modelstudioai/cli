@@ -15,6 +15,7 @@ import {
   type LocalizedText,
 } from "bailian-cli-core";
 import { buildQuery } from "../shared/params.ts";
+import { checkAccountFunds, checkAccountRepayment } from "./account-billing.ts";
 import { readAccountIdentity } from "./account-identity.ts";
 import { readAccountWorkspace } from "./account-workspace.ts";
 import { readModelLimits, readModelSamples } from "./account-model.ts";
@@ -232,39 +233,6 @@ function queryVerdict(
     headline: localize({
       "en-US": "not answered: the platform returned an error",
       "zh-CN": "未取到结果：平台返回了错误",
-    }),
-  };
-}
-
-/** Billing fields this build cannot read at all, with the exact reason. */
-const UNREACHABLE_FIELDS: Record<string, LocalizedText> = {
-  "account.funds": {
-    "en-US":
-      "balance lives in the billing domain, which has no read-only API wired into this CLI; check the Aliyun billing console",
-    "zh-CN": "余额属于计费域，本 CLI 未接入对应只读 API；请在阿里云费用与成本控制台查看",
-  },
-  "account.repayment": {
-    "en-US":
-      "outstanding amount is in the same billing domain as account.funds and is not reachable from this command",
-    "zh-CN": "欠费金额与 account.funds 同属计费域，本命令无法读取",
-  },
-};
-
-function unreachableCheck(field: AccountField, localize: Localize): DoctorCheckResult {
-  return {
-    id: field.id,
-    section: DoctorSection.Account,
-    scope: localize(field.scope),
-    status: DoctorStatus.Unknown,
-    reason: DoctorReason.NotRun,
-    headline: localize({
-      "en-US": "not reachable from this CLI",
-      "zh-CN": "CLI 侧无该只读接口",
-    }),
-    evidence: [localize(UNREACHABLE_FIELDS[field.id] ?? field.scope)],
-    suggestion: localize({
-      "en-US": "Read this field in the Aliyun console; the CLI has no read-only endpoint for it.",
-      "zh-CN": "请在阿里云控制台查看该项；CLI 侧没有对应的只读接口。",
     }),
   };
 }
@@ -970,9 +938,9 @@ async function checkMonitorDelivery(
  * `bl doctor account` — account-side fields, each answered by the cheapest
  * read-only query that exists in this CLI.
  *
- * Balance and outstanding amount stay unreported on purpose: the CLI has no
- * read-only BSS endpoint wired yet, so those rows say exactly that instead of
- * pretending a probe ran. Account id uses Console loginInfo (not STS).
+ * Balance and outstanding use BSS OpenAPI (QueryAccountBalance /
+ * QueryBillOverview) and need OpenAPI credentials. Account id uses Console
+ * loginInfo (not STS).
  */
 export default defineCommand({
   description: {
@@ -1002,9 +970,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Without a target workspace only the first page is read. Seat and shared-package details are page-scoped. Account id comes from Console loginInfo; balance and outstanding amount are not queried.",
+        "Without a target workspace only the first page is read. Seat and shared-package details are page-scoped. Account id comes from Console loginInfo. Balance uses BSS QueryAccountBalance; outstanding uses QueryBillOverview for the current and previous Asia/Shanghai billing cycles.",
       "zh-CN":
-        "未指定目标空间时仅读取空间首页。席位和共享包明细为本页口径。账号 ID 来自控制台 loginInfo；余额与欠费金额不做查询。",
+        "未指定目标空间时仅读取空间首页。席位和共享包明细为本页口径。账号 ID 来自控制台 loginInfo。余额走 BSS QueryAccountBalance；欠费走 QueryBillOverview（亚洲/上海时区当月与上月账期总览）。",
     },
     {
       "en-US":
@@ -1085,8 +1053,38 @@ export default defineCommand({
           : skippedConsole(fieldOf("account.identity"), localize, identity, {
               openApiConfigured: canOpenApi,
             }),
-      "account.funds": async () => unreachableCheck(fieldOf("account.funds"), localize),
-      "account.repayment": async () => unreachableCheck(fieldOf("account.repayment"), localize),
+      "account.funds": async () =>
+        canOpenApi
+          ? fieldResult(
+              fieldOf("account.funds"),
+              localize,
+              identity,
+              () => checkAccountFunds(ctx, localize),
+              {
+                localMeaning: {
+                  "en-US": "no OpenAPI credential (AK/SK or OAuth STS) was injected for this run",
+                  "zh-CN": "本次运行未注入 OpenAPI 凭证（AK/SK 或 OAuth STS）",
+                },
+                ...withSecrets,
+              },
+            )
+          : skippedOpenApi(fieldOf("account.funds"), localize, identity),
+      "account.repayment": async () =>
+        canOpenApi
+          ? fieldResult(
+              fieldOf("account.repayment"),
+              localize,
+              identity,
+              () => checkAccountRepayment(ctx, localize),
+              {
+                localMeaning: {
+                  "en-US": "no OpenAPI credential (AK/SK or OAuth STS) was injected for this run",
+                  "zh-CN": "本次运行未注入 OpenAPI 凭证（AK/SK 或 OAuth STS）",
+                },
+                ...withSecrets,
+              },
+            )
+          : skippedOpenApi(fieldOf("account.repayment"), localize, identity),
       "account.model_limits": async () =>
         fieldResult(
           fieldOf("account.model_limits"),
@@ -1178,7 +1176,7 @@ export default defineCommand({
       Object.entries(runners).map(async ([id, run]) => {
         byId.set(
           id,
-          settings.dryRun && !(id in UNREACHABLE_FIELDS)
+          settings.dryRun
             ? {
                 id,
                 section: DoctorSection.Account,
