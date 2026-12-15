@@ -303,8 +303,10 @@ export async function fetchFreeTierQuotasByModelTypes(
         stopMap.set(quota.model, quota.freeTierOnly);
       }
       if (previous) continue;
-      byModel.set(quota.model, quota);
-      quotas.push(quota);
+      // Merge subsequent categories into an owned copy, never into a response object.
+      const entry = { ...quota };
+      byModel.set(quota.model, entry);
+      quotas.push(entry);
       typeMap.set(quota.model, group.modelType);
     }
   }

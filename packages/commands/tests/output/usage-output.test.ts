@@ -53,6 +53,7 @@ interface Scenario {
   response?: unknown;
   pageResponse?: (token?: string) => unknown;
   effectiveHost?: string;
+  catalogRead?: (name: string) => Promise<unknown>;
   quotaByType?: (modelType: string) => unknown;
 }
 const cases: Scenario[] = [
@@ -339,6 +340,8 @@ async function invoke(
       if (failure) {
         throw new BailianError("Original console failure", ExitCode.GENERAL);
       }
+      if (api === MODEL_LIST_API && scenario.catalogRead)
+        return scenario.catalogRead((data.input as { name: string }).name);
       if (api === MODEL_LIST_API)
         return emptyModelList
           ? { list: [], total: 0 }
@@ -1853,6 +1856,7 @@ test("usage trend shows period totals and ranks groups using the full period tot
     metricCode: "TOKEN",
     metricName: "Tokens",
     unit: "tokens",
+    total: data.total,
     groupBy: "WORKSPACE_ID",
     groupByTotal: data.groupByTotal,
     resultByTime: data.resultByTime,
@@ -2311,6 +2315,7 @@ test("a known switch state from another category supersedes an omitted state", a
   expect(
     JSON.parse(result.stdout).items.map((item: { autoStop: boolean }) => item.autoStop),
   ).toEqual([true]);
+  expect(quota).not.toHaveProperty("freeTierOnly");
 });
 test("a named request cannot silently return a different model", async () => {
   const result = await invoke(
@@ -2376,4 +2381,327 @@ test("missing quota percentage still applies the usage band from the balance", a
     { ...quotaRecords[2]!, quotaTotalPercentage: undefined },
   ]);
   expect(JSON.parse(result).items[0]?.usageBand).toBe("high");
+});
+
+test.each([
+  [{ data: { success: true, data: null } }, "unconfirmed"],
+  [{ data: { success: true } }, "unconfirmed"],
+  [{ data: { DataV2: { data: { success: true, data: null } } } }, "unconfirmed"],
+  [{ data: { success: true, data: { success: false, successModels: ["first"] } } }, "failed"],
+  [{ success: false, data: { success: true, successModels: ["first"] } }, "failed"],
+  [{ success: true, successModels: ["other"] }, "unconfirmed"],
+  [{ success: true, successModels: ["first"], successCount: 0 }, "unconfirmed"],
+  [{ success: true, failureModels: "invalid" }, "unconfirmed"],
+] as const)("an invalid switch result %j stops later writes", async (response, state) => {
+  batchResult = response;
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { model: "first,second", off: true },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  if (state === "unconfirmed") expect(result.stderr).toContain("could not confirm");
+  expect(JSON.parse(result.stdout).items).toEqual([
+    { model: "first", status: state },
+    { model: "second", status: "not_attempted" },
+  ]);
+  expect(calls.filter((call) => call.api.includes("batchDeactivate"))).toHaveLength(1);
+});
+
+test.each([
+  { success: true, failureModels: [] },
+  { data: { success: true, data: { successModels: ["first"] } } },
+  { data: { DataV2: { data: { success: true, data: { successCount: 1 } } } } },
+])("valid switch confirmation %j remains supported", async (response) => {
+  batchResult = response;
+  const result = await invoke(
+    {
+      ...cases[1]!,
+      command: commands.benefitFreeQuotaOnly,
+      flags: { model: "first", off: true },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).items).toEqual([{ model: "first", status: "confirmed" }]);
+});
+
+test("quota lookup resolves omitted switch values before filtering and paging", async () => {
+  const records = [
+    { ...quota, model: "enabled" },
+    { ...quota, model: "empty", quotaTotal: 0 },
+    { ...quota, model: "known", freeTierOnly: false },
+    { ...quota, model: "unissued", quotaStatus: "UNKNOWN", quotaInitTotal: 0, quotaTotal: 0 },
+  ];
+  const result = JSON.parse(
+    await queryQuota({ quotaStatus: "all", freeQuotaOnly: "on", pageSize: 1 }, "json", records),
+  );
+  expect(result.pagination.total).toBe(2);
+  expect(result.items[0]).toMatchObject({ model: "empty", autoStop: true });
+  expect(
+    calls.filter((call) => call.api.includes("queryFreeTierOnlyStatus")).map((call) => call.data),
+  ).toEqual([{ queryFreeTierOnlyStatusRequest: { models: ["enabled", "empty"] } }]);
+});
+
+test("a named quota never reports a missing switch as off", async () => {
+  const result = await invoke(
+    {
+      ...cases[0]!,
+      command: commands.benefitFreeTier,
+      flags: { model: "first", freeQuotaOnly: "off" },
+      response: { data: { data: { freeTierQuotas: [{ ...quota, model: "first" }] } } },
+    },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).items).toEqual([]);
+  expect(calls.some((call) => call.api.includes("queryFreeTierOnlyStatus"))).toBe(true);
+});
+
+test.each(["empty", "conflict"])(
+  "incomplete status lookup (%s) cannot produce a successful quota filter",
+  async (mode) => {
+    quotaRead = () => ({
+      data: {
+        data: {
+          freeTierOnlyStatuses:
+            mode === "empty"
+              ? []
+              : [
+                  { model: "first", freeTierOnly: true },
+                  { model: "first", freeTierOnly: false },
+                ],
+        },
+      },
+    });
+    const result = await invoke(
+      {
+        ...cases[0]!,
+        command: commands.benefitFreeTier,
+        flags: { freeQuotaOnly: "off" },
+        response: { data: { data: { freeTierQuotas: [{ ...quota, model: "first" }] } } },
+      },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode).toBe(ExitCode.GENERAL);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("first");
+  },
+);
+
+test.each([true, false, undefined])(
+  "disable all checks an exhausted model with omitted status (%s)",
+  async (enabled) => {
+    quotaRead = () => ({
+      data: {
+        data: {
+          freeTierOnlyStatuses:
+            enabled === undefined ? [] : [{ model: "empty", freeTierOnly: enabled }],
+        },
+      },
+    });
+    const result = await invoke(
+      {
+        ...cases[1]!,
+        command: commands.benefitFreeQuotaOnly,
+        flags: { all: true, off: true },
+        response: {
+          data: {
+            data: {
+              freeTierQuotas: [
+                { ...quota, model: "first", freeTierOnly: true },
+                { ...quota, model: "empty", quotaTotal: 0 },
+              ],
+            },
+          },
+        },
+      },
+      { format: "json", quiet: true },
+    );
+    expect(calls.filter((call) => call.api.includes("queryFreeTierOnlyStatus"))).toHaveLength(1);
+    expect(result.exitCode).toBe(enabled === undefined ? ExitCode.GENERAL : 0);
+    const writes = calls.filter((call) => call.api.includes("batchDeactivate"));
+    expect(writes).toHaveLength(enabled === undefined ? 0 : enabled ? 2 : 1);
+    if (enabled)
+      expect(JSON.parse(result.stdout).items[1]).toEqual({ model: "empty", status: "confirmed" });
+  },
+);
+
+test.each([401, 403, 429])(
+  "catalog HTTP %i stops queued lookups in the quota command",
+  async (httpStatus) => {
+    const visited: string[] = [];
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const result = await invoke(
+      {
+        ...cases[0]!,
+        command: commands.benefitFreeTier,
+        flags: { model: "first,second,third,fourth" },
+        catalogRead: async (name) => {
+          visited.push(name);
+          if (name === "first")
+            throw new BailianError("catalog rejected", ExitCode.GENERAL, undefined, {
+              api: { httpStatus },
+            });
+          await pending;
+          return { list: [], total: 0 };
+        },
+      },
+      { format: "json", quiet: true },
+    );
+    release();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(result.exitCode).toBe(ExitCode.GENERAL);
+    expect(result.stderr).toContain("catalog rejected");
+    expect(visited).toEqual(["first", "second"]);
+    expect(calls.every((call) => call.api === MODEL_LIST_API)).toBe(true);
+  },
+);
+
+test("billing details retain per-row dates and money on narrow terminals", async () => {
+  vi.stubEnv("NO_COLOR", "1");
+  const longName = "研发团队国际站账单核对测试工作空间".repeat(4);
+  const rows = [
+    {
+      billingDate: "2026-09-01",
+      billingMonth: "2026-09",
+      modelName: "model-1",
+      workSpaceName: longName,
+      amountTypeName: "Input",
+      billQuantity: 0,
+      stepQuantityUnit: "tokens",
+      requireAmount: "0.000123",
+      currency: "CNY",
+    },
+    {
+      billingDate: "2026-09-02",
+      modelName: "model-2",
+      workSpaceName: longName,
+      amountTypeName: "Output over a very long input and output context",
+      billQuantity: "1200123456.789",
+      stepQuantityUnit: "tokens",
+      requireAmount: "1.00",
+      currency: "CNY",
+    },
+  ];
+  const scenario = {
+    ...cases[2]!,
+    command: commands.billingDetails,
+    flags: { start: "2026-09-01", end: "2026-09-03" },
+    response: { success: true, data: { list: rows } },
+  };
+  const text = await invoke(scenario, { format: "text" });
+  expect(text.exitCode, text.stderr).toBe(0);
+  const lines = text.stdout.split("\n");
+  expect(lines.slice(1).join("\n")).toContain("2026-09-01");
+  expect(text.stdout).toContain("2026-09-02");
+  expect(text.stdout).toContain("0.000123");
+  expect(text.stdout).toContain("1200123456.789 tokens");
+  expect(text.stdout).toContain("Output");
+  expect(text.stdout.replaceAll("\n", "")).toContain(longName);
+  for (const line of lines)
+    expect(displayWidth(line)).toBeLessThanOrEqual(process.stdout.columns || 80);
+  const json = await invoke(scenario, { format: "json" });
+  expect(JSON.parse(json.stdout).items).toEqual(rows);
+});
+
+test("monthly billing details display the billing month", async () => {
+  const result = await invoke(
+    {
+      ...cases[2]!,
+      command: commands.billingDetails,
+      flags: { granularity: "month", start: "2026-06", end: "2026-09" },
+      response: {
+        success: true,
+        data: {
+          list: [{ billingMonth: "2026-08", billingDate: "2026-08-12", requireAmount: "12.50" }],
+        },
+      },
+    },
+    { format: "text" },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.stdout).toMatch(/2026-08\s+/);
+});
+
+test("billing overview shows percentage shares and keeps the raw JSON ratios", async () => {
+  const groups = [
+    { key: "a", percentage: "0.250000" },
+    { key: "b", percentage: "0" },
+    { key: "c", percentage: "0.123456" },
+    { key: "d" },
+  ];
+  const scenario = {
+    ...cases[2]!,
+    command: commands.billingOverview,
+    response: { success: true, data: { groups } },
+  };
+  const text = await invoke(scenario, { format: "text" });
+  expect(text.stdout).toContain("25.00%");
+  expect(text.stdout).toMatch(/\s0\.00%/);
+  expect(text.stdout).toContain("12.35%");
+  expect(text.stdout).not.toMatch(/NaN|Infinity/);
+  const json = await invoke(scenario, { format: "json" });
+  expect(JSON.parse(json.stdout).groups).toEqual(groups);
+});
+
+test("quota switch discovery can include enabled models with exhausted balances", async () => {
+  const result = JSON.parse(
+    await queryQuota({ freeQuotaOnly: "on", quotaStatus: "all", all: true }),
+  );
+  expect(result.items.map((row: { model: string }) => row.model)).toEqual([
+    "stopped",
+    "near-limit",
+  ]);
+});
+
+test("very narrow details keep dates, option names and numeric values intact", async () => {
+  const initial = Object.getOwnPropertyDescriptor(process.stdout, "columns");
+  Object.defineProperty(process.stdout, "columns", { value: 24, configurable: true });
+  try {
+    const result = await invoke(
+      {
+        ...cases[2]!,
+        command: commands.billingDetails,
+        flags: { start: "2026-09-01", end: "2026-09-03", pageSize: 1 },
+        response: {
+          success: true,
+          data: {
+            list: [
+              {
+                billingDate: "2026-09-02",
+                billQuantity: "1234567.123456",
+                stepQuantityUnit: "tokens",
+                requireAmount: "0.000012",
+                currency: "CNY",
+              },
+            ],
+            totalCount: 2,
+            nextToken: "next",
+          },
+        },
+      },
+      { format: "text" },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    for (const value of [
+      "2026-09-03",
+      "2026-09-02",
+      "1234567.123456 tokens",
+      "0.000012 CNY",
+      "--page-size",
+    ])
+      expect(result.stdout).toContain(value);
+    for (const line of result.stdout.split("\n"))
+      expect(displayWidth(line)).toBeLessThanOrEqual(24);
+  } finally {
+    if (initial) Object.defineProperty(process.stdout, "columns", initial);
+    else Reflect.deleteProperty(process.stdout, "columns");
+  }
 });

@@ -5,10 +5,10 @@
 ```bash
 bl benefit free-tier --quota-status used-80-plus --output json
 bl benefit free-tier --quota-status all --all --output json
-bl benefit free-tier --free-quota-only on --output json
+bl benefit free-tier --quota-status all --free-quota-only on --all --output json
 ```
 
-`used-80-plus` 指已用至少 80% 且仍有余额。`exhausted-or-expired` 包含用尽或过期的模型。用户只问设置状态时，使用上面的 `--free-quota-only` 筛选，不调用写命令。
+`used-80-plus` 指已用至少 80% 且仍有余额。`exhausted-or-expired` 包含用尽或过期的模型。查询所有已开启用完即停的模型时，保留 `--quota-status all` 和 `--all`，以免漏掉已耗尽的模型或后续页。只查开关状态时不调用写命令。
 
 ## 只有用户要求修改时
 

@@ -10,6 +10,7 @@ import {
   finishQuotaReads,
   queryModelQuotas,
   queryQuotaStatuses,
+  requireQuotaStatuses,
   type QuotaReadFailure,
 } from "./quota-batches.ts";
 import {
@@ -232,10 +233,19 @@ function createQuotaQuery(legacy: boolean) {
         if (!modelFlag) models = catalog.map((item) => item.name);
         for (const item of catalog) typeMap.set(item.name, item.type);
       } else if (byName) {
+        // When a catalog lookup fails, the other worker may still finish its in-flight call.
+        // Do not start a new one after the command has already failed.
+        const controller = new AbortController();
         const matches = await runWithConcurrency(
-          models.map(
-            (name) => () => findModelByName((api, data) => ctx.client.console(api, data), name),
-          ),
+          models.map((name) => async () => {
+            controller.signal.throwIfAborted();
+            try {
+              return await findModelByName((api, data) => ctx.client.console(api, data), name);
+            } catch (error) {
+              controller.abort(error);
+              throw error;
+            }
+          }),
           2,
         );
         for (let index = 0; index < models.length; index++) {
@@ -266,14 +276,9 @@ function createQuotaQuery(legacy: boolean) {
           );
       } else {
         const named = modelFlag && modelTypes ? new Set(models) : undefined;
-        quotas = quotas.filter((quota) => {
-          if (named && !named.has(quota.model)) return false;
-          if (!matchesQuotaStatus(quota, quotaStatus)) return false;
-          const state = quotaSwitchState(quota);
-          if (flags.freeQuotaOnly && flags.freeQuotaOnly !== state) return false;
-          stopMap.set(quota.model, state === "unsupported" ? state : state === "on");
-          return true;
-        });
+        quotas = quotas.filter(
+          (quota) => (!named || named.has(quota.model)) && matchesQuotaStatus(quota, quotaStatus),
+        );
       }
       if (expiringDays > 0) {
         const cutoff = Date.now() + expiringDays * 24 * 60 * 60 * 1000;
@@ -282,6 +287,21 @@ function createQuotaQuery(legacy: boolean) {
             (legacy ? quota.quotaValidityPeriod > 0 : quota.quotaValidityPeriod >= Date.now()) &&
             quota.quotaValidityPeriod <= cutoff,
         );
+      }
+
+      if (!legacy) {
+        const pending = quotas.filter((quota) => quotaSwitchState(quota) === "unknown");
+        const resolved = await requireQuotaStatuses(
+          ctx.client,
+          pending.map((quota) => quota.model),
+          ctx.localize,
+        );
+        quotas = quotas.filter((quota) => {
+          const state = quotaSwitchState(quota, resolved.get(quota.model));
+          if (flags.freeQuotaOnly && flags.freeQuotaOnly !== state) return false;
+          stopMap.set(quota.model, state === "unsupported" ? state : state === "on");
+          return true;
+        });
       }
 
       // Default to urgency ordering (least remaining first) when browsing all models.

@@ -47,3 +47,29 @@ test("a 429 stops an already queued taskId poll in the other worker", async () =
     vi.useRealTimers();
   }
 });
+
+test("gateway flow control in a successful HTTP response stops other quota batches", async () => {
+  const response = {
+    data: {
+      success: false,
+      errorCode: "BailianGateway.FlowControl.Throttled",
+      errorMsg: "rate limited",
+    },
+  };
+  const transport = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(async () => new Response(JSON.stringify(response)));
+  try {
+    const client = {
+      console: (api: string, data: Record<string, unknown>) =>
+        callConsoleGateway({ region: "cn-beijing", site: "domestic" }, 3, { api, data }),
+    } as Client;
+    const models = Array.from({ length: 301 }, (_, index) => "m-" + index);
+    await expect(queryModelQuotas(client, models, "async", [])).rejects.toMatchObject({
+      api: { apiCode: response.data.errorCode, httpStatus: 200 },
+    });
+    expect(transport.mock.calls.length).toBeLessThanOrEqual(2);
+  } finally {
+    transport.mockRestore();
+  }
+});

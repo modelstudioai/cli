@@ -4,6 +4,7 @@ import {
   runWithConcurrency,
   type Client,
   type CommandOutput,
+  type LocalizedText,
 } from "bailian-cli-core";
 import {
   FREE_TIER_API,
@@ -64,7 +65,8 @@ async function readModelBatches<Row extends { model: string }>(
       if (
         !(error instanceof BailianError) ||
         error.exitCode === ExitCode.AUTH ||
-        [401, 403, 429].includes(error.api?.httpStatus ?? 0)
+        [401, 403, 429].includes(error.api?.httpStatus ?? 0) ||
+        error.api?.apiCode === "BailianGateway.FlowControl.Throttled"
       ) {
         controller.abort(error);
         throw error;
@@ -136,6 +138,41 @@ export function queryQuotaStatuses(
       ),
     failures,
   );
+}
+
+// Read and mutation paths must agree on missing status. Never synthesize "off".
+export async function requireQuotaStatuses(
+  client: Client,
+  models: string[],
+  localize: (message: LocalizedText) => string,
+  known = new Map<string, boolean>(),
+): Promise<Map<string, boolean>> {
+  const missing = models.filter((model) => !known.has(model));
+  if (!missing.length) return known;
+  const statuses = await queryQuotaStatuses(client, missing);
+  for (const { model, freeTierOnly } of statuses) {
+    if (known.has(model) && known.get(model) !== freeTierOnly) {
+      throw new BailianError(
+        localize({
+          "en-US": `Conflicting free quota only settings for ${model}. No changes were made.`,
+          "zh-CN": `模型 ${model} 的用完即停状态不一致，未执行任何修改。`,
+        }),
+        ExitCode.GENERAL,
+      );
+    }
+    known.set(model, freeTierOnly);
+  }
+  const unresolved = missing.filter((model) => !known.has(model));
+  if (unresolved.length) {
+    throw new BailianError(
+      localize({
+        "en-US": `Cannot confirm the free quota only setting for ${unresolved.join(", ")}. No changes were made.`,
+        "zh-CN": `无法确认 ${unresolved.join("、")} 的用完即停状态，未执行任何修改。`,
+      }),
+      ExitCode.GENERAL,
+    );
+  }
+  return known;
 }
 
 export function finishQuotaReads(output: CommandOutput, failures: QuotaReadFailure[]) {

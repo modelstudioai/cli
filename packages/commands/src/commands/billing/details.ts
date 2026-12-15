@@ -1,5 +1,7 @@
+import { stripVTControlCharacters } from "node:util";
 import { BailianError, ExitCode, defineCommand, type ParsedFlags } from "bailian-cli-core";
 import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { wrapByWidth } from "../shared/format.ts";
 import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
@@ -43,6 +45,8 @@ const DETAILS_FLAGS = {
 type DetailsFlags = ParsedFlags<typeof DETAILS_FLAGS>;
 
 interface DetailRow {
+  billingDate?: string;
+  billingMonth?: string;
   modelName?: string;
   baseModel?: string;
   apiKeyId?: string;
@@ -53,6 +57,25 @@ interface DetailRow {
   currency?: string;
   billQuantity?: string | number;
   stepQuantityUnit?: string;
+}
+
+// Prefer breaks between words for dates, quantities and page options.
+// A single long identifier still needs a display-cell fallback.
+function wrapDetailLine(line: string, width: number): string {
+  if (displayWidth(line) <= width) return line;
+  const lines: string[] = [];
+  let current = "";
+  for (const word of line.split(/\s+/)) {
+    const next = current ? current + " " + word : word;
+    if (current && displayWidth(next) > width) {
+      lines.push(wrapByWidth(current, width));
+      current = word;
+    } else {
+      current = next;
+    }
+  }
+  lines.push(wrapByWidth(current, width));
+  return lines.join("\n");
 }
 
 export default defineCommand({
@@ -131,49 +154,100 @@ export default defineCommand({
       ctx.localize,
     );
 
+    const payload = { period: query.timePeriod, pagination, items: list };
+    if (settings.output !== "text") {
+      ctx.output.result(payload);
+      return;
+    }
+
     const color = ansi(process.stdout);
-    const lines: string[] = [
-      `${color.dim("Period:")} ${query.timePeriod.start} ~ ${query.timePeriod.end}`,
+    const width = process.stdout.columns || 80;
+    const wrap = (line: string) => wrapDetailLine(line, width);
+    const month = query.granularity === "MONTH";
+    const zh = query.locale === "zh-CN";
+    const lines = [
+      color.dim(
+        wrap(`${zh ? "查询区间" : "Period"}  ${query.timePeriod.start} ~ ${query.timePeriod.end}`),
+      ),
       "",
     ];
-    if (list.length === 0) {
-      lines.push("No billing details found.");
+    if (!list.length) {
+      lines.push(wrap(zh ? "暂无账单明细" : "No billing details found."));
     } else {
-      const headers = [
-        "Model",
-        "Workspace",
-        "Amount Type",
-        ctx.localize({ "en-US": "Quantity", "zh-CN": "计费用量" }),
-        ctx.localize({ "en-US": "Unit", "zh-CN": "单位" }),
-        "Payable",
-        "Currency",
-      ];
-      const rows = list.map((row) => [
-        row.modelName || row.baseModel || "-",
-        row.workSpaceName || row.workSpaceId || "-",
-        row.amountTypeName || "-",
-        String(row.billQuantity ?? "-"),
-        row.stepQuantityUnit || "-",
-        String(row.requireAmount ?? "-"),
-        row.currency || "-",
-      ]);
-      const widths = headers.map((header, col) =>
-        Math.max(displayWidth(header), ...rows.map((row) => displayWidth(row[col]))),
+      const headers = zh
+        ? [
+            month ? "账月" : "账单日期",
+            "模型",
+            "业务空间",
+            "计费项",
+            "计费用量",
+            "单位",
+            "应付金额",
+            "币种",
+          ]
+        : [
+            month ? "Month" : "Date",
+            "Model",
+            "Workspace",
+            "Amount Type",
+            "Quantity",
+            "Unit",
+            "Payable",
+            "Currency",
+          ];
+      const rows = list.map((row) =>
+        [
+          month ? row.billingMonth || row.billingDate : row.billingDate || row.billingMonth,
+          row.modelName || row.baseModel,
+          row.workSpaceName || row.workSpaceId,
+          row.amountTypeName,
+          row.billQuantity,
+          row.stepQuantityUnit,
+          row.requireAmount,
+          row.currency,
+        ].map(
+          (value) =>
+            stripVTControlCharacters(String(value ?? ""))
+              .replace(/\s+/g, " ")
+              .trim() || "-",
+        ),
       );
-      lines.push(headers.map((header, col) => color.bold(padEnd(header, widths[col]))).join("  "));
-      for (const row of rows) {
-        lines.push(row.map((cell, col) => padEnd(cell, widths[col])).join("  "));
+      const widths = headers.map((header, column) =>
+        Math.max(displayWidth(header), ...rows.map((row) => displayWidth(row[column]))),
+      );
+      const tableWidth =
+        widths.reduce((total, value) => total + value, 0) + 2 * (headers.length - 1);
+      if (tableWidth <= width) {
+        const formatRow = (row: string[]) =>
+          row
+            .map((value, column) => padEnd(value, widths[column]))
+            .join("  ")
+            .trimEnd();
+        lines.push(color.bold(formatRow(headers)), ...rows.map(formatRow));
+      } else {
+        // Keep the date and charge together. Long labels wrap without truncating identifiers.
+        const pair = (left: string, right: string, separator = "  ") => {
+          const combined = left + separator + right;
+          return displayWidth(combined) <= width
+            ? combined
+            : wrap(left) + "\n" + right.split("\n").map(wrap).join("\n");
+        };
+        for (const [index, row] of rows.entries()) {
+          if (index) lines.push("");
+          const [date, model, workspace, amountType, quantity, unit, payable, currency] = row;
+          lines.push(
+            color.bold(pair(date, pair(headers[6], `${payable} ${currency}`))),
+            wrap(`${headers[1]}  ${model}`),
+            wrap(`${headers[2]}  ${workspace}`),
+            pair(`${headers[3]}  ${amountType}`, pair(headers[4], `${quantity} ${unit}`), "  ·  "),
+          );
+        }
       }
     }
-    lines.push("", color.dim(pageSummary(pagination, ctx.localize)));
-
-    ctx.output.result(
-      {
-        period: query.timePeriod,
-        pagination,
-        items: list,
-      },
-      settings.output === "text" ? { text: lines.join("\n") } : undefined,
+    lines.push(
+      "",
+      color.dim(pageSummary(pagination, ctx.localize).split("\n").map(wrap).join("\n")),
     );
+    ctx.output.result(payload, { text: lines.join("\n") });
   },
 });

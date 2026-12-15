@@ -44,8 +44,12 @@ export function parseQuotaModelTypes(value: string): FreeTierModelType[] | undef
 }
 
 // Keep the console's enabled state even when a model has run out of quota.
-export function quotaSwitchState(quota: FreeTierQuota) {
-  if (quota.freeTierOnly === true) return "on";
+export function quotaSwitchState(quota: FreeTierQuota, enabled = quota.freeTierOnly) {
+  if (enabled === true) return "on";
+  // Unissued entries have no switch. Issued entries may still be enabled at zero balance.
+  if (enabled === undefined && (quota.quotaStatus !== "UNKNOWN" || quota.quotaTotal > 0)) {
+    return "unknown";
+  }
   return (quota.quotaTotal ?? 0) > 0 ? "off" : "unsupported";
 }
 

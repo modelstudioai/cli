@@ -14,6 +14,7 @@ bl usage trend --days 7 --metric call-count --group-by workspace --output json
 | 问题                       | JSON 字段                                                 |
 | -------------------------- | --------------------------------------------------------- |
 | 各时间点的总量             | `resultByTime[].period` 与 `total`，费用读 `total.amount` |
+| 整段时间的总量或总费用     | 用量读顶层 `total`，费用读 `costTotals.amount`            |
 | 整段时间各组的合计         | `groupByTotal[]`                                          |
 | 某一天每个空间分别用了多少 | 找到该 `period`，读取该行的 `periodDetails[]`             |
 | 对比上一期                 | 如有 `historyPeriod`，先核对实际覆盖范围                  |

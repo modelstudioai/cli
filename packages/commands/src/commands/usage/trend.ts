@@ -174,6 +174,7 @@ export default defineCommand({
       metricCode: data.metricCode ?? metricCode ?? null,
       metricName: data.metricName,
       unit: data.unit,
+      total: data.total ?? null,
       groupBy: groupByCode,
       groupByTotal: data.groupByTotal ?? [],
       resultByTime: data.resultByTime ?? [],

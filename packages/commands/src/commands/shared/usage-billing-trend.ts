@@ -1,5 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
+import { wrapByWidth } from "./format.ts";
 
 type TrendRow = { label?: string; value?: string | null };
 type TrendGroup = TrendRow & { key?: string };
@@ -67,23 +68,6 @@ function isRemainder(group: TrendGroup) {
   return /^(Others|其他|其它)$/i.test(cell(group.label));
 }
 
-// Split at display cells before applying ANSI styles, preserving full group names.
-function wrap(text: string, width: number): string {
-  if (displayWidth(text) <= width) return text;
-  let result = "";
-  let columns = 0;
-  for (const char of text) {
-    const size = displayWidth(char);
-    if (columns && columns + size > width) {
-      result += "\n";
-      columns = 0;
-    }
-    result += char;
-    columns += size;
-  }
-  return result;
-}
-
 function table(
   headers: string[],
   rows: TrendRow[],
@@ -119,7 +103,8 @@ function table(
     const suffix = numbers
       .map((value, index) => " ".repeat(widths[index + 1] - displayWidth(value)) + value)
       .join("  ");
-    if (tableWidth > width) return `${wrap(label, width)}\n${wrap("  " + suffix, width)}`;
+    if (tableWidth > width)
+      return `${wrapByWidth(label, width)}\n${wrapByWidth("  " + suffix, width)}`;
     return `${padEnd(label, widths[0])}  ${suffix}`;
   };
   const lines = [color.bold(format(headers))];
@@ -155,11 +140,11 @@ export function renderTrendText(
   } else if (displayWidth(range) <= width) {
     lines.push(range);
   } else {
-    lines.push(wrap(start, width), wrap("~ " + end, width));
+    lines.push(wrapByWidth(start, width), wrapByWidth("~ " + end, width));
   }
-  if (metric) lines.push(wrap(`${zh ? "指标" : "Metric"}  ${cell(metric)}`, width));
+  if (metric) lines.push(wrapByWidth(`${zh ? "指标" : "Metric"}  ${cell(metric)}`, width));
   lines.push(
-    wrap(
+    wrapByWidth(
       `${zh ? "合计" : "Total"}  ${formatValue(total, money)}${options.unit ? " " + cell(options.unit) : ""}`,
       width,
     ),
@@ -186,7 +171,7 @@ export function renderTrendText(
         : ` · Top ${count}`
       : "";
   const extra = others.length && top ? (zh ? " + 其他" : " + Others") : "";
-  lines.push("", color.bold(wrap(`── ${heading}${top}${extra}`, width)));
+  lines.push("", color.bold(wrapByWidth(`── ${heading}${top}${extra}`, width)));
   if (groups.length) {
     ranked.sort(
       (left, right) => (numeric(right.value) ?? -Infinity) - (numeric(left.value) ?? -Infinity),

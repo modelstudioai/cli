@@ -1,32 +1,47 @@
-import { BailianError, ExitCode, defineCommand, unwrapResponse } from "bailian-cli-core";
+import { BailianError, ExitCode, defineCommand } from "bailian-cli-core";
 import { quotaSwitchState } from "./quota-filters.ts";
-import { queryModelQuotas, queryQuotaStatuses } from "./quota-batches.ts";
+import { queryModelQuotas, requireQuotaStatuses } from "./quota-batches.ts";
 import { fetchAllModels, fetchFreeTierQuotasByModelTypes, pollFreeTierBatch } from "./shared.ts";
 
 const ACTIVATE_API = "zeldaEasy.bailian-commerce.freeTrial.batchActivateFreeTierOnly";
 const DEACTIVATE_API = "zeldaEasy.bailian-commerce.freeTrial.batchDeactivateFreeTierOnly";
 
-interface BatchResultFailure {
-  failureModelId: string;
-  errorCode: string;
-}
+type SwitchOutcome = { state: "confirmed" | "unconfirmed" | "failed"; errorCode?: string };
 
-/** Require a positive success signal; empty successModels must not count as success. */
-function isModelOperationConfirmed(
-  resultData: Record<string, unknown>,
-  modelName: string,
-): boolean {
-  const failureModels = (resultData.failureModels as BatchResultFailure[] | undefined) ?? [];
-  if (failureModels.length > 0) return false;
-  const successModels = resultData.successModels;
-  if (Array.isArray(successModels)) {
-    return successModels.includes(modelName);
+// A gateway success only confirms transport. Follow explicit envelopes even when
+// the inner payload is missing. Each request in this command changes one model.
+function switchOutcome(raw: unknown, model: string): SwitchOutcome {
+  let value = raw;
+  while (value && typeof value === "object" && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    if (Array.isArray(record.failureModels) && record.failureModels.length) {
+      return { state: "failed", errorCode: record.failureModels[0]?.errorCode };
+    }
+    if (record.success === false) return { state: "failed" };
+    if ("DataV2" in record || "data" in record) {
+      value = "DataV2" in record ? record.DataV2 : record.data;
+      continue;
+    }
+    const { success, successModels, successCount, failureModels } = record;
+    if (
+      (success !== undefined && success !== true) ||
+      (failureModels !== undefined && !Array.isArray(failureModels)) ||
+      (successCount !== undefined && successCount !== 1) ||
+      (successModels !== undefined &&
+        (!Array.isArray(successModels) || successModels.length !== 1 || successModels[0] !== model))
+    )
+      return { state: "unconfirmed" };
+    // The legacy business object may have only success and an empty failure list.
+    if (
+      successModels !== undefined ||
+      successCount === 1 ||
+      (success === true && Array.isArray(failureModels))
+    ) {
+      return { state: "confirmed" };
+    }
+    break;
   }
-  if (typeof resultData.successCount === "number") {
-    return resultData.successCount > 0;
-  }
-  // Legacy responses without a success list still use the boolean flag.
-  return resultData.success === true;
+  return { state: "unconfirmed" };
 }
 
 function createFreeQuotaOnly(legacy: boolean) {
@@ -195,50 +210,27 @@ function createFreeQuotaOnly(legacy: boolean) {
           needFreeTierOnlyStatus: true,
           returnUnissuedModels: false,
         });
-        stopMap = bundle.stopMap;
-        models = off
-          ? bundle.quotas
-              .filter((quota) => quotaSwitchState(quota) !== "unsupported")
-              .map((quota) => quota.model)
-          : bundle.quotas
-              .filter(
-                (quota) =>
-                  quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0 && quota.quotaTotal > 0,
-              )
-              .map((quota) => quota.model);
+        const candidates = bundle.quotas.filter((quota) =>
+          off
+            ? quotaSwitchState(quota) !== "unsupported"
+            : quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0 && quota.quotaTotal > 0,
+        );
+        stopMap = await requireQuotaStatuses(
+          ctx.client,
+          candidates.map((quota) => quota.model),
+          ctx.localize,
+          bundle.stopMap,
+        );
+        models = candidates
+          .filter(
+            (quota) => !off || quotaSwitchState(quota, stopMap.get(quota.model)) !== "unsupported",
+          )
+          .map((quota) => quota.model);
+      } else if (off || !legacy) {
+        stopMap = await requireQuotaStatuses(ctx.client, models, ctx.localize);
       }
-
       if (!legacy) models = [...new Set(models)];
-      // Resolve every pending state before the first write. A missing state
-      // must never be interpreted as permission to turn a switch on or off.
-      if (off || !legacy) {
-        const missing = models.filter((model) => !stopMap.has(model));
-        if (missing.length) {
-          const statuses = await queryQuotaStatuses(ctx.client, missing);
-          for (const status of statuses) {
-            if (stopMap.has(status.model) && stopMap.get(status.model) !== status.freeTierOnly) {
-              throw new BailianError(
-                ctx.localize({
-                  "en-US": "Conflicting free quota only settings. No changes were made.",
-                  "zh-CN": "用完即停状态不一致，未执行任何修改。",
-                }),
-                ExitCode.GENERAL,
-              );
-            }
-            stopMap.set(status.model, status.freeTierOnly);
-          }
-          const unresolved = missing.filter((model) => !stopMap.has(model));
-          if (unresolved.length) {
-            throw new BailianError(
-              ctx.localize({
-                "en-US": `Cannot confirm the free quota only setting for ${unresolved.join(", ")}. No changes were made.`,
-                "zh-CN": `无法确认 ${unresolved.join("、")} 的用完即停状态，未执行任何修改。`,
-              }),
-              ExitCode.GENERAL,
-            );
-          }
-        }
-      }
+
       let resultWritten = false;
       /** Empty JSON is a valid success; only skip empty output when catching with no progress. */
       const writeBusinessResult = (options?: { requireProgress?: boolean }) => {
@@ -324,8 +316,6 @@ function createFreeQuotaOnly(legacy: boolean) {
         }
 
         processed.push({ model: name, result });
-        const resultData = result ? unwrapResponse(result as Record<string, unknown>) : undefined;
-        const failureModels = (resultData?.failureModels as BatchResultFailure[] | undefined) ?? [];
 
         if (!result) {
           outcomes.set(name, "timeout");
@@ -341,36 +331,34 @@ function createFreeQuotaOnly(legacy: boolean) {
           break;
         }
 
-        if (failureModels.length > 0) {
-          outcomes.set(name, "failed");
+        const { state, errorCode } = switchOutcome(result, name);
+        if (state !== "confirmed") {
+          outcomes.set(name, state);
+          if (state === "unconfirmed" && !legacy) {
+            writeBusinessResult();
+            throw new BailianError(
+              ctx.localize({
+                "en-US": `The server could not confirm the auto-stop change for "${name}". Later models were not changed. Check the setting before retrying.`,
+                "zh-CN": `服务端未确认模型“${name}”的用完即停修改结果。后续模型未执行，请先查询开关状态再重试。`,
+              }),
+              ExitCode.GENERAL,
+            );
+          }
           failed.push(name);
-          const errorCode = failureModels[0].errorCode;
+          const detail = errorCode ? " (" + errorCode + ")" : "";
           ctx.output.warning({
             code: "FREETIER_OPERATION_FAILED",
-            message: off
-              ? {
-                  "en-US": `Failed to disable auto-stop for "${name}" (${errorCode}).`,
-                  "zh-CN": `模型 "${name}" 停用自动停止失败（${errorCode}）。`,
-                }
-              : {
-                  "en-US": `Failed to enable auto-stop for "${name}" (${errorCode}).`,
-                  "zh-CN": `模型 "${name}" 启用自动停止失败（${errorCode}）。`,
-                },
-            details: { model: name, error_code: errorCode },
-          });
-          break;
-        }
-
-        if (!resultData || !isModelOperationConfirmed(resultData, name)) {
-          outcomes.set(name, "failed");
-          failed.push(name);
-          ctx.output.warning({
-            code: "FREETIER_OPERATION_FAILED",
-            message: {
-              "en-US": `Auto-stop ${action} for "${name}" was not confirmed by the server.`,
-              "zh-CN": `服务端未确认模型 "${name}" 的自动停止${actionZh}。`,
-            },
-            details: { model: name },
+            message:
+              state === "failed"
+                ? {
+                    "en-US": `Failed to ${action} auto-stop for "${name}"${detail}.`,
+                    "zh-CN": `模型 "${name}" ${actionZh}自动停止失败${detail}。`,
+                  }
+                : {
+                    "en-US": `Auto-stop ${action} for "${name}" was not confirmed by the server.`,
+                    "zh-CN": `服务端未确认模型 "${name}" 的自动停止${actionZh}。`,
+                  },
+            details: { model: name, ...(errorCode ? { error_code: errorCode } : {}) },
           });
           break;
         }

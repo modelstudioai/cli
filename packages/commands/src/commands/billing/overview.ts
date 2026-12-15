@@ -69,6 +69,12 @@ interface OverviewData {
   }>;
 }
 
+function formatShare(raw?: string | number): string {
+  if (raw == null || String(raw).trim() === "") return "-";
+  const percentage = Number(raw) * 100;
+  return Number.isFinite(percentage) ? percentage.toFixed(2) + "%" : "-";
+}
+
 export default defineCommand({
   description: {
     "en-US": "Query billing overview totals and grouped amounts",
@@ -162,7 +168,7 @@ export default defineCommand({
         group.key || "-",
         group.name || "-",
         group.amount || "-",
-        group.percentage || "-",
+        formatShare(group.percentage),
       ]);
       const widths = headers.map((header, col) =>
         Math.max(displayWidth(header), ...rows.map((row) => displayWidth(row[col]))),
