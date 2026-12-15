@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { currentAgentReceipt, recordedAgentReceipt } from "./agent-authorization.mjs";
 import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mjs";
 import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconciliation.mjs";
+import { resume413, assertUnclaimed } from "./resume-413.mjs";
 import { claimRelease } from "./ownership.mjs";
 import { deliverGithubAsset } from "./github-delivery.mjs";
 import { deliverNpmArchive } from "./npm-delivery.mjs";
@@ -54,8 +55,12 @@ assert.ok(
     reviewers.every((n) => Number.isSafeInteger(n) && n > 0),
 );
 const automatic = process.env.GITHUB_EVENT_NAME === "repository_dispatch";
-const recovery = process.env.APPROVAL_SOURCE === "agent";
-const agentBundle = automatic || recovery;
+const resume =
+  process.env.APPROVAL_SOURCE === "agent" &&
+  process.env.GITHUB_WORKFLOW_REF ===
+    repo + "/.github/workflows/prepare-release.yml@refs/heads/main";
+const recovery = !resume && process.env.APPROVAL_SOURCE === "agent";
+const agentBundle = automatic || recovery || resume;
 if (process.env.RELEASE_WINDOW === "manual") {
   assert.ok(agentBundle, "Only Agent delivery or repair can coexist with Publish");
   assert.equal(process.env.AGENT_RELEASE_LIVE_ENABLED, "true");
@@ -76,6 +81,8 @@ if (automatic) {
     artifactDigest: process.env.AGENT_ARTIFACT_DIGEST,
   };
   assert.match(receipt.digest, /^sha256:[0-9a-f]{64}$/);
+} else if (resume) {
+  receipt = await resume413(process.env);
 } else if (recovery) {
   assert.ok(
     ["oss-reconcile", "claim", "github", "npm", "npm-plan", "npm-write", "npm-confirm"].includes(
@@ -128,6 +135,13 @@ try {
   } else {
     gh("run", "download", String(runId), "--repo", repo, "--name", art.name, "--dir", dir);
   }
+  // Only derive this after verifying the complete archive against the pinned GitHub digest.
+  if (resume)
+    receipt.digest =
+      "sha256:" +
+      createHash("sha256")
+        .update(readFileSync(join(dir, "manifest.json")))
+        .digest("hex");
   const plan = verifyApprovedBundle(dir, receipt, source, reviewers);
   if (agentBundle) {
     assert.equal(plan.mode, "stable");
@@ -160,16 +174,34 @@ try {
   function checkRecovery() {
     requireRecovery(ledger.read(), id, binding, () => api("compare/" + source + "..." + tip));
   }
-  if (tip !== source) checkRecovery();
-  if (phase === "claim" && tip === source && !recovery) {
+  const firstClaim = resume && phase === "claim";
+  if (tip !== source && !firstClaim) checkRecovery();
+  if (firstClaim || (phase === "claim" && tip === source && !recovery)) {
     const reserve = () => {
-      assert.equal(currentTip(), source, "Fresh admission requires current main");
+      assert.equal(
+        currentTip(),
+        firstClaim ? tip : source,
+        "Fresh admission requires current main",
+      );
+      if (firstClaim) {
+        assertUnclaimed(
+          ledger.read(),
+          api("git/matching-refs/tags/release-ownership/" + plan.version),
+        );
+        assert.deepEqual(
+          api("git/matching-refs/tags/v" + plan.version).filter(
+            (r) => r.ref === "refs/tags/v" + plan.version,
+          ),
+          [],
+        );
+      }
       if (destination !== "all") {
         const state = requireOwner(ledger.read(), id);
         assert.deepEqual(state.approval, binding);
         return;
       }
       ledger.change((previous) => {
+        if (firstClaim) assert.equal(previous, null);
         const state = begin(previous, id);
         if (state === previous) assert.deepEqual(state.approval, binding);
         else state.approval = binding;
@@ -203,6 +235,7 @@ try {
       change((state) => {
         reserveOss(state, id, execution);
         state.oss.workflowSha = tip;
+        if (resume) state.oss.resumedFrom = receipt.runId;
         state.oss.approval = approvalBinding(Number(process.env.RECEIPT_PR), receipt);
         return state;
       });
@@ -229,14 +262,21 @@ try {
         assert.equal(stopped.repository.full_name, repo);
         assert.equal(stopped.id, Number(runId));
         assert.equal(stopped.run_attempt, Number(attempt));
-        if (recovery) assert.equal(execution, receipt.runId + "/" + receipt.attempt);
+        const resumed =
+          recovery &&
+          receipt.runId === 49564278259 &&
+          requireOwner(ledger.read(), id).oss.resumedFrom === receipt.runId;
+        if (recovery && !resumed) assert.equal(execution, receipt.runId + "/" + receipt.attempt);
         assert.equal(
           stopped.path,
           recovery
             ? ".github/workflows/prepare-release.yml"
             : ".github/workflows/deliver-prepared.yml",
         );
-        assert.equal(stopped.event, recovery ? "repository_dispatch" : "workflow_dispatch");
+        assert.equal(
+          stopped.event,
+          recovery && !resumed ? "repository_dispatch" : "workflow_dispatch",
+        );
         assert.equal(stopped.head_branch, "main");
         assert.equal(stopped.head_sha, requireOwner(ledger.read(), id).oss.workflowSha);
         assert.equal(stopped.status, "completed");

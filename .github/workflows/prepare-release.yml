@@ -1,12 +1,12 @@
 name: Prepare release bundle
 run-name: >-
-  ${{ github.event.action == 'agent-release-live' && format('Agent release live PR #{0} at {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) || 'Prepare release bundle' }}
+  ${{ inputs.mode == 'resume-live-413' && 'Resume approved live PR #413' || github.event.action == 'agent-release-live' && format('Agent release live PR #{0} at {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) || 'Prepare release bundle' }}
 on:
   repository_dispatch:
     types: [agent-release-live]
   workflow_dispatch:
     inputs:
-      mode: { type: choice, required: true, options: [stable, channel] }
+      mode: { type: choice, required: true, options: [stable, channel, resume-live-413] }
       channel: { type: string, required: false, description: "npm dist-tag for channel mode" }
 permissions: { contents: read }
 jobs:
@@ -35,7 +35,7 @@ jobs:
       artifact_id: ${{ steps.bundle.outputs.artifact-id }}
       artifact_digest: ${{ steps.bundle.outputs.artifact-digest }}
       manifest_digest: ${{ steps.manifest.outputs.digest }}
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || needs.admission.result == 'success') }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.mode != 'resume-live-413') || needs.admission.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -107,7 +107,12 @@ jobs:
 
   deliver:
     needs: [admission, prepare]
-    if: github.event_name == 'repository_dispatch' && needs.admission.result == 'success' && needs.prepare.result == 'success'
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'modelstudioai/cli' &&
+      ((github.event_name == 'repository_dispatch' && needs.admission.result == 'success' && needs.prepare.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'resume-live-413' && inputs.channel == '' &&
+      github.run_attempt == 1 && vars.AGENT_RELEASE_LIVE_ENABLED == 'true' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
+      needs.admission.result == 'skipped' && needs.prepare.result == 'skipped'))
     permissions:
       {
         contents: write,
@@ -118,15 +123,19 @@ jobs:
         pull-requests: read,
       }
     uses: ./.github/workflows/deliver-prepared.yml
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
     with:
-      receipt_pr: ${{ github.event.client_payload.release_pr }}
+      approval_source: ${{ github.event_name == 'workflow_dispatch' && 'agent' || 'automatic' }}
+      receipt_pr: ${{ github.event_name == 'workflow_dispatch' && '413' || github.event.client_payload.release_pr }}
       destination: all
       item: all
       manifest_digest: ${{ needs.prepare.outputs.manifest_digest }}
       artifact_id: ${{ needs.prepare.outputs.artifact_id }}
-      artifact_digest: ${{ needs.prepare.outputs.artifact_digest }}
+      artifact_digest: sha256:${{ needs.prepare.outputs.artifact_digest }}
   complete:
     needs: deliver
+    if: always() && needs.deliver.result == 'success'
     permissions: {}
     runs-on: ubuntu-latest
     steps:

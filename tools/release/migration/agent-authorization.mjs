@@ -102,6 +102,17 @@ export async function recoverAgentReceipt(api, env, state) {
   assert.equal(approval.attempt, 1);
   for (const n of [approval.runId, approval.artifactId, approval.pr])
     assert.ok(Number.isSafeInteger(n) && n > 0);
+  const receipt = await verifiedProducerReceipt(api, env, id, approval);
+  return {
+    ...receipt,
+    digest: "sha256:" + id.digest,
+    artifactId: approval.artifactId,
+    artifactDigest: approval.artifactDigest,
+  };
+}
+
+export async function verifiedProducerReceipt(api, env, id, approval) {
+  const repo = "modelstudioai/cli";
   const path = "/actions/runs/" + approval.runId;
   for (const suffix of ["", "/attempts/" + approval.attempt]) {
     const run = await api.get(path + suffix);
@@ -130,12 +141,7 @@ export async function recoverAgentReceipt(api, env, state) {
   });
   assert.equal(receipt.reviewId, approval.reviewId);
   assert.equal(receipt.reviewCommit, approval.commit);
-  return {
-    ...receipt,
-    digest: "sha256:" + id.digest,
-    artifactId: approval.artifactId,
-    artifactDigest: approval.artifactDigest,
-  };
+  return receipt;
 }
 export function recordedAgentReceipt(env, state) {
   return recoverAgentReceipt(

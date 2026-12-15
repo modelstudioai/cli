@@ -313,3 +313,31 @@ test("a ledger mutation cannot fall back to the ordinary workflow token", async 
     /Missing release ledger identity/,
   );
 });
+
+test("live delivery forwards only the ledger environment key and canonicalizes the upload digest", async () => {
+  const { parse } = await import("yaml");
+  const { readFileSync } = await import("node:fs");
+  const workflow = (name) =>
+    parse(
+      readFileSync(new URL("../../../.github/workflows/" + name + ".yml", import.meta.url), "utf8"),
+    );
+  const caller = workflow("prepare-release").jobs;
+  const callee = workflow("deliver-prepared");
+  assert.deepEqual(caller.deliver.secrets, {
+    RELEASE_APP_PRIVATE_KEY: "${{ secrets.RELEASE_APP_PRIVATE_KEY }}",
+  });
+  assert.deepEqual(callee.on.workflow_call.secrets, {
+    RELEASE_APP_PRIVATE_KEY: { required: true },
+  });
+  assert.doesNotMatch(JSON.stringify(caller.prepare), /RELEASE_APP_PRIVATE_KEY/);
+  assert.equal(
+    caller.deliver.with.artifact_digest,
+    "sha256:${{ needs.prepare.outputs.artifact_digest }}",
+  );
+  assert.match(caller.prepare.if, /inputs.mode != 'resume-live-413'/);
+  assert.match(caller.deliver.if, /needs.prepare.result == 'skipped'/);
+  assert.equal(
+    callee.jobs.claim.steps.find((s) => s.uses?.includes("actions/checkout")).with["fetch-depth"],
+    2,
+  );
+});
