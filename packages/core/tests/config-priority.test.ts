@@ -44,9 +44,9 @@ test("token-plan Profile 预设保持固定", () => {
   expect(getModelProfilePreset("token-plan")).toEqual({
     baseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com",
     defaultTextModel: "qwen4-max",
-    defaultVideoModel: "happyhorse-1.1-t2v",
-    defaultImageToVideoModel: "happyhorse-1.1-i2v",
-    defaultReferenceToVideoModel: "happyhorse-1.1-r2v",
+    defaultVideoModel: "happywan",
+    defaultImageToVideoModel: "happywan",
+    defaultReferenceToVideoModel: "happywan",
     defaultImageModel: "wan2.7-image",
     defaultSpeechModel: "qwen-audio-3.0-tts-plus",
     defaultSpeechRecognitionModel: "qwen-audio-3.0-asr-flash",
