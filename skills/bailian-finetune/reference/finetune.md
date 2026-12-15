@@ -9,7 +9,7 @@ Index: [index.md](index.md)
 
 | Command                                 | Authentication | Description                                                                                                                     |
 | --------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `bl finetune audio create`              | API Key        | Create an audio TTS model fine-tune job (sft-lora)                                                                              |
+| `bl finetune audio create`              | API Key        | Create an audio TTS fine-tune job (CosyVoice sft-lora; qwen-audio-tts-flash sft full-parameter)                                 |
 | `bl finetune cancel`                    | API Key        | Cancel a running fine-tune job                                                                                                  |
 | `bl finetune capability`                | No Auth        | Query fine-tune training capability — by model (which training types it supports) or by training type (which models support it) |
 | `bl finetune checkpoints`               | API Key        | List checkpoints produced by a fine-tune job                                                                                    |
@@ -70,31 +70,35 @@ Index: [index.md](index.md)
 
 ### `bl finetune audio create`
 
-| Field              | Value                                                                                                                                    |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `finetune audio create`                                                                                                                  |
-| **Description**    | Create an audio TTS model fine-tune job (sft-lora)                                                                                       |
-| **Authentication** | API Key                                                                                                                                  |
-| **Usage**          | `bl finetune audio create --base-model <model> --datasets <id\|path> [--validations <id\|path>] [--model-name <name>] [--suffix <text>]` |
+| Field              | Value                                                                                                                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `finetune audio create`                                                                                                                                                                                 |
+| **Description**    | Create an audio TTS fine-tune job (CosyVoice sft-lora; qwen-audio-tts-flash sft full-parameter)                                                                                                         |
+| **Authentication** | API Key                                                                                                                                                                                                 |
+| **Usage**          | `bl finetune audio create --base-model <model> --datasets <id\|path\|oss://...> [--validations <id\|path\|oss://...>] [--oss-region <region>] [--lm-epoch <n>] [--model-name <name>] [--suffix <text>]` |
 
 #### Flags
 
-| Flag                         | Type   | Required | Description                                                                                                                                                              |
-| ---------------------------- | ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--base-model <model>`       | string | yes      | Base model to fine-tune (e.g. qwen3-8b; not the output model name)                                                                                                       |
-| `--datasets <ids\|paths>`    | string | yes      | Comma-separated dataset file IDs or local paths (.jsonl for text, .zip for audio/image/video). Local paths are uploaded (validated) first, then their file-ids are used. |
-| `--validations <ids\|paths>` | string | no       | Comma-separated validation dataset file IDs or local paths (auto-uploaded like --datasets).                                                                              |
-| `--model-name <name>`        | string | no       | Output model name (after training)                                                                                                                                       |
-| `--suffix <text>`            | string | no       | Output suffix appended by the platform (finetuned_output_suffix)                                                                                                         |
-| `--api-key <key>`            | string | no       | API key                                                                                                                                                                  |
-| `--base-url <url>`           | string | no       | API base URL                                                                                                                                                             |
+| Flag                                    | Type   | Required | Description                                                                                                                                                                                                                                                      |
+| --------------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--base-model <model>`                  | string | yes      | Base model to fine-tune (e.g. qwen3-8b; not the output model name)                                                                                                                                                                                               |
+| `--datasets <id\|path\|oss://...>`      | string | yes      | Training dataset: a single file-id or local .zip (CosyVoice), or a single oss:// mount for qwen-audio-tts-flash (region cn-wulanchabu). Local paths are uploaded (validated) first, then their file-ids are used                                                 |
+| `--validations <ids\|paths\|oss://...>` | string | no       | Validation/evaluation dataset. CosyVoice: file-id or local path (sent as validation_file_ids). qwen-audio-tts-flash: OSS mount only (oss://<bucket>/<object key>), sent as evaluation_datasets in the {"text": ..., "language": ...} format, at most 100 records |
+| `--model-name <name>`                   | string | no       | Output model name (after training)                                                                                                                                                                                                                               |
+| `--suffix <text>`                       | string | no       | Output suffix appended by the platform (finetuned_output_suffix)                                                                                                                                                                                                 |
+| `--oss-region <region>`                 | string | no       | Region ID of the OSS bucket mounted by the oss:// entry of --datasets. qwen-audio-tts-flash only supports cn-wulanchabu (the default); CosyVoice models do not support OSS mounts                                                                                |
+| `--lm-epoch <n>`                        | number | no       | lm_epoch for qwen-audio-tts-flash only: integer 5-15, default 5 (fm_epoch is fixed at 50 and cannot be set). CosyVoice models reject this flag                                                                                                                   |
+| `--api-key <key>`                       | string | no       | API key                                                                                                                                                                                                                                                          |
+| `--base-url <url>`                      | string | no       | API base URL                                                                                                                                                                                                                                                     |
 
 #### Notes
 
 - Creating a job uploads any local datasets and consumes training quota.
 - Use --dry-run to preview the request body without submitting.
 - --datasets / --validations accept either file-ids (from `dataset upload`) or local paths. Local paths are validated and uploaded first, then their file-ids are submitted — a one-step upload-and-train.
-- Audio TTS training runs sft-lora (efficient_sft) with fixed CosyVoice hyper-parameter defaults; there are no training-type or hyper-parameter knobs to set.
+- CosyVoice models run sft-lora (efficient_sft) with fixed hyper-parameter defaults; there are no training-type or hyper-parameter knobs to set.
+- qwen-audio-tts-flash (invite-only) runs sft full-parameter: the only knob is --lm-epoch (5-15, default 5; fm_epoch is fixed at 50 and is not sent). Data is a .zip packaged as `zip -r train.zip user_data/` containing user_data/data.jsonl + train/*.wav (plus optional speakers.jsonl / speaker/). The server requires one speaker whose recordings total more than 30 minutes (speaker_audio_duration_below_0_5h); speaker is all-or-none in data.jsonl and speakers.jsonl entries must match it. A 403 (Feature unavailable) means the model is not open to your account yet.
+- qwen-audio-tts-flash OSS mount: --datasets accepts one oss:// entry, and --oss-region must be cn-wulanchabu (the documented mount region; it is the default). --validations accepts OSS mounts only, in the evaluation-set format {"text": ..., "language": ...} with at most 100 records, and is sent as evaluation_datasets. Billing is 0.1 CNY per 1000 tokens, tokens = (lm_epoch + 50) × 25 × total audio seconds; the dry-run preview carries a cost estimate and the final bill prevails.
 
 #### Examples
 
@@ -108,6 +112,14 @@ bl finetune audio create --base-model cosyvoice-v3-flash --datasets file-xxx
 
 ```bash
 bl finetune audio create --base-model cosyvoice-v3-flash --datasets ./audio.zip --model-name my-tts
+```
+
+```bash
+bl finetune audio create --base-model qwen-audio-3.0-tts-flash --datasets ./train.zip --lm-epoch 5 --dry-run
+```
+
+```bash
+bl finetune audio create --base-model qwen-audio-3.0-tts-flash --datasets oss://my-bucket/tts/train/data.jsonl --validations oss://my-bucket/tts/eval/data.jsonl
 ```
 
 ```bash
