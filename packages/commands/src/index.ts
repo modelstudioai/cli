@@ -152,6 +152,7 @@ export { default as usageTokenPlan } from "./commands/usage/token-plan.ts";
 export { default as usageCodingPlan } from "./commands/usage/coding-plan.ts";
 export { default as billingOverview } from "./commands/billing/overview.ts";
 export { default as billingTrend } from "./commands/billing/trend.ts";
+export { billingExport, billingExportGet, billingExportList } from "./commands/billing/export.ts";
 export { default as billingDetails } from "./commands/billing/details.ts";
 export { default as billingBreakdown } from "./commands/billing/breakdown.ts";
 export { default as billingDimensions } from "./commands/billing/dimensions.ts";

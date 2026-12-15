@@ -6,8 +6,8 @@ metadata:
     bins: ["bl"]
 description: >-
   Use when a user asks about Alibaba Cloud Model Studio (Bailian / DashScope) model usage,
-  billing, cost changes, free-tier balances or stopping paid use when free quota runs out.
-  百炼模型用量、Token 消耗、调用次数、费用账单、费用上涨排查、免费额度、用完即停。
+  billing, bill exports, cost changes, free-tier balances or stopping paid use when free quota runs out.
+  百炼模型用量、Token 消耗、调用次数、费用账单、账单导出、费用上涨排查、免费额度、用完即停。
   RPM/TPM 限流配额、Token Plan 与 Coding Plan 额度归 bailian-cli，托管 Agent 或 Session 用量归 bailian-managed-agent。
 ---
 
@@ -17,15 +17,16 @@ description: >-
 
 ## 选择查询
 
-| 用户要了解什么                       | 命令                                           | 如何判断                                                            |
-| ------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------- |
-| 总用量、各模型用了多少               | `bl usage overview`、`bl usage models`         | 区分次数、Token、张数、时长等单位                                   |
-| 什么时候用量增加、来自哪些空间       | `bl usage trend`                               | 显式选指标和分组，见[指标与趋势](references/metric-definitions.md)  |
-| 单个模型用了哪些规格或工具           | `bl usage breakdown`                           | 按需选择模型用量、工具用量或调用次数                                |
-| 账单金额、每日费用、费用上涨原因     | `bl billing overview`、`bl billing trend`      | 对齐比较范围，见[费用分析](references/cost-analysis.md)             |
-| 查账单行或单个模型的费用构成         | `bl billing details`、`bl billing breakdown`   | 分清原价、优惠和应付金额                                            |
-| 查可选的模型、空间、API Key 等筛选值 | `bl usage dimensions`、`bl billing dimensions` | 使用对应业务返回的标识，避免猜测名称                                |
-| 查看免费余额、到期时间或用完即停状态 | `bl benefit free-tier`                         | 仅查询。需要修改时先读[免费额度与用完即停](references/free-tier.md) |
+| 用户要了解什么                       | 命令                                                                   | 如何判断                                                               |
+| ------------------------------------ | ---------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 总用量、各模型用了多少               | `bl usage overview`、`bl usage models`                                 | 区分次数、Token、张数、时长等单位                                      |
+| 什么时候用量增加、来自哪些空间       | `bl usage trend`                                                       | 显式选指标和分组，见[指标与趋势](references/metric-definitions.md)     |
+| 单个模型用了哪些规格或工具           | `bl usage breakdown`                                                   | 按需选择模型用量、工具用量或调用次数                                   |
+| 账单金额、每日费用、费用上涨原因     | `bl billing overview`、`bl billing trend`                              | 对齐比较范围，见[费用分析](references/cost-analysis.md)                |
+| 查账单行或单个模型的费用构成         | `bl billing details`、`bl billing breakdown`                           | 分清原价、优惠和应付金额                                               |
+| 导出账单明细、查看下载记录           | `bl billing export`、`bl billing export get`、`bl billing export list` | 复用原任务，见[导出账单明细](references/cost-analysis.md#导出账单明细) |
+| 查可选的模型、空间、API Key 等筛选值 | `bl usage dimensions`、`bl billing dimensions`                         | 使用对应业务返回的标识，避免猜测名称                                   |
+| 查看免费余额、到期时间或用完即停状态 | `bl benefit free-tier`                                                 | 仅查询。需要修改时先读[免费额度与用完即停](references/free-tier.md)    |
 
 参数和示例以对应的 [usage](reference/usage.md)、[billing](reference/billing.md)、[benefit](reference/benefit.md) 或 `bl <command> --help` 为准，不猜 flag。现行模型用量与账单查询使用 OpenAPI，免费额度使用 Console。交互式登录优先按共享协议使用 OAuth。某一项鉴权失败时说明缺少哪部分数据，避免把查询失败当成零。
 

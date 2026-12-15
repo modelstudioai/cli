@@ -172,6 +172,7 @@ export async function callModelStudioOpenApi<T>(opts: {
   action: string;
   path: string;
   method: "GET" | "POST";
+  signal?: AbortSignal;
   /** JSON body for POST; nested objects for GET are JSON-shrunk into query. */
   body?: Record<string, unknown>;
 }): Promise<T> {
@@ -182,6 +183,7 @@ export async function callModelStudioOpenApi<T>(opts: {
     action,
     version: MODELSTUDIO_API_VERSION,
     method,
+    ...(opts.signal ? { signal: opts.signal } : {}),
     ...(method === "GET"
       ? { queryParams: toModelStudioQueryParams(body ?? {}) }
       : { body: body ?? {} }),

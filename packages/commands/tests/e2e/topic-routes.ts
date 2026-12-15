@@ -430,6 +430,9 @@ export const USAGE_ROUTES: E2eRouteExports = {
   "billing overview": "billingOverview",
   "billing trend": "billingTrend",
   "billing details": "billingDetails",
+  "billing export": "billingExport",
+  "billing export get": "billingExportGet",
+  "billing export list": "billingExportList",
   "billing breakdown": "billingBreakdown",
   "billing dimensions": "billingDimensions",
 };

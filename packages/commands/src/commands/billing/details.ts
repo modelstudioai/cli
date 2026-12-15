@@ -1,4 +1,4 @@
-import { BailianError, ExitCode, defineCommand, type ParsedFlags } from "bailian-cli-core";
+import { defineCommand } from "bailian-cli-core";
 import { ansi, displayWidth, renderTableHeader } from "bailian-cli-runtime";
 import { cell, formatValue, heading, quantity, usageTable } from "../shared/usage-display.ts";
 import { wrapByWidth } from "../shared/format.ts";
@@ -6,7 +6,6 @@ import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
 import {
   callModelStudioOpenApi,
   prepareModelStudioRequest,
-  resolveModelStudioTarget,
   toModelStudioQueryParams,
 } from "../shared/modelstudio-openapi.ts";
 import {
@@ -17,32 +16,10 @@ import {
   validatePage,
   type CursorPage,
 } from "../shared/usage-pagination.ts";
-import { BILLING_DETAILS_QUERY_FLAGS, billingActionPath, resolveBillingQuery } from "./query.ts";
+import { billingActionPath } from "./query.ts";
+import { billingRowRequest, BILLING_ROW_FLAGS } from "./detail-query.ts";
 
-const DETAILS_FLAGS = {
-  ...pageFlags(20),
-  sort: {
-    type: "string",
-    valueHint: "<period:asc|period:desc>",
-    choices: ["period:asc", "period:desc"],
-    description: {
-      "en-US": "Sort order (default: period:desc)",
-      "zh-CN": "排序（默认：period:desc）",
-    },
-  },
-  zeroFilter: {
-    type: "string",
-    valueHint: "<true|false>",
-    choices: ["true", "false"],
-    description: {
-      "en-US": "Filter zero-amount rows (default: false)",
-      "zh-CN": "是否过滤 0 金额行（默认：false）",
-    },
-  },
-  ...BILLING_DETAILS_QUERY_FLAGS,
-} as const;
-
-type DetailsFlags = ParsedFlags<typeof DETAILS_FLAGS>;
+const DETAILS_FLAGS = { ...pageFlags(20), ...BILLING_ROW_FLAGS } as const;
 
 interface DetailRow {
   billingDate?: string;
@@ -97,30 +74,9 @@ export default defineCommand({
   ],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const query = resolveBillingQuery({
-      flags: flags as DetailsFlags,
-      language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
-    });
-    const target = resolveModelStudioTarget(ctx.client, query.regionOverride);
+    const { query, target, body: rowQuery } = billingRowRequest(ctx);
     const request = pageRequest(flags);
-    const sortRaw = flags.sort || "period:desc";
-    const [, sortOrder] = sortRaw.split(":");
-    if (sortRaw !== "period:asc" && sortRaw !== "period:desc") {
-      throw new BailianError("--sort must be period:asc or period:desc.", ExitCode.USAGE);
-    }
-    const zeroFilter = flags.zeroFilter === "true";
-    const { regionId } = target;
-
-    const body: Record<string, unknown> = {
-      locale: query.locale,
-      regionId,
-      granularity: query.granularity,
-      timePeriod: query.timePeriod,
-      maxResults: request.pageSize,
-      zeroFilter,
-      sort: { field: "PERIOD", order: sortOrder.toUpperCase() },
-    };
-    if (query.filter) body.filter = query.filter;
+    const body = { ...rowQuery, maxResults: request.pageSize };
 
     if (settings.dryRun) {
       const path = billingActionPath("ListBillingDetails");

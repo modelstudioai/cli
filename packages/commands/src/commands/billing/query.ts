@@ -402,6 +402,8 @@ export function billingActionPath(
   action:
     | "GetBillingOverview"
     | "GetBillingTrend"
+    | "GetBillingTask"
+    | "ListBillingTasks"
     | "ListBillingDetails"
     | "ListBillingDimensionValues"
     | "GetBillingUsageBreakdown",
@@ -411,6 +413,10 @@ export function billingActionPath(
       return "/modelstudio/billing/overview";
     case "GetBillingTrend":
       return "/modelstudio/billing/trend";
+    case "GetBillingTask":
+      return "/modelstudio/billing/task";
+    case "ListBillingTasks":
+      return "/modelstudio/billing/tasks";
     case "ListBillingDetails":
       return "/modelstudio/billing/details";
     case "ListBillingDimensionValues":

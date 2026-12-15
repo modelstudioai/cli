@@ -14,3 +14,15 @@ bl billing details --days 7 --fee-type billing --charge-type postpaid --page 1 -
 ```
 
 报告先给出本期、上期和差额，再列主要贡献项与未覆盖范围。上期为零时报告绝对变化。应付金额与实际扣款分开描述，不能用 Token 数或当前剩余额度推算历史账单。
+
+## 导出账单明细
+
+只查金额、趋势或少量明细时沿用查询命令。用户需要账单文件或大量明细对账时，先核实时间和业务空间，再按 `billing details` 的筛选和排序导出全部匹配行，省略分页参数。省略 `--workspace-id` 会覆盖全部可见空间。
+
+```bash
+bl billing export --days 7 --fee-type billing --charge-type postpaid --output-file ./billing.xlsx --output json
+```
+
+- 默认等待并下载。文件保存到 `outputFile`，已有文件不会被覆盖。`--output json` 仅控制任务元数据的输出格式。按需在本地分析账单，避免转发原始明细。
+- 只提交任务时用 `--async` 代替 `--output-file`，保留返回的 `taskId`。用 `bl billing export get --task-id <id> --output json` 查询状态，加 `--output-file ./billing.xlsx` 可等待并下载。
+- 等待两分钟超时或中途断开时，用原地域和 Profile 继续查询。缺少任务 ID 时先查 `bl billing export list --output json`，避免重复创建任务。

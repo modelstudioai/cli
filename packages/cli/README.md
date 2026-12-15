@@ -184,11 +184,14 @@ Sign in with `bl auth login --oauth`. Usage and billing use OpenAPI. Free quota 
 bl usage overview --days 7
 bl usage models --days 7 --page 1 --page-size 20
 bl billing details --days 7 --zero-filter true --page 2 --page-size 10
+bl billing export --days 7 --zero-filter true --output-file ./billing.xlsx
 bl benefit free-tier --quota-status all --page 1 --page-size 20
 bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
 ```
 
 The three list commands default to page 1 with 20 rows per page. Model usage supports up to 50 rows per page and billing details up to 20. Later pages may require multiple requests. Keep dates, filters, sort order and page size unchanged when paging. Free quota is filtered and sorted before pagination. Use `--all` instead of pagination flags to return all matching quotas. JSON includes the current page in `items` and indicates whether another page exists in `pagination.hasMore`.
+
+Billing exports use the same filters and sort order as `billing details` and include every matching row. Omit pagination flags. The command waits and saves the file in the current directory by default. Use `--output-file` to pick a new path. Existing files are never overwritten. To submit only, use `--async` in place of `--output-file`. List recent tasks with `bl billing export list`. Check status with `bl billing export get --task-id <id>` or add `--output-file ./billing.xlsx` to resume the download.
 
 Choose one scope (`--model` or `--all`) and one direction (`--on` or `--off`). Replace `--dry-run` with `--yes` after confirmation. Turning the setting off allows paid usage.
 

@@ -183,11 +183,14 @@ bl eval ranking list --dimension-ids <id,id> --output json
 bl usage overview --days 7
 bl usage models --days 7 --page 1 --page-size 20
 bl billing details --days 7 --zero-filter true --page 2 --page-size 10
+bl billing export --days 7 --zero-filter true --output-file ./billing.xlsx
 bl benefit free-tier --quota-status all --page 1 --page-size 20
 bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
 ```
 
 这三条列表命令默认查询第 1 页，每页 20 条。模型用量每页最多 50 条，账单明细最多 20 条。查询较远的页面可能需要多次请求。翻页时保持时间范围、筛选、排序和每页条数不变。免费额度先筛选和排序，再分页。查询全部匹配结果时用 `--all` 代替分页参数。JSON 的 `items` 返回当前页，`pagination.hasMore` 表示是否还有下一页。
+
+账单导出沿用 `billing details` 的筛选和排序，导出全部匹配行，不传分页参数。默认等待并保存到当前目录，可用 `--output-file` 指定新文件，已有文件不会被覆盖。只提交任务时用 `--async` 代替 `--output-file`。用 `bl billing export list` 查看最近任务，用 `bl billing export get --task-id <id>` 查询状态，加 `--output-file ./billing.xlsx` 可继续下载。
 
 用完即停须指定范围（`--model` 或 `--all`）和方向（`--on` 或 `--off`）。确认后才将 `--dry-run` 换成 `--yes`。关闭后可能继续产生费用。
 

@@ -16,6 +16,9 @@ Use this index for the skill-scoped quick index and global flags.
 | `bl billing breakdown`                 | AK/SK          | Query fee composition for a single model (origin → discounts → payable)                                 | [billing.md](billing.md) |
 | `bl billing details`                   | AK/SK          | Query paginated billing detail rows                                                                     | [billing.md](billing.md) |
 | `bl billing dimensions`                | AK/SK          | List billing filter dimension candidate values                                                          | [billing.md](billing.md) |
+| `bl billing export`                    | AK/SK          | Export all matching billing details to a file, or submit with --async                                   | [billing.md](billing.md) |
+| `bl billing export get`                | AK/SK          | Check an existing billing export, or wait and download it with --output-file                            | [billing.md](billing.md) |
+| `bl billing export list`               | AK/SK          | List recent billing detail exports                                                                      | [billing.md](billing.md) |
 | `bl billing overview`                  | AK/SK          | Query billing overview totals and grouped amounts                                                       | [billing.md](billing.md) |
 | `bl billing trend`                     | AK/SK          | Query billing amount trends over time                                                                   | [billing.md](billing.md) |
 | `bl usage breakdown`                   | AK/SK          | Query detailed usage breakdown for a single model                                                       | [usage.md](usage.md)     |
@@ -33,7 +36,7 @@ Use this index for the skill-scoped quick index and global flags.
 | Group     | Commands                                                                                         | Reference                |
 | --------- | ------------------------------------------------------------------------------------------------ | ------------------------ |
 | `benefit` | `free-tier`, `free-tier free-quota-only`                                                         | [benefit.md](benefit.md) |
-| `billing` | `breakdown`, `details`, `dimensions`, `overview`, `trend`                                        | [billing.md](billing.md) |
+| `billing` | `breakdown`, `details`, `dimensions`, `export`, `export get`, `export list`, `overview`, `trend` | [billing.md](billing.md) |
 | `usage`   | `breakdown`, `dimensions`, `free`, `freetier`, `models`, `overview`, `stats`, `summary`, `trend` | [usage.md](usage.md)     |
 
 ## Global flags
