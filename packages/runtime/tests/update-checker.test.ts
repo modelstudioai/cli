@@ -1851,3 +1851,46 @@ test("二进制安装不复用 npm 镜像候选，CDN 失败时回落官方 npm"
     network.mockRestore();
   }
 });
+
+test("无 installMethod 的旧缓存可被 brew 复用，但不能被 binary 复用", async () => {
+  mkdirSync(join(configDir, "update-state"), { recursive: true });
+  writeFileSync(
+    join(configDir, "update-state", "bailian-cli.json"),
+    JSON.stringify({
+      lastChecked: Date.now(),
+      latestVersion: "2.8.0",
+    }),
+  );
+  const network = vi
+    .spyOn(httpTransport, "fetch")
+    .mockRejectedValue(new Error("legacy cache must not hit the network"));
+
+  try {
+    // Legacy omit → brew may reuse; missing installTrusted demotes install→notify.
+    process.env.BAILIAN_INSTALL_METHOD = "brew";
+    await checkForUpdate("2.3.0");
+    expect(getPendingUpdatePlan()).toEqual({
+      action: "notify",
+      version: "2.8.0",
+      reason: "minor",
+      unconfirmed: true,
+    });
+    expect(network).not.toHaveBeenCalled();
+
+    // Same legacy record must never satisfy binary method matching.
+    process.env.BAILIAN_INSTALL_METHOD = "binary";
+    network.mockClear();
+    network.mockImplementation(async (url) => {
+      const target = requestUrl(url);
+      if (target.startsWith(`${DEFAULT_NPM_REGISTRY}/`) && target.endsWith("/latest")) {
+        return new Response(JSON.stringify({ version: "2.3.1" }), { status: 200 });
+      }
+      return new Response("missing", { status: 404 });
+    });
+    await checkForUpdate("2.3.0");
+    expect(network).toHaveBeenCalled();
+    expect(getPendingUpdatePlan()).toEqual({ action: "notify", version: "2.3.1" });
+  } finally {
+    network.mockRestore();
+  }
+});
