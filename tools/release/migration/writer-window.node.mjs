@@ -208,3 +208,52 @@ for (const mode of ["stable", "channel"])
     ])
       assert.throws(() => requireRecovery(state, id, binding, () => lineage));
   });
+
+test("ledger uses the App only for state mutations and propagates a rejected conditional update", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ledger-writer-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = "1".repeat(40);
+  const cmd = join(dir, "gh");
+  writeFileSync(
+    cmd,
+    `#!/usr/bin/env node
+const assert=require("node:assert/strict");
+const [,,method,path]=process.argv.slice(2);
+const root=process.env.RELEASE_LEDGER_ROOT;
+assert.equal(process.env.GH_TOKEN,method==="GET"?"ordinary":"app");
+if (path.includes("matching-refs/")) console.log(JSON.stringify([{ref:"refs/"+path.split("matching-refs/")[1],object:{sha:root,type:"commit"}}]));
+else if(method==="GET")console.log(JSON.stringify({tree:{sha:root}}));
+else {
+ const body=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+ if(method==="POST"){assert.deepEqual(body.parents,[root]);console.log(JSON.stringify({sha:"2".repeat(40)}));}
+ else {
+ assert.equal(method,"PATCH");
+ assert.equal(path,"repos/example/test/git/refs/heads/release-control/prepared-ledger");
+ assert.deepEqual(body,{sha:"2".repeat(40),force:false});
+ if(process.env.CONFLICT==="yes")process.exit(1);
+ console.log("{}");
+ }
+}`,
+    { mode: 0o755 },
+  );
+  for (const conflict of ["no", "yes"]) {
+    const run = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import {repositoryLedger} from "${guard}";repositoryLedger("example/test","app").change(()=>({done:false}));`,
+      ],
+      {
+        env: {
+          PATH: dir + ":" + process.env.PATH,
+          RELEASE_LEDGER_ROOT: root,
+          GH_TOKEN: "ordinary",
+          CONFLICT: conflict,
+        },
+        encoding: "utf8",
+      },
+    );
+    assert.equal(run.status, conflict === "yes" ? 1 : 0, run.stderr);
+  }
+});
