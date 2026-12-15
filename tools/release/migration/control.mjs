@@ -56,6 +56,10 @@ assert.ok(
 const automatic = process.env.GITHUB_EVENT_NAME === "repository_dispatch";
 const recovery = process.env.APPROVAL_SOURCE === "agent";
 const agentBundle = automatic || recovery;
+if (process.env.RELEASE_WINDOW === "manual") {
+  assert.ok(agentBundle, "Only Agent delivery or repair can coexist with Publish");
+  assert.equal(process.env.AGENT_RELEASE_LIVE_ENABLED, "true");
+}
 // Only the ledger client may pass the App token to a child process.
 const ledger = repositoryLedger(repo, process.env.LEDGER_TOKEN);
 delete process.env.LEDGER_TOKEN;

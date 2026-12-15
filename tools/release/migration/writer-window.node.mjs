@@ -56,6 +56,13 @@ else process.exit(1);`,
   assert.equal(run({}), 0);
   const feature = { GITHUB_REF: "refs/heads/feat/tts-training", FEATURE: sha, MAIN: root };
   const channel = (extra) => run({ ...feature, ...extra }, "manual-channel");
+  const both = {
+    RELEASE_ENTRY: "manual",
+    AGENT_RELEASE_WITH_PUBLISH: "true",
+    AGENT_RELEASE_LIVE_ENABLED: "true",
+  };
+  assert.equal(channel(both), 0);
+  assert.equal(run(both), 0);
   assert.equal(channel({}), 0);
   assert.equal(channel({ VIRGIN: "1", RELEASE_LEDGER_ROOT: "" }), 0);
   assert.equal(run({}, "manual-channel"), 0);
@@ -108,6 +115,8 @@ else process.exit(1);`,
     assert.equal(run(args()), 0);
     assert.equal(channel(args()), 0);
     state.done = false;
+    assert.notEqual(channel({ ...args(), ...both }), 0);
+    assert.notEqual(run({ ...args(), ...both }), 0);
     assert.notEqual(channel(args()), 0);
     for (const op of ["manual", "maintenance"])
       assert.notEqual(run({ ...args(), RELEASE_ENTRY: op }, op), 0);
@@ -255,5 +264,31 @@ else {
       },
     );
     assert.equal(run.status, conflict === "yes" ? 1 : 0, run.stderr);
+  }
+});
+
+test("coexistence preserves manual Publish and only admits live Agent handoff and its repair", () => {
+  const start = workflow("agent-release-start"),
+    prep = workflow("prepare-release"),
+    delivery = workflow("deliver-prepared");
+  const optIn =
+    "(vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true')";
+  const agentOnly =
+    "(github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live' || github.event_name == 'workflow_dispatch' && inputs.approval_source == 'agent')";
+  const effective = (condition) => "${{ " + condition + " && 'prepared' || vars.RELEASE_ENTRY }}";
+  assert.equal(start.env.RELEASE_ENTRY, effective(optIn));
+  assert.equal(prep.jobs.admission.steps.at(-1).env.RELEASE_ENTRY, effective(optIn));
+  assert.ok(prep.jobs.admission.if.includes(optIn));
+  const permitted = optIn + " && " + agentOnly;
+  assert.equal(delivery.env.RELEASE_WINDOW, "${{ vars.RELEASE_ENTRY }}");
+  assert.equal(delivery.env.RELEASE_ENTRY, effective(permitted));
+  assert.ok(delivery.concurrency.group.includes(permitted));
+  assert.ok(delivery.jobs.reconcile.if.includes(permitted));
+  for (const job of Object.values(delivery.jobs))
+    for (const step of job.steps) assert.equal(step.env?.RELEASE_ENTRY, undefined);
+  for (const mode of ["stable", "channel"]) {
+    const pub = workflow("publish");
+    assert.ok(pub.jobs["publish-" + mode].if.includes("vars.RELEASE_ENTRY == 'manual'"));
+    assert.ok(pub.concurrency.group.includes("vars.RELEASE_ENTRY == 'manual'"));
   }
 });
