@@ -8,10 +8,18 @@ import { join } from "node:path";
 import { tarballFileName } from "../lib/packages.mjs";
 import { advance } from "./promotion.mjs";
 test("bounded reads stop at first conflict or time out without another write", async () => {
-  let waits = 0;
-  const wait = () => waits++;
+  let elapsed = 0;
+  const wait = (ms) => {
+    elapsed += ms;
+  };
   assert.equal(await readBack(() => null, null, wait), null);
-  assert.equal(waits, 7);
+  assert.equal(elapsed, 900000);
+  elapsed = 0;
+  assert.equal(
+    await readBack(() => (elapsed < 308000 ? null : "approved"), null, wait),
+    "approved",
+  );
+  assert.equal(elapsed, 330000);
   const values = ["old", "other", "approved"];
   assert.equal(await readBack(() => values.shift(), "old", wait), "other");
   assert.equal(values.length, 1);

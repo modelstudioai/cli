@@ -14,7 +14,9 @@ import { reconcileImmutable } from "./reconcile.mjs";
 // the known predecessor, never a mutation or a conflicting observation.
 export async function readBack(observe, predecessor, wait = sleep) {
   let value = await observe();
-  for (const delay of [1000, 2000, 4000, 8000, 15000, 30000, 30000]) {
+  // Acknowledged package versions can take over five minutes to appear.
+  // Poll at most twice a minute after the initial 30s, for 15 min total sleep.
+  for (const delay of [1000, 2000, 4000, 8000, 15000, ...Array(29).fill(30000)]) {
     if (value !== predecessor) break;
     await wait(delay);
     value = await observe();
