@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.23.0] - 2026-12-14
+
+### Added
+
+- `bl finetune audio create` supports `qwen-audio-3.0-tts-flash` full-parameter sft training. Datasets accept `oss://bucket/key` mount paths or file IDs, `--validations` maps to the optional `evaluation_datasets` field, and `--lm-epoch` (5–15) is the only exposed hyper-parameter. `--dry-run` estimates training tokens with the TTS billing formula (`(lm_epoch + 50) × 25 × total audio seconds`, 0.1 yuan per 1000 tokens).
+- `bl dataset validate` adds `tts` and `tts-eval` schemas. They check that `wav_fn` entries reference `.wav` files, estimate per-clip durations from WAV headers, warn on clips shorter than 1 second, and block uploads when a single speaker exceeds the 30-minute training limit.
+
 ## [2.22.0] - 2026-12-11
 
 ### Added

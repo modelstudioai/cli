@@ -5,12 +5,16 @@ import { execFileSync } from "node:child_process";
 
 const ref = "heads/release-control/prepared-ledger";
 const prefix = "prepared release state v1\n";
-export function repositoryLedger(repository) {
+export function repositoryLedger(repository, writerToken) {
   function request(method, path, body) {
     const args = ["api", "--method", method, "repos/" + repository + "/" + path];
     if (body) args.push("--input", "-");
     return JSON.parse(
-      execFileSync("gh", args, { encoding: "utf8", input: body && JSON.stringify(body) }),
+      execFileSync("gh", args, {
+        encoding: "utf8",
+        input: body && JSON.stringify(body),
+        env: method === "GET" ? process.env : { ...process.env, GH_TOKEN: writerToken },
+      }),
     );
   }
   function snapshot(allowVirgin = false) {
@@ -48,6 +52,7 @@ export function repositoryLedger(repository) {
     read: () => snapshot().state,
     readManual: () => snapshot(true).state,
     change(fn) {
+      assert.ok(writerToken?.trim(), "Missing release ledger identity");
       const { parent, state } = snapshot();
       const next = fn(state);
       const base = parent;
@@ -95,17 +100,18 @@ export function requireFinished(state) {
 
 export function checkManualWindow(operation, env = process.env) {
   assert.equal(env.GITHUB_REPOSITORY, "modelstudioai/cli");
-  assert.equal(env.GITHUB_REF, "refs/heads/main");
-  assert.ok(operation === "manual" || operation === "maintenance");
+  const channel = operation === "manual-channel";
+  assert.ok(channel || operation === "manual" || operation === "maintenance");
+  if (channel) assert.match(env.GITHUB_REF ?? "", /^refs\/heads\/.+/);
+  else assert.equal(env.GITHUB_REF, "refs/heads/main");
   const selected = env.RELEASE_ENTRY || "manual";
-  assert.equal(selected, operation);
-  const head = JSON.parse(
-    execFileSync("gh", ["api", "repos/modelstudioai/cli/git/ref/heads/main"]),
-  );
+  assert.equal(selected, channel ? "manual" : operation);
+  const ref = env.GITHUB_REF.slice("refs/".length).split("/").map(encodeURIComponent).join("/");
+  const head = JSON.parse(execFileSync("gh", ["api", "repos/modelstudioai/cli/git/ref/" + ref]));
   assert.match(env.GITHUB_SHA ?? "", /^[a-f0-9]{40}$/);
   assert.equal(head.object.sha, env.GITHUB_SHA, "Dispatch SHA is stale");
   const ledger = repositoryLedger(env.GITHUB_REPOSITORY);
-  requireFinished(operation === "manual" ? ledger.readManual() : ledger.read());
+  requireFinished(selected === "manual" ? ledger.readManual() : ledger.read());
 }
 
 export function begin(previous, id) {
