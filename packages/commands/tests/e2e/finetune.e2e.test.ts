@@ -1207,6 +1207,205 @@ describe("e2e: finetune (schema-gated)", () => {
     expect(stderr).not.toMatch(/--training-type|--n-epochs|--batch-size|--max-length/);
   });
 
+  test("finetune audio create --dry-run qwen-audio-tts-flash 走 sft 全参 + lm_epoch 默认 + estimate", async () => {
+    // Invite-only model: no schema query happens (fine-tunes-params is skipped),
+    // so this preview works without the schema server ever being contacted.
+    const { stdout, stderr, exitCode } = await runSchemaCommand([
+      "finetune",
+      "audio",
+      "create",
+      "--base-model",
+      "qwen-audio-3.0-tts-flash",
+      "--datasets",
+      "file-tts",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      action: string;
+      body: {
+        training_type: string;
+        training_file_ids?: string[];
+        hyper_parameters: Record<string, unknown>;
+      };
+      estimate?: Record<string, unknown>;
+    }>(stdout);
+    expect(data.action).toBe("finetune.create");
+    // Full-parameter sft; fm_epoch is fixed at 50 and never sent. The single
+    // knob lm_epoch is only sent when explicit (the server defaults to 5).
+    expect(data.body.training_type).toBe("sft");
+    expect(data.body.hyper_parameters).toEqual({});
+    expect(data.body.hyper_parameters).not.toHaveProperty("fm_epoch");
+    // file-id inputs cannot be duration-estimated locally; formula only.
+    expect(data.estimate?.lm_epoch).toBe(5);
+    expect(String(data.estimate?.formula)).toContain("audio_seconds");
+    expect(data.estimate?.estimate_note).toBeDefined();
+    expect(data.body.training_file_ids).toEqual(["file-tts"]);
+  });
+
+  test("finetune audio create --dry-run qwen-audio-tts-flash 透传 --lm-epoch 并标记 user 来源", async () => {
+    const { stdout, stderr, exitCode } = await runSchemaCommand([
+      "finetune",
+      "audio",
+      "create",
+      "--base-model",
+      "qwen-audio-3.0-tts-flash",
+      "--datasets",
+      "file-tts",
+      "--lm-epoch",
+      "10",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      body: { hyper_parameters: Record<string, unknown> };
+      parameter_sources: Record<string, string>;
+      estimate?: Record<string, unknown>;
+    }>(stdout);
+    expect(data.body.hyper_parameters.lm_epoch).toBe(10);
+    expect(data.parameter_sources.lm_epoch).toBe("user");
+    expect(data.estimate?.lm_epoch).toBe(10);
+  });
+
+  test("finetune audio create --dry-run qwen-audio-tts-flash 用本地 ZIP 估算时长与费用", async () => {
+    const localZip = join(e2eFixturesDir, "tts-train.zip");
+    const { stdout, stderr, exitCode } = await runSchemaCommand([
+      "finetune",
+      "audio",
+      "create",
+      "--base-model",
+      "qwen-audio-3.0-tts-flash",
+      "--datasets",
+      localZip,
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      estimate?: {
+        audio_seconds?: number;
+        wav_count?: number;
+        parsed_wav_count?: number;
+        estimated_tokens?: number;
+        estimated_cost_yuan?: number;
+      };
+      pending_uploads?: Array<{ field: string; path: string }>;
+    }>(stdout);
+    // The fixture declares two 900 s clips; tokens = (5 + 50) × 25 × 1800.
+    expect(data.estimate?.audio_seconds).toBe(1800);
+    expect(data.estimate?.wav_count).toBe(2);
+    expect(data.estimate?.parsed_wav_count).toBe(2);
+    expect(data.estimate?.estimated_tokens).toBe(2_475_000);
+    expect(data.estimate?.estimated_cost_yuan).toBe(247.5);
+    expect(data.pending_uploads).toEqual([{ field: "datasets", path: localZip }]);
+  });
+
+  test.each([
+    ["--lm-epoch below the documented range", ["--lm-epoch", "3"], /--lm-epoch/],
+    ["--lm-epoch above the documented range", ["--lm-epoch", "16"], /--lm-epoch/],
+    [
+      "--oss-region outside the documented mount region",
+      ["--oss-region", "cn-beijing"],
+      /--oss-region/,
+    ],
+    ["--validations pointing at a file-id (OSS only)", ["--validations", "file-eval"], /oss:\/\//],
+  ])(
+    "finetune audio create qwen-audio-tts-flash 用法错误: %s",
+    async (_label: string, extraArgs: string[], pattern: RegExp) => {
+      const { stderr, exitCode } = await runSchemaCommand([
+        "finetune",
+        "audio",
+        "create",
+        "--base-model",
+        "qwen-audio-3.0-tts-flash",
+        "--datasets",
+        "file-tts",
+        ...extraArgs,
+        "--quiet",
+      ]);
+      expect(exitCode).toBe(2);
+      expect(stderr).toMatch(pattern);
+    },
+  );
+
+  test("finetune audio create CosyVoice 模型拒绝 --lm-epoch（无超参面）", async () => {
+    const { stderr, exitCode } = await runSchemaCommand([
+      "finetune",
+      "audio",
+      "create",
+      "--base-model",
+      "cosyvoice-v3-flash",
+      "--datasets",
+      "file-audio",
+      "--lm-epoch",
+      "5",
+      "--quiet",
+    ]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/--lm-epoch/);
+  });
+
+  test("finetune audio create --dry-run qwen-audio-tts-flash oss:// 训练集走 training_datasets 且评测集走 evaluation_datasets", async () => {
+    const { stdout, stderr, exitCode } = await runSchemaCommand([
+      "finetune",
+      "audio",
+      "create",
+      "--base-model",
+      "qwen-audio-3.0-tts-flash",
+      "--datasets",
+      "oss://tts-bucket/user_data/data.jsonl",
+      "--validations",
+      "oss://tts-bucket/eval/eval.jsonl",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const body = parseStdoutJson<{
+      body: {
+        training_datasets?: Array<{
+          data_source_type: string;
+          mount_storage?: { region: string; bucket: string; file_path: string };
+        }>;
+        evaluation_datasets?: Array<{
+          data_source_type: string;
+          mount_storage?: { region: string; bucket: string; file_path: string };
+        }>;
+        training_file_ids?: string[];
+        hyper_parameters: Record<string, unknown>;
+      };
+    }>(stdout).body;
+    // The qwen-tts family locks the mount region to cn-wulanchabu.
+    expect(body.training_datasets).toEqual([
+      {
+        data_source_type: "oss_mount",
+        mount_storage: {
+          region: "cn-wulanchabu",
+          bucket: "tts-bucket",
+          file_path: "user_data/data.jsonl",
+        },
+      },
+    ]);
+    expect(body.evaluation_datasets).toEqual([
+      {
+        data_source_type: "oss_mount",
+        mount_storage: {
+          region: "cn-wulanchabu",
+          bucket: "tts-bucket",
+          file_path: "eval/eval.jsonl",
+        },
+      },
+    ]);
+    expect(body).not.toHaveProperty("validation_datasets");
+    expect(body).not.toHaveProperty("training_file_ids");
+    expect(body.hyper_parameters).toEqual({});
+  });
+
   test("finetune image create --dry-run 用 sft-lora 默认", async () => {
     const { stdout, stderr, exitCode } = await runSchemaCommand([
       "finetune",

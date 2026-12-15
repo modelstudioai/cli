@@ -56,7 +56,9 @@ assert.ok(
 const automatic = process.env.GITHUB_EVENT_NAME === "repository_dispatch";
 const recovery = process.env.APPROVAL_SOURCE === "agent";
 const agentBundle = automatic || recovery;
-const ledger = repositoryLedger(repo);
+// Only the ledger client may pass the App token to a child process.
+const ledger = repositoryLedger(repo, process.env.LEDGER_TOKEN);
+delete process.env.LEDGER_TOKEN;
 const readOriginal = () => recordedAgentReceipt(process.env, ledger.read());
 let receipt;
 if (automatic) {

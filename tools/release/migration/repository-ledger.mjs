@@ -5,12 +5,16 @@ import { execFileSync } from "node:child_process";
 
 const ref = "heads/release-control/prepared-ledger";
 const prefix = "prepared release state v1\n";
-export function repositoryLedger(repository) {
+export function repositoryLedger(repository, writerToken) {
   function request(method, path, body) {
     const args = ["api", "--method", method, "repos/" + repository + "/" + path];
     if (body) args.push("--input", "-");
     return JSON.parse(
-      execFileSync("gh", args, { encoding: "utf8", input: body && JSON.stringify(body) }),
+      execFileSync("gh", args, {
+        encoding: "utf8",
+        input: body && JSON.stringify(body),
+        env: method === "GET" ? process.env : { ...process.env, GH_TOKEN: writerToken },
+      }),
     );
   }
   function snapshot(allowVirgin = false) {
@@ -48,6 +52,7 @@ export function repositoryLedger(repository) {
     read: () => snapshot().state,
     readManual: () => snapshot(true).state,
     change(fn) {
+      assert.ok(writerToken?.trim(), "Missing release ledger identity");
       const { parent, state } = snapshot();
       const next = fn(state);
       const base = parent;

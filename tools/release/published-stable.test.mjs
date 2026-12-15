@@ -160,8 +160,8 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
     expect(input).toContain(
       "### CLI updates\n\n- [Changed] **`--to` version pinning (Breaking change)**: ",
     );
-    expect(input).toContain("### Security");
-    expect(input).toContain("- [安全]");
+    expect(input).not.toMatch(/### (安全|Security)|\[(安全|Security)\]/);
+    expect(input).toContain("对应能力下，使用 [修复] / [Fixed]");
     for (const field of ["restored", "unchanged", "reason"])
       expect(input).toContain("`" + field + "`");
     const examples = skill.split("\n").filter((line) => line.startsWith("- ["));
@@ -172,7 +172,10 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
     }
     expect(skill).not.toMatch(/【不兼容】|\*\*Breaking:\*\*/);
     expect(input).toContain("先按用户任务归并");
-    expect(input).toContain("必须单列双语 Security / 安全");
+    expect(input).toContain("全范围证据清单");
+    expect(input).toContain("新增 → 变更 → 修复（Added → Changed → Fixed）");
+    expect(input).toContain("用证据清单反查两份正文");
+    expect(input).toContain("证据不足时仅在 PR 正文列为待核实，不写入日志");
     expect(input).toContain("v2.22.0 的提交是 " + published);
     const validate = () => {
       writeFileSync(out, "");
