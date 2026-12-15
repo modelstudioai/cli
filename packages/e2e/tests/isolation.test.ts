@@ -158,7 +158,7 @@ test("buildIsolatedCliEnv seedCredentials 只拷贝 Console 字段", () => {
   }
 });
 
-test("buildIsolatedCliEnv seedCredentials 在 OAuth 托管时取会话缓存 console token", () => {
+test.each([false, true])("OAuth Console seed (legacy conflict=%s)", (conflict) => {
   const probeRoot = mkdtempSync(join(tmpdir(), "bl-iso-oauth-seed-"));
   const realConfigDir = join(probeRoot, "real-bailian");
   mkdirSync(realConfigDir, { recursive: true });
@@ -168,6 +168,7 @@ test("buildIsolatedCliEnv seedCredentials 在 OAuth 托管时取会话缓存 con
     join(realConfigDir, "config.json"),
     JSON.stringify({
       language: "zh-CN",
+      console_switch_agent: 77,
       access_token: "stale-static-token",
       console_region: "cn-beijing",
       aliyun_oauth: {
@@ -199,7 +200,16 @@ test("buildIsolatedCliEnv seedCredentials 在 OAuth 托管时取会话缓存 con
         accessToken: "oauth-access-token",
         refreshToken: "oauth-refresh-token",
         accessTokenExpiresAt: Date.now() + 3_600_000,
-        consoleTokens: { [consoleKey]: { token: "oauth-cached-console-token" } },
+        consoleTokens: {
+          [consoleKey]: { token: "oauth-cached-console-token" },
+          ...(conflict
+            ? {
+                [JSON.stringify(["cn-beijing", "domestic", 77, gateway])]: {
+                  token: "legacy-token",
+                },
+              }
+            : {}),
+        },
       },
     }),
     "utf8",
@@ -213,9 +223,9 @@ test("buildIsolatedCliEnv seedCredentials 在 OAuth 托管时取会话缓存 con
       readFileSync(join(isolated.env.BAILIAN_CONFIG_DIR!, "config.json"), "utf8"),
     ) as Record<string, unknown>;
     expect(body.language).toBe("en-US");
-    expect(body.access_token).toBe("oauth-cached-console-token");
+    expect(body.access_token).toBe(conflict ? "stale-static-token" : "oauth-cached-console-token");
     expect(body.console_region).toBe("cn-beijing");
-    expect(body.console_site).toBe("domestic");
+    if (!conflict) expect(body.console_site).toBe("domestic");
     expect(body.aliyun_oauth).toBeUndefined();
     expect(hasConsoleSeedCredential()).toBe(true);
   } finally {

@@ -41,6 +41,7 @@ import {
 } from "../shared/aigc-mcp.ts";
 
 import {
+  configuredVideoModel,
   HAPPYWAN_ENDPOINT_NOTE,
   happyWanClient,
   happyWanDurationError,
@@ -58,6 +59,11 @@ export default defineCommand({
     "zh-CN": "根据文本或图片生成视频（happywan / wan3.0-video / happyhorse-1.1-i2v）",
   },
   auth: "apiKey",
+  requiresModelWorkspace: ({ flags, settings, localize }) =>
+    flags.prime ||
+    isHappyWanVideoModel(
+      resolveVideoModel(configuredVideoModel(flags, settings), flags, false, localize),
+    ),
   usageArgs: "--prompt <text> [--image <url>] [flags]",
   flags: {
     model: {
@@ -232,11 +238,7 @@ export default defineCommand({
     const { settings, flags } = ctx;
     const prompt = flags.prompt;
 
-    const resolvedModel =
-      flags.model ||
-      (flags.image || flags.lastFrame
-        ? settings.defaultImageToVideoModel
-        : settings.defaultVideoModel);
+    const resolvedModel = configuredVideoModel(flags, settings);
 
     // auto model → official AIGC MCP (VideoGenerate); specific models keep the REST path.
     if (isAutoModel(resolvedModel)) {
@@ -311,12 +313,7 @@ export default defineCommand({
 
     const model = resolveVideoModel(
       resolvedModel,
-      [
-        ...(flags.file ? ["--file"] : []),
-        ...(flags.negativePrompt ? ["--negative-prompt"] : []),
-        ...(flags.promptExtend != null ? ["--prompt-extend"] : []),
-        ...(flags.seed != null ? ["--seed"] : []),
-      ],
+      flags,
       ctx.client.usesTokenPlanEndpoint(),
       ctx.localize,
     );

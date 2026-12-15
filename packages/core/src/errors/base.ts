@@ -3,6 +3,7 @@ import { ExitCode } from "./codes.ts";
 
 export interface ApiErrorContext {
   httpStatus?: number;
+  retryAfterMs?: number;
   apiCode?: string;
   requestId?: string;
 }

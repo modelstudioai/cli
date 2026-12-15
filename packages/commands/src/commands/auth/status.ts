@@ -104,8 +104,8 @@ export default defineCommand({
                 "zh-CN": `模型命令使用独立凭证。要配置模型 API Key，请运行 ${apiKeyLogin}`,
               }
             : {
-                "en-US": `No model API key is configured. Recommended: ${apiKeyLogin}. OAuth (${oauthLogin}) does not create a model API key.`,
-                "zh-CN": `尚未配置模型 API Key。推荐：${apiKeyLogin}。OAuth（${oauthLogin}）不会创建推理 Key。`,
+                "en-US": `No model API key is configured. With a saved Console login, the first model command can create an ordinary key. To import a key, run ${apiKeyLogin}.`,
+                "zh-CN": `尚未配置模型 API Key。已保存控制台登录时，首次调用模型可创建普通 Key。要导入 Key，请运行 ${apiKeyLogin}。`,
               },
         );
     const openApiHint = openapi
