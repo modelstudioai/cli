@@ -151,7 +151,7 @@ test("manual reconciliation runs alone with no OSS identity and the delivery wri
   assert.deepEqual(w.on.workflow_dispatch.inputs.approval_source.options, ["manual", "agent"]);
   assert.match(w.concurrency.group, /release-prepared-writers/);
   assert.deepEqual(w.jobs.reconcile.permissions, {
-    contents: "write",
+    contents: "read",
     actions: "read",
     checks: "read",
     issues: "read",

@@ -27,7 +27,7 @@ env:
   RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
   FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
   AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
-  RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+  RELEASE_ENTRY: ${{ (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true') && 'prepared' || vars.RELEASE_ENTRY }}
   RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
   RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
   RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
@@ -64,6 +64,7 @@ jobs:
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       base: ${{ steps.plan.outputs.base }}
+      refresh: ${{ steps.plan.outputs.refresh }}
       branch: ${{ steps.plan.outputs.branch }}
       published_sha: ${{ steps.plan.outputs.published_sha }}
       published_version: ${{ steps.plan.outputs.published_version }}
@@ -191,7 +192,7 @@ jobs:
     name: 发送审批通知
     environment: release-automation
     needs: [plan, open]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.open.result == 'success' || needs.open.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.open.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -233,11 +234,11 @@ jobs:
         run: node tools/release/release-automation.mjs signal
   gate:
     environment: release-automation
-    needs: signal
+    needs: [signal, plan]
     if: >-
       !cancelled() && github.repository == 'modelstudioai/cli' &&
       vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'schedule' || needs.signal.outputs.eligible == 'true')
+      (github.event_name == 'schedule' || needs.signal.outputs.eligible == 'true' || needs.plan.outputs.refresh != '')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
@@ -255,15 +256,23 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - id: release-app
+        if: needs.plan.outputs.refresh == ''
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-checks: write
-      - name: Reconcile pending release
+      - name: Retire stale candidate and request replacement
+        if: needs.plan.outputs.refresh != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+          REFRESH_PR: ${{ needs.plan.outputs.refresh }}
+          REFRESH_MODE: ${{ needs.plan.outputs.mode }}
+        run: node tools/release/release-automation.mjs refresh
+      - name: Reconcile pending release
+        if: needs.plan.outputs.refresh == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
           RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
           FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}

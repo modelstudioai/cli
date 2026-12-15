@@ -11,7 +11,7 @@ import { claimRelease } from "./ownership.mjs";
 import { deliverGithubAsset } from "./github-delivery.mjs";
 import { deliverNpmArchive } from "./npm-delivery.mjs";
 import { ALL_PACKAGES } from "../lib/packages.mjs";
-import { promoteGithub, promoteNpm } from "./promotion.mjs";
+import { promoteNpm } from "./promotion.mjs";
 import { deliverLegacyOss } from "./legacy-oss.mjs";
 import {
   repositoryLedger,
@@ -56,7 +56,13 @@ assert.ok(
 const automatic = process.env.GITHUB_EVENT_NAME === "repository_dispatch";
 const recovery = process.env.APPROVAL_SOURCE === "agent";
 const agentBundle = automatic || recovery;
-const ledger = repositoryLedger(repo);
+if (process.env.RELEASE_WINDOW === "manual") {
+  assert.ok(agentBundle, "Only Agent delivery or repair can coexist with Publish");
+  assert.equal(process.env.AGENT_RELEASE_LIVE_ENABLED, "true");
+}
+// Only the ledger client may pass the App token to a child process.
+const ledger = repositoryLedger(repo, process.env.LEDGER_TOKEN);
+delete process.env.LEDGER_TOKEN;
 const readOriginal = () => recordedAgentReceipt(process.env, ledger.read());
 let receipt;
 if (automatic) {
@@ -189,7 +195,9 @@ try {
     if (phase === "claim") {
       // Recovery already verified the existing ownership tag; no create or push.
     } else if (phase === "github-pointer") {
-      await promoteGithub(grantsFor(ledger, id, phase, execution), id, plan, dir, repo);
+      // Retired: the GitHub rolling prerelease cannot coexist with immutable
+      // releases. The OSS sync-release.json (oss phases) is the sole rolling
+      // channel pointer; this phase only records completion.
       change((state) => ({ ...state, github: true }));
     } else if (phase === "oss-reserve") {
       change((state) => {

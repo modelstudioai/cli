@@ -42,9 +42,10 @@ on:
         }
 permissions: {}
 concurrency:
-  group: ${{ (github.ref == 'refs/heads/main' && vars.RELEASE_ENTRY == 'prepared') && 'release-prepared-writers' || github.run_id }}
+  group: ${{ (github.ref == 'refs/heads/main' && (vars.RELEASE_ENTRY == 'prepared' || (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true') && (github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live' || github.event_name == 'workflow_dispatch' && inputs.approval_source == 'agent'))) && 'release-prepared-writers' || github.run_id }}
   cancel-in-progress: false
 env:
+  RELEASE_WINDOW: ${{ vars.RELEASE_ENTRY }}
   APPROVAL_SOURCE: ${{ inputs.approval_source }}
   AGENT_ARTIFACT_ID: ${{ inputs.artifact_id }}
   AGENT_ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
@@ -53,7 +54,7 @@ env:
   RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
   RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
   RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
-  RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+  RELEASE_ENTRY: ${{ (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true') && (github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live' || github.event_name == 'workflow_dispatch' && inputs.approval_source == 'agent') && 'prepared' || vars.RELEASE_ENTRY }}
   RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
   RECEIPT_PR: ${{ inputs.receipt_pr }}
   ITEM: ${{ inputs.item }}
@@ -61,6 +62,7 @@ env:
 jobs:
   claim:
     if: inputs.destination != 'reconcile-oss'
+    environment: release-automation
     runs-on: ubuntu-latest
     permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
@@ -78,8 +80,17 @@ jobs:
       - name: Install integrity-pinned npm for OIDC dist-tag preflight
         if: inputs.destination == 'all' || inputs.destination == 'promote'
         run: bash tools/release/migration/setup-npm.sh
+      - &ledger-token
+        id: ledger
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
       - run: node tools/release/migration/control.mjs claim all
-        env: { GH_TOKEN: "${{ github.token }}" }
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   github:
     needs: [claim]
     if: always() && needs.claim.result == 'success' && (inputs.destination == 'github' || (inputs.destination == 'all'))
@@ -96,6 +107,7 @@ jobs:
   github-pointer:
     needs: [github]
     if: inputs.destination == 'all'
+    environment: release-automation
     runs-on: ubuntu-latest
     permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
@@ -103,22 +115,27 @@ jobs:
         with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
       - run: node tools/release/migration/control.mjs github-pointer all
         env:
           GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   oss-reserve:
     needs: [github-pointer]
     if: success()
+    environment: release-automation
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
       - run: node tools/release/migration/control.mjs oss-reserve all
         env:
           GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   oss-once:
     needs: [oss-reserve]
     if: success()
@@ -145,17 +162,21 @@ jobs:
   oss-confirm:
     needs: [oss-once]
     if: success()
+    environment: release-automation
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
       - run: node tools/release/migration/control.mjs oss-confirm all
         env:
           GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   npm:
+    environment: release-npm-publish
     needs: [claim, oss-confirm]
     if: always() && needs.claim.result == 'success' && (inputs.destination == 'npm' || (inputs.destination == 'all' && needs.oss-confirm.result == 'success'))
     runs-on: ubuntu-latest
@@ -179,21 +200,24 @@ jobs:
   npm-plan:
     needs: [claim, npm]
     if: always() && needs.claim.result == 'success' && (inputs.destination == 'promote' || (inputs.destination == 'all' && needs.npm.result == 'success'))
+    environment: release-automation
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
       - run: node tools/release/migration/control.mjs npm-plan all
         env:
           GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   npm-write:
     needs: [npm-plan]
     if: success()
     runs-on: ubuntu-latest
-    environment: production
+    environment: release-npm-publish
     permissions:
       {
         contents: read,
@@ -217,33 +241,38 @@ jobs:
       confirmed: ${{ steps.confirm.outputs.confirmed }}
     needs: [npm-write]
     if: success()
+    environment: release-automation
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
       - id: confirm
         run: |
           node tools/release/migration/control.mjs npm-confirm all
           echo "confirmed=true" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
 
   reconcile:
-    if: github.event_name == 'workflow_dispatch' && inputs.destination == 'reconcile-oss' && github.ref == 'refs/heads/main' && vars.RELEASE_ENTRY == 'prepared'
+    if: github.event_name == 'workflow_dispatch' && inputs.destination == 'reconcile-oss' && github.ref == 'refs/heads/main' && (vars.RELEASE_ENTRY == 'prepared' || (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true') && (github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live' || github.event_name == 'workflow_dispatch' && inputs.approval_source == 'agent'))
+    environment: release-automation
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { ref: "${{ github.sha }}", persist-credentials: false }
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
       - run: node tools/release/migration/control.mjs oss-reconcile all
         env:
-          RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
           RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
           RECEIPT_PR: ${{ inputs.receipt_pr }}
           RECONCILIATION_PR: ${{ inputs.reconciliation_pr }}
           GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}

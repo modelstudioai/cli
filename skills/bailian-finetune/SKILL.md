@@ -1,7 +1,7 @@
 ---
 name: bailian-finetune
 metadata:
-  version: "2.22.0"
+  version: "2.23.0"
   requires:
     bins: ["bl"]
 description: >-
@@ -38,7 +38,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-f
 ## End-to-end workflow (follow in order)
 
 ```
-1. Validate data   bl dataset validate --file train.jsonl [--schema chatml|dpo|cpt|decision|tts|image]
+1. Validate data   bl dataset validate --file train.jsonl [--schema chatml|dpo|cpt|decision|tts|tts-eval|image]
 2. Upload data     bl dataset upload --file train.jsonl          # returns a file-id
 3. Create job      bl finetune text|audio|image create --base-model <base> --datasets <file-id|path>
 4. Watch progress  bl finetune watch --job-id ft-xxx             # or get / logs
@@ -51,7 +51,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-f
 ```
 
 - Unsure which training methods a base model supports → `bl finetune capability --base-model <base>` or `--training-type sft|sft-lora|dpo|cpt`.
-- Text `--training-type` values: `sft` / `sft-lora` / `dpo` / `dpo-lora` / `cpt`. Audio bases include `cosyvoice-v3-flash`; image bases include `wan2.7-image-pro`.
+- Text `--training-type` values: `sft` / `sft-lora` / `dpo` / `dpo-lora` / `cpt`. Audio bases include `cosyvoice-v3-flash` (sft-lora) and the invite-only `qwen-audio-3.0-tts-flash` (full-parameter sft, see below); image bases include `wan2.7-image-pro`.
 - Deployment plans: audio defaults to `--plan mu`; text/image default to `lora`.
 - For `risk: high` or `requires_confirmation`, follow `bailian-protocol`; never add `--yes` automatically.
 
@@ -67,8 +67,9 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-f
 | Create / publish a Console evaluation set (eval-* schemas)    | `bl dataset create --name <n> --schema eval-<format> --file <path> [--publish]` → `bl dataset publish --dataset-id <version-id>` (Console auth; `create` validates locally, uploads through the console OSS policy, then creates group + first version + import) |
 | Console independent deployment services                       | `bl deploy instances` (Console auth; not capacity instances or replicas)                                                                                                                                                                                         |
 | Create a fine-tuning job                                      | `bl finetune text\|audio\|image create`                                                                                                                                                                                                                          |
-| Mount an OSS dataset into a training job                      | `bl finetune text create --datasets oss://<bucket>/<object key> [--oss-region <region>]`                                                                                                                                                                         |
+| Mount an OSS dataset into a training job                      | `bl finetune text create --datasets oss://<bucket>/<object key> [--oss-region <region>]`; qwen-audio-tts-flash also accepts one training + OSS-only evaluation mounts (region locked to cn-wulanchabu)                                                           |
 | Decision-model fine-tuning (choice/noul/score data)           | `bl finetune decision create --base-model decision-model-preview-2026-09-24 --datasets <jsonl>` (fixed efficient_sft; see below)                                                                                                                                 |
+| Qwen-Audio-TTS voice cloning (invite-only)                    | `bl finetune audio create --base-model qwen-audio-3.0-tts-flash --datasets <user_data zip\|oss://>` [--lm-epoch 5-15] (full-parameter sft; validation set via `--validations oss://...` in the {"text","language"} format; see reference/finetune.md)            |
 | Job list / detail / follow                                    | `bl finetune list` / `get` / `watch` / `logs`                                                                                                                                                                                                                    |
 | Artifacts and export                                          | `bl finetune checkpoints` / `export`                                                                                                                                                                                                                             |
 | Quantize / compress a full model                              | `bl finetune compress templates` / `create` / `watch` / `get` / `logs` / `list`                                                                                                                                                                                  |

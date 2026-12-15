@@ -7,7 +7,7 @@ import { runCheck } from "./check.mjs";
 import { createTag, currentBranch, isWorkingTreeClean, pushTag, tagExists } from "./lib/git.mjs";
 import { npmViewExists, pnpmPublish } from "./lib/npm.mjs";
 import { ALL_PACKAGES } from "./lib/packages.mjs";
-import { releaseBinaryArtifacts } from "./lib/binary-release.mjs";
+import { finalizeRollingPointers, releaseBinaryArtifacts } from "./lib/binary-release.mjs";
 
 function log(msg = "") {
   process.stdout.write(`${msg}\n`);
@@ -98,6 +98,13 @@ try {
     if (published.get(pkg.key)) continue;
     step(`publish ${pkg.name}@${version} (tag=latest, provenance)`);
     pnpmPublish(pkg, { tag: "latest", provenance: true, dryRun });
+  }
+
+  // 4) Rolling CDN pointers (manifest.json + latest.json) move only after npm
+  // landed, so a failed release never advances the install/update pointers.
+  if (!skipBinary) {
+    step("finalize rolling CDN pointers (after npm)");
+    await finalizeRollingPointers({ mode: "stable", version, dryRun });
   }
 
   const parts = ["npm"];

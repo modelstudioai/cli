@@ -27,6 +27,7 @@ if(e.FAIL_API)process.exit(1);
 if(p.includes("matching-refs/tags/release-control/activated"))console.log(JSON.stringify(e.VIRGIN?[]:[{ref:"refs/tags/release-control/activated",object:{type:"commit",sha:e.MARKER||e.RELEASE_LEDGER_ROOT}}]));
 else if(p.includes("matching-refs"))console.log(JSON.stringify(e.MISSING||e.VIRGIN?[]:[{ref:"refs/heads/release-control/prepared-ledger",object:{sha:e.HEAD}}]));
 else if(p.includes("git/commits"))console.log(JSON.stringify({message:"prepared release state v1\\n"+e.STATE}));
+else if(p.endsWith("heads/feat/tts-training"))console.log(JSON.stringify({object:{sha:e.FEATURE}}));
 else if(p.endsWith("heads/main"))console.log(JSON.stringify({object:{sha:e.MAIN}}));
 else process.exit(1);`,
   );
@@ -53,6 +54,30 @@ else process.exit(1);`,
       { env: { ...base, ...extra } },
     ).status;
   assert.equal(run({}), 0);
+  const feature = { GITHUB_REF: "refs/heads/feat/tts-training", FEATURE: sha, MAIN: root };
+  const channel = (extra) => run({ ...feature, ...extra }, "manual-channel");
+  const both = {
+    RELEASE_ENTRY: "manual",
+    AGENT_RELEASE_WITH_PUBLISH: "true",
+    AGENT_RELEASE_LIVE_ENABLED: "true",
+  };
+  assert.equal(channel(both), 0);
+  assert.equal(run(both), 0);
+  assert.equal(channel({}), 0);
+  assert.equal(channel({ VIRGIN: "1", RELEASE_LEDGER_ROOT: "" }), 0);
+  assert.equal(run({}, "manual-channel"), 0);
+  assert.notEqual(run(feature), 0);
+  assert.notEqual(run({ ...feature, RELEASE_ENTRY: "maintenance" }, "maintenance"), 0);
+  for (const extra of [
+    { FEATURE: root, MAIN: sha },
+    { GITHUB_REF: "refs/tags/feat" },
+    { GITHUB_REF: "refs/pull/123/merge" },
+    { RELEASE_ENTRY: "prepared" },
+    { RELEASE_ENTRY: "maintenance" },
+    { MISSING: "1" },
+    { FAIL_API: "1" },
+  ])
+    assert.notEqual(channel(extra), 0);
   assert.equal(run({ VIRGIN: "1", RELEASE_LEDGER_ROOT: "" }), 0);
   assert.notEqual(
     run({ VIRGIN: "1", RELEASE_LEDGER_ROOT: "", RELEASE_ENTRY: "maintenance" }, "maintenance"),
@@ -88,7 +113,11 @@ else process.exit(1);`,
     }
     const args = () => ({ HEAD: "3".repeat(40), STATE: JSON.stringify({ state }) });
     assert.equal(run(args()), 0);
+    assert.equal(channel(args()), 0);
     state.done = false;
+    assert.notEqual(channel({ ...args(), ...both }), 0);
+    assert.notEqual(run({ ...args(), ...both }), 0);
+    assert.notEqual(channel(args()), 0);
     for (const op of ["manual", "maintenance"])
       assert.notEqual(run({ ...args(), RELEASE_ENTRY: op }, op), 0);
     state.done = true;
@@ -144,7 +173,13 @@ test("destructive cleanup verifies quiet window before joining the common writer
     const step = workflow("publish").jobs["publish-" + mode].steps.at(-1);
     assert.equal(step.env.RELEASE_ENFORCE_OWNERSHIP, "true");
     const script = readFileSync(new URL("../publish-" + mode + ".mjs", import.meta.url), "utf8");
-    assert.match(script, /checkManualWindow\("manual"\);\s*claimRelease/);
+    const operation = mode === "channel" ? "manual-channel" : "manual";
+    assert.ok(script.includes('checkManualWindow("' + operation + '");\n    claimRelease'));
+    const publish = workflow("publish");
+    const refCheck =
+      mode === "channel" ? "github.ref_type == 'branch'" : "github.ref == 'refs/heads/main'";
+    assert.ok(publish.jobs["publish-" + mode].if.includes(refCheck));
+    assert.ok(publish.concurrency.group.includes(refCheck));
   }
 });
 
@@ -182,3 +217,78 @@ for (const mode of ["stable", "channel"])
     ])
       assert.throws(() => requireRecovery(state, id, binding, () => lineage));
   });
+
+test("ledger uses the App only for state mutations and propagates a rejected conditional update", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ledger-writer-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = "1".repeat(40);
+  const cmd = join(dir, "gh");
+  writeFileSync(
+    cmd,
+    `#!/usr/bin/env node
+const assert=require("node:assert/strict");
+const [,,method,path]=process.argv.slice(2);
+const root=process.env.RELEASE_LEDGER_ROOT;
+assert.equal(process.env.GH_TOKEN,method==="GET"?"ordinary":"app");
+if (path.includes("matching-refs/")) console.log(JSON.stringify([{ref:"refs/"+path.split("matching-refs/")[1],object:{sha:root,type:"commit"}}]));
+else if(method==="GET")console.log(JSON.stringify({tree:{sha:root}}));
+else {
+ const body=JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+ if(method==="POST"){assert.deepEqual(body.parents,[root]);console.log(JSON.stringify({sha:"2".repeat(40)}));}
+ else {
+ assert.equal(method,"PATCH");
+ assert.equal(path,"repos/example/test/git/refs/heads/release-control/prepared-ledger");
+ assert.deepEqual(body,{sha:"2".repeat(40),force:false});
+ if(process.env.CONFLICT==="yes")process.exit(1);
+ console.log("{}");
+ }
+}`,
+    { mode: 0o755 },
+  );
+  for (const conflict of ["no", "yes"]) {
+    const run = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import {repositoryLedger} from "${guard}";repositoryLedger("example/test","app").change(()=>({done:false}));`,
+      ],
+      {
+        env: {
+          PATH: dir + ":" + process.env.PATH,
+          RELEASE_LEDGER_ROOT: root,
+          GH_TOKEN: "ordinary",
+          CONFLICT: conflict,
+        },
+        encoding: "utf8",
+      },
+    );
+    assert.equal(run.status, conflict === "yes" ? 1 : 0, run.stderr);
+  }
+});
+
+test("coexistence preserves manual Publish and only admits live Agent handoff and its repair", () => {
+  const start = workflow("agent-release-start"),
+    prep = workflow("prepare-release"),
+    delivery = workflow("deliver-prepared");
+  const optIn =
+    "(vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true')";
+  const agentOnly =
+    "(github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live' || github.event_name == 'workflow_dispatch' && inputs.approval_source == 'agent')";
+  const effective = (condition) => "${{ " + condition + " && 'prepared' || vars.RELEASE_ENTRY }}";
+  assert.equal(start.env.RELEASE_ENTRY, effective(optIn));
+  assert.equal(prep.jobs.admission.steps.at(-1).env.RELEASE_ENTRY, effective(optIn));
+  assert.ok(prep.jobs.admission.if.includes(optIn));
+  const permitted = optIn + " && " + agentOnly;
+  assert.equal(delivery.env.RELEASE_WINDOW, "${{ vars.RELEASE_ENTRY }}");
+  assert.equal(delivery.env.RELEASE_ENTRY, effective(permitted));
+  assert.ok(delivery.concurrency.group.includes(permitted));
+  assert.ok(delivery.jobs.reconcile.if.includes(permitted));
+  for (const job of Object.values(delivery.jobs))
+    for (const step of job.steps) assert.equal(step.env?.RELEASE_ENTRY, undefined);
+  for (const mode of ["stable", "channel"]) {
+    const pub = workflow("publish");
+    assert.ok(pub.jobs["publish-" + mode].if.includes("vars.RELEASE_ENTRY == 'manual'"));
+    assert.ok(pub.concurrency.group.includes("vars.RELEASE_ENTRY == 'manual'"));
+  }
+});

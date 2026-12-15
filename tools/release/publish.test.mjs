@@ -52,7 +52,8 @@ function setup() {
     `export async function releaseBinaryArtifacts() {
     if (process.env.TEST_BINARY_FAIL) throw new Error('binary failed');
     console.log('BINARY');
-  }`,
+  }
+  export async function finalizeRollingPointers() { console.log('POINTERS'); }`,
   );
   for (const directory of [
     "core",
@@ -110,6 +111,7 @@ test.each(["stable", "channel"])(
       ].map((line) => `${line} ${version}`),
     );
     expect(result.stdout.indexOf("BINARY")).toBeLessThan(result.stdout.indexOf("NPM_PUBLISH"));
+    expect(result.stdout.indexOf("NPM_PUBLISH")).toBeLessThan(result.stdout.indexOf("POINTERS"));
     expect(
       JSON.parse(readFileSync(join(fixture.root, "packages/kscli/package.json"))).version,
     ).toBe("1.2.0");
@@ -152,7 +154,7 @@ test("binary failure prevents npm publication and restores all seven channel ver
 });
 
 test.each(["stable", "channel"])(
-  "%s guarded fallback only writes from idle, on current main",
+  "%s guarded fallback checks the selected branch tip and release window before claiming",
   (mode) => {
     const fixture = setup(),
       sha = "1".repeat(40),
@@ -162,7 +164,8 @@ test.each(["stable", "channel"])(
       gh,
       `#!/usr/bin/env node
 const p=process.argv.at(-1),e=process.env;
-if(p.endsWith("heads/main")) console.log(JSON.stringify({object:{sha:e.MAIN}}));
+if(p.endsWith("heads/feat/tts-training")) console.log(JSON.stringify({object:{sha:e.FEATURE}}));
+else if(p.endsWith("heads/main")) console.log(JSON.stringify({object:{sha:e.MAIN}}));
 else if(p.includes("matching-refs/tags/release-control/activated"))console.log(JSON.stringify(e.VIRGIN?[]:[{ref:"refs/tags/release-control/activated",object:{type:"commit",sha:e.MARKER||e.RELEASE_LEDGER_ROOT}}]));
 else if(p.includes("matching-refs")) console.log(JSON.stringify(e.VIRGIN?[]:[{ref:"refs/heads/release-control/prepared-ledger",object:{sha:e.HEAD}}]));
 else if(p.includes("git/commits")) console.log(JSON.stringify({message:"prepared release state v1\\n"+e.RECORD}));
@@ -192,6 +195,19 @@ else process.exit(1);`,
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout.indexOf("CLAIM_VERSION")).toBeGreaterThan(-1);
     expect(result.stdout.indexOf("BINARY")).toBeGreaterThan(result.stdout.indexOf("CLAIM_VERSION"));
+    const feature = { GITHUB_REF: "refs/heads/feat/tts-training", FEATURE: sha, MAIN: initial };
+    const branchRun = run(feature);
+    if (mode === "channel") {
+      expect(branchRun.status, branchRun.stderr).toBe(0);
+      expect(branchRun.stdout).toContain("CLAIM_VERSION");
+      expect(branchRun.stdout).toContain("NPM_PUBLISH");
+    } else {
+      expect(branchRun.status).toBe(1);
+      expect(branchRun.stdout).not.toMatch(/CLAIM_VERSION|BINARY|NPM_PUBLISH/);
+    }
+    const stale = run({ ...feature, FEATURE: initial });
+    expect(stale.status).toBe(1);
+    expect(stale.stdout).not.toMatch(/CLAIM_VERSION|BINARY|NPM_PUBLISH/);
     const same = mode === "stable" ? "1.2.0" : "0.0.0-beta-abcdef0-202610190900";
     for (const version of [same, mode === "stable" ? "3.2.0" : "0.0.0-beta-abcdef0-202610190901"]) {
       const id = {

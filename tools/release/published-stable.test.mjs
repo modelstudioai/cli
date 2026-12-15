@@ -108,6 +108,13 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
   const draft = "## [2.23.0] - 2026-12-11\n\n- Draft.\n\n" + old;
   try {
     git("init", "-q");
+    const skillDir = "skills/bailian-release-changelog";
+    const skill = readFileSync(
+      new URL("./" + skillDir + "/SKILL.md", import.meta.url),
+      "utf8",
+    ).trim();
+    mkdirSync(join(dir, "tools/release", skillDir), { recursive: true });
+    writeFileSync(join(dir, "tools/release", skillDir, "SKILL.md"), skill);
     for (const { dir: pkg } of ALL_PACKAGES) {
       mkdirSync(join(dir, pkg), { recursive: true });
       writeFileSync(join(dir, pkg, "package.json"), JSON.stringify({ version }));
@@ -146,7 +153,30 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
       },
     );
     expect(generate.status).toBe(0);
-    expect(readFileSync(prompt, "utf8")).toContain("v2.22.0 的提交是 " + published);
+    const input = readFileSync(prompt, "utf8");
+    expect(input.split(skill)).toHaveLength(2);
+    expect(input).not.toMatch(/\*\*(更新|Updates) · /);
+    expect(input).toContain("### CLI 更新\n\n- [变更] **`--to` 版本固定（不兼容变更）**：");
+    expect(input).toContain(
+      "### CLI updates\n\n- [Changed] **`--to` version pinning (Breaking change)**: ",
+    );
+    expect(input).not.toMatch(/### (安全|Security)|\[(安全|Security)\]/);
+    expect(input).toContain("对应能力下，使用 [修复] / [Fixed]");
+    for (const field of ["restored", "unchanged", "reason"])
+      expect(input).toContain("`" + field + "`");
+    const examples = skill.split("\n").filter((line) => line.startsWith("- ["));
+    expect(examples.length).toBeGreaterThan(0);
+    for (const line of examples) {
+      const separator = /^- \[[a-z]+\]/i.test(line) ? ": " : "：";
+      expect(line.split("**")[2]?.startsWith(separator)).toBe(true);
+    }
+    expect(skill).not.toMatch(/【不兼容】|\*\*Breaking:\*\*/);
+    expect(input).toContain("先按用户任务归并");
+    expect(input).toContain("全范围证据清单");
+    expect(input).toContain("新增 → 变更 → 修复（Added → Changed → Fixed）");
+    expect(input).toContain("用证据清单反查两份正文");
+    expect(input).toContain("证据不足时仅在 PR 正文列为待核实，不写入日志");
+    expect(input).toContain("v2.22.0 的提交是 " + published);
     const validate = () => {
       writeFileSync(out, "");
       return spawnSync(
