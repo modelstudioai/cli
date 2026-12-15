@@ -51,11 +51,31 @@ export function checkFailure(log) {
     "Cannot prove failure before the first upload",
   );
 }
+// Both the GitHub job log and the attempt archive contain these exact bytes.
+// This public digest records the original operator's attestation, not a credential.
+const logDigest = "83b48c9576927e5b02b8798766d86ac9cd598aec03977d9d38380209386bdece";
+export function attestLog(bytes) {
+  checkFailure(bytes.toString("utf8"));
+  assert.ok(hash(bytes) === logDigest, "Original job log digest mismatch");
+  return logDigest;
+}
+export function checkJob(job) {
+  assert.equal(job.id, 152655202287);
+  assert.equal(job.run_id, 49575575928);
+  assert.equal(job.run_attempt, 1);
+  assert.equal(job.head_sha, priorSha);
+  assert.equal(job.name, "deliver / oss-once");
+  assert.equal(job.conclusion, "failure");
+  assert.deepEqual(
+    job.steps.filter((step) => step.conclusion === "failure").map((step) => step.name),
+    ["Run node tools/release/migration/control.mjs oss-once all"],
+  );
+}
 export function reserveRepair(state, execution, tip) {
   checkPrior(state);
   assert.match(execution, /^[1-9]\d*\/1$/);
   assert.notEqual(execution, prior);
-  state.oss = { ...state.oss, previousExecution: prior, execution, workflowSha: tip };
+  state.oss = { ...state.oss, previousExecution: prior, logDigest, execution, workflowSha: tip };
 }
 export async function resume413(
   env,
@@ -75,6 +95,13 @@ export async function resume413(
   assert.equal(env.RELEASE_DESTINATION, "all");
   assert.equal(env.ITEM, "all");
   const run = await api.get("/actions/runs/49575575928");
+  assert.equal(run.actor?.id, 92624196);
+  assert.equal(
+    env.GITHUB_ACTOR_ID,
+    String(run.actor.id),
+    "Only the original repair operator can attest",
+  );
+  assert.ok(env.REPAIR_LOG_SHA256 === logDigest, "Verify the original log before dispatch");
   assert.equal(run.run_attempt, 1);
   assert.equal(run.head_sha, priorSha);
   assert.equal(run.path, ".github/workflows/prepare-release.yml");

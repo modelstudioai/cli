@@ -7,6 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       mode: { type: choice, required: true, options: [stable, channel, repair-oss-413] }
+      repair_log_sha256:
+        {
+          type: string,
+          required: false,
+          description: "Only for repair-oss-413. Verify the original log using check-413-log.mjs",
+        }
       channel: { type: string, required: false, description: "npm dist-tag for channel mode" }
 permissions: { contents: read }
 jobs:
@@ -126,6 +132,7 @@ jobs:
     secrets:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
     with:
+      repair_log_sha256: ${{ inputs.repair_log_sha256 }}
       approval_source: ${{ github.event_name == 'workflow_dispatch' && 'agent' || 'automatic' }}
       receipt_pr: ${{ github.event_name == 'workflow_dispatch' && '413' || github.event.client_payload.release_pr }}
       destination: all

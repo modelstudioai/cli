@@ -8,6 +8,7 @@ on:
         description: All package promotions and final ledger confirmation succeeded
         value: ${{ jobs.npm-confirm.outputs.confirmed }}
     inputs:
+      repair_log_sha256: { type: string, required: false }
       approval_source: { type: string, required: true }
       receipt_pr: { type: string, required: true }
       destination: { type: string, required: true }
@@ -49,6 +50,7 @@ concurrency:
   cancel-in-progress: false
 env:
   RELEASE_WINDOW: ${{ vars.RELEASE_ENTRY }}
+  REPAIR_LOG_SHA256: ${{ inputs.repair_log_sha256 }}
   APPROVAL_SOURCE: ${{ inputs.approval_source }}
   AGENT_ARTIFACT_ID: ${{ inputs.artifact_id }}
   AGENT_ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}

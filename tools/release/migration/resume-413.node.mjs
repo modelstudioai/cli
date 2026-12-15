@@ -5,6 +5,8 @@ import { matrixAssetNames } from "../lib/binary-build.mjs";
 import {
   checkPrior,
   checkFailure,
+  attestLog,
+  checkJob,
   reserveRepair,
   resume413,
   verifyPublished,
@@ -56,6 +58,7 @@ test("reject absent, ambiguous and partial upload evidence", () => {
   const log =
     "OSS static-files sync via FC: 2 file(s)\nError: Ambiguous release-prepare tickets\nat async syncStaticFilesToOss";
   checkFailure(log);
+  assert.throws(() => attestLog(Buffer.from(log)), /digest mismatch/);
   for (const bad of [
     "",
     log + "\n[oss] ok",
@@ -110,6 +113,8 @@ test("reject unexpected repair dispatch or retry of failed producer", async () =
     GITHUB_EVENT_NAME: "workflow_dispatch",
     GITHUB_WORKFLOW_REF: "modelstudioai/cli/.github/workflows/prepare-release.yml@refs/heads/main",
     GITHUB_RUN_ATTEMPT: "1",
+    GITHUB_ACTOR_ID: "92624196",
+    REPAIR_LOG_SHA256: "83b48c9576927e5b02b8798766d86ac9cd598aec03977d9d38380209386bdece",
     AGENT_RELEASE_LIVE_ENABLED: "true",
     RELEASE_ENTRY: "prepared",
     RECEIPT_PR: "413",
@@ -120,6 +125,7 @@ test("reject unexpected repair dispatch or retry of failed producer", async () =
     get: async (path) => {
       if (path === "/actions/runs/49575575928")
         return {
+          actor: { id: 92624196 },
           run_attempt: 1,
           head_sha: priorSha,
           path: ".github/workflows/prepare-release.yml",
@@ -132,6 +138,8 @@ test("reject unexpected repair dispatch or retry of failed producer", async () =
   };
   await assert.rejects(resume413(env, api), /verify original producer/);
   for (const patch of [
+    { GITHUB_ACTOR_ID: "1" },
+    { REPAIR_LOG_SHA256: "wrong" },
     { GITHUB_RUN_ATTEMPT: "2" },
     { GITHUB_WORKFLOW_REF: "other" },
     { RECEIPT_PR: "412" },
@@ -143,4 +151,27 @@ test("reject unexpected repair dispatch or retry of failed producer", async () =
     resume413(env, { get: async () => ({ run_attempt: 2 }) }),
     assert.AssertionError,
   );
+});
+
+test("the exact failed OSS job still needs verification in Actions", () => {
+  const job = {
+    id: 152655202287,
+    run_id: 49575575928,
+    run_attempt: 1,
+    head_sha: priorSha,
+    name: "deliver / oss-once",
+    conclusion: "failure",
+    steps: [
+      { name: "Run node tools/release/migration/control.mjs oss-once all", conclusion: "failure" },
+    ],
+  };
+  checkJob(job);
+  for (const change of [
+    { id: 1 },
+    { run_attempt: 2 },
+    { steps: [] },
+    { head_sha: "other" },
+    { conclusion: "success" },
+  ])
+    assert.throws(() => checkJob({ ...job, ...change }));
 });
