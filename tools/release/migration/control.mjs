@@ -10,7 +10,7 @@ import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconcili
 import {
   resume413,
   checkPrior,
-  checkFailure,
+  checkJob,
   reserveRepair,
   checkBeforeUpload,
   verifyGithub,
@@ -212,20 +212,7 @@ try {
       verifyGithub(plan, api);
       if (phase === "oss-reserve") {
         const job = api("actions/jobs/152655202287");
-        assert.equal(job.run_id, 49575575928);
-        assert.equal(job.run_attempt, 1);
-        assert.equal(job.conclusion, "failure");
-        // Never print job logs, signed URLs or redirect headers.
-        let log;
-        try {
-          log = execFileSync("gh", ["api", "repos/" + repo + "/actions/jobs/152655202287/logs"], {
-            encoding: "utf8",
-            stdio: ["ignore", "pipe", "pipe"],
-          });
-        } catch {
-          throw Error("Cannot verify original pre-upload failure");
-        }
-        checkFailure(log);
+        checkJob(job);
         await checkBeforeUpload();
         currentTip();
         change((state) => {
