@@ -15,9 +15,8 @@ import {
 import {
   blockAutoInstall,
   compareVersion,
+  fetchBinaryLatestStableVersion,
   fetchLatestStableVersion,
-  fetchBinaryChannelVersion,
-  isPrerelease,
   isValidUpdateTargetVersion,
   normalizeBinaryVersion,
   npmPackageRestoreCommand,
@@ -180,8 +179,8 @@ function pinSaveFailure(
 
 async function resolveLatest(method: InstallMethod, npmPackage: string): Promise<string | null> {
   if (method === "binary") {
-    const channel = await fetchBinaryChannelVersion("latest", 5000);
-    if (channel && !isPrerelease(channel)) return channel;
+    // Same CDN → official-npm fallback as background update checks.
+    return fetchBinaryLatestStableVersion(5000, npmPackage);
   }
   return fetchLatestStableVersion(5000, npmPackage);
 }

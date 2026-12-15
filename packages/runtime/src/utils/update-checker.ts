@@ -852,6 +852,28 @@ async function resolveMissingRelease(
   };
 }
 
+/**
+ * Binary channel first. On miss or pre-release, fall back to the official npm
+ * registry only — never the configured install mirror. Shared by background
+ * checks and explicit `bl update` so both paths pick the same source.
+ */
+export async function fetchBinaryLatestStableVersion(
+  timeoutMs: number = FETCH_TIMEOUT_MS,
+  npmPackage: string = NPM_PACKAGE,
+): Promise<string | null> {
+  let latest: string | null = null;
+  try {
+    const { fetchBinaryChannelVersion } = await import("./binary-update.ts");
+    latest = await fetchBinaryChannelVersion("latest", timeoutMs);
+  } catch {
+    latest = null;
+  }
+  if (!latest || isPrerelease(latest)) {
+    latest = await fetchLatestStableVersion(timeoutMs, npmPackage, DEFAULT_NPM_REGISTRY_BASE);
+  }
+  return latest;
+}
+
 export async function fetchLatestStableVersion(
   timeoutMs: number = FETCH_TIMEOUT_MS,
   npmPackage: string = NPM_PACKAGE,
@@ -1171,20 +1193,7 @@ export async function checkForUpdate(
 
   let latest: string | null = null;
   if (method === "binary") {
-    try {
-      const { fetchBinaryChannelVersion } = await import("./binary-update.ts");
-      latest = await fetchBinaryChannelVersion("latest", FETCH_TIMEOUT_MS);
-    } catch {
-      latest = null;
-    }
-    // Binary channel miss must not adopt a custom npm mirror candidate.
-    if (!latest || isPrerelease(latest)) {
-      latest = await fetchLatestStableVersion(
-        FETCH_TIMEOUT_MS,
-        npmPackage,
-        DEFAULT_NPM_REGISTRY_BASE,
-      );
-    }
+    latest = await fetchBinaryLatestStableVersion(FETCH_TIMEOUT_MS, npmPackage);
   } else {
     latest = await fetchLatestStableVersion(FETCH_TIMEOUT_MS, npmPackage);
   }

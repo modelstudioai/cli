@@ -56,7 +56,7 @@ vi.mock("child_process", async (importOriginal) => {
   };
 });
 
-import { buildSettings, httpTransport } from "bailian-cli-core";
+import { buildSettings, DEFAULT_NPM_REGISTRY, httpTransport } from "bailian-cli-core";
 import {
   checkForUpdate,
   getPendingUpdatePlan,
@@ -67,6 +67,10 @@ import { enterIsolatedHome, type IsolatedHomeHandle } from "e2e/isolation";
 import { withCommandOutput } from "./output/command-context.ts";
 
 import updateCommand from "../src/commands/update.ts";
+
+function requestUrl(input: string | URL | Request | undefined): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.href : (input?.url ?? "");
+}
 
 let configDir: string;
 let isolation: IsolatedHomeHandle;
@@ -230,6 +234,45 @@ test("binary bl update refreshes installed skills and does not run skill init", 
 
   expect(runtimeMocks.performBinaryUpdate).toHaveBeenCalledWith("1.15.0");
   expectSkillUpdateNotInit();
+});
+
+test("binary bl update CDN miss falls back to official npm, not the install mirror", async () => {
+  const previousRegistry = process.env.npm_config_registry;
+  process.env.npm_config_registry = "https://mirror.example/";
+  runtimeMocks.performBinaryUpdate.mockResolvedValueOnce("2.12.0");
+  const network = vi.spyOn(httpTransport, "fetch").mockImplementation(async (url) => {
+    const target = requestUrl(url);
+    if (target.startsWith("https://mirror.example/")) {
+      throw new Error(`binary explicit update must not use the install mirror: ${target}`);
+    }
+    if (target.startsWith(`${DEFAULT_NPM_REGISTRY}/`) && target.endsWith("/latest")) {
+      return new Response(JSON.stringify({ version: "2.12.0" }), { status: 200 });
+    }
+    // CDN channel miss
+    return new Response("missing", { status: 404 });
+  });
+  try {
+    await updateCommand.run(
+      withCommandOutput({
+        identity: { ...identity, version: "2.11.0" },
+        flags: {},
+        settings: buildSettings({ flags: {}, file: {}, env: {} }),
+      }) as never,
+    );
+    expect(runtimeMocks.performBinaryUpdate).toHaveBeenCalledWith("2.12.0");
+    expect(
+      network.mock.calls.every(
+        (call) => !requestUrl(call[0]).startsWith("https://mirror.example/"),
+      ),
+    ).toBe(true);
+    expect(
+      network.mock.calls.some((call) => requestUrl(call[0]).startsWith(`${DEFAULT_NPM_REGISTRY}/`)),
+    ).toBe(true);
+  } finally {
+    network.mockRestore();
+    if (previousRegistry === undefined) delete process.env.npm_config_registry;
+    else process.env.npm_config_registry = previousRegistry;
+  }
 });
 
 test("npm bl update refreshes installed skills and does not run skill init", async () => {
