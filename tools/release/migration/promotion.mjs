@@ -1,12 +1,8 @@
-import { readBack } from "./npm-delivery.mjs";
+import { npmArchive, readBack } from "./npm-delivery.mjs";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ALL_PACKAGES, tarballFileName } from "../lib/packages.mjs";
-
-const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+import { ALL_PACKAGES } from "../lib/packages.mjs";
+import { readRegistryTags } from "../lib/npm.mjs";
 
 // Every native non-CAS command needs a single-use grant. An ambiguous command
 // can be confirmed by observation, but cannot be issued again under that grant.
@@ -51,27 +47,26 @@ export function compareVersion(mode, current, desired) {
   }
 }
 
-export async function promoteNpm(service, id, plan, dir, planOnly = false) {
+export async function promoteNpm(
+  service,
+  id,
+  plan,
+  dir,
+  { planOnly = false, stagedInRun = false } = {},
+) {
   const registry = "https://registry.npmjs.org/";
+  // A standalone repair has no staging job. Check the complete set before
+  // reserving or moving any tag, including when the final package is missing.
+  if (!stagedInRun) {
+    for (const { name } of ALL_PACKAGES) {
+      const archive = npmArchive(dir, plan, name);
+      assert.ok(await archive.matches(), "Package version missing from registry: " + name);
+    }
+  }
   for (const { name } of ALL_PACKAGES) {
-    const file = tarballFileName(name, plan.version);
-    const bytes = readFileSync(join(dir, "npm", file));
-    assert.equal(sha(bytes), plan.files["npm/" + file]);
-    const integrity = "sha512-" + createHash("sha512").update(bytes).digest("base64");
-    const metadata = async () => {
-      const result = await fetch(registry + encodeURIComponent(name), {
-        cache: "no-store",
-        signal: AbortSignal.timeout(15000),
-      });
-      assert.ok(result.ok);
-      const data = await result.json();
-      return data.versions[plan.version] ? data : null;
-    };
     const observe = async () => {
-      const data = await readBack(metadata, null);
-      assert.ok(data, "Package version missing from registry metadata");
-      assert.equal(data.versions[plan.version]?.dist.integrity, integrity);
-      const value = data["dist-tags"][plan.distTag] ?? null;
+      const tags = await readRegistryTags(name);
+      const value = tags[plan.distTag] ?? null;
       compareVersion(plan.mode, value, plan.version);
       return value;
     };

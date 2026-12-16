@@ -4,6 +4,23 @@ import { join } from "path";
 import { ROOT, tarballFileName } from "./packages.mjs";
 import { run, tryRun } from "./proc.mjs";
 
+export async function readRegistryTags(packageName) {
+  const response = await fetch(`https://registry.npmjs.org/-/package/${packageName}/dist-tags`, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) throw new Error(`Cannot read ${packageName} tags: HTTP ${response.status}`);
+  const tags = await response.json();
+  if (
+    !tags ||
+    typeof tags !== "object" ||
+    Array.isArray(tags) ||
+    Object.values(tags).some((version) => typeof version !== "string")
+  )
+    throw new Error(`Invalid registry tag response for ${packageName}`);
+  return tags;
+}
+
 /** Returns true if the exact name@version already exists on the registry. */
 export function npmViewExists(name, version) {
   const result = tryRun("npm", ["view", `${name}@${version}`, "version"]);

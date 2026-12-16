@@ -25,7 +25,7 @@ flowchart TD
     D -->|是| E[合并并校验实际合并 SHA 与已审源码树]
     E --> F[一次构建并保存原始产物]
     F --> G[GitHub Release 草稿与 OSS 版本文件]
-    G --> H[临时标签发布七个 npm 包并逐包核对]
+    G --> H[七个 npm 包用临时标签全部发布成功]
     H --> I[公开 GitHub Release]
     I --> J[逐包切换并核实 latest]
     J --> K[更新并核实两个稳定 CDN 指针]
@@ -35,7 +35,9 @@ flowchart TD
     O --> Q[更新 sync-release.json]
 ```
 
-每一步成功后再进入下一步。七个 npm 包没有跨包原子切换，任一步失败都需检查实际进度。详见[交付与恢复](../../tools/release/migration/OPERATIONS.md)。
+Stable 以 `npm publish` 成功退出为准，直接继续下一个包，不等公开版本索引刷新。失败或超时时只回查，不自动重发。补发时先比对原始包的 SHA-512，跳过一致版本，冲突立即停止。
+
+七包成功后才逐个切换 `latest`。标签检查独立于版本索引，仍需防止回退并确认切换成功。七个 npm 包没有跨包原子切换，任一步失败都需检查实际进度。详见[交付与恢复](../../tools/release/migration/OPERATIONS.md)。
 
 ### OSS 通道：FC 预签名上传（仓库不持有任何 OSS 凭据）
 

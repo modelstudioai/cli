@@ -157,6 +157,9 @@ try {
   assert.equal(plan.distTag, "latest");
   assert.equal(plan.prerelease, false);
   assert.equal(plan.version, receipt.version);
+  // These routes require successful all-package staging in the same workflow run.
+  // A standalone promote or confirm-cdn repair must verify registry bytes itself.
+  const stagedInRun = automatic || target === "resume-before-oss" || target === "finish-npm";
   const destination =
     phase === "claim"
       ? ["resume-before-oss", "finish-npm", "confirm-cdn"].includes(target)
@@ -233,7 +236,9 @@ try {
     } else if (phase === "cdn" || phase === "complete") {
       assert.ok(state.oss?.complete && state.cdnExecution);
       verifyStableRelease(plan, repo);
-      await promoteNpm(grantsFor(ledger, id, "npm-confirm", execution), id, plan, dir);
+      await promoteNpm(grantsFor(ledger, id, "npm-confirm", execution), id, plan, dir, {
+        stagedInRun,
+      });
       currentTip();
       if (phase === "cdn") {
         assert.equal(state.cdnExecution, execution, "Do not retry an ambiguous CDN write");
@@ -319,13 +324,10 @@ try {
     } else if (phase.startsWith("npm-")) {
       assert.ok(state.oss?.complete && !state.cdnExecution);
       verifyStableRelease(plan, repo);
-      await promoteNpm(
-        grantsFor(ledger, id, phase, execution),
-        id,
-        plan,
-        dir,
-        phase === "npm-plan",
-      );
+      await promoteNpm(grantsFor(ledger, id, phase, execution), id, plan, dir, {
+        planOnly: phase === "npm-plan",
+        stagedInRun,
+      });
       if (phase === "npm-confirm") change((state) => ({ ...state, cdnExecution: execution }));
     } else {
       if (phase === "npm")
@@ -410,7 +412,7 @@ try {
       for (const item of selected) {
         const status =
           phase === "npm"
-            ? await deliverNpmArchive(dir, plan, item)
+            ? await deliverNpmArchive(dir, plan, item, { recovery })
             : await deliverGithubAsset(dir, plan, item, repo);
         console.log(JSON.stringify({ phase, item, status, digest, source, artifactId }));
       }
