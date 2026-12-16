@@ -14,7 +14,7 @@ import {
 import { rethrowWithWebSearchActivateHint } from "./web-activate-hint.ts";
 
 /** Fallback model for --mode model, mirroring the text-chat default chain. */
-const DEFAULT_SEARCH_MODEL = "qwen3.8-max";
+const DEFAULT_SEARCH_MODEL = "qwen4-max";
 
 type WebSearchMode = "mcp" | "model";
 
@@ -64,8 +64,8 @@ const WEB_SEARCH_FLAGS = {
     type: "string",
     valueHint: "<model>",
     description: {
-      "en-US": "Model ID for --mode model (default: qwen3.8-max)",
-      "zh-CN": "--mode model 使用的模型 ID（默认：qwen3.8-max）",
+      "en-US": "Model ID for --mode model (default: qwen4-max)",
+      "zh-CN": "--mode model 使用的模型 ID（默认：qwen4-max）",
     },
   },
 } satisfies FlagsDef;
@@ -106,9 +106,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Defaults to --mode model: one non-streaming Chat Completions request with enable_search: true, returning the model answer as a single content[].text block (no pages list). Use --mode mcp for the WebSearch MCP service (pages list); --count and --list-tools are MCP-mode only. The model resolves from --model, default_text_model, then qwen3.8-max.",
+        "Defaults to --mode model: one non-streaming Chat Completions request with enable_search: true, returning the model answer as a single content[].text block (no pages list). Use --mode mcp for the WebSearch MCP service (pages list); --count and --list-tools are MCP-mode only. The model resolves from --model, default_text_model, then qwen4-max.",
       "zh-CN":
-        "默认 --mode model：发送单次非流式 Chat Completions 请求（enable_search: true），模型回答以单个 content[].text 块返回（无 pages 列表）。--mode mcp 走 WebSearch MCP 服务（返回 pages）；--count 与 --list-tools 仅限 MCP 模式。模型按 --model、default_text_model、qwen3.8-max 依次解析。",
+        "默认 --mode model：发送单次非流式 Chat Completions 请求（enable_search: true），模型回答以单个 content[].text 块返回（无 pages 列表）。--mode mcp 走 WebSearch MCP 服务（返回 pages）；--count 与 --list-tools 仅限 MCP 模式。模型按 --model、default_text_model、qwen4-max 依次解析。",
     },
   ],
   validate: (flags) => {

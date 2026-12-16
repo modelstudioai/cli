@@ -60,7 +60,12 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-g
 HappyWan endpoint by channel:
 
 - **Ordinary API Key**: use a workspace Maas `--base-url` in the key's region (or unset base URL + Beijing `BAILIAN_WORKSPACE_ID`). The CLI rejects old shared DashScope hosts before upload/submit. To keep the old host, pass `--model wan3.0-video`.
-- **Token Plan**: keep the Token Plan base URL. Omitting `--model`: if Token Plan Profile video defaults are set (usual login preset), stay on happyhorse (`*-t2v` / `*-i2v` / `*-r2v`); if only the Token Plan endpoint is configured and those defaults are unset, the CLI falls back to `wan3.0-video`. Pass `--model happywan` for standard HappyWan on that same endpoint. Do **not** switch Token Plan users onto a workspace `--base-url` just to call standard HappyWan. HappyWan Prime still needs a workspace endpoint.
+- **Token Plan**: keep the Token Plan base URL. Omitting `--model`:
+  - **New login preset**: Token Plan login materializes `default_*_video_model=happywan` for t2v / i2v / r2v — that is the usual HappyWan path.
+  - **Existing Profile**: `bl skill` / CLI upgrades do not rewrite already-saved defaults; whatever is in the Profile (`happywan`, `happyhorse-1.1-*`, custom IDs, …) stays in effect.
+  - **Endpoint only**: Token Plan base URL with those video defaults unset falls back to `wan3.0-video`.
+  - **Legacy-only flags** (`--seed`, `--file`, `--negative-prompt`, `--prompt-extend`) without an explicit `--model`: fall back to `wan3.0-video` when the Profile default is unset, HappyWan, or `auto`; other configured Profile models keep priority. Explicit `--model happyhorse-1.1-*` remains available.
+  - Do **not** switch Token Plan users onto a workspace `--base-url` just to call standard HappyWan. HappyWan Prime still needs a workspace endpoint.
 - **Async follow-up**: for HappyWan or Prime `--async`, pass returned `base_url` / `config` as `--base-url` / `--config` to `bl video task get` or `bl video download`, with the same API key overrides as submission.
 
 See the [HappyWan video API reference](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference) for regional endpoints.

@@ -1675,7 +1675,7 @@
         "url": "https://fixture.invalid/compatible-mode/v1/chat/completions",
         "method": "POST",
         "body": {
-          "model": "qwen3.8-max",
+          "model": "qwen4-max",
           "messages": [
             {
               "role": "user",
@@ -1704,7 +1704,7 @@
         "url": "https://fixture.invalid/compatible-mode/v1/chat/completions",
         "method": "POST",
         "body": {
-          "model": "qwen3.8-max",
+          "model": "qwen4-max",
           "messages": [
             {
               "role": "user",
@@ -1724,7 +1724,7 @@
         "url": "https://fixture.invalid/compatible-mode/v1/chat/completions",
         "method": "POST",
         "body": {
-          "model": "qwen3.8-max",
+          "model": "qwen4-max",
           "messages": [
             {
               "role": "user",
@@ -1753,7 +1753,7 @@
         "url": "https://fixture.invalid/compatible-mode/v1/chat/completions",
         "method": "POST",
         "body": {
-          "model": "qwen3.8-max",
+          "model": "qwen4-max",
           "messages": [
             {
               "role": "user",

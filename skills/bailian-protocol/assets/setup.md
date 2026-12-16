@@ -185,11 +185,11 @@ a successful Token Plan API Key login. It does not replace them at runtime; run 
 command again to persist a newer preset:
 
 - Base URL: the matching domestic or international Token Plan site
-- Text model: `qwen3.8-max`
+- Text model: `qwen4-max`
 - Image model: `wan2.7-image`
-- Text-to-video model (`default_video_model`): `happyhorse-1.1-t2v`
-- Image-to-video model (`default_image_to_video_model`): `happyhorse-1.1-i2v`
-- Reference-to-video model (`default_reference_to_video_model`): `happyhorse-1.1-r2v`
+- Text-to-video model (`default_video_model`): `happywan`
+- Image-to-video model (`default_image_to_video_model`): `happywan`
+- Reference-to-video model (`default_reference_to_video_model`): `happywan`
 - Speech synthesis model (`default_speech_model`): `qwen-audio-3.0-tts-plus` (Token Plan does not support `qwen-audio-3.1-tts-flash` / `qwen-audio-3.1-tts-plus`)
 - Speech recognition model (`default_speech_recognition_model`): `qwen-audio-3.0-asr-flash`
 - API Key capabilities: `text.chat`, `vision.describe`, `image.generate`, `image.edit`, `speech.recognize`, `speech.synthesize`, `video.generate`, `video.ref`, `video.task.get`, `video.download`
@@ -284,7 +284,7 @@ bl config show
 bl config list
 bl config use --name <existing-profile>
 bl config use --name default
-bl config set --key default-text-model --value qwen3.8-max
+bl config set --key default-text-model --value qwen4-max
 bl config set --key output_dir --value ~/bailian-output
 ```
 

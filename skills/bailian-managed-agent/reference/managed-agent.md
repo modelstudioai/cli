@@ -152,27 +152,27 @@ Index: [index.md](index.md)
 #### Examples
 
 ```bash
-bl managed-agent agent create --name assistant --model qwen3.8-max --instructions "You are helpful."
+bl managed-agent agent create --name assistant --model qwen4-max --instructions "You are helpful."
 ```
 
 ```bash
-bl managed-agent agent create --name assistant --model qwen3.8-max --instructions ./prompts/assistant.md --skill skill_abc --yes
+bl managed-agent agent create --name assistant --model qwen4-max --instructions ./prompts/assistant.md --skill skill_abc --yes
 ```
 
 ```bash
-bl managed-agent agent create --name slides --model qwen3.8-max --instructions ./prompts/slides.md --skill skill_pptx --type official --yes
+bl managed-agent agent create --name slides --model qwen4-max --instructions ./prompts/slides.md --skill skill_pptx --type official --yes
 ```
 
 ```bash
-bl managed-agent agent create --name reviewer --model qwen3.8-max --instructions ./prompts/reviewer.md --skill-dir ./skills/code-review --yes
+bl managed-agent agent create --name reviewer --model qwen4-max --instructions ./prompts/reviewer.md --skill-dir ./skills/code-review --yes
 ```
 
 ```bash
-bl managed-agent agent create --name researcher --model qwen3.8-max --instructions ./prompts/researcher.md --environment dev --vault secrets --mcp market-cmgjmcp00074952 --yes
+bl managed-agent agent create --name researcher --model qwen4-max --instructions ./prompts/researcher.md --environment dev --vault secrets --mcp market-cmgjmcp00074952 --yes
 ```
 
 ```bash
-bl managed-agent agent create --name support --model qwen3.8-max --instructions ./prompts/support.md --knowledge-application-id aid-example --dry-run
+bl managed-agent agent create --name support --model qwen4-max --instructions ./prompts/support.md --knowledge-application-id aid-example --dry-run
 ```
 
 ### `bl managed-agent agent get`
