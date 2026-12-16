@@ -204,15 +204,10 @@ void test("workflow gates npm on acknowledged one-shot OSS and keeps provider id
   const { parse } = await import("yaml");
   const { readFileSync } = await import("node:fs");
   const w = parse(
-    readFileSync(
-      new URL("../../../.github/workflows/prepare-release.yml", import.meta.url),
-      "utf8",
-    ),
+    readFileSync(new URL("../../../.github/workflows/publish.yml", import.meta.url), "utf8"),
   );
-  const options = w.on.workflow_dispatch.inputs.destination.options;
-  assert.equal(options[0], "select-repair");
-  for (const option of ["all", "oss", "repair-oss-413", "finish-npm-413"])
-    assert.ok(!options.includes(option));
+  assert.deepEqual(Object.keys(w.on.workflow_dispatch.inputs), ["mode", "channel", "repair"]);
+  assert.equal(w.on.workflow_dispatch.inputs.repair.required, false);
   const jobs = w.jobs;
   const sequence = [
     "claim",
@@ -248,7 +243,7 @@ void test("workflow gates npm on acknowledged one-shot OSS and keeps provider id
   assert.equal(jobs.complete.steps.at(-1).name, "Confirm automatic delivery");
   assert.deepEqual(
     Object.keys(jobs).filter((k) => jobs[k].permissions?.["id-token"] === "write"),
-    ["oss-once", "npm", "npm-write", "cdn"],
+    ["publish-channel", "oss-once", "npm", "npm-write", "cdn"],
   );
   for (const job of ["oss-once", "npm", "npm-write", "cdn"])
     assert.equal(jobs[job].permissions.contents, "read");
@@ -270,13 +265,16 @@ test("workflow shell entry gates reject stale refs, missing FC, mode confusion a
       readFileSync(new URL("../../../.github/workflows/" + name + ".yml", import.meta.url), "utf8"),
     ).jobs;
   const start = jobs("publish")["validate-entry"].steps[0].run;
-  const delivery = jobs("prepare-release");
+  const delivery = jobs("publish");
   const admission = delivery.admission.steps[0].run;
   const main = {
     GITHUB_REPOSITORY: "modelstudioai/cli",
     GITHUB_REF: "refs/heads/main",
     GITHUB_RUN_ATTEMPT: "1",
     RELEASE_ENTRY: "prepared",
+    GITHUB_OUTPUT: "/dev/null",
+    CHANNEL: "",
+    REPAIR: "",
     AGENT_RELEASE_LIVE_ENABLED: "true",
     FC: "https://fc.invalid",
   };
@@ -292,7 +290,7 @@ test("workflow shell entry gates reject stale refs, missing FC, mode confusion a
     SENDER: "github-actions[bot]",
     GITHUB_EVENT_NAME: "repository_dispatch",
     RECEIPT_PR: "100",
-    RELEASE_DESTINATION: "all",
+    ACTION: "agent-release-live",
     ITEM: "all",
   };
   for (const [script, env] of [
@@ -319,11 +317,62 @@ test("workflow shell entry gates reject stale refs, missing FC, mode confusion a
   const repair = {
     ...event,
     GITHUB_EVENT_NAME: "workflow_dispatch",
-    RELEASE_DESTINATION: "npm",
+    MODE: "stable",
+    REPAIR: "100:npm:bailian-cli",
     FC: "",
   };
   assert.ok(run(admission, repair));
-  assert.ok(!run(admission, { ...repair, RELEASE_DESTINATION: "finish-npm" }));
+  const dir = mkdtempSync(join(tmpdir(), "release-request-"));
+  try {
+    for (const { request, destination, item, evidence } of [
+      { request: event, destination: "all", item: "all", evidence: "" },
+      { request: repair, destination: "npm", item: "bailian-cli", evidence: "" },
+      {
+        request: { ...repair, REPAIR: "100:reconcile-oss:101" },
+        destination: "reconcile-oss",
+        item: "all",
+        evidence: "101",
+      },
+    ]) {
+      const output = join(dir, destination);
+      assert.ok(run(admission, { ...request, GITHUB_OUTPUT: output }));
+      assert.deepEqual(readFileSync(output, "utf8").trimEnd().split("\n"), [
+        "pr=100",
+        "destination=" + destination,
+        "item=" + item,
+        "evidence=" + evidence,
+      ]);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.ok(!run(admission, { ...repair, REPAIR: "100:finish-npm" }));
+  for (const REPAIR of [
+    "100:github:SHA256SUMS",
+    "100:npm",
+    "100:resume-before-oss",
+    "100:finish-npm",
+    "100:promote",
+    "100:confirm-cdn",
+    "100:reconcile-oss:101",
+  ])
+    assert.ok(run(admission, { ...repair, REPAIR, FC: main.FC }), REPAIR);
+  for (const REPAIR of [
+    "",
+    "100:all",
+    "100:oss",
+    "100:reconcile-oss",
+    "100:promote:npm",
+    "100:npm:bad/path",
+    "100:npm\nITEM=all",
+    "0:npm",
+    "100:finish-npm-413",
+    "100:repair-oss-413",
+  ])
+    assert.ok(!run(admission, { ...repair, REPAIR, FC: main.FC }), REPAIR);
+  assert.ok(!run(admission, { ...repair, MODE: "channel" }));
+  assert.ok(!run(admission, { ...repair, CHANNEL: "beta" }));
+  assert.ok(!run(admission, { ...event, ACTION: "agent-release-test-receipt" }));
   for (const env of [event, repair])
     for (const BUILD of ["success", "failure", "skipped", "cancelled"])
       assert.equal(
@@ -335,10 +384,7 @@ test("only ledger mutation jobs get the release App, never registry or OSS write
   const { parse } = await import("yaml");
   const { readFileSync } = await import("node:fs");
   const w = parse(
-    readFileSync(
-      new URL("../../../.github/workflows/prepare-release.yml", import.meta.url),
-      "utf8",
-    ),
+    readFileSync(new URL("../../../.github/workflows/publish.yml", import.meta.url), "utf8"),
   );
   const writers = [
     "claim",
@@ -354,7 +400,9 @@ test("only ledger mutation jobs get the release App, never registry or OSS write
     const steps = job.steps.filter((step) => step.id === "ledger");
     assert.equal(steps.length, Number(writers.includes(name)), name);
     if (!writers.includes(name)) {
-      assert.doesNotMatch(JSON.stringify(job), /RELEASE_APP_PRIVATE_KEY|LEDGER_TOKEN/);
+      assert.doesNotMatch(JSON.stringify(job), /LEDGER_TOKEN/);
+      if (!["gate", "open", "request-review"].includes(name))
+        assert.doesNotMatch(JSON.stringify(job), /RELEASE_APP_PRIVATE_KEY/);
       continue;
     }
     assert.equal(job.environment, "release-automation");

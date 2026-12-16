@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, readFileSync, openSync, closeSync, createReadStrea
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { requireDeliveryWorkflow } from "../release-automation.mjs";
 import { currentAgentReceipt, recordedAgentReceipt } from "./agent-authorization.mjs";
 import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mjs";
 import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconciliation.mjs";
@@ -127,7 +128,7 @@ const run = api("actions/runs/" + runId + "/attempts/" + attempt);
 assert.equal(run.repository.full_name, repo);
 assert.equal(run.head_branch, "main");
 assert.equal(run.event, "repository_dispatch");
-assert.equal(run.path, ".github/workflows/prepare-release.yml");
+requireDeliveryWorkflow(run, recovery);
 assert.equal(run.head_sha, source);
 assert.equal(run.run_attempt, attempt);
 const art = api("actions/artifacts/" + artifactId);
@@ -283,7 +284,7 @@ try {
         assert.equal(stopped.repository.full_name, repo);
         assert.equal(stopped.id, Number(runId));
         assert.equal(stopped.run_attempt, Number(attempt));
-        assert.equal(stopped.path, ".github/workflows/prepare-release.yml");
+        requireDeliveryWorkflow(stopped, true);
         assert.equal(
           stopped.event,
           execution === receipt.runId + "/" + receipt.attempt

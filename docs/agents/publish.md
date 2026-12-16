@@ -9,9 +9,9 @@
 
 发版**必须**通过 CI 完成，不要本地手动 `pnpm publish`。
 
-入口：GitHub Actions → **Publish** workflow（`.github/workflows/publish.yml`）→ Run workflow。只选择 `mode` 和 channel 模式下的 `channel`；统一发布 bailian-cli、knowledge-studio-cli 及两个 dsh 插件，没有 package 选择或单独补发入口。
+入口：GitHub Actions → **Publish** workflow（`.github/workflows/publish.yml`）→ Run workflow。发新版时只选择 `mode` 和 channel 模式下的 `channel`，务必留空 `repair`。统一发布 bailian-cli、knowledge-studio-cli 及两个 dsh 插件。
 
-从 main 发布正式版时选择 `stable`，将 channel 留空。审批 Bot 的 Release PR 会触发正式交付。发布 beta 时选择来源分支、`channel` 和 npm 标签，例如 `beta`。旧分支应先同步包含新版 Publish 的 main，避免运行历史工作流。
+从 main 发布正式版时选择 `stable`，将 channel 留空。审批 Bot 的 Release PR 会触发正式交付。发布 beta 时选择来源分支、`channel` 和 npm 标签，例如 `mcp`（`beta` 为保留标签）。旧分支应先同步包含新版 Publish 的 main，避免运行历史工作流。
 
 ```mermaid
 flowchart TD
@@ -103,13 +103,13 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 
 1. 在 Actions → **Publish** 选择 main 和 `stable`。Agent 在隔离作业生成版本和中英文日志，独立 GitHub App 校验并创建 Release PR。已有相同基线的有效候选会复用。没有新差异时不会创建空 PR。
 2. 核对 PR 的版本和变更范围后点击 Approve。授权审核与 CI 必须落在同一个最新 head。基线过期会关闭旧 PR 并重新生成，新 PR 需重新审批。
-3. Gate 自动合并并将实际合并 SHA 交给 **Stable delivery and recovery**。核对交付运行中的 **Confirm automatic delivery** 成功后再确认完成。仅 Release PR 合并或 GitHub Release 公开都不足以证明全量成功。
+3. Gate 自动合并并将实际合并 SHA 交给另一次 **Publish** 运行（`Agent release live PR #…`）。核对交付运行中的 **Confirm automatic delivery** 成功后再确认完成。仅 Release PR 合并或 GitHub Release 公开都不足以证明全量成功。
 
-`Release Review Signal` 只转发审核事件，无写入权限。后台工作流保留 npm 信任的文件名 `prepare-release.yml`，手动触发仅用于修复已登记的交付。`publish-stable.mjs` 仅支持本地 `--dry-run`。
+CI 收到审批时只运行无权限的通知任务，不重跑测试。Publish 收到 CI 完成通知后重新核对同一提交的测试和审批。`publish-stable.mjs` 仅支持本地 `--dry-run`。
 
 ## 重跑与不可变发布（immutable releases）
 
-- Stable 失败后保留原始运行和产物。在当前 main 上按[恢复手册](../../tools/release/migration/OPERATIONS.md)补缺，不要重新运行构建、切换到 Channel 或覆盖已发布资产。
+- Stable 失败后保留原始运行和产物。在 **Publish** 选当前 main、`stable`，留空 `channel`，仅这时填写 `repair`，按[恢复手册](../../tools/release/migration/OPERATIONS.md)补缺，不要重新运行构建、切换到 Channel 或覆盖已发布资产。
 - Channel 沿用原流程。同版本已公开且资产齐全时按 SHA256SUMS 和 GitHub 摘要校验并复用。已公开但资产缺失时停止，草稿才能重建。新运行的 UTC 时间可能产生不同的 beta 版本。
 - `latest` 或 CDN 状态不确定时先核对所有目标，不凭返回码重试写入。
 
@@ -157,7 +157,7 @@ node tools/release/publish-channel.mjs --channel test --dry-run
 - **Bun**：`oven-sh/setup-bun`，版本钉死在 workflow 中。目标以 `tools/release/lib/binary-build.mjs` 的 `BINARY_TARGETS` 为准，含 glibc 的 `bun-linux-arm64`（x64 runner 交叉编译）
 - **darwin 签名**：编完后 `binary-codesign.mjs` 对 darwin Mach-O 做 ad-hoc 重签，并按 Apple 的方式重算每一页 SHA-256（末页不补零）。对不上就中止发布。macOS runner 额外跑 `codesign --verify --strict`。Linux runner 用 `rcodesign 0.29.0 sign`；不要用 `rcodesign verify`（会拒绝 Apple 已通过的 ad-hoc 签名）。漏签时 Apple Silicon 会在启动时 SIGKILL
 - **Actions 版本**：checkout/setup-node/pnpm-action 均为 v6（Node 24 兼容）
-- **npm 配置**：七个发布包(`bailian-cli-core` / `bailian-cli-runtime` / `bailian-cli-commands` / `bailian-cli` / `knowledge-studio-cli` / `bailian-kb-dsh` / `bailian-memo-dsh`)的 Channel 信任 `publish.yml`，Stable 信任 `prepare-release.yml` 的 `release-npm-publish` 环境，需支持 publish 和 dist-tag。
+- **npm 配置**：七个发布包(`bailian-cli-core` / `bailian-cli-runtime` / `bailian-cli-commands` / `bailian-cli` / `knowledge-studio-cli` / `bailian-kb-dsh` / `bailian-memo-dsh`)的 Channel 保留现有 `publish.yml` 授权。切换前逐包核实 Stable 的 `publish.yml` 在 `release-npm-publish` 环境可执行 publish 和 dist-tag，并检查 FC 的 OIDC 策略。不要为迁移放宽 Channel 授权。历史 `prepare-release.yml` 仍可作为原交付记录。
 
 ## `check.mjs` 不覆盖的（手动确认）
 
