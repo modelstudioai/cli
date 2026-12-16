@@ -25,6 +25,8 @@ test.each(["text", "json"] as const)(
         JSON.stringify({
           lastChecked: Date.now(),
           latestVersion,
+          installMethod: "brew",
+          installTrusted: true,
         }),
       );
       for (const quiet of [false, true]) {

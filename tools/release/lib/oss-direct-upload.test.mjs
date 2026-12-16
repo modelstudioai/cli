@@ -38,13 +38,13 @@ describe("OSS upload via FC", () => {
             uploads: [
               {
                 key: "release/test/asset.bin",
-                putUrl: "https://oss.example/asset.bin",
+                putUrl: "http://oss.example/asset.bin?signature=a%2Fb%2Bc&x=http://original",
                 contentType: "application/octet-stream",
               },
             ],
           });
         }
-        if (url === "https://oss.example/asset.bin") {
+        if (url === "https://oss.example/asset.bin?signature=a%2Fb%2Bc&x=http://original") {
           return new Response(null, { status: 200 });
         }
         if (url === "https://fc.example/release-finalize") {
@@ -101,7 +101,7 @@ describe("OSS upload via FC", () => {
             success: true,
             uploads: payload.files.map((file) => ({
               key: `release/test/${file.name}`,
-              putUrl: `https://oss.example/${file.name}?round=${prepareCalls.length}`,
+              putUrl: `http://oss.example/${file.name}?round=${prepareCalls.length}`,
               contentType: "application/octet-stream",
             })),
           });
