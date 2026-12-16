@@ -41,7 +41,6 @@ import {
 } from "../shared/aigc-mcp.ts";
 
 import {
-  configuredVideoModel,
   HAPPYWAN_ENDPOINT_NOTE,
   happyWanClient,
   happyWanDurationError,
@@ -205,15 +204,15 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        'Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.',
+        "Explicit --model auto routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags (such as --seed / --file / --negative-prompt / --prompt-extend) fail fast with a usage error and do not fall back to REST.",
       "zh-CN":
-        '模型 "auto"（通过 --model auto 或将配置默认模型设为 "auto"）改走百炼官方 MCP，参数面更小；MCP 不支持的参数会直接报用法错误，而不回退 REST。',
+        "显式 --model auto 改走百炼官方 MCP，参数面更小；MCP 不支持的参数（如 --seed / --file / --negative-prompt / --prompt-extend）直接报用法错误，不回退 REST。",
     },
     {
       "en-US":
-        "Without an explicit --model, --file, --negative-prompt, --prompt-extend and --seed keep wan3.0-video (including when a Profile default is HappyWan).",
+        "Without an explicit --model, --file, --negative-prompt, --prompt-extend and --seed select wan3.0-video when the Profile default is unset, HappyWan, or auto; other Profile defaults keep their configured model. A Profile default of auto therefore falls back to wan3.0-video for those legacy flags instead of entering MCP.",
       "zh-CN":
-        "未显式指定 --model 时，--file、--negative-prompt、--prompt-extend 和 --seed 沿用 wan3.0-video（即使 Profile 默认已是 HappyWan）。",
+        "未显式指定 --model 时，若 Profile 未配置、为 HappyWan 或 auto，则 --file、--negative-prompt、--prompt-extend 和 --seed 选用 wan3.0-video；其他已配置的 Profile 默认模型保持不变。因此 Profile 默认为 auto 时，这些旧参会回退到 wan3.0-video，而不会进入 MCP。",
     },
     {
       "en-US":
@@ -240,10 +239,17 @@ export default defineCommand({
     const prompt = flags.prompt;
 
     const profileDefault = videoProfileDefault(flags, settings);
-    const resolvedModel = configuredVideoModel(flags, settings);
+    const model = resolveVideoModel(
+      flags.model,
+      profileDefault,
+      flags,
+      ctx.client.usesTokenPlanEndpoint(),
+      ctx.localize,
+    );
 
     // auto model → official AIGC MCP (VideoGenerate); specific models keep the REST path.
-    if (isAutoModel(resolvedModel)) {
+    // resolveVideoModel runs first so Profile `auto` + legacy flags fall back to wan3.0-video.
+    if (isAutoModel(model)) {
       assertAutoMcpAvailable(ctx.client, ctx.localize);
       const imageInput = flags.image;
       assertMcpCompatible(
@@ -313,13 +319,6 @@ export default defineCommand({
       return;
     }
 
-    const model = resolveVideoModel(
-      flags.model,
-      profileDefault,
-      flags,
-      ctx.client.usesTokenPlanEndpoint(),
-      ctx.localize,
-    );
     const happyWan = isHappyWanVideoModel(model);
     if (happyWan) {
       const durationError = happyWanDurationError(flags.duration);
