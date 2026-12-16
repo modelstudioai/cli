@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   AGENT_ENV_KEYS,
+  DEFAULT_NPM_REGISTRY,
   SKIP_HOST_AGENTS_ENV,
   buildSources,
   cachedOAuthConsoleToken,
@@ -44,6 +45,37 @@ const CRITICAL_ENVS = new Set([
   "XDG_CONFIG_HOME",
   SKIP_HOST_AGENTS_ENV,
 ]);
+
+/** Host npm registry env that must not leak into isolated CLI / unit runs. */
+export const NPM_REGISTRY_ENV_KEYS = [
+  "npm_config_registry",
+  "NPM_CONFIG_REGISTRY",
+  "npm_config_userconfig",
+  "NPM_CONFIG_USERCONFIG",
+  "npm_config_globalconfig",
+  "NPM_CONFIG_GLOBALCONFIG",
+  "npm_config_prefix",
+  "NPM_CONFIG_PREFIX",
+] as const;
+
+function pinIsolatedNpmRegistryEnv(
+  env: NodeJS.ProcessEnv,
+  home: string,
+  overrides: NodeJS.ProcessEnv = {},
+): void {
+  for (const key of NPM_REGISTRY_ENV_KEYS) {
+    if (!(key in overrides)) delete env[key];
+  }
+  if (!("npm_config_registry" in overrides) && !("NPM_CONFIG_REGISTRY" in overrides)) {
+    env.npm_config_registry = DEFAULT_NPM_REGISTRY;
+  }
+  if (!("npm_config_userconfig" in overrides) && !("NPM_CONFIG_USERCONFIG" in overrides)) {
+    env.npm_config_userconfig = join(home, ".npmrc");
+  }
+  if (!("npm_config_globalconfig" in overrides) && !("NPM_CONFIG_GLOBALCONFIG" in overrides)) {
+    env.npm_config_globalconfig = join(home, "global.npmrc");
+  }
+}
 
 /** Create this run's isolation parent (globalSetup once). Teardown must delete the returned path. */
 export function createIsolationSessionRoot(): string {
@@ -217,6 +249,9 @@ export function enterIsolatedHome(options: WithIsolatedHomeOptions = {}): Isolat
   for (const key of AGENT_ENV_KEYS) {
     saved[key] = process.env[key];
   }
+  for (const key of NPM_REGISTRY_ENV_KEYS) {
+    saved[key] = process.env[key];
+  }
 
   const root = mkIsolationTemp("home-");
   mkdirSync(join(root, "home"), { recursive: true });
@@ -233,6 +268,7 @@ export function enterIsolatedHome(options: WithIsolatedHomeOptions = {}): Isolat
   for (const key of AGENT_ENV_KEYS) {
     delete process.env[key];
   }
+  pinIsolatedNpmRegistryEnv(process.env, home);
 
   return {
     home,
@@ -351,6 +387,7 @@ export function buildIsolatedCliEnv(options: BuildIsolatedCliEnvOptions = {}): I
     env[SKIP_HOST_AGENTS_ENV] = "1";
   }
 
+  pinIsolatedNpmRegistryEnv(env, home, overrides);
   assignEnvOverrides(env, overrides);
   return {
     env,
