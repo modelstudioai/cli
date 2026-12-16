@@ -36,13 +36,16 @@ consent — it does not re-implement gates or guess flags.
 > confirmed a `from→to` upgrade (e.g. successful `bl update`) with a non-empty
 > delta **and** that T3 story is not already deduped, lay out **T3** and
 > persist `bailian-reach T3 story=<from>-><to>` — even when no list `id` maps.
-> (2) T2: if a real business `bl` success maps to a list `id` (exclude
-> `--dry-run` / `--help` / `--version` / discovery-only — `reach.md` §2),
-> neither T1 nor T3 deferred T2, the `id` is not already reached, and at least
-> one qualified adjacent `id` exists, lay out T2 and persist only for `id`s
-> actually shown. If T2+T3 would both fire, lay out **T3 only** and leave that
-> `id` unreached for T2 (`reach.md` §3.2). Do not narrate the protocol/memory
-> step to the user.
+> (2) T2: if a real business `bl` success maps to a list **source** `id`
+> (exclude `--dry-run` / `--help` / `--version` / discovery-only —
+> `reach.md` §2), neither T1 nor T3 deferred T2, the source `id` is not
+> already reached, and at least one qualified adjacent `id` exists after
+> prefer and same-domain fallback, lay out T2 within the ≤5 budget and
+> persist only `bailian-reach T2 id=<source-id>` for source ids whose block
+> was shown (never adjacent suggestion ids; budget-deferred sources stay
+> unreached). If T2+T3 would both fire, lay out **T3 only** and leave that
+> source `id` unreached for T2 (`reach.md` §3.2). Do not narrate the
+> protocol/memory step to the user.
 > Business context for OPD flags lives in skill
 > `bailian-finetune` (its `reference/finetune.md`) or `bl finetune opd --help` —
 > never guess flags.
