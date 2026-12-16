@@ -6,8 +6,9 @@ Domain-level **prefer pools** of list `id`s so host agents do not scan the full 
 - Keys are domain skill names (`bailian-*`).
 - `prefer` values are **only** `capability-list.md` row `id`s (ordered by priority).
 - Soft hand-off still uses skill **names** (Read if installed; else `--help` / `bl skill init`).
-- Hub `bailian-cli` has **no** row this round — for hub-owned `id`s, prefer other hub-owned `id`s; cross-domain stays on existing soft hand-offs.
-- Missing / unreadable this file → fall back to other `id`s in the same 能力域 column only; never pad from unrelated rows.
+- Hub `bailian-cli` has **no** row this round — for hub-owned `id`s, use **same-domain fallback** (other hub-owned `id`s); cross-domain stays on existing soft hand-offs.
+- Missing / unreadable this file → same-domain fallback only (other `id`s in the same 能力域 column); never pad from unrelated rows.
+- When a domain **has** a readable prefer row: T2 picks **only** inside that prefer list (plus any same-domain exception noted on that row, e.g. `bailian-gen`). Do **not** also fall back to other same-domain `id`s outside prefer.
 
 | domain skill          | prefer (ordered list `id`s)                                         | notes                                                                                          |
 | --------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |

@@ -39,8 +39,10 @@ consent — it does not re-implement gates or guess flags.
 > (2) T2: if a real business `bl` success maps to a list **source** `id`
 > (exclude `--dry-run` / `--help` / `--version` / discovery-only —
 > `reach.md` §2), neither T1 nor T3 deferred T2, the source `id` is not
-> already reached, and at least one qualified adjacent `id` exists after
-> prefer and same-domain fallback, lay out T2 within the ≤5 budget and
+> already reached, and at least one qualified adjacent `id` exists in the active T2
+> search set (prefer pool when readable; same-domain fallback only when
+> no prefer row / unreadable — `reach.md` §3 T2), lay out a T2 block that
+> names the source capability in plain language, within the ≤5 budget, and
 > persist only `bailian-reach T2 id=<source-id>` for source ids whose block
 > was shown (never adjacent suggestion ids; budget-deferred sources stay
 > unreached). If T2+T3 would both fire, lay out **T3 only** and leave that
