@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.24.0] - 2026-12-16
+
+### Model defaults
+
+- [Changed] **Default text model (Breaking change)**: With no model specified, `bl text chat`, `bl search web`, `bl dataset generate`, pipeline text steps and the `bl managed-agent init` template now use `qwen4-max` (was `qwen3.8-max`). Specify `qwen3.8-max` explicitly to keep the old model.
+- [Changed] **Token Plan login preset (Breaking change)**: Re-logging in with a Token Plan key rewrites the preset to `qwen4-max` and `happywan` video defaults (was the `happyhorse-1.1` series). Saved Profiles stay unchanged until re-login; set models explicitly after login to keep the old ones.
+
+### Video generation
+
+- [Fixed] **Legacy-flag model selection**: Without an explicit `--model`, `--file`, `--negative-prompt`, `--prompt-extend` and `--seed` no longer fail when the Profile default is HappyWan or auto; they select `wan3.0-video`. Other Profile defaults keep priority.
+- [Fixed] **Blank Profile defaults**: A whitespace-only video default model is treated as unset and falls back to normal selection instead of being submitted as a model ID.
+
+### CLI updates
+
+- [Changed] **Update source follows npm config**: Version checks and manual recovery commands now use your npm registry (`npm_config_registry`, user/global npmrc; official when unset). Binary discovery stays on CDN with an official-npm fallback.
+- [Changed] **Yank confirmation**: Only the official npm version table confirms a yank; mirror sync lag no longer triggers downgrades. Install targets must be published on both the mirror and official npm.
+- [Changed] **Updates when official npm is unreachable**: A mirror-only new version triggers a notice instead of auto-install; notice details carry `official_confirm_required: true`. `bl update` installs nothing unconfirmed (`status: unchanged`).
+
+### CLI runtime
+
+- [Fixed] **Windows exit crash**: On affected Windows Node builds (23–26; fixed in 24.20 / 26.7), exiting right after a network request could crash with a libuv assertion. The CLI now settles network handles before exiting.
+
 ## [2.23.0] - 2026-12-15
 
 ### CLI updates
