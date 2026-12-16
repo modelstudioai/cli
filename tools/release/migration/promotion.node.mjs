@@ -1,26 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { advance, compareVersion } from "./promotion.mjs";
-test("stable and channel refuse rollback, including two hashes from one UTC minute", () => {
+import { createHash } from "node:crypto";
+import { advance, compareVersion, promoteNpm } from "./promotion.mjs";
+import { ALL_PACKAGES, tarballFileName } from "../lib/packages.mjs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+void test("stable and channel refuse rollback, including two hashes from one UTC minute", () => {
   compareVersion("stable", "1.9.9", "1.10.0");
   assert.throws(() => compareVersion("stable", "2.0.0", "1.10.0"));
   assert.throws(() =>
     compareVersion("channel", "0.0.0-beta-abababa-202612101330", "0.0.0-beta-acacaca-202612101330"),
   );
 });
-test("lost acknowledgement is recovered without issuing the pointer command twice", async () => {
+
+void test("lost acknowledgement fails the current attempt; a later repair skips an existing tag", async () => {
   let value = "old",
     issued = false,
-    confirmed = 0,
     calls = 0;
   const service = {
     reserve: async (id, key, expected, predecessor) => {
       const issue = !issued;
       issued = true;
       return { key, expected, predecessor, issue, id: "grant" };
-    },
-    confirm: async () => {
-      confirmed++;
     },
   };
   const run = () =>
@@ -36,21 +39,15 @@ test("lost acknowledgement is recovered without issuing the pointer command twic
         throw Error("lost");
       },
     );
-  await run();
+  await assert.rejects(run(), /lost/);
   await run();
   assert.equal(calls, 1);
-  assert.equal(confirmed, 2);
   value = "unexpected";
   await assert.rejects(run(), /Pending/);
   assert.equal(calls, 1);
 });
-import { createHash } from "node:crypto";
-import { promoteNpm } from "./promotion.mjs";
-import { ALL_PACKAGES, tarballFileName } from "../lib/packages.mjs";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-test("seven-package promotion resumes from the third package without reissuing completed writes", async (t) => {
+
+void test("seven-package promotion resumes from the third package without reissuing completed writes", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "release-tag-")),
     original = fetch,
     old = process.env.PATH;
@@ -76,10 +73,14 @@ test("seven-package promotion resumes from the third package without reissuing c
   mkdirSync(bin);
   writeFileSync(
     join(bin, "npm"),
-    '#!/bin/sh\nexec node "' + join(root, "npm-cli.cjs") + '" "$@"\n',
+    "#!/bin/sh\nexec " +
+      JSON.stringify(process.execPath) +
+      ' "' +
+      join(root, "npm-cli.cjs") +
+      '" "$@"\n',
     { mode: 0o755 },
   );
-  process.env.PATH = bin + ":" + old;
+  process.env.PATH = bin;
   const plan = { files: {}, version: "2.0.0", mode: "stable", distTag: "latest" };
   const integrities = {};
   for (const { name } of ALL_PACKAGES) {
@@ -112,7 +113,6 @@ test("seven-package promotion resumes from the third package without reissuing c
       issued.add(key);
       return { key, expected, predecessor, issue, id: key };
     },
-    confirm: async () => {},
   };
   const promote = () => promoteNpm(service, {}, plan, root, { stagedInRun });
   await assert.rejects(promote(), /third/);

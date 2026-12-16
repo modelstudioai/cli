@@ -1,11 +1,11 @@
-import { npmArchive, readBack } from "./npm-delivery.mjs";
+import { npmArchive } from "./npm-delivery.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { ALL_PACKAGES } from "../lib/packages.mjs";
 import { readRegistryTags } from "../lib/npm.mjs";
 
-// Every native non-CAS command needs a single-use grant. An ambiguous command
-// can be confirmed by observation, but cannot be issued again under that grant.
+// Check ownership and the predecessor before writing. Public registry data
+// can lag a successful command. Always use npm's exit status for the result.
 export async function advance(service, identity, key, expected, observe, apply) {
   const before = await observe();
   const grant = await service.reserve(identity, key, expected, before);
@@ -14,16 +14,8 @@ export async function advance(service, identity, key, expected, observe, apply) 
   if (before !== expected) {
     assert.equal(grant.issue, true, "Pending promotion requires authoritative reconciliation");
     assert.deepEqual(grant.predecessor, before);
-    let cause;
-    try {
-      await apply(grant);
-    } catch (error) {
-      cause = error;
-    }
-    if ((await readBack(observe, before)) !== expected)
-      throw cause ?? Error("Promotion not confirmed: " + key);
+    await apply(grant);
   }
-  await service.confirm(identity, key, expected, grant.id);
 }
 
 export function compareVersion(mode, current, desired) {
