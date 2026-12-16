@@ -331,6 +331,48 @@ test("Token Plan accepts explicit standard HappyWan", async () => {
   });
 });
 
+test("Token Plan HappyWan Profile default with --seed keeps wan3.0-video without --model", async () => {
+  const configDir = makeE2eOutputDir("video-t2v-token-plan-happywan-seed");
+  writeFileSync(
+    join(configDir, "config.json"),
+    JSON.stringify({
+      "token-plan": {
+        api_key: "sk-sp-e2e-placeholder",
+        base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+        default_video_model: "happywan",
+        default_image_to_video_model: "happywan",
+        default_reference_to_video_model: "happywan",
+      },
+    }),
+  );
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "generate",
+      "--config",
+      "token-plan",
+      "--prompt",
+      "Synthetic fixture",
+      "--seed",
+      "42",
+      "--dry-run",
+      "--output",
+      "json",
+    ],
+    {
+      ...EMPTY_MODEL_ENV,
+      BAILIAN_CONFIG_DIR: configDir,
+    },
+  );
+  expect(exitCode, stderr).toBe(0);
+  const data = parseStdoutJson<{
+    request?: { model?: string; parameters?: { seed?: number } };
+  }>(stdout);
+  expect(data.request?.model).toBe("wan3.0-video");
+  expect(data.request?.parameters?.seed).toBe(42);
+});
+
 test("Token Plan rejects HappyWan Prime", async () => {
   const configDir = makeE2eOutputDir("video-t2v-token-plan-happywan-prime");
   writeFileSync(

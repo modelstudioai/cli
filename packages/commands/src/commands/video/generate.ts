@@ -49,6 +49,7 @@ import {
   resolveVideoModel,
   videoAsyncResult,
   VIDEO_DURATION_DESCRIPTION,
+  videoProfileDefault,
   VIDEO_TASK_ENDPOINT_NOTE,
 } from "./model-defaults.ts";
 import { previewMediaUrl, temporaryUploadPreviewOptions } from "./specialized-shared.ts";
@@ -62,7 +63,7 @@ export default defineCommand({
   requiresModelWorkspace: ({ flags, settings, localize }) =>
     flags.prime ||
     isHappyWanVideoModel(
-      resolveVideoModel(configuredVideoModel(flags, settings), flags, false, localize),
+      resolveVideoModel(flags.model, videoProfileDefault(flags, settings), flags, false, localize),
     ),
   usageArgs: "--prompt <text> [--image <url>] [flags]",
   flags: {
@@ -210,9 +211,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Without a model override, --file, --negative-prompt, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.",
+        "Without an explicit --model, --file, --negative-prompt, --prompt-extend and --seed keep wan3.0-video (including when a Profile default is HappyWan).",
       "zh-CN":
-        "未指定模型时，--file、--negative-prompt、--prompt-extend 和 --seed 沿用 wan3.0-video。Token Plan 默认值保持不变。",
+        "未显式指定 --model 时，--file、--negative-prompt、--prompt-extend 和 --seed 沿用 wan3.0-video（即使 Profile 默认已是 HappyWan）。",
     },
     {
       "en-US":
@@ -238,6 +239,7 @@ export default defineCommand({
     const { settings, flags } = ctx;
     const prompt = flags.prompt;
 
+    const profileDefault = videoProfileDefault(flags, settings);
     const resolvedModel = configuredVideoModel(flags, settings);
 
     // auto model → official AIGC MCP (VideoGenerate); specific models keep the REST path.
@@ -312,7 +314,8 @@ export default defineCommand({
     }
 
     const model = resolveVideoModel(
-      resolvedModel,
+      flags.model,
+      profileDefault,
       flags,
       ctx.client.usesTokenPlanEndpoint(),
       ctx.localize,
