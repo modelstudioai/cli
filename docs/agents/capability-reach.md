@@ -23,7 +23,7 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
   （线上 install 页 / 静态 install.txt 若同步安装说明，须与 INSTALL.md 对齐）
 ```
 
-本轮**无** CLI 运行时账本、无 `bl capability *` 命令。T2/T3 硬去重靠**本会话可见** reach 块；跨会话靠宿主 / 百炼记忆的软记录（铺前查、触达后写 `bailian-reach …`，见 `reach.md` §3.1）——不保证同机一次验收口径。
+本轮**无** CLI 运行时账本、无 `bl capability *` 命令。T2/T3 硬去重靠**本会话可见** reach 块；跨会话靠宿主记忆（优先）/ 已启用百炼记忆的软记录（铺前查、**实际展示后**写结构化 `bailian-reach …`，见 `reach.md` §3.1）——不保证同机一次验收口径。首次安装同轮优先固定 T1 tip（§3.3）。
 
 ## 必查清单
 
@@ -46,20 +46,20 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 
 ### B. 触达契约
 
-- [ ] T1：只指向现有安装 tip / `quickStartTasks`，契约内不重写五条内容
-- [ ] T2：capability type = 清单行 `id`；相邻**其他** `id` **只从** `related-domains.md` 该域 prefer 池（或同域 fallback）挑选，禁止全表凑数；2–3 为上限非配额；同 `id` 子命令不算触达层下一步
+- [ ] T1：只指向现有安装 tip / `quickStartTasks`（固定五条），契约内不重写；**同轮首次安装优先 T1**，defer **T2 与 T3**（`reach.md` §3.3）；T1 不与 T2/T3 叠铺，也不占用 T2/T3 的 ≤5 预算（该预算仅在无 T1 夺优时生效）
+- [ ] T2：capability type = 清单行 `id`；相邻**其他** `id` **只从** `related-domains.md` 该域 prefer 池（或同域 fallback）挑选，禁止全表凑数；2–3 为上限非配额；同 `id` 子命令不算触达层下一步；候选为空则静默且不写 T2 记录
 - [ ] T2「成功」= **真实业务成功**且能映射到清单 `id`；排除 `--dry-run` / 预览、`--help` / `--version`、`--list-*` 等仅发现类（exit 0 不够）
-- [ ] T2/T3 硬去重认**本会话可见**的 reach 块；软去重：铺前查宿主/百炼记忆，触达后写 `bailian-reach T2 id=…` / `T3 story=<from>-><to>`（不单靠模糊「记得推过」）
+- [ ] T2/T3 硬去重认**本会话可见**的 reach 块；软去重：铺前查宿主/百炼记忆，**实际展示后**才写 `bailian-reach T2 id=…` / `T3 story=<from>-><to>`（不单靠模糊「记得推过」）
+- [ ] 记忆写入渠道：优先宿主记忆；百炼记忆仅在**已启用**时可读写结构化 `bailian-reach …` key，不得为触达记账去开通/推销/索同意或上传非触达内容
 - [ ] 记忆缺失/失败不阻塞主路径，也不因此跳过本应铺的首次触达（仅会话+记忆都无命中才必须铺）
-- [ ] 不得为了触达记账去开通/推销百炼记忆或向用户索要同意
-- [ ] 触发且未去重 ⇒ **必须铺**；Discretion 只管措辞/选哪几条相邻，不管「出不出块」
+- [ ] 触发且未去重 ⇒ **必须铺**；Discretion 只管措辞/选哪几条相邻，不管「出不出块」（空候选 / §3.2 / §3.3 defer 除外）
 - [ ] **同轮 T2+T3**：只铺 T3；该 `id` 的 T2 视为未触达（不铺 T2、不写 `bailian-reach T2`）；下次再用同一 `id` 再走 T2。T3 空增量时不 defer T2
-- [ ] 「不要每次任务都推」= 同 `id` 已展示或记忆已记则静默；**不等于**首次成功可以不铺（§3.2 defer 除外）
-- [ ] 业务 skill 在收尾（Summarize / Before ending）有 reach 检查点，不只写在文首
-- [ ] T3：只认**本会话确认的 `from→to`**（如刚跑完的 `bl update`）；会话外升级本轮不覆盖；只写该区间新增或用途变化，无增量则静默
-- [ ] 收尾检查顺序：**先 T3 后 T2**；纯 `bl update`（无清单 `id`）也必须能走 T3，不得把 T3 挂在「业务成功且能 map id」下面
+- [ ] 「不要每次任务都推」= 同 `id` / 同 T3 story 已展示或记忆已记则静默；**不等于**首次成功可以不铺（§3.2 / §3.3 defer 除外）
+- [ ] 业务 skill 在收尾（Summarize / Before ending）有 reach 检查点，不只写在文首；收尾须带 **T3 去重** 条件，不能只写「增量非空就铺」
+- [ ] T3：只认**本会话确认的 `from→to`**（如刚跑完的 `bl update`）；会话外升级本轮不覆盖；只写该区间新增或用途变化，无增量或已去重则静默
+- [ ] 收尾检查顺序：**T1（若首次安装）→ T3 → T2**；纯 `bl update`（无清单 `id`）也必须能走 T3，不得把 T3 挂在「业务成功且能 map id」下面
 - [ ] 清单 `entry` 须为最小可执行模板（含必填 flag）或显式 `--help`；高风险创建可用 `--dry-run` 预览入口；禁止裸 `…`
-- [ ] 主动展示 ≤5；用户显式要完整清单时 Read `capability-list.md` **逐条铺满全部 `id`**（行数对齐；**只能**按能力域分组，标题必须用文件内固定展示名；禁止自创/合并分类；单条消息放不下则续写并标 `shown x/<total>`）
+- [ ] 主动 T2/T3 展示 ≤5（仅记录实际展示的能力；T3 与 T2 共享该预算）；T1 固定五条走安装 tip 通道，同轮夺优时不叠 T2/T3；用户显式要完整清单（full pull）时 Read `capability-list.md` **逐条铺满全部 `id`**（行数对齐；**不受** §3.3 T1 独占/defer；**只能**按能力域分组，标题必须用文件内固定展示名；禁止自创/合并分类；单条消息放不下则续写并标 `shown x/<total>`）
 - [ ] 改能力域归属或新增域时：同步 `capability-list.md` 的 Full-pull section titles 映射表
 - [ ] 推荐 ≠ 授权：不得因此自动执行、烧额度或加 `--yes`
 - [ ] Reach 是事后触达，不是 pre-flight：业务 skill CRITICAL 不得把 Capability reach 写进「执行前必须」
@@ -76,8 +76,11 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 ## 完成后自查
 
 ```sh
-# 清单数据行：产品文档 §4.4 基线 40 + changelog 增量（当前 47；排除表头）
-rg -N '^\| [a-z][a-z0-9-]* \|' skills/bailian-protocol/assets/capability-list.md | rg -cv '\| id \|'
+# 清单数据行：Capability rows（能力域列含 skill 链接）；id 后允许一个或多个空白；排除表头与 Full-pull 展示名映射
+rg -N '^\| [a-z][a-z0-9-]*[[:space:]]+\| .+\| \[' skills/bailian-protocol/assets/capability-list.md | wc -l
+# 期望 47；抽查 id 唯一：
+# rg -N '^\| [a-z][a-z0-9-]*[[:space:]]+\| .+\| \[' skills/bailian-protocol/assets/capability-list.md \
+#   | awk -F'|' '{print $2}' | awk '{$1=$1;print}' | sort | uniq -d
 
 # 各领域应引用 Capability reach
 rg -n 'Capability reach' skills/*/SKILL.md
@@ -98,7 +101,11 @@ pnpm run sync:skill-assets
 - 每次任务后都推下一步，把引导变成唠叨并诱发无人值守续跑
 - 把「按协议检查/准备能力推荐」说给用户听，或在工具调用之间先报一句再铺推荐（应全程静默，只输出总结+推荐块）
 - 同轮 T2+T3 两块都铺，或 defer T2 时仍写入 `bailian-reach T2`（应只铺 T3且 T2 保持未触达）
-- 领域 skill 收尾句只写「铺 T2/T3 并 persist」，漏写 §3.2（与 protocol Summarize 打架）
+- 首次安装同轮仍强制铺 T2/T3，叠在固定五条 tip 上（应 T1 夺优，§3.3 defer T2 与 T3；禁止理解成 5+5）
+- 收尾只写「升级增量非空就铺 T3」，漏写 T3 去重（同 story 已展示/已记仍重复铺）
+- 候选为空仍「必须铺」或凑数，或空铺却写入 `bailian-reach T2`（应静默且不写记录）
+- 为触达记账去开通百炼记忆，或把对话内容当触达记录上传（只允许已启用时写结构化 key）
+- 领域 skill 收尾句只写「铺 T2/T3 并 persist」，漏写 §3.2 / §3.3（与 protocol Summarize 打架）
 - 把 `--dry-run` / `--help` / 仅发现类 exit 0 当成 T2 首用成功
 - 会话外升级仍触发 T3，或无 `from→to` 时拿累计 changelog 当增量
 - 清单 `entry` 缺必填 flag 或仍写 `…`（如 speech 缺 `--voice`、cmodel 缺 `--weight-type`、opd/rl 省略号）

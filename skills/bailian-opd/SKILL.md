@@ -31,15 +31,18 @@ consent — it does not re-implement gates or guess flags.
 > capability type (list `id`) / in-session confirmed `from→to` upgrade, follow
 > Capability reach — post-success only, not a pre-flight gate. Before ending
 > the turn, silently check conversation + host/Bailian memory (`reach.md`
-> §3.1). (1) T3 first: if this session confirmed a `from→to` upgrade (e.g.
-> successful `bl update`) with a non-empty delta, lay out **T3** and persist
-> `bailian-reach T3 story=<from>-><to>` — even when no list `id` maps. (2) T2
-> second: if a real business `bl` success maps to a list `id` (exclude
-> `--dry-run` / `--help` / `--version` / discovery-only — `reach.md` §2), and
-> T3 did not win under §3.2, lay out T2 when not already reached and persist
-> `bailian-reach T2 id=<id>`. If both would fire, lay out **T3 only** and leave
-> that `id` unreached for T2 (`reach.md` §3.2). Do not narrate the
-> protocol/memory step to the user.
+> §3.1). (0) T1: if this turn is a successful first-time install, lay out the
+> fixed install tip and defer both T2 and T3 (`reach.md` §3.3). (1) T3: else if this session
+> confirmed a `from→to` upgrade (e.g. successful `bl update`) with a non-empty
+> delta **and** that T3 story is not already deduped, lay out **T3** and
+> persist `bailian-reach T3 story=<from>-><to>` — even when no list `id` maps.
+> (2) T2: if a real business `bl` success maps to a list `id` (exclude
+> `--dry-run` / `--help` / `--version` / discovery-only — `reach.md` §2),
+> neither T1 nor T3 deferred T2, the `id` is not already reached, and at least
+> one qualified adjacent `id` exists, lay out T2 and persist only for `id`s
+> actually shown. If T2+T3 would both fire, lay out **T3 only** and leave that
+> `id` unreached for T2 (`reach.md` §3.2). Do not narrate the protocol/memory
+> step to the user.
 > Business context for OPD flags lives in skill
 > `bailian-finetune` (its `reference/finetune.md`) or `bl finetune opd --help` —
 > never guess flags.
