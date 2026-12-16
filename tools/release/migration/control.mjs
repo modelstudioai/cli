@@ -22,6 +22,8 @@ import {
   reserveOss,
   requireOssExecution,
   grantsFor,
+  requireNpmGrants,
+  recordNpmSuccess,
 } from "./repository-ledger.mjs";
 import { validateSelection, requireDistTagOidc } from "./dispatch-policy.mjs";
 import { matrixAssetNames } from "../lib/binary-build.mjs";
@@ -158,7 +160,7 @@ try {
   assert.equal(plan.prerelease, false);
   assert.equal(plan.version, receipt.version);
   // These routes require successful all-package staging in the same workflow run.
-  // A standalone promote or confirm-cdn repair must verify registry bytes itself.
+  // A standalone promote repair verifies the archives before moving tags.
   const stagedInRun = automatic || target === "resume-before-oss" || target === "finish-npm";
   const destination =
     phase === "claim"
@@ -236,9 +238,7 @@ try {
     } else if (phase === "cdn" || phase === "complete") {
       assert.ok(state.oss?.complete && state.cdnExecution);
       verifyStableRelease(plan, repo);
-      await promoteNpm(grantsFor(ledger, id, "npm-confirm", execution), id, plan, dir, {
-        stagedInRun,
-      });
+      requireNpmGrants(state);
       currentTip();
       if (phase === "cdn") {
         assert.equal(state.cdnExecution, execution, "Do not retry an ambiguous CDN write");
@@ -324,11 +324,14 @@ try {
     } else if (phase.startsWith("npm-")) {
       assert.ok(state.oss?.complete && !state.cdnExecution);
       verifyStableRelease(plan, repo);
-      await promoteNpm(grantsFor(ledger, id, phase, execution), id, plan, dir, {
-        planOnly: phase === "npm-plan",
-        stagedInRun,
-      });
-      if (phase === "npm-confirm") change((state) => ({ ...state, cdnExecution: execution }));
+      if (phase === "npm-confirm") {
+        change((current) => recordNpmSuccess(current, execution, process.env.NPM_WRITE_EXECUTION));
+      } else {
+        await promoteNpm(grantsFor(ledger, id, phase, execution), id, plan, dir, {
+          planOnly: phase === "npm-plan",
+          stagedInRun,
+        });
+      }
     } else {
       if (phase === "npm")
         assert.ok(requireOwner(ledger.read(), id).oss?.complete, "OSS outcome unresolved");

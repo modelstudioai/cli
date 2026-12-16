@@ -346,6 +346,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   npm-write:
+    outputs:
+      execution: ${{ github.run_id }}/${{ github.run_attempt }}
     needs: [prepare, route, npm-plan]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' && (needs.npm-plan.result == 'success')
@@ -386,6 +388,7 @@ jobs:
       - *ledger-token
       - run: node tools/release/migration/control.mjs npm-confirm all
         env:
+          NPM_WRITE_EXECUTION: ${{ needs.npm-write.outputs.execution }}
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   cdn:
@@ -431,7 +434,7 @@ jobs:
         id: confirm
         run: |
           node tools/release/migration/control.mjs complete all
-          echo "Verified GitHub, seven npm packages and both CDN pointers." >> "$GITHUB_STEP_SUMMARY"
+          echo "GitHub release and CDN pointers verified. Seven npm packages processed successfully." >> "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
