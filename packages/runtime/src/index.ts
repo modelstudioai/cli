@@ -87,6 +87,7 @@ export {
   checkForUpdate,
   clearPinnedVersion,
   compareVersion,
+  fetchBinaryLatestStableVersion,
   fetchLatestStableVersion,
   fetchLatestVersion,
   getPendingUpdateNotification,
