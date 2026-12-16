@@ -6,6 +6,28 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.24.0] - 2026-12-16
+
+### 模型默认值
+
+- [变更] **默认文本模型（不兼容变更）**：未指定模型时，`bl text chat`、`bl search web`、`bl dataset generate`、pipeline 文本步骤与 `bl managed-agent init` 模板改用 `qwen4-max`（原 `qwen3.8-max`）。沿用旧模型请显式指定 `qwen3.8-max`。
+- [变更] **Token Plan 登录预设（不兼容变更）**：用 Token Plan Key 重新登录会把预设重写为 `qwen4-max` 与 `happywan` 视频默认（原 `happyhorse-1.1` 系列）。已保存 Profile 不重新登录则不变；沿用旧模型请登录后显式设置。
+
+### 视频生成
+
+- [修复] **旧参数选模**：未显式传 `--model` 时，`--file`、`--negative-prompt`、`--prompt-extend`、`--seed` 在 Profile 默认为 HappyWan 或 auto 时不再报错，改用 `wan3.0-video`；其他 Profile 默认仍优先。
+- [修复] **空白 Profile 默认**：视频默认模型为空白时按未设置处理，回落默认选模，不再把空白值当模型 ID 提交。
+
+### CLI 更新
+
+- [变更] **更新源跟随 npm 配置**：版本检查与手动恢复命令改用 npm 配置的 registry（`npm_config_registry`、用户/全局 npmrc，未配置用官方源）。二进制发现仍走 CDN，未命中回退官方 npm。
+- [变更] **撤回确认**：撤回仅由官方 npm 版本表确认，镜像同步滞后不再触发降级；安装目标须同时在镜像与官方发布。
+- [变更] **官方不可达时的更新**：镜像发现新版但官方 npm 不可达时只提示、不自动安装，提示 details 带 `official_confirm_required: true`；`bl update` 不安装未确认目标（`status: unchanged`）。
+
+### CLI 运行
+
+- [修复] **Windows 退出崩溃**：部分 Windows Node 版本（23–26；24.20 / 26.7 起已修复）在联网请求后退出可能触发 libuv 断言崩溃。现在退出前先收尾网络句柄。
+
 ## [2.23.0] - 2026-12-15
 
 ### CLI 更新
