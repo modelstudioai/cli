@@ -1,9 +1,11 @@
 /**
  * Custom model import HTTP API wrappers.
  *
- * Thin functions over `requestJson` for DashScope
- * `/api/v1/custom_models/import`. Server errors are surfaced verbatim by the
- * shared HTTP error layer — these wrappers never translate them.
+ * Thin functions over `requestJson` for the region-aware custom-model import
+ * API on the public DashScope host (cn-beijing `/api/v1/custom_models/import`;
+ * Singapore `dashscope-intl` `/api/v1/custom-models/import`). Server errors are
+ * surfaced verbatim by the shared HTTP error layer — these wrappers never
+ * translate them.
  */
 import { customModelImportEndpoint, customModelImportJobEndpoint } from "../client/endpoints.ts";
 import type { Client } from "../client/client.ts";
@@ -15,14 +17,14 @@ import type {
   ListCustomModelImportsResponse,
 } from "./types.ts";
 
-/** POST /api/v1/custom_models/import */
+/** POST /api/v1/custom_models/import (cn-beijing) / custom-models/import (Singapore) */
 export async function createCustomModelImport(
   client: Client,
   body: CreateCustomModelImportRequest,
   signal?: AbortSignal,
 ): Promise<CreateCustomModelImportResponse> {
   return client.requestJson<CreateCustomModelImportResponse>({
-    path: customModelImportEndpoint(),
+    path: customModelImportEndpoint(client.baseUrl),
     method: "POST",
     body,
     signal,
@@ -38,7 +40,7 @@ export interface ListCustomModelImportsParams {
   signal?: AbortSignal;
 }
 
-/** GET /api/v1/custom_models/import */
+/** GET the import-job list endpoint. */
 export async function listCustomModelImports(
   client: Client,
   params: ListCustomModelImportsParams = {},
@@ -48,7 +50,7 @@ export async function listCustomModelImports(
   if (params.pageSize !== undefined) query.set("page_size", String(params.pageSize));
   if (params.status) query.set("status", params.status);
   if (params.modelName) query.set("model_name", params.modelName);
-  const basePath = customModelImportEndpoint();
+  const basePath = customModelImportEndpoint(client.baseUrl);
   const path = query.toString() ? `${basePath}?${query.toString()}` : basePath;
   return client.requestJson<ListCustomModelImportsResponse>({
     path,
@@ -57,27 +59,27 @@ export async function listCustomModelImports(
   });
 }
 
-/** GET /api/v1/custom_models/import/{job_id} */
+/** GET the single-import-job endpoint. */
 export async function getCustomModelImport(
   client: Client,
   jobId: string,
   signal?: AbortSignal,
 ): Promise<GetCustomModelImportResponse> {
   return client.requestJson<GetCustomModelImportResponse>({
-    path: customModelImportJobEndpoint(jobId),
+    path: customModelImportJobEndpoint(jobId, client.baseUrl),
     method: "GET",
     signal,
   });
 }
 
-/** DELETE /api/v1/custom_models/import/{job_id} */
+/** DELETE the single-import-job endpoint. */
 export async function deleteCustomModelImport(
   client: Client,
   jobId: string,
   signal?: AbortSignal,
 ): Promise<DeleteCustomModelImportResponse> {
   return client.requestJson<DeleteCustomModelImportResponse>({
-    path: customModelImportJobEndpoint(jobId),
+    path: customModelImportJobEndpoint(jobId, client.baseUrl),
     method: "DELETE",
     signal,
   });

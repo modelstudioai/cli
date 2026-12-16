@@ -90,8 +90,10 @@ export default defineCommand({
       "zh-CN": "请先运行 `finetune compress templates` 获取兼容的模板 ID。",
     },
     {
-      "en-US": "Model compression APIs are currently available only in the Beijing region.",
-      "zh-CN": "模型压缩 API 当前仅在北京 Region 开放。",
+      "en-US":
+        "Model compression is available in cn-beijing and Singapore (ap-southeast-1); the request follows the profile endpoint's region (Beijing dashscope.aliyuncs.com / Singapore dashscope-intl.aliyuncs.com).",
+      "zh-CN":
+        "模型压缩在华北2（北京）与新加坡（ap-southeast-1）开放；请求跟随 Profile 端点的地域（北京 dashscope.aliyuncs.com / 新加坡 dashscope-intl.aliyuncs.com）。",
     },
   ],
   async run(ctx) {

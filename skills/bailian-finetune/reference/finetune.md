@@ -96,6 +96,8 @@ Index: [index.md](index.md)
 - Creating a job uploads any local datasets and consumes training quota.
 - Use --dry-run to preview the request body without submitting.
 - --datasets / --validations accept either file-ids (from `dataset upload`) or local paths. Local paths are validated and uploaded first, then their file-ids are submitted — a one-step upload-and-train.
+- Training availability varies by region. Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com) supports SFT-LoRA (efficient training) for selected text/image/video models; full-parameter SFT, DPO, CPT, RL, OPD and OSS dataset mounting are cn-beijing-only. The pre-submit capability check follows the endpoint region; query `finetune capability` for the models and training types your endpoint supports.
+- Audio TTS fine-tuning (CosyVoice and qwen-audio-tts) is available only in the cn-beijing region; use a cn-beijing API key and endpoint (dashscope.aliyuncs.com).
 - CosyVoice models run sft-lora (efficient_sft) with fixed hyper-parameter defaults; there are no training-type or hyper-parameter knobs to set.
 - qwen-audio-tts-flash (invite-only) runs sft full-parameter: the only knob is --lm-epoch (5-15, default 5; fm_epoch is fixed at 50 and is not sent). Data is a .zip packaged as `zip -r train.zip user_data/` containing user_data/data.jsonl + train/*.wav (plus optional speakers.jsonl / speaker/). The server requires one speaker whose recordings total more than 30 minutes (speaker_audio_duration_below_0_5h); speaker is all-or-none in data.jsonl and speakers.jsonl entries must match it. A 403 (Feature unavailable) means the model is not open to your account yet.
 - qwen-audio-tts-flash OSS mount: --datasets accepts one oss:// entry, and --oss-region must be cn-wulanchabu (the documented mount region; it is the default). --validations accepts OSS mounts only, in the evaluation-set format {"text": ..., "language": ...} with at most 100 records, and is sent as evaluation_datasets. Billing is 0.1 CNY per 1000 tokens, tokens = (lm_epoch + 50) × 25 × total audio seconds; the dry-run preview carries a cost estimate and the final bill prevails.
@@ -222,6 +224,7 @@ bl finetune capability --training-type sft --quiet
 
 - `model_name` (shown for SUCCEEDED checkpoints) is the direct input for `deploy create --model-name`.
 - Checkpoints expire ~15 days after creation; `expire_time` shows the deadline. Export or deploy before expiry.
+- The Checkpoint API is available in cn-beijing and Singapore (ap-southeast-1); the request follows the profile endpoint's region (Beijing dashscope.aliyuncs.com / Singapore dashscope-intl.aliyuncs.com). Use an API key from the same region.
 
 #### Examples
 
@@ -290,7 +293,7 @@ bl finetune compress cancel --job-id quant-xxx --dry-run
 #### Notes
 
 - Run `finetune compress templates` first to get a compatible template ID.
-- Model compression APIs are currently available only in the Beijing region.
+- Model compression is available in cn-beijing and Singapore (ap-southeast-1); the request follows the profile endpoint's region (Beijing dashscope.aliyuncs.com / Singapore dashscope-intl.aliyuncs.com).
 
 #### Examples
 
@@ -549,6 +552,7 @@ bl finetune compress watch --job-id quant-xxx --follow --interval 30 --poll-time
 - Creating a job uploads any local datasets and consumes training quota.
 - Use --dry-run to preview the request body without submitting.
 - --datasets / --validations accept either file-ids (from `dataset upload`) or local paths. Local paths are validated and uploaded first, then their file-ids are submitted — a one-step upload-and-train.
+- Training availability varies by region. Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com) supports SFT-LoRA (efficient training) for selected text/image/video models; full-parameter SFT, DPO, CPT, RL, OPD and OSS dataset mounting are cn-beijing-only. The pre-submit capability check follows the endpoint region; query `finetune capability` for the models and training types your endpoint supports.
 - Training data is JSONL: each record carries an input state and a question table. Every question needs a hard label (choice: an option name; noul: true/false; score: a 0-based level index) and may carry a target soft-label distribution covering all options, with probabilities in [0, 1] summing to 1.
 - Decision fine-tuning always runs efficient_sft (LoRA high-efficiency training); full-parameter training is not available. Only n_epochs / batch_size / learning_rate are overridable; omitted values are sent with the documented defaults (2 / 1 / "2e-5") because the API requires them in the request body.
 - Sample-count rule: with a separate validation dataset, train and validation samples must each be at least batch_size; with training data only, samples must be at least batch_size × 10. Hundreds of samples are recommended.
@@ -637,6 +641,7 @@ bl finetune delete --job-id ft-xxx --yes
 #### Notes
 
 - Required before `deploy <modality> create` can target a checkpoint. The platform may auto-export the best checkpoint when a job reaches SUCCEEDED — explicit export is the canonical path for non-best checkpoints.
+- Checkpoint export is available in cn-beijing and Singapore (ap-southeast-1); the request follows the profile endpoint's region (Beijing dashscope.aliyuncs.com / Singapore dashscope-intl.aliyuncs.com). Use an API key from the same region.
 
 #### Examples
 
@@ -699,6 +704,8 @@ bl finetune get --job-id ft-xxx --output json
 - Creating a job uploads any local datasets and consumes training quota.
 - Use --dry-run to preview the request body without submitting.
 - --datasets / --validations accept either file-ids (from `dataset upload`) or local paths. Local paths are validated and uploaded first, then their file-ids are submitted — a one-step upload-and-train.
+- Training availability varies by region. Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com) supports SFT-LoRA (efficient training) for selected text/image/video models; full-parameter SFT, DPO, CPT, RL, OPD and OSS dataset mounting are cn-beijing-only. The pre-submit capability check follows the endpoint region; query `finetune capability` for the models and training types your endpoint supports.
+- In Singapore, image fine-tuning covers qwen-image-2.0 / qwen-image-2.0-pro (sft-lora); wan2.7-image / wan2.7-image-pro and qwen-image-2.1 are cn-beijing-only. The capability pre-check follows the endpoint region.
 - Image generation training runs sft-lora (efficient_sft) with fixed defaults; only --learning-rate is overridable. T2I vs I2I is declared with --generation-type (default t2i), which sets generation_type/max_pixels. For local data the type is auto-detected (records with input_img train I2I); pass --generation-type explicitly to train I2I from a file-id or in --dry-run.
 
 #### Examples
@@ -1988,6 +1995,7 @@ bl finetune rl logs --job-id rl-xxx --offset 0 --lines 100
 
 #### Notes
 
+- RL training is available only in the cn-beijing region. On an international (or other non-Beijing) endpoint the command fails fast; use a cn-beijing profile (dashscope.aliyuncs.com).
 - Runs inside an isolated sandbox. Prepare the runtime first with `finetune runtime prepare`, or pass --install-runtime.
 - max_prompt_length must be smaller than max_length so generated responses have room. This is checked after merging YAML and --hp, including during --dry-run.
 - Timing out with --watch stops waiting only; it does not cancel the cloud job.
@@ -2217,6 +2225,7 @@ bl finetune runtime prepare --dry-run
 - Creating a job uploads any local datasets and consumes training quota.
 - Use --dry-run to preview the request body without submitting.
 - --datasets / --validations accept either file-ids (from `dataset upload`) or local paths. Local paths are validated and uploaded first, then their file-ids are submitted — a one-step upload-and-train.
+- Training availability varies by region. Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com) supports SFT-LoRA (efficient training) for selected text/image/video models; full-parameter SFT, DPO, CPT, RL, OPD and OSS dataset mounting are cn-beijing-only. The pre-submit capability check follows the endpoint region; query `finetune capability` for the models and training types your endpoint supports.
 - Training-type values use the `<method>` / `<method>-lora` convention: sft (full) | sft-lora (LoRA) | dpo (full) | dpo-lora (LoRA) | cpt. These map to the server's training_type at the interface boundary, so the rest of the CLI never sees the raw server strings.
 - Before submitting (non dry-run) the job, the model's training capability is checked via listFoundationModels (no console login required); an unsupported training type fails fast with the list the model actually supports.
 - Before upload, the command queries the selected model and training type's parameter schema. Explicit overrides must satisfy its editability, type, enum, range, and step constraints. When the schema declares batch_size as intInputNumber, text creation also requires a positive power of two. The create API requires n_epochs, batch_size and max_length: an omitted one is filled from the schema's default or explicitly marked recommendation; every other omitted value uses the platform default. Dry-run includes parameter_sources so user, schema default, schema recommendation and profile-default values remain distinguishable.
@@ -2349,6 +2358,8 @@ bl finetune train-options --base-model qwen3-8b --dry-run
 - Creating a job uploads any local datasets and consumes training quota.
 - Use --dry-run to preview the request body without submitting.
 - --datasets / --validations accept either file-ids (from `dataset upload`) or local paths. Local paths are validated and uploaded first, then their file-ids are submitted — a one-step upload-and-train.
+- Training availability varies by region. Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com) supports SFT-LoRA (efficient training) for selected text/image/video models; full-parameter SFT, DPO, CPT, RL, OPD and OSS dataset mounting are cn-beijing-only. The pre-submit capability check follows the endpoint region; query `finetune capability` for the models and training types your endpoint supports.
+- In Singapore, video fine-tuning covers wan2.7-i2v (sft-lora); wan2.5 / wan2.2 i2v/kf2v models are cn-beijing-only. The capability pre-check follows the endpoint region.
 - Video generation training (Wan i2v/kf2v) runs efficient_sft with model-specific defaults: wan2.7 (batch_size=1, max_pixels=102400), wan2.5/2.2 (batch_size=4, max_pixels per model). Override with --batch-size/--n-epochs.
 - Datasets are .zip archives with data.jsonl + frame images + videos.
 - Recommended: ≥10 training samples, 20-100 for stable results.

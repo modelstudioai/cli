@@ -9,6 +9,7 @@ export type {
 export {
   anonymousConsoleCall,
   callConsoleGateway,
+  catalogConsoleSettings,
   defaultConsoleRegion,
   effectiveConsoleGatewayConfig,
   resolveConsoleGatewayOrigin,
