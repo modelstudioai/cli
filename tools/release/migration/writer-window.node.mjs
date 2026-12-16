@@ -134,7 +134,16 @@ test("destructive cleanup verifies quiet window before joining the common writer
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(
     join(dir, "gh"),
-    '#!/bin/sh\ncase "$*" in *"$BLOCK"*) echo "$COUNT"; exit "$CODE";; *) echo 0;; esac\n',
+    `#!/bin/sh
+case "$*" in
+  *"/actions/runs?status="*) ;;
+  *) exit 1;;
+esac
+case "$*" in
+  *"$BLOCK"*) echo "$RESPONSE"; exit "$CODE";;
+  *) echo '{"total_count":0,"workflow_runs":[]}';;
+esac
+`,
   );
   chmodSync(join(dir, "gh"), 0o755);
   const run = (extra) =>
@@ -146,19 +155,32 @@ test("destructive cleanup verifies quiet window before joining the common writer
         GITHUB_REF: "refs/heads/main",
         RELEASE_ENTRY: "maintenance",
         BLOCK: "never",
-        COUNT: "1",
+        RESPONSE: "null",
         CODE: "0",
         ...extra,
       },
     }).status;
   assert.equal(run({}), 0);
+  const active = (workflow_id, name = "ci") =>
+    JSON.stringify({
+      total_count: 1,
+      workflow_runs: [{ workflow_id, path: ".github/workflows/" + name + ".yml" }],
+    });
+  assert.equal(run({ BLOCK: "runs?", RESPONSE: active(42) }), 0);
   for (const status of ["queued", "pending", "requested", "waiting", "in_progress"])
-    for (const name of ["publish.yml", "prepare-release.yml", "449307195", "449307198"])
-      assert.notEqual(run({ BLOCK: name + "/runs?status=" + status + "&" }), 0);
+    for (const RESPONSE of [
+      active(1, "publish"),
+      active(2, "prepare-release"),
+      active(449307195),
+      active(449307198),
+    ])
+      assert.notEqual(run({ BLOCK: "runs?status=" + status + "&", RESPONSE }), 0);
   for (const extra of [
     { RELEASE_ENTRY: "prepared" },
-    { BLOCK: "runs?", COUNT: "null" },
-    { BLOCK: "runs?", CODE: "1" },
+    { BLOCK: "runs?", RESPONSE: "null" },
+    { BLOCK: "runs?", RESPONSE: '{"total_count":2,"workflow_runs":[]}' },
+    { BLOCK: "runs?", RESPONSE: '{"total_count":1,"workflow_runs":[{}]}' },
+    { BLOCK: "runs?", CODE: "1", RESPONSE: '{"total_count":0,"workflow_runs":[]}' },
     { GITHUB_REF: "refs/tags/old" },
   ])
     assert.notEqual(run(extra), 0);

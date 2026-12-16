@@ -140,6 +140,17 @@ function fixture() {
           ],
         };
       }
+      if (path.startsWith("/actions/runs?")) {
+        const query = new URLSearchParams(path.split("?")[1]);
+        expect(query.get("branch")).toBe("main");
+        return {
+          workflow_runs: dispatchedRuns
+            .filter((run) => (run.event ?? "workflow_dispatch") === query.get("event"))
+            .map((run) => ({ ...run, workflow_id: Number(run.workflow) || 1 })),
+        };
+      }
+      if (/^\/actions\/workflows\/\d+\//.test(path))
+        throw Object.assign(new Error("Retired workflow"), { status: 404 });
       if (path.startsWith("/actions/workflows/")) {
         const workflow = path.split("/")[3];
         const event = new URLSearchParams(path.split("?")[1]).get("event");
@@ -500,6 +511,36 @@ test("a failed dispatch is recovered from the closed PR without repeating the cl
   expect(await gate()).toBe("restart-already-dispatched");
   expect(calls.filter(({ method }) => method === "PATCH")).toHaveLength(1);
   expect(calls.some(({ path }) => path.includes("449307194"))).toBe(false);
+});
+
+test("a matching title from an unrelated workflow cannot suppress a stale candidate restart", async () => {
+  const { gate, addPull, state, dispatchedRuns } = fixture();
+  addPull(8, { created_at: "2026-12-01T00:00:00Z" });
+  state.main = nextBase;
+  dispatchedRuns.push({
+    workflow: "1234",
+    event: "workflow_dispatch",
+    display_title: "Prepare stable release [replace #8]",
+    head_branch: "main",
+  });
+  expect(await gate()).toBe("stale-restarted");
+  expect(dispatchedRuns).toHaveLength(2);
+});
+
+test("incomplete retired workflow history never authorizes a replacement dispatch", async () => {
+  for (const rows of [[{}], Array(1000).fill({ workflow_id: 42 })]) {
+    const { api, gate, addPull, state, dispatchedRuns } = fixture();
+    addPull(8, { created_at: "2026-12-01T00:00:00Z" });
+    state.main = nextBase;
+    const list = api.list.bind(api);
+    api.list = async (path, key) => {
+      if (!path.startsWith("/actions/runs?")) return list(path, key);
+      expect(new URLSearchParams(path.split("?")[1]).get("created")).toBe(">=2026-12-01T00:00:00Z");
+      return rows;
+    };
+    await expect(gate()).rejects.toThrow("Incomplete historical workflow listing");
+    expect(dispatchedRuns).toHaveLength(0);
+  }
 });
 
 test("an earlier automatic restart dispatched through the old Start form remains recognized", async () => {

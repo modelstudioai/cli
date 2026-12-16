@@ -11,7 +11,7 @@ const BRANCH = /^release\/agent-test(-preview)?\/([0-9a-f]{40})-([sr])([1-9][0-9
 const SHA = /^[0-9a-f]{40}$/;
 const NUMBER = /^[1-9][0-9]*$/;
 const VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
-// GitHub keeps the retired workflow's runs under this ID after its file is removed.
+// Repository-wide run history identifies the retired Start by its immutable ID.
 const OLD_START = "449307191";
 const PUBLISH_TITLE = "Publish stable (Agent)";
 const RESTART_MARKER = "<!-- stable-release:restart -->";
@@ -260,12 +260,25 @@ function publishTitle(number, sha) {
   return "Agent release test PR #" + number + " at " + sha;
 }
 
-async function workflowRuns(api, file, title, event = "workflow_dispatch") {
-  const runs = await api.list(
-    "/actions/workflows/" + file + "/runs?event=" + event + "&branch=main",
-    "workflow_runs",
+async function workflowRuns(api, file, title, event = "workflow_dispatch", since) {
+  // A deleted workflow's own runs endpoint can return 404. Do not treat that as
+  // an empty history: match retired runs by ID in the repository-wide listing.
+  const retired = NUMBER.test(file);
+  const path = retired ? "/actions/runs" : "/actions/workflows/" + file + "/runs";
+  const query = new URLSearchParams({ event, branch: "main" });
+  if (since) query.set("created", ">=" + since);
+  const runs = await api.list(path + "?" + query, "workflow_runs");
+  if (retired)
+    requireThat(
+      runs.length < 1000 && runs.every((run) => Number.isSafeInteger(run.workflow_id)),
+      "Incomplete historical workflow listing",
+    );
+  return runs.filter(
+    (run) =>
+      (!retired || run.workflow_id === Number(file)) &&
+      run.display_title === title &&
+      run.head_branch === "main",
   );
-  return runs.filter((run) => run.display_title === title && run.head_branch === "main");
 }
 
 async function restartRequested(api, pr) {
@@ -310,8 +323,15 @@ async function restart(api, config, pr, manualRetry = false) {
       OLD_START,
       "重建稳定版发布 PR（替代 #" + pr.number + "）",
       "repository_dispatch",
+      pr.created_at,
     ),
-    workflowRuns(api, OLD_START, "Prepare stable release [replace #" + pr.number + "]"),
+    workflowRuns(
+      api,
+      OLD_START,
+      "Prepare stable release [replace #" + pr.number + "]",
+      "workflow_dispatch",
+      pr.created_at,
+    ),
   ]);
   const restarts = [...runs, ...oldRestarts].filter((run) => run.actor?.login === ACTIONS_BOT);
   const receipts = [...restarts, ...legacyRuns];

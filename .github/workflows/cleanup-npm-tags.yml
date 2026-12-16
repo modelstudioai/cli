@@ -53,15 +53,21 @@ jobs:
         if: inputs.dry_run == false
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          set -eu
+          set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
           test "$RELEASE_ENTRY" = maintenance
-          # Drain current writers and the retired delivery and reconciliation workflow IDs.
-          for workflow in publish.yml prepare-release.yml 449307195 449307198; do
-            for status in queued pending requested waiting in_progress; do
-              count=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?status=$status&per_page=1" --jq .total_count)
-              test "$count" = 0
-            done
+          # Deleted workflows can return 404. Check repository runs, including retired
+          # writers, and refuse cleanup if the snapshot is incomplete or too large.
+          for status in queued pending requested waiting in_progress; do
+            gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs?status=$status&per_page=100" |
+              jq -es 'length == 1 and (.[0] |
+                (.workflow_runs | type == "array") and
+                (.total_count == (.workflow_runs | length)) and
+                all(.workflow_runs[];
+                  (.workflow_id | type == "number") and (.path | type == "string") and
+                  .workflow_id != 449307195 and .workflow_id != 449307198 and
+                  (.path | split("@")[0] | IN(".github/workflows/publish.yml", ".github/workflows/prepare-release.yml") | not)
+                ))' >/dev/null
           done
   cleanup:
     needs: admit
