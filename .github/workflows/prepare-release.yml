@@ -1,41 +1,89 @@
-name: Prepare release bundle
+name: Stable delivery and recovery
 run-name: >-
-  ${{ inputs.mode == 'finish-npm-413' && 'Finish npm for approved #413' || github.event.action == 'agent-release-live' && format('Agent release live PR #{0} at {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) || 'Prepare release bundle' }}
+  ${{ github.event_name == 'repository_dispatch' && format('Agent release live PR #{0} at {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) || format('Repair existing stable PR #{0} · {1}', inputs.receipt_pr, inputs.destination) }}
 on:
   repository_dispatch:
     types: [agent-release-live]
+  # This workflow owns npm's existing trusted identity. No manual fresh builds.
   workflow_dispatch:
     inputs:
-      mode: { type: choice, required: true, options: [stable, channel, finish-npm-413] }
-      channel: { type: string, required: false, description: "npm dist-tag for channel mode" }
-permissions: { contents: read }
+      receipt_pr:
+        { type: string, required: true, description: "Already admitted stable Release PR number" }
+      destination:
+        type: choice
+        required: true
+        description: "Repair only. No new releases or repeat OSS uploads."
+        options:
+          [
+            select-repair,
+            github,
+            resume-before-oss,
+            reconcile-oss,
+            npm,
+            finish-npm,
+            promote,
+            confirm-cdn,
+          ]
+      item: { type: string, default: all, description: "Exact package or asset for npm or github" }
+      reconciliation_pr:
+        { type: string, description: "Approved evidence PR for reconcile-oss only" }
+permissions: {}
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && github.repository == 'modelstudioai/cli' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true' && vars.RELEASE_AUTOMATION_ENABLED == 'true' && (vars.RELEASE_ENTRY == 'prepared' || (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true')) && ((github.event_name == 'repository_dispatch' && github.event.sender.login == 'github-actions[bot]') || (github.event_name == 'workflow_dispatch' && inputs.destination != 'select-repair')) && 'release-prepared-writers' || github.run_id }}
+  cancel-in-progress: false
+env:
+  AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
+  RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+  RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+  RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
+  RELEASE_ENTRY: ${{ (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true') && 'prepared' || vars.RELEASE_ENTRY }}
+  RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
+  RECEIPT_PR: ${{ inputs.receipt_pr || github.event.client_payload.release_pr }}
+  ITEM: ${{ inputs.item || 'all' }}
+  RELEASE_DESTINATION: ${{ github.event_name == 'repository_dispatch' && 'all' || inputs.destination }}
 jobs:
   admission:
-    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'modelstudioai/cli' && github.event.sender.login == 'github-actions[bot]' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true' && (vars.RELEASE_ENTRY == 'prepared' || (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true'))
     runs-on: ubuntu-latest
     permissions: { contents: read, pull-requests: read, issues: read, checks: read, actions: read }
     steps:
+      - name: Require live main and distinguish recovery from a new release
+        env:
+          AUTOMATION: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+          FC: ${{ vars.FC_TRIGGER_URL }}
+          SENDER: ${{ github.event.sender.login }}
+        run: |
+          set -eu
+          [[ "$GITHUB_REPOSITORY" == modelstudioai/cli && "$GITHUB_REF" == refs/heads/main ]] || exit 1
+          [[ "$AGENT_RELEASE_LIVE_ENABLED" == true && "$AUTOMATION" == true && "$RELEASE_ENTRY" == prepared ]] || exit 1
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || exit 1
+          [[ "$RECEIPT_PR" =~ ^[1-9][0-9]*$ ]] || exit 1
+          if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
+            [[ "$SENDER" == 'github-actions[bot]' && "$RELEASE_DESTINATION" == all ]] || exit 1
+          else
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || exit 1
+            case "$RELEASE_DESTINATION" in
+              npm|github) ;;
+              resume-before-oss|finish-npm|promote|confirm-cdn|reconcile-oss) test "$ITEM" = all ;;
+              *) exit 1 ;;
+            esac
+          fi
+          case "$RELEASE_DESTINATION" in
+            all|resume-before-oss|finish-npm|promote) [[ "$FC" =~ [^[:space:]] ]] || exit 1 ;;
+          esac
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { persist-credentials: false }
-      - name: Authenticate original Start and approved merge
+      - name: Authenticate original Start and approved merge or active recovery
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
-          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
-          RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
-          RELEASE_ENTRY: ${{ (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true') && 'prepared' || vars.RELEASE_ENTRY }}
-          AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
-          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
-        run: |
-          test -n "$FC_TRIGGER_URL"
-          node tools/release/migration/agent-authorization.mjs
+        run: node tools/release/migration/agent-authorization.mjs
   prepare:
     needs: admission
     outputs:
       artifact_id: ${{ steps.bundle.outputs.artifact-id }}
       artifact_digest: ${{ steps.bundle.outputs.artifact-digest }}
       manifest_digest: ${{ steps.manifest.outputs.digest }}
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.mode != 'finish-npm-413') || needs.admission.result == 'success') }}
+    if: github.event_name == 'repository_dispatch' && needs.admission.result == 'success'
+    permissions: { contents: read }
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -83,10 +131,7 @@ jobs:
           bun-version: "1.3.14"
 
       - name: Prepare immutable release
-        env:
-          MODE: ${{ github.event_name == 'repository_dispatch' && 'stable' || inputs.mode }}
-          CHANNEL: ${{ inputs.channel }}
-        run: node tools/release/migration/prepared.mjs "$MODE" "${CHANNEL:--}" "$GITHUB_SHA" "$RUNNER_TEMP/bundle"
+        run: node tools/release/migration/prepared.mjs stable - "$GITHUB_SHA" "$RUNNER_TEMP/bundle"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: bundle
         with:
@@ -105,43 +150,308 @@ jobs:
           sha256sum "$RUNNER_TEMP/bundle/manifest.json" >> "$GITHUB_STEP_SUMMARY"
           echo "artifact=$ARTIFACT_ID digest=$ARTIFACT_DIGEST source=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
 
-  deliver:
+  # A skipped build is valid only for recovery. A failed build never admits a writer.
+  route:
     needs: [admission, prepare]
-    if: >-
-      always() && !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'modelstudioai/cli' &&
-      ((github.event_name == 'repository_dispatch' && needs.admission.result == 'success' && needs.prepare.result == 'success') ||
-      (github.event_name == 'workflow_dispatch' && inputs.mode == 'finish-npm-413' && inputs.channel == '' &&
-      github.run_attempt == 1 && vars.AGENT_RELEASE_LIVE_ENABLED == 'true' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
-      needs.admission.result == 'skipped' && needs.prepare.result == 'skipped'))
-    permissions:
-      {
-        contents: write,
-        id-token: write,
-        actions: read,
-        issues: read,
-        checks: read,
-        pull-requests: read,
-      }
-    uses: ./.github/workflows/deliver-prepared.yml
-    secrets:
-      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-    with:
-      approval_source: ${{ github.event_name == 'workflow_dispatch' && 'agent' || 'automatic' }}
-      receipt_pr: ${{ github.event_name == 'workflow_dispatch' && '413' || github.event.client_payload.release_pr }}
-      destination: ${{ github.event_name == 'workflow_dispatch' && 'finish-npm' || 'all' }}
-      item: all
-      manifest_digest: ${{ needs.prepare.outputs.manifest_digest }}
-      artifact_id: ${{ needs.prepare.outputs.artifact_id }}
-      artifact_digest: sha256:${{ needs.prepare.outputs.artifact_digest }}
-  complete:
-    needs: deliver
-    if: always() && needs.deliver.result == 'success'
-    permissions: {}
+    if: ${{ !cancelled() && needs.admission.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Confirm automatic delivery
-        env:
-          CONFIRMED: ${{ needs.deliver.outputs.confirmed }}
+      - env:
+          BUILD: ${{ needs.prepare.result }}
         run: |
-          test "$CONFIRMED" = true
-          echo 'All delivery jobs completed.' >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
+            test "$BUILD" = success
+          else
+            test "$BUILD" = skipped
+          fi
+  claim:
+    needs: [prepare, route]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (inputs.destination != 'reconcile-oss')
+    environment: release-automation
+    env: &bundle
+      AGENT_ARTIFACT_ID: ${{ needs.prepare.outputs.artifact_id }}
+      AGENT_ARTIFACT_DIGEST: sha256:${{ needs.prepare.outputs.artifact_digest }}
+      AGENT_MANIFEST_DIGEST: ${{ needs.prepare.outputs.manifest_digest }}
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", fetch-depth: 2 }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - name: Install integrity-pinned npm for OIDC dist-tag preflight
+        if: env.RELEASE_DESTINATION == 'all' || env.RELEASE_DESTINATION == 'promote' || env.RELEASE_DESTINATION == 'finish-npm' || env.RELEASE_DESTINATION == 'resume-before-oss'
+        run: bash tools/release/migration/setup-npm.sh
+      - &ledger-token
+        id: ledger
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - run: node tools/release/migration/control.mjs claim all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  github:
+    needs: [prepare, route, claim]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && ((github.event_name == 'repository_dispatch' || inputs.destination == 'resume-before-oss') || inputs.destination == 'github'))
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - run: node tools/release/migration/control.mjs github "$ITEM"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  github-pointer:
+    needs: [prepare, route, github]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.github.result == 'success' && (github.event_name == 'repository_dispatch' || inputs.destination == 'resume-before-oss'))
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - run: node tools/release/migration/control.mjs github-pointer all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  oss-reserve:
+    needs: [prepare, route, github-pointer]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.github-pointer.result == 'success')
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - run: node tools/release/migration/control.mjs oss-reserve all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  oss-once:
+    needs: [prepare, route, oss-reserve]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.oss-reserve.result == 'success')
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions:
+      {
+        contents: read,
+        actions: read,
+        checks: read,
+        issues: read,
+        pull-requests: read,
+        id-token: write,
+      }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - run: node tools/release/migration/control.mjs oss-once all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+          FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
+  oss-confirm:
+    needs: [prepare, route, oss-once]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.oss-once.result == 'success')
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - run: node tools/release/migration/control.mjs oss-confirm all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  npm:
+    needs: [prepare, route, claim, oss-confirm]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (inputs.destination == 'npm' || inputs.destination == 'finish-npm' || needs.oss-confirm.result == 'success'))
+    environment: release-npm-publish
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions:
+      {
+        contents: read,
+        actions: read,
+        checks: read,
+        issues: read,
+        pull-requests: read,
+        id-token: write,
+      }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - run: node tools/release/migration/control.mjs npm "$ITEM"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  github-public:
+    needs: [prepare, route, npm]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.npm.result == 'success' && inputs.destination != 'npm')
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - run: node tools/release/migration/control.mjs github-public all
+        env:
+          GH_TOKEN: ${{ github.token }}
+  npm-plan:
+    needs: [prepare, route, claim, github-public]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (inputs.destination == 'promote' || needs.github-public.result == 'success'))
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - run: node tools/release/migration/control.mjs npm-plan all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  npm-write:
+    needs: [prepare, route, npm-plan]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.npm-plan.result == 'success')
+    environment: release-npm-publish
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions:
+      {
+        contents: read,
+        actions: read,
+        checks: read,
+        issues: read,
+        pull-requests: read,
+        id-token: write,
+      }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - run: bash tools/release/migration/setup-npm.sh
+      - run: node tools/release/migration/control.mjs npm-write all
+        env:
+          GH_TOKEN: ${{ github.token }}
+  npm-confirm:
+    needs: [prepare, route, npm-write]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.npm-write.result == 'success')
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - run: node tools/release/migration/control.mjs npm-confirm all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  cdn:
+    needs: [prepare, route, npm-confirm]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.npm-confirm.result == 'success')
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions:
+      {
+        contents: read,
+        actions: read,
+        checks: read,
+        issues: read,
+        pull-requests: read,
+        id-token: write,
+      }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - run: node tools/release/migration/control.mjs cdn all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+          FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
+  complete:
+    needs: [prepare, route, claim, cdn]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (inputs.destination == 'confirm-cdn' || needs.cdn.result == 'success'))
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - name: Confirm automatic delivery
+        id: confirm
+        run: |
+          node tools/release/migration/control.mjs complete all
+          echo "Verified GitHub, seven npm packages and both CDN pointers." >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  reconcile:
+    needs: [prepare, route]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (github.event_name == 'workflow_dispatch' && inputs.destination == 'reconcile-oss')
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - run: node tools/release/migration/control.mjs oss-reconcile all
+        env:
+          RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
+          RECONCILIATION_PR: ${{ inputs.reconciliation_pr }}
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}

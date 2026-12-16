@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { repositoryLedger } from "./repository-ledger.mjs";
 import { approved, makeGithub, originalStart, verifyMerge } from "../release-automation.mjs";
 
 export async function authorizeAgentRun(api, env, event) {
@@ -89,12 +90,11 @@ export async function recoverAgentReceipt(api, env, state) {
   assert.equal(env.GITHUB_REF, "refs/heads/main");
   assert.equal(env.AGENT_RELEASE_LIVE_ENABLED, "true");
   assert.equal(env.RELEASE_ENTRY, "prepared");
-  assert.ok(
-    ["deliver-prepared", "reconcile-prepared-oss"].some(
-      (name) =>
-        env.GITHUB_WORKFLOW_REF === repo + "/.github/workflows/" + name + ".yml@refs/heads/main",
-    ),
+  assert.equal(
+    env.GITHUB_WORKFLOW_REF,
+    repo + "/.github/workflows/prepare-release.yml@refs/heads/main",
   );
+  assert.equal(env.GITHUB_RUN_ATTEMPT, "1", "Use a fresh repair dispatch");
   assert.equal(state?.done, false, "No active admission");
   const { id, approval } = state;
   assert.equal(id.mode, "stable");
@@ -157,5 +157,10 @@ export function currentAgentReceipt(env) {
     JSON.parse(readFileSync(env.GITHUB_EVENT_PATH)),
   );
 }
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
-  await currentAgentReceipt(process.env);
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  if (process.env.GITHUB_EVENT_NAME === "workflow_dispatch") {
+    await recordedAgentReceipt(process.env, repositoryLedger(process.env.GITHUB_REPOSITORY).read());
+  } else {
+    await currentAgentReceipt(process.env);
+  }
+}
