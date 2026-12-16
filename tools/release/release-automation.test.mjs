@@ -243,7 +243,7 @@ function fixture() {
           const payload = body.client_payload;
           if (body.event_type === "agent-release-test-restart") {
             dispatchedRuns.push({
-              workflow: "agent-release-start.yml",
+              workflow: "publish.yml",
               event: "repository_dispatch",
               actor: { login: "github-actions[bot]" },
               display_title: "重建稳定版发布 PR（替代 #" + payload.supersedes + "）",
@@ -264,7 +264,7 @@ function fixture() {
           }
           if (body.event_type === "stable-release-preview") {
             dispatchedRuns.push({
-              workflow: "agent-release-start.yml",
+              workflow: "publish.yml",
               event: "repository_dispatch",
               actor: { login: "github-actions[bot]" },
               display_title:
@@ -275,7 +275,7 @@ function fixture() {
           }
           expect(body.event_type).toBe("agent-release-test-receipt");
           dispatchedRuns.push({
-            workflow: "agent-release-start.yml",
+            workflow: "publish.yml",
             event: "repository_dispatch",
             actor: { login: "github-actions[bot]" },
             display_title:
@@ -392,10 +392,7 @@ test("an eligible stale Release PR is closed and Start is called automatically; 
     client_payload: { release_pr: "9", release_version: "2.0.1", merge_sha: squashHead },
   });
   expect(await gate()).toBe("publish-already-dispatched");
-  expect(dispatchedRuns.map((run) => run.workflow)).toEqual([
-    "agent-release-start.yml",
-    "agent-release-start.yml",
-  ]);
+  expect(dispatchedRuns.map((run) => run.workflow)).toEqual(["publish.yml", "publish.yml"]);
   expect(state.receipt).toMatchObject({ simulated: true, release_pr: "9", merge_sha: squashHead });
   await expect(prepare(api, config, { runId: "42" })).rejects.toThrow("needs to finish publishing");
 });
@@ -444,7 +441,7 @@ test("a completed test receipt permits a fresh 2.23.0 review against published 2
   };
   expect(await gate(releaseConfig)).toBe("waiting-for-approval");
   reviews.set(8, [review(initialHead)]);
-  const original = api.get;
+  const original = api.get.bind(api);
   const history = "## [2.22.0] - 2026-12-10\n\n- Published.\n";
   api.get = async (path) => {
     if (path === "/compare/" + base + "..." + initialHead)
@@ -485,7 +482,7 @@ test("a stale stable Release PR restarts before CI or approval", async () => {
   expect(await gate()).toBe("restart-already-dispatched");
   expect(dispatchedRuns).toMatchObject([
     {
-      workflow: "agent-release-start.yml",
+      workflow: "publish.yml",
       event: "repository_dispatch",
       display_title: "重建稳定版发布 PR（替代 #8）",
     },
@@ -510,7 +507,7 @@ test("an earlier automatic restart dispatched through the old Start form remains
   addPull(8);
   state.main = nextBase;
   dispatchedRuns.push({
-    workflow: "agent-release-start.yml",
+    workflow: "449307191",
     event: "workflow_dispatch",
     display_title: "Prepare stable release [replace #8]",
     head_branch: "main",
@@ -749,7 +746,7 @@ test("a forged repository event cannot suppress a real stable dispatch", async (
   addPull(8);
   reviews.set(8, [review(initialHead)]);
   dispatchedRuns.push({
-    workflow: "agent-release-start.yml",
+    workflow: "publish.yml",
     event: "repository_dispatch",
     actor: { login: "developer" },
     display_title: "Agent release test PR #8 at " + squashHead,
@@ -886,7 +883,7 @@ test("read-only mode evidence comes from the authenticated original Start", asyn
     repository: { full_name: config.repository },
     display_title: "Agent release test (stable)",
   };
-  const upstream = api.get;
+  const upstream = api.get.bind(api);
   api.get = (path) => (path === "/actions/runs/100" ? run : upstream(path));
   pr.title = "Agent release live (stable)";
   expect(await originalTestStart(api, config, 8)).toBe(100);
@@ -1005,15 +1002,15 @@ test("automatic authorization binds the original live Start, independent reviewe
   decision.user.id = 19;
   reviews.set(8, [decision]);
   checks.push(gateCheck());
-  const original = api.get;
+  const original = api.get.bind(api);
   const start = {
     id: 100,
-    path: ".github/workflows/agent-release-start.yml",
+    path: ".github/workflows/publish.yml",
     repository: { full_name: productionRepo },
     event: "workflow_dispatch",
     head_branch: "main",
     conclusion: "success",
-    display_title: "Agent release live (stable)",
+    display_title: "Publish stable (Agent)",
   };
   const run = {
     id: 7,
@@ -1069,9 +1066,15 @@ test("automatic authorization binds the original live Start, independent reviewe
     { GITHUB_WORKFLOW_REF: repo + "/other" },
   ])
     await expect(check(override)).rejects.toThrow();
-  start.display_title = "Agent release test (stable)";
-  await expect(check()).rejects.toThrow();
-  start.display_title = "Agent release live (stable)";
+  for (const title of [
+    "Agent release test (stable)",
+    "Agent release live (stable)",
+    "Publish channel · main",
+  ]) {
+    start.display_title = title;
+    await expect(check()).rejects.toThrow("Not a stable Publish request");
+  }
+  start.display_title = "Publish stable (Agent)";
   state.mergeTree = editedHead;
   await expect(check()).rejects.toThrow("tree");
   state.mergeTree = initialHead;
@@ -1083,7 +1086,7 @@ test("automatic authorization binds the original live Start, independent reviewe
     conclusion: "failure",
     display_title: "Agent release live PR #8 at " + squashHead,
   };
-  const request = api.get;
+  const request = api.get.bind(api);
   api.get = (path) =>
     ["/actions/runs/7", "/actions/runs/7/attempts/1"].includes(path) ? terminal : request(path);
   const recorded = {
@@ -1110,7 +1113,7 @@ test("automatic authorization binds the original live Start, independent reviewe
     GITHUB_SHA: nextBase,
     RECEIPT_PR: "8",
     GITHUB_EVENT_NAME: "workflow_dispatch",
-    GITHUB_WORKFLOW_REF: productionRepo + "/.github/workflows/deliver-prepared.yml@refs/heads/main",
+    GITHUB_WORKFLOW_REF: productionRepo + "/.github/workflows/prepare-release.yml@refs/heads/main",
   };
   const recover = (owner = recorded) => recoverAgentReceipt(api, repairEnv, owner);
   expect(await recover()).toMatchObject({
@@ -1193,16 +1196,16 @@ test("Start routes trusted gate and receipt events without starting generation",
     parse(
       readFileSync(new URL("../../.github/workflows/" + name + ".yml", import.meta.url), "utf8"),
     );
-  const start = readWorkflow("agent-release-start");
+  const start = readWorkflow("publish");
   expect(Object.keys(start.on).sort()).toEqual([
     "repository_dispatch",
     "schedule",
     "workflow_dispatch",
     "workflow_run",
   ]);
-  expect(start.on.workflow_dispatch.inputs.mode.options).toEqual(["select-mode", "test", "live"]);
+  expect(start.on.workflow_dispatch.inputs.mode.options).toEqual(["channel", "stable"]);
   expect(start.jobs["validate-entry"].if).toContain(
-    "(github.event_name == 'workflow_dispatch' || github.event.action == 'agent-release-test-restart')",
+    "(github.event_name == 'workflow_dispatch' && inputs.mode != 'channel') || github.event.action == 'agent-release-test-restart'",
   );
   expect(start.jobs.plan.needs).toBe("validate-entry");
   expect(start.jobs.gate.if).toContain(

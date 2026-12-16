@@ -153,7 +153,7 @@ test("destructive cleanup verifies quiet window before joining the common writer
     }).status;
   assert.equal(run({}), 0);
   for (const status of ["queued", "pending", "requested", "waiting", "in_progress"])
-    for (const name of ["publish.yml", "deliver-prepared.yml", "449307198"])
+    for (const name of ["publish.yml", "prepare-release.yml", "449307195", "449307198"])
       assert.notEqual(run({ BLOCK: name + "/runs?status=" + status + "&" }), 0);
   for (const extra of [
     { RELEASE_ENTRY: "prepared" },
@@ -164,22 +164,22 @@ test("destructive cleanup verifies quiet window before joining the common writer
     assert.notEqual(run(extra), 0);
   for (const group of [
     w.jobs.cleanup.concurrency,
-    ...["publish", "deliver-prepared"].map((n) => workflow(n).concurrency),
+    ...["publish", "prepare-release"].map((n) => workflow(n).concurrency),
   ]) {
     assert.match(group.group, /release-prepared-writers/);
     assert.equal(group["cancel-in-progress"], false);
   }
-  for (const mode of ["stable", "channel"]) {
-    const step = workflow("publish").jobs["publish-" + mode].steps.at(-1);
-    assert.equal(step.env.RELEASE_ENFORCE_OWNERSHIP, "true");
-    const script = readFileSync(new URL("../publish-" + mode + ".mjs", import.meta.url), "utf8");
-    const operation = mode === "channel" ? "manual-channel" : "manual";
-    assert.ok(script.includes('checkManualWindow("' + operation + '");\n    claimRelease'));
-    const publish = workflow("publish");
-    const refCheck =
-      mode === "channel" ? "github.ref_type == 'branch'" : "github.ref == 'refs/heads/main'";
-    assert.ok(publish.jobs["publish-" + mode].if.includes(refCheck));
-    assert.ok(publish.concurrency.group.includes(refCheck));
+  const publish = workflow("publish");
+  const channel = publish.jobs["publish-channel"];
+  assert.equal(channel.steps.at(-1).env.RELEASE_ENFORCE_OWNERSHIP, "true");
+  assert.match(
+    readFileSync(new URL("../publish-channel.mjs", import.meta.url), "utf8"),
+    /checkManualWindow\("manual-channel"\);\s+claimRelease/,
+  );
+  for (const expr of [channel.if, publish.concurrency.group]) {
+    assert.match(expr, /github.ref_type == 'branch'/);
+    assert.match(expr, /inputs.mode == 'channel'/);
+    assert.match(expr, /vars.RELEASE_ENTRY == 'manual'/);
   }
 });
 
@@ -267,28 +267,23 @@ else {
   }
 });
 
-test("coexistence preserves manual Publish and only admits live Agent handoff and its repair", () => {
-  const start = workflow("agent-release-start"),
-    prep = workflow("prepare-release"),
-    delivery = workflow("deliver-prepared");
-  const optIn =
-    "(vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true')";
-  const agentOnly =
-    "(github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live' || github.event_name == 'workflow_dispatch' && inputs.approval_source == 'agent')";
-  const effective = (condition) => "${{ " + condition + " && 'prepared' || vars.RELEASE_ENTRY }}";
-  assert.equal(start.env.RELEASE_ENTRY, effective(optIn));
-  assert.equal(prep.jobs.admission.steps.at(-1).env.RELEASE_ENTRY, effective(optIn));
-  assert.ok(prep.jobs.admission.if.includes(optIn));
-  const permitted = optIn + " && " + agentOnly;
-  assert.equal(delivery.env.RELEASE_WINDOW, "${{ vars.RELEASE_ENTRY }}");
-  assert.equal(delivery.env.RELEASE_ENTRY, effective(permitted));
-  assert.ok(delivery.concurrency.group.includes(permitted));
-  assert.ok(delivery.jobs.reconcile.if.includes(permitted));
-  for (const job of Object.values(delivery.jobs))
-    for (const step of job.steps) assert.equal(step.env?.RELEASE_ENTRY, undefined);
-  for (const mode of ["stable", "channel"]) {
-    const pub = workflow("publish");
-    assert.ok(pub.jobs["publish-" + mode].if.includes("vars.RELEASE_ENTRY == 'manual'"));
-    assert.ok(pub.concurrency.group.includes("vars.RELEASE_ENTRY == 'manual'"));
+test("one Publish entry, with separate agent opt-in and unchanged manual channel ownership", () => {
+  const pub = workflow("publish"),
+    prep = workflow("prepare-release");
+  assert.equal(pub.jobs["publish-stable"], undefined);
+  assert.equal(pub.jobs["publish-channel"].env.RELEASE_ENTRY, "${{ vars.RELEASE_ENTRY }}");
+  assert.deepEqual(pub.on.workflow_dispatch.inputs.mode.options, ["channel", "stable"]);
+  assert.deepEqual(Object.keys(pub.on.workflow_dispatch.inputs), ["mode", "channel"]);
+  for (const workflow of [pub, prep]) {
+    assert.match(
+      workflow.env.RELEASE_ENTRY,
+      /vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true'/,
+    );
+    assert.match(workflow.env.RELEASE_ENTRY, /vars.AGENT_RELEASE_LIVE_ENABLED == 'true'/);
   }
+  assert.match(pub.jobs.plan.if, /github.ref == 'refs\/heads\/main'/);
+  assert.match(pub.jobs.plan.if, /inputs.mode == 'stable'/);
+  assert.match(pub.env.AGENT_START_MODE, /inputs.mode == 'stable' && 'live'/);
+  assert.equal(prep.on.workflow_call, undefined);
+  assert.deepEqual(prep.on.repository_dispatch.types, ["agent-release-live"]);
 });

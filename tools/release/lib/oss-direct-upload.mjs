@@ -177,7 +177,8 @@ async function putWithRetry({ putUrl, contentType, body }, maxRetries = MAX_RETR
     try {
       // Only Content-Type was signed by FC; sending extra canonical headers
       // (e.g. Content-MD5) would break the OSS signature.
-      const res = await fetch(putUrl, {
+      // Change only the scheme. Re-serializing the URL can corrupt signed bytes.
+      const res = await fetch(putUrl.replace(/^http:\/\//i, "https://"), {
         method: "PUT",
         ...(maxRetries === 0 ? { redirect: "error" } : {}),
         headers: { "Content-Type": contentType },
@@ -207,8 +208,7 @@ async function putWithRetry({ putUrl, contentType, body }, maxRetries = MAX_RETR
 }
 
 // Validate the complete response before the first PUT. Never log presigned URLs.
-// Some OSS signers return HTTP URLs. Upgrade only the fixed public origin,
-// preserving the signed path, query string and original Content-Type bytes.
+// The signed URL and Content-Type pass through unchanged to the shared PUT client.
 export function normalizeTickets(prefix, pending, tickets) {
   function reject(field) {
     throw new Error("FC release-prepare: invalid " + field);
@@ -249,11 +249,10 @@ export function normalizeTickets(prefix, pending, tickets) {
     )
       reject("OSS origin");
     if (url.pathname !== "/" + key) reject("signed object path");
-    if (url.protocol === "http:") console.log("FC release-prepare: using HTTPS for legacy scheme");
     if (item.key !== tickets[index].key)
       console.log("FC release-prepare: matched by key instead of slot");
     if (item.contentType !== type) console.log("FC release-prepare: equivalent signed media type");
-    return { ...item, putUrl: item.putUrl.replace(/^http:/i, "https:") };
+    return item;
   });
   return result;
 }

@@ -11,6 +11,9 @@ const BRANCH = /^release\/agent-test(-preview)?\/([0-9a-f]{40})-([sr])([1-9][0-9
 const SHA = /^[0-9a-f]{40}$/;
 const NUMBER = /^[1-9][0-9]*$/;
 const VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+// GitHub keeps the retired workflow's runs under this ID after its file is removed.
+const OLD_START = "449307191";
+const PUBLISH_TITLE = "Publish stable (Agent)";
 const RESTART_MARKER = "<!-- stable-release:restart -->";
 const MANIFESTS = ALL_PACKAGES.map(({ dir }) => dir + "/package.json");
 const CHANGELOGS = ["CHANGELOG.md", "CHANGELOG.zh.md"];
@@ -281,7 +284,7 @@ async function requestRestart(api, config, pr, previousBase, nextBase) {
         previousBase +
         " 更新到 " +
         nextBase +
-        "。此候选已过期，Bot 将重新执行 Start。",
+        "。此候选已过期，Bot 将基于最新 main 重新创建发布 PR。",
     });
   }
   await api.write("/pulls/" + pr.number, "PATCH", { state: "closed" });
@@ -295,20 +298,22 @@ async function requestRestart(api, config, pr, previousBase, nextBase) {
 
 async function restart(api, config, pr, manualRetry = false) {
   if (await previousRequest(api, config, "r", String(pr.number))) return "restart-already-replaced";
-  const [runs, legacyRuns] = await Promise.all([
+  const [runs, oldRestarts, legacyRuns] = await Promise.all([
     workflowRuns(
       api,
-      "agent-release-start.yml",
+      "publish.yml",
       "重建稳定版发布 PR（替代 #" + pr.number + "）",
       "repository_dispatch",
     ),
     workflowRuns(
       api,
-      "agent-release-start.yml",
-      "Prepare stable release [replace #" + pr.number + "]",
+      OLD_START,
+      "重建稳定版发布 PR（替代 #" + pr.number + "）",
+      "repository_dispatch",
     ),
+    workflowRuns(api, OLD_START, "Prepare stable release [replace #" + pr.number + "]"),
   ]);
-  const restarts = runs.filter((run) => run.actor?.login === ACTIONS_BOT);
+  const restarts = [...runs, ...oldRestarts].filter((run) => run.actor?.login === ACTIONS_BOT);
   const receipts = [...restarts, ...legacyRuns];
   if (receipts.some((run) => !run.conclusion)) return "restart-already-dispatched";
   if (receipts.length) {
@@ -496,12 +501,17 @@ export async function originalStart(api, config, number) {
     requireThat(
       run.id === Number(meta.key) &&
         run.repository?.full_name === config.repository &&
-        run.path === ".github/workflows/agent-release-start.yml" &&
+        (run.path === ".github/workflows/agent-release-start.yml" ||
+          run.path === ".github/workflows/publish.yml") &&
         run.head_branch === "main" &&
         run.event === "workflow_dispatch" &&
         run.conclusion === "success",
       "Untrusted original Start",
     );
+    if (run.path === ".github/workflows/publish.yml") {
+      requireThat(run.display_title === PUBLISH_TITLE, "Not a stable Publish request");
+      return { id: run.id, mode: "live" };
+    }
     for (const mode of ["test", "live"])
       if (run.display_title === "Agent release " + mode + " (stable)") return { id: run.id, mode };
     throw new Error("Unknown original Start mode");
@@ -549,13 +559,14 @@ async function stablePublishRuns(api, number, sha, mode = "test") {
     ).filter((run) => run.actor?.login === ACTIONS_BOT);
   const title = publishTitle(number, sha);
   // Keep looking up pre-consolidation receipts by their immutable GitHub workflow ID.
-  const [current, prior, legacyRuns] = await Promise.all([
-    workflowRuns(api, "agent-release-start.yml", title, "repository_dispatch"),
+  const [current, oldStart, prior, legacyRuns] = await Promise.all([
+    workflowRuns(api, "publish.yml", title, "repository_dispatch"),
+    workflowRuns(api, OLD_START, title, "repository_dispatch"),
     workflowRuns(api, "449307194", title, "repository_dispatch"),
     workflowRuns(api, "449307194", title),
   ]);
   return [
-    ...[...current, ...prior].filter((run) => run.actor?.login === ACTIONS_BOT),
+    ...[...current, ...oldStart, ...prior].filter((run) => run.actor?.login === ACTIONS_BOT),
     ...legacyRuns,
   ];
 }
@@ -1033,13 +1044,14 @@ async function main() {
   } else if (action === "plan") {
     if (!env.RELEASE_SUPERSEDES) {
       const run = await api.get("/actions/runs/" + validNumber(env.GITHUB_RUN_ID));
-      const expected =
-        env.AGENT_START_MODE === "live" && config.allowLive
-          ? "Agent release live (stable)"
-          : "Agent release test (stable)";
       requireThat(
-        run.event === "workflow_dispatch" && run.display_title === expected,
-        "Release mode changed since this request was created. Start a new release.",
+        env.AGENT_START_MODE === "live" &&
+          config.allowLive &&
+          run.path === ".github/workflows/publish.yml" &&
+          run.head_branch === "main" &&
+          run.event === "workflow_dispatch" &&
+          run.display_title === PUBLISH_TITLE,
+        "Start stable through Publish on main with live delivery enabled.",
       );
     }
     const mode = env.RELEASE_SUPERSEDES

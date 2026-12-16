@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { matrixAssetNames } from "../lib/binary-build.mjs";
+import { publishCdn, previousPointers } from "./stable-pointers.mjs";
 import { deliverLegacyOss } from "./legacy-oss.mjs";
 import { begin, reserveOss, requireOssExecution, grantsFor } from "./repository-ledger.mjs";
 import { validateSelection } from "./dispatch-policy.mjs";
@@ -108,7 +109,7 @@ for (const mode of ["stable", "channel"]) {
               return {
                 key: scenario === "ambiguous tickets" ? "duplicate" : key,
                 contentType,
-                putUrl,
+                putUrl: putUrl.replace("https:", "http:"),
               };
             }),
           });
@@ -140,12 +141,16 @@ for (const mode of ["stable", "channel"]) {
           throw TypeError("fetch failed");
         return Response.json({ success: true });
       });
-      const run = () =>
-        deliverLegacyOss(
-          bundle,
-          { version, tag, mode },
-          ["dry-run", "offline preflight"].includes(scenario),
-        );
+      const run = async () => {
+        const dryRun = ["dry-run", "offline preflight"].includes(scenario);
+        const plan = { version, tag, mode };
+        await deliverLegacyOss(bundle, plan, dryRun);
+        if (mode === "stable" && !dryRun) {
+          assert.equal(calls.length, 4);
+          const read = async () => Buffer.from('{"version":"2.0.0"}');
+          await publishCdn(bundle, plan, { predecessor: await previousPointers(plan, read) }, read);
+        }
+      };
       if (["ok", "older version", "offline preflight", "dry-run"].includes(scenario)) await run();
       else await assert.rejects(run);
       const counts = {
@@ -200,87 +205,130 @@ test("workflow gates npm on acknowledged one-shot OSS and keeps provider identit
   const { readFileSync } = await import("node:fs");
   const w = parse(
     readFileSync(
-      new URL("../../../.github/workflows/deliver-prepared.yml", import.meta.url),
+      new URL("../../../.github/workflows/prepare-release.yml", import.meta.url),
       "utf8",
     ),
   );
-  assert.deepEqual(w.on.workflow_dispatch.inputs.destination.options, [
-    "all",
-    "github",
-    "npm",
-    "promote",
-    "reconcile-oss",
-  ]);
+  const options = w.on.workflow_dispatch.inputs.destination.options;
+  assert.equal(options[0], "select-repair");
+  for (const option of ["all", "oss", "repair-oss-413", "finish-npm-413"])
+    assert.ok(!options.includes(option));
   const jobs = w.jobs;
-  for (const [job, previous] of [
-    ["oss-reserve", "github-pointer"],
-    ["oss-once", "oss-reserve"],
-    ["oss-confirm", "oss-once"],
-    ["npm-write", "npm-plan"],
-    ["npm-confirm", "npm-write"],
-  ]) {
-    assert.deepEqual(jobs[job].needs, [previous]);
-    assert.equal(
-      jobs[job].if,
-      job.startsWith("npm-")
-        ? "always() && !cancelled() && needs." + previous + ".result == 'success'"
-        : "success()",
-    );
+  const sequence = [
+    "claim",
+    "github",
+    "github-pointer",
+    "oss-reserve",
+    "oss-once",
+    "oss-confirm",
+    "npm",
+    "github-public",
+    "npm-plan",
+    "npm-write",
+    "npm-confirm",
+    "cdn",
+    "complete",
+  ];
+  for (const [i, job] of sequence.entries()) {
+    const previous = i ? sequence[i - 1] : "route";
+    assert.ok(jobs[job].needs.includes(previous));
+    for (const required of [previous, "route"])
+      assert.ok(jobs[job].if.includes("needs." + required + ".result == 'success'"), job);
+    assert.match(jobs[job].if, /!cancelled\(\)/);
+    assert.deepEqual(jobs[job].env, jobs.claim.env);
   }
-  assert.match(jobs.npm.if, /needs\.oss-confirm\.result == 'success'/);
-  assert.equal(jobs["oss-once"].permissions.contents, "read");
+  assert.equal(jobs.complete.steps.at(-1).name, "Confirm automatic delivery");
   assert.deepEqual(
-    Object.keys(jobs).filter((name) => jobs[name].environment === "release-npm-publish"),
-    ["npm", "npm-write"],
+    Object.keys(jobs).filter((k) => jobs[k].permissions?.["id-token"] === "write"),
+    ["oss-once", "npm", "npm-write", "cdn"],
   );
-  for (const name of ["npm", "npm-write"]) {
-    assert.equal(jobs[name].permissions["id-token"], "write");
-    assert.equal(jobs[name].permissions.contents, "read");
-  }
-  assert.deepEqual(jobs["npm-plan"].needs, ["claim", "npm"]);
-  assert.match(jobs["npm-plan"].if, /needs\.npm\.result == 'success'/);
-  for (const job of ["oss-reserve", "oss-confirm", "npm-plan", "npm-confirm"])
-    assert.equal(jobs[job].permissions["id-token"], undefined);
+  for (const job of ["oss-once", "npm", "npm-write", "cdn"])
+    assert.equal(jobs[job].permissions.contents, "read");
+  for (const job of ["npm", "npm-write"])
+    assert.equal(jobs[job].environment, "release-npm-publish");
+  assert.deepEqual(jobs.prepare.permissions, { contents: "read" });
+  assert.match(jobs.prepare.if, /github.event_name == 'repository_dispatch'/);
+  assert.equal(
+    jobs.claim.env.AGENT_ARTIFACT_DIGEST,
+    "sha256:${{ needs.prepare.outputs.artifact_digest }}",
+  );
 });
-
-test("full dispatch rejects missing FC before checkout; isolated preflight is independent", async () => {
+test("workflow shell entry gates reject stale refs, missing FC, mode confusion and reruns", async () => {
   const { parse } = await import("yaml");
   const { readFileSync } = await import("node:fs");
   const { spawnSync } = await import("node:child_process");
-  const workflow = parse(
-    readFileSync(
-      new URL("../../../.github/workflows/deliver-prepared.yml", import.meta.url),
-      "utf8",
-    ),
-  );
-  const step = workflow.jobs.claim.steps[0];
-  assert.equal(step.env.FC_TRIGGER_URL, "${{ vars.FC_TRIGGER_URL }}");
-  for (const [dest, url, ok] of [
-    ["all", "", false],
-    ["all", "   ", false],
-    ["all", "https://fc.invalid", true],
-    ["npm", "", true],
+  const jobs = (name) =>
+    parse(
+      readFileSync(new URL("../../../.github/workflows/" + name + ".yml", import.meta.url), "utf8"),
+    ).jobs;
+  const start = jobs("publish")["validate-entry"].steps[0].run;
+  const delivery = jobs("prepare-release");
+  const admission = delivery.admission.steps[0].run;
+  const main = {
+    GITHUB_REPOSITORY: "modelstudioai/cli",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_RUN_ATTEMPT: "1",
+    RELEASE_ENTRY: "prepared",
+    AGENT_RELEASE_LIVE_ENABLED: "true",
+    FC: "https://fc.invalid",
+  };
+  const run = (script, env) =>
+    spawnSync("/bin/bash", ["-e", "-c", script], { env: { ...main, ...env } }).status === 0;
+  const publish = {
+    MODE: "stable",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    RELEASE_AUTOMATION_ENABLED: "true",
+  };
+  const event = {
+    AUTOMATION: "true",
+    SENDER: "github-actions[bot]",
+    GITHUB_EVENT_NAME: "repository_dispatch",
+    RECEIPT_PR: "100",
+    RELEASE_DESTINATION: "all",
+    ITEM: "all",
+  };
+  for (const [script, env] of [
+    [start, publish],
+    [admission, event],
   ]) {
-    const result = spawnSync("bash", ["-e", "-c", step.run], {
-      env: {
-        ...process.env,
-        DEST: dest,
-        FC_TRIGGER_URL: url,
-        ITEM: "all",
-        GITHUB_REF: "refs/heads/main",
-        RELEASE_ENTRY: "prepared",
-      },
-    });
-    assert.equal(result.status === 0, ok);
+    assert.ok(run(script, env));
+    for (const override of [
+      { FC: "" },
+      { GITHUB_REF: "refs/heads/topic" },
+      { AGENT_RELEASE_LIVE_ENABLED: "false" },
+      { RELEASE_ENTRY: "manual" },
+    ])
+      assert.ok(!run(script, { ...env, ...override }), JSON.stringify([env, override]));
   }
+  for (const MODE of ["channel", "live", "test", ""]) assert.ok(!run(start, { ...publish, MODE }));
+  for (const override of [
+    { GITHUB_RUN_ATTEMPT: "2" },
+    { SENDER: "developer" },
+    { FC: "   " },
+    { GITHUB_EVENT_NAME: "workflow_dispatch" },
+  ])
+    assert.ok(!run(admission, { ...event, ...override }));
+  const repair = {
+    ...event,
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    RELEASE_DESTINATION: "npm",
+    FC: "",
+  };
+  assert.ok(run(admission, repair));
+  assert.ok(!run(admission, { ...repair, RELEASE_DESTINATION: "finish-npm" }));
+  for (const env of [event, repair])
+    for (const BUILD of ["success", "failure", "skipped", "cancelled"])
+      assert.equal(
+        run(delivery.route.steps[0].run, { ...env, BUILD }),
+        BUILD === (env === event ? "success" : "skipped"),
+      );
 });
-
 test("only ledger mutation jobs get the release App, never registry or OSS writers", async () => {
   const { parse } = await import("yaml");
   const { readFileSync } = await import("node:fs");
   const w = parse(
     readFileSync(
-      new URL("../../../.github/workflows/deliver-prepared.yml", import.meta.url),
+      new URL("../../../.github/workflows/prepare-release.yml", import.meta.url),
       "utf8",
     ),
   );
@@ -291,6 +339,7 @@ test("only ledger mutation jobs get the release App, never registry or OSS write
     "oss-confirm",
     "npm-plan",
     "npm-confirm",
+    "complete",
     "reconcile",
   ];
   for (const [name, job] of Object.entries(w.jobs)) {
@@ -322,39 +371,7 @@ test("a ledger mutation cannot fall back to the ordinary workflow token", async 
   );
 });
 
-test("live delivery forwards only the ledger environment key and canonicalizes the upload digest", async () => {
-  const { parse } = await import("yaml");
-  const { readFileSync } = await import("node:fs");
-  const workflow = (name) =>
-    parse(
-      readFileSync(new URL("../../../.github/workflows/" + name + ".yml", import.meta.url), "utf8"),
-    );
-  const caller = workflow("prepare-release").jobs;
-  const callee = workflow("deliver-prepared");
-  assert.deepEqual(caller.deliver.secrets, {
-    RELEASE_APP_PRIVATE_KEY: "${{ secrets.RELEASE_APP_PRIVATE_KEY }}",
-  });
-  assert.deepEqual(callee.on.workflow_call.secrets, {
-    RELEASE_APP_PRIVATE_KEY: { required: true },
-  });
-  assert.doesNotMatch(JSON.stringify(caller.prepare), /RELEASE_APP_PRIVATE_KEY/);
-  assert.equal(
-    caller.deliver.with.artifact_digest,
-    "sha256:${{ needs.prepare.outputs.artifact_digest }}",
-  );
-  assert.match(caller.prepare.if, /inputs.mode != 'finish-npm-413'/);
-  assert.match(caller.deliver.with.destination, /workflow_dispatch.*finish-npm.*all/);
-  assert.doesNotMatch(callee.jobs.github.if, /finish-npm/);
-  assert.match(callee.jobs.npm.if, /finish-npm/);
-  assert.match(callee.jobs["npm-plan"].if, /finish-npm.*needs.npm.result == 'success'/);
-  assert.match(caller.deliver.if, /needs.prepare.result == 'skipped'/);
-  assert.equal(
-    callee.jobs.claim.steps.find((s) => s.uses?.includes("actions/checkout")).with["fetch-depth"],
-    2,
-  );
-});
-
-test("strict FC tickets map by exact object, upgrade transport and keep signed headers", async () => {
+test("strict FC tickets map by exact object and keep signed URL and headers", async () => {
   const { normalizeTickets } = await import("../lib/oss-direct-upload.mjs");
   const jobs = ["CHANGELOG.md", "CHANGELOG.zh.md"].map((name) => ({ job: { name, tag: "" } }));
   const tickets = jobs.map(({ job }) => ({
@@ -363,10 +380,7 @@ test("strict FC tickets map by exact object, upgrade transport and keep signed h
     contentType: "text/markdown;charset=UTF-8",
   }));
   const ordered = normalizeTickets("static", jobs, [...tickets].reverse());
-  assert.deepEqual(
-    ordered,
-    tickets.map((t) => ({ ...t, putUrl: t.putUrl.replace("http:", "https:") })),
-  );
+  assert.deepEqual(ordered, tickets);
   const first = tickets[0];
   for (const change of [
     { key: "other/CHANGELOG.md" },
