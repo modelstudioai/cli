@@ -1,4 +1,4 @@
-import type { ConfigFile } from "../config/schema.ts";
+import { REGIONS, type ConfigFile } from "../config/schema.ts";
 import type { ResolutionSources } from "../config/loader.ts";
 import { readConfigFile, mutateConfigFile } from "../config/loader.ts";
 import { dirname } from "node:path";
@@ -17,21 +17,29 @@ import type { AliyunOAuthProfile, AliyunOAuthSession } from "./aliyun-types.ts";
 import { CredentialError } from "../errors/credential.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { validatePreAliyunProfile } from "../config/control-plane.ts";
-import { normalizeModelBaseUrl } from "../config/model-base-url.ts";
-import { resolveApiKeyLoginConfigName } from "../config/profile-presets.ts";
+import { modelKeyOriginBinding, normalizeModelBaseUrl } from "../config/model-base-url.ts";
+import { getApiKeyLoginKind, resolveApiKeyLoginConfigName } from "../config/profile-presets.ts";
+import {
+  hasPinnedModelOrigin,
+  lookupModelWorkspace,
+  type ModelAccessOptions,
+  type WorkspaceConnection,
+} from "./model-api-key.ts";
+import type { AuthExchangeReporter } from "./exchange.ts";
 import type { AuthState } from "./types.ts";
 import { describeAuthState, resolveModelBaseUrl } from "./resolver.ts";
+import { hasUsableConsoleToken } from "./console-token.ts";
 import {
-  normalizeAccountUid,
-  telemetryAccountBinding,
+  bindVerifiedConsoleAccount,
   telemetryConsoleScope,
+  normalizeAccountUid,
 } from "../config/telemetry-account.ts";
 import type { ConsoleGatewayTarget, ConsoleSite } from "../console/gateway.ts";
 
 const LOGOUT_KEYS = {
-  console: ["access_token"],
-  openapi: ["access_key_id", "access_key_secret", "security_token"],
-  aliyun: [],
+  console: ["access_token", "_console_token_signer"],
+  openapi: ["access_key_id", "access_key_secret", "security_token", "_telemetry_openapi"],
+  aliyun: ["_telemetry_openapi"],
   all: [
     "aliyun_oauth",
     "api_key",
@@ -40,6 +48,10 @@ const LOGOUT_KEYS = {
     "access_key_id",
     "access_key_secret",
     "security_token",
+    "_console_token_signer",
+    "_telemetry_openapi",
+    "_model_key_request",
+    "_model_key_origin",
   ],
 } as const;
 
@@ -65,6 +77,8 @@ export type AuthPersistPatch = Pick<
   | "default_speech_recognition_model"
   | "api_key_capabilities"
 > & {
+  workspaceConnection?: WorkspaceConnection;
+  validatedPublic?: { workspaceId?: string };
   accountUid?: string;
   accountScope?: Pick<ConsoleGatewayTarget, "region" | "site" | "switchAgent">;
 };
@@ -73,24 +87,6 @@ type AuthLoginResult = { configName: string } & (
   | { kind: "console"; site: ConsoleSite; uid?: string }
   | { kind: "apiKey"; baseUrl?: string }
 );
-
-function replaceTelemetryAccount(
-  file: ConfigFile,
-  accountUid?: string,
-  scope?: AuthPersistPatch["accountScope"],
-): ConfigFile {
-  const selected = telemetryConsoleScope(file);
-  const matches =
-    !scope ||
-    (selected.region === scope.region &&
-      selected.site === scope.site &&
-      selected.switchAgent === scope.switchAgent);
-  const uid = matches && file.telemetry !== false ? normalizeAccountUid(accountUid) : undefined;
-  const binding = uid && telemetryAccountBinding(file);
-  if (binding) file._telemetry_account = { uid, binding };
-  else delete file._telemetry_account;
-  return file;
-}
 
 /**
  * auth 命令族的凭证能力面(lint 限定 commands/auth/** 使用)。
@@ -112,6 +108,11 @@ export interface AuthStore {
   };
   /** model 域 baseUrl 链(flag > env > config file > fallback)。 */
   resolveBaseUrl(fallback?: string): string;
+  resolveApiKeyLogin(
+    key: string,
+    options: ModelAccessOptions,
+    explicitBaseUrl?: string,
+  ): Promise<{ storedBaseUrl?: string; workspace?: WorkspaceConnection; autoAddress: boolean }>;
   /** 登录落盘:合并写入,undefined 键忽略；显式 --config 成功后同时激活目标 Profile。 */
   login(patch: AuthPersistPatch): Promise<void>;
   loginAliyun(
@@ -127,11 +128,13 @@ export interface AuthStore {
 
 export function makeAuthStore(
   sources: ResolutionSources,
-  oauthDeps?: AliyunOAuthDeps,
+  oauthDeps?: AliyunOAuthDeps & { onAuthExchange?: AuthExchangeReporter },
   options: { store?: OAuthSecretStore; directory?: string } = {},
 ): AuthStore {
   const configName = sources.configName;
   const activateAfterLogin = sources.flags.config !== undefined;
+  const keyProfile = (key: string) =>
+    resolveApiKeyLoginConfigName(key, configName, activateAfterLogin);
   const pre = sources.preControlPlane;
   const configurationPath = sources.configPath ?? getConfigPath(pre);
   const directory = options.directory ?? dirname(configurationPath);
@@ -177,10 +180,21 @@ export function makeAuthStore(
       };
     },
     resolveBaseUrl: (fallback) => resolveModelBaseUrl(sources, fallback),
-    async login({ accountUid, accountScope, ...patch }) {
-      const targetConfigName = patch.api_key
-        ? resolveApiKeyLoginConfigName(patch.api_key, configName, activateAfterLogin)
-        : configName;
+    async resolveApiKeyLogin(key, options, explicitBaseUrl) {
+      const target = keyProfile(key);
+      const file = readConfigFile(target, configurationPath, { tolerateInvalidOAuth: true });
+      const autoAddress =
+        !explicitBaseUrl && getApiKeyLoginKind(key) === "ordinary" && !hasPinnedModelOrigin(file);
+      const workspace = autoAddress
+        ? await lookupModelWorkspace(
+            { ...sources, configName: target, file },
+            { ...options, onAuthExchange: oauthDeps?.onAuthExchange },
+          )
+        : undefined;
+      return { storedBaseUrl: workspace ? undefined : file.base_url, workspace, autoAddress };
+    },
+    async login({ accountUid, accountScope, workspaceConnection, validatedPublic, ...patch }) {
+      const targetConfigName = patch.api_key ? keyProfile(patch.api_key) : configName;
       const shouldActivate = activateAfterLogin || targetConfigName !== configName;
       let result: AuthLoginResult | undefined;
       await mutateConfigFile(
@@ -198,16 +212,40 @@ export function makeAuthStore(
           if (current.aliyun_oauth) {
             existing.aliyun_oauth = {
               ...current.aliyun_oauth,
-              ...(patch.access_token !== undefined ? { console_enabled: false } : {}),
               ...(patch.access_key_id !== undefined || patch.access_key_secret !== undefined
                 ? { openapi_enabled: false }
                 : {}),
             };
           }
           const next = existing as ConfigFile;
+          if (patch.api_key) {
+            delete next._model_key_request;
+            if (workspaceConnection) {
+              next._model_key_origin = {
+                ...workspaceConnection,
+                binding: modelKeyOriginBinding(patch.api_key),
+              };
+              delete next.base_url;
+            } else if (
+              validatedPublic &&
+              (next.base_url === REGIONS.cn || next.base_url === REGIONS.intl)
+            ) {
+              next._model_key_origin = {
+                autoDetectedBaseUrl: true,
+                publicWorkspaceId: validatedPublic.workspaceId,
+                origin: next.base_url,
+                binding: modelKeyOriginBinding(patch.api_key),
+              };
+            } else delete next._model_key_origin;
+          }
+          if (patch.access_key_id && patch.access_key_secret) {
+            delete next._telemetry_openapi;
+            if (patch.security_token === undefined) delete next.security_token;
+          }
           const profileName = targetConfigName ?? "default";
           if (patch.access_token !== undefined) {
-            replaceTelemetryAccount(next, accountUid, accountScope);
+            delete next._console_token_signer;
+            bindVerifiedConsoleAccount(next, accountUid, accountScope);
             result = {
               kind: "console",
               configName: profileName,
@@ -215,7 +253,11 @@ export function makeAuthStore(
               uid: next._telemetry_account?.uid,
             };
           } else if (patch.api_key !== undefined) {
-            result = { kind: "apiKey", configName: profileName, baseUrl: next.base_url };
+            result = {
+              kind: "apiKey",
+              configName: profileName,
+              baseUrl: workspaceConnection?.workspaceOrigin ?? next.base_url,
+            };
           }
           return next;
         },
@@ -249,10 +291,20 @@ export function makeAuthStore(
           await mutateConfigFile(
             (current) => {
               previous = strictOAuthProfile(current.aliyun_oauth);
-              const next = replaceTelemetryAccount(
+              // A separate Console login owns its token, target and UID. Only the
+              // OAuth login result belongs to the newly authorized account.
+              if (hasUsableConsoleToken(current, pre?.consoleGateway)) {
+                verifiedUid =
+                  current.telemetry === false ? undefined : normalizeAccountUid(accountUid);
+                return { ...current, aliyun_oauth: metadata, _telemetry_openapi: undefined };
+              }
+              const next = bindVerifiedConsoleAccount(
                 {
                   ...current,
                   aliyun_oauth: metadata,
+                  access_token: undefined,
+                  _console_token_signer: undefined,
+                  _telemetry_openapi: undefined,
                   console_region: profile.console_region,
                   console_site: profileSite(profile),
                   console_switch_agent: undefined,

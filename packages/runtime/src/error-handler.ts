@@ -74,7 +74,11 @@ export function consoleRecoveryHint(
   localize: Localize = english,
 ): string {
   if (aliyun) return aliyunRecoveryHint(commandPrefix, configName, localize);
-  return `Run \`${recoveryCommand(commandPrefix, "auth login --oauth", configName)}\` to sign in or refresh your console session.`;
+  const command = recoveryCommand(commandPrefix, "auth login --oauth", configName);
+  return localize({
+    "en-US": `Run \`${command}\` to sign in or refresh your console session.`,
+    "zh-CN": `请运行 \`${command}\` 登录或刷新控制台会话。`,
+  });
 }
 
 /** Native DashScope code for free-tier-only exhaustion (not TPS/TPM insufficient_quota). */
@@ -164,8 +168,10 @@ export function errorHint(
         ].join("\n");
       case "missing-console-token":
         return `Run \`${recoveryCommand(commandPrefix, "auth login --oauth", configName)}\`.`;
+      case "unverified-console-renewal":
+        return hint ?? consoleRecoveryHint(commandPrefix, configName, false, localize);
       case "expired-console-session":
-        return consoleRecoveryHint(commandPrefix, configName);
+        return hint ?? consoleRecoveryHint(commandPrefix, configName, false, localize);
       case "missing-openapi-pair":
       case "incomplete-openapi-config": {
         const oauthLogin = recoveryCommand(commandPrefix, "auth login --oauth", configName);
@@ -195,6 +201,16 @@ export function errorHint(
       case "incomplete-openapi-env":
         return hint;
     }
+  }
+  if (
+    error.api?.apiCode &&
+    /^(?:InvalidApiKey|invalid_api_key)(?:\.|$)/iu.test(error.api.apiCode)
+  ) {
+    const login = recoveryCommand(commandPrefix, "auth login --api-key <your-key>", configName);
+    return localize({
+      "en-US": `Configure a valid Dash API Key with \`${login}\`, DASHSCOPE_API_KEY, or --api-key.`,
+      "zh-CN": `请通过 \`${login}\`、DASHSCOPE_API_KEY 或 --api-key 配置有效的 Dash API Key。`,
+    });
   }
   // Append free-tier recovery before the AUTH-only early return so GENERAL
   // service errors (and async paths that already set a hint) still get guidance.

@@ -3,7 +3,7 @@ import yaml from "yaml";
 import {
   BailianError,
   ExitCode,
-  defineCommand,
+  defineWorkspaceConsoleCommand,
   readTextFromPathOrStdin,
   unwrapConsoleResponse,
   type Client,
@@ -15,7 +15,6 @@ import {
 } from "bailian-cli-core";
 import { consoleReadTargetPreview } from "../shared/console-read.ts";
 import { parseCommaList } from "../shared/params.ts";
-import { resolveConsoleWorkspaceAgent } from "../shared/workspace.ts";
 
 // ── Console APIs ─────────────────────────────────────────────────────────────
 const EVAL_PREFIX = "zeldaEasy.broadscope-eval.";
@@ -876,20 +875,11 @@ type EvalCommandSpec<F extends FlagsDef> = Omit<
 >;
 
 export function defineEvalCommand<F extends FlagsDef>(spec: EvalCommandSpec<F>): Command<F> {
-  return defineCommand({
+  return defineWorkspaceConsoleCommand({
     ...spec,
-    auth: "console",
     defaultOutput: "json",
     defaultOutputOverridesProfile: true,
     notes: [...(spec.notes ?? []), JSON_NOTE, WORKSPACE_NOTE],
-    async run(ctx) {
-      let client = ctx.client;
-      if (!ctx.settings.dryRun) {
-        const switchAgent = await resolveConsoleWorkspaceAgent(ctx);
-        if (switchAgent !== undefined) client = client.withConsoleSwitchAgent(switchAgent);
-      }
-      await spec.run({ ...ctx, client });
-    },
   });
 }
 

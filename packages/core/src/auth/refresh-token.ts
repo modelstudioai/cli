@@ -1,5 +1,5 @@
 import type { HttpDeps } from "../client/http.ts";
-import type { Identity, Settings } from "../config/schema.ts";
+import type { ConfigFile, Identity, Settings } from "../config/schema.ts";
 import { validatePreConsoleScope } from "../config/control-plane.ts";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
@@ -12,7 +12,16 @@ import { readConfigFile, mutateConfigFile } from "../config/loader.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { Client } from "../client/client.ts";
 import type { OpenApiCredential } from "./types.ts";
-import { normalizeAccountUid } from "../config/telemetry-account.ts";
+import { sameConsoleProfile } from "./openapi-provider.ts";
+import {
+  bindVerifiedConsoleAccount,
+  consoleTokenSignerBinding,
+  normalizeAccountUid,
+  openApiAccountBinding,
+  sameConsoleScope,
+  telemetryAccountBinding,
+  telemetryConsoleScope,
+} from "../config/telemetry-account.ts";
 
 const API_VERSION = "2026-02-10";
 const API_ACTION = "GenerateCLIAccessToken";
@@ -76,22 +85,22 @@ export async function validateConsoleAccessToken(
   settings: Pick<Settings, "timeout" | "preControlPlane">,
   options: Pick<HttpDeps, "debug"> & { signal?: AbortSignal } = {},
 ): Promise<string | undefined> {
+  const caller = await readConsoleCaller(target, settings, options);
+  return caller?.accountId;
+}
+
+async function readConsoleCaller(
+  target: ConsoleGatewayTarget,
+  settings: Pick<Settings, "timeout" | "preControlPlane">,
+  options: Pick<HttpDeps, "debug"> & { signal?: AbortSignal } = {},
+): Promise<{ userId: string; accountId: string } | undefined> {
   const response = (await callConsoleGateway(
     target,
     settings.timeout,
     { api: "zeldaEasy.cornerstone-portal.cs-console.loginInfo", data: {} },
     { ...options, preControlPlane: settings.preControlPlane },
-  )) as {
-    data?: {
-      success?: boolean;
-      DataV2?: {
-        data?: {
-          success?: boolean;
-          data?: { loginStatus?: string; aliyun?: { uid?: unknown; parentUid?: unknown } };
-        };
-      };
-    };
-  } | null;
+  )) as ConsoleLoginResponse;
+
   if (response?.data?.success !== true) {
     throw new BailianError(
       "Console token validation did not return success. / 控制台 token 校验未返回成功结果。",
@@ -100,11 +109,65 @@ export async function validateConsoleAccessToken(
       { rawResponse: JSON.stringify(response) },
     );
   }
-  const result = response.data.DataV2?.data;
+  return consoleCallerFromLoginInfo(response);
+}
+
+type ConsoleLoginResponse = {
+  data?: {
+    success?: boolean;
+    DataV2?: {
+      data?: {
+        success?: boolean;
+        data?: { loginStatus?: string; aliyun?: { uid?: unknown; parentUid?: unknown } };
+      };
+    };
+  };
+} | null;
+
+/** Reuse the existing loginInfo response without another UID request or Profile write. */
+export function consoleCallerFromLoginInfo(raw: unknown) {
+  const response = raw as ConsoleLoginResponse;
+  if (response?.data?.success === false) return undefined;
+  const result = response?.data?.DataV2?.data;
   const account = result?.data;
   if (result?.success === false || account?.loginStatus !== "ALIYUN_LOGINED") return undefined;
   const uid = normalizeAccountUid(account.aliyun?.uid);
-  return uid && (normalizeAccountUid(account.aliyun?.parentUid) ?? uid);
+  return uid
+    ? { userId: uid, accountId: normalizeAccountUid(account.aliyun?.parentUid) ?? uid }
+    : undefined;
+}
+
+/** Best-effort account lookup must not turn a working business credential into an auth failure. */
+export async function identifyConsoleAccount(
+  target: ConsoleGatewayTarget,
+  settings: Pick<Settings, "timeout" | "preControlPlane">,
+): Promise<string | undefined> {
+  return validateConsoleAccessToken(target, {
+    ...settings,
+    timeout: Math.min(settings.timeout, 1),
+  }).catch(() => undefined);
+}
+
+export function getOpenApiCallerIdentity(
+  deps: { identity: Identity; settings: Settings; baseUrl: string },
+  signer: OpenApiCredential,
+  site: ConsoleGatewayTarget["site"] | undefined,
+): Promise<{ IdentityType?: unknown; UserId?: unknown; AccountId?: unknown; Success?: boolean }> {
+  const client = new Client({
+    identity: deps.identity,
+    settings: { ...deps.settings, timeout: Math.min(deps.settings.timeout, 1) },
+    baseUrl: deps.baseUrl,
+    openApiCred: signer,
+  });
+  return client.openApiQueryJson({
+    host:
+      site === "international" ? "sts.ap-southeast-1.aliyuncs.com" : "sts.cn-beijing.aliyuncs.com",
+    path: "/",
+    action: "GetCallerIdentity",
+    version: "2015-04-01",
+    method: "POST",
+    queryParams: {},
+  });
 }
 
 export type GenerateCLIAccessTokenOptions = {
@@ -242,8 +305,14 @@ export async function persistConsoleAccessToken(
   configName?: string,
   path = getConfigPath(),
   expected?: { token?: string; accessKeyId?: string; accessKeySecret?: string },
-): Promise<void> {
-  await mutateConfigFile(
+  verified?: {
+    file: ConfigFile;
+    signer: OpenApiCredential;
+    scope: ConsoleGatewayTarget;
+    uid?: string;
+  },
+): Promise<boolean> {
+  return mutateConfigFile(
     (current) => {
       if (
         expected &&
@@ -253,9 +322,64 @@ export async function persistConsoleAccessToken(
             current.access_key_secret !== expected.accessKeySecret))
       )
         return undefined;
-      return { ...current, access_token: token };
+      if (!verified) return { ...current, access_token: token };
+      const { file, signer, scope, uid } = verified;
+      if (
+        !sameConsoleProfile(file, current) ||
+        !openApiAccountBinding(current, signer) ||
+        !sameConsoleScope(telemetryConsoleScope(current), scope)
+      )
+        return undefined;
+      return bindVerifiedConsoleAccount(
+        {
+          ...current,
+          access_token: token,
+          _console_token_signer: consoleTokenSignerBinding(token, signer),
+          ...(current.aliyun_oauth?.console_enabled
+            ? {
+                console_region: scope.region,
+                console_site: scope.site,
+                console_switch_agent: scope.switchAgent,
+              }
+            : {}),
+        },
+        uid,
+        scope,
+      );
     },
     configName,
     { path },
+  );
+}
+
+/** The refreshed secure OAuth entry and its verified account must still belong to the same Profile. */
+export async function persistOAuthConsoleAccount(
+  credential: ConsoleGatewayTarget & { sessionRef?: string },
+  uid: string | undefined,
+  original: ConfigFile,
+  configName: string | undefined,
+  path: string,
+  previousToken?: string,
+): Promise<void> {
+  await mutateConfigFile(
+    (current) => {
+      if (
+        !current.aliyun_oauth?.console_enabled ||
+        credential.sessionRef !== current.aliyun_oauth.session_ref ||
+        telemetryAccountBinding(original) !== telemetryAccountBinding(current) ||
+        !sameConsoleScope(telemetryConsoleScope(original), telemetryConsoleScope(current)) ||
+        (previousToken !== undefined && current.access_token?.trim() !== previousToken) ||
+        !sameConsoleScope(telemetryConsoleScope(current), credential)
+      )
+        return undefined;
+      const next = { ...current };
+      if (previousToken !== undefined) {
+        delete next.access_token;
+        delete next._console_token_signer;
+      }
+      return bindVerifiedConsoleAccount(next, uid, credential);
+    },
+    configName,
+    { path, lockTimeoutMs: 100 },
   );
 }

@@ -2,7 +2,6 @@ import { describe, expect, test } from "vite-plus/test";
 import {
   channelManifestFileName,
   normalizeModeChannel,
-  rollingChannelReleaseTag,
   rollingManifestChannelId,
   rollingManifestFileName,
   STABLE_ROLLING_CHANNEL,
@@ -21,7 +20,6 @@ describe("rolling CDN manifest naming", () => {
     expect(channel).toBe("mcp");
     expect(rollingManifestFileName(mode)).toBe("sync-release.json");
     expect(rollingManifestChannelId(mode)).toBe("sync-release");
-    expect(rollingChannelReleaseTag(mode)).toBe("channel-sync-release");
   });
 
   test("stable mode rolls latest.json for maintainReleaseManifest input", () => {

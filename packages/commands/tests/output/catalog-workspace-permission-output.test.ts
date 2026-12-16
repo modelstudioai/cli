@@ -168,6 +168,7 @@ let missing: boolean,
   existingUser: boolean,
   pending: boolean,
   neverReady: boolean;
+let loginIdentity: { uid: string; parentUid?: string };
 let failing: string | undefined;
 let catalogTotal: number;
 let modelFamily: ModelGroup;
@@ -180,6 +181,7 @@ beforeEach(() => {
   existingUser = false;
   pending = false;
   neverReady = false;
+  loginIdentity = { uid: "fixture-user" };
   failing = undefined;
   catalogTotal = 2;
   modelFamily = family;
@@ -224,7 +226,8 @@ beforeEach(() => {
       } else if (params.Api === loginApi)
         payload = {
           spaceInited: !uninitialized,
-          aliyun: { uid: "fixture-user" },
+          loginStatus: "ALIYUN_LOGINED",
+          aliyun: loginIdentity,
           privateResponseCanary: "SHOULD_NOT_APPEAR_IN_DIAGNOSTICS",
         };
       else if (params.Api.endsWith("initSpace")) payload = {};
@@ -359,7 +362,14 @@ async function invoke(scenario: Scenario, display: Display, flags = scenario.fla
     } catch (error) {
       exitCode = reporter.error(error);
     }
-    return { stdout, stderr, strayOut, strayErr, exitCode };
+    return {
+      stdout,
+      stderr,
+      strayOut,
+      strayErr,
+      exitCode,
+      accountUid: client.accountUid("console"),
+    };
   } finally {
     outSpy.mockRestore();
     errSpy.mockRestore();
@@ -575,6 +585,22 @@ test.each([false, true])("workspace overdue warning remains JSONL with quiet=%s"
     },
   ]);
 });
+test.each([
+  [{ uid: "12345", parentUid: "67890" }, "67890"],
+  [{ uid: "12345" }, "12345"],
+  [{ uid: "unknown" }, undefined],
+] as const)(
+  "workspace init attributes only its own loginInfo for %j",
+  async (account, expected) => {
+    loginIdentity = account;
+    const result = await invoke(cases[6]!, { format: "json", quiet: true });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.accountUid).toBe(expected);
+    expect(calls.filter((call) => call.api === loginApi)).toHaveLength(1);
+    expect(commands.workspaceInit.telemetryAccountSource).toBe("console");
+  },
+);
+
 test("workspace init preserves idempotent existing-user continuation", async () => {
   existingUser = true;
   uninitialized = true;

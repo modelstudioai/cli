@@ -141,7 +141,7 @@ export async function runCommandInProcess(
   routes: E2eRouteExports,
   args: string[],
   envOverrides: NodeJS.ProcessEnv = {},
-  options: Pick<CommandE2eRunOptions, "cwd"> = {},
+  options: Pick<CommandE2eRunOptions, "cwd"> & { modelKeyProvisioning?: boolean } = {},
 ): Promise<RunCliResult> {
   const environment = { ...process.env, ...envOverrides };
   if (
@@ -159,7 +159,11 @@ export async function runCommandInProcess(
     return await runInProcess(
       () =>
         withHarnessUpdateFixture(() =>
-          createCli(commands, { ...E2E_HARNESS_IDENTITY, ...E2E_HARNESS_CLI_OPTIONS }).run(args),
+          createCli(commands, {
+            ...E2E_HARNESS_IDENTITY,
+            ...E2E_HARNESS_CLI_OPTIONS,
+            modelKeyProvisioning: options.modelKeyProvisioning,
+          }).run(args),
         ),
       args,
       { cwd: options.cwd ?? commandsPackageRoot, env: isolated.env, entrypoint: harnessMainTs },

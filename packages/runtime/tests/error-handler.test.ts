@@ -304,3 +304,15 @@ test("setRecoveryConfigName retargets free-tier and missing-api-key hints to def
   expect(authHint).toContain("bl auth status --config default");
   expect(authHint).not.toContain("--config prod");
 });
+
+test("Dash key rejection preserves the service error and suggests configuring a valid key", async () => {
+  const rejected = mapApiError(401, { code: "InvalidApiKey", message: "Rejected by Dash" });
+  const payload = JSON.parse(
+    await render(rejected, "json", { commandPrefix: "bl", configName: "selected" }),
+  );
+  expect(payload.error).toMatchObject({
+    code: ExitCode.GENERAL,
+    message: "Rejected by Dash",
+    hint: expect.stringContaining("bl auth login --api-key <your-key> --config selected"),
+  });
+});

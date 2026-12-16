@@ -1,6 +1,18 @@
+import {
+  commandCredential,
+  reportAuthExchange,
+  retryAuthExchange,
+  type AuthExchangeReporter,
+} from "./exchange.ts";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { readConfigFile, mutateConfigFile, type ResolutionSources } from "../config/loader.ts";
+import type { ConfigFile } from "../config/schema.ts";
+import {
+  consoleTokenSignerBinding,
+  sameConsoleScope,
+  telemetryConsoleScope,
+} from "../config/telemetry-account.ts";
 import { getConfigPath } from "../config/paths.ts";
 import {
   requirePreConsoleGateway,
@@ -47,6 +59,46 @@ export function oauthConfigurationFingerprint(
       ]),
     )
     .digest("hex");
+}
+
+/** Compare this invocation's snapshots, never the previous token's signing identity. */
+export function sameConsoleProfile(
+  start: ConfigFile,
+  current: ConfigFile,
+  allowRenewal = false,
+): boolean {
+  const before = start.aliyun_oauth;
+  const after = current.aliyun_oauth;
+  if (
+    start.access_key_id !== current.access_key_id ||
+    start.access_key_secret !== current.access_key_secret ||
+    start.security_token !== current.security_token ||
+    !sameConsoleScope(telemetryConsoleScope(start), telemetryConsoleScope(current)) ||
+    before?.session_ref !== after?.session_ref ||
+    (before &&
+      after &&
+      oauthConfigurationFingerprint(before) !== oauthConfigurationFingerprint(after))
+  )
+    return false;
+  const token = current.access_token?.trim();
+  if (start.access_token?.trim() === token && before?.console_enabled === after?.console_enabled)
+    return true;
+  if (!allowRenewal) return false;
+  // OAuth migration retires the old local token without changing the OAuth login.
+  if (before?.console_enabled && after?.console_enabled && !token) return true;
+  // Only a token written by an overlapping automatic exchange may replace the
+  // starting token. A manual login in another terminal must stop this command.
+  return Boolean(
+    before?.console_enabled === after?.console_enabled &&
+    token &&
+    current.access_key_id &&
+    current.access_key_secret &&
+    current._console_token_signer ===
+      consoleTokenSignerBinding(token, {
+        accessKeyId: current.access_key_id,
+        accessKeySecret: current.access_key_secret,
+      }),
+  );
 }
 
 export function assertOAuthConfiguration(
@@ -110,12 +162,20 @@ function staticCredential(sources: ResolutionSources): OpenApiCredential {
 }
 
 export function consoleCredentialKey(target: ConsoleTarget): string {
-  return JSON.stringify([
-    target.region,
-    target.site,
-    target.switchAgent ?? null,
-    target.gateway ?? null,
-  ]);
+  // Keep the legacy default key. switchAgent only routes the subsequent Zelda request.
+  return JSON.stringify([target.region, target.site, null, target.gateway ?? null]);
+}
+
+/** A legacy cache with conflicting per-agent tokens has no reliable issuance order. */
+export function cachedOAuthConsoleToken(
+  tokens: AliyunOAuthSession["consoleTokens"],
+  target: ConsoleTarget,
+) {
+  if (!tokens) return undefined;
+  const cached = tokens[consoleCredentialKey(target)];
+  if (!cached || Object.values(tokens).some((entry) => entry.token !== cached.token))
+    return undefined;
+  return cached;
 }
 
 export function parseOAuthSession(raw: string | undefined): AliyunOAuthSession {
@@ -185,7 +245,7 @@ export function bindOpenApiConsoleCredentials(
   provider: OpenApiCredentialProvider,
 ): OpenApiCredentialProvider {
   let identity: string | undefined;
-  const getCredential = async () => {
+  const getCredential = commandCredential(async () => {
     const credential = await provider.getCredential();
     const selectedIdentity =
       credential.method === "aliyun-oauth"
@@ -206,17 +266,19 @@ export function bindOpenApiConsoleCredentials(
       );
     identity = selectedIdentity;
     return credential;
-  };
+  });
   return {
     ...provider,
     getCredential,
     assertAvailable: () => provider.assertAvailable(),
     resolveHost: (host, credential) => provider.resolveHost(host, credential, "openapi"),
-    resolveConsoleTarget: (target) => provider.resolveConsoleTarget(target, "openapi"),
-    async getConsoleCredential(target) {
+    getStaticConsoleSigner: undefined,
+    resolveConsoleTarget: (target, _purpose, signer) =>
+      provider.resolveConsoleTarget(target, "openapi", signer),
+    async getConsoleCredential(target, options) {
       const credential = await getCredential();
       if (credential.method !== "aliyun-oauth") return undefined;
-      const cached = await provider.getConsoleCredential(target);
+      const cached = await provider.getConsoleCredential(target, options);
       return cached &&
         cached.sessionRef === credential.sessionRef &&
         cached.configurationFingerprint === credential.configurationFingerprint
@@ -228,7 +290,7 @@ export function bindOpenApiConsoleCredentials(
 
 export function createOpenApiCredentialProvider(
   sources: ResolutionSources,
-  deps: AliyunOAuthDeps,
+  deps: AliyunOAuthDeps & { onAuthExchange?: AuthExchangeReporter; dryRun?: boolean },
   options: { store?: OAuthSecretStore; directory?: string } = {},
 ): OpenApiCredentialProvider {
   const boundSources: ResolutionSources = {
@@ -306,8 +368,21 @@ export function createOpenApiCredentialProvider(
       if (purpose === "console" && boundSources.file.aliyun_oauth?.console_enabled) return;
       if (!selectedOAuth(boundSources, purpose)) staticCredential(boundSources);
     },
-    resolveConsoleTarget(target, purpose = "console") {
-      const profile = selectedOAuth(currentSources(), purpose);
+    getStaticConsoleSigner() {
+      const { access_key_id, access_key_secret, security_token } = currentSources().file;
+      if (!access_key_id?.trim() || !access_key_secret?.trim() || security_token?.trim())
+        return undefined;
+      return {
+        source: "config",
+        accessKeyId: access_key_id.trim(),
+        accessKeySecret: access_key_secret.trim(),
+      };
+    },
+    resolveConsoleTarget(target, purpose = "console", signer) {
+      const profile =
+        signer && signer.method !== "aliyun-oauth"
+          ? undefined
+          : selectedOAuth(currentSources(), purpose);
       assertOAuthRouteBinding(profile, target);
       if (profile) validateTarget(profile, target);
       const gateway = pre
@@ -391,7 +466,17 @@ export function createOpenApiCredentialProvider(
             }
             session = {
               ...session,
-              sts: await exchangeAliyunSts(profile, session.accessToken, deps),
+              sts: await retryAuthExchange(
+                {
+                  path: configurationPath,
+                  configName: boundSources.configName,
+                  kind: "oauth-sts",
+                  scope: [profile.session_ref, oauthConfigurationFingerprint(profile)],
+                  timeout: deps.timeout,
+                  dryRun: deps.dryRun,
+                },
+                () => exchangeAliyunSts(profile, session.accessToken, deps),
+              ),
             };
             await save(profile, session);
             await mutateConfigFile(
@@ -414,6 +499,12 @@ export function createOpenApiCredentialProvider(
               sources.configName,
               { path: configurationPath },
             );
+            if (!deps.dryRun)
+              reportAuthExchange(deps.onAuthExchange, {
+                kind: "oauth-sts",
+                profile: boundSources.configName ?? "default",
+                persisted: true,
+              });
           }
           assertReference(profile, purpose);
           return credentialFrom(profile, session);
@@ -427,9 +518,22 @@ export function createOpenApiCredentialProvider(
         if (pending.get(profile.session_ref) === exchange) pending.delete(profile.session_ref);
       }
     },
-    async getConsoleCredential(target) {
+    async getConsoleCredential(target, options) {
       const current = currentSources();
       const profile = current.file.aliyun_oauth;
+      if (options?.includeExpired && profile?.console_enabled) {
+        const original = boundSources.file.aliyun_oauth;
+        if (
+          !original ||
+          original.session_ref !== profile.session_ref ||
+          oauthConfigurationFingerprint(original) !== oauthConfigurationFingerprint(profile)
+        )
+          throw new CredentialError(
+            "changed-openapi-identity",
+            "The Console login changed during this command. / 命令执行期间控制台登录已变更。",
+            deps.recoveryHint,
+          );
+      }
       if (!profile?.console_enabled || hasCompleteCredentialOverride(current)) return undefined;
       validateTarget(profile, target);
       const scopedTarget = {
@@ -438,15 +542,20 @@ export function createOpenApiCredentialProvider(
         ...(target.switchAgent !== undefined ? { switchAgent: target.switchAgent } : {}),
         gateway: profile.console_gateway,
       };
-      let session = sessions.get(profile.session_ref);
+      let session = options?.reload ? undefined : sessions.get(profile.session_ref);
       if (!session) {
         session = parseOAuthSession(await getStore().read(profile.session_ref));
         sessions.set(profile.session_ref, session);
       }
       assertReference(profile, "console");
       assertOAuthConfiguration(profile, session);
-      const cached = session.consoleTokens?.[consoleCredentialKey(scopedTarget)];
-      if (!cached || (cached.expiresAt !== undefined && cached.expiresAt <= now() + 30_000))
+      const cached = cachedOAuthConsoleToken(session.consoleTokens, scopedTarget);
+      if (
+        !cached ||
+        (!options?.includeExpired &&
+          cached.expiresAt !== undefined &&
+          cached.expiresAt <= now() + 30_000)
+      )
         return undefined;
       return {
         ...scopedTarget,
@@ -459,15 +568,20 @@ export function createOpenApiCredentialProvider(
       };
     },
     async saveConsoleCredential(credential) {
+      if (credential.method !== "aliyun-oauth" || credential.source !== "config") return;
       const profile = currentSources().file.aliyun_oauth;
+      const changed = () =>
+        new CredentialError(
+          "changed-openapi-identity",
+          "The Console login changed during this command. / 命令执行期间控制台登录已变更。",
+          deps.recoveryHint,
+        );
       if (
         !profile?.console_enabled ||
-        credential.method !== "aliyun-oauth" ||
-        credential.source !== "config" ||
         credential.sessionRef !== profile.session_ref ||
         credential.configurationFingerprint !== oauthConfigurationFingerprint(profile)
       )
-        return;
+        throw changed();
       validateTarget(profile, credential);
       await withFileLock(
         oauthSessionLockPath(directory, profile.session_ref),
@@ -479,14 +593,14 @@ export function createOpenApiCredentialProvider(
             !current.console_enabled ||
             credential.configurationFingerprint !== oauthConfigurationFingerprint(current)
           )
-            return;
+            throw changed();
           const session = parseOAuthSession(await getStore().read(profile.session_ref));
           assertOAuthConfiguration(profile, session);
           const key = consoleCredentialKey({ ...credential, gateway: profile.console_gateway });
           await save(profile, {
             ...session,
             consoleTokens: {
-              ...session.consoleTokens,
+              // validateTarget pins a session to one gateway, region and site.
               [key]: {
                 token: credential.token,
                 ...(credential.expiresAt !== undefined ? { expiresAt: credential.expiresAt } : {}),

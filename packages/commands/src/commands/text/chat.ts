@@ -184,6 +184,8 @@ export default defineCommand({
     "zh-CN": "发送文本模型请求（OpenAI 兼容，DashScope）",
   },
   auth: "apiKey",
+  usesFixedModelEndpoint: (flags) => flags.batch,
+  requiresModelWorkspace: ({ flags }) => flags.prime,
   usageArgs: "(--message <text> | --messages-file <path>) [flags]",
   flags: CHAT_FLAGS,
   exampleArgs: [
@@ -249,9 +251,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "--batch sends one synchronous Batch Chat request, non-streaming even in TTY; cannot combine with --prime, --api responses or --stream. --message/--messages-file supply one request's conversation context, not independent file requests. File inference uses batch create/get/download: create returns a task ID without waiting for completion. Explicit realtime/international/Token Plan hosts are rejected; explicit Batch/custom proxy URLs retain existing credentials. No automatic fallback or POST replay.",
+        "--batch sends one synchronous Batch Chat request, non-streaming even in TTY; cannot combine with --prime, --api responses or --stream. --message/--messages-file supply one request's conversation context, not independent file requests. File inference uses batch create/get/download: create returns a task ID without waiting for completion. --batch overrides DASHSCOPE_BASE_URL and the Profile URL. Use --base-url for a Batch endpoint or proxy. Realtime --base-url, international endpoints and Token Plan are unsupported. No automatic fallback or POST replay.",
       "zh-CN":
-        "--batch 发送单次同步 Batch Chat 请求，即使 TTY 也强制非流式；不能与 --prime、--api responses 或 --stream 同用。--message/--messages-file 提供同一请求的对话上下文，不表示文件中的独立请求。文件推理使用 batch create/get/download：create 返回任务 ID，不等待任务完成。拒绝显式实时/国际站/Token Plan 地址；显式 Batch/自定义代理地址沿用现有凭证。不自动回退或重放 POST。",
+        "--batch 发送单次同步 Batch Chat 请求，即使 TTY 也强制非流式；不能与 --prime、--api responses 或 --stream 同用。--message/--messages-file 提供同一请求的对话上下文，不表示文件中的独立请求。文件推理使用 batch create/get/download：create 返回任务 ID，不等待任务完成。--batch 优先于 DASHSCOPE_BASE_URL 和 Profile 中的地址。使用 Batch 地址或代理时可显式传入 --base-url。不支持显式指定实时地址、国际站或 Token Plan。不自动回退或重放 POST。",
     },
     {
       "en-US": "Batch Chat total request timeout defaults to 300s; --timeout must be 60–3600s.",

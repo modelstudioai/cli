@@ -3,7 +3,11 @@
  *
  * Rolling CDN pointers (bailian-cli binary):
  *   - stable  → build writes `latest.json`; OSS maintains `manifest.json` (+ `latest.json`)
- *   - channel → always `sync-release.json` on OSS / GH rolling release `channel-sync-release`
+ *   - channel → always `sync-release.json` at the OSS prefix root
+ *
+ * The GitHub rolling prerelease `channel-sync-release` is retired: immutable
+ * releases forbid mutating published releases, so OSS is the sole rolling
+ * pointer surface.
  *
  * The workflow `--channel` value remains the npm dist-tag (and versioned GH release notes).
  * It does not choose the CDN rolling filename.
@@ -64,12 +68,4 @@ export function rollingManifestChannelId(mode) {
   if (mode === "stable") return STABLE_ROLLING_CHANNEL;
   if (mode === "channel") return SYNC_RELEASE_CHANNEL;
   throw new Error(`rollingManifestChannelId: unknown mode ${mode}`);
-}
-
-/** GitHub rolling prerelease tag that holds only the CDN channel pointer. */
-export function rollingChannelReleaseTag(mode) {
-  if (mode !== "channel") {
-    throw new Error("rollingChannelReleaseTag is only valid for mode=channel");
-  }
-  return `channel-${SYNC_RELEASE_CHANNEL}`;
 }

@@ -89,12 +89,19 @@ test("seven-package promotion resumes from the third package without reissuing c
     plan.files["npm/" + file] = createHash("sha256").update(bytes).digest("hex");
     integrities[name] = "sha512-" + createHash("sha512").update(bytes).digest("base64");
   }
+  let stagedInRun = true;
+  let versionReads = 0;
   globalThis.fetch = async (url) => {
-    const n = decodeURIComponent(new URL(url).pathname.slice(1));
-    return Response.json({
-      versions: { "2.0.0": { dist: { integrity: integrities[n] } } },
-      "dist-tags": { latest: JSON.parse(readFileSync(state))[n] ?? "1.0.0" },
-    });
+    const path = new URL(url).pathname;
+    const distTags = path.match(/^\/-\/package\/([^/]+)\/dist-tags$/);
+    if (distTags)
+      return Response.json({ latest: JSON.parse(readFileSync(state))[distTags[1]] ?? "1.0.0" });
+    assert.equal(stagedInRun, false, "Fresh promotion cannot wait for version visibility");
+    const [, name, version] = path.split("/");
+    assert.equal(version, plan.version);
+    versionReads++;
+    if (!integrities[name]) return new Response(null, { status: 404 });
+    return Response.json({ name, version, dist: { integrity: integrities[name] } });
   };
   let fail = true;
   const issued = new Set();
@@ -107,84 +114,29 @@ test("seven-package promotion resumes from the third package without reissuing c
     },
     confirm: async () => {},
   };
-  await assert.rejects(promoteNpm(service, {}, plan, root), /third/);
+  const promote = () => promoteNpm(service, {}, plan, root, { stagedInRun });
+  await assert.rejects(promote(), /third/);
+  assert.equal(versionReads, 0);
+  stagedInRun = false;
   fail = false;
-  await promoteNpm(service, {}, plan, root);
-  await promoteNpm(service, {}, plan, root);
+  const lastName = ALL_PACKAGES.at(-1).name;
+  const lastIntegrity = integrities[lastName];
+  delete integrities[lastName];
+  await assert.rejects(promote(), /Package version missing/);
+  assert.equal(issued.size, 2);
+  integrities[lastName] = "wrong";
+  await assert.rejects(promote(), /conflicts/);
+  assert.equal(issued.size, 2);
+  integrities[lastName] = lastIntegrity;
+  versionReads = 0;
+  await promote();
+  assert.equal(versionReads, 7);
+  await promote();
   assert.deepEqual(
     readFileSync(log, "utf8").trim().split("\n"),
     ALL_PACKAGES.map((p) => p.name),
   );
 });
-import { promoteGithub } from "./promotion.mjs";
-test("GitHub keeps previous asset by ID and can finish a gap without deleting or clobbering it", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "release-gh-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, "native"));
-  const previous = "0.0.0-beta-abababa-202612101200",
-    version = "0.0.0-beta-acacaca-202612101230",
-    canonical = "sync-release.json";
-  const data = (v) => Buffer.from(JSON.stringify({ version: v }));
-  const bytes = data(version);
-  const h = (b) => createHash("sha256").update(b).digest("hex");
-  writeFileSync(join(root, "native", canonical), bytes);
-  const assets = [{ id: 1, name: canonical, bytes: data(previous) }],
-    commands = [];
-  const info = (a) => ({ name: a.name, id: a.id, digest: "sha256:" + h(a.bytes) });
-  const reply = (x) => Buffer.from(JSON.stringify(x));
-  const gh = (...args) => {
-    commands.push(args);
-    let path = args.find((x) => x.startsWith("repos/") || x.startsWith("https://"));
-    if (args[0] === "release" && args[1] === "view")
-      return reply({
-        tagName: "channel-sync-release",
-        isPrerelease: true,
-        assets: assets.map(info),
-      });
-    if (args.includes("PATCH")) {
-      const a = assets.find((x) => x.id === Number(path.split("/").at(-1)));
-      a.name = args.at(-1).slice(5);
-      return reply({});
-    }
-    if (args.includes("POST")) {
-      assets.push({ id: 2, name: new URL(path).searchParams.get("name"), bytes });
-      return reply({});
-    }
-    if (path.endsWith("releases?per_page=100"))
-      return reply([[{ tag_name: "channel-sync-release" }]]);
-    if (path.endsWith("assets?per_page=100")) return reply([assets.map(info)]);
-    if (path.includes("/tags/")) return reply({ id: 11 });
-    if (args.includes("Accept: application/octet-stream"))
-      return assets.find((x) => x.id === Number(path.split("/").at(-1))).bytes;
-    throw Error("Unexpected fixture call " + args);
-  };
-  let fail = true;
-  const service = {
-    reserve: async (id, key, expected, predecessor) => {
-      if (fail && key === "github/canonical") {
-        fail = false;
-        throw Error("interrupt after retaining");
-      }
-      return { id: key, key, expected, predecessor, issue: true };
-    },
-    confirm: async () => {},
-  };
-  const plan = { mode: "channel", version, files: { ["native/" + canonical]: h(bytes) } };
-  const run = () => promoteGithub(service, {}, plan, root, "example/lab", gh);
-  await assert.rejects(run(), /interrupt after retaining/);
-  assert.equal(
-    assets.find((x) => x.name === canonical),
-    undefined,
-  );
-  await run();
-  await run();
-  assert.equal(assets.find((x) => x.name === canonical).id, 2);
-  assert.equal(assets[0].name, "prior-" + h(data(previous)) + ".json");
-  const renames = commands.filter((args) => args.includes("PATCH")).length;
-  assets.find((x) => x.name === canonical).bytes = Buffer.from(
-    JSON.stringify({ version, changed: true }),
-  );
-  await assert.rejects(run(), /Different rolling bytes/);
-  assert.equal(commands.filter((args) => args.includes("PATCH")).length, renames);
-  assert.ok(commands.every((args) => !args.includes("DELETE") && !args.includes("--clobber")));
-});
+// The GitHub rolling prerelease promotion test was removed with promoteGithub:
+// immutable releases forbid mutating a published release, so the OSS
+// sync-release.json is the sole rolling channel pointer.

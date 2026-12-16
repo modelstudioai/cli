@@ -1,19 +1,18 @@
 import {
-  defineCommand,
+  defineWorkspaceConsoleCommand,
   effectiveConsoleGatewayConfig,
   type Command,
   type FlagsDef,
   type Settings,
 } from "bailian-cli-core";
-import { consoleWorkspaceIdentityPreview, resolveConsoleWorkspaceAgent } from "./workspace.ts";
+import { consoleWorkspaceIdentityPreview } from "./workspace.ts";
 
 /** Bind the whole read chain to one explicitly selected Console workspace. */
 export function defineConsoleReadCommand<Flags extends FlagsDef>(
   spec: Command<Flags>,
 ): Command<Flags> {
-  return defineCommand({
+  return defineWorkspaceConsoleCommand({
     ...spec,
-    auth: "console",
     defaultOutput: "json",
     notes: [
       ...(spec.notes ?? []),
@@ -24,14 +23,6 @@ export function defineConsoleReadCommand<Flags extends FlagsDef>(
           "选定工作空间时，先解析其 Console 身份，仅对本次执行覆盖 --console-switch-agent。解析失败即停止查询；dry-run 仅预览此步骤。",
       },
     ],
-    async run(ctx) {
-      let client = ctx.client;
-      if (!ctx.settings.dryRun) {
-        const switchAgent = await resolveConsoleWorkspaceAgent(ctx);
-        if (switchAgent !== undefined) client = client.withConsoleSwitchAgent(switchAgent);
-      }
-      await spec.run({ ...ctx, client });
-    },
   });
 }
 

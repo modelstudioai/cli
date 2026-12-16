@@ -6,12 +6,32 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
-## [2.23.0] - 2026-12-14
+## [2.23.0] - 2026-12-15
 
-### 新增
+### CLI 更新
 
-- `bl finetune audio create` 支持 `qwen-audio-3.0-tts-flash` 全参数 sft 训练。数据集支持 `oss://bucket/key` 挂载路径或文件 ID，`--validations` 对应可选的 `evaluation_datasets` 字段，`--lm-epoch`（5–15）是唯一暴露的超参数。`--dry-run` 会按 TTS 计费公式（`(lm_epoch + 50) × 25 × 音频总秒数`，0.1 元/千 token）估算训练 token 量。
-- `bl dataset validate` 新增 `tts` 与 `tts-eval` 校验。它们检查 `wav_fn` 是否引用 `.wav` 文件、从 WAV 头估算每条音频时长、对短于 1 秒的片段给出提示，并在单个说话人超过 30 分钟训练上限时阻断上传。
+- [变更] **`--to` 版本固定（不兼容变更）**：`bl update --to <version>` 现在会持续固定所选版本，直到下次不带 `--to` 的更新，而非仅生效一次。要恢复自动更新，运行不带 `--to` 的 `bl update`。
+- [变更] **CI 和脚本中的自动更新（不兼容变更）**：普通命令在非交互运行（CI、管道、agent）中不再静默升级，保留已安装版本并仅提示。需要升级时显式运行 `bl update`。
+- [变更] **更新结果校验**：`bl update` 成功退出也可能已回滚。检查 JSON `status`：`restored` 表示已恢复旧版（读 `version`），`unchanged` 表示未更新（原因见 `reason`）。
+- [变更] **撤回版本与降级**：不带 `--to` 时，`bl update` 会把已撤回的版本替换为仍在发布的最新正式版，但保留仍在发布的更新安装（`status: unchanged`，`reason: ahead`）。
+- [变更] **npm 安装来源**：npm 更新现在使用你配置的 npm registry，不再强制官方 registry。
+- [修复] **Windows 更新**：PowerShell（`.ps1`）shim 现在通过 PowerShell 启动，失败的更新会恢复全部已发布的二进制。
+
+### 微调
+
+- [新增] **Qwen-Audio-TTS 训练**：`bl finetune audio create` 支持 `qwen-audio-3.0-tts-flash` 全参数 sft。数据集用 `oss://bucket/key` 挂载或文件 ID；`--validations`（仅 OSS 挂载、最多 100 条）下发为 `evaluation_datasets`；`--lm-epoch`（5–15）是唯一超参数。`--dry-run` 会估算训练费用。
+- [新增] **TTS 数据集校验**：`bl dataset validate` 新增 `tts-eval` schema，并增强 `tts`：从 WAV 头估算时长、检查说话人一致性、对短于 1 秒的片段提示，以及每说话人 30 分钟最低时长门槛（qwen-audio-tts 报错，其余警告）。
+
+### 鉴权
+
+- [新增] **模型 Key 与业务空间地址自动获取**：保存控制台登录后，`bl` 首次调用模型会自动创建普通 API Key 存入 Profile，并为 HappyWan/Prime 等模型解析业务空间地址。显式 `--api-key`/`--base-url`/env 覆盖时不触发。
+- [变更] **控制台登录创建 Key 的时机**：`bl auth login --console` 不再在登录时创建 API Key，改为首次调用模型时创建。需要立即拿到 Key 的脚本，请先运行一次模型命令，或用 `bl auth login --api-key` 导入。
+- [修复] **控制台会话续期**：续期绑定已确认的 Profile，切换 Profile 或登出后延迟的续期不再把凭证写回错误 Profile，并保留地域路由。
+- [修复] **V4 API Key 脱敏**：调试日志与个人记忆插件不再完整泄露 V4 格式 API Key，现在整段脱敏。
+
+### Batch Chat
+
+- [修复] **`--batch` 地址优先级**：`bl text chat --batch` 现在优先于 `DASHSCOPE_BASE_URL` 和 Profile 中的地址，路由到 Batch 主机。显式 `--base-url` 仍优先；国际站、Token Plan 与实时地址仍被拒绝。
 
 ## [2.22.0] - 2026-12-11
 

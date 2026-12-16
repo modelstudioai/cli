@@ -24,3 +24,19 @@ describe("sensitive filters", () => {
     expect(quotesMatchSource("住北京", ["我平时住杭州"])).toBe(false);
   });
 });
+
+it.each(["sk-abc.part_2.signature", "sk-sp-plan-test.key", "sk-a_b-cd0123456789xyz"])(
+  "blocks the entire fragment containing %s even with sensitive data permission",
+  (key) => {
+    expect(filterForUpload(`notes (${key}).`, { allowSensitive: true })).toEqual({
+      safeText: null,
+      blockedCredential: true,
+      blockedSensitive: false,
+    });
+  },
+);
+
+it("keeps ordinary task identifiers", () => {
+  const text = "task-abcdefgh1234567890";
+  expect(filterForUpload(text).safeText).toBe(text);
+});

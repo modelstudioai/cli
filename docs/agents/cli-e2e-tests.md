@@ -230,6 +230,37 @@ test("foo bar --dry-run 仅输出计划", async () => {
 });
 ```
 
+## Memory Sync 本地跨平台验证
+
+常规 Ubuntu 分片仍自动发现并执行这两套测试。macOS 和 Windows 的原生验证仅在本地按需运行，PR 和发布均不依赖原生 runner。在仓库根目录使用 Node.js 22 和 pnpm：
+
+```sh
+pnpm install --frozen-lockfile
+pnpm exec vp test packages/commands/tests/memory-sync.test.ts packages/commands/tests/e2e/memory/memory-sync.e2e.test.ts
+```
+
+Windows 可在 PowerShell 7 运行以下安装包 smoke 和中文 UTF-8 BOM 文件预览。UNC 示例要求当前用户能访问临时目录所在盘的本机管理共享（如 `C$`）。
+
+```powershell
+$temp = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))).FullName
+$pack = Join-Path $temp 'memory packages'
+pnpm -r --filter-prod bailian-cli... run build
+if ($LASTEXITCODE -ne 0) { throw "Command failed ($LASTEXITCODE)" }
+pnpm -r --filter-prod bailian-cli... pack --pack-destination "$pack"
+if ($LASTEXITCODE -ne 0) { throw "Command failed ($LASTEXITCODE)" }
+node --import tsx tools/smoke-memory-package.mjs "$pack"
+if ($LASTEXITCODE -ne 0) { throw "Package smoke failed ($LASTEXITCODE)" }
+
+$source = Join-Path $temp 'memory sync 输入.txt'
+Set-Content -LiteralPath $source -Value '长期偏好' -Encoding utf8BOM
+$drive = [IO.Path]::GetPathRoot($source)
+$unc = '\\localhost\' + $drive[0] + '$\' + $source.Substring($drive.Length)
+$json = pnpm exec tsx packages/cli/src/main.ts memory sync --file $unc --user-id test --workspace-id ws_test --extract false --dry-run --output json
+if ($LASTEXITCODE -ne 0) { throw "Command failed ($LASTEXITCODE)" }
+$preview = $json | ConvertFrom-Json
+if ($preview.summary.planned_adds -ne 1 -or $preview.items[0].request.custom_content.Trim() -ne '长期偏好') { throw 'Incorrect UNC preview' }
+```
+
 ## Memory 发布前审计
 
 发布判断应包含命令契约、风险到测试的映射和安装产物验证，不能只看用例总数或源代码 harness 全绿。参考 [Memory CLI 发布审计](../memory/2026-10-19-cli-release-audit.md)。`tools/smoke-memory-package.mjs` 接受本地 tarball 目录，使用隔离配置安装并执行产物 bin；`--live` 只对随机测试身份执行自清理 CRUD。服务 fixture 未配置的分组必须在报告中列为未运行，不能当作通过。真实 dsh/Skill 宿主是否作为门槛按当次用户明确的范围决定。

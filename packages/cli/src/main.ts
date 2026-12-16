@@ -24,6 +24,7 @@ void runToExit(
       npmPackage: "bailian-cli",
       quickStartTasks,
       commandPacks: commandPackPolicy,
+      modelKeyProvisioning: true,
       preControlPlane: () => resolvePreControlPlane(process.env),
     },
   ),

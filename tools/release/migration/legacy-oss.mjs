@@ -1,11 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ossMirrorPlans } from "../lib/binary-release.mjs";
-import {
-  mirrorReleaseAssetsToOss,
-  syncStaticFilesToOss,
-  maintainReleaseManifest,
-} from "../lib/oss-direct-upload.mjs";
+import { mirrorReleaseAssetsToOss, syncStaticFilesToOss } from "../lib/oss-direct-upload.mjs";
 
 // The caller authenticates and verifies the complete bundle before reserving this delivery.
 export async function deliverLegacyOss(bundle, plan, dryRun = false) {
@@ -25,13 +21,6 @@ export async function deliverLegacyOss(bundle, plan, dryRun = false) {
   });
   const result = await mirrorReleaseAssetsToOss({ ...options, plans });
   if (!dryRun && result.skipped) throw new Error("Required OSS delivery skipped");
-  if (plan.mode === "stable" && !result.skipped) {
-    await maintainReleaseManifest({
-      ...options,
-      strict: true,
-      tag: plan.tag,
-      channelJsonPath: join(dir, "latest.json"),
-    });
-  }
+  // Stable CDN activation is a separate step after all npm tags are verified.
   return result;
 }
