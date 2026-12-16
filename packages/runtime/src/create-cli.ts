@@ -55,13 +55,6 @@ import { createCommandPackManager } from "./command-packs/manager.ts";
 import type { CommandPackPolicy } from "./command-packs/types.ts";
 import { createTranslator } from "./i18n.ts";
 
-export {
-  forceExitAfterGrace,
-  needsWindowsLibuvExitGrace,
-  NODE_DISPATCHER_CLOSE_TIMEOUT_MS,
-  NODE_EXIT_FORCE_MS,
-} from "./force-exit.ts";
-
 /** Per-product identity injected by each CLI entrypoint (bl / rag / …). */
 export interface CliOptions {
   /** Product binary name and default invocation (e.g. "bl", "rag"). */
@@ -207,27 +200,20 @@ function handleInterrupt(): void {
         format: active.getOutputFormat(),
       }),
     )
-    .finally(() => {
-      void forceExitAfterGrace(130);
-    });
+    .finally(() => process.exit(130));
 }
 
 /** Keep EPIPE protection after run() returns, without retaining completed invocations. */
 function handleStdoutPipeError(error: NodeJS.ErrnoException): void {
   // Broken pipe: further flush cannot deliver data and may wait out the timeout.
-  if (error.code === "EPIPE") {
-    void forceExitAfterGrace(0);
-    return;
-  }
+  if (error.code === "EPIPE") process.exit(0);
   const active = activeProcessOutputs.values().next().value;
   if (active) {
     const code = active.getReporter().error(error);
     void flushOutput(INTERRUPT_FLUSH_TIMEOUT_MS, {
       mode: "deadline",
       format: active.getOutputFormat(),
-    }).finally(() => {
-      void forceExitAfterGrace(code);
-    });
+    }).finally(() => process.exit(code));
     return;
   }
   // Outside an invocation, let other listeners handle errors or retain Node's failure behavior.
@@ -596,6 +582,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
  * (~50 s on Windows release binaries). Affected Windows Node versions get a
  * bounded dispatcher close + short delay before `process.exit` to avoid the
  * UV_HANDLE_CLOSING race (#356); other Node platforms exit immediately.
+ * Failure / interrupt paths still call `process.exit` directly.
  *
  * `run()` itself stays unchanged for in-process harnesses. Install write
  * tracking before `run()` so every real write's callback is awaited; an empty

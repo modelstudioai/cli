@@ -1,15 +1,23 @@
-import { Agent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { Agent, getGlobalDispatcher, setGlobalDispatcher, type Dispatcher } from "undici";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { runToExit } from "../src/create-cli.ts";
 import {
   NODE_DISPATCHER_CLOSE_TIMEOUT_MS,
   NODE_EXIT_FORCE_MS,
   needsWindowsLibuvExitGrace,
-  runToExit,
-} from "../src/create-cli.ts";
+} from "../src/force-exit.ts";
 
 const originalNodeVersion = process.versions.node;
+let originalDispatcher: Dispatcher;
+let testDispatcher: Agent;
 
-afterEach(() => {
+beforeEach(() => {
+  originalDispatcher = getGlobalDispatcher();
+  testDispatcher = new Agent();
+  setGlobalDispatcher(testDispatcher);
+});
+
+afterEach(async () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   process.exitCode = undefined;
@@ -19,9 +27,29 @@ afterEach(() => {
     configurable: true,
     enumerable: true,
   });
-  // runToExit closes the global dispatcher; restore a fresh agent for later tests.
-  setGlobalDispatcher(new Agent());
+  setGlobalDispatcher(originalDispatcher);
+  try {
+    await testDispatcher.close();
+  } catch {
+    // Close may already have run or been mocked during the test.
+  }
 });
+
+function mockAffectedWindowsNode(): void {
+  vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  Object.defineProperty(process.versions, "node", {
+    value: "24.10.0",
+    configurable: true,
+    enumerable: true,
+  });
+}
+
+/** Drain microtasks without advancing fake timers (avoid vi.waitFor). */
+async function flushMicrotasks(turns = 20): Promise<void> {
+  for (let index = 0; index < turns; index++) {
+    await Promise.resolve();
+  }
+}
 
 test("needsWindowsLibuvExitGrace covers affected Windows Node ranges only", () => {
   expect(needsWindowsLibuvExitGrace("darwin", "24.10.0")).toBe(false);
@@ -123,45 +151,77 @@ test("runToExit exits immediately on fixed Windows Node", async () => {
   expect(close).not.toHaveBeenCalled();
 });
 
-test("runToExit delays exit on affected Windows Node", async () => {
-  vi.spyOn(process, "platform", "get").mockReturnValue("win32");
-  Object.defineProperty(process.versions, "node", {
-    value: "24.10.0",
-    configurable: true,
-    enumerable: true,
-  });
+test("runToExit closes the dispatcher then waits the full force-exit grace", async () => {
+  mockAffectedWindowsNode();
   vi.useFakeTimers();
+  let resolveClose!: () => void;
+  const closeGate = new Promise<void>((resolve) => {
+    resolveClose = resolve;
+  });
+  const close = vi.spyOn(getGlobalDispatcher(), "close").mockImplementation(() => closeGate);
   const exit = vi
     .spyOn(process, "exit")
     .mockImplementation((() => undefined) as typeof process.exit);
+
   const pending = runToExit({ run: vi.fn(async () => undefined) });
-  await Promise.resolve();
+  await flushMicrotasks();
+  expect(close).toHaveBeenCalledOnce();
   expect(exit).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(NODE_DISPATCHER_CLOSE_TIMEOUT_MS + NODE_EXIT_FORCE_MS);
+
+  resolveClose();
+  await flushMicrotasks();
+  expect(exit).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(NODE_EXIT_FORCE_MS - 1);
+  expect(exit).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(1);
+  await pending;
+  expect(exit).toHaveBeenCalledWith(0);
+});
+
+test("runToExit still exits when dispatcher close rejects", async () => {
+  mockAffectedWindowsNode();
+  vi.useFakeTimers();
+  const close = vi
+    .spyOn(getGlobalDispatcher(), "close")
+    .mockImplementation(() => Promise.reject(new Error("close failed")));
+  const exit = vi
+    .spyOn(process, "exit")
+    .mockImplementation((() => undefined) as typeof process.exit);
+
+  const pending = runToExit({ run: vi.fn(async () => undefined) });
+  await flushMicrotasks();
+  expect(close).toHaveBeenCalledOnce();
+  expect(exit).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(NODE_EXIT_FORCE_MS - 1);
+  expect(exit).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(1);
   await pending;
   expect(exit).toHaveBeenCalledWith(0);
 });
 
 test("runToExit still exits when dispatcher close never settles", async () => {
-  vi.spyOn(process, "platform", "get").mockReturnValue("win32");
-  Object.defineProperty(process.versions, "node", {
-    value: "24.10.0",
-    configurable: true,
-    enumerable: true,
-  });
-  vi.spyOn(getGlobalDispatcher(), "close").mockImplementation(
-    () => new Promise<void>(() => undefined),
-  );
+  mockAffectedWindowsNode();
+  const close = vi
+    .spyOn(getGlobalDispatcher(), "close")
+    .mockImplementation(() => new Promise<void>(() => undefined));
   vi.useFakeTimers();
   const exit = vi
     .spyOn(process, "exit")
     .mockImplementation((() => undefined) as typeof process.exit);
+
   const pending = runToExit({ run: vi.fn(async () => undefined) });
-  await Promise.resolve();
+  await flushMicrotasks();
+  expect(close).toHaveBeenCalledOnce();
   expect(exit).not.toHaveBeenCalled();
+
   await vi.advanceTimersByTimeAsync(NODE_DISPATCHER_CLOSE_TIMEOUT_MS);
-  await Promise.resolve();
+  await flushMicrotasks();
   expect(exit).not.toHaveBeenCalled();
+
   await vi.advanceTimersByTimeAsync(NODE_EXIT_FORCE_MS);
   await pending;
   expect(exit).toHaveBeenCalledWith(0);

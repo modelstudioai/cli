@@ -2,15 +2,7 @@
 // each entrypoint (bl / rag / …) injects its own command set via createCli().
 
 // Entrypoint factory + identity
-export {
-  createCli,
-  forceExitAfterGrace,
-  needsWindowsLibuvExitGrace,
-  NODE_DISPATCHER_CLOSE_TIMEOUT_MS,
-  NODE_EXIT_FORCE_MS,
-  registerInterruptHandler,
-  runToExit,
-} from "./create-cli.ts";
+export { createCli, registerInterruptHandler, runToExit } from "./create-cli.ts";
 export { buildCommandSchema, serializeCommandSchema } from "./introspect.ts";
 export type { CommandSchema, CommandSchemaNode } from "./introspect.ts";
 export type { Cli, CliOptions } from "./create-cli.ts";

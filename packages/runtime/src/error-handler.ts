@@ -9,7 +9,6 @@ import {
 import type { OutputReporter } from "./output/reporter.ts";
 import { flushOutput } from "./output/flush.ts";
 import { sanitizeDiagnosticDetails } from "./output/diagnostics.ts";
-import { forceExitAfterGrace } from "./force-exit.ts";
 import { API_KEY_PAGE } from "./urls.ts";
 
 /** Render the error, flush tracked stderr/stdout, then terminate. */
@@ -20,7 +19,7 @@ export async function handleError(
   const code = reporter.error(error);
   // Wait until writes complete; no timeout, so format-based warnings do not apply.
   await flushOutput(null);
-  return await forceExitAfterGrace(code);
+  process.exit(code);
 }
 
 export function normalizeError(
