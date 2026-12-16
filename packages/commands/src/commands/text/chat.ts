@@ -103,8 +103,8 @@ const CHAT_FLAGS = {
     valueHint: "<true|false>",
     description: {
       "en-US":
-        "Enable built-in web search (Chat Completions API only; default: true for qwen4-max)",
-      "zh-CN": "启用模型内置联网搜索（仅 Chat Completions API；qwen4-max 默认开启）",
+        "Enable built-in web search (Chat Completions API only; default: true for qwen4-max / qwen3.8-max)",
+      "zh-CN": "启用模型内置联网搜索（仅 Chat Completions API；qwen4-max / qwen3.8-max 默认开启）",
     },
   },
   builtinTool: {

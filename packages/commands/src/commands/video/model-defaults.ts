@@ -120,9 +120,22 @@ type VideoLegacyOptionFlags = {
 };
 
 /**
+ * True when a configured Profile default should keep priority over legacy-flag
+ * fallback (not unset / HappyWan / auto).
+ */
+function keepConfiguredProfile(profileDefault: string | undefined): profileDefault is string {
+  return (
+    profileDefault !== undefined &&
+    !isHappyWanVideoModel(profileDefault) &&
+    profileDefault !== "auto"
+  );
+}
+
+/**
  * Resolve the effective video model.
- * Profile defaults (e.g. Token Plan login presets) are not treated as an explicit
- * `--model`; legacy-only flags then fall back to wan3.0-video instead of failing.
+ * Profile defaults are not treated as an explicit `--model`. Legacy-only flags fall
+ * back to wan3.0-video only when the Profile is unset, HappyWan, or `auto` (MCP cannot
+ * take those flags); other configured Profile models keep priority.
  */
 export function resolveVideoModel(
   explicitModel: string | undefined,
@@ -154,7 +167,7 @@ export function resolveVideoModel(
     return explicitModel;
   }
   if (legacyFlags.length) {
-    return LEGACY_VIDEO_MODEL;
+    return keepConfiguredProfile(profileDefault) ? profileDefault : LEGACY_VIDEO_MODEL;
   }
   if (profileDefault) {
     return profileDefault;
