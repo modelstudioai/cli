@@ -142,7 +142,7 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 #### Notes
 
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
-- Without a model override, --file, --negative-prompt, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.
+- Without an explicit --model, --file, --negative-prompt, --prompt-extend and --seed keep wan3.0-video (including when a Profile default is HappyWan).
 - Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45.
 - Prime mode requires an explicit model.
 - HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
@@ -209,7 +209,7 @@ bl video generate --prime --workspace-id <id> --model wan3.0-video-prime --promp
 
 #### Notes
 
-- Without a model override, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.
+- Without an explicit --model, --prompt-extend and --seed keep wan3.0-video (including when a Profile default is HappyWan).
 - Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45. --image-voice / --video-voice pair by position and must not exceed the matching media count.
 - HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.

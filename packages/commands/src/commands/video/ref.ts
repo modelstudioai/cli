@@ -41,12 +41,7 @@ export default defineCommand({
   auth: "apiKey",
   requiresModelWorkspace: ({ flags, settings, localize }) =>
     isHappyWanVideoModel(
-      resolveVideoModel(
-        flags.model || settings.defaultReferenceToVideoModel,
-        flags,
-        false,
-        localize,
-      ),
+      resolveVideoModel(flags.model, settings.defaultReferenceToVideoModel, flags, false, localize),
     ),
   usageArgs: "--prompt <text> --image <url>... [--ref-video <url>...] [flags]",
   flags: {
@@ -208,9 +203,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Without a model override, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.",
+        "Without an explicit --model, --prompt-extend and --seed keep wan3.0-video (including when a Profile default is HappyWan).",
       "zh-CN":
-        "未指定模型时，--prompt-extend 和 --seed 沿用 wan3.0-video。Token Plan 默认值保持不变。",
+        "未显式指定 --model 时，--prompt-extend 和 --seed 沿用 wan3.0-video（即使 Profile 默认已是 HappyWan）。",
     },
     {
       "en-US":
@@ -232,7 +227,8 @@ export default defineCommand({
     const videoVoices = flags.videoVoice || [];
 
     const model = resolveVideoModel(
-      flags.model || settings.defaultReferenceToVideoModel,
+      flags.model,
+      settings.defaultReferenceToVideoModel,
       flags,
       ctx.client.usesTokenPlanEndpoint(),
       ctx.localize,
