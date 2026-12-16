@@ -50,6 +50,7 @@ export {
   classifyModelHost,
   hostnameOf,
   isNonBeijingDashScopeEndpoint,
+  isSingaporeModelEndpoint,
   type OrdinaryWorkspaceRegion,
   type DomesticWorkspaceRegion,
   type ApiKeyEndpointKind as ModelEndpointKind,

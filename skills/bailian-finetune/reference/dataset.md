@@ -403,6 +403,7 @@ bl dataset split --input labeled.jsonl --dev-ratio 0.2 --dry-run
 - Supports .jsonl (text/decision) and .zip (audio/image/video archives with a data.jsonl manifest). Seven record schemas are recognized: chatml = {messages:[...]} (SFT); dpo = {messages:[...], chosen, rejected}; cpt = {text:"..."}; decision = {state:{content}, questions:{...}}; tts = {wav_fn:"train/xxx.wav", text:"..."}; image = {img_path:"..."}; video = {first_frame_path:...}.
 - With no --schema, state/questions is validated as decision data, wav_fn as TTS, img_path as image, chosen/rejected as DPO, text (no messages) as CPT, otherwise ChatML.
 - Upload cap: 300MB for text, CPT, decision and TTS data; 1GB for image/video ZIPs. Without --schema, ZIP archives are sniffed from their first data.jsonl record so image/video ZIPs get 1GB automatically; pass --schema only to override. Upload uses the OpenAI-compatible /compatible-mode/v1/files endpoint so the purpose tag is persisted.
+- Local/API upload follows the profile endpoint's region and is supported in both cn-beijing and Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com). Importing from OSS and OSS dataset mounting (finetune create --datasets oss://...) are cn-beijing-only.
 
 #### Examples
 

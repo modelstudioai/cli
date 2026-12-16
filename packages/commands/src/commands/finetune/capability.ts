@@ -9,6 +9,7 @@ import {
   TRAINING_TYPES_CLI,
   FINETUNE_CATALOG_SUPPORTS,
   anonymousConsoleCall,
+  catalogConsoleSettings,
   UsageError,
   type HttpDeps,
   type Settings,
@@ -115,7 +116,12 @@ export default defineCommand({
 
     // Direction 1: by model → which training types it supports.
     if (model) {
-      const capability = await fetchModelCapability(settings, model, diagnostics);
+      const capability = await fetchModelCapability(
+        settings,
+        model,
+        diagnostics,
+        ctx.client.baseUrl,
+      );
       if (!capability) {
         const resultData2 = { model, error: `No foundation model found matching "${model}".` };
         ctx.output.result(
@@ -148,7 +154,10 @@ export default defineCommand({
       );
     }
     const { method, variant } = trainingTypeMethodVariant(trainingType);
-    const all = await fetchAllFoundationModels(settings, diagnostics);
+    const all = await fetchAllFoundationModels(
+      catalogConsoleSettings(settings, ctx.client.baseUrl),
+      diagnostics,
+    );
     const matched = all
       .filter((record) => modelSupportsTrainingType(record, trainingType))
       .map((record) => ({

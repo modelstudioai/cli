@@ -79,11 +79,10 @@ export const SERVICE_PLANES: readonly ServicePlane[] = [
   },
   {
     key: "custom-model-import",
-    // `CUSTOM_MODEL_IMPORT_ENDPOINT` hardcodes the public mainland DashScope
-    // host because workspace hosts answer HTTP 404 for this API family. The
-    // product is mainland-only even when the credential's base URL is
-    // international, so the verdict comes from the product, not the host.
-    site: "domestic",
+    // The import API uses the public DashScope host with the underscore path in
+    // both regions (cn-beijing dashscope / Singapore dashscope-intl). The site
+    // follows the resolved host, not a fixed product verdict.
+    site: "follow",
     prefixes: ["/api/v1/custom_models/"],
   },
 ];
