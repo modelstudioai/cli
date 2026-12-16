@@ -18,8 +18,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "The list is returned dynamically by the console API and may change between releases. Import is currently available only in the Beijing region.",
-      "zh-CN": "清单由控制台接口动态返回，可能随版本更新调整。导入当前仅北京地域开放。",
+        "The list is returned dynamically by the console API for the selected console region/site and may change between releases. The import API (`cmodel import`) is offered in cn-beijing and Singapore (ap-southeast-1) and follows the profile endpoint's region.",
+      "zh-CN":
+        "清单由控制台接口按所选控制台地域/站点动态返回，可能随版本更新调整。导入 API（cmodel import）在华北2（北京）与新加坡（ap-southeast-1）开放，并跟随 Profile 端点的地域。",
     },
   ],
   async run(ctx) {

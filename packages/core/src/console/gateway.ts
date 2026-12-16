@@ -6,6 +6,7 @@ import type { HttpDeps } from "../client/http.ts";
 import { httpTransport } from "../client/transport.ts";
 import type { Settings } from "../config/schema.ts";
 import { requirePreConsoleGateway, type PreControlPlane } from "../config/control-plane.ts";
+import { isSingaporeModelEndpoint } from "../config/model-endpoints.ts";
 import { BailianError, UsageError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import { nestedConsoleFailure } from "./response.ts";
@@ -49,6 +50,22 @@ function resolveGateway(region: string, site: ConsoleSite): ConsoleGatewayInfo {
 /** Region default follows the site; an explicit --console-region may override it. */
 export function defaultConsoleRegion(site: ConsoleSite): string {
   return site === "international" ? "ap-southeast-1" : "cn-beijing";
+}
+
+/**
+ * Align a public catalog query (e.g. the trainable `listFoundationModels`
+ * catalog) with the model connection's region. When the user has not explicitly
+ * selected a console region/site and the model endpoint is Singapore, query the
+ * ap-southeast-1 international catalog instead of the cn-beijing default, so the
+ * models and training types reported match the endpoint that will run the job.
+ *
+ * Explicit console configuration always wins; non-Singapore hosts (including
+ * other international regions and custom proxies) keep the caller's defaults.
+ */
+export function catalogConsoleSettings(settings: Settings, modelBaseUrl?: string): Settings {
+  if (settings.consoleRegion !== undefined || settings.consoleSite !== undefined) return settings;
+  if (!isSingaporeModelEndpoint(modelBaseUrl)) return settings;
+  return { ...settings, consoleRegion: "ap-southeast-1", consoleSite: "international" };
 }
 
 export function resolveConsoleGatewayOrigin(
