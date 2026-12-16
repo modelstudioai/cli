@@ -58,7 +58,11 @@ export async function reconcileOss({ ledger, id, plan, dir, approval, review, re
   ];
   for (const [key, file] of files) {
     const bytes = await read(key);
-    const expected = plan.files[file];
+    // New admissions keep both pointers on the predecessor until npm is ready.
+    const expected =
+      file === "native/latest.json" && Object.hasOwn(previous.oss, "predecessor")
+        ? previous.oss.predecessor
+        : plan.files[file];
     assert.match(expected, /^[a-f0-9]{64}$/);
     assert.equal(sha(bytes), expected, "Remote bytes differ: " + key);
     proofs[key] = expected;

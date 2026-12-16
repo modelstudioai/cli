@@ -344,6 +344,8 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   ) => string | undefined;
   /** Credential this command requires. See {@link AuthRequirement}. */
   auth: AuthRequirement;
+  /** Commands with their own credentials must never inherit the Profile account. */
+  telemetryAccountSource?: "console";
   /**
    * Capability key used for Profile API-key selection (see
    * `selectApiKeyResolutionSources`). Defaults to the command path joined with
@@ -353,6 +355,12 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
    * `--mode mcp` keeps the MCP-only `search.web` capability.
    */
   authCapability?: (flags: ParsedFlags<F>) => string;
+  /** Routes such as Batch choose their own host independently of the workspace. */
+  usesFixedModelEndpoint?: (flags: ParsedFlags<F>) => boolean;
+  /** Prevent provisioning a key when this model route cannot run without a workspace. */
+  requiresModelWorkspace?: (
+    ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize">,
+  ) => boolean;
   /** A public source can optionally use an available key to resolve authenticated dependencies. */
   requiresApiKey?: (flags: ParsedFlags<F>) => boolean | "optional";
   /**

@@ -21,6 +21,7 @@
         └─ 子进程 E2E：runNodeMain → buildIsolatedCliEnv
               │
               ├─ 调用方 HOME，否则临时 HOME；XDG 始终改写到该 HOME
+              ├─ 固定 `npm_config_registry` 为官方源，并把 user/global npmrc 指到隔离 HOME；宿主镜像配置不得泄漏。用例可用 overrides 覆盖 registry
               ├─ 未传 BAILIAN_CONFIG_DIR：空 HOME 写 $HOME/.bailian；已有 config 则用自有临时目录（不覆盖）
               ├─ overrides 的 undefined / 隔离关键键空串忽略，不能拆掉隔离
               ├─ DashScope / OpenAPI 凭证继续走环境变量
@@ -84,4 +85,4 @@ pnpm --filter bailian-cli-commands exec vp test tests/e2e/managed-agent.e2e.test
 - E2E 子进程继承 `process.env` + 真实 `~/.bailian` → help 变成中文、output 偏好干扰 JSON 解析
 - 各包各自写 `inFakeHome`，清单不一致 → 用 `e2e/isolation` 统一
 - live console e2e 需要 `access_token`：调用 `runConsoleCommandE2e` / `runConsoleCli`，或给 `runNodeMain` 传 `seedCredentials: true`。默认不拷贝 `api_key` 和 AK/SK；不要为了带上 token 使用 `isolate: false`
-- OAuth 托管账号（`aliyun_oauth.console_enabled`）的有效 console token 在会话缓存里，不在静态 `access_token`：seed 时只读宿主 `oauth/<session_ref>.json` 的 `consoleTokens` 缓存（按 `consoleCredentialKey` 匹配 region/site/switchAgent/gateway），命中则作为 `access_token` 注入并按 profile 派生 `console_region`/`console_site`；隔离 config 保持 OAuth-free，**不续期、不写回、不轮换宿主 refresh token**。无可用缓存时回退静态 `access_token`。`isConsoleE2EReady` 同样认这条缓存，纯 OAuth 账号不再整体 skip
+- OAuth 托管账号（`aliyun_oauth.console_enabled`）的有效 console token 在会话缓存里，不在静态 `access_token`：seed 时只读宿主 `oauth/<session_ref>.json` 的 `consoleTokens` 缓存（按 `cachedOAuthConsoleToken` 匹配 region/site/gateway，跳过存在冲突的旧缓存），命中则作为 `access_token` 注入并按 profile 派生 `console_region`/`console_site`；隔离 config 保持 OAuth-free，**不续期、不写回、不轮换宿主 refresh token**。无可用缓存时回退静态 `access_token`。`isConsoleE2EReady` 同样认这条缓存，纯 OAuth 账号不再整体 skip

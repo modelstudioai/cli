@@ -65,20 +65,13 @@ test("普通 sk / sk-ws Key 探测公共地域，且不会探测 Token Plan", ()
   expect(candidateUrls("sk-ws-placeholder")).toEqual(expectedUrls);
 });
 
-test("普通 Key 优先使用已保存地址，再尝试 Workspace 专属地址和公共地址", () => {
+test("普通 Key 校验只使用已保存地址与公共站点，不按空间 ID 枚举地域", () => {
   expect(
     candidateUrls("sk-placeholder", {
       storedBaseUrl: "https://stored.example.com/api/v1",
-      workspaceId: "llm-test-workspace",
     }),
   ).toEqual([
     "https://stored.example.com/api/v1/models?page_no=1&page_size=1",
-    "https://llm-test-workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/models",
-    "https://llm-test-workspace.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/models",
-    "https://llm-test-workspace.cn-hongkong.maas.aliyuncs.com/compatible-mode/v1/models",
-    "https://llm-test-workspace.ap-northeast-1.maas.aliyuncs.com/compatible-mode/v1/models",
-    "https://llm-test-workspace.eu-central-1.maas.aliyuncs.com/compatible-mode/v1/models",
-    "https://llm-test-workspace.us-east-1.maas.aliyuncs.com/compatible-mode/v1/models",
     "https://dashscope.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
     "https://dashscope-intl.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
     "https://dashscope-us.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
@@ -100,9 +93,9 @@ test("已保存的 Workspace MaaS 地址使用 Compatible /models", () => {
   ]);
 });
 
-test("Workspace 地域候选先于公共站点选择首个成功地域", async () => {
+test("接口返回的工作空间地址优先于公共站点", async () => {
   const originalFetch = httpTransport.fetch;
-  const workspaceOrigin = "https://llm-test-workspace.ap-southeast-1.maas.aliyuncs.com";
+  const workspaceOrigin = "https://server-assigned.ap-southeast-1.maas.aliyuncs.com";
   httpTransport.fetch = async (input) => {
     const url = requestUrl(input);
     if (url === `${workspaceOrigin}/compatible-mode/v1/models`) {
@@ -118,7 +111,7 @@ test("Workspace 地域候选先于公共站点选择首个成功地域", async (
   try {
     await expect(
       validateApiKey({ identity, settings }, "sk-ws-placeholder", {
-        workspaceId: "llm-test-workspace",
+        workspaceOrigin,
       }),
     ).resolves.toEqual({
       baseUrl: workspaceOrigin,

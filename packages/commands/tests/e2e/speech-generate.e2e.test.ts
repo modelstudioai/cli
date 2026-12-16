@@ -160,7 +160,7 @@ describe("e2e: speech generate help / validation", () => {
 });
 
 describe("e2e: speech generate dry-run / mock HTTP", () => {
-  test("dry-run without --audio omits references and uses Beijing MaaS", async () => {
+  test("dry-run without --audio omits references and leaves the workspace host unresolved", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
       "speech",
       "generate",
@@ -179,13 +179,13 @@ describe("e2e: speech generate dry-run / mock HTTP", () => {
       request?: { input?: Record<string, unknown> };
     }>(stdout);
     expect(body.endpoint).toBe(
-      "https://ws_test.cn-beijing.maas.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer",
+      "https://workspace-pending.invalid/api/v1/services/audio/tts/SpeechSynthesizer",
     );
     expect(body.request?.input).toBeDefined();
     expect("references" in (body.request?.input ?? {})).toBe(false);
   });
 
-  test("dry-run with workspace builds MaaS endpoint and redacts local audio", async () => {
+  test("dry-run with workspace previews a pending host and redacts local audio", async () => {
     const wav = makeTempWav();
     const { stdout, stderr, exitCode } = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
       "speech",
@@ -220,7 +220,7 @@ describe("e2e: speech generate dry-run / mock HTTP", () => {
       };
     }>(stdout);
     expect(body.endpoint).toBe(
-      "https://ws_test.cn-beijing.maas.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer",
+      "https://workspace-pending.invalid/api/v1/services/audio/tts/SpeechSynthesizer",
     );
     expect(body.request?.model).toBe("qwen-audio-3.1-tts-next");
     expect(body.request?.input?.text_prompt).toBe("用 @voice1 的声音介绍今天的天气。");

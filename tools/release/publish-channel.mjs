@@ -14,7 +14,7 @@ import {
   writePackageJson,
 } from "./lib/packages.mjs";
 import { assertChannel } from "./lib/validate.mjs";
-import { releaseBinaryArtifacts } from "./lib/binary-release.mjs";
+import { finalizeRollingPointers, releaseBinaryArtifacts } from "./lib/binary-release.mjs";
 
 function log(msg = "") {
   process.stdout.write(`${msg}\n`);
@@ -107,6 +107,12 @@ try {
       step(`publish ${pkg.name}@${betaVersion} (tag=${channel}, provenance)`);
       pnpmPublish(pkg, { tag: channel, provenance: true, dryRun });
     }
+  }
+
+  // 3) Rolling CDN pointer sync-release.json moves only after npm landed.
+  if (!skipBinary) {
+    step("finalize rolling CDN pointer sync-release.json (after npm)");
+    await finalizeRollingPointers({ mode: "channel", version: betaVersion, dryRun });
   }
 
   const parts = ["npm"];

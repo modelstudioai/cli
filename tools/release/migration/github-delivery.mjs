@@ -51,3 +51,38 @@ export async function deliverGithubAsset(bundle, plan, file, repo) {
     },
   );
 }
+
+// Read by ID so a draft is verified and published as the very same release.
+export function verifyStableRelease(
+  plan,
+  repo,
+  publish = false,
+  gh = (...args) => JSON.parse(execFileSync("gh", args, { encoding: "utf8" })),
+) {
+  assert.equal(plan.tag, "v" + plan.version);
+  const api = (path, ...args) => gh("api", "repos/" + repo + "/" + path, ...args);
+  const ref = api("git/ref/tags/" + plan.tag).object;
+  const commit = ref.type === "tag" ? api("git/tags/" + ref.sha).object : ref;
+  assert.equal(commit.type, "commit");
+  assert.equal(commit.sha, plan.source);
+  const { databaseId } = gh("release", "view", plan.tag, "--repo", repo, "--json", "databaseId");
+  assert.ok(Number.isSafeInteger(databaseId) && databaseId > 0);
+  const path = "releases/" + databaseId;
+  const check = (r) => {
+    assert.equal(r.tag_name, plan.tag);
+    assert.equal(r.prerelease, false);
+    assert.equal(r.id, databaseId);
+    const names = [...matrixAssetNames(plan.version), "SHA256SUMS"];
+    assert.equal(r.assets.length, names.length);
+    for (const name of names) {
+      const asset = r.assets.find((a) => a.name === name);
+      assert.equal(asset?.state, "uploaded");
+      assert.equal(asset.digest, "sha256:" + plan.files["native/" + name]);
+    }
+    return r;
+  };
+  let release = check(api(path));
+  if (publish && release.draft === true)
+    release = check(api(path, "--method", "PATCH", "-F", "draft=false"));
+  assert.equal(release.draft, false, "Release is still private");
+}

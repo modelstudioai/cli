@@ -56,6 +56,13 @@ else process.exit(1);`,
   assert.equal(run({}), 0);
   const feature = { GITHUB_REF: "refs/heads/feat/tts-training", FEATURE: sha, MAIN: root };
   const channel = (extra) => run({ ...feature, ...extra }, "manual-channel");
+  const both = {
+    RELEASE_ENTRY: "manual",
+    AGENT_RELEASE_WITH_PUBLISH: "true",
+    AGENT_RELEASE_LIVE_ENABLED: "true",
+  };
+  assert.equal(channel(both), 0);
+  assert.equal(run(both), 0);
   assert.equal(channel({}), 0);
   assert.equal(channel({ VIRGIN: "1", RELEASE_LEDGER_ROOT: "" }), 0);
   assert.equal(run({}, "manual-channel"), 0);
@@ -108,6 +115,8 @@ else process.exit(1);`,
     assert.equal(run(args()), 0);
     assert.equal(channel(args()), 0);
     state.done = false;
+    assert.notEqual(channel({ ...args(), ...both }), 0);
+    assert.notEqual(run({ ...args(), ...both }), 0);
     assert.notEqual(channel(args()), 0);
     for (const op of ["manual", "maintenance"])
       assert.notEqual(run({ ...args(), RELEASE_ENTRY: op }, op), 0);
@@ -125,7 +134,16 @@ test("destructive cleanup verifies quiet window before joining the common writer
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(
     join(dir, "gh"),
-    '#!/bin/sh\ncase "$*" in *"$BLOCK"*) echo "$COUNT"; exit "$CODE";; *) echo 0;; esac\n',
+    `#!/bin/sh
+case "$*" in
+  *"/actions/runs?status="*) ;;
+  *) exit 1;;
+esac
+case "$*" in
+  *"$BLOCK"*) echo "$RESPONSE"; exit "$CODE";;
+  *) echo '{"total_count":0,"workflow_runs":[]}';;
+esac
+`,
   );
   chmodSync(join(dir, "gh"), 0o755);
   const run = (extra) =>
@@ -137,40 +155,53 @@ test("destructive cleanup verifies quiet window before joining the common writer
         GITHUB_REF: "refs/heads/main",
         RELEASE_ENTRY: "maintenance",
         BLOCK: "never",
-        COUNT: "1",
+        RESPONSE: "null",
         CODE: "0",
         ...extra,
       },
     }).status;
   assert.equal(run({}), 0);
+  const active = (workflow_id, name = "ci") =>
+    JSON.stringify({
+      total_count: 1,
+      workflow_runs: [{ workflow_id, path: ".github/workflows/" + name + ".yml" }],
+    });
+  assert.equal(run({ BLOCK: "runs?", RESPONSE: active(42) }), 0);
   for (const status of ["queued", "pending", "requested", "waiting", "in_progress"])
-    for (const name of ["publish.yml", "deliver-prepared.yml", "449307198"])
-      assert.notEqual(run({ BLOCK: name + "/runs?status=" + status + "&" }), 0);
+    for (const RESPONSE of [
+      active(1, "publish"),
+      active(2, "prepare-release"),
+      active(449307195),
+      active(449307198),
+    ])
+      assert.notEqual(run({ BLOCK: "runs?status=" + status + "&", RESPONSE }), 0);
   for (const extra of [
     { RELEASE_ENTRY: "prepared" },
-    { BLOCK: "runs?", COUNT: "null" },
-    { BLOCK: "runs?", CODE: "1" },
+    { BLOCK: "runs?", RESPONSE: "null" },
+    { BLOCK: "runs?", RESPONSE: '{"total_count":2,"workflow_runs":[]}' },
+    { BLOCK: "runs?", RESPONSE: '{"total_count":1,"workflow_runs":[{}]}' },
+    { BLOCK: "runs?", CODE: "1", RESPONSE: '{"total_count":0,"workflow_runs":[]}' },
     { GITHUB_REF: "refs/tags/old" },
   ])
     assert.notEqual(run(extra), 0);
   for (const group of [
     w.jobs.cleanup.concurrency,
-    ...["publish", "deliver-prepared"].map((n) => workflow(n).concurrency),
+    ...["publish", "prepare-release"].map((n) => workflow(n).concurrency),
   ]) {
     assert.match(group.group, /release-prepared-writers/);
     assert.equal(group["cancel-in-progress"], false);
   }
-  for (const mode of ["stable", "channel"]) {
-    const step = workflow("publish").jobs["publish-" + mode].steps.at(-1);
-    assert.equal(step.env.RELEASE_ENFORCE_OWNERSHIP, "true");
-    const script = readFileSync(new URL("../publish-" + mode + ".mjs", import.meta.url), "utf8");
-    const operation = mode === "channel" ? "manual-channel" : "manual";
-    assert.ok(script.includes('checkManualWindow("' + operation + '");\n    claimRelease'));
-    const publish = workflow("publish");
-    const refCheck =
-      mode === "channel" ? "github.ref_type == 'branch'" : "github.ref == 'refs/heads/main'";
-    assert.ok(publish.jobs["publish-" + mode].if.includes(refCheck));
-    assert.ok(publish.concurrency.group.includes(refCheck));
+  const publish = workflow("publish");
+  const channel = publish.jobs["publish-channel"];
+  assert.equal(channel.steps.at(-1).env.RELEASE_ENFORCE_OWNERSHIP, "true");
+  assert.match(
+    readFileSync(new URL("../publish-channel.mjs", import.meta.url), "utf8"),
+    /checkManualWindow\("manual-channel"\);\s+claimRelease/,
+  );
+  for (const expr of [channel.if, publish.concurrency.group]) {
+    assert.match(expr, /github.ref_type == 'branch'/);
+    assert.match(expr, /inputs.mode == 'channel'/);
+    assert.match(expr, /vars.RELEASE_ENTRY == 'manual'/);
   }
 });
 
@@ -256,4 +287,25 @@ else {
     );
     assert.equal(run.status, conflict === "yes" ? 1 : 0, run.stderr);
   }
+});
+
+test("one Publish entry, with separate agent opt-in and unchanged manual channel ownership", () => {
+  const pub = workflow("publish"),
+    prep = workflow("prepare-release");
+  assert.equal(pub.jobs["publish-stable"], undefined);
+  assert.equal(pub.jobs["publish-channel"].env.RELEASE_ENTRY, "${{ vars.RELEASE_ENTRY }}");
+  assert.deepEqual(pub.on.workflow_dispatch.inputs.mode.options, ["channel", "stable"]);
+  assert.deepEqual(Object.keys(pub.on.workflow_dispatch.inputs), ["mode", "channel"]);
+  for (const workflow of [pub, prep]) {
+    assert.match(
+      workflow.env.RELEASE_ENTRY,
+      /vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true'/,
+    );
+    assert.match(workflow.env.RELEASE_ENTRY, /vars.AGENT_RELEASE_LIVE_ENABLED == 'true'/);
+  }
+  assert.match(pub.jobs.plan.if, /github.ref == 'refs\/heads\/main'/);
+  assert.match(pub.jobs.plan.if, /inputs.mode == 'stable'/);
+  assert.match(pub.env.AGENT_START_MODE, /inputs.mode == 'stable' && 'live'/);
+  assert.equal(prep.on.workflow_call, undefined);
+  assert.deepEqual(prep.on.repository_dispatch.types, ["agent-release-live"]);
 });

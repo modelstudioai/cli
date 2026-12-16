@@ -18,7 +18,7 @@ describe("e2e: vision describe", () => {
         "token-plan": {
           api_key: "sk-sp-e2e-placeholder",
           base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
-          default_text_model: "qwen3.8-max",
+          default_text_model: "qwen4-max",
         },
       }),
     );
@@ -45,7 +45,7 @@ describe("e2e: vision describe", () => {
 
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<{ request?: { model?: string } }>(stdout);
-    expect(data.request?.model).toBe("qwen3.8-max");
+    expect(data.request?.model).toBe("qwen4-max");
   });
 
   // Baseline for the OCR flag work: the legacy dry-run summary must stay

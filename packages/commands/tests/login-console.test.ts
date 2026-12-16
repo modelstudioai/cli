@@ -58,7 +58,7 @@ function postCallback(port: number, state: string, body: Record<string, string>)
 }
 
 test.each([false, true])(
-  "控制台回调只有会话、没有 API Key 时提示模型命令仍不可用 quiet=%s",
+  "控制台回调只有会话时提示按需创建或导入 API Key quiet=%s",
   async (quiet) => {
     const stderr: string[] = [];
     const write = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
@@ -100,7 +100,7 @@ test.each([false, true])(
       await vi.waitFor(() => {
         if (!loginUrl) throw new Error("waiting for login URL");
       });
-      expect(loginUrl).toContain("&needapikey=true");
+      expect(loginUrl).not.toContain("needapikey");
       const target = callbackTarget(loginUrl);
       const status = await postCallback(target.port, target.state, {
         access_token: "console-token",
@@ -120,7 +120,7 @@ test.each([false, true])(
         console_site: "domestic",
       }),
     ]);
-    expect(stderr.join("")).toContain("仅保存了控制台会话");
+    expect(stderr.join("")).toContain("已保存控制台会话");
     expect(stderr.join("")).toContain("bl auth login --api-key <key>");
     expect(stderr.join("")).not.toContain("console-token");
   },

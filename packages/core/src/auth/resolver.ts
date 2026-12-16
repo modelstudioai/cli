@@ -1,3 +1,4 @@
+import { activeConsoleOAuth } from "./console-token.ts";
 import { rewriteUrlForPre } from "../config/control-plane.ts";
 import { REGIONS } from "../config/schema.ts";
 import { normalizeModelBaseUrl } from "../config/model-base-url.ts";
@@ -66,7 +67,9 @@ export function resolveModelBaseUrlState(
 ): { baseUrl: string; baseUrlIsDefault: boolean } {
   const configuredBaseUrl =
     sources.flags.baseUrl || sources.env.DASHSCOPE_BASE_URL || sources.file.base_url;
-  const baseUrl = normalizeModelBaseUrl(configuredBaseUrl || fallback);
+  const explicitKey = sources.flags.apiKey || sources.env.DASHSCOPE_API_KEY?.trim();
+  const provisionedOrigin = explicitKey ? undefined : sources.file._model_key_origin?.origin;
+  const baseUrl = normalizeModelBaseUrl(configuredBaseUrl || provisionedOrigin || fallback);
   return {
     baseUrl: sources.preControlPlane ? rewriteUrlForPre(baseUrl) : baseUrl,
     baseUrlIsDefault: !configuredBaseUrl,
@@ -96,8 +99,11 @@ export function resolveApiKey(s: ResolutionSources): ApiKeyCredential {
 }
 
 /** Console-domain credential from sources — access token + 连接目标(flag > file > 默认)。 */
-export function resolveConsole(s: ResolutionSources): ConsoleCredential {
-  if (s.file.aliyun_oauth?.console_enabled)
+export function resolveConsole(
+  s: ResolutionSources,
+  options?: { includeLegacyToken?: boolean },
+): ConsoleCredential {
+  if (activeConsoleOAuth(s.file, s.preControlPlane?.consoleGateway) && !options?.includeLegacyToken)
     throw new CredentialError(
       "aliyun-oauth-session",
       "Console credentials are managed by the Aliyun OAuth session. / 控制台凭据由阿里云 OAuth 会话管理。",
@@ -108,6 +114,8 @@ export function resolveConsole(s: ResolutionSources): ConsoleCredential {
   }
   return {
     token,
+    // Reload the same gateway used at issuance so a rejected pre-release token stays rejected.
+    ...(s.preControlPlane?.consoleGateway ? { gateway: s.preControlPlane.consoleGateway } : {}),
     region: s.flags.consoleRegion || s.file.console_region || "cn-beijing",
     site: (s.flags.consoleSite as ConsoleCredential["site"]) || s.file.console_site || "domestic",
     switchAgent: s.flags.consoleSwitchAgent || s.file.console_switch_agent || undefined,

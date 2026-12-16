@@ -39,6 +39,10 @@ export default defineCommand({
     "zh-CN": "参考生视频（happywan / wan3.0-video / happyhorse-1.1-r2v）：支持多主体、多镜头和语音",
   },
   auth: "apiKey",
+  requiresModelWorkspace: ({ flags, settings, localize }) =>
+    isHappyWanVideoModel(
+      resolveVideoModel(flags.model, settings.defaultReferenceToVideoModel, flags, false, localize),
+    ),
   usageArgs: "--prompt <text> --image <url>... [--ref-video <url>...] [flags]",
   flags: {
     model: {
@@ -199,9 +203,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Without a model override, --prompt-extend and --seed keep wan3.0-video. Token Plan defaults are unchanged.",
+        "Without an explicit --model, --prompt-extend and --seed select wan3.0-video when the Profile default is unset, HappyWan, or auto; other Profile defaults keep their configured model.",
       "zh-CN":
-        "未指定模型时，--prompt-extend 和 --seed 沿用 wan3.0-video。Token Plan 默认值保持不变。",
+        "未显式指定 --model 时，若 Profile 未配置、为 HappyWan 或 auto，则 --prompt-extend 和 --seed 选用 wan3.0-video；其他已配置的 Profile 默认模型保持不变。",
     },
     {
       "en-US":
@@ -223,11 +227,9 @@ export default defineCommand({
     const videoVoices = flags.videoVoice || [];
 
     const model = resolveVideoModel(
-      flags.model || settings.defaultReferenceToVideoModel,
-      [
-        ...(flags.promptExtend != null ? ["--prompt-extend"] : []),
-        ...(flags.seed != null ? ["--seed"] : []),
-      ],
+      flags.model,
+      settings.defaultReferenceToVideoModel,
+      flags,
       ctx.client.usesTokenPlanEndpoint(),
       ctx.localize,
     );

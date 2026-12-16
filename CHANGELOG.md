@@ -6,12 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
-## [2.23.0] - 2026-12-14
+## [2.23.0] - 2026-12-15
 
-### Added
+### CLI updates
 
-- `bl finetune audio create` supports `qwen-audio-3.0-tts-flash` full-parameter sft training. Datasets accept `oss://bucket/key` mount paths or file IDs, `--validations` maps to the optional `evaluation_datasets` field, and `--lm-epoch` (5–15) is the only exposed hyper-parameter. `--dry-run` estimates training tokens with the TTS billing formula (`(lm_epoch + 50) × 25 × total audio seconds`, 0.1 yuan per 1000 tokens).
-- `bl dataset validate` adds `tts` and `tts-eval` schemas. They check that `wav_fn` entries reference `.wav` files, estimate per-clip durations from WAV headers, warn on clips shorter than 1 second, and block uploads when a single speaker exceeds the 30-minute training limit.
+- [Changed] **`--to` version pinning (Breaking change)**: `bl update --to <version>` now persists the chosen version until the next update without `--to`, instead of applying once. To resume automatic updates, run `bl update` without `--to`.
+- [Changed] **Automatic updates in CI and scripts (Breaking change)**: Ordinary commands no longer upgrade silently in non-interactive runs (CI, pipes, agents); they keep the installed version and only notify. Run `bl update` when an upgrade is needed.
+- [Changed] **Update result verification**: A successful `bl update` exit can mean rollback. Check JSON `status`: `restored` means the old version was put back (read `version`), `unchanged` means no update occurred (see `reason`).
+- [Changed] **Yanked releases and downgrades**: Without `--to`, `bl update` replaces a release no longer published with the latest remaining stable, but keeps a newer install that is still published (`status: unchanged`, `reason: ahead`).
+- [Changed] **npm install source**: npm updates now use your configured npm registry instead of forcing the official registry.
+- [Fixed] **Windows updates**: PowerShell (`.ps1`) shims now launch via PowerShell, and a failed update restores every published binary.
+
+### Fine-tuning
+
+- [Added] **Qwen-Audio-TTS training**: `bl finetune audio create` supports `qwen-audio-3.0-tts-flash` full-parameter sft. Datasets use `oss://bucket/key` mounts or file IDs; `--validations` (OSS mounts only, at most 100 records) maps to `evaluation_datasets`; `--lm-epoch` (5–15) is the only hyper-parameter. `--dry-run` estimates the training cost.
+- [Added] **TTS dataset validation**: `bl dataset validate` adds the `tts-eval` schema and extends `tts` with WAV-header duration estimates, speaker consistency checks, a sub-1-second clip warning, and the per-speaker 30-minute minimum (an error for qwen-audio-tts, a warning otherwise).
+
+### Auth
+
+- [Added] **Automatic model key and workspace endpoint**: With a saved Console login, the first `bl` model command creates an ordinary API key into the Profile and resolves the workspace endpoint for models such as HappyWan/Prime. Explicit `--api-key`/`--base-url`/env overrides skip this.
+- [Changed] **When Console login creates the key**: `bl auth login --console` no longer creates an API key at login; the first model command creates it. Scripts that need a key immediately should run a model command once or import one via `bl auth login --api-key`.
+- [Fixed] **Console session renewal**: Renewal stays bound to the confirmed Profile, so a delayed refresh after switching Profiles or signing out no longer writes credentials back to the wrong Profile, and regional routing is preserved.
+- [Fixed] **V4 API key redaction**: Debug logs and the personal-memory plugin no longer leak complete V4-format API keys; the whole key is now redacted.
+
+### Batch Chat
+
+- [Fixed] **`--batch` endpoint priority**: `bl text chat --batch` now overrides `DASHSCOPE_BASE_URL` and the Profile URL to reach the Batch host. An explicit `--base-url` still wins; international, Token Plan and realtime endpoints are still rejected.
 
 ## [2.22.0] - 2026-12-11
 

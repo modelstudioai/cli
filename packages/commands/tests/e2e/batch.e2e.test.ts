@@ -473,7 +473,7 @@ describe("e2e: Batch（离线服务 fixture，不调用云端）", () => {
     expect(result.exitCode, result.stderr).toBe(2);
     expect(requests).toEqual([]);
   });
-  test("Batch Chat 地址/超时遵循 flag > env > 命名 Profile，默认不被改为 3600", async () => {
+  test("Batch Chat 地址优先级为 --base-url > --batch > env/Profile，超时仍按原配置解析", async () => {
     const args = ["text", "chat", "--batch", "--message", "hello", "--dry-run", "--output", "json"];
     const defaultResult = await runCommandInProcess(TEXT_CHAT_ROUTES, args, environment);
     expect(defaultResult.exitCode, defaultResult.stderr).toBe(0);
@@ -495,7 +495,7 @@ describe("e2e: Batch（离线服务 fixture，不调用云端）", () => {
     const profile = await runCommandInProcess(TEXT_CHAT_ROUTES, profileArgs, environment);
     expect(profile.exitCode, profile.stderr).toBe(0);
     expect(parseStdoutJson(profile.stdout)).toMatchObject({
-      endpoint: "https://profile.example.test/compatible-mode/v1/chat/completions",
+      endpoint: "https://batch.dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
       timeout: 90,
     });
     const env = {
@@ -506,7 +506,7 @@ describe("e2e: Batch（离线服务 fixture，不调用云端）", () => {
     const fromEnv = await runCommandInProcess(TEXT_CHAT_ROUTES, profileArgs, env);
     expect(fromEnv.exitCode, fromEnv.stderr).toBe(0);
     expect(parseStdoutJson(fromEnv.stdout)).toMatchObject({
-      endpoint: "https://env.example.test/compatible-mode/v1/chat/completions",
+      endpoint: "https://batch.dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
       timeout: 120,
     });
     const fromFlag = await runCommandInProcess(
@@ -521,9 +521,42 @@ describe("e2e: Batch（离线服务 fixture，不调用云端）", () => {
     });
     expect(requests).toEqual([]);
   });
+  test.each(["https://dashscope.aliyuncs.com", "https://wsv1-demo.cn-beijing.maas.aliyuncs.com"])(
+    "Batch Chat 覆盖继承的实时地址，显式 --base-url 冲突时拒绝：%s",
+    async (host) => {
+      const args = [
+        "text",
+        "chat",
+        "--batch",
+        "--message",
+        "hello",
+        "--dry-run",
+        "--output",
+        "json",
+      ];
+      await writeFile(
+        join(directory, "config.json"),
+        JSON.stringify({ language: "en-US", telemetry: false, base_url: host }),
+      );
+      for (const env of [environment, { ...environment, DASHSCOPE_BASE_URL: host }]) {
+        const result = await runCommandInProcess(TEXT_CHAT_ROUTES, args, env);
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(parseStdoutJson(result.stdout)).toMatchObject({
+          endpoint: "https://batch.dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+        });
+      }
+      const conflict = await runCommandInProcess(
+        TEXT_CHAT_ROUTES,
+        [...args, "--base-url", host],
+        environment,
+      );
+      expect(conflict.exitCode, conflict.stderr).toBe(2);
+      expect(requests).toEqual([]);
+    },
+  );
   test.each([
-    "https://dashscope.aliyuncs.com",
     "https://dashscope-intl.aliyuncs.com",
+    "https://wsv1-demo.ap-southeast-1.maas.aliyuncs.com",
     "https://token-plan.cn-beijing.maas.aliyuncs.com",
   ])("Batch Chat 拒绝 env/Profile 已知非 Batch 地址：%s", async (host) => {
     const args = ["text", "chat", "--batch", "--message", "hello", "--dry-run"];
