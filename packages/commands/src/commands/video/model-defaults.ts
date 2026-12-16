@@ -95,21 +95,57 @@ export function requiredHappyWanRegion(model: string): string | undefined {
   return HAPPYWAN_MODEL_REGIONS[model.toLowerCase()];
 }
 
+/** Profile / settings default for t2v vs i2v (excludes explicit --model). */
+export function videoProfileDefault(
+  flags: { image?: string; lastFrame?: string },
+  settings: Settings,
+): string | undefined {
+  return flags.image || flags.lastFrame
+    ? settings.defaultImageToVideoModel
+    : settings.defaultVideoModel;
+}
+
 export function configuredVideoModel(
   flags: { model?: string; image?: string; lastFrame?: string },
   settings: Settings,
 ) {
+  return flags.model || videoProfileDefault(flags, settings);
+}
+
+type VideoLegacyOptionFlags = {
+  file?: unknown;
+  negativePrompt?: unknown;
+  promptExtend?: unknown;
+  seed?: unknown;
+};
+
+/** Treat missing / blank Profile defaults as unset (same as the no-legacy branch). */
+function hasConfiguredProfile(profileDefault: string | undefined): profileDefault is string {
+  return Boolean(profileDefault?.trim());
+}
+
+/**
+ * True when a configured Profile default should keep priority over legacy-flag
+ * fallback (not unset / blank / HappyWan / auto).
+ */
+function keepConfiguredProfile(profileDefault: string | undefined): profileDefault is string {
   return (
-    flags.model ||
-    (flags.image || flags.lastFrame
-      ? settings.defaultImageToVideoModel
-      : settings.defaultVideoModel)
+    hasConfiguredProfile(profileDefault) &&
+    !isHappyWanVideoModel(profileDefault) &&
+    profileDefault !== "auto"
   );
 }
 
+/**
+ * Resolve the effective video model.
+ * Profile defaults are not treated as an explicit `--model`. Legacy-only flags fall
+ * back to wan3.0-video only when the Profile is unset, HappyWan, or `auto` (MCP cannot
+ * take those flags); other configured Profile models keep priority.
+ */
 export function resolveVideoModel(
-  configuredModel: string | undefined,
-  flags: { file?: unknown; negativePrompt?: unknown; promptExtend?: unknown; seed?: unknown },
+  explicitModel: string | undefined,
+  profileDefault: string | undefined,
+  flags: VideoLegacyOptionFlags,
   usesTokenPlan: boolean,
   localize: Localize,
 ): string {
@@ -119,8 +155,8 @@ export function resolveVideoModel(
     ...(flags.promptExtend != null ? ["--prompt-extend"] : []),
     ...(flags.seed != null ? ["--seed"] : []),
   ];
-  if (configuredModel) {
-    if (isHappyWanVideoModel(configuredModel) && legacyFlags.length) {
+  if (explicitModel) {
+    if (isHappyWanVideoModel(explicitModel) && legacyFlags.length) {
       throw new BailianError(
         localize({
           "en-US": `HappyWan does not support ${legacyFlags.join(", ")}.`,
@@ -133,9 +169,15 @@ export function resolveVideoModel(
         }),
       );
     }
-    return configuredModel;
+    return explicitModel;
   }
-  return legacyFlags.length || usesTokenPlan ? LEGACY_VIDEO_MODEL : HAPPYWAN_VIDEO_MODEL;
+  if (legacyFlags.length) {
+    return keepConfiguredProfile(profileDefault) ? profileDefault : LEGACY_VIDEO_MODEL;
+  }
+  if (hasConfiguredProfile(profileDefault)) {
+    return profileDefault;
+  }
+  return usesTokenPlan ? LEGACY_VIDEO_MODEL : HAPPYWAN_VIDEO_MODEL;
 }
 
 /** Resolve and check HappyWan's endpoint before uploading media or creating a task. */

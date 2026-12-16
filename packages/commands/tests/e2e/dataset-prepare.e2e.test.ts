@@ -784,7 +784,7 @@ describe("e2e: dataset generate API pipeline (loopback)", () => {
       unknown
     >;
     expect(manifest.usage).toEqual({ calls: 12, prompt_tokens: 120, completion_tokens: 60 });
-    expect((manifest.generator as Record<string, unknown>).model).toBe("qwen3.8-max");
+    expect((manifest.generator as Record<string, unknown>).model).toBe("qwen4-max");
     expect(data.generator_teacher_agreement).toEqual({ team: 1 });
     // technical 硬标签占比 0，应透出 <5% 均衡警告。
     expect(stderr).toMatch(/5%/);

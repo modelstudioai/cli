@@ -89,12 +89,19 @@ test("seven-package promotion resumes from the third package without reissuing c
     plan.files["npm/" + file] = createHash("sha256").update(bytes).digest("hex");
     integrities[name] = "sha512-" + createHash("sha512").update(bytes).digest("base64");
   }
+  let stagedInRun = true;
+  let versionReads = 0;
   globalThis.fetch = async (url) => {
-    const n = decodeURIComponent(new URL(url).pathname.slice(1));
-    return Response.json({
-      versions: { "2.0.0": { dist: { integrity: integrities[n] } } },
-      "dist-tags": { latest: JSON.parse(readFileSync(state))[n] ?? "1.0.0" },
-    });
+    const path = new URL(url).pathname;
+    const distTags = path.match(/^\/-\/package\/([^/]+)\/dist-tags$/);
+    if (distTags)
+      return Response.json({ latest: JSON.parse(readFileSync(state))[distTags[1]] ?? "1.0.0" });
+    assert.equal(stagedInRun, false, "Fresh promotion cannot wait for version visibility");
+    const [, name, version] = path.split("/");
+    assert.equal(version, plan.version);
+    versionReads++;
+    if (!integrities[name]) return new Response(null, { status: 404 });
+    return Response.json({ name, version, dist: { integrity: integrities[name] } });
   };
   let fail = true;
   const issued = new Set();
@@ -107,10 +114,24 @@ test("seven-package promotion resumes from the third package without reissuing c
     },
     confirm: async () => {},
   };
-  await assert.rejects(promoteNpm(service, {}, plan, root), /third/);
+  const promote = () => promoteNpm(service, {}, plan, root, { stagedInRun });
+  await assert.rejects(promote(), /third/);
+  assert.equal(versionReads, 0);
+  stagedInRun = false;
   fail = false;
-  await promoteNpm(service, {}, plan, root);
-  await promoteNpm(service, {}, plan, root);
+  const lastName = ALL_PACKAGES.at(-1).name;
+  const lastIntegrity = integrities[lastName];
+  delete integrities[lastName];
+  await assert.rejects(promote(), /Package version missing/);
+  assert.equal(issued.size, 2);
+  integrities[lastName] = "wrong";
+  await assert.rejects(promote(), /conflicts/);
+  assert.equal(issued.size, 2);
+  integrities[lastName] = lastIntegrity;
+  versionReads = 0;
+  await promote();
+  assert.equal(versionReads, 7);
+  await promote();
   assert.deepEqual(
     readFileSync(log, "utf8").trim().split("\n"),
     ALL_PACKAGES.map((p) => p.name),

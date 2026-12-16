@@ -1,7 +1,7 @@
 ---
 name: bailian-cli
 metadata:
-  version: "2.23.0"
+  version: "2.24.0"
   requires:
     bins: ["bl"]
 description: >-
@@ -73,7 +73,7 @@ Use this table only after the decision table in [`bailian-protocol`](../bailian-
 
 | User intent                                                                                    | Command                                                                                                        | Notes                                                                                                                                                                                                                                         |
 | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Explicit Bailian model chat / text execution                                                   | `bl text chat`                                                                                                 | Default `qwen3.8-max`                                                                                                                                                                                                                         |
+| Explicit Bailian model chat / text execution                                                   | `bl text chat`                                                                                                 | Default `qwen4-max`                                                                                                                                                                                                                           |
 | Built-in tools (web extract / code interpreter / text-to-image search / image-to-image search) | `bl text chat --builtin-tool …` (+ `--api responses` / `--image` as needed)                                    | Prefer Responses for extractor / image tools; Chat maps `web_search` and `code_interpreter` only; see `reference/text.md`. Ordinary web search routing stays `bailian-web-search`.                                                            |
 | Create text / multimodal embeddings directly                                                   | `bl embedding create`                                                                                          | Default `text-embedding-v4` (text) / `qwen3-vl-embedding` (media); full vectors in JSON/`--out`. For knowledge-base indexing / retrieval → `bailian-knowledge`, not this command. See `reference/embedding.md`.                               |
 | Rerank candidate documents for a query                                                         | `bl rerank`                                                                                                    | Default `qwen3-rerank`; scores comparable only within one request. For knowledge-base retrieval / server-side hybrid ranking → `bailian-knowledge`, not this command. See `reference/rerank.md`.                                              |

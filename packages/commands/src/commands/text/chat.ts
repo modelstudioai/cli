@@ -42,7 +42,7 @@ import {
 } from "./responses-input.ts";
 
 /** Models that enable built-in web search by default on the Chat Completions API. */
-const SEARCH_BY_DEFAULT_MODELS = new Set(["qwen3.8-max"]);
+const SEARCH_BY_DEFAULT_MODELS = new Set(["qwen4-max", "qwen3.8-max"]);
 
 const CHAT_FLAGS = {
   api: {
@@ -55,8 +55,8 @@ const CHAT_FLAGS = {
     type: "string",
     valueHint: "<model>",
     description: {
-      "en-US": "Model ID (default: qwen3.8-max)",
-      "zh-CN": "模型 ID（默认：qwen3.8-max）",
+      "en-US": "Model ID (default: qwen4-max)",
+      "zh-CN": "模型 ID（默认：qwen4-max）",
     },
   },
   message: {
@@ -103,8 +103,8 @@ const CHAT_FLAGS = {
     valueHint: "<true|false>",
     description: {
       "en-US":
-        "Enable built-in web search (Chat Completions API only; default: true for qwen3.8-max)",
-      "zh-CN": "启用模型内置联网搜索（仅 Chat Completions API；qwen3.8-max 默认开启）",
+        "Enable built-in web search (Chat Completions API only; default: true for qwen4-max / qwen3.8-max)",
+      "zh-CN": "启用模型内置联网搜索（仅 Chat Completions API；qwen4-max / qwen3.8-max 默认开启）",
     },
   },
   builtinTool: {
@@ -191,8 +191,8 @@ export default defineCommand({
   exampleArgs: [
     { "en-US": '--message "What is Qwen?"', "zh-CN": '--message "通义千问是什么？"' },
     {
-      "en-US": `--api responses --model qwen3.8-max --tool '{"type":"web_search"}' --message "Search for recent Alibaba Cloud news"`,
-      "zh-CN": `--api responses --model qwen3.8-max --tool '{"type":"web_search"}' --message "搜索近期的阿里云新闻"`,
+      "en-US": `--api responses --model qwen4-max --tool '{"type":"web_search"}' --message "Search for recent Alibaba Cloud news"`,
+      "zh-CN": `--api responses --model qwen4-max --tool '{"type":"web_search"}' --message "搜索近期的阿里云新闻"`,
     },
     {
       "en-US":
@@ -272,9 +272,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        '--enable-search maps to Chat Completions enable_search and requires a model with built-in web search; whitelisted models (qwen3.8-max) enable it by default unless --enable-search false is passed. Responses: use --builtin-tool web_search or --tool \'{"type":"web_search"}\'.',
+        '--enable-search maps to Chat Completions enable_search and requires a model with built-in web search; whitelisted models (qwen4-max, qwen3.8-max) enable it by default unless --enable-search false is passed. Responses: use --builtin-tool web_search or --tool \'{"type":"web_search"}\'.',
       "zh-CN":
-        '--enable-search 映射为 Chat Completions 的 enable_search，需要模型支持内置联网搜索；白名单模型（qwen3.8-max）默认开启，可传 --enable-search false 显式关闭。Responses 请用 --builtin-tool web_search 或 --tool \'{"type":"web_search"}\'。',
+        '--enable-search 映射为 Chat Completions 的 enable_search，需要模型支持内置联网搜索；白名单模型（qwen4-max、qwen3.8-max）默认开启，可传 --enable-search false 显式关闭。Responses 请用 --builtin-tool web_search 或 --tool \'{"type":"web_search"}\'。',
     },
     {
       "en-US":
@@ -352,7 +352,7 @@ export default defineCommand({
 
     const allMessages = buildChatMessages(parseTextMessages(flags));
     const api = flags.api ?? "chat";
-    const model = flags.model || settings.defaultTextModel || "qwen3.8-max";
+    const model = flags.model || settings.defaultTextModel || "qwen4-max";
     const builtinTools = dedupeBuiltinTools(flags.builtinTool);
     const customTools = parseCustomTools(flags.tool, (path) => readFileSync(path, "utf-8"));
 

@@ -16,7 +16,7 @@ vi.mock("../src/utils/update-checker.ts", () => updateMocks);
 import { versionCheckStage, type RunContext } from "../src/middleware.ts";
 import { createOutputReporter } from "../src/output/reporter.ts";
 
-function makeContext(): RunContext {
+function makeContext(path: readonly string[] = ["auth", "login"]): RunContext {
   return {
     identity: {
       binName: "bl",
@@ -24,7 +24,7 @@ function makeContext(): RunContext {
       clientName: "bailian-cli-test",
       npmPackage: "bailian-cli",
     },
-    path: ["auth", "login"],
+    path,
     command: { auth: "none", description: "Test command", async run() {} },
     settings: { quiet: false },
     output: createOutputReporter({ settings: { output: "json", quiet: false, verbose: false } })
@@ -36,6 +36,12 @@ test("hosted auto-update keeps product identity and derives the display prefix",
   const context = makeContext();
   context.identity.commandInvocation = { bin: "aliyun", path: ["bl"] };
   await versionCheckStage(context, async () => {});
+  expect(updateMocks.checkForUpdate).toHaveBeenCalledWith(
+    "1.24.0",
+    "bailian-cli",
+    "bailian-cli-test",
+    { awaitOfficialConfirm: false },
+  );
   expect(updateMocks.performAutoUpdate).toHaveBeenCalledWith(
     "1.24.0",
     "2.2.1",
@@ -43,6 +49,24 @@ test("hosted auto-update keeps product identity and derives the display prefix",
     "bailian-cli-test",
     { output: context.output, binName: "bl", commandPrefix: "aliyun bl" },
   );
+});
+
+test("显式 update 命令跳过后台检查，普通命令不请求官方确认", async () => {
+  const ordinary = makeContext();
+  await versionCheckStage(ordinary, async () => {});
+  expect(updateMocks.checkForUpdate).toHaveBeenCalledWith(
+    "1.24.0",
+    "bailian-cli",
+    "bailian-cli-test",
+    { awaitOfficialConfirm: false },
+  );
+
+  updateMocks.checkForUpdate.mockClear();
+  updateMocks.performAutoUpdate.mockClear();
+  const explicit = makeContext(["update"]);
+  await versionCheckStage(explicit, async () => {});
+  expect(updateMocks.checkForUpdate).not.toHaveBeenCalled();
+  expect(updateMocks.performAutoUpdate).not.toHaveBeenCalled();
 });
 
 beforeEach(() => {
@@ -91,6 +115,7 @@ test.each([undefined, "0"])(
       "1.24.0",
       "bailian-cli",
       "bailian-cli-test",
+      { awaitOfficialConfirm: false },
     );
     expect(updateMocks.performAutoUpdate).toHaveBeenCalledWith(
       "1.24.0",
