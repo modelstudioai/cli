@@ -119,13 +119,18 @@ type VideoLegacyOptionFlags = {
   seed?: unknown;
 };
 
+/** Treat missing / blank Profile defaults as unset (same as the no-legacy branch). */
+function hasConfiguredProfile(profileDefault: string | undefined): profileDefault is string {
+  return Boolean(profileDefault?.trim());
+}
+
 /**
  * True when a configured Profile default should keep priority over legacy-flag
- * fallback (not unset / HappyWan / auto).
+ * fallback (not unset / blank / HappyWan / auto).
  */
 function keepConfiguredProfile(profileDefault: string | undefined): profileDefault is string {
   return (
-    profileDefault !== undefined &&
+    hasConfiguredProfile(profileDefault) &&
     !isHappyWanVideoModel(profileDefault) &&
     profileDefault !== "auto"
   );
@@ -169,7 +174,7 @@ export function resolveVideoModel(
   if (legacyFlags.length) {
     return keepConfiguredProfile(profileDefault) ? profileDefault : LEGACY_VIDEO_MODEL;
   }
-  if (profileDefault) {
+  if (hasConfiguredProfile(profileDefault)) {
     return profileDefault;
   }
   return usesTokenPlan ? LEGACY_VIDEO_MODEL : HAPPYWAN_VIDEO_MODEL;
