@@ -294,7 +294,7 @@ test("only ledger mutation jobs get the release App, never registry or OSS write
     "reconcile",
   ];
   for (const [name, job] of Object.entries(w.jobs)) {
-    const steps = (job.steps ?? []).filter((step) => step.id === "ledger");
+    const steps = job.steps.filter((step) => step.id === "ledger");
     assert.equal(steps.length, Number(writers.includes(name)), name);
     if (!writers.includes(name)) {
       assert.doesNotMatch(JSON.stringify(job), /RELEASE_APP_PRIVATE_KEY|LEDGER_TOKEN/);

@@ -32,26 +32,8 @@ jobs:
       - run: |
           echo "::error::Manual release requires the manual window and a branch (main for stable)."
           exit 1
-  missing-channel:
-    if: inputs.mode == 'channel' && inputs.channel == ''
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - name: Require channel input
-        run: |
-          echo "::error::mode=channel requires the workflow input \"channel\" (npm dist-tag, e.g. mcp / plugin / sync-release). Leave mode=stable if you do not need a dist-tag."
-          exit 1
-
-  memory-sync:
-    if: >-
-      (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual') &&
-      ((inputs.mode == 'stable' && github.ref == 'refs/heads/main') ||
-      (inputs.mode == 'channel' && inputs.channel != '' && github.ref_type == 'branch'))
-    permissions: { contents: read }
-    uses: ./.github/workflows/release-memory-sync.yml
   publish-stable:
-    needs: memory-sync
-    if: needs.memory-sync.result == 'success' && needs.memory-sync.outputs.source == github.sha && inputs.mode == 'stable' && github.ref == 'refs/heads/main' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')
+    if: inputs.mode == 'stable' && github.ref == 'refs/heads/main' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')
     name: publish stable (bailian-cli + kscli + dsh plugins) to npm + binary + tag
     runs-on: ubuntu-latest
     environment: production # Required Reviewers gate
@@ -123,14 +105,19 @@ jobs:
         run: node tools/release/publish-stable.mjs
 
   publish-channel:
-    needs: memory-sync
-    if: needs.memory-sync.result == 'success' && needs.memory-sync.outputs.source == github.sha && inputs.mode == 'channel' && github.ref_type == 'branch' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')
+    if: inputs.mode == 'channel' && github.ref_type == 'branch' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')
     name: publish channel (bailian-cli + kscli + dsh plugins) to npm + binary
     runs-on: ubuntu-latest
     permissions:
       contents: write # create prerelease GitHub Release with binary assets
       id-token: write # OIDC for npm Trusted Publishing + provenance
     steps:
+      - name: Require channel input
+        if: ${{ inputs.channel == '' }}
+        run: |
+          echo "::error::mode=channel requires the workflow input \"channel\" (npm dist-tag, e.g. mcp / plugin / sync-release). Leave mode=stable if you do not need a dist-tag."
+          exit 1
+
       - uses: actions/checkout@v6
 
       - uses: pnpm/action-setup@v6
