@@ -8,6 +8,7 @@ import {
   effectiveConsoleGatewayConfig,
   requirePreConsoleGateway,
   requirePreConsoleOrigin,
+  identifyConsoleAccount,
   validateConsoleAccessToken,
   type ConsoleGatewayTarget,
   type CommandOutput,
@@ -617,10 +618,10 @@ async function waitForConsoleLogin(
             accountScope,
           };
           if (deps.settings.telemetry) {
-            callbackPatch.accountUid = await validateConsoleAccessToken(
+            callbackPatch.accountUid = await identifyConsoleAccount(
               { ...accountScope, token: accessToken },
-              { timeout: Math.min(deps.settings.timeout, 1) },
-            ).catch(() => undefined);
+              deps.settings,
+            );
           }
           if (apiKey) {
             await persistApiKey(deps, apiKey, {
@@ -678,10 +679,7 @@ async function waitForConsoleLogin(
   // Port is bound; config UI may report started. Still awaiting the callback below.
   if (opts?.onListening) await opts.onListening();
 
-  let loginUrl = `${consoleOrigin}/console-login?notice=127.0.0.1:${port}?state=${encodeURIComponent(state)}`;
-  if (needApiKey) {
-    loginUrl += "&needapikey=true";
-  }
+  const loginUrl = `${consoleOrigin}/console-login?notice=127.0.0.1:${port}?state=${encodeURIComponent(state)}`;
 
   // 先注册完成事件，再打开浏览器，避免快速回调或打开程序挂起造成漏报。
   const completion = new Promise<void>((resolve, reject) => {
@@ -751,8 +749,8 @@ async function waitForConsoleLogin(
   if (needApiKey && savedSessionWithoutApiKey) {
     deps.output.warning({
       message: {
-        "en-US": `Saved the console session only. Model commands still need an API key: ${formatCommand(deps.identity, "auth login --console")}, or ${formatCommand(deps.identity, "auth login --api-key <key>")}`,
-        "zh-CN": `仅保存了控制台会话。模型命令仍需要 API Key：${formatCommand(deps.identity, "auth login --console")}，或 ${formatCommand(deps.identity, "auth login --api-key <key>")}`,
+        "en-US": `Saved the Console session. The first model command can create an ordinary API key, or import one with ${formatCommand(deps.identity, "auth login --api-key <key>")}`,
+        "zh-CN": `已保存控制台会话。首次调用模型时可创建普通 API Key，也可以手动导入：${formatCommand(deps.identity, "auth login --api-key <key>")}`,
       },
       code: "MODEL_API_KEY_MISSING",
     });

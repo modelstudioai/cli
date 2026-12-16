@@ -87,6 +87,7 @@ Index: [index.md](index.md)
 #### Notes
 
 - Plan defaults to `lora` (Token-billed) for text/image and `mu` (model-unit-billed) for audio (CosyVoice TTS). Pass --plan to override.
+- Region availability: `lora` (Token-billed) and `ptu` (throughput reservation) are offered in cn-beijing and Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com); `mu` (model-unit) is cn-beijing-only. Audio TTS deployment defaults to `mu` and is therefore cn-beijing-only. The request follows the profile endpoint's region.
 - For plan=ptu, --charge-type, --input-tpm and --output-tpm are required. Capacity is in kTPM (1 kTPM = 1000 tokens/minute). Separate thinking-output capacity (--thinking-output-tpm) is only supported by some models and is validated server-side. Prepaid requires --duration and explicit --auto-renewal true|false.
 - The 8-hour off-peak window is prepaid ptu_default only: --pricing-cycle Hour with --duration 8, --auto-renewal false and an explicit --service-tier ptu_default. Service hours must fall within 22:00–08:00, so orders are accepted only between 22:00 and 24:00 Beijing time; model support is validated by the server.
 - For plan=mu, `capacity`, `billing_method` and `deploy_spec` are required. billing_method defaults to POST_PAY (only supported value); deploy_spec and capacity are auto-picked from GET /deployments/models when omitted.
@@ -593,6 +594,7 @@ bl deploy get --deployed-model qwen-plus-2025-12-01-b6d61c71 --output json
 #### Notes
 
 - Plan defaults to `lora` (Token-billed) for text/image and `mu` (model-unit-billed) for audio (CosyVoice TTS). Pass --plan to override.
+- Region availability: `lora` (Token-billed) and `ptu` (throughput reservation) are offered in cn-beijing and Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com); `mu` (model-unit) is cn-beijing-only. Audio TTS deployment defaults to `mu` and is therefore cn-beijing-only. The request follows the profile endpoint's region.
 - For plan=ptu, --charge-type, --input-tpm and --output-tpm are required. Capacity is in kTPM (1 kTPM = 1000 tokens/minute). Separate thinking-output capacity (--thinking-output-tpm) is only supported by some models and is validated server-side. Prepaid requires --duration and explicit --auto-renewal true|false.
 - The 8-hour off-peak window is prepaid ptu_default only: --pricing-cycle Hour with --duration 8, --auto-renewal false and an explicit --service-tier ptu_default. Service hours must fall within 22:00–08:00, so orders are accepted only between 22:00 and 24:00 Beijing time; model support is validated by the server.
 - For plan=mu, `capacity`, `billing_method` and `deploy_spec` are required. billing_method defaults to POST_PAY (only supported value); deploy_spec and capacity are auto-picked from GET /deployments/models when omitted.
@@ -1284,6 +1286,7 @@ bl deploy scale --deployed-model dep-... --instance-id instance-... --input-tpm 
 #### Notes
 
 - Plan defaults to `lora` (Token-billed) for text/image and `mu` (model-unit-billed) for audio (CosyVoice TTS). Pass --plan to override.
+- Region availability: `lora` (Token-billed) and `ptu` (throughput reservation) are offered in cn-beijing and Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com); `mu` (model-unit) is cn-beijing-only. Audio TTS deployment defaults to `mu` and is therefore cn-beijing-only. The request follows the profile endpoint's region.
 - For plan=ptu, --charge-type, --input-tpm and --output-tpm are required. Capacity is in kTPM (1 kTPM = 1000 tokens/minute). Separate thinking-output capacity (--thinking-output-tpm) is only supported by some models and is validated server-side. Prepaid requires --duration and explicit --auto-renewal true|false.
 - The 8-hour off-peak window is prepaid ptu_default only: --pricing-cycle Hour with --duration 8, --auto-renewal false and an explicit --service-tier ptu_default. Service hours must fall within 22:00–08:00, so orders are accepted only between 22:00 and 24:00 Beijing time; model support is validated by the server.
 - For plan=mu, `capacity`, `billing_method` and `deploy_spec` are required. billing_method defaults to POST_PAY (only supported value); deploy_spec and capacity are auto-picked from GET /deployments/models when omitted.

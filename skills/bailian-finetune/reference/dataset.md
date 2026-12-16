@@ -123,7 +123,7 @@ bl dataset delete --file-id file-id-xxx --yes
 | `--unknowable <count>` | number | no       | Extra evidence-free states with uniform targets (default: 0)                                         |
 | `--out-dir <dir>`      | string | no       | Output directory (default: data)                                                                     |
 | `--prefix <name>`      | string | no       | Output file name prefix (default: tickets)                                                           |
-| `--model <model>`      | string | no       | Teacher/generator model (default: qwen3.8-max)                                                       |
+| `--model <model>`      | string | no       | Teacher/generator model (default: qwen4-max)                                                         |
 | `--seed <n>`           | number | no       | Shuffle seed for plans and split (default: 0)                                                        |
 | `--batch <n>`          | number | no       | States per generation call (default: 5)                                                              |
 | `--concurrency <n>`    | number | no       | Parallel API calls (default: 8)                                                                      |
@@ -403,6 +403,7 @@ bl dataset split --input labeled.jsonl --dev-ratio 0.2 --dry-run
 - Supports .jsonl (text/decision) and .zip (audio/image/video archives with a data.jsonl manifest). Seven record schemas are recognized: chatml = {messages:[...]} (SFT); dpo = {messages:[...], chosen, rejected}; cpt = {text:"..."}; decision = {state:{content}, questions:{...}}; tts = {wav_fn:"train/xxx.wav", text:"..."}; image = {img_path:"..."}; video = {first_frame_path:...}.
 - With no --schema, state/questions is validated as decision data, wav_fn as TTS, img_path as image, chosen/rejected as DPO, text (no messages) as CPT, otherwise ChatML.
 - Upload cap: 300MB for text, CPT, decision and TTS data; 1GB for image/video ZIPs. Without --schema, ZIP archives are sniffed from their first data.jsonl record so image/video ZIPs get 1GB automatically; pass --schema only to override. Upload uses the OpenAI-compatible /compatible-mode/v1/files endpoint so the purpose tag is persisted.
+- Local/API upload follows the profile endpoint's region and is supported in both cn-beijing and Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com). Importing from OSS and OSS dataset mounting (finetune create --datasets oss://...) are cn-beijing-only.
 
 #### Examples
 
@@ -436,27 +437,27 @@ bl dataset upload --file train.jsonl --no-validate
 
 ### `bl dataset validate`
 
-| Field              | Value                                                                                                                                                                                                                                                            |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `dataset validate`                                                                                                                                                                                                                                               |
-| **Description**    | Locally validate a dataset file (.jsonl or .zip) without uploading                                                                                                                                                                                               |
-| **Authentication** | No Auth                                                                                                                                                                                                                                                          |
-| **Usage**          | `bl dataset validate --file <path> [--full-validate] [--schema <chatml\|dpo\|cpt\|decision\|tts\|image\|video\|eval-prompt-completion\|eval-chatml\|eval-vision\|eval-text-to-image\|eval-image-to-image\|eval-video-first-frame\|eval-video-first-last-frame>]` |
+| Field              | Value                                                                                                                                                                                                                                                                      |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `dataset validate`                                                                                                                                                                                                                                                         |
+| **Description**    | Locally validate a dataset file (.jsonl or .zip) without uploading                                                                                                                                                                                                         |
+| **Authentication** | No Auth                                                                                                                                                                                                                                                                    |
+| **Usage**          | `bl dataset validate --file <path> [--full-validate] [--schema <chatml\|dpo\|cpt\|decision\|tts\|tts-eval\|image\|video\|eval-prompt-completion\|eval-chatml\|eval-vision\|eval-text-to-image\|eval-image-to-image\|eval-video-first-frame\|eval-video-first-last-frame>]` |
 
 #### Flags
 
-| Flag              | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ----------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--file <path>`   | string | yes      | Local dataset file (.jsonl or .zip)                                                                                                                                                                                                                                                                                                                                                                                  |
-| `--full-validate` | switch | no       | JSON.parse every line instead of sampling (slower)                                                                                                                                                                                                                                                                                                                                                                   |
-| `--schema <s>`    | string | no       | Record schema: "chatml" (SFT), "dpo" (chosen/rejected), "cpt" (raw text), "decision" (state/questions), "tts" (audio), "image" (image generation), "video" (video generation), or an evaluation set format: eval-prompt-completion\|eval-chatml\|eval-vision\|eval-text-to-image\|eval-image-to-image\|eval-video-first-frame\|eval-video-first-last-frame. Default auto-detects per record (training formats only). |
+| Flag              | Type   | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--file <path>`   | string | yes      | Local dataset file (.jsonl or .zip)                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `--full-validate` | switch | no       | JSON.parse every line instead of sampling (slower)                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `--schema <s>`    | string | no       | Record schema: "chatml" (SFT), "dpo" (chosen/rejected), "cpt" (raw text), "decision" (state/questions), "tts" (audio), "tts-eval" (qwen-audio-tts evaluation set), "image" (image generation), "video" (video generation), or an evaluation set format: eval-prompt-completion\|eval-chatml\|eval-vision\|eval-text-to-image\|eval-image-to-image\|eval-video-first-frame\|eval-video-first-last-frame. Default auto-detects per record (training formats only). |
 
 #### Notes
 
 - Default scan: every line gets a structural check, then ~160 lines (front 50, evenly spaced 100, last 10) are JSON.parsed against the active schema.
-- Schemas: chatml = {messages:[...]}; dpo = {messages:[...], chosen, rejected}; cpt = {text:"..."}; decision = {state:{content}, questions:{...}}; tts = {wav_fn:"train/xxx.wav", text:"..."}; image = {img_path:"..."}; video = {first_frame_path:"...", video_path:"..."}.
+- Schemas: chatml = {messages:[...]}; dpo = {messages:[...], chosen, rejected}; cpt = {text:"..."}; decision = {state:{content}, questions:{...}}; tts = {wav_fn:"train/xxx.wav", text:"..."}; tts-eval = {"text": "...", "language": "..."} — the qwen-audio-tts evaluation set (at most 100 records, explicit --schema only); image = {img_path:"..."}; video = {first_frame_path:"...", video_path:"..."}.
 - With no --schema, state/questions is validated as decision data, wav_fn as TTS, img_path as image, first_frame_path/video_path as video, chosen/rejected as DPO, text (no messages) as CPT, otherwise ChatML.
-- ZIP archives (.zip) are validated structurally (data.jsonl present, media references resolve) in addition to per-record content checks. Use --full-validate to JSON.parse every line.
+- ZIP archives (.zip) are validated structurally (data.jsonl present, media references resolve) in addition to per-record content checks. For the tts schema the archive may follow the qwen-audio-tts layout (everything wrapped in user_data/), speaker is checked to be all-or-none across data.jsonl, an optional speakers.jsonl is cross-checked against it, and WAV durations are estimated from headers to flag the 30-minute-per-speaker requirement (an error for qwen-audio-tts models, a warning otherwise). Use --full-validate to JSON.parse every line.
 - Size cap follows --schema, same as dataset upload: 300MB for text, CPT, decision and TTS data; 1GB for image/video ZIPs. Without --schema, ZIP archives are sniffed from their first data.jsonl record so image/video ZIPs get 1GB automatically.
 - Evaluation set schemas (eval-prompt-completion|eval-chatml|eval-vision|eval-text-to-image|eval-image-to-image|eval-video-first-frame|eval-video-first-last-frame) are validated for dataset create: eval-chatml requires JSONL {messages} with an assistant reference answer; multimodal ZIPs require a root data.jsonl and every referenced media file; XLS/XLSX only checks the extension and size. Size caps: 20MB prompt-completion, 200MB chatml, 2GB multimodal ZIP.
 
@@ -480,6 +481,10 @@ bl dataset validate --file decision.jsonl --schema decision
 
 ```bash
 bl dataset validate --file audio.zip --schema tts
+```
+
+```bash
+bl dataset validate --file tts-eval.jsonl --schema tts-eval
 ```
 
 ```bash

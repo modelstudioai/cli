@@ -212,6 +212,10 @@ export function parseFlags<F extends FlagsDef>(
 
     if (value === undefined) continue;
 
+    if (definition.caseInsensitiveChoices && definition.choices) {
+      const lowerValue = value.toLowerCase();
+      value = definition.choices.find((choice) => choice.toLowerCase() === lowerValue) ?? value;
+    }
     if (definition.choices && !definition.choices.includes(value)) {
       throw usageError(localize, {
         "en-US": `Flag --${rawKey} must be one of: ${definition.choices.join(", ")}.`,

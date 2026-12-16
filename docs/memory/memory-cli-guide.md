@@ -1,6 +1,6 @@
 # `bl memory` 命令完整用法指南
 
-`bl memory` 用于写入和检索长期记忆、维护记忆节点、管理画像模板并读取用户画像，以及导出Skill记忆。本指南覆盖当前源码的全部 **13个公开命令**，按“总览＋分领域手册”组织；详细参数与示例见各手册。
+`bl memory` 用于写入和检索长期记忆、维护记忆节点、管理画像模板并读取用户画像，以及导出Skill记忆。本指南覆盖当前源码的全部 **25个公开命令**，按“总览＋分领域手册”组织；详细参数与示例见各手册。
 
 ## 目录
 
@@ -38,7 +38,7 @@ flowchart TD
 | 画像模板  | 共享属性定义                              | profile_schema_id，对应schema-id/profile-schema |
 | 用户画像  | 某个用户在某模板下已抽取的属性值          | schema-id + user-id                             |
 
-CLI使用已有记忆库与规则ID，不提供它们的创建、更新或删除命令。记忆检索直接返回相关节点，不生成聊天回答；当前也没有 `memory chat` 命令。完整接口和范围映射见[能力矩阵](cli-matrix.md)。
+默认库可以直接写入。管理应用资源时，用 `library list` 与 `rule list --library-id <id>` 查找库与规则，再用 `get` 核对用途。记忆检索直接返回相关节点，不生成聊天回答；当前也没有 `memory chat` 命令。完整接口和范围映射见[能力矩阵](cli-matrix.md)。
 
 ## 通用约定
 
@@ -169,23 +169,30 @@ bl memory skill export --node-id '<skill-node-id>' --output json > meeting-summa
 
 text为不含frontmatter的正文；JSON保留技能元数据。导出不会安装到任何Agent宿主。
 
+## 应用记忆库、规则与实体
+
+`library create --name travel --description '行程助手的旅客偏好'` 返回顶层 `memory_library_id`。用此 ID 执行 `rule create --library-id <id> --name booking --description '从订票对话抽取座位偏好'`，将返回的 `project_id` 与库 ID 一起交给 `memory add` 和 `memory list`。新库已有默认观察规则。
+
+库与规则都支持 `list/get/update`。`library get --statistics` 可查看四项计数；用 `entity list --library-id <id> --keyword <user>` 查到实体，再按返回的 ID 执行 `entity get`。删除规则前用 `--dry-run` 核对范围，确认后传 `--yes`。删除记忆库请前往百炼控制台。逐个命令的参数和示例见[生成参考](../../skills/bailian-memory/reference/memory.md)。
+
 ## 命令速查与分领域手册
 
-| 命令                       | 功能                      | 完整参数、约束、输出与示例                      |
-| -------------------------- | ------------------------- | ----------------------------------------------- |
-| `bl memory add`            | 内容直存 / 消息与画像抽取 | [写入](add.md#bl-memory-add)                    |
-| `bl memory search`         | 语义召回                  | [检索](search.md#bl-memory-search)              |
-| `bl memory list`           | 分页列举节点              | [节点列表](node.md#bl-memory-list)              |
-| `bl memory node show`      | 节点详情                  | [节点详情](node.md#bl-memory-node-show)         |
-| `bl memory update`         | 更新节点正文与元数据      | [节点更新](node.md#bl-memory-update)            |
-| `bl memory delete`         | 删除单个节点              | [节点删除](node.md#bl-memory-delete)            |
-| `bl memory profile create` | 创建画像模板              | [创建模板](profile.md#bl-memory-profile-create) |
-| `bl memory profile list`   | 分页列举模板              | [模板列表](profile.md#bl-memory-profile-list)   |
-| `bl memory profile show`   | 查看模板属性定义          | [模板详情](profile.md#bl-memory-profile-show)   |
-| `bl memory profile update` | 更新模板属性和抽取配置    | [模板更新](profile.md#bl-memory-profile-update) |
-| `bl memory profile delete` | 删除共享模板              | [模板删除](profile.md#bl-memory-profile-delete) |
-| `bl memory profile get`    | 读取用户画像              | [读取画像](profile.md#bl-memory-profile-get)    |
-| `bl memory skill export`   | 导出技能记忆              | [Skill导出](skill.md#bl-memory-skill-export)    |
+| 命令                       | 功能                         | 完整参数、约束、输出与示例                      |
+| -------------------------- | ---------------------------- | ----------------------------------------------- |
+| `bl memory sync`           | 从本地记忆归档预览并全量同步 | [本地同步](cli-reference.zh.md#bl-memory-sync)  |
+| `bl memory add`            | 内容直存 / 消息与画像抽取    | [写入](add.md#bl-memory-add)                    |
+| `bl memory search`         | 语义召回                     | [检索](search.md#bl-memory-search)              |
+| `bl memory list`           | 分页列举节点                 | [节点列表](node.md#bl-memory-list)              |
+| `bl memory node show`      | 节点详情                     | [节点详情](node.md#bl-memory-node-show)         |
+| `bl memory update`         | 更新节点正文与元数据         | [节点更新](node.md#bl-memory-update)            |
+| `bl memory delete`         | 删除单个节点                 | [节点删除](node.md#bl-memory-delete)            |
+| `bl memory profile create` | 创建画像模板                 | [创建模板](profile.md#bl-memory-profile-create) |
+| `bl memory profile list`   | 分页列举模板                 | [模板列表](profile.md#bl-memory-profile-list)   |
+| `bl memory profile show`   | 查看模板属性定义             | [模板详情](profile.md#bl-memory-profile-show)   |
+| `bl memory profile update` | 更新模板属性和抽取配置       | [模板更新](profile.md#bl-memory-profile-update) |
+| `bl memory profile delete` | 删除共享模板                 | [模板删除](profile.md#bl-memory-profile-delete) |
+| `bl memory profile get`    | 读取用户画像                 | [读取画像](profile.md#bl-memory-profile-get)    |
+| `bl memory skill export`   | 导出技能记忆                 | [Skill导出](skill.md#bl-memory-skill-export)    |
 
 这些路径属于 `bl memory`，不套用Knowledge文档中的kscli路径。详细API映射见[能力矩阵](cli-matrix.md)，由元数据生成的英文参数参考见[命令reference](../../skills/bailian-memory/reference/memory.md)。
 
@@ -203,4 +210,4 @@ text为不含frontmatter的正文；JSON保留技能元数据。导出不会安�
 | 删除后仍可show              | 检查status=delete，并结合list/search判断                      |
 | HTTP/业务错误               | 查看原始服务信息和request_id；不要把所有失败归为本地鉴权错误  |
 
-当前没有整用户记忆清空、直接画像值项编辑/删除、单用户画像清空、规则或记忆库管理命令。实际宿主安装与会话行为不在这套CLI手册范围内。
+当前没有整用户记忆清空、直接画像值项编辑/删除或单用户画像清空命令。实际宿主安装与会话行为不在这套CLI手册范围内。

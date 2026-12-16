@@ -40,12 +40,40 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: cleanup-npm-tags
-  cancel-in-progress: false
+env:
+  RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
+  RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
 
 jobs:
+  admit:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read }
+    steps:
+      - name: Check maintenance admission outside the release queue
+        if: inputs.dry_run == false
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$RELEASE_ENTRY" = maintenance
+          # Deleted workflows can return 404. Check repository runs, including retired
+          # writers, and refuse cleanup if the snapshot is incomplete or too large.
+          for status in queued pending requested waiting in_progress; do
+            gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs?status=$status&per_page=100" |
+              jq -es 'length == 1 and (.[0] |
+                (.workflow_runs | type == "array") and
+                (.total_count == (.workflow_runs | length)) and
+                all(.workflow_runs[];
+                  (.workflow_id | type == "number") and (.path | type == "string") and
+                  .workflow_id != 449307195 and .workflow_id != 449307198 and
+                  (.path | split("@")[0] | IN(".github/workflows/publish.yml", ".github/workflows/prepare-release.yml") | not)
+                ))' >/dev/null
+          done
   cleanup:
+    needs: admit
+    concurrency:
+      group: ${{ (!inputs.dry_run && github.ref == 'refs/heads/main' && vars.RELEASE_ENTRY == 'maintenance') && 'release-prepared-writers' || github.run_id }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -58,6 +86,10 @@ jobs:
           node-version: "24"
           registry-url: "https://registry.npmjs.org/"
           package-manager-cache: false
+      - name: Require idle maintenance window before deleting tags
+        if: inputs.dry_run == false
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: node --input-type=module -e 'import { checkManualWindow } from "./tools/release/migration/repository-ledger.mjs"; checkManualWindow("maintenance")'
       - name: Install npm with OIDC dist-tag support
         run: npm install --global npm@11.21.0
       - name: Clean selected tags

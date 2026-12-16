@@ -32,7 +32,6 @@ describe("审计与推理日志请求与响应契约", () => {
   };
   const rawEntry = { originLog, channel: "default", source: "model" };
   const workspaceApi = "zeldaEasy.bailian-dash-workspace.space.listMyWorkSpaces";
-  const legacyWorkspaceApi = "zeldaEasy.bailian-dash-workspace.space.listWorkspaces";
   const mappedAgent = 87654321;
   let stdoutChunks: string[] = [];
   let requests: {
@@ -58,7 +57,7 @@ describe("审计与推理日志请求与响应契约", () => {
       listError?: string;
       listPayload?: unknown;
       workspaceEnvelope?: "bare" | "direct";
-      workspacePages?: (pageNo: number) => { list: unknown[]; total: number };
+      workspacePages?: (pageNo: number) => { list: unknown[]; total?: number };
       workspaceLegacyShape?: boolean;
       countPayload?: unknown;
     } = {},
@@ -109,7 +108,7 @@ describe("审计与推理日志请求与响应契约", () => {
           },
         ];
         if (mockOptions.workspaceLegacyShape) {
-          // 旧形状（无 list 字段）触发回退旧接口。
+          // 接口未返回 list。
           return new Response(
             JSON.stringify({
               data: {
@@ -124,9 +123,6 @@ describe("审计与推理日志请求与响应契约", () => {
             JSON.stringify(mockOptions.workspaceEnvelope === "bare" ? payload : { data: payload }),
           );
         }
-      } else if (request.Api === legacyWorkspaceApi) {
-        const workspaces = mockOptions.workspaces ?? [];
-        payload = { data: workspaces, totalCount: workspaces.length };
       } else if (request.Api === "zeldaEasy.bailian-telemetry.model.countModelLogs") {
         // 旧计数接口与两类列表总数不一致，用差异化响应锁住计数口径回归。
         payload = "countPayload" in mockOptions ? mockOptions.countPayload : { totalCount: 0 };
@@ -856,19 +852,20 @@ describe("审计与推理日志请求与响应契约", () => {
     expect(result.requests.filter((request) => request.Api === workspaceApi)).toHaveLength(1);
   });
 
-  test("workspace list 新接口返回旧形状时回退旧接口且不丢空间", async () => {
-    const result = await runAudit(workspaceList, [], {}, {}, "en-US", {
-      workspaces: [{ workspaceId: "ws-legacy", agentName: "旧响应", defaultAgent: true }],
-      workspaceLegacyShape: true,
-    });
-    expect(JSON.parse(result.stdout)).toEqual([
-      { workspaceId: "ws-legacy", name: "旧响应", default: true },
-    ]);
-    expect(result.requests.map((request) => request.Api)).toEqual([
-      workspaceApi,
-      legacyWorkspaceApi,
-    ]);
-  });
+  test.each(["legacy", "missing-total"])(
+    "workspace list rejects %s without a second endpoint",
+    async (shape) => {
+      await expect(
+        runAudit(workspaceList, [], {}, {}, "en-US", {
+          workspaceLegacyShape: shape === "legacy",
+          workspacePages:
+            shape === "missing-total" ? () => ({ list: [{ workspaceId: "ws-one" }] }) : undefined,
+        }),
+      ).rejects.toMatchObject({ exitCode: ExitCode.GENERAL });
+      expect(requests.map((request) => request.Api)).toEqual([workspaceApi]);
+      expect(stdoutChunks).toEqual([]);
+    },
+  );
 
   test("workspace list 空页提前终止，不因 total 虚高继续翻页", async () => {
     const firstPage = Array.from({ length: 10 }, (_unused, index) => ({

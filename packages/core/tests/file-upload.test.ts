@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { Client } from "../src/client/client.ts";
 import { REGIONS, type Settings } from "../src/config/schema.ts";
 import { ExitCode } from "../src/errors/codes.ts";
-import { resolveFileUrl, uploadFile } from "../src/files/upload.ts";
+import { assertTemporaryUploadSupported, resolveFileUrl, uploadFile } from "../src/files/upload.ts";
 
 const identity = {
   binName: "test-cli",
@@ -121,6 +121,13 @@ describe("regional temporary file uploads", () => {
     ["https://ws-example.cn-shanghai.maas.aliyuncs.com", "cn-shanghai"],
     ["https://token-plan.cn-beijing.maas.aliyuncs.com", "Token Plan"],
   ])("rejects unsupported local uploads for %s", async (baseUrl, target) => {
+    expect(() => assertTemporaryUploadSupported(baseUrl)).toThrow(
+      expect.objectContaining({
+        exitCode: ExitCode.USAGE,
+        message: expect.stringContaining(target),
+        hint: expect.stringContaining("HTTPS media URL"),
+      }),
+    );
     await expect(makeClient(baseUrl).uploadFile(fixturePath, "wan3.0-video")).rejects.toMatchObject(
       {
         exitCode: ExitCode.USAGE,
@@ -129,6 +136,13 @@ describe("regional temporary file uploads", () => {
       },
     );
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("assertTemporaryUploadSupported allows cn-beijing and custom proxies", () => {
+    expect(() =>
+      assertTemporaryUploadSupported("https://ws-example.cn-beijing.maas.aliyuncs.com"),
+    ).not.toThrow();
+    expect(() => assertTemporaryUploadSupported("https://proxy.example.test")).not.toThrow();
   });
 
   test.each([

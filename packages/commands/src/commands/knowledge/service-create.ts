@@ -120,7 +120,7 @@ export default defineCommand({
       agent_scene: flags.scene,
       ...(flags.description ? { agent_desc: flags.description } : {}),
       ...(flags.configFile !== undefined
-        ? { agent_config: parseConfigFile(flags.configFile, ctx.output) }
+        ? { agent_config: parseConfigFile(flags.configFile, ctx) }
         : flags.indexId
           ? { agent_config: { kb_search_configs: [{ id: flags.indexId }] } }
           : {}),

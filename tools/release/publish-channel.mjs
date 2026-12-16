@@ -2,6 +2,8 @@
 import { readFileSync, writeFileSync } from "fs";
 import { parseArgs } from "util";
 
+import { checkManualWindow } from "./migration/repository-ledger.mjs";
+import { claimRelease } from "./migration/ownership.mjs";
 import { runCheck } from "./check.mjs";
 import { headSha7, utcDateStamp } from "./lib/git.mjs";
 import { npmViewExists, pnpmPublish } from "./lib/npm.mjs";
@@ -12,7 +14,7 @@ import {
   writePackageJson,
 } from "./lib/packages.mjs";
 import { assertChannel } from "./lib/validate.mjs";
-import { releaseBinaryArtifacts } from "./lib/binary-release.mjs";
+import { finalizeRollingPointers, releaseBinaryArtifacts } from "./lib/binary-release.mjs";
 
 function log(msg = "") {
   process.stdout.write(`${msg}\n`);
@@ -75,6 +77,16 @@ try {
     published.set(pkg.key, exists);
     log(`${pkg.name}@${betaVersion}: ${exists ? "already published" : "to publish"}`);
   }
+  if (!dryRun && process.env.RELEASE_ENFORCE_OWNERSHIP === "true") {
+    checkManualWindow("manual-channel");
+    claimRelease("origin", {
+      version: betaVersion,
+      source: process.env.GITHUB_SHA,
+      owner: "manual",
+      digest: null,
+    });
+  }
+
   // 1) binary GitHub Release before npm, and before finally restores package.json.
   // OSS sync-release.json can fail on a network blip; npm must not land first.
   if (skipBinary) {
@@ -95,6 +107,12 @@ try {
       step(`publish ${pkg.name}@${betaVersion} (tag=${channel}, provenance)`);
       pnpmPublish(pkg, { tag: channel, provenance: true, dryRun });
     }
+  }
+
+  // 3) Rolling CDN pointer sync-release.json moves only after npm landed.
+  if (!skipBinary) {
+    step("finalize rolling CDN pointer sync-release.json (after npm)");
+    await finalizeRollingPointers({ mode: "channel", version: betaVersion, dryRun });
   }
 
   const parts = ["npm"];

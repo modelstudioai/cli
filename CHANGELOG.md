@@ -6,6 +6,82 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.24.0] - 2026-12-16
+
+### Model defaults
+
+- [Changed] **Default text model (Breaking change)**: With no model specified, `bl text chat`, `bl search web`, `bl dataset generate`, pipeline text steps and the `bl managed-agent init` template now use `qwen4-max` (was `qwen3.8-max`). Specify `qwen3.8-max` explicitly to keep the old model.
+- [Changed] **Token Plan login preset (Breaking change)**: Re-logging in with a Token Plan key rewrites the preset to `qwen4-max` and `happywan` video defaults (was the `happyhorse-1.1` series). Saved Profiles stay unchanged until re-login; set models explicitly after login to keep the old ones.
+
+### Video generation
+
+- [Fixed] **Legacy-flag model selection**: Without an explicit `--model`, `--file`, `--negative-prompt`, `--prompt-extend` and `--seed` no longer fail when the Profile default is HappyWan or auto; they select `wan3.0-video`. Other Profile defaults keep priority.
+- [Fixed] **Blank Profile defaults**: A whitespace-only video default model is treated as unset and falls back to normal selection instead of being submitted as a model ID.
+
+### CLI updates
+
+- [Changed] **Update source follows npm config**: Version checks and manual recovery commands now use your npm registry (`npm_config_registry`, user/global npmrc; official when unset). Binary discovery stays on CDN with an official-npm fallback.
+- [Changed] **Yank confirmation**: Only the official npm version table confirms a yank; mirror sync lag no longer triggers downgrades. Install targets must be published on both the mirror and official npm.
+- [Changed] **Updates when official npm is unreachable**: A mirror-only new version triggers a notice instead of auto-install; notice details carry `official_confirm_required: true`. `bl update` installs nothing unconfirmed (`status: unchanged`).
+
+### CLI runtime
+
+- [Fixed] **Windows exit crash**: On affected Windows Node builds (23–26; fixed in 24.20 / 26.7), exiting right after a network request could crash with a libuv assertion. The CLI now settles network handles before exiting.
+
+## [2.23.0] - 2026-12-15
+
+### CLI updates
+
+- [Changed] **`--to` version pinning (Breaking change)**: `bl update --to <version>` now persists the chosen version until the next update without `--to`, instead of applying once. To resume automatic updates, run `bl update` without `--to`.
+- [Changed] **Automatic updates in CI and scripts (Breaking change)**: Ordinary commands no longer upgrade silently in non-interactive runs (CI, pipes, agents); they keep the installed version and only notify. Run `bl update` when an upgrade is needed.
+- [Changed] **Update result verification**: A successful `bl update` exit can mean rollback. Check JSON `status`: `restored` means the old version was put back (read `version`), `unchanged` means no update occurred (see `reason`).
+- [Changed] **Yanked releases and downgrades**: Without `--to`, `bl update` replaces a release no longer published with the latest remaining stable, but keeps a newer install that is still published (`status: unchanged`, `reason: ahead`).
+- [Changed] **npm install source**: npm updates now use your configured npm registry instead of forcing the official registry.
+- [Fixed] **Windows updates**: PowerShell (`.ps1`) shims now launch via PowerShell, and a failed update restores every published binary.
+
+### Fine-tuning
+
+- [Added] **Qwen-Audio-TTS training**: `bl finetune audio create` supports `qwen-audio-3.0-tts-flash` full-parameter sft. Datasets use `oss://bucket/key` mounts or file IDs; `--validations` (OSS mounts only, at most 100 records) maps to `evaluation_datasets`; `--lm-epoch` (5–15) is the only hyper-parameter. `--dry-run` estimates the training cost.
+- [Added] **TTS dataset validation**: `bl dataset validate` adds the `tts-eval` schema and extends `tts` with WAV-header duration estimates, speaker consistency checks, a sub-1-second clip warning, and the per-speaker 30-minute minimum (an error for qwen-audio-tts, a warning otherwise).
+
+### Auth
+
+- [Added] **Automatic model key and workspace endpoint**: With a saved Console login, the first `bl` model command creates an ordinary API key into the Profile and resolves the workspace endpoint for models such as HappyWan/Prime. Explicit `--api-key`/`--base-url`/env overrides skip this.
+- [Changed] **When Console login creates the key**: `bl auth login --console` no longer creates an API key at login; the first model command creates it. Scripts that need a key immediately should run a model command once or import one via `bl auth login --api-key`.
+- [Fixed] **Console session renewal**: Renewal stays bound to the confirmed Profile, so a delayed refresh after switching Profiles or signing out no longer writes credentials back to the wrong Profile, and regional routing is preserved.
+- [Fixed] **V4 API key redaction**: Debug logs and the personal-memory plugin no longer leak complete V4-format API keys; the whole key is now redacted.
+
+### Batch Chat
+
+- [Fixed] **`--batch` endpoint priority**: `bl text chat --batch` now overrides `DASHSCOPE_BASE_URL` and the Profile URL to reach the Batch host. An explicit `--base-url` still wins; international, Token Plan and realtime endpoints are still rejected.
+
+## [2.22.0] - 2026-12-11
+
+### Added
+
+- Manage application memory libraries and extraction rules with `bl memory library` and `bl memory rule`. Use `library get --statistics` to check usage and `bl memory entity list/get` to look up users. Deleting a rule requires both `--library-id` and `--project-id`. To delete a library, use the Bailian console.
+- Import local memories with `bl memory sync --user-id <id>` and either `--file <path>` or `--dir <path>`. Use `--dry-run` to preview the writes. By default, sync stores the text directly. Add `--extract` to extract facts from it. Each run submits the selected input again.
+
+### Changed
+
+- Knowledge Agent creation, updates and reads now use JSON booleans for the six `enable_*` switches. The CLI accepts legacy `"true"` and `"false"` strings in configuration files and normalizes them on readback. `bl knowledge service list --status` accepts `draft`, `deployed` and `edited`. To verify a deletion, replace `--status deleted` with a lookup by `--agent-id` and check for an empty result.
+
+### Fixed
+
+- `bl memory search` validates `--top-k` as an integer from 1 to 100 and accepts case-insensitive `pro` and `lite` values for `--plan-version`.
+- Pressing Ctrl+Z during hidden callback input for `bl auth login --oauth --no-browser` now cancels the login and restores the terminal on Unix-like systems.
+
+## [2.21.0] - 2026-12-09
+
+### Changed
+
+- **Default video model (BREAKING)**. `bl video generate` and `bl video ref` now default to HappyWan (`happywan`) for text, frame, and reference inputs. The old shared DashScope endpoint does not support HappyWan, and the CLI reports a usage error before upload or submission. Pass the new workspace endpoint for your API key's region via `--base-url`. For Beijing, `BAILIAN_WORKSPACE_ID` can supply the workspace when the base URL is unset. For HappyWan and Prime submissions, `--async` returns `base_url` and `config` alongside the task ID(s). Reuse them as `--base-url` and `--config` when querying or downloading. To keep existing scripts on Wan 3.0, pass `--model wan3.0-video` or set it in your Profile. Existing Token Plan model selection is unchanged. Wan-specific options still select Wan 3.0 when no model is set. Omitting `--duration` uses the model API default (HappyWan smart duration), not a fixed 5s; HappyWan `--duration` must be an integer `-1` or `2–45`.
+
+### Fixed
+
+- **Video settings**. `--last-frame` uses the image-to-video Profile default, and `--duration` help explains that the model API supplies the default. The config UI displays defaults as placeholders so saving a Profile keeps unset fields unset.
+- **Video dry-run / pairing / edit gate**. `video generate` / `ref` / `edit` `--dry-run` no longer uploads local media; Data URI inputs are redacted, and Token Plan local images preview as redacted Data URIs (matching the real inline send path). Extra `--image-voice` / `--video-voice` values fail with a usage error instead of being dropped. `video edit` accepts `happyhorse-1.0-video-edit` and `wan2.7-videoedit`, and rejects generation models such as HappyWan. Token Plan allows explicit `--model happywan` while still rejecting HappyWan Prime and the old shared DashScope endpoint. Regional IDs such as `happywan-prime-us` reuse HappyWan duration checks and `reference_audio` assembly. Legacy models still omit `--duration 0` rather than sending `duration: 0`.
+
 ## [2.20.0] - 2026-12-08
 
 ### Added

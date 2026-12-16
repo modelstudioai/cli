@@ -1,21 +1,29 @@
 /**
- * Publish bailian-cli binary assets to GitHub Releases.
+ * Publish bailian-cli binary assets to GitHub Releases (draft-first) and OSS.
  *
  * stable:  release `v<version>` (tag must already be on origin; --verify-tag)
  *          assets: bl-*.zip, unix bl-*.tar.gz, SHA256SUMS  (no latest.json on the GH release)
- *          OSS: rewrite release/manifest.json + latest.json from build latest.json
- * channel: versioned prerelease `v<betaVersion>` (assets: bl-*.zip, unix bl-*.tar.gz, SHA256SUMS)
- *          + rolling prerelease `channel-sync-release` holding only sync-release.json
- *          OSS: always overwrite prefix-root sync-release.json
+ * channel: versioned prerelease `v<betaVersion>` (same asset matrix)
+ *
+ * Immutable-release contract (issue #382):
+ *   - A PUBLISHED release is never rebuilt or re-uploaded. Re-runs download
+ *     its assets verbatim, verify them against SHA256SUMS + GitHub digests,
+ *     and reuse those exact bytes for the remaining channels (OSS / npm).
+ *   - Fresh builds upload into a DRAFT release; the draft flips public only
+ *     after the OSS mirror succeeds. An incomplete draft is deleted and
+ *     rebuilt, so no partial asset set is ever public.
+ *   - Rolling CDN pointers move AFTER npm via finalizeRollingPointers (the
+ *     orchestrators call it). The GitHub rolling prerelease
+ *     `channel-sync-release` is retired: OSS sync-release.json is the sole
+ *     rolling channel pointer.
+ *
+ * OSS mirrors the exact release bytes through the FC release channel:
+ * FC-presigned PUT URLs + FC-side HEAD reconcile; expired signatures are
+ * re-issued for the remaining files (see oss-direct-upload.mjs).
  *
  * Workflow `--channel` is the npm dist-tag (and versioned release notes); it does
  * not choose the CDN rolling filename. Same commit/day channel publishes share one
  * `v<betaVersion>` Release (identical binaries).
- *
- * Re-runs are idempotent via `gh release upload --clobber` (see gh-release.mjs).
- * After the GitHub upload the same assets go to OSS through the FC release
- * channel: FC-presigned PUT URLs + FC-side HEAD reconcile, so the runner holds
- * no OSS credentials (see oss-direct-upload.mjs).
  *
  * Called by publish-stable.mjs / publish-channel.mjs.
  * Debug:
@@ -23,18 +31,36 @@
  *   node tools/release/lib/binary-release.mjs --mode channel --channel beta --dry-run
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs as parseCliArgs } from "node:util";
 import { ROOT, readPackageJson, PACKAGES } from "./packages.mjs";
-import { buildBinaryArtifacts, matrixAssetNames } from "./binary-build.mjs";
+import {
+  buildBinaryArtifacts,
+  matrixAssetNames,
+  writeChannelManifest,
+  BINARY_TARGETS,
+  binaryInnerName,
+  binaryAssetName,
+  binaryTarAssetName,
+  unixTarTarget,
+} from "./binary-build.mjs";
 import {
   normalizeModeChannel,
-  rollingChannelReleaseTag,
   rollingManifestFileName,
   SYNC_RELEASE_CHANNEL,
 } from "./binary-options.mjs";
-import { ensureGh, GITHUB_REPOSITORY, upsertRelease } from "./gh-release.mjs";
+import {
+  ensureGh,
+  GITHUB_REPOSITORY,
+  getRelease,
+  downloadReleaseAssets,
+  createDraftRelease,
+  publishDraft,
+  deleteDraftRelease,
+  verifyReleaseAssets,
+} from "./gh-release.mjs";
 import {
   maintainReleaseManifest,
   mirrorReleaseAssetsToOss,
@@ -72,71 +98,127 @@ function versionBinaryAssets(dir, version, files) {
     .map((name) => join(dir, name));
 }
 
-function uploadStable({ dir, version, files, dryRun }) {
-  const section = extractChangelogSection(version);
-
-  upsertRelease({
-    tag: `v${version}`,
-    title: `v${version}`,
-    verifyTag: true,
-    notes: section || undefined,
-    assets: versionBinaryAssets(dir, version, files),
-    dryRun,
-  });
+function requiredAssetNames(version) {
+  return [...matrixAssetNames(version), "SHA256SUMS"];
 }
 
-function uploadChannel({ dir, version, channel, files, dryRun }) {
-  // Versioned tag is shared across npm dist-tags built from the same beta version.
-  upsertRelease({
-    tag: `v${version}`,
-    title: `v${version}`,
-    prerelease: true,
-    notes: `Beta build (npm dist-tag \`${channel}\`). CDN rolling pointer: ${SYNC_RELEASE_CHANNEL}.json.`,
-    assets: versionBinaryAssets(dir, version, files),
-    dryRun,
-  });
-
-  const rollingTag = rollingChannelReleaseTag("channel");
-  upsertRelease({
-    tag: rollingTag,
-    title: `channel: ${SYNC_RELEASE_CHANNEL}`,
-    prerelease: true,
-    notes: `Rolling CDN manifest (${SYNC_RELEASE_CHANNEL}.json). Latest beta: ${version} (npm dist-tag \`${channel}\`).`,
-    assets: [join(dir, rollingManifestFileName("channel"))],
-    dryRun,
-  });
+function sha256File(path) {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
-/** Dry-run path when dist-bin is absent: plan tags/assets without compiling. */
-function planDryRunWithoutArtifacts({ version, mode, channel }) {
-  const matrix = matrixAssetNames(version);
-  if (mode === "stable") {
-    upsertRelease({
-      tag: `v${version}`,
-      title: `v${version}`,
-      verifyTag: true,
-      notes: extractChangelogSection(version) || undefined,
-      assets: [...matrix, "SHA256SUMS"],
-      dryRun: true,
-    });
-    return;
+function parseSha256Sums(text) {
+  const sums = new Map();
+  for (const line of text.split("\n")) {
+    const match = /^([a-f0-9]{64})\s+(.+)$/.exec(line.trim());
+    if (match) sums.set(match[2], match[1]);
   }
-  upsertRelease({
-    tag: `v${version}`,
-    title: `v${version}`,
-    prerelease: true,
-    notes: `Beta build (npm dist-tag \`${channel}\`). CDN rolling pointer: ${SYNC_RELEASE_CHANNEL}.json.`,
-    assets: [...matrix, "SHA256SUMS"],
-    dryRun: true,
+  return sums;
+}
+
+/** Verify reused assets against both SHA256SUMS and the GitHub API digests. */
+function verifyReusedAssets(dir, version, remoteAssets) {
+  const sums = parseSha256Sums(readFileSync(join(dir, "SHA256SUMS"), "utf-8"));
+  for (const name of requiredAssetNames(version)) {
+    const local = sha256File(join(dir, name));
+    // SHA256SUMS does not list itself; it is anchored by the GitHub digest.
+    if (name !== "SHA256SUMS" && sums.get(name) !== local) {
+      throw new Error(`reused asset ${name} does not match SHA256SUMS; refusing to continue`);
+    }
+    const remote = remoteAssets.find((asset) => asset.name === name);
+    if (remote?.digest && remote.digest !== `sha256:${local}`) {
+      throw new Error(
+        `reused asset ${name} does not match the GitHub asset digest; refusing to continue`,
+      );
+    }
+  }
+}
+
+/**
+ * Rebuild the rolling manifest (latest.json / sync-release.json) from verified
+ * assets on disk. Reuse paths download only release assets, so the build-local
+ * manifest is reconstructed with the same schema binary-build writes.
+ */
+function reconstructRollingManifest({ dir, version, mode, releasedAt }) {
+  const artifacts = BINARY_TARGETS.map((target) => {
+    const fileName = binaryAssetName(version, target);
+    const artifact = {
+      os: target.os,
+      arch: target.arch,
+      fileName,
+      sha256: sha256File(join(dir, fileName)),
+      innerName: binaryInnerName(version, target),
+    };
+    if (unixTarTarget(target)) {
+      artifact.tarFileName = binaryTarAssetName(version, target);
+      artifact.tarSha256 = sha256File(join(dir, artifact.tarFileName));
+    }
+    return artifact;
   });
-  upsertRelease({
-    tag: rollingChannelReleaseTag("channel"),
-    title: `channel: ${SYNC_RELEASE_CHANNEL}`,
-    prerelease: true,
-    notes: `Rolling CDN manifest (${SYNC_RELEASE_CHANNEL}.json). Latest beta: ${version} (npm dist-tag \`${channel}\`).`,
-    assets: [rollingManifestFileName("channel")],
-    dryRun: true,
-  });
+  writeChannelManifest(dir, version, artifacts, mode, releasedAt);
+}
+
+/**
+ * Decide where the release bytes come from. Published releases are immutable:
+ * complete → download & reuse; incomplete → hard error (publish a new version).
+ * Complete draft → download & reuse; incomplete draft → delete & rebuild.
+ */
+function resolveAssetSource({ tag, version, dir, mode }) {
+  const release = getRelease(tag);
+  if (!release) return { kind: "build" };
+  const names = new Set(release.assets.map((asset) => asset.name));
+  const missing = requiredAssetNames(version).filter((name) => !names.has(name));
+  if (!release.draft) {
+    if (missing.length > 0) {
+      throw new Error(
+        `published release ${tag} is missing assets (${missing.join(", ")}). ` +
+          `Published releases are immutable; investigate and publish a new version instead of re-running.`,
+      );
+    }
+    process.stdout.write(
+      `release ${tag} already published with complete assets; reusing published bytes (no rebuild, no re-upload)\n`,
+    );
+    downloadReleaseAssets(tag, dir);
+    verifyReusedAssets(dir, version, release.assets);
+    reconstructRollingManifest({
+      dir,
+      version,
+      mode,
+      releasedAt: release.publishedAt ?? new Date().toISOString(),
+    });
+    return { kind: "published" };
+  }
+  if (missing.length === 0) {
+    process.stdout.write(`draft release ${tag} holds complete assets; reusing draft bytes\n`);
+    downloadReleaseAssets(tag, dir);
+    verifyReusedAssets(dir, version, release.assets);
+    reconstructRollingManifest({ dir, version, mode, releasedAt: new Date().toISOString() });
+    return { kind: "draft" };
+  }
+  process.stdout.write(
+    `draft release ${tag} is incomplete (${missing.join(", ")}); deleting draft and rebuilding\n`,
+  );
+  deleteDraftRelease(tag);
+  return { kind: "build" };
+}
+
+function releaseNotes({ mode, version, channel }) {
+  if (mode === "stable") return extractChangelogSection(version) || undefined;
+  return `Beta build (npm dist-tag \`${channel}\`). CDN rolling pointer: ${SYNC_RELEASE_CHANNEL}.json.`;
+}
+
+/** Offline dry-run plan: draft-first upload, OSS mirror, public flip, pointers after npm. */
+function planDryRunRelease({ version, mode }) {
+  const tag = `v${version}`;
+  const flags = mode === "stable" ? "--draft --verify-tag" : "--draft --prerelease";
+  process.stdout.write(`[dry-run] gh release create ${tag} ${flags} <assets>\n`);
+  for (const name of requiredAssetNames(version)) {
+    process.stdout.write(`[dry-run]   asset: ${name}\n`);
+  }
+  process.stdout.write(`[dry-run] OSS mirror ${tag} assets (FC presigned PUT + HEAD reconcile)\n`);
+  process.stdout.write(`[dry-run] gh release edit ${tag} --draft=false (after OSS mirror)\n`);
+  process.stdout.write(
+    `[dry-run] rolling pointer moves after npm: ${mode === "stable" ? "manifest.json + latest.json" : `${SYNC_RELEASE_CHANNEL}.json`}\n`,
+  );
 }
 
 /**
@@ -144,7 +226,7 @@ function planDryRunWithoutArtifacts({ version, mode, channel }) {
  * upload. `files == null` means dry-run planning without artifacts on disk,
  * so bare basenames stand in for real paths.
  */
-function ossMirrorPlans({ dir, version, mode, files }) {
+export function ossMirrorPlans({ dir, version, mode, files }) {
   const paths = files
     ? versionBinaryAssets(dir, version, files)
     : [...matrixAssetNames(version), "SHA256SUMS"];
@@ -158,11 +240,17 @@ function ossMirrorPlans({ dir, version, mode, files }) {
 }
 
 /**
- * Build (unless skipped / dry-run) and upload binary artifacts to GitHub Releases.
- * Called by publish-stable / publish-channel orchestrators.
+ * Build (or reuse) and upload binary artifacts to a GitHub Release, then
+ * mirror the exact bytes to OSS. Called by publish-stable / publish-channel.
  *
- * `--dry-run` never compiles; it plans gh release steps. Prebuilt `dist-bin` is
- * optional (used only to list real paths when present).
+ * Published releases are never rebuilt or re-uploaded: their assets are
+ * downloaded and reused verbatim (immutable-release contract, issue #382).
+ * Fresh builds land in a DRAFT release that flips public only after the OSS
+ * mirror succeeds. Rolling CDN pointers are NOT moved here — orchestrators
+ * call finalizeRollingPointers after npm.
+ *
+ * `--dry-run` never compiles or touches the network; it prints the plan.
+ * `--skip-build` uses a prebuilt `dist-bin` when a fresh upload is needed.
  */
 export async function releaseBinaryArtifacts(rawOptions = {}) {
   const { mode, channel } = normalizeModeChannel(rawOptions.mode, rawOptions.channel);
@@ -171,39 +259,39 @@ export async function releaseBinaryArtifacts(rawOptions = {}) {
   const skipBuild = Boolean(rawOptions.skipBuild);
   const cliPkg = readPackageJson(PACKAGES.find((pkg) => pkg.key === "cli"));
   const version = cliPkg.version;
-
-  if (dryRun) {
-    process.stdout.write(
-      `\n[dry-run] skipping binary build (mode=${mode}${channel ? ` channel=${channel}` : ""})\n`,
-    );
-  } else if (!skipBuild) {
-    process.stdout.write(
-      `\n==> build binary (mode=${mode}${channel ? ` channel=${channel}` : ""})\n`,
-    );
-    buildBinaryArtifacts({ mode, channel, outdir: dir });
-  }
+  const tag = `v${version}`;
 
   process.stdout.write(`repo ${GITHUB_REPOSITORY}\n`);
   process.stdout.write(`version ${version}\n`);
   process.stdout.write(`mode ${mode}${channel ? ` channel=${channel}` : ""}\n`);
 
-  if (dryRun && !existsSync(dir)) {
-    process.stdout.write(`[dry-run] ${dir} missing; planning expected assets\n`);
-    planDryRunWithoutArtifacts({ version, mode, channel });
-    const plans = ossMirrorPlans({ dir, version, mode, files: null });
+  if (dryRun) {
+    process.stdout.write(
+      `\n[dry-run] skipping binary build (mode=${mode}${channel ? ` channel=${channel}` : ""})\n`,
+    );
+    planDryRunRelease({ version, mode });
     await syncStaticFilesToOss({
       filePaths: [join(ROOT, "CHANGELOG.md"), join(ROOT, "CHANGELOG.zh.md")],
       dryRun: true,
     });
-    await mirrorReleaseAssetsToOss({ plans, dryRun: true });
-    if (mode === "stable") {
-      await maintainReleaseManifest({
-        tag: `v${version}`,
-        channelJsonPath: null,
-        dryRun: true,
-      });
-    }
+    await mirrorReleaseAssetsToOss({
+      plans: [{ tag, paths: requiredAssetNames(version) }],
+      dryRun: true,
+    });
+    await finalizeRollingPointers({ mode, version, dir, dryRun: true });
     return { version, mode, channel, dryRun };
+  }
+
+  const source = resolveAssetSource({ tag, version, dir, mode });
+  if (source.kind === "build") {
+    if (skipBuild) {
+      process.stdout.write(`\n[skip-build] using prebuilt artifacts in ${dir}\n`);
+    } else {
+      process.stdout.write(
+        `\n==> build binary (mode=${mode}${channel ? ` channel=${channel}` : ""})\n`,
+      );
+      buildBinaryArtifacts({ mode, channel, outdir: dir });
+    }
   }
 
   if (!existsSync(dir)) {
@@ -228,17 +316,20 @@ export async function releaseBinaryArtifacts(rawOptions = {}) {
 
   // Validate matrix before touching gh, so --skip-build mistakes fail without network/CLI.
   assertFullMatrix(files, version);
+  ensureGh();
 
-  if (dryRun) {
-    process.stdout.write("\n[dry-run] skipping GitHub Release upload\n");
-  } else {
-    ensureGh();
-  }
-
-  if (mode === "stable") {
-    uploadStable({ dir, version, files, dryRun });
-  } else {
-    uploadChannel({ dir, version, channel, files, dryRun });
+  const assets = versionBinaryAssets(dir, version, files);
+  if (source.kind === "build") {
+    process.stdout.write(`==> create draft GitHub Release ${tag} (mode=${mode})\n`);
+    createDraftRelease({
+      tag,
+      title: tag,
+      verifyTag: mode === "stable",
+      prerelease: mode === "channel",
+      notes: releaseNotes({ mode, version, channel }),
+      assets,
+    });
+    verifyReleaseAssets(tag, assets);
   }
 
   // Sync changelogs (and other static files) to OSS before the binary mirror.
@@ -246,20 +337,43 @@ export async function releaseBinaryArtifacts(rawOptions = {}) {
     filePaths: [join(ROOT, "CHANGELOG.md"), join(ROOT, "CHANGELOG.zh.md")],
     dryRun,
   });
-  // Mirror the exact Release assets to OSS through the FC channel (presigned
-  // upload + FC-side HEAD reconcile). Stable releases additionally maintain
-  // release/manifest.json (newer-version guard, FC-side). Throws on failure.
-  const plans = ossMirrorPlans({ dir, version, mode, files });
-  const mirror = await mirrorReleaseAssetsToOss({ plans, dryRun });
-  if (mode === "stable" && !mirror.skipped) {
-    await maintainReleaseManifest({
-      tag: `v${version}`,
-      channelJsonPath: join(dir, rollingManifest),
-      dryRun,
-    });
+  // Mirror the exact release bytes to OSS through the FC channel (presigned
+  // upload + FC-side HEAD reconcile). Rolling pointers stay untouched here;
+  // they move after npm via finalizeRollingPointers. Throws on failure.
+  const mirror = await mirrorReleaseAssetsToOss({ plans: [{ tag, paths: assets }], dryRun });
+
+  if (source.kind !== "published") {
+    process.stdout.write(`==> publish GitHub Release ${tag} (draft → public)\n`);
+    publishDraft(tag);
   }
 
-  return { version, mode, channel, dryRun };
+  return {
+    version,
+    mode,
+    channel,
+    dryRun,
+    reused: source.kind !== "build",
+    mirrorSkipped: Boolean(mirror.skipped),
+  };
+}
+
+/**
+ * Move the rolling CDN pointers AFTER npm succeeded (called by orchestrators).
+ * stable  → FC maintains manifest.json + latest.json (newer-version guard).
+ * channel → overwrite sync-release.json at the OSS prefix root.
+ * The GitHub rolling prerelease is retired; OSS is the sole pointer surface.
+ */
+export async function finalizeRollingPointers({
+  mode,
+  version,
+  dir = DEFAULT_DIR,
+  dryRun = false,
+}) {
+  const manifestPath = join(dir, rollingManifestFileName(mode));
+  if (mode === "stable") {
+    return maintainReleaseManifest({ tag: `v${version}`, channelJsonPath: manifestPath, dryRun });
+  }
+  return mirrorReleaseAssetsToOss({ plans: [{ tag: "", paths: [manifestPath] }], dryRun });
 }
 
 if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {

@@ -6,6 +6,7 @@ import {
   ExitCode,
 } from "bailian-cli-core";
 import { downloadFile, formatBytes } from "bailian-cli-runtime";
+import { VIDEO_TASK_ENDPOINT_NOTE } from "./model-defaults.ts";
 
 export default defineCommand({
   description: {
@@ -32,6 +33,7 @@ export default defineCommand({
     "--task-id 3b256896-xxxx --out video.mp4",
     "--task-id 3b256896-xxxx --out video.mp4 --quiet",
   ],
+  notes: [VIDEO_TASK_ENDPOINT_NOTE],
   async run(ctx) {
     const { settings, flags } = ctx;
     const taskId = flags.taskId;

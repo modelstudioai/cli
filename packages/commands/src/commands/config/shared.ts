@@ -7,11 +7,27 @@ import {
   SUPPORTED_LANGUAGES,
   type ConfigFile,
 } from "bailian-cli-core";
+import { HAPPYWAN_VIDEO_MODEL } from "../video/model-defaults.ts";
 
 export function visibleConfig({
   _telemetry_account: _account,
+  _telemetry_openapi: _openapiAccount,
+  _console_token_signer: _consoleSigner,
+  _model_key_request: _keyRequest,
+  _rejected_console_tokens: _rejectedConsoleTokens,
+  _auth_exchange_cooldowns: _authExchangeCooldowns,
+  _model_key_origin: _keyOrigin,
   ...file
-}: ConfigFile): Omit<ConfigFile, "_telemetry_account"> {
+}: ConfigFile): Omit<
+  ConfigFile,
+  | "_telemetry_account"
+  | "_telemetry_openapi"
+  | "_console_token_signer"
+  | "_model_key_request"
+  | "_rejected_console_tokens"
+  | "_auth_exchange_cooldowns"
+  | "_model_key_origin"
+> {
   return file;
 }
 
@@ -81,11 +97,11 @@ export const UI_BOOLEAN_KEYS = new Set<string>(["telemetry", "watermark"]);
 // are surfaced as input placeholders so users can see the effective default
 // without persisting a value that would pin the model.
 export const UI_MODEL_DEFAULTS: Record<string, string> = {
-  default_text_model: "qwen3.8-max",
+  default_text_model: "qwen4-max",
   default_image_model: "qwen-image-3.0",
-  default_video_model: "wan3.0-video",
-  default_image_to_video_model: "wan3.0-video",
-  default_reference_to_video_model: "wan3.0-video",
+  default_video_model: HAPPYWAN_VIDEO_MODEL,
+  default_image_to_video_model: HAPPYWAN_VIDEO_MODEL,
+  default_reference_to_video_model: HAPPYWAN_VIDEO_MODEL,
   default_speech_model: "qwen-audio-3.1-tts-flash",
   default_speech_recognition_model: "fun-asr",
   default_omni_model: "qwen3.8-omni-flash",
@@ -104,7 +120,8 @@ export interface ModelOption {
 // Only names present in the codebase are listed here — no invented models.
 export const UI_MODEL_CATALOG: Record<string, ModelOption[]> = {
   default_text_model: [
-    { id: "qwen3.8-max", role: "text/chat default" },
+    { id: "qwen4-max", role: "text/chat default" },
+    { id: "qwen3.8-max", role: "text/chat · previous default" },
     { id: "qwen3-coder-plus", role: "coding-oriented (agent config)" },
     { id: "qwen-flash", role: "fast · advisor ranking" },
     { id: "qwen3.6-flash", role: "fast · advisor intent" },
@@ -117,17 +134,18 @@ export const UI_MODEL_CATALOG: Record<string, ModelOption[]> = {
     { id: "wanx2.x", role: "image/generate · async series" },
   ],
   default_video_model: [
-    { id: "wan3.0-video", role: "video/generate · t2v / i2v / r2v default" },
+    { id: HAPPYWAN_VIDEO_MODEL, role: "video/generate default · text-to-video" },
+    { id: "wan3.0-video", role: "video/generate · t2v / i2v / r2v" },
     { id: "happyhorse-1.1-t2v", role: "video/generate · text-to-video" },
-    { id: "happyhorse-1.1-i2v", role: "video/generate · image-to-video" },
-    { id: "happyhorse-1.1-r2v", role: "video/ref · reference-to-video" },
   ],
   default_image_to_video_model: [
-    { id: "wan3.0-video", role: "video/generate default · image-to-video" },
+    { id: HAPPYWAN_VIDEO_MODEL, role: "video/generate default · image-to-video" },
+    { id: "wan3.0-video", role: "video/generate · image-to-video" },
     { id: "happyhorse-1.1-i2v", role: "video/generate · image-to-video" },
   ],
   default_reference_to_video_model: [
-    { id: "wan3.0-video", role: "video/ref default · reference-to-video" },
+    { id: HAPPYWAN_VIDEO_MODEL, role: "video/ref default · reference-to-video" },
+    { id: "wan3.0-video", role: "video/ref · reference-to-video" },
     { id: "happyhorse-1.1-r2v", role: "video/ref · reference-to-video" },
   ],
   default_speech_model: [

@@ -30,6 +30,8 @@ export interface ValueFlag {
    * survive inference: `choices: ["mp3", "wav"] as const`.
    */
   choices?: readonly string[];
+  /** Match choices without regard to case and return the declared spelling. */
+  caseInsensitiveChoices?: boolean;
 }
 export type FlagDef = SwitchFlag | ValueFlag;
 export type FlagsDef = Record<string, FlagDef>;
@@ -353,6 +355,8 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   ) => string | undefined;
   /** Credential this command requires. See {@link AuthRequirement}. */
   auth: AuthRequirement;
+  /** Commands with their own credentials must never inherit the Profile account. */
+  telemetryAccountSource?: "console";
   /** Account-wide Console operations do not accept a workspace filter. */
   consoleScope?: "account";
   /**
@@ -364,6 +368,12 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
    * `--mode mcp` keeps the MCP-only `search.web` capability.
    */
   authCapability?: (flags: ParsedFlags<F>) => string;
+  /** Routes such as Batch choose their own host independently of the workspace. */
+  usesFixedModelEndpoint?: (flags: ParsedFlags<F>) => boolean;
+  /** Prevent provisioning a key when this model route cannot run without a workspace. */
+  requiresModelWorkspace?: (
+    ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize">,
+  ) => boolean;
   /** A public source can optionally use an available key to resolve authenticated dependencies. */
   requiresApiKey?: (flags: ParsedFlags<F>) => boolean | "optional";
   /**

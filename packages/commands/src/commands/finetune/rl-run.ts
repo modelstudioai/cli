@@ -27,6 +27,12 @@ export default defineCommand({
   notes: [
     {
       "en-US":
+        "RL training is available only in the cn-beijing region. On an international (or other non-Beijing) endpoint the command fails fast; use a cn-beijing profile (dashscope.aliyuncs.com).",
+      "zh-CN":
+        "RL 训练仅支持华北2（北京）地域。在国际站（或其他非北京）端点上会直接报错；请使用北京 Profile（dashscope.aliyuncs.com）。",
+    },
+    {
+      "en-US":
         "Runs inside an isolated sandbox. Prepare the runtime first with `finetune runtime prepare`, or pass --install-runtime.",
       "zh-CN":
         "在隔离沙箱内执行。请先用 `finetune runtime prepare` 准备运行时，或传入 --install-runtime。",

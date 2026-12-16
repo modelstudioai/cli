@@ -1,3 +1,8 @@
+import { authRetryAfter, type AuthExchangeReporter } from "../auth/exchange.ts";
+import type { ResolutionSources } from "../config/loader.ts";
+import { consoleCallerFromLoginInfo } from "../auth/refresh-token.ts";
+import { normalizeAccountUid } from "../config/telemetry-account.ts";
+import { resolveOpenApiAccountUid } from "../telemetry/account.ts";
 import { httpTransport } from "./transport.ts";
 import type { Identity, Settings } from "../config/schema.ts";
 import {
@@ -21,15 +26,12 @@ import {
 } from "./mcp.ts";
 import { SdkMcpAdapter } from "./mcp-sdk.ts";
 import { ConsoleSession } from "./console-session.ts";
+import { getOpenApiCallerIdentity } from "../auth/refresh-token.ts";
 import { debugRequest, debugResponse } from "./diagnostics.ts";
 import { getApiKeyLoginKind } from "../config/profile-presets.ts";
 import { trackingHeaders } from "./headers.ts";
 import type { ProductSite } from "./service-planes.ts";
-import {
-  createRequestSignals,
-  type ConsoleIdentity,
-  type RequestSignals,
-} from "./request-signals.ts";
+import { createRequestSignals, type RequestSignals } from "./request-signals.ts";
 
 /** Client 的结构化依赖:身份 + 有效配置 + 各域凭证(按命令的 auth 注入)。 */
 export interface ClientDeps {
@@ -40,12 +42,19 @@ export interface ClientDeps {
   baseUrl: string;
   /** True only when the shared URL chain used its default; explicit origins win over service defaults. */
   baseUrlIsDefault?: boolean;
+  /** Only --base-url overrides a mode selected by flag. Omitted by standalone callers. */
+  baseUrlFromFlag?: boolean;
+  /** Workspace and Profile selected by the model credential resolver. */
+  modelWorkspaceId?: string;
+  modelConfigName?: string;
   /**
    * Per-run record of the origins and service planes this command actually
    * touched. Shared by reference with derived Clients, so a request made
    * through a copy is never invisible to the outer telemetry stage.
    */
   requestSignals?: RequestSignals;
+  openApiAccountSources?: ResolutionSources;
+  consoleAccountSources?: ResolutionSources;
   apiCred?: ApiKeyCredential;
   consoleCred?: ConsoleCredential;
   /** Lazily resolve AK/SK only when the Console token is missing or expired. */
@@ -53,6 +62,8 @@ export interface ClientDeps {
   openApiProvider?: OpenApiCredentialProvider;
   /** Optional host-provided recovery text; core does not construct CLI instructions. */
   consoleRecoveryHint?: string;
+  onAuthExchange?: AuthExchangeReporter;
+  consoleRetryHint?: () => string;
   openApiCred?: OpenApiCredential;
 }
 
@@ -101,6 +112,7 @@ export interface OpenApiResponse {
 export class Client {
   private consoleSession: ConsoleSession;
   private readonly requestSignals: RequestSignals;
+  private openApiAccount?: { credential: OpenApiCredential; uid: Promise<string | undefined> };
 
   constructor(private readonly deps: ClientDeps) {
     // Callers that do not track attribution (installer, embedded SDK adapters,
@@ -145,6 +157,14 @@ export class Client {
   /** True when the model base URL came from the built-in default (nothing configured). */
   get baseUrlIsDefault(): boolean {
     return this.deps.baseUrlIsDefault === true;
+  }
+
+  get modelWorkspaceId(): string | undefined {
+    return this.deps.modelWorkspaceId;
+  }
+
+  get modelConfigName(): string | undefined {
+    return this.deps.modelConfigName;
   }
 
   /**
@@ -214,10 +234,16 @@ export class Client {
 
   /**
    * Full URL for a model-domain path. Services may supply a lazy default origin,
-   * evaluated only when no flag/env/profile base URL was configured.
+   * or select a mode-specific origin ahead of inherited env/profile URLs.
    */
-  url(path: string, defaultBaseUrl?: () => string): string {
-    const baseUrl = this.deps.baseUrlIsDefault && defaultBaseUrl ? defaultBaseUrl() : this.baseUrl;
+  url(
+    path: string,
+    serviceBaseUrl?: () => string,
+    priority: "default" | "mode" = "default",
+  ): string {
+    const useServiceUrl =
+      this.baseUrlIsDefault || (priority === "mode" && this.deps.baseUrlFromFlag === false);
+    const baseUrl = useServiceUrl && serviceBaseUrl ? serviceBaseUrl() : this.baseUrl;
     const requestUrl = this.applyPreHost(baseUrl + path);
     this.recordRequest(requestUrl);
     return requestUrl;
@@ -382,12 +408,29 @@ export class Client {
     return client;
   }
 
-  console<T>(api: string, data: Record<string, unknown>): Promise<T> {
-    return this.consoleSession.request<T>(api, data);
+  prepareConsoleCredential(): Promise<ConsoleCredential> {
+    return this.consoleSession.prepare();
   }
 
-  matchesConsoleIdentity(identity: ConsoleIdentity): boolean {
-    return this.requestSignals.matchesConsoleIdentity?.(identity) ?? false;
+  console<T>(
+    api: string,
+    data: Record<string, unknown>,
+    beforeSend?: () => Promise<void>,
+  ): Promise<T> {
+    return this.consoleSession.request<T>(api, data, beforeSend);
+  }
+
+  /** Attribute a command-owned Console login to this invocation only. */
+  recordConsoleLoginInfo(response: unknown): void {
+    if (this.deps.settings.telemetry)
+      this.requestSignals.recordAccountUid?.(
+        "console",
+        consoleCallerFromLoginInfo(response)?.accountId,
+      );
+  }
+
+  accountUid(plane: "console" | "openapi"): string | undefined {
+    return this.requestSignals.accountUid?.(plane);
   }
 
   resolveOpenApiHost(host: string, credential?: OpenApiCredential): string {
@@ -415,6 +458,7 @@ export class Client {
         "changed-openapi-identity",
         "The OpenAPI endpoint changed before signing. / 签名前 OpenAPI 端点已变更。",
       );
+    const uid = await this.identifyOpenApiSigner(cred);
     const bodyStr = opts.body === undefined ? "" : JSON.stringify(opts.body);
     const queryString = opts.queryParams ? buildAcsCanonicalQuery(opts.queryParams) : "";
     const endpoint = `https://${host}${opts.path}${queryString ? `?${queryString}` : ""}`;
@@ -458,6 +502,8 @@ export class Client {
       throw new BailianError(
         redact(`${res.status} ${res.statusText} - ${rawText.slice(0, 500)}`),
         ExitCode.GENERAL,
+        undefined,
+        { api: { httpStatus: res.status, retryAfterMs: authRetryAfter(res.headers) } },
       );
     }
     if (!res.ok || data.Success === false) {
@@ -465,10 +511,57 @@ export class Client {
         redact(`${data.Code || res.status} - ${data.Message || res.statusText}`),
         ExitCode.GENERAL,
         undefined,
-        { api: { httpStatus: res.status, apiCode: data.Code, requestId: data.RequestId } },
+        {
+          api: {
+            httpStatus: res.status,
+            apiCode: data.Code,
+            requestId: data.RequestId,
+            retryAfterMs: authRetryAfter(res.headers),
+          },
+        },
       );
     }
 
+    if (this.deps.openApiAccountSources) this.requestSignals.recordAccountUid?.("openapi", uid);
     return data;
+  }
+
+  private identifyOpenApiSigner(
+    credential: OpenApiCredential,
+  ): Promise<string | undefined> | undefined {
+    const { identity, settings, openApiAccountSources } = this.deps;
+    if (
+      !settings.telemetry ||
+      settings.dryRun ||
+      !openApiAccountSources ||
+      settings.preControlPlane
+    )
+      return undefined;
+    const signer = this.openApiAccount?.credential;
+    if (
+      signer &&
+      signer.source === credential.source &&
+      signer.method === credential.method &&
+      signer.sessionRef === credential.sessionRef &&
+      signer.configurationFingerprint === credential.configurationFingerprint &&
+      signer.accessKeyId === credential.accessKeyId &&
+      signer.accessKeySecret === credential.accessKeySecret &&
+      signer.securityToken === credential.securityToken
+    )
+      return this.openApiAccount?.uid;
+    const uid = resolveOpenApiAccountUid(openApiAccountSources, credential, async () => {
+      const site =
+        credential.method === "aliyun-oauth"
+          ? openApiAccountSources.file.aliyun_oauth?.console_site
+          : settings.consoleSite;
+      const response = await getOpenApiCallerIdentity(
+        { identity, settings, baseUrl: this.deps.baseUrl },
+        credential,
+        site,
+      );
+      return normalizeAccountUid(response.AccountId);
+    }).catch(() => undefined);
+    this.openApiAccount = { credential, uid };
+    return uid;
   }
 }

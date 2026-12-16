@@ -6,6 +6,7 @@ export {
   audioFileToDataUri,
   audioMimeForPath,
   redactDataUri,
+  assertTemporaryUploadSupported,
 } from "./upload.ts";
 export {
   LOCAL_IMAGE_PENDING_ENCODE,

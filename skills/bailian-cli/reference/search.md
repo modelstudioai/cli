@@ -32,13 +32,13 @@ Index: [index.md](index.md)
 | `--count <n>`         | number | no       | Number of search results (default: 10)                                                                                   |
 | `--list-tools`        | switch | no       | List available MCP tools and exit                                                                                        |
 | `--mode <mcp\|model>` | string | no       | Search mode: model answers via Chat Completions with enable_search, mcp calls the WebSearch MCP service (default: model) |
-| `--model <model>`     | string | no       | Model ID for --mode model (default: qwen3.8-max)                                                                         |
+| `--model <model>`     | string | no       | Model ID for --mode model (default: qwen4-max)                                                                           |
 | `--api-key <key>`     | string | no       | API key                                                                                                                  |
 | `--base-url <url>`    | string | no       | API base URL                                                                                                             |
 
 #### Notes
 
-- Defaults to --mode model: one non-streaming Chat Completions request with enable_search: true, returning the model answer as a single content[].text block (no pages list). Use --mode mcp for the WebSearch MCP service (pages list); --count and --list-tools are MCP-mode only. The model resolves from --model, default_text_model, then qwen3.8-max.
+- Defaults to --mode model: one non-streaming Chat Completions request with enable_search: true, returning the model answer as a single content[].text block (no pages list). Use --mode mcp for the WebSearch MCP service (pages list); --count and --list-tools are MCP-mode only. The model resolves from --model, default_text_model, then qwen4-max.
 
 #### Examples
 

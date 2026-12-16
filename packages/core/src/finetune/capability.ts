@@ -1,6 +1,6 @@
 import type { Settings } from "../config/schema.ts";
 import type { HttpDeps } from "../client/http.ts";
-import { anonymousConsoleCall } from "../console/gateway.ts";
+import { anonymousConsoleCall, catalogConsoleSettings } from "../console/gateway.ts";
 import { findModelByName } from "../console/models.ts";
 
 /**
@@ -119,11 +119,14 @@ export async function fetchModelCapability(
   settings: Settings,
   modelName: string,
   diagnostics: Pick<HttpDeps, "debug"> = {},
+  modelBaseUrl?: string,
 ): Promise<ModelCapability | null> {
   // Public model catalog — anonymous gateway call, no console token needed.
   // Scoped to the trainable catalog so training-only base models are found too.
+  // The catalog region follows the model connection (Singapore → ap-southeast-1)
+  // unless the user explicitly selected a console region/site.
   const match = await findModelByName(
-    anonymousConsoleCall(settings, diagnostics),
+    anonymousConsoleCall(catalogConsoleSettings(settings, modelBaseUrl), diagnostics),
     modelName,
     FINETUNE_CATALOG_SUPPORTS,
   );

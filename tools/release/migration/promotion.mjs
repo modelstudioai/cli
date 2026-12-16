@@ -1,0 +1,83 @@
+import { npmArchive } from "./npm-delivery.mjs";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { ALL_PACKAGES } from "../lib/packages.mjs";
+import { readRegistryTags } from "../lib/npm.mjs";
+
+// Check ownership and the predecessor before writing. Public registry data
+// can lag a successful command. Always use npm's exit status for the result.
+export async function advance(service, identity, key, expected, observe, apply) {
+  const before = await observe();
+  const grant = await service.reserve(identity, key, expected, before);
+  assert.equal(grant.key, key);
+  assert.equal(grant.expected, expected);
+  if (before !== expected) {
+    assert.equal(grant.issue, true, "Pending promotion requires authoritative reconciliation");
+    assert.deepEqual(grant.predecessor, before);
+    await apply(grant);
+  }
+}
+
+export function compareVersion(mode, current, desired) {
+  if (current === null || current === desired) return;
+  if (mode === "stable") {
+    const parse = (s) => {
+      assert.match(s, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
+      return s.split(".").map(BigInt);
+    };
+    const a = parse(current),
+      b = parse(desired),
+      index = a.findIndex((x, i) => x !== b[i]);
+    assert.ok(index >= 0 && a[index] < b[index], "Stable pointer would regress");
+  } else {
+    const stamp = (s) => {
+      const m = /^0\.0\.0-beta-[a-f0-9]{7}-(\d{12})$/.exec(s);
+      assert.ok(m);
+      return m[1];
+    };
+    assert.ok(stamp(current) < stamp(desired), "Channel pointer is newer or ambiguous");
+  }
+}
+
+export async function promoteNpm(
+  service,
+  id,
+  plan,
+  dir,
+  { planOnly = false, stagedInRun = false } = {},
+) {
+  const registry = "https://registry.npmjs.org/";
+  // A standalone repair has no staging job. Check the complete set before
+  // reserving or moving any tag, including when the final package is missing.
+  if (!stagedInRun) {
+    for (const { name } of ALL_PACKAGES) {
+      const archive = npmArchive(dir, plan, name);
+      assert.ok(await archive.matches(), "Package version missing from registry: " + name);
+    }
+  }
+  for (const { name } of ALL_PACKAGES) {
+    const observe = async () => {
+      const tags = await readRegistryTags(name);
+      const value = tags[plan.distTag] ?? null;
+      compareVersion(plan.mode, value, plan.version);
+      return value;
+    };
+    if (planOnly) {
+      await service.reserve(id, "npm/" + name + "/" + plan.distTag, plan.version, await observe());
+      continue;
+    }
+    await advance(service, id, "npm/" + name + "/" + plan.distTag, plan.version, observe, () => {
+      execFileSync(
+        "npm",
+        ["dist-tag", "add", name + "@" + plan.version, plan.distTag, "--registry", registry],
+        { stdio: "inherit" },
+      );
+    });
+  }
+}
+
+// promoteGithub (GitHub rolling prerelease `channel-sync-release`) is retired:
+// immutable releases forbid mutating a published release. The OSS
+// sync-release.json is the sole rolling channel pointer (see legacy-oss.mjs
+// and binary-release.mjs finalizeRollingPointers). The ledger's github-pointer
+// phase now only records completion.

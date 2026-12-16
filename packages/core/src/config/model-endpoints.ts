@@ -110,7 +110,7 @@ export function classifyModelHost(hostOrUrl: string | undefined): ModelHostClass
   return "unknown";
 }
 
-function classifyWorkspaceRegion(region: string): ModelHostClass {
+export function classifyWorkspaceRegion(region: string): ModelHostClass {
   if (DOMESTIC_REGION_SET.has(region)) return "domestic";
   if (INTERNATIONAL_REGION_SET.has(region)) return "international";
   return "unknown";
@@ -119,4 +119,21 @@ function classifyWorkspaceRegion(region: string): ModelHostClass {
 /** True for known official international / non-Beijing model endpoints. */
 export function isNonBeijingDashScopeEndpoint(endpointUrl: string): boolean {
   return classifyModelHost(endpointUrl) === "international";
+}
+
+/**
+ * True for Singapore (ap-southeast-1) model hosts: the public intl DashScope
+ * domain and ap-southeast-1 workspace / regional POP hosts. Used to align
+ * public catalog queries with a Singapore model connection without guessing a
+ * region for other international endpoints (US / HK / EU / JP), where model
+ * training is not offered.
+ */
+export function isSingaporeModelEndpoint(hostOrUrl: string | undefined): boolean {
+  const hostname = hostnameOf(hostOrUrl);
+  if (!hostname) return false;
+  if (hostname === "dashscope-intl.aliyuncs.com") return true;
+  const workspaceMaas = hostname.match(/^[a-z0-9-]+\.([a-z0-9-]+)\.(?:pre-)?maas\.aliyuncs\.com$/i);
+  if (workspaceMaas?.[1] === "ap-southeast-1") return true;
+  const regionalDashscope = hostname.match(/^([a-z0-9-]+)\.dashscope\.aliyuncs\.com$/i);
+  return regionalDashscope?.[1] === "ap-southeast-1";
 }

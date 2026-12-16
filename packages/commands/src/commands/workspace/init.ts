@@ -83,6 +83,7 @@ export default defineCommand({
     "zh-CN": "初始化百炼 Workspace 并开通后付费服务",
   },
   auth: "none",
+  telemetryAccountSource: "console",
   usageArgs: "--access-key-id <id> --access-key-secret <secret> [--security-token <token>]",
   flags: FLAGS,
   exampleArgs: ["--access-key-id LTAIxxxxx --access-key-secret xxxxx"],
@@ -210,6 +211,7 @@ export default defineCommand({
       "zh-CN": "正在检查工作空间状态...",
     });
     const loginResp = await callApi(API.loginInfo);
+    ctx.client.recordConsoleLoginInfo(loginResp);
     const loginData = extractData(loginResp);
     const spaceInited = loginData?.spaceInited === true;
 

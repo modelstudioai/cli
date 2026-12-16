@@ -1,5 +1,5 @@
 import http from "node:http";
-import { createInterface } from "node:readline";
+import { createInterface, type Key } from "node:readline";
 import { PassThrough, type Readable } from "node:stream";
 import {
   ALIYUN_AUTHORIZATION_URL,
@@ -386,6 +386,12 @@ async function receiveManualCode(
   reader.on("SIGINT", onAbort);
   // Readline would restore echo before trying to suspend, even if the shell cannot suspend us.
   reader.on("SIGTSTP", onAbort);
+  // TERM=dumb still emits keypress but readline omits SIGTSTP. Listen only
+  // on this prompt's private stream, never on shared stdin or piped input.
+  const onKeypress = (_text: string, key: Key) => {
+    if (!finished && key.ctrl && key.name === "z") onAbort();
+  };
+  if (hiddenInput && process.platform !== "win32") callbackInput.on("keypress", onKeypress);
   reader.on("close", onClose);
   input.on("error", onClose);
   input.on("end", onEnd);
@@ -442,6 +448,7 @@ async function receiveManualCode(
     input.off("close", onEnd);
     input.off("error", onClose);
     input.pause();
+    callbackInput.off("keypress", onKeypress);
     reader.close();
     callbackInput.destroy();
     writeStderr("\n");

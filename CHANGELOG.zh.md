@@ -6,6 +6,82 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.24.0] - 2026-12-16
+
+### 模型默认值
+
+- [变更] **默认文本模型（不兼容变更）**：未指定模型时，`bl text chat`、`bl search web`、`bl dataset generate`、pipeline 文本步骤与 `bl managed-agent init` 模板改用 `qwen4-max`（原 `qwen3.8-max`）。沿用旧模型请显式指定 `qwen3.8-max`。
+- [变更] **Token Plan 登录预设（不兼容变更）**：用 Token Plan Key 重新登录会把预设重写为 `qwen4-max` 与 `happywan` 视频默认（原 `happyhorse-1.1` 系列）。已保存 Profile 不重新登录则不变；沿用旧模型请登录后显式设置。
+
+### 视频生成
+
+- [修复] **旧参数选模**：未显式传 `--model` 时，`--file`、`--negative-prompt`、`--prompt-extend`、`--seed` 在 Profile 默认为 HappyWan 或 auto 时不再报错，改用 `wan3.0-video`；其他 Profile 默认仍优先。
+- [修复] **空白 Profile 默认**：视频默认模型为空白时按未设置处理，回落默认选模，不再把空白值当模型 ID 提交。
+
+### CLI 更新
+
+- [变更] **更新源跟随 npm 配置**：版本检查与手动恢复命令改用 npm 配置的 registry（`npm_config_registry`、用户/全局 npmrc，未配置用官方源）。二进制发现仍走 CDN，未命中回退官方 npm。
+- [变更] **撤回确认**：撤回仅由官方 npm 版本表确认，镜像同步滞后不再触发降级；安装目标须同时在镜像与官方发布。
+- [变更] **官方不可达时的更新**：镜像发现新版但官方 npm 不可达时只提示、不自动安装，提示 details 带 `official_confirm_required: true`；`bl update` 不安装未确认目标（`status: unchanged`）。
+
+### CLI 运行
+
+- [修复] **Windows 退出崩溃**：部分 Windows Node 版本（23–26；24.20 / 26.7 起已修复）在联网请求后退出可能触发 libuv 断言崩溃。现在退出前先收尾网络句柄。
+
+## [2.23.0] - 2026-12-15
+
+### CLI 更新
+
+- [变更] **`--to` 版本固定（不兼容变更）**：`bl update --to <version>` 现在会持续固定所选版本，直到下次不带 `--to` 的更新，而非仅生效一次。要恢复自动更新，运行不带 `--to` 的 `bl update`。
+- [变更] **CI 和脚本中的自动更新（不兼容变更）**：普通命令在非交互运行（CI、管道、agent）中不再静默升级，保留已安装版本并仅提示。需要升级时显式运行 `bl update`。
+- [变更] **更新结果校验**：`bl update` 成功退出也可能已回滚。检查 JSON `status`：`restored` 表示已恢复旧版（读 `version`），`unchanged` 表示未更新（原因见 `reason`）。
+- [变更] **撤回版本与降级**：不带 `--to` 时，`bl update` 会把已撤回的版本替换为仍在发布的最新正式版，但保留仍在发布的更新安装（`status: unchanged`，`reason: ahead`）。
+- [变更] **npm 安装来源**：npm 更新现在使用你配置的 npm registry，不再强制官方 registry。
+- [修复] **Windows 更新**：PowerShell（`.ps1`）shim 现在通过 PowerShell 启动，失败的更新会恢复全部已发布的二进制。
+
+### 微调
+
+- [新增] **Qwen-Audio-TTS 训练**：`bl finetune audio create` 支持 `qwen-audio-3.0-tts-flash` 全参数 sft。数据集用 `oss://bucket/key` 挂载或文件 ID；`--validations`（仅 OSS 挂载、最多 100 条）下发为 `evaluation_datasets`；`--lm-epoch`（5–15）是唯一超参数。`--dry-run` 会估算训练费用。
+- [新增] **TTS 数据集校验**：`bl dataset validate` 新增 `tts-eval` schema，并增强 `tts`：从 WAV 头估算时长、检查说话人一致性、对短于 1 秒的片段提示，以及每说话人 30 分钟最低时长门槛（qwen-audio-tts 报错，其余警告）。
+
+### 鉴权
+
+- [新增] **模型 Key 与业务空间地址自动获取**：保存控制台登录后，`bl` 首次调用模型会自动创建普通 API Key 存入 Profile，并为 HappyWan/Prime 等模型解析业务空间地址。显式 `--api-key`/`--base-url`/env 覆盖时不触发。
+- [变更] **控制台登录创建 Key 的时机**：`bl auth login --console` 不再在登录时创建 API Key，改为首次调用模型时创建。需要立即拿到 Key 的脚本，请先运行一次模型命令，或用 `bl auth login --api-key` 导入。
+- [修复] **控制台会话续期**：续期绑定已确认的 Profile，切换 Profile 或登出后延迟的续期不再把凭证写回错误 Profile，并保留地域路由。
+- [修复] **V4 API Key 脱敏**：调试日志与个人记忆插件不再完整泄露 V4 格式 API Key，现在整段脱敏。
+
+### Batch Chat
+
+- [修复] **`--batch` 地址优先级**：`bl text chat --batch` 现在优先于 `DASHSCOPE_BASE_URL` 和 Profile 中的地址，路由到 Batch 主机。显式 `--base-url` 仍优先；国际站、Token Plan 与实时地址仍被拒绝。
+
+## [2.22.0] - 2026-12-11
+
+### 新增
+
+- 使用 `bl memory library` 和 `bl memory rule` 管理应用记忆库和抽取规则。通过 `library get --statistics` 查看库内资源数量，通过 `bl memory entity list/get` 查找用户。删除规则时须同时指定 `--library-id` 和 `--project-id`。删除记忆库请使用百炼控制台。
+- 使用 `bl memory sync --user-id <id>` 导入本地记忆，通过 `--file <path>` 或 `--dir <path>` 选择一个文件或目录。可先用 `--dry-run` 预览写入内容。默认直接保存正文，加 `--extract` 可从正文中抽取事实。每次执行都会重新提交所选输入。
+
+### 变更
+
+- Knowledge Agent 创建、更新和查询时，六个 `enable_*` 开关统一使用 JSON 布尔值。CLI 兼容配置文件中的旧字符串 `"true"` 和 `"false"`，读取历史配置时也会将其转为布尔值。`bl knowledge service list --status` 支持 `draft`、`deployed` 和 `edited`。原先使用 `--status deleted` 验证删除的脚本，请改为按 `--agent-id` 查询并确认结果为空。
+
+### 修复
+
+- `bl memory search` 将 `--top-k` 限定为 1 到 100 的整数，`--plan-version` 接受大小写不同的 `pro` 和 `lite`。
+- 在类 Unix 系统上执行 `bl auth login --oauth --no-browser` 时，在隐藏输入的回调地址提示处按 Ctrl+Z 可取消登录并恢复终端。
+
+## [2.21.0] - 2026-12-09
+
+### 变更
+
+- **视频默认模型（BREAKING）**。`bl video generate` 和 `bl video ref` 的文生视频、按帧生视频和参考生视频默认使用 HappyWan（`happywan`）。旧版 DashScope 公共域名不支持 HappyWan，CLI 会在上传或提交前报用法错误。请用 `--base-url` 指定与 API Key 地域一致的新业务空间域名。北京地域未配置 base URL 时可设置 `BAILIAN_WORKSPACE_ID`。使用 HappyWan 或 Prime 执行 `--async` 时，CLI 会随任务 ID 返回 `base_url` 和 `config`，查询或下载时将它们分别传给 `--base-url` 和 `--config`。旧脚本可通过 `--model wan3.0-video` 或在 Profile 中指定该模型继续使用万相 3.0。Token Plan 沿用原选模规则，未指定模型且使用万相专属参数时仍选万相 3.0。省略 `--duration` 时使用模型 API 默认值（HappyWan 为智能时长），不再固定 5 秒；HappyWan 的 `--duration` 必须是整数 `-1` 或 `2–45`。
+
+### 修复
+
+- **视频配置**。`--last-frame` 使用 Profile 的图生视频默认模型。`--duration` 帮助提示省略时由模型 API 决定默认值。配置页用占位文字显示默认值，保存时保留未设置字段的空值。
+- **视频 dry-run / 配对 / 编辑入口**。`video generate` / `ref` / `edit` 的 `--dry-run` 不再上传本地素材；Data URI 会脱敏，Token Plan 本地图片预览为脱敏 Data URI（与真实内联发送一致）。多余的 `--image-voice` / `--video-voice` 会报用法错误而不再静默丢弃。`video edit` 接受 `happyhorse-1.0-video-edit` 与 `wan2.7-videoedit`，并拒绝 HappyWan 等生成类模型。Token Plan 允许显式 `--model happywan`，仍拒绝 HappyWan Prime 与旧版 DashScope 公共域名。`happywan-prime-us` 等地区型号复用 HappyWan 的时长校验与 `reference_audio` 组装。旧模型仍会省略 `--duration 0`，不会发送 `duration: 0`。
+
 ## [2.20.0] - 2026-12-08
 
 ### 新增

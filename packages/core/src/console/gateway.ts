@@ -1,3 +1,4 @@
+import { authRetryAfter, isRateLimitCode } from "../auth/exchange.ts";
 import { CredentialError } from "../errors/credential.ts";
 import { normalizeOAuthUrl } from "../auth/aliyun-config.ts";
 import { debugRequest, debugResponse } from "../client/diagnostics.ts";
@@ -5,8 +6,10 @@ import type { HttpDeps } from "../client/http.ts";
 import { httpTransport } from "../client/transport.ts";
 import type { Settings } from "../config/schema.ts";
 import { requirePreConsoleGateway, type PreControlPlane } from "../config/control-plane.ts";
+import { isSingaporeModelEndpoint } from "../config/model-endpoints.ts";
 import { BailianError, UsageError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
+import { nestedConsoleFailure } from "./response.ts";
 
 const GATEWAY_PRODUCT = "sfm_bailian";
 
@@ -47,6 +50,22 @@ function resolveGateway(region: string, site: ConsoleSite): ConsoleGatewayInfo {
 /** Region default follows the site; an explicit --console-region may override it. */
 export function defaultConsoleRegion(site: ConsoleSite): string {
   return site === "international" ? "ap-southeast-1" : "cn-beijing";
+}
+
+/**
+ * Align a public catalog query (e.g. the trainable `listFoundationModels`
+ * catalog) with the model connection's region. When the user has not explicitly
+ * selected a console region/site and the model endpoint is Singapore, query the
+ * ap-southeast-1 international catalog instead of the cn-beijing default, so the
+ * models and training types reported match the endpoint that will run the job.
+ *
+ * Explicit console configuration always wins; non-Singapore hosts (including
+ * other international regions and custom proxies) keep the caller's defaults.
+ */
+export function catalogConsoleSettings(settings: Settings, modelBaseUrl?: string): Settings {
+  if (settings.consoleRegion !== undefined || settings.consoleSite !== undefined) return settings;
+  if (!isSingaporeModelEndpoint(modelBaseUrl)) return settings;
+  return { ...settings, consoleRegion: "ap-southeast-1", consoleSite: "international" };
 }
 
 export function resolveConsoleGatewayOrigin(
@@ -210,38 +229,57 @@ export async function callConsoleGateway(
   return interpretGatewayResponse(res, options);
 }
 
+function isNotLogined(code: string): boolean {
+  return code === "NotLogined" || code.endsWith(".NotLogined");
+}
+
+function gatewayFailure(json: Record<string, unknown>) {
+  // Session invalidation and exchange retries must see protocol errors before
+  // the command unwraps its payload. Leave other nested errors to the command.
+  const outer = json.data as Record<string, unknown> | undefined;
+  return outer?.success === false && outer.errorCode
+    ? { layer: outer, code: outer.errorCode }
+    : nestedConsoleFailure(json, (code) => isNotLogined(code) || isRateLimitCode(code));
+}
+
 /** Shared HTTP + business-error interpretation for the console gateway. */
 async function interpretGatewayResponse(
   res: Response,
   options: Pick<HttpDeps, "debug"> & { recoveryHint?: string },
 ): Promise<unknown> {
+  const text = await res.text().catch((error: unknown) => {
+    if (res.ok) throw error;
+    return "";
+  });
+  let json: Record<string, unknown> | undefined;
+  try {
+    json = JSON.parse(text);
+  } catch (error) {
+    if (res.ok) throw error;
+  }
+  const failure = json && gatewayFailure(json);
+  if (failure && typeof failure.code === "string" && isNotLogined(failure.code)) {
+    throw new CredentialError(
+      "expired-console-session",
+      "Console session is not logged in or has expired.",
+      options.recoveryHint,
+      { rawResponse: text, api: { httpStatus: res.status, apiCode: failure.code } },
+    );
+  }
   if (!res.ok) {
-    const t = await res.text().catch(() => "");
     throw new BailianError(
       `Console CLI gateway failed: HTTP ${res.status} ${res.statusText}`,
       ExitCode.GENERAL,
-      t.slice(0, 500),
-      { api: { httpStatus: res.status } },
+      text.slice(0, 500),
+      { api: { httpStatus: res.status, retryAfterMs: authRetryAfter(res.headers) } },
     );
   }
-
-  const json = (await res.json()) as Record<string, unknown>;
-
-  const innerData = json.data as Record<string, unknown> | undefined;
-  if (innerData?.success === false && innerData.errorCode) {
+  if (failure && json) {
+    const outer = json.data as Record<string, unknown> | undefined;
+    const { layer: innerData, code: rawErrorCode } = failure;
     const rawResponse = JSON.stringify(json);
-    const rawErrorCode = innerData.errorCode;
     const errorCode =
       typeof rawErrorCode === "string" ? rawErrorCode : JSON.stringify(rawErrorCode);
-    const notLogined = errorCode.includes("NotLogined");
-    if (notLogined) {
-      throw new CredentialError(
-        "expired-console-session",
-        "Console session is not logged in or has expired.",
-        options.recoveryHint,
-        { rawResponse },
-      );
-    }
     const serviceMessage =
       typeof innerData.errorMsg === "string" && innerData.errorMsg
         ? innerData.errorMsg
@@ -251,6 +289,8 @@ async function interpretGatewayResponse(
     const requestId = [
       json.requestId,
       json.request_id,
+      outer?.requestId,
+      outer?.request_id,
       innerData.requestId,
       innerData.request_id,
     ].find((value): value is string => typeof value === "string" && value.length > 0);
@@ -259,7 +299,12 @@ async function interpretGatewayResponse(
       ExitCode.GENERAL,
       undefined,
       {
-        api: { httpStatus: res.status, apiCode: errorCode, requestId },
+        api: {
+          httpStatus: res.status,
+          apiCode: errorCode,
+          requestId,
+          retryAfterMs: authRetryAfter(res.headers),
+        },
         rawResponse,
       },
     );

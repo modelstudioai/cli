@@ -84,12 +84,26 @@ export { downloadFile, formatBytes } from "./utils/download.ts";
 export { runConcurrent, getConcurrency, downloadParallel } from "./utils/concurrent.ts";
 export { resolveImageSize } from "./utils/image-size.ts";
 export {
+  blockAutoInstall,
   checkForUpdate,
-  getPendingUpdateNotification,
+  clearPinnedVersion,
+  compareVersion,
+  fetchBinaryLatestStableVersion,
+  fetchLatestStableVersion,
   fetchLatestVersion,
+  getPendingUpdateNotification,
+  getPendingUpdatePlan,
+  isPrerelease,
   NPM_PACKAGE,
   NPM_REGISTRY,
+  pinRecordStatus,
+  readPinnedVersion,
+  recordInstalledVersion,
+  resolveStableInstallTarget,
+  selectLatestStable,
+  writePinnedVersion,
 } from "./utils/update-checker.ts";
+export { npmPackageRestoreCommand, performNpmPackageUpdate } from "./utils/npm-package-update.ts";
 export {
   ensureBinaryPathEntries,
   fetchBinaryChannelVersion,

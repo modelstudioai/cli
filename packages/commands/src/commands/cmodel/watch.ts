@@ -11,7 +11,7 @@ import {
   IMPORT_TERMINAL_STATUSES,
   buildImportJobOutput,
   formatImportFailure,
-  PUBLIC_DASHSCOPE_NOTE,
+  IMPORT_ENDPOINT_NOTE,
   sleepWithSignal,
 } from "./shared.ts";
 
@@ -72,7 +72,7 @@ export default defineCommand({
     "--job-id 937b-xxxx --follow --interval 5 --poll-timeout 3600",
   ],
   notes: [
-    PUBLIC_DASHSCOPE_NOTE,
+    IMPORT_ENDPOINT_NOTE,
     {
       "en-US":
         "Default (no --follow) is a NON-BLOCKING single status probe for agents/scripts. Terminal statuses are SUCCESSED and FAILED; an unknown server status is surfaced verbatim and treated as non-terminal.",

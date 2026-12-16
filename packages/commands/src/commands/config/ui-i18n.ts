@@ -164,16 +164,16 @@ const ZH_CN_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
   ["Available ", "可用的 "],
   [" models · click to use", " 模型 · 点击使用"],
   [
-    `Applies to <code>${commandRef("video generate")}</code> only (text/image-to-video). `,
-    `仅适用于 <code>${commandRef("video generate")}</code>（文生视频/图生视频）。`,
+    `Used by <code>${commandRef("video generate")}</code> for text-to-video.`,
+    `用于 <code>${commandRef("video generate")}</code> 的文生视频。`,
   ],
   [
-    `<code>${commandRef("video ref")}</code> (multi-image) and <code>${commandRef("video edit")}</code> keep their own `,
-    `<code>${commandRef("video ref")}</code>（多图）和 <code>${commandRef("video edit")}</code> 仍使用各自的`,
+    `Used by <code>${commandRef("video generate")}</code> when a first or last frame is provided.`,
+    `用于 <code>${commandRef("video generate")}</code> 的首帧或尾帧生视频。`,
   ],
   [
-    "fixed models — pass <code>--model</code> to override those per run.",
-    "固定模型；可在每次运行时通过 <code>--model</code> 覆盖。",
+    `Used by <code>${commandRef("video ref")}</code> for reference-to-video.`,
+    `用于 <code>${commandRef("video ref")}</code> 的参考生视频。`,
   ],
   ['No skills match "', "没有匹配“"],
   ['No MCP servers match "', "没有匹配“"],

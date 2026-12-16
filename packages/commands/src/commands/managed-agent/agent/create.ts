@@ -401,12 +401,12 @@ export default defineCommand({
     "--name <name> --model <model> --instructions <text|path> [--description <text>] [--skill <id>...] [--type custom|official] [--skill-dir <path>...] [--tool <name>...] [--knowledge-application-id <id>] [--environment <yaml-key>] [--vault <yaml-key>] [--mcp <server-code>...] [--file <path>] [--yes]",
   flags: CREATE_FLAGS,
   exampleArgs: [
-    '--name assistant --model qwen3.8-max --instructions "You are helpful."',
-    "--name assistant --model qwen3.8-max --instructions ./prompts/assistant.md --skill skill_abc --yes",
-    "--name slides --model qwen3.8-max --instructions ./prompts/slides.md --skill skill_pptx --type official --yes",
-    "--name reviewer --model qwen3.8-max --instructions ./prompts/reviewer.md --skill-dir ./skills/code-review --yes",
-    "--name researcher --model qwen3.8-max --instructions ./prompts/researcher.md --environment dev --vault secrets --mcp market-cmgjmcp00074952 --yes",
-    "--name support --model qwen3.8-max --instructions ./prompts/support.md --knowledge-application-id aid-example --dry-run",
+    '--name assistant --model qwen4-max --instructions "You are helpful."',
+    "--name assistant --model qwen4-max --instructions ./prompts/assistant.md --skill skill_abc --yes",
+    "--name slides --model qwen4-max --instructions ./prompts/slides.md --skill skill_pptx --type official --yes",
+    "--name reviewer --model qwen4-max --instructions ./prompts/reviewer.md --skill-dir ./skills/code-review --yes",
+    "--name researcher --model qwen4-max --instructions ./prompts/researcher.md --environment dev --vault secrets --mcp market-cmgjmcp00074952 --yes",
+    "--name support --model qwen4-max --instructions ./prompts/support.md --knowledge-application-id aid-example --dry-run",
   ],
   notes: [
     ...CREDENTIALS_NOTE,

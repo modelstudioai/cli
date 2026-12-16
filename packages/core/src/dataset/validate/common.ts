@@ -104,12 +104,13 @@ export function parseDatasetSchemaFlag(value: string | undefined): DatasetSchema
     v === "cpt" ||
     v === "decision" ||
     v === "tts" ||
+    v === "tts-eval" ||
     v === "image" ||
     v === "video"
   )
     return v;
   throw new BailianError(
-    `Unsupported --schema "${value}". Supported: chatml, dpo, cpt, decision, tts, image, video. / 不支持的 --schema；可选值：chatml、dpo、cpt、decision、tts、image、video。`,
+    `Unsupported --schema "${value}". Supported: chatml, dpo, cpt, decision, tts, tts-eval, image, video. / 不支持的 --schema；可选值：chatml、dpo、cpt、decision、tts、tts-eval、image、video。`,
     ExitCode.USAGE,
     `Omit --schema to auto-detect per record (state/questions → decision, chosen/rejected → DPO, text → CPT, wav_fn → TTS, img_path → image, first_frame_path/video_path → video, else ChatML). / 省略 --schema 可逐条自动识别。`,
   );

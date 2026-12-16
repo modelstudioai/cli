@@ -33,8 +33,8 @@ Use this index for the skill-scoped quick index and global flags.
 | `bl speech voice update`      | API Key        | Update the reference audio of a cloned voice                                                                          | [speech.md](speech.md) |
 | `bl video download`           | API Key        | Download a completed video by task ID                                                                                 | [video.md](video.md)   |
 | `bl video edit`               | API Key        | Edit a video with happyhorse-1.0-video-edit (prompt-based style/object edits; preset comic/ink restyle → video style) | [video.md](video.md)   |
-| `bl video generate`           | API Key        | Generate a video from text or image (wan3.0-video / wan2.6-t2v / happyhorse-1.1-i2v)                                  | [video.md](video.md)   |
-| `bl video ref`                | API Key        | Reference-to-video generation (wan3.0-video / happyhorse-1.1-r2v / wan2.6-r2v): multi-subject, multi-shot with voice  | [video.md](video.md)   |
+| `bl video generate`           | API Key        | Generate a video from text or image (happywan / wan3.0-video / happyhorse-1.1-i2v)                                    | [video.md](video.md)   |
+| `bl video ref`                | API Key        | Reference-to-video generation (happywan / wan3.0-video / happyhorse-1.1-r2v): multi-subject, multi-shot with voice    | [video.md](video.md)   |
 | `bl video retalk`             | API Key        | Drive a talking-head video with audio (VideoRetalk)                                                                   | [video.md](video.md)   |
 | `bl video style`              | API Key        | Restyle a video with 8 presets (video-style-transform); for prompt-based edit use video edit                          | [video.md](video.md)   |
 | `bl video task get`           | API Key        | Query async task status                                                                                               | [video.md](video.md)   |

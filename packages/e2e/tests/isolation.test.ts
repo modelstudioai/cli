@@ -11,8 +11,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   consoleCredentialKey,
+  DEFAULT_NPM_REGISTRY,
   detectInstalledAgents,
   isHostSystemDetectDir,
+  resolveNpmRegistry,
   SKIP_HOST_AGENTS_ENV,
 } from "bailian-cli-core";
 import { expect, test } from "vite-plus/test";
@@ -158,7 +160,7 @@ test("buildIsolatedCliEnv seedCredentials 只拷贝 Console 字段", () => {
   }
 });
 
-test("buildIsolatedCliEnv seedCredentials 在 OAuth 托管时取会话缓存 console token", () => {
+test.each([false, true])("OAuth Console seed (legacy conflict=%s)", (conflict) => {
   const probeRoot = mkdtempSync(join(tmpdir(), "bl-iso-oauth-seed-"));
   const realConfigDir = join(probeRoot, "real-bailian");
   mkdirSync(realConfigDir, { recursive: true });
@@ -168,6 +170,7 @@ test("buildIsolatedCliEnv seedCredentials 在 OAuth 托管时取会话缓存 con
     join(realConfigDir, "config.json"),
     JSON.stringify({
       language: "zh-CN",
+      console_switch_agent: 77,
       access_token: "stale-static-token",
       console_region: "cn-beijing",
       aliyun_oauth: {
@@ -199,7 +202,16 @@ test("buildIsolatedCliEnv seedCredentials 在 OAuth 托管时取会话缓存 con
         accessToken: "oauth-access-token",
         refreshToken: "oauth-refresh-token",
         accessTokenExpiresAt: Date.now() + 3_600_000,
-        consoleTokens: { [consoleKey]: { token: "oauth-cached-console-token" } },
+        consoleTokens: {
+          [consoleKey]: { token: "oauth-cached-console-token" },
+          ...(conflict
+            ? {
+                [JSON.stringify(["cn-beijing", "domestic", 77, gateway])]: {
+                  token: "legacy-token",
+                },
+              }
+            : {}),
+        },
       },
     }),
     "utf8",
@@ -213,9 +225,9 @@ test("buildIsolatedCliEnv seedCredentials 在 OAuth 托管时取会话缓存 con
       readFileSync(join(isolated.env.BAILIAN_CONFIG_DIR!, "config.json"), "utf8"),
     ) as Record<string, unknown>;
     expect(body.language).toBe("en-US");
-    expect(body.access_token).toBe("oauth-cached-console-token");
+    expect(body.access_token).toBe(conflict ? "stale-static-token" : "oauth-cached-console-token");
     expect(body.console_region).toBe("cn-beijing");
-    expect(body.console_site).toBe("domestic");
+    if (!conflict) expect(body.console_site).toBe("domestic");
     expect(body.aliyun_oauth).toBeUndefined();
     expect(hasConsoleSeedCredential()).toBe(true);
   } finally {
@@ -383,6 +395,44 @@ test("非关键键传 undefined 会删除继承自父进程的凭证", () => {
     else process.env.DASHSCOPE_API_KEY = previousKey;
     if (previousToken === undefined) delete process.env.DASHSCOPE_ACCESS_TOKEN;
     else process.env.DASHSCOPE_ACCESS_TOKEN = previousToken;
+  }
+});
+
+test("隔离环境固定官方 npm registry，并忽略宿主 npmrc / npm_config_registry", () => {
+  const previousRegistry = process.env.npm_config_registry;
+  const previousUpperRegistry = process.env.NPM_CONFIG_REGISTRY;
+  const previousUserconfig = process.env.npm_config_userconfig;
+  process.env.npm_config_registry = "https://host-mirror.example";
+  process.env.NPM_CONFIG_REGISTRY = "https://host-upper.example";
+  process.env.npm_config_userconfig = join(tmpdir(), "host-should-not-leak.npmrc");
+  const isolated = buildIsolatedCliEnv();
+  const handle = enterIsolatedHome();
+  try {
+    expect(isolated.env.npm_config_registry).toBe(DEFAULT_NPM_REGISTRY);
+    expect(isolated.env.NPM_CONFIG_REGISTRY).toBeUndefined();
+    expect(isolated.env.npm_config_userconfig).toBe(join(isolated.env.HOME!, ".npmrc"));
+    expect(isolated.env.npm_config_globalconfig).toBe(join(isolated.env.HOME!, "global.npmrc"));
+    expect(process.env.npm_config_registry).toBe(DEFAULT_NPM_REGISTRY);
+    expect(process.env.npm_config_userconfig).toBe(join(handle.home, ".npmrc"));
+    expect(resolveNpmRegistry({ env: isolated.env })).toBe(`${DEFAULT_NPM_REGISTRY}/`);
+    const overridden = buildIsolatedCliEnv({
+      overrides: { npm_config_registry: "https://case-mirror.example/npm" },
+    });
+    try {
+      expect(overridden.env.npm_config_registry).toBe("https://case-mirror.example/npm");
+      expect(resolveNpmRegistry({ env: overridden.env })).toBe("https://case-mirror.example/npm/");
+    } finally {
+      overridden.dispose();
+    }
+  } finally {
+    handle.restore();
+    isolated.dispose();
+    if (previousRegistry === undefined) delete process.env.npm_config_registry;
+    else process.env.npm_config_registry = previousRegistry;
+    if (previousUpperRegistry === undefined) delete process.env.NPM_CONFIG_REGISTRY;
+    else process.env.NPM_CONFIG_REGISTRY = previousUpperRegistry;
+    if (previousUserconfig === undefined) delete process.env.npm_config_userconfig;
+    else process.env.npm_config_userconfig = previousUserconfig;
   }
 });
 

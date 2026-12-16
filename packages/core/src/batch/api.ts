@@ -7,6 +7,8 @@ import {
   batchChatBaseUrl,
   chatPath,
 } from "../client/endpoints.ts";
+import { ONLINE_BATCH_DASHSCOPE_HOST, PRE_BATCH_DASHSCOPE_HOST } from "../config/control-plane.ts";
+import { classifyModelHost, isNonBeijingDashScopeEndpoint } from "../config/model-endpoints.ts";
 import { batchUsage } from "./validate.ts";
 import type { BatchCreateParams, BatchJob, BatchList } from "./types.ts";
 
@@ -56,17 +58,16 @@ export function getBatchFileContent(
 ): Promise<Response> {
   return client.request({ path: batchFileContentPath(fileId), signal });
 }
-// 仅保护已知地址；显式 Batch/自定义代理继续使用统一鉴权链解析的 Key。
+// --base-url > --batch > inherited origins. Never redirect an international or plan connection.
 export function resolveBatchChatEndpoint(client: Client): string {
-  const endpoint = client.url(chatPath(), batchChatBaseUrl);
-  const host = new URL(endpoint).hostname.toLowerCase();
-  const originalHost = new URL(client.baseUrl).hostname.toLowerCase();
+  const endpoint = client.url(chatPath(), batchChatBaseUrl, "mode");
+  const host = new URL(endpoint).hostname;
+  const isBatch = host === ONLINE_BATCH_DASHSCOPE_HOST || host === PRE_BATCH_DASHSCOPE_HOST;
   if (
-    client.usesTokenPlanEndpoint() ||
-    // Resolved endpoint must not be a realtime DashScope host (incl. pre-dashscope).
-    /^(?:pre-)?dashscope(?:-intl|-us)?\.aliyuncs\.com$/.test(host) ||
-    // Explicit intl/us defaults must not be shadowed by the Batch default origin.
-    /^(?:pre-)?dashscope-(?:intl|us)\.aliyuncs\.com$/.test(originalHost)
+    client.usesTokenPlanConnection() ||
+    isNonBeijingDashScopeEndpoint(client.baseUrl) ||
+    /^pre-dashscope-(?:intl|us)\.aliyuncs\.com$/.test(new URL(client.baseUrl).hostname) ||
+    (!isBatch && classifyModelHost(host) !== "unknown")
   )
     batchUsage(
       "--batch needs the Batch host, not a realtime/international/Token Plan endpoint; configure --base-url explicitly.",

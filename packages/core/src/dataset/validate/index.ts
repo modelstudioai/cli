@@ -11,6 +11,8 @@ export {
   parseDatasetSchemaFlag,
 } from "./common.ts";
 export { formatIssue } from "./format.ts";
+export { sumZipWavAudioSeconds } from "./zip.ts";
+export type { ZipWavAudioSummary } from "./zip.ts";
 export { validateEvalDataset, inspectEvalRecord } from "./eval.ts";
 export {
   EVAL_DATASET_SCHEMAS,

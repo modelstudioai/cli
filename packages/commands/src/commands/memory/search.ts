@@ -5,7 +5,6 @@ import {
   type FlagsDef,
   type ParsedFlags,
   type MemoryMessage,
-  type MemoryPlanVersion,
   type MemorySearchRequest,
   type MemorySearchResponse,
   type MemoryType,
@@ -52,8 +51,8 @@ const SEARCH_FLAGS = {
     type: "number",
     valueHint: "<n>",
     description: {
-      "en-US": "Max results, 1-100 (default: 10)",
-      "zh-CN": "最大召回个数，1~100（默认：10）",
+      "en-US": "Maximum number of results, an integer from 1 to 100 (default: 10)",
+      "zh-CN": "最大召回个数，取 1 到 100 的整数（默认：10）",
     },
   },
   minScore: {
@@ -98,7 +97,16 @@ const SEARCH_FLAGS = {
       "zh-CN": "已弃用：--project-ids 的别名（可重复），不能与 --project-ids 同时传入",
     },
   },
-  ...PLAN_VERSION_FLAG,
+  planVersion: {
+    ...PLAN_VERSION_FLAG.planVersion,
+    caseInsensitiveChoices: true,
+    description: {
+      "en-US":
+        "Search strategy, pro (rerank on) or lite (rerank off), case-insensitive. Billing varies by strategy.",
+      "zh-CN":
+        "检索策略，可选 pro（开启重排）或 lite（关闭重排），不区分大小写。不同策略的计费单价不同。",
+    },
+  },
   ...MEMORY_LIBRARY_FLAG,
   ...WORKSPACE_FLAG,
 } satisfies FlagsDef;
@@ -159,8 +167,14 @@ export default defineCommand({
       return "--memory-type and --memory-types are mutually exclusive. / --memory-type 与 --memory-types 不能同时传入。";
     const scopeError = checkMemoryScopeLengths(flags);
     if (scopeError) return scopeError;
-    if (flags.topK !== undefined && (flags.topK < 1 || flags.topK > MAX_TOP_K))
-      return `--top-k must be between 1 and ${MAX_TOP_K}.`;
+    if (
+      flags.topK !== undefined &&
+      (!Number.isInteger(flags.topK) || flags.topK < 1 || flags.topK > MAX_TOP_K)
+    )
+      return {
+        "en-US": `--top-k must be an integer between 1 and ${MAX_TOP_K}.`,
+        "zh-CN": `--top-k 必须是 1 到 ${MAX_TOP_K} 的整数。`,
+      };
     if (flags.minScore !== undefined && (flags.minScore < 0 || flags.minScore > 1))
       return "--min-score must be between 0 and 1.";
     return undefined;
@@ -177,7 +191,7 @@ export default defineCommand({
 
     if (flags.topK !== undefined) body.top_k = flags.topK;
     if (flags.minScore !== undefined) body.min_score = flags.minScore;
-    if (flags.planVersion) body.plan_version = flags.planVersion as MemoryPlanVersion;
+    if (flags.planVersion) body.plan_version = flags.planVersion;
     const projectIds = flags.projectIds ?? flags.projectId;
     const memoryTypes = flags.memoryTypes ?? (flags.memoryType ? [flags.memoryType] : undefined);
     if (projectIds?.length) body.project_ids = projectIds;

@@ -73,6 +73,7 @@ function flagsSchema(definitions: FlagsDef, identity: Identity): Record<string, 
               ? { implicitValue: definition.implicitValue }
               : {}),
             ...(definition.choices ? { choices: [...definition.choices] } : {}),
+            ...(definition.caseInsensitiveChoices ? { caseInsensitiveChoices: true } : {}),
           },
     ]),
   );

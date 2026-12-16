@@ -1,3 +1,4 @@
+import { readRegistryTags } from "./lib/npm.mjs";
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { setTimeout as waitForDelay } from "node:timers/promises";
@@ -41,23 +42,6 @@ export function parseCleanupInputs(environment = process.env) {
   };
   validateSelection(selection);
   return selection;
-}
-
-async function readRegistryTags(packageName) {
-  const response = await fetch(`${REGISTRY}/-/package/${packageName}/dist-tags`, {
-    cache: "no-store",
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok) throw new Error(`Cannot read ${packageName} tags: HTTP ${response.status}`);
-  const tags = await response.json();
-  if (
-    !tags ||
-    typeof tags !== "object" ||
-    Array.isArray(tags) ||
-    Object.values(tags).some((version) => typeof version !== "string")
-  )
-    throw new Error(`Invalid registry tag response for ${packageName}`);
-  return tags;
 }
 
 function removeRegistryTag(packageName, tag) {

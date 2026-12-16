@@ -1714,28 +1714,28 @@ bl knowledge service list --scene <chat|search> [flags]
 
 ### Flags
 
-| Flag                  | Type   | Required | Description                                                                                                                             |
-| --------------------- | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| --agent-id <id>       | string | —        | Filter by exact agent ID                                                                                                                |
-| --api-key <key>       | string | —        | API key                                                                                                                                 |
-| --base-url <url>      | string | —        | API base URL                                                                                                                            |
-| --biz-from <source>   | string | —        | Business source for usage analytics; callers/skills should pass their name so command calls are attributed to the calling skill/product |
-| --config <name>       | string | —        | Use a config profile for this command                                                                                                   |
-| --dry-run             | switch | —        | Dry run mode                                                                                                                            |
-| --help                | switch | —        | Show help                                                                                                                               |
-| --index-id <id>       | string | —        | Filter by exact linked knowledge base (pipeline) ID                                                                                     |
-| --introspect          | switch | —        | Print the machine-readable command schema (JSON) and exit                                                                               |
-| --name <text>         | string | —        | Filter by service name (fuzzy match)                                                                                                    |
-| --output <text\|json> | string | —        | Output format: text, json                                                                                                               |
-| --page-number <n>     | number | —        | Page number (default: 1)                                                                                                                |
-| --page-size <n>       | number | —        | Page size per request                                                                                                                   |
-| --quiet               | switch | —        | Suppress non-essential output                                                                                                           |
-| --scene <scene>       | string | yes      | Service scene: chat (Q&A) or search (retrieval)                                                                                         |
-| --status <status>     | string | —        | Filter by status: draft, deployed (includes edited) or deleted                                                                          |
-| --timeout <seconds>   | number | —        | Request timeout                                                                                                                         |
-| --verbose             | switch | —        | Print HTTP request/response details                                                                                                     |
-| --version             | switch | —        | Print version                                                                                                                           |
-| --workspace-id <id>   | string | —        | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                                                                         |
+| Flag                               | Type   | Required | Description                                                                                                                             |
+| ---------------------------------- | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| --agent-id <id>                    | string | —        | Filter by exact agent ID                                                                                                                |
+| --api-key <key>                    | string | —        | API key                                                                                                                                 |
+| --base-url <url>                   | string | —        | API base URL                                                                                                                            |
+| --biz-from <source>                | string | —        | Business source for usage analytics; callers/skills should pass their name so command calls are attributed to the calling skill/product |
+| --config <name>                    | string | —        | Use a config profile for this command                                                                                                   |
+| --dry-run                          | switch | —        | Dry run mode                                                                                                                            |
+| --help                             | switch | —        | Show help                                                                                                                               |
+| --index-id <id>                    | string | —        | Filter by exact linked knowledge base (pipeline) ID                                                                                     |
+| --introspect                       | switch | —        | Print the machine-readable command schema (JSON) and exit                                                                               |
+| --name <text>                      | string | —        | Filter by service name (fuzzy match)                                                                                                    |
+| --output <text\|json>              | string | —        | Output format: text, json                                                                                                               |
+| --page-number <n>                  | number | —        | Page number (default: 1)                                                                                                                |
+| --page-size <n>                    | number | —        | Page size per request                                                                                                                   |
+| --quiet                            | switch | —        | Suppress non-essential output                                                                                                           |
+| --scene <scene>                    | string | yes      | Service scene: chat (Q&A) or search (retrieval)                                                                                         |
+| --status <draft\|deployed\|edited> | string | —        | Filter by status: draft, deployed or edited                                                                                             |
+| --timeout <seconds>                | number | —        | Request timeout                                                                                                                         |
+| --verbose                          | switch | —        | Print HTTP request/response details                                                                                                     |
+| --version                          | switch | —        | Print version                                                                                                                           |
+| --workspace-id <id>                | string | —        | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                                                                         |
 
 ### Notes
 

@@ -9,7 +9,7 @@ import {
   type FlagsDef,
 } from "bailian-cli-core";
 
-import { PUBLIC_DASHSCOPE_NOTE } from "./shared.ts";
+import { IMPORT_ENDPOINT_NOTE } from "./shared.ts";
 
 const CREATE_FLAGS = {
   baseModel: {
@@ -79,7 +79,7 @@ export default defineCommand({
     "--base-model qwen3-32b --weight-type lora --bucket my-model-bucket --object-key models/qwen3-32b-lora/ --dry-run",
   ],
   notes: [
-    PUBLIC_DASHSCOPE_NOTE,
+    IMPORT_ENDPOINT_NOTE,
     {
       "en-US":
         "After submission, follow the job with `cmodel watch --job-id` and inspect it with `cmodel get` / `cmodel list`.",
@@ -88,8 +88,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "The import API is currently available only in the Beijing region; use the console in other regions.",
-      "zh-CN": "导入 API 当前仅北京地域开放；其他地域请使用控制台操作。",
+        "The import API is available in cn-beijing and Singapore (ap-southeast-1); the request follows the profile endpoint's region. Other regions are not offered the import API — use the console there.",
+      "zh-CN":
+        "导入 API 在华北2（北京）与新加坡（ap-southeast-1）开放；请求跟随 Profile 端点的地域。其他地域未开放导入 API，请使用控制台操作。",
     },
     {
       "en-US":

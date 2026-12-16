@@ -3,7 +3,8 @@
  */
 
 const CREDENTIAL_PATTERNS: RegExp[] = [
-  /\bsk-[A-Za-z0-9]{16,}\b/g,
+  // This standalone plugin blocks the whole fragment, including keys with short V4 segments.
+  /\bsk-[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/g,
   /\bAKIA[0-9A-Z]{16}\b/g,
   /\bLTAI[A-Za-z0-9]{12,}\b/g,
   /\bBearer\s+[A-Za-z0-9._-]+\b/gi,
