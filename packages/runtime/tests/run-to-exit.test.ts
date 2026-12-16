@@ -107,16 +107,23 @@ test("runToExit does not exit while run is still pending", async () => {
 });
 
 test("runToExit force-exits immediately under Bun", async () => {
+  // Even on an affected Windows Node version, Bun must skip close + grace.
+  mockAffectedWindowsNode();
   Object.defineProperty(process.versions, "bun", {
     value: "1.0.0",
     configurable: true,
     enumerable: true,
   });
+  vi.useFakeTimers();
+  const close = vi.spyOn(getGlobalDispatcher(), "close");
   const exit = vi
     .spyOn(process, "exit")
     .mockImplementation((() => undefined) as typeof process.exit);
-  await runToExit({ run: vi.fn(async () => undefined) });
+  const pending = runToExit({ run: vi.fn(async () => undefined) });
+  await flushMicrotasks();
+  expect(close).not.toHaveBeenCalled();
   expect(exit).toHaveBeenCalledWith(0);
+  await pending;
 });
 
 test("runToExit exits immediately when Windows libuv grace is not needed", async () => {
@@ -166,6 +173,11 @@ test("runToExit closes the dispatcher then waits the full force-exit grace", asy
   const pending = runToExit({ run: vi.fn(async () => undefined) });
   await flushMicrotasks();
   expect(close).toHaveBeenCalledOnce();
+  expect(exit).not.toHaveBeenCalled();
+
+  // Burn almost the close timeout before close settles so grace cannot have
+  // started at close() call time.
+  await vi.advanceTimersByTimeAsync(NODE_DISPATCHER_CLOSE_TIMEOUT_MS - 1);
   expect(exit).not.toHaveBeenCalled();
 
   resolveClose();
