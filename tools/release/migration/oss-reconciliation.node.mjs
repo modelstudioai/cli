@@ -145,7 +145,7 @@ test("manual reconciliation runs alone with no OSS identity and the delivery wri
     w.jobs.reconcile.if,
     /github.event_name == 'workflow_dispatch' && inputs.destination == 'reconcile-oss'/,
   );
-  assert.equal(w.jobs.claim.if, "inputs.destination != 'reconcile-oss'");
+  assert.match(w.jobs.claim.if, /inputs.destination != 'reconcile-oss'/);
   assert.ok(w.on.workflow_dispatch.inputs.destination.options.includes("reconcile-oss"));
   assert.equal(w.on.workflow_dispatch.inputs.approval_source.default, "manual");
   assert.deepEqual(w.on.workflow_dispatch.inputs.approval_source.options, ["manual", "agent"]);

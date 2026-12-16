@@ -63,8 +63,21 @@ env:
   ITEM: ${{ inputs.item }}
   RELEASE_DESTINATION: ${{ inputs.destination }}
 jobs:
+  # Only "all" can create an admission. Repairs require the existing
+  # ledger owner, approved receipt and immutable artifact in control.mjs.
+  memory-sync:
+    if: >-
+      inputs.destination == 'all' && github.ref == 'refs/heads/main' &&
+      (vars.RELEASE_ENTRY == 'prepared' || (vars.RELEASE_ENTRY == 'manual' &&
+      vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true' &&
+      github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live'))
+    permissions: { contents: read }
+    uses: ./.github/workflows/release-memory-sync.yml
   claim:
-    if: inputs.destination != 'reconcile-oss'
+    needs: memory-sync
+    if: >-
+      !cancelled() && ((inputs.destination == 'all' && needs.memory-sync.result == 'success' && needs.memory-sync.outputs.source == github.sha) ||
+      (inputs.destination != 'all' && inputs.destination != 'reconcile-oss' && needs.memory-sync.result == 'skipped'))
     environment: release-automation
     runs-on: ubuntu-latest
     permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }

@@ -285,10 +285,55 @@ test("coexistence preserves manual Publish and only admits live Agent handoff an
   assert.ok(delivery.concurrency.group.includes(permitted));
   assert.ok(delivery.jobs.reconcile.if.includes(permitted));
   for (const job of Object.values(delivery.jobs))
-    for (const step of job.steps) assert.equal(step.env?.RELEASE_ENTRY, undefined);
+    for (const step of job.steps ?? []) assert.equal(step.env?.RELEASE_ENTRY, undefined);
   for (const mode of ["stable", "channel"]) {
     const pub = workflow("publish");
     assert.ok(pub.jobs["publish-" + mode].if.includes("vars.RELEASE_ENTRY == 'manual'"));
     assert.ok(pub.concurrency.group.includes("vars.RELEASE_ENTRY == 'manual'"));
   }
+});
+
+void test("fresh writers require both native runners on the dispatched commit", () => {
+  const native = workflow("release-memory-sync");
+  assert.deepEqual(Object.keys(native.on), ["workflow_call"]);
+  assert.deepEqual(native.permissions, { contents: "read" });
+  for (const platform of ["macos", "windows"]) {
+    const job = native.jobs[platform];
+    assert.equal(job["runs-on"], platform + "-latest");
+    assert.equal(job.steps[0].with.ref, "${{ github.sha }}");
+    assert.equal(job.steps[0].with["persist-credentials"], false);
+    assert.ok(
+      job.steps.some((step) => /memory-sync.test.ts .*memory-sync.e2e.test.ts/.test(step.run)),
+    );
+    assert.equal(job.steps.at(-1).id, "verify");
+    assert.equal(job.outputs.source, "${{ steps.verify.outputs.source }}");
+  }
+  const commands = native.jobs.windows.steps.map((step) => step.run).join("\n");
+  assert.match(commands, /pack --pack-destination/);
+  assert.match(commands, /smoke-memory-package.mjs/);
+  assert.match(commands, /--file \$unc/);
+  assert.equal(
+    native.on.workflow_call.outputs.source.value,
+    "${{ jobs.macos.outputs.source == github.sha && jobs.windows.outputs.source == github.sha && github.sha || '' }}",
+  );
+  const publish = workflow("publish").jobs;
+  const delivery = workflow("deliver-prepared").jobs;
+  for (const jobs of [publish, delivery]) {
+    const gate = jobs["memory-sync"];
+    assert.equal(gate.uses, "./.github/workflows/release-memory-sync.yml");
+    assert.deepEqual(gate.permissions, { contents: "read" });
+    assert.equal(gate.secrets, undefined);
+  }
+  const proof =
+    "needs.memory-sync.result == 'success' && needs.memory-sync.outputs.source == github.sha";
+  for (const writer of [publish["publish-stable"], publish["publish-channel"], delivery.claim]) {
+    assert.equal(writer.needs, "memory-sync");
+    assert.ok(writer.if.includes(proof));
+  }
+  assert.equal(
+    delivery.claim.if,
+    "!cancelled() && ((inputs.destination == 'all' && " +
+      proof +
+      ") || (inputs.destination != 'all' && inputs.destination != 'reconcile-oss' && needs.memory-sync.result == 'skipped'))",
+  );
 });
