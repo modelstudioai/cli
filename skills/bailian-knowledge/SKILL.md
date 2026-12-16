@@ -78,7 +78,7 @@ description: >-
 
 ## Related capability scope
 
-推荐下一步能力或查找本 skill 工作流上下游相关百炼能力时，**只在**下列 prefer 列表中搜索（顺序即优先级），不要为凑数扫完整能力清单。事实源：[related-domains.md](../bailian-protocol/assets/related-domains.md)。
+推荐下一步能力或查找本 skill 工作流上下游相关百炼能力时，**仅当** [related-domains.md](../bailian-protocol/assets/related-domains.md) 中本域 prefer 行可读时，才只在下列列表中搜索（顺序即优先级）；该文件不可读时按 [`reach.md`](../bailian-protocol/assets/reach.md) §3 T2 走同域回退。不要为凑数扫完整能力清单。
 
 Prefer（ids）：`search-web` → `managed-agent` → `memory`。
 

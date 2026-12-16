@@ -42,7 +42,7 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 - [ ] 不要把整表复制进业务 skill；各领域 skill 只写本域一行 + 链到该文件
 - [ ] prefer `id` 必须能在 `capability-list.md` 找到；增删清单 `id` 时核对 related 池
 - [ ] **不**做 `id`→`id` 固定相邻表；hub `bailian-cli` 无行时走同域 / 既有 soft hand-off
-- [ ] 八个领域 skill（gen / finetune / knowledge / managed-agent / memory / opd / sandbox / web-search）有 `Related capability scope` 短节
+- [ ] 八个领域 skill（gen / finetune / knowledge / managed-agent / memory / opd / sandbox / web-search）有 `Related capability scope` 短节；引导句须写明**仅当** `related-domains.md` 本域行可读时用本地 prefer，不可读时按 `reach.md` §3 T2 同域回退——不得无条件「只搜本列表」覆盖共享回退
 
 ### B. 触达契约
 
@@ -98,6 +98,7 @@ pnpm run sync:skill-assets
 - 把 T2「下一步」写成同能力组内子命令导航，或把 capability type 理解成整组命令而非 list `id`
 - T2 仍在全表扫相邻项，或 prefer 池写成 skill 名 / 模糊词而非清单 `id`
 - 把整份 `related-domains.md` 复制进每个业务 skill（应只挂本行 + 链接）
+- 领域 `Related capability scope` 无条件「只搜本列表」，在关联表不可读时挡住共享同域回退
 - 把 Capability reach 写进业务 skill「Before executing」CRITICAL，当成前置闸
 - 每次任务后都推下一步，把引导变成唠叨并诱发无人值守续跑
 - 把「按协议检查/准备能力推荐」说给用户听，或在工具调用之间先报一句再铺推荐（应全程静默，只输出总结+推荐块）

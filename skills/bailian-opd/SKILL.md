@@ -194,9 +194,12 @@ no `opd list`). Call monitoring / logs / alerts → skill `bailian-cli`
 ## Related capability scope
 
 When recommending next capabilities or looking up workflow-adjacent Bailian
-abilities after this skill’s work, **search only** this prefer list (order =
-priority). Do not scan the full capability list for filler. Source:
-[`related-domains.md`](../bailian-protocol/assets/related-domains.md).
+abilities after this skill’s work, **when** this domain’s prefer row in
+[`related-domains.md`](../bailian-protocol/assets/related-domains.md) is
+readable, **search only** this prefer list (order = priority). If that file is
+unreadable, follow same-domain fallback in
+[`reach.md`](../bailian-protocol/assets/reach.md) §3 T2. Do not scan the full
+capability list for filler.
 
 Prefer (ids): `finetune-sft` → `finetune-rl` → `deploy` → `deploy-router` →
 `observability`.
