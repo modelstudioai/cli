@@ -1,0 +1,731 @@
+/**
+ * Doctor engine units: window resolution, evidence store + redaction,
+ * credential bridge, planner whitelist, synthesizer fallback, grounding gate,
+ * report envelope / rendering / export, and handoff.
+ */
+import { describe, expect, test } from "vite-plus/test";
+import { buildSources } from "../src/config/loader.ts";
+import {
+  buildIdentityView,
+  maskAccountUid,
+  resolveCredentialState,
+} from "../src/doctor/credentials.ts";
+import {
+  collectEvidenceStrings,
+  createEvidenceStore,
+  evidenceQuery,
+  redactSensitive,
+} from "../src/doctor/evidence.ts";
+import { groundFindings } from "../src/doctor/grounding.ts";
+import { buildHandoff } from "../src/doctor/handoff.ts";
+import { DOCTOR_LABELS, isDoctorLabel, labelName } from "../src/doctor/label-vocab.ts";
+import {
+  MAX_TOOL_CALLS,
+  buildFallbackPlan,
+  createPlan,
+  defaultStop,
+} from "../src/doctor/planner.ts";
+import {
+  aggregateNextSteps,
+  buildExportPackage,
+  buildReport,
+  computeSummary,
+  renderReport,
+} from "../src/doctor/report.ts";
+import {
+  reasonCodeForToolStatus,
+  synthesizeDeterministic,
+  synthesizeFindings,
+} from "../src/doctor/synthesizer.ts";
+import {
+  DOCTOR_TOOL_MANIFEST,
+  findToolManifestEntry,
+  isDoctorTool,
+} from "../src/doctor/tool-manifest.ts";
+import { describeWindow, resolveDiagnosticWindow } from "../src/doctor/window.ts";
+import type {
+  Citation,
+  DoctorReport,
+  DoctorRequest,
+  Evidence,
+  Finding,
+  ResolvedWindow,
+  ToolCallResult,
+} from "../src/doctor/types.ts";
+import type { LLMClient } from "../src/advisor/engine/types.ts";
+import { UsageError } from "../src/errors/base.ts";
+import { withIsolatedHome } from "./helpers/isolation.ts";
+
+const NOW_MS = 1_760_000_000_000;
+const NOW_ISO = new Date(NOW_MS).toISOString();
+const now = (): string => NOW_ISO;
+const window: ResolvedWindow = resolveDiagnosticWindow({}, NOW_MS);
+
+// The shared home isolation does not clear credential env vars; the credential
+// bridge reads them, so scrub them explicitly around credential assertions.
+const CREDENTIAL_ENV_KEYS = [
+  "DASHSCOPE_API_KEY",
+  "DASHSCOPE_BASE_URL",
+  "BAILIAN_ACCESS_KEY_ID",
+  "BAILIAN_ACCESS_KEY_SECRET",
+  "BAILIAN_SECURITY_TOKEN",
+  "ALIBABA_CLOUD_ACCESS_KEY_ID",
+  "ALIBABA_CLOUD_ACCESS_KEY_SECRET",
+  "ALIBABA_CLOUD_SECURITY_TOKEN",
+  "BAILIAN_WORKSPACE_ID",
+] as const;
+
+async function withCleanCredentialEnv(fn: () => Promise<void>): Promise<void> {
+  const saved = new Map<string, string | undefined>();
+  for (const key of CREDENTIAL_ENV_KEYS) {
+    saved.set(key, process.env[key]);
+    delete process.env[key];
+  }
+  try {
+    await fn();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+function makeRequest(
+  command: DoctorRequest["command"],
+  extra: Partial<DoctorRequest> = {},
+): DoctorRequest {
+  return { command, evidence: {}, target: {}, deep: false, dryRun: false, ...extra };
+}
+
+function addEvidence(
+  store: ReturnType<typeof createEvidenceStore>,
+  result: Partial<ToolCallResult> & { tool: string },
+  coverage?: { missing: string[] },
+): Evidence {
+  return store.add(
+    {
+      status: "ok",
+      raw: [],
+      query: evidenceQuery("monitor errors", {}),
+      ...result,
+    },
+    coverage,
+  );
+}
+
+function fakeLlm(respond: () => Promise<unknown>): LLMClient {
+  return {
+    chat: async () => {
+      throw new Error("chat not expected");
+    },
+    chatJson: async <Result>() => (await respond()) as Result,
+    chatWithTools: async () => {
+      throw new Error("chatWithTools not expected");
+    },
+  };
+}
+
+function makeFinding(overrides: Partial<Finding> = {}): Finding {
+  return {
+    label: "error-distribution",
+    status: "pass",
+    reasonCode: null,
+    conclusion: { "en-US": "fine", "zh-CN": "正常" },
+    evidenceRefs: [],
+    citationRefs: [],
+    nextSteps: [],
+    ...overrides,
+  };
+}
+
+describe("doctor window", () => {
+  test("default window is seven days ending now", () => {
+    const resolved = resolveDiagnosticWindow({}, NOW_MS);
+    expect(resolved.end).toBe(NOW_MS);
+    expect(resolved.start).toBe(NOW_MS - 7 * 86_400_000);
+    expect(resolved.source).toBe("default");
+  });
+
+  test("--days resolves relative to end", () => {
+    const resolved = resolveDiagnosticWindow({ days: 1 }, NOW_MS);
+    expect(resolved.start).toBe(NOW_MS - 86_400_000);
+    expect(resolved.source).toBe("relative-resolved");
+  });
+
+  test("explicit ISO and millisecond bounds are parsed", () => {
+    const resolved = resolveDiagnosticWindow(
+      { startTime: "2025-10-01T00:00:00Z", endTime: String(NOW_MS) },
+      NOW_MS,
+    );
+    expect(resolved.start).toBe(Date.parse("2025-10-01T00:00:00Z"));
+    expect(resolved.end).toBe(NOW_MS);
+    expect(resolved.source).toBe("flag");
+  });
+
+  test("end-only keeps the default lookback and flags the source", () => {
+    const resolved = resolveDiagnosticWindow({ endTime: String(NOW_MS) }, NOW_MS + 5);
+    expect(resolved.end).toBe(NOW_MS);
+    expect(resolved.start).toBe(NOW_MS - 7 * 86_400_000);
+    expect(resolved.source).toBe("flag");
+  });
+
+  test.each([
+    { flags: { startTime: "not-a-date" } },
+    { flags: { days: 0 } },
+    { flags: { days: -1 } },
+    { flags: { startTime: String(NOW_MS), endTime: String(NOW_MS - 1) } },
+  ])("invalid window flags raise UsageError: %j", ({ flags }) => {
+    expect(() => resolveDiagnosticWindow(flags, NOW_MS)).toThrow(UsageError);
+  });
+
+  test("describeWindow renders ISO bounds with timezone", () => {
+    expect(describeWindow(window)).toContain(new Date(window.start).toISOString());
+    expect(describeWindow(window)).toContain(window.timezone);
+  });
+});
+
+describe("doctor evidence store", () => {
+  test("records are numbered, query-annotated and retrievable", () => {
+    const store = createEvidenceStore(now);
+    const first = addEvidence(store, { tool: "monitor.errors" });
+    const second = addEvidence(store, { tool: "quota.list" });
+    expect(first.id).toBe("ev-1");
+    expect(second.id).toBe("ev-2");
+    expect(store.get("ev-1")).toBe(first);
+    expect(store.all()).toHaveLength(2);
+    expect(first.collectedAt).toBe(NOW_ISO);
+    expect(first.query.entry).toBe("monitor errors");
+  });
+
+  test("missing data is explicit per status, never silently zero", () => {
+    const store = createEvidenceStore(now);
+    expect(addEvidence(store, { tool: "t", status: "ok", raw: [1, 2] }).coverage).toMatchObject({
+      sampleCount: 2,
+      missing: [],
+    });
+    expect(addEvidence(store, { tool: "t", status: "no_data" }).coverage.missing).toEqual(["data"]);
+    expect(addEvidence(store, { tool: "t", status: "not_run" }).coverage.missing).toEqual([
+      "credential",
+    ]);
+    expect(addEvidence(store, { tool: "t", status: "no_permission" }).coverage.missing).toEqual([
+      "permission",
+    ]);
+    expect(addEvidence(store, { tool: "t", status: "timeout" }).coverage.missing).toEqual([
+      "timeout",
+    ]);
+    expect(addEvidence(store, { tool: "t", status: "error" }).coverage.missing).toEqual(["error"]);
+    expect(
+      addEvidence(store, { tool: "t", status: "ok" }, { missing: ["wiki-skill"] }).coverage.missing,
+    ).toEqual(["wiki-skill"]);
+  });
+
+  test("redactSensitive masks credential keys and token values deeply", () => {
+    const redacted = redactSensitive({
+      apiKey: "sk-abcdefgh12345678",
+      nested: { authorization: "Bearer abcdefgh12345678", keep: "ok" },
+      list: ["sk-abcdefgh12345678", "plain"],
+      access_key_id: "LTAI-secret",
+    }) as Record<string, unknown>;
+    expect(redacted.apiKey).toBe("[REDACTED]");
+    expect(redacted.access_key_id).toBe("[REDACTED]");
+    expect((redacted.nested as Record<string, unknown>).authorization).toBe("[REDACTED]");
+    expect((redacted.nested as Record<string, unknown>).keep).toBe("ok");
+    expect(redacted.list).toEqual(["[REDACTED]", "plain"]);
+  });
+
+  test("redaction bounds depth", () => {
+    let deep: unknown = "leaf";
+    for (let level = 0; level < 20; level++) deep = { next: deep };
+    expect(JSON.stringify(redactSensitive(deep))).toContain("[REDACTED]");
+  });
+
+  test("collectEvidenceStrings gathers distinct values case-insensitively", () => {
+    const store = createEvidenceStore(now);
+    addEvidence(store, {
+      tool: "monitor.errors",
+      raw: [
+        { code: "Throttling", requestId: "req-1" },
+        { ErrorCode: "Throttling", request_id: "req-2" },
+      ],
+    });
+    addEvidence(store, { tool: "log.inference-get", raw: { code: "InvalidApiKey" } });
+    expect(collectEvidenceStrings(store.all(), ["code", "errorCode"])).toEqual([
+      "Throttling",
+      "InvalidApiKey",
+    ]);
+    expect(collectEvidenceStrings(store.all(), ["requestId", "request_id"])).toEqual([
+      "req-1",
+      "req-2",
+    ]);
+  });
+});
+
+describe("doctor credential bridge", () => {
+  test("maskAccountUid keeps head and tail only", () => {
+    expect(maskAccountUid("1234567890")).toBe("12****90");
+    expect(maskAccountUid("ab")).toBe("****");
+  });
+
+  test("both domains are missing in a clean isolated home", async () => {
+    await withIsolatedHome(async () => {
+      await withCleanCredentialEnv(async () => {
+        const state = resolveCredentialState(buildSources({}));
+        expect(state).toEqual({ console: "missing", apiKey: "missing" });
+        expect(buildIdentityView(buildSources({})).profile).toBe("default");
+      });
+    });
+  });
+
+  test("an env API key resolves the model domain without network", async () => {
+    await withIsolatedHome(async () => {
+      await withCleanCredentialEnv(async () => {
+        process.env.DASHSCOPE_API_KEY = "sk-doctor-test-key";
+        const state = resolveCredentialState(buildSources({}));
+        expect(state.apiKey).toBe("resolved");
+        expect(state.console).toBe("missing");
+      });
+    });
+  });
+});
+
+describe("doctor planner", () => {
+  test("fallback menu covers the front-door labels with whitelisted tools", () => {
+    const plan = buildFallbackPlan(makeRequest("doctor"), window);
+    expect(plan.steps.map((step) => step.label)).toEqual([
+      "credentials",
+      "credentials",
+      "error-distribution",
+      "traffic-latency",
+      "quota-pressure",
+      "entitlement",
+      "evidence-availability",
+    ]);
+    for (const step of plan.steps) {
+      expect(step.kind).toBe("tool");
+      expect(isDoctorTool(step.invocation!.tool)).toBe(true);
+      expect(isDoctorLabel(step.label!)).toBe(true);
+    }
+    expect(plan.stop).toEqual(defaultStop());
+  });
+
+  test("doctor error with a code prepends the knowledge step", () => {
+    const plan = buildFallbackPlan(
+      makeRequest("doctor.error", { evidence: { code: "Throttling.RateQuota" } }),
+      window,
+    );
+    expect(plan.steps[0]).toMatchObject({
+      kind: "knowledge",
+      label: "error-route",
+      knowledgeQuery: "Throttling.RateQuota",
+    });
+  });
+
+  test("model menu gates failure samples behind --deep", () => {
+    const shallow = buildFallbackPlan(
+      makeRequest("doctor.model", { target: { model: "qwen-plus" } }),
+      window,
+    );
+    const deep = buildFallbackPlan(
+      makeRequest("doctor.model", { target: { model: "qwen-plus" }, deep: true }),
+      window,
+    );
+    expect(shallow.steps.some((step) => step.invocation?.tool === "log.inference-list")).toBe(
+      false,
+    );
+    expect(deep.steps.some((step) => step.invocation?.tool === "log.inference-list")).toBe(true);
+    expect(deep.steps.length).toBeLessThanOrEqual(MAX_TOOL_CALLS);
+  });
+
+  test("endpoint menu maps the endpoint through deploy.get", () => {
+    const plan = buildFallbackPlan(
+      makeRequest("doctor.endpoint", { target: { endpointId: "ep-1" } }),
+      window,
+    );
+    expect(plan.steps[0]!.invocation).toMatchObject({
+      tool: "deploy.get",
+      args: { deployedModel: "ep-1" },
+    });
+  });
+
+  test("no LLM uses the deterministic menu without degradation", async () => {
+    const outcome = await createPlan(makeRequest("doctor"), window);
+    expect(outcome.degradation).toBeUndefined();
+    expect(outcome.plan.steps.length).toBeGreaterThan(0);
+  });
+
+  test("a valid LLM plan is adopted with its rationale", async () => {
+    const llm = fakeLlm(async () => ({
+      rationale: "focus on credentials",
+      steps: [{ label: "credentials", tool: "auth.status", args: {} }],
+    }));
+    const outcome = await createPlan(makeRequest("doctor"), window, llm);
+    expect(outcome.degradation).toBeUndefined();
+    expect(outcome.plan.rationale).toBe("focus on credentials");
+    expect(outcome.plan.steps).toHaveLength(1);
+    expect(outcome.plan.steps[0]!.label).toBe("credentials");
+  });
+
+  test.each([
+    { steps: [{ label: "credentials", tool: "rm.rf", args: {} }] },
+    { steps: [{ label: "not-a-label", tool: "auth.status", args: {} }] },
+    { steps: [] },
+    { steps: [{ label: "credentials", tool: "auth.status", args: [] }] },
+  ])("an invalid LLM plan falls back with invalid_plan: %j", async (parsed) => {
+    const llm = fakeLlm(async () => parsed);
+    const outcome = await createPlan(makeRequest("doctor"), window, llm);
+    expect(outcome.degradation).toMatchObject({ stage: "plan", kind: "invalid_plan" });
+    expect(outcome.plan.steps.length).toBeGreaterThan(1);
+  });
+
+  test("LLM failure degrades to the menu and keeps the message", async () => {
+    const llm = fakeLlm(async () => {
+      throw new Error("llm down");
+    });
+    const outcome = await createPlan(makeRequest("doctor"), window, llm);
+    expect(outcome.degradation).toMatchObject({
+      stage: "plan",
+      kind: "llm_unavailable",
+      message: "llm down",
+    });
+  });
+});
+
+describe("doctor synthesizer", () => {
+  test("tool statuses map to explicit reason codes", () => {
+    expect(reasonCodeForToolStatus("no_data")).toBe("no_data");
+    expect(reasonCodeForToolStatus("not_run")).toBe("not_run");
+    expect(reasonCodeForToolStatus("no_permission")).toBe("no_permission");
+    expect(reasonCodeForToolStatus("timeout")).toBe("timeout");
+    expect(reasonCodeForToolStatus("error")).toBe("unverified");
+  });
+
+  test("empty result sets pass; non-empty data stays unknown without LLM", () => {
+    const store = createEvidenceStore(now);
+    const empty = addEvidence(store, { tool: "monitor.errors", raw: [] });
+    const findings = synthesizeDeterministic(
+      store.all(),
+      { [empty.id]: "error-distribution" },
+      "en-US",
+    );
+    expect(findings[0]).toMatchObject({
+      label: "error-distribution",
+      status: "pass",
+      reasonCode: null,
+    });
+
+    const store2 = createEvidenceStore(now);
+    const filled = addEvidence(store2, { tool: "monitor.errors", raw: [{ code: "Throttling" }] });
+    const findings2 = synthesizeDeterministic(
+      store2.all(),
+      { [filled.id]: "error-distribution" },
+      "en-US",
+    );
+    expect(findings2[0]).toMatchObject({ status: "unknown", reasonCode: "unverified" });
+  });
+
+  test("missing coverage yields reason codes and user-exec next steps", () => {
+    const store = createEvidenceStore(now);
+    const blocked = addEvidence(store, { tool: "monitor.errors", status: "not_run" });
+    const findings = synthesizeDeterministic(
+      store.all(),
+      { [blocked.id]: "error-distribution" },
+      "zh-CN",
+    );
+    expect(findings[0]).toMatchObject({ status: "unknown", reasonCode: "not_run" });
+    expect(findings[0]!.nextSteps[0]).toMatchObject({
+      command: "auth login",
+      risk: "write-user-exec",
+    });
+    expect(findings[0]!.conclusion["zh-CN"]).toContain("不计为零");
+  });
+
+  test("unlabeled evidence produces no findings", () => {
+    const store = createEvidenceStore(now);
+    addEvidence(store, { tool: "monitor.errors" });
+    expect(synthesizeDeterministic(store.all(), {}, "en-US")).toEqual([]);
+  });
+
+  test("valid LLM findings are adopted; unknown without reason gets unverified", async () => {
+    const store = createEvidenceStore(now);
+    const evidence = addEvidence(store, { tool: "monitor.errors", raw: [{ code: "Throttling" }] });
+    const llm = fakeLlm(async () => ({
+      findings: [
+        {
+          label: "error-distribution",
+          status: "unknown",
+          conclusion: { "en-US": "needs review", "zh-CN": "需要复核" },
+          evidenceRefs: [evidence.id],
+        },
+      ],
+    }));
+    const outcome = await synthesizeFindings({
+      evidence: store.all(),
+      citations: [],
+      labels: { [evidence.id]: "error-distribution" },
+      locale: "en-US",
+      llm,
+    });
+    expect(outcome.degraded).toBe(false);
+    expect(outcome.findings[0]!.reasonCode).toBe("unverified");
+  });
+
+  test("a definite LLM finding without evidence refs is rejected", async () => {
+    const store = createEvidenceStore(now);
+    const evidence = addEvidence(store, { tool: "monitor.errors", raw: [] });
+    const llm = fakeLlm(async () => ({
+      findings: [
+        {
+          label: "error-distribution",
+          status: "pass",
+          conclusion: { "en-US": "all good", "zh-CN": "一切正常" },
+          evidenceRefs: [],
+        },
+      ],
+    }));
+    const outcome = await synthesizeFindings({
+      evidence: store.all(),
+      citations: [],
+      labels: { [evidence.id]: "error-distribution" },
+      locale: "en-US",
+      llm,
+    });
+    expect(outcome.degraded).toBe(true);
+    expect(outcome.degradation).toMatchObject({ stage: "synthesize", kind: "invalid_findings" });
+  });
+
+  test("LLM failure falls back to facts with llm_unavailable", async () => {
+    const store = createEvidenceStore(now);
+    const evidence = addEvidence(store, { tool: "monitor.errors", raw: [] });
+    const llm = fakeLlm(async () => {
+      throw new Error("synth down");
+    });
+    const outcome = await synthesizeFindings({
+      evidence: store.all(),
+      citations: [],
+      labels: { [evidence.id]: "error-distribution" },
+      locale: "en-US",
+      llm,
+    });
+    expect(outcome.degradation).toMatchObject({ kind: "llm_unavailable", message: "synth down" });
+    expect(outcome.findings[0]!.status).toBe("pass");
+  });
+});
+
+describe("doctor grounding gate", () => {
+  const store = createEvidenceStore(now);
+  const usable = addEvidence(store, { tool: "monitor.errors", raw: [{ code: "Throttling" }] });
+  const missing = addEvidence(store, { tool: "quota.list", status: "no_data" });
+  // Usable coverage carrying a verbatim server message in the raw payload.
+  const withServerMessage = addEvidence(store, {
+    tool: "monitor.metrics",
+    raw: { error: { code: "GENERAL", message: "server boom" } },
+  });
+  const citations: Citation[] = [{ id: "cite-1", sourcePointer: "wiki:doc#L1", kind: "wiki" }];
+
+  test("a grounded pass finding is untouched", () => {
+    const finding = makeFinding({ evidenceRefs: [usable.id], citationRefs: ["cite-1"] });
+    const outcome = groundFindings([finding], store.all(), citations);
+    expect(outcome.result.ok).toBe(true);
+    expect(outcome.findings[0]).toBe(finding);
+  });
+
+  test("definite status without resolvable evidence is demoted", () => {
+    const outcome = groundFindings(
+      [makeFinding({ evidenceRefs: ["ev-99"] })],
+      store.all(),
+      citations,
+    );
+    expect(outcome.result.violations[0]!.kind).toBe("missing-evidence");
+    expect(outcome.findings[0]).toMatchObject({ status: "unknown", reasonCode: "unverified" });
+  });
+
+  test("missing coverage can never back a definite status", () => {
+    const outcome = groundFindings(
+      [makeFinding({ evidenceRefs: [missing.id] })],
+      store.all(),
+      citations,
+    );
+    expect(outcome.result.violations[0]!.kind).toBe("unknown-as-zero");
+  });
+
+  test("server messages must be quoted verbatim", () => {
+    const rewritten = groundFindings(
+      [
+        makeFinding({
+          evidenceRefs: [withServerMessage.id],
+          conclusion: { "en-US": "paraphrased", "zh-CN": "转述" },
+        }),
+      ],
+      store.all(),
+      citations,
+    );
+    expect(rewritten.result.violations[0]!.kind).toBe("server-message-rewritten");
+
+    const verbatim = groundFindings(
+      [
+        makeFinding({
+          evidenceRefs: [withServerMessage.id],
+          conclusion: { "en-US": "got server boom", "zh-CN": "收到 server boom" },
+        }),
+      ],
+      store.all(),
+      citations,
+    );
+    expect(verbatim.result.ok).toBe(true);
+  });
+
+  test("dangling citations are violations even for unknown findings", () => {
+    const outcome = groundFindings(
+      [makeFinding({ status: "unknown", reasonCode: "no_data", citationRefs: ["cite-9"] })],
+      store.all(),
+      citations,
+    );
+    expect(outcome.result.violations[0]!.kind).toBe("missing-citation");
+  });
+
+  test("unknown findings without evidence stay valid", () => {
+    const outcome = groundFindings(
+      [makeFinding({ status: "unknown", reasonCode: "no_data" })],
+      store.all(),
+      citations,
+    );
+    expect(outcome.result.ok).toBe(true);
+  });
+});
+
+describe("doctor report", () => {
+  const findings: Finding[] = [
+    makeFinding({ label: "credentials", status: "pass" }),
+    makeFinding({ label: "quota-pressure", status: "warn", reasonCode: null }),
+    makeFinding({ label: "entitlement", status: "unknown", reasonCode: "no_data" }),
+  ];
+
+  test("summary rolls up fail > warn > unknown > pass", () => {
+    expect(computeSummary([], false).overallStatus).toBe("unknown");
+    expect(computeSummary(findings, false).overallStatus).toBe("warn");
+    expect(
+      computeSummary([...findings, makeFinding({ status: "fail" })], false).overallStatus,
+    ).toBe("fail");
+    expect(computeSummary([findings[0]!, findings[2]!], false).overallStatus).toBe("unknown");
+    expect(computeSummary(findings, true).unverified).toBe(3);
+    expect(computeSummary(findings, false).unverified).toBe(0);
+  });
+
+  test("next steps aggregate deduplicated by command and action", () => {
+    const step = {
+      action: { "en-US": "Sign in", "zh-CN": "登录" },
+      command: "auth login",
+      risk: "write-user-exec" as const,
+    };
+    const aggregated = aggregateNextSteps([
+      makeFinding({ nextSteps: [step] }),
+      makeFinding({ nextSteps: [step, { action: { "en-US": "Other", "zh-CN": "其他" } }] }),
+    ]);
+    expect(aggregated).toHaveLength(2);
+  });
+
+  function makeReport(overrides: Partial<DoctorReport> = {}): DoctorReport {
+    return {
+      ...buildReport({
+        command: "doctor",
+        mode: "agent",
+        identity: { profile: "default" },
+        credentials: { console: "missing", apiKey: "missing" },
+        window,
+        declarations: {
+          account: null,
+          workspaceId: null,
+          resources: ["account-wide telemetry"],
+          window,
+        },
+        plan: buildFallbackPlan(makeRequest("doctor"), window),
+        findings,
+        evidence: [],
+        citations: [],
+        trajectory: [],
+        degradations: [],
+        synthesisDegraded: true,
+        handoff: { relatedSkills: [] },
+        generatedAt: NOW_ISO,
+      }),
+      ...overrides,
+    };
+  }
+
+  test("envelope is fixed: schemaVersion 1, empty replans, aggregated steps", () => {
+    const report = makeReport();
+    expect(report.schemaVersion).toBe(1);
+    expect(report.replans).toEqual([]);
+    expect(report.generatedAt).toBe(NOW_ISO);
+    expect(report.summary.overallStatus).toBe("warn");
+  });
+
+  test("text rendering is bilingual and marks statuses", () => {
+    const report = makeReport();
+    const english = renderReport(report, "en-US");
+    expect(english).toContain("Bailian diagnosis report");
+    expect(english).toContain("[WARN]");
+    expect(english).toContain("Quota pressure");
+    const chinese = renderReport(report, "zh-CN");
+    expect(chinese).toContain("百炼诊断报告");
+    expect(chinese).toContain("配额压力");
+    expect(renderReport(makeReport({ findings: [] }), "zh-CN")).toContain("本次未产生结论");
+  });
+
+  test("export package carries only codes, request ids and the summary", () => {
+    const store = createEvidenceStore(now);
+    addEvidence(store, {
+      tool: "monitor.errors",
+      raw: [{ code: "Throttling", requestId: "req-1", apiKey: "sk-abcdefgh12345678" }],
+    });
+    const report = makeReport({ evidence: store.all() });
+    const exported = buildExportPackage(report, "/tmp/pkg.json");
+    expect(exported.contents.errorCodes).toEqual(["Throttling"]);
+    expect(exported.contents.requestIds).toEqual(["req-1"]);
+    expect(exported.contents.checkSummary).toEqual(report.summary);
+    expect(exported.excludes).toEqual(["request-body", "response-body", "auth-headers"]);
+    expect(exported.previewable).toBe(true);
+    expect(JSON.stringify(exported.contents)).not.toContain("sk-abcdefgh12345678");
+  });
+});
+
+describe("doctor handoff and vocabulary", () => {
+  test("related skills are command-specific", () => {
+    expect(buildHandoff("doctor.error", [], { locale: "en-US" }).relatedSkills).toContain(
+      "bailian-docs-llm-wiki",
+    );
+    expect(buildHandoff("doctor.model", [], { locale: "en-US" }).relatedSkills).toContain(
+      "bailian-model-recommend",
+    );
+  });
+
+  test("deprecation findings trigger the advisor hint in both locales", () => {
+    const deprecation = [makeFinding({ label: "deprecation", status: "warn" })];
+    const options = {
+      locale: "en-US" as const,
+      advisorCommand: "advisor recommend",
+      exportCommand: "doctor export",
+      ticketUrl: "https://ticket.example",
+    };
+    expect(buildHandoff("doctor.model", deprecation, options).modelAdvisorHint).toContain(
+      "advisor recommend",
+    );
+    expect(
+      buildHandoff("doctor.model", deprecation, { ...options, locale: "zh-CN" }).modelAdvisorHint,
+    ).toContain("advisor recommend");
+    expect(buildHandoff("doctor.model", [], options).modelAdvisorHint).toBeUndefined();
+    expect(buildHandoff("doctor", [], options).exportCommand).toBe("doctor export");
+    expect(buildHandoff("doctor", [], options).ticketUrl).toBe("https://ticket.example");
+  });
+
+  test("label vocabulary and tool manifest are closed sets", () => {
+    expect(isDoctorLabel("error-route")).toBe(true);
+    expect(isDoctorLabel("made-up")).toBe(false);
+    expect(labelName("deprecation", "zh-CN")).toBe(DOCTOR_LABELS.deprecation["zh-CN"]);
+    expect(DOCTOR_TOOL_MANIFEST).toHaveLength(23);
+    for (const entry of DOCTOR_TOOL_MANIFEST) expect(entry.readOnly).toBe(true);
+    expect(findToolManifestEntry("monitor.errors")?.commandPath).toEqual(["monitor", "errors"]);
+    expect(isDoctorTool("deploy.delete")).toBe(false);
+  });
+});

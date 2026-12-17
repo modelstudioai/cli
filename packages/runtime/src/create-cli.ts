@@ -423,6 +423,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             provisionModelKey:
               opts.modelKeyProvisioning === true && commands[res.path.join(" ")] === res.command,
             flags: ownFlags,
+            positionals: res.positionals,
             confirmed: parsedFlags.yes === true,
             localize,
             settings,

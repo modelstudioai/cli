@@ -74,6 +74,8 @@ export interface RunContext {
   readonly command: AnyCommand;
   /** 只含本命令声明的 flag(分流后);全局 flag 在 sources/settings。 */
   flags: ParsedFlags<FlagsDef>;
+  /** Opt-in positional values keyed by PositionalDef.name (empty when none). */
+  positionals?: Record<string, string>;
   /** Whether the runtime-owned --yes flag was explicitly supplied. */
   readonly confirmed: boolean;
   /** Locale selector for runtime-owned command metadata and messages. */

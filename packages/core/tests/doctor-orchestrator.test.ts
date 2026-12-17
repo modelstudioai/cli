@@ -1,0 +1,315 @@
+/**
+ * Orchestrator contracts: dry-run zero network, credential gating, server
+ * message passthrough, abort handling, trajectory shape, and the offline
+ * error fast path (matched / unknown / wiki-missing).
+ */
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { evidenceQuery } from "../src/doctor/evidence.ts";
+import {
+  runDiagnostic,
+  runOfflineErrorRoute,
+  type DiagnosticDeps,
+  type OfflineErrorDeps,
+} from "../src/doctor/orchestrator.ts";
+import { DOCTOR_TOOL_MANIFEST } from "../src/doctor/tool-manifest.ts";
+import { WIKI_ERROR_DOC_RELATIVE } from "../src/doctor/knowledge.ts";
+import { resolveDiagnosticWindow } from "../src/doctor/window.ts";
+import type {
+  DoctorRequest,
+  ToolCallRequest,
+  ToolCallResult,
+  ToolHost,
+} from "../src/doctor/types.ts";
+import type { LLMClient } from "../src/advisor/engine/types.ts";
+
+const NOW_MS = 1_760_000_000_000;
+const NOW_ISO = new Date(NOW_MS).toISOString();
+const now = (): string => NOW_ISO;
+const window = resolveDiagnosticWindow({}, NOW_MS);
+const sampleMarkdown = readFileSync(
+  fileURLToPath(new URL("./fixtures/doctor-error-code-sample.md", import.meta.url)),
+  "utf-8",
+);
+
+const tempRoots: string[] = [];
+
+function installSampleWiki(): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-orch-")));
+  tempRoots.push(root);
+  const docPath = join(root, WIKI_ERROR_DOC_RELATIVE);
+  mkdirSync(dirname(docPath), { recursive: true });
+  writeFileSync(docPath, sampleMarkdown);
+  return root;
+}
+
+function emptySkillsRoot(): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-empty-")));
+  tempRoots.push(root);
+  return root;
+}
+
+afterEach(() => {
+  for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function makeRequest(
+  command: DoctorRequest["command"],
+  extra: Partial<DoctorRequest> = {},
+): DoctorRequest {
+  return { command, evidence: {}, target: {}, deep: false, dryRun: false, ...extra };
+}
+
+/** Fake host: records calls, serves preset results, defaults to empty ok. */
+function fakeToolHost(
+  presets: Record<string, Partial<ToolCallResult>> = {},
+  calls: ToolCallRequest[] = [],
+): ToolHost {
+  return {
+    list: () => DOCTOR_TOOL_MANIFEST,
+    validate: async () => ({ ok: true, resolvedArgs: {} }),
+    async call(request) {
+      calls.push(request);
+      const query = evidenceQuery(request.tool, request.args, request.window);
+      const preset = presets[request.tool];
+      if (preset) return { tool: request.tool, status: "ok", query, ...preset };
+      return { tool: request.tool, status: "ok", raw: [], query };
+    },
+  };
+}
+
+function makeDeps(overrides: Partial<DiagnosticDeps> = {}): DiagnosticDeps {
+  return {
+    toolHost: fakeToolHost(),
+    identity: { profile: "default" },
+    credentials: { console: "resolved", apiKey: "resolved" },
+    window,
+    declarations: {
+      account: null,
+      workspaceId: null,
+      resources: ["account-wide telemetry"],
+      window,
+    },
+    locale: "en-US",
+    now,
+    ...overrides,
+  };
+}
+
+function offlineDeps(overrides: Partial<OfflineErrorDeps> = {}): OfflineErrorDeps {
+  return {
+    identity: { profile: "default" },
+    credentials: { console: "missing", apiKey: "missing" },
+    window,
+    declarations: { account: null, workspaceId: null, resources: [], window },
+    locale: "en-US",
+    now,
+    ...overrides,
+  };
+}
+
+function unusedLlm(): LLMClient {
+  const chatJson = vi.fn(async () => {
+    throw new Error("LLM must not be called");
+  });
+  return {
+    chat: async () => {
+      throw new Error("LLM must not be called");
+    },
+    chatJson,
+    chatWithTools: async () => {
+      throw new Error("LLM must not be called");
+    },
+  };
+}
+
+describe("runDiagnostic", () => {
+  test("dry-run skips LLM and tool execution entirely", async () => {
+    const calls: ToolCallRequest[] = [];
+    const llm = unusedLlm();
+    const report = await runDiagnostic(
+      makeRequest("doctor.model", { target: { model: "qwen-plus" }, dryRun: true }),
+      makeDeps({ toolHost: fakeToolHost({}, calls), llm }),
+    );
+    // unusedLlm 的 chatJson 被调即抛错，这里只需确认工具层也未被触碰。
+    expect(calls).toEqual([]);
+    expect(report.evidence).toEqual([]);
+    expect(report.degradations).toEqual([]);
+    expect(report.trajectory.map((event) => event.kind)).toEqual([
+      "plan",
+      "synthesize",
+      "grounding",
+    ]);
+    expect(report.mode).toBe("agent");
+    expect(report.replans).toEqual([]);
+  });
+
+  test("missing credentials demote console/apiKey tools to not_run", async () => {
+    const calls: ToolCallRequest[] = [];
+    const report = await runDiagnostic(
+      makeRequest("doctor"),
+      makeDeps({
+        toolHost: fakeToolHost({}, calls),
+        credentials: { console: "missing", apiKey: "missing" },
+      }),
+    );
+    expect(calls.map((call) => call.tool)).toEqual(["auth.status", "config.show"]);
+    const blocked = report.evidence.find((item) => item.tool === "monitor.errors");
+    expect(blocked?.coverage.missing).toEqual(["credential"]);
+    const distribution = report.findings.find((finding) => finding.label === "error-distribution");
+    expect(distribution).toMatchObject({ status: "unknown", reasonCode: "not_run" });
+    const credentials = report.findings.find((finding) => finding.label === "credentials");
+    expect(credentials?.status).toBe("pass");
+  });
+
+  test("server error messages are stored verbatim and never concluded", async () => {
+    const report = await runDiagnostic(
+      makeRequest("doctor.error", { target: { model: "qwen-plus" } }),
+      makeDeps({
+        toolHost: fakeToolHost({
+          "monitor.errors": {
+            status: "error",
+            error: { code: "GENERAL", message: "server boom" },
+          },
+        }),
+      }),
+    );
+    const evidence = report.evidence.find((item) => item.tool === "monitor.errors");
+    expect(evidence?.raw).toMatchObject({ error: { message: "server boom" } });
+    const finding = report.findings.find((item) => item.label === "error-distribution");
+    expect(finding).toMatchObject({ status: "unknown", reasonCode: "unverified" });
+  });
+
+  test("a throwing tool host becomes error evidence, not a failed run", async () => {
+    const host: ToolHost = {
+      list: () => DOCTOR_TOOL_MANIFEST,
+      validate: async () => ({ ok: true, resolvedArgs: {} }),
+      call: async (request) => {
+        if (request.tool === "monitor.errors") throw new Error("host exploded");
+        return {
+          tool: request.tool,
+          status: "ok",
+          raw: [],
+          query: evidenceQuery(request.tool, request.args),
+        };
+      },
+    };
+    const report = await runDiagnostic(makeRequest("doctor"), makeDeps({ toolHost: host }));
+    const evidence = report.evidence.find((item) => item.tool === "monitor.errors");
+    expect(evidence?.raw).toMatchObject({ error: { message: "host exploded" } });
+  });
+
+  test("knowledge step routes against the installed wiki and cites it", async () => {
+    const report = await runDiagnostic(
+      makeRequest("doctor.error", { evidence: { code: "Throttling.RateQuota" } }),
+      makeDeps({ skillsDir: installSampleWiki() }),
+    );
+    expect(report.citations.length).toBeGreaterThan(0);
+    expect(report.citations[0]!.sourcePointer).toMatch(/^wiki:.*#L\d+$/);
+    const routed = report.findings.find((finding) => finding.label === "error-route");
+    expect(routed?.status).toBe("pass");
+    expect(report.trajectory.some((event) => event.kind === "knowledge")).toBe(true);
+  });
+
+  test("an aborted signal stops execution and records the degradation", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const calls: ToolCallRequest[] = [];
+    const report = await runDiagnostic(
+      makeRequest("doctor"),
+      makeDeps({ toolHost: fakeToolHost({}, calls), signal: controller.signal }),
+    );
+    expect(calls).toEqual([]);
+    expect(report.degradations[0]).toMatchObject({ stage: "execute", kind: "aborted" });
+  });
+
+  test("trajectory alternates tool_call/tool_result and ends with synthesize+grounding", async () => {
+    const report = await runDiagnostic(
+      makeRequest("doctor.endpoint", { target: { endpointId: "ep-1" } }),
+      makeDeps(),
+    );
+    const kinds = report.trajectory.map((event) => event.kind);
+    expect(kinds[0]).toBe("plan");
+    expect(kinds.at(-2)).toBe("synthesize");
+    expect(kinds.at(-1)).toBe("grounding");
+    expect(kinds.filter((kind) => kind === "tool_call")).toHaveLength(4);
+    expect(kinds.filter((kind) => kind === "tool_result")).toHaveLength(4);
+    expect(report.generatedAt).toBe(NOW_ISO);
+  });
+});
+
+describe("runOfflineErrorRoute", () => {
+  test("matched code passes with verbatim server message and citations", () => {
+    const report = runOfflineErrorRoute(
+      makeRequest("doctor.error", {
+        evidence: { code: "InvalidApiKey", message: "Invalid API-key provided." },
+      }),
+      offlineDeps({ skillsDir: installSampleWiki() }),
+    );
+    expect(report.mode).toBe("offline");
+    expect(report.command).toBe("doctor.error");
+    const finding = report.findings[0]!;
+    expect(finding).toMatchObject({ label: "error-route", status: "pass", reasonCode: null });
+    expect(finding.conclusion["en-US"]).toContain("Invalid API-key provided.");
+    expect(finding.conclusion["zh-CN"]).toContain("Invalid API-key provided.");
+    expect(report.citations.length).toBeGreaterThan(0);
+    expect(report.evidence[0]!.raw).toMatchObject({ mode: "full" });
+    expect(report.summary.unverified).toBe(0);
+    expect(report.plan.steps).toHaveLength(1);
+    expect(report.trajectory.map((event) => event.kind)).toEqual([
+      "plan",
+      "knowledge",
+      "synthesize",
+      "grounding",
+    ]);
+  });
+
+  test("http-only routing hits the whole bucket", () => {
+    const report = runOfflineErrorRoute(
+      makeRequest("doctor.error", { evidence: { http: 429 } }),
+      offlineDeps({ skillsDir: installSampleWiki() }),
+    );
+    expect(report.findings[0]!.status).toBe("pass");
+    expect(report.evidence[0]!.raw).toMatchObject({ mode: "http" });
+    expect((report.evidence[0]!.raw as { entries: unknown[] }).entries).toHaveLength(4);
+  });
+
+  test("unknown code stays unknown with a user-exec install step", () => {
+    const report = runOfflineErrorRoute(
+      makeRequest("doctor.error", { evidence: { code: "NoSuchCode" } }),
+      offlineDeps({ skillsDir: installSampleWiki() }),
+    );
+    const finding = report.findings[0]!;
+    expect(finding).toMatchObject({ status: "unknown", reasonCode: "no_data" });
+    expect(finding.nextSteps[0]!.risk).toBe("write-user-exec");
+    expect(report.degradations).toEqual([]);
+    expect(report.summary.unverified).toBe(1);
+  });
+
+  test("missing wiki degrades to the built-in HTTP fallback", () => {
+    const report = runOfflineErrorRoute(
+      makeRequest("doctor.error", { evidence: { code: "NoSuchCode", http: 429 } }),
+      offlineDeps({ skillsDir: emptySkillsRoot(), locale: "zh-CN" }),
+    );
+    expect(report.degradations[0]).toMatchObject({ stage: "knowledge", kind: "wiki_unavailable" });
+    const finding = report.findings[0]!;
+    expect(finding).toMatchObject({ status: "unknown", reasonCode: "no_data" });
+    expect(finding.conclusion["zh-CN"]).toContain("限流");
+    expect(finding.nextSteps.some((step) => step.risk === "read")).toBe(true);
+    expect(report.evidence[0]!.coverage.missing).toEqual(["wiki-skill"]);
+  });
+
+  test("unknown http without fallback still routes to a human next step", () => {
+    const report = runOfflineErrorRoute(
+      makeRequest("doctor.error", { evidence: { http: 418 } }),
+      offlineDeps({ skillsDir: emptySkillsRoot() }),
+    );
+    const finding = report.findings[0]!;
+    expect(finding.status).toBe("unknown");
+    expect(finding.nextSteps).toHaveLength(1);
+    expect(finding.nextSteps[0]!.risk).toBe("write-user-exec");
+  });
+});

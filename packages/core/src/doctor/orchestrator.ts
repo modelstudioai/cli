@@ -1,0 +1,383 @@
+/**
+ * Diagnostic orchestrator: plan → execute → synthesize → ground → report.
+ *
+ * M2 runs a single pass (no replanning): the plan comes from the LLM when
+ * available and always falls back to the deterministic tool menu. Steps run
+ * serially under a tool-call budget and an optional abort signal; missing
+ * credentials demote a step to `not_run` instead of failing the run.
+ */
+import type { Degradation, LLMClient } from "../advisor/engine/types.ts";
+import { createEvidenceStore, evidenceQuery } from "./evidence.ts";
+import { groundFindings } from "./grounding.ts";
+import { buildHandoff, type HandoffOptions } from "./handoff.ts";
+import {
+  ERROR_HTTP_FALLBACK,
+  loadWikiErrorDoc,
+  parseErrorRouteDoc,
+  readWikiAnchor,
+  routeError,
+  WIKI_ERROR_DOC_RELATIVE,
+} from "./knowledge.ts";
+import { isDoctorLabel, type DoctorLabel } from "./label-vocab.ts";
+import { createPlan, defaultStop } from "./planner.ts";
+import { buildReport } from "./report.ts";
+import { synthesizeFindings } from "./synthesizer.ts";
+import { findToolManifestEntry } from "./tool-manifest.ts";
+import type {
+  Citation,
+  CredentialState,
+  DeclarationSet,
+  DoctorReport,
+  DoctorRequest,
+  DoctorTrajectoryEvent,
+  Evidence,
+  Finding,
+  IdentityView,
+  Plan,
+  ResolvedWindow,
+  ToolCallResult,
+  ToolHost,
+} from "./types.ts";
+
+export interface DiagnosticDeps {
+  toolHost: ToolHost;
+  identity: IdentityView;
+  credentials: CredentialState;
+  window: ResolvedWindow;
+  declarations: DeclarationSet;
+  locale: "en-US" | "zh-CN";
+  llm?: LLMClient;
+  signal?: AbortSignal;
+  now?: () => string;
+  skillsDir?: string;
+  handoff?: Omit<HandoffOptions, "locale">;
+}
+
+const MAX_CITATIONS = 12;
+
+interface KnowledgeOutcome {
+  evidence: Evidence;
+  citations: Citation[];
+  hits: number;
+  degradation?: Degradation;
+}
+
+/** Route an error code against the installed wiki; never touches the network. */
+function runKnowledgeStep(
+  query: string,
+  http: number | undefined,
+  store: ReturnType<typeof createEvidenceStore>,
+  skillsDir?: string,
+): KnowledgeOutcome {
+  const load = loadWikiErrorDoc(skillsDir);
+  const evidenceQueryRecord = evidenceQuery("knowledge error-route", {
+    code: query,
+    ...(http !== undefined ? { http } : {}),
+  });
+  if (load.status !== "ok") {
+    const evidence = store.add(
+      {
+        tool: "knowledge.error-route",
+        status: "no_data",
+        raw: { reason: load.status, path: load.path },
+        query: evidenceQueryRecord,
+      },
+      { missing: ["wiki-skill"] },
+    );
+    return {
+      evidence,
+      citations: [],
+      hits: 0,
+      degradation: {
+        stage: "knowledge",
+        fallback: "http-fallback",
+        kind: "wiki_unavailable",
+        message: `wiki error doc ${load.status}: ${load.path}`,
+      },
+    };
+  }
+  const entries = parseErrorRouteDoc(load.markdown);
+  const route = routeError(entries, { code: query, http }, load.markdown);
+  const citations: Citation[] = route.entries.slice(0, MAX_CITATIONS).map((entry, index) => ({
+    id: `cite-${index + 1}`,
+    sourcePointer: `wiki:${WIKI_ERROR_DOC_RELATIVE}#L${entry.line}`,
+    kind: "wiki",
+  }));
+  const evidence = store.add({
+    tool: "knowledge.error-route",
+    status: route.mode === "unknown" ? "no_data" : "ok",
+    raw: {
+      mode: route.mode,
+      entries: route.entries,
+      authoritativeExcerpt: route.authoritativeExcerpt ?? null,
+      anchor: readWikiAnchor(skillsDir),
+    },
+    query: evidenceQueryRecord,
+  });
+  return { evidence, citations, hits: route.entries.length };
+}
+
+/** Credential gate: a missing domain demotes the call to not_run, never throws. */
+function credentialBlocked(credential: string, credentials: CredentialState): boolean {
+  if (credential === "console") return credentials.console === "missing";
+  if (credential === "apiKey") return credentials.apiKey === "missing";
+  return false;
+}
+
+export async function runDiagnostic(
+  request: DoctorRequest,
+  deps: DiagnosticDeps,
+): Promise<DoctorReport> {
+  const trajectory: DoctorTrajectoryEvent[] = [];
+  const degradations: Degradation[] = [];
+  const store = createEvidenceStore(deps.now);
+  const labels: Record<string, DoctorLabel> = {};
+  const citations: Citation[] = [];
+
+  // Dry-run promises zero network: no LLM planning/synthesis, no tool calls.
+  const llm = request.dryRun ? undefined : deps.llm;
+  const planOutcome = await createPlan(request, deps.window, llm, deps.signal);
+  const plan: Plan = planOutcome.plan;
+  if (planOutcome.degradation) degradations.push(planOutcome.degradation);
+  trajectory.push({ kind: "plan", step: 0, plan });
+
+  if (!request.dryRun) {
+    let toolCalls = 0;
+    for (const [index, step] of plan.steps.entries()) {
+      if (deps.signal?.aborted) {
+        degradations.push({
+          stage: "execute",
+          fallback: "partial-evidence",
+          kind: "aborted",
+          message: "diagnostic aborted; reporting collected evidence only",
+        });
+        break;
+      }
+      if (step.kind === "knowledge" && step.knowledgeQuery) {
+        const outcome = runKnowledgeStep(
+          step.knowledgeQuery,
+          request.evidence.http,
+          store,
+          deps.skillsDir,
+        );
+        citations.push(...outcome.citations);
+        if (outcome.degradation) degradations.push(outcome.degradation);
+        labels[outcome.evidence.id] = "error-route";
+        trajectory.push({
+          kind: "knowledge",
+          step: index + 1,
+          query: step.knowledgeQuery,
+          hits: outcome.hits,
+        });
+        continue;
+      }
+      if (step.kind !== "tool" || !step.invocation) continue;
+      if (toolCalls >= plan.stop.maxToolCalls) {
+        plan.stop.budgetExhausted = true;
+        break;
+      }
+      const invocation = step.invocation;
+      const entry = findToolManifestEntry(invocation.tool);
+      if (!entry) continue;
+      trajectory.push({
+        kind: "tool_call",
+        step: index + 1,
+        tool: invocation.tool,
+        params: invocation.args,
+      });
+      const query = evidenceQuery(entry.commandPath.join(" "), invocation.args, deps.window);
+      let result: ToolCallResult;
+      if (credentialBlocked(entry.credential, deps.credentials)) {
+        result = { tool: invocation.tool, status: "not_run", query };
+      } else {
+        try {
+          result = await deps.toolHost.call({
+            tool: invocation.tool,
+            args: invocation.args,
+            window: deps.window,
+          });
+        } catch (error) {
+          result = {
+            tool: invocation.tool,
+            status: "error",
+            error: {
+              code: "GENERAL",
+              message: error instanceof Error ? error.message : String(error),
+            },
+            query,
+          };
+        }
+      }
+      const evidence = store.add({
+        ...result,
+        raw: result.raw ?? (result.error ? { error: result.error } : null),
+      });
+      if (step.label && isDoctorLabel(step.label)) labels[evidence.id] = step.label;
+      trajectory.push({
+        kind: "tool_result",
+        step: index + 1,
+        tool: invocation.tool,
+        status: result.status,
+        evidenceId: evidence.id,
+      });
+      toolCalls += 1;
+    }
+  }
+
+  const synthesis = await synthesizeFindings({
+    evidence: store.all(),
+    citations,
+    labels,
+    locale: deps.locale,
+    question: request.question,
+    llm,
+    signal: deps.signal,
+  });
+  if (synthesis.degradation) degradations.push(synthesis.degradation);
+  trajectory.push({
+    kind: "synthesize",
+    step: plan.steps.length + 1,
+    findings: synthesis.findings.length,
+    degraded: synthesis.degraded,
+  });
+
+  const grounding = groundFindings(synthesis.findings, store.all(), citations);
+  trajectory.push({
+    kind: "grounding",
+    step: plan.steps.length + 2,
+    violations: grounding.result.violations,
+  });
+
+  return buildReport({
+    command: request.command,
+    mode: "agent",
+    question: request.question,
+    identity: deps.identity,
+    credentials: deps.credentials,
+    window: deps.window,
+    declarations: deps.declarations,
+    plan,
+    findings: grounding.findings,
+    evidence: store.all(),
+    citations,
+    trajectory,
+    degradations,
+    synthesisDegraded: synthesis.degraded,
+    handoff: buildHandoff(request.command, grounding.findings, {
+      locale: deps.locale,
+      ...deps.handoff,
+    }),
+    generatedAt: deps.now?.(),
+  });
+}
+
+export interface OfflineErrorDeps {
+  identity: IdentityView;
+  credentials: CredentialState;
+  window: ResolvedWindow;
+  declarations: DeclarationSet;
+  locale: "en-US" | "zh-CN";
+  now?: () => string;
+  skillsDir?: string;
+  handoff?: Omit<HandoffOptions, "locale">;
+}
+
+/**
+ * Offline fast path for `doctor error <code>`: structural wiki routing with
+ * zero credentials and zero network. Unmatched codes stay unknown with the
+ * built-in HTTP fallback as a human next step — never an invented explanation.
+ */
+export function runOfflineErrorRoute(request: DoctorRequest, deps: OfflineErrorDeps): DoctorReport {
+  const store = createEvidenceStore(deps.now);
+  const code = request.evidence.code;
+  const http = request.evidence.http;
+  const query = code ?? (http !== undefined ? String(http) : "");
+  const outcome = runKnowledgeStep(query, http, store, deps.skillsDir);
+  const evidence = outcome.evidence;
+  const routeRaw = evidence.raw as { mode?: string; entries?: unknown[] } | null;
+  const mode = routeRaw?.mode ?? "unknown";
+  const matched = mode !== "unknown";
+  const degradations: Degradation[] = outcome.degradation ? [outcome.degradation] : [];
+
+  const fallback = http !== undefined ? ERROR_HTTP_FALLBACK[http] : undefined;
+  const conclusion = matched
+    ? {
+        "en-US":
+          `Matched ${outcome.hits} authoritative error-code entr${outcome.hits === 1 ? "y" : "ies"} via ${mode} routing; verbatim documentation is in evidence ${evidence.id}.` +
+          (request.evidence.message ? ` Server message: ${request.evidence.message}` : ""),
+        "zh-CN":
+          `通过 ${mode} 路由命中 ${outcome.hits} 条权威错误码条目，原文见证据 ${evidence.id}。` +
+          (request.evidence.message ? ` 服务端消息：${request.evidence.message}` : ""),
+      }
+    : {
+        "en-US":
+          "No authoritative error-code entry matched; not interpreted." +
+          (fallback ? ` Common cause for HTTP ${http}: ${fallback["en-US"]}` : ""),
+        "zh-CN":
+          "未命中权威错误码条目，不做解释。" +
+          (fallback ? ` HTTP ${http} 的常见原因：${fallback["zh-CN"]}` : ""),
+      };
+
+  const finding: Finding = {
+    label: "error-route",
+    status: matched ? "pass" : "unknown",
+    reasonCode: matched ? null : "no_data",
+    conclusion,
+    evidenceRefs: [evidence.id],
+    citationRefs: outcome.citations.map((citation) => citation.id),
+    nextSteps: matched
+      ? []
+      : [
+          {
+            action: {
+              "en-US":
+                "Install or update the bailian-docs-llm-wiki skill to enable offline error-code routing.",
+              "zh-CN": "安装或更新 bailian-docs-llm-wiki 技能以启用离线错误码路由。",
+            },
+            risk: "write-user-exec",
+          },
+          ...(fallback ? [{ action: fallback, risk: "read" as const }] : []),
+        ],
+  };
+
+  const plan: Plan = {
+    steps: [
+      {
+        id: "step-knowledge",
+        kind: "knowledge",
+        label: "error-route",
+        knowledgeQuery: query,
+      },
+    ],
+    stop: defaultStop(),
+    rationale: "offline error-code routing (no credential, no network)",
+  };
+  const trajectory: DoctorTrajectoryEvent[] = [
+    { kind: "plan", step: 0, plan },
+    { kind: "knowledge", step: 1, query, hits: outcome.hits },
+    { kind: "synthesize", step: 2, findings: 1, degraded: !matched },
+  ];
+  const grounding = groundFindings([finding], store.all(), outcome.citations);
+  trajectory.push({ kind: "grounding", step: 3, violations: grounding.result.violations });
+
+  return buildReport({
+    command: "doctor.error",
+    mode: "offline",
+    identity: deps.identity,
+    credentials: deps.credentials,
+    window: deps.window,
+    declarations: deps.declarations,
+    plan,
+    findings: grounding.findings,
+    evidence: store.all(),
+    citations: outcome.citations,
+    trajectory,
+    degradations,
+    synthesisDegraded: !matched,
+    handoff: buildHandoff("doctor.error", grounding.findings, {
+      locale: deps.locale,
+      ...deps.handoff,
+    }),
+    generatedAt: deps.now?.(),
+  });
+}
