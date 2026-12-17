@@ -11,9 +11,7 @@ import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconcili
 import { publishCdn, checkPointers, previousPointers } from "./stable-pointers.mjs";
 import { claimRelease } from "./ownership.mjs";
 import { deliverGithubAsset, verifyStableRelease } from "./github-delivery.mjs";
-import { deliverNpmArchive } from "./npm-delivery.mjs";
-import { ALL_PACKAGES } from "../lib/packages.mjs";
-import { promoteNpm } from "./promotion.mjs";
+import { publishNpm } from "./promotion.mjs";
 import { deliverLegacyOss } from "./legacy-oss.mjs";
 import {
   repositoryLedger,
@@ -26,7 +24,7 @@ import {
   requireNpmGrants,
   recordNpmSuccess,
 } from "./repository-ledger.mjs";
-import { validateSelection, requireDistTagOidc } from "./dispatch-policy.mjs";
+import { validateSelection } from "./dispatch-policy.mjs";
 import { matrixAssetNames } from "../lib/binary-build.mjs";
 
 const repo = "modelstudioai/cli";
@@ -45,7 +43,6 @@ assert.ok(
     "oss-once",
     "oss-confirm",
     "oss-reconcile",
-    "npm",
     "npm-plan",
     "npm-write",
     "npm-confirm",
@@ -91,7 +88,6 @@ if (automatic) {
       "oss-reserve",
       "oss-once",
       "oss-confirm",
-      "npm",
       "github-public",
       "npm-plan",
       "npm-write",
@@ -100,10 +96,9 @@ if (automatic) {
       "complete",
     ],
     "reconcile-oss": ["oss-reconcile"],
-    npm: ["claim", "npm"],
+    npm: ["claim", "npm-plan", "npm-write"],
     "finish-npm": [
       "claim",
-      "npm",
       "github-public",
       "npm-plan",
       "npm-write",
@@ -160,24 +155,15 @@ try {
   assert.equal(plan.distTag, "latest");
   assert.equal(plan.prerelease, false);
   assert.equal(plan.version, receipt.version);
-  // These routes require successful all-package staging in the same workflow run.
-  // A standalone promote repair verifies the archives before moving tags.
-  const stagedInRun = automatic || target === "resume-before-oss" || target === "finish-npm";
   const destination =
     phase === "claim"
       ? ["resume-before-oss", "finish-npm", "confirm-cdn"].includes(target)
         ? "all"
         : target
       : phase;
-  if (["claim", "github", "npm"].includes(phase))
+  if (["claim", "github"].includes(phase))
     validateSelection(destination, phase === "claim" ? process.env.ITEM : selector, plan.version);
   else assert.equal(selector, "all");
-  if (
-    phase === "npm-write" ||
-    (phase === "claim" && target !== "confirm-cdn" && ["all", "promote"].includes(destination))
-  ) {
-    requireDistTagOidc(execFileSync("npm", ["--version"], { encoding: "utf8" }));
-  }
   const digest = receipt.digest.slice(7);
   const id = {
     generation: run.run_number,
@@ -328,14 +314,14 @@ try {
       if (phase === "npm-confirm") {
         change((current) => recordNpmSuccess(current, execution, process.env.NPM_WRITE_EXECUTION));
       } else {
-        await promoteNpm(grantsFor(ledger, id, phase, execution), id, plan, dir, {
+        await publishNpm(grantsFor(ledger, id, phase, execution), id, plan, dir, {
           planOnly: phase === "npm-plan",
-          stagedInRun,
+          recovery,
+          selector: target === "npm" ? process.env.ITEM : "all",
+          verifyOnly: target === "promote",
         });
       }
     } else {
-      if (phase === "npm")
-        assert.ok(requireOwner(ledger.read(), id).oss?.complete, "OSS outcome unresolved");
       if (phase === "github") {
         assert.equal(state.oss, null, "GitHub assets already sealed");
         // A tag creation race is resolved by observing the authoritative ref.
@@ -407,17 +393,11 @@ try {
           isDraft: true,
         });
       }
-      const names =
-        phase === "npm"
-          ? ALL_PACKAGES.map((p) => p.name)
-          : [...matrixAssetNames(plan.version), "SHA256SUMS"];
+      const names = [...matrixAssetNames(plan.version), "SHA256SUMS"];
       const selected = selector === "all" ? names : [selector];
       assert.ok(selected.every((x) => names.includes(x)));
       for (const item of selected) {
-        const status =
-          phase === "npm"
-            ? await deliverNpmArchive(dir, plan, item, { recovery })
-            : await deliverGithubAsset(dir, plan, item, repo);
+        const status = await deliverGithubAsset(dir, plan, item, repo);
         console.log(JSON.stringify({ phase, item, status, digest, source, artifactId }));
       }
     }

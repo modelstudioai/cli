@@ -25,9 +25,9 @@ flowchart TD
     D -->|是| E[合并并校验实际合并 SHA 与已审源码树]
     E --> F[一次构建并保存原始产物]
     F --> G[GitHub Release 草稿与 OSS 版本文件]
-    G --> H[七个 npm 包用临时标签全部发布成功]
-    H --> I[公开 GitHub Release]
-    I --> J[逐包切换 latest，命令成功后继续]
+    G --> H[验证资产并公开 GitHub Release]
+    H --> I[按依赖顺序逐包直接发布到 latest]
+    I -->|七包全部成功| J[记录本次发布结果]
     J --> K[更新并核实两个稳定 CDN 指针]
     M -->|channel · 指定分支和标签| L[临时 beta 版本与二进制]
     L --> N[GitHub 预发布草稿与 OSS 镜像]
@@ -35,9 +35,9 @@ flowchart TD
     O --> Q[更新 sync-release.json]
 ```
 
-Stable 的 `npm publish` 和 `npm dist-tag add` 以命令退出状态为准。成功就继续，失败或超时就停止，不自动重试，也不回查 npm 改判结果。七个包都处理成功后才切换 CDN。写标签前仍检查当前版本，防止降级。独立补发前比对原始包的 SHA-512，跳过一致版本，冲突立即停止。
+Stable 使用已审批产物执行 `npm publish --tag latest`。先发 core、runtime、commands，再发 bailian-cli、knowledge-studio-cli 和两个 dsh 插件。每包成功即更新自己的 `latest`，不再创建临时 npm 标签或单独切换标签。发包前检查版本，防止降级。以命令退出状态为准，不在写入后回查或自动重试。
 
-七包成功后才逐个切换 `latest`。标签检查独立于版本索引，仍需防止回退并确认切换成功。七个 npm 包没有跨包原子切换，任一步失败都需检查实际进度。详见[交付与恢复](../../tools/release/migration/OPERATIONS.md)。
+中途失败会保留已发布的包，后续包和默认 CDN 指针暂停。先核对原运行，再用 `PR号:finish-npm` 补缺。独立恢复只跳过 SHA-512 与原包相符且 `latest` 已就位的版本。内容冲突、标签不符或状态不明时先停下核实。详见[交付与恢复](../../tools/release/migration/OPERATIONS.md)。
 
 ### OSS 通道：FC 预签名上传（仓库不持有任何 OSS 凭据）
 
@@ -157,7 +157,7 @@ node tools/release/publish-channel.mjs --channel test --dry-run
 - **Bun**：`oven-sh/setup-bun`，版本钉死在 workflow 中。目标以 `tools/release/lib/binary-build.mjs` 的 `BINARY_TARGETS` 为准，含 glibc 的 `bun-linux-arm64`（x64 runner 交叉编译）
 - **darwin 签名**：编完后 `binary-codesign.mjs` 对 darwin Mach-O 做 ad-hoc 重签，并按 Apple 的方式重算每一页 SHA-256（末页不补零）。对不上就中止发布。macOS runner 额外跑 `codesign --verify --strict`。Linux runner 用 `rcodesign 0.29.0 sign`；不要用 `rcodesign verify`（会拒绝 Apple 已通过的 ad-hoc 签名）。漏签时 Apple Silicon 会在启动时 SIGKILL
 - **Actions 版本**：checkout/setup-node/pnpm-action 均为 v6（Node 24 兼容）
-- **npm 配置**：七个发布包(`bailian-cli-core` / `bailian-cli-runtime` / `bailian-cli-commands` / `bailian-cli` / `knowledge-studio-cli` / `bailian-kb-dsh` / `bailian-memo-dsh`)的 Channel 保留现有 `publish.yml` 授权。切换前逐包核实 Stable 的 `publish.yml` 在 `release-npm-publish` 环境可执行 publish 和 dist-tag，并检查 FC 的 OIDC 策略。不要为迁移放宽 Channel 授权。历史 `prepare-release.yml` 仍可作为原交付记录。
+- **npm 配置**：七个发布包(`bailian-cli-core` / `bailian-cli-runtime` / `bailian-cli-commands` / `bailian-cli` / `knowledge-studio-cli` / `bailian-kb-dsh` / `bailian-memo-dsh`)的 Channel 保留现有 `publish.yml` 授权。切换前逐包核实 Stable 的 `publish.yml` 在 `release-npm-publish` 环境可执行 `npm publish`（无需 `npm dist-tag` 权限），并检查 FC 的 OIDC 策略。不要为迁移放宽 Channel 授权。历史 `prepare-release.yml` 仍可作为原交付记录。
 
 ## `check.mjs` 不覆盖的（手动确认）
 

@@ -216,7 +216,6 @@ void test("workflow gates npm on acknowledged one-shot OSS and keeps provider id
     "oss-reserve",
     "oss-once",
     "oss-confirm",
-    "npm",
     "github-public",
     "npm-plan",
     "npm-write",
@@ -243,12 +242,14 @@ void test("workflow gates npm on acknowledged one-shot OSS and keeps provider id
   assert.equal(jobs.complete.steps.at(-1).name, "Confirm automatic delivery");
   assert.deepEqual(
     Object.keys(jobs).filter((k) => jobs[k].permissions?.["id-token"] === "write"),
-    ["publish-channel", "oss-once", "npm", "npm-write", "cdn"],
+    ["publish-channel", "oss-once", "npm-write", "cdn"],
   );
-  for (const job of ["oss-once", "npm", "npm-write", "cdn"])
+  for (const job of ["oss-once", "npm-write", "cdn"])
     assert.equal(jobs[job].permissions.contents, "read");
-  for (const job of ["npm", "npm-write"])
-    assert.equal(jobs[job].environment, "release-npm-publish");
+  assert.equal(jobs["npm-write"].environment, "release-npm-publish");
+  assert.match(jobs["npm-confirm"].if, /destination != 'npm'/);
+  assert.ok(!jobs.npm);
+  assert.doesNotMatch(JSON.stringify(jobs.claim), /setup-npm|dist-tag/);
   assert.deepEqual(jobs.prepare.permissions, { contents: "read" });
   assert.match(jobs.prepare.if, /github.event_name == 'repository_dispatch'/);
   assert.equal(

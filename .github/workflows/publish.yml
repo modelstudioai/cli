@@ -18,7 +18,7 @@ on:
         required: false
         type: string
       repair:
-        description: "Leave blank for a new release. Recovery only (main + stable): PR:operation[:item], e.g. 421:promote. See tools/release/migration/OPERATIONS.md."
+        description: "Leave blank for a new release. Recovery only (main + stable): PR:operation[:item], e.g. 421:finish-npm. See tools/release/migration/OPERATIONS.md."
         required: false
         type: string
   repository_dispatch:
@@ -602,9 +602,6 @@ jobs:
         with: { ref: "${{ github.sha }}", fetch-depth: 2 }
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
-      - name: Install integrity-pinned npm for OIDC dist-tag preflight
-        if: env.RELEASE_DESTINATION == 'all' || env.RELEASE_DESTINATION == 'promote' || env.RELEASE_DESTINATION == 'finish-npm' || env.RELEASE_DESTINATION == 'resume-before-oss'
-        run: bash tools/release/migration/setup-npm.sh
       - &ledger-token
         id: ledger
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
@@ -710,34 +707,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
-  npm:
+  github-public:
     needs: [prepare, route, claim, oss-confirm]
     if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (needs.route.outputs.destination == 'npm' || needs.route.outputs.destination == 'finish-npm' || needs.oss-confirm.result == 'success'))
-    environment: release-npm-publish
-    env: *bundle
-    runs-on: ubuntu-latest
-    permissions:
-      {
-        contents: read,
-        actions: read,
-        checks: read,
-        issues: read,
-        pull-requests: read,
-        id-token: write,
-      }
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with: { ref: "${{ github.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@v6
-        with: { node-version: "24", package-manager-cache: false }
-      - run: node tools/release/migration/control.mjs npm "$ITEM"
-        env:
-          GH_TOKEN: ${{ github.token }}
-  github-public:
-    needs: [prepare, route, npm]
-    if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.npm.result == 'success' && needs.route.outputs.destination != 'npm')
+      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (needs.route.outputs.destination == 'finish-npm' || needs.oss-confirm.result == 'success'))
     env: *bundle
     runs-on: ubuntu-latest
     permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
@@ -752,7 +725,7 @@ jobs:
   npm-plan:
     needs: [prepare, route, claim, github-public]
     if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (needs.route.outputs.destination == 'promote' || needs.github-public.result == 'success'))
+      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (needs.route.outputs.destination == 'npm' || needs.route.outputs.destination == 'promote' || needs.github-public.result == 'success'))
     environment: release-automation
     env: *bundle
     runs-on: ubuntu-latest
@@ -797,7 +770,7 @@ jobs:
   npm-confirm:
     needs: [prepare, route, npm-write]
     if: >-
-      always() && !cancelled() && needs.route.result == 'success' && (needs.npm-write.result == 'success')
+      always() && !cancelled() && needs.route.result == 'success' && needs.npm-write.result == 'success' && needs.route.outputs.destination != 'npm'
     environment: release-automation
     env: *bundle
     runs-on: ubuntu-latest

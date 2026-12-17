@@ -1,5 +1,5 @@
 // Internal destination adapter. Activation requires approval and exclusive ownership
-// upstream. Version-specific staging tags keep immutable repair off rolling tags.
+// upstream. Publish the approved tarball directly under the stable tag.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -35,9 +35,10 @@ export function npmArchive(bundle, plan, name) {
   return { file, bytes, matches };
 }
 
-export async function deliverNpmArchive(bundle, plan, name, { recovery = false } = {}) {
-  const { file, bytes, matches } = npmArchive(bundle, plan, name);
-  if (recovery && (await matches())) return "existing";
+export async function deliverNpmArchive(bundle, plan, name) {
+  assert.equal(plan.mode, "stable");
+  assert.equal(plan.distTag, "latest");
+  const { file, bytes } = npmArchive(bundle, plan, name);
   const dir = mkdtempSync(join(tmpdir(), "release-npm-"));
   try {
     const path = join(dir, file);
@@ -52,7 +53,8 @@ export async function deliverNpmArchive(bundle, plan, name, { recovery = false }
         "--registry",
         registry,
         "--tag",
-        "prepared-" + plan.version,
+        plan.distTag,
+        "--fetch-retries=0",
       ],
       { cwd: dir, stdio: "inherit" },
     );
