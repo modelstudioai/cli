@@ -197,6 +197,24 @@ Choose one scope (`--model` or `--all`) and one direction (`--on` or `--off`). R
 
 The deprecated commands `usage stats`, `usage summary`, `usage free` and `usage freetier` remain available. Use `usage overview` for totals, `usage models` for model rows and `benefit free-tier` for quota queries and settings. Query usage and quota separately for a combined summary.
 
+## Stability review
+
+Console login is required (`bl auth login --oauth` or `bl auth login --console`). `monitor summary` runs the whole read-only stability review in one command: totals, failing models, per-model cause classification, evidence and prioritized todos.
+
+```sh
+bl monitor summary --days 30
+bl monitor summary --days 7 --depth quick
+bl monitor summary --days 30 --depth deep --top 8
+bl monitor summary --days 7 --fail-on alert --output json
+bl monitor summary --days 30 --out ./stability-report.json
+```
+
+`--depth quick` stops after the first layer; `standard` (default) adds the per-model error mix, peak day/hour and cross checks (alert coverage, log/delivery switches, instantaneous rate limits); `deep` adds failure-log samples and request bodies where the platform kept them. `--model`, `--api-key-id`, `--channel` and `--source` narrow every read. Defaults: 30 days (max 31), top 5 failing models, `+08:00` peak alignment, 4 parallel reads.
+
+The command never writes: quota increases, alert rules and log/delivery switches only appear as recommendations. Missing data is reported as `unknown` with a reason code, never as zero. Audit logs reach back at most 168 hours; hourly 429 series locate the relative peak and may be undersampled; rate-limit pressure is an instantaneous 5-minute value. Use `--fail-on warning|alert` to exit non-zero after the report is printed, for scheduled checks.
+
+`--out` archives the same JSON document (also in text mode) and never overwrites an existing file. Request/response bodies are included only when the platform retained them; review the file before sharing.
+
 ## ParseX
 
 Parse documents or audio/video and extract structured fields through the workspace-scoped ParseX API:

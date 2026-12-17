@@ -384,6 +384,7 @@ export const MONITOR_ROUTES: E2eRouteExports = {
   "monitor models": "monitorModels",
   "monitor metrics": "monitorMetrics",
   "monitor errors": "monitorErrors",
+  "monitor summary": "monitorSummary",
   "monitor delivery status": "monitorDeliveryStatus",
   "monitor delivery enable": "monitorDeliveryEnable",
   "monitor delivery disable": "monitorDeliveryDisable",

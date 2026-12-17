@@ -1,5 +1,13 @@
 import { describe, expect, test } from "vite-plus/test";
-import { parseStdoutJson, runCommandE2e, runCommandInProcess } from "./helpers.ts";
+import {
+  isConsoleAuthFailure,
+  isConsoleE2EReady,
+  parseStdoutJson,
+  runCommandE2e,
+  runCommandHelp,
+  runCommandInProcess,
+  runConsoleCommandE2e,
+} from "./helpers.ts";
 import { MONITOR_ROUTES } from "./topic-routes.ts";
 
 // 只覆盖 help / 参数校验 / dry-run；真实调用依赖 console 凭证与已开通的监控服务。
@@ -189,5 +197,159 @@ describe("e2e: monitor", () => {
     ]);
     expect(exitCode).toBe(2);
     expect(stderr).toContain("--start-time must be earlier than --end-time");
+  });
+});
+
+describe("e2e: monitor summary", () => {
+  test("monitor summary --help 展示深度与退出码策略参数", async () => {
+    const { stderr, exitCode } = await runCommandHelp(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--help",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(stderr).toContain("--depth");
+    expect(stderr).toContain("--top");
+    expect(stderr).toContain("--sample");
+    expect(stderr).toContain("--timezone");
+    expect(stderr).toContain("--fail-on");
+    expect(stderr).toContain("bl monitor summary --days 30 --depth deep --top 8");
+  });
+
+  // Representative subprocess: shell / stdio / env contract for the new leaf path.
+  test("monitor summary --help 子进程冒烟", async () => {
+    const { stderr, exitCode } = await runCommandE2e(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--help",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    expect(stderr).toContain("--fail-on");
+  });
+
+  test("monitor summary --top 越界报用法错误", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--top",
+      "0",
+      "--quiet",
+    ]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toContain("--top must be an integer between 1 and 20");
+  });
+
+  test("monitor summary --sample 需要 --depth deep", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--sample",
+      "3",
+      "--quiet",
+    ]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toContain("--sample requires --depth deep");
+  });
+
+  test("monitor summary --days 超上限报用法错误", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--days",
+      "40",
+      "--quiet",
+    ]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toContain("--days must be an integer between 1 and 31");
+  });
+
+  test("monitor summary --timezone 非固定偏移报用法错误", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--timezone",
+      "Asia/Shanghai",
+      "--quiet",
+    ]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toContain("--timezone must be a fixed offset like +08:00");
+  });
+
+  test("monitor summary --concurrent 越界报用法错误", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--concurrent",
+      "9",
+      "--quiet",
+    ]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toContain("--concurrent must be an integer between 1 and 8");
+  });
+
+  test("monitor summary --dry-run quick 只计划首层且零请求", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--depth",
+      "quick",
+      "--days",
+      "7",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const plan = parseStdoutJson<{
+      command?: string;
+      depth?: string;
+      planned?: Array<{ stage: string; api: string }>;
+    }>(stdout);
+    expect(plan.command).toBe("monitor.summary");
+    expect(plan.depth).toBe("quick");
+    expect(plan.planned?.every((entry) => entry.stage === "S1")).toBe(true);
+    expect(plan.planned).toHaveLength(4);
+  });
+
+  test("monitor summary --dry-run deep 计划包含日志采样与正文回捞", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--depth",
+      "deep",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const plan = parseStdoutJson<{ planned?: Array<{ stage: string; api: string }> }>(stdout);
+    const stages = new Set(plan.planned?.map((entry) => entry.stage));
+    expect(stages).toEqual(new Set(["S1", "S2", "S3", "S4"]));
+    expect(plan.planned?.some((entry) => entry.api.includes("getModelOriginLog"))).toBe(true);
+  });
+});
+
+describe.skipIf(!isConsoleE2EReady())("e2e: monitor summary（Console）", () => {
+  test("monitor summary quick 真实首层研判", async () => {
+    const result = await runConsoleCommandE2e(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--depth",
+      "quick",
+      "--days",
+      "1",
+      "--output",
+      "json",
+    ]);
+    if (isConsoleAuthFailure(result)) return;
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = parseStdoutJson<{
+      schemaVersion?: number;
+      command?: string;
+      analysis?: { depth?: string };
+    }>(result.stdout);
+    expect(report.schemaVersion).toBe(1);
+    expect(report.command).toBe("monitor.summary");
+    expect(report.analysis?.depth).toBe("quick");
   });
 });

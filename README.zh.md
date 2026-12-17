@@ -196,6 +196,24 @@ bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
 
 兼容期保留已弃用的 `usage stats`、`usage summary`、`usage free` 和 `usage freetier`。统计合计用 `usage overview`，模型列表用 `usage models`，额度查询和设置迁到 `benefit free-tier`。原综合摘要请分别查询用量和额度。
 
+## 稳定性全局研判
+
+需要 Console 登录（`bl auth login --oauth` 或 `bl auth login --console`）。`monitor summary` 用一条只读命令跑完整条研判链路：总量、失败模型、逐模型根因定性、证据与分级待办。
+
+```sh
+bl monitor summary --days 30
+bl monitor summary --days 7 --depth quick
+bl monitor summary --days 30 --depth deep --top 8
+bl monitor summary --days 7 --fail-on alert --output json
+bl monitor summary --days 30 --out ./stability-report.json
+```
+
+`--depth quick` 只跑首层；`standard`（默认）加逐模型错误码构成、峰值日/峰值时段与交叉核对（告警覆盖、日志/投递开关、瞬时限流余量）；`deep` 再加失败日志采样，并在平台保留时回捞请求正文。`--model`、`--api-key-id`、`--channel`、`--source` 会收窄每一次取数。默认近 30 天（上限 31）、下钻失败模型前 5 个、峰值按 `+08:00` 对齐、4 路并行只读。
+
+命令全程不写云资源：提额、建告警、开日志/投递只写进建议。缺数按 `unknown` + 原因码报告，不补零。审计日志最多回溯 168 小时；小时级 429 只用于相对峰值定位，可能欠采样；限流余量是当下 5 分钟瞬时值。定时巡检可用 `--fail-on warning|alert`：先输出报告，再以非零码退出。
+
+`--out` 归档同一份 JSON 文档（text 模式亦然），且不覆盖已存在的文件。请求/响应正文仅在平台保留时包含，分享前请先检查文件内容。
+
 ## ParseX
 
 通过业务空间专属 ParseX API 解析文档、音视频，并按 Schema 抽取结构化字段：

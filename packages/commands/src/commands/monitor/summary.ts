@@ -1,0 +1,432 @@
+/**
+ * `monitor summary` — one read-only command that runs the whole stability
+ * review: totals, failing models, per-model cause classification, evidence and
+ * prioritized todos. Deterministic rules only; no model calls, no writes.
+ */
+import { existsSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+  BailianError,
+  ExitCode,
+  buildSummaryReport,
+  formatCommand,
+  type LocalizedText,
+  type MonitorSummaryReport,
+  type SummaryDepth,
+  type SummaryRequest,
+} from "bailian-cli-core";
+import { MONITOR_SUMMARY_DOCS } from "bailian-cli-runtime";
+import {
+  defineTelemetryCommand,
+  telemetryGatewayPreview,
+  resolveTimeRange,
+} from "../shared/telemetry.ts";
+import { TELEMETRY_TIME_FLAGS, TELEMETRY_MONITOR_FILTER_FLAGS } from "../shared/telemetry.ts";
+import { parseCommaList } from "../shared/params.ts";
+import { STATISTIC_API } from "./overview.ts";
+import { LIST_API as MODEL_STATISTIC_LIST_API } from "./models.ts";
+import { ERROR_CODE_API } from "./errors.ts";
+import { METRICS_API } from "./metrics.ts";
+import { fetchSummaryEvidence } from "./summary/fetch.ts";
+import { renderSummaryText } from "./summary/render.ts";
+
+const DEFAULT_DAYS = 30;
+const MAX_WINDOW_DAYS = 31;
+const TIMEZONE_PATTERN = /^[+-](?:[01]\d|2[0-3]):[0-5]\d$/;
+
+function parseTimezoneOffset(timezone: string): number {
+  const sign = timezone.startsWith("-") ? -1 : 1;
+  const [hours, minutes] = timezone
+    .slice(1)
+    .split(":")
+    .map((part) => Number(part));
+  return sign * (hours! * 60 + minutes!);
+}
+
+function isIntegerInRange(value: number | undefined, min: number, max: number): boolean {
+  return value == null || (Number.isInteger(value) && value >= min && value <= max);
+}
+
+function validateSummaryFlags(flags: {
+  days?: number;
+  startTime?: string;
+  endTime?: string;
+  depth?: SummaryDepth;
+  top?: number;
+  sample?: number;
+  concurrent?: number;
+  timezone?: string;
+}): string | undefined {
+  if (!isIntegerInRange(flags.days, 1, MAX_WINDOW_DAYS)) {
+    return `--days must be an integer between 1 and ${MAX_WINDOW_DAYS}.`;
+  }
+  if (!isIntegerInRange(flags.top, 1, 20)) return "--top must be an integer between 1 and 20.";
+  if (!isIntegerInRange(flags.sample, 0, 10))
+    return "--sample must be an integer between 0 and 10.";
+  if (!isIntegerInRange(flags.concurrent, 1, 8)) {
+    return "--concurrent must be an integer between 1 and 8.";
+  }
+  if (flags.timezone != null && !TIMEZONE_PATTERN.test(flags.timezone)) {
+    return "--timezone must be a fixed offset like +08:00.";
+  }
+  if (flags.sample != null && (flags.depth ?? "standard") !== "deep") {
+    return "--sample requires --depth deep.";
+  }
+  if (flags.startTime && flags.endTime) {
+    const start = /^\d+$/.test(flags.startTime)
+      ? Number(flags.startTime)
+      : Date.parse(flags.startTime);
+    const end = /^\d+$/.test(flags.endTime) ? Number(flags.endTime) : Date.parse(flags.endTime);
+    if (
+      Number.isFinite(start) &&
+      Number.isFinite(end) &&
+      end - start > MAX_WINDOW_DAYS * 86_400_000
+    ) {
+      return `The summary window must not exceed ${MAX_WINDOW_DAYS} days.`;
+    }
+  }
+  return undefined;
+}
+
+function drilldownCommands(
+  identity: Parameters<typeof formatCommand>[0],
+  report: MonitorSummaryReport,
+  days: number,
+): string[] {
+  const model = report.models[0]?.model;
+  if (!model) return [];
+  return [
+    formatCommand(identity, `monitor errors --model ${model} --days ${days}`),
+    formatCommand(
+      identity,
+      `monitor metrics --metric model_call_429_count --model ${model} --step 3600 --days ${days}`,
+    ),
+    formatCommand(
+      identity,
+      `log inference list --model ${model} --status-code CLIENT_ERROR,SERVER_ERROR --hours 168`,
+    ),
+  ];
+}
+
+export default defineTelemetryCommand({
+  description: {
+    "en-US":
+      "Summarize recent model calls: totals, failing models, cause classification, evidence and prioritized todos",
+    "zh-CN": "汇总近期模型调用：总量、失败模型、根因定性、证据与分级待办",
+  },
+  auth: "console",
+  usageArgs: "[--days <days>] [--depth <quick|standard|deep>] [flags]",
+  flags: {
+    ...TELEMETRY_TIME_FLAGS,
+    days: {
+      ...TELEMETRY_TIME_FLAGS.days,
+      description: {
+        "en-US": `Number of days to look back (default: ${DEFAULT_DAYS}, max: ${MAX_WINDOW_DAYS})`,
+        "zh-CN": `向前查询的天数（默认：${DEFAULT_DAYS}，上限：${MAX_WINDOW_DAYS}）`,
+      },
+    },
+    ...TELEMETRY_MONITOR_FILTER_FLAGS,
+    depth: {
+      type: "string",
+      valueHint: "<level>",
+      choices: ["quick", "standard", "deep"] as const,
+      description: {
+        "en-US":
+          "quick: first layer only; standard: + per-model cause, peaks and cross checks; deep: + log samples and request bodies (default: standard)",
+        "zh-CN":
+          "quick：仅首层；standard：加逐模型定性、峰值与交叉核对；deep：再加日志采样与请求正文（默认：standard）",
+      },
+    },
+    top: {
+      type: "number",
+      valueHint: "<n>",
+      description: {
+        "en-US": "Failing models to drill into, 1-20 (default: 5)",
+        "zh-CN": "下钻的失败模型个数，1-20（默认：5）",
+      },
+    },
+    sample: {
+      type: "number",
+      valueHint: "<n>",
+      description: {
+        "en-US": "Failure log samples per model, 0-10; requires --depth deep (default: 3)",
+        "zh-CN": "每模型失败日志采样条数，0-10；需 --depth deep（默认：3）",
+      },
+    },
+    timezone: {
+      type: "string",
+      valueHint: "<offset>",
+      description: {
+        "en-US": "Fixed offset for calendar-day peaks, e.g. +08:00 (default: +08:00)",
+        "zh-CN": "日历日峰值所用固定时区偏移，例如 +08:00（默认：+08:00）",
+      },
+    },
+    concurrent: {
+      type: "number",
+      valueHint: "<n>",
+      description: {
+        "en-US": "Parallel read requests, 1-8 (default: 4)",
+        "zh-CN": "并行只读请求数，1-8（默认：4）",
+      },
+    },
+    failOn: {
+      type: "string",
+      valueHint: "<level>",
+      choices: ["none", "warning", "alert"] as const,
+      description: {
+        "en-US":
+          "Exit non-zero after printing the report when a model reaches this level (default: none)",
+        "zh-CN": "有模型达到该等级时，先输出报告再以非零码退出（默认：none）",
+      },
+    },
+    out: {
+      type: "string",
+      valueHint: "<path>",
+      description: {
+        "en-US": "Archive the JSON report to this file; existing files are never overwritten",
+        "zh-CN": "把 JSON 报告归档到该文件；已存在的文件不会被覆盖",
+      },
+    },
+  },
+  exampleArgs: [
+    "",
+    "--days 7",
+    "--days 30 --depth deep --top 8",
+    "--model qwen3.6-plus --depth quick",
+    "--days 7 --fail-on alert --output json",
+  ],
+  notes: [
+    {
+      "en-US":
+        "Read-only: quota increases, alert rules and log/delivery switches are only written into recommendations, never executed.",
+      "zh-CN": "只读：提额、建告警、开日志/投递只写进建议，不执行。",
+    },
+    {
+      "en-US":
+        "Only real-time (online) inference calls are counted. Audit logs reach back at most 168 hours; missing data is reported as unknown, never as zero.",
+      "zh-CN": "仅覆盖实时（在线）推理调用。审计日志最多回溯 168 小时；缺数标 unknown，不补零。",
+    },
+    {
+      "en-US":
+        "Classification uses each model's most frequent error code only. Hourly 429 peaks locate the relative peak and may be undersampled; quota pressure is an instantaneous 5-minute value.",
+      "zh-CN":
+        "定性只看该模型最高频错误码。小时级 429 仅用于相对峰值定位，可能欠采样；限流余量是当下 5 分钟瞬时值。",
+    },
+    {
+      "en-US":
+        "--out archives the same JSON document (also in text mode). Request/response bodies are included only when the platform retained them; review the file before sharing.",
+      "zh-CN":
+        "--out 归档同一份 JSON 文档（text 模式亦然）。请求/响应正文仅在平台保留时包含；分享前请先检查文件内容。",
+    },
+  ],
+  validate: (flags) => validateSummaryFlags(flags),
+  async run(ctx) {
+    const { settings, flags, identity } = ctx;
+    const depth: SummaryDepth = flags.depth ?? "standard";
+    const timezone = flags.timezone ?? "+08:00";
+    const { startTime, endTime } = resolveTimeRange(flags, DEFAULT_DAYS);
+    const days = Math.max(1, Math.round((endTime - startTime) / 86_400_000));
+
+    const request: SummaryRequest = {
+      startTime,
+      endTime,
+      timezone,
+      timezoneOffsetMinutes: parseTimezoneOffset(timezone),
+      depth,
+      top: flags.top ?? 5,
+      sample: flags.sample ?? 3,
+      concurrent: flags.concurrent ?? 4,
+      filters: {
+        models: flags.model ? parseCommaList(flags.model) : undefined,
+        apikeyIds: flags.apiKeyId ? parseCommaList(flags.apiKeyId) : undefined,
+        channels: flags.channel ? parseCommaList(flags.channel) : undefined,
+        sources: flags.source ? parseCommaList(flags.source) : undefined,
+      },
+      workspaceId: settings.workspaceId,
+    };
+
+    if (settings.dryRun) {
+      ctx.output.result({
+        command: "monitor.summary",
+        depth,
+        period: { startTime, endTime, days, timezone },
+        budget: { concurrent: request.concurrent, top: request.top, sample: request.sample },
+        planned: [
+          { stage: "S1", api: STATISTIC_API },
+          { stage: "S1", api: MODEL_STATISTIC_LIST_API, sortField: "callFailedCount" },
+          { stage: "S1", api: ERROR_CODE_API },
+          { stage: "S1", api: METRICS_API, metric: "model_call_count" },
+          ...(depth === "quick"
+            ? []
+            : [
+                { stage: "S2", api: ERROR_CODE_API, perModel: true, dependsOn: "S1.models" },
+                {
+                  stage: "S2",
+                  api: METRICS_API,
+                  metric: "model_call_failed_count,model_call_429_count",
+                  step: 86400,
+                  perModel: true,
+                },
+                { stage: "S3", api: "alertRule.listAlertRules" },
+                { stage: "S3", api: "activate.getTelemetryServiceStatus" },
+                { stage: "S3", api: "telemetryGroup.getTelemetryGroupStatus" },
+                { stage: "S3", api: "monitor.getMonitorData", perModel: true },
+                {
+                  stage: "S2",
+                  api: METRICS_API,
+                  metric: "model_call_429_count",
+                  step: 3600,
+                  perModel: true,
+                  dependsOn: "S2.daily",
+                },
+              ]),
+          ...(depth === "deep"
+            ? [
+                { stage: "S4", api: "platform-model.listModelLogs", perModel: true },
+                { stage: "S4", api: "model.listModelLogs", perModel: true },
+                { stage: "S4", api: "model.getModelOriginLog", perModel: true },
+                { stage: "S4", api: "modelInstance.listModelLimitApplications" },
+                { stage: "S4", api: "alertRule.listAlertHistories" },
+                { stage: "S4", api: "alertTemplate.listAlertTemplates" },
+                { stage: "S4", api: "listFoundationModels" },
+              ]
+            : []),
+        ],
+        ...telemetryGatewayPreview(settings),
+      });
+      return;
+    }
+
+    const outcome = await fetchSummaryEvidence(ctx.client, request, {
+      progress: (text) => ctx.output.progress(text),
+      debug: (details) =>
+        ctx.output.debug({ code: "MONITOR_SUMMARY_FETCH", message: "fetch", details }),
+    });
+
+    const report = buildSummaryReport({
+      request,
+      evidence: outcome.evidence,
+      docs: MONITOR_SUMMARY_DOCS,
+      localize: ctx.localize,
+      language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
+      budget: outcome.budget,
+      calls: outcome.calls,
+      drilldownCommands: [],
+    });
+    // Handoff commands name the classified models, so they are rendered after assembly.
+    report.handoff.drilldown = drilldownCommands(identity, report, days);
+
+    if (outcome.evidence.workspacePinned) {
+      ctx.output.warning({
+        code: "MONITOR_SUMMARY_WORKSPACE_PINNED",
+        message: {
+          "en-US":
+            "The platform returned default-workspace monitor data for the requested workspace; this report only covers the default workspace.",
+          "zh-CN": "平台对请求的空间返回了默认空间的监控数据；本报告只覆盖默认空间。",
+        },
+        details: { workspaceId: settings.workspaceId },
+      });
+    }
+    if (outcome.budget.exhausted) {
+      ctx.output.warning({
+        code: "MONITOR_SUMMARY_BUDGET",
+        message: {
+          "en-US":
+            "Time budget exhausted; remaining drill-downs were skipped. Re-run with --depth quick for a faster first-layer result.",
+          "zh-CN": "时间预算耗尽，剩余下钻已跳过；可用 --depth quick 更快拿到首层结论。",
+        },
+        details: { notRun: outcome.evidence.notRun },
+      });
+    }
+    if (report.analysis.fetchErrors.length > 0) {
+      ctx.output.warning({
+        code: "MONITOR_SUMMARY_PARTIAL",
+        message: {
+          "en-US": `${report.analysis.fetchErrors.length} data source(s) failed; see analysis.fetchErrors. Missing data is reported as unknown.`,
+          "zh-CN": `${report.analysis.fetchErrors.length} 个数据源取数失败，见 analysis.fetchErrors；缺数按 unknown 报告。`,
+        },
+        details: { sources: report.analysis.fetchErrors.map((failure) => failure.source) },
+      });
+    }
+    if (report.analysis.validation.length > 0) {
+      ctx.output.warning({
+        code: "MONITOR_SUMMARY_VALIDATION",
+        message: {
+          "en-US": "Report contract self-check found violations.",
+          "zh-CN": "报告契约自检发现违规项。",
+        },
+        details: { validation: report.analysis.validation },
+      });
+    }
+
+    ctx.output.result(
+      report,
+      settings.output === "text" ? { text: renderSummaryText(report, ctx.localize) } : undefined,
+    );
+
+    if (flags.out) {
+      archiveReport(ctx, flags.out, report);
+    }
+
+    const failOn = flags.failOn ?? "none";
+    if (failOn !== "none") {
+      const hit = report.models.filter((finding) =>
+        failOn === "alert" ? finding.level === "alert" : finding.level !== "info",
+      );
+      if (hit.length > 0) {
+        throw new BailianError(
+          ctx.localize({
+            "en-US": `Stability summary reached --fail-on ${failOn}: ${hit.length} model(s) — ${hit.map((finding) => finding.model).join(", ")}.`,
+            "zh-CN": `稳定性研判达到 --fail-on ${failOn}：${hit.length} 个模型 — ${hit.map((finding) => finding.model).join("、")}。`,
+          }),
+          ExitCode.GENERAL,
+        );
+      }
+    }
+  },
+});
+
+/** Archive the report after it has been emitted; never overwrite an existing file. */
+function archiveReport(
+  ctx: { localize: (text: LocalizedText) => string },
+  path: string,
+  report: MonitorSummaryReport,
+): void {
+  const target = resolve(path);
+  if (existsSync(target)) {
+    throw new BailianError(
+      ctx.localize({
+        "en-US": `File already exists: ${target}`,
+        "zh-CN": `文件已存在：${target}`,
+      }),
+      ExitCode.USAGE,
+    );
+  }
+  try {
+    writeFileSync(target, `${JSON.stringify(report, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    throw new BailianError(
+      ctx.localize({
+        "en-US": `Failed to write the summary report to ${target}.`,
+        "zh-CN": `写入研判报告失败：${target}。`,
+      }),
+      ExitCode.GENERAL,
+      code === "EACCES" || code === "EPERM"
+        ? ctx.localize({
+            "en-US": "Permission denied; pick a writable path.",
+            "zh-CN": "权限不足，请换一个可写路径。",
+          })
+        : code === "ENOENT"
+          ? ctx.localize({
+              "en-US": "The parent directory does not exist; create it first.",
+              "zh-CN": "父目录不存在，请先创建。",
+            })
+          : ctx.localize({
+              "en-US": `Filesystem error: ${code ?? "unknown"}.`,
+              "zh-CN": `文件系统错误：${code ?? "未知"}。`,
+            }),
+      { cause: error },
+    );
+  }
+}

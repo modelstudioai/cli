@@ -5,7 +5,7 @@ import { formatDateTime } from "../shared/format.ts";
 import { TELEMETRY_TIME_FLAGS, resolveTimeRange } from "../shared/telemetry.ts";
 import { ALERT_LEVELS, ensureAlertReady, extractAlertPage } from "./shared.ts";
 
-const LIST_HISTORIES_API = "zeldaEasy.bailian-telemetry.alertRule.listAlertHistories";
+export const LIST_HISTORIES_API = "zeldaEasy.bailian-telemetry.alertRule.listAlertHistories";
 
 interface AlertHistoryItem {
   alertHistoryId: string;
