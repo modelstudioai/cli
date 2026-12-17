@@ -1,7 +1,7 @@
 # Capability reach contract
 
 Hand-maintained. Lives in `bailian-protocol/references/guides/` (not generated from command metadata).
-Entry point: [SKILL.md → Capability reach](../SKILL.md#capability-reach-after-install--capability-type-first-use--upgrade).
+Entry point: [SKILL.md → Capability reach](../../SKILL.md#capability-reach-after-install--capability-type-first-use--upgrade).
 
 Scope: **host-agent sessions only.** This file is the executable reach contract for agents; pair it with [`capability-list.md`](capability-list.md) for list content.
 
