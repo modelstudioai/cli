@@ -2,7 +2,7 @@
 
 每个个人配置创建一个专用 Schema，保存 ID 后复用；不要复用业务系统的模板。名称为 `pm_` 加 user_id 去掉连字符后的前 24 位十六进制字符（共 27 字符），例如 `pm_0123456789abcdef01234567`；名称仅用于识别，实际绑定以返回的 Schema ID 为准，描述“个人长期记忆基础资料 v1”。创建采用 `--extract-scene efficient --plan-version pro`。此处 pro 决定画像抽取档位，不修改默认 observation 规则。
 
-属性源为 [profile-attributes.json](../assets/profile-attributes.json)。读取该文件，将完整 JSON 数组作为 `--attributes` 的值传入 `memory profile create`；该参数不支持 `@file` 简写。安全构造命令，不对用户文本做 shell 代码插值。
+属性源为 [profile-attributes.json](../../assets/profile-attributes.json)。读取该文件，将完整 JSON 数组作为 `--attributes` 的值传入 `memory profile create`；该参数不支持 `@file` 简写。安全构造命令，不对用户文本做 shell 代码插值。
 
 | 字段                      | 用途                     |
 | ------------------------- | ------------------------ |

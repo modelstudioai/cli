@@ -1,7 +1,7 @@
 # Report a CLI bug (GitHub Issue)
 
-> Hand-maintained. Lives in `bailian-protocol/assets/` (not auto-generated from command metadata).
-> Entry point: [SKILL.md → CLI errors: report an issue](../SKILL.md#cli-errors-report-an-issue).
+> Hand-maintained guide in `bailian-protocol/references/guides/`.
+> Entry point: [SKILL.md → CLI errors: report an issue](../../SKILL.md#cli-errors-report-an-issue).
 
 When `bl` fails, the agent first helps the user fix the problem. If the failure looks like a **CLI bug** (not usage, auth, quota, or other user/service-side errors), ask whether to open a GitHub Issue for the Bailian CLI team.
 
@@ -115,7 +115,7 @@ Offer reporting when **none** of EXCLUDE applies **and** any of the following ho
 
 ### Before offering to report
 
-1. Align versions: [SKILL.md → Version & updates](../SKILL.md#version--updates-after-provider-selection-before-the-first-bl-command) — run `bl update` and `bl skill update --all` if mismatched. If needed skills are missing, run `bl skill init`.
+1. Align versions: [SKILL.md → Version & updates](../../SKILL.md#version--updates-after-provider-selection-before-the-first-bl-command) — run `bl update` and `bl skill update --all` if mismatched. If needed skills are missing, run `bl skill init`.
 2. Confirm `bl auth status` is healthy (for commands that need auth).
 3. Preserve existing output. If stderr was thin, use the safe diagnostic procedure below; retry is optional and is never a prerequisite for reporting an uncertain write.
 

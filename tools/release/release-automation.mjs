@@ -129,6 +129,7 @@ export const SKILL_MANIFESTS = [
   "skills/bailian-opd/SKILL.md",
   "skills/bailian-protocol/SKILL.md",
   "skills/bailian-sandbox/SKILL.md",
+  "skills/bailian-usage-and-billing/SKILL.md",
   "skills/bailian-web-search/SKILL.md",
 ];
 

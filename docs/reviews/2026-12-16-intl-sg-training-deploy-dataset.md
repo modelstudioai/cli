@@ -155,7 +155,7 @@
 - **F3 — 地域可用性文案纠正与补充（已修复）**：
   - **纠正**：checkpoints / export / compress-create 原「仅北京」文案改为「北京 + 新加坡，随端点地域」（镜像文档证实新加坡可用）；`finetune create` 通用 notes 将「模型压缩」移出「仅北京」列表，并明确新加坡为 SFT-LoRA（高效），全参 SFT/DPO/CPT/RL/OPD/OSS 挂载仅北京。
   - **补充**：audio create / rl run / deploy create（plan 地域）/ image create / video create / dataset upload 的双语地域可用性说明。
-  - 同步生成 `skills/bailian-finetune/reference/` 与 `skills/bailian-cli/reference/cmodel.md`。
+  - 同步生成 `skills/bailian-finetune/references/commands/` 与 `skills/bailian-cli/references/commands/cmodel.md`。
 - **F4 — cmodel 导入端点硬编码北京 + 错误守卫（已修复）**：国际站 `custom-models-api` 证实导入 API 新加坡可用（镜像文档），且国内/国际文档均描述 workspace 主机 + 连字符路径。原代码两处错误：
   1. `assertCmodelRegion` 守卫对非北京端点快速失败（「仅北京」），与新加坡可用矛盾 → **整体移除**（含 import/get/list/delete/watch 的调用与 4 个守卫 e2e 用例）。
   2. `customModelImportEndpoint` 硬编码北京公共主机 + 下划线 → **改为公共主机 + 地域感知**：`isSingaporeModelEndpoint(client.baseUrl)` 为新加坡时走 `https://dashscope-intl.aliyuncs.com/api/v1/custom-models/import`（连字符），否则走 `https://dashscope.aliyuncs.com/api/v1/custom_models/import`（下划线）。**曾尝试文档化的 workspace 主机形式，实测返回 404（该主机未部署导入 API），遂回退公共主机**；公共主机接受 workspace API Key，无需 workspace ID。`core/src/model-import/api.ts` 四个 wrapper 传入 `client.baseUrl`。`PUBLIC_DASHSCOPE_NOTE` 更名为 `IMPORT_ENDPOINT_NOTE` 并改写。`service-planes.ts` 的 custom-model-import 面由固定 `domestic` + 下划线前缀改为 `follow` + 下划线/连字符双前缀（随主机地域）。
@@ -170,7 +170,7 @@
   - `packages/commands/tests/e2e/cmodel.e2e.test.ts`（21 用例，含 3 地域路由）：以 `httpTransport.fetch` spy 捕获路由 URL，新加坡命中 `dashscope-intl.aliyuncs.com/api/v1/custom-models/import/{id}`、北京命中 `dashscope.aliyuncs.com/api/v1/custom_models/import/{id}`，零真实网络；dry-run 仍预览。
   - `packages/commands/tests/e2e/finetune-rl.e2e.test.ts`（+2 用例）：国际站 rl get 快速失败（exit 2）、dry-run 仍预览。
   - 回归（均通过）：`finetune.e2e` + `finetune-rl.e2e` + `deploy.e2e` + `dataset.e2e` + 2 个 core 套件（354 通过 / 1 live 跳过）；`finetune-compress.e2e` + `finetune-mtu.e2e` + `cli registry.smoke`（632 通过）；`finetune-capability-catalog` + `finetune-train-options`（core + output，43 通过）。
-- 技能参考资产：`pnpm run sync:skill-assets` 已重新生成（`bailian-cli/reference/cmodel.md` 与 `bailian-finetune/reference/{dataset,deploy,finetune}.md` 变化）。
+- 技能参考资产：`pnpm run sync:skill-assets` 已重新生成（`bailian-cli/references/commands/cmodel.md` 与 `bailian-finetune/references/commands/{dataset,deploy,finetune}.md` 变化）。
 
 ## 7. 残留风险 / 后续建议（需 live 或业务确认）
 

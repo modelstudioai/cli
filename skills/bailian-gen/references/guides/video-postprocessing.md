@@ -1,7 +1,7 @@
 # Video post-processing (ffmpeg)
 
-> Hand-maintained. Lives in `assets/` (not auto-generated from `catalog.ts`).
-> Entry point: [SKILL.md → Video post-processing](../SKILL.md#video-post-processing).
+> Hand-maintained guide for video post-processing.
+> Entry point: [SKILL.md → Video post-processing](../../SKILL.md#video-post-processing).
 
 `bl video *` produces short clips (about 2–10s each). For **concatenation**,
 **mixing audio**, or **long-form assembly**, use **ffmpeg** after generating the

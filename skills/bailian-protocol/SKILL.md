@@ -84,7 +84,7 @@ Commands declaring `preparation: "read-only"` may authenticate and read remote r
 
 ## Call attribution (mandatory for every Agent `bl` command)
 
-Examples in this protocol, `assets/`, business skills, and generated `reference/` show bare `bl …`. When an Agent **runs** a command, wrap that single invocation with the matching template below. Humans must not set these variables to impersonate an agent; reusable script files may use the `script` prefix described below. Explicit `agent` / `ai_agent` → recorded as `agent`; explicit `script` → recorded as `script`; anything else → `unknown`.
+Examples in this protocol, `references/guides/`, business skills, and generated `references/commands/` show bare `bl …`. When an Agent **runs** a command, wrap that single invocation with the matching template below. Humans must not set these variables to impersonate an agent; reusable script files may use the `script` prefix described below. Explicit `agent` / `ai_agent` → recorded as `agent`; explicit `script` → recorded as `script`; anything else → `unknown`.
 
 `--help` and `--version` skip telemetry and need no prefix. Every other `bl` does, including `bl skill init`, `bl skill update`, and `bl update`. Do not `export` these variables into an interactive shell session, shell profile, direnv, or CI global environment. Local assignment **inside a reusable script file** is allowed. If the host accepts a one-shot env map without rewriting the command string, set the same variables there instead.
 
@@ -164,12 +164,12 @@ Reuse the same four-variable shape on every later **inline agent** `bl`, but cha
 
 ## Version & updates (after provider selection, before the first `bl` command)
 
-**MANDATORY:** Before running any `bl` command, complete the **Agent pre-flight checklist** in [`assets/versioning.md`](assets/versioning.md). Do NOT run any `bl` command until the checklist is complete. If versions mismatch, ask the user whether to upgrade — do not proceed silently. Pre-flight `bl` commands that enter middleware (for example `bl skill update` / `bl update` / `bl skill init`) must use Call attribution above; owning skill for those is `bailian-protocol`.
+**MANDATORY:** Before running any `bl` command, complete the **Agent pre-flight checklist** in [`references/guides/versioning.md`](references/guides/versioning.md). Do NOT run any `bl` command until the checklist is complete. If versions mismatch, ask the user whether to upgrade — do not proceed silently. Pre-flight `bl` commands that enter middleware (for example `bl skill update` / `bl update` / `bl skill init`) must use Call attribution above; owning skill for those is `bailian-protocol`.
 
 ## Setup & auth
 
 Install, Aliyun OAuth / API key / console login, endpoint override, and config keys:
-[`assets/setup.md`](assets/setup.md).
+[`references/guides/setup.md`](references/guides/setup.md).
 
 **Aliyun OAuth (recommended):** Prefer `bl auth login --oauth` for China; add `--console-site international` for the international site. For first interactive Console or OpenAPI use, prefer OAuth: it obtains a Console session with automatic renewal and derives temporary STS credentials for OpenAPI signing, so a long-lived AccessKey is not required upfront. Credentials do not imply full business permissions.
 
@@ -179,7 +179,7 @@ Install, Aliyun OAuth / API key / console login, endpoint override, and config k
 
 **OpenAPI AK/SK:** Prefer OAuth above for OpenAPI-domain commands (including Token Plan management). When the user asks to configure a static AccessKey / AK/SK, run `bl auth login --open-api` (prints the `/aksk-guide` URL and a paste-ready follow-up command). Add `--no-browser` to print both without opening a browser. Guide pages: China `https://bailian.console.aliyun.com/aksk-guide`, International `https://modelstudio.console.alibabacloud.com/aksk-guide`. If they already have keys, pass `--access-key-id` / `--access-key-secret`.
 
-**No-browser / headless:** Unattended control-plane use injects `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET` (or `ALIBABA_CLOUD_*`). Interactive OAuth without a local browser uses `bl auth login --oauth --no-browser`, then paste the full callback URL from another device. Details: [`assets/setup.md` → Headless / no-browser authentication](assets/setup.md#headless--no-browser-authentication).
+**No-browser / headless:** Unattended control-plane use injects `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET` (or `ALIBABA_CLOUD_*`). Interactive OAuth without a local browser uses `bl auth login --oauth --no-browser`, then paste the full callback URL from another device. Details: [`references/guides/setup.md` → Headless / no-browser authentication](references/guides/setup.md#headless--no-browser-authentication).
 
 **Authentication checks:** `bl auth status` reports local credential configuration, sources, and OAuth session status. It is not server-side validation of credential validity or business permissions. Verify only the specific business operation authorized by the user; a successful query does not establish permissions for other operations.
 
@@ -251,9 +251,9 @@ Examples (match the user's language):
 
 When a `bl` command **fails** and the cause is **not** a user/service-side error (usage, auth, quota, content filter, model not found, invalid parameters, obvious local env), ask the user **once** whether to report a bug to the Bailian CLI team.
 
-1. Classify the failure using [`assets/issue-reporting.md`](assets/issue-reporting.md) (EXCLUDE vs INCLUDE tables).
+1. Classify the failure using [`references/guides/issue-reporting.md`](references/guides/issue-reporting.md) (EXCLUDE vs INCLUDE tables).
 2. If INCLUDE matches, ask the user (Chinese prompt in that doc). If they agree, collect environment info, redact secrets, fill the issue template, and submit to https://github.com/modelstudioai/cli/issues (browser or `gh issue create`).
 3. Before offering: check skill/CLI versions and preserve the original failure output. Retry with `--verbose` / `--output json` only when safe and within existing authorization. If a write may have succeeded, inspect its checkpoint and remote resource/task status first; never repeat creation merely to collect logs. If its outcome remains unknown, stop and report that uncertainty.
 4. Do **not** ask in CI or non-TTY automation unless the user explicitly wants to report.
 
-Full workflow, redaction rules, template, and exit-code reference: [`assets/issue-reporting.md`](assets/issue-reporting.md).
+Full workflow, redaction rules, template, and exit-code reference: [`references/guides/issue-reporting.md`](references/guides/issue-reporting.md).

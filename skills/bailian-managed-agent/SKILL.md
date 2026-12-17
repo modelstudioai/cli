@@ -18,9 +18,9 @@ description: >-
 
 # Bailian managed agent IaC (`bl managed-agent`)
 
-**CRITICAL — Before executing, MUST read the shared protocol in [`../bailian-protocol/SKILL.md`](../bailian-protocol/SKILL.md): High-risk operation confirmation, Version & updates (pre-flight checklist), Call attribution (every Agent `bl` command), and CLI errors: report an issue. Command details are authoritative in [`reference/managed-agent.md`](reference/managed-agent.md) and `bl managed-agent --help` — do not guess flags. Examples in `reference/` stay bare; wrap with Call attribution when running. If that protocol file is missing, stop and run `bl skill init`; do not guess auth/consent.**
+**CRITICAL — Before executing, MUST read the shared protocol in [`../bailian-protocol/SKILL.md`](../bailian-protocol/SKILL.md): High-risk operation confirmation, Version & updates (pre-flight checklist), Call attribution (every Agent `bl` command), and CLI errors: report an issue. Command details are authoritative in [`references/commands/managed-agent.md`](references/commands/managed-agent.md) and `bl managed-agent --help` — do not guess flags. Examples in `references/commands/` stay bare; wrap with Call attribution when running. If that protocol file is missing, stop and run `bl skill init`; do not guess auth/consent.**
 
-**Call attribution:** Examples below and in `reference/` stay bare `bl …`. When running a command, wrap it with [`bailian-protocol` → Call attribution](../bailian-protocol/SKILL.md#call-attribution-mandatory-for-every-agent-bl-command) (bash or PowerShell). One sample for this skill (`BAILIAN_SKILL_NAME=bailian-managed-agent`; replace `codex` with this host). **When copying commands into a reusable script / template / task definition (including project scripts), switch to the protocol `script` template (never keep `agent`); the sample below is for this-turn inline execution only. Strip attribution when handing a command to the user to paste.**
+**Call attribution:** Examples below and in `references/commands/` stay bare `bl …`. When running a command, wrap it with [`bailian-protocol` → Call attribution](../bailian-protocol/SKILL.md#call-attribution-mandatory-for-every-agent-bl-command) (bash or PowerShell). One sample for this skill (`BAILIAN_SKILL_NAME=bailian-managed-agent`; replace `codex` with this host). **When copying commands into a reusable script / template / task definition (including project scripts), switch to the protocol `script` template (never keep `agent`); the sample below is for this-turn inline execution only. Strip attribution when handing a command to the user to paste.**
 
 ```bash
 BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-managed-agent BAILIAN_SKILL_VERSION=<metadata.version> bl managed-agent plan
@@ -124,7 +124,7 @@ bl managed-agent vault credential create \
 - 不要提交 `.env`；若使用 `.env`，先确认项目 `.gitignore` 已忽略它。
 - 预览后再带 `--yes` 重试。后续执行全量 Apply 时也必须提供同名环境变量。
 
-具体 flags、usage 和 examples 以 `reference/` 或对应命令的 `--help` 为准。
+具体 flags、usage 和 examples 以 `references/commands/` 或对应命令的 `--help` 为准。
 
 ## Deployment as IaC
 
@@ -215,7 +215,7 @@ bl managed-agent session create --agent assistant \
   --dry-run
 ```
 
-Command fields and pagination are authoritative in `reference/managed-agent.md` and command help; return `next_page` unchanged. / 参数以生成手册和 help 为准，分页游标原样传回。
+Command fields and pagination are authoritative in `references/commands/managed-agent.md` and command help; return `next_page` unchanged. / 参数以生成手册和 help 为准，分页游标原样传回。
 
 ### Workspace Webhooks
 
@@ -245,7 +245,7 @@ Review the preview and obtain confirmation before removing `--dry-run` and addin
 
 - Always make the difference clear to the user: `state rm` only edits the local state file, while `destroy` deletes the remote resource.
 
-Flags, usage, and examples: see [`reference/`](reference/index.md) or `bl <command> --help` — do not guess flags.
+Flags, usage, and examples: see [`references/commands/`](references/commands/index.md) or `bl <command> --help` — do not guess flags.
 
 ## Common hand-offs
 
@@ -258,4 +258,4 @@ Flags, usage, and examples: see [`reference/`](reference/index.md) or `bl <comma
 ## references
 
 - [bailian-protocol](../bailian-protocol/SKILL.md) — shared protocol (install via `bl skill init`)
-- [reference/](reference/index.md) — command details
+- [references/commands/](references/commands/index.md) — command details

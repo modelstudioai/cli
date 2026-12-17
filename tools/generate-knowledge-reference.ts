@@ -11,6 +11,7 @@ import {
   renderKnowledgeReference,
   renderKnowledgeReferenceIndex,
 } from "./knowledge-reference-renderer.ts";
+import { checkedCommandFiles, commandDirectory } from "./command-reference-files.ts";
 
 /** Import maps only, never product main modules or an initialized CLI. */
 export function knowledgeReferenceSchemas() {
@@ -35,6 +36,7 @@ export function knowledgeReferenceSchemas() {
 }
 
 export function writeKnowledgeReferences(referenceDirectory: string): void {
+  checkedCommandFiles(referenceDirectory);
   const schemas = knowledgeReferenceSchemas();
   mkdirSync(referenceDirectory, { recursive: true });
   writeFileSync(join(referenceDirectory, "index.md"), renderKnowledgeReferenceIndex());
@@ -44,6 +46,9 @@ export function writeKnowledgeReferences(referenceDirectory: string): void {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   writeKnowledgeReferences(
-    join(dirname(fileURLToPath(import.meta.url)), "../skills/bailian-knowledge/reference"),
+    commandDirectory(
+      join(dirname(fileURLToPath(import.meta.url)), "../skills"),
+      "bailian-knowledge",
+    ),
   );
 }

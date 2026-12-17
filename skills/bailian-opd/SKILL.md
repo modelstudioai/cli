@@ -28,7 +28,7 @@ consent — it does not re-implement gates or guess flags.
 > before the first `bl` call, consent classes, attribution, error reporting,
 > output conventions. If the protocol skill is missing, stop and prompt
 > `bl skill init`. Business context for OPD flags lives in skill
-> `bailian-finetune` (its `reference/finetune.md`) or `bl finetune opd --help` —
+> `bailian-finetune` (its `references/commands/finetune.md`) or `bl finetune opd --help` —
 > never guess flags.
 
 ## Attribution

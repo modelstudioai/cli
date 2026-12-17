@@ -1,8 +1,8 @@
 /**
  * Generator: reads the bl product command map (`packages/cli/src/commands.ts`) and writes
  * per-skill reference trees:
- *   - `skills/<skill>/reference/index.md` — skill-scoped quick index + global flags
- *   - `skills/<skill>/reference/<group>.md` — per top-level command group details
+ *   - `skills/<skill>/references/commands/index.md` — skill-scoped quick index + global flags
+ *   - `skills/<skill>/references/commands/<group>.md` — per top-level command group details
  *
  * Group ownership defaults to `GROUP_OWNER_SKILL`. Individual exceptions live in `ownerSkillForCommand`.
  * Unmapped groups fall back to `bailian-cli` (hub) so new commands never block generation.
@@ -31,6 +31,7 @@ import {
 } from "../packages/core/src/index.ts";
 import { commands } from "../packages/cli/src/commands.ts";
 import { confirmationFlagDefs } from "../packages/runtime/src/confirm.ts";
+import { checkedCommandFiles, commandDirectory, commandHeader } from "./command-reference-files.ts";
 import { writeKnowledgeReferences } from "./generate-knowledge-reference.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -70,8 +71,7 @@ const GROUP_OWNER_SKILL: Readonly<Record<string, string>> = {
 };
 
 const GENERATED_BANNER =
-  "> Auto-generated from `packages/cli/src/commands.ts`. Do not edit by hand.\n" +
-  "> Regenerate: `pnpm --filter bailian-cli run generate:reference`.";
+  commandHeader + "\n> Regenerate: `pnpm --filter bailian-cli run generate:reference`.";
 
 /**
  * Optional agent-facing notice injected at the top of a group's reference file.
@@ -346,23 +346,13 @@ function buildIndex(
   return lines.join("\n");
 }
 
-function clearGeneratedMarkdown(refDir: string): void {
-  if (!existsSync(refDir)) return;
-  for (const name of readdirSync(refDir)) {
-    if (name.endsWith(".md")) {
-      rmSync(join(refDir, name));
-    }
-  }
-}
-
 function writeSkillReference(
   skillName: string,
   skillGroups: Map<string, [string, AnyCommand][]>,
   skillsDirectory: string,
 ): { groupCount: number; commandCount: number } {
-  const refDir = join(skillsDirectory, skillName, "reference");
+  const refDir = commandDirectory(skillsDirectory, skillName);
   mkdirSync(refDir, { recursive: true });
-  clearGeneratedMarkdown(refDir);
 
   if (skillName === "bailian-knowledge") {
     writeKnowledgeReferences(refDir);
@@ -395,18 +385,18 @@ export function writeReference(skillsDirectory: string = SKILLS_DIR): void {
     bySkill.set(skillName, owned);
   }
 
-  // Clear reference dirs for known owner skills that ended up empty (should not happen,
-  // but keeps stale files from previous ownership maps from lingering).
-  const knownSkills = new Set<string>([
-    DEFAULT_OWNER_SKILL,
-    ...Object.values(GROUP_OWNER_SKILL),
-    ...bySkill.keys(),
-  ]);
-  for (const skillName of knownSkills) {
-    if (!bySkill.has(skillName)) {
-      clearGeneratedMarkdown(join(skillsDirectory, skillName, "reference"));
+  // Include former owners and skills without commands. The hook covers them too.
+  const skillNames = new Set(bySkill.keys());
+  if (existsSync(skillsDirectory)) {
+    for (const entry of readdirSync(skillsDirectory, { withFileTypes: true })) {
+      if (entry.isDirectory() && entry.name.startsWith("bailian-")) skillNames.add(entry.name);
     }
   }
+  // Finish every check before deleting anything. Only delete the files we checked.
+  const previousFiles = [...skillNames].flatMap((name) =>
+    checkedCommandFiles(commandDirectory(skillsDirectory, name)),
+  );
+  for (const path of previousFiles) rmSync(path);
 
   const summaries: string[] = [];
   for (const skillName of [...bySkill.keys()].sort((a, b) => a.localeCompare(b))) {

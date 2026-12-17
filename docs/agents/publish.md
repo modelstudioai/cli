@@ -5,6 +5,10 @@
 - 准备发布 channel（mcp/plugin 等）或正式版到 npm **与** GitHub Releases 二进制
 - 准备打 git tag（仅 stable）
 
+## Skill 发布前检查
+
+新增、删除或重命名根目录下的 Skill 时，同步 `tools/release/release-automation.mjs` 的 `SKILL_MANIFESTS`。稳定版候选校验会逐项检查，Skill 入口仅允许改动版本号。目录迁移和指南修改应先随功能变更合入。命令手册检查覆盖新增、修改和删除的文件。channel 构建跳过入口版本同步。
+
 ## 发布方式：GitHub Actions 总入口
 
 发版**必须**通过 CI 完成，不要本地手动 `pnpm publish`。
@@ -124,7 +128,7 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 | 版本号一致                       | `tools/release/lib/packages.mjs` 中待发布包集合 version 相同                                                                                                                  |
 | `workspace:*` 替换               | 发布包间 workspace 依赖解析为真实版本号                                                                                                                                       |
 | 构建                             | 统一构建 core/runtime/commands 依赖、cli、kscli 和两个 dsh 插件                                                                                                               |
-| 生成资产                         | 重建各 `skills/<skill>/reference/`;非 channel 模式还同步各 `skills/*/SKILL.md` version（含 `bailian-protocol`）                                                               |
+| 生成资产                         | 重建各 `skills/<skill>/references/commands/`;非 channel 模式还同步各 `skills/*/SKILL.md` version（含 `bailian-protocol`）                                                     |
 | pnpm pack                        | 打 tarball                                                                                                                                                                    |
 | publint                          | 包元数据校验                                                                                                                                                                  |
 | gitleaks                         | 敏感信息扫描                                                                                                                                                                  |

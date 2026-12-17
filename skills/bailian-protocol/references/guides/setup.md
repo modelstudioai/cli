@@ -1,13 +1,13 @@
 # Setup, authentication & configuration
 
-> Hand-maintained. Lives in `bailian-protocol/assets/` (not auto-generated from command metadata).
-> Entry point: [SKILL.md → Setup & auth](../SKILL.md#setup--auth).
+> Hand-maintained guide in `bailian-protocol/references/guides/`.
+> Entry point: [SKILL.md → Setup & auth](../../SKILL.md#setup--auth).
 
 Read this only when you need to install `bl`, change credentials/endpoint, or
 inspect config keys. Day-to-day command routing lives in the business skills
 (`bailian-cli` / `bailian-gen` / …).
 
-Examples stay bare `bl …`. Agents wrap them with [Call attribution](../SKILL.md#call-attribution-mandatory-for-every-agent-bl-command): `bailian-protocol` for install / `skill init` / `skill update` / `bl update`, `bailian-cli` for auth / config, `bailian-gen` for image / video smoke tests.
+Examples stay bare `bl …`. Agents wrap them with [Call attribution](../../SKILL.md#call-attribution-mandatory-for-every-agent-bl-command): `bailian-protocol` for install / `skill init` / `skill update` / `bl update`, `bailian-cli` for auth / config, `bailian-gen` for image / video smoke tests.
 
 ---
 
@@ -54,7 +54,7 @@ Verify: `bl --version` (prints `bl X.Y.Z`).
 
 ## Authentication
 
-For the exact command-to-auth mapping, read the owning skill's `reference/index.md` or run `bl <command> --help`.
+For the exact command-to-auth mapping, read the owning skill's `references/commands/index.md` or run `bl <command> --help`.
 
 Recommended login order: **OAuth → API Key → Console (compatible) → OpenAPI AK/SK**.
 
@@ -288,5 +288,5 @@ bl config set --key default-text-model --value qwen4-max
 bl config set --key output_dir --value ~/bailian-output
 ```
 
-Valid config keys: run `bl config set --help`, or if `bailian-cli` is installed read its `reference/config.md`.
+Valid config keys: run `bl config set --help`, or if `bailian-cli` is installed read its `references/commands/config.md`.
 Do not assume sibling skill paths exist.
