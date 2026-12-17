@@ -1,3 +1,6 @@
+import { accountCatalog, accountRequests } from "./catalog-account.ts";
+import { check, contract, failureCheck } from "./diagnostics.ts";
+import { STOCK_API } from "./personal-offers.ts";
 import { teamRequests, loadTeam, type TeamOffer } from "./team-offers.ts";
 import {
   anonymousConsoleCall,
@@ -75,7 +78,23 @@ async function loadEdition(
         throw new BailianError("Missing model ID. / 缺少模型 ID。", ExitCode.GENERAL);
       }
       const name = typeof model.name === "string" ? localize(modelName(model.name)) : undefined;
-      models.set(model.modelId, { ...model, name });
+      const fields = Object.fromEntries(
+        Object.entries(model).filter(
+          ([key, value]) =>
+            [
+              "provider",
+              "badgeLabel",
+              "badgeDescription",
+              "isNew",
+              "capabilities",
+              "editions",
+            ].includes(key) &&
+            (typeof value === "string" ||
+              typeof value === "boolean" ||
+              (Array.isArray(value) && value.every((item) => typeof item === "string"))),
+        ),
+      );
+      models.set(model.modelId, { modelId: model.modelId, ...fields, ...(name ? { name } : {}) });
     }
     if (models.size === page.total)
       return { edition, total: page.total, models: [...models.values()] };
@@ -90,12 +109,13 @@ async function loadEdition(
 
 export default defineCommand({
   auth: "none",
+  optionalConsole: true,
   description: {
     "en-US":
-      "Compare Token Plan billing cycles, quotes, monthly credits, personal availability and models without signing in",
-    "zh-CN": "免登录查询 Token Plan 各周期报价、每月额度、个人版售卖状态及各版本可用模型",
+      "Compare Token Plan billing cycles, quotes, monthly credits, availability and models without signing in",
+    "zh-CN": "免登录查询 Token Plan 各周期报价、每月额度、售卖状态及各版本可用模型",
   },
-  usageArgs: "[--edition <personal|team|all>] [--include-models]",
+  usageArgs: "[--edition <personal|team|all>] [--include-models] [--anonymous] [--region <region>]",
   flags: {
     edition: {
       type: "string",
@@ -105,6 +125,19 @@ export default defineCommand({
         "en-US": "Select personal, team or all (default).",
         "zh-CN": "选择个人版 personal、团队版 team 或全部 all（默认）。",
       },
+    },
+    region: {
+      type: "string",
+      valueHint: "<region>",
+      choices: ["cn-beijing", "ap-southeast-1"] as const,
+      description: {
+        "en-US": "Catalog region, Beijing or Singapore.",
+        "zh-CN": "选择北京或新加坡目录。",
+      },
+    },
+    anonymous: {
+      type: "switch",
+      description: { "en-US": "Skip account enrichment.", "zh-CN": "只查公共目录，跳过账号增强。" },
     },
     includeModels: {
       type: "switch",
@@ -125,6 +158,8 @@ export default defineCommand({
   exampleArgs: [
     "",
     "--edition team",
+    "--anonymous",
+    "--anonymous --region ap-southeast-1",
     "--edition personal --include-models",
     "--include-models --output json",
   ],
@@ -133,7 +168,16 @@ export default defineCommand({
     const editions = EDITIONS.filter(
       (edition) => !flags.edition || flags.edition === "all" || flags.edition === edition,
     );
-    const config = catalogConsoleSettings(settings, ctx.client.baseUrl);
+    const config = catalogConsoleSettings(
+      flags.region
+        ? {
+            ...settings,
+            consoleRegion: flags.region,
+            consoleSite: flags.region === "cn-beijing" ? "domestic" : "international",
+          }
+        : settings,
+      ctx.client.baseUrl,
+    );
     const requests = editions.includes("personal") ? personalRequests(config) : [];
     const personal =
       requests.length && config.consoleSite !== "international"
@@ -143,16 +187,31 @@ export default defineCommand({
       editions.includes("team") && config.consoleSite !== "international"
         ? teamRequests(config)
         : undefined;
+    const stockRequest = (tier: string) => ({
+      api: STOCK_API,
+      data: {
+        queryCodingPlanSaleStatusRequest: {
+          commodityCode: "sfm_tokenplanteams_dp_cn",
+          commodityType: tier,
+        },
+      },
+    });
     if (settings.dryRun) {
       ctx.output.result({
         requests: [
           ...editions.map((edition) => requestFor(edition, 1)),
           ...(team ? [team.commodity, ...previewCycles(team.quote, ["month", "year"])] : []),
+          ...(team
+            ? [{ ...stockRequest("<plan_type>"), dependsOn: "GetCommodity", perTier: true }]
+            : []),
           ...(personal ? [personal] : []),
           ...requests.flatMap(({ stock, quote }) => [
             stock,
             ...(personal ? previewCycles(quote, ["month", "quarter", "year"]) : [quote]),
           ]),
+          ...(flags.anonymous
+            ? []
+            : accountRequests(editions.includes("personal"), flags.includeModels)),
         ],
       });
       return;
@@ -211,6 +270,91 @@ export default defineCommand({
       ...(teamData?.errors ?? []),
     );
 
+    const international = config.consoleSite === "international";
+    const region = international ? "ap-southeast-1" : "cn-beijing";
+    const label = (english: string, chinese: string) =>
+      localize({ "en-US": english, "zh-CN": chinese });
+    const models = entries.flatMap((entry) => entry.models ?? []);
+    const [enrichment, stockErrors] = await Promise.all([
+      flags.anonymous
+        ? { account: null, checks: [] }
+        : accountCatalog(
+            ctx.client,
+            editions.includes("personal"),
+            models,
+            international,
+            localize,
+          ),
+      Promise.all(
+        (teamData?.offers ?? []).map(async (offer) => {
+          const request = stockRequest(offer.tier);
+          try {
+            const result = unwrapConsoleResponse(await call(request.api, request.data)) as {
+              saleStatus?: boolean;
+            };
+            if (typeof result?.saleStatus !== "boolean")
+              throw new BailianError("Missing sale status. / 未返回售卖状态。");
+            offer.saleStatus = result.saleStatus;
+          } catch (error) {
+            offer.saleStatus = null;
+            return {
+              edition: "team" as const,
+              tier: offer.tier,
+              source: "stock",
+              message: error instanceof Error ? error.message : String(error),
+            };
+          }
+        }),
+      ),
+    ]);
+    for (const error of stockErrors) if (error) errors.push(error);
+    const origin = international
+      ? "https://common-buy-intl.alibabacloud.com"
+      : "https://common-buy.aliyun.com";
+    const buy = Object.fromEntries(
+      editions.map((edition) => [
+        edition,
+        origin + "/token-plan" + (edition === "personal" ? "/personal" : ""),
+      ]),
+    );
+    const confirm = label(
+      "Verify account eligibility, offers and the final amount on Buy. Stop if the amount changes.",
+      "请在购买页核对资格、账号优惠和最终金额，金额变化时请停止确认。",
+    );
+    const checks = [
+      ...enrichment.checks,
+      ...errors.map((error) =>
+        failureCheck(
+          { ...error, source: [error.edition, error.tier, error.source].filter(Boolean).join(".") },
+          localize,
+        ),
+      ),
+      ...entries.map((entry) =>
+        check(
+          entry.edition,
+          entry.total === null ? "unknown" : "ok",
+          entry.total === null ? "MODEL_COUNT_UNKNOWN" : "CATALOG",
+          { models: entry.total, tiers: entry.offers?.length ?? null },
+          confirm,
+        ),
+      ),
+      check("buyer", "unavailable", "ACCOUNT_QUOTE_UNVERIFIED", { buy }, confirm),
+      check(
+        "quotaWindows",
+        "unavailable",
+        "WINDOWS_NOT_REPORTED",
+        {},
+        label("Check your subscription with status.", "订阅后通过 status 核对实际窗口。"),
+      ),
+    ];
+    if (international && editions.includes("team"))
+      checks.push(check("team.price", "unavailable", "REGIONAL_PRICE_UNVERIFIED", {}, confirm));
+    const meta = contract(
+      flags.edition ?? "all",
+      enrichment.account ? "public+self" : "public",
+      region,
+      checks,
+    );
     const sections = entries.map(({ edition, total, models, offers: prices }) => {
       const title =
         edition === "personal"
@@ -223,17 +367,83 @@ export default defineCommand({
               "en-US": `${title} (${total})`,
               "zh-CN": `${title}（${total} 个模型）`,
             });
-      const rows = models?.map(({ modelId, name }) =>
-        name && name !== modelId ? `  ${modelId}  ${name}` : `  ${modelId}`,
+      const rows = models?.map(({ modelId, name, provider, capabilities }) =>
+        [
+          name && name !== modelId ? `  ${modelId}  ${name}` : `  ${modelId}`,
+          provider,
+          capabilities?.join(", "),
+          enrichment.account?.specs?.[modelId]?.contextWindow
+            ? label("Context", "上下文") +
+              " " +
+              enrichment.account.specs[modelId]?.contextWindow +
+              " tokens"
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
       );
-      return [heading, ...(prices ? renderOffers(prices, localize) : []), ...(rows ?? [])].join(
-        "\n",
-      );
+      const promotions = [
+        ...new Set(
+          prices?.flatMap((offer) =>
+            Object.values(offer.prices).flatMap(
+              (price) => price?.promotions.map((item) => item.name).filter(Boolean) ?? [],
+            ),
+          ),
+        ),
+      ];
+      return [
+        heading,
+        ...(prices ? renderOffers(prices, localize) : []),
+        ...promotions.map((name) => "  " + name),
+        ...(rows ?? []),
+      ].join("\n");
     });
     for (const error of errors) {
       const location = [error.edition, error.tier, error.source].filter(Boolean).join("/");
       sections.push(`${location}: ${error.message}`);
     }
-    ctx.output.result({ editions: entries, errors }, { text: sections.join("\n\n") });
+    const account = enrichment.account;
+    sections.unshift(
+      region +
+        " · QueryOrderLight · " +
+        meta.queriedAt +
+        "\n" +
+        label(
+          "Public quotes. Validity and quota windows unreported.",
+          "公开报价，生效时间、截止时间和额度窗口未提供。",
+        ),
+    );
+    if (account?.benefits?.length)
+      sections.push(
+        [
+          label(
+            "Personal tools and infrastructure · tier mapping unverified",
+            "个人工具与基础设施 · 档位对应关系待核对",
+          ),
+          ...account.benefits.map((row) =>
+            [row.title, row.currency, row.price, row.unit, row.documentation]
+              .filter(Boolean)
+              .join(" "),
+          ),
+        ].join("\n"),
+      );
+    if (account?.access)
+      sections.push(
+        [label("Access guide", "接入指南"), ...account.access.documentation].join("\n"),
+      );
+    sections.push(
+      [confirm, ...Object.entries(buy).map(([edition, url]) => edition + " · " + url)].join("\n"),
+    );
+    if (meta.warnings.length)
+      sections.push(
+        meta.warnings
+          .filter((row) => !["buyer", "quotaWindows"].includes(row.source))
+          .map((row) => row.source + " · " + row.nextAction)
+          .join("\n"),
+      );
+    ctx.output.result(
+      { ...meta, editions: entries, errors, account, buy, quotaWindows: null },
+      { text: sections.filter(Boolean).join("\n\n") },
+    );
   },
 });

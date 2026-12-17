@@ -65,6 +65,20 @@ async function run(
     const source = (Object.keys(requests) as (keyof typeof requests)[]).find(
       (key) => requests[key].api === api,
     );
+    if (api.endsWith("addon/list"))
+      return {
+        data: { DataV2: { data: { success: true, data: { total: 0, pageNum: 1, items: [] } } } },
+      };
+    const extra = api.endsWith("qwenwork_details")
+      ? { credits: 0 }
+      : api.endsWith("getModelStatistic")
+        ? { usages: [] }
+        : api.endsWith("getModelUsageConfig")
+          ? { usageUnitMapping: {} }
+          : api.endsWith("getModelMonitorDataWithOss")
+            ? { originData: [] }
+            : null;
+    if (extra) return { data: { DataV2: { data: { success: true, data: extra } } } };
     if (!source) throw new Error("Unexpected request");
     const value = payloads[source];
     if (value instanceof Error) throw value;
@@ -72,7 +86,7 @@ async function run(
   });
   await status.run({
     settings: { output, timeout: 5 },
-    flags: combined ? { edition: "all" } : {},
+    flags: combined ? { edition: "all" } : { edition: "personal" },
     client: {
       baseUrl: "https://dashscope.aliyuncs.com",
       console: call,
@@ -123,9 +137,9 @@ async function run(
   return { data, text: view?.text, call };
 }
 
-test("aggregates six read-only sources without printing card numbers or instance identifiers", async () => {
+test("aggregates eleven read-only sources without printing card numbers or instance identifiers", async () => {
   const { data, text, call } = await run();
-  expect(call).toHaveBeenCalledTimes(6);
+  expect(call).toHaveBeenCalledTimes(11);
   expect(call).toHaveBeenCalledWith(requests.subscription.api, {
     queryInstanceInfoRequest: { commodityCode: "sfm_tokenplansolo_public_cn" },
   });
@@ -165,7 +179,7 @@ test("aggregates six read-only sources without printing card numbers or instance
 
 test.each(["lite", "essential"])("%s skips inapplicable tool calls", async (specCode) => {
   const { data, call, text } = await run({ subscription: { status: "VALID", specCode } });
-  expect(call).toHaveBeenCalledTimes(4);
+  expect(call).toHaveBeenCalledTimes(9);
   expect(data.harness.status).toBe("not_applicable");
   expect(text).toContain("不适用");
 });

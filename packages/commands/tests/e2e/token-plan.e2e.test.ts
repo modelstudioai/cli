@@ -93,13 +93,25 @@ describe("e2e: token-plan", () => {
     ]);
     expect(preview.exitCode, preview.stderr).toBe(0);
     const { requests } = JSON.parse(preview.stdout);
-    expect(requests.map((request: { api: string }) => request.api)).toEqual([
+    expect(requests.slice(0, 6).map((request: { api: string }) => request.api)).toEqual([
       "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/subscription",
       "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage",
       "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/addon/summary",
       "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/reset-card/list",
       "zeldaEasy.broadscope-bailian.token-plan.detail",
       "zeldaEasy.bailian-commerce.tokenPlan.queryTokenPlanEquityInfo",
+    ]);
+    expect(
+      requests
+        .slice(6)
+        .map((row: { api?: string; action?: string }) => row.action ?? row.api?.split(".").pop()),
+    ).toEqual([
+      "/tokenplan/personal/api/v2/addon/list",
+      "/qwenwork/tokenplan/personal/api/v1/qwenwork_details",
+      "getModelUsageConfig",
+      "getModelStatistic",
+      "getModelMonitorDataWithOss",
+      "QueryAvailableInstances",
     ]);
     expect(requests[0].data.queryInstanceInfoRequest.commodityCode).toBe(
       "sfm_tokenplansolo_public_intl",
@@ -125,6 +137,9 @@ describe("e2e: token-plan", () => {
         method: "GET",
         query: { StatusList: ["NORMAL"], PageNo: "1" },
       },
+      { action: "GetSubscriptionStats" },
+      { action: "GetTokenPlanAccountDetail" },
+      { action: "CheckTokenPlanAutoRenewal" },
     ]);
   });
   test("team status previews a scoped OpenAPI read without credentials", async () => {
@@ -142,6 +157,7 @@ describe("e2e: token-plan", () => {
     expect(result.exitCode, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout).requests).toMatchObject([
       { method: "GET", action: "GetSubscriptionSeatDetails", query: { SeatId: "s1", PageNo: "1" } },
+      { action: "GetTokenPlanAccountDetail" },
     ]);
   });
   test("all previews personal, seat and shared package reads without login", async () => {
@@ -156,16 +172,17 @@ describe("e2e: token-plan", () => {
     ]);
     expect(result.exitCode, result.stderr).toBe(0);
     const { requests } = JSON.parse(result.stdout);
-    expect(requests).toHaveLength(13);
-    expect(requests.slice(11).map((r: { action: string }) => r.action)).toEqual([
+    expect(requests).toHaveLength(19);
+    expect(requests.slice(17).map((r: { action: string }) => r.action)).toEqual([
       "QueryAvailableInstances",
       "CheckTokenPlanAutoRenewal",
     ]);
-    expect(requests[10]).toMatchObject({ dependsOn: "GetOrganization", method: "GET" });
+    expect(requests[16]).toMatchObject({ dependsOn: "GetOrganization", method: "GET" });
     expect(requests[0].api).toContain("/personal/");
-    expect(requests.slice(6, 10).map((r: { action: string }) => r.action)).toEqual([
+    expect(requests.slice(11, 16).map((r: { action: string }) => r.action)).toEqual([
       "GetSubscriptionSeatDetails",
       "ListSubscriptionSharedPackages",
+      "GetSubscriptionStats",
       "GetTokenPlanAccountDetail",
       "GetOrganization",
     ]);
@@ -188,6 +205,45 @@ describe("e2e: token-plan", () => {
     }
   });
 
+  test("default status previews the combined read and validates team filters", async () => {
+    const preview = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
+      "token-plan",
+      "status",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(JSON.parse(preview.stdout).requests).toHaveLength(19);
+    for (const args of [
+      ["--tier", "standard"],
+      ["--edition", "team", "--assignment", "assigned", "--seat-id", "abc"],
+      ["--edition", "team", "--tier", "other"],
+    ]) {
+      const invalid = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
+        "token-plan",
+        "status",
+        ...args,
+        "--dry-run",
+      ]);
+      expect(invalid.exitCode).toBe(2);
+    }
+  });
+  test("explicit anonymous region never previews a Console-only enhancement", async () => {
+    const preview = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
+      "token-plan",
+      "catalog",
+      "--anonymous",
+      "--include-models",
+      "--region",
+      "ap-southeast-1",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    expect(preview.stdout).toContain("sfm_tokenplansolo_public_intl");
+    expect(preview.stdout).not.toMatch(/authenticated|public_cn|dp_cn/);
+  });
   test("catalog supports anonymous model discovery", async () => {
     const args = ["token-plan", "catalog"];
     const help = await runCommandHelp(TOKEN_PLAN_ROUTES, [...args, "--help"]);
@@ -224,6 +280,12 @@ describe("e2e: token-plan", () => {
         whenSupported: "year",
         params: expect.objectContaining({ pricingCycle: "Year", duration: "1" }),
       }),
+      expect.objectContaining({
+        perTier: true,
+        api: expect.stringContaining("queryCodingPlanSaleStatus"),
+      }),
+      expect.objectContaining({ when: "authenticated" }),
+      expect.objectContaining({ when: "authenticated" }),
     ]);
   });
 
@@ -239,7 +301,7 @@ describe("e2e: token-plan", () => {
     ]);
     expect(preview.exitCode, preview.stderr).toBe(0);
     const { requests } = JSON.parse(preview.stdout);
-    expect(requests).toHaveLength(18);
+    expect(requests).toHaveLength(20);
     expect(requests[1].endpoint).toContain("action=GetCommodity");
     for (const [index, tier] of ["lite", "essential", "standard", "pro"].entries()) {
       expect(requests[2 + 4 * index].data.queryCodingPlanSaleStatusRequest).toEqual({

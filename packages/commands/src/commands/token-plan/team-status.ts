@@ -1,3 +1,4 @@
+import { failureCode } from "./diagnostics.ts";
 import { BailianError, type Client, type LocalizedText } from "bailian-cli-core";
 import { renderGauge } from "bailian-cli-runtime";
 import { formatDateTime, formatNumber } from "../shared/format.ts";
@@ -6,6 +7,46 @@ import { callTokenPlanApi, prepareTokenPlanRequest } from "./utils.ts";
 
 const action = "GetSubscriptionSeatDetails";
 const path = "/tokenplan/subscription/seat-detail";
+const statsAction = "GetSubscriptionStats";
+const statsPath = "/tokenplan/subscription/stats";
+interface Stats {
+  SubscriptionStartTime?: number;
+  SubscriptionEndTime?: number;
+  Items?: {
+    SeatType?: string;
+    TotalSeats?: number;
+    AssignedSeats?: number;
+    SeatCredits?: number;
+    SeatRemainingCredits?: number;
+    SeatRefreshTime?: number;
+  }[];
+}
+async function loadStats(client: Client) {
+  const response = await callTokenPlanApi<{ Success?: boolean; Data?: Stats; Message?: string }>({
+    client,
+    action: statsAction,
+    path: statsPath,
+    method: "GET",
+    queryParams: {},
+  });
+  const data = response.Data;
+  if (response.Success === false || !Array.isArray(data?.Items))
+    throw new BailianError(
+      response.Message || "Missing subscription statistics. / 未返回订阅汇总。",
+    );
+  return {
+    startTime: timestamp(data.SubscriptionStartTime),
+    endTime: timestamp(data.SubscriptionEndTime),
+    tiers: data.Items.map((row) => ({
+      tier: row.SeatType ?? null,
+      total: amount(row.TotalSeats),
+      assigned: amount(row.AssignedSeats),
+      remainingCredits: amount(row.SeatRemainingCredits),
+      totalCredits: amount(row.SeatCredits),
+      resetTime: timestamp(row.SeatRefreshTime),
+    })),
+  };
+}
 const packagesAction = "ListSubscriptionSharedPackages";
 const packagesPath = "/tokenplan/subscription/shared-packages";
 function packageQuery(page: number) {
@@ -38,6 +79,11 @@ export function teamPreview(client: Client, seatId?: string) {
               endpoint: prepareTokenPlanRequest(client, packagesPath, packageQuery(1)).endpoint,
               query: packageQuery(1),
             },
+            {
+              action: statsAction,
+              method: "GET",
+              endpoint: prepareTokenPlanRequest(client, statsPath, {}).endpoint,
+            },
           ]),
     ],
   };
@@ -64,9 +110,16 @@ function cycle(item: Pick<TokenPlanSeatDetail, "EquityList">) {
     cycleEndTime: timestamp(credits?.CycleEndTime),
   };
 }
-function parseSeat(item: TokenPlanSeatDetail) {
+function parseSeat(item: TokenPlanSeatDetail, accountId?: string) {
   return {
     seatId: item.SeatId!,
+    mine:
+      item.AssignedStatus === "UNASSIGNED"
+        ? false
+        : accountId && item.AccountId
+          ? item.AccountId === accountId
+          : null,
+    startTime: timestamp(item.StartTime),
     tier: item.SpecType ?? null,
     status: item.Status ?? null,
     assignedStatus: item.AssignedStatus ?? null,
@@ -85,7 +138,10 @@ function sum(seats: ReturnType<typeof cycle>[], key: "remainingCredits" | "total
   }
   return value;
 }
-type PageItem = Pick<TokenPlanSeatDetail, "InstanceCode" | "EquityList" | "Status">;
+type PageItem = Pick<
+  TokenPlanSeatDetail,
+  "InstanceCode" | "EquityList" | "Status" | "EndTime" | "StartTime"
+>;
 async function pages<T extends PageItem>(
   client: Client,
   api: string,
@@ -97,7 +153,8 @@ async function pages<T extends PageItem>(
   const invalidPage = () =>
     new BailianError(`${api}: Inconsistent page data. / 分页数据不完整或不一致。`);
   let total: number | undefined;
-  for (let page = 1; ; page++) {
+  let page = 1;
+  for (; ; page++) {
     const response = await callTokenPlanApi<{
       Success?: boolean;
       Message?: string;
@@ -126,17 +183,23 @@ async function pages<T extends PageItem>(
     if (byId.size === total) break;
     if (!data.Items.length || byId.size > total) throw invalidPage();
   }
-  return [...byId.values()];
+  return { items: [...byId.values()], pages: page };
 }
 async function loadPackages(client: Client) {
-  const records = await pages<PageItem>(
+  const { items: records, pages: pageCount } = await pages<PageItem>(
     client,
     packagesAction,
     packagesPath,
     packageQuery,
     (item) => item.InstanceCode,
   );
-  const items = records.filter((item) => item.Status === "NORMAL").map((item) => cycle(item));
+  const items = records
+    .filter((item) => item.Status === "NORMAL")
+    .map((item) => ({
+      ...cycle(item),
+      startTime: timestamp(item.StartTime),
+      endTime: timestamp(item.EndTime),
+    }));
   if (records.some((item) => !item.Status))
     throw new BailianError("Missing shared package status. / 未返回共享包状态。");
   const remainingCredits = sum(items, "remainingCredits");
@@ -144,6 +207,8 @@ async function loadPackages(client: Client) {
   const ends = items.flatMap((item) => (item.cycleEndTime === null ? [] : [item.cycleEndTime]));
   return {
     total: items.length,
+    pages: pageCount,
+    nearestExpireTime: nearest(items),
     remainingCredits,
     totalCredits,
     remainingPercent: percent(remainingCredits, totalCredits),
@@ -151,8 +216,18 @@ async function loadPackages(client: Client) {
     items,
   };
 }
-export async function loadTeamStatus(client: Client, seatId?: string) {
-  const [records, packages] = await Promise.all([
+function nearest(items: { endTime: number | null }[]) {
+  return items.length && items.every((item) => item.endTime !== null)
+    ? Math.min(...items.map((item) => item.endTime!))
+    : null;
+}
+export async function loadTeamStatus(
+  client: Client,
+  seatId?: string,
+  identity?: Promise<{ accountId: string }>,
+  filters?: { tier?: string; assignment?: string },
+) {
+  const [details, packs, stats, account] = await Promise.allSettled([
     pages<TokenPlanSeatDetail>(
       client,
       action,
@@ -160,23 +235,51 @@ export async function loadTeamStatus(client: Client, seatId?: string) {
       (page) => query(page, seatId),
       (item) => (seatId && item.SeatId !== seatId ? undefined : item.SeatId),
     ),
-    seatId
-      ? undefined
-      : loadPackages(client)
-          .then((value) => ({ value, errors: [] }))
-          .catch((error: unknown) => ({
-            value: null,
-            errors: [
-              {
-                source: "sharedPackages",
-                message: error instanceof Error ? error.message : String(error),
-              },
-            ],
-          })),
+    seatId ? undefined : loadPackages(client),
+    seatId ? undefined : loadStats(client),
+    identity,
   ]);
-  const seats = records.map(parseSeat);
-  const sharedPackages = packages?.value;
-  const errors = packages?.errors ?? [];
+  if (
+    details.status === "rejected" &&
+    (seatId || (packs.status === "rejected" && stats.status === "rejected"))
+  )
+    throw details.reason;
+  const errors = [
+    ["seats", details],
+    ["sharedPackages", packs],
+    ["subscriptionStats", stats],
+  ] as const;
+  const failures: { source: string; message: string; reasonCode: string }[] = errors.flatMap(
+    ([source, result]) =>
+      result.status === "rejected"
+        ? [
+            {
+              source,
+              reasonCode: failureCode(result.reason),
+              message:
+                result.reason instanceof Error ? result.reason.message : String(result.reason),
+            },
+          ]
+        : [],
+  );
+  if (account.status === "rejected")
+    failures.push({
+      source: "account",
+      reasonCode: failureCode(account.reason),
+      message: account.reason instanceof Error ? account.reason.message : String(account.reason),
+    });
+  const records = details.status === "fulfilled" ? details.value.items : [];
+  const seats = records
+    .filter(
+      (item) =>
+        (!filters?.tier || item.SpecType === filters.tier) &&
+        (!filters?.assignment || item.AssignedStatus === filters.assignment),
+    )
+    .map((item) =>
+      parseSeat(item, account.status === "fulfilled" ? account.value?.accountId : undefined),
+    );
+  const sharedPackages = packs.status === "fulfilled" ? packs.value : null;
+  const subscriptionStats = stats.status === "fulfilled" ? stats.value : null;
   const incomplete =
     sharedPackages?.items.some(
       (item) =>
@@ -193,14 +296,20 @@ export async function loadTeamStatus(client: Client, seatId?: string) {
     edition: "team" as const,
     generatedAt: Date.now(),
     scope: seatId ? "seat" : "visible",
-    partial: missing > 0 || incomplete || errors.length > 0,
-    ...(packages ? { sharedPackages, errors } : {}),
+    partial: missing > 0 || incomplete || failures.length > 0,
+    seatPages: details.status === "fulfilled" ? details.value.pages : null,
+    errors: failures,
+    ...(seatId ? {} : { sharedPackages, subscriptionStats }),
+    harness: { status: "not_applicable" },
+    filters,
     summary: {
-      total: seats.length,
-      assigned,
-      unassigned,
-      unknownAssignment: seats.length - assigned - unassigned,
-      missingCredits: missing,
+      nearestExpireTime: nearest(seats),
+      total: details.status === "fulfilled" ? seats.length : null,
+      assigned: details.status === "fulfilled" ? assigned : null,
+      unassigned: details.status === "fulfilled" ? unassigned : null,
+      unknownAssignment:
+        details.status === "fulfilled" ? seats.length - assigned - unassigned : null,
+      missingCredits: details.status === "fulfilled" ? missing : null,
       remainingCredits,
       totalCredits,
       remainingPercent: percent(remainingCredits, totalCredits),
@@ -227,7 +336,32 @@ export function renderTeamStatus(
   };
   const lines = [l("Token Plan Team", "Token Plan 团队版") + " · " + time(report.generatedAt)];
   const s = report.summary;
-  if (!s.total)
+  const stats = report.subscriptionStats;
+  if (stats) {
+    lines.push(l("Subscription expires", "订阅到期") + "  " + time(stats.endTime));
+    for (const tier of stats.tiers)
+      lines.push(
+        [
+          tier.tier,
+          l("Assigned / total", "已分配 / 总席位") +
+            " " +
+            number(tier.assigned) +
+            " / " +
+            number(tier.total),
+          l("Credits remaining", "剩余 Credits") + " " + number(tier.remainingCredits),
+          l("Resets", "刷新") + " " + time(tier.resetTime),
+        ].join(" · "),
+      );
+  }
+  lines.push(
+    l("Personal tool benefits do not apply to teams.", "个人附赠工具权益不适用于团队版。"),
+  );
+  if (s.nearestExpireTime)
+    lines.push(l("Nearest seat expiration", "席位最近到期") + " " + time(s.nearestExpireTime));
+  for (const error of report.errors ?? [])
+    if (error.source !== "sharedPackages") lines.push(error.source + " · " + error.message);
+  if (s.total === null) lines.push(l("Seat query failed", "席位查询失败"));
+  else if (!s.total)
     lines.push(l("No matching active seats visible.", "未查到可见且符合条件的有效席位。"));
   else if (report.scope === "visible") {
     lines.push(
@@ -252,7 +386,12 @@ export function renderTeamStatus(
     const packs = report.sharedPackages;
     lines.push("", l("Shared packages", "团队共享用量包"));
     if (!packs)
-      lines.push("  " + l("Query failed", "查询失败") + " · " + report.errors?.[0]?.message);
+      lines.push(
+        "  " +
+          l("Query failed", "查询失败") +
+          " · " +
+          report.errors?.find((item) => item.source === "sharedPackages")?.message,
+      );
     else if (!packs.total)
       lines.push("  " + l("No active shared packages", "暂无生效的共享用量包"));
     else {
@@ -261,7 +400,9 @@ export function renderTeamStatus(
         "  " + quota(packs),
         "  " + l("Earliest cycle end", "最近周期结束") + "  " + time(packs.nearestCycleEndTime),
       );
-      if (packs.total > 1)
+      if (packs.nearestExpireTime)
+        lines.push(l("Next expiration", "最近到期") + " " + time(packs.nearestExpireTime));
+      if (packs.total > 0)
         packs.items.forEach((item, index) =>
           lines.push(
             "  #" + (index + 1) + "  " + quota(item),
@@ -279,7 +420,21 @@ export function renderTeamStatus(
           : l("Unknown assignment", "分配状态未知");
     lines.push(
       "",
-      [seat.seatId, seat.tier, seat.status, state].filter(Boolean).join(" · "),
+      [
+        seat.seatId,
+        seat.tier,
+        seat.status,
+        state,
+        seat.assignedStatus === "ASSIGNED"
+          ? seat.mine === null
+            ? l("Unknown owner", "归属未知")
+            : seat.mine
+              ? l("My seat", "本人")
+              : l("Other", "非本人")
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
       "  " + quota(seat),
       "  " + l("Cycle ends", "本周期结束") + "  " + time(seat.cycleEndTime),
       "  " + l("Expires", "订阅到期") + "  " + time(seat.endTime),

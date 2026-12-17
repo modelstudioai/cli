@@ -7,18 +7,18 @@ Index: [index.md](index.md)
 
 ## Commands in this group
 
-| Command                       | Authentication             | Description                                                                                                     |
-| ----------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `bl token-plan account get`   | AK/SK                      | Show your Token Plan account, organization roles and workspace memberships                                      |
-| `bl token-plan add-member`    | AK/SK                      | Add a member to a Token Plan organization                                                                       |
-| `bl token-plan assign-seats`  | AK/SK                      | Batch assign Token Plan seats to members                                                                        |
-| `bl token-plan autorenew get` | AK/SK                      | Check Token Plan auto-renewal status and renewal periods                                                        |
-| `bl token-plan catalog`       | No Auth                    | Compare Token Plan billing cycles, quotes, monthly credits, personal availability and models without signing in |
-| `bl token-plan create-key`    | AK/SK                      | Create a Token Plan API key for a seat                                                                          |
-| `bl token-plan harness-quota` | Console                    | Show Token Plan harness entitlement quota usage                                                                 |
-| `bl token-plan list-seats`    | AK/SK                      | List Token Plan subscription seat details                                                                       |
-| `bl token-plan org get`       | AK/SK                      | Show the current Token Plan organization and its SSO options                                                    |
-| `bl token-plan status`        | Console or OpenAPI by mode | Show personal subscription and benefits or team seats, shared packages and remaining Credits                    |
+| Command                       | Authentication             | Description                                                                                            |
+| ----------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `bl token-plan account get`   | AK/SK                      | Show your Token Plan account, organization roles and workspace memberships                             |
+| `bl token-plan add-member`    | AK/SK                      | Add a member to a Token Plan organization                                                              |
+| `bl token-plan assign-seats`  | AK/SK                      | Batch assign Token Plan seats to members                                                               |
+| `bl token-plan autorenew get` | AK/SK                      | Check Token Plan auto-renewal status and renewal periods                                               |
+| `bl token-plan catalog`       | No Auth                    | Compare Token Plan billing cycles, quotes, monthly credits, availability and models without signing in |
+| `bl token-plan create-key`    | AK/SK                      | Create a Token Plan API key for a seat                                                                 |
+| `bl token-plan harness-quota` | Console                    | Show Token Plan harness entitlement quota usage                                                        |
+| `bl token-plan list-seats`    | AK/SK                      | List Token Plan subscription seat details                                                              |
+| `bl token-plan org get`       | AK/SK                      | Show the current Token Plan organization and its SSO options                                           |
+| `bl token-plan status`        | Console or OpenAPI by mode | Check remaining Credits, seat ownership, recovery steps and 24-hour model and tool activity            |
 
 ## Command details
 
@@ -182,19 +182,21 @@ bl token-plan autorenew get --dry-run
 
 ### `bl token-plan catalog`
 
-| Field              | Value                                                                                                           |
-| ------------------ | --------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `token-plan catalog`                                                                                            |
-| **Description**    | Compare Token Plan billing cycles, quotes, monthly credits, personal availability and models without signing in |
-| **Authentication** | No Auth                                                                                                         |
-| **Usage**          | `bl token-plan catalog [--edition <personal\|team\|all>] [--include-models]`                                    |
+| Field              | Value                                                                                                          |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `token-plan catalog`                                                                                           |
+| **Description**    | Compare Token Plan billing cycles, quotes, monthly credits, availability and models without signing in         |
+| **Authentication** | No Auth                                                                                                        |
+| **Usage**          | `bl token-plan catalog [--edition <personal\|team\|all>] [--include-models] [--anonymous] [--region <region>]` |
 
 #### Flags
 
-| Flag                              | Type   | Required | Description                                            |
-| --------------------------------- | ------ | -------- | ------------------------------------------------------ |
-| `--edition <personal\|team\|all>` | string | no       | Select personal, team or all (default).                |
-| `--include-models`                | switch | no       | Include the model list alongside each edition's count. |
+| Flag                                    | Type   | Required | Description                                            |
+| --------------------------------------- | ------ | -------- | ------------------------------------------------------ |
+| `--edition <personal\|team\|all>`       | string | no       | Select personal, team or all (default).                |
+| `--region <cn-beijing\|ap-southeast-1>` | string | no       | Catalog region, Beijing or Singapore.                  |
+| `--anonymous`                           | switch | no       | Skip account enrichment.                               |
+| `--include-models`                      | switch | no       | Include the model list alongside each edition's count. |
 
 #### Notes
 
@@ -208,6 +210,14 @@ bl token-plan catalog
 
 ```bash
 bl token-plan catalog --edition team
+```
+
+```bash
+bl token-plan catalog --anonymous
+```
+
+```bash
+bl token-plan catalog --anonymous --region ap-southeast-1
 ```
 
 ```bash
@@ -371,26 +381,28 @@ bl token-plan org get --dry-run
 
 ### `bl token-plan status`
 
-| Field              | Value                                                                                        |
-| ------------------ | -------------------------------------------------------------------------------------------- |
-| **Name**           | `token-plan status`                                                                          |
-| **Description**    | Show personal subscription and benefits or team seats, shared packages and remaining Credits |
-| **Authentication** | Console or OpenAPI by mode                                                                   |
-| **Usage**          | `bl token-plan status [--edition <personal\|team\|all>] [--seat-id <id>]`                    |
+| Field              | Value                                                                                                            |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `token-plan status`                                                                                              |
+| **Description**    | Check remaining Credits, seat ownership, recovery steps and 24-hour model and tool activity                      |
+| **Authentication** | Console or OpenAPI by mode                                                                                       |
+| **Usage**          | `bl token-plan status [--edition <personal\|team\|all>] [--seat-id <id>] [--tier <tier>] [--assignment <state>]` |
 
 #### Flags
 
-| Flag                              | Type   | Required | Description                                                            |
-| --------------------------------- | ------ | -------- | ---------------------------------------------------------------------- |
-| `--seat-id <id>`                  | string | no       | Show one visible team seat.                                            |
-| `--edition <personal\|team\|all>` | string | no       | Personal (default, Console), team or all (OpenAPI).                    |
-| `--console-region <region>`       | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)               |
-| `--console-site <site>`           | string | no       | Console site: domestic, international                                  |
-| `--console-switch-agent <uid>`    | number | no       | Switch agent UID for delegated access                                  |
-| `--workspace-id <id>`             | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                               |
-| `--access-key-id <key>`           | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)         |
-| `--access-key-secret <key>`       | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET) |
-| `--security-token <token>`        | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)   |
+| Flag                                  | Type   | Required | Description                                                            |
+| ------------------------------------- | ------ | -------- | ---------------------------------------------------------------------- |
+| `--tier <standard\|pro\|max>`         | string | no       | Filter visible seats by tier in team mode.                             |
+| `--assignment <assigned\|unassigned>` | string | no       | Filter visible seats by assignment in team mode.                       |
+| `--seat-id <id>`                      | string | no       | Show one visible team seat.                                            |
+| `--edition <personal\|team\|all>`     | string | no       | All visible editions (default), personal or team.                      |
+| `--console-region <region>`           | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)               |
+| `--console-site <site>`               | string | no       | Console site: domestic, international                                  |
+| `--console-switch-agent <uid>`        | number | no       | Switch agent UID for delegated access                                  |
+| `--workspace-id <id>`                 | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                               |
+| `--access-key-id <key>`               | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)         |
+| `--access-key-secret <key>`           | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET) |
+| `--security-token <token>`            | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)   |
 
 #### Notes
 
@@ -418,6 +430,10 @@ bl token-plan status --edition all --output json
 
 ```bash
 bl token-plan status --edition team
+```
+
+```bash
+bl token-plan status --edition team --tier standard --assignment assigned
 ```
 
 ```bash

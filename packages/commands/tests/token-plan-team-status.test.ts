@@ -28,6 +28,10 @@ async function run(
 ) {
   const result = vi.fn();
   const openApiQueryJson = vi.fn(async ({ queryParams, action }) => {
+    if (action === "GetTokenPlanAccountDetail")
+      return { Data: { AccountId: "secret-account", OrgMemberships: [] } };
+    if (action === "CheckTokenPlanAutoRenewal") return { Data: { AutoRenewal: 0 } };
+    if (action === "GetSubscriptionStats") return { Data: { Items: [] } };
     const page = (action === "ListSubscriptionSharedPackages" ? packs : pages)[
       Number(queryParams.PageNo) - 1
     ];
@@ -36,7 +40,11 @@ async function run(
   });
   await status.run({
     flags: { edition: "team", seatId },
-    client: { baseUrl: "https://dashscope.aliyuncs.com", openApiQueryJson },
+    client: {
+      baseUrl: "https://dashscope.aliyuncs.com",
+      resolveOpenApiHost: (host: string) => host,
+      openApiQueryJson,
+    },
     settings: { output: "text" },
     localize: (t: LocalizedText) => (typeof t === "string" ? t : t["zh-CN"]),
     output: { result },
@@ -56,7 +64,7 @@ test("team paginates and aggregates remaining seat Credits without member identi
     { Total: 2, Items: [seat] },
     { Total: 2, Items: [second] },
   ]);
-  expect(openApiQueryJson).toHaveBeenCalledTimes(3);
+  expect(openApiQueryJson).toHaveBeenCalledTimes(6);
   expect(report.summary).toMatchObject({
     total: 2,
     assigned: 1,
@@ -91,9 +99,12 @@ test("single seat preserves missing balances instead of reporting exhaustion", a
 test("empty result, repeated pages, unexpected seats and permissions stay distinct", async () => {
   expect((await run([{ Items: [], Total: 0 }])).text).toContain("未查到");
   const page = { Items: [seat], Total: 2 };
-  await expect(run([page, page])).rejects.toThrow("Inconsistent");
+  expect((await run([page, page])).report.errors[0].message).toContain("Inconsistent");
   await expect(run([page], "other")).rejects.toThrow("Inconsistent");
-  await expect(run([new Error("NoPermission")])).rejects.toThrow("NoPermission");
+  const failed = (await run([new Error("NoPermission")])).report;
+  expect(failed.summary.total).toBeNull();
+  expect(failed.sharedPackages.total).toBe(0);
+  expect(failed.errors[0].message).toBe("NoPermission");
 });
 const pack = {
   InstanceCode: "secret-pack",
@@ -139,7 +150,7 @@ test("shared packages render without seats and single-seat requests skip shared 
   expect(text).toContain("团队共享用量包");
   expect(text).toContain("剩余 0%");
   const one = await run(visible, "seat-1");
-  expect(one.openApiQueryJson).toHaveBeenCalledTimes(1);
+  expect(one.openApiQueryJson).toHaveBeenCalledTimes(2);
   expect(one.report).not.toHaveProperty("sharedPackages");
 });
 test("empty packs, unavailable quota and failed queries are distinct", async () => {

@@ -1,3 +1,4 @@
+import { failureCode } from "./diagnostics.ts";
 import { BailianError, type ConsoleCall, unwrapConsoleResponse } from "bailian-cli-core";
 import { readNumber } from "../usage/quota-box.ts";
 import { readWindows, TOKEN_PLAN_USAGE_API } from "../usage/token-plan.ts";
@@ -143,7 +144,13 @@ export async function loadPersonalStatus(call: ConsoleCall, requests: Requests) 
   const errors = Object.entries(results).flatMap(([source, result]) => {
     if (!result || result.value !== null) return [];
     const error = result.error;
-    return [{ source, message: error instanceof Error ? error.message : String(error) }];
+    return [
+      {
+        source,
+        reasonCode: failureCode(error),
+        message: error instanceof Error ? error.message : String(error),
+      },
+    ];
   });
   if (Object.values(results).every((result) => result?.value == null)) throw subscription.error;
 

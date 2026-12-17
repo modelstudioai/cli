@@ -40,6 +40,7 @@ export function teamRequests(settings: Settings) {
   };
 }
 type TeamOffer = {
+  saleStatus?: boolean | null;
   tier: string;
   name: string;
   creditsPerSeatPerMonth: number | null;

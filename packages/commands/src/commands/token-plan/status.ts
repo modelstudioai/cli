@@ -1,3 +1,6 @@
+import { prepareTokenPlanRequest } from "./utils.ts";
+import { activityRequests, loadActivity } from "./activity.ts";
+import { contract, diagnose, failureCheck, failureCode, check } from "./diagnostics.ts";
 import { loadRenewals, personalReads, renewalPreview, renderRenewals } from "./autorenew/get.ts";
 import { accountPreview, loadAccount, renderAccount } from "./account/get.ts";
 import { orgPreview, loadOrg, renderOrg } from "./org/get.ts";
@@ -7,7 +10,10 @@ import { formatDateTime, formatNumber } from "../shared/format.ts";
 import { loadPersonalStatus, type PersonalStatus, statusRequests } from "./personal-status.ts";
 import { loadTeamStatus, renderTeamStatus, teamPreview } from "./team-status.ts";
 
-function renderStatus(report: PersonalStatus, localize: (text: LocalizedText) => string) {
+function renderStatus(
+  report: Awaited<ReturnType<typeof personalStatus>>,
+  localize: (text: LocalizedText) => string,
+) {
   const label = (english: string, chinese: string) =>
     localize({ "en-US": english, "zh-CN": chinese });
   const unknown = label("Unknown", "未知");
@@ -50,7 +56,7 @@ function renderStatus(report: PersonalStatus, localize: (text: LocalizedText) =>
         lines.push(`    ${label("Resets", "下次重置")}  ${time(window.resetTime)}`);
     }
     const { per1MonthRemainingCredits: remaining, per1MonthTotalCredits: total } = usage;
-    if (usage.per1MonthUsedCredits !== undefined || total !== undefined) {
+    if (usage.per1MonthUsedCredits !== undefined || total !== undefined || usage.hasQuotaData) {
       lines.push(
         `  ${label("Monthly Credits remaining / total", "月度 Credits 剩余 / 总量")}  ${amount(remaining)} / ${amount(total)}`,
       );
@@ -92,13 +98,7 @@ function renderStatus(report: PersonalStatus, localize: (text: LocalizedText) =>
     if (addons.nearestExpireTime)
       lines.push(`  ${label("Next expiry", "最近到期")}  ${time(addons.nearestExpireTime)}`);
   }
-  lines.push(
-    "",
-    label(
-      "Model calls stop when all plan Credits run out. No automatic switch to pay-as-you-go.",
-      "模型可用 Credits 全部用尽后停止调用，不自动转按量付费。",
-    ),
-  );
+
   if (harness.status !== "not_applicable")
     lines.push(
       label(
@@ -106,6 +106,49 @@ function renderStatus(report: PersonalStatus, localize: (text: LocalizedText) =>
         "工具权益独立计量，超出额度后继续使用可能产生费用。",
       ),
     );
+  if (subscription?.startTime)
+    lines.push(label("Starts", "订阅开始") + "  " + time(subscription.startTime));
+  for (const item of report.addonList.items)
+    lines.push(
+      [
+        item.tier,
+        item.status,
+        label("Remaining Credits", "剩余 Credits"),
+        item.remainingCredits ?? "—",
+        "/",
+        item.totalCredits ?? "—",
+        label("Expires", "到期"),
+        time(item.endTime),
+      ].join(" "),
+    );
+  const activity = report.activity;
+  lines.push(
+    "",
+    label("Activity by model and tool (24 h)", "模型与工具消耗明细（近 24 小时）"),
+    time(activity.startTime) + " – " + time(activity.endTime),
+  );
+  if (!activity.metrics?.length)
+    lines.push(activity.metrics ? label("No records", "暂无记录") : missing);
+  const metricLine = (item: NonNullable<typeof activity.metrics>[number]) =>
+    [item.key, item.value ?? "—", item.unit ?? missing].join(" ");
+  for (const item of activity.metrics ?? [])
+    lines.push(
+      "  " +
+        (item.kind === "tool"
+          ? label("Tool", "工具")
+          : item.kind === "model"
+            ? label("Model", "模型")
+            : unknown) +
+        " · " +
+        metricLine(item),
+    );
+  for (const row of activity.models)
+    lines.push("  " + row.modelId + " · " + row.metrics.map(metricLine).join(" · "));
+  lines.push(
+    label("Qwen Work Credits (separate)", "千问办公 Credits（独立统计）") +
+      "  " +
+      (activity.officeCredits ?? missing),
+  );
   if (report.partial) {
     lines.push("", label("Partial results", "部分查询失败"));
     for (const error of report.errors) lines.push(`  ${error.source}: ${error.message}`);
@@ -115,18 +158,29 @@ function renderStatus(report: PersonalStatus, localize: (text: LocalizedText) =>
 
 async function personalStatus(client: Client, reads = personalReads(client)) {
   const { requests, subscription } = await reads;
-  return loadPersonalStatus(
-    (api, data) => (api === requests.subscription.api ? subscription() : client.console(api, data)),
-    requests,
-  );
+  const [base, details] = await Promise.all([
+    loadPersonalStatus(
+      (api, data) =>
+        api === requests.subscription.api ? subscription() : client.console(api, data),
+      requests,
+    ),
+    loadActivity(client, requests.addons.data.commodityCode.endsWith("_intl")),
+  ]);
+  return {
+    ...base,
+    ...details,
+    errors: [...base.errors, ...details.errors],
+    partial: base.partial || details.errors.length > 0,
+  };
 }
 
 async function allStatus(client: Client, timeout: number, pre: boolean) {
   const reads = personalReads(client);
+  const identity = loadAccount(client);
   const [personal, team, account, organization, autoRenew] = await Promise.allSettled([
     personalStatus(client, reads),
-    loadTeamStatus(client),
-    loadAccount(client),
+    loadTeamStatus(client, undefined, identity),
+    identity,
     loadOrg(client, timeout, pre),
     loadRenewals(client, "all", reads),
   ]);
@@ -149,6 +203,7 @@ async function allStatus(client: Client, timeout: number, pre: boolean) {
         {
           edition,
           source,
+          reasonCode: failureCode(error),
           message: error instanceof Error ? error.message : String(error),
         },
       ];
@@ -170,7 +225,7 @@ async function allStatus(client: Client, timeout: number, pre: boolean) {
     partial: Object.values(reports).some((report) => !report || report.partial),
     errors: [
       ...errors("personal", personal),
-      ...errors("team", team),
+      ...errors("team", team).filter((error) => error.source !== "account"),
       ...errors("team", account, "account"),
       ...errors("team", organization, "organization"),
       ...(autoRenew.status === "fulfilled"
@@ -226,14 +281,34 @@ export function renderAllStatus(
 
 export default defineCommand({
   auth: "console",
+  optionalConsole: true,
   description: {
     "en-US":
-      "Show personal subscription and benefits or team seats, shared packages and remaining Credits",
-    "zh-CN": "查看个人版订阅与权益，或团队版席位、共享用量包和剩余 Credits",
+      "Check remaining Credits, seat ownership, recovery steps and 24-hour model and tool activity",
+    "zh-CN": "诊断个人和团队剩余额度、席位归属与恢复方式，按模型和工具查看近 24 小时消耗",
   },
-  useOpenApiWhen: (flags) => flags.edition === "team" || flags.edition === "all",
-  usageArgs: "[--edition <personal|team|all>] [--seat-id <id>]",
+  useOpenApiWhen: (flags) => flags.edition !== "personal",
+  usageArgs:
+    "[--edition <personal|team|all>] [--seat-id <id>] [--tier <tier>] [--assignment <state>]",
   flags: {
+    tier: {
+      type: "string",
+      choices: ["standard", "pro", "max"] as const,
+      valueHint: "<tier>",
+      description: {
+        "en-US": "Filter visible seats by tier in team mode.",
+        "zh-CN": "团队版按档位筛选可见席位。",
+      },
+    },
+    assignment: {
+      type: "string",
+      choices: ["assigned", "unassigned"] as const,
+      valueHint: "<state>",
+      description: {
+        "en-US": "Filter visible seats by assignment in team mode.",
+        "zh-CN": "团队版按分配状态筛选可见席位。",
+      },
+    },
     seatId: {
       type: "string",
       valueHint: "<id>",
@@ -244,13 +319,20 @@ export default defineCommand({
       valueHint: "<personal|team|all>",
       choices: ["personal", "team", "all"] as const,
       description: {
-        "en-US": "Personal (default, Console), team or all (OpenAPI).",
-        "zh-CN":
-          "个人版 personal（默认，Console）、团队版 team 或全部 all（后两者使用 OpenAPI 凭证）。",
+        "en-US": "All visible editions (default), personal or team.",
+        "zh-CN": "默认汇总可查范围 all，也可选择个人版 personal 或团队版 team。",
       },
     },
   },
   validate(flags) {
+    if (
+      (flags.tier || flags.assignment) &&
+      (flags.edition !== "team" || flags.seatId !== undefined)
+    )
+      return {
+        "en-US": "Use seat filters with --edition team without --seat-id.",
+        "zh-CN": "席位筛选仅适用于 --edition team 且不能同时指定 --seat-id。",
+      };
     if (flags.seatId !== undefined && (!flags.seatId.trim() || flags.edition !== "team"))
       return {
         "en-US": "Use a nonempty --seat-id with --edition team.",
@@ -263,6 +345,7 @@ export default defineCommand({
     "--edition all",
     "--edition all --output json",
     "--edition team",
+    "--edition team --tier standard --assignment assigned",
     "--edition team --seat-id seat-example --output json",
     "--dry-run",
   ],
@@ -286,58 +369,195 @@ export default defineCommand({
     },
   ],
   async run(ctx) {
-    if (ctx.flags.edition === "all") {
-      if (ctx.settings.dryRun) {
-        const team = teamPreview(ctx.client);
-        const international = team.requests[0]?.endpoint.includes("ap-southeast-1") ?? false;
-        ctx.output.result({
-          requests: [
-            ...Object.values(statusRequests(international)),
-            ...team.requests,
-            ...accountPreview(ctx.client).requests,
-            ...orgPreview(ctx.client, Boolean(ctx.settings.preControlPlane)).requests,
-            ...renewalPreview(ctx.client, "all", false),
-          ],
-        });
-        return;
+    const edition = ctx.flags.edition ?? "all";
+    const id = ctx.flags.seatId?.trim();
+    const international =
+      edition === "personal" && ctx.settings.consoleSite
+        ? ctx.settings.consoleSite === "international"
+        : prepareTokenPlanRequest(ctx.client, "/", {}).host.includes("ap-southeast-1");
+    const region = international ? "ap-southeast-1" : "cn-beijing";
+    if (ctx.settings.dryRun) {
+      const requests = [
+        ...(edition === "team"
+          ? []
+          : [
+              ...Object.values(statusRequests(international)),
+              ...Object.values(activityRequests(international)),
+            ]),
+        ...(edition === "personal"
+          ? []
+          : [...teamPreview(ctx.client, id).requests, ...accountPreview(ctx.client).requests]),
+        ...(edition === "all"
+          ? orgPreview(ctx.client, Boolean(ctx.settings.preControlPlane)).requests
+          : []),
+        ...(id ? [] : renewalPreview(ctx.client, edition, false)),
+      ];
+      ctx.output.result({
+        requests,
+        ...(edition !== "team"
+          ? {
+              conditionalRequests: [
+                {
+                  api: "zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/listTokenPlanModels",
+                  when: "activity",
+                  edition: "PERSONAL",
+                },
+                {
+                  api: activityRequests(international).statistic.api,
+                  when: "activity",
+                  perModel: true,
+                },
+              ],
+            }
+          : {}),
+      });
+      return;
+    }
+    const localize = ctx.localize;
+    const label = (english: string, chinese: string) =>
+      localize({ "en-US": english, "zh-CN": chinese });
+    function emit(
+      report: {
+        partial: boolean;
+        errors?: { source: string; message: string; edition?: string; reasonCode?: string }[];
+        scope?: string;
+      },
+      text: string,
+      personal?: PersonalStatus | null,
+      team?: Awaited<ReturnType<typeof loadTeamStatus>> | null,
+    ) {
+      const checks = diagnose(personal, team, localize);
+      const summary = checks.map(
+        (item) =>
+          (item.source === "personal" ? label("Personal", "个人版") : label("Team", "团队版")) +
+          " · " +
+          item.nextAction,
+      );
+      for (const error of report.errors ?? [])
+        checks.push(
+          failureCheck(
+            { ...error, source: [error.edition, error.source].filter(Boolean).join(".") },
+            localize,
+          ),
+        );
+      if (personal) {
+        checks.push(
+          check(
+            "harness",
+            personal.harness.status,
+            personal.harness.status.toUpperCase(),
+            { items: personal.harness.items.length },
+            label(
+              "Tool quotas are separate. Overage may incur fees.",
+              "工具独立计量，超额可能产生费用。",
+            ),
+          ),
+        );
+        if (
+          !personal.usage?.windows.some((row) => row.unit === "Hour") ||
+          !personal.usage.windows.some((row) => row.unit === "Week")
+        )
+          summary.push(
+            label("Unreported hourly or weekly quotas are unknown.", "未返回的小时或周额度未知。"),
+          );
       }
+      if (team) {
+        checks.push(
+          check(
+            "team.harness",
+            "not_applicable",
+            "PERSONAL_ONLY",
+            {},
+            label("Personal benefits only.", "仅个人版适用。"),
+          ),
+        );
+        if (
+          team.summary.missingCredits ||
+          team.sharedPackages?.items.some((item) => item.remainingCredits === null)
+        )
+          checks.push(
+            check(
+              "team.credits",
+              "unknown",
+              "INCOMPLETE_BALANCE",
+              { missing: team.summary.missingCredits },
+              label("Verify remaining Credits.", "请核对缺失的余额。"),
+            ),
+          );
+      }
+      const meta = contract(
+        edition,
+        report.scope ?? (edition === "personal" ? "self" : "visible"),
+        region,
+        checks,
+        report.partial,
+      );
+      summary.push(
+        label(
+          "Model calls stop when all applicable Credits run out. No automatic pay-as-you-go.",
+          "适用的模型 Credits 全部耗尽后阻断调用，不自动转按量付费。",
+        ),
+      );
+      if (meta.partial)
+        summary.push(
+          label("Partial results", "部分完整") +
+            " · " +
+            meta.warnings.map((row) => row.source).join(", "),
+        );
+      ctx.output.result(
+        { ...report, ...meta },
+        ctx.settings.output === "text"
+          ? { text: [region + " · " + meta.timeZone, ...summary, "", text].join("\n") }
+          : {},
+      );
+    }
+    if (edition === "all") {
       const report = await allStatus(
         ctx.client,
         ctx.settings.timeout,
         Boolean(ctx.settings.preControlPlane),
       );
-      ctx.output.result(
-        report,
-        ctx.settings.output === "text"
-          ? { text: renderAllStatus(report, ctx.localize) }
-          : undefined,
-      );
-      return;
+      return emit(report, renderAllStatus(report, localize), report.personal, report.team);
     }
-    if (ctx.flags.edition === "team") {
-      const id = ctx.flags.seatId?.trim();
-      if (ctx.settings.dryRun) {
-        ctx.output.result(teamPreview(ctx.client, id));
-        return;
-      }
-      const report = await loadTeamStatus(ctx.client, id);
-      ctx.output.result(
-        report,
-        ctx.settings.output === "text"
-          ? { text: renderTeamStatus(report, ctx.localize) }
-          : undefined,
-      );
-      return;
-    }
-    if (ctx.settings.dryRun) {
-      const requests = statusRequests(ctx.settings.consoleSite === "international");
-      ctx.output.result({ requests: Object.values(requests) });
-      return;
-    }
-    const report = await personalStatus(ctx.client);
-    ctx.output.result(
-      report,
-      ctx.settings.output === "text" ? { text: renderStatus(report, ctx.localize) } : undefined,
-    );
+    const reads = edition === "personal" ? personalReads(ctx.client) : undefined;
+    const renewal = id
+      ? undefined
+      : loadRenewals(ctx.client, edition, reads).then(
+          (value) => ({ value, errors: [] }),
+          (error: unknown) => ({
+            value: null,
+            errors: [
+              {
+                source: "autoRenew",
+                reasonCode: failureCode(error),
+                message: error instanceof Error ? error.message : String(error),
+              },
+            ],
+          }),
+        );
+    const identity = edition === "team" ? loadAccount(ctx.client) : undefined;
+    const filters =
+      ctx.flags.tier || ctx.flags.assignment
+        ? { tier: ctx.flags.tier, assignment: ctx.flags.assignment?.toUpperCase() }
+        : undefined;
+    const [report, renew] = await Promise.all([
+      edition === "personal"
+        ? personalStatus(ctx.client, reads)
+        : loadTeamStatus(ctx.client, id, identity, filters),
+      renewal,
+    ]);
+    const errors = [...(report.errors ?? []), ...(renew?.errors ?? [])];
+    const combined = {
+      ...report,
+      partial: report.partial || errors.length > 0,
+      ...(renew ? { autoRenew: renew.value } : {}),
+      errors,
+    };
+    const suffix = renew?.value
+      ? renderRenewals(renew.value, localize)
+      : (renew?.errors[0]?.message ?? "");
+    if ("seats" in report)
+      return emit(combined, renderTeamStatus(report, localize) + "\n" + suffix, undefined, report);
+    return emit(combined, renderStatus(report, localize) + "\n" + suffix, report);
   },
 });

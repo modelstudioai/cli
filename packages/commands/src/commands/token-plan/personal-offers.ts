@@ -17,7 +17,7 @@ import {
   type Prices,
 } from "./catalog-pricing.ts";
 
-const STOCK_API = "zeldaEasy.broadscope-bailian.codingPlan.queryCodingPlanSaleStatus";
+export const STOCK_API = "zeldaEasy.broadscope-bailian.codingPlan.queryCodingPlanSaleStatus";
 const TIERS = ["lite", "essential", "standard", "pro"] as const;
 type Tier = (typeof TIERS)[number];
 
@@ -189,7 +189,7 @@ export function renderOffers(
       ...(hasCredits
         ? [team ? label("Credits/seat/mo", "额度/席/月") : label("Ref. Credits/mo", "参考额度/月")]
         : []),
-      ...(!team ? [label("Availability", "售卖状态")] : []),
+      label("Availability", "售卖状态"),
     ],
     align: [
       "left",
@@ -198,7 +198,7 @@ export function renderOffers(
       ...(quarter ? ["right" as const] : []),
       ...(year ? ["right" as const] : []),
       ...(hasCredits ? ["right" as const] : []),
-      ...(!team ? ["left" as const] : []),
+      "left",
     ],
     rows: offers.map((offer) => {
       const amount = (
@@ -217,6 +217,11 @@ export function renderOffers(
           offer.name,
           ...amounts,
           offer.creditsPerSeatPerMonth?.toLocaleString("en-US") ?? "—",
+          offer.saleStatus == null
+            ? label("Unknown", "未知")
+            : offer.saleStatus
+              ? label("Available", "可售")
+              : label("Sold out", "售罄"),
         ];
       const status =
         offer.saleStatus === null

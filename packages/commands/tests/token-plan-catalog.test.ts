@@ -62,7 +62,20 @@ function gateway(
     }
     if (params.Api === "zeldaEasy.broadscope-bailian.codingPlan.queryCodingPlanSaleStatus") {
       const tier = params.Data.queryCodingPlanSaleStatusRequest.commodityType;
-      return Response.json({ data: { DataV2: { data: { data: offers?.stock?.(tier) ?? {} } } } });
+      return Response.json({
+        data: {
+          DataV2: {
+            data: {
+              data:
+                offers?.stock?.(tier) ??
+                (params.Data.queryCodingPlanSaleStatusRequest.commodityCode ===
+                "sfm_tokenplanteams_dp_cn"
+                  ? { saleStatus: true }
+                  : {}),
+            },
+          },
+        },
+      });
     }
     expect(params.Api).toBe(
       "zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/listTokenPlanModels",
@@ -149,11 +162,23 @@ test("international offers use the Singapore region and international commodity 
 
 function quote(tier: string, amount = 1950) {
   const item = {
+    promotionDetails: [{ promotionResultKey: "offer", discount: 4050 }],
     moduleResults: [{ moduleAttributeMap: { subscription_type: tier } }],
     price: { totalPrice: 6000, discountedTotalPrice: amount },
     settlement: { pricingCurrency: "CNY" },
   };
-  return { code: "200", data: { price: { articleItemResults: [item] } } };
+  return {
+    code: "200",
+    data: {
+      price: {
+        promotionResults: [
+          { promotionKey: "offer", promotionName: "Seasonal", promType: "discount" },
+          { promotionKey: "different", promotionName: "Excluded" },
+        ],
+        articleItemResults: [item],
+      },
+    },
+  };
 }
 
 test("personal offers match tiers, preserve zero and separate quote and stock failures", async () => {
@@ -174,6 +199,12 @@ test("personal offers match tiers, preserve zero and separate quote and stock fa
       price: {
         catalogPrice: 60,
         discountedPrice: 19.5,
+        promotions: [{ name: "Seasonal", discount: 40.5, type: "discount" }],
+        scope: "public",
+        unit: "subscription",
+        stale: null,
+        effectiveAt: null,
+        expiresAt: null,
         currency: "CNY",
         source: "QueryOrderLight",
         period: "month",
@@ -251,7 +282,7 @@ test("team tiers and monthly credits are dynamic, mismatched quotes and missing 
     }),
   });
   const [data, view] = await run({ edition: "team" });
-  expect(fetch).toHaveBeenCalledTimes(6);
+  expect(fetch).toHaveBeenCalledTimes(9);
   expect(data.editions[0].offers).toMatchObject([
     {
       tier: "custom",

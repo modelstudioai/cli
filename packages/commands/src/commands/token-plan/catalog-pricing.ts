@@ -49,6 +49,7 @@ export function monthlyPurchase(
 }
 type PaymentRequest = ReturnType<typeof paymentGateway> & { params: object };
 interface QuoteItem {
+  promotionDetails?: { promotionResultKey?: string; discount?: number }[];
   moduleResults?: { moduleAttributeMap?: Record<string, string> }[];
   settlement?: { pricingCurrency?: string; settlementCurrency?: string };
   price?: { quantity?: number; totalPrice?: number; discountedTotalPrice?: number };
@@ -98,7 +99,14 @@ export async function queryPrice(
   period: BillingPeriod = "month",
 ) {
   const payload = await paymentData<{
-    price?: { articleItemResults?: QuoteItem[]; order?: { currency?: string } };
+    price?: {
+      promotionResults?: Record<
+        string,
+        { promotionKey?: string; promotionName?: string; promType?: string }
+      >;
+      articleItemResults?: QuoteItem[];
+      order?: { currency?: string };
+    };
   }>(quote, timeout);
   const price = payload?.price;
   const item = price?.articleItemResults?.find(
@@ -126,7 +134,27 @@ export async function queryPrice(
     discountedPrice,
     currency,
     period,
+    promotions: (item?.promotionDetails ?? []).flatMap((detail) => {
+      const match = Object.values(price?.promotionResults ?? {}).find(
+        (row) => row.promotionKey && row.promotionKey === detail.promotionResultKey,
+      );
+      return match
+        ? [
+            {
+              name: match.promotionName ?? null,
+              type: match.promType ?? null,
+              discount: majorUnits(detail.discount),
+            },
+          ]
+        : [];
+    }),
     source: ACTION,
+    scope: "public",
+    unit: expected.seat_num ? "seat" : "subscription",
+    region: quote.region === "cn-hangzhou" ? "cn-beijing" : quote.region,
+    effectiveAt: null,
+    expiresAt: null,
+    stale: null,
     fetchedAt: new Date().toISOString(),
   };
 }

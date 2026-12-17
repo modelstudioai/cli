@@ -370,6 +370,8 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   /** A public source can optionally use an available key to resolve authenticated dependencies. */
   requiresApiKey?: (flags: ParsedFlags<F>) => boolean | "optional";
   /**
+   * Public commands can enrich anonymous results with existing Console credentials.
+   * Mixed OpenAPI reads may fall back to Console when the key pair is absent.
    * Best-effort secondary console credential for `auth: "apiKey"` commands.
    * When true, the runtime additionally resolves the console credential and
    * injects it when available; a missing/expired console session never blocks
