@@ -92,6 +92,7 @@ export async function downloadFile(
         }
       },
       createWriteStream(tempPath, { fd: descriptor }),
+      { signal: opts?.signal },
     ).finally(() => progress?.finish());
     if (
       opts?.requireComplete &&
@@ -102,6 +103,7 @@ export async function downloadFile(
       throw new BailianError("Incomplete download / 下载的文件不完整", ExitCode.GENERAL);
     }
     if (target.mode !== undefined) chmodSync(tempPath, target.mode);
+    opts?.signal?.throwIfAborted();
     renameSync(tempPath, target.path);
   } catch (error) {
     try {
