@@ -473,6 +473,8 @@ export interface SynthesisInput {
   citations: readonly Citation[];
   /** evidenceId → finding label, from the executed plan. */
   labels: Readonly<Record<string, DoctorLabel>>;
+  /** Executed collection steps (command path + status) so the LLM won't replay them. */
+  executed?: readonly { command: string; status: string }[];
   locale: DoctorLocale;
   question?: string;
   llm?: LLMClient;
@@ -481,30 +483,31 @@ export interface SynthesisInput {
 
 export interface SynthesisOutcome {
   findings: Finding[];
-  /** One overall verdict for the whole diagnosis (single numbered list). */
+  /** One overall verdict for the whole diagnosis (coherent prose answer). */
   conclusion?: { "en-US": string; "zh-CN": string };
   degraded: boolean;
   degradation?: Degradation;
 }
 
 /**
- * Flatten per-finding conclusions into one overall numbered list: strip each
- * line's local numbering and renumber globally, so the user-facing verdict
- * never restarts "1." per finding. Empty findings yield undefined.
+ * Flatten per-finding conclusions into one overall prose answer: strip each
+ * line's local numbering and join the sentences into a connected paragraph,
+ * so the user-facing verdict reads as one explanation rather than a list.
+ * Empty findings yield undefined.
  */
 export function mergeFindingConclusions(
   findings: readonly Finding[],
 ): { "en-US": string; "zh-CN": string } | undefined {
   if (findings.length === 0) return undefined;
   const flatten = (locale: DoctorLocale): string => {
-    const points: string[] = [];
+    const sentences: string[] = [];
     for (const finding of findings) {
       for (const line of finding.conclusion[locale].split("\n")) {
         const text = line.replace(/^\s*\d+[.、)]\s*/, "").trim();
-        if (text) points.push(text);
+        if (text) sentences.push(text);
       }
     }
-    return points.map((point, index) => `${index + 1}. ${point}`).join("\n");
+    return sentences.join(locale === "zh-CN" ? "" : " ");
   };
   return { "en-US": flatten("en-US"), "zh-CN": flatten("zh-CN") };
 }
@@ -570,8 +573,9 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
         "(10) knowledge.wiki-search evidence carries verbatim documentation sections and model catalog records in raw.hits (each hit has a citationId); answer capability/how-to questions grounded in those docs, cite the matching citationIds in citationRefs, and when the docs support a definite answer (including that a model or flag is not documented or not listed) use status pass with those citationIds; use status unknown only when the docs give no usable information — never guess; when the docs list supported models (e.g. prime variants in the catalog) and the asked model is absent from that list, state explicitly that current docs do not list it as supported; for documentation findings with matched hits never use reasonCode no_data (that refers to the telemetry window) — use unverified. " +
         "(11) knowledge.error-route evidence carries authoritativeExcerpt: verbatim error-code entries with documented causes and solutions; when the user asks how to handle an error, build an ordered troubleshooting chain in nextSteps grounded in those entries plus the live evidence (identify the exact error code from error distribution or request samples, check its documented cause, then apply the documented solution such as quota check/adjustment or backoff retry) — express the order through the array order only, never through ordinal words in the action text; cite the matching citationIds in citationRefs, and keep server messages verbatim. " +
         '(12) conclusions and next-step actions are user-facing prose: never embed internal parameters such as raw epoch timestamps, window start/end values, workspace ids or evidence/citation ids (they stay in the JSON report); refer to the look-back window in words only (e.g. "the past 7 days"). ' +
-        '(13) also reply with a top-level "conclusion" object (non-empty en-US and zh-CN): ONE overall verdict for the whole diagnosis that answers the question, written as a single numbered list ("1. …\\n2. …") of at most 6 short points ordered by importance — never restart numbering per finding; the per-finding conclusions remain the detailed breakdown. ' +
-        'Reply as JSON: {"conclusion": {"en-US": "1. ...", "zh-CN": "1. ..."}, "findings": [{"label": "quota-pressure", "status": "warn", "reasonCode": null, ' +
+        '(13) also reply with a top-level "conclusion" object (non-empty en-US and zh-CN): ONE final answer to the question in coherent prose — a short connected paragraph (2-5 sentences: the verdict first, then the key supporting facts and caveats), NEVER a numbered or bulleted list; this holds for free-form questions and for error-code/wiki answers alike. The per-finding conclusions remain the detailed breakdown. ' +
+        "(14) nextSteps are follow-ups for the USER, not a replay of your own collection: never suggest re-running a command listed in executed with status ok whose result is already reflected in the conclusions; for unavailable sources (no_data/error/timeout/no_permission) you may suggest re-collecting, phrased as a retry or a different time window; prefer concrete user-side actions (code/config changes, quota adjustment, contacting support). Budget: at most 3 nextSteps TOTAL across all findings, most important first. " +
+        'Reply as JSON: {"conclusion": {"en-US": "...", "zh-CN": "..."}, "findings": [{"label": "quota-pressure", "status": "warn", "reasonCode": null, ' +
         '"conclusion": {"en-US": "...", "zh-CN": "..."}, "evidenceRefs": ["ev-1"], "citationRefs": [], ' +
         '"nextSteps": [{"action": {"en-US": "...", "zh-CN": "..."}, "command": "quota list", "risk": "read"}]}]}.',
     },
@@ -583,6 +587,7 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
           Object.fromEntries(input.evidence.map((item) => [input.labels[item.id], true])),
         ),
         evidenceIds: input.evidence.map((item) => item.id),
+        executed: input.executed ?? [],
         allowedCommands: KNOWN_COMMAND_PATHS,
         citations: input.citations,
         evidence: evidenceForPrompt(input.evidence, input.labels),

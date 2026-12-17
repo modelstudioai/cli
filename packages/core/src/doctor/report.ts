@@ -51,17 +51,28 @@ export function computeSummary(
   };
 }
 
-/** Aggregate finding next steps, deduplicated by command + action text. */
-export function aggregateNextSteps(findings: readonly Finding[]): NextStep[] {
+/**
+ * Aggregate finding next steps into one user-facing list: steps replaying an
+ * already-successful collection sink below fresh actions, same-command steps
+ * collapse to the first, and exact duplicates drop. No cap here — the JSON
+ * keeps the full list; the concise text rendering shows the top few.
+ */
+export function aggregateNextSteps(
+  findings: readonly Finding[],
+  collectedCommands?: ReadonlySet<string>,
+): NextStep[] {
+  const all: NextStep[] = [];
+  for (const finding of findings) all.push(...finding.nextSteps);
+  const isReplay = (step: NextStep): boolean =>
+    step.command !== undefined && (collectedCommands?.has(step.command) ?? false);
+  const ordered = [...all.filter((step) => !isReplay(step)), ...all.filter(isReplay)];
   const seen = new Set<string>();
   const steps: NextStep[] = [];
-  for (const finding of findings) {
-    for (const step of finding.nextSteps) {
-      const key = `${step.command ?? ""}|${step.url ?? ""}|${step.action["en-US"]}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      steps.push(step);
-    }
+  for (const step of ordered) {
+    const key = step.command ?? `${step.url ?? ""}|${step.action["en-US"]}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    steps.push(step);
   }
   return steps;
 }
@@ -89,6 +100,14 @@ export interface ReportInput {
 }
 
 export function buildReport(input: ReportInput): DoctorReport {
+  // Commands whose collection succeeded: replaying them as a "next step"
+  // would just echo work the diagnosis already did.
+  const collectedCommands = new Set<string>();
+  for (const event of input.trajectory) {
+    if (event.kind === "tool_result" && event.status === "ok") {
+      collectedCommands.add(findToolManifestEntry(event.tool)?.commandPath.join(" ") ?? event.tool);
+    }
+  }
   return {
     schemaVersion: 1,
     command: input.command,
@@ -105,7 +124,7 @@ export function buildReport(input: ReportInput): DoctorReport {
     ...(input.conclusion ? { conclusion: input.conclusion } : {}),
     evidence: input.evidence,
     citations: input.citations,
-    nextSteps: aggregateNextSteps(input.findings),
+    nextSteps: aggregateNextSteps(input.findings, collectedCommands),
     trajectory: input.trajectory,
     summary: computeSummary(input.findings, input.synthesisDegraded),
     handoff: input.handoff,
@@ -160,6 +179,9 @@ export interface RenderReportOptions {
   /** Show the full envelope: header, checks, status tags, references, evidence. */
   verbose?: boolean;
 }
+
+/** Concise text shows at most this many next steps; the rest stay in verbose/JSON. */
+const NEXT_STEPS_TEXT_LIMIT = 3;
 
 /**
  * Drop ordinal prefixes ("第一步——", "Step 2:", "3.") from a next-step action:
@@ -248,9 +270,18 @@ export function renderReport(
   if (report.nextSteps.length > 0) {
     if (lines.length > 0) lines.push("");
     lines.push(zh ? "后续步骤：" : "Next steps:");
-    for (const [index, step] of report.nextSteps.entries()) {
+    const visible = verbose ? report.nextSteps : report.nextSteps.slice(0, NEXT_STEPS_TEXT_LIMIT);
+    for (const [index, step] of visible.entries()) {
       const suffix = step.command ? ` → ${step.command}` : step.url ? ` → ${step.url}` : "";
       lines.push(`  ${index + 1}. ${stripStepOrdinal(step.action[locale])}${suffix}`);
+    }
+    const remaining = report.nextSteps.length - visible.length;
+    if (remaining > 0) {
+      lines.push(
+        zh
+          ? `  …其余 ${remaining} 条见 --verbose 或 JSON 输出`
+          : `  … ${remaining} more in --verbose or JSON output`,
+      );
     }
   }
   if (verbose) {

@@ -351,10 +351,21 @@ export async function runDiagnostic(
     }
   }
 
+  const executed = trajectory.flatMap((event) =>
+    event.kind === "tool_result"
+      ? [
+          {
+            command: findToolManifestEntry(event.tool)?.commandPath.join(" ") ?? event.tool,
+            status: event.status,
+          },
+        ]
+      : [],
+  );
   const synthesis = await synthesizeFindings({
     evidence: store.all(),
     citations,
     labels,
+    executed,
     locale: deps.locale,
     question: request.question,
     llm,

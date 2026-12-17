@@ -765,14 +765,15 @@ describe("doctor synthesizer", () => {
     });
     expect(outcome.degradation).toMatchObject({ kind: "llm_unavailable", message: "synth down" });
     expect(outcome.findings[0]!.status).toBe("pass");
-    expect(outcome.conclusion?.["en-US"]).toMatch(/^1\. /);
+    expect(outcome.conclusion?.["en-US"]).toBeTruthy();
+    expect(outcome.conclusion?.["en-US"]).not.toMatch(/^\d+[.、)]/);
   });
 
   test("the LLM top-level conclusion is adopted as the overall verdict", async () => {
     const store = createEvidenceStore(now);
     const evidence = addEvidence(store, { tool: "monitor.errors", raw: [] });
     const llm = fakeLlm(async () => ({
-      conclusion: { "en-US": "1. All clear.", "zh-CN": "1. 一切正常。" },
+      conclusion: { "en-US": "All clear.", "zh-CN": "一切正常。" },
       findings: [
         {
           label: "error-distribution",
@@ -790,10 +791,10 @@ describe("doctor synthesizer", () => {
       llm,
     });
     expect(outcome.degraded).toBe(false);
-    expect(outcome.conclusion).toEqual({ "en-US": "1. All clear.", "zh-CN": "1. 一切正常。" });
+    expect(outcome.conclusion).toEqual({ "en-US": "All clear.", "zh-CN": "一切正常。" });
   });
 
-  test("a missing top-level conclusion merges findings into one flat numbering", async () => {
+  test("a missing top-level conclusion merges findings into one prose paragraph", async () => {
     const store = createEvidenceStore(now);
     const evidence = addEvidence(store, { tool: "monitor.errors", raw: [] });
     const llm = fakeLlm(async () => ({
@@ -817,8 +818,8 @@ describe("doctor synthesizer", () => {
       llm,
     });
     expect(outcome.conclusion).toEqual({
-      "en-US": "1. No errors.\n2. Window empty.",
-      "zh-CN": "1. 无错误。\n2. 窗口为空。",
+      "en-US": "No errors. Window empty.",
+      "zh-CN": "无错误。窗口为空。",
     });
   });
 });
@@ -958,6 +959,72 @@ describe("doctor report", () => {
     expect(aggregated).toHaveLength(2);
   });
 
+  test("next steps demote replays of successful collection and collapse same-command steps", () => {
+    const replay = {
+      action: { "en-US": "Re-check errors", "zh-CN": "复查错误" },
+      command: "monitor errors",
+      risk: "read" as const,
+    };
+    const replayAgain = {
+      action: { "en-US": "Errors again", "zh-CN": "再看错误" },
+      command: "monitor errors",
+      risk: "read" as const,
+    };
+    const fresh = {
+      action: { "en-US": "Raise quota", "zh-CN": "提额" },
+      command: "quota update",
+      risk: "write-user-exec" as const,
+    };
+    const advice = { action: { "en-US": "Lower concurrency", "zh-CN": "降并发" } };
+    const aggregated = aggregateNextSteps(
+      [
+        makeFinding({ nextSteps: [replay, replayAgain] }),
+        makeFinding({ nextSteps: [fresh, advice] }),
+      ],
+      new Set(["monitor errors"]),
+    );
+    expect(aggregated.map((step) => step.action["en-US"])).toEqual([
+      "Raise quota",
+      "Lower concurrency",
+      "Re-check errors",
+    ]);
+  });
+
+  test("buildReport demotes steps replaying ok collections from the trajectory", () => {
+    const replay = {
+      action: { "en-US": "Re-check errors", "zh-CN": "复查错误" },
+      command: "monitor errors",
+      risk: "read" as const,
+    };
+    const fresh = { action: { "en-US": "Lower concurrency", "zh-CN": "降并发" } };
+    const report = buildReport({
+      command: "doctor",
+      mode: "agent",
+      identity: { profile: "default" },
+      credentials: { console: "missing", apiKey: "missing" },
+      window,
+      declarations: {
+        account: null,
+        workspaceId: null,
+        resources: ["account-wide telemetry"],
+        window,
+      },
+      plan: buildFallbackPlan(makeRequest("doctor"), window),
+      findings: [makeFinding({ nextSteps: [replay, fresh] })],
+      evidence: [],
+      citations: [],
+      trajectory: [{ kind: "tool_result", step: 1, tool: "monitor.errors", status: "ok" }],
+      degradations: [],
+      synthesisDegraded: false,
+      handoff: { relatedSkills: [] },
+      generatedAt: NOW_ISO,
+    });
+    expect(report.nextSteps.map((step) => step.action["en-US"])).toEqual([
+      "Lower concurrency",
+      "Re-check errors",
+    ]);
+  });
+
   function makeReport(overrides: Partial<DoctorReport> = {}): DoctorReport {
     return {
       ...buildReport({
@@ -1043,7 +1110,7 @@ describe("doctor report", () => {
     expect(english).not.toContain("Bailian diagnosis report");
   });
 
-  test("overall conclusion renders as one numbered list in concise mode", () => {
+  test("overall conclusion renders as one prose paragraph in concise mode", () => {
     const first = makeFinding({
       label: "error-route",
       conclusion: {
@@ -1058,15 +1125,15 @@ describe("doctor report", () => {
     const report = makeReport({
       findings: [first, second],
       conclusion: {
-        "en-US": "1. Key invalid; regenerate it.\n2. Region matches.",
-        "zh-CN": "1. 密钥无效，需重新获取。\n2. 地域一致。",
+        "en-US": "The key is invalid and must be regenerated; the region matches.",
+        "zh-CN": "密钥无效，需重新获取；地域一致。",
       },
       nextSteps: [],
     });
     const chinese = renderReport(report, "zh-CN");
-    expect(chinese).toContain("1. 密钥无效，需重新获取。\n2. 地域一致。");
-    // Numbering never restarts: exactly one line starts with "1.".
-    expect(chinese.match(/^1\./gm)).toHaveLength(1);
+    expect(chinese).toContain("密钥无效，需重新获取；地域一致。");
+    // The verdict is connected prose: no numbered lines in concise mode.
+    expect(chinese).not.toMatch(/^\d+\./m);
     expect(chinese).not.toContain("1. 密钥无效。\n2. 重新获取。");
     // Verbose keeps the per-finding detailed breakdown.
     const verbose = renderReport(report, "zh-CN", { verbose: true });
@@ -1091,7 +1158,7 @@ describe("doctor report", () => {
     expect(chinese).toContain("1. 密钥无效。\n2. 重新获取。\n\n1. 地域一致。");
   });
 
-  test("mergeFindingConclusions renumbers globally and strips local numbering", () => {
+  test("mergeFindingConclusions joins findings into one prose paragraph", () => {
     const merged = mergeFindingConclusions([
       makeFinding({
         conclusion: { "en-US": "1. First.\n2. Second.", "zh-CN": "1. 甲。\n2. 乙。" },
@@ -1099,8 +1166,8 @@ describe("doctor report", () => {
       makeFinding({ conclusion: { "en-US": "1. Third.", "zh-CN": "1. 丙。" } }),
     ]);
     expect(merged).toEqual({
-      "en-US": "1. First.\n2. Second.\n3. Third.",
-      "zh-CN": "1. 甲。\n2. 乙。\n3. 丙。",
+      "en-US": "First. Second. Third.",
+      "zh-CN": "甲。乙。丙。",
     });
     expect(mergeFindingConclusions([])).toBeUndefined();
   });
@@ -1119,23 +1186,40 @@ describe("doctor report", () => {
           command: "quota check",
           risk: "read",
         },
-        { action: { "en-US": "3. retry later", "zh-CN": "3. 稍后重试" } },
         { action: { "en-US": "429 means throttling", "zh-CN": "429 表示限流" } },
+        { action: { "en-US": "3. retry later", "zh-CN": "3. 稍后重试" } },
       ],
     });
     const chinese = renderReport(report, "zh-CN");
     expect(chinese).toContain("1. 确认错误码 → monitor errors");
     expect(chinese).toContain("2. 核查额度 → quota check");
-    expect(chinese).toContain("3. 稍后重试");
     // A bare number that is part of the sentence must survive.
-    expect(chinese).toContain("4. 429 表示限流");
+    expect(chinese).toContain("3. 429 表示限流");
     expect(chinese).not.toContain("第一步");
     expect(chinese).not.toContain("第二步");
     const english = renderReport(report, "en-US");
     expect(english).toContain("1. confirm the code");
-    expect(english).toContain("3. retry later");
     expect(english).not.toContain("Step 1");
-    expect(english).toContain("4. 429 means throttling");
+    expect(english).toContain("3. 429 means throttling");
+    // The fourth step is capped in concise mode but keeps its stripped ordinal in verbose.
+    const verbose = renderReport(report, "zh-CN", { verbose: true });
+    expect(verbose).toContain("4. 稍后重试");
+  });
+
+  test("concise text shows at most 3 next steps; verbose shows all", () => {
+    const steps = [1, 2, 3, 4, 5].map((num) => ({
+      action: { "en-US": `Action ${num}`, "zh-CN": `动作 ${num}` },
+    }));
+    const report = makeReport({ findings: [], nextSteps: steps });
+    const chinese = renderReport(report, "zh-CN");
+    expect(chinese).toContain("3. 动作 3");
+    expect(chinese).not.toContain("4. 动作 4");
+    expect(chinese).toContain("其余 2 条见 --verbose 或 JSON 输出");
+    const english = renderReport(report, "en-US");
+    expect(english).toContain("2 more in --verbose or JSON output");
+    const verbose = renderReport(report, "zh-CN", { verbose: true });
+    expect(verbose).toContain("5. 动作 5");
+    expect(verbose).not.toContain("其余");
   });
 
   test("references deduplicate by source file, dropping line anchors", () => {
