@@ -184,10 +184,7 @@ esac
     { GITHUB_REF: "refs/tags/old" },
   ])
     assert.notEqual(run(extra), 0);
-  for (const group of [
-    w.jobs.cleanup.concurrency,
-    ...["publish", "prepare-release"].map((n) => workflow(n).concurrency),
-  ]) {
+  for (const group of [w.jobs.cleanup.concurrency, workflow("publish").concurrency]) {
     assert.match(group.group, /release-prepared-writers/);
     assert.equal(group["cancel-in-progress"], false);
   }
@@ -290,22 +287,24 @@ else {
 });
 
 test("one Publish entry, with separate agent opt-in and unchanged manual channel ownership", () => {
-  const pub = workflow("publish"),
-    prep = workflow("prepare-release");
+  const pub = workflow("publish");
   assert.equal(pub.jobs["publish-stable"], undefined);
   assert.equal(pub.jobs["publish-channel"].env.RELEASE_ENTRY, "${{ vars.RELEASE_ENTRY }}");
   assert.deepEqual(pub.on.workflow_dispatch.inputs.mode.options, ["channel", "stable"]);
-  assert.deepEqual(Object.keys(pub.on.workflow_dispatch.inputs), ["mode", "channel"]);
-  for (const workflow of [pub, prep]) {
-    assert.match(
-      workflow.env.RELEASE_ENTRY,
-      /vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true'/,
-    );
-    assert.match(workflow.env.RELEASE_ENTRY, /vars.AGENT_RELEASE_LIVE_ENABLED == 'true'/);
-  }
+  assert.deepEqual(Object.keys(pub.on.workflow_dispatch.inputs), ["mode", "channel", "repair"]);
+  assert.match(
+    pub.env.RELEASE_ENTRY,
+    /vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true'/,
+  );
+  assert.match(pub.env.RELEASE_ENTRY, /vars.AGENT_RELEASE_LIVE_ENABLED == 'true'/);
+  assert.match(pub.concurrency.group, /inputs.mode == 'stable' && inputs.repair != ''/);
+  assert.match(pub.concurrency.group, /github.event.action == 'agent-release-live'/);
   assert.match(pub.jobs.plan.if, /github.ref == 'refs\/heads\/main'/);
   assert.match(pub.jobs.plan.if, /inputs.mode == 'stable'/);
-  assert.match(pub.env.AGENT_START_MODE, /inputs.mode == 'stable' && 'live'/);
-  assert.equal(prep.on.workflow_call, undefined);
-  assert.deepEqual(prep.on.repository_dispatch.types, ["agent-release-live"]);
+  assert.match(
+    pub.env.AGENT_START_MODE,
+    /inputs.mode == 'stable' && inputs.repair == '' && 'live'/,
+  );
+  assert.equal(pub.on.workflow_call, undefined);
+  assert.ok(pub.on.repository_dispatch.types.includes("agent-release-live"));
 });

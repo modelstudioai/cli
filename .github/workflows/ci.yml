@@ -2,11 +2,14 @@ name: CI
 
 on:
   pull_request:
+  pull_request_review:
+    types: [submitted]
   push:
     branches: [main]
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A review must never replace a pending PR test run.
+  group: ci-${{ github.event_name == 'pull_request_review' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -14,7 +17,23 @@ permissions:
   actions: read
 
 jobs:
+  # Forward approval without checking out PR code or granting any token permissions.
+  notify:
+    permissions: {}
+    if: >-
+      github.event_name == 'pull_request_review' &&
+      github.repository == 'modelstudioai/cli' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
+      github.event.review.state == 'approved' &&
+      github.event.pull_request.user.login == vars.RELEASE_BOT_LOGIN &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'release/agent-test/')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'A review was submitted. The Gate will verify the current state.'
+
   quality:
+    if: github.event_name != 'pull_request_review'
     name: lint + typecheck + build
     runs-on: ubuntu-latest
     steps:
@@ -36,6 +55,7 @@ jobs:
       - run: pnpm run check
 
   test:
+    if: github.event_name != 'pull_request_review'
     name: test shard ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
     strategy:
@@ -84,8 +104,9 @@ jobs:
   # Keep the existing required-check identity. Upstream failure/skip/cancellation
   # must produce a failing check, rather than silently skipping the gate.
   check:
-    name: lint + typecheck + test
-    if: ${{ always() }}
+    # A skipped job can count as a passing check. Give reviews a distinct name.
+    name: ${{ github.event_name == 'pull_request_review' && 'Review signal (no tests)' || 'lint + typecheck + test' }}
+    if: ${{ always() && github.event_name != 'pull_request_review' }}
     needs: [quality, test]
     runs-on: ubuntu-latest
     steps:

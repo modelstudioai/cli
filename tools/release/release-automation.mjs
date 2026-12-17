@@ -544,7 +544,7 @@ export async function originalTestStart(api, config, number) {
   requireThat(start.mode === "test", "Original Start did not select test");
   return start.id;
 }
-// An operator repair completes a separate workflow; the original producer
+// An operator repair completes a separate run; the original producer
 // remains failed. Only a final protected ledger record for its exact attempt counts.
 export function repairedCompletion(state, number, source, runs) {
   if (
@@ -567,16 +567,38 @@ export function repairedCompletion(state, number, source, runs) {
   );
 }
 
+// The filename is part of the trusted identity. Retired runs are evidence only.
+export function requireDeliveryWorkflow(run, historical = false) {
+  const current = run.workflow_id === 289580512 && run.path === ".github/workflows/publish.yml";
+  const retired =
+    run.workflow_id === 449307196 && run.path === ".github/workflows/prepare-release.yml";
+  requireThat(current || (historical && retired), "Unexpected stable delivery workflow");
+}
+
 async function stablePublishRuns(api, number, sha, mode = "test") {
-  if (mode === "live")
-    return (
-      await workflowRuns(
-        api,
-        "prepare-release.yml",
-        "Agent release live PR #" + number + " at " + sha,
-        "repository_dispatch",
-      )
-    ).filter((run) => run.actor?.login === ACTIONS_BOT);
+  if (mode === "live") {
+    // Retired workflow endpoints may disappear. A dispatch can land after main
+    // advances, so match its intended SHA in the title before checking the actual SHA.
+    validSha(sha);
+    const pr = await readPull(api, number);
+    const query = new URLSearchParams({ event: "repository_dispatch", branch: "main" });
+    if (pr.created_at) query.set("created", ">=" + pr.created_at);
+    const runs = await api.list("/actions/runs?" + query, "workflow_runs");
+    requireThat(runs.length < 1000, "Incomplete delivery history");
+    const matches = runs.filter(
+      (run) =>
+        run.display_title === "Agent release live PR #" + number + " at " + sha &&
+        run.actor?.login === ACTIONS_BOT,
+    );
+    for (const run of matches) {
+      requireDeliveryWorkflow(run, true);
+      requireThat(
+        run.event === "repository_dispatch" && run.head_branch === "main" && run.head_sha === sha,
+        "Unexpected delivery source",
+      );
+    }
+    return matches;
+  }
   const title = publishTitle(number, sha);
   // Keep looking up pre-consolidation receipts by their immutable GitHub workflow ID.
   const [current, oldStart, prior, legacyRuns] = await Promise.all([
