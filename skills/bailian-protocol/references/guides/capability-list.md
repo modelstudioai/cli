@@ -1,6 +1,7 @@
 # Capability list
 
-Hand-maintained capability list for host-agent discovery under Capability reach (47 entries).
+Capability list for host-agent discovery under Capability reach (47 entries).
+Maintained with feature changes and reconciled by the stable release Agent.
 Single source of truth for list content in this skill.
 Do not invent entries from memory; lay out only what is listed here.
 T1 first-install tips stay in `INSTALL.md` / CLI `quickStartTasks` — this file does not redefine them.

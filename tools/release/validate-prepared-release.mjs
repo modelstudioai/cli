@@ -9,11 +9,24 @@ import {
   validatePaths,
   SKILL_MANIFESTS,
   validateSkillVersion,
+  CAPABILITY_LIST,
+  RELATED_DOMAINS,
+  CAPABILITY_ASSETS,
+  validateCapabilityAssets,
+  loadCapabilityCommandIndex,
 } from "./release-automation.mjs";
 
 const base = process.env.RELEASE_BASE;
 if (!/^[0-9a-f]{40}$/.test(base ?? "")) throw new Error("Invalid release base");
 const git = (args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+function hasPathAtBase(path) {
+  try {
+    execFileSync("git", ["cat-file", "-e", base + ":" + path], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
 const patch = process.argv[2];
 if (patch) {
   const summary = git(["apply", "--summary", patch]);
@@ -64,6 +77,15 @@ for (const file of manifests)
 compareVersions(previous, version);
 if (process.env.CANDIDATE_MODE === "live")
   for (const file of SKILL_MANIFESTS) validateSkillVersion(before(file), now(file), version);
+const capabilityPresence =
+  process.env.CANDIDATE_MODE === "live" ? CAPABILITY_ASSETS.map((file) => hasPathAtBase(file)) : [];
+if (capabilityPresence.some(Boolean) && !capabilityPresence.every(Boolean))
+  throw new Error("Capability list and related domains must be added together");
+const capabilityAssetsPresent = capabilityPresence.every(Boolean);
+if (capabilityAssetsPresent && files.some((file) => CAPABILITY_ASSETS.includes(file.filename)))
+  validateCapabilityAssets(now(CAPABILITY_LIST), now(RELATED_DOMAINS), {
+    commands: loadCapabilityCommandIndex(),
+  });
 for (const file of manifests)
   validateManifest(JSON.parse(before(file)), JSON.parse(now(file)), version);
 const dates = ["CHANGELOG.md", "CHANGELOG.zh.md"].map((file) =>
@@ -84,7 +106,8 @@ if (
   ) &&
   !(
     process.env.CANDIDATE_MODE === "live" &&
-    SKILL_MANIFESTS.some((file) => before(file) !== now(file))
+    (SKILL_MANIFESTS.some((file) => before(file) !== now(file)) ||
+      (capabilityAssetsPresent && CAPABILITY_ASSETS.some((file) => before(file) !== now(file))))
   )
 ) {
   if (process.env.RELEASE_VERSION)

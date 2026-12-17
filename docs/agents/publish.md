@@ -9,6 +9,8 @@
 
 新增、删除或重命名根目录下的 Skill 时，同步 `tools/release/release-automation.mjs` 的 `SKILL_MANIFESTS`。稳定版候选校验会逐项检查，Skill 入口仅允许改动版本号。目录迁移和指南修改应先随功能变更合入。命令手册检查覆盖新增、修改和删除的文件。channel 构建跳过入口版本同步。
 
+Stable 候选由 `tools/release/skills/bailian-release-changelog/SKILL.md` 生成。当目标提交同时存在 `skills/bailian-protocol/references/guides/capability-list.md`、`related-domains.md` 与 `tools/release/skills/bailian-release-capability-list/SKILL.md` 时，`generate-stable-candidate.mjs` 还会注入能力清单 Skill，让同一个 Agent 按固定 Git 范围核对并更新能力清单。资产存在但 Skill 缺失时直接失败。两份能力资产已纳入 live 候选白名单；修改它们会计入实质变更。prepare 做完整校验（六列表、唯一 `id`、能力域 ∈ `SKILL_MANIFESTS`、entry 命令路径对照生成 reference、prefer → 清单 `id`）；Gate 只重复结构与域/prefer 校验，不再经 API 拉取命令手册。必填 flag 与参数组合仍由 Agent / 人工对照源码。main 上两份能力资产都不存在时，prepare / Gate 跳过能力相关 substantive 与结构校验，保持原有九文件发布行为；只存在其中一份则失败。channel 仍不允许修改它们。
+
 ## 发布方式：GitHub Actions 总入口
 
 发版**必须**通过 CI 完成，不要本地手动 `pnpm publish`。
@@ -23,7 +25,7 @@
 ```mermaid
 flowchart TD
     P[Actions · Publish] --> M{发布方式}
-    M -->|正式版 · main| A[Agent 生成七包版本与双语日志]
+    M -->|正式版 · main| A[Agent 生成七包版本、双语日志并按需核对能力清单]
     A --> B[Bot 发起或复用 Release PR]
     B --> C{同一提交获授权审批且 CI 通过}
     C -->|是| D{main 仍是候选基线}
@@ -108,7 +110,7 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 
 ### 正式版发布
 
-1. 在 Actions → **Publish** 选择 main 和「正式版」。Agent 在隔离作业生成版本和中英文日志，独立 GitHub App 校验并创建 Release PR。已有相同基线的有效候选会复用。没有新差异时不会创建空 PR。
+1. 在 Actions → **Publish** 选择 main 和「正式版」。Agent 在隔离作业生成版本、中英文日志，并在能力清单存在时核对其增量，独立 GitHub App 校验并创建 Release PR。已有相同基线的有效候选会复用。没有新差异时不会创建空 PR。
 2. 核对 PR 的版本和变更范围后点击 Approve。授权审核与 CI 必须落在同一个最新 head。基线过期会关闭旧 PR 并重新生成，新 PR 需重新审批。
 3. Gate 自动合并并将实际合并 SHA 交给另一次 **Publish** 运行（「发布正式版 · PR #…」）。核对交付运行中的 **Confirm automatic delivery** 成功后再确认完成。仅 Release PR 合并或 GitHub Release 公开都不足以证明全量成功。
 

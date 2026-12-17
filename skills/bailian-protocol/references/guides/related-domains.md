@@ -1,6 +1,6 @@
 # Related capability domains (T2 search scope)
 
-Hand-maintained. Pair with [`capability-list.md`](capability-list.md) and [`reach.md`](reach.md).
+Maintained with feature changes and reconciled by the stable release Agent. Pair with [`capability-list.md`](capability-list.md) and [`reach.md`](reach.md).
 Domain-level **prefer pools** of list `id`s so host agents do not scan the full capability list when picking T2 next steps or looking up workflow-adjacent Bailian abilities.
 
 - Keys are domain skill names (`bailian-*`).

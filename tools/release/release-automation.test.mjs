@@ -184,6 +184,34 @@ function fixture() {
       }
       if (path.startsWith("/contents/")) {
         const itsBase = [base, nextBase].includes(path.split("?ref=")[1]);
+        if (path.includes("capability-list.md") || path.includes("related-domains.md")) {
+          if (state.noCapabilityAssets)
+            throw Object.assign(new Error("Not Found"), { status: 404 });
+          const name = path.includes("related-domains.md")
+            ? "related-domains.md"
+            : "capability-list.md";
+          const defaults = {
+            "capability-list.md": `# Capability list
+
+## Capability rows
+
+| id | name (zh) | 能力域 | purpose (zh) | entry | changelog |
+| --- | --- | --- | --- | --- | --- |
+| text-chat | 文本对话 | [bailian-cli](../../../bailian-cli/SKILL.md) | chat | bl text chat --message <q> | 1.0.0 |
+`,
+            "related-domains.md": `# Related capability domains
+
+| domain skill | prefer (ordered list \`id\`s) | notes |
+| --- | --- | --- |
+| bailian-cli | text-chat | notes |
+`,
+          };
+          const text =
+            (!itsBase && state.capabilityHead?.[name]) ||
+            state.capabilityBase?.[name] ||
+            defaults[name];
+          return { encoding: "base64", content: Buffer.from(text).toString("base64") };
+        }
         if (path.includes("SKILL.md")) {
           const skill = '---\nversion: "' + (itsBase ? "2.0.0" : "2.0.1") + '"\n---\n';
           return { encoding: "base64", content: Buffer.from(skill).toString("base64") };
@@ -933,6 +961,20 @@ test.each(["pull_request", "pull_request_review"])(
   },
 );
 
+test("live Gate keeps the nine-file path when capability assets are absent", async () => {
+  const { api, addPull, gate, state, reviews, dispatchedRuns } = fixture();
+  state.noCapabilityAssets = true;
+  const pr = addPull(8);
+  pr.user.id = 17;
+  const decision = review(initialHead);
+  decision.user.id = 19;
+  reviews.set(8, [decision]);
+  const live = { ...config, resolveMode: async () => "live", allowLive: true, reviewerIds: [19] };
+  expect(await gate(live)).toBe("publish-dispatched");
+  expect(dispatchedRuns).toHaveLength(1);
+  expect(await recoverStablePublish(api, live)).toBe("publish-already-dispatched");
+});
+
 test("only current signals for the active bot PR can enter the write job", async () => {
   const { api, addPull } = fixture();
   const pr = addPull(8);
@@ -1269,9 +1311,15 @@ test("automatic authorization binds the original live Start, independent reviewe
   }
 });
 
-test("live generation and Gate accept precisely the repository generator's skill version changes", async () => {
-  const { SKILL_MANIFESTS, validatePaths, validateSkillVersion } =
-    await import("./release-automation.mjs");
+test("live generation and Gate accept precisely the repository generator's release changes", async () => {
+  const {
+    SKILL_MANIFESTS,
+    CAPABILITY_ASSETS,
+    validatePaths,
+    validateSkillVersion,
+    validateCapabilityAssets,
+    loadCapabilityCommandIndex,
+  } = await import("./release-automation.mjs");
   const { existsSync, readFileSync, readdirSync } = await import("node:fs");
   const skillManifests = readdirSync("skills", { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
@@ -1282,6 +1330,7 @@ test("live generation and Gate accept precisely the repository generator's skill
   const files = [
     ...changedFiles,
     ...SKILL_MANIFESTS.map((filename) => ({ filename, status: "modified" })),
+    ...CAPABILITY_ASSETS.map((filename) => ({ filename, status: "modified" })),
   ];
   expect(() => validatePaths(files, true)).not.toThrow();
   expect(() => validatePaths(changedFiles, true)).not.toThrow();
@@ -1292,6 +1341,80 @@ test("live generation and Gate accept precisely the repository generator's skill
     validateSkillVersion(before, after, "9.0.1");
     expect(() => validateSkillVersion(before, after + "unrelated edit", "9.0.1")).toThrow();
   }
+  const commands = loadCapabilityCommandIndex();
+  const capabilityList = `# Capability list
+
+## Capability rows
+
+| id | name (zh) | 能力域 | purpose (zh) | entry | changelog |
+| --- | --- | --- | --- | --- | --- |
+| text-chat | 文本对话 | [bailian-cli](../../../bailian-cli/SKILL.md) | 在命令行里和文本模型对话 | bl text chat --message <你的问题> | 1.0.0 新增 |
+`;
+  const relatedDomains = `# Related capability domains
+
+| domain skill | prefer (ordered list \`id\`s) | notes |
+| --- | --- | --- |
+| bailian-cli | text-chat | chat |
+`;
+  const escapedPipeList = `# Capability list
+
+## Capability rows
+
+| id | name (zh) | 能力域 | purpose (zh) | entry | changelog |
+| --- | --- | --- | --- | --- | --- |
+| text-chat | 文本对话 | [bailian-cli](../../../bailian-cli/SKILL.md) | A \\| B | bl text chat --message <你的问题> | 1.0.0 新增 |
+`;
+  expect(() =>
+    validateCapabilityAssets(
+      readFileSync(CAPABILITY_ASSETS[0], "utf8"),
+      readFileSync(CAPABILITY_ASSETS[1], "utf8"),
+      { commands },
+    ),
+  ).not.toThrow();
+  expect(() =>
+    validateCapabilityAssets(capabilityList, relatedDomains, { commands }),
+  ).not.toThrow();
+  expect(() =>
+    validateCapabilityAssets(escapedPipeList, relatedDomains, { commands }),
+  ).not.toThrow();
+  expect(() =>
+    validateCapabilityAssets(
+      capabilityList + capabilityList.split("\n").at(-2) + "\n",
+      relatedDomains,
+      { commands },
+    ),
+  ).toThrow(/Duplicate capability id/);
+  expect(() =>
+    validateCapabilityAssets(
+      capabilityList.replace("bl text chat --message <你的问题>", "bl text chat …"),
+      relatedDomains,
+      { commands },
+    ),
+  ).toThrow(/Invalid capability entry/);
+  expect(() =>
+    validateCapabilityAssets(
+      capabilityList.replace(
+        "[bailian-cli](../../../bailian-cli/SKILL.md)",
+        "[bailian-missing](../../../bailian-missing/SKILL.md)",
+      ),
+      relatedDomains,
+      { commands },
+    ),
+  ).toThrow(/Unknown capability domain skill/);
+  expect(() =>
+    validateCapabilityAssets(
+      capabilityList.replace("bl text chat --message <你的问题>", "bl definitely-missing-cmd"),
+      relatedDomains,
+      { commands },
+    ),
+  ).toThrow(/Unknown capability entry command/);
+  expect(() =>
+    validateCapabilityAssets(
+      capabilityList,
+      relatedDomains.replace("text-chat", "missing-capability"),
+      { commands },
+    ),
+  ).toThrow(/Unknown related capability id/);
 });
 
 test("Gate recognizes repaired completion only for its exact failed generation", async () => {
