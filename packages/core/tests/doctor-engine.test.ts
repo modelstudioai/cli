@@ -33,6 +33,7 @@ import {
   renderReport,
 } from "../src/doctor/report.ts";
 import {
+  mergeFindingConclusions,
   reasonCodeForToolStatus,
   synthesizeDeterministic,
   synthesizeFindings,
@@ -764,6 +765,61 @@ describe("doctor synthesizer", () => {
     });
     expect(outcome.degradation).toMatchObject({ kind: "llm_unavailable", message: "synth down" });
     expect(outcome.findings[0]!.status).toBe("pass");
+    expect(outcome.conclusion?.["en-US"]).toMatch(/^1\. /);
+  });
+
+  test("the LLM top-level conclusion is adopted as the overall verdict", async () => {
+    const store = createEvidenceStore(now);
+    const evidence = addEvidence(store, { tool: "monitor.errors", raw: [] });
+    const llm = fakeLlm(async () => ({
+      conclusion: { "en-US": "1. All clear.", "zh-CN": "1. 一切正常。" },
+      findings: [
+        {
+          label: "error-distribution",
+          status: "pass",
+          conclusion: { "en-US": "1. No errors.", "zh-CN": "1. 无错误。" },
+          evidenceRefs: [evidence.id],
+        },
+      ],
+    }));
+    const outcome = await synthesizeFindings({
+      evidence: store.all(),
+      citations: [],
+      labels: { [evidence.id]: "error-distribution" },
+      locale: "en-US",
+      llm,
+    });
+    expect(outcome.degraded).toBe(false);
+    expect(outcome.conclusion).toEqual({ "en-US": "1. All clear.", "zh-CN": "1. 一切正常。" });
+  });
+
+  test("a missing top-level conclusion merges findings into one flat numbering", async () => {
+    const store = createEvidenceStore(now);
+    const evidence = addEvidence(store, { tool: "monitor.errors", raw: [] });
+    const llm = fakeLlm(async () => ({
+      findings: [
+        {
+          label: "error-distribution",
+          status: "pass",
+          conclusion: {
+            "en-US": "1. No errors.\n2. Window empty.",
+            "zh-CN": "1. 无错误。\n2. 窗口为空。",
+          },
+          evidenceRefs: [evidence.id],
+        },
+      ],
+    }));
+    const outcome = await synthesizeFindings({
+      evidence: store.all(),
+      citations: [],
+      labels: { [evidence.id]: "error-distribution" },
+      locale: "en-US",
+      llm,
+    });
+    expect(outcome.conclusion).toEqual({
+      "en-US": "1. No errors.\n2. Window empty.",
+      "zh-CN": "1. 无错误。\n2. 窗口为空。",
+    });
   });
 });
 
@@ -987,7 +1043,38 @@ describe("doctor report", () => {
     expect(english).not.toContain("Bailian diagnosis report");
   });
 
-  test("numbered conclusions render verbatim, separated by a blank line", () => {
+  test("overall conclusion renders as one numbered list in concise mode", () => {
+    const first = makeFinding({
+      label: "error-route",
+      conclusion: {
+        "en-US": "1. Key invalid.\n2. Regenerate it.",
+        "zh-CN": "1. 密钥无效。\n2. 重新获取。",
+      },
+    });
+    const second = makeFinding({
+      label: "credentials",
+      conclusion: { "en-US": "1. Region matches.", "zh-CN": "1. 地域一致。" },
+    });
+    const report = makeReport({
+      findings: [first, second],
+      conclusion: {
+        "en-US": "1. Key invalid; regenerate it.\n2. Region matches.",
+        "zh-CN": "1. 密钥无效，需重新获取。\n2. 地域一致。",
+      },
+      nextSteps: [],
+    });
+    const chinese = renderReport(report, "zh-CN");
+    expect(chinese).toContain("1. 密钥无效，需重新获取。\n2. 地域一致。");
+    // Numbering never restarts: exactly one line starts with "1.".
+    expect(chinese.match(/^1\./gm)).toHaveLength(1);
+    expect(chinese).not.toContain("1. 密钥无效。\n2. 重新获取。");
+    // Verbose keeps the per-finding detailed breakdown.
+    const verbose = renderReport(report, "zh-CN", { verbose: true });
+    expect(verbose).toContain("1. 密钥无效。\n2. 重新获取。");
+    expect(verbose).toContain("1. 地域一致。");
+  });
+
+  test("without an overall conclusion, concise falls back to per-finding blocks", () => {
     const first = makeFinding({
       label: "error-route",
       conclusion: {
@@ -1001,8 +1088,21 @@ describe("doctor report", () => {
     });
     const report = makeReport({ findings: [first, second], nextSteps: [] });
     const chinese = renderReport(report, "zh-CN");
-    expect(chinese).toContain("1. 密钥无效。\n2. 重新获取。");
     expect(chinese).toContain("1. 密钥无效。\n2. 重新获取。\n\n1. 地域一致。");
+  });
+
+  test("mergeFindingConclusions renumbers globally and strips local numbering", () => {
+    const merged = mergeFindingConclusions([
+      makeFinding({
+        conclusion: { "en-US": "1. First.\n2. Second.", "zh-CN": "1. 甲。\n2. 乙。" },
+      }),
+      makeFinding({ conclusion: { "en-US": "1. Third.", "zh-CN": "1. 丙。" } }),
+    ]);
+    expect(merged).toEqual({
+      "en-US": "1. First.\n2. Second.\n3. Third.",
+      "zh-CN": "1. 甲。\n2. 乙。\n3. 丙。",
+    });
+    expect(mergeFindingConclusions([])).toBeUndefined();
   });
 
   test("references deduplicate by source file, dropping line anchors", () => {

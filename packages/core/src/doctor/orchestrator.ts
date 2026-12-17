@@ -21,7 +21,7 @@ import {
 import { isDoctorLabel, type DoctorLabel } from "./label-vocab.ts";
 import { createPlan, defaultStop } from "./planner.ts";
 import { buildReport } from "./report.ts";
-import { synthesizeFindings } from "./synthesizer.ts";
+import { mergeFindingConclusions, synthesizeFindings } from "./synthesizer.ts";
 import { findToolManifestEntry } from "./tool-manifest.ts";
 import { searchWikiDocs } from "./wiki-search.ts";
 import { resolveDiagnosticWindow } from "./window.ts";
@@ -381,6 +381,13 @@ export async function runDiagnostic(
   });
   deps.onProgress?.({ kind: "grounding-done", violations: grounding.result.violations.length });
 
+  // Grounding may demote findings the LLM verdict relied on; rebuild the
+  // overall conclusion from the grounded facts whenever that happened.
+  const conclusion =
+    grounding.result.violations.length > 0
+      ? mergeFindingConclusions(grounding.findings)
+      : (synthesis.conclusion ?? mergeFindingConclusions(grounding.findings));
+
   return buildReport({
     command: request.command,
     mode: "agent",
@@ -391,6 +398,7 @@ export async function runDiagnostic(
     declarations,
     plan,
     findings: grounding.findings,
+    conclusion,
     evidence: store.all(),
     citations,
     trajectory,
@@ -503,6 +511,7 @@ export function runOfflineErrorRoute(request: DoctorRequest, deps: OfflineErrorD
     declarations: deps.declarations,
     plan,
     findings: grounding.findings,
+    conclusion: mergeFindingConclusions(grounding.findings),
     evidence: store.all(),
     citations: outcome.citations,
     trajectory,

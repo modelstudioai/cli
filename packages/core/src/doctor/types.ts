@@ -338,6 +338,8 @@ export interface DoctorReport {
   /** Always empty until replanning ships; kept so the envelope stays fixed. */
   replans: ReplanRecord[];
   findings: Finding[];
+  /** Overall verdict across all findings; the concise text shows only this. */
+  conclusion?: { "en-US": string; "zh-CN": string };
   evidence: Evidence[];
   citations: Citation[];
   nextSteps: NextStep[];

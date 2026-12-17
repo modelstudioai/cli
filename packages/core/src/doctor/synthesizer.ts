@@ -481,8 +481,41 @@ export interface SynthesisInput {
 
 export interface SynthesisOutcome {
   findings: Finding[];
+  /** One overall verdict for the whole diagnosis (single numbered list). */
+  conclusion?: { "en-US": string; "zh-CN": string };
   degraded: boolean;
   degradation?: Degradation;
+}
+
+/**
+ * Flatten per-finding conclusions into one overall numbered list: strip each
+ * line's local numbering and renumber globally, so the user-facing verdict
+ * never restarts "1." per finding. Empty findings yield undefined.
+ */
+export function mergeFindingConclusions(
+  findings: readonly Finding[],
+): { "en-US": string; "zh-CN": string } | undefined {
+  if (findings.length === 0) return undefined;
+  const flatten = (locale: DoctorLocale): string => {
+    const points: string[] = [];
+    for (const finding of findings) {
+      for (const line of finding.conclusion[locale].split("\n")) {
+        const text = line.replace(/^\s*\d+[.、)]\s*/, "").trim();
+        if (text) points.push(text);
+      }
+    }
+    return points.map((point, index) => `${index + 1}. ${point}`).join("\n");
+  };
+  return { "en-US": flatten("en-US"), "zh-CN": flatten("zh-CN") };
+}
+
+/** The LLM's top-level overall conclusion; malformed shapes fall back to merge. */
+function validateOverallConclusion(raw: unknown): { "en-US": string; "zh-CN": string } | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const shape = raw as { "en-US"?: unknown; "zh-CN"?: unknown };
+  if (typeof shape["en-US"] !== "string" || typeof shape["zh-CN"] !== "string") return undefined;
+  if (!shape["en-US"].trim() || !shape["zh-CN"].trim()) return undefined;
+  return { "en-US": shape["en-US"], "zh-CN": shape["zh-CN"] };
 }
 
 const EVIDENCE_RAW_LIMIT = 4000;
@@ -517,7 +550,8 @@ function evidenceForPrompt(
 export async function synthesizeFindings(input: SynthesisInput): Promise<SynthesisOutcome> {
   const fallback = () => synthesizeDeterministic(input.evidence, input.labels, input.locale);
   if (!input.llm || input.evidence.length === 0) {
-    return { findings: fallback(), degraded: true };
+    const findings = fallback();
+    return { findings, conclusion: mergeFindingConclusions(findings), degraded: true };
   }
   const messages: Message[] = [
     {
@@ -536,7 +570,8 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
         "(10) knowledge.wiki-search evidence carries verbatim documentation sections and model catalog records in raw.hits (each hit has a citationId); answer capability/how-to questions grounded in those docs, cite the matching citationIds in citationRefs, and when the docs support a definite answer (including that a model or flag is not documented or not listed) use status pass with those citationIds; use status unknown only when the docs give no usable information — never guess; when the docs list supported models (e.g. prime variants in the catalog) and the asked model is absent from that list, state explicitly that current docs do not list it as supported; for documentation findings with matched hits never use reasonCode no_data (that refers to the telemetry window) — use unverified. " +
         "(11) knowledge.error-route evidence carries authoritativeExcerpt: verbatim error-code entries with documented causes and solutions; when the user asks how to handle an error, build an ordered troubleshooting chain in nextSteps grounded in those entries plus the live evidence (identify the exact error code from error distribution or request samples, check its documented cause, then apply the documented solution such as quota check/adjustment or backoff retry), cite the matching citationIds in citationRefs, and keep server messages verbatim. " +
         '(12) conclusions and next-step actions are user-facing prose: never embed internal parameters such as raw epoch timestamps, window start/end values, workspace ids or evidence/citation ids (they stay in the JSON report); refer to the look-back window in words only (e.g. "the past 7 days"). ' +
-        'Reply as JSON: {"findings": [{"label": "quota-pressure", "status": "warn", "reasonCode": null, ' +
+        '(13) also reply with a top-level "conclusion" object (non-empty en-US and zh-CN): ONE overall verdict for the whole diagnosis that answers the question, written as a single numbered list ("1. …\\n2. …") of at most 6 short points ordered by importance — never restart numbering per finding; the per-finding conclusions remain the detailed breakdown. ' +
+        'Reply as JSON: {"conclusion": {"en-US": "1. ...", "zh-CN": "1. ..."}, "findings": [{"label": "quota-pressure", "status": "warn", "reasonCode": null, ' +
         '"conclusion": {"en-US": "...", "zh-CN": "..."}, "evidenceRefs": ["ev-1"], "citationRefs": [], ' +
         '"nextSteps": [{"action": {"en-US": "...", "zh-CN": "..."}, "command": "quota list", "risk": "read"}]}]}.',
     },
@@ -555,14 +590,20 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
     },
   ];
   try {
-    const parsed = await input.llm.chatJson<{ findings?: unknown }>(messages, {
-      stage: "doctor-synthesize",
-      signal: input.signal,
-    });
+    const parsed = await input.llm.chatJson<{ findings?: unknown; conclusion?: unknown }>(
+      messages,
+      {
+        stage: "doctor-synthesize",
+        signal: input.signal,
+      },
+    );
+    const overall = validateOverallConclusion(parsed.conclusion);
     const validated = validateLlmFindings(parsed, input.evidence, input.citations);
     if (!validated) {
+      const findings = fallback();
       return {
-        findings: fallback(),
+        findings,
+        conclusion: mergeFindingConclusions(findings),
         degraded: true,
         degradation: {
           stage: "synthesize",
@@ -573,10 +614,14 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
       };
     }
     if (validated.findings.length > 0) {
+      const conclusion = overall ?? mergeFindingConclusions(validated.findings);
       // Partial adoption: keep every validated finding; report the rejects.
-      if (validated.rejected.length === 0) return { findings: validated.findings, degraded: false };
+      if (validated.rejected.length === 0) {
+        return { findings: validated.findings, conclusion, degraded: false };
+      }
       return {
         findings: validated.findings,
+        conclusion,
         degraded: false,
         degradation: {
           stage: "synthesize",
@@ -588,8 +633,10 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
         },
       };
     }
+    const findings = fallback();
     return {
-      findings: fallback(),
+      findings,
+      conclusion: mergeFindingConclusions(findings),
       degraded: true,
       degradation: {
         stage: "synthesize",
@@ -599,8 +646,10 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
       },
     };
   } catch (error) {
+    const findings = fallback();
     return {
-      findings: fallback(),
+      findings,
+      conclusion: mergeFindingConclusions(findings),
       degraded: true,
       degradation: {
         stage: "synthesize",

@@ -76,6 +76,8 @@ export interface ReportInput {
   declarations: DeclarationSet;
   plan: Plan;
   findings: Finding[];
+  /** Overall verdict across findings; concise text shows only this. */
+  conclusion?: { "en-US": string; "zh-CN": string };
   evidence: Evidence[];
   citations: Citation[];
   trajectory: DoctorTrajectoryEvent[];
@@ -100,6 +102,7 @@ export function buildReport(input: ReportInput): DoctorReport {
     plan: input.plan,
     replans: [],
     findings: input.findings,
+    ...(input.conclusion ? { conclusion: input.conclusion } : {}),
     evidence: input.evidence,
     citations: input.citations,
     nextSteps: aggregateNextSteps(input.findings),
@@ -201,18 +204,25 @@ export function renderReport(
     }
     lines.push("");
   }
-  for (const finding of report.findings) {
-    if (verbose) {
-      const name = isDoctorLabel(finding.label) ? labelName(finding.label, locale) : finding.label;
-      const reason =
-        finding.status === "unknown" && finding.reasonCode
-          ? ` (${REASON_TEXT[finding.reasonCode][locale]})`
-          : "";
-      lines.push(`[${STATUS_WORD[finding.status][locale]}] ${name}${reason}`);
-      lines.push(`  ${finding.conclusion[locale]}`);
-    } else {
-      if (lines.length > 0) lines.push("");
-      lines.push(finding.conclusion[locale]);
+  if (!verbose && report.conclusion) {
+    // One overall verdict for the whole diagnosis — no per-finding blocks.
+    lines.push(report.conclusion[locale]);
+  } else {
+    for (const finding of report.findings) {
+      if (verbose) {
+        const name = isDoctorLabel(finding.label)
+          ? labelName(finding.label, locale)
+          : finding.label;
+        const reason =
+          finding.status === "unknown" && finding.reasonCode
+            ? ` (${REASON_TEXT[finding.reasonCode][locale]})`
+            : "";
+        lines.push(`[${STATUS_WORD[finding.status][locale]}] ${name}${reason}`);
+        lines.push(`  ${finding.conclusion[locale]}`);
+      } else {
+        if (lines.length > 0) lines.push("");
+        lines.push(finding.conclusion[locale]);
+      }
     }
   }
   if (report.findings.length === 0) {
