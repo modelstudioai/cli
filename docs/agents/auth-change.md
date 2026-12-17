@@ -97,7 +97,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - `/v1/exchange` 接受完整的 PascalCase 或 camelCase STS 字段，不跨两套字段拼接。两种格式均校验非空字符串凭据及未来到期时间，不输出原始响应体。
 - RT 刷新开始前保存 pending 状态；新 RT 必须安全持久化后才能继续 STS/业务请求。刷新结果不确定时不重放旧 RT；没有返回新 RT 时保留旧值。会话锁跨进程协调，配置写入使用文件锁、唯一临时文件与原子替换。
 - 会话文件绑定端点/client/scope/**site** 指纹（`oauthConfigurationFingerprint` 含 `console_site ?? "domestic"`），公开元数据被改动时须重新登录，不能把旧 RT 发往新端点；存量 beta 会话因指纹加入 site 一次性失效需重登（CHANGELOG 已注明）。同一 OAuth 会话在相同 gateway、region、site 下复用一个 Console Token。`switchAgent` 仅选择本次请求的业务空间，兑换锁、冷却和失效记录也跨空间共享。旧缓存中存在多个不同 Token 时重新兑换一次，成功后只保存新 Token。
-- `workspace init` 是显式凭证的混合调用，声明 `auth: "none"`。命令用传入的 AK/SK 签名调用 OpenAPI、兑换临时 Console Token，并用本次 `loginInfo` 结果记录账号。纯 Console Gateway 命令仍声明 `auth: "console"`。`auth generate-access-token` 也复用所选 OpenAPI 凭据，不再要求手工重复输入已登录的凭据。
+- `workspace init` 声明 `auth: "openapi"` 和高风险计费操作，执行需 `--yes`，`--dry-run` 可离线预览。Zelda 调用和 BailianControl 签名请求共用 `ctx.client`，绑定同一组 OpenAPI 凭证。执行前先校验 BailianControl 路由，OAuth 配置缺少 `bailiancontrol_host` 时在任何写操作前退出。显式 AK/SK 可带 STS Token。绑定 OpenAPI 身份的调用保留已有的独立 Console 登录。当前没有 Console 登录时，使用已保存的 OpenAPI 凭据成功换票后保存 Token，OAuth 在安全存储写入成功后恢复 Console 登录。显式传入的临时凭据不落盘。高风险 OpenAPI 命令禁止仅传 `--security-token` 时回退到其他凭证。兑换 Console Token 时需要可写的配置目录。纯 Console Gateway 命令仍声明 `auth: "console"`。`auth generate-access-token` 也复用所选 OpenAPI 凭据，不再要求手工重复输入已登录的凭据。
 - 完整退出或 `--aliyun` 撤销 RT 并删除安全缓存；部分 `--console`/`--open-api` 仅停用对应域。删除有 OAuth 会话的 Profile 前必须先退出 OAuth，避免遗留无法撤销的安全缓存。重新登录替换本地引用，不把本地替换描述为服务端旧授权已撤销。
 
 ### Console token 签发与刷新

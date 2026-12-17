@@ -272,9 +272,11 @@ export function bindOpenApiConsoleCredentials(
     getCredential,
     assertAvailable: () => provider.assertAvailable(),
     resolveHost: (host, credential) => provider.resolveHost(host, credential, "openapi"),
+    preserveConsoleLogin: true,
     getStaticConsoleSigner: undefined,
     resolveConsoleTarget: (target, _purpose, signer) =>
       provider.resolveConsoleTarget(target, "openapi", signer),
+    saveConsoleCredential: (credential) => provider.saveConsoleCredential(credential, "openapi"),
     async getConsoleCredential(target, options) {
       const credential = await getCredential();
       if (credential.method !== "aliyun-oauth") return undefined;
@@ -567,33 +569,35 @@ export function createOpenApiCredentialProvider(
         ...(cached.expiresAt !== undefined ? { expiresAt: cached.expiresAt } : {}),
       };
     },
-    async saveConsoleCredential(credential) {
+    async saveConsoleCredential(credential, purpose = "console") {
       if (credential.method !== "aliyun-oauth" || credential.source !== "config") return;
-      const profile = currentSources().file.aliyun_oauth;
+      const initial = boundSources.file;
+      const restore = purpose === "openapi" && initial.aliyun_oauth?.console_enabled === false;
       const changed = () =>
         new CredentialError(
           "changed-openapi-identity",
           "The Console login changed during this command. / 命令执行期间控制台登录已变更。",
           deps.recoveryHint,
         );
-      if (
-        !profile?.console_enabled ||
-        credential.sessionRef !== profile.session_ref ||
-        credential.configurationFingerprint !== oauthConfigurationFingerprint(profile)
-      )
-        throw changed();
+      const checkedProfile = (file: ConfigFile) => {
+        const profile = file.aliyun_oauth;
+        if (
+          !profile ||
+          credential.sessionRef !== profile.session_ref ||
+          credential.configurationFingerprint !== oauthConfigurationFingerprint(profile) ||
+          (purpose === "openapi" && !profile.openapi_enabled) ||
+          (!restore && !profile.console_enabled) ||
+          (restore && (file.access_token?.trim() || !sameConsoleProfile(initial, file)))
+        )
+          throw changed();
+        return profile;
+      };
+      const profile = checkedProfile(currentSources().file);
       validateTarget(profile, credential);
       await withFileLock(
         oauthSessionLockPath(directory, profile.session_ref),
         async () => {
-          const current = currentSources().file.aliyun_oauth;
-          if (
-            !current ||
-            current.session_ref !== credential.sessionRef ||
-            !current.console_enabled ||
-            credential.configurationFingerprint !== oauthConfigurationFingerprint(current)
-          )
-            throw changed();
+          checkedProfile(currentSources().file);
           const session = parseOAuthSession(await getStore().read(profile.session_ref));
           assertOAuthConfiguration(profile, session);
           const key = consoleCredentialKey({ ...credential, gateway: profile.console_gateway });
@@ -607,6 +611,16 @@ export function createOpenApiCredentialProvider(
               },
             },
           });
+          // Keep the session lock until the saved token is available to later commands.
+          if (restore)
+            await mutateConfigFile(
+              (file) => ({
+                ...file,
+                aliyun_oauth: { ...checkedProfile(file), console_enabled: true },
+              }),
+              boundSources.configName,
+              { path: configurationPath },
+            );
         },
         oauthLockTimeout(deps.timeout),
       );

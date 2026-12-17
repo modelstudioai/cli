@@ -441,6 +441,7 @@ export async function runConsoleTokenLogin(
     { ...validationTarget, token },
     deps.settings,
     {
+      identity: deps.identity,
       debug: deps.output.debug,
     },
   );
@@ -586,6 +587,7 @@ async function waitForConsoleLogin(
             { ...preTarget, token: accessToken },
             deps.settings,
             {
+              identity: deps.identity,
               debug: deps.output.debug,
             },
           );
@@ -621,6 +623,7 @@ async function waitForConsoleLogin(
             callbackPatch.accountUid = await identifyConsoleAccount(
               { ...accountScope, token: accessToken },
               deps.settings,
+              { identity: deps.identity },
             );
           }
           if (apiKey) {
