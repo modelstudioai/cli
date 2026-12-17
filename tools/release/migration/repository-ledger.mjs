@@ -115,17 +115,19 @@ export function recordNpmSuccess(state, execution, writerExecution) {
 export function checkManualWindow(operation, env = process.env) {
   assert.equal(env.GITHUB_REPOSITORY, "modelstudioai/cli");
   const channel = operation === "manual-channel";
-  assert.ok(channel || operation === "manual" || operation === "maintenance");
+  const cleanup = operation === "cleanup";
+  assert.ok(channel || cleanup || operation === "manual" || operation === "maintenance");
   if (channel) assert.match(env.GITHUB_REF ?? "", /^refs\/heads\/.+/);
   else assert.equal(env.GITHUB_REF, "refs/heads/main");
   const selected = env.RELEASE_ENTRY || "manual";
-  assert.equal(selected, channel ? "manual" : operation);
+  if (cleanup) assert.ok(env.RELEASE_ENTRY === "manual" || env.RELEASE_ENTRY === "maintenance");
+  else assert.equal(selected, channel ? "manual" : operation);
   const ref = env.GITHUB_REF.slice("refs/".length).split("/").map(encodeURIComponent).join("/");
   const head = JSON.parse(execFileSync("gh", ["api", "repos/modelstudioai/cli/git/ref/" + ref]));
   assert.match(env.GITHUB_SHA ?? "", /^[a-f0-9]{40}$/);
   assert.equal(head.object.sha, env.GITHUB_SHA, "Dispatch SHA is stale");
   const ledger = repositoryLedger(env.GITHUB_REPOSITORY);
-  requireFinished(selected === "manual" ? ledger.readManual() : ledger.read());
+  requireFinished(!cleanup && selected === "manual" ? ledger.readManual() : ledger.read());
 }
 
 export function begin(previous, id) {
