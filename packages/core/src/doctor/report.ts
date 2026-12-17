@@ -211,6 +211,7 @@ export function renderReport(
       lines.push(`[${STATUS_WORD[finding.status][locale]}] ${name}${reason}`);
       lines.push(`  ${finding.conclusion[locale]}`);
     } else {
+      if (lines.length > 0) lines.push("");
       lines.push(finding.conclusion[locale]);
     }
   }

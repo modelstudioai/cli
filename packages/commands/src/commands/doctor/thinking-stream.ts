@@ -11,6 +11,7 @@
  * logs, without any ANSI control sequences.
  */
 import type { DoctorLocale } from "bailian-cli-core";
+import { eraseLines, truncateToWidth } from "./terminal-lines.ts";
 
 const STAGE_LABEL: Record<string, { "en-US": string; "zh-CN": string }> = {
   "doctor-plan": { "en-US": "Thinking (planning)", "zh-CN": "思考过程（规划）" },
@@ -32,34 +33,6 @@ export interface ThinkingStream {
   push(stage: string, chunk: string): void;
   /** Stage complete: erase the thinking window (TTY) so only results remain. */
   finish(stage: string): void;
-}
-
-/** Terminal display width: CJK/fullwidth glyphs occupy two columns. */
-function charWidth(char: string): number {
-  const code = char.codePointAt(0) ?? 0;
-  const wide =
-    (code >= 0x1100 && code <= 0x115f) ||
-    (code >= 0x2e80 && code <= 0xa4cf && code !== 0x303f) ||
-    (code >= 0xac00 && code <= 0xd7a3) ||
-    (code >= 0xf900 && code <= 0xfaff) ||
-    (code >= 0xfe30 && code <= 0xfe4f) ||
-    (code >= 0xff00 && code <= 0xff60) ||
-    (code >= 0xffe0 && code <= 0xffe6) ||
-    (code >= 0x20000 && code <= 0x3fffd);
-  return wide ? 2 : 1;
-}
-
-/** Clamp one reasoning line to a single visual terminal line. */
-function truncateToWidth(text: string, maxWidth: number): string {
-  let width = 0;
-  let end = 0;
-  for (const char of text) {
-    const next = width + charWidth(char);
-    if (next > maxWidth) break;
-    width = next;
-    end += char.length;
-  }
-  return end < text.length ? `${text.slice(0, end)}…` : text;
 }
 
 interface StageState {
@@ -85,7 +58,7 @@ export function createThinkingStream(options: ThinkingStreamOptions): ThinkingSt
   };
 
   const erase = (state: StageState): void => {
-    if (state.rendered > 0) write(`\x1b[${state.rendered}A\x1b[0J`);
+    if (state.rendered > 0) write(eraseLines(state.rendered));
     state.rendered = 0;
   };
 

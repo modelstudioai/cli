@@ -13,8 +13,6 @@ import {
   createInstrumentedFetch,
   createLLMClient,
   getConfigDir,
-  isDoctorLabel,
-  labelName,
   renderReport,
   resolveCredentialState,
   resolveDiagnosticWindow,
@@ -23,7 +21,6 @@ import {
   type CredentialState,
   type DeclarationSet,
   type DoctorLocale,
-  type DoctorProgressEvent,
   type DoctorReport,
   type DoctorRequest,
   type IdentityView,
@@ -34,6 +31,7 @@ import {
 import { ERROR_CODE_DOC_URL, SUPPORT_TICKET_URL, createDoctorToolHost } from "bailian-cli-runtime";
 import { DOCTOR_TOOL_COMMANDS } from "./tools.ts";
 import { createThinkingStream } from "./thinking-stream.ts";
+import { createPlanBoard } from "./plan-board.ts";
 
 /** Flag-agnostic context surface shared by every doctor command. */
 type DoctorContext = Pick<
@@ -49,56 +47,6 @@ export function doctorLocale(ctx: DoctorContext): DoctorLocale {
 /** Whether a model credential is present; keeps exportApiCredential in this assembly layer. */
 export function doctorApiKeyResolved(ctx: DoctorContext): boolean {
   return Boolean(ctx.client.exportApiCredential()?.token.trim());
-}
-
-/** Business name for a plan step: the controlled label when available. */
-function stepName(label: string | undefined, command: string, locale: DoctorLocale): string {
-  if (label && isDoctorLabel(label)) return labelName(label, locale);
-  return command;
-}
-
-/** Short bilingual suffix for a step that finished abnormally. */
-const STEP_STATUS_NOTE: Partial<Record<string, { "en-US": string; "zh-CN": string }>> = {
-  error: { "en-US": "failed", "zh-CN": "失败" },
-  not_run: { "en-US": "not run", "zh-CN": "未执行" },
-  no_permission: { "en-US": "no permission", "zh-CN": "无权限" },
-  timeout: { "en-US": "timed out", "zh-CN": "超时" },
-};
-
-/**
- * Live narration: the plan checklist — each step is announced, then ticked
- * off when it finishes. The model's reasoning streams separately (see
- * createThinkingStream) and is erased when its stage completes, so the
- * console ends with only the checklist, ticks and the concise stdout result
- * (conclusions + next steps). Progress goes to stderr in text mode and is
- * suppressed in JSON mode.
- */
-function doctorProgressText(event: DoctorProgressEvent, locale: DoctorLocale): string | undefined {
-  const zh = locale === "zh-CN";
-  switch (event.kind) {
-    case "plan": {
-      const header = zh
-        ? `诊断计划（${event.steps.length} 步）：`
-        : `Diagnosis plan (${event.steps.length} steps):`;
-      const checklist = event.steps
-        .map((step) => `  ${step.index}. ${stepName(step.label, step.command, locale)}`)
-        .join("\n");
-      return `${header}\n${checklist}`;
-    }
-    case "step-start":
-      return `[${event.index}/${event.total}] ${stepName(event.label, event.command, locale)} …`;
-    case "step-done": {
-      const note = STEP_STATUS_NOTE[event.status];
-      const mark = note ? "✗" : "✓";
-      const suffix = note ? (zh ? `（${note[locale]}）` : ` (${note[locale]})`) : "";
-      const name = stepName(event.label, event.command, locale);
-      return `${mark} [${event.index}/${event.total}] ${name}${suffix}`;
-    }
-    case "synthesize-done":
-      return zh ? "✓ 结论合成完成" : "✓ Synthesis complete";
-    default:
-      return undefined;
-  }
 }
 
 /**
@@ -219,14 +167,19 @@ export async function runDoctorAgent(
   request: DoctorRequest,
 ): Promise<DoctorReport> {
   const base = buildDoctorBase(ctx, request);
-  const thinkingStream = createThinkingStream({
-    locale: base.locale,
-    enabled: ctx.settings.output === "text" && !ctx.settings.quiet,
+  const liveEnabled = ctx.settings.output === "text" && !ctx.settings.quiet;
+  const liveTerminal = {
+    enabled: liveEnabled,
     isTTY: process.stderr.isTTY === true,
     columns: process.stderr.columns ?? 80,
+    write: (chunk: string) => process.stderr.write(chunk),
+  };
+  const thinkingStream = createThinkingStream({
+    ...liveTerminal,
+    locale: base.locale,
     rows: process.stderr.rows ?? 24,
-    write: (chunk) => process.stderr.write(chunk),
   });
+  const planBoard = createPlanBoard({ ...liveTerminal, locale: base.locale });
   const toolHost = createDoctorToolHost({
     commands: DOCTOR_TOOL_COMMANDS,
     identity: ctx.identity,
@@ -245,11 +198,27 @@ export async function runDoctorAgent(
       : createDoctorLlm(ctx, base.credentials, (stage, chunk) => thinkingStream.push(stage, chunk)),
     handoff: base.handoff,
     onProgress: (event) => {
-      // The stage's reasoning window is erased before its outcome is shown.
-      if (event.kind === "plan") thinkingStream.finish("doctor-plan");
-      if (event.kind === "synthesize-done") thinkingStream.finish("doctor-synthesize");
-      const text = doctorProgressText(event, base.locale);
-      if (text) ctx.output.progress(text);
+      // Live regions are transient: thinking is erased when its stage ends,
+      // the plan board is erased once synthesis concludes — the console keeps
+      // only the final conclusion and next steps (stdout).
+      switch (event.kind) {
+        case "plan":
+          thinkingStream.finish("doctor-plan");
+          planBoard.show(event.steps);
+          break;
+        case "step-start":
+          planBoard.start(event.index);
+          break;
+        case "step-done":
+          planBoard.done(event.index, event.status);
+          break;
+        case "synthesize-done":
+          thinkingStream.finish("doctor-synthesize");
+          planBoard.finish();
+          break;
+        default:
+          break;
+      }
     },
   });
 }

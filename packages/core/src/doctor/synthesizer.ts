@@ -529,7 +529,7 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
         "(3) missing or unavailable data => status unknown with reasonCode (not_run/no_permission/timeout/no_data/unverified), NEVER zero or pass; " +
         "(4) every pass/warn/fail finding must cite existing evidence ids from evidenceIds in evidenceRefs (documentation/error-route answers may instead cite existing citationIds in citationRefs); " +
         "(5) server error messages must be quoted verbatim, never rewritten; " +
-        "(6) conclusion MUST be an object with non-empty en-US and zh-CN strings; " +
+        '(6) conclusion MUST be an object with non-empty en-US and zh-CN strings; write each string as a concise numbered list ("1. …\\n2. …"), at most 4 points, each point one short sentence stating the key fact or verdict — no long paragraphs, no preamble; ' +
         "(7) evidenceRefs, citationRefs and nextSteps MUST be JSON arrays, never objects; " +
         "(8) nextSteps actions are bilingual objects; command MUST be one of allowedCommands (arguments may follow), otherwise omit command and keep the guidance in action; mark user-executed writes risk write-user-exec; " +
         "(9) if the question asks how to do something, still judge the evidence and put the how-to guidance into nextSteps; " +

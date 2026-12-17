@@ -987,6 +987,24 @@ describe("doctor report", () => {
     expect(english).not.toContain("Bailian diagnosis report");
   });
 
+  test("numbered conclusions render verbatim, separated by a blank line", () => {
+    const first = makeFinding({
+      label: "error-route",
+      conclusion: {
+        "en-US": "1. Key invalid.\n2. Regenerate it.",
+        "zh-CN": "1. 密钥无效。\n2. 重新获取。",
+      },
+    });
+    const second = makeFinding({
+      label: "credentials",
+      conclusion: { "en-US": "1. Region matches.", "zh-CN": "1. 地域一致。" },
+    });
+    const report = makeReport({ findings: [first, second], nextSteps: [] });
+    const chinese = renderReport(report, "zh-CN");
+    expect(chinese).toContain("1. 密钥无效。\n2. 重新获取。");
+    expect(chinese).toContain("1. 密钥无效。\n2. 重新获取。\n\n1. 地域一致。");
+  });
+
   test("references deduplicate by source file, dropping line anchors", () => {
     const report = makeReport({
       citations: [
