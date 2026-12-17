@@ -182,7 +182,7 @@ export function grantsFor(ledger, id, phase, execution) {
     if (observed !== expected) assert.equal(grant.predecessor, observed, "Pointer changed");
   }
   return {
-    reserve(_id, key, expected, observed) {
+    reserve(_id, key, expected, observed, { missingInRepair = false } = {}) {
       if (phase === "npm-write") {
         const state = requireOwner(ledger.read(), id);
         const grant = state.grants[key];
@@ -199,7 +199,10 @@ export function grantsFor(ledger, id, phase, execution) {
           issue = true;
         }
         check(state.grants[key], expected, observed);
-        if (observed !== expected) assert.equal(state.grants[key].execution, execution);
+        if (observed !== expected) {
+          if (missingInRepair) state.grants[key].execution = execution;
+          assert.equal(state.grants[key].execution, execution);
+        }
         return state;
       });
       return { ...state.grants[key], issue };

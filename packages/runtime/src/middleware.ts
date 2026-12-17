@@ -479,6 +479,16 @@ export const authStage: Middleware = async (ctx, next) => {
       if (!settings.dryRun || command.prepare) throw error;
     }
     const boundProvider = bindOpenApiConsoleCredentials(provider);
+    let consoleCred: ConsoleCredential | undefined;
+    // Optional console for hybrid commands (e.g. usage summary free-tier):
+    // inject when available, but never block the OpenAPI flow.
+    if (command.optionalConsole) {
+      try {
+        consoleCred = resolveConsole(sources);
+      } catch {
+        // Best-effort only — OpenAPI flow continues without console.
+      }
+    }
     ctx.client = new Client({
       ...base,
       settings: {
@@ -486,6 +496,7 @@ export const authStage: Middleware = async (ctx, next) => {
         consoleRegion: settings.consoleRegion ?? "cn-beijing",
         consoleSite: settings.consoleSite ?? "domestic",
       },
+      ...(consoleCred ? { consoleCred } : {}),
       openApiProvider: boundProvider,
       openApiAccountSources: sources,
       resolveConsoleOpenApiCredential: () => boundProvider.getCredential(),

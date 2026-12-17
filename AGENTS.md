@@ -37,7 +37,14 @@ packages/core/src/auth/            # apiKey / console credential 解析与落盘
 packages/core/src/client/          # HTTP client / endpoints / console gateway
 ```
 
-Skill / 命令手册随 `skills/bailian-*/` 经 `bl skill init` 安装（装齐 registry 中全部 `bailian-*`，含共享协议 `bailian-protocol`）。业务 skill（`bailian-cli` / `bailian-gen` / `bailian-finetune` / `bailian-managed-agent` / `bailian-sandbox` / `bailian-web-search`）执行前读 `skills/bailian-protocol/`；不要依赖 frontmatter `companions`（安装器不强制）。`tools/generate-reference.ts` 从 **`packages/cli/src/commands.ts`** 按一级命令归属表分流写入各 `skills/<skill>/reference/`(纳入 git);`tools/sync-skill-metadata.ts` 从 `packages/cli/package.json` 同步各 `skills/*/SKILL.md` 的 `metadata.version`。两者由根脚本 `pnpm run sync:skill-assets` 和 `.vite-hooks/pre-commit` 执行。hub `bailian-cli` 的路由表不复述领域命令明细；SKILL 文案 / 安装约定 / hand-off 见 [docs/agents/skill-change.md](docs/agents/skill-change.md)。
+### Skill 与命令手册
+
+`bl skill init` 安装 registry 中全部 `bailian-*`，包括共享协议 `bailian-protocol`。业务 Skill 执行前先读共享协议。安装器不强制 `companions`。入口 `bailian-cli` 负责路由，领域命令由所属 Skill 说明。
+
+- `skills/bailian-*/SKILL.md` 写触发条件、选用规则和按任务直达手册或指南的相对链接。仅 `metadata.version` 由工具同步。
+- `references/commands/` 放自动生成的命令手册。修改命令定义或归属后运行 `pnpm run sync:skill-assets`，提交生成结果。
+- `references/guides/` 放手写业务指南。静态模板放 `assets/`，可执行脚本放 `scripts/`。各目录按需创建。
+- 增删 Skill、修改路由和调整目录时，按 [Skill 维护清单](docs/agents/skill-change.md) 核对链接、安装包和稳定版发布名单。
 
 约定:
 
@@ -50,7 +57,7 @@ Skill / 命令手册随 `skills/bailian-*/` 经 `bl skill init` 安装（装齐 
 非代码资产:
 
 - `tools/release/` — 发版自动化（CI 驱动,见 `.github/workflows/publish.yml`）
-- `tools/generate-reference.ts` — 从 `packages/cli/src/commands.ts` 按归属表生成各 `skills/<skill>/reference/`
+- `tools/generate-reference.ts` — 从 `packages/cli/src/commands.ts` 按归属表生成各 `skills/<skill>/references/commands/`
 - `tools/sync-skill-metadata.ts` — 同步各 `skills/*/SKILL.md` 的 `metadata.version`（含 `bailian-protocol`）
 - `README.md` / `README.zh.md` — npm 和 GitHub 主页
 

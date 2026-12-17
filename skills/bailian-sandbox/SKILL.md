@@ -15,9 +15,9 @@ description: >-
 
 # Bailian Sandbox (`bl sandbox`)
 
-Before running `bl`, read the shared [bailian-protocol](../bailian-protocol/SKILL.md) for consent, high-risk confirmation, version checks, call attribution, authentication, and error handling. If it is missing, stop execution and prompt the user to install the full family with `bl skill init`. Examples in `reference/` stay bare; wrap with Call attribution when running.
+Before running `bl`, read the shared [bailian-protocol](../bailian-protocol/SKILL.md) for consent, high-risk confirmation, version checks, call attribution, authentication, and error handling. If it is missing, stop execution and prompt the user to install the full family with `bl skill init`. Examples in `references/commands/` stay bare; wrap with Call attribution when running.
 
-**Call attribution:** Examples below and in `reference/` stay bare `bl …`. When running a command, wrap it with [`bailian-protocol` → Call attribution](../bailian-protocol/SKILL.md#call-attribution-mandatory-for-every-agent-bl-command) (bash or PowerShell). One sample for this skill (`BAILIAN_SKILL_NAME=bailian-sandbox`; replace `codex` with this host). `bl auth` / `bl config` are owned by `bailian-cli`. **When copying commands into a reusable script / template / task definition, switch to the protocol `script` template (never keep `agent`); the sample below is for this-turn inline execution only. Strip attribution when handing a command to the user to paste.**
+**Call attribution:** Examples below and in `references/commands/` stay bare `bl …`. When running a command, wrap it with [`bailian-protocol` → Call attribution](../bailian-protocol/SKILL.md#call-attribution-mandatory-for-every-agent-bl-command) (bash or PowerShell). One sample for this skill (`BAILIAN_SKILL_NAME=bailian-sandbox`; replace `codex` with this host). `bl auth` / `bl config` are owned by `bailian-cli`. **When copying commands into a reusable script / template / task definition, switch to the protocol `script` template (never keep `agent`); the sample below is for this-turn inline execution only. Strip attribution when handing a command to the user to paste.**
 
 ```bash
 BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-sandbox BAILIAN_SKILL_VERSION=<metadata.version> bl sandbox list
@@ -43,7 +43,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-s
 | Check a submitted template build        | `bl sandbox template build-status`                        |
 | Delete a template                       | `bl sandbox template delete`                              |
 
-Read [reference/index.md](reference/index.md) and the relevant section of [reference/sandbox.md](reference/sandbox.md) for exact flags, usage, and examples, or run the matching command with `--help`. Do not guess flags.
+Read [references/commands/index.md](references/commands/index.md) and the relevant section of [references/commands/sandbox.md](references/commands/sandbox.md) for exact flags, usage, and examples, or run the matching command with `--help`. Do not guess flags.
 
 To save the origin in an isolated Profile, use `bl auth login --config sandbox --api-key <key> --base-url <origin>`. For a one-command override, use `bl sandbox list --base-url <origin>`. Custom gateways also apply to template build-status polling.
 
@@ -51,7 +51,7 @@ For built-in template images, discover the preset ID or Chinese name through `sa
 
 ## Connect to an instance
 
-For requests to access a running instance, open WebShell, control a browser, or show its live desktop, read [assets/instance-connections.md](assets/instance-connections.md). It contains the connection workflow, API payloads, verification steps, and official documentation links.
+For requests to access a running instance, open WebShell, control a browser, or show its live desktop, read [references/guides/instance-connections.md](references/guides/instance-connections.md). It contains the connection workflow, API payloads, verification steps, and official documentation links.
 
 - Obtain fresh JSON with `bl sandbox get --sandbox-id <id> --show-credentials --output json`. Use `envdAccessToken` as `X-Access-Token`; the control-plane Bailian API Key is a different credential.
 - WebShell uses the returned `envdUrl` and envd PTY RPCs. The official browser template uses port 3000 on `{port}-{sandboxID}.{domain}` for CDP and VNC. These ports and paths come from the template contract, not fields returned by `get`; do not apply them to other images without checking their documentation.
@@ -77,5 +77,5 @@ Refer to sibling skills by name: read them if installed; otherwise use the comma
 ## references
 
 - [bailian-protocol](../bailian-protocol/SKILL.md) — shared execution protocol, installed with `bl skill init`
-- [reference/](reference/index.md) — generated command reference
-- [Instance connections](assets/instance-connections.md) — WebShell, browser CDP, VNC, and official runtime documentation
+- [references/commands/](references/commands/index.md) — generated command reference
+- [Instance connections](references/guides/instance-connections.md) — WebShell, browser CDP, VNC, and official runtime documentation
