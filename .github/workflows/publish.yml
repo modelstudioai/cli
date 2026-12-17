@@ -12,18 +12,18 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "发布方式（channel 测试版 / stable 正式版）"
+        description: "channel 测试版 / stable 正式版"
         required: true
         type: choice
         options:
           - channel
           - stable
       channel:
-        description: "测试版 npm 标签（正式版留空）。仅用小写字母、数字和短横线，如 mcp。CLI 二进制会覆盖 CDN 的 sync-release.json，knowledge-studio-cli 和 dsh 插件仅发 npm。"
+        description: "测试版 npm 标签，如 mcp。正式版留空。测试版会覆盖共享的 sync-release.json。"
         required: false
         type: string
       repair:
-        description: "故障补发（正常发布留空）。仅在 main 上补发中断的正式版时，按恢复手册填写。"
+        description: "故障补发（正常发布留空）"
         required: false
         type: string
   repository_dispatch:

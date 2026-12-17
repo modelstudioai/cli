@@ -9,7 +9,7 @@
 
 发版**必须**通过 CI 完成，不要本地手动 `pnpm publish`。
 
-入口：GitHub Actions → **Publish** workflow（`.github/workflows/publish.yml`）→ Run workflow。发新版时选择「发布方式」，仅测试版填写「测试版 npm 标签」。两种模式都要留空「故障补发」（`repair`）。统一发布 bailian-cli、knowledge-studio-cli 及两个 dsh 插件。
+入口：GitHub Actions → **Publish** workflow（`.github/workflows/publish.yml`）→ Run workflow。选择 `channel` 发测试版，或 `stable` 发正式版。仅测试版填写 npm 标签。正常发布时「故障补发」（`repair`）留空。统一发布 bailian-cli、knowledge-studio-cli 及两个 dsh 插件。
 
 从 main 发布正式版时选择 `stable`，将 channel 留空。审批 Bot 的 Release PR 会触发正式交付。发布 beta 时选择来源分支、`channel` 和 npm 标签，例如 `mcp`（`beta` 为保留标签）。旧分支应先同步包含新版 Publish 的 main，避免运行历史工作流。
 
