@@ -11,7 +11,7 @@
 
 在 GitHub Actions → **Publish** → Run workflow 的「发布方式」中选择版本。正常发布时「故障补发」（`repair`）留空。
 
-- **beta 版**（默认）选来源分支，在 `channel` 填 npm 标签，如 `mcp`。`beta` 是保留标签，不能直接填写。旧分支先同步新版 Publish。
+- **beta 版**（默认）选来源分支，在 `channel` 填 npm 标签，如 `mcp`、`plugin`。`beta` 是保留标签，不能直接填写。旧分支先同步新版 Publish。
 - **正式版**选 `main`，留空 `channel`。审批 Bot 的 Release PR 后，CI 通过才会正式交付。
 
 通过 GitHub CLI 或 API 触发新版工作流时，`mode` 也要传 `beta 版` 或 `正式版`。发布脚本内部仍使用 `channel` 和 `stable`。
@@ -84,7 +84,7 @@ Stable 使用已审批产物执行 `npm publish --tag latest`。先发 core、ru
 | beta 版  | 始终覆盖 `sync-release.json`       | `BAILIAN_CHANNEL=sync-release` / `install --channel sync-release` |
 | 正式版   | `manifest.json`（+ `latest.json`） | 默认安装 / `bl update`（无 channel）                              |
 
-workflow 的 `channel` 输入**只决定 npm dist-tag**（如 `mcp` / `plugin` / `sync-release`），**不再**生成 `release-test.json` 这类旁路文件。
+所有 beta 版共用一个 CDN 下载入口（`sync-release.json`）。例如，先发布 `mcp`，再发布 `plugin`，通过该入口下载的是后一次发布的版本。两个 npm 标签各自指向对应版本，正式版下载不受影响。
 
 GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases 禁止修改已发布 Release）；滚动指针的唯一表面是 CDN `sync-release.json`。GitHub 上现存的 `channel-sync-release` Release 冻结在最后状态，不再更新。
 

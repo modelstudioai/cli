@@ -20,7 +20,7 @@ on:
           - "beta 版"
           - "正式版"
       channel:
-        description: "beta 版 npm 标签，如 mcp。正式版留空。beta 版会覆盖共享的 sync-release.json。"
+        description: "npm 标签（beta 版必填，如 mcp、plugin）"
         required: false
         type: string
       repair:

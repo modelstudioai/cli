@@ -1359,7 +1359,7 @@ test("Start routes trusted gate and receipt events without starting generation",
   expect(mode.description).toBe("发布方式");
   expect(mode.type).toBe("choice");
   expect(mode.default).toBe("beta 版");
-  expect(channel.description).toMatch(/beta 版.*标签.*正式版留空/);
+  expect(channel.description).toBe("npm 标签（beta 版必填，如 mcp、plugin）");
   expect(repair.description).toContain("正常发布留空");
   expect(repair.required).toBe(false);
   expect(repair.default).toBeUndefined();
