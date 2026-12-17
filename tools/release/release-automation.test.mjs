@@ -1177,7 +1177,7 @@ test("automatic authorization binds the original live Start, independent reviewe
     "Agent release test (stable)",
     "Agent release live (stable)",
     "Publish channel · main",
-    "发布测试版 · main",
+    "发布 beta 版 · main",
     "补发正式版 · 8:finish-npm",
     "准备正式版发布 PR (test)",
   ]) {
@@ -1330,9 +1330,9 @@ test("Start routes trusted gate and receipt events without starting generation",
     "workflow_dispatch",
     "workflow_run",
   ]);
-  expect(start.on.workflow_dispatch.inputs.mode.options).toEqual(["channel", "stable"]);
+  expect(start.on.workflow_dispatch.inputs.mode.options).toEqual(["beta 版", "正式版"]);
   expect(start.jobs["validate-entry"].if).toContain(
-    "inputs.mode != 'channel' && inputs.repair == ''",
+    "inputs.mode != 'beta 版' && inputs.repair == ''",
   );
   expect(start.jobs.plan.needs).toBe("validate-entry");
   expect(start.jobs.gate.if).toContain(
@@ -1356,12 +1356,15 @@ test("Start routes trusted gate and receipt events without starting generation",
   expect(start.jobs.signal.if).toContain("github.event.workflow_run.conclusion == 'success'");
   expect(start.on.schedule).toEqual([{ cron: "17,47 * * * *" }]);
   const { mode, channel, repair } = start.on.workflow_dispatch.inputs;
-  expect(mode.description).toMatch(/channel.*测试版.*stable.*正式版/);
-  expect(channel.description).toMatch(/测试版.*标签.*正式版留空/);
+  expect(mode.description).toBe("发布方式");
+  expect(mode.type).toBe("choice");
+  expect(mode.default).toBe("beta 版");
+  expect(channel.description).toMatch(/beta 版.*标签.*正式版留空/);
   expect(repair.description).toContain("正常发布留空");
   expect(repair.required).toBe(false);
   expect(repair.default).toBeUndefined();
   const title = start["run-name"];
+  expect(title).toContain("inputs.mode == '正式版' && '准备正式版发布 PR'");
   expect(title).toContain("github.event.workflow_run.event == 'pull_request_review'");
   for (const label of [
     "检查发布条件（收到评审）",
@@ -1369,7 +1372,7 @@ test("Start routes trusted gate and receipt events without starting generation",
     "定时检查发布进度",
     "准备正式版发布 PR",
     "补发正式版 · {0}",
-    "发布测试版 · {0}",
+    "发布 beta 版 · {0}",
     "发布正式版 · PR #{0} · {1}",
     "记录试跑结果 · PR #{0} · {1}",
   ])

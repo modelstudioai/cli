@@ -6,20 +6,21 @@ run-name: >-
       github.event_name == 'schedule' && '定时检查发布进度' ||
       github.event_name == 'workflow_run' && (github.event.workflow_run.event == 'pull_request_review' && '检查发布条件（收到评审）' || '检查发布条件（CI 已结束）') ||
       github.event.action == 'agent-release-test-restart' && format('重建稳定版发布 PR（替代 #{0}）', github.event.client_payload.supersedes) ||
-      inputs.mode == 'stable' && '准备正式版发布 PR' ||
-      format('发布测试版 · {0}', github.ref_name) }}
+      inputs.mode == '正式版' && '准备正式版发布 PR' ||
+      format('发布 beta 版 · {0}', github.ref_name) }}
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "channel 测试版 / stable 正式版"
+        description: "发布方式"
         required: true
         type: choice
+        default: "beta 版"
         options:
-          - channel
-          - stable
+          - "beta 版"
+          - "正式版"
       channel:
-        description: "测试版 npm 标签，如 mcp。正式版留空。测试版会覆盖共享的 sync-release.json。"
+        description: "beta 版 npm 标签，如 mcp。正式版留空。beta 版会覆盖共享的 sync-release.json。"
         required: false
         type: string
       repair:
@@ -40,19 +41,19 @@ permissions: {}
 concurrency:
   # Only Channel, a Gate delivery and an explicit repair share the writer lock.
   group: >-
-    ${{ ((github.event_name == 'workflow_dispatch' && inputs.mode == 'channel' && inputs.repair == '' &&
+    ${{ ((github.event_name == 'workflow_dispatch' && inputs.mode == 'beta 版' && inputs.repair == '' &&
           github.ref_type == 'branch' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')) ||
          (github.ref == 'refs/heads/main' && github.repository == 'modelstudioai/cli' &&
           vars.AGENT_RELEASE_LIVE_ENABLED == 'true' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
           (vars.RELEASE_ENTRY == 'prepared' || (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true')) &&
           ((github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live' && github.event.sender.login == 'github-actions[bot]') ||
-           (github.event_name == 'workflow_dispatch' && inputs.mode == 'stable' && inputs.repair != '' && inputs.channel == '')))) &&
+           (github.event_name == 'workflow_dispatch' && inputs.mode == '正式版' && inputs.repair != '' && inputs.channel == '')))) &&
         'release-prepared-writers' ||
-        ((github.event_name == 'workflow_dispatch' && inputs.mode == 'stable' && inputs.repair == '') || github.event.action == 'agent-release-test-restart') &&
+        ((github.event_name == 'workflow_dispatch' && inputs.mode == '正式版' && inputs.repair == '') || github.event.action == 'agent-release-test-restart') &&
         'agent-release-test-main' || format('agent-release-event-{0}', github.run_id) }}
   cancel-in-progress: false
 env:
-  AGENT_START_MODE: ${{ inputs.mode == 'stable' && inputs.repair == '' && 'live' || '' }}
+  AGENT_START_MODE: ${{ inputs.mode == '正式版' && inputs.repair == '' && 'live' || '' }}
   RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
   RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
   AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
@@ -64,7 +65,7 @@ env:
 jobs:
   validate-entry:
     name: 检查正式版发布条件
-    if: (github.event_name == 'workflow_dispatch' && inputs.mode != 'channel' && inputs.repair == '') || github.event.action == 'agent-release-test-restart'
+    if: (github.event_name == 'workflow_dispatch' && inputs.mode != 'beta 版' && inputs.repair == '') || github.event.action == 'agent-release-test-restart'
     runs-on: ubuntu-latest
     steps:
       - name: 确认正式版发布已启用且来源为 main
@@ -79,7 +80,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
             [[ "$SENDER" == 'github-actions[bot]' && "$RELEASE_SUPERSEDES" =~ ^[1-9][0-9]*$ ]] || exit 1
           else
-            [[ "$MODE" == stable && -z "$CHANNEL" && "$AGENT_RELEASE_LIVE_ENABLED" == true && "$RELEASE_ENTRY" == prepared && "$FC" =~ [^[:space:]] ]] || exit 1
+            [[ "$MODE" == "正式版" && -z "$CHANNEL" && "$AGENT_RELEASE_LIVE_ENABLED" == true && "$RELEASE_ENTRY" == prepared && "$FC" =~ [^[:space:]] ]] || exit 1
           fi
   plan:
     name: 锁定稳定版源码
@@ -88,7 +89,7 @@ jobs:
       github.repository == 'modelstudioai/cli' &&
       github.ref == 'refs/heads/main' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
       (github.event.action == 'agent-release-test-restart' ||
-       (github.event_name == 'workflow_dispatch' && inputs.mode == 'stable' && inputs.repair == ''))
+       (github.event_name == 'workflow_dispatch' && inputs.mode == '正式版' && inputs.repair == ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -360,27 +361,27 @@ jobs:
           sha256sum CHANGELOG.md CHANGELOG.zh.md >> "$GITHUB_STEP_SUMMARY"
 
   channel-unavailable:
-    name: 检查测试版发布条件
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'channel' && inputs.repair == '' && (github.ref_type != 'branch' || (vars.RELEASE_ENTRY != '' && vars.RELEASE_ENTRY != 'manual'))
+    name: 检查 beta 版发布条件
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'beta 版' && inputs.repair == '' && (github.ref_type != 'branch' || (vars.RELEASE_ENTRY != '' && vars.RELEASE_ENTRY != 'manual'))
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "::error::测试版需要选择分支并开启手动发布通道。"
+          echo "::error::beta 版需要选择分支并开启手动发布通道。"
           exit 1
   publish-channel:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'channel' && inputs.repair == '' && github.ref_type == 'branch' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'beta 版' && inputs.repair == '' && github.ref_type == 'branch' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')
     env:
       RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
-    name: 发布测试版 npm 包和 CLI 二进制文件
+    name: 发布 beta 版 npm 包和 CLI 二进制文件
     runs-on: ubuntu-latest
     permissions:
       contents: write # create prerelease GitHub Release with binary assets
       id-token: write # OIDC for npm Trusted Publishing + provenance
     steps:
-      - name: 检查测试版标签
+      - name: 检查 beta 版标签
         if: ${{ inputs.channel == '' }}
         run: |
-          echo "::error::发布测试版请填写 npm 标签，例如 mcp。发布正式版请选择 stable 并留空标签。"
+          echo "::error::发布 beta 版请填写 npm 标签，如 mcp。发布正式版请改选「正式版」并留空标签。"
           exit 1
 
       - uses: actions/checkout@v6
@@ -428,7 +429,7 @@ jobs:
         with:
           bun-version: "1.3.14"
 
-      - name: 发布测试版
+      - name: 发布 beta 版
         env:
           RELEASE_ENFORCE_OWNERSHIP: "true"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -480,7 +481,7 @@ jobs:
             pr=$RECEIPT_PR
             destination=all
           else
-            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$MODE" == stable && -z "$CHANNEL" ]] || exit 1
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$MODE" == "正式版" && -z "$CHANNEL" ]] || exit 1
             [[ "$REPAIR" =~ ^([1-9][0-9]*):([a-z-]+)(:([a-zA-Z0-9._-]+))?$ ]] || exit 1
             pr=${BASH_REMATCH[1]}
             destination=${BASH_REMATCH[2]}

@@ -195,9 +195,11 @@ esac
     readFileSync(new URL("../publish-channel.mjs", import.meta.url), "utf8"),
     /checkManualWindow\("manual-channel"\);\s+claimRelease/,
   );
+  assert.equal(channel.steps.at(-1).env.RELEASE_CHANNEL, "${{ inputs.channel }}");
+  assert.match(publish.jobs["channel-unavailable"].if, /inputs.mode == 'beta 版'/);
   for (const expr of [channel.if, publish.concurrency.group]) {
     assert.match(expr, /github.ref_type == 'branch'/);
-    assert.match(expr, /inputs.mode == 'channel'/);
+    assert.match(expr, /inputs.mode == 'beta 版'/);
     assert.match(expr, /vars.RELEASE_ENTRY == 'manual'/);
   }
 });
@@ -290,20 +292,20 @@ test("one Publish entry, with separate agent opt-in and unchanged manual channel
   const pub = workflow("publish");
   assert.equal(pub.jobs["publish-stable"], undefined);
   assert.equal(pub.jobs["publish-channel"].env.RELEASE_ENTRY, "${{ vars.RELEASE_ENTRY }}");
-  assert.deepEqual(pub.on.workflow_dispatch.inputs.mode.options, ["channel", "stable"]);
+  assert.deepEqual(pub.on.workflow_dispatch.inputs.mode.options, ["beta 版", "正式版"]);
   assert.deepEqual(Object.keys(pub.on.workflow_dispatch.inputs), ["mode", "channel", "repair"]);
   assert.match(
     pub.env.RELEASE_ENTRY,
     /vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true'/,
   );
   assert.match(pub.env.RELEASE_ENTRY, /vars.AGENT_RELEASE_LIVE_ENABLED == 'true'/);
-  assert.match(pub.concurrency.group, /inputs.mode == 'stable' && inputs.repair != ''/);
+  assert.match(pub.concurrency.group, /inputs.mode == '正式版' && inputs.repair != ''/);
   assert.match(pub.concurrency.group, /github.event.action == 'agent-release-live'/);
   assert.match(pub.jobs.plan.if, /github.ref == 'refs\/heads\/main'/);
-  assert.match(pub.jobs.plan.if, /inputs.mode == 'stable'/);
+  assert.match(pub.jobs.plan.if, /inputs.mode == '正式版'/);
   assert.match(
     pub.env.AGENT_START_MODE,
-    /inputs.mode == 'stable' && inputs.repair == '' && 'live'/,
+    /inputs.mode == '正式版' && inputs.repair == '' && 'live'/,
   );
   assert.equal(pub.on.workflow_call, undefined);
   assert.ok(pub.on.repository_dispatch.types.includes("agent-release-live"));
