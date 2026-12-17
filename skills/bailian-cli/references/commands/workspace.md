@@ -9,7 +9,7 @@ Index: [index.md](index.md)
 
 | Command             | Authentication | Description                                                 |
 | ------------------- | -------------- | ----------------------------------------------------------- |
-| `bl workspace init` | No Auth        | Initialize Bailian workspace and activate postpaid services |
+| `bl workspace init` | AK/SK          | Initialize Bailian workspace and activate postpaid services |
 | `bl workspace list` | Console        | List all workspaces                                         |
 
 ## Command details
@@ -20,21 +20,41 @@ Index: [index.md](index.md)
 | ------------------ | ------------------------------------------------------------------------------------------------ |
 | **Name**           | `workspace init`                                                                                 |
 | **Description**    | Initialize Bailian workspace and activate postpaid services                                      |
-| **Authentication** | No Auth                                                                                          |
-| **Usage**          | `bl workspace init --access-key-id <id> --access-key-secret <secret> [--security-token <token>]` |
+| **Authentication** | AK/SK                                                                                            |
+| **Usage**          | `bl workspace init [flags]`                                                                      |
+| **Risk**           | `high`                                                                                           |
+| **Risk message**   | This initializes the workspace, configures user permissions, and may activate postpaid services. |
+
+> **Agent safety:** Never add `--yes` automatically. On `type="requires_confirmation"`, stop and ask for explicit user confirmation of the same action and scope.
 
 #### Flags
 
-| Flag                           | Type   | Required | Description                                 |
-| ------------------------------ | ------ | -------- | ------------------------------------------- |
-| `--access-key-id <id>`         | string | no       | Alibaba Cloud Access Key ID                 |
-| `--access-key-secret <secret>` | string | no       | Alibaba Cloud Access Key Secret             |
-| `--security-token <token>`     | string | no       | Alibaba Cloud STS Security Token (optional) |
+| Flag                        | Type   | Required | Description                                                            |
+| --------------------------- | ------ | -------- | ---------------------------------------------------------------------- |
+| `--yes`                     | switch | no       | Confirm this high-risk operation                                       |
+| `--access-key-id <key>`     | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)         |
+| `--access-key-secret <key>` | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET) |
+| `--security-token <token>`  | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)   |
+
+#### Notes
+
+- Use --dry-run to preview or --yes to execute. Uses the selected OpenAPI credentials (AK/SK or Aliyun OAuth) unless you pass an explicit key pair.
+- For production OAuth, configure --bailiancontrol-host at login. If signed out of Console, exchanging stored OpenAPI credentials signs you back in.
 
 #### Examples
 
 ```bash
-bl workspace init --access-key-id LTAIxxxxx --access-key-secret xxxxx
+bl workspace init --dry-run
+```
+
+```bash
+# Only after explicit user confirmation:
+bl workspace init --yes
+```
+
+```bash
+# Only after explicit user confirmation:
+bl workspace init --access-key-id <id> --access-key-secret <secret> --yes
 ```
 
 ### `bl workspace list`

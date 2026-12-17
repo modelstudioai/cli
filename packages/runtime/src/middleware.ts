@@ -458,6 +458,20 @@ export const authStage: Middleware = async (ctx, next) => {
   } else if (command.auth === "console") {
     ctx.client = new Client({ ...base, ...consoleDependencies(sources) });
   } else if (command.auth === "openapi") {
+    // A token alone would otherwise be ignored and could select a different account.
+    const { accessKeyId, accessKeySecret, securityToken } = sources.flags;
+    if (
+      command.risk &&
+      securityToken !== undefined &&
+      (!accessKeyId?.trim() || !accessKeySecret?.trim())
+    ) {
+      throw new UsageError(
+        ctx.localize({
+          "en-US": "Pass --security-token together with --access-key-id and --access-key-secret.",
+          "zh-CN": "使用 --security-token 时，请同时提供 --access-key-id 和 --access-key-secret。",
+        }),
+      );
+    }
     const provider = createProvider(sources);
     try {
       provider.assertAvailable();

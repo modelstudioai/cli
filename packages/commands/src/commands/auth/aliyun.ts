@@ -777,7 +777,7 @@ export async function runAliyunOAuthLogin(
     const accountUid = await validateConsoleAccessToken(
       { ...target, token: cliAccessToken },
       settings,
-      { signal },
+      { identity: deps.identity, signal },
     );
     assertActive(signal, deps);
     // Console TTL is intentionally absent: GenerateCLIAccessToken has no confirmed TTL field.
