@@ -167,16 +167,24 @@ test("destructive cleanup verifies quiet window before joining the common writer
     join(dir, "gh"),
     `#!/bin/sh
 case "$*" in
-  *"/actions/runs?status="*) ;;
+  *"api --method GET repos/modelstudioai/cli/actions/runs?status="*) ;;
   *) exit 1;;
 esac
 case "$*" in
-  *"$BLOCK"*) echo "$RESPONSE"; exit "$CODE";;
+  *"$BLOCK"*)
+    if [ -n "$FIRST" ] && [ ! -e "$SEEN" ]; then
+      touch "$SEEN"
+      echo "$FIRST"
+    else
+      echo "$RESPONSE"
+    fi
+    exit "$CODE";;
   *) echo '{"total_count":0,"workflow_runs":[]}';;
 esac
 `,
   );
   chmodSync(join(dir, "gh"), 0o755);
+  writeFileSync(join(dir, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const run = (extra) =>
     spawnSync("bash", ["-e", "-c", step.run], {
       env: {
@@ -186,6 +194,8 @@ esac
         GITHUB_REF: "refs/heads/main",
         RELEASE_ENTRY: "maintenance",
         BLOCK: "never",
+        FIRST: "",
+        SEEN: join(mkdtempSync(join(dir, "read-")), "seen"),
         RESPONSE: "null",
         CODE: "0",
         ...extra,
@@ -194,12 +204,38 @@ esac
   assert.equal(run({}), 0);
   assert.equal(run({ RELEASE_ENTRY: "manual" }), 0);
   assert.notEqual(run({ RELEASE_ENTRY: "" }), 0);
-  const active = (workflow_id, name = "ci") =>
+  const active = (workflow_id, name = "ci", total_count = 1) =>
     JSON.stringify({
-      total_count: 1,
+      total_count,
       workflow_runs: [{ workflow_id, path: ".github/workflows/" + name + ".yml" }],
     });
   assert.equal(run({ BLOCK: "runs?", RESPONSE: active(42) }), 0);
+  // When a job leaves queued, GitHub can update the list before the count.
+  const transient = {
+    RELEASE_ENTRY: "manual",
+    BLOCK: "status=queued&",
+    FIRST: '{"total_count":1,"workflow_runs":[]}',
+    RESPONSE: '{"total_count":0,"workflow_runs":[]}',
+  };
+  assert.equal(run(transient), 0);
+  assert.equal(
+    run({
+      ...transient,
+      BLOCK: "status=in_progress&",
+      FIRST: active(42, "ci", 0),
+      RESPONSE: active(42),
+    }),
+    0,
+  );
+  assert.notEqual(run({ ...transient, RESPONSE: active(1, "publish") }), 0);
+  for (const FIRST of [
+    active(1, "publish", 2),
+    '{"total_count":101,"workflow_runs":[]}',
+    '{"total_count":1,"workflow_runs":[{}]}',
+    "null",
+  ])
+    assert.notEqual(run({ ...transient, FIRST }), 0);
+
   for (const status of ["queued", "pending", "requested", "waiting", "in_progress"])
     for (const RESPONSE of [
       active(1, "publish"),
