@@ -162,6 +162,17 @@ export interface RenderReportOptions {
 }
 
 /**
+ * Drop ordinal prefixes ("第一步——", "Step 2:", "3.") from a next-step action:
+ * steps from every finding are merged into one globally numbered list, so an
+ * inner ordinal would misleadingly point at a different outer item.
+ */
+function stripStepOrdinal(text: string): string {
+  return text
+    .replace(/^(?:第[一二三四五六七八九十百\d]+步|Step\s*\d+|\d+[.、)])[\s：:.\-—]*/i, "")
+    .trim();
+}
+
+/**
  * Plain-text rendering for non-JSON output. By default only the readable
  * conclusions and actionable next steps are shown; verbose adds the report
  * metadata, executed checks, references and evidence count. Internal ids and
@@ -239,7 +250,7 @@ export function renderReport(
     lines.push(zh ? "后续步骤：" : "Next steps:");
     for (const [index, step] of report.nextSteps.entries()) {
       const suffix = step.command ? ` → ${step.command}` : step.url ? ` → ${step.url}` : "";
-      lines.push(`  ${index + 1}. ${step.action[locale]}${suffix}`);
+      lines.push(`  ${index + 1}. ${stripStepOrdinal(step.action[locale])}${suffix}`);
     }
   }
   if (verbose) {

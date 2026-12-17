@@ -1105,6 +1105,39 @@ describe("doctor report", () => {
     expect(mergeFindingConclusions([])).toBeUndefined();
   });
 
+  test("next-step ordinal prefixes are stripped; global numbering is the only sequence", () => {
+    const report = makeReport({
+      findings: [],
+      nextSteps: [
+        {
+          action: { "en-US": "Step 1: confirm the code", "zh-CN": "第一步——确认错误码" },
+          command: "monitor errors",
+          risk: "read",
+        },
+        {
+          action: { "en-US": "Step 2: check quota", "zh-CN": "第二步：核查额度" },
+          command: "quota check",
+          risk: "read",
+        },
+        { action: { "en-US": "3. retry later", "zh-CN": "3. 稍后重试" } },
+        { action: { "en-US": "429 means throttling", "zh-CN": "429 表示限流" } },
+      ],
+    });
+    const chinese = renderReport(report, "zh-CN");
+    expect(chinese).toContain("1. 确认错误码 → monitor errors");
+    expect(chinese).toContain("2. 核查额度 → quota check");
+    expect(chinese).toContain("3. 稍后重试");
+    // A bare number that is part of the sentence must survive.
+    expect(chinese).toContain("4. 429 表示限流");
+    expect(chinese).not.toContain("第一步");
+    expect(chinese).not.toContain("第二步");
+    const english = renderReport(report, "en-US");
+    expect(english).toContain("1. confirm the code");
+    expect(english).toContain("3. retry later");
+    expect(english).not.toContain("Step 1");
+    expect(english).toContain("4. 429 means throttling");
+  });
+
   test("references deduplicate by source file, dropping line anchors", () => {
     const report = makeReport({
       citations: [
