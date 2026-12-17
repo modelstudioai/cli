@@ -80,15 +80,12 @@ function doctorProgressText(event: DoctorProgressEvent, locale: DoctorLocale): s
             `  ${step.index}. ${stepName(step.label, step.command, locale)} — ${step.command}`,
         )
         .join("\n");
-      const windowLine = ((): string => {
-        if (event.window?.source !== "agent") return "";
-        const days = Math.round((event.window.end - event.window.start) / 86_400_000);
-        const range = `${new Date(event.window.start).toISOString()} .. ${new Date(event.window.end).toISOString()}`;
-        return zh
-          ? `\n时间窗：agent 选定 ${days} 天（${range}）`
-          : `\nWindow: agent-selected ${days} day(s) (${range})`;
-      })();
-      return `${header}\n${steps}${windowLine}`;
+      const rationaleLine = event.rationale.trim()
+        ? zh
+          ? `\n思路：${event.rationale}`
+          : `\nReasoning: ${event.rationale}`
+        : "";
+      return `${header}${rationaleLine}\n${steps}`;
     }
     case "step-start": {
       const name = stepName(event.label, event.command, locale);
@@ -234,16 +231,12 @@ function createDoctorLlm(ctx: DoctorContext, credentials: CredentialState): LLMC
   });
 }
 
-/** Declare scope before any network call, then run the plan-and-execute loop. */
+/** Assemble scope (kept in the report), then run the plan-and-execute loop. */
 export async function runDoctorAgent(
   ctx: DoctorContext,
   request: DoctorRequest,
 ): Promise<DoctorReport> {
   const base = buildDoctorBase(ctx, request);
-  ctx.output.info({
-    "en-US": `Diagnosing ${base.declarations.resources.join(", ")}; workspace ${base.declarations.workspaceId ?? "(default)"}; default window ${new Date(base.window.start).toISOString()} .. ${new Date(base.window.end).toISOString()} (the agent may adjust it).`,
-    "zh-CN": `诊断对象：${base.declarations.resources.join("、")}；业务空间：${base.declarations.workspaceId ?? "（默认）"}；默认时间窗：${new Date(base.window.start).toISOString()} .. ${new Date(base.window.end).toISOString()}（agent 可自行调整）。`,
-  });
   const toolHost = createDoctorToolHost({
     commands: DOCTOR_TOOL_COMMANDS,
     identity: ctx.identity,

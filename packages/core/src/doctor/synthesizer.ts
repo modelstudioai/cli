@@ -382,8 +382,8 @@ function validateOneFinding(
   const citationRefs = (Array.isArray(shape.citationRefs) ? shape.citationRefs : []).filter((ref) =>
     citationIds.has(ref),
   );
-  if (status !== "unknown" && evidenceRefs.length === 0) {
-    return { reason: "definite finding cites no existing evidence id" };
+  if (status !== "unknown" && evidenceRefs.length === 0 && citationRefs.length === 0) {
+    return { reason: "definite finding cites no existing evidence or citation id" };
   }
   const nextSteps: NextStep[] = [];
   for (const step of Array.isArray(shape.nextSteps) ? shape.nextSteps : []) {
@@ -527,13 +527,13 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
         "(1) use ONLY labels from the provided vocabulary, one finding per label; " +
         "(2) status is pass/warn/fail/unknown; " +
         "(3) missing or unavailable data => status unknown with reasonCode (not_run/no_permission/timeout/no_data/unverified), NEVER zero or pass; " +
-        "(4) every pass/warn/fail finding must cite existing evidence ids from evidenceIds in evidenceRefs; " +
+        "(4) every pass/warn/fail finding must cite existing evidence ids from evidenceIds in evidenceRefs (documentation/error-route answers may instead cite existing citationIds in citationRefs); " +
         "(5) server error messages must be quoted verbatim, never rewritten; " +
         "(6) conclusion MUST be an object with non-empty en-US and zh-CN strings; " +
         "(7) evidenceRefs, citationRefs and nextSteps MUST be JSON arrays, never objects; " +
         "(8) nextSteps actions are bilingual objects; command MUST be one of allowedCommands (arguments may follow), otherwise omit command and keep the guidance in action; mark user-executed writes risk write-user-exec; " +
         "(9) if the question asks how to do something, still judge the evidence and put the how-to guidance into nextSteps; " +
-        "(10) knowledge.wiki-search evidence carries verbatim documentation sections and model catalog records in raw.hits (each hit has a citationId); answer capability/how-to questions grounded in those docs, cite the matching citationIds in citationRefs, and if the docs do not cover the question use status unknown and say so — never guess; when the docs list supported models (e.g. prime variants in the catalog) and the asked model is absent from that list, state explicitly that current docs do not list it as supported; for documentation findings with matched hits never use reasonCode no_data (that refers to the telemetry window) — use unverified. " +
+        "(10) knowledge.wiki-search evidence carries verbatim documentation sections and model catalog records in raw.hits (each hit has a citationId); answer capability/how-to questions grounded in those docs, cite the matching citationIds in citationRefs, and when the docs support a definite answer (including that a model or flag is not documented or not listed) use status pass with those citationIds; use status unknown only when the docs give no usable information — never guess; when the docs list supported models (e.g. prime variants in the catalog) and the asked model is absent from that list, state explicitly that current docs do not list it as supported; for documentation findings with matched hits never use reasonCode no_data (that refers to the telemetry window) — use unverified. " +
         "(11) knowledge.error-route evidence carries authoritativeExcerpt: verbatim error-code entries with documented causes and solutions; when the user asks how to handle an error, build an ordered troubleshooting chain in nextSteps grounded in those entries plus the live evidence (identify the exact error code from error distribution or request samples, check its documented cause, then apply the documented solution such as quota check/adjustment or backoff retry), cite the matching citationIds in citationRefs, and keep server messages verbatim. " +
         'Reply as JSON: {"findings": [{"label": "quota-pressure", "status": "warn", "reasonCode": null, ' +
         '"conclusion": {"en-US": "...", "zh-CN": "..."}, "evidenceRefs": ["ev-1"], "citationRefs": [], ' +

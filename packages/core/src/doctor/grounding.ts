@@ -38,9 +38,15 @@ export function groundFindings(
     const referenced = finding.evidenceRefs
       .map((ref) => evidenceById.get(ref))
       .filter((item): item is Evidence => item !== undefined);
+    // Documentation answers are grounded by the stored wiki citations they
+    // quote, not by telemetry evidence ids — a resolvable citation is proof.
+    const groundedByDocs =
+      (finding.label === "documentation" || finding.label === "error-route") &&
+      finding.citationRefs.length > 0 &&
+      finding.citationRefs.every((ref) => citationIds.has(ref));
 
     if (finding.status !== "unknown") {
-      if (referenced.length === 0) {
+      if (referenced.length === 0 && !groundedByDocs) {
         local.push({
           kind: "missing-evidence",
           findingLabel: finding.label,

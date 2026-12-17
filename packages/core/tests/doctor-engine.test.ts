@@ -674,6 +674,40 @@ describe("doctor synthesizer", () => {
     expect(outcome.findings[0]).toMatchObject({ status: "fail", reasonCode: null });
   });
 
+  test("a documentation answer grounded only by citations is accepted", async () => {
+    const store = createEvidenceStore(now);
+    const evidence = addEvidence(store, {
+      tool: "knowledge.wiki-search",
+      raw: { hits: [{ relativePath: "wiki/guides/cli-capabilities.md", title: "CLI", line: 9 }] },
+    });
+    const citations: Citation[] = [
+      { id: "cite-1", sourcePointer: "wiki:wiki/guides/cli-capabilities.md#L9", kind: "wiki" },
+    ];
+    const llm = fakeLlm(async () => ({
+      findings: [
+        {
+          label: "documentation",
+          status: "pass",
+          conclusion: {
+            "en-US": "--sadd is not a documented flag",
+            "zh-CN": "--sadd 不是已收录的参数",
+          },
+          evidenceRefs: [],
+          citationRefs: ["cite-1"],
+        },
+      ],
+    }));
+    const outcome = await synthesizeFindings({
+      evidence: store.all(),
+      citations,
+      labels: { [evidence.id]: "documentation" },
+      locale: "en-US",
+      llm,
+    });
+    expect(outcome.degraded).toBe(false);
+    expect(outcome.findings[0]).toMatchObject({ label: "documentation", status: "pass" });
+  });
+
   test("a hallucinated next-step command is dropped; known commands survive", async () => {
     const store = createEvidenceStore(now);
     const evidence = addEvidence(store, { tool: "quota.list", raw: [{ model: "qwen3.8-max" }] });
@@ -749,6 +783,28 @@ describe("doctor grounding gate", () => {
     const outcome = groundFindings([finding], store.all(), citations);
     expect(outcome.result.ok).toBe(true);
     expect(outcome.findings[0]).toBe(finding);
+  });
+
+  test("a documentation answer grounded only by resolvable citations stays definite", () => {
+    const finding = makeFinding({
+      label: "documentation",
+      status: "pass",
+      evidenceRefs: [],
+      citationRefs: ["cite-1"],
+    });
+    const outcome = groundFindings([finding], store.all(), citations);
+    expect(outcome.result.ok).toBe(true);
+    expect(outcome.findings[0]).toBe(finding);
+  });
+
+  test("citation-only grounding is reserved for knowledge labels", () => {
+    const outcome = groundFindings(
+      [makeFinding({ label: "quota-pressure", evidenceRefs: [], citationRefs: ["cite-1"] })],
+      store.all(),
+      citations,
+    );
+    expect(outcome.result.violations[0]!.kind).toBe("missing-evidence");
+    expect(outcome.findings[0]).toMatchObject({ status: "unknown", reasonCode: "unverified" });
   });
 
   test("definite status without resolvable evidence is demoted", () => {
@@ -886,12 +942,30 @@ describe("doctor report", () => {
     const report = makeReport();
     const english = renderReport(report, "en-US");
     expect(english).toContain("Bailian diagnosis report");
-    expect(english).toContain("[WARN]");
+    expect(english).toContain("[attention]");
     expect(english).toContain("Quota pressure");
+    expect(english).not.toContain("Window:");
     const chinese = renderReport(report, "zh-CN");
     expect(chinese).toContain("百炼诊断报告");
     expect(chinese).toContain("配额压力");
+    expect(chinese).toContain("[需关注]");
+    expect(chinese).not.toContain("时间窗：");
     expect(renderReport(makeReport({ findings: [] }), "zh-CN")).toContain("本次未产生结论");
+  });
+
+  test("references deduplicate by source file, dropping line anchors", () => {
+    const report = makeReport({
+      citations: [
+        { id: "cite-1", sourcePointer: "wiki:models/models.jsonl#L57", kind: "wiki" },
+        { id: "cite-2", sourcePointer: "wiki:models/models.jsonl#L61", kind: "wiki" },
+        { id: "cite-3", sourcePointer: "wiki:wiki/guides/cli-capabilities.md#L9", kind: "wiki" },
+      ],
+    });
+    const chinese = renderReport(report, "zh-CN");
+    expect(chinese).toContain("models/models.jsonl");
+    expect(chinese).toContain("wiki/guides/cli-capabilities.md");
+    expect(chinese).not.toContain("#L57");
+    expect(chinese.match(/models\/models\.jsonl/g)).toHaveLength(1);
   });
 
   test("text rendering is business-readable: human reasons, no protocol ids", () => {

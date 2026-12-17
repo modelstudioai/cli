@@ -7,7 +7,6 @@ import type { Degradation } from "../advisor/engine/types.ts";
 import { collectEvidenceStrings } from "./evidence.ts";
 import { labelName, isDoctorLabel } from "./label-vocab.ts";
 import { findToolManifestEntry } from "./tool-manifest.ts";
-import { describeWindow } from "./window.ts";
 import type {
   Citation,
   CredentialState,
@@ -111,11 +110,12 @@ export function buildReport(input: ReportInput): DoctorReport {
   };
 }
 
-const STATUS_MARK: Record<FindingStatus, string> = {
-  pass: "[PASS]",
-  warn: "[WARN]",
-  fail: "[FAIL]",
-  unknown: "[UNKNOWN]",
+/** Business-readable status words; protocol tags stay in the JSON document. */
+const STATUS_WORD: Record<FindingStatus, { "en-US": string; "zh-CN": string }> = {
+  pass: { "en-US": "ok", "zh-CN": "正常" },
+  warn: { "en-US": "attention", "zh-CN": "需关注" },
+  fail: { "en-US": "problem", "zh-CN": "异常" },
+  unknown: { "en-US": "unconfirmed", "zh-CN": "待确认" },
 };
 
 /** Human wording for "cannot conclude" reason codes — no protocol jargon. */
@@ -167,9 +167,6 @@ export function renderReport(report: DoctorReport, locale: DoctorLocale): string
   if (report.question) {
     lines.push(zh ? `问题：${report.question}` : `Question: ${report.question}`);
   }
-  lines.push(
-    zh ? `时间窗：${describeWindow(report.window)}` : `Window: ${describeWindow(report.window)}`,
-  );
   const credentialText = (state: string) =>
     state === "resolved" ? (zh ? "就绪" : "ready") : zh ? "缺失" : "missing";
   lines.push(
@@ -178,10 +175,11 @@ export function renderReport(report: DoctorReport, locale: DoctorLocale): string
       : `Credentials: API key ${credentialText(report.credentials.apiKey)} · console ${credentialText(report.credentials.console)}`,
   );
   const summary = report.summary;
+  const overall = STATUS_WORD[summary.overallStatus][locale];
   lines.push(
     zh
-      ? `总体：${STATUS_MARK[summary.overallStatus]} ${summary.counts.fail} 失败 · ${summary.counts.warn} 警告 · ${summary.counts.unknown} 未知 · ${summary.counts.pass} 通过`
-      : `Overall: ${STATUS_MARK[summary.overallStatus]} ${summary.counts.fail} fail · ${summary.counts.warn} warn · ${summary.counts.unknown} unknown · ${summary.counts.pass} pass`,
+      ? `总体：[${overall}] ${summary.counts.fail} 异常 · ${summary.counts.warn} 需关注 · ${summary.counts.unknown} 待确认 · ${summary.counts.pass} 正常`
+      : `Overall: [${overall}] ${summary.counts.fail} problem · ${summary.counts.warn} attention · ${summary.counts.unknown} unconfirmed · ${summary.counts.pass} ok`,
   );
   const checks = checksPerformed(report.trajectory);
   if (checks.length > 0) {
@@ -194,7 +192,7 @@ export function renderReport(report: DoctorReport, locale: DoctorLocale): string
       finding.status === "unknown" && finding.reasonCode
         ? ` (${REASON_TEXT[finding.reasonCode][locale]})`
         : "";
-    lines.push(`${STATUS_MARK[finding.status]} ${name}${reason}`);
+    lines.push(`[${STATUS_WORD[finding.status][locale]}] ${name}${reason}`);
     lines.push(`  ${finding.conclusion[locale]}`);
   }
   if (report.findings.length === 0) {
@@ -216,7 +214,7 @@ export function renderReport(report: DoctorReport, locale: DoctorLocale): string
     ...new Set(
       report.citations
         .filter((citation) => citation.kind === "wiki")
-        .map((citation) => citation.sourcePointer.replace(/^wiki:/, "")),
+        .map((citation) => citation.sourcePointer.replace(/^wiki:/, "").replace(/#L\d+$/, "")),
     ),
   ];
   if (docSources.length > 0) {
