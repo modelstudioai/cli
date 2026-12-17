@@ -1272,7 +1272,13 @@ test("automatic authorization binds the original live Start, independent reviewe
 test("live generation and Gate accept precisely the repository generator's skill version changes", async () => {
   const { SKILL_MANIFESTS, validatePaths, validateSkillVersion } =
     await import("./release-automation.mjs");
-  const { readFileSync } = await import("node:fs");
+  const { existsSync, readFileSync, readdirSync } = await import("node:fs");
+  const skillManifests = readdirSync("skills", { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => "skills/" + entry.name + "/SKILL.md")
+    .filter((filename) => existsSync(filename))
+    .sort();
+  expect([...SKILL_MANIFESTS].sort()).toEqual(skillManifests);
   const files = [
     ...changedFiles,
     ...SKILL_MANIFESTS.map((filename) => ({ filename, status: "modified" })),

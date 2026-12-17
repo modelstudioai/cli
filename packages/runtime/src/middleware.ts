@@ -458,6 +458,20 @@ export const authStage: Middleware = async (ctx, next) => {
   } else if (command.auth === "console") {
     ctx.client = new Client({ ...base, ...consoleDependencies(sources) });
   } else if (command.auth === "openapi") {
+    // A token alone would otherwise be ignored and could select a different account.
+    const { accessKeyId, accessKeySecret, securityToken } = sources.flags;
+    if (
+      command.risk &&
+      securityToken !== undefined &&
+      (!accessKeyId?.trim() || !accessKeySecret?.trim())
+    ) {
+      throw new UsageError(
+        ctx.localize({
+          "en-US": "Pass --security-token together with --access-key-id and --access-key-secret.",
+          "zh-CN": "使用 --security-token 时，请同时提供 --access-key-id 和 --access-key-secret。",
+        }),
+      );
+    }
     const provider = createProvider(sources);
     try {
       provider.assertAvailable();
@@ -465,6 +479,16 @@ export const authStage: Middleware = async (ctx, next) => {
       if (!settings.dryRun || command.prepare) throw error;
     }
     const boundProvider = bindOpenApiConsoleCredentials(provider);
+    let consoleCred: ConsoleCredential | undefined;
+    // Optional console for hybrid commands (e.g. usage summary free-tier):
+    // inject when available, but never block the OpenAPI flow.
+    if (command.optionalConsole) {
+      try {
+        consoleCred = resolveConsole(sources);
+      } catch {
+        // Best-effort only — OpenAPI flow continues without console.
+      }
+    }
     ctx.client = new Client({
       ...base,
       settings: {
@@ -472,6 +496,7 @@ export const authStage: Middleware = async (ctx, next) => {
         consoleRegion: settings.consoleRegion ?? "cn-beijing",
         consoleSite: settings.consoleSite ?? "domestic",
       },
+      ...(consoleCred ? { consoleCred } : {}),
       openApiProvider: boundProvider,
       openApiAccountSources: sources,
       resolveConsoleOpenApiCredential: () => boundProvider.getCredential(),

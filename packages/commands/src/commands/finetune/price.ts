@@ -291,7 +291,7 @@ export default defineCommand({
       return;
     }
 
-    const consoleCall: ConsoleCall = ctx.client.console.bind(ctx.client);
+    const consoleCall: ConsoleCall = ctx.client.console;
 
     // ---- MTU branch: quote the postpaid training-unit price ----------------
     if (isMtuBranch) {

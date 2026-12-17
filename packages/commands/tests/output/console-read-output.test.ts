@@ -794,6 +794,7 @@ function expectGatewayCalls(scenario: Scenario, scoped = false) {
       switchUserType: 3,
       consoleSite: "BAILIAN_ALIYUN",
       switchAgent: scoped && index > 0 ? 7654321 : 111,
+      cli: { channel: "bailian-cli", tags: { t1: "public", t2: "bl", t3: "test" } },
     });
   }
 }

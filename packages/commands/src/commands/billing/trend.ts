@@ -1,0 +1,181 @@
+import { defineCommand, type ParsedFlags } from "bailian-cli-core";
+import { renderTrendText } from "../shared/usage-billing-trend.ts";
+import { validateQueryFilters } from "../shared/modelstudio-filters.ts";
+import {
+  callModelStudioOpenApi,
+  prepareModelStudioRequest,
+  resolveModelStudioTarget,
+  toModelStudioQueryParams,
+} from "../shared/modelstudio-openapi.ts";
+import {
+  BILLING_COMMON_QUERY_FLAGS,
+  BILLING_GROUP_BY_CLI_TO_CODE,
+  billingActionPath,
+  mapBillingGroupBy,
+  resolveBillingQuery,
+  type BillingFilterDimension,
+} from "./query.ts";
+
+const TREND_FLAGS = {
+  groupBy: {
+    type: "string",
+    valueHint: "<dimension>",
+    choices: Object.keys(BILLING_GROUP_BY_CLI_TO_CODE),
+    description: {
+      "en-US": "Single grouping dimension (default: base-model)",
+      "zh-CN": "单一分组维度（默认：base-model）",
+    },
+  },
+  topNum: {
+    type: "string",
+    valueHint: "<n>",
+    description: {
+      "en-US": "Top N groups (default: 10, max: 10)",
+      "zh-CN": "返回分组数（默认：10，最大：10）",
+    },
+  },
+  zeroFilter: {
+    type: "string",
+    choices: ["true", "false"],
+    valueHint: "<true|false>",
+    description: {
+      "en-US": "Exclude zero-amount groups (default: true)",
+      "zh-CN": "是否过滤 0 金额分组（默认 true）",
+    },
+  },
+  noHistory: {
+    type: "switch",
+    description: {
+      "en-US": "Disable previous equal-length history period",
+      "zh-CN": "关闭等长上周期对比",
+    },
+  },
+  ...BILLING_COMMON_QUERY_FLAGS,
+} as const;
+
+type TrendFlags = ParsedFlags<typeof TREND_FLAGS>;
+
+interface TrendData {
+  costTotals?: {
+    amount?: string;
+    pretaxAmount?: string;
+    taxAmount?: string;
+    currency?: string;
+  };
+  groupByTotal?: Array<{ key?: string; name?: string; amount?: string | null }>;
+  resultByTime?: Array<{
+    period?: string;
+    total?: { amount?: string; currency?: string };
+  }>;
+  historyPeriod?: unknown;
+}
+
+export default defineCommand({
+  description: {
+    "en-US": "Query billing amount trends over time",
+    "zh-CN": "查询费用趋势",
+  },
+  auth: "openapi",
+  usageArgs:
+    "[--group-by <dimension>] [--top-num <n>] [--no-history] [--zero-filter <true|false>] [query flags]",
+  flags: TREND_FLAGS,
+  validate(flags) {
+    const invalidFilter = validateQueryFilters(flags);
+    if (invalidFilter) return invalidFilter;
+    if (flags.topNum !== undefined && !/^(?:[1-9]|10)$/.test(flags.topNum))
+      return {
+        "en-US": "--top-num must be an integer from 1 to 10.",
+        "zh-CN": "--top-num 必须是 1 到 10 之间的整数。",
+      };
+  },
+  exampleArgs: [
+    "--days 7 --group-by base-model --fee-type billing --charge-type postpaid",
+    "--days 30 --group-by fee-type --no-history",
+  ],
+  async run(ctx) {
+    const { settings, flags } = ctx;
+    const defaults: BillingFilterDimension[] = [];
+    if (!flags.feeType) defaults.push({ code: "FEE_TYPE", values: ["billing"], selectType: "IN" });
+    if (!flags.chargeType) {
+      defaults.push({ code: "CHARGE_TYPE", values: ["postpaid"], selectType: "IN" });
+    }
+
+    const query = resolveBillingQuery({
+      flags: flags as TrendFlags,
+      language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
+      defaults,
+    });
+    const target = resolveModelStudioTarget(ctx.client, query.regionOverride);
+    const groupByCode = mapBillingGroupBy(flags.groupBy, "BASE_MODEL");
+    const topNum = Number(flags.topNum ?? 10);
+    const { regionId } = target;
+
+    const body: Record<string, unknown> = {
+      locale: query.locale,
+      regionId,
+      granularity: query.granularity,
+      timePeriod: query.timePeriod,
+      groupBy: [{ code: groupByCode }],
+      topNum,
+      zeroFilter: flags.zeroFilter !== "false",
+      includeHistoryPeriod: !flags.noHistory,
+    };
+    if (query.filter) body.filter = query.filter;
+
+    if (settings.dryRun) {
+      const path = billingActionPath("GetBillingTrend");
+      const prepared = prepareModelStudioRequest({
+        target,
+        path,
+        queryParams: toModelStudioQueryParams(body),
+      });
+      ctx.output.result({
+        action: "GetBillingTrend",
+        method: "GET",
+        endpoint: prepared.endpoint,
+        query: body,
+        regionId: prepared.regionId,
+      });
+      return;
+    }
+
+    const data = await callModelStudioOpenApi<TrendData>({
+      client: ctx.client,
+      target,
+      action: "GetBillingTrend",
+      path: billingActionPath("GetBillingTrend"),
+      method: "GET",
+      body,
+    });
+
+    ctx.output.result(
+      {
+        period: query.timePeriod,
+        groupBy: groupByCode,
+        ...data,
+      },
+      settings.output === "text"
+        ? {
+            text: renderTrendText({
+              kind: "billing",
+              locale: query.locale,
+              period: query.timePeriod,
+              unit: data.costTotals?.currency,
+              total: data.costTotals?.amount,
+              groupBy: groupByCode,
+              limit: topNum,
+              points: (data.resultByTime ?? []).map((point) => ({
+                label: point.period,
+                value: point.total?.amount,
+              })),
+              groups: (data.groupByTotal ?? []).map((group) => ({
+                key: group.key,
+                label: group.name || group.key,
+                value: group.amount,
+              })),
+            }),
+          }
+        : undefined,
+    );
+  },
+});
