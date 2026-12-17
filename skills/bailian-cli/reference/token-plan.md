@@ -7,17 +7,56 @@ Index: [index.md](index.md)
 
 ## Commands in this group
 
-| Command                       | Authentication             | Description                                                                                          |
-| ----------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `bl token-plan add-member`    | AK/SK                      | Add a member to a Token Plan organization                                                            |
-| `bl token-plan assign-seats`  | AK/SK                      | Batch assign Token Plan seats to members                                                             |
-| `bl token-plan catalog`       | No Auth                    | Compare monthly Token Plan prices, team credits, personal availability and models without signing in |
-| `bl token-plan create-key`    | AK/SK                      | Create a Token Plan API key for a seat                                                               |
-| `bl token-plan harness-quota` | Console                    | Show Token Plan harness entitlement quota usage                                                      |
-| `bl token-plan list-seats`    | AK/SK                      | List Token Plan subscription seat details                                                            |
-| `bl token-plan status`        | Console or OpenAPI by mode | Show personal subscription and benefits or team seats, shared packages and remaining Credits         |
+| Command                       | Authentication             | Description                                                                                                     |
+| ----------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `bl token-plan account get`   | AK/SK                      | Show your Token Plan account, organization roles and workspace memberships                                      |
+| `bl token-plan add-member`    | AK/SK                      | Add a member to a Token Plan organization                                                                       |
+| `bl token-plan assign-seats`  | AK/SK                      | Batch assign Token Plan seats to members                                                                        |
+| `bl token-plan autorenew get` | AK/SK                      | Check Token Plan auto-renewal status and renewal periods                                                        |
+| `bl token-plan catalog`       | No Auth                    | Compare Token Plan billing cycles, quotes, monthly credits, personal availability and models without signing in |
+| `bl token-plan create-key`    | AK/SK                      | Create a Token Plan API key for a seat                                                                          |
+| `bl token-plan harness-quota` | Console                    | Show Token Plan harness entitlement quota usage                                                                 |
+| `bl token-plan list-seats`    | AK/SK                      | List Token Plan subscription seat details                                                                       |
+| `bl token-plan org get`       | AK/SK                      | Show the current Token Plan organization and its SSO options                                                    |
+| `bl token-plan status`        | Console or OpenAPI by mode | Show personal subscription and benefits or team seats, shared packages and remaining Credits                    |
 
 ## Command details
+
+### `bl token-plan account get`
+
+| Field              | Value                                                                      |
+| ------------------ | -------------------------------------------------------------------------- |
+| **Name**           | `token-plan account get`                                                   |
+| **Description**    | Show your Token Plan account, organization roles and workspace memberships |
+| **Authentication** | AK/SK                                                                      |
+| **Usage**          | `bl token-plan account get`                                                |
+
+#### Flags
+
+| Flag                        | Type   | Required | Description                                                            |
+| --------------------------- | ------ | -------- | ---------------------------------------------------------------------- |
+| `--access-key-id <key>`     | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)         |
+| `--access-key-secret <key>` | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET) |
+| `--security-token <token>`  | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)   |
+
+#### Notes
+
+- Interactive use: prefer `auth login --oauth`. The AK/SK auth label means OpenAPI credentials are needed; OAuth STS counts — you do not have to create a permanent AccessKey. See `auth login --help`.
+- CI with STS: set AccessKey ID, Secret, and Security Token together — BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or the ALIBABA_CLOUD_* equivalents. Keep them valid for the whole job.
+
+#### Examples
+
+```bash
+bl token-plan account get
+```
+
+```bash
+bl token-plan account get --output json
+```
+
+```bash
+bl token-plan account get --dry-run
+```
 
 ### `bl token-plan add-member`
 
@@ -99,14 +138,56 @@ bl token-plan assign-seats --workspace-id ws_456 --seat-type standard --account-
 bl token-plan assign-seats --workspace-id ws_456 --seat-type pro --account-id acc_1 --account-id acc_2
 ```
 
+### `bl token-plan autorenew get`
+
+| Field              | Value                                                           |
+| ------------------ | --------------------------------------------------------------- |
+| **Name**           | `token-plan autorenew get`                                      |
+| **Description**    | Check Token Plan auto-renewal status and renewal periods        |
+| **Authentication** | AK/SK                                                           |
+| **Usage**          | `bl token-plan autorenew get [--edition <personal\|team\|all>]` |
+
+#### Flags
+
+| Flag                              | Type   | Required | Description                                                            |
+| --------------------------------- | ------ | -------- | ---------------------------------------------------------------------- |
+| `--edition <personal\|team\|all>` | string | no       | Choose personal, team or all (default).                                |
+| `--access-key-id <key>`           | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)         |
+| `--access-key-secret <key>`       | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET) |
+| `--security-token <token>`        | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)   |
+
+#### Notes
+
+- Read-only. Personal lookup also requires Console access. No renewal or payment is triggered.
+- Interactive use: prefer `auth login --oauth`. The AK/SK auth label means OpenAPI credentials are needed; OAuth STS counts — you do not have to create a permanent AccessKey. See `auth login --help`.
+- CI with STS: set AccessKey ID, Secret, and Security Token together — BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or the ALIBABA_CLOUD_* equivalents. Keep them valid for the whole job.
+
+#### Examples
+
+```bash
+bl token-plan autorenew get
+```
+
+```bash
+bl token-plan autorenew get --edition personal
+```
+
+```bash
+bl token-plan autorenew get --edition team --output json
+```
+
+```bash
+bl token-plan autorenew get --dry-run
+```
+
 ### `bl token-plan catalog`
 
-| Field              | Value                                                                                                |
-| ------------------ | ---------------------------------------------------------------------------------------------------- |
-| **Name**           | `token-plan catalog`                                                                                 |
-| **Description**    | Compare monthly Token Plan prices, team credits, personal availability and models without signing in |
-| **Authentication** | No Auth                                                                                              |
-| **Usage**          | `bl token-plan catalog [--edition <personal\|team\|all>] [--include-models]`                         |
+| Field              | Value                                                                                                           |
+| ------------------ | --------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `token-plan catalog`                                                                                            |
+| **Description**    | Compare Token Plan billing cycles, quotes, monthly credits, personal availability and models without signing in |
+| **Authentication** | No Auth                                                                                                         |
+| **Usage**          | `bl token-plan catalog [--edition <personal\|team\|all>] [--include-models]`                                    |
 
 #### Flags
 
@@ -117,7 +198,7 @@ bl token-plan assign-seats --workspace-id ws_456 --seat-type pro --account-id ac
 
 #### Notes
 
-- Team prices and monthly credits are per seat on the domestic site. Check final prices in the console. International team queries list models only.
+- Domestic quotes are totals for each supported payment period, per seat for teams. Personal monthly Credits are plan card references. International team queries list models only.
 
 #### Examples
 
@@ -252,6 +333,42 @@ bl token-plan list-seats --page-size 20 --status NORMAL
 bl token-plan list-seats --query-assigned true --seat-type standard
 ```
 
+### `bl token-plan org get`
+
+| Field              | Value                                                        |
+| ------------------ | ------------------------------------------------------------ |
+| **Name**           | `token-plan org get`                                         |
+| **Description**    | Show the current Token Plan organization and its SSO options |
+| **Authentication** | AK/SK                                                        |
+| **Usage**          | `bl token-plan org get`                                      |
+
+#### Flags
+
+| Flag                        | Type   | Required | Description                                                            |
+| --------------------------- | ------ | -------- | ---------------------------------------------------------------------- |
+| `--access-key-id <key>`     | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)         |
+| `--access-key-secret <key>` | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET) |
+| `--security-token <token>`  | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)   |
+
+#### Notes
+
+- Interactive use: prefer `auth login --oauth`. The AK/SK auth label means OpenAPI credentials are needed; OAuth STS counts — you do not have to create a permanent AccessKey. See `auth login --help`.
+- CI with STS: set AccessKey ID, Secret, and Security Token together — BAILIAN_ACCESS_KEY_ID / BAILIAN_ACCESS_KEY_SECRET / BAILIAN_SECURITY_TOKEN, or the ALIBABA_CLOUD_* equivalents. Keep them valid for the whole job.
+
+#### Examples
+
+```bash
+bl token-plan org get
+```
+
+```bash
+bl token-plan org get --output json
+```
+
+```bash
+bl token-plan org get --dry-run
+```
+
 ### `bl token-plan status`
 
 | Field              | Value                                                                                        |
@@ -277,7 +394,7 @@ bl token-plan list-seats --query-assigned true --seat-type standard
 
 #### Notes
 
-- All uses one OpenAPI identity for both queries. Check partial and errors before using the separate personal and team balances.
+- All shows the account, organization, roles, auto-renewal and balances for one OpenAPI identity. Check partial and errors before using the separate personal and team balances.
 - Team mode uses OpenAPI credentials (OAuth STS supported). Active shared packages are separate from visible seats. --seat-id skips shared packages. Preview shows the first page.
 - Read-only. The preview lists all possible requests. Plans without tool benefits skip both tool queries.
 

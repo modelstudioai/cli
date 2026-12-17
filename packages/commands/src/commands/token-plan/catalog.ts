@@ -9,7 +9,14 @@ import {
   type LocalizedText,
   unwrapConsoleResponse,
 } from "bailian-cli-core";
-import { loadOffer, personalRequests, renderOffers } from "./personal-offers.ts";
+import { previewCycles } from "./catalog-pricing.ts";
+import {
+  personalCommodity,
+  personalPeriods,
+  loadOffer,
+  personalRequests,
+  renderOffers,
+} from "./personal-offers.ts";
 
 const MODEL_API = "zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/listTokenPlanModels";
 const EDITIONS = ["personal", "team"] as const;
@@ -85,8 +92,8 @@ export default defineCommand({
   auth: "none",
   description: {
     "en-US":
-      "Compare monthly Token Plan prices, team credits, personal availability and models without signing in",
-    "zh-CN": "免登录查询 Token Plan 月价、团队版每席额度、个人版售卖状态及各版本可用模型",
+      "Compare Token Plan billing cycles, quotes, monthly credits, personal availability and models without signing in",
+    "zh-CN": "免登录查询 Token Plan 各周期报价、每月额度、个人版售卖状态及各版本可用模型",
   },
   usageArgs: "[--edition <personal|team|all>] [--include-models]",
   flags: {
@@ -110,9 +117,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Team prices and monthly credits are per seat on the domestic site. Check final prices in the console. International team queries list models only.",
+        "Domestic quotes are totals for each supported payment period, per seat for teams. Personal monthly Credits are plan card references. International team queries list models only.",
       "zh-CN":
-        "国内站团队版按单席展示月价和每月额度，国际站团队版仅查询模型。匿名报价仅供参考，成交价以控制台为准。",
+        "国内站按付款周期展示整期报价，团队版按单席计价。个人版月度额度为套餐卡片参考值。国际站团队版仅查询模型。",
     },
   ],
   exampleArgs: [
@@ -128,6 +135,10 @@ export default defineCommand({
     );
     const config = catalogConsoleSettings(settings, ctx.client.baseUrl);
     const requests = editions.includes("personal") ? personalRequests(config) : [];
+    const personal =
+      requests.length && config.consoleSite !== "international"
+        ? personalCommodity(config)
+        : undefined;
     const team =
       editions.includes("team") && config.consoleSite !== "international"
         ? teamRequests(config)
@@ -136,8 +147,12 @@ export default defineCommand({
       ctx.output.result({
         requests: [
           ...editions.map((edition) => requestFor(edition, 1)),
-          ...(team ? [team.commodity, team.quote] : []),
-          ...requests.flatMap(({ stock, quote }) => [stock, quote]),
+          ...(team ? [team.commodity, ...previewCycles(team.quote, ["month", "year"])] : []),
+          ...(personal ? [personal] : []),
+          ...requests.flatMap(({ stock, quote }) => [
+            stock,
+            ...(personal ? previewCycles(quote, ["month", "quarter", "year"]) : [quote]),
+          ]),
         ],
       });
       return;
@@ -146,13 +161,19 @@ export default defineCommand({
     const call = anonymousConsoleCall(config, {
       debug: (details) => ctx.output.debug(details),
     });
-    const [results, pricing, teamData] = await Promise.all([
+    const [results, personalData, teamData] = await Promise.all([
       Promise.allSettled(
         editions.map((edition) => loadEdition(call, edition, flags.includeModels, localize)),
       ),
-      Promise.all(requests.map((request) => loadOffer(call, request, settings.timeout))),
+      personalPeriods(personal, settings.timeout).then(async ({ available, errors }) => ({
+        errors,
+        pricing: await Promise.all(
+          requests.map((request) => loadOffer(call, request, settings.timeout, available)),
+        ),
+      })),
       team ? loadTeam(team, settings.timeout) : undefined,
     ]);
+    const { pricing } = personalData;
     const offers = pricing.map(({ offer }) => offer);
     const errors: { edition: Edition; source: string; tier?: string; message: string }[] = [];
     const entries: {
@@ -161,7 +182,9 @@ export default defineCommand({
       models?: CatalogModel[];
       offers?: typeof offers | TeamOffer[];
     }[] = [];
-    const hasOffer = offers.some(({ price, saleStatus }) => price !== null || saleStatus !== null);
+    const hasOffer = offers.some(
+      ({ prices, saleStatus }) => Object.values(prices).some(Boolean) || saleStatus !== null,
+    );
     for (const [index, result] of results.entries()) {
       const edition = editions[index]!;
       if (result.status === "rejected") {
@@ -182,7 +205,11 @@ export default defineCommand({
       });
     }
     if (!entries.length && results[0]?.status === "rejected") throw results[0].reason;
-    errors.push(...pricing.flatMap((entry) => entry.errors), ...(teamData?.errors ?? []));
+    errors.push(
+      ...personalData.errors,
+      ...pricing.flatMap((entry) => entry.errors),
+      ...(teamData?.errors ?? []),
+    );
 
     const sections = entries.map(({ edition, total, models, offers: prices }) => {
       const title =

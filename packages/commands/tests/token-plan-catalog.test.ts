@@ -13,8 +13,9 @@ function gateway(
   reply: (input: Input) => unknown,
   offers?: {
     commodity?: unknown;
+    periods?: string[];
     teamQuote?: (values: Record<string, string>) => unknown;
-    quote?: (tier: string) => unknown;
+    quote?: (tier: string, period: string) => unknown;
     stock?: (tier: string) => unknown;
   },
 ) {
@@ -41,8 +42,23 @@ function gateway(
       );
     }
     if (params.commodityCode) {
+      if (!params.components)
+        return Response.json({
+          code: 200,
+          data: {
+            viewModel: { id: params.commodityCode },
+            components: {
+              ord_time: { ord_time: (offers?.periods ?? ["1:Month"]).map((value) => ({ value })) },
+            },
+          },
+        });
       const tier = params.components[0].instanceProperty[0].value;
-      return Response.json(offers?.quote?.(tier) ?? { code: "400", message: "quote failed" });
+      return Response.json(
+        offers?.quote?.(tier, params.duration + ":" + params.pricingCycle) ?? {
+          code: "400",
+          message: "quote failed",
+        },
+      );
     }
     if (params.Api === "zeldaEasy.broadscope-bailian.codingPlan.queryCodingPlanSaleStatus") {
       const tier = params.Data.queryCodingPlanSaleStatusRequest.commodityType;
@@ -72,7 +88,7 @@ test("summary reads only the first page of each edition and preserves zero", asy
     data: { total: edition === "PERSONAL" ? 101 : 0, list: [] },
   }));
   const [data, view] = await run({});
-  expect(fetch).toHaveBeenCalledTimes(11);
+  expect(fetch).toHaveBeenCalledTimes(12);
   expect(data.editions).toMatchObject([
     { edition: "personal", total: 101 },
     { edition: "team", total: 0 },
@@ -150,7 +166,7 @@ test("personal offers match tiers, preserve zero and separate quote and stock fa
     stock: (tier) => (tier === "standard" ? {} : { saleStatus: tier !== "lite" }),
   });
   const [data, view] = await run({ edition: "personal" });
-  expect(fetch).toHaveBeenCalledTimes(9);
+  expect(fetch).toHaveBeenCalledTimes(10);
   expect(data.editions[0].offers).toMatchObject([
     {
       tier: "lite",
@@ -197,6 +213,7 @@ const commodity = {
     components: {
       offering_type: { offering_type: [{ value: "total" }] },
       showtime: { showtime: [{ value: "now" }] },
+      ord_time: { ord_time: [{ value: "1:Month" }, { value: "1:Year" }] },
       subscription_spec: {
         plan_type: ["custom", "bad", "missing"].map((value) => ({
           value,
@@ -234,11 +251,12 @@ test("team tiers and monthly credits are dynamic, mismatched quotes and missing 
     }),
   });
   const [data, view] = await run({ edition: "team" });
-  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(fetch).toHaveBeenCalledTimes(6);
   expect(data.editions[0].offers).toMatchObject([
     {
       tier: "custom",
       creditsPerSeatPerMonth: 12345,
+      prices: { year: { period: "year", discountedPrice: 0 } },
       price: { catalogPrice: 123, discountedPrice: 0 },
     },
     { tier: "bad", price: null },
@@ -246,6 +264,7 @@ test("team tiers and monthly credits are dynamic, mismatched quotes and missing 
   ]);
   expect(data.errors).toMatchObject([
     { tier: "bad", source: "price" },
+    { tier: "bad", source: "price.year" },
     { tier: "missing", source: "commodity" },
   ]);
   expect(view.text).toContain("12,345");
@@ -267,4 +286,38 @@ test("international team discovery never queries the domestic product", async ()
   const [data] = await run({ edition: "team" }, "international");
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(data.editions).toEqual([{ edition: "team", total: 1 }]);
+});
+test("personal period quotes isolate failures and keep monthly prices compatible", async () => {
+  const fetch = gateway(() => ({ data: { total: 1, list: [] } }), {
+    periods: ["1:Year", "1:Month", "3:Month"],
+    stock: () => ({ saleStatus: true }),
+    quote: (tier, period) =>
+      period === "3:Month"
+        ? { code: 403, message: "no quarter" }
+        : quote(tier, period === "1:Year" ? 12345 : 900),
+  });
+  const [data, view] = await run({ edition: "personal" });
+  expect(fetch).toHaveBeenCalledTimes(18);
+  const offers = data.editions[0].offers;
+  expect(
+    offers.map((o: { referenceCreditsPerMonth: number }) => o.referenceCreditsPerMonth),
+  ).toEqual([20000, 45000, 80000, 200000]);
+  expect(offers[0].prices).toMatchObject({
+    month: { discountedPrice: 9 },
+    quarter: null,
+    year: { period: "year", discountedPrice: 123.45 },
+  });
+  expect(offers[0].price).toEqual(offers[0].prices.month);
+  expect(data.errors[0]).toMatchObject({ source: "price.quarter", message: "no quarter" });
+  expect(view.text).toContain("CNY 123.45");
+});
+test("international offers omit domestic reference grants and unverified billing periods", async () => {
+  const fetch = gateway(() => ({ data: { total: 1, list: [] } }), {
+    quote: (tier) => quote(tier),
+    stock: () => ({ saleStatus: true }),
+  });
+  const [data] = await run({ edition: "personal" }, "international");
+  expect(fetch).toHaveBeenCalledTimes(9);
+  expect(data.editions[0].offers[0]).not.toHaveProperty("referenceCreditsPerMonth");
+  expect(Object.keys(data.editions[0].offers[0].prices)).toEqual(["month"]);
 });

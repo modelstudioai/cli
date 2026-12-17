@@ -1,5 +1,13 @@
 import { BailianError, type Settings } from "bailian-cli-core";
-import { paymentGateway, monthlyPurchase, paymentData, queryPrice } from "./catalog-pricing.ts";
+import {
+  paymentGateway,
+  monthlyPurchase,
+  paymentData,
+  periods,
+  quotePeriods,
+  type Prices,
+  type OrderTime,
+} from "./catalog-pricing.ts";
 
 const commodityCode = "sfm_tokenplanteams_dp_cn";
 interface Option {
@@ -9,6 +17,7 @@ interface Option {
 interface Commodity {
   viewModel: { id: string; name: string };
   components: {
+    ord_time?: OrderTime;
     subscription_spec: { plan_type: Option[]; quota_cycle: Option[] };
     offering_type: { offering_type: Option[] };
     showtime: { showtime: Option[] };
@@ -34,7 +43,8 @@ type TeamOffer = {
   tier: string;
   name: string;
   creditsPerSeatPerMonth: number | null;
-  price: Awaited<ReturnType<typeof queryPrice>> | null;
+  price: NonNullable<Prices["month"]> | null;
+  prices: Prices;
 };
 type TeamError = { edition: "team"; tier?: string; source: string; message: string };
 function failure(error: unknown, source: string, tier?: string): TeamError {
@@ -64,6 +74,7 @@ export async function loadTeam(
     ) {
       throw new BailianError("Invalid team specifications. / 团队版规格无效。");
     }
+    const available = periods(spec.components.ord_time).filter((p) => p !== "quarter");
     const results = await Promise.all(
       tiers.map(async ({ value: tier, text }) => {
         const offer: TeamOffer = {
@@ -71,6 +82,7 @@ export async function loadTeam(
           name: text || tier,
           creditsPerSeatPerMonth: null,
           price: null,
+          prices: {},
         };
         try {
           const credits = spec.constraint?.credit_value?.plan_type?.[tier]?.[0];
@@ -106,15 +118,21 @@ export async function loadTeam(
               { code: "seat_num", name: "坐席", value: "1" },
             ],
           });
-          offer.price = await queryPrice(
+          const quotes = await quotePeriods(
             {
               ...requests.quote,
               params: { ...requests.quote.params, commodityName: spec.viewModel.name, components },
             },
             timeout,
             expected,
+            available,
           );
-          return { offer, errors: [] };
+          offer.price = quotes.price;
+          offer.prices = quotes.prices;
+          return {
+            offer,
+            errors: quotes.errors.map((error) => ({ ...error, edition: "team" as const, tier })),
+          };
         } catch (error) {
           return {
             offer,

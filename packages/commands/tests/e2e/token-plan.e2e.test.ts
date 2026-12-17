@@ -12,6 +12,67 @@ import {
 import { TOKEN_PLAN_ROUTES } from "./topic-routes.ts";
 
 describe("e2e: token-plan", () => {
+  test("autorenew get only previews selected read operations", async () => {
+    const args = ["token-plan", "autorenew", "get"];
+    const help = await runCommandHelp(TOKEN_PLAN_ROUTES, [...args, "--help"]);
+    expect(help.stderr).toContain("--edition");
+    for (const [edition, count] of [
+      ["personal", 2],
+      ["team", 1],
+      ["all", 3],
+    ] as const) {
+      const preview = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
+        ...args,
+        "--edition",
+        edition,
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(preview.exitCode, preview.stderr).toBe(0);
+      const { requests } = JSON.parse(preview.stdout);
+      expect(requests).toHaveLength(count);
+      expect(requests.at(-1).action).toBe(
+        edition === "personal" ? "QueryAvailableInstances" : "CheckTokenPlanAutoRenewal",
+      );
+    }
+    const invalid = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
+      ...args,
+      "--edition",
+      "wrong",
+      "--dry-run",
+    ]);
+    expect(invalid.exitCode).toBe(2);
+  });
+  test.each([
+    ["account", "GetTokenPlanAccountDetail", "account"],
+    ["org", "GetOrganization", "organization"],
+  ] as const)("%s get exposes read-only OpenAPI requests", async (resource, action, path) => {
+    const args = ["token-plan", resource, "get"];
+    const help = await runCommandHelp(TOKEN_PLAN_ROUTES, [...args, "--help"]);
+    expect(help.exitCode, help.stderr).toBe(0);
+    expect(help.stderr).toContain("--access-key-id");
+    const preview = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
+      ...args,
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    const { requests } = JSON.parse(preview.stdout);
+    expect(requests[0]).toMatchObject({
+      method: "GET",
+      action,
+      endpoint: expect.stringContaining("/tokenplan/" + path),
+    });
+    expect(requests).toHaveLength(resource === "account" ? 1 : 2);
+    if (resource === "org")
+      expect(requests[1]).toMatchObject({
+        method: "GET",
+        dependsOn: action,
+        endpoint: expect.stringContaining("/auth/login-options"),
+      });
+  });
   test("status advertises Console auth and previews only read operations", async () => {
     const args = ["token-plan", "status"];
     const help = await runCommandHelp(TOKEN_PLAN_ROUTES, [...args, "--help"]);
@@ -95,11 +156,18 @@ describe("e2e: token-plan", () => {
     ]);
     expect(result.exitCode, result.stderr).toBe(0);
     const { requests } = JSON.parse(result.stdout);
-    expect(requests).toHaveLength(8);
+    expect(requests).toHaveLength(13);
+    expect(requests.slice(11).map((r: { action: string }) => r.action)).toEqual([
+      "QueryAvailableInstances",
+      "CheckTokenPlanAutoRenewal",
+    ]);
+    expect(requests[10]).toMatchObject({ dependsOn: "GetOrganization", method: "GET" });
     expect(requests[0].api).toContain("/personal/");
-    expect(requests.slice(6).map((r: { action: string }) => r.action)).toEqual([
+    expect(requests.slice(6, 10).map((r: { action: string }) => r.action)).toEqual([
       "GetSubscriptionSeatDetails",
       "ListSubscriptionSharedPackages",
+      "GetTokenPlanAccountDetail",
+      "GetOrganization",
     ]);
   });
   test("status rejects mismatched credential and seat options", async () => {
@@ -149,11 +217,17 @@ describe("e2e: token-plan", () => {
         endpoint: expect.stringContaining("action=QueryOrderLight"),
         dependsOn: "GetCommodity",
         perTier: true,
+        whenSupported: "month",
+      }),
+      expect.objectContaining({
+        perTier: true,
+        whenSupported: "year",
+        params: expect.objectContaining({ pricingCycle: "Year", duration: "1" }),
       }),
     ]);
   });
 
-  test("catalog previews four personal quotes and sale checks without credentials", async () => {
+  test("catalog previews personal cycle quotes and sale checks without credentials", async () => {
     const preview = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
       "token-plan",
       "catalog",
@@ -165,13 +239,19 @@ describe("e2e: token-plan", () => {
     ]);
     expect(preview.exitCode, preview.stderr).toBe(0);
     const { requests } = JSON.parse(preview.stdout);
-    expect(requests).toHaveLength(9);
+    expect(requests).toHaveLength(18);
+    expect(requests[1].endpoint).toContain("action=GetCommodity");
     for (const [index, tier] of ["lite", "essential", "standard", "pro"].entries()) {
-      expect(requests[1 + 2 * index].data.queryCodingPlanSaleStatusRequest).toEqual({
+      expect(requests[2 + 4 * index].data.queryCodingPlanSaleStatusRequest).toEqual({
         commodityCode: "sfm_tokenplansolo_public_cn",
         commodityType: tier,
       });
-      const quote = requests[2 + 2 * index];
+      const quote = requests[3 + 4 * index];
+      expect(requests[4 + 4 * index].params).toMatchObject({
+        pricingCycle: "Month",
+        duration: "3",
+      });
+      expect(requests[5 + 4 * index].params).toMatchObject({ pricingCycle: "Year", duration: "1" });
       expect(quote.endpoint).toContain("action=QueryOrderLight");
       expect(quote.region).toBe("cn-hangzhou");
       expect(quote.params.components[0].instanceProperty[0].value).toBe(tier);

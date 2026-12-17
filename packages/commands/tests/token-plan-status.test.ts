@@ -1,8 +1,11 @@
-import { type LocalizedText, BailianError } from "bailian-cli-core";
-import { expect, test, vi } from "vite-plus/test";
+import { type LocalizedText, BailianError, httpTransport } from "bailian-cli-core";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import status from "../src/commands/token-plan/status.ts";
 import { statusRequests } from "../src/commands/token-plan/personal-status.ts";
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 const requests = statusRequests(false);
 const fixture = {
   subscription: {
@@ -40,9 +43,23 @@ const fixture = {
 async function run(
   overrides: Partial<Record<keyof typeof fixture, unknown>> = {},
   output = "text",
-  combined?: { personalError?: Error; teamError?: Error },
+  combined?: {
+    personalError?: Error;
+    teamError?: Error;
+    accountError?: Error;
+    orgError?: Error;
+    loginError?: boolean;
+  },
 ) {
   const result = vi.fn();
+  if (combined)
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async () =>
+      Response.json(
+        combined.loginError
+          ? { success: false, message: "options failed" }
+          : { success: true, data: { ssoTypes: ["SAML"] } },
+      ),
+    );
   const payloads = { ...fixture, ...overrides };
   const call = vi.fn(async (api: string) => {
     const source = (Object.keys(requests) as (keyof typeof requests)[]).find(
@@ -54,7 +71,7 @@ async function run(
     return { data: { DataV2: { data: { success: true, data: value } } } };
   });
   await status.run({
-    settings: { output },
+    settings: { output, timeout: 5 },
     flags: combined ? { edition: "all" } : {},
     client: {
       baseUrl: "https://dashscope.aliyuncs.com",
@@ -63,7 +80,38 @@ async function run(
         if (combined?.personalError) throw combined.personalError;
         return { site: "domestic" };
       },
-      openApiQueryJson: async () => {
+      resolveOpenApiHost: (host: string) => host,
+      openApiQueryJson: async ({ action }: { action: string }) => {
+        if (action === "GetTokenPlanAccountDetail") {
+          if (combined?.accountError) throw combined.accountError;
+          return {
+            Data: {
+              AccountId: "a",
+              OrgMemberships: [
+                {
+                  OrgId: "o",
+                  RoleCode: "ORG_OWNER",
+                  Workspaces: [{ WorkspaceId: "w", RoleCode: "WS_ADMIN" }],
+                },
+              ],
+            },
+          };
+        }
+        if (action === "GetOrganization") {
+          if (combined?.orgError) throw combined.orgError;
+          return { Data: { OrgId: "o", Name: "Demo Org", OwnerId: "a" } };
+        }
+        if (action === "QueryAvailableInstances")
+          return {
+            Data: {
+              InstanceList: [{ InstanceID: "secret-instance", RenewStatus: "ManualRenewal" }],
+            },
+          };
+        if (
+          action === "CheckTokenPlanAutoRenewal" &&
+          !(combined?.teamError && combined?.personalError)
+        )
+          return { Data: { AutoRenewal: 1, RenewalPeriod: 1, RenewalPeriodUnit: "M" } };
         if (combined?.teamError) throw combined.teamError;
         return { Success: true, Data: { Items: [], Total: 0 } };
       },
@@ -207,7 +255,7 @@ test("all preserves both editions and accepts direct card arrays without card nu
   expect(empty.data.personal.resetCards).toEqual([]);
   expect(empty.data.partial).toBe(false);
 });
-test("all isolates source and edition failures and fails on dual rejection", async () => {
+test("all isolates source and edition failures and fails when all sources reject", async () => {
   const first = await run({ usage: new Error("quota") }, "json", {
     teamError: new Error("denied"),
   });
@@ -222,6 +270,42 @@ test("all isolates source and edition failures and fails on dual rejection", asy
   expect(second.data.team.summary.total).toBe(0);
   expect(second.text).toContain("session");
   await expect(
-    run({}, "text", { personalError: new Error("session"), teamError: new Error("denied") }),
+    run({}, "text", {
+      personalError: new Error("session"),
+      teamError: new Error("denied"),
+      accountError: new Error("account"),
+      orgError: new Error("org"),
+    }),
   ).rejects.toThrow("denied");
+});
+test("all shows identity, roles and organization before balances", async () => {
+  const { data, text, call } = await run({}, "text", {});
+  expect(call.mock.calls.filter(([api]) => api === requests.subscription.api)).toHaveLength(1);
+  expect(data.autoRenew).toMatchObject({ personal: { enabled: false }, team: { enabled: true } });
+  expect(text).toContain("自动续费");
+  expect(data.account.organizations[0].roleCode).toBe("ORG_OWNER");
+  expect(data.organization).toMatchObject({ orgId: "o", ownerId: "a", ssoTypes: ["SAML"] });
+  expect(text).toContain("WS_ADMIN");
+  expect(text).toContain("Demo Org");
+  expect(text.indexOf("Token Plan 账号")).toBeLessThan(text.indexOf("Token Plan 个人版"));
+});
+test("identity enrichment never hides available balances", async () => {
+  const { data, text } = await run({}, "text", {
+    accountError: new Error("account denied"),
+    orgError: new Error("org denied"),
+  });
+  expect(data).toMatchObject({
+    partial: true,
+    account: null,
+    organization: null,
+    team: { edition: "team" },
+    personal: { edition: "personal" },
+  });
+  expect(data.errors.map((e: { source: string }) => e.source)).toEqual(["account", "organization"]);
+  expect(text).toContain("account denied");
+  expect(text).toContain("org denied");
+  const sso = await run({}, "text", { loginError: true });
+  expect(sso.data.partial).toBe(true);
+  expect(sso.data.organization.orgId).toBe("o");
+  expect(sso.data.errors[0]).toMatchObject({ source: "loginOptions", message: "options failed" });
 });

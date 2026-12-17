@@ -95,6 +95,7 @@ export async function queryPrice(
   quote: PaymentRequest,
   timeout: number,
   expected: Record<string, string>,
+  period: BillingPeriod = "month",
 ) {
   const payload = await paymentData<{
     price?: { articleItemResults?: QuoteItem[]; order?: { currency?: string } };
@@ -124,8 +125,61 @@ export async function queryPrice(
     catalogPrice,
     discountedPrice,
     currency,
-    period: "month",
+    period,
     source: ACTION,
     fetchedAt: new Date().toISOString(),
   };
+}
+
+const cycles = {
+  month: { pricingCycle: "Month", duration: "1", pricingCycleTitle: "个月" },
+  quarter: { pricingCycle: "Month", duration: "3", pricingCycleTitle: "个月" },
+  year: { pricingCycle: "Year", duration: "1", pricingCycleTitle: "年" },
+} as const;
+type BillingPeriod = keyof typeof cycles;
+export type Prices = Partial<Record<BillingPeriod, Awaited<ReturnType<typeof queryPrice>> | null>>;
+export type OrderTime = { ord_time?: { value: string }[] };
+export function periods(options?: OrderTime) {
+  const values = options?.ord_time?.map((o) => o.value);
+  const supported = (Object.keys(cycles) as BillingPeriod[]).filter((key) =>
+    values?.includes(cycles[key].duration + ":" + cycles[key].pricingCycle),
+  );
+  if (values?.length && !supported.length)
+    throw new BailianError("Unsupported billing cycle. / 暂不支持该付款周期。");
+  return supported.length ? supported : ["month" as const];
+}
+export function previewCycles(quote: PaymentRequest, available: BillingPeriod[]) {
+  return available.map((period) => ({
+    ...quote,
+    dependsOn: "GetCommodity",
+    whenSupported: period,
+    params: { ...quote.params, ...cycles[period] },
+  }));
+}
+export async function quotePeriods(
+  quote: PaymentRequest,
+  timeout: number,
+  expected: Record<string, string>,
+  available: BillingPeriod[],
+) {
+  const prices: Prices = {};
+  const errors: { source: string; message: string }[] = [];
+  // Limit concurrency to one quote in flight per tier.
+  for (const period of available) {
+    try {
+      prices[period] = await queryPrice(
+        { ...quote, params: { ...quote.params, ...cycles[period] } },
+        timeout,
+        expected,
+        period,
+      );
+    } catch (error) {
+      prices[period] = null;
+      errors.push({
+        source: period === "month" ? "price" : "price." + period,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return { prices, price: prices.month ?? null, errors };
 }

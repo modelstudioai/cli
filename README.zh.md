@@ -299,9 +299,13 @@ MCP 管理命令和云端 Skill 命令会用工作空间 ID 自动拼接北京�
 
 用 `bl mcp connect --server <code> --transport streamable-http --agent cursor` 注册工作空间端点。接入时默认开通尚未启用的服务。用 `--and-activate=false` 可仅接入已启用的服务。项目级注册需在项目根目录加 `--scope project`。Agent 配置和备份可能含有 API Key。用 `bl mcp disconnect --server <code> --agent cursor` 可离线移除相同作用域的本地托管注册。
 
-运行 `bl token-plan catalog` 可免登录查询各版本模型数量、个人版月价和售卖状态。用 `--edition team` 单独查看团队版，国内站还会展示各档每席月价和每月 Credits 额度。加 `--include-models` 展开模型列表。实际成交价以控制台为准。
+运行 `bl token-plan catalog` 可免登录查询各版本模型数量、个人版价格和售卖状态。国内站个人版按月、季、年询价，月度 Credits 为控制台套餐卡片参考值，实际额度以 `status` 为准。用 `--edition team` 查看国内站单席月付、年付报价和每月额度。各周期均展示整期总价。JSON 的 `price` 保留月价，`prices` 按周期列出报价。加 `--include-models` 展开模型列表。实际成交价以控制台为准。
 
-运行 `bl token-plan status --edition all` 可用同一 OpenAPI 身份同时查询个人版和团队版（推荐 `bl auth login --oauth`）。个人、席位和共享包额度分别展示。单侧失败时，JSON 中该版本为 `null`，查看 `partial` 和 `errors` 确认原因。省略 `--edition` 时仍只查个人版。
+运行 `bl token-plan autorenew get` 只读查看个人版与团队版的自动续费状态和续费周期。可用 `--edition personal` 或 `--edition team` 单独查询。个人版还需要 Console 访问权限。`bl token-plan status --edition all` 的 `autoRenew` 字段包含相同结果，团队版到期时间按席位查看。查询不会改变续费设置或触发支付。
+
+使用 OpenAPI 凭证运行 `bl token-plan account get` 查看当前账号在各组织和工作空间中的角色及成员状态。运行 `bl token-plan org get` 查看当前组织、所有者账号 ID 和单点登录方式。登录方式查询失败时仍保留组织信息。
+
+运行 `bl token-plan status --edition all` 可用同一 OpenAPI 身份同时查询个人版和团队版（推荐 `bl auth login --oauth`）。JSON 中 `account` 和 `organization` 分别提供账号、组织及工作空间角色、单点登录方式。个人、席位和共享包额度分别展示。单侧失败时，JSON 中该版本为 `null`，查看 `partial` 和 `errors` 确认原因。省略 `--edition` 时仍只查个人版。
 
 登录控制台后，运行 `bl token-plan status --edition personal` 查看个人订阅、额度与重置时间、工具权益、可用重置卡和额外用量包。使用 `--output json` 时，可通过 `partial` 和 `errors` 判断哪些查询未成功。
 

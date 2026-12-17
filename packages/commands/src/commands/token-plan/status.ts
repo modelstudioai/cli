@@ -1,3 +1,6 @@
+import { loadRenewals, personalReads, renewalPreview, renderRenewals } from "./autorenew/get.ts";
+import { accountPreview, loadAccount, renderAccount } from "./account/get.ts";
+import { orgPreview, loadOrg, renderOrg } from "./org/get.ts";
 import { defineCommand, type Client, type LocalizedText } from "bailian-cli-core";
 import { renderGauge } from "bailian-cli-runtime";
 import { formatDateTime, formatNumber } from "../shared/format.ts";
@@ -110,34 +113,53 @@ function renderStatus(report: PersonalStatus, localize: (text: LocalizedText) =>
   return lines.join("\n");
 }
 
-async function personalStatus(client: Client) {
-  const { site } = await client.prepareConsoleCredential();
+async function personalStatus(client: Client, reads = personalReads(client)) {
+  const { requests, subscription } = await reads;
   return loadPersonalStatus(
-    (api, data) => client.console(api, data),
-    statusRequests(site === "international"),
+    (api, data) => (api === requests.subscription.api ? subscription() : client.console(api, data)),
+    requests,
   );
 }
 
-async function allStatus(client: Client) {
-  const [personal, team] = await Promise.allSettled([
-    personalStatus(client),
+async function allStatus(client: Client, timeout: number, pre: boolean) {
+  const reads = personalReads(client);
+  const [personal, team, account, organization, autoRenew] = await Promise.allSettled([
+    personalStatus(client, reads),
     loadTeamStatus(client),
+    loadAccount(client),
+    loadOrg(client, timeout, pre),
+    loadRenewals(client, "all", reads),
   ]);
-  if (personal.status === "rejected" && team.status === "rejected") throw team.reason;
-  function errors(edition: string, result: typeof personal | typeof team) {
+  if (
+    personal.status === "rejected" &&
+    team.status === "rejected" &&
+    account.status === "rejected" &&
+    organization.status === "rejected" &&
+    autoRenew.status === "rejected"
+  )
+    throw team.reason;
+  function errors(
+    edition: string,
+    result: typeof personal | typeof team | typeof account | typeof organization,
+    source = "status",
+  ) {
     if (result.status === "rejected") {
       const error: unknown = result.reason;
       return [
         {
           edition,
-          source: "status",
+          source,
           message: error instanceof Error ? error.message : String(error),
         },
       ];
     }
+    if (!("errors" in result.value)) return [];
     return (result.value.errors ?? []).map((error) => ({ edition, ...error }));
   }
   const reports = {
+    autoRenew: autoRenew.status === "fulfilled" ? autoRenew.value : null,
+    account: account.status === "fulfilled" ? account.value : null,
+    organization: organization.status === "fulfilled" ? organization.value : null,
     personal: personal.status === "fulfilled" ? personal.value : null,
     team: team.status === "fulfilled" ? team.value : null,
   };
@@ -145,8 +167,25 @@ async function allStatus(client: Client) {
     edition: "all" as const,
     generatedAt: Date.now(),
     ...reports,
-    partial: !reports.personal || !reports.team || reports.personal.partial || reports.team.partial,
-    errors: [...errors("personal", personal), ...errors("team", team)],
+    partial: Object.values(reports).some((report) => !report || report.partial),
+    errors: [
+      ...errors("personal", personal),
+      ...errors("team", team),
+      ...errors("team", account, "account"),
+      ...errors("team", organization, "organization"),
+      ...(autoRenew.status === "fulfilled"
+        ? autoRenew.value.errors
+        : [
+            {
+              edition: "all",
+              source: "autoRenew",
+              message:
+                autoRenew.reason instanceof Error
+                  ? autoRenew.reason.message
+                  : String(autoRenew.reason),
+            },
+          ]),
+    ],
   };
 }
 
@@ -154,9 +193,28 @@ export function renderAllStatus(
   report: Awaited<ReturnType<typeof allStatus>>,
   localize: (text: LocalizedText) => string,
 ) {
-  const failure = (edition: string, title: LocalizedText) =>
-    localize(title) + "\n  " + report.errors.find((e) => e.edition === edition)?.message;
+  const failure = (edition: string, title: LocalizedText, source = "status") =>
+    localize(title) +
+    "\n  " +
+    report.errors.find((e) => e.edition === edition && e.source === source)?.message;
   return [
+    report.account
+      ? renderAccount(report.account, localize)
+      : failure("team", { "en-US": "Token Plan account", "zh-CN": "Token Plan 账号" }, "account"),
+    report.organization
+      ? renderOrg(report.organization, localize)
+      : failure(
+          "team",
+          { "en-US": "Token Plan organization", "zh-CN": "Token Plan 组织" },
+          "organization",
+        ),
+    report.autoRenew
+      ? renderRenewals(report.autoRenew, localize)
+      : failure(
+          "all",
+          { "en-US": "Token Plan auto-renewal", "zh-CN": "Token Plan 自动续费" },
+          "autoRenew",
+        ),
     report.personal
       ? renderStatus(report.personal, localize)
       : failure("personal", { "en-US": "Token Plan Personal", "zh-CN": "Token Plan 个人版" }),
@@ -211,9 +269,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "All uses one OpenAPI identity for both queries. Check partial and errors before using the separate personal and team balances.",
+        "All shows the account, organization, roles, auto-renewal and balances for one OpenAPI identity. Check partial and errors before using the separate personal and team balances.",
       "zh-CN":
-        "all 使用同一 OpenAPI 身份查询个人与团队，余额分开展示。可通过 partial 和 errors 判断结果是否完整。",
+        "all 使用同一 OpenAPI 身份查询账号、组织、角色、单点登录方式和自动续费状态，分开展示个人与团队余额。可通过 partial 和 errors 判断结果是否完整。",
     },
     {
       "en-US":
@@ -233,11 +291,21 @@ export default defineCommand({
         const team = teamPreview(ctx.client);
         const international = team.requests[0]?.endpoint.includes("ap-southeast-1") ?? false;
         ctx.output.result({
-          requests: [...Object.values(statusRequests(international)), ...team.requests],
+          requests: [
+            ...Object.values(statusRequests(international)),
+            ...team.requests,
+            ...accountPreview(ctx.client).requests,
+            ...orgPreview(ctx.client, Boolean(ctx.settings.preControlPlane)).requests,
+            ...renewalPreview(ctx.client, "all", false),
+          ],
         });
         return;
       }
-      const report = await allStatus(ctx.client);
+      const report = await allStatus(
+        ctx.client,
+        ctx.settings.timeout,
+        Boolean(ctx.settings.preControlPlane),
+      );
       ctx.output.result(
         report,
         ctx.settings.output === "text"
