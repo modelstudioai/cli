@@ -50,86 +50,67 @@ export function doctorApiKeyResolved(ctx: DoctorContext): boolean {
   return Boolean(ctx.client.exportApiCredential()?.token.trim());
 }
 
+/** Business name for a plan step: the controlled label when available. */
 function stepName(label: string | undefined, command: string, locale: DoctorLocale): string {
   if (label && isDoctorLabel(label)) return labelName(label, locale);
-  return label ?? command;
+  return command;
 }
 
+/** Short bilingual suffix for a step that finished abnormally. */
+const STEP_STATUS_NOTE: Partial<Record<string, { "en-US": string; "zh-CN": string }>> = {
+  error: { "en-US": "failed", "zh-CN": "失败" },
+  not_run: { "en-US": "not run", "zh-CN": "未执行" },
+  no_permission: { "en-US": "no permission", "zh-CN": "无权限" },
+  timeout: { "en-US": "timed out", "zh-CN": "超时" },
+};
+
 /**
- * Render live progress as business text: the plan, which check is running and
- * what it returned. Protocol ids stay in the JSON report, not on the terminal.
+ * Live narration: the model's actual reasoning (buffered per LLM stage, see
+ * createDoctorLlm) plus the plan checklist — each step is announced, then
+ * ticked off when it finishes. The final stdout result stays concise
+ * (conclusions + next steps); this progress stream goes to stderr in text
+ * mode and is suppressed in JSON mode.
  */
-function doctorProgressText(event: DoctorProgressEvent, locale: DoctorLocale): string | undefined {
+function doctorProgressText(
+  event: DoctorProgressEvent,
+  locale: DoctorLocale,
+  thinking: Map<string, string>,
+): string | undefined {
   const zh = locale === "zh-CN";
+  const flush = (stage: string, zhLabel: string, enLabel: string): string | undefined => {
+    const reasoning = thinking.get(stage)?.trim();
+    thinking.delete(stage);
+    if (!reasoning) return undefined;
+    return zh ? `${zhLabel}：\n${reasoning}` : `${enLabel}:\n${reasoning}`;
+  };
   switch (event.kind) {
     case "plan": {
-      const source =
-        event.source === "llm"
-          ? zh
-            ? "LLM 规划"
-            : "LLM-planned"
-          : zh
-            ? "内置计划"
-            : "built-in plan";
+      const reasoning = flush("doctor-plan", "思考过程（规划）", "Thinking (planning)");
       const header = zh
-        ? `检查计划（${source}，共 ${event.steps.length} 项）：`
-        : `Plan (${source}, ${event.steps.length} checks):`;
-      const steps = event.steps
-        .map(
-          (step) =>
-            `  ${step.index}. ${stepName(step.label, step.command, locale)} — ${step.command}`,
-        )
+        ? `诊断计划（${event.steps.length} 步）：`
+        : `Diagnosis plan (${event.steps.length} steps):`;
+      const checklist = event.steps
+        .map((step) => `  ${step.index}. ${stepName(step.label, step.command, locale)}`)
         .join("\n");
-      const rationaleLine = event.rationale.trim()
-        ? zh
-          ? `\n思路：${event.rationale}`
-          : `\nReasoning: ${event.rationale}`
-        : "";
-      return `${header}${rationaleLine}\n${steps}`;
+      const planText = `${header}\n${checklist}`;
+      return reasoning ? `${reasoning}\n\n${planText}` : planText;
     }
-    case "step-start": {
-      const name = stepName(event.label, event.command, locale);
-      return zh
-        ? `[${event.index}/${event.total}] 正在检查${name}（${event.command}）…`
-        : `[${event.index}/${event.total}] Checking ${name} (${event.command})…`;
-    }
+    case "step-start":
+      return `[${event.index}/${event.total}] ${stepName(event.label, event.command, locale)} …`;
     case "step-done": {
+      const note = STEP_STATUS_NOTE[event.status];
+      const mark = note ? "✗" : "✓";
+      const suffix = note ? (zh ? `（${note[locale]}）` : ` (${note[locale]})`) : "";
       const name = stepName(event.label, event.command, locale);
-      const outcome = ((): string => {
-        switch (event.status) {
-          case "ok":
-            return event.records !== undefined
-              ? zh
-                ? `${event.records} 条记录`
-                : `${event.records} record(s)`
-              : zh
-                ? "完成"
-                : "done";
-          case "no_data":
-            return zh ? "时间窗内无数据" : "no data in window";
-          case "not_run":
-            return zh ? "跳过——缺少凭证" : "skipped — missing credential";
-          case "no_permission":
-            return zh ? "跳过——无权限" : "skipped — permission denied";
-          case "timeout":
-            return zh ? "超时" : "timed out";
-          default:
-            return zh
-              ? `失败——${event.message ?? "error"}`
-              : `failed — ${event.message ?? "error"}`;
-        }
-      })();
-      return `[${event.index}/${event.total}] ${name}: ${outcome}`;
+      return `${mark} [${event.index}/${event.total}] ${name}${suffix}`;
     }
-    case "synthesize-done":
-      return zh
-        ? `结论合成完成：${event.findings} 条结论${event.degraded ? "（仅事实兜底）" : ""}`
-        : `Synthesis complete: ${event.findings} finding(s)${event.degraded ? " (facts-only fallback)" : ""}`;
-    case "grounding-done":
-      if (event.violations === 0) return undefined;
-      return zh
-        ? `证据校验修正了 ${event.violations} 条结论`
-        : `Grounding corrected ${event.violations} finding(s)`;
+    case "synthesize-done": {
+      const reasoning = flush("doctor-synthesize", "思考过程（结论合成）", "Thinking (synthesis)");
+      const done = zh ? "✓ 结论合成完成" : "✓ Synthesis complete";
+      return reasoning ? `${reasoning}\n\n${done}` : done;
+    }
+    default:
+      return undefined;
   }
 }
 
@@ -207,8 +188,16 @@ function buildDoctorBase(ctx: DoctorContext, request: DoctorRequest): DoctorBase
   };
 }
 
+/** The diagnosis model is fixed; thinking is streamed for the plan/synthesis stages. */
+const DOCTOR_LLM_MODEL = "qwen4-max";
+const DOCTOR_THINKING_STAGES = ["doctor-plan", "doctor-synthesize"] as const;
+
 /** LLM is optional: only when a model credential exists; token cost is declared. */
-function createDoctorLlm(ctx: DoctorContext, credentials: CredentialState): LLMClient | undefined {
+function createDoctorLlm(
+  ctx: DoctorContext,
+  credentials: CredentialState,
+  onThinking: (stage: string, chunk: string) => void,
+): LLMClient | undefined {
   if (credentials.apiKey !== "resolved") return undefined;
   const credential = ctx.client.exportApiCredential();
   if (!credential?.token.trim()) return undefined;
@@ -227,7 +216,13 @@ function createDoctorLlm(ctx: DoctorContext, credentials: CredentialState): LLMC
       settings: ctx.settings,
       debug: (diagnostic) => ctx.output.debug(diagnostic),
     }),
-    thinkingStages: [],
+    defaultModel: DOCTOR_LLM_MODEL,
+    thinkingStages: DOCTOR_THINKING_STAGES,
+    // Thinking-mode reasoning shares the output budget; the default 4096
+    // truncates the synthesis JSON (finish_reason=length) on verbose reasoners.
+    maxTokens: 16_384,
+    timeoutMs: 180_000,
+    onThinking,
   });
 }
 
@@ -237,6 +232,7 @@ export async function runDoctorAgent(
   request: DoctorRequest,
 ): Promise<DoctorReport> {
   const base = buildDoctorBase(ctx, request);
+  const thinking = new Map<string, string>();
   const toolHost = createDoctorToolHost({
     commands: DOCTOR_TOOL_COMMANDS,
     identity: ctx.identity,
@@ -250,10 +246,14 @@ export async function runDoctorAgent(
     window: base.window,
     declarations: base.declarations,
     locale: base.locale,
-    llm: request.dryRun ? undefined : createDoctorLlm(ctx, base.credentials),
+    llm: request.dryRun
+      ? undefined
+      : createDoctorLlm(ctx, base.credentials, (stage, chunk) => {
+          thinking.set(stage, (thinking.get(stage) ?? "") + chunk);
+        }),
     handoff: base.handoff,
     onProgress: (event) => {
-      const text = doctorProgressText(event, base.locale);
+      const text = doctorProgressText(event, base.locale, thinking);
       if (text) ctx.output.progress(text);
     },
   });
@@ -296,5 +296,7 @@ export function emitDoctorReport(ctx: DoctorContext, report: DoctorReport): void
       details: { stage: degradation.stage, kind: degradation.kind, fallback: degradation.fallback },
     });
   }
-  ctx.output.result(report, { text: renderReport(report, doctorLocale(ctx)) });
+  ctx.output.result(report, {
+    text: renderReport(report, doctorLocale(ctx), { verbose: ctx.settings.verbose }),
+  });
 }

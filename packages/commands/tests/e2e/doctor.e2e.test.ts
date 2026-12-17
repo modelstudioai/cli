@@ -286,7 +286,7 @@ describe("e2e: doctor credential gating and dry-run", () => {
 });
 
 describe("e2e: doctor live progress", () => {
-  test("text mode narrates the plan and synthesis on stderr", async () => {
+  test("default text mode shows the plan checklist and keeps the result concise", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
       [
@@ -302,10 +302,40 @@ describe("e2e: doctor live progress", () => {
       NO_CREDENTIALS,
     );
     expect(exitCode, stderr).toBe(0);
-    expect(stderr).toMatch(/Plan \(built-in plan, \d+ checks\):/);
-    expect(stderr).toContain("Synthesis complete:");
-    expect(stdout).toContain("Bailian diagnosis report");
+    // The plan checklist and the synthesis tick are narrated; thinking only
+    // comes from a real LLM, which dry-run never calls.
+    expect(stderr).toMatch(/Diagnosis plan \(\d+ steps\):/);
+    expect(stderr).toContain("✓ Synthesis complete");
+    expect(stderr).not.toContain("Thinking (");
+    // Dry-run executes no steps, so no per-step ticks appear.
+    expect(stderr).not.toContain("[1/");
+    // The default rendering keeps only conclusions and next steps.
+    expect(stdout).toContain("No findings produced.");
+    expect(stdout).not.toContain("Bailian diagnosis report");
+    expect(stdout).not.toContain("Checks performed:");
     expect(stdout).not.toContain("evidence: ev-");
+  });
+
+  test("--verbose restores the full report envelope in text mode", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      [
+        "doctor",
+        "--message",
+        "qwen-plus 最近调用失败",
+        "--dry-run",
+        "--api-key",
+        "sk-e2e-dummy",
+        "--output",
+        "text",
+        "--verbose",
+      ],
+      NO_CREDENTIALS,
+    );
+    expect(exitCode, stderr).toBe(0);
+    expect(stdout).toContain("Bailian diagnosis report");
+    expect(stdout).toContain("Credentials:");
+    expect(stdout).toContain("No findings produced");
   });
 
   test("JSON mode keeps progress text off stderr", async () => {
@@ -324,9 +354,9 @@ describe("e2e: doctor live progress", () => {
       NO_CREDENTIALS,
     );
     expect(exitCode, stderr).toBe(0);
-    expect(stderr).not.toContain("Plan (");
-    expect(stderr).not.toContain("Checking");
-    expect(stderr).not.toContain("Synthesis complete:");
+    expect(stderr).not.toContain("Diagnosis plan");
+    expect(stderr).not.toContain("✓");
+    expect(stderr).not.toContain("Synthesis complete");
   });
 });
 

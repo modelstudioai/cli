@@ -940,17 +940,51 @@ describe("doctor report", () => {
 
   test("text rendering is bilingual and marks statuses", () => {
     const report = makeReport();
-    const english = renderReport(report, "en-US");
+    const english = renderReport(report, "en-US", { verbose: true });
     expect(english).toContain("Bailian diagnosis report");
     expect(english).toContain("[attention]");
     expect(english).toContain("Quota pressure");
     expect(english).not.toContain("Window:");
-    const chinese = renderReport(report, "zh-CN");
+    const chinese = renderReport(report, "zh-CN", { verbose: true });
     expect(chinese).toContain("百炼诊断报告");
     expect(chinese).toContain("配额压力");
     expect(chinese).toContain("[需关注]");
     expect(chinese).not.toContain("时间窗：");
-    expect(renderReport(makeReport({ findings: [] }), "zh-CN")).toContain("本次未产生结论");
+    expect(renderReport(makeReport({ findings: [] }), "zh-CN", { verbose: true })).toContain(
+      "本次未产生结论",
+    );
+  });
+
+  test("default text rendering is concise: conclusions and next steps only", () => {
+    const finding = makeFinding({
+      label: "quota-pressure",
+      status: "warn",
+      conclusion: { "en-US": "Quota is tight.", "zh-CN": "配额紧张。" },
+      nextSteps: [
+        {
+          action: { "en-US": "Raise the limit", "zh-CN": "提升限额" },
+          command: "quota list",
+          risk: "read",
+        },
+      ],
+    });
+    const report = makeReport({
+      findings: [finding],
+      nextSteps: aggregateNextSteps([finding]),
+    });
+    const chinese = renderReport(report, "zh-CN");
+    expect(chinese).toContain("配额紧张。");
+    expect(chinese).toContain("后续步骤：");
+    expect(chinese).toContain("提升限额");
+    expect(chinese).not.toContain("百炼诊断报告");
+    expect(chinese).not.toContain("凭证：");
+    expect(chinese).not.toContain("已执行检查");
+    expect(chinese).not.toContain("参考文档");
+    expect(chinese).not.toContain("[需关注]");
+    const english = renderReport(report, "en-US");
+    expect(english).toContain("Quota is tight.");
+    expect(english).toContain("Next steps:");
+    expect(english).not.toContain("Bailian diagnosis report");
   });
 
   test("references deduplicate by source file, dropping line anchors", () => {
@@ -961,7 +995,7 @@ describe("doctor report", () => {
         { id: "cite-3", sourcePointer: "wiki:wiki/guides/cli-capabilities.md#L9", kind: "wiki" },
       ],
     });
-    const chinese = renderReport(report, "zh-CN");
+    const chinese = renderReport(report, "zh-CN", { verbose: true });
     expect(chinese).toContain("models/models.jsonl");
     expect(chinese).toContain("wiki/guides/cli-capabilities.md");
     expect(chinese).not.toContain("#L57");
@@ -970,12 +1004,12 @@ describe("doctor report", () => {
 
   test("text rendering is business-readable: human reasons, no protocol ids", () => {
     const report = makeReport();
-    const english = renderReport(report, "en-US");
+    const english = renderReport(report, "en-US", { verbose: true });
     expect(english).not.toContain("evidence: ev-");
     expect(english).toContain("(no data in the requested window)");
     expect(english).toContain("Credentials: API key missing");
     expect(english).toContain("Evidence: 0 record(s) collected");
-    const chinese = renderReport(report, "zh-CN");
+    const chinese = renderReport(report, "zh-CN", { verbose: true });
     expect(chinese).toContain("请求时间窗内无数据");
     expect(chinese).toContain("凭证：API Key 缺失");
     expect(chinese).toContain("证据：共采集");
@@ -988,10 +1022,12 @@ describe("doctor report", () => {
         { kind: "knowledge", step: 2, query: "Throttling", hits: 2 },
       ],
     });
-    expect(renderReport(report, "en-US")).toContain(
+    expect(renderReport(report, "en-US", { verbose: true })).toContain(
       "Checks performed: monitor errors, error-code wiki",
     );
-    expect(renderReport(report, "zh-CN")).toContain("已执行检查：monitor errors、error-code wiki");
+    expect(renderReport(report, "zh-CN", { verbose: true })).toContain(
+      "已执行检查：monitor errors、error-code wiki",
+    );
   });
 
   test("export package carries only codes, request ids and the summary", () => {

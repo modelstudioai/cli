@@ -153,94 +153,119 @@ function checksPerformed(trajectory: readonly DoctorTrajectoryEvent[]): string[]
   return checks;
 }
 
+export interface RenderReportOptions {
+  /** Show the full envelope: header, checks, status tags, references, evidence. */
+  verbose?: boolean;
+}
+
 /**
- * Plain-text rendering for non-JSON output: business conclusions, executed
- * checks and actionable next steps. Internal ids and protocol fields stay in
- * the JSON document; locale selects the language.
+ * Plain-text rendering for non-JSON output. By default only the readable
+ * conclusions and actionable next steps are shown; verbose adds the report
+ * metadata, executed checks, references and evidence count. Internal ids and
+ * protocol fields always stay in the JSON document; locale selects language.
  */
-export function renderReport(report: DoctorReport, locale: DoctorLocale): string {
+export function renderReport(
+  report: DoctorReport,
+  locale: DoctorLocale,
+  options: RenderReportOptions = {},
+): string {
+  const verbose = options.verbose ?? false;
   const zh = locale === "zh-CN";
   const lines: string[] = [];
-  lines.push(
-    `${zh ? "百炼诊断报告" : "Bailian diagnosis report"} — ${report.command} (${report.mode})`,
-  );
-  if (report.question) {
-    lines.push(zh ? `问题：${report.question}` : `Question: ${report.question}`);
-  }
-  const credentialText = (state: string) =>
-    state === "resolved" ? (zh ? "就绪" : "ready") : zh ? "缺失" : "missing";
-  lines.push(
-    zh
-      ? `凭证：API Key ${credentialText(report.credentials.apiKey)} · 控制台 ${credentialText(report.credentials.console)}`
-      : `Credentials: API key ${credentialText(report.credentials.apiKey)} · console ${credentialText(report.credentials.console)}`,
-  );
-  const summary = report.summary;
-  const overall = STATUS_WORD[summary.overallStatus][locale];
-  lines.push(
-    zh
-      ? `总体：[${overall}] ${summary.counts.fail} 异常 · ${summary.counts.warn} 需关注 · ${summary.counts.unknown} 待确认 · ${summary.counts.pass} 正常`
-      : `Overall: [${overall}] ${summary.counts.fail} problem · ${summary.counts.warn} attention · ${summary.counts.unknown} unconfirmed · ${summary.counts.pass} ok`,
-  );
-  const checks = checksPerformed(report.trajectory);
-  if (checks.length > 0) {
-    lines.push(zh ? `已执行检查：${checks.join("、")}` : `Checks performed: ${checks.join(", ")}`);
-  }
-  lines.push("");
-  for (const finding of report.findings) {
-    const name = isDoctorLabel(finding.label) ? labelName(finding.label, locale) : finding.label;
-    const reason =
-      finding.status === "unknown" && finding.reasonCode
-        ? ` (${REASON_TEXT[finding.reasonCode][locale]})`
-        : "";
-    lines.push(`[${STATUS_WORD[finding.status][locale]}] ${name}${reason}`);
-    lines.push(`  ${finding.conclusion[locale]}`);
-  }
-  if (report.findings.length === 0) {
+  if (verbose) {
+    lines.push(
+      `${zh ? "百炼诊断报告" : "Bailian diagnosis report"} — ${report.command} (${report.mode})`,
+    );
+    if (report.question) {
+      lines.push(zh ? `问题：${report.question}` : `Question: ${report.question}`);
+    }
+    const credentialText = (state: string) =>
+      state === "resolved" ? (zh ? "就绪" : "ready") : zh ? "缺失" : "missing";
     lines.push(
       zh
-        ? "（本次未产生结论，见 plan 与 trajectory）"
-        : "(No findings produced; see plan and trajectory.)",
+        ? `凭证：API Key ${credentialText(report.credentials.apiKey)} · 控制台 ${credentialText(report.credentials.console)}`
+        : `Credentials: API key ${credentialText(report.credentials.apiKey)} · console ${credentialText(report.credentials.console)}`,
     );
+    const summary = report.summary;
+    const overall = STATUS_WORD[summary.overallStatus][locale];
+    lines.push(
+      zh
+        ? `总体：[${overall}] ${summary.counts.fail} 异常 · ${summary.counts.warn} 需关注 · ${summary.counts.unknown} 待确认 · ${summary.counts.pass} 正常`
+        : `Overall: [${overall}] ${summary.counts.fail} problem · ${summary.counts.warn} attention · ${summary.counts.unknown} unconfirmed · ${summary.counts.pass} ok`,
+    );
+    const checks = checksPerformed(report.trajectory);
+    if (checks.length > 0) {
+      lines.push(
+        zh ? `已执行检查：${checks.join("、")}` : `Checks performed: ${checks.join(", ")}`,
+      );
+    }
+    lines.push("");
+  }
+  for (const finding of report.findings) {
+    if (verbose) {
+      const name = isDoctorLabel(finding.label) ? labelName(finding.label, locale) : finding.label;
+      const reason =
+        finding.status === "unknown" && finding.reasonCode
+          ? ` (${REASON_TEXT[finding.reasonCode][locale]})`
+          : "";
+      lines.push(`[${STATUS_WORD[finding.status][locale]}] ${name}${reason}`);
+      lines.push(`  ${finding.conclusion[locale]}`);
+    } else {
+      lines.push(finding.conclusion[locale]);
+    }
+  }
+  if (report.findings.length === 0) {
+    const empty = verbose
+      ? {
+          "en-US": "(No findings produced; see plan and trajectory.)",
+          "zh-CN": "（本次未产生结论，见 plan 与 trajectory）",
+        }
+      : { "en-US": "No findings produced.", "zh-CN": "本次未产生结论。" };
+    lines.push(empty[locale]);
   }
   if (report.nextSteps.length > 0) {
-    lines.push("");
+    if (lines.length > 0) lines.push("");
     lines.push(zh ? "后续步骤：" : "Next steps:");
     for (const [index, step] of report.nextSteps.entries()) {
       const suffix = step.command ? ` → ${step.command}` : step.url ? ` → ${step.url}` : "";
       lines.push(`  ${index + 1}. ${step.action[locale]}${suffix}`);
     }
   }
-  const docSources = [
-    ...new Set(
-      report.citations
-        .filter((citation) => citation.kind === "wiki")
-        .map((citation) => citation.sourcePointer.replace(/^wiki:/, "").replace(/#L\d+$/, "")),
-    ),
-  ];
-  if (docSources.length > 0) {
-    lines.push("");
-    lines.push(zh ? "参考文档（bailian-docs-llm-wiki）：" : "References (bailian-docs-llm-wiki):");
-    for (const source of docSources) lines.push(`  - ${source}`);
-  }
-  if (report.degradations.length > 0) {
-    lines.push("");
-    lines.push(zh ? "说明：" : "Notes:");
-    for (const degradation of report.degradations) {
-      const stage = STAGE_NAME[degradation.stage]?.[locale] ?? degradation.stage;
-      lines.push(`  - ${stage}: ${degradation.message}`);
+  if (verbose) {
+    const docSources = [
+      ...new Set(
+        report.citations
+          .filter((citation) => citation.kind === "wiki")
+          .map((citation) => citation.sourcePointer.replace(/^wiki:/, "").replace(/#L\d+$/, "")),
+      ),
+    ];
+    if (docSources.length > 0) {
+      lines.push("");
+      lines.push(
+        zh ? "参考文档（bailian-docs-llm-wiki）：" : "References (bailian-docs-llm-wiki):",
+      );
+      for (const source of docSources) lines.push(`  - ${source}`);
     }
+    if (report.degradations.length > 0) {
+      lines.push("");
+      lines.push(zh ? "说明：" : "Notes:");
+      for (const degradation of report.degradations) {
+        const stage = STAGE_NAME[degradation.stage]?.[locale] ?? degradation.stage;
+        lines.push(`  - ${stage}: ${degradation.message}`);
+      }
+    }
+    lines.push("");
+    const exportHint = report.handoff.exportCommand
+      ? zh
+        ? ` 分享脱敏支持包：${report.handoff.exportCommand}`
+        : ` Share a redacted support package: ${report.handoff.exportCommand}`
+      : "";
+    lines.push(
+      zh
+        ? `证据：共采集 ${report.evidence.length} 条记录（原始数据见 JSON 输出）。${exportHint}`
+        : `Evidence: ${report.evidence.length} record(s) collected (raw data in JSON output).${exportHint}`,
+    );
   }
-  lines.push("");
-  const exportHint = report.handoff.exportCommand
-    ? zh
-      ? ` 分享脱敏支持包：${report.handoff.exportCommand}`
-      : ` Share a redacted support package: ${report.handoff.exportCommand}`
-    : "";
-  lines.push(
-    zh
-      ? `证据：共采集 ${report.evidence.length} 条记录（原始数据见 JSON 输出）。${exportHint}`
-      : `Evidence: ${report.evidence.length} record(s) collected (raw data in JSON output).${exportHint}`,
-  );
   return lines.join("\n");
 }
 
