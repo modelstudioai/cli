@@ -7,6 +7,16 @@ import type { HarnessBenefitItem, TokenPlanEquityInfo } from "./types.ts";
 const HARNESS_LIST_API = "zeldaEasy.broadscope-bailian.token-plan.detail";
 const EQUITY_INFO_API = "zeldaEasy.bailian-commerce.tokenPlan.queryTokenPlanEquityInfo";
 
+export function harnessRequests(type?: string) {
+  return {
+    benefits: { api: HARNESS_LIST_API, data: type ? { type } : {} },
+    equity: {
+      api: EQUITY_INFO_API,
+      data: { queryTokenPlanEquityInfoRequest: { requestId: randomUUID() } },
+    },
+  };
+}
+
 /** One harness that carries an entitlement quota, issued or still pending. */
 interface HarnessQuotaRow {
   planCode: string;
@@ -36,7 +46,7 @@ function readArray<T>(result: unknown, field: string): T[] {
  * A harness carrying a resource pack but no matching entitlement is still
  * listed as `issuing` — issuance lags the purchase by a few minutes.
  */
-function buildRows(
+export function buildRows(
   items: HarnessBenefitItem[],
   equityInfos: TokenPlanEquityInfo[],
 ): HarnessQuotaRow[] {
@@ -128,22 +138,18 @@ export default defineCommand({
   async run(ctx) {
     const { settings, flags } = ctx;
     const format = settings.output;
-    const benefitsData = flags.type ? { type: flags.type } : {};
-    const equityData = { queryTokenPlanEquityInfoRequest: { requestId: randomUUID() } };
+    const { benefits, equity } = harnessRequests(flags.type);
 
     if (settings.dryRun) {
       ctx.output.result({
-        requests: [
-          { api: HARNESS_LIST_API, data: benefitsData },
-          { api: EQUITY_INFO_API, data: equityData },
-        ],
+        requests: [benefits, equity],
       });
       return;
     }
 
     const [benefitsResult, equityResult] = await Promise.all([
-      ctx.client.console(HARNESS_LIST_API, benefitsData),
-      ctx.client.console(EQUITY_INFO_API, equityData),
+      ctx.client.console(benefits.api, benefits.data),
+      ctx.client.console(equity.api, equity.data),
     ]);
     const rows = buildRows(
       readArray<HarnessBenefitItem>(benefitsResult, "items"),

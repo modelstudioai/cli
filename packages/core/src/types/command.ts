@@ -249,11 +249,15 @@ export type SourceFlags = ParsedFlags<
 export function credentialFlagDefs(cmd: {
   auth: AuthRequirement;
   optionalConsole?: boolean;
+  useOpenApiWhen?: AnyCommand["useOpenApiWhen"];
 }): FlagsDef {
   if (cmd.auth === "apiKey") {
     return cmd.optionalConsole ? { ...MODEL_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS } : MODEL_AUTH_FLAGS;
   }
-  if (cmd.auth === "console") return CONSOLE_AUTH_FLAGS;
+  if (cmd.auth === "console")
+    return cmd.useOpenApiWhen
+      ? { ...CONSOLE_AUTH_FLAGS, ...OPENAPI_AUTH_FLAGS }
+      : CONSOLE_AUTH_FLAGS;
   if (cmd.auth === "openapi") return OPENAPI_AUTH_FLAGS;
   return {};
 }
@@ -344,6 +348,8 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   ) => string | undefined;
   /** Credential this command requires. See {@link AuthRequirement}. */
   auth: AuthRequirement;
+  /** Console commands with a mutually exclusive OpenAPI mode select it before auth. */
+  useOpenApiWhen?: (flags: ParsedFlags<F>) => boolean;
   /** Commands with their own credentials must never inherit the Profile account. */
   telemetryAccountSource?: "console";
   /**

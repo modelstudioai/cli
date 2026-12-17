@@ -378,6 +378,23 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
           ) as ParsedFlags<FlagsDef>;
           const invalid = await res.command.validate?.(ownFlags);
           if (invalid) throw new UsageError(localize(invalid));
+          let selectedCommand = res.command;
+          if (res.command.auth === "console" && res.command.useOpenApiWhen) {
+            const auth = res.command.useOpenApiWhen(ownFlags) ? "openapi" : "console";
+            const allowed = credentialFlagDefs({ auth });
+            for (const key of Object.keys(credDefs)) {
+              if (parsedFlags[key] !== undefined && !(key in allowed)) {
+                const flag = "--" + key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+                throw new UsageError(
+                  localize({
+                    "en-US": `${flag} is not supported in this mode.`,
+                    "zh-CN": `当前模式不支持 ${flag}。`,
+                  }),
+                );
+              }
+            }
+            selectedCommand = { ...res.command, auth };
+          }
 
           // 校验通过 → 建源、解析 settings、组 ctx,进中间件执行命令。
           const sources = { ...initialSources, flags: globalFlags };
@@ -419,7 +436,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             identity,
             output: reporter.output,
             path: res.path,
-            command: res.command,
+            command: selectedCommand,
             provisionModelKey:
               opts.modelKeyProvisioning === true && commands[res.path.join(" ")] === res.command,
             flags: ownFlags,

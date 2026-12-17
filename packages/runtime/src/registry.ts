@@ -39,14 +39,19 @@ interface CommandNode {
 }
 
 const AUTH_LABELS = {
+  consoleOrOpenApi: {
+    "en-US": "Console or OpenAPI by mode",
+    "zh-CN": "按模式使用 Console 或 OpenAPI",
+  },
   apiKey: { "en-US": "API Key", "zh-CN": "API Key" },
   conditionalApiKey: { "en-US": "API Key when required by source", "zh-CN": "按来源使用 API Key" },
   console: { "en-US": "Console", "zh-CN": "Console" },
   openapi: { "en-US": "AK/SK", "zh-CN": "AK/SK" },
   none: { "en-US": "No Auth", "zh-CN": "无需鉴权" },
-} satisfies Record<AuthRequirement | "conditionalApiKey", LocalizedText>;
+} satisfies Record<AuthRequirement | "conditionalApiKey" | "consoleOrOpenApi", LocalizedText>;
 
 function helpAuth(command: AnyCommand): keyof typeof AUTH_LABELS {
+  if (command.useOpenApiWhen) return "consoleOrOpenApi";
   return command.requiresApiKey ? "conditionalApiKey" : command.auth;
 }
 

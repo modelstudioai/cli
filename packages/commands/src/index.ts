@@ -362,6 +362,8 @@ export { default as deployRouterList } from "./commands/deploy/router-list.ts";
 export { default as deployRouterGet } from "./commands/deploy/router-get.ts";
 export { default as deployRouterUpdate } from "./commands/deploy/router-update.ts";
 export { default as deployRouterDelete } from "./commands/deploy/router-delete.ts";
+export { default as tokenPlanCatalog } from "./commands/token-plan/catalog.ts";
+export { default as tokenPlanStatus } from "./commands/token-plan/status.ts";
 export { default as tokenPlanListSeats } from "./commands/token-plan/list-seats.ts";
 export { default as tokenPlanCreateKey } from "./commands/token-plan/create-key.ts";
 export { default as tokenPlanAssignSeats } from "./commands/token-plan/assign-seats.ts";

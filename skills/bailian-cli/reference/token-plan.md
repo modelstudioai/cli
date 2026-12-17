@@ -7,13 +7,15 @@ Index: [index.md](index.md)
 
 ## Commands in this group
 
-| Command                       | Authentication | Description                                     |
-| ----------------------------- | -------------- | ----------------------------------------------- |
-| `bl token-plan add-member`    | AK/SK          | Add a member to a Token Plan organization       |
-| `bl token-plan assign-seats`  | AK/SK          | Batch assign Token Plan seats to members        |
-| `bl token-plan create-key`    | AK/SK          | Create a Token Plan API key for a seat          |
-| `bl token-plan harness-quota` | Console        | Show Token Plan harness entitlement quota usage |
-| `bl token-plan list-seats`    | AK/SK          | List Token Plan subscription seat details       |
+| Command                       | Authentication             | Description                                                                                          |
+| ----------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `bl token-plan add-member`    | AK/SK                      | Add a member to a Token Plan organization                                                            |
+| `bl token-plan assign-seats`  | AK/SK                      | Batch assign Token Plan seats to members                                                             |
+| `bl token-plan catalog`       | No Auth                    | Compare monthly Token Plan prices, team credits, personal availability and models without signing in |
+| `bl token-plan create-key`    | AK/SK                      | Create a Token Plan API key for a seat                                                               |
+| `bl token-plan harness-quota` | Console                    | Show Token Plan harness entitlement quota usage                                                      |
+| `bl token-plan list-seats`    | AK/SK                      | List Token Plan subscription seat details                                                            |
+| `bl token-plan status`        | Console or OpenAPI by mode | Show personal subscription and benefits or team seats, shared packages and remaining Credits         |
 
 ## Command details
 
@@ -95,6 +97,44 @@ bl token-plan assign-seats --workspace-id ws_456 --seat-type standard --account-
 
 ```bash
 bl token-plan assign-seats --workspace-id ws_456 --seat-type pro --account-id acc_1 --account-id acc_2
+```
+
+### `bl token-plan catalog`
+
+| Field              | Value                                                                                                |
+| ------------------ | ---------------------------------------------------------------------------------------------------- |
+| **Name**           | `token-plan catalog`                                                                                 |
+| **Description**    | Compare monthly Token Plan prices, team credits, personal availability and models without signing in |
+| **Authentication** | No Auth                                                                                              |
+| **Usage**          | `bl token-plan catalog [--edition <personal\|team\|all>] [--include-models]`                         |
+
+#### Flags
+
+| Flag                              | Type   | Required | Description                                            |
+| --------------------------------- | ------ | -------- | ------------------------------------------------------ |
+| `--edition <personal\|team\|all>` | string | no       | Select personal, team or all (default).                |
+| `--include-models`                | switch | no       | Include the model list alongside each edition's count. |
+
+#### Notes
+
+- Team prices and monthly credits are per seat on the domestic site. Check final prices in the console. International team queries list models only.
+
+#### Examples
+
+```bash
+bl token-plan catalog
+```
+
+```bash
+bl token-plan catalog --edition team
+```
+
+```bash
+bl token-plan catalog --edition personal --include-models
+```
+
+```bash
+bl token-plan catalog --include-models --output json
 ```
 
 ### `bl token-plan create-key`
@@ -210,4 +250,63 @@ bl token-plan list-seats --page-size 20 --status NORMAL
 
 ```bash
 bl token-plan list-seats --query-assigned true --seat-type standard
+```
+
+### `bl token-plan status`
+
+| Field              | Value                                                                                        |
+| ------------------ | -------------------------------------------------------------------------------------------- |
+| **Name**           | `token-plan status`                                                                          |
+| **Description**    | Show personal subscription and benefits or team seats, shared packages and remaining Credits |
+| **Authentication** | Console or OpenAPI by mode                                                                   |
+| **Usage**          | `bl token-plan status [--edition <personal\|team\|all>] [--seat-id <id>]`                    |
+
+#### Flags
+
+| Flag                              | Type   | Required | Description                                                            |
+| --------------------------------- | ------ | -------- | ---------------------------------------------------------------------- |
+| `--seat-id <id>`                  | string | no       | Show one visible team seat.                                            |
+| `--edition <personal\|team\|all>` | string | no       | Personal (default, Console), team or all (OpenAPI).                    |
+| `--console-region <region>`       | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)               |
+| `--console-site <site>`           | string | no       | Console site: domestic, international                                  |
+| `--console-switch-agent <uid>`    | number | no       | Switch agent UID for delegated access                                  |
+| `--workspace-id <id>`             | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                               |
+| `--access-key-id <key>`           | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)         |
+| `--access-key-secret <key>`       | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET) |
+| `--security-token <token>`        | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)   |
+
+#### Notes
+
+- All uses one OpenAPI identity for both queries. Check partial and errors before using the separate personal and team balances.
+- Team mode uses OpenAPI credentials (OAuth STS supported). Active shared packages are separate from visible seats. --seat-id skips shared packages. Preview shows the first page.
+- Read-only. The preview lists all possible requests. Plans without tool benefits skip both tool queries.
+
+#### Examples
+
+```bash
+bl token-plan status
+```
+
+```bash
+bl token-plan status --edition personal --output json
+```
+
+```bash
+bl token-plan status --edition all
+```
+
+```bash
+bl token-plan status --edition all --output json
+```
+
+```bash
+bl token-plan status --edition team
+```
+
+```bash
+bl token-plan status --edition team --seat-id seat-example --output json
+```
+
+```bash
+bl token-plan status --dry-run
 ```

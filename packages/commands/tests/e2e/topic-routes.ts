@@ -545,6 +545,8 @@ export const CONSOLE_FLAGS_DRY_RUN_ROUTES: E2eRouteExports = {
 };
 
 export const TOKEN_PLAN_ROUTES: E2eRouteExports = {
+  "token-plan catalog": "tokenPlanCatalog",
+  "token-plan status": "tokenPlanStatus",
   "token-plan list-seats": "tokenPlanListSeats",
   "token-plan create-key": "tokenPlanCreateKey",
   "token-plan assign-seats": "tokenPlanAssignSeats",

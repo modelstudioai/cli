@@ -300,6 +300,14 @@ Use `bl mcp activate --server <code,...>` or `bl mcp deactivate --server <code,.
 
 Use `bl mcp connect --server <code> --transport streamable-http --agent cursor` to register the workspace endpoint. Connecting activates an inactive service by default. Use `--and-activate=false` to connect only to active services. Add `--scope project` from the project root for project-level registration. Agent config files and backups can contain your API key. `bl mcp disconnect --server <code> --agent cursor` removes the matching local registration offline. Use the same scope for both commands.
 
+Run `bl token-plan catalog` without signing in to compare model counts, personal monthly prices and availability. Use `--edition team` for team plans. The domestic site also shows monthly prices and credits per seat. Add `--include-models` to list models. Check the final price in the console.
+
+Run `bl token-plan status --edition all` with one OpenAPI identity (OAuth recommended) to see separate personal, seat and shared package balances. In JSON, a failed edition is `null`. Inspect `partial` and `errors` for missing results. Without `--edition`, the default remains personal.
+
+After Console sign-in, run `bl token-plan status --edition personal` to check your subscription, usage and reset times, tool benefits, available reset cards and add-ons. Use `--output json` and check `partial` and `errors` before relying on individual results.
+
+Run `bl token-plan status --edition team` to summarize visible active seats, assignments, remaining Credits, cycle ends and subscription expiry. Use `--seat-id <id>` for one seat. Team mode requires OpenAPI credentials (`bl auth login --oauth` is supported) and reports active shared packages separately under `sharedPackages` unless `--seat-id` is set. Check `partial` and `errors` for incomplete results. Missing quota values appear as `—`.
+
 To use an existing ordinary API key or a Token Plan subscription key, run the same command:
 
 ```bash

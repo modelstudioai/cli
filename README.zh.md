@@ -299,6 +299,14 @@ MCP 管理命令和云端 Skill 命令会用工作空间 ID 自动拼接北京�
 
 用 `bl mcp connect --server <code> --transport streamable-http --agent cursor` 注册工作空间端点。接入时默认开通尚未启用的服务。用 `--and-activate=false` 可仅接入已启用的服务。项目级注册需在项目根目录加 `--scope project`。Agent 配置和备份可能含有 API Key。用 `bl mcp disconnect --server <code> --agent cursor` 可离线移除相同作用域的本地托管注册。
 
+运行 `bl token-plan catalog` 可免登录查询各版本模型数量、个人版月价和售卖状态。用 `--edition team` 单独查看团队版，国内站还会展示各档每席月价和每月 Credits 额度。加 `--include-models` 展开模型列表。实际成交价以控制台为准。
+
+运行 `bl token-plan status --edition all` 可用同一 OpenAPI 身份同时查询个人版和团队版（推荐 `bl auth login --oauth`）。个人、席位和共享包额度分别展示。单侧失败时，JSON 中该版本为 `null`，查看 `partial` 和 `errors` 确认原因。省略 `--edition` 时仍只查个人版。
+
+登录控制台后，运行 `bl token-plan status --edition personal` 查看个人订阅、额度与重置时间、工具权益、可用重置卡和额外用量包。使用 `--output json` 时，可通过 `partial` 和 `errors` 判断哪些查询未成功。
+
+运行 `bl token-plan status --edition team` 分页汇总可见的有效席位，查看分配状态、剩余 Credits、周期结束和订阅到期时间。加 `--seat-id <id>` 只查看一个席位。团队版使用 OpenAPI 凭证（支持 `bl auth login --oauth`），默认在 `sharedPackages` 中单独汇总生效共享用量包的余额和最近周期结束时间。指定 `--seat-id` 时跳过共享包。查询不完整时检查 `partial` 和 `errors`。缺失额度显示为 `—`。
+
 使用已有的普通 API Key 或 Token Plan 订阅 Key，都执行同一条命令：
 
 ```bash
