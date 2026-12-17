@@ -9,13 +9,13 @@
 
 发版**必须**通过 CI 完成，不要本地手动 `pnpm publish`。
 
-入口：GitHub Actions → **Publish** workflow（`.github/workflows/publish.yml`）→ Run workflow。发新版时只选择 `mode` 和 channel 模式下的 `channel`，务必留空 `repair`。统一发布 bailian-cli、knowledge-studio-cli 及两个 dsh 插件。
+入口：GitHub Actions → **Publish** workflow（`.github/workflows/publish.yml`）→ Run workflow。发新版时选择「发布方式」，仅测试版填写「测试版 npm 标签」。两种模式都要留空「故障补发」（`repair`）。统一发布 bailian-cli、knowledge-studio-cli 及两个 dsh 插件。
 
 从 main 发布正式版时选择 `stable`，将 channel 留空。审批 Bot 的 Release PR 会触发正式交付。发布 beta 时选择来源分支、`channel` 和 npm 标签，例如 `mcp`（`beta` 为保留标签）。旧分支应先同步包含新版 Publish 的 main，避免运行历史工作流。
 
 ```mermaid
 flowchart TD
-    P[Actions · Publish] --> M{Publish mode}
+    P[Actions · Publish] --> M{发布方式}
     M -->|stable · main| A[Agent 生成七包版本与双语日志]
     A --> B[Bot 发起或复用 Release PR]
     B --> C{同一提交获授权审批且 CI 通过}
@@ -103,9 +103,9 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 
 1. 在 Actions → **Publish** 选择 main 和 `stable`。Agent 在隔离作业生成版本和中英文日志，独立 GitHub App 校验并创建 Release PR。已有相同基线的有效候选会复用。没有新差异时不会创建空 PR。
 2. 核对 PR 的版本和变更范围后点击 Approve。授权审核与 CI 必须落在同一个最新 head。基线过期会关闭旧 PR 并重新生成，新 PR 需重新审批。
-3. Gate 自动合并并将实际合并 SHA 交给另一次 **Publish** 运行（`Agent release live PR #…`）。核对交付运行中的 **Confirm automatic delivery** 成功后再确认完成。仅 Release PR 合并或 GitHub Release 公开都不足以证明全量成功。
+3. Gate 自动合并并将实际合并 SHA 交给另一次 **Publish** 运行（「发布正式版 · PR #…」）。核对交付运行中的 **Confirm automatic delivery** 成功后再确认完成。仅 Release PR 合并或 GitHub Release 公开都不足以证明全量成功。
 
-CI 收到审批时只运行无权限的通知任务，不重跑测试。Publish 收到 CI 完成通知后重新核对同一提交的测试和审批。`publish-stable.mjs` 仅支持本地 `--dry-run`。
+「检查发布条件」由发布候选分支的 CI 结束或评审提交触发。评审通过时 CI 只运行无权限的通知任务，不重跑测试。无论测试和审批哪项先完成，都要核对同一提交的两项结果。「定时检查发布进度」每半小时兜底检查一次。`publish-stable.mjs` 仅支持本地 `--dry-run`。
 
 ## 重跑与不可变发布（immutable releases）
 
