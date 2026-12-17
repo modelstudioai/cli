@@ -368,7 +368,7 @@ describe("runDiagnostic", () => {
   test("doctor error with only an HTTP status routes the whole bucket", async () => {
     const report = await runDiagnostic(
       makeRequest("doctor.error", {
-        evidence: { http: 429, message: "调用模型出现429怎么办", ask: true },
+        evidence: { http: 429, message: "调用模型出现429怎么办" },
       }),
       makeDeps({ skillsDir: installSampleWiki() }),
     );
@@ -468,5 +468,76 @@ describe("runOfflineErrorRoute", () => {
     expect(finding.status).toBe("unknown");
     expect(finding.nextSteps).toHaveLength(1);
     expect(finding.nextSteps[0]!.risk).toBe("write-user-exec");
+  });
+
+  test("the report command follows the request, not a hardcoded subcommand", () => {
+    const report = runOfflineErrorRoute(
+      makeRequest("doctor", { evidence: { code: "InvalidApiKey" } }),
+      offlineDeps({ skillsDir: installSampleWiki() }),
+    );
+    expect(report.command).toBe("doctor");
+    expect(report.mode).toBe("offline");
+    expect(report.findings[0]!.status).toBe("pass");
+  });
+});
+
+describe("agent-selected window", () => {
+  /** Plan with optional days on the first call; empty findings afterwards. */
+  function windowLlm(days?: number): LLMClient {
+    let chatJsonCalls = 0;
+    return {
+      chat: async () => "",
+      chatJson: async <Result>() => {
+        chatJsonCalls += 1;
+        if (chatJsonCalls === 1) {
+          return {
+            rationale: "window probe",
+            ...(days !== undefined ? { days } : {}),
+            steps: [{ label: "credentials", tool: "auth.status", args: {} }],
+          } as Result;
+        }
+        return { findings: [] } as Result;
+      },
+      chatWithTools: async () => ({ content: "", toolCalls: [] }),
+    };
+  }
+
+  test("planner days re-resolve the window for calls, declarations and report", async () => {
+    const calls: ToolCallRequest[] = [];
+    const events: DoctorProgressEvent[] = [];
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "最近三天的调用情况" }),
+      makeDeps({
+        toolHost: fakeToolHost({}, calls),
+        llm: windowLlm(3),
+        skillsDir: emptySkillsRoot(),
+        onProgress: (event) => events.push(event),
+      }),
+    );
+    expect(report.plan.windowDays).toBe(3);
+    expect(report.window.source).toBe("agent");
+    expect(report.window.end).toBe(NOW_MS);
+    expect(report.window.end - report.window.start).toBe(3 * 86_400_000);
+    expect(report.declarations.window).toEqual(report.window);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) expect(call.window).toEqual(report.window);
+    const planEvent = events.find((event) => event.kind === "plan");
+    expect(planEvent).toMatchObject({ window: report.window });
+  });
+
+  test("out-of-range days clamp to the 1-30 bound", async () => {
+    const report = await runDiagnostic(makeRequest("doctor"), makeDeps({ llm: windowLlm(999) }));
+    expect(report.plan.windowDays).toBe(30);
+    expect(report.window.end - report.window.start).toBe(30 * 86_400_000);
+    expect(report.window.source).toBe("agent");
+  });
+
+  test("invalid or absent days keep the default window", async () => {
+    const invalid = await runDiagnostic(makeRequest("doctor"), makeDeps({ llm: windowLlm(0) }));
+    expect(invalid.plan.windowDays).toBeUndefined();
+    expect(invalid.window).toEqual(window);
+    const absent = await runDiagnostic(makeRequest("doctor"), makeDeps({ llm: windowLlm() }));
+    expect(absent.plan.windowDays).toBeUndefined();
+    expect(absent.window).toEqual(window);
   });
 });

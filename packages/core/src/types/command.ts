@@ -378,7 +378,10 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
     ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize">,
   ) => boolean;
   /** A public source can optionally use an available key to resolve authenticated dependencies. */
-  requiresApiKey?: (flags: ParsedFlags<F>) => boolean | "optional";
+  requiresApiKey?: (
+    flags: ParsedFlags<F>,
+    positionals?: Record<string, string>,
+  ) => boolean | "optional";
   /**
    * Best-effort secondary console credential for `auth: "apiKey"` commands.
    * When true, the runtime additionally resolves the console credential and

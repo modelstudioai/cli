@@ -19,7 +19,9 @@ import {
   ERROR_HTTP_FALLBACK,
   WIKI_ERROR_DOC_RELATIVE,
   extractAuthoritativeSections,
+  extractErrorCode,
   extractHttpStatus,
+  extractRequestId,
   hasErrorRouteStructure,
   loadWikiErrorDoc,
   normalizeHeading,
@@ -186,6 +188,32 @@ describe("doctor knowledge: HTTP status extraction", () => {
     expect(extractHttpStatus("qwen3-405b-instruct 报错")).toBeUndefined();
     expect(extractHttpStatus("没有状态码的问题")).toBeUndefined();
     expect(extractHttpStatus("")).toBeUndefined();
+  });
+});
+
+describe("doctor knowledge: error code and request id extraction", () => {
+  test("a whole message that is a single code token is the code", () => {
+    expect(extractErrorCode("InvalidApiKey")).toBe("InvalidApiKey");
+    expect(extractErrorCode("  Throttling.RateQuota  ")).toBe("Throttling.RateQuota");
+  });
+
+  test("a leading code prefix and embedded dotted codes are extracted", () => {
+    expect(extractErrorCode("InvalidApiKey: Invalid API-key provided.")).toBe("InvalidApiKey");
+    expect(extractErrorCode("报错 Throttling.RateQuota 怎么处理")).toBe("Throttling.RateQuota");
+  });
+
+  test("questions, model ids and statuses are not error codes", () => {
+    expect(extractErrorCode("调用模型出现429怎么办")).toBeUndefined();
+    expect(extractErrorCode("qwen-plus 最近调用失败")).toBeUndefined();
+    expect(extractErrorCode("429")).toBeUndefined();
+    expect(extractErrorCode("")).toBeUndefined();
+  });
+
+  test("a UUID request id is extracted from free text", () => {
+    expect(extractRequestId("请求 123e4567-e89b-12d3-a456-426614174000 失败")).toBe(
+      "123e4567-e89b-12d3-a456-426614174000",
+    );
+    expect(extractRequestId("没有请求 ID")).toBeUndefined();
   });
 });
 

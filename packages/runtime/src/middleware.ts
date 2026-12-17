@@ -335,7 +335,7 @@ export const authStage: Middleware = async (ctx, next) => {
       resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
     };
   };
-  const apiKeyRequirement = command.requiresApiKey?.(ctx.flags) ?? true;
+  const apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
   if (command.auth === "apiKey" && apiKeyRequirement) {
     // Commands whose network target switches with a flag declare authCapability
     // so Profile selection follows the actual connection; others key off path.

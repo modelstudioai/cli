@@ -7,7 +7,7 @@
  * the label vocabulary; any failure falls back to the full deterministic menu.
  */
 import type { Degradation, LLMClient, Message } from "../advisor/engine/types.ts";
-import { extractHttpStatus } from "./knowledge.ts";
+import { extractErrorCode, extractHttpStatus } from "./knowledge.ts";
 import { isDoctorLabel, type DoctorLabel } from "./label-vocab.ts";
 import { isDoctorTool } from "./tool-manifest.ts";
 import type {
@@ -20,6 +20,9 @@ import type {
 } from "./types.ts";
 
 export const MAX_TOOL_CALLS = 24;
+
+/** Upper bound for the agent-selected look-back window. */
+export const MAX_WINDOW_DAYS = 30;
 
 export function defaultStop(): StopCriteria {
   return {
@@ -159,8 +162,17 @@ export function buildToolMenu(request: DoctorRequest, window: ResolvedWindow): M
         "call volume and failures",
       );
       push("quota-pressure", "quota.list", {}, "configured RPM/TPM limits");
+      push("quota-pressure", "quota.check", {}, "recent quota usage");
       push("entitlement", "usage.free", {}, "free quota remaining");
       push("evidence-availability", "log.status", {}, "log switches on");
+      if (request.evidence.requestId) {
+        push(
+          "failure-samples",
+          "log.inference-get",
+          { requestId: request.evidence.requestId },
+          "the failed request record",
+        );
+      }
       break;
     }
     case "doctor.export":
@@ -197,7 +209,16 @@ export function buildFallbackPlan(request: DoctorRequest, window: ResolvedWindow
 
 interface LlmPlanShape {
   rationale?: string;
+  days?: number;
   steps?: { label?: string; tool?: string; args?: Record<string, unknown>; expect?: string }[];
+}
+
+/** Agent-chosen look-back days: round, clamp to 1–30; invalid falls back to default. */
+function clampWindowDays(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  const rounded = Math.round(value);
+  if (rounded < 1) return undefined;
+  return Math.min(rounded, MAX_WINDOW_DAYS);
 }
 
 function validateLlmPlan(
@@ -229,11 +250,13 @@ function validateLlmPlan(
     });
   }
   const fallback = buildFallbackPlan(request, window);
+  const windowDays = clampWindowDays(parsed.days);
   return {
     steps,
     stop: fallback.stop,
     rationale:
       typeof parsed.rationale === "string" ? parsed.rationale : "llm-planned evidence menu",
+    ...(windowDays !== undefined ? { windowDays } : {}),
   };
 }
 
@@ -251,22 +274,27 @@ export interface PlanOutcome {
  */
 function withKnowledgeSteps(plan: Plan, request: DoctorRequest): Plan {
   const steps = [...plan.steps];
-  if (request.command === "doctor" && request.question) {
-    steps.unshift({
-      id: "step-wiki",
-      kind: "knowledge",
-      label: "documentation",
-      knowledgeQuery: request.question,
-      knowledgeScope: "wiki-search",
-    });
-    const http = extractHttpStatus(request.question);
-    if (http !== undefined) {
+  if (request.command === "doctor") {
+    if (request.question) {
+      steps.unshift({
+        id: "step-wiki",
+        kind: "knowledge",
+        label: "documentation",
+        knowledgeQuery: request.question,
+        knowledgeScope: "wiki-search",
+      });
+    }
+    const code =
+      request.evidence.code ?? (request.question ? extractErrorCode(request.question) : undefined);
+    const http =
+      request.evidence.http ?? (request.question ? extractHttpStatus(request.question) : undefined);
+    if (code !== undefined || http !== undefined) {
       steps.unshift({
         id: "step-error-route",
         kind: "knowledge",
         label: "error-route",
-        knowledgeQuery: "",
-        knowledgeHttp: http,
+        knowledgeQuery: code ?? "",
+        ...(http !== undefined ? { knowledgeHttp: http } : {}),
       });
     }
   }
@@ -302,7 +330,8 @@ export async function createPlan(
         "You plan read-only evidence collection for a cloud model-service diagnosis. " +
         "Choose steps ONLY from the provided menu (same tool names); you may drop irrelevant steps or refine args, never invent tools. " +
         "Documentation wiki lookup is added automatically for free-form questions; do not plan it. " +
-        'Reply as JSON: {"rationale": string, "steps": [{"label": string, "tool": string, "args": object, "expect": string}]}. ' +
+        'Reply as JSON: {"rationale": string, "days"?: number, "steps": [{"label": string, "tool": string, "args": object, "expect": string}]}. ' +
+        `Set "days" (integer 1-${MAX_WINDOW_DAYS}) to the look-back window that fits the question; omit it for the 7-day default. ` +
         "Keep every label from the menu vocabulary. Do not request write operations.",
     },
     {

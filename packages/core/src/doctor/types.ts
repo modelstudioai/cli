@@ -26,21 +26,19 @@ export type InputMode = "offline" | "agent";
 
 export type DoctorLocale = "en-US" | "zh-CN";
 
-/** Error-evidence slots collected by `doctor error`. */
+/** Error-evidence slots extracted from the unified `doctor --message` input. */
 export interface EvidenceSlots {
   code?: string;
   http?: number;
   message?: string;
   requestId?: string;
-  ask?: boolean;
 }
 
-/** Diagnostic target slots shared by model / endpoint / error agent paths. */
+/** Diagnostic target slots; the agent refines per-step args from the message. */
 export interface TargetSlots {
   model?: string;
   workspaceId?: string;
   endpointId?: string;
-  days?: number;
 }
 
 export interface DoctorRequest {
@@ -77,7 +75,7 @@ export interface ResolvedWindow {
   /** Epoch milliseconds, exclusive. */
   end: number;
   timezone: string;
-  source: "default" | "flag" | "relative-resolved";
+  source: "default" | "flag" | "relative-resolved" | "agent";
 }
 
 /** Account / workspace / resource / window declared before any network call. */
@@ -140,6 +138,8 @@ export interface Plan {
   steps: PlanStep[];
   stop: StopCriteria;
   rationale: string;
+  /** Look-back days chosen by the LLM planner (clamped 1–30); absent = default. */
+  windowDays?: number;
 }
 
 export interface ReplanRecord {
@@ -402,6 +402,8 @@ export type DoctorProgressEvent =
       source: "llm" | "deterministic";
       rationale: string;
       steps: { index: number; label?: string; command: string }[];
+      /** Present when the planner adjusted the look-back window. */
+      window?: ResolvedWindow;
     }
   | { kind: "step-start"; index: number; total: number; label?: string; command: string }
   | {

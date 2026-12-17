@@ -356,9 +356,6 @@ export const ADVISOR_ROUTES: E2eRouteExports = {
 
 export const DOCTOR_ROUTES: E2eRouteExports = {
   doctor: "doctor",
-  "doctor error": "doctorError",
-  "doctor model": "doctorModel",
-  "doctor endpoint": "doctorEndpoint",
   "doctor export": "doctorExport",
 };
 

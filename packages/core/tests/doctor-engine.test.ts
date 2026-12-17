@@ -298,6 +298,7 @@ describe("doctor planner", () => {
       "error-distribution",
       "traffic-latency",
       "quota-pressure",
+      "quota-pressure",
       "entitlement",
       "evidence-availability",
     ]);

@@ -30,6 +30,26 @@ export function extractHttpStatus(text: string): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 
+/**
+ * Error code mentioned in free text: a leading `Code:` prefix, a dotted code
+ * anywhere (`Throttling.RateQuota`), or a whole message that is a single
+ * code-like token (`InvalidApiKey`). Model ids with hyphens never match.
+ */
+export function extractErrorCode(text: string): string | undefined {
+  const leading = /^([A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z0-9_]+)*)\s*[:：]/.exec(text.trim());
+  if (leading) return leading[1];
+  const dotted = /\b[A-Z][A-Za-z0-9]*(?:\.[A-Za-z0-9_]+)+\b/.exec(text);
+  if (dotted) return dotted[0];
+  const trimmed = text.trim();
+  return /^[A-Za-z][A-Za-z0-9]*$/.test(trimmed) ? trimmed : undefined;
+}
+
+/** Request id (UUID shape) mentioned in free text, for failed-request lookup. */
+export function extractRequestId(text: string): string | undefined {
+  const match = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.exec(text);
+  return match?.[0];
+}
+
 /** Parse `## <http>` / `### <code/alias…>` heading structure (document order). */
 export function parseErrorRouteDoc(markdown: string): ErrorRouteEntry[] {
   const entries: ErrorRouteEntry[] = [];

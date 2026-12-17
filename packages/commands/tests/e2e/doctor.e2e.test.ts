@@ -1,8 +1,8 @@
 /**
- * doctor command family offline contracts: help / positional usage errors,
- * offline error routing (matched / unknown / wiki-missing), credential gating
- * for the agent path, dry-run zero evidence, and the redacted export package
- * persisted across processes. No live credential or network is required.
+ * Unified `doctor` entry offline contracts: help / usage errors, offline error
+ * routing from --message (matched / dotted / unknown / wiki-missing), credential
+ * gating for the agent path, dry-run zero evidence, and the redacted export
+ * package persisted across processes. No live credential or network required.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,12 +73,9 @@ afterAll(() => {
   }
 });
 
-describe("e2e: doctor help and positional usage", () => {
+describe("e2e: doctor help and usage", () => {
   test.each([
-    { path: ["doctor"], pattern: /--days/ },
-    { path: ["doctor", "error"], pattern: /--http/ },
-    { path: ["doctor", "model"], pattern: /--deep/ },
-    { path: ["doctor", "endpoint"], pattern: /<endpoint-id>/ },
+    { path: ["doctor"], pattern: /--message/ },
     { path: ["doctor", "export"], pattern: /--report/ },
   ])("$path --help renders", async ({ path, pattern }) => {
     const { stderr, exitCode } = await runCommandHelp(DOCTOR_ROUTES, [...path, "--help"]);
@@ -86,75 +83,79 @@ describe("e2e: doctor help and positional usage", () => {
     expect(stderr).toMatch(pattern);
   });
 
-  test("doctor model without the required positional shows help when bare", async () => {
+  test("removed time flags are rejected: the agent owns the window", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "--days", "1", "--api-key", "sk-e2e-dummy"],
+      NO_CREDENTIALS,
+    );
+    expect(exitCode).toBe(2);
+    expect(stderr).toMatch(/--days/);
+  });
+
+  test("removed subcommand tokens are not a command path anymore", async () => {
     const { exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "model"],
-      NO_CREDENTIALS,
-    );
-    expect(exitCode).toBe(0);
-  });
-
-  test("doctor model with flags but no positional is a usage error", async () => {
-    const { stderr, exitCode } = await runCommandInProcess(
-      DOCTOR_ROUTES,
-      ["doctor", "model", "--deep"],
+      ["doctor", "model", "qwen-plus"],
       NO_CREDENTIALS,
     );
     expect(exitCode).toBe(2);
-    expect(stderr).toMatch(/<model>/);
-  });
-
-  test("doctor error without code or --http is a usage error", async () => {
-    const { stderr, exitCode } = await runCommandInProcess(
-      DOCTOR_ROUTES,
-      ["doctor", "error", "--output", "json"],
-      { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
-    );
-    expect(exitCode).toBe(2);
-    expect(stderr).toMatch(/error code|--http/i);
   });
 });
 
-describe("e2e: doctor error offline routing", () => {
-  test("a matched code routes offline with zero credentials and verbatim message", async () => {
+describe("e2e: doctor offline routing from --message", () => {
+  test("a bare error code routes offline with zero credentials", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      [
-        "doctor",
-        "error",
-        "InvalidApiKey",
-        "--http",
-        "401",
-        "--message",
-        "Invalid API-key provided.",
-        "--output",
-        "json",
-      ],
+      ["doctor", "--message", "InvalidApiKey", "--output", "json"],
       { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
     );
     expect(exitCode, stderr).toBe(0);
     const report = parseStdoutJson<ReportShape>(stdout);
     expect(report.schemaVersion).toBe(1);
     expect(report.mode).toBe("offline");
-    expect(report.command).toBe("doctor.error");
+    expect(report.command).toBe("doctor");
     expect(report.credentials).toEqual({ console: "missing", apiKey: "missing" });
     expect(report.findings[0]).toMatchObject({
       label: "error-route",
       status: "pass",
       reasonCode: null,
     });
-    expect(report.findings[0]!.conclusion["en-US"]).toContain("Invalid API-key provided.");
-    expect(report.findings[0]!.conclusion["zh-CN"]).toContain("Invalid API-key provided.");
     expect(report.citations.length).toBeGreaterThan(0);
     expect(report.citations[0]!.sourcePointer).toMatch(/^wiki:.*#L\d+$/);
     expect(report.degradations).toEqual([]);
   });
 
-  test("a message mentioning 429 routes offline without code or --http", async () => {
+  test("a code prefix keeps the server message verbatim in both locales", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "error", "--message", "调用模型出现429怎么办", "--output", "json"],
+      ["doctor", "--message", "InvalidApiKey: Invalid API-key provided.", "--output", "json"],
+      { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
+    );
+    expect(exitCode, stderr).toBe(0);
+    const report = parseStdoutJson<ReportShape>(stdout);
+    expect(report.mode).toBe("offline");
+    expect(report.findings[0]!.status).toBe("pass");
+    expect(report.findings[0]!.conclusion["en-US"]).toContain("Invalid API-key provided.");
+    expect(report.findings[0]!.conclusion["zh-CN"]).toContain("Invalid API-key provided.");
+  });
+
+  test("a dotted code inside a sentence routes by full match", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "--message", "报错 Throttling.RateQuota 怎么处理", "--output", "json"],
+      { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
+    );
+    expect(exitCode, stderr).toBe(0);
+    const report = parseStdoutJson<ReportShape>(stdout);
+    expect(report.mode).toBe("offline");
+    expect(report.findings[0]).toMatchObject({ label: "error-route", status: "pass" });
+  });
+
+  test("a message mentioning 429 routes offline without an explicit code", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "--message", "调用模型出现429怎么办", "--output", "json"],
       { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
     );
     expect(exitCode, stderr).toBe(0);
@@ -167,7 +168,7 @@ describe("e2e: doctor error offline routing", () => {
   test("an unknown code stays unknown with a user-exec install step", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "error", "NoSuchCode", "--output", "json"],
+      ["doctor", "--message", "NoSuchCode", "--output", "json"],
       { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
     );
     expect(exitCode, stderr).toBe(0);
@@ -182,7 +183,7 @@ describe("e2e: doctor error offline routing", () => {
   test("a missing wiki degrades to the built-in HTTP fallback", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "error", "--http", "429", "--output", "json"],
+      ["doctor", "--message", "429", "--output", "json"],
       { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: emptyRoot },
     );
     expect(exitCode, stderr).toBe(0);
@@ -192,38 +193,37 @@ describe("e2e: doctor error offline routing", () => {
     expect(report.degradations[0]).toMatchObject({ stage: "knowledge", kind: "wiki_unavailable" });
     expect(stderr).toContain("DOCTOR_DEGRADED");
   });
+});
 
-  test("--ask without an API key fails at the auth stage", async () => {
+describe("e2e: doctor credential gating and dry-run", () => {
+  test("the front door without an API key fails at the auth stage", async () => {
     const { exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "error", "Throttling.RateQuota", "--ask", "--output", "json"],
+      ["doctor", "--output", "json"],
+      NO_CREDENTIALS,
+    );
+    expect(exitCode).toBe(3);
+  });
+
+  test("a question without error evidence still requires an API key", async () => {
+    const { exitCode } = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "--message", "为什么我的调用一直失败", "--output", "json"],
       { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
     );
     expect(exitCode).toBe(3);
   });
-});
 
-describe("e2e: doctor dry-run collects nothing", () => {
-  test("doctor model --dry-run plans without evidence or degradations", async () => {
+  test("the front door --dry-run stays offline", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      [
-        "doctor",
-        "model",
-        "qwen-plus",
-        "--dry-run",
-        "--api-key",
-        "sk-e2e-dummy",
-        "--output",
-        "json",
-      ],
+      ["doctor", "--dry-run", "--api-key", "sk-e2e-dummy", "--output", "json"],
       NO_CREDENTIALS,
     );
     expect(exitCode, stderr).toBe(0);
     const report = parseStdoutJson<ReportShape>(stdout);
+    expect(report.command).toBe("doctor");
     expect(report.mode).toBe("agent");
-    expect(report.declarations.resources).toEqual(["qwen-plus"]);
-    expect(report.plan.steps.length).toBeGreaterThan(0);
     expect(report.evidence).toEqual([]);
     expect(report.degradations).toEqual([]);
     expect(report.trajectory.map((event) => event.kind)).toEqual([
@@ -234,26 +234,28 @@ describe("e2e: doctor dry-run collects nothing", () => {
     expect(stderr).not.toContain("DOCTOR_LLM_ENABLED");
   });
 
-  test("the front door --dry-run stays offline too", async () => {
+  test("--message --dry-run plans without evidence or LLM", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "--dry-run", "--api-key", "sk-e2e-dummy", "--output", "json"],
+      [
+        "doctor",
+        "--message",
+        "qwen-plus 最近调用失败",
+        "--dry-run",
+        "--api-key",
+        "sk-e2e-dummy",
+        "--output",
+        "json",
+      ],
       NO_CREDENTIALS,
     );
     expect(exitCode, stderr).toBe(0);
     const report = parseStdoutJson<ReportShape>(stdout);
-    expect(report.command).toBe("doctor");
+    expect(report.declarations.resources).toEqual(["account-wide telemetry"]);
+    expect(report.plan.steps.length).toBeGreaterThan(0);
     expect(report.evidence).toEqual([]);
     expect(report.degradations).toEqual([]);
-  });
-
-  test("the front door without an API key fails at the auth stage", async () => {
-    const { exitCode } = await runCommandInProcess(
-      DOCTOR_ROUTES,
-      ["doctor", "--output", "json"],
-      NO_CREDENTIALS,
-    );
-    expect(exitCode).toBe(3);
+    expect(stderr).not.toContain("DOCTOR_LLM_ENABLED");
   });
 
   test("a free-form question plans an automatic docs wiki lookup", async () => {
@@ -289,8 +291,8 @@ describe("e2e: doctor live progress", () => {
       DOCTOR_ROUTES,
       [
         "doctor",
-        "model",
-        "qwen-plus",
+        "--message",
+        "qwen-plus 最近调用失败",
         "--dry-run",
         "--api-key",
         "sk-e2e-dummy",
@@ -311,8 +313,8 @@ describe("e2e: doctor live progress", () => {
       DOCTOR_ROUTES,
       [
         "doctor",
-        "model",
-        "qwen-plus",
+        "--message",
+        "qwen-plus 最近调用失败",
         "--dry-run",
         "--api-key",
         "sk-e2e-dummy",
@@ -351,7 +353,7 @@ describe("e2e: doctor export", () => {
     };
     const diagnosed = await runCommandE2e(
       DOCTOR_ROUTES,
-      ["doctor", "error", "InvalidApiKey", "--output", "json"],
+      ["doctor", "--message", "InvalidApiKey", "--output", "json"],
       sharedEnv,
       { cwd: workRoot },
     );

@@ -1,7 +1,9 @@
 /**
  * Shared assembly for the doctor command family: locale detection, credential
- * bridge, time window, declaration, tool host + optional LLM, report emission
- * and best-effort persistence of the last report for `doctor export`.
+ * bridge, declaration, tool host + optional LLM, report emission and
+ * best-effort persistence of the last report for `doctor export`. The
+ * look-back window is agent-owned: the default here is only the pre-plan
+ * declaration; the planner may re-resolve it (see core orchestrator).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -24,7 +26,6 @@ import {
   type DoctorProgressEvent,
   type DoctorReport,
   type DoctorRequest,
-  type FlagsDef,
   type IdentityView,
   type LLMClient,
   type ResolutionSources,
@@ -32,40 +33,6 @@ import {
 } from "bailian-cli-core";
 import { ERROR_CODE_DOC_URL, SUPPORT_TICKET_URL, createDoctorToolHost } from "bailian-cli-runtime";
 import { DOCTOR_TOOL_COMMANDS } from "./tools.ts";
-
-/** Time-window flags shared by the agent diagnostic commands. */
-export const DOCTOR_TIME_FLAGS = {
-  days: {
-    type: "number",
-    valueHint: "<days>",
-    description: {
-      "en-US": "Look back N days (default: 7)",
-      "zh-CN": "回溯 N 天（默认：7）",
-    },
-  },
-  startTime: {
-    type: "string",
-    valueHint: "<time>",
-    description: {
-      "en-US": "Window start (ISO date or millisecond timestamp)",
-      "zh-CN": "时间窗起点（ISO 日期或毫秒时间戳）",
-    },
-  },
-  endTime: {
-    type: "string",
-    valueHint: "<time>",
-    description: {
-      "en-US": "Window end (ISO date or millisecond timestamp; default: now)",
-      "zh-CN": "时间窗终点（ISO 日期或毫秒时间戳；默认：当前）",
-    },
-  },
-} satisfies FlagsDef;
-
-export interface DoctorTimeFlags {
-  days?: number;
-  startTime?: string;
-  endTime?: string;
-}
 
 /** Flag-agnostic context surface shared by every doctor command. */
 type DoctorContext = Pick<
@@ -76,6 +43,11 @@ type DoctorContext = Pick<
 /** Detect the resolved output locale through the runtime translator. */
 export function doctorLocale(ctx: DoctorContext): DoctorLocale {
   return ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) === "zh-CN" ? "zh-CN" : "en-US";
+}
+
+/** Whether a model credential is present; keeps exportApiCredential in this assembly layer. */
+export function doctorApiKeyResolved(ctx: DoctorContext): boolean {
+  return Boolean(ctx.client.exportApiCredential()?.token.trim());
 }
 
 function stepName(label: string | undefined, command: string, locale: DoctorLocale): string {
@@ -108,7 +80,15 @@ function doctorProgressText(event: DoctorProgressEvent, locale: DoctorLocale): s
             `  ${step.index}. ${stepName(step.label, step.command, locale)} — ${step.command}`,
         )
         .join("\n");
-      return `${header}\n${steps}`;
+      const windowLine = ((): string => {
+        if (event.window?.source !== "agent") return "";
+        const days = Math.round((event.window.end - event.window.start) / 86_400_000);
+        const range = `${new Date(event.window.start).toISOString()} .. ${new Date(event.window.end).toISOString()}`;
+        return zh
+          ? `\n时间窗：agent 选定 ${days} 天（${range}）`
+          : `\nWindow: agent-selected ${days} day(s) (${range})`;
+      })();
+      return `${header}\n${steps}${windowLine}`;
     }
     case "step-start": {
       const name = stepName(event.label, event.command, locale);
@@ -197,13 +177,9 @@ interface DoctorBase {
   };
 }
 
-function buildDoctorBase(
-  ctx: DoctorContext,
-  request: DoctorRequest,
-  timeFlags: DoctorTimeFlags,
-): DoctorBase {
+function buildDoctorBase(ctx: DoctorContext, request: DoctorRequest): DoctorBase {
   const locale = doctorLocale(ctx);
-  const window = resolveDiagnosticWindow(timeFlags, Date.now());
+  const window = resolveDiagnosticWindow({}, Date.now());
   const sources = buildToolSources(ctx);
   const credentials = resolveCredentialState(sources);
   const identity = buildIdentityView(sources);
@@ -262,12 +238,11 @@ function createDoctorLlm(ctx: DoctorContext, credentials: CredentialState): LLMC
 export async function runDoctorAgent(
   ctx: DoctorContext,
   request: DoctorRequest,
-  timeFlags: DoctorTimeFlags = {},
 ): Promise<DoctorReport> {
-  const base = buildDoctorBase(ctx, request, timeFlags);
+  const base = buildDoctorBase(ctx, request);
   ctx.output.info({
-    "en-US": `Diagnosing ${base.declarations.resources.join(", ")}; workspace ${base.declarations.workspaceId ?? "(default)"}; window ${new Date(base.window.start).toISOString()} .. ${new Date(base.window.end).toISOString()}.`,
-    "zh-CN": `诊断对象：${base.declarations.resources.join(", ")}；业务空间：${base.declarations.workspaceId ?? "（默认）"}；时间窗：${new Date(base.window.start).toISOString()} .. ${new Date(base.window.end).toISOString()}。`,
+    "en-US": `Diagnosing ${base.declarations.resources.join(", ")}; workspace ${base.declarations.workspaceId ?? "(default)"}; default window ${new Date(base.window.start).toISOString()} .. ${new Date(base.window.end).toISOString()} (the agent may adjust it).`,
+    "zh-CN": `诊断对象：${base.declarations.resources.join("、")}；业务空间：${base.declarations.workspaceId ?? "（默认）"}；默认时间窗：${new Date(base.window.start).toISOString()} .. ${new Date(base.window.end).toISOString()}（agent 可自行调整）。`,
   });
   const toolHost = createDoctorToolHost({
     commands: DOCTOR_TOOL_COMMANDS,
@@ -292,12 +267,8 @@ export async function runDoctorAgent(
 }
 
 /** Offline error routing shares the same identity/credential/window assembly. */
-export function buildOfflineErrorDeps(
-  ctx: DoctorContext,
-  request: DoctorRequest,
-  timeFlags: DoctorTimeFlags = {},
-) {
-  const base = buildDoctorBase(ctx, request, timeFlags);
+export function buildOfflineErrorDeps(ctx: DoctorContext, request: DoctorRequest) {
+  const base = buildDoctorBase(ctx, request);
   return {
     identity: base.identity,
     credentials: base.credentials,

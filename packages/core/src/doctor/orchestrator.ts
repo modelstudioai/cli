@@ -24,6 +24,7 @@ import { buildReport } from "./report.ts";
 import { synthesizeFindings } from "./synthesizer.ts";
 import { findToolManifestEntry } from "./tool-manifest.ts";
 import { searchWikiDocs } from "./wiki-search.ts";
+import { resolveDiagnosticWindow } from "./window.ts";
 import type {
   Citation,
   CredentialState,
@@ -211,6 +212,14 @@ export async function runDiagnostic(
   const planOutcome = await createPlan(request, deps.window, llm, deps.signal);
   const plan: Plan = planOutcome.plan;
   if (planOutcome.degradation) degradations.push(planOutcome.degradation);
+  // The planner owns the look-back window: when it chose days, re-resolve the
+  // window and use it for every tool call, declaration and the report itself.
+  const nowMs = deps.now ? Date.parse(deps.now()) : Date.now();
+  const window: ResolvedWindow =
+    plan.windowDays !== undefined
+      ? { ...resolveDiagnosticWindow({ days: plan.windowDays }, nowMs), source: "agent" }
+      : deps.window;
+  const declarations: DeclarationSet = { ...deps.declarations, window };
   trajectory.push({ kind: "plan", step: 0, plan });
   const totalSteps = plan.steps.length;
   deps.onProgress?.({
@@ -222,6 +231,7 @@ export async function runDiagnostic(
       label: step.label,
       command: stepCommand(step),
     })),
+    ...(plan.windowDays !== undefined ? { window } : {}),
   });
 
   if (!request.dryRun) {
@@ -292,7 +302,7 @@ export async function runDiagnostic(
         tool: invocation.tool,
         params: invocation.args,
       });
-      const query = evidenceQuery(entry.commandPath.join(" "), invocation.args, deps.window);
+      const query = evidenceQuery(entry.commandPath.join(" "), invocation.args, window);
       let result: ToolCallResult;
       if (credentialBlocked(entry.credential, deps.credentials)) {
         result = { tool: invocation.tool, status: "not_run", query };
@@ -301,7 +311,7 @@ export async function runDiagnostic(
           result = await deps.toolHost.call({
             tool: invocation.tool,
             args: invocation.args,
-            window: deps.window,
+            window,
           });
         } catch (error) {
           result = {
@@ -377,8 +387,8 @@ export async function runDiagnostic(
     question: request.question,
     identity: deps.identity,
     credentials: deps.credentials,
-    window: deps.window,
-    declarations: deps.declarations,
+    window,
+    declarations,
     plan,
     findings: grounding.findings,
     evidence: store.all(),
@@ -406,9 +416,10 @@ export interface OfflineErrorDeps {
 }
 
 /**
- * Offline fast path for `doctor error <code>`: structural wiki routing with
- * zero credentials and zero network. Unmatched codes stay unknown with the
- * built-in HTTP fallback as a human next step — never an invented explanation.
+ * Offline fast path for error evidence extracted from `doctor --message`:
+ * structural wiki routing with zero credentials and zero network. Unmatched
+ * codes stay unknown with the built-in HTTP fallback as a human next step —
+ * never an invented explanation.
  */
 export function runOfflineErrorRoute(request: DoctorRequest, deps: OfflineErrorDeps): DoctorReport {
   const store = createEvidenceStore(deps.now);
@@ -484,7 +495,7 @@ export function runOfflineErrorRoute(request: DoctorRequest, deps: OfflineErrorD
   trajectory.push({ kind: "grounding", step: 3, violations: grounding.result.violations });
 
   return buildReport({
-    command: "doctor.error",
+    command: request.command,
     mode: "offline",
     identity: deps.identity,
     credentials: deps.credentials,
@@ -497,7 +508,7 @@ export function runOfflineErrorRoute(request: DoctorRequest, deps: OfflineErrorD
     trajectory,
     degradations,
     synthesisDegraded: !matched,
-    handoff: buildHandoff("doctor.error", grounding.findings, {
+    handoff: buildHandoff(request.command, grounding.findings, {
       locale: deps.locale,
       ...deps.handoff,
     }),
