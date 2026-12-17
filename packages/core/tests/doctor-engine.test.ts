@@ -494,6 +494,69 @@ describe("doctor synthesizer", () => {
     expect(outcome.degradation).toMatchObject({ stage: "synthesize", kind: "invalid_findings" });
   });
 
+  test("a non-array nextSteps object must not crash synthesis", async () => {
+    const store = createEvidenceStore(now);
+    const evidence = addEvidence(store, { tool: "monitor.errors", raw: [{ code: "Throttling" }] });
+    const llm = fakeLlm(async () => ({
+      findings: [
+        {
+          label: "error-distribution",
+          status: "unknown",
+          conclusion: { "en-US": "needs review", "zh-CN": "需要复核" },
+          evidenceRefs: [evidence.id],
+          // Real-world LLM slip: an object keyed by index instead of an array.
+          nextSteps: { "0": { action: { "en-US": "retry later", "zh-CN": "稍后重试" } } },
+        },
+      ],
+    }));
+    const outcome = await synthesizeFindings({
+      evidence: store.all(),
+      citations: [],
+      labels: { [evidence.id]: "error-distribution" },
+      locale: "en-US",
+      llm,
+    });
+    expect(outcome.degraded).toBe(false);
+    expect(outcome.findings[0]!.nextSteps).toEqual([]);
+  });
+
+  test("non-array evidenceRefs on a definite finding degrades to invalid_findings", async () => {
+    const store = createEvidenceStore(now);
+    const evidence = addEvidence(store, { tool: "monitor.errors", raw: [] });
+    const llm = fakeLlm(async () => ({
+      findings: [
+        {
+          label: "error-distribution",
+          status: "pass",
+          conclusion: { "en-US": "all good", "zh-CN": "一切正常" },
+          evidenceRefs: { ref: evidence.id },
+        },
+      ],
+    }));
+    const outcome = await synthesizeFindings({
+      evidence: store.all(),
+      citations: [],
+      labels: { [evidence.id]: "error-distribution" },
+      locale: "en-US",
+      llm,
+    });
+    expect(outcome.degradation).toMatchObject({ stage: "synthesize", kind: "invalid_findings" });
+  });
+
+  test("a null finding entry degrades to invalid_findings instead of crashing", async () => {
+    const store = createEvidenceStore(now);
+    const evidence = addEvidence(store, { tool: "monitor.errors", raw: [] });
+    const llm = fakeLlm(async () => ({ findings: [null] }));
+    const outcome = await synthesizeFindings({
+      evidence: store.all(),
+      citations: [],
+      labels: { [evidence.id]: "error-distribution" },
+      locale: "en-US",
+      llm,
+    });
+    expect(outcome.degradation).toMatchObject({ stage: "synthesize", kind: "invalid_findings" });
+  });
+
   test("LLM failure falls back to facts with llm_unavailable", async () => {
     const store = createEvidenceStore(now);
     const evidence = addEvidence(store, { tool: "monitor.errors", raw: [] });

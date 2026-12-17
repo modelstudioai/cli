@@ -249,6 +249,8 @@ function validateLlmFindings(
   const citationIds = new Set(citations.map((item) => item.id));
   const findings: Finding[] = [];
   for (const raw of parsed.findings) {
+    // LLM output is untrusted: a non-object entry must fail validation, not crash.
+    if (!raw || typeof raw !== "object") return undefined;
     if (typeof raw.label !== "string" || !isDoctorLabel(raw.label)) return undefined;
     if (typeof raw.status !== "string" || !FINDING_STATUSES.includes(raw.status as FindingStatus)) {
       return undefined;
@@ -275,12 +277,18 @@ function validateLlmFindings(
     ) {
       return undefined;
     }
-    const evidenceRefs = (raw.evidenceRefs ?? []).filter((ref) => evidenceIds.has(ref));
-    const citationRefs = (raw.citationRefs ?? []).filter((ref) => citationIds.has(ref));
+    const evidenceRefs = (Array.isArray(raw.evidenceRefs) ? raw.evidenceRefs : []).filter((ref) =>
+      evidenceIds.has(ref),
+    );
+    const citationRefs = (Array.isArray(raw.citationRefs) ? raw.citationRefs : []).filter((ref) =>
+      citationIds.has(ref),
+    );
     if (status !== "unknown" && evidenceRefs.length === 0) return undefined;
     const nextSteps: NextStep[] = [];
-    for (const step of raw.nextSteps ?? []) {
+    for (const step of Array.isArray(raw.nextSteps) ? raw.nextSteps : []) {
       if (
+        !step ||
+        typeof step !== "object" ||
         !step.action ||
         typeof step.action["en-US"] !== "string" ||
         typeof step.action["zh-CN"] !== "string"
