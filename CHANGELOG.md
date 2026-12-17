@@ -6,6 +6,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.25.0] - 2026-12-17
+
+### Usage & billing
+
+- [Added] **Usage and cost queries**: Query usage with `bl usage overview/models/trend/breakdown/dimensions` and costs with `bl billing overview/trend/details/breakdown/dimensions`; supports filters, grouping and pagination with OpenAPI credentials (AK/SK or Aliyun OAuth).
+- [Added] **Billing detail export**: `bl billing export` waits and downloads by default; `--async` only submits. Resume or download with `bl billing export get --task-id <id>`; list records with `bl billing export list`.
+- [Deprecated] **Legacy usage commands**: `usage free/freetier/stats/summary` still work and point to `benefit free-tier`, `benefit free-tier free-quota-only` and `usage overview`/`usage models`. Pass `--workspace-id` explicitly to keep the original workspace scope.
+
+### Free tier
+
+- [Added] **Account-wide query and switch**: `bl benefit free-tier` queries balances, expiry and auto-stop status across the account with filters and pagination; `bl benefit free-tier free-quota-only` changes the switch and requires explicit `--on`/`--off` plus `--yes`.
+- [Fixed] **Large-account queries**: Free-tier quotas and auto-stop statuses are queried in batches of up to 100 models and split automatically on server limits, so large accounts no longer fail the whole batch.
+
+### Training & deployment
+
+- [Added] **Singapore region**: `bl cmodel import` supports Singapore (ap-southeast-1) with the host following the profile endpoint; the training capability pre-check follows the endpoint region unless a console region is set explicitly.
+- [Changed] **RL region check**: `bl finetune rl` commands fail fast on non-Beijing official endpoints with a hint to use a cn-beijing profile, instead of failing after submission.
+
+### Workspace
+
+- [Changed] **Init confirmation and credentials (Breaking change)**: `bl workspace init` is now high-risk; scripts must add `--yes` (otherwise exit code 7). It uses saved OpenAPI credentials (AK/SK or Aliyun OAuth) by default; explicit AK/SK still works, and `--dry-run` previews.
+
+### Speech synthesis
+
+- [Fixed] **Timeout covers downloads**: In non-streaming `bl speech synthesize`, the timeout now also bounds audio downloads; on timeout all concurrent requests and downloads are aborted and the command exits with a timeout error instead of waiting indefinitely.
+
+### Skills
+
+- [Added] **Usage & billing skill**: `bl skill init` now installs `bailian-usage-and-billing`; the shared protocol adds capability-reach (T1/T2/T3) and related-capability recommendation rules.
+
 ## [2.24.0] - 2026-12-16
 
 ### Model defaults

@@ -6,6 +6,36 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.25.0] - 2026-12-17
+
+### 用量与账单
+
+- [新增] **用量与费用查询**：`bl usage overview/models/trend/breakdown/dimensions` 查用量，`bl billing overview/trend/details/breakdown/dimensions` 查费用；支持筛选、分组与分页，使用 OpenAPI 凭证（AK/SK 或阿里云 OAuth）。
+- [新增] **账单明细导出**：`bl billing export` 默认等待并下载，`--async` 仅提交；`bl billing export get --task-id <id>` 续查或下载，`bl billing export list` 查看记录。
+- [弃用] **旧 usage 命令**：`usage free/freetier/stats/summary` 仍可用并提示迁移到 `benefit free-tier`、`benefit free-tier free-quota-only` 与 `usage overview`/`usage models`；保留原空间范围请显式传 `--workspace-id`。
+
+### 免费额度
+
+- [新增] **账号级查询与开关**：`bl benefit free-tier` 查询全账号余额、到期与用完即停状态，支持筛选分页；`bl benefit free-tier free-quota-only` 修改开关，须显式 `--on`/`--off` 并加 `--yes`。
+- [修复] **大账号查询**：免费额度与开关状态按每批最多 100 个模型查询，超限自动拆分，不再整批失败。
+
+### 训练与部署
+
+- [新增] **新加坡地域**：`bl cmodel import` 支持新加坡（ap-southeast-1），主机跟随 Profile 端点；训练能力预检在未显式设置控制台地域时同样跟随端点地域。
+- [变更] **RL 地域校验**：`bl finetune rl` 命令在非北京官方端点上直接报错，提示改用北京 Profile，不再提交后才失败。
+
+### 工作空间
+
+- [变更] **初始化确认与凭证（不兼容变更）**：`bl workspace init` 现为高风险操作，脚本需加 `--yes`（否则退出码 7）；默认用已保存 OpenAPI 凭证（AK/SK 或阿里云 OAuth），仍可显式传 AK/SK，`--dry-run` 预览。
+
+### 语音合成
+
+- [修复] **超时覆盖下载**：`bl speech synthesize` 非流式模式的超时现在同样约束音频下载，超时中止全部并发请求与下载并按超时退出，不再无限等待。
+
+### Skills
+
+- [新增] **用量与账单 Skill**：`bl skill init` 现在安装 `bailian-usage-and-billing`；共享协议新增能力触达（T1/T2/T3）与相关能力推荐规则。
+
 ## [2.24.0] - 2026-12-16
 
 ### 模型默认值
