@@ -2,13 +2,16 @@ import { formatCommand } from "bailian-cli-core";
 import { defineCommand, BailianError, ExitCode } from "bailian-cli-core";
 import { ansi } from "bailian-cli-runtime";
 import {
+  finishQuotaReads,
+  queryModelQuotas,
+  queryQuotaStatuses,
+  type QuotaReadFailure,
+} from "./quota-batches.ts";
+import {
   FREE_TIER_API,
-  FREE_TIER_ONLY_STATUS_API,
   OVERVIEW_API,
   USAGE_KEY_LABELS,
-  extractFreeTierOnlyStatuses,
   extractOverviewData,
-  extractQuotas,
   fetchAllModels,
   formatDate,
   pollTelemetryApi,
@@ -74,14 +77,10 @@ export default defineCommand({
     const models = modelInfos.map((info) => info.name);
     const typeMap = new Map(modelInfos.map((info) => [info.name, info.type]));
 
-    const [quotaResult, stopResult] = await Promise.all([
-      ctx.client.console(FREE_TIER_API, { queryFreeTierQuotaRequest: { models } }),
-      ctx.client.console(FREE_TIER_ONLY_STATUS_API, {
-        queryFreeTierOnlyStatusRequest: { models },
-      }),
-    ]);
-
-    const quotas = extractQuotas(quotaResult)
+    const failures: QuotaReadFailure[] = [];
+    const quotaRows = await queryModelQuotas(ctx.client, models, "legacy", failures);
+    if (!quotaRows.length && failures.length) throw failures[0]!.error;
+    const quotas = quotaRows
       .filter((quota) => quota.quotaStatus === "VALID" && quota.quotaInitTotal > 0)
       .sort((left, right) => {
         const pctLeft = left.quotaInitTotal ? left.quotaTotal / left.quotaInitTotal : 0;
@@ -89,7 +88,15 @@ export default defineCommand({
         return pctLeft - pctRight;
       });
 
-    const stopStatuses = extractFreeTierOnlyStatuses(stopResult);
+    // The summary JSON contains no switch state. Only the visible text rows need it.
+    const stopStatuses =
+      format === "text"
+        ? await queryQuotaStatuses(
+            ctx.client,
+            quotas.slice(0, TOP_N).map((quota) => quota.model),
+            failures,
+          )
+        : [];
     const stopMap = new Map(stopStatuses.map((status) => [status.model, status.freeTierOnly]));
 
     // --- Usage overview (requires workspace) ---
@@ -132,6 +139,7 @@ export default defineCommand({
       },
       format === "text" ? { text: renderText() } : undefined,
     );
+    finishQuotaReads(ctx.output, failures);
 
     function renderText(): string {
       const textChunks: string[] = [];
@@ -153,7 +161,7 @@ export default defineCommand({
             title: `Free Tier Quota · ${quotas.length} models · sorted by urgency`,
             moreHint:
               remaining > 0
-                ? `+ ${remaining} more · ${formatCommand(identity, "usage free")} to browse all`
+                ? `+ ${remaining} more · ${formatCommand(identity, "benefit free-tier --all")} to browse all`
                 : undefined,
           }) + "\n",
         );

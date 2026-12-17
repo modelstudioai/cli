@@ -12,11 +12,14 @@ import type { AnyCommand, LocalizedText } from "bailian-cli-core";
  * This lives in the product layer: the command library stays path-agnostic and
  * the runtime gains no deprecation concept.
  */
-export function deprecatedCommand(command: AnyCommand, replacementPath: string): AnyCommand {
-  const note: LocalizedText = {
-    "en-US": `Deprecated: use \`bl ${replacementPath}\` instead. This command will be removed in a future release.`,
-    "zh-CN": `已废弃：请改用 \`bl ${replacementPath}\`。该命令将在未来版本移除。`,
-  };
+export function deprecatedCommand(command: AnyCommand, replacementPath: LocalizedText): AnyCommand {
+  const note: LocalizedText =
+    typeof replacementPath !== "string"
+      ? replacementPath
+      : {
+          "en-US": `Deprecated: use \`bl ${replacementPath}\` instead. This command will be removed in a future release.`,
+          "zh-CN": `已废弃：请改用 \`bl ${replacementPath}\`。该命令将在未来版本移除。`,
+        };
   const prefix = (text: LocalizedText): LocalizedText =>
     typeof text === "string"
       ? `[Deprecated] ${text}`
@@ -29,6 +32,10 @@ export function deprecatedCommand(command: AnyCommand, replacementPath: string):
     description: prefix(command.description),
     notes: [note, ...(command.notes ?? [])],
     async run(ctx) {
+      if (typeof replacementPath !== "string") {
+        ctx.output.warning({ code: "DEPRECATED_COMMAND", message: note });
+        return command.run(ctx);
+      }
       ctx.output.info({
         "en-US": `Warning: this command is deprecated; use \`bl ${replacementPath}\` instead.`,
         "zh-CN": `警告：该命令已废弃，请改用 \`bl ${replacementPath}\`。`,

@@ -60,6 +60,7 @@ export {
 export { formatTable } from "./output/table.ts";
 export {
   renderBoxTable,
+  renderTableHeader,
   renderGauge,
   type BoxTableOptions,
   type BarColumn,

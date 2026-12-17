@@ -173,7 +173,7 @@ text为不含frontmatter的正文；JSON保留技能元数据。导出不会安�
 
 `library create --name travel --description '行程助手的旅客偏好'` 返回顶层 `memory_library_id`。用此 ID 执行 `rule create --library-id <id> --name booking --description '从订票对话抽取座位偏好'`，将返回的 `project_id` 与库 ID 一起交给 `memory add` 和 `memory list`。新库已有默认观察规则。
 
-库与规则都支持 `list/get/update`。`library get --statistics` 可查看四项计数；用 `entity list --library-id <id> --keyword <user>` 查到实体，再按返回的 ID 执行 `entity get`。删除规则前用 `--dry-run` 核对范围，确认后传 `--yes`。删除记忆库请前往百炼控制台。逐个命令的参数和示例见[生成参考](../../skills/bailian-memory/reference/memory.md)。
+库与规则都支持 `list/get/update`。`library get --statistics` 可查看四项计数；用 `entity list --library-id <id> --keyword <user>` 查到实体，再按返回的 ID 执行 `entity get`。删除规则前用 `--dry-run` 核对范围，确认后传 `--yes`。删除记忆库请前往百炼控制台。逐个命令的参数和示例见[生成参考](../../skills/bailian-memory/references/commands/memory.md)。
 
 ## 命令速查与分领域手册
 
@@ -194,7 +194,7 @@ text为不含frontmatter的正文；JSON保留技能元数据。导出不会安�
 | `bl memory profile get`    | 读取用户画像                 | [读取画像](profile.md#bl-memory-profile-get)    |
 | `bl memory skill export`   | 导出技能记忆                 | [Skill导出](skill.md#bl-memory-skill-export)    |
 
-这些路径属于 `bl memory`，不套用Knowledge文档中的kscli路径。详细API映射见[能力矩阵](cli-matrix.md)，由元数据生成的英文参数参考见[命令reference](../../skills/bailian-memory/reference/memory.md)。
+这些路径属于 `bl memory`，不套用Knowledge文档中的kscli路径。详细API映射见[能力矩阵](cli-matrix.md)，由元数据生成的英文参数参考见[命令reference](../../skills/bailian-memory/references/commands/memory.md)。
 
 ## 常见错误与排查
 
