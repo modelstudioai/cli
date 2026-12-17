@@ -115,6 +115,7 @@ bl doctor endpoint <endpoint-id> --output json
 #### Notes
 
 - Without --ask/--model/--request-id the command runs fully offline against the installed docs wiki and needs no credential.
+- An HTTP status mentioned in --message (e.g. 429) is routed automatically when no code or --http is given.
 
 #### Examples
 
@@ -128,6 +129,10 @@ bl doctor error InvalidApiKey --http 401
 
 ```bash
 bl doctor error --http 429
+```
+
+```bash
+bl doctor error --message "调用模型出现429怎么办"
 ```
 
 ```bash

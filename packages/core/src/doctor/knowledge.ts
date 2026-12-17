@@ -20,6 +20,16 @@ export function normalizeHeading(text: string): string {
   return text.replace(/\\_/g, "_").trim();
 }
 
+/**
+ * First 4xx/5xx status mentioned in free text ("调用模型出现429怎么办" → 429).
+ * Letters/digits on either side disqualify a match so model ids like
+ * `qwen3-405b-instruct` never masquerade as a status code.
+ */
+export function extractHttpStatus(text: string): number | undefined {
+  const match = /(?:^|[^0-9a-z])([45][0-9]{2})(?![0-9a-z])/i.exec(text);
+  return match ? Number(match[1]) : undefined;
+}
+
 /** Parse `## <http>` / `### <code/alias…>` heading structure (document order). */
 export function parseErrorRouteDoc(markdown: string): ErrorRouteEntry[] {
   const entries: ErrorRouteEntry[] = [];

@@ -151,6 +151,19 @@ describe("e2e: doctor error offline routing", () => {
     expect(report.degradations).toEqual([]);
   });
 
+  test("a message mentioning 429 routes offline without code or --http", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "error", "--message", "调用模型出现429怎么办", "--output", "json"],
+      { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
+    );
+    expect(exitCode, stderr).toBe(0);
+    const report = parseStdoutJson<ReportShape>(stdout);
+    expect(report.mode).toBe("offline");
+    expect(report.findings[0]).toMatchObject({ label: "error-route", status: "pass" });
+    expect(report.citations.length).toBeGreaterThan(0);
+  });
+
   test("an unknown code stays unknown with a user-exec install step", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,

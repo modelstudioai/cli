@@ -364,6 +364,38 @@ describe("runDiagnostic", () => {
     const docFinding = report.findings.find((finding) => finding.label === "documentation");
     expect(docFinding).toMatchObject({ status: "unknown", reasonCode: "unverified" });
   });
+
+  test("doctor error with only an HTTP status routes the whole bucket", async () => {
+    const report = await runDiagnostic(
+      makeRequest("doctor.error", {
+        evidence: { http: 429, message: "调用模型出现429怎么办", ask: true },
+      }),
+      makeDeps({ skillsDir: installSampleWiki() }),
+    );
+    expect(report.plan.steps[0]).toMatchObject({ kind: "knowledge", label: "error-route" });
+    const routeEvidence = report.evidence.find((item) => item.tool === "knowledge.error-route");
+    expect(routeEvidence).toBeDefined();
+    expect((routeEvidence!.raw as { mode: string }).mode).toBe("http");
+  });
+
+  test("a free-form question mentioning 429 also routes the error table", async () => {
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "调用模型出现429怎么办" }),
+      makeDeps({ skillsDir: installSampleWiki() }),
+    );
+    expect(report.plan.steps[0]).toMatchObject({
+      kind: "knowledge",
+      label: "error-route",
+      knowledgeHttp: 429,
+    });
+    expect(report.plan.steps[1]).toMatchObject({
+      kind: "knowledge",
+      knowledgeScope: "wiki-search",
+    });
+    const routeEvidence = report.evidence.find((item) => item.tool === "knowledge.error-route");
+    expect(routeEvidence).toBeDefined();
+    expect((routeEvidence!.raw as { mode: string }).mode).toBe("http");
+  });
 });
 
 describe("runOfflineErrorRoute", () => {

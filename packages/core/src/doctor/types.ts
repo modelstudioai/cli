@@ -121,6 +121,8 @@ export interface PlanStep {
   label?: string;
   invocation?: ToolInvocationSpec;
   knowledgeQuery?: string;
+  /** HTTP status for error-route steps derived from free text (question/message). */
+  knowledgeHttp?: number;
   /** Which knowledge source a knowledge step consults (default error-route). */
   knowledgeScope?: "error-route" | "wiki-search";
   branches?: BranchRule[];

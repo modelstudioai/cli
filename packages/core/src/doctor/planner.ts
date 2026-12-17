@@ -7,6 +7,7 @@
  * the label vocabulary; any failure falls back to the full deterministic menu.
  */
 import type { Degradation, LLMClient, Message } from "../advisor/engine/types.ts";
+import { extractHttpStatus } from "./knowledge.ts";
 import { isDoctorLabel, type DoctorLabel } from "./label-vocab.ts";
 import { isDoctorTool } from "./tool-manifest.ts";
 import type {
@@ -176,12 +177,15 @@ export function buildFallbackPlan(request: DoctorRequest, window: ResolvedWindow
     label: entry.label,
     invocation: entry.invocation,
   }));
-  if (request.command === "doctor.error" && request.evidence.code) {
+  if (
+    request.command === "doctor.error" &&
+    (request.evidence.code || request.evidence.http !== undefined)
+  ) {
     steps.unshift({
       id: "step-knowledge",
       kind: "knowledge",
       label: "error-route",
-      knowledgeQuery: request.evidence.code,
+      knowledgeQuery: request.evidence.code ?? "",
     });
   }
   return {
@@ -240,9 +244,10 @@ export interface PlanOutcome {
 
 /**
  * Knowledge steps are deterministic, never left to the LLM's discretion:
- * free-form questions always consult the docs wiki, and an error code always
- * routes against the error-code table. Prepended after planning so an LLM
- * plan cannot trim the knowledge source away.
+ * free-form questions always consult the docs wiki, and an error code or an
+ * HTTP status mentioned in the question/message always routes against the
+ * error-code table. Prepended after planning so an LLM plan cannot trim the
+ * knowledge source away.
  */
 function withKnowledgeSteps(plan: Plan, request: DoctorRequest): Plan {
   const steps = [...plan.steps];
@@ -254,17 +259,27 @@ function withKnowledgeSteps(plan: Plan, request: DoctorRequest): Plan {
       knowledgeQuery: request.question,
       knowledgeScope: "wiki-search",
     });
+    const http = extractHttpStatus(request.question);
+    if (http !== undefined) {
+      steps.unshift({
+        id: "step-error-route",
+        kind: "knowledge",
+        label: "error-route",
+        knowledgeQuery: "",
+        knowledgeHttp: http,
+      });
+    }
   }
   if (
     request.command === "doctor.error" &&
-    request.evidence.code &&
+    (request.evidence.code || request.evidence.http !== undefined) &&
     !steps.some((step) => step.kind === "knowledge" && step.knowledgeScope !== "wiki-search")
   ) {
     steps.unshift({
       id: "step-knowledge",
       kind: "knowledge",
       label: "error-route",
-      knowledgeQuery: request.evidence.code,
+      knowledgeQuery: request.evidence.code ?? "",
     });
   }
   return { ...plan, steps };

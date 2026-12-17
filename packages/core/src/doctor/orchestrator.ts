@@ -88,7 +88,7 @@ function runKnowledgeStep(
 ): KnowledgeOutcome {
   const load = loadWikiErrorDoc(skillsDir);
   const evidenceQueryRecord = evidenceQuery("knowledge error-route", {
-    code: query,
+    ...(query ? { code: query } : {}),
     ...(http !== undefined ? { http } : {}),
   });
   if (load.status !== "ok") {
@@ -114,7 +114,7 @@ function runKnowledgeStep(
     };
   }
   const entries = parseErrorRouteDoc(load.markdown);
-  const route = routeError(entries, { code: query, http }, load.markdown);
+  const route = routeError(entries, { code: query || undefined, http }, load.markdown);
   const citations: Citation[] = route.entries.slice(0, MAX_CITATIONS).map((entry, index) => ({
     id: `cite-${index + 1}`,
     sourcePointer: `wiki:${WIKI_ERROR_DOC_RELATIVE}#L${entry.line}`,
@@ -236,18 +236,26 @@ export async function runDiagnostic(
         });
         break;
       }
-      if (step.kind === "knowledge" && step.knowledgeQuery) {
+      if (
+        step.kind === "knowledge" &&
+        (step.knowledgeQuery || step.knowledgeScope !== "wiki-search")
+      ) {
         const wikiSearch = step.knowledgeScope === "wiki-search";
         const outcome = wikiSearch
-          ? runWikiSearchStep(step.knowledgeQuery, store, deps.skillsDir)
-          : runKnowledgeStep(step.knowledgeQuery, request.evidence.http, store, deps.skillsDir);
+          ? runWikiSearchStep(step.knowledgeQuery ?? "", store, deps.skillsDir)
+          : runKnowledgeStep(
+              step.knowledgeQuery ?? "",
+              step.knowledgeHttp ?? request.evidence.http,
+              store,
+              deps.skillsDir,
+            );
         citations.push(...outcome.citations);
         if (outcome.degradation) degradations.push(outcome.degradation);
         labels[outcome.evidence.id] = wikiSearch ? "documentation" : "error-route";
         trajectory.push({
           kind: "knowledge",
           step: index + 1,
-          query: step.knowledgeQuery,
+          query: step.knowledgeQuery ?? "",
           hits: outcome.hits,
           scope: wikiSearch ? "wiki-search" : "error-route",
         });
@@ -406,7 +414,7 @@ export function runOfflineErrorRoute(request: DoctorRequest, deps: OfflineErrorD
   const store = createEvidenceStore(deps.now);
   const code = request.evidence.code;
   const http = request.evidence.http;
-  const query = code ?? (http !== undefined ? String(http) : "");
+  const query = code ?? "";
   const outcome = runKnowledgeStep(query, http, store, deps.skillsDir);
   const evidence = outcome.evidence;
   const routeRaw = evidence.raw as { mode?: string; entries?: unknown[] } | null;

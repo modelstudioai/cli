@@ -6,6 +6,7 @@
 import {
   UsageError,
   defineCommand,
+  extractHttpStatus,
   runOfflineErrorRoute,
   type DoctorRequest,
 } from "bailian-cli-core";
@@ -74,6 +75,7 @@ export default defineCommand({
     "InvalidApiKey",
     "InvalidApiKey --http 401",
     "--http 429",
+    '--message "调用模型出现429怎么办"',
     "Throttling.RateQuota --ask",
     "--model qwen-plus --request-id <id>",
   ],
@@ -83,12 +85,18 @@ export default defineCommand({
         "Without --ask/--model/--request-id the command runs fully offline against the installed docs wiki and needs no credential.",
       "zh-CN": "不带 --ask/--model/--request-id 时完全离线，基于已安装的文档 wiki 路由，无需凭证。",
     },
+    {
+      "en-US":
+        "An HTTP status mentioned in --message (e.g. 429) is routed automatically when no code or --http is given.",
+      "zh-CN": "未提供错误码或 --http 时，--message 中提到的 HTTP 状态码（如 429）会被自动路由。",
+    },
   ],
   async run(ctx) {
     const flags = ctx.flags;
     const code = ctx.positionals?.code;
     const agent = Boolean(flags.ask || flags.model || flags.requestId);
-    if (!agent && !code && flags.http === undefined) {
+    const http = flags.http ?? extractHttpStatus(flags.message ?? "");
+    if (!agent && !code && http === undefined) {
       throw new UsageError(
         ctx.localize({
           "en-US": "Provide an error code argument or --http <status>.",
@@ -100,7 +108,7 @@ export default defineCommand({
       command: "doctor.error",
       evidence: {
         ...(code ? { code } : {}),
-        ...(flags.http !== undefined ? { http: flags.http } : {}),
+        ...(http !== undefined ? { http } : {}),
         ...(flags.message ? { message: flags.message } : {}),
         ...(flags.requestId ? { requestId: flags.requestId } : {}),
         ...(flags.ask ? { ask: true } : {}),

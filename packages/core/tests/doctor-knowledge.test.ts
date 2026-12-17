@@ -19,6 +19,7 @@ import {
   ERROR_HTTP_FALLBACK,
   WIKI_ERROR_DOC_RELATIVE,
   extractAuthoritativeSections,
+  extractHttpStatus,
   hasErrorRouteStructure,
   loadWikiErrorDoc,
   normalizeHeading,
@@ -172,6 +173,19 @@ describe("doctor knowledge: routing priority", () => {
     expect(familyExcerpt).toContain("### Throttling.AllocationQuota");
     expect(familyExcerpt).not.toContain("### LimitRequests");
     expect(extractAuthoritativeSections(sampleMarkdown, [])).toBe("");
+  });
+});
+
+describe("doctor knowledge: HTTP status extraction", () => {
+  test("a status embedded in a Chinese question is extracted", () => {
+    expect(extractHttpStatus("调用模型出现429怎么办")).toBe(429);
+    expect(extractHttpStatus("HTTP 503 Service Unavailable")).toBe(503);
+  });
+
+  test("model ids and plain text never masquerade as a status", () => {
+    expect(extractHttpStatus("qwen3-405b-instruct 报错")).toBeUndefined();
+    expect(extractHttpStatus("没有状态码的问题")).toBeUndefined();
+    expect(extractHttpStatus("")).toBeUndefined();
   });
 });
 

@@ -486,8 +486,8 @@ export interface SynthesisOutcome {
 }
 
 const EVIDENCE_RAW_LIMIT = 4000;
-/** Wiki hits carry several verbatim sections; they need a larger budget. */
-const WIKI_EVIDENCE_RAW_LIMIT = 12000;
+/** Knowledge evidence carries verbatim doc sections; it needs a larger budget. */
+const KNOWLEDGE_EVIDENCE_RAW_LIMIT = 12000;
 
 function evidenceForPrompt(
   evidence: readonly Evidence[],
@@ -496,7 +496,9 @@ function evidenceForPrompt(
   return evidence.map((item) => {
     const serialized = JSON.stringify(item.raw ?? null);
     const limit =
-      item.tool === "knowledge.wiki-search" ? WIKI_EVIDENCE_RAW_LIMIT : EVIDENCE_RAW_LIMIT;
+      item.tool === "knowledge.wiki-search" || item.tool === "knowledge.error-route"
+        ? KNOWLEDGE_EVIDENCE_RAW_LIMIT
+        : EVIDENCE_RAW_LIMIT;
     return {
       id: item.id,
       label: labels[item.id],
@@ -532,6 +534,7 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
         "(8) nextSteps actions are bilingual objects; command MUST be one of allowedCommands (arguments may follow), otherwise omit command and keep the guidance in action; mark user-executed writes risk write-user-exec; " +
         "(9) if the question asks how to do something, still judge the evidence and put the how-to guidance into nextSteps; " +
         "(10) knowledge.wiki-search evidence carries verbatim documentation sections and model catalog records in raw.hits (each hit has a citationId); answer capability/how-to questions grounded in those docs, cite the matching citationIds in citationRefs, and if the docs do not cover the question use status unknown and say so — never guess; when the docs list supported models (e.g. prime variants in the catalog) and the asked model is absent from that list, state explicitly that current docs do not list it as supported; for documentation findings with matched hits never use reasonCode no_data (that refers to the telemetry window) — use unverified. " +
+        "(11) knowledge.error-route evidence carries authoritativeExcerpt: verbatim error-code entries with documented causes and solutions; when the user asks how to handle an error, build an ordered troubleshooting chain in nextSteps grounded in those entries plus the live evidence (identify the exact error code from error distribution or request samples, check its documented cause, then apply the documented solution such as quota check/adjustment or backoff retry), cite the matching citationIds in citationRefs, and keep server messages verbatim. " +
         'Reply as JSON: {"findings": [{"label": "quota-pressure", "status": "warn", "reasonCode": null, ' +
         '"conclusion": {"en-US": "...", "zh-CN": "..."}, "evidenceRefs": ["ev-1"], "citationRefs": [], ' +
         '"nextSteps": [{"action": {"en-US": "...", "zh-CN": "..."}, "command": "quota list", "risk": "read"}]}]}.',
