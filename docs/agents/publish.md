@@ -13,14 +13,17 @@
 
 发版**必须**通过 CI 完成，不要本地手动 `pnpm publish`。
 
-入口：GitHub Actions → **Publish** workflow（`.github/workflows/publish.yml`）→ Run workflow。发新版时只选择 `mode` 和 channel 模式下的 `channel`，务必留空 `repair`。统一发布 bailian-cli、knowledge-studio-cli 及两个 dsh 插件。
+在 GitHub Actions → **Publish** → Run workflow 的「发布方式」中选择版本。正常发布时「故障补发」（`repair`）留空。
 
-从 main 发布正式版时选择 `stable`，将 channel 留空。审批 Bot 的 Release PR 会触发正式交付。发布 beta 时选择来源分支、`channel` 和 npm 标签，例如 `mcp`（`beta` 为保留标签）。旧分支应先同步包含新版 Publish 的 main，避免运行历史工作流。
+- **beta 版**（默认）选来源分支，在 `channel` 填 npm 标签，如 `mcp`、`plugin`。`beta` 是保留标签，不能直接填写。旧分支先同步新版 Publish。
+- **正式版**选 `main`，留空 `channel`。审批 Bot 的 Release PR 后，CI 通过才会正式交付。
+
+通过 GitHub CLI 或 API 触发新版工作流时，`mode` 也要传 `beta 版` 或 `正式版`。发布脚本内部仍使用 `channel` 和 `stable`。
 
 ```mermaid
 flowchart TD
-    P[Actions · Publish] --> M{Publish mode}
-    M -->|stable · main| A[Agent 生成七包版本与双语日志]
+    P[Actions · Publish] --> M{发布方式}
+    M -->|正式版 · main| A[Agent 生成七包版本与双语日志]
     A --> B[Bot 发起或复用 Release PR]
     B --> C{同一提交获授权审批且 CI 通过}
     C -->|是| D{main 仍是候选基线}
@@ -33,7 +36,7 @@ flowchart TD
     H --> I[按依赖顺序逐包直接发布到 latest]
     I -->|七包全部成功| J[记录本次发布结果]
     J --> K[更新并核实两个稳定 CDN 指针]
-    M -->|channel · 指定分支和标签| L[临时 beta 版本与二进制]
+    M -->|beta 版 · 指定分支和标签| L[临时 beta 版本与二进制]
     L --> N[GitHub 预发布草稿与 OSS 镜像]
     N --> O[公开预发布并发布七包到指定 npm 标签]
     O --> Q[更新 sync-release.json]
@@ -71,10 +74,10 @@ Stable 使用已审批产物执行 `npm publish --tag latest`。先发 core、ru
 
 两种模式：
 
-| 模式    | 用途                                                                                    | 触发方式                                     |
-| ------- | --------------------------------------------------------------------------------------- | -------------------------------------------- |
-| channel | npm dist-tag +（仅 bailian-cli）二进制 + CDN **一律**覆盖 `sync-release.json`           | mode=channel，channel 填 **npm dist-tag** 名 |
-| stable  | npm latest + GitHub Release `v<ver>` + CDN **`manifest.json`**（及 `latest.json` 别名） | mode=stable，审核 Agent Release PR           |
+| 模式    | 用途                                                                                    | 触发方式                              |
+| ------- | --------------------------------------------------------------------------------------- | ------------------------------------- |
+| beta 版 | npm dist-tag +（仅 bailian-cli）二进制 + CDN **一律**覆盖 `sync-release.json`           | 在 `channel` 填写 npm 标签            |
+| 正式版  | npm latest + GitHub Release `v<ver>` + CDN **`manifest.json`**（及 `latest.json` 别名） | 在 `main` 发起，审核 Agent Release PR |
 
 正式发布固定覆盖全部七包和二进制。
 
@@ -82,16 +85,16 @@ Stable 使用已审批产物执行 `npm publish --tag latest`。先发 core、ru
 
 | 发布模式 | CDN 指针                           | 本机安装 / 更新                                                   |
 | -------- | ---------------------------------- | ----------------------------------------------------------------- |
-| channel  | 始终覆盖 `sync-release.json`       | `BAILIAN_CHANNEL=sync-release` / `install --channel sync-release` |
-| stable   | `manifest.json`（+ `latest.json`） | 默认安装 / `bl update`（无 channel）                              |
+| beta 版  | 始终覆盖 `sync-release.json`       | `BAILIAN_CHANNEL=sync-release` / `install --channel sync-release` |
+| 正式版   | `manifest.json`（+ `latest.json`） | 默认安装 / `bl update`（无 channel）                              |
 
-workflow 的 `channel` 输入**只决定 npm dist-tag**（如 `mcp` / `plugin` / `sync-release`），**不再**生成 `release-test.json` 这类旁路文件。
+所有 beta 版共用一个 CDN 下载入口（`sync-release.json`）。例如，先发布 `mcp`，再发布 `plugin`，通过该入口下载的是后一次发布的版本。两个 npm 标签各自指向对应版本，正式版下载不受影响。
 
 GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases 禁止修改已发布 Release）；滚动指针的唯一表面是 CDN `sync-release.json`。GitHub 上现存的 `channel-sync-release` Release 冻结在最后状态，不再更新。
 
-### channel 发布
+### beta 版发布
 
-1. 在 GitHub 触发 Publish workflow，mode 选 `channel`，channel 填 npm dist-tag 名：
+1. 在 **Publish** 选择「beta 版」，在 `channel` 填写 npm 标签。
    - **`bailian-cli`**：npm 发到该 tag；二进制同时刷新 CDN `sync-release.json`（与 tag 名无关）。本机验证：`BAILIAN_CHANNEL=sync-release`。
    - **`knowledge-studio-cli` 和两个 dsh 插件**：随上述流程发布 npm，七包使用同一个临时 beta 版本。
 2. CI 自动：生成 `0.0.0-beta-<sha7>-<YYYYMMDDHHMM>`（UTC 到分钟；同 commit 同分钟重跑复用同号 Release 的已发布字节）→ 临时 bump → 自检 →（bailian-cli）**Bun 编二进制 + GH prerelease 草稿 + OSS 镜像** → 草稿公开 → **npm 发到 dist-tag** → 覆盖 CDN `sync-release.json` → 还原 package.json
@@ -103,18 +106,18 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 
 例如线上为 2.22.0，main 上一次 test 已合入 2.23.0 且回执完成，下一次仍可更新 2.23.0 的未发布中英文条目。没有实质差异时，Publish 在运行摘要中说明原因并结束。正式交付需要有实质变更的新 live 候选和该 head 的独立审批。
 
-### stable 发布
+### 正式版发布
 
-1. 在 Actions → **Publish** 选择 main 和 `stable`。Agent 在隔离作业生成版本和中英文日志，独立 GitHub App 校验并创建 Release PR。已有相同基线的有效候选会复用。没有新差异时不会创建空 PR。
+1. 在 Actions → **Publish** 选择 main 和「正式版」。Agent 在隔离作业生成版本和中英文日志，独立 GitHub App 校验并创建 Release PR。已有相同基线的有效候选会复用。没有新差异时不会创建空 PR。
 2. 核对 PR 的版本和变更范围后点击 Approve。授权审核与 CI 必须落在同一个最新 head。基线过期会关闭旧 PR 并重新生成，新 PR 需重新审批。
-3. Gate 自动合并并将实际合并 SHA 交给另一次 **Publish** 运行（`Agent release live PR #…`）。核对交付运行中的 **Confirm automatic delivery** 成功后再确认完成。仅 Release PR 合并或 GitHub Release 公开都不足以证明全量成功。
+3. Gate 自动合并并将实际合并 SHA 交给另一次 **Publish** 运行（「发布正式版 · PR #…」）。核对交付运行中的 **Confirm automatic delivery** 成功后再确认完成。仅 Release PR 合并或 GitHub Release 公开都不足以证明全量成功。
 
-CI 收到审批时只运行无权限的通知任务，不重跑测试。Publish 收到 CI 完成通知后重新核对同一提交的测试和审批。`publish-stable.mjs` 仅支持本地 `--dry-run`。
+「检查发布条件」由发布候选分支的 CI 结束或评审提交触发。评审通过时 CI 只运行无权限的通知任务，不重跑测试。无论测试和审批哪项先完成，都要核对同一提交的两项结果。「定时检查发布进度」每半小时兜底检查一次。`publish-stable.mjs` 仅支持本地 `--dry-run`。
 
 ## 重跑与不可变发布（immutable releases）
 
-- Stable 失败后保留原始运行和产物。在 **Publish** 选当前 main、`stable`，留空 `channel`，仅这时填写 `repair`，按[恢复手册](../../tools/release/migration/OPERATIONS.md)补缺，不要重新运行构建、切换到 Channel 或覆盖已发布资产。
-- Channel 沿用原流程。同版本已公开且资产齐全时按 SHA256SUMS 和 GitHub 摘要校验并复用。已公开但资产缺失时停止，草稿才能重建。新运行的 UTC 时间可能产生不同的 beta 版本。
+- 正式版失败后保留原始运行和产物。在 **Publish** 选当前 main 和「正式版」，留空 `channel`，仅这时填写 `repair`，按[恢复手册](../../tools/release/migration/OPERATIONS.md)补缺，不要重新运行构建、切换到 beta 版 或覆盖已发布资产。
+- beta 版沿用原流程。同版本已公开且资产齐全时按 SHA256SUMS 和 GitHub 摘要校验并复用。已公开但资产缺失时停止，草稿才能重建。新运行的 UTC 时间可能产生不同的 beta 版本。
 - `latest` 或 CDN 状态不确定时先核对所有目标，不凭返回码重试写入。
 
 ## 自检（`tools/release/check.mjs`）

@@ -1,30 +1,38 @@
 name: Publish
 run-name: >-
-  ${{ github.event.action == 'agent-release-live' && format('Agent release live PR #{0} at {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) ||
-      inputs.repair != '' && format('Repair stable · {0}', inputs.repair) ||
-      github.event.action == 'agent-release-test-receipt' && format('Agent release test PR #{0} at {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) || github.event_name == 'schedule' && 'Agent release gate (scheduled)' || github.event_name == 'workflow_run' && 'Agent release gate (signal)' || github.event.action == 'agent-release-test-restart' && format('重建稳定版发布 PR（替代 #{0}）', github.event.client_payload.supersedes) || inputs.mode == 'stable' && 'Publish stable (Agent)' || format('Publish channel · {0}', github.ref_name) }}
+  ${{ github.event.action == 'agent-release-live' && format('发布正式版 · PR #{0} · {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) ||
+      inputs.repair != '' && format('补发正式版 · {0}', inputs.repair) ||
+      github.event.action == 'agent-release-test-receipt' && format('记录试跑结果 · PR #{0} · {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) ||
+      github.event_name == 'schedule' && '定时检查发布进度' ||
+      github.event_name == 'workflow_run' && (github.event.workflow_run.event == 'pull_request_review' && '检查发布条件（收到评审）' || '检查发布条件（CI 已结束）') ||
+      github.event.action == 'agent-release-test-restart' && format('重建稳定版发布 PR（替代 #{0}）', github.event.client_payload.supersedes) ||
+      inputs.mode == '正式版' && '准备正式版发布 PR' ||
+      format('发布 beta 版 · {0}', github.ref_name) }}
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Publish mode"
+        description: "发布方式"
         required: true
         type: choice
+        default: "beta 版"
         options:
-          - channel
-          - stable
+          - "beta 版"
+          - "正式版"
       channel:
-        description: "Required when mode=channel. npm dist-tag only (lowercase, digits, dashes), e.g. mcp / plugin / sync-release. bailian-cli binary CDN always overwrites sync-release.json; knowledge-studio-cli and dsh plugins are npm-only."
+        description: "npm 标签（beta 版必填，如 mcp、plugin）"
         required: false
         type: string
       repair:
-        description: "Leave blank for a new release. Recovery only (main + stable): PR:operation[:item], e.g. 421:finish-npm. See tools/release/migration/OPERATIONS.md."
+        description: "故障补发（正常发布留空）"
         required: false
         type: string
   repository_dispatch:
     types: [agent-release-test-restart, agent-release-test-receipt, agent-release-live]
   workflow_run:
     workflows: [CI]
+    # Filter before GitHub creates a run. The signal job still authenticates the candidate.
+    branches: ["release/agent-test/**"]
     types: [completed]
   schedule:
     - cron: "17,47 * * * *"
@@ -33,19 +41,19 @@ permissions: {}
 concurrency:
   # Only Channel, a Gate delivery and an explicit repair share the writer lock.
   group: >-
-    ${{ ((github.event_name == 'workflow_dispatch' && inputs.mode == 'channel' && inputs.repair == '' &&
+    ${{ ((github.event_name == 'workflow_dispatch' && inputs.mode == 'beta 版' && inputs.repair == '' &&
           github.ref_type == 'branch' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')) ||
          (github.ref == 'refs/heads/main' && github.repository == 'modelstudioai/cli' &&
           vars.AGENT_RELEASE_LIVE_ENABLED == 'true' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
           (vars.RELEASE_ENTRY == 'prepared' || (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true')) &&
           ((github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live' && github.event.sender.login == 'github-actions[bot]') ||
-           (github.event_name == 'workflow_dispatch' && inputs.mode == 'stable' && inputs.repair != '' && inputs.channel == '')))) &&
+           (github.event_name == 'workflow_dispatch' && inputs.mode == '正式版' && inputs.repair != '' && inputs.channel == '')))) &&
         'release-prepared-writers' ||
-        ((github.event_name == 'workflow_dispatch' && inputs.mode == 'stable' && inputs.repair == '') || github.event.action == 'agent-release-test-restart') &&
+        ((github.event_name == 'workflow_dispatch' && inputs.mode == '正式版' && inputs.repair == '') || github.event.action == 'agent-release-test-restart') &&
         'agent-release-test-main' || format('agent-release-event-{0}', github.run_id) }}
   cancel-in-progress: false
 env:
-  AGENT_START_MODE: ${{ inputs.mode == 'stable' && inputs.repair == '' && 'live' || '' }}
+  AGENT_START_MODE: ${{ inputs.mode == '正式版' && inputs.repair == '' && 'live' || '' }}
   RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
   RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
   AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
@@ -56,10 +64,11 @@ env:
   RELEASE_SUPERSEDES: ${{ github.event.action == 'agent-release-test-restart' && github.event.client_payload.supersedes || '' }}
 jobs:
   validate-entry:
-    if: (github.event_name == 'workflow_dispatch' && inputs.mode != 'channel' && inputs.repair == '') || github.event.action == 'agent-release-test-restart'
+    name: 检查正式版发布条件
+    if: (github.event_name == 'workflow_dispatch' && inputs.mode != 'beta 版' && inputs.repair == '') || github.event.action == 'agent-release-test-restart'
     runs-on: ubuntu-latest
     steps:
-      - name: Require enabled stable publication from main
+      - name: 确认正式版发布已启用且来源为 main
         env:
           MODE: ${{ inputs.mode }}
           CHANNEL: ${{ inputs.channel }}
@@ -71,7 +80,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
             [[ "$SENDER" == 'github-actions[bot]' && "$RELEASE_SUPERSEDES" =~ ^[1-9][0-9]*$ ]] || exit 1
           else
-            [[ "$MODE" == stable && -z "$CHANNEL" && "$AGENT_RELEASE_LIVE_ENABLED" == true && "$RELEASE_ENTRY" == prepared && "$FC" =~ [^[:space:]] ]] || exit 1
+            [[ "$MODE" == "正式版" && -z "$CHANNEL" && "$AGENT_RELEASE_LIVE_ENABLED" == true && "$RELEASE_ENTRY" == prepared && "$FC" =~ [^[:space:]] ]] || exit 1
           fi
   plan:
     name: 锁定稳定版源码
@@ -80,7 +89,7 @@ jobs:
       github.repository == 'modelstudioai/cli' &&
       github.ref == 'refs/heads/main' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
       (github.event.action == 'agent-release-test-restart' ||
-       (github.event_name == 'workflow_dispatch' && inputs.mode == 'stable' && inputs.repair == ''))
+       (github.event_name == 'workflow_dispatch' && inputs.mode == '正式版' && inputs.repair == ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -146,7 +155,7 @@ jobs:
           set -euo pipefail
           node tools/release/validate-prepared-release.mjs
           if ! grep -q '^version=' "$GITHUB_OUTPUT"; then
-            echo "No candidate changes; no PR or approval created." >> "$GITHUB_STEP_SUMMARY"
+            echo "没有新的发布变更，无需创建 PR 或请求审批。" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           body="$RUNNER_TEMP/release-candidate/body.md"
@@ -241,6 +250,7 @@ jobs:
         run: node tools/release/release-automation.mjs request-review
 
   signal:
+    name: 核对发布 PR 和最新提交
     if: github.event_name == 'workflow_run' && github.repository == 'modelstudioai/cli' && vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.event.workflow_run.path == '.github/workflows/ci.yml' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'release/agent-test/') && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
@@ -260,6 +270,7 @@ jobs:
           RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
         run: node tools/release/release-automation.mjs signal
   gate:
+    name: 检查审批、CI 和主分支进度
     environment: release-automation
     needs: [signal, plan]
     if: >-
@@ -289,7 +300,7 @@ jobs:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-checks: write
-      - name: Retire stale candidate and request replacement
+      - name: 关闭过期候选并请求重建
         if: needs.plan.outputs.refresh != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -297,7 +308,7 @@ jobs:
           REFRESH_PR: ${{ needs.plan.outputs.refresh }}
           REFRESH_MODE: ${{ needs.plan.outputs.mode }}
         run: node tools/release/release-automation.mjs refresh
-      - name: Reconcile pending release
+      - name: 核对并继续待处理的发布
         if: needs.plan.outputs.refresh == ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -312,6 +323,7 @@ jobs:
         run: node tools/release/release-automation.mjs gate
 
   receipt:
+    name: 记录试跑结果
     if: github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-test-receipt' && github.repository == 'modelstudioai/cli' && github.ref == 'refs/heads/main' && github.event.sender.login == 'github-actions[bot]' && vars.RELEASE_AUTOMATION_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -323,7 +335,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Verify gate and merged source
+      - name: 核对审批结果和合并提交
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
@@ -345,30 +357,31 @@ jobs:
         run: |
           set -eu
           test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
-          echo "Agent release test · $RELEASE_VERSION · $APPROVED_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "正式版试跑 · $RELEASE_VERSION · $APPROVED_SHA" >> "$GITHUB_STEP_SUMMARY"
           sha256sum CHANGELOG.md CHANGELOG.zh.md >> "$GITHUB_STEP_SUMMARY"
 
   channel-unavailable:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'channel' && inputs.repair == '' && (github.ref_type != 'branch' || (vars.RELEASE_ENTRY != '' && vars.RELEASE_ENTRY != 'manual'))
+    name: 检查 beta 版发布条件
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'beta 版' && inputs.repair == '' && (github.ref_type != 'branch' || (vars.RELEASE_ENTRY != '' && vars.RELEASE_ENTRY != 'manual'))
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "::error::Channel requires a branch and the manual release window."
+          echo "::error::beta 版需要选择分支并开启手动发布通道。"
           exit 1
   publish-channel:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'channel' && inputs.repair == '' && github.ref_type == 'branch' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'beta 版' && inputs.repair == '' && github.ref_type == 'branch' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')
     env:
       RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
-    name: publish channel (bailian-cli + kscli + dsh plugins) to npm + binary
+    name: 发布 beta 版 npm 包和 CLI 二进制文件
     runs-on: ubuntu-latest
     permissions:
       contents: write # create prerelease GitHub Release with binary assets
       id-token: write # OIDC for npm Trusted Publishing + provenance
     steps:
-      - name: Require channel input
+      - name: 检查 beta 版标签
         if: ${{ inputs.channel == '' }}
         run: |
-          echo "::error::mode=channel requires the workflow input \"channel\" (npm dist-tag, e.g. mcp / plugin / sync-release). Leave mode=stable if you do not need a dist-tag."
+          echo "::error::发布 beta 版请填写 npm 标签，如 mcp。发布正式版请改选「正式版」并留空标签。"
           exit 1
 
       - uses: actions/checkout@v6
@@ -381,7 +394,7 @@ jobs:
           cache: pnpm
           registry-url: "https://registry.npmjs.org/"
 
-      - name: Install gitleaks
+      - name: 安装 gitleaks
         run: |
           set -euo pipefail
           GITLEAKS_VERSION=8.21.2
@@ -390,12 +403,12 @@ jobs:
             | sudo tar -xz -C /usr/local/bin gitleaks
           gitleaks version
 
-      - name: Ensure zip and tar (per-platform binary archives)
+      - name: 准备各平台二进制归档工具 zip 和 tar
         run: sudo apt-get update && sudo apt-get install -y zip
 
       # bun build --compile leaves an invalid darwin linker signature. rcodesign
       # re-signs those Mach-O files on the Linux runner (binary-codesign.mjs).
-      - name: Install rcodesign (ad-hoc sign darwin binaries)
+      - name: 安装 rcodesign 为 macOS 文件签名
         run: |
           set -euo pipefail
           RCODESIGN_VERSION=0.29.0
@@ -416,7 +429,7 @@ jobs:
         with:
           bun-version: "1.3.14"
 
-      - name: publish-channel
+      - name: 发布 beta 版
         env:
           RELEASE_ENFORCE_OWNERSHIP: "true"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -432,6 +445,7 @@ jobs:
 
   # A new stable delivery always starts in its own run at the actual Gate merge SHA.
   admission:
+    name: 核对发布或补发请求
     if: >-
       (github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live') ||
       (github.event_name == 'workflow_dispatch' && inputs.repair != '')
@@ -443,7 +457,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: read, pull-requests: read, issues: read, checks: read, actions: read }
     steps:
-      - name: Require live main and distinguish recovery from a new release
+      - name: 检查正式版发布条件并区分补发请求
         id: request
         env:
           MODE: ${{ inputs.mode }}
@@ -467,7 +481,7 @@ jobs:
             pr=$RECEIPT_PR
             destination=all
           else
-            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$MODE" == stable && -z "$CHANNEL" ]] || exit 1
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$MODE" == "正式版" && -z "$CHANNEL" ]] || exit 1
             [[ "$REPAIR" =~ ^([1-9][0-9]*):([a-z-]+)(:([a-zA-Z0-9._-]+))?$ ]] || exit 1
             pr=${BASH_REMATCH[1]}
             destination=${BASH_REMATCH[2]}
@@ -485,12 +499,13 @@ jobs:
           printf 'pr=%s\ndestination=%s\nitem=%s\nevidence=%s\n' "$pr" "$destination" "$item" "$evidence" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { persist-credentials: false }
-      - name: Authenticate original Start and approved merge or active recovery
+      - name: 核实原始请求、已审批的合并提交或待补发记录
         env:
           GH_TOKEN: ${{ github.token }}
           RECEIPT_PR: ${{ steps.request.outputs.pr }}
         run: node tools/release/migration/agent-authorization.mjs
   prepare:
+    name: 构建并保存正式版产物
     needs: admission
     outputs:
       artifact_id: ${{ steps.bundle.outputs.artifact-id }}
@@ -509,7 +524,7 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Install gitleaks
+      - name: 安装 gitleaks
         run: |
           set -euo pipefail
           GITLEAKS_VERSION=8.21.2
@@ -518,12 +533,12 @@ jobs:
             | sudo tar -xz -C /usr/local/bin gitleaks
           gitleaks version
 
-      - name: Ensure zip and tar (per-platform binary archives)
+      - name: 准备各平台二进制归档工具 zip 和 tar
         run: sudo apt-get update && sudo apt-get install -y zip
 
       # bun build --compile leaves an invalid darwin linker signature. rcodesign
       # re-signs those Mach-O files on the Linux runner (binary-codesign.mjs).
-      - name: Install rcodesign (ad-hoc sign darwin binaries)
+      - name: 安装 rcodesign 为 macOS 文件签名
         run: |
           set -euo pipefail
           RCODESIGN_VERSION=0.29.0
@@ -544,7 +559,7 @@ jobs:
         with:
           bun-version: "1.3.14"
 
-      - name: Prepare immutable release
+      - name: 构建固定版本的发布产物
         run: node tools/release/migration/prepared.mjs stable - "$GITHUB_SHA" "$RUNNER_TEMP/bundle"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: bundle
@@ -556,7 +571,7 @@ jobs:
           compression-level: 0
       - id: manifest
         run: echo "digest=sha256:$(sha256sum "$RUNNER_TEMP/bundle/manifest.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Record approval inputs
+      - name: 记录发布产物和来源
         env:
           ARTIFACT_ID: ${{ steps.bundle.outputs.artifact-id }}
           ARTIFACT_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
@@ -566,6 +581,7 @@ jobs:
 
   # A skipped build is valid only for recovery. A failed build never admits a writer.
   route:
+    name: 确认本次交付范围
     outputs:
       pr: ${{ needs.admission.outputs.pr }}
       destination: ${{ needs.admission.outputs.destination }}
@@ -584,6 +600,7 @@ jobs:
             test "$BUILD" = skipped
           fi
   claim:
+    name: 锁定本次发布及原始产物
     needs: [prepare, route]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' && (needs.route.outputs.destination != 'reconcile-oss')
@@ -614,6 +631,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   github:
+    name: 上传 GitHub 发布文件
     needs: [prepare, route, claim]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && ((github.event_name == 'repository_dispatch' || needs.route.outputs.destination == 'resume-before-oss') || needs.route.outputs.destination == 'github'))
@@ -629,6 +647,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
   github-pointer:
+    name: 记录 GitHub 文件上传结果
     needs: [prepare, route, github]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' && (needs.github.result == 'success' && (github.event_name == 'repository_dispatch' || needs.route.outputs.destination == 'resume-before-oss'))
@@ -647,6 +666,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   oss-reserve:
+    name: 登记 OSS 上传任务
     needs: [prepare, route, github-pointer]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' && (needs.github-pointer.result == 'success')
@@ -665,6 +685,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   oss-once:
+    name: 上传 OSS 文件
     needs: [prepare, route, oss-reserve]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' && (needs.oss-reserve.result == 'success')
@@ -690,6 +711,7 @@ jobs:
           FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
           FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
   oss-confirm:
+    name: 记录 OSS 上传结果
     needs: [prepare, route, oss-once]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' && (needs.oss-once.result == 'success')
@@ -708,6 +730,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   github-public:
+    name: 公开 GitHub Release
     needs: [prepare, route, claim, oss-confirm]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (needs.route.outputs.destination == 'finish-npm' || needs.oss-confirm.result == 'success'))
@@ -723,6 +746,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
   npm-plan:
+    name: 确认待发布的 npm 包
     needs: [prepare, route, claim, github-public]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (needs.route.outputs.destination == 'npm' || needs.route.outputs.destination == 'promote' || needs.github-public.result == 'success'))
@@ -741,6 +765,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   npm-write:
+    name: 按依赖顺序发布 npm 包
     outputs:
       execution: ${{ github.run_id }}/${{ github.run_attempt }}
     needs: [prepare, route, npm-plan]
@@ -768,6 +793,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
   npm-confirm:
+    name: 记录 npm 发布结果
     needs: [prepare, route, npm-write]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' && needs.npm-write.result == 'success' && needs.route.outputs.destination != 'npm'
@@ -787,6 +813,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   cdn:
+    name: 更新 CDN 默认下载版本
     needs: [prepare, route, npm-confirm]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' && (needs.npm-confirm.result == 'success')
@@ -812,6 +839,7 @@ jobs:
           FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
           FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
   complete:
+    name: 确认正式版发布完成
     needs: [prepare, route, claim, cdn]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (needs.route.outputs.destination == 'confirm-cdn' || needs.cdn.result == 'success'))
@@ -829,11 +857,12 @@ jobs:
         id: confirm
         run: |
           node tools/release/migration/control.mjs complete all
-          echo "GitHub release and CDN pointers verified. Seven npm packages processed successfully." >> "$GITHUB_STEP_SUMMARY"
+          echo "GitHub Release 和 CDN 默认版本已核实，七个 npm 包已全部处理成功。" >> "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
   reconcile:
+    name: 核实人工补齐的 OSS 文件
     needs: [prepare, route]
     if: >-
       always() && !cancelled() && needs.route.result == 'success' && (github.event_name == 'workflow_dispatch' && needs.route.outputs.destination == 'reconcile-oss')

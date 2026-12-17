@@ -275,8 +275,7 @@ function fixture() {
               head_sha: payload.merge_sha,
               event: "repository_dispatch",
               actor: { login: "github-actions[bot]" },
-              display_title:
-                "Agent release live PR #" + payload.release_pr + " at " + payload.merge_sha,
+              display_title: "发布正式版 · PR #" + payload.release_pr + " · " + payload.merge_sha,
               head_branch: "main",
             });
             return null;
@@ -297,8 +296,7 @@ function fixture() {
             workflow: "publish.yml",
             event: "repository_dispatch",
             actor: { login: "github-actions[bot]" },
-            display_title:
-              "Agent release test PR #" + payload.release_pr + " at " + payload.merge_sha,
+            display_title: "记录试跑结果 · PR #" + payload.release_pr + " · " + payload.merge_sha,
             head_branch: "main",
           });
           state.receipt = { simulated: true, mode: "stable", ...payload };
@@ -816,6 +814,7 @@ test("the previous successful manual-dispatch receipt remains recognized after c
     ...dispatchedRuns[0],
     id: 123,
     workflow: "449307194",
+    display_title: "Agent release test PR #8 at " + squashHead,
     event: "workflow_dispatch",
     conclusion: "success",
   });
@@ -1073,6 +1072,9 @@ test("live handoff requires opt-in, delivers only the approved squash SHA, and d
   await expect(recoverStablePublish(api, live)).rejects.toThrow("Unexpected delivery source");
   expect(calls).toHaveLength(1);
   dispatchedRuns[0].head_sha = squashHead;
+  // Earlier English records must still prevent a second dispatch, including after consolidation.
+  dispatchedRuns[0].display_title = "Agent release live PR #8 at " + squashHead;
+  expect(await recoverStablePublish(api, live)).toBe("publish-already-dispatched");
   // A run made before consolidation is still the sole owner, even when its workflow is gone.
   Object.assign(dispatchedRuns[0], {
     workflow_id: 449307196,
@@ -1110,7 +1112,7 @@ test("automatic authorization binds the original live Start, independent reviewe
     event: "workflow_dispatch",
     head_branch: "main",
     conclusion: "success",
-    display_title: "Publish stable (Agent)",
+    display_title: "准备正式版发布 PR",
   };
   const run = {
     id: 7,
@@ -1175,11 +1177,15 @@ test("automatic authorization binds the original live Start, independent reviewe
     "Agent release test (stable)",
     "Agent release live (stable)",
     "Publish channel · main",
+    "发布 beta 版 · main",
+    "补发正式版 · 8:finish-npm",
+    "准备正式版发布 PR (test)",
   ]) {
     start.display_title = title;
     await expect(check()).rejects.toThrow("Not a stable Publish request");
   }
   start.display_title = "Publish stable (Agent)";
+  expect(await check()).toMatchObject({ source: squashHead });
   state.mergeTree = editedHead;
   await expect(check()).rejects.toThrow("tree");
   state.mergeTree = initialHead;
@@ -1189,7 +1195,7 @@ test("automatic authorization binds the original live Start, independent reviewe
     run_number: 12,
     status: "completed",
     conclusion: "failure",
-    display_title: "Agent release live PR #8 at " + squashHead,
+    display_title: "发布正式版 · PR #8 · " + squashHead,
   };
   const request = api.get.bind(api);
   api.get = (path) =>
@@ -1226,6 +1232,16 @@ test("automatic authorization binds the original live Start, independent reviewe
     source: squashHead,
     reviewCommit: initialHead,
   });
+  for (const title of [
+    "发布正式版 · PR #9 · " + squashHead,
+    "发布正式版 · PR #8 · " + nextBase,
+    "记录试跑结果 · PR #8 · " + squashHead,
+  ]) {
+    terminal.display_title = title;
+    await expect(recover()).rejects.toThrow();
+  }
+  terminal.display_title = "Agent release live PR #8 at " + squashHead;
+  expect(await recover()).toMatchObject({ source: squashHead, artifactId: 39 });
   const legacy = { path: ".github/workflows/prepare-release.yml", workflow_id: 449307196 };
   Object.assign(terminal, legacy);
   expect(await recover()).toMatchObject({ source: squashHead, artifactId: 39 });
@@ -1320,9 +1336,9 @@ test("Start routes trusted gate and receipt events without starting generation",
     "workflow_dispatch",
     "workflow_run",
   ]);
-  expect(start.on.workflow_dispatch.inputs.mode.options).toEqual(["channel", "stable"]);
+  expect(start.on.workflow_dispatch.inputs.mode.options).toEqual(["beta 版", "正式版"]);
   expect(start.jobs["validate-entry"].if).toContain(
-    "inputs.mode != 'channel' && inputs.repair == ''",
+    "inputs.mode != 'beta 版' && inputs.repair == ''",
   );
   expect(start.jobs.plan.needs).toBe("validate-entry");
   expect(start.jobs.gate.if).toContain(
@@ -1332,7 +1348,41 @@ test("Start routes trusted gate and receipt events without starting generation",
   expect(start.jobs.receipt.if).toContain("github.event.action == 'agent-release-test-receipt'");
   expect(start.jobs.receipt.if).toContain("github.event.sender.login == 'github-actions[bot]'");
   expect(Object.values(start.jobs.receipt.permissions).every((v) => v === "read")).toBe(true);
-  expect(start.on.workflow_run.workflows).toEqual(["CI"]);
+  expect(start.on.workflow_run).toEqual({
+    workflows: ["CI"],
+    types: ["completed"],
+    branches: ["release/agent-test/**"],
+  });
+  expect(start.jobs.signal.if).toContain(
+    "startsWith(github.event.workflow_run.head_branch, 'release/agent-test/')",
+  );
+  expect(start.jobs.signal.if).toContain(
+    "github.event.workflow_run.head_repository.full_name == github.repository",
+  );
+  expect(start.jobs.signal.if).toContain("github.event.workflow_run.conclusion == 'success'");
+  expect(start.on.schedule).toEqual([{ cron: "17,47 * * * *" }]);
+  const { mode, channel, repair } = start.on.workflow_dispatch.inputs;
+  expect(mode.description).toBe("发布方式");
+  expect(mode.type).toBe("choice");
+  expect(mode.default).toBe("beta 版");
+  expect(channel.description).toBe("npm 标签（beta 版必填，如 mcp、plugin）");
+  expect(repair.description).toContain("正常发布留空");
+  expect(repair.required).toBe(false);
+  expect(repair.default).toBeUndefined();
+  const title = start["run-name"];
+  expect(title).toContain("inputs.mode == '正式版' && '准备正式版发布 PR'");
+  expect(title).toContain("github.event.workflow_run.event == 'pull_request_review'");
+  for (const label of [
+    "检查发布条件（收到评审）",
+    "检查发布条件（CI 已结束）",
+    "定时检查发布进度",
+    "准备正式版发布 PR",
+    "补发正式版 · {0}",
+    "发布 beta 版 · {0}",
+    "发布正式版 · PR #{0} · {1}",
+    "记录试跑结果 · PR #{0} · {1}",
+  ])
+    expect(title).toContain(label);
   expect(start.on.repository_dispatch.types).toContain("agent-release-live");
   expect(start.jobs.admission.if).toContain("github.event.action == 'agent-release-live'");
   expect(start.jobs.admission.if).toContain("inputs.repair != ''");

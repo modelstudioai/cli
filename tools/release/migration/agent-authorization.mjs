@@ -5,6 +5,7 @@ import { repositoryLedger } from "./repository-ledger.mjs";
 import {
   approved,
   makeGithub,
+  matchesDeliveryTitle,
   originalStart,
   requireDeliveryWorkflow,
   verifyMerge,
@@ -125,7 +126,10 @@ export async function verifiedProducerReceipt(api, env, id, approval) {
     assert.equal(run.actor.login, "github-actions[bot]");
     assert.equal(run.head_branch, "main");
     assert.equal(run.head_sha, id.source);
-    assert.equal(run.display_title, "Agent release live PR #" + approval.pr + " at " + id.source);
+    assert.ok(
+      matchesDeliveryTitle(run.display_title, approval.pr, id.source),
+      "Wrong delivery title",
+    );
     assert.equal(run.status, "completed");
     assert.ok(
       ["failure", "cancelled", "timed_out"].includes(run.conclusion),

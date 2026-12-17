@@ -282,7 +282,7 @@ test("workflow shell entry gates reject stale refs, missing FC, mode confusion a
   const run = (script, env) =>
     spawnSync("/bin/bash", ["-e", "-c", script], { env: { ...main, ...env } }).status === 0;
   const publish = {
-    MODE: "stable",
+    MODE: "正式版",
     GITHUB_EVENT_NAME: "workflow_dispatch",
     RELEASE_AUTOMATION_ENABLED: "true",
   };
@@ -307,7 +307,9 @@ test("workflow shell entry gates reject stale refs, missing FC, mode confusion a
     ])
       assert.ok(!run(script, { ...env, ...override }), JSON.stringify([env, override]));
   }
-  for (const MODE of ["channel", "live", "test", ""]) assert.ok(!run(start, { ...publish, MODE }));
+  const invalidStableModes = ["beta 版", "beta", "channel", "stable", "live", "test", ""];
+  for (const MODE of invalidStableModes) assert.ok(!run(start, { ...publish, MODE }));
+  assert.ok(!run(start, { ...publish, CHANNEL: "mcp" }));
   for (const override of [
     { GITHUB_RUN_ATTEMPT: "2" },
     { SENDER: "developer" },
@@ -318,7 +320,7 @@ test("workflow shell entry gates reject stale refs, missing FC, mode confusion a
   const repair = {
     ...event,
     GITHUB_EVENT_NAME: "workflow_dispatch",
-    MODE: "stable",
+    MODE: "正式版",
     REPAIR: "100:npm:bailian-cli",
     FC: "",
   };
@@ -371,7 +373,7 @@ test("workflow shell entry gates reject stale refs, missing FC, mode confusion a
     "100:repair-oss-413",
   ])
     assert.ok(!run(admission, { ...repair, REPAIR, FC: main.FC }), REPAIR);
-  assert.ok(!run(admission, { ...repair, MODE: "channel" }));
+  for (const MODE of invalidStableModes) assert.ok(!run(admission, { ...repair, MODE }));
   assert.ok(!run(admission, { ...repair, CHANNEL: "beta" }));
   assert.ok(!run(admission, { ...event, ACTION: "agent-release-test-receipt" }));
   for (const env of [event, repair])

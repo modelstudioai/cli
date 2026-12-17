@@ -13,7 +13,7 @@ const NUMBER = /^[1-9][0-9]*$/;
 const VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 // Repository-wide run history identifies the retired Start by its immutable ID.
 const OLD_START = "449307191";
-const PUBLISH_TITLE = "Publish stable (Agent)";
+const PUBLISH_TITLE = "准备正式版发布 PR";
 const RESTART_MARKER = "<!-- stable-release:restart -->";
 const MANIFESTS = ALL_PACKAGES.map(({ dir }) => dir + "/package.json");
 const CHANGELOGS = ["CHANGELOG.md", "CHANGELOG.zh.md"];
@@ -257,13 +257,18 @@ async function activePull(api, config) {
   return open[0];
 }
 
-function publishTitle(number, sha) {
-  return "Agent release test PR #" + number + " at " + sha;
+// Both recovery and duplicate suppression must recognize the same exact PR and merge SHA.
+export function matchesDeliveryTitle(title, number, sha) {
+  return (
+    title === "发布正式版 · PR #" + number + " · " + sha ||
+    title === "Agent release live PR #" + number + " at " + sha
+  );
 }
 
 async function workflowRuns(api, file, title, event = "workflow_dispatch", since) {
   // A deleted workflow's own runs endpoint can return 404. Do not treat that as
   // an empty history: match retired runs by ID in the repository-wide listing.
+  const titles = Array.isArray(title) ? title : [title];
   const retired = NUMBER.test(file);
   const path = retired ? "/actions/runs" : "/actions/workflows/" + file + "/runs";
   const query = new URLSearchParams({ event, branch: "main" });
@@ -277,7 +282,7 @@ async function workflowRuns(api, file, title, event = "workflow_dispatch", since
   return runs.filter(
     (run) =>
       (!retired || run.workflow_id === Number(file)) &&
-      run.display_title === title &&
+      titles.includes(run.display_title) &&
       run.head_branch === "main",
   );
 }
@@ -530,7 +535,11 @@ export async function originalStart(api, config, number) {
       "Untrusted original Start",
     );
     if (run.path === ".github/workflows/publish.yml") {
-      requireThat(run.display_title === PUBLISH_TITLE, "Not a stable Publish request");
+      // Only historical lookups accept the former title. New starts must match the current workflow.
+      requireThat(
+        run.display_title === PUBLISH_TITLE || run.display_title === "Publish stable (Agent)",
+        "Not a stable Publish request",
+      );
       return { id: run.id, mode: "live" };
     }
     for (const mode of ["test", "live"])
@@ -588,8 +597,7 @@ async function stablePublishRuns(api, number, sha, mode = "test") {
     requireThat(runs.length < 1000, "Incomplete delivery history");
     const matches = runs.filter(
       (run) =>
-        run.display_title === "Agent release live PR #" + number + " at " + sha &&
-        run.actor?.login === ACTIONS_BOT,
+        matchesDeliveryTitle(run.display_title, number, sha) && run.actor?.login === ACTIONS_BOT,
     );
     for (const run of matches) {
       requireDeliveryWorkflow(run, true);
@@ -600,10 +608,15 @@ async function stablePublishRuns(api, number, sha, mode = "test") {
     }
     return matches;
   }
-  const title = publishTitle(number, sha);
+  const title = "Agent release test PR #" + number + " at " + sha;
   // Keep looking up pre-consolidation receipts by their immutable GitHub workflow ID.
   const [current, oldStart, prior, legacyRuns] = await Promise.all([
-    workflowRuns(api, "publish.yml", title, "repository_dispatch"),
+    workflowRuns(
+      api,
+      "publish.yml",
+      ["记录试跑结果 · PR #" + number + " · " + sha, title],
+      "repository_dispatch",
+    ),
     workflowRuns(api, OLD_START, title, "repository_dispatch"),
     workflowRuns(api, "449307194", title, "repository_dispatch"),
     workflowRuns(api, "449307194", title),

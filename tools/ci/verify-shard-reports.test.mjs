@@ -194,7 +194,7 @@ test("workflow keeps the required check, complete four-way matrix, and failure-s
     readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8"),
   );
   expect(workflow.jobs.check.name).toBe(
-    "${{ github.event_name == 'pull_request_review' && 'Review signal (no tests)' || 'lint + typecheck + test' }}",
+    "${{ github.event_name == 'pull_request_review' && '评审通知（不运行测试）' || 'lint + typecheck + test' }}",
   );
   expect(workflow.jobs.check.if).toBe(
     "${{ always() && github.event_name != 'pull_request_review' }}",
