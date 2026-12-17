@@ -33,6 +33,7 @@ import {
 } from "bailian-cli-core";
 import { ERROR_CODE_DOC_URL, SUPPORT_TICKET_URL, createDoctorToolHost } from "bailian-cli-runtime";
 import { DOCTOR_TOOL_COMMANDS } from "./tools.ts";
+import { createThinkingStream } from "./thinking-stream.ts";
 
 /** Flag-agnostic context surface shared by every doctor command. */
 type DoctorContext = Pick<
@@ -65,35 +66,24 @@ const STEP_STATUS_NOTE: Partial<Record<string, { "en-US": string; "zh-CN": strin
 };
 
 /**
- * Live narration: the model's actual reasoning (buffered per LLM stage, see
- * createDoctorLlm) plus the plan checklist — each step is announced, then
- * ticked off when it finishes. The final stdout result stays concise
- * (conclusions + next steps); this progress stream goes to stderr in text
- * mode and is suppressed in JSON mode.
+ * Live narration: the plan checklist — each step is announced, then ticked
+ * off when it finishes. The model's reasoning streams separately (see
+ * createThinkingStream) and is erased when its stage completes, so the
+ * console ends with only the checklist, ticks and the concise stdout result
+ * (conclusions + next steps). Progress goes to stderr in text mode and is
+ * suppressed in JSON mode.
  */
-function doctorProgressText(
-  event: DoctorProgressEvent,
-  locale: DoctorLocale,
-  thinking: Map<string, string>,
-): string | undefined {
+function doctorProgressText(event: DoctorProgressEvent, locale: DoctorLocale): string | undefined {
   const zh = locale === "zh-CN";
-  const flush = (stage: string, zhLabel: string, enLabel: string): string | undefined => {
-    const reasoning = thinking.get(stage)?.trim();
-    thinking.delete(stage);
-    if (!reasoning) return undefined;
-    return zh ? `${zhLabel}：\n${reasoning}` : `${enLabel}:\n${reasoning}`;
-  };
   switch (event.kind) {
     case "plan": {
-      const reasoning = flush("doctor-plan", "思考过程（规划）", "Thinking (planning)");
       const header = zh
         ? `诊断计划（${event.steps.length} 步）：`
         : `Diagnosis plan (${event.steps.length} steps):`;
       const checklist = event.steps
         .map((step) => `  ${step.index}. ${stepName(step.label, step.command, locale)}`)
         .join("\n");
-      const planText = `${header}\n${checklist}`;
-      return reasoning ? `${reasoning}\n\n${planText}` : planText;
+      return `${header}\n${checklist}`;
     }
     case "step-start":
       return `[${event.index}/${event.total}] ${stepName(event.label, event.command, locale)} …`;
@@ -104,11 +94,8 @@ function doctorProgressText(
       const name = stepName(event.label, event.command, locale);
       return `${mark} [${event.index}/${event.total}] ${name}${suffix}`;
     }
-    case "synthesize-done": {
-      const reasoning = flush("doctor-synthesize", "思考过程（结论合成）", "Thinking (synthesis)");
-      const done = zh ? "✓ 结论合成完成" : "✓ Synthesis complete";
-      return reasoning ? `${reasoning}\n\n${done}` : done;
-    }
+    case "synthesize-done":
+      return zh ? "✓ 结论合成完成" : "✓ Synthesis complete";
     default:
       return undefined;
   }
@@ -232,7 +219,14 @@ export async function runDoctorAgent(
   request: DoctorRequest,
 ): Promise<DoctorReport> {
   const base = buildDoctorBase(ctx, request);
-  const thinking = new Map<string, string>();
+  const thinkingStream = createThinkingStream({
+    locale: base.locale,
+    enabled: ctx.settings.output === "text" && !ctx.settings.quiet,
+    isTTY: process.stderr.isTTY === true,
+    columns: process.stderr.columns ?? 80,
+    rows: process.stderr.rows ?? 24,
+    write: (chunk) => process.stderr.write(chunk),
+  });
   const toolHost = createDoctorToolHost({
     commands: DOCTOR_TOOL_COMMANDS,
     identity: ctx.identity,
@@ -248,12 +242,13 @@ export async function runDoctorAgent(
     locale: base.locale,
     llm: request.dryRun
       ? undefined
-      : createDoctorLlm(ctx, base.credentials, (stage, chunk) => {
-          thinking.set(stage, (thinking.get(stage) ?? "") + chunk);
-        }),
+      : createDoctorLlm(ctx, base.credentials, (stage, chunk) => thinkingStream.push(stage, chunk)),
     handoff: base.handoff,
     onProgress: (event) => {
-      const text = doctorProgressText(event, base.locale, thinking);
+      // The stage's reasoning window is erased before its outcome is shown.
+      if (event.kind === "plan") thinkingStream.finish("doctor-plan");
+      if (event.kind === "synthesize-done") thinkingStream.finish("doctor-synthesize");
+      const text = doctorProgressText(event, base.locale);
       if (text) ctx.output.progress(text);
     },
   });
