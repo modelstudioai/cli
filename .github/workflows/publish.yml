@@ -6,7 +6,8 @@ run-name: >-
       github.event_name == 'schedule' && '定时检查发布进度' ||
       github.event_name == 'workflow_run' && (github.event.workflow_run.event == 'pull_request_review' && '检查发布条件（收到评审）' || '检查发布条件（CI 已结束）') ||
       github.event.action == 'agent-release-test-restart' && format('重建稳定版发布 PR（替代 #{0}）', github.event.client_payload.supersedes) ||
-      inputs.mode == '正式版' && '准备正式版发布 PR' ||
+      inputs.mode == '大版本（需开源审批）' && '准备大版本发布 PR（需开源审批）' ||
+      inputs.mode == '正式版' && '准备正式版发布 PR（自动）' ||
       format('发布 beta 版 · {0}', github.ref_name) }}
 on:
   workflow_dispatch:
@@ -19,6 +20,7 @@ on:
         options:
           - "beta 版"
           - "正式版"
+          - "大版本（需开源审批）"
       channel:
         description: "npm 标签（beta 版必填，如 mcp、plugin）"
         required: false
@@ -49,11 +51,11 @@ concurrency:
           ((github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live' && github.event.sender.login == 'github-actions[bot]') ||
            (github.event_name == 'workflow_dispatch' && inputs.mode == '正式版' && inputs.repair != '' && inputs.channel == '')))) &&
         'release-prepared-writers' ||
-        ((github.event_name == 'workflow_dispatch' && inputs.mode == '正式版' && inputs.repair == '') || github.event.action == 'agent-release-test-restart') &&
+        ((github.event_name == 'workflow_dispatch' && (inputs.mode == '正式版' || inputs.mode == '大版本（需开源审批）') && inputs.repair == '') || github.event.action == 'agent-release-test-restart') &&
         'agent-release-test-main' || format('agent-release-event-{0}', github.run_id) }}
   cancel-in-progress: false
 env:
-  AGENT_START_MODE: ${{ inputs.mode == '正式版' && inputs.repair == '' && 'live' || '' }}
+  AGENT_START_MODE: ${{ (inputs.mode == '正式版' || inputs.mode == '大版本（需开源审批）') && inputs.repair == '' && 'live' || '' }}
   RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
   RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
   AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
@@ -80,7 +82,7 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
             [[ "$SENDER" == 'github-actions[bot]' && "$RELEASE_SUPERSEDES" =~ ^[1-9][0-9]*$ ]] || exit 1
           else
-            [[ "$MODE" == "正式版" && -z "$CHANNEL" && "$AGENT_RELEASE_LIVE_ENABLED" == true && "$RELEASE_ENTRY" == prepared && "$FC" =~ [^[:space:]] ]] || exit 1
+            [[ ( "$MODE" == "正式版" || "$MODE" == "大版本（需开源审批）" ) && -z "$CHANNEL" && "$AGENT_RELEASE_LIVE_ENABLED" == true && "$RELEASE_ENTRY" == prepared && "$FC" =~ [^[:space:]] ]] || exit 1
           fi
   plan:
     name: 锁定稳定版源码
@@ -89,7 +91,7 @@ jobs:
       github.repository == 'modelstudioai/cli' &&
       github.ref == 'refs/heads/main' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
       (github.event.action == 'agent-release-test-restart' ||
-       (github.event_name == 'workflow_dispatch' && inputs.mode == '正式版' && inputs.repair == ''))
+       (github.event_name == 'workflow_dispatch' && (inputs.mode == '正式版' || inputs.mode == '大版本（需开源审批）') && inputs.repair == ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -98,6 +100,7 @@ jobs:
       actions: read
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
+      policy: ${{ steps.plan.outputs.policy }}
       base: ${{ steps.plan.outputs.base }}
       refresh: ${{ steps.plan.outputs.refresh }}
       branch: ${{ steps.plan.outputs.branch }}
@@ -110,6 +113,7 @@ jobs:
       - id: plan
         run: node tools/release/release-automation.mjs plan
         env:
+          START_POLICY: ${{ inputs.mode == '大版本（需开源审批）' && 'major' || 'automatic' }}
           FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
           GH_TOKEN: ${{ github.token }}
 
@@ -126,6 +130,7 @@ jobs:
       version: ${{ steps.validate.outputs.version }}
     env:
       CANDIDATE_MODE: ${{ needs.plan.outputs.mode }}
+      RELEASE_POLICY: ${{ needs.plan.outputs.policy }}
       RELEASE_BASE: ${{ needs.plan.outputs.base }}
       RELEASE_PUBLISHED_SHA: ${{ needs.plan.outputs.published_sha }}
       RELEASE_PUBLISHED_VERSION: ${{ needs.plan.outputs.published_version }}
@@ -153,6 +158,7 @@ jobs:
         id: validate
         run: |
           set -euo pipefail
+          export RELEASE_BODY_FILE="$RUNNER_TEMP/release-candidate/body.md"
           node tools/release/validate-prepared-release.mjs
           if ! grep -q '^version=' "$GITHUB_OUTPUT"; then
             echo "没有新的发布变更，无需创建 PR 或请求审批。" >> "$GITHUB_STEP_SUMMARY"
@@ -179,6 +185,7 @@ jobs:
       contents: read
     env:
       CANDIDATE_MODE: ${{ needs.plan.outputs.mode }}
+      RELEASE_POLICY: ${{ needs.plan.outputs.policy }}
       RELEASE_BASE: ${{ needs.plan.outputs.base }}
       RELEASE_PUBLISHED_SHA: ${{ needs.plan.outputs.published_sha }}
       RELEASE_PUBLISHED_VERSION: ${{ needs.plan.outputs.published_version }}
@@ -192,6 +199,7 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
+          permission-checks: write
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.plan.outputs.base }}
@@ -216,11 +224,13 @@ jobs:
           existing="$(git ls-remote origin "refs/heads/$RELEASE_BRANCH")"
           if [[ -n "$existing" ]]; then
             git fetch origin "refs/heads/$RELEASE_BRANCH"
+            export RELEASE_HEAD="$(git rev-parse FETCH_HEAD)"
             [[ "$(git rev-parse 'FETCH_HEAD^')" == "$RELEASE_BASE" ]]
             [[ "$(git log -1 --format='%(trailers:key=Published-stable,valueonly)' FETCH_HEAD)" == "$RELEASE_PUBLISHED_VERSION $RELEASE_PUBLISHED_SHA" ]]
             [[ "$(git rev-parse 'FETCH_HEAD^{tree}')" == "$(git write-tree)" ]]
           else
             git commit -m "chore: prepare release v$RELEASE_VERSION" -m "Published-stable: $RELEASE_PUBLISHED_VERSION $RELEASE_PUBLISHED_SHA"
+            export RELEASE_HEAD="$(git rev-parse HEAD)"
             git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
           fi
           node tools/release/release-automation.mjs open
@@ -228,7 +238,7 @@ jobs:
     name: 发送审批通知
     environment: release-automation
     needs: [plan, open]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.open.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.open.result == 'success' && needs.plan.outputs.policy != 'automatic' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -270,7 +280,7 @@ jobs:
           RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
         run: node tools/release/release-automation.mjs signal
   gate:
-    name: 检查审批、CI 和主分支进度
+    name: 检查发布策略、CI 和主分支进度
     environment: release-automation
     needs: [signal, plan]
     if: >-
@@ -499,7 +509,7 @@ jobs:
           printf 'pr=%s\ndestination=%s\nitem=%s\nevidence=%s\n' "$pr" "$destination" "$item" "$evidence" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with: { persist-credentials: false }
-      - name: 核实原始请求、已审批的合并提交或待补发记录
+      - name: 核实原始请求、合并提交与发布授权或待补发记录
         env:
           GH_TOKEN: ${{ github.token }}
           RECEIPT_PR: ${{ steps.request.outputs.pr }}
@@ -857,7 +867,7 @@ jobs:
         id: confirm
         run: |
           node tools/release/migration/control.mjs complete all
-          echo "GitHub Release 和 CDN 默认版本已核实，七个 npm 包已全部处理成功。" >> "$GITHUB_STEP_SUMMARY"
+
         env:
           GH_TOKEN: ${{ github.token }}
           LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}

@@ -8,7 +8,7 @@ import {
   matchesDeliveryTitle,
   originalStart,
   requireDeliveryWorkflow,
-  verifyMerge,
+  verifyRelease,
 } from "../release-automation.mjs";
 
 export async function authorizeAgentRun(api, env, event) {
@@ -53,16 +53,38 @@ async function approvedMergeReceipt(
   const config = {
     repository: repo,
     bot: env.RELEASE_BOT_LOGIN,
+    reviewerIds: JSON.parse(env.RELEASE_REVIEWER_IDS),
     reviewers: new Set(
       env.RELEASE_APPROVERS.split(",").map((n) => n.trim().replace(/^@/, "").toLowerCase()),
     ),
   };
-  assert.equal((await originalStart(api, config, release_pr)).mode, "live");
-  await verifyMerge(api, config, release_pr, merge_sha, release_version);
+  const allowed = config.reviewerIds;
+  assert.ok(
+    Array.isArray(allowed) && allowed.every((userId) => Number.isSafeInteger(userId) && userId > 0),
+  );
+  const start = await originalStart(api, config, release_pr);
+  assert.equal(start.mode, "live");
+  const { decision } = await verifyRelease(
+    api,
+    { ...config, resolveStart: async () => start },
+    release_pr,
+    merge_sha,
+    release_version,
+  );
+  if (start.policy) {
+    assert.equal(decision?.policy, start.policy);
+    return {
+      source: merge_sha,
+      version: release_version,
+      runId: id,
+      attempt,
+      decision: "gate",
+      authorization: decision,
+    };
+  }
+  // Before automatic Start, live releases always required a named approval.
   const pr = await api.get("/pulls/" + release_pr);
   const reviews = await api.list("/pulls/" + release_pr + "/reviews");
-  const allowed = JSON.parse(env.RELEASE_REVIEWER_IDS);
-  assert.ok(Array.isArray(allowed) && allowed.every((id) => Number.isSafeInteger(id) && id > 0));
   const review = [...reviews]
     .sort((a, b) => b.id - a.id)
     .find(
@@ -143,8 +165,9 @@ export async function verifiedProducerReceipt(api, env, id, approval) {
     id: approval.runId,
     attempt: approval.attempt,
   });
+  assert.deepEqual(receipt.authorization, approval.authorization, "Release authorization changed");
   assert.equal(receipt.reviewId, approval.reviewId);
-  assert.equal(receipt.reviewCommit, approval.commit);
+  assert.equal(receipt.authorization?.candidate ?? receipt.reviewCommit, approval.commit);
   return receipt;
 }
 export function recordedAgentReceipt(env, state) {
