@@ -28,8 +28,12 @@ on:
         description: "bailian-kb-dsh"
         type: boolean
         default: true
+      bailian_memo_dsh:
+        description: "bailian-memo-dsh"
+        type: boolean
+        default: false
       tags:
-        description: "Tags to remove (spaces, commas or newlines). latest is protected."
+        description: "待清理标签，空格或逗号分隔。例 prepared-2.23.0 prepared-2.24.0。普通渠道需维护模式，禁止删除 latest。"
         type: string
         required: true
       dry_run:
@@ -49,13 +53,13 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: read, actions: read }
     steps:
-      - name: Check maintenance admission outside the release queue
+      - name: Check for active releases before joining the writer queue
         if: inputs.dry_run == false
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
-          test "$RELEASE_ENTRY" = maintenance
+          [[ "$RELEASE_ENTRY" == manual || "$RELEASE_ENTRY" == maintenance ]] || exit 1
           # Deleted workflows can return 404. Check repository runs, including retired
           # writers, and refuse cleanup if the snapshot is incomplete or too large.
           for status in queued pending requested waiting in_progress; do
@@ -72,7 +76,9 @@ jobs:
   cleanup:
     needs: admit
     concurrency:
-      group: ${{ (!inputs.dry_run && github.ref == 'refs/heads/main' && vars.RELEASE_ENTRY == 'maintenance') && 'release-prepared-writers' || github.run_id }}
+      group: ${{ !inputs.dry_run && 'release-prepared-writers' || github.run_id }}
+      # Do not replace a pending Publish if it arrived during admission.
+      queue: max
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -81,16 +87,19 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org/"
           package-manager-cache: false
-      - name: Require idle maintenance window before deleting tags
+      - name: Require current main and a completed release before deleting tags
         if: inputs.dry_run == false
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: node --input-type=module -e 'import { checkManualWindow } from "./tools/release/migration/repository-ledger.mjs"; checkManualWindow("maintenance")'
+        run: node --input-type=module -e 'import { checkManualWindow } from "./tools/release/migration/repository-ledger.mjs"; checkManualWindow("cleanup")'
       - name: Install npm with OIDC dist-tag support
+        if: inputs.dry_run == false
         run: npm install --global npm@11.21.0
       - name: Clean selected tags
         env:
@@ -100,6 +109,7 @@ jobs:
           CLEANUP_COMMANDS: ${{ inputs.bailian_cli_commands }}
           CLEANUP_KSCLI: ${{ inputs.knowledge_studio_cli }}
           CLEANUP_DSH: ${{ inputs.bailian_kb_dsh }}
+          CLEANUP_MEMO_DSH: ${{ inputs.bailian_memo_dsh }}
           CLEANUP_TAGS: ${{ inputs.tags }}
           CLEANUP_DRY_RUN: ${{ inputs.dry_run }}
         run: node tools/release/cleanup-npm-tags.mjs

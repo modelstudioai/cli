@@ -86,6 +86,18 @@ else process.exit(1);`,
   assert.notEqual(run({ MARKER: "f".repeat(40) }), 0);
   assert.notEqual(run({ MISSING: "1", MARKER: root, RELEASE_LEDGER_ROOT: "" }), 0);
   assert.equal(run({ RELEASE_ENTRY: "maintenance" }, "maintenance"), 0);
+  const cleanup = (extra) => run({ ...both, ...extra }, "cleanup");
+  assert.equal(cleanup({}), 0);
+  assert.equal(cleanup({ RELEASE_ENTRY: "maintenance" }), 0);
+  for (const extra of [
+    feature,
+    { RELEASE_ENTRY: "" },
+    { RELEASE_ENTRY: "prepared" },
+    { VIRGIN: "1", RELEASE_LEDGER_ROOT: "" },
+    { MAIN: root },
+    { MISSING: "1" },
+  ])
+    assert.notEqual(cleanup(extra), 0);
   for (const extra of [
     { HEAD: "3".repeat(40), STATE: "{}" },
     { MISSING: "1" },
@@ -114,7 +126,9 @@ else process.exit(1);`,
     const args = () => ({ HEAD: "3".repeat(40), STATE: JSON.stringify({ state }) });
     assert.equal(run(args()), 0);
     assert.equal(channel(args()), 0);
+    assert.equal(cleanup(args()), 0);
     state.done = false;
+    assert.notEqual(cleanup(args()), 0);
     assert.notEqual(channel({ ...args(), ...both }), 0);
     assert.notEqual(run({ ...args(), ...both }), 0);
     assert.notEqual(channel(args()), 0);
@@ -129,6 +143,23 @@ test("destructive cleanup verifies quiet window before joining the common writer
   const w = workflow("cleanup-npm-tags");
   assert.equal(w.concurrency, undefined);
   assert.equal(w.jobs.cleanup.needs, "admit");
+  const inputs = w.on.workflow_dispatch.inputs;
+  assert.equal(inputs.dry_run.default, true);
+  assert.equal(inputs.bailian_memo_dsh.default, false);
+  const clean = w.jobs.cleanup.steps.at(-1);
+  for (const { name } of ALL_PACKAGES) {
+    const input = name.replaceAll("-", "_");
+    assert.equal(inputs[input].description, name);
+    assert.ok(Object.values(clean.env).includes("${{ inputs." + input + " }}"));
+  }
+  assert.equal(w.jobs.cleanup.concurrency.queue, "max");
+  assert.match(w.jobs.cleanup.concurrency.group, /!inputs.dry_run && 'release-prepared-writers'/);
+  assert.ok(
+    w.jobs.cleanup.steps.some(
+      (step) =>
+        step.if === "inputs.dry_run == false" && step.run.includes('checkManualWindow("cleanup")'),
+    ),
+  );
   const step = w.jobs.admit.steps[0],
     dir = mkdtempSync(join(tmpdir(), "cleanup-admit-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -161,6 +192,8 @@ esac
       },
     }).status;
   assert.equal(run({}), 0);
+  assert.equal(run({ RELEASE_ENTRY: "manual" }), 0);
+  assert.notEqual(run({ RELEASE_ENTRY: "" }), 0);
   const active = (workflow_id, name = "ci") =>
     JSON.stringify({
       total_count: 1,
