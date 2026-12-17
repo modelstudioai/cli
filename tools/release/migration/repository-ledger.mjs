@@ -88,6 +88,10 @@ export function requireFinished(state) {
   assert.equal(state.github, true);
   assert.equal(state.oss?.complete, true);
   assert.match(state.oss.execution, /^[1-9]\d*\/[1-9]\d*$/);
+  requireNpmGrants(state);
+}
+
+export function requireNpmGrants(state) {
   const { version, distTag } = state.id;
   for (const { name } of ALL_PACKAGES) {
     const key = "npm/" + name + "/" + distTag;
@@ -96,6 +100,16 @@ export function requireFinished(state) {
     assert.equal(grant.expected, version);
     assert.match(grant.execution, /^[1-9]\d*\/[1-9]\d*$/);
   }
+}
+
+// The coordinator records the successful npm-write job separately from
+// the reservations, which can already exist before the first command runs.
+export function recordNpmSuccess(state, execution, writerExecution) {
+  assert.match(execution, /^[1-9]\d*\/[1-9]\d*$/);
+  assert.equal(writerExecution, execution, "Missing npm writer result for this attempt");
+  assert.ok(state.github && state.oss?.complete && !state.cdnExecution && !state.done);
+  requireNpmGrants(state);
+  return { ...state, cdnExecution: execution };
 }
 
 export function checkManualWindow(operation, env = process.env) {
@@ -161,22 +175,22 @@ export function requireOssExecution(state, id, execution) {
 // GitHub phase mutations are individually journalled. npm uses three jobs so
 // its OIDC-enabled writer can only read grants allocated by the coordinator.
 export function grantsFor(ledger, id, phase, execution) {
+  assert.ok(phase === "npm-plan" || phase === "npm-write");
   const change = (fn) => ledger.change((state) => fn(requireOwner(state, id)), id.source);
   function check(grant, expected, observed) {
     assert.equal(grant.expected, expected);
     if (observed !== expected) assert.equal(grant.predecessor, observed, "Pointer changed");
   }
   return {
-    reserve(_id, key, expected, observed) {
-      if (phase === "npm-write" || phase === "npm-confirm") {
+    reserve(_id, key, expected, observed, { missingInRepair = false } = {}) {
+      if (phase === "npm-write") {
         const state = requireOwner(ledger.read(), id);
         const grant = state.grants[key];
         check(grant, expected, observed);
         if (observed !== expected) {
-          assert.equal(phase, "npm-write");
           assert.equal(grant.execution, execution, "Unresolved prior grant");
         }
-        return { ...grant, issue: phase === "npm-write" && grant.execution === execution };
+        return { ...grant, issue: grant.execution === execution };
       }
       let issue = false;
       const state = change((state) => {
@@ -185,12 +199,13 @@ export function grantsFor(ledger, id, phase, execution) {
           issue = true;
         }
         check(state.grants[key], expected, observed);
-        if (phase === "npm-plan" && observed !== expected)
+        if (observed !== expected) {
+          if (missingInRepair) state.grants[key].execution = execution;
           assert.equal(state.grants[key].execution, execution);
+        }
         return state;
       });
       return { ...state.grants[key], issue };
     },
-    confirm() {},
   };
 }

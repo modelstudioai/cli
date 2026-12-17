@@ -19,6 +19,7 @@ import {
   runCommandInProcess,
 } from "./helpers.ts";
 import { AUTH_ROUTES, TEXT_CHAT_ROUTES } from "./topic-routes.ts";
+import { E2E_HARNESS_IDENTITY } from "./harness/identity.ts";
 
 /** Auth E2E：本地参数/持久化契约默认执行；真实鉴权请求按对应 readiness gate 执行。 */
 
@@ -574,6 +575,10 @@ describe("e2e: auth", () => {
           expect(new Headers(init?.headers).get("authorization")).toBe("Bearer new-token");
           const payload = JSON.parse(new URLSearchParams(init?.body as string).get("params")!);
           expect(payload.Data.cornerstoneParam.switchAgent).toBe(123);
+          expect(payload.Data.cornerstoneParam.cli).toEqual({
+            channel: "bailian-cli",
+            tags: { t1: "public", t2: "bl", t3: E2E_HARNESS_IDENTITY.version },
+          });
           if (outcome === "network") throw new TypeError("fetch failed");
           if (outcome === "NotLogined") {
             return new Response(
@@ -758,6 +763,11 @@ describe("e2e: auth", () => {
           expect(new Headers(init?.headers).get("authorization")).toBe(
             "Bearer pasted-console-token",
           );
+          const payload = JSON.parse(new URLSearchParams(init?.body as string).get("params")!);
+          expect(payload.Data.cornerstoneParam.cli).toEqual({
+            channel: "bailian-cli",
+            tags: { t1: "public", t2: "bl", t3: E2E_HARNESS_IDENTITY.version },
+          });
           expect(readConfigFile("imported")).toEqual(previous);
           expect(readConfigProfiles().active).toBe("default");
           validations++;

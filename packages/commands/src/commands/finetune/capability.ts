@@ -1,18 +1,15 @@
 import {
   defineCommand,
   fetchModelListAll,
-  fetchModelCapability,
+  findModelCapability,
   listSupportedTrainingTypes,
   modelSupportsTrainingType,
   isTrainingTypeCli,
   trainingTypeMethodVariant,
   TRAINING_TYPES_CLI,
   FINETUNE_CATALOG_SUPPORTS,
-  anonymousConsoleCall,
-  catalogConsoleSettings,
   UsageError,
-  type HttpDeps,
-  type Settings,
+  type ConsoleCall,
   type ModelCapability,
   type FlagsDef,
 } from "bailian-cli-core";
@@ -25,11 +22,8 @@ import {
  * Returns raw records so capability fields (`supports` / `trainingTypes`) are
  * preserved for filtering.
  */
-async function fetchAllFoundationModels(
-  settings: Settings,
-  diagnostics: Pick<HttpDeps, "debug">,
-): Promise<ModelCapability[]> {
-  const all = await fetchModelListAll(anonymousConsoleCall(settings, diagnostics), {
+async function fetchAllFoundationModels(call: ConsoleCall): Promise<ModelCapability[]> {
+  const all = await fetchModelListAll(call, {
     supports: FINETUNE_CATALOG_SUPPORTS,
   });
   return all as ModelCapability[];
@@ -95,9 +89,8 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const diagnostics: Pick<HttpDeps, "debug"> = {
-      debug: (diagnostic) => ctx.output.debug(diagnostic),
-    };
+    const catalog: ConsoleCall = (api, data) =>
+      ctx.client.consoleAnonymous(api, data, { followModelRegion: true });
     const model = flags.baseModel || undefined;
     const trainingType = flags.trainingType || undefined;
 
@@ -116,12 +109,7 @@ export default defineCommand({
 
     // Direction 1: by model → which training types it supports.
     if (model) {
-      const capability = await fetchModelCapability(
-        settings,
-        model,
-        diagnostics,
-        ctx.client.baseUrl,
-      );
+      const capability = await findModelCapability(catalog, model);
       if (!capability) {
         const resultData2 = { model, error: `No foundation model found matching "${model}".` };
         ctx.output.result(
@@ -154,10 +142,7 @@ export default defineCommand({
       );
     }
     const { method, variant } = trainingTypeMethodVariant(trainingType);
-    const all = await fetchAllFoundationModels(
-      catalogConsoleSettings(settings, ctx.client.baseUrl),
-      diagnostics,
-    );
+    const all = await fetchAllFoundationModels(catalog);
     const matched = all
       .filter((record) => modelSupportsTrainingType(record, trainingType))
       .map((record) => ({

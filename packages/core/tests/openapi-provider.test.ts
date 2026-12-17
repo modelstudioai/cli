@@ -1230,6 +1230,90 @@ describe("Console cache and endpoint isolation", () => {
   );
 });
 
+function openApiConsoleClient(instance: Awaited<ReturnType<typeof setup>>) {
+  const provider = bindOpenApiConsoleCredentials(instance.provider);
+  return new Client({
+    identity: deps.identity,
+    settings: buildSettings(instance.sources),
+    baseUrl: "https://dashscope.aliyuncs.com",
+    openApiProvider: provider,
+    resolveConsoleOpenApiCredential: () => provider.getCredential(),
+  });
+}
+
+test("OpenAPI exchange restores a missing Console login for the next command", async () => {
+  const instance = await setup({
+    file: { aliyun_oauth: profile({ console_enabled: false }) },
+    oauthSession: session({ sts: sts() }),
+  });
+  transport.mockResolvedValueOnce(json({ cliAccessToken: "restored-console" }));
+  const client = openApiConsoleClient(instance);
+  expect((await client.prepareConsoleCredential()).token).toBe("restored-console");
+  const file = readConfigFile();
+  expect(file.aliyun_oauth).toMatchObject({ console_enabled: true, openapi_enabled: true });
+  expect(await configText()).not.toContain("restored-console");
+  const next = createOpenApiCredentialProvider({ ...instance.sources, file }, deps, {
+    store: instance.store,
+    directory: isolation.configDir,
+  });
+  expect((await next.getConsoleCredential(TARGET))?.token).toBe("restored-console");
+  expect(transport).toHaveBeenCalledTimes(1);
+});
+
+test("restoring Console never switches sites to match an OpenAPI login", async () => {
+  const instance = await setup({
+    file: {
+      console_site: "domestic",
+      console_region: "cn-beijing",
+      aliyun_oauth: profile({
+        console_site: "international",
+        console_region: "ap-southeast-1",
+        console_enabled: false,
+      }),
+    },
+    oauthSession: session({ sts: sts() }),
+  });
+  await expect(openApiConsoleClient(instance).prepareConsoleCredential()).rejects.toThrow(
+    "separate profile",
+  );
+  expect(transport).not.toHaveBeenCalled();
+  expect(instance.store.write).not.toHaveBeenCalled();
+  expect(readConfigFile().aliyun_oauth?.console_enabled).toBe(false);
+});
+
+test("failed OAuth storage leaves Console signed out", async () => {
+  const instance = await setup({
+    file: { aliyun_oauth: profile({ console_enabled: false }) },
+    oauthSession: session({ sts: sts() }),
+  });
+  instance.store.write.mockRejectedValueOnce(new Error("storage unavailable"));
+  transport.mockResolvedValueOnce(json({ cliAccessToken: "not-saved" }));
+  await expect(openApiConsoleClient(instance).prepareConsoleCredential()).rejects.toThrow(
+    "storage unavailable",
+  );
+  expect(readConfigFile().aliyun_oauth?.console_enabled).toBe(false);
+});
+
+test.each([true, false])(
+  "OpenAPI-bound OAuth keeps a separate Console login (Console enabled: %s)",
+  async (enabled) => {
+    const instance = await setup({
+      file: { aliyun_oauth: profile({ console_enabled: enabled }), access_token: "separate-login" },
+      oauthSession: session({ sts: sts() }),
+    });
+    transport.mockResolvedValueOnce(json({ cliAccessToken: "oauth-console" }));
+    const client = openApiConsoleClient(instance);
+    expect((await client.prepareConsoleCredential()).token).toBe("oauth-console");
+    expect((await client.prepareConsoleCredential()).token).toBe("oauth-console");
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(readConfigFile().access_token).toBe("separate-login");
+    expect(readConfigFile().aliyun_oauth?.console_enabled).toBe(enabled);
+    expect(Object.values(instance.saved().consoleTokens ?? {})).toEqual(
+      enabled ? [{ token: "oauth-console" }] : [],
+    );
+  },
+);
+
 describe("Console retry identity pinning", () => {
   const expired = () =>
     json({ data: { success: false, errorCode: "BailianGateway.Login.NotLogined" } });

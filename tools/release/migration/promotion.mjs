@@ -1,11 +1,10 @@
-import { npmArchive, readBack } from "./npm-delivery.mjs";
+import { deliverNpmArchive, npmArchive } from "./npm-delivery.mjs";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { ALL_PACKAGES } from "../lib/packages.mjs";
 import { readRegistryTags } from "../lib/npm.mjs";
 
-// Every native non-CAS command needs a single-use grant. An ambiguous command
-// can be confirmed by observation, but cannot be issued again under that grant.
+// Check ownership and the predecessor before writing. Public registry data
+// can lag a successful command. Always use npm's exit status for the result.
 export async function advance(service, identity, key, expected, observe, apply) {
   const before = await observe();
   const grant = await service.reserve(identity, key, expected, before);
@@ -14,16 +13,8 @@ export async function advance(service, identity, key, expected, observe, apply) 
   if (before !== expected) {
     assert.equal(grant.issue, true, "Pending promotion requires authoritative reconciliation");
     assert.deepEqual(grant.predecessor, before);
-    let cause;
-    try {
-      await apply(grant);
-    } catch (error) {
-      cause = error;
-    }
-    if ((await readBack(observe, before)) !== expected)
-      throw cause ?? Error("Promotion not confirmed: " + key);
+    await apply(grant);
   }
-  await service.confirm(identity, key, expected, grant.id);
 }
 
 export function compareVersion(mode, current, desired) {
@@ -47,45 +38,64 @@ export function compareVersion(mode, current, desired) {
   }
 }
 
-export async function promoteNpm(
+// A new release only reads the predecessor before each write. An explicit
+// repair must also prove that each existing version matches the approved bytes.
+export async function publishNpm(
   service,
   id,
   plan,
   dir,
-  { planOnly = false, stagedInRun = false } = {},
+  { planOnly = false, recovery = false, selector = "all", verifyOnly = false } = {},
 ) {
-  const registry = "https://registry.npmjs.org/";
-  // A standalone repair has no staging job. Check the complete set before
-  // reserving or moving any tag, including when the final package is missing.
-  if (!stagedInRun) {
-    for (const { name } of ALL_PACKAGES) {
-      const archive = npmArchive(dir, plan, name);
-      assert.ok(await archive.matches(), "Package version missing from registry: " + name);
-    }
-  }
-  for (const { name } of ALL_PACKAGES) {
-    const observe = async () => {
-      const tags = await readRegistryTags(name);
-      const value = tags[plan.distTag] ?? null;
-      compareVersion(plan.mode, value, plan.version);
-      return value;
-    };
-    if (planOnly) {
-      await service.reserve(id, "npm/" + name + "/" + plan.distTag, plan.version, await observe());
-      continue;
-    }
-    await advance(service, id, "npm/" + name + "/" + plan.distTag, plan.version, observe, () => {
-      execFileSync(
-        "npm",
-        ["dist-tag", "add", name + "@" + plan.version, plan.distTag, "--registry", registry],
-        { stdio: "inherit" },
+  assert.equal(plan.mode, "stable");
+  assert.equal(plan.distTag, "latest");
+  const names = ALL_PACKAGES.map((p) => p.name);
+  assert.ok(selector === "all" || (recovery && names.includes(selector)));
+  if (verifyOnly) assert.ok(recovery && selector === "all");
+  for (const name of names) {
+    const key = "npm/" + name + "/latest";
+    const selected = selector === "all" || selector === name;
+    const observed = (await readRegistryTags(name)).latest;
+    assert.ok(observed, "Missing latest for " + name);
+    compareVersion(plan.mode, observed, plan.version);
+    const current = observed === plan.version;
+    if (recovery) {
+      const exists = await npmArchive(dir, plan, name).matches();
+      assert.equal(
+        exists,
+        current,
+        "Archive and latest disagree for " + name + ". Reconcile before retrying.",
       );
-    });
+      if (!selected || verifyOnly)
+        assert.ok(current, "Missing published dependency or version: " + name);
+    } else {
+      assert.ok(!current, "Version already current: " + name);
+    }
+    if (selected) {
+      if (planOnly) {
+        // Only an explicit repair for an absent, immutable version may take
+        // over a failed attempt's reservation. Never reissue a tag update.
+        await service.reserve(id, key, plan.version, observed, {
+          missingInRepair: recovery && !current,
+        });
+      } else {
+        await advance(
+          service,
+          id,
+          key,
+          plan.version,
+          () => observed,
+          () => deliverNpmArchive(dir, plan, name),
+        );
+        console.log(
+          JSON.stringify({
+            name,
+            version: plan.version,
+            status: current ? "existing" : "published",
+          }),
+        );
+      }
+    }
+    if (selector === name) break;
   }
 }
-
-// promoteGithub (GitHub rolling prerelease `channel-sync-release`) is retired:
-// immutable releases forbid mutating a published release. The OSS
-// sync-release.json is the sole rolling channel pointer (see legacy-oss.mjs
-// and binary-release.mjs finalizeRollingPointers). The ledger's github-pointer
-// phase now only records completion.

@@ -171,11 +171,7 @@ export async function preflightTrainOptions(
   userOptions: Record<string, string>,
 ): Promise<TrainOptionsPreflight> {
   try {
-    const options = await fetchModelTrainOptions(
-      ctx.client.console.bind(ctx.client),
-      model,
-      serverTrainingType,
-    );
+    const options = await fetchModelTrainOptions(ctx.client.console, model, serverTrainingType);
     const { context, issues } = resolveTrainOptions(options, userOptions);
     if (issues.length > 0) {
       throw new UsageError(issues.map((issue) => formatIssue(issue, model)).join("\n"));

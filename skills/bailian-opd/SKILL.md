@@ -47,9 +47,8 @@ consent — it does not re-implement gates or guess flags.
 > was shown (never adjacent suggestion ids; budget-deferred sources stay
 > unreached). If T2+T3 would both fire, lay out **T3 only** and leave that
 > source `id` unreached for T2 (`reach.md` §3.2). Do not narrate the
-> protocol/memory step to the user.
-> Business context for OPD flags lives in skill
-> `bailian-finetune` (its `reference/finetune.md`) or `bl finetune opd --help` —
+> protocol/memory step to the user. Business context for OPD flags lives in skill
+> `bailian-finetune` (its `references/commands/finetune.md`) or `bl finetune opd --help` —
 > never guess flags.
 
 ## Attribution
@@ -195,10 +194,10 @@ no `opd list`). Call monitoring / logs / alerts → skill `bailian-cli`
 
 When recommending next capabilities or looking up workflow-adjacent Bailian
 abilities after this skill’s work, **when** this domain’s prefer row in
-[`related-domains.md`](../bailian-protocol/assets/related-domains.md) is
+[`related-domains.md`](../bailian-protocol/references/guides/related-domains.md) is
 readable, **search only** this prefer list (order = priority). If that file is
 unreadable, follow same-domain fallback in
-[`reach.md`](../bailian-protocol/assets/reach.md) §3 T2. Do not scan the full
+[`reach.md`](../bailian-protocol/references/guides/reach.md) §3 T2. Do not scan the full
 capability list for filler.
 
 Prefer (ids): `finetune-sft` → `finetune-rl` → `deploy` → `deploy-router` →

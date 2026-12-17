@@ -11,9 +11,9 @@
 ## 分层落点
 
 ```
-skills/bailian-protocol/assets/capability-list.md   能力清单唯一事实源（需求 §4.4 全集）
-skills/bailian-protocol/assets/related-domains.md   域级 T2 优先搜索池（清单 id；不设 id→id 固定相邻表）
-skills/bailian-protocol/assets/reach.md             宿主 Agent 触达契约（T1/T2/T3）
+skills/bailian-protocol/references/guides/capability-list.md   能力清单唯一事实源（需求 §4.4 全集）
+skills/bailian-protocol/references/guides/related-domains.md   域级 T2 优先搜索池（清单 id；不设 id→id 固定相邻表）
+skills/bailian-protocol/references/guides/reach.md             宿主 Agent 触达契约（T1/T2/T3）
 skills/bailian-protocol/SKILL.md                    Capability reach 节 → 指向上述资产
 skills/*/SKILL.md                                   各领域 CRITICAL / 前置句引用 Capability reach；领域 skill 含 Related capability scope
 
@@ -29,7 +29,7 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 
 ### A. 能力清单
 
-- [ ] 改清单只改 [`skills/bailian-protocol/assets/capability-list.md`](../../skills/bailian-protocol/assets/capability-list.md)
+- [ ] 改清单只改 [`skills/bailian-protocol/references/guides/capability-list.md`](../../skills/bailian-protocol/references/guides/capability-list.md)
 - [ ] 不要把清单全文复制进业务 skill 或 INSTALL tip
 - [ ] **不要**在清单里再标一套与 INSTALL / `quickStartTasks` 冲突的 T1 五条
 - [ ] 条目含稳定 `id`、能力名、**能力域**（指向关联 `bailian-*` skill 的相对链接）、一句用途、可执行入口；changelog 出处可保留
@@ -38,7 +38,7 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 
 ### A2. 相关能力域（T2 搜索范围）
 
-- [ ] 域级 prefer 池只改 [`skills/bailian-protocol/assets/related-domains.md`](../../skills/bailian-protocol/assets/related-domains.md)；池内一律用清单 `id`，不写模糊领域名
+- [ ] 域级 prefer 池只改 [`skills/bailian-protocol/references/guides/related-domains.md`](../../skills/bailian-protocol/references/guides/related-domains.md)；池内一律用清单 `id`，不写模糊领域名
 - [ ] 不要把整表复制进业务 skill；各领域 skill 只写本域一行 + 链到该文件
 - [ ] prefer `id` 必须能在 `capability-list.md` 找到；增删清单 `id` 时核对 related 池
 - [ ] **不**做 `id`→`id` 固定相邻表；hub `bailian-cli` 无行时走同域 / 既有 soft hand-off
@@ -78,9 +78,9 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 
 ```sh
 # 清单数据行：Capability rows（能力域列含 skill 链接）；id 后允许一个或多个空白；排除表头与 Full-pull 展示名映射
-rg -N '^\| [a-z][a-z0-9-]*[[:space:]]+\| .+\| \[' skills/bailian-protocol/assets/capability-list.md | wc -l
+rg -N '^\| [a-z][a-z0-9-]*[[:space:]]+\| .+\| \[' skills/bailian-protocol/references/guides/capability-list.md | wc -l
 # 期望 47；抽查 id 唯一：
-# rg -N '^\| [a-z][a-z0-9-]*[[:space:]]+\| .+\| \[' skills/bailian-protocol/assets/capability-list.md \
+# rg -N '^\| [a-z][a-z0-9-]*[[:space:]]+\| .+\| \[' skills/bailian-protocol/references/guides/capability-list.md \
 #   | awk -F'|' '{print $2}' | awk '{$1=$1;print}' | sort | uniq -d
 
 # 各领域应引用 Capability reach

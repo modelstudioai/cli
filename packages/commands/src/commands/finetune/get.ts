@@ -1,4 +1,4 @@
-import { defineCommand, getFineTune, type HttpDeps, type FlagsDef } from "bailian-cli-core";
+import { defineCommand, getFineTune, type FlagsDef } from "bailian-cli-core";
 
 import { computeActualFee } from "./fee.ts";
 
@@ -23,9 +23,6 @@ export default defineCommand({
   exampleArgs: ["--job-id ft-xxx", "--job-id ft-xxx --output json"],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const diagnostics: Pick<HttpDeps, "debug"> = {
-      debug: (diagnostic) => ctx.output.debug(diagnostic),
-    };
     const jobId = flags.jobId;
 
     if (settings.dryRun) {
@@ -106,13 +103,7 @@ export default defineCommand({
       chargeType !== "mtu_prepaid" &&
       chargeType !== "mtu_postpaid"
     ) {
-      const fee = await computeActualFee(
-        settings,
-        job.model,
-        usageTokens,
-        diagnostics,
-        ctx.client.console.bind(ctx.client),
-      );
+      const fee = await computeActualFee(ctx.client, job.model, usageTokens);
       if (fee) {
         item.training_cost = fee.cost;
         item.cost_basis = `${fee.unitPrice} 元/${fee.priceUnit}`;

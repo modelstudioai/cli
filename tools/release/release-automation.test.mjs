@@ -146,7 +146,8 @@ function fixture() {
         return {
           workflow_runs: dispatchedRuns
             .filter((run) => (run.event ?? "workflow_dispatch") === query.get("event"))
-            .map((run) => ({ ...run, workflow_id: Number(run.workflow) || 1 })),
+            .filter((run) => !query.has("head_sha") || run.head_sha === query.get("head_sha"))
+            .map((run) => ({ ...run, workflow_id: run.workflow_id || Number(run.workflow) || 1 })),
         };
       }
       if (/^\/actions\/workflows\/\d+\//.test(path))
@@ -183,6 +184,10 @@ function fixture() {
       }
       if (path.startsWith("/contents/")) {
         const itsBase = [base, nextBase].includes(path.split("?ref=")[1]);
+        if (path.includes("SKILL.md")) {
+          const skill = '---\nversion: "' + (itsBase ? "2.0.0" : "2.0.1") + '"\n---\n';
+          return { encoding: "base64", content: Buffer.from(skill).toString("base64") };
+        }
         const changelog = "## [2.0.0] - 2026-01-01\n\n- Previously published content.\n";
         const text = path.includes("CHANGELOG")
           ? (itsBase ? "" : "## [2.0.1] - 2026-01-02\n\n- Updated behaviour.\n\n") + changelog
@@ -264,7 +269,10 @@ function fixture() {
           }
           if (body.event_type === "agent-release-live") {
             dispatchedRuns.push({
-              workflow: "prepare-release.yml",
+              workflow: "publish.yml",
+              workflow_id: 289580512,
+              path: ".github/workflows/publish.yml",
+              head_sha: payload.merge_sha,
               event: "repository_dispatch",
               actor: { login: "github-actions[bot]" },
               display_title:
@@ -890,6 +898,42 @@ test.each([
   },
 );
 
+test.each(["pull_request", "pull_request_review"])(
+  "stable Gate dispatches once when %s finishes first",
+  async (first) => {
+    const { api, addPull, gate, state, reviews, calls, dispatchedRuns } = fixture();
+    const pr = addPull(8);
+    pr.user.id = 17;
+    const decision = review(initialHead);
+    decision.user.id = 19;
+    const live = { ...config, resolveMode: async () => "live", allowLive: true, reviewerIds: [19] };
+    const signal = async (event) => {
+      if (event === "pull_request") state.ci = "success";
+      else reviews.set(8, [decision]);
+      expect(
+        await authorizeSignal(api, config, {
+          event,
+          conclusion: "success",
+          head_repository: pr.head.repo,
+          head_branch: pr.head.ref,
+          head_sha: pr.head.sha,
+        }),
+      ).toBe(true);
+      return gate(live);
+    };
+    state.ci = "in_progress";
+    const ciFirst = first === "pull_request";
+    expect(await signal(first)).toBe(ciFirst ? "waiting-for-approval" : "waiting-for-ci");
+    expect(calls).toEqual([]);
+    expect(await signal(ciFirst ? "pull_request_review" : "pull_request")).toBe(
+      "publish-dispatched",
+    );
+    expect(await recoverStablePublish(api, live)).toBe("publish-already-dispatched");
+    expect(dispatchedRuns).toHaveLength(1);
+    expect(dispatchedRuns[0]).toMatchObject({ workflow: "publish.yml", head_sha: squashHead });
+  },
+);
+
 test("only current signals for the active bot PR can enter the write job", async () => {
   const { api, addPull } = fixture();
   const pr = addPull(8);
@@ -901,6 +945,7 @@ test("only current signals for the active bot PR can enter the write job", async
     head_sha: pr.head.sha,
   };
   expect(await authorizeSignal(api, config, run)).toBe(true);
+  expect(await authorizeSignal(api, config, { ...run, event: "pull_request_review" })).toBe(true);
   for (const changed of [
     { head_sha: editedHead },
     { event: "push" },
@@ -1004,7 +1049,7 @@ test("offline destination accepts only bytes belonging to the inspected merge an
 });
 
 test("live handoff requires opt-in, delivers only the approved squash SHA, and deduplicates", async () => {
-  const { api, addPull, checks, reviews, calls } = fixture();
+  const { api, addPull, checks, reviews, calls, dispatchedRuns } = fixture();
   addPull(8, {
     merged: true,
     state: "closed",
@@ -1023,6 +1068,20 @@ test("live handoff requires opt-in, delivers only the approved squash SHA, and d
     client_payload: { release_pr: "8", release_version: "2.0.1", merge_sha: squashHead },
   });
   expect(await recoverStablePublish(api, live)).toBe("publish-already-dispatched");
+  // Dispatch can land after main moved. Do not hide the rejected run by filtering on head_sha.
+  dispatchedRuns[0].head_sha = nextBase;
+  await expect(recoverStablePublish(api, live)).rejects.toThrow("Unexpected delivery source");
+  expect(calls).toHaveLength(1);
+  dispatchedRuns[0].head_sha = squashHead;
+  // A run made before consolidation is still the sole owner, even when its workflow is gone.
+  Object.assign(dispatchedRuns[0], {
+    workflow_id: 449307196,
+    workflow: "449307196",
+    path: ".github/workflows/prepare-release.yml",
+  });
+  expect(await recoverStablePublish(api, live)).toBe("publish-already-dispatched");
+  dispatchedRuns[0].conclusion = "failure";
+  await expect(recoverStablePublish(api, live)).rejects.toThrow("did not finish");
   expect(calls).toHaveLength(1);
 });
 
@@ -1059,7 +1118,8 @@ test("automatic authorization binds the original live Start, independent reviewe
     repository: { full_name: productionRepo },
     head_branch: "main",
     head_sha: squashHead,
-    path: ".github/workflows/prepare-release.yml",
+    path: ".github/workflows/publish.yml",
+    workflow_id: 289580512,
     event: "repository_dispatch",
     actor: { login: "github-actions[bot]" },
     status: "in_progress",
@@ -1105,6 +1165,10 @@ test("automatic authorization binds the original live Start, independent reviewe
     { GITHUB_SHA: initialHead },
     { RELEASE_REVIEWER_IDS: "[17]" },
     { GITHUB_WORKFLOW_REF: repo + "/other" },
+    {
+      GITHUB_WORKFLOW_REF:
+        productionRepo + "/.github/workflows/prepare-release.yml@refs/heads/main",
+    },
   ])
     await expect(check(override)).rejects.toThrow();
   for (const title of [
@@ -1154,7 +1218,7 @@ test("automatic authorization binds the original live Start, independent reviewe
     GITHUB_SHA: nextBase,
     RECEIPT_PR: "8",
     GITHUB_EVENT_NAME: "workflow_dispatch",
-    GITHUB_WORKFLOW_REF: productionRepo + "/.github/workflows/prepare-release.yml@refs/heads/main",
+    GITHUB_WORKFLOW_REF: productionRepo + "/.github/workflows/publish.yml@refs/heads/main",
   };
   const recover = (owner = recorded) => recoverAgentReceipt(api, repairEnv, owner);
   expect(await recover()).toMatchObject({
@@ -1162,6 +1226,12 @@ test("automatic authorization binds the original live Start, independent reviewe
     source: squashHead,
     reviewCommit: initialHead,
   });
+  const legacy = { path: ".github/workflows/prepare-release.yml", workflow_id: 449307196 };
+  Object.assign(terminal, legacy);
+  expect(await recover()).toMatchObject({ source: squashHead, artifactId: 39 });
+  terminal.workflow_id = 289580512;
+  await expect(recover()).rejects.toThrow();
+  Object.assign(terminal, run, { run_number: 12, status: "completed", conclusion: "failure" });
   for (const other of [
     null,
     { ...recorded, done: true },
@@ -1186,7 +1256,13 @@ test("automatic authorization binds the original live Start, independent reviewe
 test("live generation and Gate accept precisely the repository generator's skill version changes", async () => {
   const { SKILL_MANIFESTS, validatePaths, validateSkillVersion } =
     await import("./release-automation.mjs");
-  const { readFileSync } = await import("node:fs");
+  const { existsSync, readFileSync, readdirSync } = await import("node:fs");
+  const skillManifests = readdirSync("skills", { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => "skills/" + entry.name + "/SKILL.md")
+    .filter((filename) => existsSync(filename))
+    .sort();
+  expect([...SKILL_MANIFESTS].sort()).toEqual(skillManifests);
   const files = [
     ...changedFiles,
     ...SKILL_MANIFESTS.map((filename) => ({ filename, status: "modified" })),
@@ -1246,7 +1322,7 @@ test("Start routes trusted gate and receipt events without starting generation",
   ]);
   expect(start.on.workflow_dispatch.inputs.mode.options).toEqual(["channel", "stable"]);
   expect(start.jobs["validate-entry"].if).toContain(
-    "(github.event_name == 'workflow_dispatch' && inputs.mode != 'channel') || github.event.action == 'agent-release-test-restart'",
+    "inputs.mode != 'channel' && inputs.repair == ''",
   );
   expect(start.jobs.plan.needs).toBe("validate-entry");
   expect(start.jobs.gate.if).toContain(
@@ -1256,8 +1332,37 @@ test("Start routes trusted gate and receipt events without starting generation",
   expect(start.jobs.receipt.if).toContain("github.event.action == 'agent-release-test-receipt'");
   expect(start.jobs.receipt.if).toContain("github.event.sender.login == 'github-actions[bot]'");
   expect(Object.values(start.jobs.receipt.permissions).every((v) => v === "read")).toBe(true);
-  const review = readWorkflow("release-review-signal");
-  expect(review.permissions).toEqual({});
+  expect(start.on.workflow_run.workflows).toEqual(["CI"]);
+  expect(start.on.repository_dispatch.types).toContain("agent-release-live");
+  expect(start.jobs.admission.if).toContain("github.event.action == 'agent-release-live'");
+  expect(start.jobs.admission.if).toContain("inputs.repair != ''");
+  expect(start.jobs["publish-channel"].if).toContain("inputs.repair == ''");
+  expect(start.jobs.plan.if).toContain("inputs.repair == ''");
+  expect(start.jobs.signal.if).toContain(
+    "github.event.workflow_run.path == '.github/workflows/ci.yml'",
+  );
+  const review = readWorkflow("ci");
+  expect(review.on.pull_request_review.types).toEqual(["submitted"]);
+  expect(review.jobs.notify.permissions).toEqual({});
+  expect(review.jobs.notify.if).toContain("github.event.review.state == 'approved'");
+  expect(review.jobs.notify.if).toContain(
+    "github.event.pull_request.head.repo.full_name == github.repository",
+  );
+  expect(review.concurrency.group).toContain("github.run_id");
+  for (const job of ["quality", "test", "check"]) {
+    expect(review.jobs[job].if).toContain("github.event_name != 'pull_request_review'");
+  }
   expect(review.jobs.notify.steps).toHaveLength(1);
   expect(review.jobs.notify.steps[0].uses).toBeUndefined();
+});
+
+test("only the four user-facing workflows remain in the source tree", async () => {
+  const { readdirSync } = await import("node:fs");
+  const entries = readdirSync(new URL("../../.github/workflows/", import.meta.url));
+  expect(entries.filter((file) => /\.ya?ml$/.test(file)).sort()).toEqual([
+    "ci.yml",
+    "cleanup-npm-tags.yml",
+    "publish-skills.yml",
+    "publish.yml",
+  ]);
 });

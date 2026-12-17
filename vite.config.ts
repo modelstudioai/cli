@@ -65,7 +65,26 @@ export default defineConfig({
       {
         // 普通业务命令只依赖 settings/flags/client；持久化和管理能力按命令族开放。
         files: ["packages/commands/src/commands/**/*.ts"],
-        rules: { "no-restricted-properties": restrictCommandCapabilities() },
+        rules: {
+          "no-restricted-properties": restrictCommandCapabilities(),
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                {
+                  name: "bailian-cli-core",
+                  importNames: [
+                    "callConsoleGateway",
+                    "anonymousConsoleCall",
+                    "fetchModelCapability",
+                  ],
+                  message:
+                    "Use client.console or client.consoleAnonymous so Zelda receives the CLI identity. For training models, pass the catalog caller to findModelCapability.",
+                },
+              ],
+            },
+          ],
+        },
       },
       {
         files: ["packages/commands/src/commands/config/**/*.ts"],
