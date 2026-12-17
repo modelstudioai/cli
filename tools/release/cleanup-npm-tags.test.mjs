@@ -1,3 +1,4 @@
+import { ALL_PACKAGES } from "./lib/packages.mjs";
 import { describe, expect, test } from "vite-plus/test";
 import { cleanupNpmTags, parseCleanupInputs } from "./cleanup-npm-tags.mjs";
 
@@ -10,7 +11,7 @@ const onlyCli = {
 };
 
 describe("npm tag cleanup", () => {
-  test("defaults to previewing all six packages and accepts mixed tag separators", () => {
+  test("defaults to previewing the original six packages and accepts mixed tag separators", () => {
     expect(parseCleanupInputs({ CLEANUP_TAGS: "skill, harness\nknowledge skill" })).toEqual({
       packages: [
         "bailian-cli",
@@ -44,6 +45,108 @@ describe("npm tag cleanup", () => {
     ).toThrow(/package/i);
     expect(() => parseCleanupInputs({ CLEANUP_TAGS: "skill", CLEANUP_DRY_RUN: "no" })).toThrow();
   });
+
+  const prepared = {
+    GITHUB_ACTIONS: "true",
+    RELEASE_ENTRY: "manual",
+    CLEANUP_MEMO_DSH: "true",
+    CLEANUP_TAGS: "prepared-2.9.0, prepared-2.10.0 prepared-2.9.0",
+    CLEANUP_DRY_RUN: "false",
+  };
+
+  test("only versioned prepared aliases can be deleted outside maintenance", () => {
+    const mixed = { ...prepared, CLEANUP_TAGS: "prepared-2.9.0 beta" };
+    expect(() => parseCleanupInputs(mixed)).toThrow(/maintenance/);
+    expect(() => parseCleanupInputs({ ...mixed, CLEANUP_TAGS: "prepared-beta" })).toThrow(
+      /maintenance/,
+    );
+    expect(parseCleanupInputs({ ...mixed, RELEASE_ENTRY: "maintenance" }).tags).toHaveLength(2);
+    expect(parseCleanupInputs({ ...mixed, CLEANUP_DRY_RUN: "true" }).dryRun).toBe(true);
+    expect(() => parseCleanupInputs({ ...prepared, RELEASE_ENTRY: "" })).toThrow();
+    expect(() => parseCleanupInputs({ ...prepared, RELEASE_ENTRY: "prepared" })).toThrow();
+  });
+
+  test.each([
+    "beta.2",
+    "prepared-1.0",
+    "prepared-02.1.0",
+    "prepared-2.0.0-rc.1",
+    "prepared-2.0.0 latest",
+  ])("does not widen tag syntax for %s", (tags) => {
+    expect(() => parseCleanupInputs({ CLEANUP_TAGS: tags })).toThrow();
+  });
+
+  function preparedFixture() {
+    const { registry, operations } = registryFixture();
+    const selection = parseCleanupInputs(prepared);
+    for (const { name } of ALL_PACKAGES) {
+      registry.set(name, {
+        latest: "2.10.0",
+        beta: "0.0.0-beta-old",
+        "prepared-2.9.0": "2.9.0",
+        "prepared-2.10.0": "2.10.0",
+      });
+    }
+    delete registry.get("bailian-cli")["prepared-2.9.0"];
+    delete registry.get("bailian-cli")["prepared-2.10.0"];
+    return { registry, operations, selection };
+  }
+
+  test("previews all seven packages and resumes after a partial failure without repeating deletes", async () => {
+    const { registry, operations, selection } = preparedFixture();
+    expect(selection.packages.toSorted()).toEqual(ALL_PACKAGES.map(({ name }) => name).toSorted());
+    const preview = await cleanupNpmTags({ ...selection, dryRun: true }, operations);
+    expect(preview.filter((entry) => entry.status === "preview")).toHaveLength(12);
+    expect(preview.filter((entry) => entry.status === "absent")).toHaveLength(2);
+    const remove = operations.removeTag;
+    let calls = 0;
+    operations.removeTag = async (name, tag) => {
+      calls++;
+      if (calls === 3) throw new Error("permission denied");
+      await remove(name, tag);
+    };
+    await expect(cleanupNpmTags(selection, operations)).rejects.toThrow("permission denied");
+    expect(calls).toBe(3);
+    const resumed = await cleanupNpmTags(selection, operations);
+    expect(resumed.filter((entry) => entry.status === "deleted")).toHaveLength(10);
+    expect(calls).toBe(13);
+    for (const tags of registry.values())
+      expect(tags).toEqual({ latest: "2.10.0", beta: "0.0.0-beta-old" });
+  });
+
+  test.each([
+    { latest: "2.9.0" },
+    { latest: "2.11.0" },
+    { latest: "2.10.0-rc.1" },
+    { latest: undefined },
+    { "prepared-2.9.0": "2.10.0" },
+  ])(
+    "refuses inconsistent releases before the first write even for a subset: %j",
+    async (change) => {
+      const { registry, operations, selection } = preparedFixture();
+      Object.assign(registry.get("bailian-memo-dsh"), change);
+      if ("latest" in change) selection.packages = ["bailian-cli-core"];
+      const before = structuredClone(registry);
+      await expect(cleanupNpmTags(selection, operations)).rejects.toThrow(/latest|prepared/i);
+      expect(registry).toEqual(before);
+    },
+  );
+
+  test.each([{ latest: "2.9.0" }, { "prepared-2.9.0": "2.10.0" }])(
+    "rechecks the target just before deletion: %j",
+    async (change) => {
+      const { registry, operations, selection } = preparedFixture();
+      const read = operations.readTags;
+      let reads = 0;
+      operations.readTags = async (name) => {
+        const tags = await read(name);
+        if (name === "bailian-cli-core" && ++reads === 2) Object.assign(tags, change);
+        return tags;
+      };
+      await expect(cleanupNpmTags(selection, operations)).rejects.toThrow(/changed|latest/);
+      expect(registry.get("bailian-cli-core")["prepared-2.9.0"]).toBe("2.9.0");
+    },
+  );
 
   function registryFixture() {
     const registry = new Map([
