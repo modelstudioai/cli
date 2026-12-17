@@ -127,7 +127,7 @@ function buildDoctorBase(ctx: DoctorContext, request: DoctorRequest): DoctorBase
 const DOCTOR_LLM_MODEL = "qwen4-max";
 const DOCTOR_THINKING_STAGES = ["doctor-plan", "doctor-synthesize"] as const;
 
-/** LLM is optional: only when a model credential exists; token cost is declared. */
+/** LLM is optional: only when a model credential exists. */
 function createDoctorLlm(
   ctx: DoctorContext,
   credentials: CredentialState,
@@ -136,13 +136,6 @@ function createDoctorLlm(
   if (credentials.apiKey !== "resolved") return undefined;
   const credential = ctx.client.exportApiCredential();
   if (!credential?.token.trim()) return undefined;
-  ctx.output.warning({
-    code: "DOCTOR_LLM_ENABLED",
-    message: {
-      "en-US": "LLM planning and synthesis consume tokens on this API key.",
-      "zh-CN": "LLM 规划与结论合成会消耗该 API Key 的 Token。",
-    },
-  });
   return createLLMClient({
     baseUrl: ctx.client.baseUrl,
     apiKey: credential.token,

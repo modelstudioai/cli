@@ -231,7 +231,6 @@ describe("e2e: doctor credential gating and dry-run", () => {
       "synthesize",
       "grounding",
     ]);
-    expect(stderr).not.toContain("DOCTOR_LLM_ENABLED");
   });
 
   test("--message --dry-run plans without evidence or LLM", async () => {
@@ -255,7 +254,6 @@ describe("e2e: doctor credential gating and dry-run", () => {
     expect(report.plan.steps.length).toBeGreaterThan(0);
     expect(report.evidence).toEqual([]);
     expect(report.degradations).toEqual([]);
-    expect(stderr).not.toContain("DOCTOR_LLM_ENABLED");
   });
 
   test("a free-form question plans an automatic docs wiki lookup", async () => {
