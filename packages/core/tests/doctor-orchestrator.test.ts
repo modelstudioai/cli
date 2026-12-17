@@ -19,6 +19,7 @@ import { DOCTOR_TOOL_MANIFEST } from "../src/doctor/tool-manifest.ts";
 import { WIKI_ERROR_DOC_RELATIVE } from "../src/doctor/knowledge.ts";
 import { resolveDiagnosticWindow } from "../src/doctor/window.ts";
 import type {
+  DoctorProgressEvent,
   DoctorRequest,
   ToolCallRequest,
   ToolCallResult,
@@ -238,6 +239,40 @@ describe("runDiagnostic", () => {
     expect(kinds.filter((kind) => kind === "tool_call")).toHaveLength(4);
     expect(kinds.filter((kind) => kind === "tool_result")).toHaveLength(4);
     expect(report.generatedAt).toBe(NOW_ISO);
+  });
+
+  test("progress events narrate plan, every tool step, synthesis and grounding", async () => {
+    const calls: ToolCallRequest[] = [];
+    const events: DoctorProgressEvent[] = [];
+    await runDiagnostic(
+      makeRequest("doctor.endpoint", { target: { endpointId: "ep-1" } }),
+      makeDeps({
+        toolHost: fakeToolHost({}, calls),
+        onProgress: (event) => events.push(event),
+      }),
+    );
+    expect(events[0]).toMatchObject({ kind: "plan", source: "deterministic" });
+    const planEvent = events[0] as Extract<DoctorProgressEvent, { kind: "plan" }>;
+    expect(planEvent.steps.length).toBeGreaterThan(0);
+    expect(planEvent.steps[0]).toMatchObject({ index: 1 });
+    expect(planEvent.steps[0]!.command).not.toBe("");
+    expect(events.filter((event) => event.kind === "step-start")).toHaveLength(calls.length);
+    expect(events.filter((event) => event.kind === "step-done")).toHaveLength(calls.length);
+    expect(events.at(-2)).toMatchObject({ kind: "synthesize-done", degraded: true });
+    expect(events.at(-1)).toMatchObject({ kind: "grounding-done", violations: 0 });
+  });
+
+  test("dry-run progress has plan and synthesis but no step events", async () => {
+    const events: DoctorProgressEvent[] = [];
+    await runDiagnostic(
+      makeRequest("doctor.model", { target: { model: "qwen-plus" }, dryRun: true }),
+      makeDeps({ onProgress: (event) => events.push(event) }),
+    );
+    expect(events.map((event) => event.kind)).toEqual([
+      "plan",
+      "synthesize-done",
+      "grounding-done",
+    ]);
   });
 });
 

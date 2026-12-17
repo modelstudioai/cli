@@ -11,6 +11,8 @@ import {
   createInstrumentedFetch,
   createLLMClient,
   getConfigDir,
+  isDoctorLabel,
+  labelName,
   renderReport,
   resolveCredentialState,
   resolveDiagnosticWindow,
@@ -19,6 +21,7 @@ import {
   type CredentialState,
   type DeclarationSet,
   type DoctorLocale,
+  type DoctorProgressEvent,
   type DoctorReport,
   type DoctorRequest,
   type FlagsDef,
@@ -73,6 +76,84 @@ type DoctorContext = Pick<
 /** Detect the resolved output locale through the runtime translator. */
 export function doctorLocale(ctx: DoctorContext): DoctorLocale {
   return ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) === "zh-CN" ? "zh-CN" : "en-US";
+}
+
+function stepName(label: string | undefined, command: string, locale: DoctorLocale): string {
+  if (label && isDoctorLabel(label)) return labelName(label, locale);
+  return label ?? command;
+}
+
+/**
+ * Render live progress as business text: the plan, which check is running and
+ * what it returned. Protocol ids stay in the JSON report, not on the terminal.
+ */
+function doctorProgressText(event: DoctorProgressEvent, locale: DoctorLocale): string | undefined {
+  const zh = locale === "zh-CN";
+  switch (event.kind) {
+    case "plan": {
+      const source =
+        event.source === "llm"
+          ? zh
+            ? "LLM 规划"
+            : "LLM-planned"
+          : zh
+            ? "内置计划"
+            : "built-in plan";
+      const header = zh
+        ? `检查计划（${source}，共 ${event.steps.length} 项）：`
+        : `Plan (${source}, ${event.steps.length} checks):`;
+      const steps = event.steps
+        .map(
+          (step) =>
+            `  ${step.index}. ${stepName(step.label, step.command, locale)} — ${step.command}`,
+        )
+        .join("\n");
+      return `${header}\n${steps}`;
+    }
+    case "step-start": {
+      const name = stepName(event.label, event.command, locale);
+      return zh
+        ? `[${event.index}/${event.total}] 正在检查${name}（${event.command}）…`
+        : `[${event.index}/${event.total}] Checking ${name} (${event.command})…`;
+    }
+    case "step-done": {
+      const name = stepName(event.label, event.command, locale);
+      const outcome = ((): string => {
+        switch (event.status) {
+          case "ok":
+            return event.records !== undefined
+              ? zh
+                ? `${event.records} 条记录`
+                : `${event.records} record(s)`
+              : zh
+                ? "完成"
+                : "done";
+          case "no_data":
+            return zh ? "时间窗内无数据" : "no data in window";
+          case "not_run":
+            return zh ? "跳过——缺少凭证" : "skipped — missing credential";
+          case "no_permission":
+            return zh ? "跳过——无权限" : "skipped — permission denied";
+          case "timeout":
+            return zh ? "超时" : "timed out";
+          default:
+            return zh
+              ? `失败——${event.message ?? "error"}`
+              : `failed — ${event.message ?? "error"}`;
+        }
+      })();
+      return `[${event.index}/${event.total}] ${name}: ${outcome}`;
+    }
+    case "synthesize-done":
+      return zh
+        ? `结论合成完成：${event.findings} 条结论${event.degraded ? "（仅事实兜底）" : ""}`
+        : `Synthesis complete: ${event.findings} finding(s)${event.degraded ? " (facts-only fallback)" : ""}`;
+    case "grounding-done":
+      if (event.violations === 0) return undefined;
+      return zh
+        ? `证据校验修正了 ${event.violations} 条结论`
+        : `Grounding corrected ${event.violations} finding(s)`;
+  }
 }
 
 /**
@@ -203,6 +284,10 @@ export async function runDoctorAgent(
     locale: base.locale,
     llm: request.dryRun ? undefined : createDoctorLlm(ctx, base.credentials),
     handoff: base.handoff,
+    onProgress: (event) => {
+      const text = doctorProgressText(event, base.locale);
+      if (text) ctx.output.progress(text);
+    },
   });
 }
 

@@ -8,6 +8,7 @@
  */
 import type { Degradation, LLMClient, Message } from "../advisor/engine/types.ts";
 import { isDoctorLabel, labelName, type DoctorLabel } from "./label-vocab.ts";
+import { DOCTOR_TOOL_MANIFEST } from "./tool-manifest.ts";
 import type {
   Citation,
   DoctorLocale,
@@ -239,80 +240,149 @@ interface LlmFindingShape {
   }[];
 }
 
-function validateLlmFindings(
-  parsed: { findings?: LlmFindingShape[] },
-  evidence: readonly Evidence[],
-  citations: readonly Citation[],
-): Finding[] | undefined {
-  if (!Array.isArray(parsed.findings) || parsed.findings.length === 0) return undefined;
-  const evidenceIds = new Set(evidence.map((item) => item.id));
-  const citationIds = new Set(citations.map((item) => item.id));
-  const findings: Finding[] = [];
-  for (const raw of parsed.findings) {
-    // LLM output is untrusted: a non-object entry must fail validation, not crash.
-    if (!raw || typeof raw !== "object") return undefined;
-    if (typeof raw.label !== "string" || !isDoctorLabel(raw.label)) return undefined;
-    if (typeof raw.status !== "string" || !FINDING_STATUSES.includes(raw.status as FindingStatus)) {
-      return undefined;
-    }
-    const status = raw.status as FindingStatus;
-    let reasonCode: ReasonCode = null;
-    if (raw.reasonCode != null) {
-      if (
-        typeof raw.reasonCode !== "string" ||
-        !REASON_CODES.includes(raw.reasonCode as Exclude<ReasonCode, null>)
-      ) {
-        return undefined;
-      }
-      reasonCode = raw.reasonCode as ReasonCode;
-    }
-    if (status === "unknown" && reasonCode === null) reasonCode = "unverified";
-    const conclusion = raw.conclusion;
+interface FindingRejection {
+  index: number;
+  reason: string;
+}
+
+/**
+ * Command paths the LLM may suggest in nextSteps: the tool manifest plus the
+ * commands the deterministic fallback itself emits. Anything else is a
+ * hallucination and gets dropped — users must never be handed fake commands.
+ */
+const KNOWN_COMMAND_PATHS: readonly string[] = [
+  ...DOCTOR_TOOL_MANIFEST.map((entry) => entry.commandPath.join(" ")),
+  "auth login",
+  "quota update",
+  "skill init",
+];
+
+/** True when the suggestion starts with a known command path (args allowed). */
+function isKnownCommand(command: string): boolean {
+  return KNOWN_COMMAND_PATHS.some((path) => command === path || command.startsWith(`${path} `));
+}
+
+interface ValidatedFindings {
+  findings: Finding[];
+  rejected: FindingRejection[];
+}
+
+/**
+ * Validate one LLM finding. LLM output is untrusted: malformed shapes are
+ * rejected with a human-readable reason (never thrown), and salvageable slips
+ * (non-array refs/nextSteps) coerce to empty instead of killing the batch.
+ */
+function validateOneFinding(
+  raw: unknown,
+  evidenceIds: ReadonlySet<string>,
+  citationIds: ReadonlySet<string>,
+): { finding: Finding } | { reason: string } {
+  if (!raw || typeof raw !== "object") return { reason: "entry is not an object" };
+  const shape = raw as LlmFindingShape;
+  if (typeof shape.label !== "string" || !isDoctorLabel(shape.label)) {
+    return { reason: `label "${String(shape.label)}" is not in the vocabulary` };
+  }
+  if (
+    typeof shape.status !== "string" ||
+    !FINDING_STATUSES.includes(shape.status as FindingStatus)
+  ) {
+    return { reason: `invalid status "${String(shape.status)}"` };
+  }
+  const status = shape.status as FindingStatus;
+  let reasonCode: ReasonCode = null;
+  if (shape.reasonCode != null) {
     if (
-      !conclusion ||
-      typeof conclusion["en-US"] !== "string" ||
-      typeof conclusion["zh-CN"] !== "string" ||
-      !conclusion["en-US"].trim() ||
-      !conclusion["zh-CN"].trim()
+      typeof shape.reasonCode !== "string" ||
+      !REASON_CODES.includes(shape.reasonCode as Exclude<ReasonCode, null>)
     ) {
-      return undefined;
+      return { reason: `invalid reasonCode "${String(shape.reasonCode)}"` };
     }
-    const evidenceRefs = (Array.isArray(raw.evidenceRefs) ? raw.evidenceRefs : []).filter((ref) =>
-      evidenceIds.has(ref),
-    );
-    const citationRefs = (Array.isArray(raw.citationRefs) ? raw.citationRefs : []).filter((ref) =>
-      citationIds.has(ref),
-    );
-    if (status !== "unknown" && evidenceRefs.length === 0) return undefined;
-    const nextSteps: NextStep[] = [];
-    for (const step of Array.isArray(raw.nextSteps) ? raw.nextSteps : []) {
-      if (
-        !step ||
-        typeof step !== "object" ||
-        !step.action ||
-        typeof step.action["en-US"] !== "string" ||
-        typeof step.action["zh-CN"] !== "string"
-      ) {
-        continue;
-      }
-      nextSteps.push({
-        action: { "en-US": step.action["en-US"], "zh-CN": step.action["zh-CN"] },
-        ...(typeof step.command === "string" ? { command: step.command } : {}),
-        ...(typeof step.url === "string" ? { url: step.url } : {}),
-        ...(step.risk === "read" || step.risk === "write-user-exec" ? { risk: step.risk } : {}),
-      });
+    reasonCode = shape.reasonCode as ReasonCode;
+  }
+  // A definite conclusion carries no "cannot conclude" reason code.
+  if (status !== "unknown") reasonCode = null;
+  else if (reasonCode === null) reasonCode = "unverified";
+  const conclusion = shape.conclusion;
+  if (
+    !conclusion ||
+    typeof conclusion["en-US"] !== "string" ||
+    typeof conclusion["zh-CN"] !== "string" ||
+    !conclusion["en-US"].trim() ||
+    !conclusion["zh-CN"].trim()
+  ) {
+    return { reason: "conclusion must be an object with non-empty en-US and zh-CN strings" };
+  }
+  const evidenceRefs = (Array.isArray(shape.evidenceRefs) ? shape.evidenceRefs : []).filter((ref) =>
+    evidenceIds.has(ref),
+  );
+  const citationRefs = (Array.isArray(shape.citationRefs) ? shape.citationRefs : []).filter((ref) =>
+    citationIds.has(ref),
+  );
+  if (status !== "unknown" && evidenceRefs.length === 0) {
+    return { reason: "definite finding cites no existing evidence id" };
+  }
+  const nextSteps: NextStep[] = [];
+  for (const step of Array.isArray(shape.nextSteps) ? shape.nextSteps : []) {
+    if (
+      !step ||
+      typeof step !== "object" ||
+      !step.action ||
+      typeof step.action["en-US"] !== "string" ||
+      typeof step.action["zh-CN"] !== "string"
+    ) {
+      continue;
     }
-    findings.push({
-      label: raw.label,
+    nextSteps.push({
+      action: { "en-US": step.action["en-US"], "zh-CN": step.action["zh-CN"] },
+      // Keep the guidance text but never surface an invented command path.
+      ...(typeof step.command === "string" && isKnownCommand(step.command)
+        ? { command: step.command }
+        : {}),
+      ...(typeof step.url === "string" ? { url: step.url } : {}),
+      ...(step.risk === "read" || step.risk === "write-user-exec" ? { risk: step.risk } : {}),
+    });
+  }
+  return {
+    finding: {
+      label: shape.label,
       status,
       reasonCode,
       conclusion: { "en-US": conclusion["en-US"], "zh-CN": conclusion["zh-CN"] },
       evidenceRefs,
       citationRefs,
       nextSteps,
-    });
+    },
+  };
+}
+
+/**
+ * Validate findings one by one: a single malformed finding must not discard
+ * the whole batch. Returns undefined only when the response has no findings
+ * array at all.
+ */
+function validateLlmFindings(
+  parsed: { findings?: unknown },
+  evidence: readonly Evidence[],
+  citations: readonly Citation[],
+): ValidatedFindings | undefined {
+  if (!Array.isArray(parsed.findings) || parsed.findings.length === 0) return undefined;
+  const evidenceIds = new Set(evidence.map((item) => item.id));
+  const citationIds = new Set(citations.map((item) => item.id));
+  const findings: Finding[] = [];
+  const rejected: FindingRejection[] = [];
+  for (const [index, raw] of parsed.findings.entries()) {
+    const outcome = validateOneFinding(raw, evidenceIds, citationIds);
+    if ("finding" in outcome) findings.push(outcome.finding);
+    else rejected.push({ index, reason: outcome.reason });
   }
-  return findings;
+  return { findings, rejected };
+}
+
+function rejectionSummary(rejected: readonly FindingRejection[]): string {
+  return rejected
+    .slice(0, 3)
+    .map((item) => `#${item.index + 1}: ${item.reason}`)
+    .join("; ");
 }
 
 export interface SynthesisInput {
@@ -365,13 +435,18 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
       role: "system",
       content:
         "You synthesize a cloud model-service diagnosis report from collected evidence. Rules: " +
-        "(1) only labels from the provided vocabulary; (2) status is pass/warn/fail/unknown; " +
+        "(1) use ONLY labels from the provided vocabulary, one finding per label; " +
+        "(2) status is pass/warn/fail/unknown; " +
         "(3) missing or unavailable data => status unknown with reasonCode (not_run/no_permission/timeout/no_data/unverified), NEVER zero or pass; " +
-        "(4) every pass/warn/fail finding must cite existing evidence ids in evidenceRefs; " +
+        "(4) every pass/warn/fail finding must cite existing evidence ids from evidenceIds in evidenceRefs; " +
         "(5) server error messages must be quoted verbatim, never rewritten; " +
-        "(6) conclusion must be an object with non-empty en-US and zh-CN strings; " +
-        "(7) nextSteps actions are bilingual objects; command is a CLI command path without binary prefix; mark user-executed writes risk write-user-exec. " +
-        'Reply as JSON: {"findings": [{label, status, reasonCode, conclusion, evidenceRefs, citationRefs, nextSteps}]}.',
+        "(6) conclusion MUST be an object with non-empty en-US and zh-CN strings; " +
+        "(7) evidenceRefs, citationRefs and nextSteps MUST be JSON arrays, never objects; " +
+        "(8) nextSteps actions are bilingual objects; command MUST be one of allowedCommands (arguments may follow), otherwise omit command and keep the guidance in action; mark user-executed writes risk write-user-exec; " +
+        "(9) if the question asks how to do something, still judge the evidence and put the how-to guidance into nextSteps. " +
+        'Reply as JSON: {"findings": [{"label": "quota-pressure", "status": "warn", "reasonCode": null, ' +
+        '"conclusion": {"en-US": "...", "zh-CN": "..."}, "evidenceRefs": ["ev-1"], "citationRefs": [], ' +
+        '"nextSteps": [{"action": {"en-US": "...", "zh-CN": "..."}, "command": "quota list", "risk": "read"}]}]}.',
     },
     {
       role: "user",
@@ -380,18 +455,47 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
         vocabulary: Object.keys(
           Object.fromEntries(input.evidence.map((item) => [input.labels[item.id], true])),
         ),
+        evidenceIds: input.evidence.map((item) => item.id),
+        allowedCommands: KNOWN_COMMAND_PATHS,
         citations: input.citations,
         evidence: evidenceForPrompt(input.evidence, input.labels),
       }),
     },
   ];
   try {
-    const parsed = await input.llm.chatJson<{ findings?: LlmFindingShape[] }>(messages, {
+    const parsed = await input.llm.chatJson<{ findings?: unknown }>(messages, {
       stage: "doctor-synthesize",
       signal: input.signal,
     });
-    const findings = validateLlmFindings(parsed, input.evidence, input.citations);
-    if (findings) return { findings, degraded: false };
+    const validated = validateLlmFindings(parsed, input.evidence, input.citations);
+    if (!validated) {
+      return {
+        findings: fallback(),
+        degraded: true,
+        degradation: {
+          stage: "synthesize",
+          fallback: "deterministic-findings",
+          kind: "invalid_findings",
+          message: "LLM response contained no findings array; reporting facts only.",
+        },
+      };
+    }
+    if (validated.findings.length > 0) {
+      // Partial adoption: keep every validated finding; report the rejects.
+      if (validated.rejected.length === 0) return { findings: validated.findings, degraded: false };
+      return {
+        findings: validated.findings,
+        degraded: false,
+        degradation: {
+          stage: "synthesize",
+          fallback: "partial-findings",
+          kind: "invalid_findings",
+          message:
+            `${validated.rejected.length} of ${validated.findings.length + validated.rejected.length} LLM findings failed validation ` +
+            `(${rejectionSummary(validated.rejected)}); kept the validated ones.`,
+        },
+      };
+    }
     return {
       findings: fallback(),
       degraded: true,
@@ -399,7 +503,7 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
         stage: "synthesize",
         fallback: "deterministic-findings",
         kind: "invalid_findings",
-        message: "LLM findings failed validation; reporting facts only.",
+        message: `all ${validated.rejected.length} LLM findings failed validation (${rejectionSummary(validated.rejected)}); reporting facts only.`,
       },
     };
   } catch (error) {

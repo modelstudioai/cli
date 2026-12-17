@@ -378,3 +378,31 @@ export interface ErrorRouteResult {
   /** Verbatim authoritative section(s) rendered for the matched entries. */
   authoritativeExcerpt?: string;
 }
+
+// ── Live progress ────────────────────────────────────────────────────────
+
+/**
+ * Business-level progress events emitted while a diagnosis runs. Data only:
+ * the product layer renders localized human text from these; JSON consumers
+ * read the trajectory inside the report instead.
+ */
+export type DoctorProgressEvent =
+  | {
+      kind: "plan";
+      source: "llm" | "deterministic";
+      rationale: string;
+      steps: { index: number; label?: string; command: string }[];
+    }
+  | { kind: "step-start"; index: number; total: number; label?: string; command: string }
+  | {
+      kind: "step-done";
+      index: number;
+      total: number;
+      label?: string;
+      command: string;
+      status: ToolStatus;
+      records?: number;
+      message?: string;
+    }
+  | { kind: "synthesize-done"; findings: number; degraded: boolean }
+  | { kind: "grounding-done"; violations: number };

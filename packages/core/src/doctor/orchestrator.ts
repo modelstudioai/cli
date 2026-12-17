@@ -27,6 +27,7 @@ import type {
   Citation,
   CredentialState,
   DeclarationSet,
+  DoctorProgressEvent,
   DoctorReport,
   DoctorRequest,
   DoctorTrajectoryEvent,
@@ -34,6 +35,7 @@ import type {
   Finding,
   IdentityView,
   Plan,
+  PlanStep,
   ResolvedWindow,
   ToolCallResult,
   ToolHost,
@@ -51,9 +53,21 @@ export interface DiagnosticDeps {
   now?: () => string;
   skillsDir?: string;
   handoff?: Omit<HandoffOptions, "locale">;
+  /** Live business-level progress; the product layer renders human text. */
+  onProgress?: (event: DoctorProgressEvent) => void;
 }
 
 const MAX_CITATIONS = 12;
+
+/** Human-facing command path for a plan step (product-independent). */
+function stepCommand(step: PlanStep): string {
+  if (step.kind === "knowledge") return "error-code wiki";
+  if (step.kind === "tool" && step.invocation) {
+    const entry = findToolManifestEntry(step.invocation.tool);
+    return entry ? entry.commandPath.join(" ") : step.invocation.tool;
+  }
+  return step.label ?? step.kind;
+}
 
 interface KnowledgeOutcome {
   evidence: Evidence;
@@ -140,6 +154,17 @@ export async function runDiagnostic(
   const plan: Plan = planOutcome.plan;
   if (planOutcome.degradation) degradations.push(planOutcome.degradation);
   trajectory.push({ kind: "plan", step: 0, plan });
+  const totalSteps = plan.steps.length;
+  deps.onProgress?.({
+    kind: "plan",
+    source: llm && !planOutcome.degradation ? "llm" : "deterministic",
+    rationale: plan.rationale,
+    steps: plan.steps.map((step, index) => ({
+      index: index + 1,
+      label: step.label,
+      command: stepCommand(step),
+    })),
+  });
 
   if (!request.dryRun) {
     let toolCalls = 0;
@@ -169,6 +194,15 @@ export async function runDiagnostic(
           query: step.knowledgeQuery,
           hits: outcome.hits,
         });
+        deps.onProgress?.({
+          kind: "step-done",
+          index: index + 1,
+          total: totalSteps,
+          label: "error-route",
+          command: "error-code wiki",
+          status: outcome.hits > 0 ? "ok" : "no_data",
+          records: outcome.hits,
+        });
         continue;
       }
       if (step.kind !== "tool" || !step.invocation) continue;
@@ -179,6 +213,14 @@ export async function runDiagnostic(
       const invocation = step.invocation;
       const entry = findToolManifestEntry(invocation.tool);
       if (!entry) continue;
+      const command = entry.commandPath.join(" ");
+      deps.onProgress?.({
+        kind: "step-start",
+        index: index + 1,
+        total: totalSteps,
+        label: step.label,
+        command,
+      });
       trajectory.push({
         kind: "tool_call",
         step: index + 1,
@@ -220,6 +262,16 @@ export async function runDiagnostic(
         status: result.status,
         evidenceId: evidence.id,
       });
+      deps.onProgress?.({
+        kind: "step-done",
+        index: index + 1,
+        total: totalSteps,
+        label: step.label,
+        command,
+        status: result.status,
+        ...(Array.isArray(result.raw) ? { records: result.raw.length } : {}),
+        ...(result.error ? { message: result.error.message } : {}),
+      });
       toolCalls += 1;
     }
   }
@@ -240,6 +292,11 @@ export async function runDiagnostic(
     findings: synthesis.findings.length,
     degraded: synthesis.degraded,
   });
+  deps.onProgress?.({
+    kind: "synthesize-done",
+    findings: synthesis.findings.length,
+    degraded: synthesis.degraded,
+  });
 
   const grounding = groundFindings(synthesis.findings, store.all(), citations);
   trajectory.push({
@@ -247,6 +304,7 @@ export async function runDiagnostic(
     step: plan.steps.length + 2,
     violations: grounding.result.violations,
   });
+  deps.onProgress?.({ kind: "grounding-done", violations: grounding.result.violations.length });
 
   return buildReport({
     command: request.command,

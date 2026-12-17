@@ -244,6 +244,51 @@ describe("e2e: doctor dry-run collects nothing", () => {
   });
 });
 
+describe("e2e: doctor live progress", () => {
+  test("text mode narrates the plan and synthesis on stderr", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      [
+        "doctor",
+        "model",
+        "qwen-plus",
+        "--dry-run",
+        "--api-key",
+        "sk-e2e-dummy",
+        "--output",
+        "text",
+      ],
+      NO_CREDENTIALS,
+    );
+    expect(exitCode, stderr).toBe(0);
+    expect(stderr).toMatch(/Plan \(built-in plan, \d+ checks\):/);
+    expect(stderr).toContain("Synthesis complete:");
+    expect(stdout).toContain("Bailian diagnosis report");
+    expect(stdout).not.toContain("evidence: ev-");
+  });
+
+  test("JSON mode keeps progress text off stderr", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      [
+        "doctor",
+        "model",
+        "qwen-plus",
+        "--dry-run",
+        "--api-key",
+        "sk-e2e-dummy",
+        "--output",
+        "json",
+      ],
+      NO_CREDENTIALS,
+    );
+    expect(exitCode, stderr).toBe(0);
+    expect(stderr).not.toContain("Plan (");
+    expect(stderr).not.toContain("Checking");
+    expect(stderr).not.toContain("Synthesis complete:");
+  });
+});
+
 describe("e2e: doctor export", () => {
   test("export without a saved report fails with a recovery hint", async () => {
     const { stderr, exitCode } = await runCommandInProcess(

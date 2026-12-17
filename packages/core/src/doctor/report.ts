@@ -6,6 +6,7 @@
 import type { Degradation } from "../advisor/engine/types.ts";
 import { collectEvidenceStrings } from "./evidence.ts";
 import { labelName, isDoctorLabel } from "./label-vocab.ts";
+import { findToolManifestEntry } from "./tool-manifest.ts";
 import { describeWindow } from "./window.ts";
 import type {
   Citation,
@@ -24,6 +25,7 @@ import type {
   InputMode,
   NextStep,
   Plan,
+  ReasonCode,
   ReportSummary,
   ResolvedWindow,
 } from "./types.ts";
@@ -116,60 +118,117 @@ const STATUS_MARK: Record<FindingStatus, string> = {
   unknown: "[UNKNOWN]",
 };
 
-/** Plain-text rendering for non-JSON output; locale selects the language. */
+/** Human wording for "cannot conclude" reason codes — no protocol jargon. */
+const REASON_TEXT: Record<Exclude<ReasonCode, null>, { "en-US": string; "zh-CN": string }> = {
+  not_run: { "en-US": "not run — missing credential", "zh-CN": "未执行——缺少凭证" },
+  not_applicable: { "en-US": "not applicable", "zh-CN": "不适用" },
+  no_permission: { "en-US": "permission denied", "zh-CN": "无权限" },
+  timeout: { "en-US": "timed out", "zh-CN": "超时" },
+  no_data: { "en-US": "no data in the requested window", "zh-CN": "请求时间窗内无数据" },
+  unverified: { "en-US": "collected but not verified", "zh-CN": "已采集但未验证" },
+};
+
+const STAGE_NAME: Record<string, { "en-US": string; "zh-CN": string }> = {
+  plan: { "en-US": "planning", "zh-CN": "规划" },
+  execute: { "en-US": "execution", "zh-CN": "执行" },
+  knowledge: { "en-US": "knowledge lookup", "zh-CN": "知识检索" },
+  synthesize: { "en-US": "synthesis", "zh-CN": "结论合成" },
+  grounding: { "en-US": "grounding", "zh-CN": "证据校验" },
+};
+
+/** Command paths actually executed, in order, deduplicated. */
+function checksPerformed(trajectory: readonly DoctorTrajectoryEvent[]): string[] {
+  const checks: string[] = [];
+  for (const event of trajectory) {
+    const name =
+      event.kind === "tool_result"
+        ? (findToolManifestEntry(event.tool)?.commandPath.join(" ") ?? event.tool)
+        : event.kind === "knowledge"
+          ? "error-code wiki"
+          : undefined;
+    if (name && !checks.includes(name)) checks.push(name);
+  }
+  return checks;
+}
+
+/**
+ * Plain-text rendering for non-JSON output: business conclusions, executed
+ * checks and actionable next steps. Internal ids and protocol fields stay in
+ * the JSON document; locale selects the language.
+ */
 export function renderReport(report: DoctorReport, locale: DoctorLocale): string {
+  const zh = locale === "zh-CN";
   const lines: string[] = [];
-  const title = locale === "zh-CN" ? "百炼诊断报告" : "Bailian diagnosis report";
-  lines.push(`${title} (${report.command}, ${report.mode})`);
   lines.push(
-    locale === "zh-CN"
-      ? `时间窗：${describeWindow(report.window)}`
-      : `Window: ${describeWindow(report.window)}`,
+    `${zh ? "百炼诊断报告" : "Bailian diagnosis report"} — ${report.command} (${report.mode})`,
   );
+  if (report.question) {
+    lines.push(zh ? `问题：${report.question}` : `Question: ${report.question}`);
+  }
   lines.push(
-    locale === "zh-CN"
-      ? `凭证：apiKey=${report.credentials.apiKey} console=${report.credentials.console}`
-      : `Credentials: apiKey=${report.credentials.apiKey} console=${report.credentials.console}`,
+    zh ? `时间窗：${describeWindow(report.window)}` : `Window: ${describeWindow(report.window)}`,
+  );
+  const credentialText = (state: string) =>
+    state === "resolved" ? (zh ? "就绪" : "ready") : zh ? "缺失" : "missing";
+  lines.push(
+    zh
+      ? `凭证：API Key ${credentialText(report.credentials.apiKey)} · 控制台 ${credentialText(report.credentials.console)}`
+      : `Credentials: API key ${credentialText(report.credentials.apiKey)} · console ${credentialText(report.credentials.console)}`,
   );
   const summary = report.summary;
   lines.push(
-    locale === "zh-CN"
-      ? `总体：${STATUS_MARK[summary.overallStatus]} pass=${summary.counts.pass} warn=${summary.counts.warn} fail=${summary.counts.fail} unknown=${summary.counts.unknown}（未验证 ${summary.unverified}）`
-      : `Overall: ${STATUS_MARK[summary.overallStatus]} pass=${summary.counts.pass} warn=${summary.counts.warn} fail=${summary.counts.fail} unknown=${summary.counts.unknown} (unverified ${summary.unverified})`,
+    zh
+      ? `总体：${STATUS_MARK[summary.overallStatus]} ${summary.counts.fail} 失败 · ${summary.counts.warn} 警告 · ${summary.counts.unknown} 未知 · ${summary.counts.pass} 通过`
+      : `Overall: ${STATUS_MARK[summary.overallStatus]} ${summary.counts.fail} fail · ${summary.counts.warn} warn · ${summary.counts.unknown} unknown · ${summary.counts.pass} pass`,
   );
+  const checks = checksPerformed(report.trajectory);
+  if (checks.length > 0) {
+    lines.push(zh ? `已执行检查：${checks.join("、")}` : `Checks performed: ${checks.join(", ")}`);
+  }
   lines.push("");
   for (const finding of report.findings) {
     const name = isDoctorLabel(finding.label) ? labelName(finding.label, locale) : finding.label;
-    const reason = finding.reasonCode ? ` (${finding.reasonCode})` : "";
+    const reason =
+      finding.status === "unknown" && finding.reasonCode
+        ? ` (${REASON_TEXT[finding.reasonCode][locale]})`
+        : "";
     lines.push(`${STATUS_MARK[finding.status]} ${name}${reason}`);
     lines.push(`  ${finding.conclusion[locale]}`);
-    if (finding.evidenceRefs.length > 0) {
-      lines.push(`  evidence: ${finding.evidenceRefs.join(", ")}`);
-    }
   }
   if (report.findings.length === 0) {
     lines.push(
-      locale === "zh-CN"
+      zh
         ? "（本次未产生结论，见 plan 与 trajectory）"
         : "(No findings produced; see plan and trajectory.)",
     );
   }
   if (report.nextSteps.length > 0) {
     lines.push("");
-    lines.push(locale === "zh-CN" ? "后续步骤：" : "Next steps:");
-    for (const step of report.nextSteps) {
+    lines.push(zh ? "后续步骤：" : "Next steps:");
+    for (const [index, step] of report.nextSteps.entries()) {
       const suffix = step.command ? ` → ${step.command}` : step.url ? ` → ${step.url}` : "";
-      lines.push(`  - ${step.action[locale]}${suffix}`);
+      lines.push(`  ${index + 1}. ${step.action[locale]}${suffix}`);
     }
   }
   if (report.degradations.length > 0) {
     lines.push("");
-    lines.push(
-      locale === "zh-CN"
-        ? `降级 ${report.degradations.length} 项（结论以事实为准，详见 JSON 输出 degradations）。`
-        : `${report.degradations.length} degradation(s); conclusions stay factual — see degradations in JSON output.`,
-    );
+    lines.push(zh ? "说明：" : "Notes:");
+    for (const degradation of report.degradations) {
+      const stage = STAGE_NAME[degradation.stage]?.[locale] ?? degradation.stage;
+      lines.push(`  - ${stage}: ${degradation.message}`);
+    }
   }
+  lines.push("");
+  const exportHint = report.handoff.exportCommand
+    ? zh
+      ? ` 分享脱敏支持包：${report.handoff.exportCommand}`
+      : ` Share a redacted support package: ${report.handoff.exportCommand}`
+    : "";
+  lines.push(
+    zh
+      ? `证据：共采集 ${report.evidence.length} 条记录（原始数据见 JSON 输出）。${exportHint}`
+      : `Evidence: ${report.evidence.length} record(s) collected (raw data in JSON output).${exportHint}`,
+  );
   return lines.join("\n");
 }
 

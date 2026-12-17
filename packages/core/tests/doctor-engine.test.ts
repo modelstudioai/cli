@@ -557,6 +557,103 @@ describe("doctor synthesizer", () => {
     expect(outcome.degradation).toMatchObject({ stage: "synthesize", kind: "invalid_findings" });
   });
 
+  test("one malformed finding does not discard the valid ones (partial adoption)", async () => {
+    const store = createEvidenceStore(now);
+    const evidence = addEvidence(store, { tool: "monitor.errors", raw: [{ code: "Throttling" }] });
+    const llm = fakeLlm(async () => ({
+      findings: [
+        {
+          label: "error-distribution",
+          status: "warn",
+          conclusion: { "en-US": "429 spike", "zh-CN": "429 尖峰" },
+          evidenceRefs: [evidence.id],
+        },
+        { label: "rate-limit-advice", status: "pass", conclusion: { "en-US": "x", "zh-CN": "y" } },
+      ],
+    }));
+    const outcome = await synthesizeFindings({
+      evidence: store.all(),
+      citations: [],
+      labels: { [evidence.id]: "error-distribution" },
+      locale: "en-US",
+      llm,
+    });
+    expect(outcome.degraded).toBe(false);
+    expect(outcome.findings).toHaveLength(1);
+    expect(outcome.findings[0]).toMatchObject({ label: "error-distribution", status: "warn" });
+    expect(outcome.degradation).toMatchObject({
+      stage: "synthesize",
+      kind: "invalid_findings",
+      fallback: "partial-findings",
+    });
+    expect(outcome.degradation!.message).toContain("not in the vocabulary");
+  });
+
+  test("a definite finding drops the LLM's reasonCode; unknown keeps it", async () => {
+    const store = createEvidenceStore(now);
+    const evidence = addEvidence(store, { tool: "monitor.errors", raw: [{ code: "Throttling" }] });
+    const llm = fakeLlm(async () => ({
+      findings: [
+        {
+          label: "error-distribution",
+          status: "fail",
+          reasonCode: "no_data",
+          conclusion: { "en-US": "errors found", "zh-CN": "存在错误" },
+          evidenceRefs: [evidence.id],
+        },
+      ],
+    }));
+    const outcome = await synthesizeFindings({
+      evidence: store.all(),
+      citations: [],
+      labels: { [evidence.id]: "error-distribution" },
+      locale: "en-US",
+      llm,
+    });
+    expect(outcome.findings[0]).toMatchObject({ status: "fail", reasonCode: null });
+  });
+
+  test("a hallucinated next-step command is dropped; known commands survive", async () => {
+    const store = createEvidenceStore(now);
+    const evidence = addEvidence(store, { tool: "quota.list", raw: [{ model: "qwen3.8-max" }] });
+    const llm = fakeLlm(async () => ({
+      findings: [
+        {
+          label: "quota-pressure",
+          status: "warn",
+          conclusion: { "en-US": "quota tight", "zh-CN": "配额紧张" },
+          evidenceRefs: [evidence.id],
+          nextSteps: [
+            {
+              action: { "en-US": "Raise the limit", "zh-CN": "提升限额" },
+              command: "quota upgrade --model qwen3.8-max --limit 1000000",
+              risk: "write-user-exec",
+            },
+            {
+              action: { "en-US": "Inspect current limits", "zh-CN": "查看当前限额" },
+              command: "quota list",
+              risk: "read",
+            },
+          ],
+        },
+      ],
+    }));
+    const outcome = await synthesizeFindings({
+      evidence: store.all(),
+      citations: [],
+      labels: { [evidence.id]: "quota-pressure" },
+      locale: "en-US",
+      llm,
+    });
+    expect(outcome.degraded).toBe(false);
+    const steps = outcome.findings[0]!.nextSteps;
+    expect(steps).toHaveLength(2);
+    // Guidance text survives, but the invented command path never reaches users.
+    expect(steps[0]).toMatchObject({ action: { "en-US": "Raise the limit" } });
+    expect(steps[0]!.command).toBeUndefined();
+    expect(steps[1]).toMatchObject({ command: "quota list", risk: "read" });
+  });
+
   test("LLM failure falls back to facts with llm_unavailable", async () => {
     const store = createEvidenceStore(now);
     const evidence = addEvidence(store, { tool: "monitor.errors", raw: [] });
@@ -734,6 +831,32 @@ describe("doctor report", () => {
     expect(chinese).toContain("百炼诊断报告");
     expect(chinese).toContain("配额压力");
     expect(renderReport(makeReport({ findings: [] }), "zh-CN")).toContain("本次未产生结论");
+  });
+
+  test("text rendering is business-readable: human reasons, no protocol ids", () => {
+    const report = makeReport();
+    const english = renderReport(report, "en-US");
+    expect(english).not.toContain("evidence: ev-");
+    expect(english).toContain("(no data in the requested window)");
+    expect(english).toContain("Credentials: API key missing");
+    expect(english).toContain("Evidence: 0 record(s) collected");
+    const chinese = renderReport(report, "zh-CN");
+    expect(chinese).toContain("请求时间窗内无数据");
+    expect(chinese).toContain("凭证：API Key 缺失");
+    expect(chinese).toContain("证据：共采集");
+  });
+
+  test("text rendering lists the checks actually performed", () => {
+    const report = makeReport({
+      trajectory: [
+        { kind: "tool_result", step: 1, tool: "monitor.errors", status: "ok", evidenceId: "ev-1" },
+        { kind: "knowledge", step: 2, query: "Throttling", hits: 2 },
+      ],
+    });
+    expect(renderReport(report, "en-US")).toContain(
+      "Checks performed: monitor errors, error-code wiki",
+    );
+    expect(renderReport(report, "zh-CN")).toContain("已执行检查：monitor errors、error-code wiki");
   });
 
   test("export package carries only codes, request ids and the summary", () => {
