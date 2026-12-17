@@ -446,6 +446,66 @@ describe("doctor synthesizer", () => {
     expect(synthesizeDeterministic(store.all(), {}, "en-US")).toEqual([]);
   });
 
+  test("documentation evidence stays factual: sources listed, no invented answer", () => {
+    const store = createEvidenceStore(now);
+    const evidence = addEvidence(store, {
+      tool: "knowledge.wiki-search",
+      raw: {
+        hits: [
+          {
+            relativePath: "bailian-docs-llm-wiki/wiki/guides/prime.md",
+            title: "Prime 模式",
+            line: 5,
+            excerpt: "qwen4-max 支持 Prime 模式。",
+            score: 8,
+          },
+        ],
+      },
+    });
+    const findings = synthesizeDeterministic(
+      store.all(),
+      { [evidence.id]: "documentation" },
+      "en-US",
+    );
+    expect(findings[0]).toMatchObject({
+      label: "documentation",
+      status: "unknown",
+      reasonCode: "unverified",
+    });
+    expect(findings[0]!.conclusion["en-US"]).toContain("prime.md");
+    expect(findings[0]!.conclusion["zh-CN"]).toContain("文档片段");
+  });
+
+  test("documentation without hits is no_data, missing wiki suggests skill init", () => {
+    const store = createEvidenceStore(now);
+    const empty = addEvidence(store, { tool: "knowledge.wiki-search", raw: { hits: [] } });
+    const emptyFindings = synthesizeDeterministic(
+      store.all(),
+      { [empty.id]: "documentation" },
+      "en-US",
+    );
+    expect(emptyFindings[0]).toMatchObject({ status: "unknown", reasonCode: "no_data" });
+    const missingStore = createEvidenceStore(now);
+    const missing = missingStore.add(
+      {
+        tool: "knowledge.wiki-search",
+        status: "no_data",
+        raw: null,
+        query: evidenceQuery("knowledge wiki-search", {}),
+      },
+      { missing: ["wiki-skill"] },
+    );
+    const missingFindings = synthesizeDeterministic(
+      missingStore.all(),
+      { [missing.id]: "documentation" },
+      "en-US",
+    );
+    expect(missingFindings[0]!.nextSteps[0]).toMatchObject({
+      command: "skill init",
+      risk: "write-user-exec",
+    });
+  });
+
   test("valid LLM findings are adopted; unknown without reason gets unverified", async () => {
     const store = createEvidenceStore(now);
     const evidence = addEvidence(store, { tool: "monitor.errors", raw: [{ code: "Throttling" }] });

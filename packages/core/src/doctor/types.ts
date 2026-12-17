@@ -121,6 +121,8 @@ export interface PlanStep {
   label?: string;
   invocation?: ToolInvocationSpec;
   knowledgeQuery?: string;
+  /** Which knowledge source a knowledge step consults (default error-route). */
+  knowledgeScope?: "error-route" | "wiki-search";
   branches?: BranchRule[];
 }
 
@@ -272,7 +274,13 @@ export type DoctorTrajectoryEvent =
       evidenceId?: string;
     }
   | { kind: "replan"; step: number; record: ReplanRecord }
-  | { kind: "knowledge"; step: number; query: string; hits: number }
+  | {
+      kind: "knowledge";
+      step: number;
+      query: string;
+      hits: number;
+      scope?: "error-route" | "wiki-search";
+    }
   | { kind: "synthesize"; step: number; findings: number; degraded: boolean }
   | { kind: "grounding"; step: number; violations: GroundingViolation[] };
 

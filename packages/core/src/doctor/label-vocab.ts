@@ -49,6 +49,10 @@ export const DOCTOR_LABELS = {
     "en-US": "Error code routing",
     "zh-CN": "错误码路由",
   },
+  documentation: {
+    "en-US": "Documentation knowledge",
+    "zh-CN": "文档知识",
+  },
   credentials: {
     "en-US": "Credentials",
     "zh-CN": "凭证状态",

@@ -23,6 +23,7 @@ import { createPlan, defaultStop } from "./planner.ts";
 import { buildReport } from "./report.ts";
 import { synthesizeFindings } from "./synthesizer.ts";
 import { findToolManifestEntry } from "./tool-manifest.ts";
+import { searchWikiDocs } from "./wiki-search.ts";
 import type {
   Citation,
   CredentialState,
@@ -61,7 +62,9 @@ const MAX_CITATIONS = 12;
 
 /** Human-facing command path for a plan step (product-independent). */
 function stepCommand(step: PlanStep): string {
-  if (step.kind === "knowledge") return "error-code wiki";
+  if (step.kind === "knowledge") {
+    return step.knowledgeScope === "wiki-search" ? "docs wiki search" : "error-code wiki";
+  }
   if (step.kind === "tool" && step.invocation) {
     const entry = findToolManifestEntry(step.invocation.tool);
     return entry ? entry.commandPath.join(" ") : step.invocation.tool;
@@ -131,6 +134,61 @@ function runKnowledgeStep(
   return { evidence, citations, hits: route.entries.length };
 }
 
+/**
+ * General docs-wiki lookup for free-form questions: verbatim matched sections
+ * and model catalog records become evidence + citations. Offline and structural;
+ * answering the question is the synthesizer's job, never this step's.
+ */
+function runWikiSearchStep(
+  query: string,
+  store: ReturnType<typeof createEvidenceStore>,
+  skillsDir?: string,
+): KnowledgeOutcome {
+  const outcome = searchWikiDocs(query, skillsDir);
+  const evidenceQueryRecord = evidenceQuery("knowledge wiki-search", { question: query });
+  if (outcome.status !== "ok") {
+    const evidence = store.add(
+      {
+        tool: "knowledge.wiki-search",
+        status: "no_data",
+        raw: { reason: outcome.status, path: outcome.path },
+        query: evidenceQueryRecord,
+      },
+      { missing: ["wiki-skill"] },
+    );
+    return {
+      evidence,
+      citations: [],
+      hits: 0,
+      degradation: {
+        stage: "knowledge",
+        fallback: "no-docs",
+        kind: "wiki_unavailable",
+        message: `docs wiki ${outcome.status}: ${outcome.path}`,
+      },
+    };
+  }
+  const citations: Citation[] = outcome.hits.slice(0, MAX_CITATIONS).map((hit, index) => ({
+    id: `cite-${index + 1}`,
+    sourcePointer: `wiki:${hit.relativePath}#L${hit.line}`,
+    kind: "wiki",
+  }));
+  const evidence = store.add({
+    tool: "knowledge.wiki-search",
+    status: outcome.hits.length > 0 ? "ok" : "no_data",
+    raw: {
+      question: query,
+      hits: outcome.hits.map((hit, index) => ({
+        ...hit,
+        ...(citations[index] ? { citationId: citations[index].id } : {}),
+      })),
+      anchor: readWikiAnchor(skillsDir),
+    },
+    query: evidenceQueryRecord,
+  });
+  return { evidence, citations, hits: outcome.hits.length };
+}
+
 /** Credential gate: a missing domain demotes the call to not_run, never throws. */
 function credentialBlocked(credential: string, credentials: CredentialState): boolean {
   if (credential === "console") return credentials.console === "missing";
@@ -179,27 +237,26 @@ export async function runDiagnostic(
         break;
       }
       if (step.kind === "knowledge" && step.knowledgeQuery) {
-        const outcome = runKnowledgeStep(
-          step.knowledgeQuery,
-          request.evidence.http,
-          store,
-          deps.skillsDir,
-        );
+        const wikiSearch = step.knowledgeScope === "wiki-search";
+        const outcome = wikiSearch
+          ? runWikiSearchStep(step.knowledgeQuery, store, deps.skillsDir)
+          : runKnowledgeStep(step.knowledgeQuery, request.evidence.http, store, deps.skillsDir);
         citations.push(...outcome.citations);
         if (outcome.degradation) degradations.push(outcome.degradation);
-        labels[outcome.evidence.id] = "error-route";
+        labels[outcome.evidence.id] = wikiSearch ? "documentation" : "error-route";
         trajectory.push({
           kind: "knowledge",
           step: index + 1,
           query: step.knowledgeQuery,
           hits: outcome.hits,
+          scope: wikiSearch ? "wiki-search" : "error-route",
         });
         deps.onProgress?.({
           kind: "step-done",
           index: index + 1,
           total: totalSteps,
-          label: "error-route",
-          command: "error-code wiki",
+          label: wikiSearch ? "documentation" : "error-route",
+          command: wikiSearch ? "docs wiki search" : "error-code wiki",
           status: outcome.hits > 0 ? "ok" : "no_data",
           records: outcome.hits,
         });

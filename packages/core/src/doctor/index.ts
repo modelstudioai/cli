@@ -9,6 +9,7 @@ export * from "./tool-manifest.ts";
 export * from "./window.ts";
 export * from "./credentials.ts";
 export * from "./knowledge.ts";
+export * from "./wiki-search.ts";
 export * from "./evidence.ts";
 export * from "./planner.ts";
 export * from "./synthesizer.ts";

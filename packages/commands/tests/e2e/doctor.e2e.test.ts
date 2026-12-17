@@ -242,6 +242,32 @@ describe("e2e: doctor dry-run collects nothing", () => {
     );
     expect(exitCode).toBe(3);
   });
+
+  test("a free-form question plans an automatic docs wiki lookup", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      [
+        "doctor",
+        "qwen4-max支持prime模式吗？",
+        "--dry-run",
+        "--api-key",
+        "sk-e2e-dummy",
+        "--output",
+        "json",
+      ],
+      NO_CREDENTIALS,
+    );
+    expect(exitCode, stderr).toBe(0);
+    const report = parseStdoutJson<ReportShape>(stdout);
+    expect(report.plan.steps[0]).toMatchObject({
+      kind: "knowledge",
+      label: "documentation",
+      knowledgeScope: "wiki-search",
+      knowledgeQuery: "qwen4-max支持prime模式吗？",
+    });
+    // Dry-run still collects nothing: the wiki step is planned, not executed.
+    expect(report.evidence).toEqual([]);
+  });
 });
 
 describe("e2e: doctor live progress", () => {

@@ -238,6 +238,38 @@ export interface PlanOutcome {
   degradation?: Degradation;
 }
 
+/**
+ * Knowledge steps are deterministic, never left to the LLM's discretion:
+ * free-form questions always consult the docs wiki, and an error code always
+ * routes against the error-code table. Prepended after planning so an LLM
+ * plan cannot trim the knowledge source away.
+ */
+function withKnowledgeSteps(plan: Plan, request: DoctorRequest): Plan {
+  const steps = [...plan.steps];
+  if (request.command === "doctor" && request.question) {
+    steps.unshift({
+      id: "step-wiki",
+      kind: "knowledge",
+      label: "documentation",
+      knowledgeQuery: request.question,
+      knowledgeScope: "wiki-search",
+    });
+  }
+  if (
+    request.command === "doctor.error" &&
+    request.evidence.code &&
+    !steps.some((step) => step.kind === "knowledge" && step.knowledgeScope !== "wiki-search")
+  ) {
+    steps.unshift({
+      id: "step-knowledge",
+      kind: "knowledge",
+      label: "error-route",
+      knowledgeQuery: request.evidence.code,
+    });
+  }
+  return { ...plan, steps };
+}
+
 /** Plan with the LLM when available; always fall back to the deterministic menu. */
 export async function createPlan(
   request: DoctorRequest,
@@ -245,7 +277,7 @@ export async function createPlan(
   llm?: LLMClient,
   signal?: AbortSignal,
 ): Promise<PlanOutcome> {
-  const fallback = buildFallbackPlan(request, window);
+  const fallback = withKnowledgeSteps(buildFallbackPlan(request, window), request);
   if (!llm) return { plan: fallback };
   const menu = buildToolMenu(request, window);
   const messages: Message[] = [
@@ -254,6 +286,7 @@ export async function createPlan(
       content:
         "You plan read-only evidence collection for a cloud model-service diagnosis. " +
         "Choose steps ONLY from the provided menu (same tool names); you may drop irrelevant steps or refine args, never invent tools. " +
+        "Documentation wiki lookup is added automatically for free-form questions; do not plan it. " +
         'Reply as JSON: {"rationale": string, "steps": [{"label": string, "tool": string, "args": object, "expect": string}]}. ' +
         "Keep every label from the menu vocabulary. Do not request write operations.",
     },
@@ -272,7 +305,7 @@ export async function createPlan(
   try {
     const parsed = await llm.chatJson<LlmPlanShape>(messages, { stage: "doctor-plan", signal });
     const plan = validateLlmPlan(parsed, request, window);
-    if (plan) return { plan };
+    if (plan) return { plan: withKnowledgeSteps(plan, request) };
     return {
       plan: fallback,
       degradation: {

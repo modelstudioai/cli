@@ -53,6 +53,19 @@ function emptySkillsRoot(): string {
   return root;
 }
 
+/** Minimal docs wiki: one prime-mode guide section + a model catalog record. */
+function installWikiSearchFixture(): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-wiki-orch-")));
+  tempRoots.push(root);
+  const docPath = join(root, "bailian-docs-llm-wiki", "wiki", "guides", "prime.md");
+  mkdirSync(dirname(docPath), { recursive: true });
+  writeFileSync(docPath, "#高速推理\n\n## Prime 模式\n\nqwen4-max 支持 Prime 模式。\n");
+  const catalogPath = join(root, "bailian-docs-llm-wiki", "models", "models.jsonl");
+  mkdirSync(dirname(catalogPath), { recursive: true });
+  writeFileSync(catalogPath, JSON.stringify({ model: "qwen4-max", name: "Qwen4-Max" }));
+  return root;
+}
+
 afterEach(() => {
   for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -273,6 +286,83 @@ describe("runDiagnostic", () => {
       "synthesize-done",
       "grounding-done",
     ]);
+  });
+
+  test("a free-form question consults the docs wiki and cites matched sections", async () => {
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "qwen4-max支持prime模式吗？" }),
+      makeDeps({ skillsDir: installWikiSearchFixture() }),
+    );
+    expect(report.plan.steps[0]).toMatchObject({
+      kind: "knowledge",
+      label: "documentation",
+      knowledgeScope: "wiki-search",
+    });
+    const wikiEvidence = report.evidence.find((item) => item.tool === "knowledge.wiki-search");
+    expect(wikiEvidence).toBeDefined();
+    expect(wikiEvidence!.coverage.missing).toEqual([]);
+    expect((wikiEvidence!.raw as { hits: unknown[] }).hits.length).toBeGreaterThan(0);
+    expect(report.citations[0]!.sourcePointer).toMatch(
+      /^wiki:bailian-docs-llm-wiki\/wiki\/.*#L\d+$/,
+    );
+    const docFinding = report.findings.find((finding) => finding.label === "documentation");
+    expect(docFinding).toMatchObject({ status: "unknown", reasonCode: "unverified" });
+    expect(docFinding!.conclusion["en-US"]).toContain("prime.md");
+    const knowledgeEvent = report.trajectory.find((event) => event.kind === "knowledge");
+    expect(knowledgeEvent).toMatchObject({ scope: "wiki-search" });
+  });
+
+  test("an LLM plan cannot trim the automatic wiki knowledge step", async () => {
+    const llm: LLMClient = {
+      chat: async () => "",
+      chatJson: async <Result>() =>
+        ({
+          rationale: "minimal",
+          steps: [{ label: "credentials", tool: "auth.status", args: {} }],
+        }) as Result,
+      chatWithTools: async () => ({ content: "", toolCalls: [] }),
+    };
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "qwen4-max支持prime模式吗？" }),
+      makeDeps({ llm, skillsDir: installWikiSearchFixture() }),
+    );
+    expect(report.plan.steps).toHaveLength(2);
+    expect(report.plan.steps[0]).toMatchObject({
+      kind: "knowledge",
+      knowledgeScope: "wiki-search",
+    });
+    expect(report.plan.steps[1]).toMatchObject({ kind: "tool", label: "credentials" });
+  });
+
+  test("matched docs hits correct a misleading no_data reason code", async () => {
+    let chatJsonCalls = 0;
+    const llm: LLMClient = {
+      chat: async () => "",
+      chatJson: async <Result>() => {
+        chatJsonCalls += 1;
+        if (chatJsonCalls === 1) return { rationale: "docs only", steps: [] } as Result;
+        return {
+          findings: [
+            {
+              label: "documentation",
+              status: "unknown",
+              reasonCode: "no_data",
+              conclusion: { "en-US": "Docs matched.", "zh-CN": "文档已命中。" },
+              evidenceRefs: ["ev-1"],
+              citationRefs: [],
+              nextSteps: [],
+            },
+          ],
+        } as Result;
+      },
+      chatWithTools: async () => ({ content: "", toolCalls: [] }),
+    };
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "qwen4-max支持prime模式吗？" }),
+      makeDeps({ llm, skillsDir: installWikiSearchFixture() }),
+    );
+    const docFinding = report.findings.find((finding) => finding.label === "documentation");
+    expect(docFinding).toMatchObject({ status: "unknown", reasonCode: "unverified" });
   });
 });
 

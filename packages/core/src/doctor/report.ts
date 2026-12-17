@@ -144,7 +144,9 @@ function checksPerformed(trajectory: readonly DoctorTrajectoryEvent[]): string[]
       event.kind === "tool_result"
         ? (findToolManifestEntry(event.tool)?.commandPath.join(" ") ?? event.tool)
         : event.kind === "knowledge"
-          ? "error-code wiki"
+          ? event.scope === "wiki-search"
+            ? "docs wiki search"
+            : "error-code wiki"
           : undefined;
     if (name && !checks.includes(name)) checks.push(name);
   }
@@ -209,6 +211,18 @@ export function renderReport(report: DoctorReport, locale: DoctorLocale): string
       const suffix = step.command ? ` → ${step.command}` : step.url ? ` → ${step.url}` : "";
       lines.push(`  ${index + 1}. ${step.action[locale]}${suffix}`);
     }
+  }
+  const docSources = [
+    ...new Set(
+      report.citations
+        .filter((citation) => citation.kind === "wiki")
+        .map((citation) => citation.sourcePointer.replace(/^wiki:/, "")),
+    ),
+  ];
+  if (docSources.length > 0) {
+    lines.push("");
+    lines.push(zh ? "参考文档（bailian-docs-llm-wiki）：" : "References (bailian-docs-llm-wiki):");
+    for (const source of docSources) lines.push(`  - ${source}`);
   }
   if (report.degradations.length > 0) {
     lines.push("");

@@ -184,6 +184,66 @@ function errorRouteFinding(items: Evidence[], locale: DoctorLocale): Finding {
   };
 }
 
+/**
+ * Docs-wiki evidence: matched sections are stated as facts with their source
+ * paths; answering the question itself needs LLM synthesis, so the no-LLM
+ * fallback stays unknown rather than inventing an answer.
+ */
+function documentationFinding(items: Evidence[], locale: DoctorLocale): Finding {
+  const name = labelName("documentation", locale);
+  const matched = items.find((item) => {
+    if (item.coverage.missing.length > 0) return false;
+    const raw = item.raw as { hits?: unknown[] } | null;
+    return (
+      raw !== null && typeof raw === "object" && Array.isArray(raw.hits) && raw.hits.length > 0
+    );
+  });
+  if (matched) {
+    const raw = matched.raw as { hits: { relativePath: string; title: string }[] };
+    const sources = raw.hits
+      .slice(0, 3)
+      .map((hit) => `${hit.relativePath} (${hit.title})`)
+      .join("; ");
+    return {
+      label: "documentation",
+      status: "unknown",
+      reasonCode: "unverified",
+      conclusion: {
+        "en-US": `${name}: matched ${raw.hits.length} documentation section(s): ${sources}. Verbatim text is in evidence ${matched.id}; run with an API key to let the LLM interpret it.`,
+        "zh-CN": `${name}：命中 ${raw.hits.length} 个文档片段：${sources}。原文见证据 ${matched.id}；使用 API Key 运行可由 LLM 解读。`,
+      },
+      evidenceRefs: items.map((item) => item.id),
+      citationRefs: [],
+      nextSteps: [],
+    };
+  }
+  const unavailable = items.find((item) => item.coverage.missing.length > 0);
+  return {
+    label: "documentation",
+    status: "unknown",
+    reasonCode: unavailable ? reasonCodeForMissing(unavailable.coverage.missing[0]) : "no_data",
+    conclusion: {
+      "en-US": `${name}: no documentation section matched the question; not interpreted.`,
+      "zh-CN": `${name}：未命中与问题相关的文档片段，不做解释。`,
+    },
+    evidenceRefs: items.map((item) => item.id),
+    citationRefs: [],
+    nextSteps: unavailable
+      ? [
+          {
+            action: {
+              "en-US":
+                "Install or update the bailian-docs-llm-wiki skill to enable documentation lookup.",
+              "zh-CN": "安装或更新 bailian-docs-llm-wiki 技能以启用文档检索。",
+            },
+            command: "skill init",
+            risk: "write-user-exec",
+          },
+        ]
+      : [],
+  };
+}
+
 /** One finding per label, facts only — the no-LLM fallback. */
 export function synthesizeDeterministic(
   evidence: readonly Evidence[],
@@ -202,6 +262,10 @@ export function synthesizeDeterministic(
   for (const [label, items] of byLabel) {
     if (label === "error-route") {
       findings.push(errorRouteFinding(items, locale));
+      continue;
+    }
+    if (label === "documentation") {
+      findings.push(documentationFinding(items, locale));
       continue;
     }
     const usable = items.filter((item) => item.coverage.missing.length === 0);
@@ -367,13 +431,32 @@ function validateLlmFindings(
 ): ValidatedFindings | undefined {
   if (!Array.isArray(parsed.findings) || parsed.findings.length === 0) return undefined;
   const evidenceIds = new Set(evidence.map((item) => item.id));
+  const evidenceById = new Map(evidence.map((item) => [item.id, item]));
   const citationIds = new Set(citations.map((item) => item.id));
   const findings: Finding[] = [];
   const rejected: FindingRejection[] = [];
   for (const [index, raw] of parsed.findings.entries()) {
     const outcome = validateOneFinding(raw, evidenceIds, citationIds);
-    if ("finding" in outcome) findings.push(outcome.finding);
-    else rejected.push({ index, reason: outcome.reason });
+    if ("finding" in outcome) {
+      const finding = outcome.finding;
+      // "no_data" describes the telemetry window; matched docs sections are
+      // not window-scoped, so the reason code would mislabel the finding.
+      if (finding.label === "documentation" && finding.reasonCode === "no_data") {
+        const hasHits = finding.evidenceRefs.some((ref) => {
+          const item = evidenceById.get(ref);
+          if (!item || item.tool !== "knowledge.wiki-search") return false;
+          const raw = item.raw as { hits?: unknown[] } | null;
+          return (
+            raw !== null &&
+            typeof raw === "object" &&
+            Array.isArray(raw.hits) &&
+            raw.hits.length > 0
+          );
+        });
+        if (hasHits) finding.reasonCode = "unverified";
+      }
+      findings.push(finding);
+    } else rejected.push({ index, reason: outcome.reason });
   }
   return { findings, rejected };
 }
@@ -403,6 +486,8 @@ export interface SynthesisOutcome {
 }
 
 const EVIDENCE_RAW_LIMIT = 4000;
+/** Wiki hits carry several verbatim sections; they need a larger budget. */
+const WIKI_EVIDENCE_RAW_LIMIT = 12000;
 
 function evidenceForPrompt(
   evidence: readonly Evidence[],
@@ -410,6 +495,8 @@ function evidenceForPrompt(
 ): unknown[] {
   return evidence.map((item) => {
     const serialized = JSON.stringify(item.raw ?? null);
+    const limit =
+      item.tool === "knowledge.wiki-search" ? WIKI_EVIDENCE_RAW_LIMIT : EVIDENCE_RAW_LIMIT;
     return {
       id: item.id,
       label: labels[item.id],
@@ -417,8 +504,8 @@ function evidenceForPrompt(
       query: item.query,
       coverage: item.coverage,
       raw:
-        serialized.length > EVIDENCE_RAW_LIMIT
-          ? `${serialized.slice(0, EVIDENCE_RAW_LIMIT)}…[truncated]`
+        serialized.length > limit
+          ? `${serialized.slice(0, limit)}…[truncated]`
           : (item.raw ?? null),
     };
   });
@@ -443,7 +530,8 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
         "(6) conclusion MUST be an object with non-empty en-US and zh-CN strings; " +
         "(7) evidenceRefs, citationRefs and nextSteps MUST be JSON arrays, never objects; " +
         "(8) nextSteps actions are bilingual objects; command MUST be one of allowedCommands (arguments may follow), otherwise omit command and keep the guidance in action; mark user-executed writes risk write-user-exec; " +
-        "(9) if the question asks how to do something, still judge the evidence and put the how-to guidance into nextSteps. " +
+        "(9) if the question asks how to do something, still judge the evidence and put the how-to guidance into nextSteps; " +
+        "(10) knowledge.wiki-search evidence carries verbatim documentation sections and model catalog records in raw.hits (each hit has a citationId); answer capability/how-to questions grounded in those docs, cite the matching citationIds in citationRefs, and if the docs do not cover the question use status unknown and say so — never guess; when the docs list supported models (e.g. prime variants in the catalog) and the asked model is absent from that list, state explicitly that current docs do not list it as supported; for documentation findings with matched hits never use reasonCode no_data (that refers to the telemetry window) — use unverified. " +
         'Reply as JSON: {"findings": [{"label": "quota-pressure", "status": "warn", "reasonCode": null, ' +
         '"conclusion": {"en-US": "...", "zh-CN": "..."}, "evidenceRefs": ["ev-1"], "citationRefs": [], ' +
         '"nextSteps": [{"action": {"en-US": "...", "zh-CN": "..."}, "command": "quota list", "risk": "read"}]}]}.',
