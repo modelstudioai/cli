@@ -157,6 +157,7 @@ export {
 } from "./service-planes.ts";
 export { createRequestSignals, type RequestSignals } from "./request-signals.ts";
 export {
+  prepareBailianControl,
   createBailianControlUser,
   listBailianControlWorkspaces,
   resetBailianControlPolicies4Agent,

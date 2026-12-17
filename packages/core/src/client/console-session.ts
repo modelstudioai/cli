@@ -1,7 +1,6 @@
 import type { ConfigFile, Identity, Settings } from "../config/schema.ts";
 import type { ConsoleCredential, OpenApiCredential } from "../auth/types.ts";
 import type { OpenApiCredentialProvider } from "../auth/aliyun-types.ts";
-import type { HttpDeps } from "./http.ts";
 import type { RequestSignals } from "./request-signals.ts";
 import { BailianError } from "../errors/base.ts";
 import { CredentialError } from "../errors/credential.ts";
@@ -15,7 +14,7 @@ import {
 } from "../config/telemetry-account.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { requirePreConsoleGateway } from "../config/control-plane.ts";
-import { callConsoleGateway } from "../console/gateway.ts";
+import { callConsoleGateway, type ConsoleRequestOptions } from "../console/gateway.ts";
 import { oauthConfigurationFingerprint, sameConsoleProfile } from "../auth/openapi-provider.ts";
 import {
   persistConsoleAccessToken,
@@ -33,11 +32,10 @@ import {
   type AuthExchangeReporter,
 } from "../auth/exchange.ts";
 
-interface ConsoleSessionOptions {
+interface ConsoleSessionOptions extends ConsoleRequestOptions {
   identity: Identity;
   settings: Settings;
   baseUrl: string;
-  debug?: HttpDeps["debug"];
   consoleCred?: ConsoleCredential;
   resolveConsoleOpenApiCredential?: () => OpenApiCredential | Promise<OpenApiCredential>;
   openApiProvider?: OpenApiCredentialProvider;
@@ -78,6 +76,8 @@ function oauthUnavailable(error: unknown): boolean {
 /** Internal Console credential lifecycle; each instance owns its cache and in-flight exchange. */
 export class ConsoleSession {
   private rejected = new Set<string>();
+  // An OpenAPI exchange can issue a command-only token alongside a separate Console login.
+  private temporaryOAuth?: ConsoleCredential;
   private readonly pendingAccountUids = new WeakMap<
     ConsoleCredential,
     Promise<string | undefined>
@@ -148,6 +148,7 @@ export class ConsoleSession {
         settings.timeout,
         { api, data },
         {
+          cli: this.deps.cli,
           debug: this.deps.debug,
           recoveryHint: this.deps.consoleRecoveryHint,
           preControlPlane: pre,
@@ -211,7 +212,7 @@ export class ConsoleSession {
           this.deps.consoleCred = cached;
       } else if (previous?.method === "aliyun-oauth") {
         openApiProvider.resolveConsoleTarget(previous);
-        if (!profileRenewal) this.deps.consoleCred = undefined;
+        if (!profileRenewal && previous !== this.temporaryOAuth) this.deps.consoleCred = undefined;
       }
     }
     const credential = this.deps.consoleCred;
@@ -337,14 +338,25 @@ export class ConsoleSession {
     const target =
       provider?.resolveConsoleTarget(unresolvedTarget, "console", credential) ?? unresolvedTarget;
     const sameScope = sameConsoleScope(telemetryConsoleScope(file), target);
+    // An OpenAPI-bound call may use a different account than the default Console login.
+    // OAuth keeps its own secure session cache even when that login must stay untouched.
+    const canUpdateDefault =
+      sameScope &&
+      !(
+        provider?.preserveConsoleLogin &&
+        (file.access_token?.trim() || file.aliyun_oauth?.console_enabled)
+      );
     const signer =
       credential.source === "config" &&
       credential.method !== "aliyun-oauth" &&
       !credential.securityToken &&
-      sameScope
+      canUpdateDefault
         ? credential
         : undefined;
-    const persist = credential.method === "aliyun-oauth" || Boolean(signer);
+    const persist =
+      credential.method === "aliyun-oauth"
+        ? Boolean(file.aliyun_oauth?.console_enabled || canUpdateDefault)
+        : Boolean(signer);
     // A delegated static exchange neither adopts nor writes the default token. Its
     // signer may renew the default token independently while this call runs.
     const allowDefaultRenewal =
@@ -442,7 +454,7 @@ export class ConsoleSession {
         if (persist && !dryRun) {
           if (issued.method === "aliyun-oauth") {
             await provider?.saveConsoleCredential(issued);
-            if (sameScope && file.access_token)
+            if (canUpdateDefault && file.access_token)
               await persistOAuthConsoleAccount(
                 issued,
                 undefined,
@@ -465,18 +477,23 @@ export class ConsoleSession {
         const committed = persist && !dryRun ? readProfile() : undefined;
         // A concurrent logout can finish after the secure-store write. Allow
         // migration of a legacy token, but never adopt a disabled OAuth session.
-        if (
-          committed &&
-          issued.method === "aliyun-oauth" &&
-          (!committed.aliyun_oauth?.console_enabled || !sameConsoleProfile(file, committed, true))
-        )
-          throw accountChanged();
+        if (committed && issued.method === "aliyun-oauth") {
+          const expected = file.aliyun_oauth
+            ? { ...file, aliyun_oauth: { ...file.aliyun_oauth, console_enabled: true } }
+            : file;
+          if (
+            !committed.aliyun_oauth?.console_enabled ||
+            !sameConsoleProfile(expected, committed, true)
+          )
+            throw accountChanged();
+        }
         if (!dryRun)
           reportAuthExchange(this.deps.onAuthExchange, {
             kind: "console-token",
             profile: configName ?? "default",
             persisted: persist,
           });
+        if (!persist && issued.method === "aliyun-oauth") this.temporaryOAuth = issued;
         return this.adopt(issued, committed);
       },
     );

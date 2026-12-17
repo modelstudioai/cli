@@ -147,10 +147,11 @@ node tools/release/publish-channel.mjs --channel test --dry-run
 
 独立入口：GitHub Actions → **Clean npm tags**（`.github/workflows/cleanup-npm-tags.yml`）。
 
-- 发布包复选框按该workflow实际选项选择；`tags` 输入待删除的标签，支持空格、逗号或换行分隔。
+- 勾选目标包。`bailian-memo-dsh` 默认不勾选，实际删除前先确认目标包已授权清理工作流。`tags` 支持空格、逗号或换行分隔。
 - `dry_run` 默认开启，只查询并预览。实际删除前先检查预览，再取消勾选；首次试跑只选 `bailian-cli`，标签填 `release-test`。
-- 先校验全部输入并读取所有所选包的标签，拒绝空选择、非法标签和 `latest`；标签不存在则跳过。
-- 实际删除串行调用 `npm dist-tag rm`，每次删除前检查标签是否仍指向预览版本，删除后最多查询 5 次确认（间隔 1、2、4、8 秒），容忍 registry 短暂返回旧数据，删除命令只执行一次；发生错误立即停止，已删除的标签不会自动恢复。日志及 Actions Summary 保留每条完成结果，可按同样输入重跑剩余项。
+- 清理历史版本别名时，可在 `RELEASE_ENTRY=manual` 下从最新 `main` 运行，标签例如 `prepared-2.23.0 prepared-2.24.0`。即使只选一个包，也会检查七个包的 `latest` 对应同一正式版本。别名必须指向名称中的版本，且不高于 `latest`。任何一个包不符合就中止。
+- 普通渠道标签（包括和历史版本别名混选）仍需 `RELEASE_ENTRY=maintenance`。实际删除前先检查发布任务，进入共享队列后复核主分支和发布记录。若有未完成的发布，先恢复发布。禁止删除 `latest`，标签不存在则跳过。
+- 实际删除串行调用 `npm dist-tag rm`，每次删除前检查标签是否仍指向本次执行开始时读取的版本，删除后最多查询 5 次确认（间隔 1、2、4、8 秒），容忍 registry 短暂返回旧数据，删除命令只执行一次；发生错误立即停止，已删除的标签不会自动恢复。日志及 Actions Summary 保留每条完成结果，可按同样输入重跑剩余项。
 - 此入口不发布版本、不构建二进制、不修改 CDN、不删除 npm 历史版本。
 - 所有目标包需要新增指向 `modelstudioai/cli` / `cleanup-npm-tags.yml` 的 Trusted Publisher，开启 **Allow npm dist-tag**；保留原 `publish.yml` 配置。清理入口使用 npm 11.21.0、`id-token: write` 和 GitHub 托管 runner，不使用长效 npm token。
 - 新增手动 workflow 需先进入默认分支才能触发。新 Trusted Publisher 有 48 小时首次验证期限；2026-10-15 首次试跑仅删除 `bailian-cli` 的 `release-test`，npm 页面确认该清理连接已变为 `Valid`，没有发布新版本。其他连接仍需查看各包页面确认，不能由清理成功推断 `Valid`。不要为验证自动发布 beta。
