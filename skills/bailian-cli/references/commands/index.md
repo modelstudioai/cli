@@ -190,7 +190,7 @@ Use this index for the skill-scoped quick index and global flags.
 | `bl update`                         | No Auth                         | Update the CLI to the latest or a specified version                                                                                   | [update.md](update.md)         |
 | `bl usage coding-plan`              | Console                         | Show Coding Plan quota usage                                                                                                          | [usage.md](usage.md)           |
 | `bl usage token-plan`               | Console                         | Show Token Plan quota usage                                                                                                           | [usage.md](usage.md)           |
-| `bl workspace init`                 | No Auth                         | Initialize Bailian workspace and activate postpaid services                                                                           | [workspace.md](workspace.md)   |
+| `bl workspace init`                 | AK/SK                           | Initialize Bailian workspace and activate postpaid services                                                                           | [workspace.md](workspace.md)   |
 | `bl workspace list`                 | Console                         | List all workspaces                                                                                                                   | [workspace.md](workspace.md)   |
 
 ## By group

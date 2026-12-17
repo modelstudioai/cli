@@ -572,7 +572,7 @@ export default defineCommand({
       const accountUid = await validateConsoleAccessToken(
         { ...target, ...(gateway ? { gateway } : {}), token: accessToken },
         effectiveSettings,
-        { debug: deps.debug },
+        { identity, debug: deps.debug },
       );
       await store.login({
         access_key_id: flags.accessKeyId,

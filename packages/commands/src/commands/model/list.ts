@@ -1,5 +1,4 @@
 import {
-  anonymousConsoleCall,
   defineCommand,
   fetchModelDetail,
   fetchModelGroups,
@@ -419,9 +418,7 @@ export default defineCommand({
     const { settings, flags } = ctx;
     const format = settings.output;
     const modelKey = flags.model;
-    const call = anonymousConsoleCall(settings, {
-      debug: (diagnostic) => ctx.output.debug(diagnostic),
-    });
+    const call = ctx.client.consoleAnonymous;
 
     // ── Detail mode ──
     if (modelKey) {

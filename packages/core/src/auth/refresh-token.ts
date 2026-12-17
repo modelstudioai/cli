@@ -10,7 +10,7 @@ import {
 } from "../console/gateway.ts";
 import { readConfigFile, mutateConfigFile } from "../config/loader.ts";
 import { getConfigPath } from "../config/paths.ts";
-import { Client } from "../client/client.ts";
+import { Client, consoleRequestOptions } from "../client/client.ts";
 import type { OpenApiCredential } from "./types.ts";
 import { sameConsoleProfile } from "./openapi-provider.ts";
 import {
@@ -79,11 +79,15 @@ export function resolveCLIAccessTokenTarget(
   };
 }
 
-/** 首次登录只读验证；直接调用网关，避免错误触发递归刷新。 */
+type LoginValidationOptions = Partial<Pick<HttpDeps, "identity" | "debug">> & {
+  signal?: AbortSignal;
+};
+
+/** Check only the supplied token. Session resolution could substitute an existing account. */
 export async function validateConsoleAccessToken(
   target: ConsoleGatewayTarget,
   settings: Pick<Settings, "timeout" | "preControlPlane">,
-  options: Pick<HttpDeps, "debug"> & { signal?: AbortSignal } = {},
+  options: LoginValidationOptions = {},
 ): Promise<string | undefined> {
   const caller = await readConsoleCaller(target, settings, options);
   return caller?.accountId;
@@ -92,13 +96,17 @@ export async function validateConsoleAccessToken(
 async function readConsoleCaller(
   target: ConsoleGatewayTarget,
   settings: Pick<Settings, "timeout" | "preControlPlane">,
-  options: Pick<HttpDeps, "debug"> & { signal?: AbortSignal } = {},
+  options: LoginValidationOptions = {},
 ): Promise<{ userId: string; accountId: string } | undefined> {
   const response = (await callConsoleGateway(
     target,
     settings.timeout,
     { api: "zeldaEasy.cornerstone-portal.cs-console.loginInfo", data: {} },
-    { ...options, preControlPlane: settings.preControlPlane },
+    {
+      ...consoleRequestOptions(options),
+      signal: options.signal,
+      preControlPlane: settings.preControlPlane,
+    },
   )) as ConsoleLoginResponse;
 
   if (response?.data?.success !== true) {
@@ -141,11 +149,13 @@ export function consoleCallerFromLoginInfo(raw: unknown) {
 export async function identifyConsoleAccount(
   target: ConsoleGatewayTarget,
   settings: Pick<Settings, "timeout" | "preControlPlane">,
+  options: LoginValidationOptions = {},
 ): Promise<string | undefined> {
-  return validateConsoleAccessToken(target, {
-    ...settings,
-    timeout: Math.min(settings.timeout, 1),
-  }).catch(() => undefined);
+  return validateConsoleAccessToken(
+    target,
+    { ...settings, timeout: Math.min(settings.timeout, 1) },
+    options,
+  ).catch(() => undefined);
 }
 
 export function getOpenApiCallerIdentity(
@@ -275,7 +285,7 @@ export async function refreshAccessToken(opts: {
     await validateConsoleAccessToken(
       { ...resolveCLIAccessTokenTarget(opts.settings, opts.baseUrl), token },
       opts.settings,
-      { debug: opts.debug },
+      { identity: opts.identity, debug: opts.debug },
     );
   }
 
