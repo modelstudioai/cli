@@ -232,6 +232,12 @@ export default defineTelemetryCommand({
       "zh-CN":
         "--workspace-id 绑定整次执行：空间身份只解析一次，并传递给所有接受该参数的监控、日志、告警与限流读取。",
     },
+    {
+      "en-US":
+        "Platform buckets are stamped with the interval end; peak day/hour are reported as the interval start, and the daily peak probe queries whole calendar days in --timezone.",
+      "zh-CN":
+        "平台时序桶以区间右端点打时间戳；峰值日/峰值时段按区间起点报告，日级峰值取数按 --timezone 的整日历日查询。",
+    },
   ],
   validate: (flags) => validateSummaryFlags(flags),
   async run(ctx) {

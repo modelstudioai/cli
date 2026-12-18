@@ -10,7 +10,9 @@ import {
   BailianError,
   ExitCode,
   SUMMARY_THRESHOLDS,
+  ceilDayMs,
   dayWindowMs,
+  dayStartMs,
   metricPoints,
   normalizeAlertRules,
   normalizeErrorCodeRows,
@@ -328,6 +330,12 @@ async function fetchPerModelCore(
 ): Promise<Pick<PerModelEvidence, "errors" | "daily">> {
   const { request } = context;
   const scoped = { ...filterDTO(request), models: [model] };
+  // Daily buckets are stamped with the interval end and align to the query grid.
+  // Query whole calendar days so the peak day is exact instead of query-aligned.
+  const dailyWindow = {
+    startTime: dayStartMs(request.startTime, request.timezoneOffsetMinutes),
+    endTime: ceilDayMs(request.endTime, request.timezoneOffsetMinutes),
+  };
   const [errors, daily] = await Promise.all([
     runSource<ErrorCodeRow[]>(context, `S2.errors:${model}`, ERROR_CODE_API, async () =>
       normalizeErrorCodeRows(
@@ -346,8 +354,8 @@ async function fetchPerModelCore(
         fetchSeries(context, {
           ...scoped,
           metricFilters: metricFilter(["model_call_failed_count", "model_call_429_count"]),
-          startTime: request.startTime,
-          endTime: request.endTime,
+          startTime: dailyWindow.startTime,
+          endTime: dailyWindow.endTime,
           step: 86400,
         }),
       (series) => metricPoints(series, "model_call_failed_count").length === 0,

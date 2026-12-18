@@ -84,8 +84,8 @@ const modelBErrorsPayload = [
   { httpStatusCode: 500, errorCode: "InternalError", callCount: 10, callPercent: 1 },
 ];
 
-// Buckets start at 14:30 Beijing time, so the peak calendar day spans two buckets.
-const peakDayStart = Date.UTC(2026, 11, 10, 6, 30);
+// Daily buckets are stamped with the interval END: this one ends at 12-11 00:00 Beijing.
+const peakDayStart = Date.UTC(2026, 11, 10, 16, 0);
 const dailySeries = [
   {
     metricName: "model_call_failed_count",
@@ -501,6 +501,12 @@ test("standard depth fans out the documented reads and reports a grounded classi
       (filter) => filter.metricName,
     ),
   ).toEqual(["model_call_failed_count", "model_call_429_count"]);
+  // The daily probe queries whole calendar days (Beijing midnight = 16:00 UTC).
+  const dailyStart = dailyCall.reqDTO.startTime as number;
+  const dailyEnd = dailyCall.reqDTO.endTime as number;
+  expect(dailyStart % 86_400_000).toBe(57_600_000);
+  expect(dailyEnd % 86_400_000).toBe(57_600_000);
+  expect((dailyEnd - dailyStart) % 86_400_000).toBe(0);
 
   const hourlyCall = calls.find(
     (call) =>
@@ -510,6 +516,10 @@ test("standard depth fans out the documented reads and reports a grounded classi
   )!;
   expect(hourlyCall.reqDTO.startTime).toBe(Date.UTC(2026, 11, 10, 16, 0));
   expect(hourlyCall.reqDTO.endTime).toBe(Date.UTC(2026, 11, 11, 16, 0));
+  // The reported peak hour is the interval start, not the platform's right edge.
+  const peakHour = (report.models[0] as unknown as { peakHour: { timestamp: number } | null })
+    .peakHour;
+  expect(peakHour?.timestamp).toBe(Date.UTC(2026, 11, 11, 2, 0));
 
   // standard depth must not sample logs or fetch bodies.
   expect(calls.some((call) => call.api === auditLogsApi)).toBe(false);

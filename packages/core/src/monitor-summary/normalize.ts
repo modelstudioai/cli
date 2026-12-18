@@ -103,6 +103,10 @@ export function metricPoints(
     .sort((left, right) => left.timestamp - right.timestamp);
 }
 
+/** Platform series buckets are left-closed/right-open and stamped with the interval END. */
+export const DAY_STEP_MS = 86_400_000;
+export const HOUR_STEP_MS = 3_600_000;
+
 function offsetDate(timestamp: number, offsetMinutes: number): Date {
   return new Date(timestamp + offsetMinutes * 60_000);
 }
@@ -135,6 +139,17 @@ export function formatOffsetIso(timestamp: number, offsetMinutes: number): strin
   );
 }
 
+/** Start of the calendar day containing `timestamp`, in the requested offset. */
+export function dayStartMs(timestamp: number, offsetMinutes: number): number {
+  return dayWindowMs(calendarDay(timestamp, offsetMinutes), offsetMinutes).startTime;
+}
+
+/** Round up to the next calendar-day boundary (exact boundaries stay put). */
+export function ceilDayMs(timestamp: number, offsetMinutes: number): number {
+  const start = dayStartMs(timestamp, offsetMinutes);
+  return timestamp > start ? start + DAY_STEP_MS : start;
+}
+
 /**
  * Merge adjacent buckets into calendar days. `--days` buckets align to the
  * query start (e.g. 14:30), so a calendar day can span two buckets.
@@ -142,10 +157,12 @@ export function formatOffsetIso(timestamp: number, offsetMinutes: number): strin
 export function calendarDayTotals(
   points: SeriesPoint[],
   offsetMinutes: number,
+  stepMs: number = DAY_STEP_MS,
 ): Array<{ day: string; count: number }> {
   const totals = new Map<string, number>();
   for (const point of points) {
-    const day = calendarDay(point.timestamp, offsetMinutes);
+    // Buckets carry the interval end; the failure belongs to the day it started in.
+    const day = calendarDay(point.timestamp - stepMs, offsetMinutes);
     totals.set(day, (totals.get(day) ?? 0) + point.value);
   }
   return [...totals.entries()]
@@ -154,8 +171,12 @@ export function calendarDayTotals(
 }
 
 /** Peak calendar day by merged failure count; null when every bucket is zero. */
-export function peakCalendarDay(points: SeriesPoint[], offsetMinutes: number): string | null {
-  const days = calendarDayTotals(points, offsetMinutes).filter((entry) => entry.count > 0);
+export function peakCalendarDay(
+  points: SeriesPoint[],
+  offsetMinutes: number,
+  stepMs: number = DAY_STEP_MS,
+): string | null {
+  const days = calendarDayTotals(points, offsetMinutes, stepMs).filter((entry) => entry.count > 0);
   if (days.length === 0) return null;
   return days.reduce((best, entry) => (entry.count > best.count ? entry : best)).day;
 }

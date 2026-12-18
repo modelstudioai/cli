@@ -381,6 +381,7 @@ Not accepted by this command (global flags it opts out of): `--timeout`.
 - --out archives the same JSON document (also in text mode). Request/response bodies are included only when the platform retained them; review the file before sharing.
 - Long read-only flow: with --output text each step is announced on stderr as it runs. The flow is not time-capped and does not accept --timeout; control cost with --depth / --top / --sample / --concurrent.
 - --workspace-id binds the whole run: the workspace identity is resolved once and passed to every monitor, log, alert and rate-limit read that accepts it.
+- Platform buckets are stamped with the interval end; peak day/hour are reported as the interval start, and the daily peak probe queries whole calendar days in --timezone.
 - Defaults to JSON, including when the Profile default is text. Use --output text or DASHSCOPE_OUTPUT=text to select text explicitly.
 - When a workspace is selected, its tenantId is resolved as switchAgent before any business request, overriding --console-switch-agent for this invocation only. Preflight, polling and follow-up requests share this identity; saved configuration is unchanged.
 

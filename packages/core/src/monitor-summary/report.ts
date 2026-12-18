@@ -5,6 +5,9 @@
  */
 import { classifyModel, diagnoseParam, isSporadic, severityLevel } from "./classify.ts";
 import {
+  DAY_STEP_MS,
+  HOUR_STEP_MS,
+  calendarDay,
   formatOffsetIso,
   formatOffsetTimestamp,
   metricPoints,
@@ -189,18 +192,19 @@ export function buildSummaryReport(input: BuildReportInput): MonitorSummaryRepor
       sporadic || percent == null || failed == null ? "info" : severityLevel(percent, failed);
 
     const dailyPoints = metricPoints(sourceData(perModel?.daily), "model_call_failed_count");
-    const peakDay = peakCalendarDay(dailyPoints, offset);
+    const peakDay = peakCalendarDay(dailyPoints, offset, DAY_STEP_MS);
     const hourlyPoints = metricPoints(sourceData(perModel?.hourly429), "model_call_429_count");
     const hourlyPeak = peakSeriesPoint(hourlyPoints);
     const dailyPeakTotal = peakDay
       ? dailyPoints
-          .filter((point) => formatOffsetIso(point.timestamp, offset).startsWith(peakDay))
+          .filter((point) => calendarDay(point.timestamp - DAY_STEP_MS, offset) === peakDay)
           .reduce((total, point) => total + point.value, 0)
       : 0;
     const hourlyTotal = hourlyPoints.reduce((total, point) => total + point.value, 0);
     const peakHour = hourlyPeak
       ? {
-          timestamp: hourlyPeak.timestamp,
+          // Report the hour the bucket covers, not its right edge.
+          timestamp: hourlyPeak.timestamp - HOUR_STEP_MS,
           count: hourlyPeak.value,
           undersampled: dailyPeakTotal > 0 && hourlyTotal < dailyPeakTotal,
         }

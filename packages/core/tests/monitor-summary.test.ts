@@ -4,7 +4,9 @@ import {
   buildSummaryReport,
   calendarDayTotals,
   classifyModel,
+  ceilDayMs,
   dayWindowMs,
+  dayStartMs,
   formatOffsetIso,
   isSporadic,
   metricPoints,
@@ -128,8 +130,9 @@ function evidenceFixture(overrides: Partial<SummaryEvidence> = {}): SummaryEvide
           {
             metricName: "model_call_failed_count",
             points: [
-              { timestamp: Date.UTC(2026, 11, 10, 6, 30), value: 40 },
-              { timestamp: Date.UTC(2026, 11, 11, 6, 30), value: 50 },
+              // Platform daily buckets are stamped with the interval END (midnight).
+              { timestamp: Date.UTC(2026, 11, 10, 16, 0), value: 40 },
+              { timestamp: Date.UTC(2026, 11, 11, 16, 0), value: 50 },
             ],
           },
         ] satisfies MonitorSeries[]),
@@ -253,19 +256,32 @@ describe("monitor-summary normalize", () => {
     ]);
   });
 
-  test("calendar-day merge handles buckets that are not day-aligned", () => {
-    // Buckets start at 14:30 Beijing time; 12-10 spans two buckets.
+  test("daily buckets are interval-end stamped and belong to the day they cover", () => {
+    // [12-10 00:00, 12-11 00:00) and [12-11 00:00, 12-12 00:00) Beijing time.
     const points = [
-      { timestamp: Date.UTC(2026, 11, 10, 6, 30), value: 40 },
-      { timestamp: Date.UTC(2026, 11, 11, 6, 30), value: 50 },
+      { timestamp: Date.UTC(2026, 11, 10, 16, 0), value: 40 },
+      { timestamp: Date.UTC(2026, 11, 11, 16, 0), value: 50 },
     ];
-    const totals = calendarDayTotals(points, 480);
-    expect(totals).toEqual([
+    expect(calendarDayTotals(points, 480)).toEqual([
       { day: "2026-12-10", count: 40 },
       { day: "2026-12-11", count: 50 },
     ]);
     expect(peakCalendarDay(points, 480)).toBe("2026-12-11");
     expect(peakCalendarDay([{ timestamp: 1, value: 0 }], 480)).toBeNull();
+  });
+
+  test("query-aligned rolling buckets fall back to the day they started in", () => {
+    // `--days` grids align to the query time (13:56 Beijing), not to midnight.
+    const points = [{ timestamp: Date.UTC(2026, 11, 16, 5, 56), value: 100 }];
+    expect(calendarDayTotals(points, 480)).toEqual([{ day: "2026-12-15", count: 100 }]);
+  });
+
+  test("day boundaries round down/up in the requested offset", () => {
+    const noon = Date.UTC(2026, 11, 16, 4, 0); // 12-16 12:00 Beijing
+    expect(dayStartMs(noon, 480)).toBe(Date.UTC(2026, 11, 15, 16, 0));
+    expect(ceilDayMs(noon, 480)).toBe(Date.UTC(2026, 11, 16, 16, 0));
+    const midnight = Date.UTC(2026, 11, 16, 16, 0);
+    expect(ceilDayMs(midnight, 480)).toBe(midnight);
   });
 
   test("day window is an explicit calendar-day range in the requested offset", () => {
