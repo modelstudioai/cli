@@ -169,13 +169,18 @@ function markdownTable(section, heading) {
   const body = section.slice(start + heading.length).split(/\n## /, 1)[0];
   const rows = [];
   let inTable = false;
+  let tableEnded = false;
   for (const raw of body.split("\n")) {
     const line = raw.trim();
     if (!line) {
-      if (inTable) break;
+      if (inTable) {
+        inTable = false;
+        tableEnded = true;
+      }
       continue;
     }
     if (line.includes("|")) {
+      requireThat(!tableEnded, "Disconnected capability table rows in " + heading.trim());
       inTable = true;
       rows.push(splitMarkdownTableRow(line.startsWith("|") ? line : "|" + line));
       continue;
@@ -185,51 +190,41 @@ function markdownTable(section, heading) {
   return rows;
 }
 
-function replaceSectionBody(text, heading, placeholder) {
-  const start = text.indexOf(heading);
-  requireThat(start >= 0, "Missing capability section: " + heading.trim());
-  const bodyStart = start + heading.length;
-  const next = text.indexOf("\n## ", bodyStart);
-  const end = next < 0 ? text.length : next;
-  return text.slice(0, bodyStart) + placeholder + text.slice(end);
-}
-
-function replaceContinuousTable(text, placeholder) {
+function replaceContinuousTables(text, placeholder) {
   const lines = text.split("\n");
   const out = [];
   let inTable = false;
-  let replaced = false;
+  let count = 0;
   for (const line of lines) {
     if (line.trim().includes("|")) {
       if (!inTable) {
         out.push(placeholder);
         inTable = true;
-        replaced = true;
+        count += 1;
       }
       continue;
     }
     inTable = false;
     out.push(line);
   }
-  requireThat(replaced, "Missing related domains table");
+  requireThat(count > 0, "Missing capability markdown table");
   return out.join("\n");
 }
 
 function capabilityListLockedShell(text) {
-  let shell = text.replace(/^Snapshot baseline:.*$/m, "[[SNAPSHOT]]");
-  if (shell.includes("## Full-pull section titles (hard)\n"))
-    shell = replaceSectionBody(shell, "## Full-pull section titles (hard)\n", "[[FULL_PULL]]");
-  return replaceSectionBody(shell, "## Capability rows\n", "[[ROWS]]");
+  let shell = text.replace(/\(\d+ entries\)/g, "([[ENTRY_COUNT]] entries)");
+  shell = shell.replace(/^Snapshot baseline:.*$/m, "[[SNAPSHOT]]");
+  return replaceContinuousTables(shell, "[[TABLE]]");
 }
 
 function relatedDomainsLockedShell(text) {
-  return replaceContinuousTable(text, "[[PREFER_TABLE]]");
+  return replaceContinuousTables(text, "[[PREFER_TABLE]]");
 }
 
 export function validateCapabilityAssetRegions(beforeList, afterList, beforeRelated, afterRelated) {
   requireThat(
     capabilityListLockedShell(beforeList) === capabilityListLockedShell(afterList),
-    "Capability list may only change snapshot, section titles, or capability rows",
+    "Capability list may only change entry count, snapshot, or markdown tables",
   );
   requireThat(
     relatedDomainsLockedShell(beforeRelated) === relatedDomainsLockedShell(afterRelated),
@@ -256,9 +251,18 @@ export function loadCapabilityCommandIndex(root = ".") {
   return commands;
 }
 
+function isEntryFlagValue(token) {
+  return (
+    /^<[^<>]+>$/.test(token) ||
+    /^\[[^[\]]+]$/.test(token) ||
+    /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(token)
+  );
+}
+
 function capabilityEntryCommand(entry) {
   const trimmed = entry.trim();
-  if (!trimmed.startsWith("bl ") || /[;；]/.test(trimmed) || trimmed.includes("…")) return null;
+  if (!trimmed.startsWith("bl ") || trimmed.includes("…")) return null;
+  if (/[;；`$()|\n\r]|&&/.test(trimmed)) return null;
   const tokens = trimmed.split(/\s+/).filter(Boolean);
   if (tokens[0] !== "bl") return null;
   const path = [];
@@ -266,26 +270,68 @@ function capabilityEntryCommand(entry) {
   for (; index < tokens.length; index++) {
     const token = tokens[index];
     if (token === "bl") return null;
-    if (token.startsWith("-") || token.startsWith("<") || token.startsWith("[")) break;
+    if (token.startsWith("--") || token.startsWith("<") || token.startsWith("[")) break;
+    if (!/^[a-z][a-z0-9-]*$/.test(token)) return null;
     path.push(token);
   }
-  for (; index < tokens.length; index++) if (tokens[index] === "bl") return null;
-  return path.length ? "bl " + path.join(" ") : null;
+  if (!path.length) return null;
+  while (index < tokens.length) {
+    const flag = tokens[index];
+    if (flag === "bl" || !/^--[a-z0-9-]+$/.test(flag)) return null;
+    index += 1;
+    if (index >= tokens.length) break;
+    const value = tokens[index];
+    if (/^--[a-z0-9-]+$/.test(value)) continue;
+    if (!isEntryFlagValue(value)) return null;
+    index += 1;
+  }
+  return "bl " + path.join(" ");
+}
+
+function requireTableHeader(row, expected, label) {
+  requireThat(row.length === expected.length, "Unexpected " + label + " columns");
+  for (let index = 0; index < expected.length; index++)
+    requireThat(row[index] === expected[index], "Unexpected " + label + " columns");
+}
+
+function validateFullPullTitles(capabilityList, rowDomains) {
+  if (!capabilityList.includes("## Full-pull section titles (hard)\n")) return;
+  const titles = markdownTable(capabilityList, "## Full-pull section titles (hard)\n");
+  requireThat(titles.length >= 3, "Full-pull titles must contain data rows");
+  requireTableHeader(titles[0], ["能力域", "展示名（固定）"], "full-pull title");
+  requireThat(
+    titles[1].length === 2 && titles[1].every((cell) => /^:?-{3,}:?$/.test(cell)),
+    "Invalid full-pull title table separator",
+  );
+  const domains = new Set();
+  for (const cells of titles.slice(2)) {
+    requireThat(cells.length === 2, "Full-pull title rows must have two columns");
+    const [domain, title] = cells;
+    requireThat(/^bailian-[a-z0-9-]+$/.test(domain), "Invalid full-pull domain: " + domain);
+    requireThat(Boolean(title), "Empty full-pull display name: " + domain);
+    requireThat(!domains.has(domain), "Duplicate full-pull domain: " + domain);
+    requireThat(CAPABILITY_DOMAIN_SKILLS.has(domain), "Unknown full-pull domain skill: " + domain);
+    domains.add(domain);
+  }
+  for (const domain of rowDomains)
+    requireThat(domains.has(domain), "Missing full-pull title for " + domain);
 }
 
 export function validateCapabilityAssets(capabilityList, relatedDomains, options = {}) {
   const commands = options.commands;
   const rows = markdownTable(capabilityList, "## Capability rows\n");
   requireThat(rows.length >= 3, "Capability list must contain data rows");
-  requireThat(
-    rows[0].join("|") === "id|name (zh)|能力域|purpose (zh)|entry|changelog",
-    "Unexpected capability list columns",
+  requireTableHeader(
+    rows[0],
+    ["id", "name (zh)", "能力域", "purpose (zh)", "entry", "changelog"],
+    "capability list",
   );
   requireThat(
     rows[1].length === 6 && rows[1].every((cell) => /^:?-{3,}:?$/.test(cell)),
     "Invalid capability list table separator",
   );
   const ids = new Set();
+  const rowDomains = new Set();
   for (const cells of rows.slice(2)) {
     requireThat(cells.length === 6, "Capability rows must have six columns");
     const [id, name, domain, purpose, entry, changelog] = cells;
@@ -308,13 +354,22 @@ export function validateCapabilityAssets(capabilityList, relatedDomains, options
         "Unknown capability entry command: " + id + " (" + command + ")",
       );
     ids.add(id);
+    rowDomains.add(domainMatch[1]);
   }
+  const declaredCount = /\((\d+) entries\)/.exec(capabilityList);
+  if (declaredCount)
+    requireThat(
+      Number(declaredCount[1]) === ids.size,
+      "Capability entry count does not match rows",
+    );
+  validateFullPullTitles(capabilityList, rowDomains);
 
   const related = markdownTable(relatedDomains, "# Related capability domains");
   requireThat(related.length >= 3, "Related domains table must contain data rows");
-  requireThat(
-    related[0].join("|") === "domain skill|prefer (ordered list `id`s)|notes",
-    "Unexpected related domains columns",
+  requireTableHeader(
+    related[0],
+    ["domain skill", "prefer (ordered list `id`s)", "notes"],
+    "related domains",
   );
   requireThat(
     related[1].length === 3 && related[1].every((cell) => /^:?-{3,}:?$/.test(cell)),
@@ -334,12 +389,11 @@ export function validateCapabilityAssets(capabilityList, relatedDomains, options
   }
 }
 
-export async function capabilityAssetPresent(api, path, ref) {
+export async function readCapabilityAsset(api, path, ref) {
   try {
-    await content(api, path, ref);
-    return true;
+    return await content(api, path, ref);
   } catch (error) {
-    if (error?.status === 404) return false;
+    if (error?.status === 404) return null;
     throw error;
   }
 }
@@ -1124,18 +1178,17 @@ export async function runGate(api, config, proofApi) {
       if (before !== after) substantive = true;
     }
   let capabilityAssetsPresent = false;
+  let beforeList = null;
+  let beforeRelated = null;
   if (live) {
-    const presence = await Promise.all(
-      CAPABILITY_ASSETS.map((path) => capabilityAssetPresent(api, path, main)),
-    );
-    if (presence.some(Boolean) && !presence.every(Boolean))
+    beforeList = await readCapabilityAsset(api, CAPABILITY_LIST, main);
+    beforeRelated = await readCapabilityAsset(api, RELATED_DOMAINS, main);
+    if ((beforeList == null) !== (beforeRelated == null))
       requireThat(false, "Capability list and related domains must be added together");
-    capabilityAssetsPresent = presence.every(Boolean);
+    capabilityAssetsPresent = beforeList != null;
   }
   if (capabilityAssetsPresent) {
-    const beforeList = await content(api, CAPABILITY_LIST, main);
     const afterList = await content(api, CAPABILITY_LIST, sha);
-    const beforeRelated = await content(api, RELATED_DOMAINS, main);
     const afterRelated = await content(api, RELATED_DOMAINS, sha);
     if (beforeList !== afterList || beforeRelated !== afterRelated) {
       validateCapabilityAssetRegions(beforeList, afterList, beforeRelated, afterRelated);
