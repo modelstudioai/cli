@@ -86,6 +86,14 @@ const modelBErrorsPayload = [
 
 // Daily buckets are stamped with the interval END: this one ends at 12-11 00:00 Beijing.
 const peakDayStart = Date.UTC(2026, 11, 10, 16, 0);
+
+// The report speaks the machine's local timezone, so expectations are derived
+// from the host offset rather than hard-coded Beijing values (CI runs in UTC).
+const hostOffsetMs = -new Date(peakDayStart).getTimezoneOffset() * 60_000;
+const expectedPeakDay = new Date(peakDayStart + hostOffsetMs).toISOString().slice(0, 10);
+const expectedDayStartMs =
+  Math.floor((peakDayStart + hostOffsetMs) / 86_400_000) * 86_400_000 - hostOffsetMs;
+const localMidnightModulo = ((-hostOffsetMs % 86_400_000) + 86_400_000) % 86_400_000;
 const dailySeries = [
   {
     metricName: "model_call_failed_count",
@@ -474,7 +482,7 @@ test("standard depth fans out the documented reads and reports a grounded classi
   expect(report.models.map((finding) => finding.model)).toEqual(["model-a", "model-b"]);
   expect(report.models[0]?.cause.key).toBe("quota_exhausted");
   expect(report.models[0]?.level).toBe("alert");
-  expect(report.models[0]?.peakDay).toBe("2026-12-11");
+  expect(report.models[0]?.peakDay).toBe(expectedPeakDay);
   expect(report.models[1]?.cause.key).toBe("platform_error");
   expect((report.models[0] as unknown as { share429: number | null }).share429).toBe(1);
   expect(report.recommendations[0]?.actionSteps).toHaveLength(6);
@@ -504,11 +512,11 @@ test("standard depth fans out the documented reads and reports a grounded classi
       (filter) => filter.metricName,
     ),
   ).toEqual(["model_call_failed_count", "model_call_429_count"]);
-  // The daily probe queries whole calendar days (Beijing midnight = 16:00 UTC).
+  // The daily probe queries whole calendar days in the host's local timezone.
   const dailyStart = dailyCall.reqDTO.startTime as number;
   const dailyEnd = dailyCall.reqDTO.endTime as number;
-  expect(dailyStart % 86_400_000).toBe(57_600_000);
-  expect(dailyEnd % 86_400_000).toBe(57_600_000);
+  expect(dailyStart % 86_400_000).toBe(localMidnightModulo);
+  expect(dailyEnd % 86_400_000).toBe(localMidnightModulo);
   expect((dailyEnd - dailyStart) % 86_400_000).toBe(0);
 
   const hourlyCall = calls.find(
@@ -517,8 +525,8 @@ test("standard depth fans out the documented reads and reports a grounded classi
       call.reqDTO.step === 3600 &&
       (call.reqDTO.models as string[])?.[0] === "model-a",
   )!;
-  expect(hourlyCall.reqDTO.startTime).toBe(Date.UTC(2026, 11, 10, 16, 0));
-  expect(hourlyCall.reqDTO.endTime).toBe(Date.UTC(2026, 11, 11, 16, 0));
+  expect(hourlyCall.reqDTO.startTime).toBe(expectedDayStartMs);
+  expect(hourlyCall.reqDTO.endTime).toBe(expectedDayStartMs + 86_400_000);
   // The reported peak hour is the interval start, not the platform's right edge.
   const peakHour = (report.models[0] as unknown as { peakHour: { timestamp: number } | null })
     .peakHour;
