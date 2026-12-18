@@ -137,7 +137,23 @@ describe("e2e: token-plan", () => {
         method: "GET",
         query: { StatusList: ["NORMAL"], PageNo: "1" },
       },
-      { action: "GetSubscriptionStats" },
+      { action: "GetSubscriptionStats", when: "GetSeatSubscriptionSummary failed" },
+      {
+        action: "GetSeatSubscriptionSummary",
+        version: "2023-09-30",
+        method: "POST",
+        query: { ProductCode: "sfm_tokenplanteams_dp_cn" },
+      },
+      {
+        action: "GetSubscriptionSummary",
+        version: "2023-09-30",
+        query: { ProductCode: "sfm_tokenplanteams_dp_cn" },
+      },
+      {
+        action: "GetSubscriptionSummary",
+        version: "2023-09-30",
+        query: { ProductCode: "sfm_tokenplanteamsaddon_dp_cn" },
+      },
       { action: "GetTokenPlanAccountDetail" },
       { action: "CheckTokenPlanAutoRenewal" },
     ]);
@@ -172,17 +188,20 @@ describe("e2e: token-plan", () => {
     ]);
     expect(result.exitCode, result.stderr).toBe(0);
     const { requests } = JSON.parse(result.stdout);
-    expect(requests).toHaveLength(19);
-    expect(requests.slice(17).map((r: { action: string }) => r.action)).toEqual([
+    expect(requests).toHaveLength(22);
+    expect(requests.slice(20).map((r: { action: string }) => r.action)).toEqual([
       "QueryAvailableInstances",
       "CheckTokenPlanAutoRenewal",
     ]);
-    expect(requests[16]).toMatchObject({ dependsOn: "GetOrganization", method: "GET" });
+    expect(requests[19]).toMatchObject({ dependsOn: "GetOrganization", method: "GET" });
     expect(requests[0].api).toContain("/personal/");
-    expect(requests.slice(11, 16).map((r: { action: string }) => r.action)).toEqual([
+    expect(requests.slice(11, 19).map((r: { action: string }) => r.action)).toEqual([
       "GetSubscriptionSeatDetails",
       "ListSubscriptionSharedPackages",
       "GetSubscriptionStats",
+      "GetSeatSubscriptionSummary",
+      "GetSubscriptionSummary",
+      "GetSubscriptionSummary",
       "GetTokenPlanAccountDetail",
       "GetOrganization",
     ]);
@@ -213,7 +232,7 @@ describe("e2e: token-plan", () => {
       "--output",
       "json",
     ]);
-    expect(JSON.parse(preview.stdout).requests).toHaveLength(19);
+    expect(JSON.parse(preview.stdout).requests).toHaveLength(22);
     for (const args of [
       ["--tier", "standard"],
       ["--edition", "team", "--assignment", "assigned", "--seat-id", "abc"],

@@ -1,3 +1,4 @@
+import { summaryRequests, loadBillingStats, loadBillingQuota } from "./bss-summary.ts";
 import { failureCode } from "./diagnostics.ts";
 import { BailianError, type Client, type LocalizedText } from "bailian-cli-core";
 import { renderGauge } from "bailian-cli-runtime";
@@ -81,9 +82,17 @@ export function teamPreview(client: Client, seatId?: string) {
             },
             {
               action: statsAction,
+              when: "GetSeatSubscriptionSummary failed",
               method: "GET",
               endpoint: prepareTokenPlanRequest(client, statsPath, {}).endpoint,
             },
+            ...Object.values(summaryRequests(client)).map(
+              ({ host, path, queryParams, ...request }) => ({
+                ...request,
+                endpoint: "https://" + client.resolveOpenApiHost(host) + path,
+                query: queryParams,
+              }),
+            ),
           ]),
     ],
   };
@@ -227,7 +236,8 @@ export async function loadTeamStatus(
   identity?: Promise<{ accountId: string }>,
   filters?: { tier?: string; assignment?: string },
 ) {
-  const [details, packs, stats, account] = await Promise.allSettled([
+  const billing = seatId ? undefined : summaryRequests(client);
+  const [details, packs, groups, account, seatBalance, packBalance] = await Promise.allSettled([
     pages<TokenPlanSeatDetail>(
       client,
       action,
@@ -236,18 +246,28 @@ export async function loadTeamStatus(
       (item) => (seatId && item.SeatId !== seatId ? undefined : item.SeatId),
     ),
     seatId ? undefined : loadPackages(client),
-    seatId ? undefined : loadStats(client),
+    billing ? loadBillingStats(client, billing.tiers) : undefined,
     identity,
+    billing ? loadBillingQuota(client, billing.seats) : undefined,
+    billing ? loadBillingQuota(client, billing.packages) : undefined,
   ]);
+  const [stats] =
+    groups.status === "rejected" ? await Promise.allSettled([loadStats(client)]) : [groups];
+  const seatQuota = seatBalance.status === "fulfilled" ? seatBalance.value : null;
+  const packQuota = packBalance.status === "fulfilled" ? packBalance.value : null;
   if (
     details.status === "rejected" &&
-    (seatId || (packs.status === "rejected" && stats.status === "rejected"))
+    (seatId ||
+      (packs.status === "rejected" && stats.status === "rejected" && !seatQuota && !packQuota))
   )
     throw details.reason;
   const errors = [
     ["seats", details],
     ["sharedPackages", packs],
     ["subscriptionStats", stats],
+    ["GetSeatSubscriptionSummary", groups],
+    ["GetSubscriptionSummary.seats", seatBalance],
+    ["GetSubscriptionSummary.sharedPackages", packBalance],
   ] as const;
   const failures: { source: string; message: string; reasonCode: string }[] = errors.flatMap(
     ([source, result]) =>
@@ -269,16 +289,33 @@ export async function loadTeamStatus(
       message: account.reason instanceof Error ? account.reason.message : String(account.reason),
     });
   const records = details.status === "fulfilled" ? details.value.items : [];
-  const seats = records
-    .filter(
-      (item) =>
-        (!filters?.tier || item.SpecType === filters.tier) &&
-        (!filters?.assignment || item.AssignedStatus === filters.assignment),
-    )
-    .map((item) =>
-      parseSeat(item, account.status === "fulfilled" ? account.value?.accountId : undefined),
-    );
-  const sharedPackages = packs.status === "fulfilled" ? packs.value : null;
+  const visibleSeats = records.map((item) =>
+    parseSeat(item, account.status === "fulfilled" ? account.value?.accountId : undefined),
+  );
+  const fallbackQuota =
+    details.status === "fulfilled" && !seatId && !seatQuota
+      ? {
+          total: visibleSeats.length,
+          remainingCredits: sum(visibleSeats, "remainingCredits"),
+          totalCredits: sum(visibleSeats, "totalCredits"),
+          nearestExpireTime: nearest(visibleSeats),
+        }
+      : null;
+  const seats = visibleSeats.filter(
+    (item) =>
+      (!filters?.tier || item.tier === filters.tier) &&
+      (!filters?.assignment || item.assignedStatus === filters.assignment),
+  );
+  const packageDetails = packs.status === "fulfilled" ? packs.value : null;
+  const sharedPackages = packQuota
+    ? {
+        pages: packageDetails?.pages ?? null,
+        items: packageDetails?.items ?? [],
+        nearestCycleEndTime: packageDetails?.nearestCycleEndTime ?? null,
+        ...packQuota,
+        remainingPercent: percent(packQuota.remainingCredits, packQuota.totalCredits),
+      }
+    : packageDetails;
   const subscriptionStats = stats.status === "fulfilled" ? stats.value : null;
   const incomplete =
     sharedPackages?.items.some(
@@ -287,8 +324,26 @@ export async function loadTeamStatus(
     ) ?? false;
   const assigned = seats.filter((s) => s.assignedStatus === "ASSIGNED").length;
   const unassigned = seats.filter((s) => s.assignedStatus === "UNASSIGNED").length;
-  const remainingCredits = sum(seats, "remainingCredits");
-  const totalCredits = sum(seats, "totalCredits");
+  // A product-wide BSS balance never describes a filtered set or an individual seat.
+  const useBilling =
+    seatQuota && !filters && (details.status === "rejected" || seatQuota.total === seats.length);
+  const remainingCredits = useBilling ? seatQuota.remainingCredits : sum(seats, "remainingCredits");
+  const totalCredits = useBilling ? seatQuota.totalCredits : sum(seats, "totalCredits");
+  const sources = seatId
+    ? undefined
+    : {
+        subscriptionStats: subscriptionStats
+          ? groups.status === "fulfilled"
+            ? "GetSeatSubscriptionSummary"
+            : statsAction
+          : null,
+        seatQuota: seatQuota ? "GetSubscriptionSummary" : fallbackQuota ? action : null,
+        sharedPackages: packQuota
+          ? "GetSubscriptionSummary"
+          : packageDetails
+            ? packagesAction
+            : null,
+      };
   const missing = seats.filter(
     (s) => s.remainingCredits === null || s.totalCredits === null,
   ).length;
@@ -299,12 +354,24 @@ export async function loadTeamStatus(
     partial: missing > 0 || incomplete || failures.length > 0,
     seatPages: details.status === "fulfilled" ? details.value.pages : null,
     errors: failures,
-    ...(seatId ? {} : { sharedPackages, subscriptionStats }),
+    ...(seatId
+      ? {}
+      : {
+          sharedPackages,
+          subscriptionStats,
+          sources,
+          seatQuota: seatQuota ?? fallbackQuota,
+        }),
     harness: { status: "not_applicable" },
     filters,
     summary: {
-      nearestExpireTime: nearest(seats),
-      total: details.status === "fulfilled" ? seats.length : null,
+      source: useBilling
+        ? "GetSubscriptionSummary"
+        : details.status === "fulfilled"
+          ? action
+          : null,
+      nearestExpireTime: useBilling ? seatQuota.nearestExpireTime : nearest(seats),
+      total: details.status === "fulfilled" ? seats.length : useBilling ? seatQuota.total : null,
       assigned: details.status === "fulfilled" ? assigned : null,
       unassigned: details.status === "fulfilled" ? unassigned : null,
       unknownAssignment:
@@ -337,6 +404,38 @@ export function renderTeamStatus(
   const lines = [l("Token Plan Team", "Token Plan 团队版") + " · " + time(report.generatedAt)];
   const s = report.summary;
   const stats = report.subscriptionStats;
+  if (report.sources) {
+    const sources = report.sources;
+    lines.push(
+      l("Sources (tiers / seats / shared)", "来源（档位 / 席位总额 / 共享包）") +
+        "  " +
+        [sources.subscriptionStats, sources.seatQuota, sources.sharedPackages]
+          .map((source) => source ?? "—")
+          .join(" / "),
+    );
+    if (report.errors.some((error) => error.source.startsWith("Get")))
+      lines.push(
+        l(
+          "BSS summary incomplete. Available fallback data is shown.",
+          "BSS 汇总不完整，已尝试降级查询。",
+        ),
+      );
+    if (
+      report.seatQuota &&
+      (report.filters || s.source !== sources.seatQuota || report.seatPages === null)
+    ) {
+      const balance = report.seatQuota;
+      lines.push(
+        (sources.seatQuota === action
+          ? l("All visible seat Credits remaining / total", "全部可见席位 Credits 剩余 / 总量")
+          : l("Team seat Credits remaining / total", "团队席位 Credits 剩余 / 总量")) +
+          "  " +
+          number(balance.remainingCredits) +
+          " / " +
+          number(balance.totalCredits),
+      );
+    }
+  }
   if (stats) {
     lines.push(l("Subscription expires", "订阅到期") + "  " + time(stats.endTime));
     for (const tier of stats.tiers)
@@ -359,8 +458,9 @@ export function renderTeamStatus(
   if (s.nearestExpireTime)
     lines.push(l("Nearest seat expiration", "席位最近到期") + " " + time(s.nearestExpireTime));
   for (const error of report.errors ?? [])
-    if (error.source !== "sharedPackages") lines.push(error.source + " · " + error.message);
-  if (s.total === null) lines.push(l("Seat query failed", "席位查询失败"));
+    if (error.source !== "sharedPackages" || report.sharedPackages)
+      lines.push(error.source + " · " + error.message);
+  if (report.seatPages === null) lines.push(l("Seat query failed", "席位查询失败"));
   else if (!s.total)
     lines.push(l("No matching active seats visible.", "未查到可见且符合条件的有效席位。"));
   else if (report.scope === "visible") {

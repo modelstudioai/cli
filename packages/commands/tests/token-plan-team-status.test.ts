@@ -25,12 +25,27 @@ async function run(
   pages: unknown[],
   seatId?: string,
   packs: unknown[] = [{ Items: [], Total: 0 }],
+  billing?: { tiers?: unknown; seats?: unknown; packages?: unknown },
+  tier?: string,
 ) {
   const result = vi.fn();
   const openApiQueryJson = vi.fn(async ({ queryParams, action }) => {
     if (action === "GetTokenPlanAccountDetail")
       return { Data: { AccountId: "secret-account", OrgMemberships: [] } };
     if (action === "CheckTokenPlanAutoRenewal") return { Data: { AutoRenewal: 0 } };
+    if (action === "GetSeatSubscriptionSummary" || action === "GetSubscriptionSummary") {
+      const value =
+        action === "GetSeatSubscriptionSummary"
+          ? billing?.tiers
+          : queryParams.ProductCode.includes("addon")
+            ? billing?.packages
+            : billing?.seats;
+      if (!value) throw new Error("BSS unavailable");
+      return {
+        Success: true,
+        Data: { ProductCode: queryParams.ProductCode, ...(value as object) },
+      };
+    }
     if (action === "GetSubscriptionStats") return { Data: { Items: [] } };
     const page = (action === "ListSubscriptionSharedPackages" ? packs : pages)[
       Number(queryParams.PageNo) - 1
@@ -39,7 +54,7 @@ async function run(
     return { Success: true, Data: page };
   });
   await status.run({
-    flags: { edition: "team", seatId },
+    flags: { edition: "team", seatId, tier },
     client: {
       baseUrl: "https://dashscope.aliyuncs.com",
       resolveOpenApiHost: (host: string) => host,
@@ -64,7 +79,7 @@ test("team paginates and aggregates remaining seat Credits without member identi
     { Total: 2, Items: [seat] },
     { Total: 2, Items: [second] },
   ]);
-  expect(openApiQueryJson).toHaveBeenCalledTimes(6);
+  expect(openApiQueryJson).toHaveBeenCalledTimes(9);
   expect(report.summary).toMatchObject({
     total: 2,
     assigned: 1,
@@ -138,7 +153,13 @@ test("shared packages paginate independently, excluding inactive packages and pr
     nearestCycleEndTime: 1799000000000,
   });
   expect(report.summary.remainingCredits).toBe(75.5);
-  expect(report.partial).toBe(false);
+  expect(report.partial).toBe(true);
+  expect(report.sources).toEqual({
+    subscriptionStats: "GetSubscriptionStats",
+    seatQuota: "GetSubscriptionSeatDetails",
+    sharedPackages: "ListSubscriptionSharedPackages",
+  });
+  expect(text).toContain("降级");
   expect(text).toContain("剩余 0%");
   expect(text).toContain("剩余 25.2%");
 });
@@ -167,4 +188,78 @@ test("empty packs, unavailable quota and failed queries are distinct", async () 
     expect(failed.report.summary.remainingCredits).toBe(75.5);
     expect(failed.text).toContain("查询失败");
   }
+});
+const billing = {
+  tiers: {
+    Uid: "secret-owner",
+    SubscriptionGroupList: [
+      {
+        SpecType: "standard",
+        SubscriptionTotalNumber: 1,
+        SubscriptionAssignedNumber: 1,
+        NextCycleFlushTime: "1800000000000",
+        EquityList: [{ EquityType: "CREDITS", TotalValue: "100", SurplusValue: "88" }],
+      },
+    ],
+  },
+  seats: {
+    TotalCount: 1,
+    TotalValue: "100",
+    TotalSurplusValue: "88",
+    NearestExpireDate: 1800000000000,
+  },
+  packages: { TotalCount: 0, TotalValue: "0", TotalSurplusValue: "0" },
+};
+test("prefer verified BSS totals and skip the standby stats request", async () => {
+  const { report, openApiQueryJson, text } = await run(visible, undefined, undefined, billing);
+  expect(report.partial).toBe(false);
+  expect(report.summary).toMatchObject({ remainingCredits: 88, source: "GetSubscriptionSummary" });
+  expect(report.seats[0].remainingCredits).toBe(75.5);
+  expect(report.subscriptionStats.tiers[0]).toMatchObject({
+    remainingCredits: 88,
+    resetTime: 1800000000000,
+  });
+  expect(report.sharedPackages.remainingCredits).toBe(0);
+  expect(openApiQueryJson.mock.calls.map(([request]) => request.action)).not.toContain(
+    "GetSubscriptionStats",
+  );
+  expect(text).toContain("GetSeatSubscriptionSummary");
+});
+test("invalid seat quota degrades independently without replacing working package or tier results", async () => {
+  for (const invalid of [
+    { TotalSurplusValue: "" },
+    { ProductCode: "mismatch" },
+    { TotalSurplusValue: "101" },
+  ]) {
+    const { report } = await run(visible, undefined, undefined, {
+      ...billing,
+      seats: { ...billing.seats, ...invalid },
+    });
+    expect(report.summary.remainingCredits).toBe(75.5);
+    expect(report.sources).toMatchObject({
+      seatQuota: "GetSubscriptionSeatDetails",
+      sharedPackages: "GetSubscriptionSummary",
+      subscriptionStats: "GetSeatSubscriptionSummary",
+    });
+    expect(report.errors).toHaveLength(1);
+  }
+});
+test("filters retain the visible subtotal, and failed pages preserve BSS totals", async () => {
+  const filtered = await run(visible, undefined, undefined, billing, "standard");
+  expect(filtered.report.summary.remainingCredits).toBe(75.5);
+  expect(filtered.report.seatQuota.remainingCredits).toBe(88);
+  const fallback = await run(visible, undefined, undefined, undefined, "max");
+  expect(fallback.report.summary.total).toBe(0);
+  expect(fallback.report.seatQuota.remainingCredits).toBe(75.5);
+  expect(fallback.report.sources.seatQuota).toBe("GetSubscriptionSeatDetails");
+  const failed = await run(
+    [new Error("seat failure")],
+    undefined,
+    [new Error("pack failure")],
+    billing,
+  );
+  expect(failed.report.summary.remainingCredits).toBe(88);
+  expect(failed.report.sharedPackages.total).toBe(0);
+  expect(failed.report.seatPages).toBeNull();
+  expect(failed.report.partial).toBe(true);
 });

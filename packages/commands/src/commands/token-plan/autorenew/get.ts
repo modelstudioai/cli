@@ -7,7 +7,8 @@ import {
 } from "bailian-cli-core";
 import { formatDateTime } from "../../shared/format.ts";
 import { statusRequests } from "../personal-status.ts";
-import { prepareTokenPlanRequest, TOKEN_PLAN_OPENAPI_AUTH_NOTES } from "../utils.ts";
+import { billingTarget } from "../bss-summary.ts";
+import { TOKEN_PLAN_OPENAPI_AUTH_NOTES } from "../utils.ts";
 
 type Edition = "personal" | "team" | "all";
 const personalAction = "QueryAvailableInstances";
@@ -23,16 +24,8 @@ export async function personalReads(client: Client) {
   return { requests, subscription };
 }
 type Reads = Promise<Awaited<ReturnType<typeof personalReads>>>;
-function target(client: Client) {
-  const international = prepareTokenPlanRequest(client, "/", {}).host.includes("ap-southeast-1");
-  return {
-    international,
-    host: international ? "business.ap-southeast-1.aliyuncs.com" : "business.aliyuncs.com",
-    commodity: international ? "sfm_tokenplanteams_dp_intl" : "sfm_tokenplanteams_dp_cn",
-  };
-}
 export function renewalPreview(client: Client, edition: Edition, includeSubscription = true) {
-  const { international, host, commodity } = target(client);
+  const { international, host, commodity } = billingTarget(client);
   const base = {
     method: "GET",
     version,
@@ -96,7 +89,7 @@ async function personal(client: Client, reads: Reads) {
   const id = data?.instanceCode;
   if (typeof id !== "string" || !id.trim() || id.includes(","))
     throw new BailianError("Missing personal subscription ID. / 未返回有效个人订阅实例 ID。");
-  const { host } = target(client);
+  const { host } = billingTarget(client);
   const response = await client.openApiQueryJson<{
     Success?: boolean;
     Data?: { InstanceList?: Instance[] };
@@ -115,7 +108,7 @@ async function personal(client: Client, reads: Reads) {
   return renewal(mode, row.RenewalDuration, row.RenewalDurationUnit, data?.endTime);
 }
 async function team(client: Client) {
-  const { host, commodity } = target(client);
+  const { host, commodity } = billingTarget(client);
   const { Data: data } = await client.openApiQueryJson<{
     Success?: boolean;
     Data?: { AutoRenewal?: number; RenewalPeriod?: number; RenewalPeriodUnit?: string };

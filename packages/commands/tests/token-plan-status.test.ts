@@ -95,7 +95,13 @@ async function run(
         return { site: "domestic" };
       },
       resolveOpenApiHost: (host: string) => host,
-      openApiQueryJson: async ({ action }: { action: string }) => {
+      openApiQueryJson: async ({
+        action,
+        queryParams,
+      }: {
+        action: string;
+        queryParams: Record<string, string>;
+      }) => {
         if (action === "GetTokenPlanAccountDetail") {
           if (combined?.accountError) throw combined.accountError;
           return {
@@ -127,6 +133,21 @@ async function run(
         )
           return { Data: { AutoRenewal: 1, RenewalPeriod: 1, RenewalPeriodUnit: "M" } };
         if (combined?.teamError) throw combined.teamError;
+        if (action === "GetSeatSubscriptionSummary")
+          return {
+            Success: true,
+            Data: { ProductCode: queryParams.ProductCode, SubscriptionGroupList: [] },
+          };
+        if (action === "GetSubscriptionSummary")
+          return {
+            Success: true,
+            Data: {
+              ProductCode: queryParams.ProductCode,
+              TotalCount: 0,
+              TotalValue: "0",
+              TotalSurplusValue: "0",
+            },
+          };
         return { Success: true, Data: { Items: [], Total: 0 } };
       },
     },

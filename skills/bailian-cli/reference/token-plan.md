@@ -407,7 +407,7 @@ bl token-plan org get --dry-run
 #### Notes
 
 - All shows the account, organization, roles, auto-renewal and balances for one OpenAPI identity. Check partial and errors before using the separate personal and team balances.
-- Team mode uses OpenAPI credentials (OAuth STS supported). Active shared packages are separate from visible seats. --seat-id skips shared packages. Preview shows the first page.
+- Team mode uses OpenAPI credentials (OAuth STS supported). BSS supplies tier, seat and shared balances. Failed reads fall back independently to ModelStudio stats or paged details. Check sources and errors. --seat-id skips team summaries.
 - Read-only. The preview lists all possible requests. Plans without tool benefits skip both tool queries.
 
 #### Examples

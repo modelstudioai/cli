@@ -358,9 +358,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Team mode uses OpenAPI credentials (OAuth STS supported). Active shared packages are separate from visible seats. --seat-id skips shared packages. Preview shows the first page.",
+        "Team mode uses OpenAPI credentials (OAuth STS supported). BSS supplies tier, seat and shared balances. Failed reads fall back independently to ModelStudio stats or paged details. Check sources and errors. --seat-id skips team summaries.",
       "zh-CN":
-        "团队版使用 OpenAPI 凭证（支持 OAuth STS），分别汇总可见席位和生效共享用量包。指定 --seat-id 时仅查席位。请求预览展示首页。",
+        "团队版使用 OpenAPI 凭证（支持 OAuth STS），优先查 BSS 档位、席位和共享包汇总，单项失败时回退到 ModelStudio 统计或分页明细。通过 sources 和 errors 核对来源。指定 --seat-id 时跳过团队汇总。",
     },
     {
       "en-US":
