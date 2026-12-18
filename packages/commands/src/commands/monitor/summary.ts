@@ -29,14 +29,11 @@ import { renderSummaryText } from "./summary/render.ts";
 const DEFAULT_DAYS = 30;
 const MAX_WINDOW_DAYS = 31;
 /**
- * The report is anchored to the platform's timezone, not the machine's: both
- * supported console regions (cn-beijing, ap-southeast-1) are UTC+8, and an
- * archived / scheduled report must read the same on every host. Naive
- * --start-time/--end-time values are interpreted in this zone as well.
+ * Times follow the machine's local timezone, exactly like the other monitor /
+ * log commands: naive --start-time/--end-time values are local, and periods /
+ * peak day / peak hour are labelled with that same local offset, so the report
+ * lines up with what `bl log ...` and `bl monitor ...` print.
  */
-const SUMMARY_TIMEZONE = "+08:00";
-const SUMMARY_UTC_OFFSET_MINUTES = 480;
-const EXPLICIT_OFFSET_PATTERN = /(?:Z|[+-]\d{2}:?\d{2})$/i;
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 function parseSummaryTime(
@@ -46,12 +43,9 @@ function parseSummaryTime(
 ): number {
   const trimmed = value.trim();
   if (/^\d+$/.test(trimmed)) return Number(trimmed);
-  const normalized = EXPLICIT_OFFSET_PATTERN.test(trimmed)
-    ? trimmed
-    : DATE_ONLY_PATTERN.test(trimmed)
-      ? `${trimmed}T00:00:00${SUMMARY_TIMEZONE}`
-      : `${trimmed}${SUMMARY_TIMEZONE}`;
-  const parsed = Date.parse(normalized);
+  // A date-only string would otherwise be parsed as UTC midnight; keep it local.
+  // Values carrying Z or an explicit offset are honored as written.
+  const parsed = Date.parse(DATE_ONLY_PATTERN.test(trimmed) ? `${trimmed}T00:00:00` : trimmed);
   if (Number.isNaN(parsed)) {
     throw new BailianError(
       localize({
@@ -64,7 +58,19 @@ function parseSummaryTime(
   return parsed;
 }
 
-/** Summary-owned window resolution: fixed +08:00 anchoring, capped span. */
+/** The machine's offset (minutes east of UTC) at an instant, plus its ±HH:MM label. */
+function localTimezone(atMs: number): { label: string; offsetMinutes: number } {
+  const offsetMinutes = -new Date(atMs).getTimezoneOffset();
+  const sign = offsetMinutes < 0 ? "-" : "+";
+  const absolute = Math.abs(offsetMinutes);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return {
+    label: `${sign}${pad(Math.floor(absolute / 60))}:${pad(absolute % 60)}`,
+    offsetMinutes,
+  };
+}
+
+/** Summary-owned window resolution: local-time parsing, capped span. */
 function resolveSummaryWindow(
   flags: { days?: number; startTime?: string; endTime?: string },
   localize: (text: LocalizedText) => string,
@@ -290,9 +296,9 @@ export default defineTelemetryCommand({
     },
     {
       "en-US":
-        "All times are anchored to +08:00 (the platform timezone of every supported console region), including naive --start-time/--end-time values, so archived and scheduled reports read the same on any machine. Other monitor/log commands print machine-local time; this report always labels its offset.",
+        "Times use the machine's local timezone, like the other monitor/log commands: naive --start-time/--end-time values are local, and periods and peak day/hour carry the same local offset so they line up with the call times shown in logs. Pass an explicit offset (or Z) to pin an absolute window.",
       "zh-CN":
-        "所有时间统一锚定 +08:00（各支持控制台地域的平台时区），不带偏移的 --start-time/--end-time 也按该时区解释，因此归档与定时报告在任何机器上读到的都一致。其他 monitor/log 命令打印机器本地时间；本报告会始终标出偏移。",
+        "时间与其他 monitor/log 命令一致，使用机器本地时区：不带偏移的 --start-time/--end-time 按本地时间解释，时间范围与峰值日/峰值时段都标出同一本地偏移，与日志里的调用时间对得上。需要绝对窗口时请显式带偏移（或 Z）。",
     },
   ],
   validate: (flags) => validateSummaryFlags(flags),
@@ -304,6 +310,7 @@ export default defineTelemetryCommand({
     const depth: SummaryDepth = flags.depth ?? (depthPromoted ? "deep" : "standard");
     const { startTime, endTime } = resolveSummaryWindow(flags, ctx.localize);
     const days = Math.max(1, Math.round((endTime - startTime) / 86_400_000));
+    const timezone = localTimezone(endTime);
 
     // An explicit flag that cannot take effect is announced, never silently dropped.
     if (flags.days != null && flags.startTime != null) {
@@ -320,8 +327,8 @@ export default defineTelemetryCommand({
     const request: SummaryRequest = {
       startTime,
       endTime,
-      timezone: SUMMARY_TIMEZONE,
-      timezoneOffsetMinutes: SUMMARY_UTC_OFFSET_MINUTES,
+      timezone: timezone.label,
+      timezoneOffsetMinutes: timezone.offsetMinutes,
       depth,
       top: flags.top ?? 5,
       sample: flags.sample ?? 3,
@@ -340,7 +347,7 @@ export default defineTelemetryCommand({
         command: "monitor.summary",
         depth,
         depthPromoted,
-        period: { startTime, endTime, days, timezone: SUMMARY_TIMEZONE },
+        period: { startTime, endTime, days, timezone: timezone.label },
         limits: { concurrent: request.concurrent, top: request.top, sample: request.sample },
         planned: [
           { stage: "S1", api: STATISTIC_API },

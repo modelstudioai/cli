@@ -779,7 +779,7 @@ test("--start-time overriding --days is announced instead of silently dropped", 
   expect(stderr).toContain("MONITOR_SUMMARY_DAYS_IGNORED");
 });
 
-test("times are anchored to +08:00 and naive timestamps use that zone", async () => {
+test("naive timestamps are local and the report labels the same local offset", async () => {
   const { stdout, exitCode } = await invoke({
     startTime: "2026-12-16T00:00:00",
     endTime: "2026-12-17T00:00:00",
@@ -788,9 +788,11 @@ test("times are anchored to +08:00 and naive timestamps use that zone", async ()
   const report = parseReport(stdout) as unknown as {
     period: { timezone: string; start: string; end: string };
   };
-  expect(report.period.timezone).toBe("+08:00");
-  expect(report.period.start).toBe("2026-12-16T00:00:00+08:00");
-  expect(report.period.end).toBe("2026-12-17T00:00:00+08:00");
+  // Local midnight in, local offset out — the same convention the log commands print.
+  expect(report.period.start.startsWith("2026-12-16T00:00:00")).toBe(true);
+  expect(report.period.end.startsWith("2026-12-17T00:00:00")).toBe(true);
+  expect(report.period.start.endsWith(report.period.timezone)).toBe(true);
+  expect(report.period.timezone).toMatch(/^[+-]\d{2}:\d{2}$/);
 });
 
 test("--api-key-id narrows audit and inference sampling alike", async () => {

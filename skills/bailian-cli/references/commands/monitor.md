@@ -381,7 +381,7 @@ Not accepted by this command (global flags it opts out of): `--timeout`.
 - Long read-only flow: with --output text each step is announced on stderr as it runs. The flow is not time-capped and does not accept --timeout; control cost with --depth / --top / --sample / --concurrent.
 - --workspace-id binds the whole run: the workspace identity is resolved once and passed to every monitor, log, alert and rate-limit read that accepts it.
 - Platform buckets are stamped with the interval end; peak day/hour are reported as the interval start, and the daily peak probe queries whole calendar days.
-- All times are anchored to +08:00 (the platform timezone of every supported console region), including naive --start-time/--end-time values, so archived and scheduled reports read the same on any machine. Other monitor/log commands print machine-local time; this report always labels its offset.
+- Times use the machine's local timezone, like the other monitor/log commands: naive --start-time/--end-time values are local, and periods and peak day/hour carry the same local offset so they line up with the call times shown in logs. Pass an explicit offset (or Z) to pin an absolute window.
 - Defaults to JSON, including when the Profile default is text. Use --output text or DASHSCOPE_OUTPUT=text to select text explicitly.
 - When a workspace is selected, its tenantId is resolved as switchAgent before any business request, overriding --console-switch-agent for this invocation only. Preflight, polling and follow-up requests share this identity; saved configuration is unchanged.
 

@@ -294,7 +294,7 @@ describe("e2e: monitor summary", () => {
     expect(stderr).toContain("--timezone");
   });
 
-  test("monitor summary 无偏移时间戳按 +08:00 解释，与机器时区无关", async () => {
+  test("monitor summary 无偏移时间戳按本地时间解释（与日志显示同口径）", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
       "monitor",
       "summary",
@@ -308,8 +308,25 @@ describe("e2e: monitor summary", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     const plan = parseStdoutJson<{ period?: { startTime?: number; timezone?: string } }>(stdout);
-    expect(plan.period?.startTime).toBe(Date.UTC(2026, 11, 15, 16, 0));
-    expect(plan.period?.timezone).toBe("+08:00");
+    expect(plan.period?.startTime).toBe(new Date(2026, 11, 16, 0, 0, 0).getTime());
+    expect(plan.period?.timezone).toMatch(/^[+-]\d{2}:\d{2}$/);
+  });
+
+  test("monitor summary 显式 Z 偏移锁定绝对窗口", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--start-time",
+      "2026-12-16T00:00:00Z",
+      "--end-time",
+      "2026-12-17T00:00:00Z",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const plan = parseStdoutJson<{ period?: { startTime?: number } }>(stdout);
+    expect(plan.period?.startTime).toBe(Date.UTC(2026, 11, 16, 0, 0, 0));
   });
 
   test("monitor summary --concurrent 越界报用法错误", async () => {
