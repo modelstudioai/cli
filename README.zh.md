@@ -212,7 +212,7 @@ bl monitor summary --days 30 --out ./stability-report.json
 
 只给 `--sample` 不给 `--depth` 时自动按 `deep` 执行（会发 warning 说明，报告里 `analysis.depthPromoted` 记录）；`--sample` 与显式 `quick`/`standard` 同用会报用法错误。`--sample 0` 保留 deep 的补充证据，只跳过日志采样。
 
-`--timezone` 接受固定偏移（`+08:00`）或 IANA 时区名（`Asia/Shanghai`）。`--start-time` 覆盖 `--days`，并发 warning 说明。`--api-key-id` 会同时收窄监控读取与两类日志采样；`--channel`/`--source` 收窄监控与审计读取（推理日志接口无这两个字段，报告会在证据缺口里说明）。`--concurrent` 约束所有并行阶段；日志采样固定串行以避开网关限流。
+所有时间统一锚定 `+08:00`（各支持控制台地域的平台时区），不带偏移的 `--start-time`/`--end-time` 也按该时区解释，因此归档与定时报告在任何机器上读到的都一致。其他 `monitor`/`log` 命令打印机器本地时间；本报告会始终标出偏移。`--start-time` 覆盖 `--days`，并发 warning 说明。`--api-key-id` 会同时收窄监控读取与两类日志采样；`--channel`/`--source` 收窄监控与审计读取（推理日志接口无这两个字段，报告会在证据缺口里说明）。`--concurrent` 约束所有并行阶段；日志采样固定串行以避开网关限流。
 
 命令全程不写云资源：提额、建告警、开日志/投递只写进建议。缺数按 `unknown` + 原因码报告，不补零。审计日志最多回溯 168 小时；小时级 429 只用于相对峰值定位，可能欠采样；限流余量是当下 5 分钟瞬时值。定时巡检可用 `--fail-on warning|alert`：先输出报告，再以非零码退出。
 

@@ -362,7 +362,6 @@ bl monitor overview --output json
 | `--depth <quick\|standard\|deep>`  | string | no       | quick: first layer only; standard: + per-model cause, peaks and cross checks; deep: + log samples and request bodies (default: standard) |
 | `--top <n>`                        | number | no       | Failing models to drill into, 1-20 (default: 5)                                                                                          |
 | `--sample <n>`                     | number | no       | Failure log samples per model, 0-10 (default: 3). Without --depth this promotes the run to deep; an explicit quick/standard is rejected. |
-| `--timezone <offset>`              | string | no       | Timezone for calendar-day peaks: fixed offset (+08:00) or IANA zone (Asia/Shanghai). Default: +08:00                                     |
 | `--concurrent <n>`                 | number | no       | Parallel read requests, 1-8 (default: 4)                                                                                                 |
 | `--fail-on <none\|warning\|alert>` | string | no       | Exit non-zero after printing the report when a model reaches this level (default: none)                                                  |
 | `--out <path>`                     | string | no       | Archive the JSON report to this file; existing files are never overwritten                                                               |
@@ -381,7 +380,8 @@ Not accepted by this command (global flags it opts out of): `--timeout`.
 - --out archives the same JSON document (also in text mode). Request/response bodies are included only when the platform retained them; review the file before sharing.
 - Long read-only flow: with --output text each step is announced on stderr as it runs. The flow is not time-capped and does not accept --timeout; control cost with --depth / --top / --sample / --concurrent.
 - --workspace-id binds the whole run: the workspace identity is resolved once and passed to every monitor, log, alert and rate-limit read that accepts it.
-- Platform buckets are stamped with the interval end; peak day/hour are reported as the interval start, and the daily peak probe queries whole calendar days in --timezone.
+- Platform buckets are stamped with the interval end; peak day/hour are reported as the interval start, and the daily peak probe queries whole calendar days.
+- All times are anchored to +08:00 (the platform timezone of every supported console region), including naive --start-time/--end-time values, so archived and scheduled reports read the same on any machine. Other monitor/log commands print machine-local time; this report always labels its offset.
 - Defaults to JSON, including when the Profile default is text. Use --output text or DASHSCOPE_OUTPUT=text to select text explicitly.
 - When a workspace is selected, its tenantId is resolved as switchAgent before any business request, overriding --console-switch-agent for this invocation only. Preflight, polling and follow-up requests share this identity; saved configuration is unchanged.
 

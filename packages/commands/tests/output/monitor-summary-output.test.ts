@@ -779,14 +779,18 @@ test("--start-time overriding --days is announced instead of silently dropped", 
   expect(stderr).toContain("MONITOR_SUMMARY_DAYS_IGNORED");
 });
 
-test("--timezone accepts an IANA zone and resolves its offset", async () => {
-  const { stdout, exitCode } = await invoke({ days: 7, timezone: "Asia/Shanghai" });
+test("times are anchored to +08:00 and naive timestamps use that zone", async () => {
+  const { stdout, exitCode } = await invoke({
+    startTime: "2026-12-16T00:00:00",
+    endTime: "2026-12-17T00:00:00",
+  });
   expect(exitCode).toBe(0);
   const report = parseReport(stdout) as unknown as {
-    period: { timezone: string; start: string };
+    period: { timezone: string; start: string; end: string };
   };
-  expect(report.period.timezone).toBe("Asia/Shanghai");
-  expect(report.period.start.endsWith("+08:00")).toBe(true);
+  expect(report.period.timezone).toBe("+08:00");
+  expect(report.period.start).toBe("2026-12-16T00:00:00+08:00");
+  expect(report.period.end).toBe("2026-12-17T00:00:00+08:00");
 });
 
 test("--api-key-id narrows audit and inference sampling alike", async () => {

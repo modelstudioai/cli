@@ -16,11 +16,7 @@ import {
   type SummaryRequest,
 } from "bailian-cli-core";
 import { MONITOR_SUMMARY_DOCS } from "bailian-cli-runtime";
-import {
-  defineTelemetryCommand,
-  telemetryGatewayPreview,
-  resolveTimeRange,
-} from "../shared/telemetry.ts";
+import { defineTelemetryCommand, telemetryGatewayPreview } from "../shared/telemetry.ts";
 import { TELEMETRY_TIME_FLAGS, TELEMETRY_MONITOR_FILTER_FLAGS } from "../shared/telemetry.ts";
 import { parseCommaList } from "../shared/params.ts";
 import { STATISTIC_API } from "./overview.ts";
@@ -32,36 +28,72 @@ import { renderSummaryText } from "./summary/render.ts";
 
 const DEFAULT_DAYS = 30;
 const MAX_WINDOW_DAYS = 31;
-const TIMEZONE_PATTERN = /^[+-](?:[01]\d|2[0-3]):[0-5]\d$/;
+/**
+ * The report is anchored to the platform's timezone, not the machine's: both
+ * supported console regions (cn-beijing, ap-southeast-1) are UTC+8, and an
+ * archived / scheduled report must read the same on every host. Naive
+ * --start-time/--end-time values are interpreted in this zone as well.
+ */
+const SUMMARY_TIMEZONE = "+08:00";
+const SUMMARY_UTC_OFFSET_MINUTES = 480;
+const EXPLICIT_OFFSET_PATTERN = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
-function parseTimezoneOffset(timezone: string): number {
-  const sign = timezone.startsWith("-") ? -1 : 1;
-  const [hours, minutes] = timezone
-    .slice(1)
-    .split(":")
-    .map((part) => Number(part));
-  return sign * (hours! * 60 + minutes!);
-}
-
-/** Resolve an IANA zone (e.g. Asia/Shanghai) to its offset at a given instant. */
-function ianaOffsetMinutes(timeZone: string, atMs: number): number | undefined {
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      timeZoneName: "longOffset",
-    }).formatToParts(new Date(atMs));
-    const name = parts.find((part) => part.type === "timeZoneName")?.value ?? "";
-    if (name === "GMT") return 0;
-    const match = /^GMT([+-])(\d{2}):(\d{2})$/.exec(name);
-    if (!match) return undefined;
-    return (match[1] === "-" ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3]));
-  } catch {
-    return undefined;
+function parseSummaryTime(
+  value: string,
+  flagName: string,
+  localize: (text: LocalizedText) => string,
+): number {
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  const normalized = EXPLICIT_OFFSET_PATTERN.test(trimmed)
+    ? trimmed
+    : DATE_ONLY_PATTERN.test(trimmed)
+      ? `${trimmed}T00:00:00${SUMMARY_TIMEZONE}`
+      : `${trimmed}${SUMMARY_TIMEZONE}`;
+  const parsed = Date.parse(normalized);
+  if (Number.isNaN(parsed)) {
+    throw new BailianError(
+      localize({
+        "en-US": `${flagName} must be an ISO date or a millisecond timestamp.`,
+        "zh-CN": `${flagName} 必须是 ISO 日期或毫秒时间戳。`,
+      }),
+      ExitCode.USAGE,
+    );
   }
+  return parsed;
 }
 
-function isSupportedTimezone(label: string): boolean {
-  return TIMEZONE_PATTERN.test(label) || ianaOffsetMinutes(label, Date.now()) != null;
+/** Summary-owned window resolution: fixed +08:00 anchoring, capped span. */
+function resolveSummaryWindow(
+  flags: { days?: number; startTime?: string; endTime?: string },
+  localize: (text: LocalizedText) => string,
+): { startTime: number; endTime: number } {
+  const endTime = flags.endTime
+    ? parseSummaryTime(flags.endTime, "--end-time", localize)
+    : Date.now();
+  const startTime = flags.startTime
+    ? parseSummaryTime(flags.startTime, "--start-time", localize)
+    : endTime - (flags.days || DEFAULT_DAYS) * 86_400_000;
+  if (startTime >= endTime) {
+    throw new BailianError(
+      localize({
+        "en-US": "--start-time must be earlier than --end-time.",
+        "zh-CN": "--start-time 必须早于 --end-time。",
+      }),
+      ExitCode.USAGE,
+    );
+  }
+  if (endTime - startTime > MAX_WINDOW_DAYS * 86_400_000) {
+    throw new BailianError(
+      localize({
+        "en-US": `The summary window must not exceed ${MAX_WINDOW_DAYS} days.`,
+        "zh-CN": `研判窗口不能超过 ${MAX_WINDOW_DAYS} 天。`,
+      }),
+      ExitCode.USAGE,
+    );
+  }
+  return { startTime, endTime };
 }
 
 function isIntegerInRange(value: number | undefined, min: number, max: number): boolean {
@@ -70,13 +102,10 @@ function isIntegerInRange(value: number | undefined, min: number, max: number): 
 
 function validateSummaryFlags(flags: {
   days?: number;
-  startTime?: string;
-  endTime?: string;
   depth?: SummaryDepth;
   top?: number;
   sample?: number;
   concurrent?: number;
-  timezone?: string;
 }): LocalizedText | undefined {
   if (!isIntegerInRange(flags.days, 1, MAX_WINDOW_DAYS)) {
     return {
@@ -102,12 +131,6 @@ function validateSummaryFlags(flags: {
       "zh-CN": "--concurrent 必须是 1 到 8 之间的整数。",
     };
   }
-  if (flags.timezone != null && !isSupportedTimezone(flags.timezone)) {
-    return {
-      "en-US": "--timezone must be a fixed offset like +08:00 or an IANA zone like Asia/Shanghai.",
-      "zh-CN": "--timezone 必须是固定偏移（如 +08:00）或 IANA 时区名（如 Asia/Shanghai）。",
-    };
-  }
   // --sample without --depth promotes the run to deep (handled in run).
   // An explicit quick/standard is a real conflict and must be reported.
   if (flags.sample != null && flags.depth != null && flags.depth !== "deep") {
@@ -117,22 +140,6 @@ function validateSummaryFlags(flags: {
       "zh-CN":
         "--sample 不能与 --depth quick/standard 同时使用。省略 --depth 即按 deep 执行，或去掉 --sample。",
     };
-  }
-  if (flags.startTime && flags.endTime) {
-    const start = /^\d+$/.test(flags.startTime)
-      ? Number(flags.startTime)
-      : Date.parse(flags.startTime);
-    const end = /^\d+$/.test(flags.endTime) ? Number(flags.endTime) : Date.parse(flags.endTime);
-    if (
-      Number.isFinite(start) &&
-      Number.isFinite(end) &&
-      end - start > MAX_WINDOW_DAYS * 86_400_000
-    ) {
-      return {
-        "en-US": `The summary window must not exceed ${MAX_WINDOW_DAYS} days.`,
-        "zh-CN": `研判窗口不能超过 ${MAX_WINDOW_DAYS} 天。`,
-      };
-    }
   }
   return undefined;
 }
@@ -206,16 +213,6 @@ export default defineTelemetryCommand({
           "每模型失败日志采样条数，0-10（默认：3）。未指定 --depth 时自动按 deep 执行；显式 quick/standard 会被拒绝。",
       },
     },
-    timezone: {
-      type: "string",
-      valueHint: "<offset>",
-      description: {
-        "en-US":
-          "Timezone for calendar-day peaks: fixed offset (+08:00) or IANA zone (Asia/Shanghai). Default: +08:00",
-        "zh-CN":
-          "日历日峰值所用时区：固定偏移（+08:00）或 IANA 时区名（Asia/Shanghai）。默认：+08:00",
-      },
-    },
     concurrent: {
       type: "number",
       valueHint: "<n>",
@@ -287,9 +284,15 @@ export default defineTelemetryCommand({
     },
     {
       "en-US":
-        "Platform buckets are stamped with the interval end; peak day/hour are reported as the interval start, and the daily peak probe queries whole calendar days in --timezone.",
+        "Platform buckets are stamped with the interval end; peak day/hour are reported as the interval start, and the daily peak probe queries whole calendar days.",
       "zh-CN":
-        "平台时序桶以区间右端点打时间戳；峰值日/峰值时段按区间起点报告，日级峰值取数按 --timezone 的整日历日查询。",
+        "平台时序桶以区间右端点打时间戳；峰值日/峰值时段按区间起点报告，日级峰值取数按整日历日查询。",
+    },
+    {
+      "en-US":
+        "All times are anchored to +08:00 (the platform timezone of every supported console region), including naive --start-time/--end-time values, so archived and scheduled reports read the same on any machine. Other monitor/log commands print machine-local time; this report always labels its offset.",
+      "zh-CN":
+        "所有时间统一锚定 +08:00（各支持控制台地域的平台时区），不带偏移的 --start-time/--end-time 也按该时区解释，因此归档与定时报告在任何机器上读到的都一致。其他 monitor/log 命令打印机器本地时间；本报告会始终标出偏移。",
     },
   ],
   validate: (flags) => validateSummaryFlags(flags),
@@ -299,12 +302,8 @@ export default defineTelemetryCommand({
     // depth, promote instead of leaving them with a rejected invocation.
     const depthPromoted = flags.sample != null && flags.depth == null;
     const depth: SummaryDepth = flags.depth ?? (depthPromoted ? "deep" : "standard");
-    const timezone = flags.timezone ?? "+08:00";
-    const { startTime, endTime } = resolveTimeRange(flags, DEFAULT_DAYS);
+    const { startTime, endTime } = resolveSummaryWindow(flags, ctx.localize);
     const days = Math.max(1, Math.round((endTime - startTime) / 86_400_000));
-    const timezoneOffsetMinutes = TIMEZONE_PATTERN.test(timezone)
-      ? parseTimezoneOffset(timezone)
-      : ianaOffsetMinutes(timezone, endTime)!;
 
     // An explicit flag that cannot take effect is announced, never silently dropped.
     if (flags.days != null && flags.startTime != null) {
@@ -317,25 +316,12 @@ export default defineTelemetryCommand({
         details: { days: flags.days, startTime: flags.startTime },
       });
     }
-    if (
-      !TIMEZONE_PATTERN.test(timezone) &&
-      ianaOffsetMinutes(timezone, startTime) !== timezoneOffsetMinutes
-    ) {
-      ctx.output.warning({
-        code: "MONITOR_SUMMARY_DST_WINDOW",
-        message: {
-          "en-US": `The window crosses a daylight-saving change in ${timezone}; peak labels use the offset at --end-time.`,
-          "zh-CN": `窗口跨越 ${timezone} 的夏令时切换；峰值标注采用 --end-time 时刻的偏移。`,
-        },
-        details: { timezone },
-      });
-    }
 
     const request: SummaryRequest = {
       startTime,
       endTime,
-      timezone,
-      timezoneOffsetMinutes,
+      timezone: SUMMARY_TIMEZONE,
+      timezoneOffsetMinutes: SUMMARY_UTC_OFFSET_MINUTES,
       depth,
       top: flags.top ?? 5,
       sample: flags.sample ?? 3,
@@ -354,7 +340,7 @@ export default defineTelemetryCommand({
         command: "monitor.summary",
         depth,
         depthPromoted,
-        period: { startTime, endTime, days, timezone },
+        period: { startTime, endTime, days, timezone: SUMMARY_TIMEZONE },
         limits: { concurrent: request.concurrent, top: request.top, sample: request.sample },
         planned: [
           { stage: "S1", api: STATISTIC_API },

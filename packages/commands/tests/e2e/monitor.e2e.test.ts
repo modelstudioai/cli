@@ -211,7 +211,6 @@ describe("e2e: monitor summary", () => {
     expect(stderr).toContain("--depth");
     expect(stderr).toContain("--top");
     expect(stderr).toContain("--sample");
-    expect(stderr).toContain("--timezone");
     expect(stderr).toContain("--fail-on");
     expect(stderr).toContain("bl monitor summary --days 30 --depth deep --top 8");
   });
@@ -283,31 +282,34 @@ describe("e2e: monitor summary", () => {
     expect(stderr).toContain("--days must be an integer between 1 and 31");
   });
 
-  test("monitor summary --timezone 接受 IANA 时区名", async () => {
-    const { stdout, stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
+  test("monitor summary 不再接受 --timezone（固定 +08:00）", async () => {
+    const { stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
       "monitor",
       "summary",
       "--timezone",
       "Asia/Shanghai",
+      "--quiet",
+    ]);
+    expect(exitCode).toBe(2);
+    expect(stderr).toContain("--timezone");
+  });
+
+  test("monitor summary 无偏移时间戳按 +08:00 解释，与机器时区无关", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--start-time",
+      "2026-12-16T00:00:00",
+      "--end-time",
+      "2026-12-17T00:00:00",
       "--dry-run",
       "--output",
       "json",
     ]);
     expect(exitCode, stderr).toBe(0);
-    const plan = parseStdoutJson<{ period?: { timezone?: string } }>(stdout);
-    expect(plan.period?.timezone).toBe("Asia/Shanghai");
-  });
-
-  test("monitor summary --timezone 非法值报用法错误", async () => {
-    const { stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
-      "monitor",
-      "summary",
-      "--timezone",
-      "Mars/Olympus",
-      "--quiet",
-    ]);
-    expect(exitCode).toBe(2);
-    expect(stderr).toContain("--timezone must be a fixed offset like +08:00 or an IANA zone");
+    const plan = parseStdoutJson<{ period?: { startTime?: number; timezone?: string } }>(stdout);
+    expect(plan.period?.startTime).toBe(Date.UTC(2026, 11, 15, 16, 0));
+    expect(plan.period?.timezone).toBe("+08:00");
   });
 
   test("monitor summary --concurrent 越界报用法错误", async () => {
