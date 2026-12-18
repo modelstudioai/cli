@@ -1428,6 +1428,53 @@ test("live generation and Gate accept precisely the repository generator's relea
       { commands },
     ),
   ).toThrow(/Unknown related capability id/);
+  expect(() =>
+    validateCapabilityAssets(
+      capabilityList.replace(
+        "bl text chat --message <你的问题>",
+        "bl text chat --message <你的问题>；bl monitor overview",
+      ),
+      relatedDomains,
+      { commands },
+    ),
+  ).toThrow(/Invalid capability entry/);
+  const emptyRelated = `# Related capability domains
+
+| domain skill | prefer (ordered list \`id\`s) | notes |
+| --- | --- | --- |
+`;
+  expect(() => validateCapabilityAssets(capabilityList, emptyRelated, { commands })).toThrow(
+    /Related domains table must contain data rows/,
+  );
+  expect(() =>
+    validateCapabilityAssets(
+      capabilityList,
+      relatedDomains + "| bailian-cli | text-chat | again |\n",
+      { commands },
+    ),
+  ).toThrow(/Duplicate related domain skill/);
+  const { validateCapabilityAssetRegions } = await import("./release-automation.mjs");
+  expect(() =>
+    validateCapabilityAssetRegions(
+      capabilityList,
+      capabilityList.replace("chat", "chat updated"),
+      relatedDomains,
+      relatedDomains,
+    ),
+  ).not.toThrow();
+  expect(() =>
+    validateCapabilityAssetRegions(
+      capabilityList,
+      capabilityList.replace("# Capability list", "# Capability list\n\nTampered host rule."),
+      relatedDomains,
+      relatedDomains,
+    ),
+  ).toThrow(/only change snapshot, section titles, or capability rows/);
+  const indentedList = capabilityList.replace(
+    "| text-chat | 文本对话 |",
+    "  | text-chat | 文本对话 |",
+  );
+  expect(() => validateCapabilityAssets(indentedList, relatedDomains, { commands })).not.toThrow();
 });
 
 test("Gate recognizes repaired completion only for its exact failed generation", async () => {

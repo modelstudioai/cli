@@ -15,12 +15,15 @@ function git(...args) {
 }
 
 function hasPath(path) {
+  let stdout;
   try {
-    execFileSync("git", ["cat-file", "-e", target + ":" + path], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
+    stdout = execFileSync("git", ["ls-tree", "--name-only", target, "--", path], {
+      encoding: "utf8",
+    }).trim();
+  } catch (error) {
+    throw new Error("Failed to probe capability asset " + path + ": " + error.message);
   }
+  return stdout === path;
 }
 
 if (!/^[a-f0-9]{40}$/.test(target ?? "") || git("rev-parse", "HEAD") !== target)
@@ -60,6 +63,8 @@ if (capabilityAssetsPresent && !hasPath(capabilitySkillPath))
   throw new Error("Capability assets require " + capabilitySkillPath);
 const capabilityEnabled = capabilityAssetsPresent;
 const capabilitySkill = capabilityEnabled ? git("show", target + ":" + capabilitySkillPath) : "";
+if (capabilityEnabled && !capabilitySkill.trim())
+  throw new Error("Capability skill is empty: " + capabilitySkillPath);
 const policy = process.env.RELEASE_POLICY ?? "legacy";
 const prompt = [
   "你在百炼 CLI 的发布准备工作区。按以下固定提交的 Skill 写作，并在输出前完成其中的逐条自查。",

@@ -167,10 +167,74 @@ function markdownTable(section, heading) {
   requireThat(start >= 0, "Missing capability table: " + heading);
   requireThat(section.indexOf(heading, start + 1) < 0, "Duplicate capability table: " + heading);
   const body = section.slice(start + heading.length).split(/\n## /, 1)[0];
-  return body
-    .split("\n")
-    .filter((line) => line.startsWith("|"))
-    .map((line) => splitMarkdownTableRow(line));
+  const rows = [];
+  let inTable = false;
+  for (const raw of body.split("\n")) {
+    const line = raw.trim();
+    if (!line) {
+      if (inTable) break;
+      continue;
+    }
+    if (line.includes("|")) {
+      inTable = true;
+      rows.push(splitMarkdownTableRow(line.startsWith("|") ? line : "|" + line));
+      continue;
+    }
+    if (inTable) requireThat(false, "Unrecognized capability table row: " + line);
+  }
+  return rows;
+}
+
+function replaceSectionBody(text, heading, placeholder) {
+  const start = text.indexOf(heading);
+  requireThat(start >= 0, "Missing capability section: " + heading.trim());
+  const bodyStart = start + heading.length;
+  const next = text.indexOf("\n## ", bodyStart);
+  const end = next < 0 ? text.length : next;
+  return text.slice(0, bodyStart) + placeholder + text.slice(end);
+}
+
+function replaceContinuousTable(text, placeholder) {
+  const lines = text.split("\n");
+  const out = [];
+  let inTable = false;
+  let replaced = false;
+  for (const line of lines) {
+    if (line.trim().includes("|")) {
+      if (!inTable) {
+        out.push(placeholder);
+        inTable = true;
+        replaced = true;
+      }
+      continue;
+    }
+    inTable = false;
+    out.push(line);
+  }
+  requireThat(replaced, "Missing related domains table");
+  return out.join("\n");
+}
+
+function capabilityListLockedShell(text) {
+  let shell = text.replace(/^Snapshot baseline:.*$/m, "[[SNAPSHOT]]");
+  if (shell.includes("## Full-pull section titles (hard)\n"))
+    shell = replaceSectionBody(shell, "## Full-pull section titles (hard)\n", "[[FULL_PULL]]");
+  return replaceSectionBody(shell, "## Capability rows\n", "[[ROWS]]");
+}
+
+function relatedDomainsLockedShell(text) {
+  return replaceContinuousTable(text, "[[PREFER_TABLE]]");
+}
+
+export function validateCapabilityAssetRegions(beforeList, afterList, beforeRelated, afterRelated) {
+  requireThat(
+    capabilityListLockedShell(beforeList) === capabilityListLockedShell(afterList),
+    "Capability list may only change snapshot, section titles, or capability rows",
+  );
+  requireThat(
+    relatedDomainsLockedShell(beforeRelated) === relatedDomainsLockedShell(afterRelated),
+    "Related domains may only change the prefer table",
+  );
 }
 
 function addCapabilityCommandsFromReference(text, commands) {
@@ -193,13 +257,19 @@ export function loadCapabilityCommandIndex(root = ".") {
 }
 
 function capabilityEntryCommand(entry) {
-  const tokens = entry.trim().split(/\s+/).filter(Boolean);
+  const trimmed = entry.trim();
+  if (!trimmed.startsWith("bl ") || /[;；]/.test(trimmed) || trimmed.includes("…")) return null;
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
   if (tokens[0] !== "bl") return null;
   const path = [];
-  for (const token of tokens.slice(1)) {
-    if (token.startsWith("-")) break;
+  let index = 1;
+  for (; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token === "bl") return null;
+    if (token.startsWith("-") || token.startsWith("<") || token.startsWith("[")) break;
     path.push(token);
   }
+  for (; index < tokens.length; index++) if (tokens[index] === "bl") return null;
   return path.length ? "bl " + path.join(" ") : null;
 }
 
@@ -231,7 +301,7 @@ export function validateCapabilityAssets(capabilityList, relatedDomains, options
       "Unknown capability domain skill: " + id,
     );
     const command = capabilityEntryCommand(entry);
-    requireThat(command && !entry.includes("…"), "Invalid capability entry: " + id);
+    requireThat(command, "Invalid capability entry: " + id);
     if (commands)
       requireThat(
         commands.has(command),
@@ -241,7 +311,7 @@ export function validateCapabilityAssets(capabilityList, relatedDomains, options
   }
 
   const related = markdownTable(relatedDomains, "# Related capability domains");
-  requireThat(related.length >= 2, "Related domains table must contain data rows");
+  requireThat(related.length >= 3, "Related domains table must contain data rows");
   requireThat(
     related[0].join("|") === "domain skill|prefer (ordered list `id`s)|notes",
     "Unexpected related domains columns",
@@ -250,14 +320,27 @@ export function validateCapabilityAssets(capabilityList, relatedDomains, options
     related[1].length === 3 && related[1].every((cell) => /^:?-{3,}:?$/.test(cell)),
     "Invalid related domains table separator",
   );
+  const domains = new Set();
   for (const cells of related.slice(2)) {
     requireThat(cells.length === 3, "Related domain rows must have three columns");
     const [domain, prefer] = cells;
     requireThat(/^bailian-[a-z0-9-]+$/.test(domain), "Invalid related domain: " + domain);
+    requireThat(!domains.has(domain), "Duplicate related domain skill: " + domain);
     requireThat(CAPABILITY_DOMAIN_SKILLS.has(domain), "Unknown related domain skill: " + domain);
+    domains.add(domain);
     for (const id of prefer.split(",").map((value) => value.trim())) {
       requireThat(ids.has(id), "Unknown related capability id: " + id);
     }
+  }
+}
+
+export async function capabilityAssetPresent(api, path, ref) {
+  try {
+    await content(api, path, ref);
+    return true;
+  } catch (error) {
+    if (error?.status === 404) return false;
+    throw error;
   }
 }
 
@@ -1043,31 +1126,24 @@ export async function runGate(api, config, proofApi) {
   let capabilityAssetsPresent = false;
   if (live) {
     const presence = await Promise.all(
-      CAPABILITY_ASSETS.map(async (path) => {
-        try {
-          await content(api, path, main);
-          return true;
-        } catch {
-          return false;
-        }
-      }),
+      CAPABILITY_ASSETS.map((path) => capabilityAssetPresent(api, path, main)),
     );
     if (presence.some(Boolean) && !presence.every(Boolean))
       requireThat(false, "Capability list and related domains must be added together");
     capabilityAssetsPresent = presence.every(Boolean);
   }
-  if (capabilityAssetsPresent)
-    for (const path of CAPABILITY_ASSETS) {
-      const before = await content(api, path, main),
-        after = await content(api, path, sha);
-      if (before !== after) substantive = true;
+  if (capabilityAssetsPresent) {
+    const beforeList = await content(api, CAPABILITY_LIST, main);
+    const afterList = await content(api, CAPABILITY_LIST, sha);
+    const beforeRelated = await content(api, RELATED_DOMAINS, main);
+    const afterRelated = await content(api, RELATED_DOMAINS, sha);
+    if (beforeList !== afterList || beforeRelated !== afterRelated) {
+      validateCapabilityAssetRegions(beforeList, afterList, beforeRelated, afterRelated);
+      substantive = true;
     }
-  // Command-path checks stay in prepare (local reference index); Gate only rechecks structure.
-  if (capabilityAssetsPresent && files.some((file) => CAPABILITY_ASSETS.includes(file.filename)))
-    validateCapabilityAssets(
-      await content(api, CAPABILITY_LIST, sha),
-      await content(api, RELATED_DOMAINS, sha),
-    );
+    // Command-path checks stay in prepare (local reference index); Gate rechecks structure always.
+    validateCapabilityAssets(afterList, afterRelated);
+  }
   const expectedDate = await Promise.all(
     CHANGELOGS.map(async (name) => {
       const before = await content(api, name, main),
