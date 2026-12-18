@@ -144,7 +144,7 @@ jobs:
         with: { node-version: "24", package-manager-cache: false }
       - name: 安装 Codex CLI
         run: npm install --global @openai/codex@0.162.1
-      - name: 用发版 Skill 生成版本和中英文更新日志
+      - name: 用发版 Skill 生成版本、更新日志并核对能力清单
         env:
           RELEASE_CODEX_BASE_URL: ${{ vars.RELEASE_CODEX_BASE_URL }}
           RELEASE_CODEX_MODEL: ${{ vars.RELEASE_CODEX_MODEL }}
