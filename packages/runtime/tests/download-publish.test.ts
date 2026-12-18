@@ -270,7 +270,7 @@ test("rejects missing-dir/../sibling path traversal before download", async () =
   expect(readFileSync(destination, "utf-8")).toBe("original-audio");
 });
 
-test("publishFile no-clobber refuses an existing destination", async () => {
+test("publishFile no-clobber refuses an existing destination with GENERAL (publish race)", async () => {
   serveBody("new-audio");
   await expect(
     publishFile({
@@ -281,7 +281,7 @@ test("publishFile no-clobber refuses an existing destination", async () => {
     }),
   ).rejects.toSatisfy((error: unknown) => {
     expect(error).toBeInstanceOf(BailianError);
-    expect((error as BailianError).exitCode).toBe(ExitCode.USAGE);
+    expect((error as BailianError).exitCode).toBe(ExitCode.GENERAL);
     expect((error as BailianError).message).toMatch(/already exists/);
     return true;
   });
@@ -482,6 +482,23 @@ test("fetch failed maps to NETWORK; other TypeErrors stay GENERAL", async () => 
     expect((error as PublishFileError).message).toMatch(/Invalid URL/);
     return true;
   });
+});
+
+test("throwAsPublishDownloadError classifies terminated body as NETWORK", async () => {
+  const { throwAsPublishDownloadError } = await import("../src/utils/download.ts");
+  expect(() =>
+    throwAsPublishDownloadError(
+      new TypeError("terminated", {
+        cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }),
+      }),
+    ),
+  ).toThrow(
+    expect.objectContaining({
+      name: "PublishFileError",
+      exitCode: ExitCode.NETWORK,
+      stage: "download",
+    }),
+  );
 });
 
 test("terminated body with ECONNRESET maps to NETWORK", async () => {

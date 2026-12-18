@@ -27,6 +27,7 @@ import {
   type LocalizedText,
   type McpConnectedClient,
 } from "bailian-cli-core";
+import { abortable } from "bailian-cli-runtime";
 
 /** Localizer supplied by the runtime (`CommandContext.localize`). */
 export type Localize = (text: LocalizedText) => string;
@@ -360,21 +361,45 @@ export async function withAigcMcpSession<T>(
   serverCode: string,
   localize: Localize,
   work: (callTool: AigcMcpCallTool) => Promise<T>,
+  options?: { signal?: AbortSignal },
 ): Promise<T> {
-  let connected: { client: McpConnectedClient; url: string };
+  const signal = options?.signal;
+  signal?.throwIfAborted();
+
+  let connected: { client: McpConnectedClient; url: string } | undefined;
   try {
-    connected = await client.connectBailianMcp(serverCode, undefined, MCP_CALL_SERVICE);
+    // Race connect against the delivery budget so Ctrl-C / deadline are not stuck
+    // on the MCP handshake (which otherwise uses a separate settings.timeout).
+    const pending = client
+      .connectBailianMcp(serverCode, undefined, MCP_CALL_SERVICE)
+      .then((result) => {
+        if (signal?.aborted) {
+          result.client.close?.();
+          throw signal.reason;
+        }
+        return result;
+      });
+    connected = await abortable(pending, signal);
   } catch (error) {
+    if (signal?.aborted) throw signal.reason;
     throw withAutoModelHint(error, localize);
   }
 
   const mcpClient = connected.client;
   const callTool: AigcMcpCallTool = async (tool, args) =>
-    parseAigcToolResult(await mcpClient.callTool(tool, args));
+    parseAigcToolResult(await abortable(mcpClient.callTool(tool, args), signal));
 
+  let closed = false;
+  const closeOnce = () => {
+    if (closed) return;
+    closed = true;
+    mcpClient.close?.();
+  };
+  signal?.addEventListener("abort", closeOnce, { once: true });
   try {
     return await work(callTool);
   } finally {
-    mcpClient.close?.();
+    signal?.removeEventListener("abort", closeOnce);
+    closeOnce();
   }
 }

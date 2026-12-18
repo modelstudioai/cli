@@ -1,10 +1,19 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { parse as parseYaml } from "yaml";
 import {
+  BailianError,
   buildSettings,
+  ExitCode,
   httpTransport,
   type AnyCommand,
   type LocalizedText,
@@ -58,6 +67,10 @@ async function invoke(
     verbose: boolean;
     dryRun?: boolean;
     failedTask?: boolean;
+    multipleUrls?: boolean;
+    queryError?: boolean;
+    /** Fail the Nth async submit (1-based) with QUOTA. */
+    asyncFailAt?: number;
   },
 ) {
   let stdout = "";
@@ -88,7 +101,14 @@ async function invoke(
   let submissions = 0;
   const requestJson = vi.fn(
     async (request: { async?: boolean; path: string; method?: string; body?: unknown }) => {
-      if (request.async) return { output: { task_id: `task-${++submissions}` } };
+      if (request.async) {
+        const submission = ++submissions;
+        if (display.asyncFailAt === submission) {
+          throw new BailianError("second failed", ExitCode.QUOTA);
+        }
+        return { output: { task_id: `task-${submission}` } };
+      }
+      if (display.queryError) throw new BailianError("Original query failure", ExitCode.AUTH);
       const taskId = new URL(request.path, "https://api.invalid").pathname.split("/").at(-1);
       return {
         request_id: "request-test",
@@ -96,6 +116,9 @@ async function invoke(
           task_id: taskId,
           task_status: display.failedTask ? "FAILED" : "SUCCEEDED",
           video_url: `https://video.invalid/${taskId}.mp4`,
+          ...(display.multipleUrls
+            ? { results: [{ url: `https://video.invalid/${taskId}-extra.mp4` }] }
+            : {}),
           ...(display.failedTask
             ? { code: "ServerFailure", message: "Original service failure" }
             : {}),
@@ -159,7 +182,13 @@ async function invoke(
               .split("\n")
               .map((line) => JSON.parse(line))
           : [],
-      requests: requestJson.mock.calls.map(([request]) => request),
+      // The per-run AbortSignal differs between invocations; compare request content only.
+      requests: requestJson.mock.calls.map(([request]) => {
+        const { signal: _signal, ...content } = request as typeof request & {
+          signal?: AbortSignal;
+        };
+        return content;
+      }),
       downloads: fetchMock.mock.calls.length,
     };
   } finally {
@@ -182,7 +211,11 @@ for (const entry of cases) {
       if (entry.mode === "automatic" || entry.mode === "async") flags.concurrent = 2;
       if (entry.mode === "async") flags.async = true;
       const runs = [];
+      const delivers = entry.name === "generate" || entry.name === "download";
       for (const quiet of [false, true]) {
+        // Delivery commands refuse to overwrite, so each run starts without prior outputs.
+        rmSync(destination, { force: true });
+        rmSync(join(directory, "videos"), { recursive: true, force: true });
         const result = await invoke(entry.command, flags, { format, quiet, verbose });
         expect(result.exitCode, result.stderr).toBe(0);
         expect(result.diagnostics).toEqual([]);
@@ -202,10 +235,42 @@ for (const entry of cases) {
             status: "SUCCEEDED",
             saved: destination,
             size: "7 B",
+            ...(delivers
+              ? {
+                  artifacts: [
+                    {
+                      index: 0,
+                      status: "saved",
+                      path: realpathSync.native(destination),
+                      url: "https://video.invalid/task-1.mp4",
+                      format: "mp4",
+                      size: 7,
+                      task_id: "task-1",
+                      base_url: "https://api.invalid",
+                      config: "default",
+                    },
+                  ],
+                }
+              : {}),
           });
           expect(readFileSync(destination, "utf8")).toBe("payload");
         } else if (entry.mode === "download") {
-          expect(result.data).toEqual({ saved: destination, size: "7 B" });
+          expect(result.data).toEqual({
+            saved: destination,
+            size: "7 B",
+            artifacts: [
+              {
+                index: 0,
+                status: "saved",
+                path: realpathSync.native(destination),
+                url: "https://video.invalid/task-1.mp4",
+                size: 7,
+                task_id: "task-1",
+                base_url: "https://api.invalid",
+                config: "default",
+              },
+            ],
+          });
           expect(readFileSync(destination, "utf8")).toBe("payload");
           if (format === "text" && !quiet) {
             expect(result.stderr).toContain("\r");
@@ -230,6 +295,19 @@ for (const entry of cases) {
                 saved: join(directory, "videos", `task-${number}.mp4`),
               })),
             ),
+            ...(delivers
+              ? {
+                  artifacts: [1, 2].map((number) =>
+                    expect.objectContaining({
+                      index: number - 1,
+                      status: "saved",
+                      path: realpathSync.native(join(directory, "videos", `task-${number}.mp4`)),
+                      task_id: `task-${number}`,
+                      size: 7,
+                    }),
+                  ),
+                }
+              : {}),
           });
           expect(result.data.videos).toHaveLength(2);
           expect(result.downloads).toBe(2);
@@ -270,7 +348,7 @@ test("querying a FAILED task preserves service fields and still succeeds with JS
   });
 });
 
-test.each(generators)(
+test.each(generators.filter((entry) => entry.name !== "generate"))(
   "$name polling failure retains a single structured error",
   async ({ command, flags }) => {
     const result = await invoke(
@@ -284,6 +362,193 @@ test.each(generators)(
     expect(result.diagnostics[0].error.message).toContain("Original service failure");
   },
 );
+
+test("generate --async partial submit still reports created task_ids before the first error", async () => {
+  const result = await invoke(
+    generate,
+    { prompt: "A quiet lake", concurrent: 2, async: true },
+    { format: "json", quiet: true, verbose: false, asyncFailAt: 2 },
+  );
+  expect(result.exitCode).toBe(ExitCode.QUOTA);
+  expect(result.data).toEqual({
+    task_id: "task-1",
+    base_url: "https://api.invalid",
+    config: "default",
+  });
+  expect(result.diagnostics).toHaveLength(1);
+  expect(result.diagnostics[0].error).toMatchObject({
+    code: ExitCode.QUOTA,
+    message: "second failed",
+  });
+  expect(result.requests).toHaveLength(2);
+});
+
+test("generate polling failure reports every task before one summary error", async () => {
+  const result = await invoke(
+    generate,
+    { prompt: "A quiet lake", concurrent: 2, pollInterval: 0 },
+    { format: "json", quiet: false, verbose: false, failedTask: true },
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.data).toEqual({
+    artifacts: [1, 2].map((number) => ({
+      index: number - 1,
+      status: "failed",
+      task_id: `task-${number}`,
+      base_url: "https://api.invalid",
+      config: "default",
+      stage: "poll",
+      error: { message: "Task failed: Original service failure", code: 1 },
+      recovery: expect.objectContaining({ kind: "task_get" }),
+    })),
+  });
+  expect(result.diagnostics).toHaveLength(1);
+  expect(result.diagnostics[0].error.code).toBe(1);
+  expect(result.downloads).toBe(0);
+});
+
+test("download reports a non-SUCCEEDED task as a failed poll artifact (C1b)", async () => {
+  const destination = join(directory, "never.mp4");
+  const result = await invoke(
+    download,
+    { taskId: "task-1", out: destination },
+    { format: "json", quiet: true, verbose: false, failedTask: true },
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.data).toEqual({
+    artifacts: [
+      {
+        index: 0,
+        status: "failed",
+        task_id: "task-1",
+        base_url: "https://api.invalid",
+        config: "default",
+        stage: "poll",
+        error: {
+          message: "Task is not complete (status: FAILED): Original service failure",
+          code: 1,
+        },
+        recovery: expect.objectContaining({ kind: "task_get" }),
+      },
+    ],
+  });
+  expect(result.diagnostics).toHaveLength(1);
+  expect(result.downloads).toBe(0);
+  expect(existsSync(destination)).toBe(false);
+});
+
+test("download reports a task query failure as a failed poll artifact (C1b)", async () => {
+  const destination = join(directory, "never.mp4");
+  const result = await invoke(
+    download,
+    { taskId: "missing", out: destination },
+    { format: "json", quiet: true, verbose: false, queryError: true },
+  );
+  expect(result.exitCode).toBe(3);
+  expect(result.data.artifacts).toEqual([
+    expect.objectContaining({
+      index: 0,
+      status: "failed",
+      task_id: "missing",
+      stage: "poll",
+      error: { message: "Original query failure", code: 3 },
+    }),
+  ]);
+  expect(result.downloads).toBe(0);
+});
+
+test.each([
+  { name: "generate", command: generate, flags: { prompt: "A quiet lake", pollInterval: 0 } },
+  { name: "download", command: download, flags: { taskId: "task-1" } },
+])(
+  "$name refuses an existing --out before any request, and --force replaces it",
+  async ({ command, flags }) => {
+    const destination = join(directory, "existing.mp4");
+    writeFileSync(destination, "original");
+    const refused = await invoke(
+      command,
+      { ...flags, out: destination },
+      { format: "json", quiet: true, verbose: false },
+    );
+    expect(refused.exitCode).toBe(2);
+    expect(refused.stdout).toBe("");
+    expect(refused.requests).toEqual([]);
+    expect(refused.downloads).toBe(0);
+    expect(refused.diagnostics[0].error.message).toContain("--force");
+    expect(readFileSync(destination, "utf8")).toBe("original");
+
+    const forced = await invoke(
+      command,
+      { ...flags, out: destination, force: true },
+      { format: "json", quiet: true, verbose: false },
+    );
+    expect(forced.exitCode, forced.stderr).toBe(0);
+    expect(forced.data.artifacts[0]).toMatchObject({ status: "saved", size: 7 });
+    expect(readFileSync(destination, "utf8")).toBe("payload");
+  },
+);
+
+test.each([
+  { name: "out with concurrent", flags: { out: "a.mp4", concurrent: 2 } },
+  { name: "out and download differ", flags: { out: "a.mp4", download: "b.mp4" } },
+  { name: "out with out-dir", flags: { out: "a.mp4", outDir: "videos" } },
+  { name: "async with out-dir", flags: { async: true, outDir: "videos" } },
+])("generate rejects $name before submitting", async ({ flags }) => {
+  const result = await invoke(
+    generate,
+    { prompt: "A quiet lake", pollInterval: 0, ...flags },
+    { format: "json", quiet: true, verbose: false },
+  );
+  expect(result.exitCode).toBe(2);
+  expect(result.stdout).toBe("");
+  expect(result.requests).toEqual([]);
+  expect(generate.validate?.({ prompt: "A quiet lake", ...flags } as never)).toBeDefined();
+});
+
+test("generate --out-dir saves auto-named videos and avoids existing names", async () => {
+  const outDir = join(directory, "custom");
+  const first = await invoke(
+    generate,
+    { prompt: "A quiet lake", pollInterval: 0, outDir },
+    { format: "json", quiet: true, verbose: false },
+  );
+  expect(first.exitCode, first.stderr).toBe(0);
+  expect(first.data.saved).toBe(join(outDir, "task-1.mp4"));
+  const second = await invoke(
+    generate,
+    { prompt: "A quiet lake", pollInterval: 0, outDir },
+    { format: "json", quiet: true, verbose: false },
+  );
+  expect(second.exitCode, second.stderr).toBe(0);
+  expect(second.data.saved).toBe(join(outDir, "task-1_1.mp4"));
+  expect(readFileSync(join(outDir, "task-1.mp4"), "utf8")).toBe("payload");
+});
+
+test("generate with --out publishes nothing when one task returns several URLs (F1b)", async () => {
+  const destination = join(directory, "single.mp4");
+  const result = await invoke(
+    generate,
+    { prompt: "A quiet lake", pollInterval: 0, out: destination },
+    { format: "json", quiet: true, verbose: false, multipleUrls: true },
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.downloads).toBe(0);
+  expect(existsSync(destination)).toBe(false);
+  expect(result.data.artifacts).toEqual([
+    expect.objectContaining({
+      index: 0,
+      status: "failed",
+      stage: "publish",
+      url: "https://video.invalid/task-1.mp4",
+    }),
+    expect.objectContaining({
+      index: 1,
+      status: "failed",
+      stage: "publish",
+      url: "https://video.invalid/task-1-extra.mp4",
+    }),
+  ]);
+});
 
 test.each([
   ...generators,

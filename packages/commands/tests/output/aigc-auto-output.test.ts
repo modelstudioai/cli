@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -126,8 +126,7 @@ async function invoke(
   const flags: Record<string, unknown> = {
     ...entry.flags,
     model: "auto",
-    outDir: directory,
-    outPrefix: "fixture",
+    ...(entry.name.startsWith("image") ? { outDir: directory, outPrefix: "fixture" } : {}),
   };
   if (entry.name === "tts-single") flags.out = join(directory, "voice.wav");
   if (entry.name === "asr") flags.out = join(directory, "transcripts.json");
@@ -182,6 +181,12 @@ async function invoke(
   }
 }
 
+/** Delivery commands refuse to overwrite, so each run starts from an empty output directory. */
+function resetDirectory() {
+  rmSync(directory, { recursive: true, force: true });
+  mkdirSync(directory, { recursive: true });
+}
+
 function sortedData(data: { videos?: Array<{ task_id: string }> } | undefined) {
   return data?.videos
     ? {
@@ -196,6 +201,7 @@ for (const entry of entries) {
     `${entry.name} auto preserves results, requests and files in %s with quiet`,
     async (format) => {
       const normal = await invoke(entry, format, false);
+      resetDirectory();
       const quiet = await invoke(entry, format, true);
       expect(normal.exitCode, normal.stderr).toBe(0);
       expect(quiet.exitCode, quiet.stderr).toBe(0);
@@ -229,6 +235,18 @@ for (const entry of entries) {
             : quiet.data.videos.map((video: { saved: string }) => video.saved);
         expect(paths).toHaveLength(expectedFiles);
         for (const path of paths) expect(readFileSync(path, "utf8")).toBe("payload");
+        if (!entry.name.startsWith("image")) {
+          expect(quiet.data.artifacts).toEqual(
+            paths.map((path, index) =>
+              expect.objectContaining({
+                index,
+                status: "saved",
+                path: realpathSync.native(path),
+                size: 7,
+              }),
+            ),
+          );
+        }
         if (entry.name === "video-explicit")
           expect(quiet.data).toMatchObject({
             task_id: "task-1",
@@ -251,15 +269,30 @@ for (const entry of entries) {
   });
 }
 
-test.each(["task", "timeout", "download"] as const)(
-  "video auto %s failure never emits an early result",
-  async (failure) => {
+test.each([
+  { failure: "task", stage: "poll", exitCode: ExitCode.GENERAL },
+  { failure: "timeout", stage: "poll", exitCode: ExitCode.TIMEOUT },
+  { failure: "download", stage: "download", exitCode: ExitCode.GENERAL },
+] as const)(
+  "video auto $failure failure reports the failed artifact before one summary error",
+  async ({ failure, stage, exitCode }) => {
     const result = await invoke(entries[6]!, "json", true, failure);
-    expect(result.exitCode).toBe(failure === "timeout" ? ExitCode.TIMEOUT : ExitCode.GENERAL);
-    expect(result.stdout).toBe("");
-    expect(result.diagnostics).toHaveLength(1);
+    expect(result.exitCode).toBe(exitCode);
+    expect(result.data).toEqual({
+      artifacts: [
+        expect.objectContaining({
+          index: 0,
+          status: "failed",
+          stage,
+          task_id: "task-1",
+          error: expect.objectContaining({ code: exitCode }),
+        }),
+      ],
+    });
     if (failure === "task")
-      expect(result.diagnostics[0].error.message).toBe("Original task failure");
+      expect(result.data.artifacts[0].error.message).toBe("Original task failure");
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0].error.code).toBe(exitCode);
     expect(result.closes).toBe(1);
   },
 );

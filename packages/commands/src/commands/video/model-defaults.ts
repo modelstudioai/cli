@@ -5,6 +5,7 @@ import {
   stripUndefined,
   workspaceMaaSBaseUrl,
   type Client,
+  type DashScopeTaskResponse,
   type Settings,
   type LocalizedText,
 } from "bailian-cli-core";
@@ -240,6 +241,16 @@ export function happyWanClient(
     }
   }
   return resolved;
+}
+
+/** All distinct video URLs on a task snapshot, in response order (O7). */
+export function taskVideoUrls(output: DashScopeTaskResponse["output"]): string[] {
+  const urls = [
+    output.video_url,
+    output.output_video_url,
+    ...(output.results ?? []).map((result) => result.url),
+  ].filter((url): url is string => typeof url === "string" && url.length > 0);
+  return [...new Set(urls)];
 }
 
 export function videoAsyncResult(taskIds: string[], client?: Client) {

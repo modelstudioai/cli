@@ -30,16 +30,19 @@ Index: [index.md](index.md)
 
 #### Flags
 
-| Flag               | Type   | Required | Description              |
-| ------------------ | ------ | -------- | ------------------------ |
-| `--task-id <id>`   | string | yes      | Task ID to download from |
-| `--out <path>`     | string | yes      | Output file path         |
-| `--api-key <key>`  | string | no       | API key                  |
-| `--base-url <url>` | string | no       | API base URL             |
+| Flag               | Type   | Required | Description                                                    |
+| ------------------ | ------ | -------- | -------------------------------------------------------------- |
+| `--task-id <id>`   | string | yes      | Task ID to download from                                       |
+| `--out <path>`     | string | yes      | Output file path                                               |
+| `--force`          | switch | no       | Replace an existing output file (default: refuse to overwrite) |
+| `--api-key <key>`  | string | no       | API key                                                        |
+| `--base-url <url>` | string | no       | API base URL                                                   |
 
 #### Notes
 
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
+- An existing --out file is no longer overwritten silently: the command exits with a usage error before downloading. Scripts that relied on overwriting must add --force.
+- The result always includes artifacts[]: a task that is not SUCCEEDED, has no URL, or cannot be queried is reported as a failed item (stage poll) with task_id before the command exits non-zero.
 
 #### Examples
 
@@ -49,6 +52,10 @@ bl video download --task-id 3b256896-xxxx --out video.mp4
 
 ```bash
 bl video download --task-id 3b256896-xxxx --out video.mp4 --quiet
+```
+
+```bash
+bl video download --task-id 3b256896-xxxx --out video.mp4 --force
 ```
 
 ### `bl video edit`
@@ -129,7 +136,10 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 | `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag to omit the parameter (DashScope default).                              |
 | `--watermark <bool>`        | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).                           |
 | `--seed <n>`                | number  | no       | Random seed for reproducible generation                                                                              |
-| `--download <path>`         | string  | no       | Save video to file on completion                                                                                     |
+| `--out <path>`              | string  | no       | Save the video to this file on completion (single output only)                                                       |
+| `--download <path>`         | string  | no       | Alias of --out (kept for compatibility)                                                                              |
+| `--out-dir <dir>`           | string  | no       | Save auto-named outputs to this directory (mutually exclusive with --out)                                            |
+| `--force`                   | switch  | no       | Replace an existing output file (default: refuse to overwrite)                                                       |
 | `--file <url-or-path>`      | string  | no       | Reference file URL or local path for file-to-video (wan3.0-video only; mutually exclusive with --image/--last-frame) |
 | `--prime`                   | switch  | no       | Use Prime mode with a workspace-scoped endpoint                                                                      |
 | `--workspace-id <id>`       | string  | no       | Workspace ID for the default Prime endpoint (or set BAILIAN_WORKSPACE_ID)                                            |
@@ -148,6 +158,9 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 - HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
 - Prime endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise workspace is resolved from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.
+- --timeout is the total budget for submit, polling and download (default 300s); long videos may need a larger --timeout. On timeout the remote task may still finish and be billed; the report keeps task_id so the video can be fetched later with video download.
+- An existing --out/--download file is no longer overwritten silently: the command exits with a usage error before submitting. Scripts that relied on overwriting must add --force. --out and --out-dir are mutually exclusive, and --out cannot be combined with --concurrent > 1 or --async.
+- Results add artifacts[] (index, status, path/url, task_id, stage, error, recovery) next to the existing fields; failed items are reported before the command exits non-zero.
 
 #### Examples
 
@@ -156,7 +169,11 @@ bl video generate --prompt "A person reading a book, static shot"
 ```
 
 ```bash
-bl video generate --prompt "Ocean waves at sunset." --download sunset.mp4
+bl video generate --prompt "Ocean waves at sunset." --out sunset.mp4
+```
+
+```bash
+bl video generate --prompt "Ocean waves at sunset." --concurrent 2 --out-dir ./videos
 ```
 
 ```bash

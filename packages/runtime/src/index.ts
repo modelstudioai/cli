@@ -79,12 +79,14 @@ export {
 } from "./output/color.ts";
 
 // Utility facilities consumed by commands
-export { poll } from "./utils/polling.ts";
+export { abortable, abortableSleep, poll } from "./utils/polling.ts";
 export {
   downloadFile,
   formatBytes,
+  preflightPublishDest,
   publishFile,
   PublishFileError,
+  throwAsPublishDownloadError,
   type PublishFailureStage,
   type PublishFileOptions,
   type PublishSource,

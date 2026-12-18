@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { spawn } from "child_process";
 import { fileURLToPath } from "node:url";
 import { createServer, type Server, type ServerResponse } from "node:http";
@@ -27,7 +35,6 @@ let failure:
   | "concurrent-peer";
 let failPeer: ServerResponse | undefined;
 let stalledPeer: ServerResponse | undefined;
-let stalledPeerClosed: boolean;
 let stalledPeerWatchdogFired: boolean;
 let downloadResponseClosed: boolean;
 let downloadWatchdogFired: boolean;
@@ -40,7 +47,6 @@ beforeEach(async () => {
   downloads = 0;
   failure = "none";
   failPeer = stalledPeer = undefined;
-  stalledPeerClosed = false;
   stalledPeerWatchdogFired = false;
   downloadResponseClosed = false;
   downloadWatchdogFired = false;
@@ -52,9 +58,6 @@ beforeEach(async () => {
       if (failure === "concurrent-peer") {
         if (request.url === "/audio/1.mp3") {
           stalledPeer = response;
-          response.on("close", () => {
-            stalledPeerClosed = true;
-          });
           const watchdog = setTimeout(() => {
             stalledPeerWatchdogFired = true;
             response.destroy();
@@ -65,7 +68,11 @@ beforeEach(async () => {
         } else {
           failPeer = response;
         }
-        if (stalledPeer && failPeer) failPeer.writeHead(503).end();
+        if (stalledPeer && failPeer) {
+          failPeer.writeHead(503).end();
+          // The healthy peer completes after its sibling fails (W2b: no peer cancel).
+          setTimeout(() => stalledPeer?.end(audio.subarray(3)), 50);
+        }
         return;
       }
       if (failure === "download") {
@@ -272,6 +279,16 @@ test.each(displays)(
       model: flags.model,
       voice: flags.voice,
       url_expires_at: 123456,
+      artifacts: [
+        {
+          index: 0,
+          status: "saved",
+          path: realpathSync.native(destination),
+          url: `${origin}/audio/1.mp3`,
+          format: "mp3",
+          size: audio.length,
+        },
+      ],
     });
     expect(readFileSync(destination)).toEqual(audio);
     verifyDiagnostics(result, display.format, display.verbose);
@@ -319,6 +336,16 @@ test.each(displays)(
       audio_url: `${origin}/audio/full.mp3`,
       model: flags.model,
       voice: flags.voice,
+      artifacts: [
+        {
+          index: 0,
+          status: "saved",
+          path: realpathSync.native(destination),
+          url: `${origin}/audio/full.mp3`,
+          format: "pcm",
+          size: audio.length,
+        },
+      ],
     });
     expect(readFileSync(destination)).toEqual(audio);
     expect(requests[0]).toMatchObject({ stream: true, body: { input: { format: "pcm" } } });
@@ -411,19 +438,32 @@ test.each(["submit", "empty", "download"] as const)(
     failure = mode;
     const result = await invoke(flags, { format: "json", quiet: true, verbose: true });
     expect(result.exitCode).toBe(1);
-    expect(result.stdout).toBe("");
     const errors = result.stderr
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line))
       .filter((record) => record.error);
     expect(errors).toHaveLength(1);
-    if (mode === "submit")
+    if (mode === "submit") {
+      // Nothing was created, so the original error is thrown without a report (O3a).
+      expect(result.stdout).toBe("");
       expect(errors[0].error).toMatchObject({
         message: "Original service failure",
         api_code: "ServiceLimit",
         request_id: "request-test",
       });
+    } else {
+      expect(JSON.parse(result.stdout)).toEqual({
+        artifacts: [
+          expect.objectContaining({
+            index: 0,
+            status: "failed",
+            stage: mode === "empty" ? "generate" : "download",
+            error: expect.objectContaining({ code: 1 }),
+          }),
+        ],
+      });
+    }
   },
 );
 test.each(["stalled-headers", "stalled-body", "combined-budget"] as const)(
@@ -437,7 +477,15 @@ test.each(["stalled-headers", "stalled-body", "combined-budget"] as const)(
     );
     expect(downloads).toBe(1);
     expect(result.exitCode, result.stderr).toBe(ExitCode.TIMEOUT);
-    expect(result.stdout).toBe("");
+    expect(JSON.parse(result.stdout).artifacts).toEqual([
+      expect.objectContaining({
+        index: 0,
+        status: "failed",
+        url: `${origin}/audio/1.mp3`,
+        error: expect.objectContaining({ code: ExitCode.TIMEOUT }),
+        recovery: { kind: "url" },
+      }),
+    ]);
     expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: ExitCode.TIMEOUT } });
     expect(existsSync(destination)).toBe(false);
     expect(readdirSync(directory).some((name) => name.includes(".download-"))).toBe(false);
@@ -461,34 +509,76 @@ test("a stalled synthesis request is cancelled before any download starts", asyn
   await vi.waitFor(() => expect(submitResponseClosed).toBe(true), { timeout: 600 });
   expect(submitWatchdogFired).toBe(false);
 });
-test("a timed-out retry preserves the existing WAV", async () => {
+test("a timed-out forced retry preserves the existing WAV", async () => {
   failure = "stalled-body";
   const destination = join(directory, "existing.wav");
   writeFileSync(destination, audio);
   const result = await invoke(
-    { ...flags, format: "wav", out: destination },
+    { ...flags, format: "wav", out: destination, force: true },
     { format: "json", quiet: true, timeout: 0.3 },
   );
   expect(result.exitCode).toBe(ExitCode.TIMEOUT);
   expect(readFileSync(destination)).toEqual(audio);
   expect(readdirSync(directory).some((name) => name.includes(".download-"))).toBe(false);
 });
-test("a failed download cancels its peer and keeps the original error", async () => {
+test("an existing --out is refused before synthesis unless --force is passed", async () => {
+  const destination = join(directory, "existing.mp3");
+  writeFileSync(destination, "original");
+  const refused = await invoke({ ...flags, out: destination }, { format: "json", quiet: true });
+  expect(refused.exitCode).toBe(ExitCode.USAGE);
+  expect(refused.stdout).toBe("");
+  expect(requests).toEqual([]);
+  expect(JSON.parse(refused.stderr).error.message).toContain("--force");
+  expect(readFileSync(destination, "utf8")).toBe("original");
+
+  const forced = await invoke(
+    { ...flags, out: destination, force: true },
+    { format: "json", quiet: true },
+  );
+  expect(forced.exitCode, forced.stderr).toBe(0);
+  expect(readFileSync(destination)).toEqual(audio);
+});
+test.each([
+  { name: "--out with --concurrent", extra: { out: "a.mp3", concurrent: 2 } },
+  { name: "--out with --out-dir", extra: { out: "a.mp3", outDir: "dir" } },
+])("$name is rejected before synthesis", async ({ extra }) => {
+  const result = await invoke({ ...flags, ...extra }, { format: "json", quiet: true });
+  expect(result.exitCode).toBe(ExitCode.USAGE);
+  expect(result.stdout).toBe("");
+  expect(requests).toEqual([]);
+  expect(synthesize.validate?.({ ...flags, ...extra } as never)).toBeDefined();
+});
+test("--out-dir saves auto-named audio in that directory", async () => {
+  const outDir = join(directory, "custom");
+  const result = await invoke({ ...flags, outDir }, { format: "json", quiet: true });
+  expect(result.exitCode, result.stderr).toBe(0);
+  const data = JSON.parse(result.stdout);
+  expect(data.saved).toMatch(/custom\/tts_[0-9]+\.mp3$/);
+  expect(readFileSync(data.saved)).toEqual(audio);
+  expect(data.artifacts[0]).toMatchObject({ status: "saved", size: audio.length });
+});
+test("a failed download does not cancel its peer and both outcomes are reported", async () => {
   failure = "concurrent-peer";
   const result = await invoke(
     { ...flags, concurrent: 2 },
     { format: "json", quiet: true, timeout: 3 },
   );
   expect(downloads).toBe(2);
-  expect(result.stdout).toBe("");
   expect(result.exitCode).toBe(ExitCode.GENERAL);
-  expect(JSON.parse(result.stderr)).toMatchObject({
+  const data = JSON.parse(result.stdout);
+  expect(data.artifacts.map((item: { status: string }) => item.status).sort()).toEqual([
+    "failed",
+    "saved",
+  ]);
+  const failed = data.artifacts.find((item: { status: string }) => item.status === "failed");
+  expect(failed).toMatchObject({
+    stage: "download",
     error: { message: "Download failed: HTTP 503" },
   });
-  await vi.waitFor(() => expect(stalledPeerClosed).toBe(true), { timeout: 600 });
+  const saved = data.artifacts.find((item: { status: string }) => item.status === "saved");
+  expect(readFileSync(saved.path)).toEqual(audio);
+  expect(JSON.parse(result.stderr).error.code).toBe(ExitCode.GENERAL);
   expect(stalledPeerWatchdogFired).toBe(false);
-  const audioDirectory = join(directory, "speech");
-  if (existsSync(audioDirectory)) expect(readdirSync(audioDirectory)).toEqual([]);
 });
 test("text-file parsing and explicit audio parameters remain unchanged", async () => {
   const textFile = join(directory, "text.txt");
@@ -645,7 +735,9 @@ test.each(cliModes)("real CLI preserves binary/JSON boundaries for %s", async (m
       : [];
     if (mode === "timeout") {
       expect(exitCode, stderr).toBe(ExitCode.TIMEOUT);
-      expect(bytes.length).toBe(0);
+      expect(JSON.parse(bytes.toString()).artifacts).toEqual([
+        expect.objectContaining({ status: "failed", error: expect.objectContaining({ code: 5 }) }),
+      ]);
       expect(records.filter((record) => record.error)).toMatchObject([
         { error: { code: ExitCode.TIMEOUT } },
       ]);

@@ -175,7 +175,9 @@ bl speech recognize --url https://example.com/audio.mp3 --model qwen-audio-3.0-a
 | `--language <lang>`              | string | no       | Language hint (e.g. zh, en, ja, ko, fr, de)                                                                                                                                                |
 | `--instruction <text>`           | string | no       | Natural language instruction to control speech style (e.g. "Use a gentle tone"）                                                                                                           |
 | `--enable-ssml`                  | switch | no       | Enable SSML markup parsing in input text                                                                                                                                                   |
-| `--out <path>`                   | string | no       | Save audio to file (default: auto-generate in temp dir)                                                                                                                                    |
+| `--out <path>`                   | string | no       | Save audio to this file (single output only; default: auto-named under the output directory)                                                                                               |
+| `--out-dir <dir>`                | string | no       | Save auto-named outputs to this directory (mutually exclusive with --out)                                                                                                                  |
+| `--force`                        | switch | no       | Replace an existing output file (default: refuse to overwrite)                                                                                                                             |
 | `--stream`                       | switch | no       | Stream raw PCM audio to stdout (pipe to player); JSON output requires --out                                                                                                                |
 | `--concurrent <n>`               | number | no       | Run N parallel requests (default: 1)                                                                                                                                                       |
 | `--api-key <key>`                | string | no       | API key                                                                                                                                                                                    |
@@ -185,6 +187,8 @@ bl speech recognize --url https://example.com/audio.mp3 --model qwen-audio-3.0-a
 
 - Built-in default (when --model and Profile default_speech_model are both unset) is qwen-audio-3.1-tts-flash. Voice IDs are model-specific: keep CosyVoice voices such as longanyang only with --model cosyvoice-v3-flash; for the new default use matching IDs (e.g. longanlingxin_v3.1) via --list-voices.
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
+- An existing --out file is no longer overwritten silently: the command exits with a usage error before synthesizing (including repeated runs with the same --out). Scripts that relied on overwriting must add --force. --out and --out-dir are mutually exclusive, and --out cannot be combined with --concurrent > 1.
+- --timeout is the total budget for synthesis and saving. Saved results add artifacts[] (index, status, path/url, stage, error, recovery) next to the existing fields; failed items are reported before the command exits non-zero. Raw --stream to stdout is best-effort and has no artifacts report.
 
 #### Examples
 

@@ -31,6 +31,11 @@ export interface ArtifactSpec {
   clobber?: boolean;
   /** How to obtain bytes. Report URL is taken from source when kind is url. */
   source?: PublishSource;
+  /**
+   * Optional report URL when `source` is not `kind: "url"` (e.g. stream that later
+   * exposes a full audio URL for recovery).
+   */
+  url?: string;
   format?: string;
   task_id?: string;
   base_url?: string;
@@ -48,6 +53,8 @@ export interface ArtifactSpec {
   };
   /** Marked interrupted before save (e.g. queued when Ctrl-C arrived). */
   priorInterrupted?: boolean;
+  /** Stage reported for priorInterrupted items. Default "download". */
+  interruptedStage?: ArtifactStage;
 }
 
 export interface SaveArtifactsOptions {
@@ -67,6 +74,7 @@ const TASK_GET_HINT =
   "Retry with the same Profile, region, and endpoint. / 请使用相同的 Profile、地域和接入点重试。";
 
 function reportUrl(spec: ArtifactSpec): string | undefined {
+  if (spec.url) return spec.url;
   if (spec.source?.kind === "url") return spec.source.url;
   return undefined;
 }
@@ -172,7 +180,7 @@ export async function saveArtifacts(options: SaveArtifactsOptions): Promise<Save
       return {
         ...baseFields(spec),
         status: "interrupted",
-        stage: "download",
+        stage: spec.interruptedStage ?? "download",
         error: {
           message: "Delivery interrupted. / 交付已中断。",
           code: ExitCode.INTERRUPTED,

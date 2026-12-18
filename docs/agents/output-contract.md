@@ -56,6 +56,30 @@ stdout 与 stderr 分别解析：stdout 是一个 JSON 文档；stderr 的每个
 | help / version / introspect                                            | runtime 负责的产品入口及协议输出                                                                     | 沿用各入口专属协议，不当成普通业务结果                                                                                              |
 | Command Pack API 1                                                     | 兼容已有 result/line/write 表面；按调用缓存并最终提交一次 result                                     | 显式 result 保留数据；只有 raw write 时返回累计字符串；重复 result 报协议错误。用户扩展自行调用 process/console 不属于宿主 API 保证 |
 
+### 产物交付报告 `artifacts[]`
+
+落盘类命令（当前：`video generate`、`video download`、`speech synthesize`）通过 `commands/shared/delivery.ts` + `save-artifacts.ts` 统一交付，结果在既有字段旁追加 `artifacts[]`：
+
+| 字段                              | 说明                                                                     |
+| --------------------------------- | ------------------------------------------------------------------------ |
+| `index`                           | 按输入顺序编号；多 URL 结果逐个列出                                      |
+| `status`                          | `saved` / `failed` / `interrupted`                                       |
+| `path`                            | 仅 `saved`；为发布后的 realpath（旧字段 `saved` 仍是用户请求路径）       |
+| `url` / `format` / `size`         | 远端地址、格式、字节数（有则给）                                         |
+| `task_id` / `base_url` / `config` | 异步任务恢复所需上下文                                                   |
+| `stage`                           | 失败阶段：`generate` / `poll` / `download` / `publish`                   |
+| `error`                           | `{ message, code }`，服务端 message 原样透传                             |
+| `recovery`                        | `{ kind: "task_get" \| "url" \| "none", hint? }`，告诉调用方怎么补拿产物 |
+
+- [ ] 先 result 再抛摘要错误；退出码优先级 USAGE 2 > AUTH 3 > QUOTA 4 > TIMEOUT 5 > NETWORK 6 > 1，Ctrl-C 固定 130
+- [ ] 只有任务/请求已创建才输出 `artifacts[]`；一个都没创建时原样抛出首个错误，stdout 为空
+- [ ] 旧字段（`saved`、`size`、`videos` 等）只在全部 saved 时输出；失败时只有 `artifacts[]`
+- [ ] 默认不覆盖：`--out` 已存在时在提交请求前报 USAGE，提示 `--force`；`--out` 与 `--out-dir` 互斥，`--out` 不能配多产物（`--concurrent > 1`）或 `--async`；自动命名遇到同名追加 `_1`、`_2`
+- [ ] 显式 `--out` 意外收到多个产物时一个都不落盘，每项以 `stage: publish` 失败
+- [ ] `--timeout` 是提交、轮询、下载共用的总预算（无隐藏下限）；单项普通失败不取消其他项；首次 Ctrl-C 中止并报告 `interrupted`，第二次由 runtime 直接退出 130
+- [ ] 不带 `--out` 的 speech 原始音频 stdout 流尽力而为，没有报告；带 `--out` 的流只在完整结束且字节数 > 0 时发布
+- [ ] 其他仍用 `downloadFile` 的命令（如 image edit）保持旧的覆盖行为，迁移时需单独评估兼容性
+
 OpenAgentPack SDK 没有 logger 注入接口：仅在 SDK 调用上下文内，以 AsyncLocalStorage 路由 transport 与 console；并发和延迟回调仍使用各自 output，外部 console 调用保持原行为。非结构化 SDK 日志仅保留安全摘要，禁止复制 `/files` 响应体或凭证；类型化 feedback 按 info/warning 输出。诊断写入失败不能改变 SDK 业务成功或失败。
 
 ## 必查清单
@@ -103,6 +127,8 @@ OpenAgentPack SDK 没有 logger 注入接口：仅在 SDK 调用上下文内，�
 
 ```sh
 pnpm exec vp test packages/runtime/tests/output-reporter.test.ts packages/runtime/tests/output-reporter.e2e.test.ts
+# 改动产物交付时追加
+pnpm exec vp test packages/commands/tests/delivery.test.ts packages/commands/tests/save-artifacts.test.ts packages/commands/tests/output/video-output.test.ts packages/commands/tests/output/speech-synthesize-output.test.ts packages/commands/tests/output/aigc-auto-output.test.ts
 pnpm exec vp check
 ```
 

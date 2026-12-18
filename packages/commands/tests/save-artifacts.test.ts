@@ -43,11 +43,11 @@ test("saveArtifacts publishes in input order with settled failures", async () =>
   expect(result.artifacts.map((item) => item.status)).toEqual(["saved", "failed"]);
   expect(result.artifacts[0]?.path).toBe(realpathSync.native(first));
   expect(result.artifacts[1]?.stage).toBe("publish");
-  expect(result.artifacts[1]?.error?.code).toBe(ExitCode.USAGE);
+  expect(result.artifacts[1]?.error?.code).toBe(ExitCode.GENERAL);
   expect(readFileSync(first, "utf-8")).toBe("alpha");
   expect(readFileSync(second, "utf-8")).toBe("occupied");
   expect(result.hasFailure).toBe(true);
-  expect(deliverySummaryError(result)?.exitCode).toBe(ExitCode.USAGE);
+  expect(deliverySummaryError(result)?.exitCode).toBe(ExitCode.GENERAL);
 });
 
 test("deliverySummaryError prefers USAGE over TIMEOUT per O2", () => {

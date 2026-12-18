@@ -1,8 +1,10 @@
 import { BailianError, ExitCode, httpTransport } from "bailian-cli-core";
 import { randomUUID } from "node:crypto";
 import {
+  accessSync,
   chmodSync,
   closeSync,
+  constants as fsConstants,
   createWriteStream,
   linkSync,
   lstatSync,
@@ -232,6 +234,63 @@ function alreadyExistsError(path: string, exitCode: ExitCode): PublishFileError 
   );
 }
 
+/** Nearest existing ancestor directory of path, or undefined when none is reachable. */
+function nearestExistingAncestor(path: string): string | undefined {
+  let cursor = path;
+  for (;;) {
+    try {
+      statSync(cursor);
+      return cursor;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) return undefined;
+    cursor = parent;
+  }
+}
+
+function isWritableDirectory(path: string): boolean {
+  try {
+    if (!statSync(path).isDirectory()) return false;
+    accessSync(path, fsConstants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Request-time destination check (no writes): path safety, regular-file target,
+ * existing file without clobber, and a writable nearest existing parent. Throws USAGE.
+ */
+export function preflightPublishDest(destPath: string, options: { clobber?: boolean } = {}): void {
+  let target: ResolvedPublishTarget;
+  try {
+    target = resolvePublishTarget(destPath);
+  } catch (error) {
+    if (error instanceof PublishFileError) throw error;
+    throw new PublishFileError(
+      error instanceof Error ? error.message : String(error),
+      ExitCode.USAGE,
+      "publish",
+      undefined,
+      { cause: error },
+    );
+  }
+  if (target.existed && options.clobber !== true) {
+    throw alreadyExistsError(target.path, ExitCode.USAGE);
+  }
+  const ancestor = nearestExistingAncestor(dirname(target.path));
+  if (!ancestor || !isWritableDirectory(ancestor)) {
+    throw new PublishFileError(
+      `Download destination directory is not writable / 目标目录不可写: ${dirname(target.path)}`,
+      ExitCode.USAGE,
+      "publish",
+    );
+  }
+}
+
 /**
  * Re-check destPath still names the same publish identity. Never retarget to a new path.
  */
@@ -354,8 +413,11 @@ function wrapAsTimeoutDownload(error: unknown): never {
   throw new PublishFileError(message, ExitCode.TIMEOUT, "download", undefined, { cause: error });
 }
 
-/** Shared URL-transport classification used by fetch open and stream pipeline. */
-function wrapDownloadTransportError(error: unknown): never {
+/**
+ * Shared URL/SSE transport classification for publish download stage.
+ * Maps fetch/body disconnects to NETWORK, timeouts to TIMEOUT; lets AbortError bubble.
+ */
+export function throwAsPublishDownloadError(error: unknown): never {
   if (error instanceof PublishFileError) throw error;
   if (error instanceof BailianError) {
     throw new PublishFileError(error.message, error.exitCode, "download", error.hint, {
@@ -388,7 +450,7 @@ function wrapPipelineError(error: unknown, sourceKind: PublishSource["kind"]): n
     );
   }
   if (sourceKind !== "url") throw error;
-  wrapDownloadTransportError(error);
+  throwAsPublishDownloadError(error);
 }
 
 function publishTempToDest(tempPath: string, targetPath: string, clobber: boolean): void {
@@ -437,7 +499,7 @@ async function readUrlStream(
       ? await httpTransport.fetch(url, { signal: opts.signal })
       : await httpTransport.fetch(url);
   } catch (error) {
-    wrapDownloadTransportError(error);
+    throwAsPublishDownloadError(error);
   }
 
   if (!response.ok) {
@@ -483,7 +545,8 @@ export async function publishFile(
 
   let target = resolvePublishTarget(options.destPath);
   if (!clobber && target.existed) {
-    throw alreadyExistsError(target.path, ExitCode.USAGE);
+    // Publish-time conflict (incl. race after preflight) is delivery failure exit 1, not USAGE(2).
+    throw alreadyExistsError(target.path, ExitCode.GENERAL);
   }
 
   mkdirSync(dirname(target.path), { recursive: true });

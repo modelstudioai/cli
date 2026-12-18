@@ -16,7 +16,8 @@ export interface PollOptions {
   signal?: AbortSignal;
 }
 
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+/** Sleep that rejects with the abort reason when signal aborts. */
+export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(signal.reason);
@@ -35,7 +36,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /** Reject as soon as signal aborts, even if the underlying promise ignores the signal. */
-function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+export function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise<T>((resolve, reject) => {
@@ -93,7 +94,7 @@ export async function poll<T>(client: Client, opts: PollOptions): Promise<T> {
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) break;
     const sleepMs = Math.min(opts.intervalSec * 1000, remainingMs);
-    await sleep(sleepMs, signal);
+    await abortableSleep(sleepMs, signal);
   }
 
   signal?.throwIfAborted();

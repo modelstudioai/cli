@@ -162,9 +162,23 @@ const managedInterruptHandlers = new Set<() => void>();
 /** True while the default SIGINT path is flushing before exit(130). */
 let interruptExiting = false;
 
-/** Let a command cancel asynchronous work and finish cleanup before the runtime exits. */
-export function registerInterruptHandler(handler: () => void): () => void {
-  const listener = () => handler();
+/**
+ * Let a command cancel asynchronous work and finish cleanup before the runtime exits.
+ * With `exitOnRepeat`, a second Ctrl-C exits 130 immediately instead of calling the handler.
+ */
+export function registerInterruptHandler(
+  handler: () => void,
+  options: { exitOnRepeat?: boolean } = {},
+): () => void {
+  let received = false;
+  const listener = () => {
+    if (received && options.exitOnRepeat) {
+      process.exit(130);
+      return;
+    }
+    received = true;
+    handler();
+  };
   managedInterruptHandlers.add(listener);
   process.on("SIGINT", listener);
   return () => {

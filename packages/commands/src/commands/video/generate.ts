@@ -8,7 +8,6 @@ import {
   type DashScopeTaskResponse,
   type Settings,
   type CommandOutput,
-  resolveOutputDir,
   BailianError,
   ExitCode,
   resolveBooleanFlag,
@@ -25,11 +24,37 @@ import {
   parseAigcVideoTaskId,
   parseAigcVideoTaskResult,
 } from "bailian-cli-core";
-import { poll } from "bailian-cli-runtime";
-import { downloadFile, formatBytes } from "bailian-cli-runtime";
-import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
+import { abortable, abortableSleep, poll } from "bailian-cli-runtime";
+import { formatBytes } from "bailian-cli-runtime";
+import { getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
 import { PRIME_FLAGS, resolvePrimeEndpoint, validatePrimeFlags } from "../shared/prime.ts";
+import {
+  FORCE_FLAG,
+  OUT_DIR_FLAG,
+  allocateDestPaths,
+  assertDeliveryFlags,
+  multipleArtifactsForSingleOut,
+  preflightDeliveryDirectory,
+  preflightDestPaths,
+  priorOutcomeFromError,
+  reportDeliveryResult,
+  resolveExplicitFilePath,
+  submitSettled,
+  throwIfInterrupted,
+  throwIfNoneSubmitted,
+  urlArtifactSpec,
+  validateDeliveryFlags,
+  withDeliveryBudget,
+  type DeliveryBudget,
+  type DeliveryFlagInput,
+} from "../shared/delivery.ts";
+import {
+  saveArtifacts,
+  type ArtifactRecovery,
+  type ArtifactRecord,
+  type ArtifactSpec,
+} from "../shared/save-artifacts.ts";
 import {
   isAutoModel,
   assertAutoMcpAvailable,
@@ -46,6 +71,7 @@ import {
   happyWanDurationError,
   isHappyWanVideoModel,
   resolveVideoModel,
+  taskVideoUrls,
   videoAsyncResult,
   VIDEO_DURATION_DESCRIPTION,
   videoProfileDefault,
@@ -144,14 +170,24 @@ export default defineCommand({
         "zh-CN": "用于复现生成结果的随机种子",
       },
     },
+    out: {
+      type: "string",
+      valueHint: "<path>",
+      description: {
+        "en-US": "Save the video to this file on completion (single output only)",
+        "zh-CN": "完成后将视频保存到该文件（仅限单个产物）",
+      },
+    },
     download: {
       type: "string",
       valueHint: "<path>",
       description: {
-        "en-US": "Save video to file on completion",
-        "zh-CN": "完成后将视频保存到文件",
+        "en-US": "Alias of --out (kept for compatibility)",
+        "zh-CN": "--out 的别名（为兼容保留）",
       },
     },
+    ...OUT_DIR_FLAG,
+    ...FORCE_FLAG,
     file: {
       type: "string",
       valueHint: "<url-or-path>",
@@ -180,8 +216,12 @@ export default defineCommand({
       "zh-CN": '--prompt "一个人正在读书，固定镜头"',
     },
     {
-      "en-US": '--prompt "Ocean waves at sunset." --download sunset.mp4',
-      "zh-CN": '--prompt "日落时的海浪。" --download sunset.mp4',
+      "en-US": '--prompt "Ocean waves at sunset." --out sunset.mp4',
+      "zh-CN": '--prompt "日落时的海浪。" --out sunset.mp4',
+    },
+    {
+      "en-US": '--prompt "Ocean waves at sunset." --concurrent 2 --out-dir ./videos',
+      "zh-CN": '--prompt "日落时的海浪。" --concurrent 2 --out-dir ./videos',
     },
     {
       "en-US": '--image https://example.com/cat.png --prompt "Make the cat in the scene move"',
@@ -232,11 +272,32 @@ export default defineCommand({
       "zh-CN":
         "Prime Endpoint：已配置的 --base-url、DASHSCOPE_BASE_URL 或 Profile base_url 优先；否则按 --workspace-id、BAILIAN_WORKSPACE_ID、配置项 workspace_id 解析工作空间。",
     },
+    {
+      "en-US":
+        "--timeout is the total budget for submit, polling and download (default 300s); long videos may need a larger --timeout. On timeout the remote task may still finish and be billed; the report keeps task_id so the video can be fetched later with video download.",
+      "zh-CN":
+        "--timeout 是提交、轮询与下载的总预算（默认 300 秒），长视频可能需要加大 --timeout。超时后远端任务仍可能完成并计费；报告保留 task_id，可稍后用 video download 补取。",
+    },
+    {
+      "en-US":
+        "An existing --out/--download file is no longer overwritten silently: the command exits with a usage error before submitting. Scripts that relied on overwriting must add --force. --out and --out-dir are mutually exclusive, and --out cannot be combined with --concurrent > 1 or --async.",
+      "zh-CN":
+        "--out/--download 指向的文件已存在时不再静默覆盖：命令会在提交前以用法错误退出，依赖覆盖行为的脚本需加 --force。--out 与 --out-dir 互斥，且不能与 --concurrent > 1 或 --async 同时使用。",
+    },
+    {
+      "en-US":
+        "Results add artifacts[] (index, status, path/url, task_id, stage, error, recovery) next to the existing fields; failed items are reported before the command exits non-zero.",
+      "zh-CN":
+        "结果在原有字段之外新增 artifacts[]（index、status、path/url、task_id、stage、error、recovery）；失败项会先报告，再以非零退出。",
+    },
   ],
-  validate: validatePrimeFlags,
+  validate: (flags) =>
+    validatePrimeFlags(flags) ?? validateDeliveryFlags(videoDeliveryInput(flags)),
   async run(ctx) {
     const { settings, flags } = ctx;
     const prompt = flags.prompt;
+    const explicitOut = resolveExplicitFilePath(flags);
+    const force = flags.force === true;
 
     const profileDefault = videoProfileDefault(flags, settings);
     const model = resolveVideoModel(
@@ -286,36 +347,76 @@ export default defineCommand({
         return;
       }
 
+      assertDeliveryFlags(videoDeliveryInput(flags), ctx.localize);
+      if (explicitOut) {
+        preflightDestPaths([explicitOut], { force, localize: ctx.localize });
+      } else {
+        preflightDeliveryDirectory(settings, {
+          outDir: flags.outDir,
+          subDir: "videos",
+          localize: ctx.localize,
+        });
+      }
+
       ctx.output.info({
         "en-US": "[Model: auto] [Mode: mcp]",
         "zh-CN": "[模型：auto] [模式：mcp]",
       });
 
       const pollInterval = flags.pollInterval ?? 5;
-      // One shared MCP session: submit N task(s), then poll each via fetch_result.
-      const videos = await withAigcMcpSession(
-        ctx.client,
-        AIGC_MCP_SERVER.video,
-        ctx.localize,
-        async (callTool) => {
-          const taskIds = await runConcurrent(
-            concurrent,
-            ctx.output,
-            async () => {
-              const inner = await callTool(submitTool, submitArgs);
-              return parseAigcVideoTaskId(inner);
-            },
-            "tasks",
-          );
-          return Promise.all(
-            taskIds.map((taskId) =>
-              pollMcpVideoTask(callTool, taskId, settings, ctx.output, pollInterval, ctx.localize),
-            ),
-          );
-        },
-      );
-
-      await saveAutoVideos(videos, flags.download, settings, ctx.output);
+      const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize: ctx.localize });
+      try {
+        // One shared MCP session: submit N task(s), then poll+save each as it finishes.
+        await withAigcMcpSession(
+          ctx.client,
+          AIGC_MCP_SERVER.video,
+          ctx.localize,
+          async (callTool) => {
+            const submissions = await submitSettled(
+              concurrent,
+              ctx.output,
+              async () =>
+                parseAigcVideoTaskId(
+                  await abortable(callTool(submitTool, submitArgs), budget.signal),
+                ),
+              "tasks",
+            );
+            throwIfNoneSubmitted(submissions, budget);
+            await deliverVideosPipelined(
+              submissions.map(async (submission): Promise<VideoTaskOutcome> => {
+                if (!submission.ok) {
+                  return { kind: "failed", stage: "generate", error: submission.error };
+                }
+                const taskId = submission.value;
+                try {
+                  const videoUrl = await pollMcpVideoTask(callTool, taskId, {
+                    output: ctx.output,
+                    pollInterval,
+                    localize: ctx.localize,
+                    budget,
+                  });
+                  return { kind: "videos", taskId, urls: videoUrl ? [videoUrl] : [] };
+                } catch (error) {
+                  return { kind: "failed", stage: "poll", taskId, error };
+                }
+              }),
+              {
+                explicitOut,
+                outDir: flags.outDir,
+                force,
+                settings,
+                output: ctx.output,
+                budget,
+                localize: ctx.localize,
+                recoveryFor: (url) => (url ? { kind: "url" } : { kind: "none" }),
+              },
+            );
+          },
+          { signal: budget.signal },
+        );
+      } finally {
+        budget.release();
+      }
       return;
     }
 
@@ -463,6 +564,19 @@ export default defineCommand({
       return;
     }
 
+    assertDeliveryFlags(videoDeliveryInput(flags), ctx.localize);
+    if (!flags.async) {
+      if (explicitOut) {
+        preflightDestPaths([explicitOut], { force, localize: ctx.localize });
+      } else {
+        preflightDeliveryDirectory(settings, {
+          outDir: flags.outDir,
+          subDir: "videos",
+          localize: ctx.localize,
+        });
+      }
+    }
+
     let resolvedImageUrl: string | undefined;
     if (imageUrl) {
       resolvedImageUrl = await client.resolveImageInput(imageUrl, model);
@@ -484,105 +598,298 @@ export default defineCommand({
 
     // Submit async task(s) — supports --concurrent for parallel generation
     const concurrent = getConcurrency(flags);
+    const submitTask = (signal?: AbortSignal) =>
+      client.requestJson<DashScopeAsyncResponse>({
+        path: requestPath,
+        method: "POST",
+        body,
+        async: true,
+        ...(signal ? { signal } : {}),
+      });
 
-    const responses = await runConcurrent(
-      concurrent,
-      ctx.output,
-      () =>
-        client.requestJson<DashScopeAsyncResponse>({
-          path: requestPath,
-          method: "POST",
-          body,
-          async: true,
-        }),
-      "tasks",
-    );
-
-    const taskIds = responses.map((response) => response.output.task_id);
-
-    ctx.output.info({ "en-US": `[Model: ${model}]`, "zh-CN": `[模型：${model}]` });
-
-    // --async: return task ID(s) immediately
+    // --async: return task ID(s) immediately (still under --timeout / Ctrl-C).
+    // Use settle semantics so a partial submit still reports billed task_ids (O3a).
     if (flags.async) {
-      ctx.output.result(videoAsyncResult(taskIds, includesEndpoint ? client : undefined));
-      return;
-    }
-
-    // Poll all tasks concurrently
-    const pollInterval = flags.pollInterval ?? 5;
-
-    const pollPromises = taskIds.map((taskId) => {
-      return poll<DashScopeTaskResponse>(client, {
-        output: ctx.output,
-        url: client.url(taskPath(taskId)),
-        intervalSec: pollInterval,
-        timeoutSec: settings.timeout,
-        isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
-        isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
-        getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
-        getErrorMessage: (data) => {
-          const output = (data as DashScopeTaskResponse).output;
-          return output.message || output.code || undefined;
-        },
-      });
-    });
-
-    const results = await Promise.all(pollPromises);
-
-    // Collect video URLs from all results
-    const videos: Array<{ taskId: string; videoUrl: string }> = [];
-    for (const [resultIndex, result] of results.entries()) {
-      const videoUrl =
-        result.output.video_url || (result.output.results && result.output.results[0]?.url);
-      if (videoUrl) {
-        videos.push({ taskId: taskIds[resultIndex]!, videoUrl });
+      const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize: ctx.localize });
+      try {
+        const submissions = await submitSettled(
+          concurrent,
+          ctx.output,
+          () => submitTask(budget.signal),
+          "tasks",
+        );
+        const taskIds = submissions
+          .filter((entry) => entry.ok)
+          .map((entry) => entry.value.output.task_id);
+        if (taskIds.length > 0) {
+          ctx.output.info({ "en-US": `[Model: ${model}]`, "zh-CN": `[模型：${model}]` });
+          ctx.output.result(videoAsyncResult(taskIds, includesEndpoint ? client : undefined));
+        }
+        // Interrupt wins over QUOTA/AUTH settle failures (W10).
+        throwIfInterrupted(budget);
+        throwIfNoneSubmitted(submissions);
+        const firstFailure = submissions.find((entry) => !entry.ok);
+        if (firstFailure && !firstFailure.ok) throw firstFailure.error;
+      } finally {
+        budget.release();
       }
-    }
-
-    if (videos.length === 0) {
-      throw new BailianError("All tasks completed but no video URLs returned.", ExitCode.GENERAL);
-    }
-
-    // --download: save to file (first video only for explicit path)
-    if (flags.download) {
-      const destPath = flags.download;
-      const { size } = await downloadFile(videos[0]!.videoUrl, destPath, {
-        quiet: settings.quiet || settings.output === "json",
-      });
-
-      ctx.output.result({
-        task_id: videos[0]!.taskId,
-        video_url: videos[0]!.videoUrl,
-        status: "SUCCEEDED",
-        saved: destPath,
-        size: formatBytes(size),
-      });
       return;
     }
 
-    // Default: auto-download all to output directory
-    const destDir = resolveOutputDir(settings, { subDir: "videos" });
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const { join } = await import("path");
+    const pollInterval = flags.pollInterval ?? 5;
+    const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize: ctx.localize });
+    try {
+      const submissions = await submitSettled(
+        concurrent,
+        ctx.output,
+        async () => (await submitTask(budget.signal)).output.task_id,
+        "tasks",
+      );
+      throwIfNoneSubmitted(submissions, budget);
 
-    const saved: Array<{ task_id: string; video_url: string; saved: string }> = [];
-    await Promise.all(
-      videos.map(async ({ taskId, videoUrl }) => {
-        const destPath = join(destDir, `${taskId}.mp4`);
-        await downloadFile(videoUrl, destPath, {
-          quiet: settings.quiet || settings.output === "json",
-        });
-        saved.push({ task_id: taskId, video_url: videoUrl, saved: destPath });
-      }),
-    );
+      ctx.output.info({ "en-US": `[Model: ${model}]`, "zh-CN": `[模型：${model}]` });
 
-    if (saved.length === 1) {
-      ctx.output.result(saved[0]!);
-    } else {
-      ctx.output.result({ videos: saved, total: saved.length });
+      // Poll and save each task as it finishes so early completions do not wait on the slowest peer.
+      await deliverVideosPipelined(
+        submissions.map(async (submission): Promise<VideoTaskOutcome> => {
+          if (!submission.ok) {
+            return { kind: "failed", stage: "generate", error: submission.error };
+          }
+          const taskId = submission.value;
+          try {
+            const result = await poll<DashScopeTaskResponse>(client, {
+              output: ctx.output,
+              url: client.url(taskPath(taskId)),
+              intervalSec: pollInterval,
+              timeoutSec: budget.remainingSec(),
+              signal: budget.signal,
+              isComplete: (data) =>
+                (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
+              isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
+              getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
+              getErrorMessage: (data) => {
+                const output = (data as DashScopeTaskResponse).output;
+                return output.message || output.code || undefined;
+              },
+            });
+            return { kind: "videos", taskId, urls: taskVideoUrls(result.output) };
+          } catch (error) {
+            return { kind: "failed", stage: "poll", taskId, error };
+          }
+        }),
+        {
+          explicitOut,
+          outDir: flags.outDir,
+          force,
+          settings,
+          output: ctx.output,
+          budget,
+          localize: ctx.localize,
+          ...(includesEndpoint ? { baseUrl: client.baseUrl, config: client.modelConfigName } : {}),
+        },
+      );
+    } finally {
+      budget.release();
     }
   },
 });
+
+function videoDeliveryInput(flags: {
+  out?: string;
+  outDir?: string;
+  download?: string;
+  async?: boolean;
+  concurrent?: number;
+}): DeliveryFlagInput {
+  return {
+    out: flags.out,
+    outDir: flags.outDir,
+    download: flags.download,
+    async: flags.async,
+    knownItemCount: getConcurrency(flags),
+  };
+}
+
+type VideoTaskOutcome =
+  | { kind: "videos"; taskId: string; urls: string[] }
+  | { kind: "failed"; stage: "generate" | "poll"; taskId?: string; error: unknown };
+
+interface DeliverVideosOptions {
+  explicitOut: string | undefined;
+  outDir: string | undefined;
+  force: boolean;
+  settings: Settings;
+  output: CommandOutput;
+  budget: DeliveryBudget;
+  localize: Localize;
+  baseUrl?: string;
+  config?: string;
+  /** Explicit recovery per item (MCP task IDs are not verified for task get). */
+  recoveryFor?: (url: string | undefined) => ArtifactRecovery;
+}
+
+type VideoSavedRow = { index: number; taskId: string; url: string; destPath: string };
+
+/** Build ArtifactSpec[] for one or more task outcomes (O3 / O7 / F1b). */
+function planVideoItems(
+  outcomes: VideoTaskOutcome[],
+  options: DeliverVideosOptions,
+): { items: ArtifactSpec[]; savedRows: VideoSavedRow[] } {
+  const { explicitOut, budget, localize } = options;
+  const planned = outcomes.flatMap((outcome) =>
+    outcome.kind === "videos"
+      ? outcome.urls.map((url, ordinal) => ({
+          taskId: outcome.taskId,
+          url,
+          name:
+            outcome.urls.length > 1
+              ? `${outcome.taskId}_${ordinal + 1}.mp4`
+              : `${outcome.taskId}.mp4`,
+        }))
+      : [],
+  );
+  const unexpectedMultiple = explicitOut !== undefined && planned.length > 1;
+  const destPaths = unexpectedMultiple
+    ? planned.map(() => explicitOut ?? "")
+    : allocateDestPaths({
+        count: planned.length,
+        explicitOut,
+        outDir: options.outDir,
+        settings: options.settings,
+        subDir: "videos",
+        nameForIndex: (index) => planned[index]!.name,
+      });
+  const routeFields = {
+    ...(options.baseUrl ? { base_url: options.baseUrl } : {}),
+    ...(options.config ? { config: options.config } : {}),
+  };
+
+  const items: ArtifactSpec[] = [];
+  const savedRows: VideoSavedRow[] = [];
+  let plannedCursor = 0;
+  for (const outcome of outcomes) {
+    if (outcome.kind === "failed") {
+      items.push({
+        index: items.length,
+        destPath: "",
+        ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
+        ...routeFields,
+        ...(options.recoveryFor ? { recovery: options.recoveryFor(undefined) } : {}),
+        ...priorOutcomeFromError(outcome.error, outcome.stage, budget.signal),
+      });
+      continue;
+    }
+    if (outcome.urls.length === 0) {
+      items.push({
+        index: items.length,
+        destPath: "",
+        task_id: outcome.taskId,
+        ...routeFields,
+        ...(options.recoveryFor ? { recovery: options.recoveryFor(undefined) } : {}),
+        priorFailure: {
+          stage: "poll",
+          error: {
+            message: localize({
+              "en-US": `Video task succeeded but returned no URL: ${outcome.taskId}`,
+              "zh-CN": `视频任务已成功但未返回 URL：${outcome.taskId}`,
+            }),
+            code: ExitCode.GENERAL,
+          },
+        },
+      });
+      continue;
+    }
+    for (const url of outcome.urls) {
+      const destPath = destPaths[plannedCursor]!;
+      plannedCursor += 1;
+      const spec = urlArtifactSpec({
+        index: items.length,
+        destPath,
+        url,
+        force: options.force,
+        format: "mp4",
+        taskId: outcome.taskId,
+        baseUrl: options.baseUrl,
+        config: options.config,
+        recovery: options.recoveryFor?.(url),
+      });
+      items.push(
+        unexpectedMultiple
+          ? { ...spec, ...multipleArtifactsForSingleOut(planned.length, localize) }
+          : spec,
+      );
+      savedRows.push({ index: spec.index, taskId: outcome.taskId, url, destPath });
+    }
+  }
+  return { items, savedRows };
+}
+
+/**
+ * As each task poll settles, save its artifacts immediately so early completions
+ * are not starved by a slow peer under the shared --timeout budget.
+ */
+async function deliverVideosPipelined(
+  outcomePromises: Promise<VideoTaskOutcome>[],
+  options: DeliverVideosOptions,
+): Promise<void> {
+  const quiet = options.settings.quiet || options.settings.output === "json";
+  const parts = await Promise.all(
+    outcomePromises.map(async (pending) => {
+      const outcome = await pending;
+      const planned = planVideoItems([outcome], options);
+      if (planned.items.length === 0) {
+        return { artifacts: [] as ArtifactRecord[], savedRows: planned.savedRows };
+      }
+      const saved = await saveArtifacts({
+        items: planned.items,
+        quiet,
+        signal: options.budget.signal,
+      });
+      return { artifacts: saved.artifacts, savedRows: planned.savedRows };
+    }),
+  );
+
+  const artifacts: ArtifactRecord[] = [];
+  const savedRows: VideoSavedRow[] = [];
+  let nextIndex = 0;
+  for (const part of parts) {
+    const indexMap = new Map<number, number>();
+    for (const artifact of part.artifacts) {
+      const mapped = nextIndex;
+      indexMap.set(artifact.index, mapped);
+      artifacts.push({ ...artifact, index: mapped });
+      nextIndex += 1;
+    }
+    for (const row of part.savedRows) {
+      savedRows.push({ ...row, index: indexMap.get(row.index) ?? row.index });
+    }
+  }
+
+  const explicitOut = options.explicitOut;
+  reportDeliveryResult({
+    artifacts,
+    output: options.output,
+    budget: options.budget,
+    legacy: (rows) => {
+      if (explicitOut) {
+        const row = savedRows[0]!;
+        return {
+          task_id: row.taskId,
+          video_url: row.url,
+          status: "SUCCEEDED",
+          saved: explicitOut,
+          size: formatBytes(rows[row.index]?.size ?? 0),
+        };
+      }
+      const videos = savedRows.map((row) => ({
+        task_id: row.taskId,
+        video_url: row.url,
+        saved: row.destPath,
+      }));
+      return videos.length === 1 ? videos[0]! : { videos, total: videos.length };
+    },
+  });
+}
 
 /** Supplementary context for a failed MCP video task (server message is primary). */
 function videoTaskIdHint(localize: Localize, taskId: string): string {
@@ -600,16 +907,25 @@ function videoTaskIdHint(localize: Localize, taskId: string): string {
 async function pollMcpVideoTask(
   callTool: AigcMcpCallTool,
   taskId: string,
-  settings: Settings,
-  commandOutput: CommandOutput,
-  pollInterval: number,
-  localize: Localize,
-): Promise<{ taskId: string; videoUrl: string }> {
-  const deadline = Date.now() + settings.timeout * 1000;
+  options: {
+    output: CommandOutput;
+    pollInterval: number;
+    localize: Localize;
+    budget: DeliveryBudget;
+  },
+): Promise<string | undefined> {
+  const { output: commandOutput, budget, localize } = options;
+  const signal = budget.signal;
+  const deadline = Date.now() + budget.remainingSec() * 1000;
+  signal.throwIfAborted();
   commandOutput.progress({ "en-US": "Polling...", "zh-CN": "正在查询任务状态……" });
 
   while (Date.now() < deadline) {
-    const inner = await callTool(AIGC_MCP_TOOL.videoFetchResult, buildVideoFetchArgs(taskId));
+    signal.throwIfAborted();
+    const inner = await abortable(
+      callTool(AIGC_MCP_TOOL.videoFetchResult, buildVideoFetchArgs(taskId)),
+      signal,
+    );
     const result = parseAigcVideoTaskResult(inner);
 
     commandOutput.progress({
@@ -619,13 +935,7 @@ async function pollMcpVideoTask(
 
     if (result.taskStatus === "SUCCEEDED") {
       commandOutput.progress({ "en-US": "Done.", "zh-CN": "已完成。" });
-      if (!result.videoUrl) {
-        throw new BailianError(
-          `Video task succeeded but returned no URL: ${taskId}`,
-          ExitCode.GENERAL,
-        );
-      }
-      return { taskId, videoUrl: result.videoUrl };
+      return result.videoUrl || undefined;
     }
 
     if (result.taskStatus === "FAILED") {
@@ -639,61 +949,15 @@ async function pollMcpVideoTask(
       throw new BailianError(`Video task failed: ${taskId}`, ExitCode.GENERAL);
     }
 
-    await new Promise((resolve) => setTimeout(resolve, pollInterval * 1000));
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
+    await abortableSleep(Math.min(options.pollInterval * 1000, remainingMs), signal);
   }
 
+  signal.throwIfAborted();
   throw new BailianError(
     "Polling timed out.",
     ExitCode.TIMEOUT,
     "Try increasing --timeout or check task status manually.",
   );
-}
-
-/** Download + emit auto/MCP videos, matching the REST output shape (no `model`). */
-async function saveAutoVideos(
-  videos: Array<{ taskId: string; videoUrl: string }>,
-  downloadPath: string | undefined,
-  settings: Settings,
-  commandOutput: CommandOutput,
-): Promise<void> {
-  if (videos.length === 0) {
-    throw new BailianError("All tasks completed but no video URLs returned.", ExitCode.GENERAL);
-  }
-
-  // --download: save the first video to the explicit path.
-  if (downloadPath) {
-    const { size } = await downloadFile(videos[0]!.videoUrl, downloadPath, {
-      quiet: settings.quiet || settings.output === "json",
-    });
-    commandOutput.result({
-      task_id: videos[0]!.taskId,
-      video_url: videos[0]!.videoUrl,
-      status: "SUCCEEDED",
-      saved: downloadPath,
-      size: formatBytes(size),
-    });
-    return;
-  }
-
-  // Default: auto-download all to the videos output directory.
-  const destDir = resolveOutputDir(settings, { subDir: "videos" });
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const { join } = await import("path");
-
-  const saved: Array<{ task_id: string; video_url: string; saved: string }> = [];
-  await Promise.all(
-    videos.map(async ({ taskId, videoUrl }) => {
-      const destPath = join(destDir, `${taskId}.mp4`);
-      await downloadFile(videoUrl, destPath, {
-        quiet: settings.quiet || settings.output === "json",
-      });
-      saved.push({ task_id: taskId, video_url: videoUrl, saved: destPath });
-    }),
-  );
-
-  if (saved.length === 1) {
-    commandOutput.result(saved[0]!);
-  } else {
-    commandOutput.result({ videos: saved, total: saved.length });
-  }
 }
