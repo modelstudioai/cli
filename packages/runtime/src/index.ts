@@ -80,7 +80,15 @@ export {
 
 // Utility facilities consumed by commands
 export { poll } from "./utils/polling.ts";
-export { downloadFile, formatBytes } from "./utils/download.ts";
+export {
+  downloadFile,
+  formatBytes,
+  publishFile,
+  PublishFileError,
+  type PublishFailureStage,
+  type PublishFileOptions,
+  type PublishSource,
+} from "./utils/download.ts";
 export { runConcurrent, getConcurrency, downloadParallel } from "./utils/concurrent.ts";
 export { resolveImageSize } from "./utils/image-size.ts";
 export {

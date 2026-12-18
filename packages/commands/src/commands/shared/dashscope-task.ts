@@ -23,14 +23,26 @@ function taskFailureMessage(output: DashScopeTaskResponse["output"]): string {
   return String(output.Message || output.message || output.code || "Task failed.");
 }
 
-/** Polling deadline, per-request abort, or idle-body timeout while waiting on a task. */
+/**
+ * External Ctrl-C / caller abort — not an internal HTTP total-timeout AbortError.
+ * Core request timeouts abort with a bare AbortError while the caller's signal stays unset.
+ */
+function isExternalInterrupt(error: unknown, signal?: AbortSignal): boolean {
+  if (error instanceof BailianError && error.exitCode === ExitCode.INTERRUPTED) return true;
+  if (!signal?.aborted) return false;
+  const reason = signal.reason;
+  if (reason instanceof BailianError && reason.exitCode === ExitCode.TIMEOUT) return false;
+  if (reason instanceof Error && reason.name === "TimeoutError") return false;
+  return true;
+}
+
+/**
+ * Poll deadline, idle-body TimeoutError, or internal request AbortError (no caller abort).
+ */
 function isTimeoutLikeError(error: unknown): boolean {
-  if (error instanceof BailianError && error.exitCode === ExitCode.TIMEOUT) return true;
-  if (error !== null && typeof error === "object" && "name" in error) {
-    const name = (error as { name?: unknown }).name;
-    return name === "AbortError" || name === "TimeoutError";
-  }
-  return false;
+  if (error instanceof BailianError) return error.exitCode === ExitCode.TIMEOUT;
+  if (!(error instanceof Error)) return false;
+  return error.name === "TimeoutError" || error.name === "AbortError";
 }
 
 function joinHints(...parts: Array<string | undefined>): string | undefined {
@@ -66,6 +78,8 @@ export async function pollDashScopeTask(
     pollInterval: number;
     /** Invoked when status is SUCCEEDED (e.g. qwen-mt-uni Success check). */
     extraCheck?: (data: DashScopeTaskResponse) => void;
+    /** Cancels in-flight poll load/sleep when aborted. */
+    signal?: AbortSignal;
   },
 ): Promise<DashScopeTaskResponse> {
   const pollInterruptHint = ctx.localize({
@@ -83,10 +97,13 @@ export async function pollDashScopeTask(
       url: ctx.client.url(taskPath(taskId)),
       intervalSec: options.pollInterval,
       timeoutSec: ctx.settings.timeout,
-      load: async () => {
+      signal: options.signal,
+      load: async (signal) => {
         const data = await ctx.client.requestJson<DashScopeTaskResponse>({
           path: taskPath(taskId),
+          signal,
         });
+        signal?.throwIfAborted();
         const status = data.output.task_status;
         if (status === "FAILED") {
           throw new BailianError(taskFailureMessage(data.output), ExitCode.GENERAL, undefined, {
@@ -123,6 +140,17 @@ export async function pollDashScopeTask(
     });
   } catch (error) {
     // Keep messages intact for AEM; put task_id only in hint (timeout / interrupt / terminal).
+    // Interrupt before timeout: bare AbortError is TIMEOUT unless the caller signal aborted.
+    if (isExternalInterrupt(error, options.signal)) {
+      const message =
+        error instanceof BailianError
+          ? error.message
+          : ctx.localize({
+              "en-US": "Polling interrupted.",
+              "zh-CN": "轮询已中断。",
+            });
+      throw new BailianError(message, ExitCode.INTERRUPTED, pollInterruptHint, { cause: error });
+    }
     if (isTimeoutLikeError(error)) {
       throw new BailianError(
         ctx.localize({
@@ -148,7 +176,7 @@ export async function pollDashScopeTask(
           rawResponse: error.rawResponse,
         });
       }
-      // Poll interrupt: preserve message; append do-not-resubmit hint (includes task_id).
+      // Other BailianError (incl. preserved interrupt reason): append do-not-resubmit hint.
       throw new BailianError(
         error.message,
         error.exitCode,

@@ -8,17 +8,22 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  realpathSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { BailianError, ExitCode, httpTransport } from "bailian-cli-core";
-import { downloadFile } from "../src/utils/download.ts";
+import { downloadFile, publishFile, PublishFileError } from "../src/utils/download.ts";
 
-// Simulate a failed replacement without relying on platform-specific file locks.
+// Simulate a failed replacement / write / link without relying on platform-specific locks.
 const injection = vi.hoisted(() => ({
   publishErrorCode: undefined as string | undefined,
+  writeErrorCode: undefined as string | undefined,
+  linkErrorCode: undefined as string | undefined,
 }));
 
 vi.mock("fs", async (importOriginal) => {
@@ -33,6 +38,27 @@ vi.mock("fs", async (importOriginal) => {
       }
       return actual.renameSync(from, to);
     }) as typeof actual.renameSync,
+    linkSync: ((from: string, to: string) => {
+      if (injection.linkErrorCode !== undefined) {
+        throw Object.assign(new Error(`injected link ${injection.linkErrorCode}`), {
+          code: injection.linkErrorCode,
+        });
+      }
+      return actual.linkSync(from, to);
+    }) as typeof actual.linkSync,
+    createWriteStream: ((
+      path: string,
+      options?: Parameters<typeof actual.createWriteStream>[1],
+    ) => {
+      const stream = actual.createWriteStream(path, options);
+      if (injection.writeErrorCode !== undefined) {
+        const code = injection.writeErrorCode;
+        queueMicrotask(() => {
+          stream.destroy(Object.assign(new Error(`injected write ${code}`), { code }));
+        });
+      }
+      return stream;
+    }) as typeof actual.createWriteStream,
   };
 });
 
@@ -55,6 +81,8 @@ let destination = "";
 
 beforeEach(() => {
   injection.publishErrorCode = undefined;
+  injection.writeErrorCode = undefined;
+  injection.linkErrorCode = undefined;
   directory = mkdtempSync(join(tmpdir(), "bl-download-publish-"));
   destination = join(directory, "take.wav");
   writeFileSync(destination, "original-audio", { mode: 0o600 });
@@ -222,4 +250,448 @@ test("refuses a symlink whose final target is a directory", async () => {
   expect(lstatSync(targetDirectory).isDirectory()).toBe(true);
   expect(readFileSync(join(targetDirectory, "keep.txt"), "utf-8")).toBe("keep");
   expect(readdirSync(directory).some((name) => name.includes(".bak"))).toBe(false);
+});
+
+test("rejects missing-dir/../sibling path traversal before download", async () => {
+  // Avoid path.join collapsing "missing-dir/.." before assertSafeDestPath runs.
+  const unsafePath = `${directory}/missing-dir/../take.wav`;
+  const fetchSpy = vi.spyOn(httpTransport, "fetch");
+
+  await expect(
+    downloadFile("https://example.invalid/file", unsafePath, { quiet: true }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(BailianError);
+    expect((error as BailianError).exitCode).toBe(ExitCode.USAGE);
+    expect((error as BailianError).message).toMatch(/escapes through a missing directory/);
+    return true;
+  });
+
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(readFileSync(destination, "utf-8")).toBe("original-audio");
+});
+
+test("publishFile no-clobber refuses an existing destination", async () => {
+  serveBody("new-audio");
+  await expect(
+    publishFile({
+      destPath: destination,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(BailianError);
+    expect((error as BailianError).exitCode).toBe(ExitCode.USAGE);
+    expect((error as BailianError).message).toMatch(/already exists/);
+    return true;
+  });
+  expect(readFileSync(destination, "utf-8")).toBe("original-audio");
+});
+
+test("publishFile no-clobber creates a new file", async () => {
+  const targetPath = join(directory, "fresh.wav");
+  serveBody("new-audio");
+  const published = await publishFile({
+    destPath: targetPath,
+    source: { kind: "url", url: "https://example.invalid/file" },
+    clobber: false,
+    quiet: true,
+  });
+  expect(published.size).toBe(9);
+  expect(published.path).toBe(realpathSync.native(targetPath));
+  expect(readFileSync(targetPath, "utf-8")).toBe("new-audio");
+});
+
+test("publishFile refuses to start when the signal is already aborted", async () => {
+  const targetPath = join(directory, "aborted.wav");
+  const controller = new AbortController();
+  controller.abort(new BailianError("Cancelled", ExitCode.INTERRUPTED));
+
+  await expect(
+    publishFile({
+      destPath: targetPath,
+      source: { kind: "bytes", data: Buffer.from("new-audio") },
+      clobber: true,
+      quiet: true,
+      signal: controller.signal,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(BailianError);
+    expect((error as BailianError).exitCode).toBe(ExitCode.INTERRUPTED);
+    return true;
+  });
+  expect(readdirSync(directory).every((name) => !name.endsWith(".part"))).toBe(true);
+  expect(readdirSync(directory)).not.toContain("aborted.wav");
+});
+
+test("publishFile bytes source writes without HTTP", async () => {
+  const targetPath = join(directory, "bytes.wav");
+  const published = await publishFile({
+    destPath: targetPath,
+    source: { kind: "bytes", data: Buffer.from("payload") },
+    clobber: false,
+    quiet: true,
+  });
+  expect(published.size).toBe(7);
+  expect(readFileSync(targetPath, "utf-8")).toBe("payload");
+});
+
+test("rejects destinations that end with a path separator", async () => {
+  const trailing = `${join(directory, "outdir")}/`;
+  const fetchSpy = vi.spyOn(httpTransport, "fetch");
+
+  await expect(
+    downloadFile("https://example.invalid/file", trailing, { quiet: true }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.USAGE);
+    expect((error as PublishFileError).stage).toBe("publish");
+    expect((error as PublishFileError).message).toMatch(/path separator/);
+    return true;
+  });
+
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(readdirSync(directory)).toEqual(["take.wav"]);
+});
+
+test("keeps backslash as a filename character on POSIX", async () => {
+  if (process.platform === "win32") return;
+
+  const targetPath = join(directory, "a\\b.wav");
+  serveBody("new-audio");
+  const published = await publishFile({
+    destPath: targetPath,
+    source: { kind: "url", url: "https://example.invalid/file" },
+    clobber: false,
+    quiet: true,
+  });
+
+  expect(published.path).toBe(realpathSync.native(targetPath));
+  expect(readFileSync(targetPath, "utf-8")).toBe("new-audio");
+  expect(readdirSync(directory).sort()).toEqual(["a\\b.wav", "take.wav"]);
+});
+
+test("HTTP download failures are tagged as download stage", async () => {
+  const targetPath = join(directory, "http-fail.wav");
+  vi.spyOn(httpTransport, "fetch").mockResolvedValue(new Response("unavailable", { status: 503 }));
+
+  await expect(
+    publishFile({
+      destPath: targetPath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+      requireComplete: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("download");
+    expect((error as PublishFileError).message).toMatch(/HTTP 503/);
+    return true;
+  });
+  expect(readdirSync(directory)).toEqual(["take.wav"]);
+});
+
+test("incomplete Content-Length is tagged as download stage", async () => {
+  const targetPath = join(directory, "short.wav");
+  vi.spyOn(httpTransport, "fetch").mockResolvedValue(
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("hi"));
+          controller.close();
+        },
+      }),
+      { headers: { "content-length": "9" } },
+    ),
+  );
+
+  await expect(
+    publishFile({
+      destPath: targetPath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+      requireComplete: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("download");
+    expect((error as PublishFileError).message).toMatch(/Incomplete download/);
+    return true;
+  });
+});
+
+test("disk write failures during URL transfer are tagged as publish stage", async () => {
+  const targetPath = join(directory, "disk-full.wav");
+  serveBody("new-audio");
+  injection.writeErrorCode = "ENOSPC";
+
+  await expect(
+    publishFile({
+      destPath: targetPath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("publish");
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    expect((error as PublishFileError).message).toMatch(/ENOSPC|injected write/);
+    return true;
+  });
+});
+
+test("fetch failed maps to NETWORK; other TypeErrors stay GENERAL", async () => {
+  const networkPath = join(directory, "net.wav");
+  vi.spyOn(httpTransport, "fetch").mockRejectedValueOnce(
+    new TypeError("fetch failed", {
+      cause: Object.assign(new Error("getaddrinfo"), { code: "ENOTFOUND" }),
+    }),
+  );
+
+  await expect(
+    publishFile({
+      destPath: networkPath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("download");
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.NETWORK);
+    return true;
+  });
+
+  const badUrlPath = join(directory, "bad-url.wav");
+  vi.spyOn(httpTransport, "fetch").mockRejectedValueOnce(new TypeError("Invalid URL"));
+
+  await expect(
+    publishFile({
+      destPath: badUrlPath,
+      source: { kind: "url", url: "not-a-url" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("download");
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    expect((error as PublishFileError).message).toMatch(/Invalid URL/);
+    return true;
+  });
+});
+
+test("terminated body with ECONNRESET maps to NETWORK", async () => {
+  const targetPath = join(directory, "reset.wav");
+  vi.spyOn(httpTransport, "fetch").mockRejectedValueOnce(
+    new TypeError("terminated", {
+      cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }),
+    }),
+  );
+
+  await expect(
+    publishFile({
+      destPath: targetPath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("download");
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.NETWORK);
+    expect((error as PublishFileError).message).toMatch(/ECONNRESET/);
+    return true;
+  });
+});
+
+test("rejects .. traversal through a regular file", async () => {
+  const unsafePath = `${directory}/take.wav/../sibling.bin`;
+  const fetchSpy = vi.spyOn(httpTransport, "fetch");
+
+  await expect(
+    downloadFile("https://example.invalid/file", unsafePath, { quiet: true }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.USAGE);
+    expect((error as PublishFileError).message).toMatch(/non-directory/);
+    return true;
+  });
+
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(readFileSync(destination, "utf-8")).toBe("original-audio");
+});
+
+test("force publish refuses a retargeted symlink destination", async () => {
+  const firstPath = join(directory, "a.bin");
+  const secondPath = join(directory, "b.bin");
+  writeFileSync(firstPath, "aaa");
+  writeFileSync(secondPath, "bbb");
+  const aliasPath = join(directory, "alias.bin");
+  symlinkSync(firstPath, aliasPath);
+
+  let retargeted = false;
+  const stream = new Readable({
+    read() {
+      if (!retargeted) {
+        retargeted = true;
+        unlinkSync(aliasPath);
+        symlinkSync(secondPath, aliasPath);
+      }
+      this.push(Buffer.from("new-payload"));
+      this.push(null);
+    },
+  });
+
+  await expect(
+    publishFile({
+      destPath: aliasPath,
+      source: { kind: "stream", stream },
+      clobber: true,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).message).toMatch(/changed during transfer/);
+    return true;
+  });
+
+  expect(readFileSync(firstPath, "utf-8")).toBe("aaa");
+  expect(readFileSync(secondPath, "utf-8")).toBe("bbb");
+});
+
+test("unsupported hard links fail closed without rename fallback", async () => {
+  const targetPath = join(directory, "fresh.wav");
+  injection.linkErrorCode = "ENOTSUP";
+
+  await expect(
+    publishFile({
+      destPath: targetPath,
+      source: { kind: "bytes", data: Buffer.from("payload") },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("publish");
+    expect((error as PublishFileError).message).toMatch(/hard links/i);
+    expect((error as PublishFileError).hint).toMatch(/--force/);
+    return true;
+  });
+
+  expect(readdirSync(directory)).toEqual(["take.wav"]);
+});
+
+test("follows directory symlink when resolving .. (e.g. /tmp/a/../b)", async () => {
+  const elsewhere = join(directory, "elsewhere");
+  const realHome = join(elsewhere, "real-home");
+  mkdirSync(realHome, { recursive: true });
+  symlinkSync(realHome, join(directory, "portal"));
+  const destPath = `${directory}/portal/../out.bin`;
+  const trueTarget = join(elsewhere, "out.bin");
+  const decoyPath = join(directory, "out.bin");
+  writeFileSync(decoyPath, "decoy-old");
+
+  serveBody("new-audio");
+  const published = await publishFile({
+    destPath,
+    source: { kind: "url", url: "https://example.invalid/file" },
+    clobber: true,
+    quiet: true,
+  });
+
+  expect(published.path).toBe(realpathSync.native(trueTarget));
+  expect(readFileSync(trueTarget, "utf-8")).toBe("new-audio");
+  expect(readFileSync(decoyPath, "utf-8")).toBe("decoy-old");
+});
+
+test("parent symlink retarget during publish fails closed without writing the decoy", async () => {
+  const realDir = join(directory, "real-dir");
+  const decoyDir = join(directory, "decoy-dir");
+  mkdirSync(realDir);
+  mkdirSync(decoyDir);
+  const linkDir = join(directory, "out-link");
+  symlinkSync(realDir, linkDir);
+  const destPath = join(linkDir, "file.bin");
+
+  let retargeted = false;
+  const stream = new Readable({
+    read() {
+      if (!retargeted) {
+        retargeted = true;
+        unlinkSync(linkDir);
+        symlinkSync(decoyDir, linkDir);
+      }
+      this.push(Buffer.from("payload"));
+      this.push(null);
+    },
+  });
+
+  await expect(
+    publishFile({
+      destPath,
+      source: { kind: "stream", stream },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).message).toMatch(/changed during transfer/);
+    return true;
+  });
+
+  expect(readdirSync(realDir)).toEqual([]);
+  expect(readdirSync(decoyDir)).toEqual([]);
+});
+
+test("closes temp fd when URL open fails before write", async () => {
+  const targetPath = join(directory, "leak.wav");
+  vi.spyOn(httpTransport, "fetch").mockRejectedValue(
+    new TypeError("fetch failed", {
+      cause: Object.assign(new Error("getaddrinfo"), { code: "ENOTFOUND" }),
+    }),
+  );
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await expect(
+      publishFile({
+        destPath: targetPath,
+        source: { kind: "url", url: "https://example.invalid/file" },
+        clobber: false,
+        quiet: true,
+      }),
+    ).rejects.toSatisfy((error: unknown) => {
+      expect(error).toBeInstanceOf(PublishFileError);
+      expect((error as PublishFileError).exitCode).toBe(ExitCode.NETWORK);
+      return true;
+    });
+  }
+
+  expect(readdirSync(directory).every((name) => !name.endsWith(".part"))).toBe(true);
+});
+
+test("UND_ERR_ socket codes map to NETWORK", async () => {
+  const targetPath = join(directory, "undici.wav");
+  vi.spyOn(httpTransport, "fetch").mockRejectedValueOnce(
+    new TypeError("terminated", {
+      cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+    }),
+  );
+
+  await expect(
+    publishFile({
+      destPath: targetPath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.NETWORK);
+    expect((error as PublishFileError).message).toMatch(/UND_ERR_SOCKET/);
+    return true;
+  });
 });
