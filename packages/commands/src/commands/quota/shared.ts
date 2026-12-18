@@ -102,6 +102,7 @@ export async function fetchMonitorData(
   client: Client,
   modelName: string,
   windowMinutes: number,
+  workspaceId?: string,
 ): Promise<{ rpm: number; tpm: number }> {
   const now = Date.now();
   const startTime = now - windowMinutes * 60 * 1000;
@@ -120,6 +121,7 @@ export async function fetchMonitorData(
         },
         startTime,
         endTime: now,
+        ...(workspaceId ? { workspaceId, filterWorkspaceId: workspaceId } : {}),
       },
     });
 

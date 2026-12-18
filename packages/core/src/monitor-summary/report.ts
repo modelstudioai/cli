@@ -41,7 +41,7 @@ export interface BuildReportInput {
   docs: Readonly<Record<DocLinkKey, string>>;
   localize: (text: LocalizedText) => string;
   language: SummaryLanguage;
-  budget: { deadlineMs: number; elapsedMs: number; exhausted: boolean };
+  timing: { elapsedMs: number };
   calls: { planned: number; executed: number; retried: number; failed: number };
   /** Reproducible drill-down commands rendered with the product identity. */
   drilldownCommands: string[];
@@ -556,6 +556,22 @@ export function buildSummaryReport(input: BuildReportInput): MonitorSummaryRepor
   const quotaPressure = sourceData(evidence.cross.quotaPressure) ?? [];
   const quotaChanges = sourceData(evidence.cross.quotaHistory) ?? [];
 
+  // Empty pressure rows are not "healthy": the drilled models may simply be absent
+  // from the self-service quota catalog, so say which of the two it is.
+  if (
+    evidence.drilled.length > 0 &&
+    quotaPressure.length === 0 &&
+    evidence.cross.quotaPressure.status !== "unknown"
+  ) {
+    deepDiveMissing.push(
+      localize({
+        "en-US":
+          "Rate-limit pressure: none of the drilled models appears in the self-service quota catalog, so instantaneous RPM/TPM could not be measured.",
+        "zh-CN": "限流余量：下钻模型不在自助提额目录内，无法取瞬时 RPM/TPM。",
+      }),
+    );
+  }
+
   const report: MonitorSummaryReport = {
     schemaVersion: 1,
     command: "monitor.summary",
@@ -628,7 +644,7 @@ export function buildSummaryReport(input: BuildReportInput): MonitorSummaryRepor
       deepDiveMissing,
       notRun: evidence.notRun,
       fetchErrors: collectFetchErrors(evidence),
-      budget: input.budget,
+      timing: input.timing,
       calls: input.calls,
       validation: [],
     },

@@ -80,7 +80,7 @@ export interface FetchHooks {
 
 export interface FetchOutcome {
   evidence: SummaryEvidence;
-  budget: { deadlineMs: number; elapsedMs: number; exhausted: boolean };
+  timing: { elapsedMs: number };
   calls: { planned: number; executed: number; retried: number; failed: number };
 }
 
@@ -98,10 +98,10 @@ interface FetchContext {
   request: SummaryRequest;
   hooks: FetchHooks;
   startedAt: number;
-  deadlineAt: number;
   counters: { planned: number; executed: number; retried: number; failed: number };
   notRun: string[];
-  budgetSkipped: number;
+  /** Announce the current step of the (possibly long) read-only flow. */
+  step: (index: number, text: { "en-US": string; "zh-CN": string }) => void;
 }
 
 function skippedSource<T>(source: string, api: string, reason: ReasonCode): SourceResult<T> {
@@ -162,11 +162,6 @@ async function runSource<T>(
   task: () => Promise<T>,
   isEmpty: (data: T) => boolean = (data) => Array.isArray(data) && data.length === 0,
 ): Promise<SourceResult<T>> {
-  if (Date.now() >= context.deadlineAt) {
-    context.notRun.push(source);
-    context.budgetSkipped += 1;
-    return skippedSource<T>(source, api, "timeout");
-  }
   context.counters.planned += 1;
   const beganAt = Date.now();
   let attempts = 0;
@@ -459,7 +454,12 @@ async function fetchQuotaPressure(
   const wanted = new Set(models);
   const targets = catalog.filter((entry) => wanted.has(entry.model) && entry.qpmInfo);
   const usage = await mapLimit(targets, context.request.concurrent, (entry) =>
-    fetchMonitorData(context.client, entry.model, QUOTA_PERIOD_MINUTES),
+    fetchMonitorData(
+      context.client,
+      entry.model,
+      QUOTA_PERIOD_MINUTES,
+      context.request.workspaceId,
+    ),
   );
   return targets.map((entry, index) => {
     const qpm = entry.qpmInfo!;
@@ -629,22 +629,26 @@ export async function fetchSummaryEvidence(
   hooks: FetchHooks,
 ): Promise<FetchOutcome> {
   const startedAt = Date.now();
-  const deadlineMs = SUMMARY_THRESHOLDS.deadlineMs[request.depth];
+  // The flow is intentionally not time-capped: it reports each step instead.
+  const totalSteps = request.depth === "quick" ? 1 : request.depth === "standard" ? 4 : 5;
   const context: FetchContext = {
     client,
     request,
     hooks,
     startedAt,
-    deadlineAt: startedAt + deadlineMs,
     counters: { planned: 0, executed: 0, retried: 0, failed: 0 },
     notRun: [],
-    budgetSkipped: 0,
+    step: (index, text) =>
+      hooks.progress({
+        "en-US": `[${index}/${totalSteps}] ${text["en-US"]}`,
+        "zh-CN": `[${index}/${totalSteps}] ${text["zh-CN"]}`,
+      }),
   };
   const base = filterDTO(request);
 
-  hooks.progress({
-    "en-US": "Collecting totals, per-model statistics, error mix and call trend…",
-    "zh-CN": "正在取总量、分模型统计、错误码构成与调用趋势…",
+  context.step(1, {
+    "en-US": "First layer: totals, per-model statistics, error mix and call trend…",
+    "zh-CN": "首层取数：总量、分模型统计、错误码构成与调用趋势…",
   });
 
   // --- S1: first layer, always ---------------------------------------------
@@ -717,22 +721,25 @@ export async function fetchSummaryEvidence(
   }
 
   // --- S2: per-model classification evidence --------------------------------
-  hooks.progress({
-    "en-US": `Drilling into ${drilledNames.length} failing model(s)…`,
-    "zh-CN": `正在下钻 ${drilledNames.length} 个失败模型…`,
+  context.step(2, {
+    "en-US": `Per-model evidence for ${drilledNames.length} failing model(s): error mix and daily peak…`,
+    "zh-CN": `逐模型定性证据（${drilledNames.length} 个失败模型）：错误码构成与日级峰值…`,
   });
-  const coreResults = await mapLimit(drilledNames, request.concurrent, async (model) => ({
-    model,
-    core: await fetchPerModelCore(context, model),
-  }));
+  const coreResults = await mapLimit(drilledNames, request.concurrent, async (model) => {
+    context.step(2, {
+      "en-US": `Drilling ${model} (${drilledNames.indexOf(model) + 1}/${drilledNames.length})…`,
+      "zh-CN": `下钻 ${model}（${drilledNames.indexOf(model) + 1}/${drilledNames.length}）…`,
+    });
+    return { model, core: await fetchPerModelCore(context, model) };
+  });
   for (const { model, core } of coreResults) {
     evidence.perModel[model] = { ...emptyPerModel(context.notRun, model), ...core };
   }
 
   // --- S3: cross checks ------------------------------------------------------
-  hooks.progress({
-    "en-US": "Cross-checking alert coverage, log/delivery switches and rate limits…",
-    "zh-CN": "正在交叉核对告警覆盖、日志/投递开关与限流余量…",
+  context.step(3, {
+    "en-US": "Cross checks: alert coverage, log/delivery switches and rate-limit pressure…",
+    "zh-CN": "交叉核对：告警覆盖、日志/投递开关与限流余量…",
   });
   const [alertRulesResult, logStatus, delivery, quotaPressure] = await Promise.all([
     runSource<{ rules: AlertRuleSummary[]; truncated: boolean }>(
@@ -770,10 +777,20 @@ export async function fetchSummaryEvidence(
   evidence.alertRulesTruncated = alertRulesResult.data?.truncated ?? false;
 
   // --- S2b: hourly peak (depends on the daily series) -------------------------
-  const hourlyResults = await mapLimit(drilledNames, request.concurrent, async (model) => ({
-    model,
-    hourly: await fetchPerModelHourly(context, model, evidence.perModel[model]!.daily),
-  }));
+  context.step(4, {
+    "en-US": "Locating the peak hour (hourly 429 on the peak day)…",
+    "zh-CN": "定位峰值时段（峰值日的小时级 429）…",
+  });
+  const hourlyResults = await mapLimit(drilledNames, request.concurrent, async (model) => {
+    context.step(4, {
+      "en-US": `Peak hour for ${model} (${drilledNames.indexOf(model) + 1}/${drilledNames.length})…`,
+      "zh-CN": `峰值时段 ${model}（${drilledNames.indexOf(model) + 1}/${drilledNames.length}）…`,
+    });
+    return {
+      model,
+      hourly: await fetchPerModelHourly(context, model, evidence.perModel[model]!.daily),
+    };
+  });
   for (const { model, hourly } of hourlyResults) {
     evidence.perModel[model] = { ...evidence.perModel[model]!, hourly429: hourly };
   }
@@ -783,13 +800,17 @@ export async function fetchSummaryEvidence(
   }
 
   // --- S4: sampling, bodies and extra cross checks ----------------------------
-  hooks.progress({
+  context.step(5, {
     "en-US": "Sampling failure logs and fetching request bodies where the platform kept them…",
-    "zh-CN": "正在采样失败日志，并在平台保留时回捞请求正文…",
+    "zh-CN": "采样失败日志，并在平台保留时回捞请求正文…",
   });
   // Log reads are the most flow-control-prone APIs; serialize them per model.
   const sampleConcurrency = 1;
   const sampleResults = await mapLimit(drilledNames, sampleConcurrency, async (model) => {
+    context.step(5, {
+      "en-US": `Sampling ${model} (${drilledNames.indexOf(model) + 1}/${drilledNames.length})…`,
+      "zh-CN": `采样 ${model}（${drilledNames.indexOf(model) + 1}/${drilledNames.length}）…`,
+    });
     const [audit, inference] = await Promise.all([
       runSource<LogSampleRow[]>(context, `S4.audit:${model}`, LIST_AUDIT_LOGS_API, () =>
         fetchAuditSamples(context, model),
@@ -815,6 +836,10 @@ export async function fetchSummaryEvidence(
     evidence.perModel[model] = { ...evidence.perModel[model]!, audit, inference, bodies };
   }
 
+  context.step(5, {
+    "en-US": "Extra evidence: quota change history, alert history/templates and model catalog…",
+    "zh-CN": "补充证据：配额变更史、告警历史/模板与模型目录…",
+  });
   const [quotaHistory, alertHistories, alertTemplates, catalog] = await Promise.all([
     runSource<QuotaChangeRow[]>(context, "S4.quotaHistory", HISTORY_API, () =>
       fetchQuotaHistory(context),
@@ -844,14 +869,9 @@ export async function fetchSummaryEvidence(
 
 function finish(context: FetchContext, evidence: SummaryEvidence): FetchOutcome {
   const elapsedMs = Date.now() - context.startedAt;
-  const deadlineMs = context.deadlineAt - context.startedAt;
   return {
     evidence,
-    budget: {
-      deadlineMs,
-      elapsedMs,
-      exhausted: context.budgetSkipped > 0,
-    },
+    timing: { elapsedMs },
     calls: { ...context.counters },
   };
 }

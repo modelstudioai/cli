@@ -593,6 +593,46 @@ test("text output renders the headline, failing models and todos", async () => {
   expect(stdout).toContain("证据缺口");
 });
 
+test("text mode announces each step on stderr; JSON mode keeps stdout a single document", async () => {
+  const textRun = await invoke({ days: 7, depth: "deep", sample: 1 }, { format: "text" });
+  expect(textRun.exitCode).toBe(0);
+  expect(textRun.stderr).toContain("[1/5]");
+  expect(textRun.stderr).toContain("首层取数");
+  expect(textRun.stderr).toContain("下钻 model-a");
+  expect(textRun.stderr).toContain("交叉核对");
+  expect(textRun.stderr).toContain("峰值时段");
+  expect(textRun.stderr).toContain("采样 model-a");
+
+  const jsonRun = await invoke({ days: 7, depth: "deep", sample: 1 });
+  expect(jsonRun.exitCode).toBe(0);
+  expect(jsonRun.stderr).not.toContain("[1/5]");
+  expect(() => JSON.parse(jsonRun.stdout)).not.toThrow();
+});
+
+test("--workspace-id reaches every inner read that accepts it", async () => {
+  const { exitCode } = await invoke(
+    { days: 7, depth: "deep", sample: 1 },
+    { workspaceId: "ws-fixture" },
+  );
+  expect(exitCode).toBe(0);
+  const scoped = calls.filter((call) => call.api !== workspaceApi);
+  expect(scoped.length).toBeGreaterThan(0);
+  for (const call of scoped) {
+    if (call.api === quotaCatalogApi) continue; // account-level public catalog
+    if (call.api === quotaHistoryApi) continue; // account-level limit applications
+    const reqDTO = call.reqDTO;
+    expect(reqDTO.workspaceId, `${call.api} workspaceId`).toBe("ws-fixture");
+  }
+  const audit = calls.find((call) => call.api === auditLogsApi)!;
+  expect(audit.reqDTO.filterWorkspaceId).toBe("ws-fixture");
+  const inference = calls.find((call) => call.api === inferenceLogsApi)!;
+  expect(inference.reqDTO.filterWorkspaceId).toBe("ws-fixture");
+  const quotaMonitor = calls.find((call) => call.api === quotaMonitorApi)!;
+  expect(quotaMonitor.reqDTO.filterWorkspaceId).toBe("ws-fixture");
+  const origin = calls.find((call) => call.api === originLogApi);
+  if (origin) expect(origin.reqDTO.filterWorkspaceId).toBe("ws-fixture");
+});
+
 test("english locale resolves report prose to en-US", async () => {
   const { stdout, exitCode } = await invoke({ days: 7 }, { language: "en-US" });
   expect(exitCode).toBe(0);

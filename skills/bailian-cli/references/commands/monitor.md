@@ -371,12 +371,16 @@ bl monitor overview --output json
 | `--console-switch-agent <uid>`     | number | no       | Switch agent UID for delegated access                                                                                                    |
 | `--workspace-id <id>`              | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                                                                                 |
 
+Not accepted by this command (global flags it opts out of): `--timeout`.
+
 #### Notes
 
 - Read-only: quota increases, alert rules and log/delivery switches are only written into recommendations, never executed.
 - Only real-time (online) inference calls are counted. Audit logs reach back at most 168 hours; missing data is reported as unknown, never as zero.
 - Classification uses each model's most frequent error code only. Hourly 429 peaks locate the relative peak and may be undersampled; quota pressure is an instantaneous 5-minute value.
 - --out archives the same JSON document (also in text mode). Request/response bodies are included only when the platform retained them; review the file before sharing.
+- Long read-only flow: with --output text each step is announced on stderr as it runs. The flow is not time-capped and does not accept --timeout; control cost with --depth / --top / --sample / --concurrent.
+- --workspace-id binds the whole run: the workspace identity is resolved once and passed to every monitor, log, alert and rate-limit read that accepts it.
 - Defaults to JSON, including when the Profile default is text. Use --output text or DASHSCOPE_OUTPUT=text to select text explicitly.
 - When a workspace is selected, its tenantId is resolved as switchAgent before any business request, overriding --console-switch-agent for this invocation only. Preflight, polling and follow-up requests share this identity; saved configuration is unchanged.
 

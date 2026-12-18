@@ -345,7 +345,8 @@ export interface SummaryAnalysis {
     requestId?: string;
     message: string;
   }>;
-  budget: { deadlineMs: number; elapsedMs: number; exhausted: boolean };
+  /** Wall-clock spent collecting evidence; the flow is not time-capped. */
+  timing: { elapsedMs: number };
   calls: { planned: number; executed: number; retried: number; failed: number };
   validation: string[];
 }

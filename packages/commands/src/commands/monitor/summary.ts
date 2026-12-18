@@ -115,6 +115,8 @@ export default defineTelemetryCommand({
     "zh-CN": "汇总近期模型调用：总量、失败模型、根因定性、证据与分级待办",
   },
   auth: "console",
+  // A long read-only flow: per-request --timeout is not a useful knob here.
+  hiddenGlobalFlags: ["timeout"],
   usageArgs: "[--days <days>] [--depth <quick|standard|deep>] [flags]",
   flags: {
     ...TELEMETRY_TIME_FLAGS,
@@ -218,6 +220,18 @@ export default defineTelemetryCommand({
       "zh-CN":
         "--out 归档同一份 JSON 文档（text 模式亦然）。请求/响应正文仅在平台保留时包含；分享前请先检查文件内容。",
     },
+    {
+      "en-US":
+        "Long read-only flow: with --output text each step is announced on stderr as it runs. The flow is not time-capped and does not accept --timeout; control cost with --depth / --top / --sample / --concurrent.",
+      "zh-CN":
+        "只读长流程：--output text 时会在 stderr 逐步播报当前步骤。流程不设总时间上限，也不接受 --timeout；用 --depth / --top / --sample / --concurrent 控制成本。",
+    },
+    {
+      "en-US":
+        "--workspace-id binds the whole run: the workspace identity is resolved once and passed to every monitor, log, alert and rate-limit read that accepts it.",
+      "zh-CN":
+        "--workspace-id 绑定整次执行：空间身份只解析一次，并传递给所有接受该参数的监控、日志、告警与限流读取。",
+    },
   ],
   validate: (flags) => validateSummaryFlags(flags),
   async run(ctx) {
@@ -250,7 +264,7 @@ export default defineTelemetryCommand({
         command: "monitor.summary",
         depth,
         period: { startTime, endTime, days, timezone },
-        budget: { concurrent: request.concurrent, top: request.top, sample: request.sample },
+        limits: { concurrent: request.concurrent, top: request.top, sample: request.sample },
         planned: [
           { stage: "S1", api: STATISTIC_API },
           { stage: "S1", api: MODEL_STATISTIC_LIST_API, sortField: "callFailedCount" },
@@ -309,7 +323,7 @@ export default defineTelemetryCommand({
       docs: MONITOR_SUMMARY_DOCS,
       localize: ctx.localize,
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
-      budget: outcome.budget,
+      timing: outcome.timing,
       calls: outcome.calls,
       drilldownCommands: [],
     });
@@ -325,17 +339,6 @@ export default defineTelemetryCommand({
           "zh-CN": "平台对请求的空间返回了默认空间的监控数据；本报告只覆盖默认空间。",
         },
         details: { workspaceId: settings.workspaceId },
-      });
-    }
-    if (outcome.budget.exhausted) {
-      ctx.output.warning({
-        code: "MONITOR_SUMMARY_BUDGET",
-        message: {
-          "en-US":
-            "Time budget exhausted; remaining drill-downs were skipped. Re-run with --depth quick for a faster first-layer result.",
-          "zh-CN": "时间预算耗尽，剩余下钻已跳过；可用 --depth quick 更快拿到首层结论。",
-        },
-        details: { notRun: outcome.evidence.notRun },
       });
     }
     if (report.analysis.fetchErrors.length > 0) {

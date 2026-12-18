@@ -21,8 +21,6 @@ export const SUMMARY_THRESHOLDS = {
   todosMax: 8,
   actionStepsMin: 3,
   actionStepsMax: 6,
-  /** Soft wall-clock budget per depth; the report still ships when exhausted. */
-  deadlineMs: { quick: 30_000, standard: 120_000, deep: 300_000 },
 } as const;
 
 export type CauseKey =

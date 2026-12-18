@@ -178,7 +178,7 @@ function build(evidence: SummaryEvidence, request: SummaryRequest = REQUEST) {
     docs: DOCS,
     localize,
     language: "zh-CN",
-    budget: { deadlineMs: 120000, elapsedMs: 1000, exhausted: false },
+    timing: { elapsedMs: 1000 },
     calls: { planned: 10, executed: 10, retried: 0, failed: 0 },
     drilldownCommands: [],
     now: REQUEST.endTime,
@@ -439,6 +439,7 @@ describe("monitor-summary report", () => {
     expect(report.analysis.validation).toEqual([]);
     expect(report.coverage.alertRules.uncoveredFailedModels).toEqual(["model-a"]);
     expect(report.coverage.deliverySwitch).toBe(false);
+    expect(report.analysis.deepDiveMissing.join(" ")).toContain("限流余量");
   });
 
   test("missing data stays unknown and is never zero-filled", () => {

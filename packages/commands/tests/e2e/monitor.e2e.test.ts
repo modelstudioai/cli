@@ -327,6 +327,36 @@ describe("e2e: monitor summary", () => {
     expect(stages).toEqual(new Set(["S1", "S2", "S3", "S4"]));
     expect(plan.planned?.some((entry) => entry.api.includes("getModelOriginLog"))).toBe(true);
   });
+
+  test("monitor summary 不接受 --timeout，help 与 introspect 均不展示", async () => {
+    const help = await runCommandHelp(MONITOR_ROUTES, ["monitor", "summary", "--help"]);
+    expect(help.exitCode, help.stderr).toBe(0);
+    // The flag is not listed (the notes may still mention it by name).
+    expect(help.stderr).not.toMatch(/^\s*--timeout\b/m);
+    // Other monitor commands keep the global flag.
+    const otherHelp = await runCommandHelp(MONITOR_ROUTES, ["monitor", "overview", "--help"]);
+    expect(otherHelp.stderr).toMatch(/^\s*--timeout\b/m);
+
+    const rejected = await runCommandInProcess(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--timeout",
+      "45",
+      "--quiet",
+    ]);
+    expect(rejected.exitCode).toBe(2);
+    expect(rejected.stderr).toContain("--timeout");
+
+    const introspect = await runCommandInProcess(MONITOR_ROUTES, [
+      "monitor",
+      "summary",
+      "--introspect",
+    ]);
+    expect(introspect.exitCode, introspect.stderr).toBe(0);
+    const schema = parseStdoutJson<{ globalFlags?: Record<string, unknown> }>(introspect.stdout);
+    expect(schema.globalFlags?.["--timeout"]).toBeUndefined();
+    expect(schema.globalFlags?.["--output"]).toBeDefined();
+  });
 });
 
 describe.skipIf(!isConsoleE2EReady())("e2e: monitor summary（Console）", () => {
