@@ -1,16 +1,22 @@
 import { stripVTControlCharacters } from "node:util";
-import type { CommandContext } from "bailian-cli-core";
+import { fetchSkillsIndex, type CommandContext, type SkillsIndex } from "bailian-cli-core";
 import { formatTable } from "bailian-cli-runtime";
 import { WORKSPACE_FLAG } from "../shared/workspace.ts";
 import { defineSkillCommand } from "./update-check.ts";
 import { runSkillLifecycle, useTargetRecords, withSkillMutation } from "./lifecycle.ts";
 import { runRegistryLifecycle } from "./registry-lifecycle.ts";
 import {
+  combinesSources,
   needsCloud,
+  selectedEntries,
+  selectedNames,
   selectorFlags,
+  skillSource,
   sourceFlag,
   targetFlags,
   validateSelection,
+  type Selection,
+  type SkillSource,
 } from "./targets.ts";
 
 function updateTable(headers: string[], rows: string[][]) {
@@ -105,16 +111,104 @@ function formatTargetUpdates(
   );
 }
 
+async function updateSource(ctx: CommandContext, flags: Selection, source: SkillSource) {
+  const selection = { ...flags, source };
+  const report = useTargetRecords(selection)
+    ? await runSkillLifecycle("update", ctx, selection)
+    : await runRegistryLifecycle("update", ctx, selection);
+  const text =
+    ctx.settings.output === "text"
+      ? "text" in report
+        ? formatRegistryUpdates(report, ctx.localize)
+        : formatTargetUpdates(report.data, ctx.localize)
+      : undefined;
+  return {
+    data: {
+      ...report.data,
+      skills: report.data.skills.map((row) => ({ ...row, source })),
+      results: report.data.results.map((row) => ({ ...row, source })),
+    },
+    text,
+    firstError: report.firstError,
+  };
+}
+
+type UpdateReport = Awaited<ReturnType<typeof updateSource>>;
+
+function mergeUpdates(first: UpdateReport, second: UpdateReport, mixedSources: boolean) {
+  if (!second.data.results.length) return first;
+  if (!first.data.results.length) return second;
+  const left = first.data.summary;
+  const right = second.data.summary;
+  const text =
+    first.text && second.text
+      ? mixedSources
+        ? `[store]\n${first.text}\n\n[oss]\n${second.text}`
+        : `${first.text}\n\n${second.text}`
+      : undefined;
+  return {
+    data: {
+      ...second.data,
+      summary: {
+        succeeded: left.succeeded + right.succeeded,
+        noop: left.noop + right.noop,
+        failed: left.failed + right.failed,
+      },
+      skills: [...first.data.skills, ...second.data.skills],
+      results: [...first.data.results, ...second.data.results],
+    },
+    text,
+    firstError: first.firstError ?? second.firstError,
+  };
+}
+
+async function updateOss(ctx: CommandContext, flags: Selection) {
+  if (
+    flags.diff ||
+    flags.scope === "project" ||
+    (flags.agent && flags.agent !== "all") ||
+    selectedNames(flags) !== "all"
+  )
+    return updateSource(ctx, flags, "oss");
+
+  // A target record must not turn unrelated canonical packages and their
+  // symlinks into per-agent copies. Both batches use the same index snapshot.
+  const targets = new Set<string>();
+  const canonical = new Set<string>();
+  for (const [key, entry] of selectedEntries({ ...flags, source: "oss" })) {
+    (entry.installedPath ? targets : canonical).add(key);
+  }
+  const bulk = { ...flags, scope: undefined, agent: undefined };
+  if (!targets.size || !canonical.size) return updateSource(ctx, bulk, "oss");
+  let pending: Promise<SkillsIndex> | undefined;
+  const index = () => (pending ??= fetchSkillsIndex());
+  const copies = await updateSource(ctx, { ...bulk, ossBatch: { keys: targets, index } }, "oss");
+  const links = await updateSource(ctx, { ...bulk, ossBatch: { keys: canonical, index } }, "oss");
+  return mergeUpdates(copies, links, false);
+}
+
+async function updateInstalled(ctx: CommandContext, flags: Selection) {
+  if (!combinesSources(flags))
+    return skillSource(flags) === "oss" ? updateOss(ctx, flags) : updateSource(ctx, flags, "store");
+
+  // Both lifecycles write the same lock file. Read the committed store records
+  // before updating OSS entries and repairing legacy agent links.
+  const store = await updateSource(ctx, flags, "store");
+  const oss = await updateOss(ctx, flags);
+  return mergeUpdates(store, oss, true);
+}
+
 export default defineSkillCommand({
   description: {
-    "en-US": "Update installed skills to the latest registry versions",
-    "zh-CN": "将已安装的 Skill 更新到 Registry 最新版本",
+    "en-US": "Update installed skills from their original sources",
+    "zh-CN": "按原安装来源更新已安装的 Skill",
   },
   auth: "apiKey",
-  requiresApiKey: needsCloud,
+  requiresApiKey: (flags) => combinesSources(flags) || needsCloud(flags),
+  updateCheck: "update",
   defaultOutput: "text",
   usageArgs:
-    "[--name <name,...> | --code <code,...> | --all | --source oss|store] [--agent <agent|all>] [--scope user|project] [--diff]",
+    "[--name <name,...> | --code <code,...> | --all] [--source oss|store] [--agent <agent|all>] [--scope user|project] [--diff]",
   flags: {
     ...WORKSPACE_FLAG,
     source: sourceFlag,
@@ -129,8 +223,8 @@ export default defineSkillCommand({
     all: {
       type: "switch",
       description: {
-        "en-US": "Update all installed public OSS skills in the selected scope",
-        "zh-CN": "更新所选范围内全部已安装的公开 OSS Skill",
+        "en-US": "Update all installed skills in the selected scope (default)",
+        "zh-CN": "更新所选范围内全部已安装的 Skill（默认行为）",
       },
     },
     ...selectorFlags,
@@ -144,9 +238,9 @@ export default defineSkillCommand({
     },
     {
       "en-US":
-        "--name all is an alias for --all. With no selector, update skills installed from store in Beijing or from oss on international sites.",
+        "By default and with --all, update installed store and OSS skills in Beijing, or only OSS skills on international sites. Use --name all or --source oss for OSS only, and --source store for store only.",
       "zh-CN":
-        "--name all 是 --all 的兼容写法。省略选择参数时，北京站更新从 store 安装的 Skill，国际站更新从 oss 安装的 Skill。",
+        "默认或指定 --all 时，北京站合并更新 store 和 OSS 的已安装 Skill，国际站仅更新 OSS。--name all 或 --source oss 仅更新 OSS，--source store 仅更新 store。",
     },
     {
       "en-US":
@@ -161,23 +255,14 @@ export default defineSkillCommand({
   exampleArgs: [
     "",
     "--all",
+    "--name all",
     "--name spark-video",
     "--code skill_example --agent cursor --scope project --diff --dry-run",
   ],
 
   async run(ctx) {
-    const report = await withSkillMutation(ctx, async () =>
-      useTargetRecords(ctx.flags)
-        ? runSkillLifecycle("update", ctx, ctx.flags)
-        : runRegistryLifecycle("update", ctx, ctx.flags),
-    );
-    const text =
-      ctx.settings.output === "text"
-        ? "text" in report
-          ? formatRegistryUpdates(report, ctx.localize)
-          : formatTargetUpdates(report.data, ctx.localize)
-        : undefined;
-    ctx.output.result(report.data, { text });
+    const report = await withSkillMutation(ctx, () => updateInstalled(ctx, ctx.flags));
+    ctx.output.result(report.data, { text: report.text });
     if (report.firstError) throw report.firstError;
   },
 });

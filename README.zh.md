@@ -304,15 +304,19 @@ bl auth login --console --token-stdin --console-site international --console-reg
 
 用 `bl skill add --code <skill_code> --agent cursor --scope project` 安装搜索到的 Skill。加 `--skill-version 1.0` 可固定版本。`bl skill list --scope project` 显示安装位置和状态。`bl skill update --code <skill_code> --scope project --diff --dry-run` 预览更新，去掉 `--dry-run` 后应用。`bl skill remove --code <skill_code> --agent cursor --scope project` 只移除该 Agent 的本地安装，可离线执行。
 
-国内站的 `bl skill list` 默认合并 Skill OpenAPI 和公开 OSS Registry 的查询结果。用 `--source store` 或 `--code <skill_code>` 只查云端。用 `--source oss` 或 `--name <name>` 只查 OSS，无需 API Key。`bl skill search` 和 `bl skill update` 仍默认使用云端目录。
+国内站的 `bl skill list` 默认合并 Skill OpenAPI（`store`）和公开 OSS Registry（`oss`）的查询结果。`bl skill search` 默认搜索云端目录。
 
-**国际站** 暂不支持 Skill OpenAPI。`bl skill list`、`bl skill search` 和 `bl skill update` 默认只使用公开 OSS Registry，无需 API Key。指定 `--source store`、`--type private` 或用 `--code` 访问云端时，CLI 会报错并提示如何使用 OSS。仍可用 `bl skill remove --code <skill_code>` 离线卸载。
+`bl skill update` 和 `bl skill update --all` 都会更新所选范围内已安装的 Skill，先更新云端 Skill，再更新 OSS Skill。更新云端 Skill 需要北京工作空间的 API Key。所选范围内只安装了 OSS Skill 时，无需 API Key。
+
+要限定 `list` 或 `update` 的来源，可用 `--source store` 或 `--code <skill_code>` 选择云端，用 `--source oss` 或 `--name <name>` 选择 OSS。`bl skill update --name all` 只更新已安装的 OSS Skill。
+
+**国际站** 暂不支持 Skill OpenAPI。`bl skill list`、`bl skill search`、`bl skill update` 和 `bl skill update --all` 默认只使用公开 OSS Registry，无需 API Key。指定 `--source store`、`--type private` 或用 `--code` 访问云端时，CLI 会报错并提示如何使用 OSS。仍可用 `bl skill remove --code <skill_code>` 离线卸载。
 
 `bl skill list` 按来源分行列出同名 Skill，分别显示各 Agent 的安装状态。默认输出 JSON，目录记录的 `source` 为 `store` 或 `oss`。合并列表中，没有安装记录的本地目录标记为 `local`，每个路径只列一次。`registry` 保留云端地址，新增的 `registries.store` 和 `registries.oss` 分别给出两个目录的地址。`updatedAt` 如有返回，表示 OSS 索引的更新时间。用 `bl skill list --status installed,outdated --output text` 可在表格的 `SOURCE` 列查看来源。
 
 各站点均可用 `bl skill list --source oss` 浏览公开目录，或用 `bl skill search --source oss --keyword video` 搜索。执行 `get`、`add`、`update` 或 `remove` 时，用 `--name` 传入 OSS 中的 Skill 名称。例如，`bl skill add --name spark-video` 安装一个公开 Skill，`bl skill add --all` 安装公开 OSS Registry 中的全部 Skill。
 
-运行 Skill 命令时，CLI 会检查所选来源中未固定版本的已安装项，并在 stderr 提示可用更新。检查会复用本次目录查询，版本信息缓存 24 小时，卸载时只读有效缓存。`bl skill update --all` 及其别名 `bl skill update --name all` 始终更新已安装的 OSS Skill。`bl skill update` 默认以文本表格列出各 Agent 的状态、原因和安装路径。遇到链接冲突时，查看 `REASON` 和 `INSTALLED_PATH` 即可定位路径。脚本可用 `--output json` 获取结构化报告。
+运行 Skill 命令时，CLI 会检查所选来源中未固定版本的已安装项，并在 stderr 提示可用更新。检查会复用本次目录查询，版本信息缓存 24 小时，卸载时只读有效缓存。`bl skill update` 默认以文本表格列出各 Agent 的状态、原因和安装路径。遇到链接冲突时，查看 `REASON` 和 `INSTALLED_PATH` 即可定位路径。脚本可用 `--output json` 获取结构化报告。
 
 国内站安装 Skill 时默认开通包内声明且尚未启用的 MCP 依赖，可能产生费用。使用 `--dry-run` 可预览开通计划。国际站执行 `bl skill add --name <name>` 或 `bl skill add --all` 时，CLI 会安装 OSS Skill，跳过 MCP 自动配置并发出警告。加 `--with-mcp false` 可跳过配置且不显示此警告。
 
@@ -382,7 +386,7 @@ bl config set --key language --value zh-CN
 bl update
 ```
 
-升级 CLI 至最新版本，并同步更新已安装的 Agent Skills。每个版本的变更详情记录在 [CHANGELOG.zh.md](https://github.com/modelstudioai/cli/blob/main/CHANGELOG.zh.md)。
+`bl update` 将 CLI 升级至最新版本，升级时只同步已安装的 OSS Skill。国内站如需同时更新云端 Skill，可运行 `bl skill update`。每个版本的变更详情记录在 [CHANGELOG.zh.md](https://github.com/modelstudioai/cli/blob/main/CHANGELOG.zh.md)。
 
 ## 参与贡献
 

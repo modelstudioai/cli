@@ -209,7 +209,7 @@ test("ambiguous lifecycle selectors fail before authentication, requests or writ
     ["list", "--name", "reader", "--source", "store"],
     ["list", "--code", id, "--source", "oss"],
     ["add", "--source", "store", "--all"],
-    ["update", "--source", "store", "--all"],
+    ["update", "--code", id, "--all"],
     ["add", "--source", "oss", "--code", id],
     ["update", "--source", "store", "--name", "reader"],
     ["remove", "--source", "oss", "--code", id],
@@ -255,6 +255,177 @@ test("update --all defaults to a table and respects flag, environment and Profil
   expect(existsSync(join(installed, "mcp-config.json"))).toBe(false);
 });
 
+test("default and --all update both sources for same-name installs in one report", async () => {
+  const { home, state, run, invoke, requests, publishOssRevision } = fixture("ws-mixed");
+  const noKey = { DASHSCOPE_API_KEY: "" };
+  const empty = await run(["update"], noKey);
+  expect(empty.exitCode, empty.stderr).toBe(0);
+  expect(JSON.parse(empty.stdout).results).toEqual([]);
+  expect(requests).toEqual([]);
+
+  const store = join(home, ".cursor", "skills", "reader");
+  const oss = join(home, ".qoder", "skills", "reader");
+  const lock = join(home, "config", "skills", "skill-lock.json");
+  for (const selector of [
+    ["--code", id, "--agent", "cursor"],
+    ["--name", "reader", "--agent", "qoder"],
+  ]) {
+    const added = await run(["add", ...selector, "--with-mcp", "false"]);
+    expect(added.exitCode, added.stderr).toBe(0);
+  }
+  state.latest = "2.0";
+  state.ossRemoteId = id;
+  publishOssRevision(oss);
+  const original = readFileSync(lock);
+  requests.length = 0;
+  const missingKey = await run(["update", "--all"], noKey);
+  expect(missingKey.exitCode, missingKey.stderr).toBe(3);
+  expect(requests).toEqual([]);
+  expect(readFileSync(lock)).toEqual(original);
+  const filtered = await run(["update", "--agent", "qoder", "--dry-run"], noKey);
+  expect(filtered.exitCode, filtered.stderr).toBe(0);
+  expect(JSON.parse(filtered.stdout).results).toMatchObject([{ source: "oss", agent: "qoder" }]);
+  expect(requests.splice(0)).toEqual(["/index.json"]);
+  const detail = `${collection}/${id}`;
+  const version = `${detail}/versions/2.0`;
+  const preview = await run(["update", "--all", "--dry-run", "--diff"]);
+  expect(preview.exitCode, preview.stderr).toBe(0);
+  expect(JSON.parse(preview.stdout)).toMatchObject({
+    dry_run: true,
+    summary: { succeeded: 2, failed: 0, noop: 0 },
+    results: [
+      { code: id, source: "store", installed_path: store, diff: { download_required: true } },
+      { code: "reader", source: "oss", installed_path: oss, diff: { download_required: true } },
+    ],
+  });
+  expect(requests.splice(0)).toEqual([detail, version, "/index.json"]);
+  expect(readFileSync(lock)).toEqual(original);
+  const updated = await run(["update"]);
+  expect(updated.exitCode, updated.stderr).toBe(0);
+  expect(JSON.parse(updated.stdout)).toMatchObject({
+    summary: { succeeded: 2, failed: 0, noop: 0 },
+    skills: [
+      { name: id, source: "store", agent: "cursor", reason: "UPDATED" },
+      { name: "reader", source: "oss", agent: "qoder", reason: "UPDATED" },
+    ],
+  });
+  expect(requests.splice(0)).toEqual([
+    detail,
+    version,
+    version + "/content",
+    "/2.0",
+    "/index.json",
+    "/reader/skill.tar.br",
+  ]);
+  expect(readFileSync(join(store, "SKILL.md"), "utf8")).toContain("2.0");
+  expect(core.computeDirContentHash(oss)).toBe(state.ossHash);
+  const current = await invoke(["update", "--all"]);
+  expect(current.exitCode, current.stderr).toBe(0);
+  expect(current.stdout).toMatch(
+    /\[store\][\s\S]*cursor\s+user\s+up-to-date[\s\S]*\[oss\][\s\S]*qoder\s+user\s+up-to-date/,
+  );
+  expect(current.stdout).toContain(store);
+  expect(current.stdout).toContain(oss);
+  expect(requests).toEqual([detail, version, "/index.json"]);
+});
+
+test("merged updates preserve legacy OSS links and report failures from either source", async () => {
+  const { home, state, run, requests, publishOssRevision } = fixture("ws-mixed");
+  const canonical = join(home, "config", "skills", "reader");
+  const storeFile = join(home, ".cursor", "skills", "reader", "SKILL.md");
+  const legacyPath = join(home, ".claude", "skills", "reader");
+  mkdirSync(join(home, ".claude"));
+  const legacy = await run(["add", "--name", "reader", "--with-mcp", "false"]);
+  expect(legacy.exitCode, legacy.stderr).toBe(0);
+  const cloud = await run(["add", "--code", id, "--agent", "cursor", "--with-mcp", "false"]);
+  expect(cloud.exitCode, cloud.stderr).toBe(0);
+  state.latest = "2.0";
+  state.malformed = true;
+  publishOssRevision(canonical);
+  requests.length = 0;
+  const scoped = await run(["update", "--agent", "cursor", "--dry-run"]);
+  expect(scoped.exitCode, scoped.stderr).toBe(0);
+  expect(JSON.parse(scoped.stdout).results).toMatchObject([{ source: "store", code: id }]);
+  expect(requests.splice(0)).toEqual([`${collection}/${id}`, `${collection}/${id}/versions/2.0`]);
+  const failedStore = await run(["update", "--all"]);
+  expect(failedStore.exitCode, failedStore.stderr).toBe(1);
+  expect(JSON.parse(failedStore.stdout)).toMatchObject({
+    summary: { succeeded: 1, noop: 0, failed: 1 },
+    results: [
+      { source: "store", status: "failed", code: id },
+      { source: "oss", reason: "UPDATED", agent_results: [{ installed_path: legacyPath }] },
+    ],
+  });
+  expect(core.computeDirContentHash(canonical)).toBe(state.ossHash);
+  expect(realpathSync(legacyPath)).toBe(canonical);
+  expect(readFileSync(storeFile, "utf8")).toContain("1.0");
+
+  state.malformed = false;
+  vi.spyOn(core, "fetchSkillsIndex").mockRejectedValueOnce(new Error("index unavailable"));
+  const failedOss = await run(["update"]);
+  expect(failedOss.exitCode, failedOss.stderr).toBe(1);
+  expect(JSON.parse(failedOss.stdout)).toMatchObject({
+    summary: { succeeded: 1, noop: 0, failed: 1 },
+    results: [
+      { source: "store", reason: "UPDATED", code: id },
+      { source: "oss", status: "failed", reason: "index unavailable" },
+    ],
+  });
+  expect(readFileSync(storeFile, "utf8")).toContain("2.0");
+  expect(realpathSync(legacyPath)).toBe(canonical);
+});
+
+test("bulk update shares one OSS index and preserves both symlinks and independent copies", async () => {
+  const { home, state, run, requests, publishOssRevision } = fixture("ws-mixed");
+  const canonical = join(home, "config", "skills", "reader");
+  const linked = join(home, ".claude", "skills", "reader");
+  const copy = join(home, ".qoder", "skills", "reader");
+  mkdirSync(join(home, ".claude"));
+  for (const selector of [
+    ["--name", "reader"],
+    ["--name", "reader", "--agent", "qoder"],
+    ["--code", id, "--agent", "cursor"],
+  ]) {
+    const added = await run(["add", ...selector, "--with-mcp", "false"]);
+    expect(added.exitCode, added.stderr).toBe(0);
+  }
+  const originalHash = core.computeDirContentHash(canonical);
+  publishOssRevision(canonical);
+  requests.length = 0;
+  const updated = await run(["update"]);
+  expect(updated.exitCode, updated.stderr).toBe(0);
+  expect(JSON.parse(updated.stdout)).toMatchObject({
+    summary: { succeeded: 2, noop: 1, failed: 0 },
+    results: [
+      { source: "store", agent: "cursor", reason: "UP_TO_DATE" },
+      { source: "oss", installed_path: copy, reason: "UPDATED" },
+      { source: "oss", installed_path: canonical, agent_results: [{ installed_path: linked }] },
+    ],
+  });
+  expect(requests.filter((path) => path === "/index.json")).toHaveLength(1);
+  expect(realpathSync(linked)).toBe(canonical);
+  expect(lstatSync(copy).isSymbolicLink()).toBe(false);
+  for (const path of [canonical, copy])
+    expect(core.computeDirContentHash(path)).toBe(state.ossHash);
+
+  // A subsequent --diff must compare against the shared directory, not an empty link.
+  state.manifest = undefined;
+  state.ossHash = originalHash;
+  const diff = await run(["update", "--all", "--diff"]);
+  expect(diff.exitCode, diff.stderr).toBe(0);
+  expect(JSON.parse(diff.stdout).results).toContainEqual(
+    expect.objectContaining({
+      source: "oss",
+      installed_path: linked,
+      diff: { added: [], removed: ["mcp-config.json"], modified: [] },
+    }),
+  );
+  expect(realpathSync(linked)).toBe(canonical);
+  const current = await run(["update", "--name", "all"]);
+  expect(current.exitCode, current.stderr).toBe(0);
+  expect(JSON.parse(current.stdout).summary).toEqual({ succeeded: 0, noop: 2, failed: 0 });
+});
+
 test("international update refreshes only OSS installs and leaves same-name cloud skills removable offline", async () => {
   const { home, state, run, invoke, requests, publishOssRevision } = fixture();
   const publicSite = { DASHSCOPE_BASE_URL: core.REGIONS.intl, DASHSCOPE_API_KEY: "" };
@@ -292,7 +463,7 @@ test("international update refreshes only OSS installs and leaves same-name clou
   expect(requests.splice(0)).toEqual(["/index.json"]);
   expect(core.computeDirContentHash(installed)).toBe(previousHash);
 
-  const updated = await run(["update"], workspace);
+  const updated = await run(["update", "--all"], workspace);
   expect(updated.exitCode, updated.stderr).toBe(0);
   expect(JSON.parse(updated.stdout).summary).toEqual({ succeeded: 1, failed: 0, noop: 0 });
   expect(requests.splice(0)).toEqual(["/index.json", "/reader/skill.tar.br"]);
@@ -356,7 +527,7 @@ test("update --all applies a new OSS revision only to installed project skills",
   const list = await run(["list", "--name", "reader", ...cursor], noCloud);
   expect(list.exitCode, list.stderr).toBe(0);
   expect(JSON.parse(list.stderr).warning.details.update_command).toBe(
-    "bl skill update --all --scope project",
+    "bl skill update --source oss --scope project",
   );
   requests.length = 0;
   const update = await run(["update", "--all", "--scope", "project"], noCloud);
@@ -452,7 +623,7 @@ test("default list combines catalogs without merging installations with the same
   expect(requests.splice(0).sort()).toEqual([collection, "/index.json"]);
   expect(JSON.parse(result.stderr).warning.details).toMatchObject({
     source: "store",
-    update_command: "bl skill update",
+    update_command: "bl skill update --source store",
   });
 
   state.ossHash = "next-index-hash";
@@ -469,7 +640,7 @@ test("default list combines catalogs without merging installations with the same
     ["reader", "store", "outdated", "cursor", "user", "2.0", "<CLOUD>"],
     ["reader", "oss", "outdated", "qoder", "user", "-", "<OSS>"],
   ]);
-  expect(table.stderr).toContain("bl skill update --all");
+  expect(table.stderr).toContain("bl skill update --source oss");
   expect(requests.splice(0).sort()).toEqual([collection, "/index.json"]);
   const filtered = await run(["list", "--agent", "qoder", "--status", "outdated"]);
   expect(filtered.exitCode, filtered.stderr).toBe(0);
@@ -554,12 +725,12 @@ test("name and code select separate sources for same-name installs, including le
   ]);
   expect(byAlias.exitCode, byAlias.stderr).toBe(1);
   expect(requests).toContain(`${collection}/reader`);
-  const update = await run(["update"]);
+  const update = await run(["update", "--source", "store", "--all"]);
   expect(update.exitCode, update.stderr).toBe(0);
   expect(JSON.parse(update.stdout).results).toMatchObject([{ code: id, reason: "UP_TO_DATE" }]);
   expect(requests).not.toContain("/index.json");
   requests.length = 0;
-  const ossUpdate = await run(["update", "--all", "--dry-run"], noKey);
+  const ossUpdate = await run(["update", "--all", "--source", "oss", "--dry-run"], noKey);
   expect(ossUpdate.exitCode, ossUpdate.stderr).toBe(0);
   expect(JSON.parse(ossUpdate.stdout).results).toMatchObject([{ code: "reader" }]);
   expect(requests.splice(0)).toEqual(["/index.json"]);
@@ -641,7 +812,7 @@ test("cloud installs share packages, respect pins, preview and apply updates, th
       details: {
         scope: "project",
         source: "store",
-        update_command: "bl skill update --scope project",
+        update_command: "bl skill update --source store --scope project",
         skills: [{ skill_code: id, agent: "cursor", current: "1.0", latest: "1.1" }],
       },
     },
@@ -1160,7 +1331,7 @@ test("OSS update checks use one catalog read, notify without modifying installs 
   expect(JSON.parse(list.stderr)).toMatchObject({
     warning: {
       code: "SKILL_UPDATE_AVAILABLE",
-      details: { update_command: "bl skill update --all" },
+      details: { update_command: "bl skill update --source oss" },
     },
   });
   expect(readFileSync(lock)).toEqual(before);

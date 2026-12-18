@@ -15,6 +15,7 @@ import {
 } from "bailian-cli-core";
 import { cloudCatalog } from "./packages.ts";
 import {
+  combinesSources,
   entrySelector,
   needsCloud,
   selectedEntries,
@@ -160,8 +161,7 @@ export default defineSkillCommand({
   async run(ctx) {
     const flags = ctx.flags;
     // The international fallback has already set source to oss before authentication.
-    const combined =
-      flags.source === undefined && flags.name === undefined && flags.code === undefined;
+    const combined = combinesSources(flags);
     const sources: SkillSource[] = combined ? ["store", "oss"] : [skillSource(flags)];
     const selected = selectedNames(flags);
     const scope = flags.scope ?? "user";

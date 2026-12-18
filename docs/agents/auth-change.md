@@ -31,10 +31,11 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 
 同一命令同时支持公开来源和鉴权来源时，先确定来源，再通过 `requiresApiKey` 声明是否需要 API Key。Skill 命令遵循以下规则。
 
-- 国内站的 `skill list` 默认合并云端和 OSS 目录，`skill search` 和 `skill update` 默认只使用云端目录。Skill OpenAPI 使用百炼 API Key 和北京工作空间专属地址，工作空间 ID 按 `--workspace-id` > `BAILIAN_WORKSPACE_ID` > Profile 的 `workspace_id` 解析。未指定 ID 时可复用已配置的工作空间专属地址。只配置了公共 DashScope 地址时提示补充工作空间 ID。保留自定义代理地址。
-- `skill list` 指定 `--name` 或 `--source oss` 时只查询 OSS，无需 API Key。指定 `--code` 或 `--source store` 时只查询 Skill OpenAPI。合并目录时保留不同来源的同名记录，按 Agent 和来源分别判断安装状态。
-- 国际站暂不支持 Skill OpenAPI。`skill list`、`skill search`、`skill update` 默认匿名访问 OSS。显式指定 `--source store`、`--type private` 或用 `--code` 请求云端时，返回 `USAGE` 并提示改用 OSS。禁止将云端编码直接当作 OSS 名称，也不要在收到服务端错误后跨来源重试。
-- `skill search` 可用 `--source oss` 访问公开目录。`skill get/add/update/remove` 的 `--name` 选择 OSS，`--code` 选择云端。移除仅筛选对应来源的本地记录，国际站也支持离线执行 `skill remove --code`。`skill add --all` 从 OSS 安装，`skill update --all` 匿名更新已安装的 OSS Skill。
+- 国内站的 `skill list` 默认合并云端和 OSS 目录，`skill search` 默认只使用云端目录。Skill OpenAPI 使用百炼 API Key 和北京工作空间专属地址，工作空间 ID 按 `--workspace-id` > `BAILIAN_WORKSPACE_ID` > Profile 的 `workspace_id` 解析。未指定 ID 时可复用已配置的工作空间专属地址。只配置了公共 DashScope 地址时提示补充工作空间 ID。保留自定义代理地址。
+- 国内站的 `skill update` 和 `skill update --all` 先更新所选范围内已安装的云端 Skill，再更新 OSS Skill。所选范围内只有 OSS 安装记录时，无需 API Key。
+- `skill list` 和 `skill update` 指定 `--name` 或 `--source oss` 时只访问 OSS，无需 API Key，包括 `skill update --name all`。指定 `--code` 或 `--source store` 时只访问 Skill OpenAPI。合并目录时保留不同来源的同名记录，按 Agent 和来源分别判断安装状态。
+- 国际站暂不支持 Skill OpenAPI。`skill list`、`skill search`、`skill update` 和 `skill update --all` 默认匿名访问 OSS。显式指定 `--source store`、`--type private` 或用 `--code` 请求云端时，返回 `USAGE` 并提示改用 OSS。禁止将云端编码直接当作 OSS 名称，也不要在收到服务端错误后跨来源重试。
+- `skill search` 可用 `--source oss` 访问公开目录。`skill get/add/remove` 的 `--name` 选择 OSS，`--code` 选择云端。移除仅筛选对应来源的本地记录，国际站也支持离线执行 `skill remove --code`。`skill add --all` 从 OSS 安装。
 - 国内站安装 OSS Skill 并检查包声明的 MCP 时，`requiresApiKey` 返回 `"optional"`，由 runtime 注入已配置的 API Key。无 MCP 依赖的包可匿名安装。国际站 `skill add --name` 和 `skill add --all` 跳过 MCP 自动配置并发出警告，继续安装 OSS Skill。显式指定 `--with-mcp false` 时不发出此警告。
 
 ### MCP 端点与鉴权

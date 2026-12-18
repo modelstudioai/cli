@@ -15,7 +15,7 @@ Index: [index.md](index.md)
 | `bl skill list`   | API Key when required by source | List registry skills and local installations by agent, scope and status             |
 | `bl skill remove` | No Auth                         | Remove locally installed skills (registry is untouched)                             |
 | `bl skill search` | API Key when required by source | Search the workspace or public OSS registry and show local skill installations      |
-| `bl skill update` | API Key when required by source | Update installed skills to the latest registry versions                             |
+| `bl skill update` | API Key when required by source | Update installed skills from their original sources                                 |
 
 ## Command details
 
@@ -253,12 +253,12 @@ bl skill search --page 2 --page-size 10 --limit 25
 
 ### `bl skill update`
 
-| Field              | Value                                                                                                                                              |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `skill update`                                                                                                                                     |
-| **Description**    | Update installed skills to the latest registry versions                                                                                            |
-| **Authentication** | API Key when required by source                                                                                                                    |
-| **Usage**          | `bl skill update [--name <name,...> \| --code <code,...> \| --all \| --source oss\|store] [--agent <agent\|all>] [--scope user\|project] [--diff]` |
+| Field              | Value                                                                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `skill update`                                                                                                                                    |
+| **Description**    | Update installed skills from their original sources                                                                                               |
+| **Authentication** | API Key when required by source                                                                                                                   |
+| **Usage**          | `bl skill update [--name <name,...> \| --code <code,...> \| --all] [--source oss\|store] [--agent <agent\|all>] [--scope user\|project] [--diff]` |
 
 #### Flags
 
@@ -269,7 +269,7 @@ bl skill search --page 2 --page-size 10 --limit 25
 | `--agent <agent\|all>`    | string | no       | Target agent ID, or all detected agents                                                                                                  |
 | `--scope <user\|project>` | string | no       | Installation scope (default user)                                                                                                        |
 | `--diff`                  | switch | no       | Show changed files, or the required download in a preview                                                                                |
-| `--all`                   | switch | no       | Update all installed public OSS skills in the selected scope                                                                             |
+| `--all`                   | switch | no       | Update all installed skills in the selected scope (default)                                                                              |
 | `--name <name,...>`       | string | no       | Public OSS registry skill names, separated by commas                                                                                     |
 | `--code <code,...>`       | string | no       | Skill codes returned by skill search --source store, separated by commas                                                                 |
 | `--api-key <key>`         | string | no       | API key                                                                                                                                  |
@@ -278,7 +278,7 @@ bl skill search --page 2 --page-size 10 --limit 25
 #### Notes
 
 - Text output shows each reported agent's status, reason and installation path. Use --output json for the full structured report.
-- --name all is an alias for --all. With no selector, update skills installed from store in Beijing or from oss on international sites.
+- By default and with --all, update installed store and OSS skills in Beijing, or only OSS skills on international sites. Use --name all or --source oss for OSS only, and --source store for store only.
 - Other Skill commands check for updates to unpinned installations from the selected source. Available updates appear on stderr. Removal uses the cached check offline.
 
 #### Examples
@@ -289,6 +289,10 @@ bl skill update
 
 ```bash
 bl skill update --all
+```
+
+```bash
+bl skill update --name all
 ```
 
 ```bash

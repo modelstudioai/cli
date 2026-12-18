@@ -146,7 +146,7 @@ export async function runSkillLifecycle(
   }
   let index: Promise<SkillsIndex> | undefined;
   const ossIndex = () =>
-    (index ??= (staged?.ossIndex() ?? fetchSkillsIndex()).then((value) =>
+    (index ??= (flags.ossBatch?.index() ?? staged?.ossIndex() ?? fetchSkillsIndex()).then((value) =>
       observeRegistry(ctx, value),
     ));
   const revisions = staged?.revisions ?? new Map<string, Promise<Revision>>();
@@ -226,12 +226,21 @@ export async function runSkillLifecycle(
       return packages.get(revisionKey)!;
     }
     // A legacy canonical directory backs all its symlinks. Validate them before changing it.
+    const sharedLinks = new Set<Destination>();
     if (known && !known.installedPath && targets.some((dest) => !dest.link)) {
       for (const dest of targets) {
         const name = dest.entry!.canonicalName ?? dest.key!;
         const path = join(dest.target.root, name);
         try {
           verifyDestination(path, name, dest);
+          // --diff uses the per-target lifecycle. Compare and replace the backing
+          // directory once, keeping its verified symlinks attached to it.
+          if (
+            action === "update" &&
+            dest.link &&
+            lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()
+          )
+            sharedLinks.add(dest);
         } catch (error) {
           if (action !== "update") throw error;
           failure(id, error, dest.target, path);
@@ -240,6 +249,7 @@ export async function runSkillLifecycle(
       }
     }
     for (const dest of targets) {
+      if (sharedLinks.has(dest)) continue;
       let installedPath: string | undefined;
       try {
         let name = dest.entry?.canonicalName ?? (dest.entry ? dest.key! : id);
@@ -334,7 +344,9 @@ export async function runSkillLifecycle(
               agent: dest.target.agent ?? undefined,
               scope: dest.target.scope,
               projectRoot: dest.target.scope === "project" ? process.cwd() : undefined,
-              installedPath: path,
+              ...(action === "update" && !dest.link && owned && !owned.installedPath
+                ? { links: lock.skills[targetKey]?.links }
+                : { installedPath: path }),
             };
           }
           const commit = () => {
@@ -363,13 +375,23 @@ export async function runSkillLifecycle(
           }
           releaseCache(owned?.cacheKey, lock);
         }
-        results.push({
+        const result: Result = {
           code: id,
           status: current ? "noop" : "succeeded",
           reason,
           ...details,
           ...(diff && { diff }),
-        });
+        };
+        if (!dest.link) {
+          for (const { target } of sharedLinks)
+            results.push({
+              ...result,
+              agent: target.agent,
+              target_root: target.root,
+              installed_path: join(target.root, name),
+            });
+        }
+        results.push(result);
       } catch (error) {
         failure(id, error, dest.target, installedPath);
         if (dest.link) break;
@@ -407,12 +429,10 @@ export async function runSkillLifecycle(
       for (const [key, entry] of entries) {
         const id = entrySelector(key, entry);
         try {
-          await processSkill(
-            id,
-            installedSource(entry),
-            destinations(key, entry, flags),
-            entry.pinnedVersion,
-          );
+          const targets = destinations(key, entry, flags);
+          // Legacy OSS records store their agents in links, not on the entry.
+          if (action === "update" && requested === "all" && !targets.length) continue;
+          await processSkill(id, installedSource(entry), targets, entry.pinnedVersion);
         } catch (error) {
           failure(id, error);
         }

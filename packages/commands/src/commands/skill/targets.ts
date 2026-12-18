@@ -11,6 +11,7 @@ import {
   readSkillLock,
   type SkillLockEntry,
   type SkillLockFile,
+  type SkillsIndex,
   type FlagsDef,
   type LocalizedText,
 } from "bailian-cli-core";
@@ -76,14 +77,20 @@ export interface Selection {
   skillVersion?: string;
   withMcp?: boolean;
   diff?: boolean;
+  // A bulk update can include both canonical OSS installs and per-agent copies.
+  ossBatch?: { keys: ReadonlySet<string>; index: () => Promise<SkillsIndex> };
 }
 export function installedSource(entry: SkillLockEntry): SkillSource {
   return entry.sourceType === "openapi" ? "store" : "oss";
 }
+// List and update span both catalogs unless a selector names one of them.
+export function combinesSources(flags: Selection) {
+  return flags.source === undefined && flags.name === undefined && flags.code === undefined;
+}
 export function skillSource(flags: Selection): SkillSource {
-  if (flags.all || flags.name !== undefined) return "oss";
+  if (flags.name !== undefined) return "oss";
   if (flags.code !== undefined) return "store";
-  return flags.source ?? "store";
+  return flags.source ?? (flags.all ? "oss" : "store");
 }
 export function needsCloud(flags: Selection) {
   return skillSource(flags) === "store";
@@ -119,12 +126,17 @@ export function validateSelection(
       "zh-CN": "请在 --name 与 --code 中选择一个。",
     };
   }
+  if (action === "add" && flags.all && flags.source === "store")
+    return {
+      "en-US": "--all installs public OSS skills. Use --source oss or omit --source.",
+      "zh-CN": "--all 安装公开 OSS Skill。请使用 --source oss 或省略 --source。",
+    };
   if (flags.source && flags.source !== skillSource(flags))
     return {
       "en-US":
-        "--name and --all use OSS (--source oss). --code uses the Skill OpenAPI (--source store). Use the matching source or omit --source.",
+        "--name uses OSS (--source oss). --code uses the Skill OpenAPI (--source store). Use the matching source or omit --source.",
       "zh-CN":
-        "--name 和 --all 对应 --source oss，--code 对应 --source store。请选择对应来源或省略 --source。",
+        "--name 对应 --source oss，--code 对应 --source store。请选择对应来源或省略 --source。",
     };
   const selector = flags.name ?? flags.code;
   if (selector !== undefined) {
@@ -176,6 +188,7 @@ export function entrySelector(key: string, entry: SkillLockEntry) {
 export function selectedEntries(flags: Selection, lock = readSkillLock()) {
   const names = selectedNames(flags);
   return Object.entries(lock.skills).filter(([key, entry]) => {
+    if (flags.ossBatch && !flags.ossBatch.keys.has(key)) return false;
     if ((entry.scope ?? "user") !== (flags.scope ?? "user")) return false;
     if (entry.scope === "project" && entry.projectRoot !== process.cwd()) return false;
     if (installedSource(entry) !== skillSource(flags)) return false;

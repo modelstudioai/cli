@@ -23,7 +23,9 @@ import { readJson, writeJsonAtomic } from "../config/agent/writers/utils.ts";
 import { workspaceApiSite } from "../shared/workspace.ts";
 import type { CatalogSkill } from "./catalog.ts";
 import {
+  combinesSources,
   installedSource,
+  selectedEntries,
   skillSource,
   validName,
   type Selection,
@@ -142,7 +144,7 @@ async function checkInstalled(ctx: Context, source: SkillSource, offline: boolea
     const names = [...new Set(outdated.map((entry) => entry.id))].join(", ");
     const command = formatCommand(
       ctx.identity,
-      `skill update${source === "oss" ? " --all" : ""}${scope === "project" ? " --scope project" : ""}`,
+      `skill update --source ${source}${scope === "project" ? " --scope project" : ""}`,
     );
     ctx.output.warning({
       code: "SKILL_UPDATE_AVAILABLE",
@@ -170,7 +172,7 @@ export function defineSkillCommand<F extends FlagsDef, Prepared = undefined>({
   localDryRun,
   ...command
 }: Command<F, Prepared> & {
-  updateCheck?: "oss" | "offline";
+  updateCheck?: "oss" | "offline" | "update";
   localDryRun?: boolean;
 }): Command<F, Prepared> {
   return defineCommand({
@@ -178,8 +180,17 @@ export function defineSkillCommand<F extends FlagsDef, Prepared = undefined>({
     resolveApiTarget(target) {
       const { flags, settings, localize, output, baseUrl, workspaceId } = target;
       const selection: Selection = flags as Selection;
-      const source = skillSource(selection);
+      const combined = updateCheck === "update" && combinesSources(selection);
+      const source = combined ? "store" : skillSource(selection);
       const host = workspaceApiSite(target);
+      // Only matching store installations require a workspace and key. Keep the
+      // international fallback below so it can still explain the OSS-only run.
+      if (
+        combined &&
+        host !== "international" &&
+        !selectedEntries({ ...selection, source: "store" }).length
+      )
+        return { flags: { ...flags, source: "oss" } };
       // A configured proxy owns its routes. Never retry API errors on another origin.
       if (host === "unknown") return;
       if (host === "international") {
@@ -245,8 +256,14 @@ export function defineSkillCommand<F extends FlagsDef, Prepared = undefined>({
       try {
         await command.run(ctx);
         if (ctx.settings.dryRun) return;
-        const source = updateCheck === "oss" ? "oss" : skillSource(ctx.flags as Selection);
         try {
+          if (updateCheck === "update") {
+            // Refresh the cache without querying installations outside the update scope.
+            if (cloudReads.has(ctx.client)) await checkInstalled(ctx, "store", true);
+            if (ossReads.has(ctx.client)) await checkInstalled(ctx, "oss", true);
+            return;
+          }
+          const source = updateCheck === "oss" ? "oss" : skillSource(ctx.flags as Selection);
           const offline = updateCheck === "offline";
           const workspaceId = ctx.settings.workspaceId;
           const client =

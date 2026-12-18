@@ -16,6 +16,7 @@ import {
   type AgentTarget,
   type CommandContext,
   type SkillLockEntry,
+  type SkillsIndex,
   type LinkResult,
 } from "bailian-cli-core";
 import { commitTargets } from "./managed-files.ts";
@@ -100,23 +101,34 @@ export async function runRegistryLifecycle(
 ) {
   const lock = readSkillLock();
   const reservedPaths = otherSourcePaths("oss", lock);
-  const index =
-    action === "remove"
-      ? undefined
-      : observeRegistry(ctx, await (staged?.ossIndex() ?? fetchSkillsIndex()));
+  // A canonical install must not fan out over an independent copy of the same name.
+  if (flags.ossBatch) {
+    for (const entry of Object.values(lock.skills)) {
+      if (entry.installedPath) reservedPaths.add(resolve(entry.installedPath));
+    }
+  }
+  // Updates share one lazy lookup. Empty selections stay offline and a failed
+  // index request is reported alongside any completed store updates.
+  let pending: Promise<SkillsIndex> | undefined;
+  const loadIndex = () =>
+    (pending ??= (flags.ossBatch?.index() ?? staged?.ossIndex() ?? fetchSkillsIndex()).then(
+      (index) => observeRegistry(ctx, index),
+    ));
+  const addIndex = action === "add" ? await loadIndex() : undefined;
   const agents = action === "remove" ? [] : detectInstalledAgents();
   const requested = selectedNames(flags);
   const installed = new Map(selectedEntries(flags, lock));
   const names =
     requested === "all"
       ? action === "add"
-        ? Object.keys(index!.skills)
+        ? Object.keys(addIndex!.skills)
         : [...installed.keys()]
       : requested;
   const preview = ctx.settings.dryRun;
   let firstError: Error | undefined;
   const tasks = names.map((name) => async () => {
     try {
+      const index = action === "update" ? await loadIndex() : addIndex;
       const locked = installed.get(name);
       if (action === "add" && !locked && Object.hasOwn(lock.skills, name))
         throw new BailianError(`SOURCE_CONFLICT: ${name}`);
@@ -128,7 +140,6 @@ export async function runRegistryLifecycle(
           }),
         );
       const canonical = canonicalSkillPath(name);
-      const remote = index && Object.hasOwn(index.skills, name) ? index.skills[name] : undefined;
       if (
         action !== "remove" &&
         locked?.sourceLocation &&
@@ -137,6 +148,7 @@ export async function runRegistryLifecycle(
         throw new BailianError(
           "SOURCE_MISMATCH: Select the original registry / 请切换至原 OSS Registry",
         );
+      const remote = index && Object.hasOwn(index.skills, name) ? index.skills[name] : undefined;
       if (action === "update" && !remote && requested === "all")
         return { name, status: "skipped", reason: "DELISTED" };
       if (action !== "remove" && !remote)

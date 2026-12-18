@@ -305,15 +305,19 @@ Search the cloud Skill catalog with a Bailian API key, for example `bl skill sea
 
 Install a search result with `bl skill add --code <skill_code> --agent cursor --scope project`. Add `--skill-version 1.0` to pin a version. `bl skill list --scope project` shows installation paths and states. Preview updates with `bl skill update --code <skill_code> --scope project --diff --dry-run` and omit `--dry-run` to apply. `bl skill remove --code <skill_code> --agent cursor --scope project` removes that local installation offline.
 
-In China, `bl skill list` combines results from the Skill OpenAPI and the public OSS registry by default. Use `--source store` or `--code <skill_code>` to query only the cloud. Use `--source oss` or `--name <name>` to query only OSS without an API key. `bl skill search` and `bl skill update` still default to the cloud.
+In China, `bl skill list` combines results from the Skill OpenAPI (`store`) and the public OSS registry (`oss`) by default. `bl skill search` defaults to the cloud.
 
-**International sites.** The Skill OpenAPI is currently unavailable. By default, `bl skill list`, `bl skill search` and `bl skill update` use only the public OSS registry without an API key. Requests for `--source store`, `--type private` or a cloud `--code` fail with guidance on using OSS. You can still run `bl skill remove --code <skill_code>` offline.
+`bl skill update` and `bl skill update --all` both update installed skills in the selected scope, first from the cloud and then from OSS. Cloud updates require an API key for the Beijing workspace. If only OSS skills are installed in that scope, no key is needed.
+
+To limit `list` or `update` to one source, use `--source store` or `--code <skill_code>` for the cloud, and `--source oss` or `--name <name>` for OSS. `bl skill update --name all` updates only installed OSS skills.
+
+**International sites.** The Skill OpenAPI is currently unavailable. By default, `bl skill list`, `bl skill search`, `bl skill update` and `bl skill update --all` use only the public OSS registry without an API key. Requests for `--source store`, `--type private` or a cloud `--code` fail with guidance on using OSS. You can still run `bl skill remove --code <skill_code>` offline.
 
 `bl skill list` shows separate rows for same-name skills from different sources and tracks installation status by agent. The default JSON output identifies each catalog row by `source` (`store` or `oss`). The combined list reports each untracked directory once as `local`. It keeps `registry` for the cloud URL and adds `registries.store` and `registries.oss` for both URLs. When present, `updatedAt` is the OSS index timestamp. Use `bl skill list --status installed,outdated --output text` for a table with a `SOURCE` column.
 
 On any site, browse OSS with `bl skill list --source oss` or `bl skill search --source oss --keyword video`. Pass the OSS name to `get`, `add`, `update` or `remove` with `--name`. For example, `bl skill add --name spark-video` installs one OSS skill. `bl skill add --all` installs the entire public OSS registry.
 
-Skill commands check unpinned installations from the selected sources and report available updates on stderr. The check reuses catalog reads and caches revisions for 24 hours. Removal uses the cache offline. `bl skill update --all` and its alias `bl skill update --name all` always update installed OSS skills. By default, `bl skill update` prints a text table with each agent’s status, reason and installation path. Check `REASON` and `INSTALLED_PATH` to locate link conflicts. For structured results in scripts, pass `--output json`.
+Skill commands check unpinned installations from the selected sources and report available updates on stderr. The check reuses catalog reads and caches revisions for 24 hours. Removal uses the cache offline. By default, `bl skill update` prints a text table with each agent’s status, reason and installation path. Check `REASON` and `INSTALLED_PATH` to locate link conflicts. For structured results in scripts, pass `--output json`.
 
 In China, Skill installation activates inactive MCP dependencies by default, which may incur charges. Use `--dry-run` to preview the activation plan. On international sites, `bl skill add --name <name>` and `bl skill add --all` install OSS skills but skip MCP setup with a warning. Pass `--with-mcp false` to skip setup without this warning.
 
@@ -383,7 +387,7 @@ Config file location: `~/.bailian/config.json`
 bl update
 ```
 
-Upgrades the CLI to the latest version and refreshes the installed Agent Skills. Release notes for every version live in [CHANGELOG.md](https://github.com/modelstudioai/cli/blob/main/CHANGELOG.md).
+`bl update` upgrades the CLI to the latest version and refreshes only installed OSS skills. In China, run `bl skill update` to include cloud skills. Release notes for every version live in [CHANGELOG.md](https://github.com/modelstudioai/cli/blob/main/CHANGELOG.md).
 
 ## Contributing
 

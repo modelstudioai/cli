@@ -401,7 +401,10 @@ test("filtered search checks other installed cloud revisions, reuses fresh check
     const result = await run(args, env);
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stderr)).toMatchObject({
-      warning: { code: "SKILL_UPDATE_AVAILABLE", details: { update_command: "bl skill update" } },
+      warning: {
+        code: "SKILL_UPDATE_AVAILABLE",
+        details: { update_command: "bl skill update --source store" },
+      },
     });
     expect(JSON.parse(result.stdout).skills).toEqual([]);
   }
