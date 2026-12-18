@@ -6,7 +6,7 @@ import { isSafeSkillName } from "./sanitize.ts";
 import type { SkillLockEntry, SkillStatus } from "./types.ts";
 
 type Scope = "user" | "project";
-interface SkillLocation {
+export interface SkillLocation {
   agent: string | null;
   scope: Scope;
   installed_path: string;
