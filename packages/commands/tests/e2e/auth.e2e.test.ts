@@ -19,6 +19,7 @@ import {
   runCommandInProcess,
 } from "./helpers.ts";
 import { AUTH_ROUTES, TEXT_CHAT_ROUTES } from "./topic-routes.ts";
+import { E2E_HARNESS_IDENTITY } from "./harness/identity.ts";
 
 /** Auth E2E：本地参数/持久化契约默认执行；真实鉴权请求按对应 readiness gate 执行。 */
 
@@ -574,6 +575,10 @@ describe("e2e: auth", () => {
           expect(new Headers(init?.headers).get("authorization")).toBe("Bearer new-token");
           const payload = JSON.parse(new URLSearchParams(init?.body as string).get("params")!);
           expect(payload.Data.cornerstoneParam.switchAgent).toBe(123);
+          expect(payload.Data.cornerstoneParam.cli).toEqual({
+            channel: "bailian-cli",
+            tags: { t1: "public", t2: "bl", t3: E2E_HARNESS_IDENTITY.version },
+          });
           if (outcome === "network") throw new TypeError("fetch failed");
           if (outcome === "NotLogined") {
             return new Response(
@@ -758,6 +763,11 @@ describe("e2e: auth", () => {
           expect(new Headers(init?.headers).get("authorization")).toBe(
             "Bearer pasted-console-token",
           );
+          const payload = JSON.parse(new URLSearchParams(init?.body as string).get("params")!);
+          expect(payload.Data.cornerstoneParam.cli).toEqual({
+            channel: "bailian-cli",
+            tags: { t1: "public", t2: "bl", t3: E2E_HARNESS_IDENTITY.version },
+          });
           expect(readConfigFile("imported")).toEqual(previous);
           expect(readConfigProfiles().active).toBe("default");
           validations++;
@@ -1101,10 +1111,10 @@ describe("e2e: auth", () => {
     expect(config["token-plan"]).toMatchObject({
       api_key: "sk-sp-e2e-placeholder",
       base_url: modelsOrigin,
-      default_text_model: "qwen3.8-max",
-      default_video_model: "happyhorse-1.1-t2v",
-      default_image_to_video_model: "happyhorse-1.1-i2v",
-      default_reference_to_video_model: "happyhorse-1.1-r2v",
+      default_text_model: "qwen4-max",
+      default_video_model: "happywan",
+      default_image_to_video_model: "happywan",
+      default_reference_to_video_model: "happywan",
       default_image_model: "wan2.7-image",
       default_speech_model: "qwen-audio-3.0-tts-plus",
       default_speech_recognition_model: "qwen-audio-3.0-asr-flash",
@@ -1172,10 +1182,10 @@ describe("e2e: auth", () => {
     expect(config["token-plan"]).toMatchObject({
       api_key: "sk-sp-e2e-placeholder",
       base_url: modelsOrigin,
-      default_text_model: "qwen3.8-max",
-      default_video_model: "happyhorse-1.1-t2v",
-      default_image_to_video_model: "happyhorse-1.1-i2v",
-      default_reference_to_video_model: "happyhorse-1.1-r2v",
+      default_text_model: "qwen4-max",
+      default_video_model: "happywan",
+      default_image_to_video_model: "happywan",
+      default_reference_to_video_model: "happywan",
       default_image_model: "wan2.7-image",
       default_speech_model: "qwen-audio-3.0-tts-plus",
       default_speech_recognition_model: "qwen-audio-3.0-asr-flash",
@@ -1236,7 +1246,7 @@ describe("e2e: auth", () => {
     expect(config["token-plan"]).toMatchObject({
       api_key: "sk-sp-e2e-inferred",
       base_url: modelsOrigin,
-      default_text_model: "qwen3.8-max",
+      default_text_model: "qwen4-max",
       api_key_capabilities: [
         "text.chat",
         "vision.describe",
@@ -1282,7 +1292,7 @@ describe("e2e: auth", () => {
     expect(config["custom-plan"]).toMatchObject({
       api_key: "sk-sp-e2e-explicit",
       base_url: modelsOrigin,
-      default_text_model: "qwen3.8-max",
+      default_text_model: "qwen4-max",
       api_key_capabilities: [
         "text.chat",
         "vision.describe",

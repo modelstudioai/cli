@@ -49,7 +49,7 @@ _Built for AI Agents. Every command works as a structured tool call._
 A complete **2-minute, 16:9 cinematic short film** — produced end-to-end from a single natural-language sentence, with **zero manual editing**. This showcase demonstrates how an AI Agent can compose a multi-step creative pipeline by orchestrating three primitives:
 
 - **[Qwen Code](https://github.com/QwenLM/qwen-code)** — the agentic coding model that interprets the user's intent and drives the workflow
-- **[Aliyun Model Studio CLI](https://github.com/modelstudioai/cli/)** — invokes **HappyHorse 1.1**, Aliyun Model Studio's text-/image-/reference-to-video generation model
+- **[Aliyun Model Studio CLI](https://github.com/modelstudioai/cli/)** — invokes **HappyWan**, Aliyun Model Studio's text-/image-/reference-to-video generation model
 - **[spark-video Skill](https://github.com/JohnKeating1997/spark-video)** — handles scene decomposition, storyboarding, shot continuity, and final stitching
 
 ### The single prompt
@@ -175,6 +175,27 @@ Evaluation sets are created with `dataset create --schema eval-<format>` (Consol
 ### RAG audio and video
 
 `bl knowledge doc import --index-id <id> --doc-id <fileId>` imports an existing file into a knowledge base; `doc list --details` shows per-file processing settings. Media support includes parser options, streaming uploads, and media references in search/chunk output. Chat JSON separates the final answer from phases, tools, docs, usage, and raw events; quiet mode hides progress and informational messages while preserving the final result, including every JSON field. See the [command guide](https://github.com/modelstudioai/cli/blob/main/docs/knowledge/knowledge-cli-guide.md).
+
+## Model usage, billing and free quota
+
+Sign in with `bl auth login --oauth`. Usage and billing use OpenAPI. Free quota uses the Console session. Pass `--workspace-id` to narrow usage and billing to one workspace. By default they cover all visible workspaces.
+
+```sh
+bl usage overview --days 7
+bl usage models --days 7 --page 1 --page-size 20
+bl billing details --days 7 --zero-filter true --page 2 --page-size 10
+bl billing export --days 7 --zero-filter true --output-file ./billing.xlsx
+bl benefit free-tier --quota-status all --page 1 --page-size 20
+bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
+```
+
+The three list commands default to page 1 with 20 rows per page. Model usage supports up to 50 rows per page and billing details up to 20. Later pages may require multiple requests. Keep dates, filters, sort order and page size unchanged when paging. Free quota is filtered and sorted before pagination. Use `--all` instead of pagination flags to return all matching quotas. JSON includes the current page in `items` and indicates whether another page exists in `pagination.hasMore`.
+
+Billing exports use the same filters and sort order as `billing details` and include every matching row. Omit pagination flags. The command waits and saves the file in the current directory by default. Use `--output-file` to pick a new path. Existing files are never overwritten. To submit only, use `--async` in place of `--output-file`. List recent tasks with `bl billing export list`. Check status with `bl billing export get --task-id <id>` or add `--output-file ./billing.xlsx` to resume the download.
+
+Choose one scope (`--model` or `--all`) and one direction (`--on` or `--off`). Replace `--dry-run` with `--yes` after confirmation. Turning the setting off allows paid usage.
+
+The deprecated commands `usage stats`, `usage summary`, `usage free` and `usage freetier` remain available. Use `usage overview` for totals, `usage models` for model rows and `benefit free-tier` for quota queries and settings. Query usage and quota separately for a combined summary.
 
 ## ParseX
 

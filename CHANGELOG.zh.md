@@ -6,6 +6,58 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.25.0] - 2026-12-17
+
+### 用量与账单
+
+- [新增] **用量与费用查询**：`bl usage overview/models/trend/breakdown/dimensions` 查用量，`bl billing overview/trend/details/breakdown/dimensions` 查费用；支持筛选、分组与分页，使用 OpenAPI 凭证（AK/SK 或阿里云 OAuth）。
+- [新增] **账单明细导出**：`bl billing export` 默认等待并下载，`--async` 仅提交；`bl billing export get --task-id <id>` 续查或下载，`bl billing export list` 查看记录。
+- [弃用] **旧 usage 命令**：`usage free/freetier/stats/summary` 仍可用并提示迁移到 `benefit free-tier`、`benefit free-tier free-quota-only` 与 `usage overview`/`usage models`；保留原空间范围请显式传 `--workspace-id`。
+
+### 免费额度
+
+- [新增] **账号级查询与开关**：`bl benefit free-tier` 查询全账号余额、到期与用完即停状态，支持筛选分页；`bl benefit free-tier free-quota-only` 修改开关，须显式 `--on`/`--off` 并加 `--yes`。
+- [修复] **大账号查询**：免费额度与开关状态按每批最多 100 个模型查询，超限自动拆分，不再整批失败。
+
+### 训练与部署
+
+- [新增] **新加坡地域**：`bl cmodel import` 支持新加坡（ap-southeast-1），主机跟随 Profile 端点；训练能力预检在未显式设置控制台地域时同样跟随端点地域。
+- [变更] **RL 地域校验**：`bl finetune rl` 命令在非北京官方端点上直接报错，提示改用北京 Profile，不再提交后才失败。
+
+### 工作空间
+
+- [变更] **初始化确认与凭证（不兼容变更）**：`bl workspace init` 现为高风险操作，脚本需加 `--yes`（否则退出码 7）；默认用已保存 OpenAPI 凭证（AK/SK 或阿里云 OAuth），仍可显式传 AK/SK，`--dry-run` 预览。
+
+### 语音合成
+
+- [修复] **超时覆盖下载**：`bl speech synthesize` 非流式模式的超时现在同样约束音频下载，超时中止全部并发请求与下载并按超时退出，不再无限等待。
+
+### Skills
+
+- [新增] **用量与账单 Skill**：`bl skill init` 现在安装 `bailian-usage-and-billing`；共享协议新增能力触达（T1/T2/T3）与相关能力推荐规则。
+
+## [2.24.0] - 2026-12-16
+
+### 模型默认值
+
+- [变更] **默认文本模型（不兼容变更）**：未指定模型时，`bl text chat`、`bl search web`、`bl dataset generate`、pipeline 文本步骤与 `bl managed-agent init` 模板改用 `qwen4-max`（原 `qwen3.8-max`）。沿用旧模型请显式指定 `qwen3.8-max`。
+- [变更] **Token Plan 登录预设（不兼容变更）**：用 Token Plan Key 重新登录会把预设重写为 `qwen4-max` 与 `happywan` 视频默认（原 `happyhorse-1.1` 系列）。已保存 Profile 不重新登录则不变；沿用旧模型请登录后显式设置。
+
+### 视频生成
+
+- [修复] **旧参数选模**：未显式传 `--model` 时，`--file`、`--negative-prompt`、`--prompt-extend`、`--seed` 在 Profile 默认为 HappyWan 或 auto 时不再报错，改用 `wan3.0-video`；其他 Profile 默认仍优先。
+- [修复] **空白 Profile 默认**：视频默认模型为空白时按未设置处理，回落默认选模，不再把空白值当模型 ID 提交。
+
+### CLI 更新
+
+- [变更] **更新源跟随 npm 配置**：版本检查与手动恢复命令改用 npm 配置的 registry（`npm_config_registry`、用户/全局 npmrc，未配置用官方源）。二进制发现仍走 CDN，未命中回退官方 npm。
+- [变更] **撤回确认**：撤回仅由官方 npm 版本表确认，镜像同步滞后不再触发降级；安装目标须同时在镜像与官方发布。
+- [变更] **官方不可达时的更新**：镜像发现新版但官方 npm 不可达时只提示、不自动安装，提示 details 带 `official_confirm_required: true`；`bl update` 不安装未确认目标（`status: unchanged`）。
+
+### CLI 运行
+
+- [修复] **Windows 退出崩溃**：部分 Windows Node 版本（23–26；24.20 / 26.7 起已修复）在联网请求后退出可能触发 libuv 断言崩溃。现在退出前先收尾网络句柄。
+
 ## [2.23.0] - 2026-12-15
 
 ### CLI 更新

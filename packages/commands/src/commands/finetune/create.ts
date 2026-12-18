@@ -5,7 +5,7 @@ import {
   detectModality,
   getProfile,
   resolveProfileForAudioModel,
-  fetchModelCapability,
+  findModelCapability,
   listSupportedTrainingTypes,
   preflightBatchSizeGate,
   validateFineTuneHyperParameterOverrides,
@@ -29,7 +29,6 @@ import {
   DEFAULT_OSS_MOUNT_REGION,
   isOssMountToken,
   parseOssMountUri,
-  type HttpDeps,
   type CommandContext,
   type CreateFineTuneRequest,
   type FineTuneDatasetDescriptor,
@@ -803,6 +802,12 @@ const COMMON_NOTES = [
     "zh-CN":
       "--datasets / --validations 可接受 file-id（来自 `dataset upload`）或本地路径。本地路径会先验证并上传，再提交对应的 file-id，实现一步上传并训练。",
   },
+  {
+    "en-US":
+      "Training availability varies by region. Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com) supports SFT-LoRA (efficient training) for selected text/image/video models; full-parameter SFT, DPO, CPT, RL, OPD and OSS dataset mounting are cn-beijing-only. The pre-submit capability check follows the endpoint region; query `finetune capability` for the models and training types your endpoint supports.",
+    "zh-CN":
+      "训练能力因地域而异。新加坡（ap-southeast-1，dashscope-intl.aliyuncs.com）支持部分文本/图像/视频模型的 SFT-LoRA（高效训练）；全参 SFT、DPO、CPT、RL、OPD 与 OSS 数据集挂载仅支持华北2（北京）。提交前的能力预检会跟随端点地域；可用 `finetune capability` 查询当前端点支持的模型与训练类型。",
+  },
 ];
 
 const TEXT_NOTES = [
@@ -859,6 +864,12 @@ const AUDIO_NOTES = [
   ...COMMON_NOTES,
   {
     "en-US":
+      "Audio TTS fine-tuning (CosyVoice and qwen-audio-tts) is available only in the cn-beijing region; use a cn-beijing API key and endpoint (dashscope.aliyuncs.com).",
+    "zh-CN":
+      "音频 TTS 微调（CosyVoice 与 qwen-audio-tts）仅支持华北2（北京）地域；请使用北京地域的 API Key 与端点（dashscope.aliyuncs.com）。",
+  },
+  {
+    "en-US":
       "CosyVoice models run sft-lora (efficient_sft) with fixed hyper-parameter defaults; there are no training-type or hyper-parameter knobs to set.",
     "zh-CN":
       "CosyVoice 模型使用 sft-lora（efficient_sft）和固定的超参数默认值；没有可设置的训练类型或超参数选项。",
@@ -879,6 +890,12 @@ const AUDIO_NOTES = [
 
 const IMAGE_NOTES = [
   ...COMMON_NOTES,
+  {
+    "en-US":
+      "In Singapore, image fine-tuning covers qwen-image-2.0 / qwen-image-2.0-pro (sft-lora); wan2.7-image / wan2.7-image-pro and qwen-image-2.1 are cn-beijing-only. The capability pre-check follows the endpoint region.",
+    "zh-CN":
+      "新加坡地域的图像微调覆盖 qwen-image-2.0 / qwen-image-2.0-pro（sft-lora）；wan2.7-image / wan2.7-image-pro 与 qwen-image-2.1 仅支持华北2（北京）。能力预检会跟随端点地域。",
+  },
   {
     "en-US":
       "Image generation training runs sft-lora (efficient_sft) with fixed defaults; only --learning-rate is overridable. T2I vs I2I is declared with --generation-type (default t2i), which sets generation_type/max_pixels. For local data the type is auto-detected (records with input_img train I2I); pass --generation-type explicitly to train I2I from a file-id or in --dry-run.",
@@ -939,9 +956,6 @@ async function runCreate<F extends FlagsDef>(
   ctx: CommandContext<F>,
 ): Promise<void> {
   const { settings } = ctx;
-  const diagnostics: Pick<HttpDeps, "debug"> = {
-    debug: (diagnostic) => ctx.output.debug(diagnostic),
-  };
   const flags = ctx.flags as Record<string, unknown>;
   const model = flags.baseModel as string;
   const datasetsRaw = flags.datasets as string;
@@ -1278,9 +1292,12 @@ async function runCreate<F extends FlagsDef>(
   // login required); on lookup failure (network / 401 / etc.) we fall back
   // to letting the server decide rather than blocking the submit.
   if (!settings.dryRun && !profile.shouldSkipCapabilityCheck(modality)) {
-    let capability: Awaited<ReturnType<typeof fetchModelCapability>> | undefined;
+    let capability: Awaited<ReturnType<typeof findModelCapability>> | undefined;
     try {
-      capability = await fetchModelCapability(settings, model, diagnostics);
+      capability = await findModelCapability(
+        (api, data) => ctx.client.consoleAnonymous(api, data, { followModelRegion: true }),
+        model,
+      );
     } catch (error) {
       ctx.output.warning({
         code: "TRAINING_CAPABILITY_LOOKUP_FAILED",
@@ -1486,6 +1503,12 @@ export const finetuneImageCreate = defineCommand({
 
 const VIDEO_NOTES = [
   ...COMMON_NOTES,
+  {
+    "en-US":
+      "In Singapore, video fine-tuning covers wan2.7-i2v (sft-lora); wan2.5 / wan2.2 i2v/kf2v models are cn-beijing-only. The capability pre-check follows the endpoint region.",
+    "zh-CN":
+      "新加坡地域的视频微调覆盖 wan2.7-i2v（sft-lora）；wan2.5 / wan2.2 的 i2v/kf2v 模型仅支持华北2（北京）。能力预检会跟随端点地域。",
+  },
   {
     "en-US":
       "Video generation training (Wan i2v/kf2v) runs efficient_sft with model-specific defaults: wan2.7 (batch_size=1, max_pixels=102400), wan2.5/2.2 (batch_size=4, max_pixels per model). Override with --batch-size/--n-epochs.",

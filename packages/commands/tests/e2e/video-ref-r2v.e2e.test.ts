@@ -192,6 +192,134 @@ describe("e2e: video ref (r2v)", () => {
     expect(data.request?.model).toBe("custom-reference-to-video-model");
   });
 
+  test("Token Plan HappyWan Profile default with --seed keeps wan3.0-video without --model", async () => {
+    const configDir = makeE2eOutputDir("video-r2v-token-plan-happywan-seed");
+    writeFileSync(
+      join(configDir, "config.json"),
+      JSON.stringify({
+        "token-plan": {
+          api_key: "sk-sp-e2e-placeholder",
+          base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+          default_reference_to_video_model: "happywan",
+        },
+      }),
+    );
+
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      VIDEO_ROUTES,
+      [
+        "video",
+        "ref",
+        "--config",
+        "token-plan",
+        "--dry-run",
+        "--prompt",
+        "Image 1 waves",
+        "--image",
+        "https://example.com/person.png",
+        "--seed",
+        "42",
+        "--output",
+        "json",
+      ],
+      {
+        BAILIAN_CONFIG_DIR: configDir,
+        DASHSCOPE_API_KEY: "",
+        DASHSCOPE_BASE_URL: "",
+      },
+    );
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      request?: { model?: string; parameters?: { seed?: number } };
+    }>(stdout);
+    expect(data.request?.model).toBe("wan3.0-video");
+    expect(data.request?.parameters?.seed).toBe(42);
+  });
+
+  test("Token Plan HappyWan Profile default without legacy flags keeps happywan", async () => {
+    const configDir = makeE2eOutputDir("video-r2v-token-plan-happywan-preset");
+    writeFileSync(
+      join(configDir, "config.json"),
+      JSON.stringify({
+        "token-plan": {
+          api_key: "sk-sp-e2e-placeholder",
+          base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+          default_reference_to_video_model: "happywan",
+        },
+      }),
+    );
+
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      VIDEO_ROUTES,
+      [
+        "video",
+        "ref",
+        "--config",
+        "token-plan",
+        "--dry-run",
+        "--prompt",
+        "Image 1 waves",
+        "--image",
+        "https://example.com/person.png",
+        "--output",
+        "json",
+      ],
+      {
+        BAILIAN_CONFIG_DIR: configDir,
+        DASHSCOPE_API_KEY: "",
+        DASHSCOPE_BASE_URL: "",
+      },
+    );
+    expect(exitCode, stderr).toBe(0);
+    expect(parseStdoutJson(stdout)).toMatchObject({
+      request: { model: "happywan" },
+    });
+  });
+
+  test("Token Plan custom Profile default with --seed keeps the configured model", async () => {
+    const configDir = makeE2eOutputDir("video-r2v-token-plan-custom-seed");
+    writeFileSync(
+      join(configDir, "config.json"),
+      JSON.stringify({
+        "token-plan": {
+          api_key: "sk-sp-e2e-placeholder",
+          base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+          default_reference_to_video_model: "happyhorse-1.1-r2v",
+        },
+      }),
+    );
+
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      VIDEO_ROUTES,
+      [
+        "video",
+        "ref",
+        "--config",
+        "token-plan",
+        "--dry-run",
+        "--prompt",
+        "Image 1 waves",
+        "--image",
+        "https://example.com/person.png",
+        "--seed",
+        "42",
+        "--output",
+        "json",
+      ],
+      {
+        BAILIAN_CONFIG_DIR: configDir,
+        DASHSCOPE_API_KEY: "",
+        DASHSCOPE_BASE_URL: "",
+      },
+    );
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      request?: { model?: string; parameters?: { seed?: number } };
+    }>(stdout);
+    expect(data.request?.model).toBe("happyhorse-1.1-r2v");
+    expect(data.request?.parameters?.seed).toBe(42);
+  });
+
   test("Token Plan dry-run 对本地参考图预览为脱敏 Data URI 且不上传", async () => {
     const configDir = makeE2eOutputDir("video-r2v-token-plan-local-image");
     const imagePath = join(configDir, "reference.png");

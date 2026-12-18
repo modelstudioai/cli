@@ -177,7 +177,7 @@ describe.skipIf(<ready>)("e2e: <topic>（DashScope …）", () => {
 
 - **禁止破坏真实用户配置**：`auth logout` 和 `config set` 默认只用 `--dry-run`；只有验证持久化契约时，才允许通过
   `BAILIAN_CONFIG_DIR` 指向每个用例独占的临时目录实际落盘，并必须在 `finally` 中清理；禁止写入或复用真实 `~/.bailian`
-- **默认测试隔离**：`runNodeMain` / `runCommandE2e` / `runCommandInProcess` / `runCli` / `runKscli` 默认走 `e2e/isolation`（HOME 与 `XDG_CONFIG_HOME` 隔离、强制 `language: en-US`、关闭 HOME 外的系统/项目目录探测、清空 Agent 覆盖 env）。`runCommandInProcess` 经 `buildIsolatedCliEnv` 后把完整 env 快照交给 `runInProcess`（与子进程 `env` 同语义）。DashScope / OpenAPI 凭证继续走环境变量；Console live 用例用 `runConsoleCommandE2e` / `runConsoleCli` 带上 `access_token`。进程内单测用 `withIsolatedHome` / `enterIsolatedHome`，**禁止**各文件自写 `inFakeHome`。完整约定见 [test-isolation.md](test-isolation.md)。
+- **默认测试隔离**：`runNodeMain` / `runCommandE2e` / `runCommandInProcess` / `runCli` / `runKscli` 默认走 `e2e/isolation`（HOME 与 `XDG_CONFIG_HOME` 隔离、强制 `language: en-US`、关闭 HOME 外的系统/项目目录探测、清空 Agent 覆盖 env、固定 npm registry 到官方源并指向隔离 HOME 的 npmrc）。`runCommandInProcess` 经 `buildIsolatedCliEnv` 后把完整 env 快照交给 `runInProcess`（与子进程 `env` 同语义）。DashScope / OpenAPI 凭证继续走环境变量；Console live 用例用 `runConsoleCommandE2e` / `runConsoleCli` 带上 `access_token`。进程内单测用 `withIsolatedHome` / `enterIsolatedHome`，**禁止**各文件自写 `inFakeHome`。完整约定见 [test-isolation.md](test-isolation.md)。
 - **不加 dry-run**：`dryRun` 在 `resolveFileUrl` / `resolveCredential` / 上传**之后**的命令（如 `image edit`、`speech recognize` 带 `--url`）
 - **`--list-voices` 等旁路**：先于 `--text` 校验的 flag，缺参用例勿带该 flag
 - 新增 required option → 至少一条缺参用例；改 dry-run 输出 → 更新对应断言
@@ -186,7 +186,7 @@ describe.skipIf(<ready>)("e2e: <topic>（DashScope …）", () => {
 
 - [ ] `packages/commands/src/index.ts` 导出 + `packages/cli/src/commands.ts` 暴露路径 + `topic-routes.ts` 补最小路由
 - [ ] `packages/commands/tests/e2e/<topic>.e2e.test.ts`（新建或扩展）
-- [ ] 若改了 `usageArgs` / `flags` / `exampleArgs`,跑 `pnpm --filter bailian-cli run generate:reference` 更新各 `skills/<skill>/reference/` 并提交
+- [ ] 若改了 `usageArgs` / `flags` / `exampleArgs`,跑 `pnpm --filter bailian-cli run generate:reference` 更新各 `skills/<skill>/references/commands/` 并提交
 - [ ] 子命令 `--help` 使用 `runCommandHelp`（分组 help 由 bl `registry.smoke` 覆盖）
 - [ ] 离线块：每个 required flag 缺参；可 dry-run 则加一条；仅需要真实服务的用例放进 skip 块
 - [ ] 至少一条真实集成（或说明为何仅 smoke）；不破坏已有集成用例顺序
@@ -228,6 +228,37 @@ test("foo bar --dry-run 仅输出计划", async () => {
   const data = parseStdoutJson<{ request?: unknown }>(stdout);
   expect(data.request).toBeDefined();
 });
+```
+
+## Memory Sync 本地跨平台验证
+
+常规 Ubuntu 分片仍自动发现并执行这两套测试。macOS 和 Windows 的原生验证仅在本地按需运行，PR 和发布均不依赖原生 runner。在仓库根目录使用 Node.js 22 和 pnpm：
+
+```sh
+pnpm install --frozen-lockfile
+pnpm exec vp test packages/commands/tests/memory-sync.test.ts packages/commands/tests/e2e/memory/memory-sync.e2e.test.ts
+```
+
+Windows 可在 PowerShell 7 运行以下安装包 smoke 和中文 UTF-8 BOM 文件预览。UNC 示例要求当前用户能访问临时目录所在盘的本机管理共享（如 `C$`）。
+
+```powershell
+$temp = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))).FullName
+$pack = Join-Path $temp 'memory packages'
+pnpm -r --filter-prod bailian-cli... run build
+if ($LASTEXITCODE -ne 0) { throw "Command failed ($LASTEXITCODE)" }
+pnpm -r --filter-prod bailian-cli... pack --pack-destination "$pack"
+if ($LASTEXITCODE -ne 0) { throw "Command failed ($LASTEXITCODE)" }
+node --import tsx tools/smoke-memory-package.mjs "$pack"
+if ($LASTEXITCODE -ne 0) { throw "Package smoke failed ($LASTEXITCODE)" }
+
+$source = Join-Path $temp 'memory sync 输入.txt'
+Set-Content -LiteralPath $source -Value '长期偏好' -Encoding utf8BOM
+$drive = [IO.Path]::GetPathRoot($source)
+$unc = '\\localhost\' + $drive[0] + '$\' + $source.Substring($drive.Length)
+$json = pnpm exec tsx packages/cli/src/main.ts memory sync --file $unc --user-id test --workspace-id ws_test --extract false --dry-run --output json
+if ($LASTEXITCODE -ne 0) { throw "Command failed ($LASTEXITCODE)" }
+$preview = $json | ConvertFrom-Json
+if ($preview.summary.planned_adds -ne 1 -or $preview.items[0].request.custom_content.Trim() -ne '长期偏好') { throw 'Incorrect UNC preview' }
 ```
 
 ## Memory 发布前审计

@@ -1,121 +1,397 @@
 name: Publish
-
+run-name: >-
+  ${{ github.event.action == 'agent-release-live' && format('发布正式版 · PR #{0} · {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) ||
+      inputs.repair != '' && format('补发正式版 · {0}', inputs.repair) ||
+      github.event.action == 'agent-release-test-receipt' && format('记录试跑结果 · PR #{0} · {1}', github.event.client_payload.release_pr, github.event.client_payload.merge_sha) ||
+      github.event_name == 'schedule' && '定时检查发布进度' ||
+      github.event_name == 'workflow_run' && (github.event.workflow_run.event == 'pull_request_review' && '检查发布条件（收到评审）' || '检查发布条件（CI 已结束）') ||
+      github.event.action == 'agent-release-test-restart' && format('重建稳定版发布 PR（替代 #{0}）', github.event.client_payload.supersedes) ||
+      inputs.mode == '大版本（需开源审批）' && '准备大版本发布 PR（需开源审批）' ||
+      inputs.mode == '正式版' && '准备正式版发布 PR（自动）' ||
+      format('发布 beta 版 · {0}', github.ref_name) }}
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Publish mode"
+        description: "发布方式"
         required: true
         type: choice
+        default: "beta 版"
         options:
-          - channel
-          - stable
+          - "beta 版"
+          - "正式版"
+          - "大版本（需开源审批）"
       channel:
-        description: "Required when mode=channel. npm dist-tag only (lowercase, digits, dashes), e.g. mcp / plugin / sync-release. bailian-cli binary CDN always overwrites sync-release.json; knowledge-studio-cli and dsh plugins are npm-only."
+        description: "npm 标签（beta 版必填，如 mcp、plugin）"
         required: false
         type: string
+      repair:
+        description: "故障补发（正常发布留空）"
+        required: false
+        type: string
+  repository_dispatch:
+    types: [agent-release-test-restart, agent-release-test-receipt, agent-release-live]
+  workflow_run:
+    workflows: [CI]
+    # Filter before GitHub creates a run. The signal job still authenticates the candidate.
+    branches: ["release/agent-test/**"]
+    types: [completed]
+  schedule:
+    - cron: "17,47 * * * *"
 
+permissions: {}
 concurrency:
-  group: ${{ ((github.ref == 'refs/heads/main' || (inputs.mode == 'channel' && github.ref_type == 'branch')) && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')) && 'release-prepared-writers' || github.run_id }}
+  # Only Channel, a Gate delivery and an explicit repair share the writer lock.
+  group: >-
+    ${{ ((github.event_name == 'workflow_dispatch' && inputs.mode == 'beta 版' && inputs.repair == '' &&
+          github.ref_type == 'branch' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')) ||
+         (github.ref == 'refs/heads/main' && github.repository == 'modelstudioai/cli' &&
+          vars.AGENT_RELEASE_LIVE_ENABLED == 'true' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
+          (vars.RELEASE_ENTRY == 'prepared' || (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true')) &&
+          ((github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live' && github.event.sender.login == 'github-actions[bot]') ||
+           (github.event_name == 'workflow_dispatch' && inputs.mode == '正式版' && inputs.repair != '' && inputs.channel == '')))) &&
+        'release-prepared-writers' ||
+        ((github.event_name == 'workflow_dispatch' && (inputs.mode == '正式版' || inputs.mode == '大版本（需开源审批）') && inputs.repair == '') || github.event.action == 'agent-release-test-restart') &&
+        'agent-release-test-main' || format('agent-release-event-{0}', github.run_id) }}
   cancel-in-progress: false
-
 env:
+  AGENT_START_MODE: ${{ (inputs.mode == '正式版' || inputs.mode == '大版本（需开源审批）') && inputs.repair == '' && 'live' || '' }}
   RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
-  RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
-
+  RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
+  AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
+  RELEASE_ENTRY: ${{ (vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true' && vars.AGENT_RELEASE_LIVE_ENABLED == 'true') && 'prepared' || vars.RELEASE_ENTRY }}
+  RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+  RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+  RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+  RELEASE_SUPERSEDES: ${{ github.event.action == 'agent-release-test-restart' && github.event.client_payload.supersedes || '' }}
 jobs:
-  prepared-owner:
-    if: github.ref_type != 'branch' || (inputs.mode != 'channel' && github.ref != 'refs/heads/main') || (vars.RELEASE_ENTRY != '' && vars.RELEASE_ENTRY != 'manual')
+  validate-entry:
+    name: 检查正式版发布条件
+    if: (github.event_name == 'workflow_dispatch' && inputs.mode != 'beta 版' && inputs.repair == '') || github.event.action == 'agent-release-test-restart'
     runs-on: ubuntu-latest
-    permissions: {}
     steps:
-      - run: |
-          echo "::error::Manual release requires the manual window and a branch (main for stable)."
-          exit 1
-  publish-stable:
-    if: inputs.mode == 'stable' && github.ref == 'refs/heads/main' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')
-    name: publish stable (bailian-cli + kscli + dsh plugins) to npm + binary + tag
+      - name: 确认正式版发布已启用且来源为 main
+        env:
+          MODE: ${{ inputs.mode }}
+          CHANNEL: ${{ inputs.channel }}
+          SENDER: ${{ github.event.sender.login }}
+          FC: ${{ vars.FC_TRIGGER_URL }}
+        run: |
+          set -eu
+          [[ "$GITHUB_REPOSITORY" == modelstudioai/cli && "$GITHUB_REF" == refs/heads/main && "$RELEASE_AUTOMATION_ENABLED" == true ]] || exit 1
+          if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
+            [[ "$SENDER" == 'github-actions[bot]' && "$RELEASE_SUPERSEDES" =~ ^[1-9][0-9]*$ ]] || exit 1
+          else
+            [[ ( "$MODE" == "正式版" || "$MODE" == "大版本（需开源审批）" ) && -z "$CHANNEL" && "$AGENT_RELEASE_LIVE_ENABLED" == true && "$RELEASE_ENTRY" == prepared && "$FC" =~ [^[:space:]] ]] || exit 1
+          fi
+  plan:
+    name: 锁定稳定版源码
+    needs: validate-entry
+    if: >-
+      github.repository == 'modelstudioai/cli' &&
+      github.ref == 'refs/heads/main' && vars.RELEASE_AUTOMATION_ENABLED == 'true' &&
+      (github.event.action == 'agent-release-test-restart' ||
+       (github.event_name == 'workflow_dispatch' && (inputs.mode == '正式版' || inputs.mode == '大版本（需开源审批）') && inputs.repair == ''))
     runs-on: ubuntu-latest
-    environment: production # Required Reviewers gate
     permissions:
-      contents: write # push tag + create GitHub Release with binary assets
-      id-token: write # OIDC for npm Trusted Publishing + provenance
+      contents: read
+      pull-requests: read
+      issues: read
+      actions: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      policy: ${{ steps.plan.outputs.policy }}
+      base: ${{ steps.plan.outputs.base }}
+      refresh: ${{ steps.plan.outputs.refresh }}
+      branch: ${{ steps.plan.outputs.branch }}
+      published_sha: ${{ steps.plan.outputs.published_sha }}
+      published_version: ${{ steps.plan.outputs.published_version }}
     steps:
       - uses: actions/checkout@v6
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v6
         with:
-          node-version: "24"
-          cache: pnpm
-          registry-url: "https://registry.npmjs.org/"
-
-      - name: Install gitleaks
-        run: |
-          set -euo pipefail
-          GITLEAKS_VERSION=8.21.2
-          curl -sSfL \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin gitleaks
-          gitleaks version
-
-      - name: Ensure zip and tar (per-platform binary archives)
-        run: sudo apt-get update && sudo apt-get install -y zip
-
-      # bun build --compile leaves an invalid darwin linker signature. rcodesign
-      # re-signs those Mach-O files on the Linux runner (binary-codesign.mjs).
-      - name: Install rcodesign (ad-hoc sign darwin binaries)
-        run: |
-          set -euo pipefail
-          RCODESIGN_VERSION=0.29.0
-          asset="apple-codesign-${RCODESIGN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
-          curl -fsSL -o "/tmp/${asset}" \
-            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/${RCODESIGN_VERSION}/${asset}"
-          tar -xzf "/tmp/${asset}" -C /tmp
-          sudo install -m 755 \
-            "/tmp/apple-codesign-${RCODESIGN_VERSION}-x86_64-unknown-linux-musl/rcodesign" \
-            /usr/local/bin/rcodesign
-          rcodesign --version
-
-      - run: pnpm install --frozen-lockfile
-
-      # Binary compile uses `bun build --compile` CLI (not Bun.build API).
-      # Keep this pin in sync with any local smoke tests of binary-compile.mjs.
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.3.14"
-
-      - name: publish-stable
+          persist-credentials: false
+      - id: plan
+        run: node tools/release/release-automation.mjs plan
         env:
-          RELEASE_ENFORCE_OWNERSHIP: "true"
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # OSS release channel goes through the FC release function (presigned
-          # upload + reconcile + manifest.json): this repo holds no OSS
-          # credentials, the job only presents its GitHub OIDC token (requires
-          # id-token: write above). The trigger URL is the shared
-          # FC_TRIGGER_URL (same function serves publish-skills; actions are
-          # routed by URL path); leave it unset to skip the OSS channel.
-          # Bucket / prefix / allowlists live in the FC function.
+          START_POLICY: ${{ inputs.mode == '大版本（需开源审批）' && 'major' || 'automatic' }}
           FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
-          FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
-        # Script order: git tag, then DRAFT GitHub Release + OSS mirror, then
-        # npm, then rolling CDN pointers. The release flips public only after
-        # OSS succeeds; re-runs reuse published bytes (never rebuild/clobber).
-        run: node tools/release/publish-stable.mjs
+          GH_TOKEN: ${{ github.token }}
 
+  generate:
+    name: 生成版本和更新日志
+    environment: release-automation
+    needs: plan
+    if: needs.plan.outputs.base != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+    env:
+      CANDIDATE_MODE: ${{ needs.plan.outputs.mode }}
+      RELEASE_POLICY: ${{ needs.plan.outputs.policy }}
+      RELEASE_BASE: ${{ needs.plan.outputs.base }}
+      RELEASE_PUBLISHED_SHA: ${{ needs.plan.outputs.published_sha }}
+      RELEASE_PUBLISHED_VERSION: ${{ needs.plan.outputs.published_version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - name: 安装 Codex CLI
+        run: npm install --global @openai/codex@0.162.1
+      - name: 用发版 Skill 生成版本和中英文更新日志
+        env:
+          RELEASE_CODEX_BASE_URL: ${{ vars.RELEASE_CODEX_BASE_URL }}
+          RELEASE_CODEX_MODEL: ${{ vars.RELEASE_CODEX_MODEL }}
+          RELEASE_CODEX_API_KEY: ${{ secrets.RELEASE_CODEX_API_KEY }}
+          RELEASE_BODY_FILE: ${{ runner.temp }}/release-candidate/body.md
+        run: node tools/release/generate-stable-candidate.mjs
+      - name: 同步正式版本的 Skill 元数据
+        if: needs.plan.outputs.mode == 'live'
+        run: node tools/sync-skill-metadata.ts
+      - name: 校验并打包发版变更
+        id: validate
+        run: |
+          set -euo pipefail
+          export RELEASE_BODY_FILE="$RUNNER_TEMP/release-candidate/body.md"
+          node tools/release/validate-prepared-release.mjs
+          if ! grep -q '^version=' "$GITHUB_OUTPUT"; then
+            echo "没有新的发布变更，无需创建 PR 或请求审批。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          body="$RUNNER_TEMP/release-candidate/body.md"
+          test -s "$body"
+          test "$(wc -c < "$body")" -le 24000
+          git diff --binary --no-ext-diff "$RELEASE_BASE" > "$RUNNER_TEMP/release-candidate/changes.patch"
+      - if: steps.validate.outputs.version != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate
+          retention-days: 7
+
+  open:
+    name: 创建稳定版发布 PR
+    environment: release-automation
+    needs: [plan, generate]
+    if: needs.generate.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CANDIDATE_MODE: ${{ needs.plan.outputs.mode }}
+      RELEASE_POLICY: ${{ needs.plan.outputs.policy }}
+      RELEASE_BASE: ${{ needs.plan.outputs.base }}
+      RELEASE_PUBLISHED_SHA: ${{ needs.plan.outputs.published_sha }}
+      RELEASE_PUBLISHED_VERSION: ${{ needs.plan.outputs.published_version }}
+      RELEASE_BRANCH: ${{ needs.plan.outputs.branch }}
+      RELEASE_VERSION: ${{ needs.generate.outputs.version }}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-checks: write
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan.outputs.base }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate
+      - name: 推送已校验的变更并创建 PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          export RELEASE_BODY_FILE="$RUNNER_TEMP/release-candidate/body.md"
+          node tools/release/release-automation.mjs check-publication
+          node tools/release/validate-prepared-release.mjs "$RUNNER_TEMP/release-candidate/changes.patch"
+          git apply --index "$RUNNER_TEMP/release-candidate/changes.patch"
+          node tools/release/validate-prepared-release.mjs
+          git config user.name "$RELEASE_BOT_LOGIN"
+          git config user.email "$RELEASE_BOT_LOGIN@users.noreply.github.com"
+          existing="$(git ls-remote origin "refs/heads/$RELEASE_BRANCH")"
+          if [[ -n "$existing" ]]; then
+            git fetch origin "refs/heads/$RELEASE_BRANCH"
+            export RELEASE_HEAD="$(git rev-parse FETCH_HEAD)"
+            [[ "$(git rev-parse 'FETCH_HEAD^')" == "$RELEASE_BASE" ]]
+            [[ "$(git log -1 --format='%(trailers:key=Published-stable,valueonly)' FETCH_HEAD)" == "$RELEASE_PUBLISHED_VERSION $RELEASE_PUBLISHED_SHA" ]]
+            [[ "$(git rev-parse 'FETCH_HEAD^{tree}')" == "$(git write-tree)" ]]
+          else
+            git commit -m "chore: prepare release v$RELEASE_VERSION" -m "Published-stable: $RELEASE_PUBLISHED_VERSION $RELEASE_PUBLISHED_SHA"
+            export RELEASE_HEAD="$(git rev-parse HEAD)"
+            git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
+          fi
+          node tools/release/release-automation.mjs open
+  request-review:
+    name: 发送审批通知
+    environment: release-automation
+    needs: [plan, open]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.open.result == 'success' && needs.plan.outputs.policy != 'automatic' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-pull-requests: write
+      - name: 请求名单内人员审批
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: node tools/release/release-automation.mjs request-review
+
+  signal:
+    name: 核对发布 PR 和最新提交
+    if: github.event_name == 'workflow_run' && github.repository == 'modelstudioai/cli' && vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.event.workflow_run.path == '.github/workflows/ci.yml' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'release/agent-test/') && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.signal.outputs.eligible }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - id: signal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+          RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+        run: node tools/release/release-automation.mjs signal
+  gate:
+    name: 检查发布策略、CI 和主分支进度
+    environment: release-automation
+    needs: [signal, plan]
+    if: >-
+      !cancelled() && github.repository == 'modelstudioai/cli' &&
+      vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || needs.signal.outputs.eligible == 'true' || needs.plan.outputs.refresh != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: agent-release-test-gate
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+      checks: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: release-app
+        if: needs.plan.outputs.refresh == ''
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-checks: write
+      - name: 关闭过期候选并请求重建
+        if: needs.plan.outputs.refresh != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+          REFRESH_PR: ${{ needs.plan.outputs.refresh }}
+          REFRESH_MODE: ${{ needs.plan.outputs.mode }}
+        run: node tools/release/release-automation.mjs refresh
+      - name: 核对并继续待处理的发布
+        if: needs.plan.outputs.refresh == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_LEDGER_ROOT: ${{ vars.RELEASE_LEDGER_ROOT }}
+          RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+          AGENT_RELEASE_LIVE_ENABLED: ${{ vars.AGENT_RELEASE_LIVE_ENABLED }}
+          RELEASE_PROOF_TOKEN: ${{ steps.release-app.outputs.token }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+          RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+        run: node tools/release/release-automation.mjs gate
+
+  receipt:
+    name: 记录试跑结果
+    if: github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-test-receipt' && github.repository == 'modelstudioai/cli' && github.ref == 'refs/heads/main' && github.event.sender.login == 'github-actions[bot]' && vars.RELEASE_AUTOMATION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 核对审批结果和合并提交
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_AUTOMATION_ENABLED: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+          RELEASE_BOT_LOGIN: ${{ vars.RELEASE_BOT_LOGIN }}
+          RELEASE_APPROVERS: ${{ vars.RELEASE_APPROVERS }}
+          RELEASE_PR: ${{ github.event.client_payload.release_pr }}
+          RELEASE_VERSION: ${{ github.event.client_payload.release_version }}
+          RELEASE_MERGE_SHA: ${{ github.event.client_payload.merge_sha }}
+        run: node tools/release/release-automation.mjs verify-publish
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.verify.outputs.sha }}
+          persist-credentials: false
+      - name: Record tested source
+        env:
+          APPROVED_SHA: ${{ steps.verify.outputs.sha }}
+          RELEASE_VERSION: ${{ github.event.client_payload.release_version }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          echo "正式版试跑 · $RELEASE_VERSION · $APPROVED_SHA" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum CHANGELOG.md CHANGELOG.zh.md >> "$GITHUB_STEP_SUMMARY"
+
+  channel-unavailable:
+    name: 检查 beta 版发布条件
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'beta 版' && inputs.repair == '' && (github.ref_type != 'branch' || (vars.RELEASE_ENTRY != '' && vars.RELEASE_ENTRY != 'manual'))
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::beta 版需要选择分支并开启手动发布通道。"
+          exit 1
   publish-channel:
-    if: inputs.mode == 'channel' && github.ref_type == 'branch' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')
-    name: publish channel (bailian-cli + kscli + dsh plugins) to npm + binary
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'beta 版' && inputs.repair == '' && github.ref_type == 'branch' && (vars.RELEASE_ENTRY == '' || vars.RELEASE_ENTRY == 'manual')
+    env:
+      RELEASE_ENTRY: ${{ vars.RELEASE_ENTRY }}
+    name: 发布 beta 版 npm 包和 CLI 二进制文件
     runs-on: ubuntu-latest
     permissions:
       contents: write # create prerelease GitHub Release with binary assets
       id-token: write # OIDC for npm Trusted Publishing + provenance
     steps:
-      - name: Require channel input
+      - name: 检查 beta 版标签
         if: ${{ inputs.channel == '' }}
         run: |
-          echo "::error::mode=channel requires the workflow input \"channel\" (npm dist-tag, e.g. mcp / plugin / sync-release). Leave mode=stable if you do not need a dist-tag."
+          echo "::error::发布 beta 版请填写 npm 标签，如 mcp。发布正式版请改选「正式版」并留空标签。"
           exit 1
 
       - uses: actions/checkout@v6
@@ -128,7 +404,7 @@ jobs:
           cache: pnpm
           registry-url: "https://registry.npmjs.org/"
 
-      - name: Install gitleaks
+      - name: 安装 gitleaks
         run: |
           set -euo pipefail
           GITLEAKS_VERSION=8.21.2
@@ -137,12 +413,12 @@ jobs:
             | sudo tar -xz -C /usr/local/bin gitleaks
           gitleaks version
 
-      - name: Ensure zip and tar (per-platform binary archives)
+      - name: 准备各平台二进制归档工具 zip 和 tar
         run: sudo apt-get update && sudo apt-get install -y zip
 
       # bun build --compile leaves an invalid darwin linker signature. rcodesign
       # re-signs those Mach-O files on the Linux runner (binary-codesign.mjs).
-      - name: Install rcodesign (ad-hoc sign darwin binaries)
+      - name: 安装 rcodesign 为 macOS 文件签名
         run: |
           set -euo pipefail
           RCODESIGN_VERSION=0.29.0
@@ -163,12 +439,12 @@ jobs:
         with:
           bun-version: "1.3.14"
 
-      - name: publish-channel
+      - name: 发布 beta 版
         env:
           RELEASE_ENFORCE_OWNERSHIP: "true"
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # OSS release channel — same FC-backed flow as stable; no OSS
-          # credentials in this repo (see publish-stable env notes).
+          # credentials in this repo.
           FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
           FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
           RELEASE_CHANNEL: ${{ inputs.channel }}
@@ -176,3 +452,443 @@ jobs:
         # rolling CDN pointer. The release flips public only after OSS
         # succeeds; re-runs reuse published bytes (never rebuild/clobber).
         run: node tools/release/publish-channel.mjs --channel "$RELEASE_CHANNEL"
+
+  # A new stable delivery always starts in its own run at the actual Gate merge SHA.
+  admission:
+    name: 核对发布或补发请求
+    if: >-
+      (github.event_name == 'repository_dispatch' && github.event.action == 'agent-release-live') ||
+      (github.event_name == 'workflow_dispatch' && inputs.repair != '')
+    outputs:
+      pr: ${{ steps.request.outputs.pr }}
+      destination: ${{ steps.request.outputs.destination }}
+      item: ${{ steps.request.outputs.item }}
+      evidence: ${{ steps.request.outputs.evidence }}
+    runs-on: ubuntu-latest
+    permissions: { contents: read, pull-requests: read, issues: read, checks: read, actions: read }
+    steps:
+      - name: 检查正式版发布条件并区分补发请求
+        id: request
+        env:
+          MODE: ${{ inputs.mode }}
+          CHANNEL: ${{ inputs.channel }}
+          REPAIR: ${{ inputs.repair }}
+          ACTION: ${{ github.event.action }}
+          RECEIPT_PR: ${{ github.event.client_payload.release_pr }}
+          AUTOMATION: ${{ vars.RELEASE_AUTOMATION_ENABLED }}
+          FC: ${{ vars.FC_TRIGGER_URL }}
+          SENDER: ${{ github.event.sender.login }}
+        run: |
+          set -eu
+          [[ "$GITHUB_REPOSITORY" == modelstudioai/cli && "$GITHUB_REF" == refs/heads/main ]] || exit 1
+          [[ "$AGENT_RELEASE_LIVE_ENABLED" == true && "$AUTOMATION" == true && "$RELEASE_ENTRY" == prepared ]] || exit 1
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || exit 1
+          item=all
+          evidence=''
+          if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
+            [[ "$ACTION" == agent-release-live && "$SENDER" == 'github-actions[bot]' ]] || exit 1
+            [[ "$RECEIPT_PR" =~ ^[1-9][0-9]*$ ]] || exit 1
+            pr=$RECEIPT_PR
+            destination=all
+          else
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$MODE" == "正式版" && -z "$CHANNEL" ]] || exit 1
+            [[ "$REPAIR" =~ ^([1-9][0-9]*):([a-z-]+)(:([a-zA-Z0-9._-]+))?$ ]] || exit 1
+            pr=${BASH_REMATCH[1]}
+            destination=${BASH_REMATCH[2]}
+            argument=${BASH_REMATCH[4]:-}
+            case "$destination" in
+              npm|github) item=${argument:-all} ;;
+              reconcile-oss) [[ "$argument" =~ ^[1-9][0-9]*$ ]] || exit 1; evidence=$argument ;;
+              resume-before-oss|finish-npm|promote|confirm-cdn) test -z "$argument" ;;
+              *) exit 1 ;;
+            esac
+          fi
+          case "$destination" in
+            all|resume-before-oss|finish-npm|promote) [[ "$FC" =~ [^[:space:]] ]] || exit 1 ;;
+          esac
+          printf 'pr=%s\ndestination=%s\nitem=%s\nevidence=%s\n' "$pr" "$destination" "$item" "$evidence" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { persist-credentials: false }
+      - name: 核实原始请求、合并提交与发布授权或待补发记录
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECEIPT_PR: ${{ steps.request.outputs.pr }}
+        run: node tools/release/migration/agent-authorization.mjs
+  prepare:
+    name: 构建并保存正式版产物
+    needs: admission
+    outputs:
+      artifact_id: ${{ steps.bundle.outputs.artifact-id }}
+      artifact_digest: ${{ steps.bundle.outputs.artifact-digest }}
+      manifest_digest: ${{ steps.manifest.outputs.digest }}
+    if: github.event_name == 'repository_dispatch' && needs.admission.result == 'success'
+    permissions: { contents: read }
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: 安装 gitleaks
+        run: |
+          set -euo pipefail
+          GITLEAKS_VERSION=8.21.2
+          curl -sSfL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+          gitleaks version
+
+      - name: 准备各平台二进制归档工具 zip 和 tar
+        run: sudo apt-get update && sudo apt-get install -y zip
+
+      # bun build --compile leaves an invalid darwin linker signature. rcodesign
+      # re-signs those Mach-O files on the Linux runner (binary-codesign.mjs).
+      - name: 安装 rcodesign 为 macOS 文件签名
+        run: |
+          set -euo pipefail
+          RCODESIGN_VERSION=0.29.0
+          asset="apple-codesign-${RCODESIGN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL -o "/tmp/${asset}" \
+            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/${RCODESIGN_VERSION}/${asset}"
+          tar -xzf "/tmp/${asset}" -C /tmp
+          sudo install -m 755 \
+            "/tmp/apple-codesign-${RCODESIGN_VERSION}-x86_64-unknown-linux-musl/rcodesign" \
+            /usr/local/bin/rcodesign
+          rcodesign --version
+
+      - run: pnpm install --frozen-lockfile
+
+      # Binary compile uses `bun build --compile` CLI (not Bun.build API).
+      # Keep this pin in sync with any local smoke tests of binary-compile.mjs.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+
+      - name: 构建固定版本的发布产物
+        run: node tools/release/migration/prepared.mjs stable - "$GITHUB_SHA" "$RUNNER_TEMP/bundle"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: bundle
+        with:
+          name: prepared-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bundle
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - id: manifest
+        run: echo "digest=sha256:$(sha256sum "$RUNNER_TEMP/bundle/manifest.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: 记录发布产物和来源
+        env:
+          ARTIFACT_ID: ${{ steps.bundle.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.bundle.outputs.artifact-digest }}
+        run: |
+          sha256sum "$RUNNER_TEMP/bundle/manifest.json" >> "$GITHUB_STEP_SUMMARY"
+          echo "artifact=$ARTIFACT_ID digest=$ARTIFACT_DIGEST source=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+
+  # A skipped build is valid only for recovery. A failed build never admits a writer.
+  route:
+    name: 确认本次交付范围
+    outputs:
+      pr: ${{ needs.admission.outputs.pr }}
+      destination: ${{ needs.admission.outputs.destination }}
+      item: ${{ needs.admission.outputs.item }}
+      evidence: ${{ needs.admission.outputs.evidence }}
+    needs: [admission, prepare]
+    if: ${{ !cancelled() && needs.admission.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          BUILD: ${{ needs.prepare.result }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
+            test "$BUILD" = success
+          else
+            test "$BUILD" = skipped
+          fi
+  claim:
+    name: 锁定本次发布及原始产物
+    needs: [prepare, route]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.route.outputs.destination != 'reconcile-oss')
+    environment: release-automation
+    env: &bundle
+      RECEIPT_PR: ${{ needs.route.outputs.pr }}
+      ITEM: ${{ needs.route.outputs.item }}
+      RELEASE_DESTINATION: ${{ needs.route.outputs.destination }}
+      AGENT_ARTIFACT_ID: ${{ needs.prepare.outputs.artifact_id }}
+      AGENT_ARTIFACT_DIGEST: sha256:${{ needs.prepare.outputs.artifact_digest }}
+      AGENT_MANIFEST_DIGEST: ${{ needs.prepare.outputs.manifest_digest }}
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", fetch-depth: 2 }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - &ledger-token
+        id: ledger
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - run: node tools/release/migration/control.mjs claim all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  github:
+    name: 上传 GitHub 发布文件
+    needs: [prepare, route, claim]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && ((github.event_name == 'repository_dispatch' || needs.route.outputs.destination == 'resume-before-oss') || needs.route.outputs.destination == 'github'))
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - run: node tools/release/migration/control.mjs github "$ITEM"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  github-pointer:
+    name: 记录 GitHub 文件上传结果
+    needs: [prepare, route, github]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.github.result == 'success' && (github.event_name == 'repository_dispatch' || needs.route.outputs.destination == 'resume-before-oss'))
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - run: node tools/release/migration/control.mjs github-pointer all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  oss-reserve:
+    name: 登记 OSS 上传任务
+    needs: [prepare, route, github-pointer]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.github-pointer.result == 'success')
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - run: node tools/release/migration/control.mjs oss-reserve all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  oss-once:
+    name: 上传 OSS 文件
+    needs: [prepare, route, oss-reserve]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.oss-reserve.result == 'success')
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions:
+      {
+        contents: read,
+        actions: read,
+        checks: read,
+        issues: read,
+        pull-requests: read,
+        id-token: write,
+      }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - run: node tools/release/migration/control.mjs oss-once all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+          FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
+  oss-confirm:
+    name: 记录 OSS 上传结果
+    needs: [prepare, route, oss-once]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.oss-once.result == 'success')
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - run: node tools/release/migration/control.mjs oss-confirm all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  github-public:
+    name: 公开 GitHub Release
+    needs: [prepare, route, claim, oss-confirm]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (needs.route.outputs.destination == 'finish-npm' || needs.oss-confirm.result == 'success'))
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - run: node tools/release/migration/control.mjs github-public all
+        env:
+          GH_TOKEN: ${{ github.token }}
+  npm-plan:
+    name: 确认待发布的 npm 包
+    needs: [prepare, route, claim, github-public]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (needs.route.outputs.destination == 'npm' || needs.route.outputs.destination == 'promote' || needs.github-public.result == 'success'))
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - run: node tools/release/migration/control.mjs npm-plan all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  npm-write:
+    name: 按依赖顺序发布 npm 包
+    outputs:
+      execution: ${{ github.run_id }}/${{ github.run_attempt }}
+    needs: [prepare, route, npm-plan]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.npm-plan.result == 'success')
+    environment: release-npm-publish
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions:
+      {
+        contents: read,
+        actions: read,
+        checks: read,
+        issues: read,
+        pull-requests: read,
+        id-token: write,
+      }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - run: bash tools/release/migration/setup-npm.sh
+      - run: node tools/release/migration/control.mjs npm-write all
+        env:
+          GH_TOKEN: ${{ github.token }}
+  npm-confirm:
+    name: 记录 npm 发布结果
+    needs: [prepare, route, npm-write]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && needs.npm-write.result == 'success' && needs.route.outputs.destination != 'npm'
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - run: node tools/release/migration/control.mjs npm-confirm all
+        env:
+          NPM_WRITE_EXECUTION: ${{ needs.npm-write.outputs.execution }}
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  cdn:
+    name: 更新 CDN 默认下载版本
+    needs: [prepare, route, npm-confirm]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.npm-confirm.result == 'success')
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions:
+      {
+        contents: read,
+        actions: read,
+        checks: read,
+        issues: read,
+        pull-requests: read,
+        id-token: write,
+      }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - run: node tools/release/migration/control.mjs cdn all
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FC_TRIGGER_URL: ${{ vars.FC_TRIGGER_URL }}
+          FC_RELEASE_AUDIENCE: ${{ vars.FC_RELEASE_AUDIENCE }}
+  complete:
+    name: 确认正式版发布完成
+    needs: [prepare, route, claim, cdn]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (needs.claim.result == 'success' && (needs.route.outputs.destination == 'confirm-cdn' || needs.cdn.result == 'success'))
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - name: Confirm automatic delivery
+        id: confirm
+        run: |
+          node tools/release/migration/control.mjs complete all
+
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}
+  reconcile:
+    name: 核实人工补齐的 OSS 文件
+    needs: [prepare, route]
+    if: >-
+      always() && !cancelled() && needs.route.result == 'success' && (github.event_name == 'workflow_dispatch' && needs.route.outputs.destination == 'reconcile-oss')
+    environment: release-automation
+    env: *bundle
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, checks: read, issues: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: { ref: "${{ github.sha }}", persist-credentials: false }
+      - uses: actions/setup-node@v6
+        with: { node-version: "24", package-manager-cache: false }
+      - *ledger-token
+      - run: node tools/release/migration/control.mjs oss-reconcile all
+        env:
+          RELEASE_REVIEWER_IDS: ${{ vars.RELEASE_REVIEWER_IDS }}
+          RECONCILIATION_PR: ${{ needs.route.outputs.evidence }}
+          GH_TOKEN: ${{ github.token }}
+          LEDGER_TOKEN: ${{ steps.ledger.outputs.token }}

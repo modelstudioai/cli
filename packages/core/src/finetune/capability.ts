@@ -1,6 +1,10 @@
 import type { Settings } from "../config/schema.ts";
 import type { HttpDeps } from "../client/http.ts";
-import { anonymousConsoleCall } from "../console/gateway.ts";
+import {
+  anonymousConsoleCall,
+  catalogConsoleSettings,
+  type ConsoleCall,
+} from "../console/gateway.ts";
 import { findModelByName } from "../console/models.ts";
 
 /**
@@ -106,26 +110,22 @@ export function listSupportedTrainingTypes(
   return TRAINING_TYPES_CLI.filter((value) => modelSupportsTrainingType(model, value));
 }
 
-/**
- * Fetch a single model's foundation metadata by name (console gateway
- * `listFoundationModels` with a `name` filter). No console login required —
- * `listFoundationModels` is a public API, so only a DashScope API key is needed.
- *
- * Returns the first exact-model match, or `null` when nothing matches (the
- * server's `name` filter is a substring match, so we additionally require an
- * exact `model` equality to avoid e.g. `qwen3-8b` matching `qwen3-8b-v2`).
- */
+/** Look up an exact model in the trainable catalog using the caller's transport. */
+export async function findModelCapability(
+  call: ConsoleCall,
+  modelName: string,
+): Promise<ModelCapability | null> {
+  const match = await findModelByName(call, modelName, FINETUNE_CATALOG_SUPPORTS);
+  return match as ModelCapability | null;
+}
+
+/** Compatibility entry point for SDK callers with settings but no CLI identity. */
 export async function fetchModelCapability(
   settings: Settings,
   modelName: string,
   diagnostics: Pick<HttpDeps, "debug"> = {},
+  modelBaseUrl?: string,
 ): Promise<ModelCapability | null> {
-  // Public model catalog — anonymous gateway call, no console token needed.
-  // Scoped to the trainable catalog so training-only base models are found too.
-  const match = await findModelByName(
-    anonymousConsoleCall(settings, diagnostics),
-    modelName,
-    FINETUNE_CATALOG_SUPPORTS,
-  );
-  return match as ModelCapability | null;
+  const call = anonymousConsoleCall(catalogConsoleSettings(settings, modelBaseUrl), diagnostics);
+  return findModelCapability(call, modelName);
 }

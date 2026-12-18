@@ -14,14 +14,10 @@
  * available; without one the fee field is simply omitted.
  */
 import {
-  callConsoleGateway,
-  effectiveConsoleGatewayConfig,
   unwrapResponse,
   MODEL_LIST_API,
   fetchTrainingModelPrice,
   type ConsoleCall,
-  type HttpDeps,
-  type Settings,
   type ModelPriceInfo,
 } from "bailian-cli-core";
 
@@ -33,39 +29,29 @@ export interface ActualFee {
 
 /**
  * Fetch the model's training price from the public catalog gateway.
- * Uses the same anonymous gateway path as `fetchModelCapability` (no console
+ * Uses the same anonymous gateway path as `findModelCapability` (no console
  * token required), but adds `queryPrice: true` to include the prices array.
  */
 async function fetchTrainingPrice(
-  settings: Settings,
+  catalog: ConsoleCall,
   model: string,
-  diagnostics: Pick<HttpDeps, "debug">,
 ): Promise<ModelPriceInfo | null> {
-  const eff = effectiveConsoleGatewayConfig(settings);
-  const result = await callConsoleGateway(
-    { region: eff.consoleRegion, site: eff.consoleSite, switchAgent: eff.consoleSwitchAgent },
-    settings.timeout,
-    {
-      api: MODEL_LIST_API,
-      data: {
-        input: {
-          pageNo: 1,
-          pageSize: 10,
-          group: true,
-          model,
-          queryPrice: true,
-          querySampleCode: false,
-          queryGroupByModel: true,
-          queryQuota: false,
-          queryQpmInfo: false,
-          queryApplyStatus: false,
-          queryPermissions: false,
-          queryActivationStatus: false,
-        },
-      },
+  const result = await catalog(MODEL_LIST_API, {
+    input: {
+      pageNo: 1,
+      pageSize: 10,
+      group: true,
+      model,
+      queryPrice: true,
+      querySampleCode: false,
+      queryGroupByModel: true,
+      queryQuota: false,
+      queryQpmInfo: false,
+      queryApplyStatus: false,
+      queryPermissions: false,
+      queryActivationStatus: false,
     },
-    { ...diagnostics, preControlPlane: settings.preControlPlane },
-  );
+  });
   const responseData = unwrapResponse(result as Record<string, unknown>);
   const list = (responseData.list as Record<string, unknown>[]) ?? [];
   // The response is grouped; find the exact model in items.
@@ -98,14 +84,12 @@ async function fetchTrainingPrice(
  * `ActualFee`; without a console caller those models simply omit the fee.
  */
 export async function computeActualFee(
-  settings: Settings,
+  client: { consoleAnonymous: ConsoleCall; console?: ConsoleCall },
   model: string,
   usageTokens: number,
-  diagnostics: Pick<HttpDeps, "debug"> = {},
-  consoleCall?: ConsoleCall,
 ): Promise<ActualFee | null> {
   try {
-    const ftEntry = await fetchTrainingPrice(settings, model, diagnostics);
+    const ftEntry = await fetchTrainingPrice(client.consoleAnonymous, model);
     if (ftEntry) {
       const unitPrice = Number(ftEntry.price);
       if (!Number.isFinite(unitPrice) || unitPrice <= 0) return null;
@@ -116,8 +100,8 @@ export async function computeActualFee(
     }
 
     // Fallback: console getModelPrice (yuan per 1000 tokens → per million).
-    if (!consoleCall) return null;
-    const priceInfo = await fetchTrainingModelPrice(consoleCall, model);
+    if (!client.console) return null;
+    const priceInfo = await fetchTrainingModelPrice(client.console, model);
     const perThousand = Number(priceInfo.price);
     if (!Number.isFinite(perThousand) || perThousand <= 0) return null;
     const unitPrice = perThousand * 1000;

@@ -48,3 +48,15 @@ test("writes exactly three stable reference artifacts and preserves non-generate
   expect(first[2]).toContain("kscli init");
   expect(first[2]).toContain("product utility commands");
 });
+
+test.each(["kscli.md", "KSCLI.MD"])(
+  "standalone knowledge generation refuses to overwrite %s",
+  async (filename) => {
+    const directory = await mkdtemp(join(tmpdir(), "knowledge-guide-"));
+    directories.push(directory);
+    await writeFile(join(directory, filename), "manual");
+    expect(() => writeKnowledgeReferences(directory)).toThrow(filename);
+    expect(await readdir(directory)).toEqual([filename]);
+    expect(await readFile(join(directory, filename), "utf8")).toBe("manual");
+  },
+);

@@ -6,6 +6,58 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.25.0] - 2026-12-17
+
+### Usage & billing
+
+- [Added] **Usage and cost queries**: Query usage with `bl usage overview/models/trend/breakdown/dimensions` and costs with `bl billing overview/trend/details/breakdown/dimensions`; supports filters, grouping and pagination with OpenAPI credentials (AK/SK or Aliyun OAuth).
+- [Added] **Billing detail export**: `bl billing export` waits and downloads by default; `--async` only submits. Resume or download with `bl billing export get --task-id <id>`; list records with `bl billing export list`.
+- [Deprecated] **Legacy usage commands**: `usage free/freetier/stats/summary` still work and point to `benefit free-tier`, `benefit free-tier free-quota-only` and `usage overview`/`usage models`. Pass `--workspace-id` explicitly to keep the original workspace scope.
+
+### Free tier
+
+- [Added] **Account-wide query and switch**: `bl benefit free-tier` queries balances, expiry and auto-stop status across the account with filters and pagination; `bl benefit free-tier free-quota-only` changes the switch and requires explicit `--on`/`--off` plus `--yes`.
+- [Fixed] **Large-account queries**: Free-tier quotas and auto-stop statuses are queried in batches of up to 100 models and split automatically on server limits, so large accounts no longer fail the whole batch.
+
+### Training & deployment
+
+- [Added] **Singapore region**: `bl cmodel import` supports Singapore (ap-southeast-1) with the host following the profile endpoint; the training capability pre-check follows the endpoint region unless a console region is set explicitly.
+- [Changed] **RL region check**: `bl finetune rl` commands fail fast on non-Beijing official endpoints with a hint to use a cn-beijing profile, instead of failing after submission.
+
+### Workspace
+
+- [Changed] **Init confirmation and credentials (Breaking change)**: `bl workspace init` is now high-risk; scripts must add `--yes` (otherwise exit code 7). It uses saved OpenAPI credentials (AK/SK or Aliyun OAuth) by default; explicit AK/SK still works, and `--dry-run` previews.
+
+### Speech synthesis
+
+- [Fixed] **Timeout covers downloads**: In non-streaming `bl speech synthesize`, the timeout now also bounds audio downloads; on timeout all concurrent requests and downloads are aborted and the command exits with a timeout error instead of waiting indefinitely.
+
+### Skills
+
+- [Added] **Usage & billing skill**: `bl skill init` now installs `bailian-usage-and-billing`; the shared protocol adds capability-reach (T1/T2/T3) and related-capability recommendation rules.
+
+## [2.24.0] - 2026-12-16
+
+### Model defaults
+
+- [Changed] **Default text model (Breaking change)**: With no model specified, `bl text chat`, `bl search web`, `bl dataset generate`, pipeline text steps and the `bl managed-agent init` template now use `qwen4-max` (was `qwen3.8-max`). Specify `qwen3.8-max` explicitly to keep the old model.
+- [Changed] **Token Plan login preset (Breaking change)**: Re-logging in with a Token Plan key rewrites the preset to `qwen4-max` and `happywan` video defaults (was the `happyhorse-1.1` series). Saved Profiles stay unchanged until re-login; set models explicitly after login to keep the old ones.
+
+### Video generation
+
+- [Fixed] **Legacy-flag model selection**: Without an explicit `--model`, `--file`, `--negative-prompt`, `--prompt-extend` and `--seed` no longer fail when the Profile default is HappyWan or auto; they select `wan3.0-video`. Other Profile defaults keep priority.
+- [Fixed] **Blank Profile defaults**: A whitespace-only video default model is treated as unset and falls back to normal selection instead of being submitted as a model ID.
+
+### CLI updates
+
+- [Changed] **Update source follows npm config**: Version checks and manual recovery commands now use your npm registry (`npm_config_registry`, user/global npmrc; official when unset). Binary discovery stays on CDN with an official-npm fallback.
+- [Changed] **Yank confirmation**: Only the official npm version table confirms a yank; mirror sync lag no longer triggers downgrades. Install targets must be published on both the mirror and official npm.
+- [Changed] **Updates when official npm is unreachable**: A mirror-only new version triggers a notice instead of auto-install; notice details carry `official_confirm_required: true`. `bl update` installs nothing unconfirmed (`status: unchanged`).
+
+### CLI runtime
+
+- [Fixed] **Windows exit crash**: On affected Windows Node builds (23–26; fixed in 24.20 / 26.7), exiting right after a network request could crash with a libuv assertion. The CLI now settles network handles before exiting.
+
 ## [2.23.0] - 2026-12-15
 
 ### CLI updates

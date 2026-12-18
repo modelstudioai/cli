@@ -317,8 +317,8 @@ describe("e2e: text chat", () => {
     expect(data.request).not.toHaveProperty("enable_search");
   });
 
-  test("text chat --dry-run 白名单模型 qwen3.8-max 默认开启 enable_search", async () => {
-    // 未显式传 --model 时兼容默认模型也是 qwen3.8-max，同样命中白名单。
+  test("text chat --dry-run 白名单模型默认开启 enable_search", async () => {
+    // Explicit legacy model stays on the whitelist; omitting --model uses qwen4-max.
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       TEXT_CHAT_ROUTES,
       [
@@ -344,7 +344,10 @@ describe("e2e: text chat", () => {
       { DASHSCOPE_API_KEY: "" },
     );
     expect(implicitExit).toBe(0);
-    const implicit = parseStdoutJson<{ request?: { enable_search?: boolean } }>(implicitStdout);
+    const implicit = parseStdoutJson<{
+      request?: { model?: string; enable_search?: boolean };
+    }>(implicitStdout);
+    expect(implicit.request?.model).toBe("qwen4-max");
     expect(implicit.request?.enable_search).toBe(true);
   });
 

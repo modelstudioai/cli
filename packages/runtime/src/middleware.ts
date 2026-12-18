@@ -493,6 +493,20 @@ export const authStage: Middleware = async (ctx, next) => {
   } else if (command.auth === "console") {
     ctx.client = new Client({ ...base, ...consoleDependencies(sources) });
   } else if (command.auth === "openapi") {
+    // A token alone would otherwise be ignored and could select a different account.
+    const { accessKeyId, accessKeySecret, securityToken } = sources.flags;
+    if (
+      command.risk &&
+      securityToken !== undefined &&
+      (!accessKeyId?.trim() || !accessKeySecret?.trim())
+    ) {
+      throw new UsageError(
+        ctx.localize({
+          "en-US": "Pass --security-token together with --access-key-id and --access-key-secret.",
+          "zh-CN": "使用 --security-token 时，请同时提供 --access-key-id 和 --access-key-secret。",
+        }),
+      );
+    }
     const provider = createProvider(sources);
     try {
       provider.assertAvailable();
@@ -500,6 +514,16 @@ export const authStage: Middleware = async (ctx, next) => {
       if (!settings.dryRun || command.prepare) throw error;
     }
     const boundProvider = bindOpenApiConsoleCredentials(provider);
+    let consoleCred: ConsoleCredential | undefined;
+    // Optional console for hybrid commands (e.g. usage summary free-tier):
+    // inject when available, but never block the OpenAPI flow.
+    if (command.optionalConsole) {
+      try {
+        consoleCred = resolveConsole(sources);
+      } catch {
+        // Best-effort only — OpenAPI flow continues without console.
+      }
+    }
     ctx.client = new Client({
       ...base,
       settings: {
@@ -507,6 +531,7 @@ export const authStage: Middleware = async (ctx, next) => {
         consoleRegion: settings.consoleRegion ?? "cn-beijing",
         consoleSite: settings.consoleSite ?? "domestic",
       },
+      ...(consoleCred ? { consoleCred } : {}),
       openApiProvider: boundProvider,
       openApiAccountSources: sources,
       resolveConsoleOpenApiCredential: () => boundProvider.getCredential(),
@@ -576,18 +601,26 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
     await next();
     return;
   }
+  const isUpdateCommand = ctx.path.length === 1 && ctx.path[0] === "update";
+  // `bl update` resolves the install target itself — skip the background check
+  // so cold-cache explicit updates do not double-fetch latest + packuments.
+  if (isUpdateCommand) {
+    await next();
+    return;
+  }
+  // Ordinary commands must not wait on official npm after the mirror answers.
   const pending = checkForUpdate(
     ctx.identity.version,
     ctx.identity.npmPackage,
     ctx.identity.clientName,
+    { awaitOfficialConfirm: false },
   ).catch(() => {});
   await next();
   try {
     await pending;
 
-    const isUpdateCommand = ctx.path.length === 1 && ctx.path[0] === "update";
     const plan = getPendingUpdatePlan();
-    if (plan.action === "none" || isUpdateCommand) return;
+    if (plan.action === "none") return;
     const pinStatus = pinRecordStatus(ctx.identity.npmPackage);
     const silentAllowed =
       canSilentlyInstall(process.env, process.stdout.isTTY === true) &&
@@ -610,6 +643,7 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
     }
     const switchCommand = formatCommand(ctx.identity, "update");
     const unpublished = plan.reason === "unpublished";
+    const unconfirmed = plan.action === "notify" && plan.unconfirmed === true;
     ctx.output.warning({
       code: "UPDATE_AVAILABLE",
       message: unpublished
@@ -617,14 +651,20 @@ export const versionCheckStage: Middleware = async (ctx, next) => {
             "en-US": `Installed ${ctx.identity.version} is no longer published. Switch to ${plan.version} with ${switchCommand}.`,
             "zh-CN": `当前版本 ${ctx.identity.version} 已从发布源撤回。运行 ${switchCommand} 切换到 ${plan.version}。`,
           }
-        : {
-            "en-US": `Update available: ${ctx.identity.version} → ${plan.version}. Run ${switchCommand} to upgrade.`,
-            "zh-CN": `发现新版本：${ctx.identity.version} → ${plan.version}。运行 ${switchCommand} 升级。`,
-          },
+        : unconfirmed
+          ? {
+              "en-US": `Update available: ${ctx.identity.version} → ${plan.version}. Run ${switchCommand} when the official npm registry is reachable to confirm before installing.`,
+              "zh-CN": `发现新版本：${ctx.identity.version} → ${plan.version}。请在官方 npm 源可达时运行 ${switchCommand}，确认后再安装。`,
+            }
+          : {
+              "en-US": `Update available: ${ctx.identity.version} → ${plan.version}. Run ${switchCommand} to upgrade.`,
+              "zh-CN": `发现新版本：${ctx.identity.version} → ${plan.version}。运行 ${switchCommand} 升级。`,
+            },
       details: {
         current_version: ctx.identity.version,
         latest_version: plan.version,
         upgrade_command: switchCommand,
+        ...(unconfirmed ? { official_confirm_required: true } : {}),
       },
     });
   } catch {

@@ -52,6 +52,7 @@ export {
   hostnameOf,
   isNonBeijingDashScopeEndpoint,
   isBeijingWorkspaceEndpoint,
+  isSingaporeModelEndpoint,
   type OrdinaryWorkspaceRegion,
   type DomesticWorkspaceRegion,
   type ApiKeyEndpointKind as ModelEndpointKind,

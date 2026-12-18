@@ -132,6 +132,12 @@ const CREATE_NOTES = [
   },
   {
     "en-US":
+      "Region availability: `lora` (Token-billed) and `ptu` (throughput reservation) are offered in cn-beijing and Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com); `mu` (model-unit) is cn-beijing-only. Audio TTS deployment defaults to `mu` and is therefore cn-beijing-only. The request follows the profile endpoint's region.",
+    "zh-CN":
+      "地域可用性：`lora`（按 Token 计费）与 `ptu`（吞吐预留）在华北2（北京）和新加坡（ap-southeast-1，dashscope-intl.aliyuncs.com）开放；`mu`（模型单元）仅支持华北2（北京）。音频 TTS 部署默认 `mu`，因此仅限北京。请求会跟随 Profile 端点的地域。",
+  },
+  {
+    "en-US":
       "For plan=ptu, --charge-type, --input-tpm and --output-tpm are required. Capacity is in kTPM (1 kTPM = 1000 tokens/minute). Separate thinking-output capacity (--thinking-output-tpm) is only supported by some models and is validated server-side. Prepaid requires --duration and explicit --auto-renewal true|false.",
     "zh-CN":
       "plan=ptu 时，--charge-type、--input-tpm 和 --output-tpm 必填。容量单位为 kTPM（1 kTPM = 1000 Token/分钟）；单独的思考输出容量（--thinking-output-tpm）仅部分模型支持，由服务端校验。预付费须提供 --duration 和显式 --auto-renewal true|false。",

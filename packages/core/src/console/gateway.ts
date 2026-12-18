@@ -2,10 +2,12 @@ import { authRetryAfter, isRateLimitCode } from "../auth/exchange.ts";
 import { CredentialError } from "../errors/credential.ts";
 import { normalizeOAuthUrl } from "../auth/aliyun-config.ts";
 import { debugRequest, debugResponse } from "../client/diagnostics.ts";
+import type { buildSourceConfig } from "../client/headers.ts";
 import type { HttpDeps } from "../client/http.ts";
 import { httpTransport } from "../client/transport.ts";
 import type { Settings } from "../config/schema.ts";
 import { requirePreConsoleGateway, type PreControlPlane } from "../config/control-plane.ts";
+import { isSingaporeModelEndpoint } from "../config/model-endpoints.ts";
 import { BailianError, UsageError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import { nestedConsoleFailure } from "./response.ts";
@@ -49,6 +51,22 @@ function resolveGateway(region: string, site: ConsoleSite): ConsoleGatewayInfo {
 /** Region default follows the site; an explicit --console-region may override it. */
 export function defaultConsoleRegion(site: ConsoleSite): string {
   return site === "international" ? "ap-southeast-1" : "cn-beijing";
+}
+
+/**
+ * Align a public catalog query (e.g. the trainable `listFoundationModels`
+ * catalog) with the model connection's region. When the user has not explicitly
+ * selected a console region/site and the model endpoint is Singapore, query the
+ * ap-southeast-1 international catalog instead of the cn-beijing default, so the
+ * models and training types reported match the endpoint that will run the job.
+ *
+ * Explicit console configuration always wins; non-Singapore hosts (including
+ * other international regions and custom proxies) keep the caller's defaults.
+ */
+export function catalogConsoleSettings(settings: Settings, modelBaseUrl?: string): Settings {
+  if (settings.consoleRegion !== undefined || settings.consoleSite !== undefined) return settings;
+  if (!isSingaporeModelEndpoint(modelBaseUrl)) return settings;
+  return { ...settings, consoleRegion: "ap-southeast-1", consoleSite: "international" };
 }
 
 export function resolveConsoleGatewayOrigin(
@@ -99,6 +117,12 @@ export interface ConsoleGatewayRequest {
 /** Console-call signature shared by catalog helpers (`client.console` or an anonymous call). */
 export type ConsoleCall = (api: string, data: Record<string, unknown>) => Promise<unknown>;
 
+export interface ConsoleRequestOptions {
+  /** SDK callers without a CLI identity can omit the product metadata. */
+  cli?: ReturnType<typeof buildSourceConfig>;
+  debug?: HttpDeps["debug"];
+}
+
 /**
  * Build an anonymous (token-less) gateway caller for public catalog APIs such
  * as `listFoundationModels` — no console login required.
@@ -108,7 +132,7 @@ export function anonymousConsoleCall(
     Settings,
     "consoleRegion" | "consoleSite" | "consoleSwitchAgent" | "timeout" | "preControlPlane"
   >,
-  options: Pick<HttpDeps, "debug"> & { recoveryHint?: string } = {},
+  options: ConsoleRequestOptions & { recoveryHint?: string } = {},
 ): ConsoleCall {
   const eff = effectiveConsoleGatewayConfig(config);
   return (api, data) =>
@@ -123,6 +147,7 @@ export function anonymousConsoleCall(
 function buildCornerstoneParam(
   data: Record<string, unknown>,
   switchAgent?: number,
+  cli?: ConsoleRequestOptions["cli"],
 ): Record<string, unknown> {
   return {
     protocol: "V2",
@@ -134,6 +159,7 @@ function buildCornerstoneParam(
     ...(typeof data.cornerstoneParam === "object" && data.cornerstoneParam !== null
       ? (data.cornerstoneParam as Record<string, unknown>)
       : {}),
+    ...(cli ? { cli } : {}),
   };
 }
 
@@ -141,13 +167,14 @@ function buildGatewayParams(
   api: string,
   data: Record<string, unknown>,
   switchAgent?: number,
+  cli?: ConsoleRequestOptions["cli"],
 ): string {
   return JSON.stringify({
     Api: api,
     V: "1.0",
     Data: {
       ...data,
-      cornerstoneParam: buildCornerstoneParam(data, switchAgent),
+      cornerstoneParam: buildCornerstoneParam(data, switchAgent, cli),
     },
   });
 }
@@ -169,7 +196,7 @@ export async function callConsoleGateway(
   target: ConsoleGatewayTarget,
   timeoutSec: number,
   { api, data }: ConsoleGatewayRequest,
-  options: Pick<HttpDeps, "debug"> & {
+  options: ConsoleRequestOptions & {
     recoveryHint?: string;
     preControlPlane?: PreControlPlane;
     signal?: AbortSignal;
@@ -187,7 +214,7 @@ export async function callConsoleGateway(
     );
   const action = resolved.action;
 
-  const params = buildGatewayParams(api, data, target.switchAgent);
+  const params = buildGatewayParams(api, data, target.switchAgent, options.cli);
   const body = new URLSearchParams({ params, region: target.region });
 
   const headers: Record<string, string> = {

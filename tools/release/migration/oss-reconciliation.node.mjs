@@ -20,7 +20,7 @@ for (const mode of ["stable", "channel"])
     "changed ledger",
     "changelog advanced during review",
     "pointer advanced during review",
-    ...(mode === "stable" ? ["alias differs"] : []),
+    ...(mode === "stable" ? ["alias differs", "deferred CDN", "deferred CDN changed"] : []),
   ]) {
     test(mode + " reconciliation: " + scenario, async (t) => {
       const version = mode === "stable" ? "2.1.0" : "0.0.0-beta-abcdef1-202612100000";
@@ -55,6 +55,12 @@ for (const mode of ["stable", "channel"])
         done: false,
         oss: { execution: "123/2", complete: false, approval },
       };
+      if (scenario.startsWith("deferred")) {
+        const previous = Buffer.from('{"version":"2.0.0"}');
+        state.oss.predecessor = createHash("sha256").update(previous).digest("hex");
+        objects.set("release/latest.json", previous);
+        if (scenario === "deferred CDN") objects.set("release/manifest.json", previous);
+      }
       const review = {
         pr: 20,
         commit: "e".repeat(40),
@@ -97,7 +103,7 @@ for (const mode of ["stable", "channel"])
               objects.set("release/" + pointer, Buffer.from("new"));
           },
         });
-      if (scenario === "ok") {
+      if (scenario === "ok" || scenario === "deferred CDN") {
         await run();
         assert.ok(state.oss.complete);
         assert.equal(Object.keys(state.oss.reconciliation.proofs).length, objects.size);
@@ -137,18 +143,17 @@ test("manual reconciliation runs alone with no OSS identity and the delivery wri
   const { parse } = await import("yaml");
   const w = parse(
     (await import("node:fs")).readFileSync(
-      new URL("../../../.github/workflows/deliver-prepared.yml", import.meta.url),
+      new URL("../../../.github/workflows/publish.yml", import.meta.url),
       "utf8",
     ),
   );
   assert.match(
     w.jobs.reconcile.if,
-    /github.event_name == 'workflow_dispatch' && inputs.destination == 'reconcile-oss'/,
+    /github.event_name == 'workflow_dispatch' && needs.route.outputs.destination == 'reconcile-oss'/,
   );
-  assert.equal(w.jobs.claim.if, "inputs.destination != 'reconcile-oss'");
-  assert.ok(w.on.workflow_dispatch.inputs.destination.options.includes("reconcile-oss"));
-  assert.equal(w.on.workflow_dispatch.inputs.approval_source.default, "manual");
-  assert.deepEqual(w.on.workflow_dispatch.inputs.approval_source.options, ["manual", "agent"]);
+  assert.match(w.jobs.claim.if, /needs.route.outputs.destination != 'reconcile-oss'/);
+  assert.match(w.jobs.admission.steps[0].run, /reconcile-oss/);
+  assert.equal(w.on.workflow_dispatch.inputs.approval_source, undefined);
   assert.match(w.concurrency.group, /release-prepared-writers/);
   assert.deepEqual(w.jobs.reconcile.permissions, {
     contents: "read",

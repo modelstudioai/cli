@@ -5,7 +5,19 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_NPM_REGISTRY } from "../../src/install/npm-registry.ts";
 import { AGENT_ENV_KEYS, SKIP_HOST_AGENTS_ENV } from "../../src/skills/agents.ts";
+
+const NPM_REGISTRY_ENV_KEYS = [
+  "npm_config_registry",
+  "NPM_CONFIG_REGISTRY",
+  "npm_config_userconfig",
+  "NPM_CONFIG_USERCONFIG",
+  "npm_config_globalconfig",
+  "NPM_CONFIG_GLOBALCONFIG",
+  "npm_config_prefix",
+  "NPM_CONFIG_PREFIX",
+] as const;
 
 export interface IsolatedHomeHandle {
   home: string;
@@ -23,6 +35,9 @@ export function enterIsolatedHome(): IsolatedHomeHandle {
     [SKIP_HOST_AGENTS_ENV]: process.env[SKIP_HOST_AGENTS_ENV],
   };
   for (const key of AGENT_ENV_KEYS) {
+    saved[key] = process.env[key];
+  }
+  for (const key of NPM_REGISTRY_ENV_KEYS) {
     saved[key] = process.env[key];
   }
 
@@ -46,6 +61,12 @@ export function enterIsolatedHome(): IsolatedHomeHandle {
   for (const key of AGENT_ENV_KEYS) {
     delete process.env[key];
   }
+  for (const key of NPM_REGISTRY_ENV_KEYS) {
+    delete process.env[key];
+  }
+  process.env.npm_config_registry = DEFAULT_NPM_REGISTRY;
+  process.env.npm_config_userconfig = join(home, ".npmrc");
+  process.env.npm_config_globalconfig = join(home, "global.npmrc");
 
   return {
     home,

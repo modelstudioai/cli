@@ -1200,7 +1200,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1237,7 +1245,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1260,7 +1276,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1297,7 +1321,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1327,7 +1359,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1367,7 +1407,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1397,7 +1445,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1437,7 +1493,15 @@
               "console": "ONE_CONSOLE",
               "productCode": "p_efm",
               "switchUserType": 3,
-              "consoleSite": "BAILIAN_ALIYUN"
+              "consoleSite": "BAILIAN_ALIYUN",
+              "cli": {
+                "channel": "bailian-cli",
+                "tags": {
+                  "t1": "public",
+                  "t2": "bl",
+                  "t3": "0.0.0"
+                }
+              }
             }
           }
         }
@@ -1675,7 +1739,7 @@
         "url": "https://fixture.invalid/compatible-mode/v1/chat/completions",
         "method": "POST",
         "body": {
-          "model": "qwen3.8-max",
+          "model": "qwen4-max",
           "messages": [
             {
               "role": "user",
@@ -1704,7 +1768,7 @@
         "url": "https://fixture.invalid/compatible-mode/v1/chat/completions",
         "method": "POST",
         "body": {
-          "model": "qwen3.8-max",
+          "model": "qwen4-max",
           "messages": [
             {
               "role": "user",
@@ -1724,7 +1788,7 @@
         "url": "https://fixture.invalid/compatible-mode/v1/chat/completions",
         "method": "POST",
         "body": {
-          "model": "qwen3.8-max",
+          "model": "qwen4-max",
           "messages": [
             {
               "role": "user",
@@ -1753,7 +1817,7 @@
         "url": "https://fixture.invalid/compatible-mode/v1/chat/completions",
         "method": "POST",
         "body": {
-          "model": "qwen3.8-max",
+          "model": "qwen4-max",
           "messages": [
             {
               "role": "user",

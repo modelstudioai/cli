@@ -16,24 +16,39 @@ function bailianControlHost(regionId: string): string {
   return `bailiancontrol.${regionId}.aliyuncs.com`;
 }
 
-/** Shared inputs for every BailianControl OpenAPI call (AK/SK passed explicitly). */
-export type BailianControlAuth = {
+type Connection = {
   identity: Identity;
   settings: Settings;
   baseUrl: string;
-  regionId: string;
   debug?: HttpDeps["debug"];
-} & (
-  | { client: Client; accessKeyId?: never; accessKeySecret?: never; securityToken?: never }
-  | {
+};
+
+/** An injected Client already owns the connection. Keep the explicit AK/SK SDK form. */
+type BailianControlInput = { regionId: string } & (
+  | (Partial<Connection> & {
+      client: Client;
+      accessKeyId?: never;
+      accessKeySecret?: never;
+      securityToken?: never;
+    })
+  | (Connection & {
       client?: undefined;
       accessKeyId: string;
       accessKeySecret: string;
       securityToken?: string;
-    }
+    })
 );
 
-function bailianControlClient(auth: BailianControlAuth): Client {
+/** SDK consumers can read all connection fields even when they supply a Client. */
+export type BailianControlAuth = Connection & BailianControlInput;
+
+/** Validate the selected route before a multi-step command starts writing resources. */
+export function prepareBailianControl(client: Client, regionId: string) {
+  client.resolveOpenApiHost(bailianControlHost(regionId));
+  return { client, regionId };
+}
+
+function bailianControlClient(auth: BailianControlInput): Client {
   if (auth.client) return auth.client;
   return new Client({
     identity: auth.identity,
@@ -55,13 +70,9 @@ export interface CreateUserReqDTO {
   userName: string;
 }
 
-/**
- * Create a Bailian console user via the BailianControl OpenAPI (`CreateUser`),
- * signed with Alibaba Cloud AK/SK. Mirrors {@link generateCLIAccessToken}: the
- * caller passes AK/SK explicitly, so this needs no stored credential.
- */
+/** Create a console user with the selected OpenAPI signer. */
 export async function createBailianControlUser(
-  opts: BailianControlAuth & { reqDTO: CreateUserReqDTO },
+  opts: BailianControlInput & { reqDTO: CreateUserReqDTO },
 ): Promise<OpenApiResponse> {
   const client = bailianControlClient(opts);
   // The CreateUser request carries a single `data` param whose value is the
@@ -78,7 +89,7 @@ export async function createBailianControlUser(
 
 /** List workspaces (used to resolve the agent id for permission changes). */
 export async function listBailianControlWorkspaces(
-  opts: BailianControlAuth,
+  opts: BailianControlInput,
 ): Promise<OpenApiResponse> {
   const client = bailianControlClient(opts);
   // GET carries the console payload as a `data` query param, re-encoded as a
@@ -100,7 +111,7 @@ export async function listBailianControlWorkspaces(
  * `data` param carries the console payload re-encoded as a JSON string.
  */
 export async function resetBailianControlPolicies4Agent(
-  opts: BailianControlAuth & {
+  opts: BailianControlInput & {
     outerKey: string;
     agentId: number;
     policyIndexList?: number[];

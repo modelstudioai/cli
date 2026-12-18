@@ -47,6 +47,7 @@ import {
 } from "bailian-cli-core";
 import { setupProxyFromEnv } from "./proxy.ts";
 import { handleError } from "./error-handler.ts";
+import { forceExitAfterGrace } from "./force-exit.ts";
 import { flushOutput, INTERRUPT_FLUSH_TIMEOUT_MS, trackStreamWrites } from "./output/flush.ts";
 import { type OutputReporter, createOutputReporter } from "./output/reporter.ts";
 import { loadCommandPacks } from "./command-packs/load.ts";
@@ -577,8 +578,11 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
 
 /**
  * Product entry helper: await the invocation, flush tracked stdout/stderr, then
- * exit. Forces the process to leave after a successful run so Bun keep-alive
- * sockets cannot linger (~50 s on Windows release binaries).
+ * exit. Bun force-exits immediately so keep-alive sockets cannot linger
+ * (~50 s on Windows release binaries). Affected Windows Node versions get a
+ * bounded dispatcher close + short delay before `process.exit` to avoid the
+ * UV_HANDLE_CLOSING race (#356); other Node platforms exit immediately.
+ * Failure / interrupt paths still call `process.exit` directly.
  *
  * `run()` itself stays unchanged for in-process harnesses. Install write
  * tracking before `run()` so every real write's callback is awaited; an empty
@@ -592,5 +596,7 @@ export async function runToExit(cli: Cli, argv?: string[]): Promise<void> {
   trackStreamWrites(process.stderr);
   await cli.run(argv);
   await flushOutput(null);
-  process.exit(process.exitCode ?? 0);
+  const code =
+    typeof process.exitCode === "number" ? process.exitCode : Number(process.exitCode ?? 0);
+  await forceExitAfterGrace(Number.isFinite(code) ? code : 0);
 }

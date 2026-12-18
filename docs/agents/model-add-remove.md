@@ -25,11 +25,11 @@
 
 为每个受影响入口填一行(依据写官方文档或已确认产品契约,并记核对日期;查不到标「待确认」)。Token Plan 勿把「命令内置回退」写成「套餐 Profile 预设」:
 
-| 入口                | 渠道与地域                              | 省略 `--model`                        | 显式新型号                | 显式旧型号          | 依据 / 日期 |
-| ------------------- | --------------------------------------- | ------------------------------------- | ------------------------- | ------------------- | ----------- |
-| 例:`video generate` | 普通 Key / workspace                    | `happywan`                            | 成功                      | `wan3.0-video` 成功 | …           |
-| 例:`video generate` | Token Plan(已应用套餐 Profile 预设)     | `happyhorse-1.1-t2v`(等预设,有意保留) | 标准版可放行 / Prime 拒绝 | …                   | …           |
-| 例:`video generate` | Token Plan(仅套餐端点,无模型默认值配置) | 命令回退 `wan3.0-video`               | 标准版可放行 / Prime 拒绝 | …                   | …           |
+| 入口                | 渠道与地域                              | 省略 `--model`          | 显式新型号                | 显式旧型号              | 依据 / 日期 |
+| ------------------- | --------------------------------------- | ----------------------- | ------------------------- | ----------------------- | ----------- |
+| 例:`video generate` | 普通 Key / workspace                    | `happywan`              | 成功                      | `wan3.0-video` 成功     | …           |
+| 例:`video generate` | Token Plan(已应用套餐 Profile 预设)     | `happywan`(等预设)      | 标准版可放行 / Prime 拒绝 | `happyhorse-1.1-*` 成功 | …           |
+| 例:`video generate` | Token Plan(仅套餐端点,无模型默认值配置) | 命令回退 `wan3.0-video` | 标准版可放行 / Prime 拒绝 | …                       | …           |
 
 把「**只换默认模型**」和「**补齐新模型全部 API 能力**」明确分开;本期不做的能力写进领域 skill notes 为 **CLI 暂未覆盖**,避免用户把模型 API 能力当成 CLI 已支持。
 
@@ -51,7 +51,7 @@
 
 ### C. 命令手册
 
-- [ ] 若 `--model` 的 description 含 default,改命令后跑 `pnpm --filter bailian-cli run generate:reference` 更新对应 `skills/<skill>/reference/<group>.md` 并提交
+- [ ] 若 `--model` 的 description 含 default,改命令后跑 `pnpm --filter bailian-cli run generate:reference` 更新对应 `skills/<skill>/references/commands/<group>.md` 并提交
 - [ ] 同步**拥有该命令的领域 skill**「When to use which command」表中的 Default model(现主要是 `bailian-gen`;精调相关看 `bailian-finetune` 正文示例)。hub `bailian-cli` 已瘦身,一般**不必**再写领域默认模型(见 [skill-change.md](skill-change.md))
 
 ### D. 用户面文档
@@ -133,7 +133,7 @@
 至少覆盖与本次切换相关的组合(按适用勾选):
 
 - [ ] 普通 Key:省略 `--model` 走新默认
-- [ ] Token Plan 已应用套餐预设:省略 `--model` 仍走预设(如 happyhorse),不得误切 HappyWan
+- [ ] Token Plan 已应用套餐预设:省略 `--model` 仍走预设(如 happywan),不得误切到不支持的型号
 - [ ] Token Plan 仅端点、无模型默认值:省略 `--model` 走命令约定回退(如 `wan3.0-video`)
 - [ ] 显式新标准版 + 兼容渠道(含 Token Plan) → 成功
 - [ ] 显式新型号 + 不兼容 endpoint → 上传前失败
@@ -177,7 +177,7 @@ pnpm -F bailian-cli exec tsx src/main.ts <command> --model <legacy-model> --dry-
 ## 常见漏点
 
 - ✗ 改了命令默认模型,但 SKILL.md frontmatter 或领域路由表 Default model 仍写老型号 → AI agent 调用时仍按老型号宣传
-- ✗ 只改了 `reference/` / flag description,忘改 `bailian-gen`(等) SKILL 路由表
+- ✗ 只改了 `references/commands/` / flag description,忘改 `bailian-gen`(等) SKILL 路由表
 - ✗ 废弃模型时只删了代码,e2e 测试还在跑,CI 红
 - ✗ 新模型 endpoint 不一致,但只改了 default,没加 endpoint 分支判断
 - ✗ 只改 generate(等)命令默认,跳过「默认值盘点」,漏掉 Token Plan `profile-presets` / config UI / pipeline 等落点,或把套餐预设与命令回退字符串混为一谈
