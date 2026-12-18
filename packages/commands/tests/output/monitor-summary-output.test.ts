@@ -768,3 +768,43 @@ test("--sample without --depth promotes to deep and says so", async () => {
     true,
   );
 });
+
+test("--start-time overriding --days is announced instead of silently dropped", async () => {
+  const { stderr, exitCode } = await invoke({
+    days: 7,
+    startTime: "2026-12-10T00:00:00+08:00",
+    endTime: "2026-12-17T00:00:00+08:00",
+  });
+  expect(exitCode).toBe(0);
+  expect(stderr).toContain("MONITOR_SUMMARY_DAYS_IGNORED");
+});
+
+test("--timezone accepts an IANA zone and resolves its offset", async () => {
+  const { stdout, exitCode } = await invoke({ days: 7, timezone: "Asia/Shanghai" });
+  expect(exitCode).toBe(0);
+  const report = parseReport(stdout) as unknown as {
+    period: { timezone: string; start: string };
+  };
+  expect(report.period.timezone).toBe("Asia/Shanghai");
+  expect(report.period.start.endsWith("+08:00")).toBe(true);
+});
+
+test("--api-key-id narrows audit and inference sampling alike", async () => {
+  const { exitCode } = await invoke({ days: 7, depth: "deep", sample: 1, apiKeyId: "key-1" });
+  expect(exitCode).toBe(0);
+  const audit = calls.find((call) => call.api === auditLogsApi)!;
+  expect(audit.reqDTO.apikeyIds).toEqual(["key-1"]);
+  const inference = calls.find((call) => call.api === inferenceLogsApi)!;
+  expect(inference.reqDTO.apikeyId).toBe("key-1");
+});
+
+test("--concurrent 1 serializes the first layer in plan order", async () => {
+  const { exitCode } = await invoke({ days: 7, depth: "quick", concurrent: 1 });
+  expect(exitCode).toBe(0);
+  expect(calls.slice(0, 4).map((call) => call.api)).toEqual([
+    statisticApi,
+    modelListApi,
+    errorCodeApi,
+    metricsApi,
+  ]);
+});

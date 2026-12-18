@@ -213,6 +213,8 @@ bl monitor summary --days 30 --out ./stability-report.json
 
 Giving `--sample` without `--depth` promotes the run to `deep` (a warning says so, and `analysis.depthPromoted` records it); combining `--sample` with an explicit `quick`/`standard` is a usage error. `--sample 0` keeps the extra deep evidence but skips log sampling.
 
+`--timezone` accepts a fixed offset (`+08:00`) or an IANA zone (`Asia/Shanghai`). `--start-time` overrides `--days` and says so with a warning. `--api-key-id` narrows monitor reads and both log samplers; `--channel`/`--source` narrow monitor and audit reads (the inference-log API has no such fields, which the report lists as an evidence gap). `--concurrent` bounds every parallel stage; log sampling stays serialized to avoid gateway flow control.
+
 The command never writes: quota increases, alert rules and log/delivery switches only appear as recommendations. Missing data is reported as `unknown` with a reason code, never as zero. Audit logs reach back at most 168 hours; hourly 429 series locate the relative peak and may be undersampled; rate-limit pressure is an instantaneous 5-minute value. Use `--fail-on warning|alert` to exit non-zero after the report is printed, for scheduled checks.
 
 `--out` archives the same JSON document (also in text mode) and never overwrites an existing file. Request/response bodies are included only when the platform retained them; review the file before sharing.

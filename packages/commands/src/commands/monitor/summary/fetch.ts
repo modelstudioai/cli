@@ -226,6 +226,20 @@ async function mapLimit<Item, Result>(
   return results;
 }
 
+/** Named independent reads, bounded by --concurrent (keeps every stage honest about it). */
+async function parallelTasks<Tasks extends Record<string, () => Promise<unknown>>>(
+  tasks: Tasks,
+  limit: number,
+): Promise<{ [Key in keyof Tasks]: Awaited<ReturnType<Tasks[Key]>> }> {
+  const entries = Object.entries(tasks) as Array<[keyof Tasks, () => Promise<unknown>]>;
+  const results = await mapLimit(entries, limit, ([, task]) => task());
+  const settled = {} as { [Key in keyof Tasks]: Awaited<ReturnType<Tasks[Key]>> };
+  entries.forEach(([key], index) => {
+    settled[key] = results[index] as Awaited<ReturnType<Tasks[typeof key]>>;
+  });
+  return settled;
+}
+
 function filterDTO(request: SummaryRequest): Record<string, unknown> {
   return buildTelemetryFilters(
     {
@@ -525,19 +539,29 @@ async function fetchInferenceSamples(
 ): Promise<LogSampleRow[]> {
   const { request } = context;
   const window = auditWindow(request);
-  const resp = await pollTelemetryData(context.client, LIST_INFERENCE_LOGS_API, {
-    ...(request.workspaceId
-      ? { workspaceId: request.workspaceId, filterWorkspaceId: request.workspaceId }
-      : {}),
-    startTime: String(window.startTime),
-    endTime: String(window.endTime),
-    model,
-    maxResults: request.sample,
-    skip: 0,
-    needFullContent: false,
-    statusCodeTypes: ["CLIENT_ERROR", "SERVER_ERROR"],
-  });
-  return ((resp.list as ModelLogEntry[]) ?? []).map((entry) => normalizeLogSample(entry));
+  // The inference log API takes a single model and a single API key id, so narrow
+  // keys are queried one by one instead of silently dropping --api-key-id.
+  const keyIds = request.filters.apikeyIds?.length ? request.filters.apikeyIds : [undefined];
+  const samples: LogSampleRow[] = [];
+  for (const keyId of keyIds) {
+    const resp = await pollTelemetryData(context.client, LIST_INFERENCE_LOGS_API, {
+      ...(request.workspaceId
+        ? { workspaceId: request.workspaceId, filterWorkspaceId: request.workspaceId }
+        : {}),
+      startTime: String(window.startTime),
+      endTime: String(window.endTime),
+      model,
+      ...(keyId ? { apikeyId: keyId } : {}),
+      maxResults: request.sample,
+      skip: 0,
+      needFullContent: false,
+      statusCodeTypes: ["CLIENT_ERROR", "SERVER_ERROR"],
+    });
+    samples.push(
+      ...((resp.list as ModelLogEntry[]) ?? []).map((entry) => normalizeLogSample(entry)),
+    );
+  }
+  return samples;
 }
 
 async function fetchBodies(
@@ -660,46 +684,58 @@ export async function fetchSummaryEvidence(
   });
 
   // --- S1: first layer, always ---------------------------------------------
-  const [overview, modelRowsResult, globalErrors, trend] = await Promise.all([
-    runSource<ModelStatistic>(context, "S1.overview", STATISTIC_API, async () => {
-      const resp = await pollTelemetryData(client, STATISTIC_API, {
-        ...base,
-        startTime: request.startTime,
-        endTime: request.endTime,
-      });
-      return resp as ModelStatistic;
-    }),
-    runSource<{ rows: ModelStatisticItem[]; workspacePinned: boolean }>(
-      context,
-      "S1.models",
-      MODEL_STATISTIC_LIST_API,
-      () => fetchModelRows(context),
-      (result) => result.rows.length === 0,
-    ),
-    runSource<ErrorCodeRow[]>(context, "S1.errors", ERROR_CODE_API, async () =>
-      normalizeErrorCodeRows(
-        await pollTelemetryData(client, ERROR_CODE_API, {
-          ...base,
-          startTime: request.startTime,
-          endTime: request.endTime,
+  const {
+    overview,
+    models: modelRowsResult,
+    errors: globalErrors,
+    trend,
+  } = await parallelTasks(
+    {
+      overview: () =>
+        runSource<ModelStatistic>(context, "S1.overview", STATISTIC_API, async () => {
+          const resp = await pollTelemetryData(client, STATISTIC_API, {
+            ...base,
+            startTime: request.startTime,
+            endTime: request.endTime,
+          });
+          return resp as ModelStatistic;
         }),
-      ),
-    ),
-    runSource<MonitorSeries[]>(
-      context,
-      "S1.trend",
-      METRICS_API,
-      () =>
-        fetchSeries(context, {
-          ...base,
-          metricFilters: metricFilter(["model_call_count"]),
-          startTime: request.startTime,
-          endTime: request.endTime,
-          step: autoStep(request.startTime, request.endTime),
-        }),
-      (series) => metricPoints(series, "model_call_count").length === 0,
-    ),
-  ]);
+      models: () =>
+        runSource<{ rows: ModelStatisticItem[]; workspacePinned: boolean }>(
+          context,
+          "S1.models",
+          MODEL_STATISTIC_LIST_API,
+          () => fetchModelRows(context),
+          (result) => result.rows.length === 0,
+        ),
+      errors: () =>
+        runSource<ErrorCodeRow[]>(context, "S1.errors", ERROR_CODE_API, async () =>
+          normalizeErrorCodeRows(
+            await pollTelemetryData(client, ERROR_CODE_API, {
+              ...base,
+              startTime: request.startTime,
+              endTime: request.endTime,
+            }),
+          ),
+        ),
+      trend: () =>
+        runSource<MonitorSeries[]>(
+          context,
+          "S1.trend",
+          METRICS_API,
+          () =>
+            fetchSeries(context, {
+              ...base,
+              metricFilters: metricFilter(["model_call_count"]),
+              startTime: request.startTime,
+              endTime: request.endTime,
+              step: autoStep(request.startTime, request.endTime),
+            }),
+          (series) => metricPoints(series, "model_call_count").length === 0,
+        ),
+    },
+    request.concurrent,
+  );
 
   const rows = modelRowsResult.data?.rows ?? [];
   const { drilled, skipped } = selectDrillTargets(rows, request);
@@ -749,32 +785,44 @@ export async function fetchSummaryEvidence(
     "en-US": "Cross checks: alert coverage, log/delivery switches and rate-limit pressure…",
     "zh-CN": "交叉核对：告警覆盖、日志/投递开关与限流余量…",
   });
-  const [alertRulesResult, logStatus, delivery, quotaPressure] = await Promise.all([
-    runSource<{ rules: AlertRuleSummary[]; truncated: boolean }>(
-      context,
-      "S3.alertRules",
-      LIST_RULES_API,
-      () => fetchAlertRules(context),
-      (result) => result.rules.length === 0,
-    ),
-    runSource<LogStatusSummary>(
-      context,
-      "S3.logStatus",
-      "getTelemetryServiceStatus",
-      () => fetchLogStatus(context),
-      () => false,
-    ),
-    runSource<DeliveryStatusSummary>(
-      context,
-      "S3.delivery",
-      "getTelemetryGroupStatus",
-      () => fetchDelivery(context),
-      () => false,
-    ),
-    runSource<QuotaPressureRow[]>(context, "S3.quotaPressure", "monitor.getMonitorData", () =>
-      fetchQuotaPressure(context, drilledNames),
-    ),
-  ]);
+  const {
+    alertRules: alertRulesResult,
+    logStatus,
+    delivery,
+    quotaPressure,
+  } = await parallelTasks(
+    {
+      alertRules: () =>
+        runSource<{ rules: AlertRuleSummary[]; truncated: boolean }>(
+          context,
+          "S3.alertRules",
+          LIST_RULES_API,
+          () => fetchAlertRules(context),
+          (result) => result.rules.length === 0,
+        ),
+      logStatus: () =>
+        runSource<LogStatusSummary>(
+          context,
+          "S3.logStatus",
+          "getTelemetryServiceStatus",
+          () => fetchLogStatus(context),
+          () => false,
+        ),
+      delivery: () =>
+        runSource<DeliveryStatusSummary>(
+          context,
+          "S3.delivery",
+          "getTelemetryGroupStatus",
+          () => fetchDelivery(context),
+          () => false,
+        ),
+      quotaPressure: () =>
+        runSource<QuotaPressureRow[]>(context, "S3.quotaPressure", "monitor.getMonitorData", () =>
+          fetchQuotaPressure(context, drilledNames),
+        ),
+    },
+    request.concurrent,
+  );
   evidence.cross = {
     ...evidence.cross,
     alertRules: { ...alertRulesResult, data: alertRulesResult.data?.rules },
@@ -851,28 +899,35 @@ export async function fetchSummaryEvidence(
     "en-US": "Extra evidence: quota change history, alert history/templates and model catalog…",
     "zh-CN": "补充证据：配额变更史、告警历史/模板与模型目录…",
   });
-  const [quotaHistory, alertHistories, alertTemplates, catalog] = await Promise.all([
-    runSource<QuotaChangeRow[]>(context, "S4.quotaHistory", HISTORY_API, () =>
-      fetchQuotaHistory(context),
-    ),
-    runSource<number>(
-      context,
-      "S4.alertHistories",
-      LIST_HISTORIES_API,
-      () => fetchAlertCount(context, LIST_HISTORIES_API),
-      () => false,
-    ),
-    runSource<number>(
-      context,
-      "S4.alertTemplates",
-      LIST_TEMPLATES_API,
-      () => fetchAlertCount(context, LIST_TEMPLATES_API),
-      () => false,
-    ),
-    runSource<CatalogEntry[]>(context, "S4.catalog", "listFoundationModels", () =>
-      fetchAllModels(client),
-    ),
-  ]);
+  const { quotaHistory, alertHistories, alertTemplates, catalog } = await parallelTasks(
+    {
+      quotaHistory: () =>
+        runSource<QuotaChangeRow[]>(context, "S4.quotaHistory", HISTORY_API, () =>
+          fetchQuotaHistory(context),
+        ),
+      alertHistories: () =>
+        runSource<number>(
+          context,
+          "S4.alertHistories",
+          LIST_HISTORIES_API,
+          () => fetchAlertCount(context, LIST_HISTORIES_API),
+          () => false,
+        ),
+      alertTemplates: () =>
+        runSource<number>(
+          context,
+          "S4.alertTemplates",
+          LIST_TEMPLATES_API,
+          () => fetchAlertCount(context, LIST_TEMPLATES_API),
+          () => false,
+        ),
+      catalog: () =>
+        runSource<CatalogEntry[]>(context, "S4.catalog", "listFoundationModels", () =>
+          fetchAllModels(client),
+        ),
+    },
+    request.concurrent,
+  );
   evidence.cross = { ...evidence.cross, quotaHistory, alertHistories, alertTemplates, catalog };
 
   return finish(context, evidence);

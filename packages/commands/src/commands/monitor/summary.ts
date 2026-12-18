@@ -43,6 +43,27 @@ function parseTimezoneOffset(timezone: string): number {
   return sign * (hours! * 60 + minutes!);
 }
 
+/** Resolve an IANA zone (e.g. Asia/Shanghai) to its offset at a given instant. */
+function ianaOffsetMinutes(timeZone: string, atMs: number): number | undefined {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "longOffset",
+    }).formatToParts(new Date(atMs));
+    const name = parts.find((part) => part.type === "timeZoneName")?.value ?? "";
+    if (name === "GMT") return 0;
+    const match = /^GMT([+-])(\d{2}):(\d{2})$/.exec(name);
+    if (!match) return undefined;
+    return (match[1] === "-" ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3]));
+  } catch {
+    return undefined;
+  }
+}
+
+function isSupportedTimezone(label: string): boolean {
+  return TIMEZONE_PATTERN.test(label) || ianaOffsetMinutes(label, Date.now()) != null;
+}
+
 function isIntegerInRange(value: number | undefined, min: number, max: number): boolean {
   return value == null || (Number.isInteger(value) && value >= min && value <= max);
 }
@@ -81,10 +102,10 @@ function validateSummaryFlags(flags: {
       "zh-CN": "--concurrent 必须是 1 到 8 之间的整数。",
     };
   }
-  if (flags.timezone != null && !TIMEZONE_PATTERN.test(flags.timezone)) {
+  if (flags.timezone != null && !isSupportedTimezone(flags.timezone)) {
     return {
-      "en-US": "--timezone must be a fixed offset like +08:00.",
-      "zh-CN": "--timezone 必须是固定偏移，例如 +08:00。",
+      "en-US": "--timezone must be a fixed offset like +08:00 or an IANA zone like Asia/Shanghai.",
+      "zh-CN": "--timezone 必须是固定偏移（如 +08:00）或 IANA 时区名（如 Asia/Shanghai）。",
     };
   }
   // --sample without --depth promotes the run to deep (handled in run).
@@ -189,8 +210,10 @@ export default defineTelemetryCommand({
       type: "string",
       valueHint: "<offset>",
       description: {
-        "en-US": "Fixed offset for calendar-day peaks, e.g. +08:00 (default: +08:00)",
-        "zh-CN": "日历日峰值所用固定时区偏移，例如 +08:00（默认：+08:00）",
+        "en-US":
+          "Timezone for calendar-day peaks: fixed offset (+08:00) or IANA zone (Asia/Shanghai). Default: +08:00",
+        "zh-CN":
+          "日历日峰值所用时区：固定偏移（+08:00）或 IANA 时区名（Asia/Shanghai）。默认：+08:00",
       },
     },
     concurrent: {
@@ -279,12 +302,40 @@ export default defineTelemetryCommand({
     const timezone = flags.timezone ?? "+08:00";
     const { startTime, endTime } = resolveTimeRange(flags, DEFAULT_DAYS);
     const days = Math.max(1, Math.round((endTime - startTime) / 86_400_000));
+    const timezoneOffsetMinutes = TIMEZONE_PATTERN.test(timezone)
+      ? parseTimezoneOffset(timezone)
+      : ianaOffsetMinutes(timezone, endTime)!;
+
+    // An explicit flag that cannot take effect is announced, never silently dropped.
+    if (flags.days != null && flags.startTime != null) {
+      ctx.output.warning({
+        code: "MONITOR_SUMMARY_DAYS_IGNORED",
+        message: {
+          "en-US": "--start-time overrides --days; the day count was not used.",
+          "zh-CN": "--start-time 覆盖 --days；本次未使用天数参数。",
+        },
+        details: { days: flags.days, startTime: flags.startTime },
+      });
+    }
+    if (
+      !TIMEZONE_PATTERN.test(timezone) &&
+      ianaOffsetMinutes(timezone, startTime) !== timezoneOffsetMinutes
+    ) {
+      ctx.output.warning({
+        code: "MONITOR_SUMMARY_DST_WINDOW",
+        message: {
+          "en-US": `The window crosses a daylight-saving change in ${timezone}; peak labels use the offset at --end-time.`,
+          "zh-CN": `窗口跨越 ${timezone} 的夏令时切换；峰值标注采用 --end-time 时刻的偏移。`,
+        },
+        details: { timezone },
+      });
+    }
 
     const request: SummaryRequest = {
       startTime,
       endTime,
       timezone,
-      timezoneOffsetMinutes: parseTimezoneOffset(timezone),
+      timezoneOffsetMinutes,
       depth,
       top: flags.top ?? 5,
       sample: flags.sample ?? 3,

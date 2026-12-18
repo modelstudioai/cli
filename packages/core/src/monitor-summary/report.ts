@@ -182,6 +182,20 @@ export function buildSummaryReport(input: BuildReportInput): MonitorSummaryRepor
       }),
     );
   }
+  if (
+    request.depth === "deep" &&
+    request.sample > 0 &&
+    (request.filters.channels?.length || request.filters.sources?.length)
+  ) {
+    deepDiveMissing.push(
+      localize({
+        "en-US":
+          "Inference-log sampling cannot filter by channel/source (the API exposes no such fields); audit samples are narrowed, inference samples are not.",
+        "zh-CN":
+          "推理日志采样无法按 channel/source 过滤（接口无该字段）；审计采样已收窄，推理采样未按这些维度收窄。",
+      }),
+    );
+  }
 
   for (const model of evidence.drilled) {
     const row = modelRows.find((item) => item.model === model);

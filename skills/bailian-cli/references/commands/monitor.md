@@ -362,7 +362,7 @@ bl monitor overview --output json
 | `--depth <quick\|standard\|deep>`  | string | no       | quick: first layer only; standard: + per-model cause, peaks and cross checks; deep: + log samples and request bodies (default: standard) |
 | `--top <n>`                        | number | no       | Failing models to drill into, 1-20 (default: 5)                                                                                          |
 | `--sample <n>`                     | number | no       | Failure log samples per model, 0-10 (default: 3). Without --depth this promotes the run to deep; an explicit quick/standard is rejected. |
-| `--timezone <offset>`              | string | no       | Fixed offset for calendar-day peaks, e.g. +08:00 (default: +08:00)                                                                       |
+| `--timezone <offset>`              | string | no       | Timezone for calendar-day peaks: fixed offset (+08:00) or IANA zone (Asia/Shanghai). Default: +08:00                                     |
 | `--concurrent <n>`                 | number | no       | Parallel read requests, 1-8 (default: 4)                                                                                                 |
 | `--fail-on <none\|warning\|alert>` | string | no       | Exit non-zero after printing the report when a model reaches this level (default: none)                                                  |
 | `--out <path>`                     | string | no       | Archive the JSON report to this file; existing files are never overwritten                                                               |
