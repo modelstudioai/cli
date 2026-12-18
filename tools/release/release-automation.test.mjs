@@ -1,10 +1,17 @@
 import { expect, test } from "vite-plus/test";
+import { createHash } from "node:crypto";
+import { authorizeAgentRun, recoverAgentReceipt } from "./migration/agent-authorization.mjs";
+import { approvalBinding } from "./migration/oss-reconciliation.mjs";
+import { authorize } from "./migration/prepared.mjs";
 import { ALL_PACKAGES } from "./lib/packages.mjs";
 import {
   approved,
   authorizeSignal,
   openPreparedRelease,
   originalTestStart,
+  originalStart,
+  compareVersions,
+  validateReleaseDecision,
   prepare,
   recoverStablePublish,
   refreshCandidate,
@@ -177,21 +184,27 @@ function fixture() {
           parents: [{ sha: state.mergeParent ?? state.main }],
           tree: { sha: state.mergeTree ?? initialHead },
         };
-      if (path.startsWith("/git/commits/")) return { tree: { sha: initialHead } };
+      if (path.startsWith("/git/commits/"))
+        return {
+          tree: { sha: initialHead },
+          message: state.candidateMessage ?? "Published-stable: 2.0.0 " + base,
+        };
       if (path.startsWith("/git/ref/tags/v")) {
         if (!state.tag) throw noTag;
         return { object: { type: "commit", sha: state.tag } };
       }
       if (path.startsWith("/contents/")) {
+        const version = state.version ?? "2.0.1";
         const itsBase = [base, nextBase].includes(path.split("?ref=")[1]);
         if (path.includes("SKILL.md")) {
-          const skill = '---\nversion: "' + (itsBase ? "2.0.0" : "2.0.1") + '"\n---\n';
+          const skill = '---\nversion: "' + (itsBase ? "2.0.0" : version) + '"\n---\n';
           return { encoding: "base64", content: Buffer.from(skill).toString("base64") };
         }
         const changelog = "## [2.0.0] - 2026-01-01\n\n- Previously published content.\n";
         const text = path.includes("CHANGELOG")
-          ? (itsBase ? "" : "## [2.0.1] - 2026-01-02\n\n- Updated behaviour.\n\n") + changelog
-          : JSON.stringify({ name: "fixture", version: itsBase ? "2.0.0" : "2.0.1" });
+          ? (itsBase ? "" : "## [" + version + "] - 2026-01-02\n\n- Updated behaviour.\n\n") +
+            changelog
+          : JSON.stringify({ name: "fixture", version: itsBase ? "2.0.0" : version });
         return { encoding: "base64", content: Buffer.from(text).toString("base64") };
       }
       throw new Error("Unexpected read: " + path);
@@ -210,7 +223,9 @@ function fixture() {
       }
       if (path === "/pulls" && method === "POST") {
         const number = Math.max(0, ...prs.map((pr) => pr.number)) + 1;
-        return addPull(number, { head: { ref: body.head, repo, sha: editedHead } });
+        return addPull(number, {
+          head: { ref: body.head, repo, sha: state.openHead ?? editedHead },
+        });
       }
       if (path.endsWith("/requested_reviewers") && method === "POST") {
         const number = Number(path.split("/")[2]);
@@ -1088,7 +1103,6 @@ test("live handoff requires opt-in, delivers only the approved squash SHA, and d
 });
 
 test("automatic authorization binds the original live Start, independent reviewer, merge tree and current build run", async () => {
-  const { authorizeAgentRun } = await import("./migration/agent-authorization.mjs");
   const { api, addPull, checks, reviews, state } = fixture();
   const repo = config.repository;
   const productionRepo = "modelstudioai/cli";
@@ -1189,7 +1203,6 @@ test("automatic authorization binds the original live Start, independent reviewe
   state.mergeTree = editedHead;
   await expect(check()).rejects.toThrow("tree");
   state.mergeTree = initialHead;
-  const { recoverAgentReceipt } = await import("./migration/agent-authorization.mjs");
   const terminal = {
     ...run,
     run_number: 12,
@@ -1336,7 +1349,11 @@ test("Start routes trusted gate and receipt events without starting generation",
     "workflow_dispatch",
     "workflow_run",
   ]);
-  expect(start.on.workflow_dispatch.inputs.mode.options).toEqual(["beta 版", "正式版"]);
+  expect(start.on.workflow_dispatch.inputs.mode.options).toEqual([
+    "beta 版",
+    "正式版",
+    "大版本（需开源审批）",
+  ]);
   expect(start.jobs["validate-entry"].if).toContain(
     "inputs.mode != 'beta 版' && inputs.repair == ''",
   );
@@ -1370,7 +1387,13 @@ test("Start routes trusted gate and receipt events without starting generation",
   expect(repair.required).toBe(false);
   expect(repair.default).toBeUndefined();
   const title = start["run-name"];
-  expect(title).toContain("inputs.mode == '正式版' && '准备正式版发布 PR'");
+  expect(title).toContain("inputs.mode == '正式版' && '准备正式版发布 PR（自动）'");
+  expect(title).toContain(
+    "inputs.mode == '大版本（需开源审批）' && '准备大版本发布 PR（需开源审批）'",
+  );
+  expect(start.jobs["request-review"].if).toContain("needs.plan.outputs.policy != 'automatic'");
+  expect(start.jobs.plan.if).toContain("inputs.mode == '大版本（需开源审批）'");
+  expect(start.jobs.open.env.RELEASE_POLICY).toBe(start.jobs.generate.env.RELEASE_POLICY);
   expect(title).toContain("github.event.workflow_run.event == 'pull_request_review'");
   for (const label of [
     "检查发布条件（收到评审）",
@@ -1415,4 +1438,338 @@ test("only the four user-facing workflows remain in the source tree", async () =
     "publish-skills.yml",
     "publish.yml",
   ]);
+});
+
+function releaseScenario(policy = "automatic", version = "2.0.1") {
+  const lab = fixture();
+  const { api, state } = lab;
+  const repo = "modelstudioai/cli";
+  state.openHead = initialHead;
+  state.version = version;
+  const settings = {
+    ...config,
+    repository: repo,
+    reviewerIds: [19],
+    allowLive: true,
+    liveStart: true,
+    policy,
+    resolveStart: (number) => originalStart(api, settings, number),
+    resolveMode: async (number) => (await settings.resolveStart(number)).mode,
+  };
+  const start = {
+    id: 100,
+    workflow_id: 289580512,
+    repository: { full_name: repo },
+    event: "workflow_dispatch",
+    path: ".github/workflows/publish.yml",
+    head_branch: "main",
+    head_sha: base,
+    conclusion: "success",
+    actor: { type: "User", login: "reviewer", id: 19 },
+    display_title:
+      policy === "major" ? "准备大版本发布 PR（需开源审批）" : "准备正式版发布 PR（自动）",
+  };
+  const get = api.get.bind(api);
+  api.get = async (path) => {
+    if (path === "/actions/runs/100") return start;
+    const data = await get(path);
+    if (path.startsWith("/actions/workflows/ci.yml/runs?"))
+      data.workflow_runs[0].head_repository = { full_name: repo };
+    return data;
+  };
+  const write = api.write.bind(api);
+  api.write = async (path, method, body, actor) => {
+    const result = await write(
+      path,
+      method,
+      body,
+      actor ?? (path === "/check-runs" ? "release-app" : "github-actions[bot]"),
+    );
+    if (path === "/pulls") {
+      result.head.repo.full_name = repo;
+      result.user.id = 17;
+    }
+    return result;
+  };
+  const open = () =>
+    openPreparedRelease(api, settings, {
+      branch: "release/agent-test/" + base + "-s100",
+      base,
+      version,
+      body: "Release notes",
+      head: initialHead,
+      runId: "100",
+    });
+  return { ...lab, settings, start, open };
+}
+
+test.each(["2.0.1", "2.1.0"])(
+  "authorized stable Start merges %s once with CI and no reviews",
+  async (version) => {
+    const { open, gate, state, settings, api, dispatchedRuns, calls } = releaseScenario(
+      "automatic",
+      version,
+    );
+    await open();
+    state.ci = "in_progress";
+    expect(await gate(settings)).toBe("waiting-for-ci");
+    state.ci = "success";
+    expect(await gate(settings)).toBe("publish-dispatched");
+    expect(await recoverStablePublish(api, settings)).toBe("publish-already-dispatched");
+    expect(dispatchedRuns).toHaveLength(1);
+    expect(calls.at(-1).body.client_payload).toEqual({
+      release_pr: "1",
+      release_version: version,
+      merge_sha: squashHead,
+    });
+  },
+);
+
+test("a fresh manual request cannot reuse another policy or an edited candidate", async () => {
+  const { open, settings, api, state, gate } = releaseScenario();
+  await open();
+  await expect(
+    prepare(api, settings, { runId: "101", mode: "live", policy: "major" }),
+  ).rejects.toThrow(/policy/i);
+  const pr = await api.get("/pulls/1");
+  pr.head.sha = state.ciHead = editedHead;
+  await expect(gate(settings)).rejects.toThrow(/candidate/i);
+  expect(pr.merged).toBe(false);
+});
+
+test("ordinary Start cannot create a major, nor major silently downgrade", async () => {
+  for (const [policy, version] of [
+    ["automatic", "3.0.0"],
+    ["major", "2.1.0"],
+    ["major", "3.0.1"],
+    ["major", "4.0.0"],
+  ]) {
+    expect(() => compareVersions("2.0.0", version, policy)).toThrow();
+  }
+  expect(() => compareVersions("2.0.0", "3.0.0", "major")).not.toThrow();
+  for (const body of [
+    "",
+    "RELEASE_DECISION: hold",
+    "RELEASE_DECISION: major",
+    "RELEASE_DECISION: minor",
+    "RELEASE_DECISION: patch\nRELEASE_DECISION: hold",
+  ]) {
+    expect(() => validateReleaseDecision(body, "2.0.0", "2.0.1", "automatic")).toThrow();
+  }
+  expect(() =>
+    validateReleaseDecision("RELEASE_DECISION: patch\nOK", "2.0.0", "2.0.1", "automatic"),
+  ).not.toThrow();
+});
+
+test("major needs explicit, current, version-specific open source clearance, including after Gate proof", async () => {
+  const { open, gate, settings, reviews, state, calls } = releaseScenario("major", "3.0.0");
+  await open();
+  const confirmation = {
+    ...review(initialHead),
+    user: { id: 19, login: "reviewer", type: "User" },
+    body: "开源审批已通过 v3.0.0 REF-123",
+  };
+  for (const change of [
+    { body: "" },
+    { body: "开源审批已通过 v2.0.0 REF-123" },
+    { body: "开源审批已通过 v3.0.0" },
+    { commit_id: editedHead },
+    { user: { ...confirmation.user, id: 21 } },
+    { state: "DISMISSED" },
+  ]) {
+    reviews.set(1, [{ ...confirmation, ...change }]);
+    expect(await gate(settings)).toBe("waiting-for-open-source-approval");
+  }
+  reviews.set(1, [confirmation]);
+  state.dismissOnProof = true;
+  expect(await gate(settings)).toBe("candidate-changed");
+  expect(calls.some((call) => call.path.endsWith("/merge"))).toBe(false);
+  state.dismissOnProof = false;
+  reviews.set(1, [{ ...confirmation, id: 12 }]);
+  expect(await gate(settings)).toBe("publish-dispatched");
+});
+
+test("automatic release waits on current requested changes without requiring an approval", async () => {
+  const { open, gate, settings, reviews } = releaseScenario();
+  await open();
+  const veto = {
+    ...review(initialHead, "CHANGES_REQUESTED"),
+    user: { type: "User", id: 19, login: "reviewer" },
+  };
+  reviews.set(1, [veto]);
+  expect(await gate(settings)).toBe("waiting-for-approval");
+  reviews.set(1, [{ ...veto, state: "DISMISSED" }]);
+  expect(await gate(settings)).toBe("publish-dispatched");
+});
+
+test("untrusted original actor, wrong workflow and missing App issuance fail closed", async () => {
+  const { open, start, gate, settings, checks } = releaseScenario();
+  await open();
+  start.triggering_actor = { id: 21 };
+  await expect(gate(settings)).rejects.toThrow();
+  start.triggering_actor = start.actor;
+  start.actor.id = 20;
+  await expect(gate(settings)).rejects.toThrow();
+  start.actor.id = 19;
+  start.workflow_id = 33;
+  await expect(gate(settings)).rejects.toThrow();
+  start.workflow_id = 289580512;
+  checks.length = 0;
+  await expect(gate(settings)).rejects.toThrow(/candidate/i);
+});
+
+test.each([
+  ["automatic", "2.0.1"],
+  ["major", "3.0.0"],
+])(
+  "%s delivery and post-main-advance recovery require the same Gate evidence",
+  async (policy, version) => {
+    const { open, gate, settings, api, calls, reviews, start, state } = releaseScenario(
+      policy,
+      version,
+    );
+    await open();
+    const decision = {
+      ...review(initialHead),
+      user: { id: 19, login: "reviewer", type: "User" },
+      body: "开源审批已通过 v3.0.0 REF-123",
+    };
+    if (policy === "major") reviews.set(1, [decision]);
+    expect(await gate(settings)).toBe("publish-dispatched");
+    const repository = settings.repository;
+    const run = {
+      id: 7,
+      run_attempt: 1,
+      run_number: 12,
+      repository: { full_name: repository },
+      head_branch: "main",
+      head_sha: squashHead,
+      path: ".github/workflows/publish.yml",
+      workflow_id: 289580512,
+      event: "repository_dispatch",
+      actor: { login: "github-actions[bot]", type: "Bot" },
+      status: "in_progress",
+      display_title: "发布正式版 · PR #1 · " + squashHead,
+    };
+    const read = api.get.bind(api);
+    api.get = (path) =>
+      ["/actions/runs/7", "/actions/runs/7/attempts/1"].includes(path) ? run : read(path);
+    const env = {
+      GITHUB_REPOSITORY: repository,
+      GITHUB_REF: "refs/heads/main",
+      GITHUB_EVENT_NAME: run.event,
+      GITHUB_WORKFLOW_REF: repository + "/" + run.path + "@refs/heads/main",
+      AGENT_RELEASE_LIVE_ENABLED: "true",
+      RELEASE_ENTRY: "prepared",
+      GITHUB_SHA: squashHead,
+      GITHUB_RUN_ID: "7",
+      GITHUB_RUN_ATTEMPT: "1",
+      RELEASE_BOT_LOGIN: config.bot,
+      RELEASE_APPROVERS: "reviewer",
+      RELEASE_REVIEWER_IDS: "[19]",
+    };
+    const event = {
+      action: "agent-release-live",
+      sender: run.actor,
+      client_payload: calls.at(-1).body.client_payload,
+    };
+    state.candidateMessage = "Published-stable: 1.9.0 " + base;
+    await expect(authorizeAgentRun(api, env, event)).rejects.toThrow();
+    state.candidateMessage = undefined;
+    const receipt = await authorizeAgentRun(api, env, event);
+    expect(receipt.authorization).toMatchObject({
+      policy,
+      initiator: 19,
+      candidate: initialHead,
+      previous: "2.0.0",
+      startId: 100,
+    });
+    if (policy === "major")
+      expect(receipt.authorization).toMatchObject({
+        reference: "REF-123",
+        reviewer: 19,
+        reviewId: 1,
+      });
+    else expect(receipt.authorization).not.toHaveProperty("reviewer");
+    const bytes = JSON.stringify({ source: squashHead, version, mode: "stable", expires: 9999 });
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const bundle = {
+      ...receipt,
+      digest: "sha256:" + digest,
+      artifactId: 39,
+      artifactDigest: "sha256:" + "2".repeat(64),
+    };
+    const { releaseSummary } = await import("./release-policy.mjs");
+    const summary = releaseSummary(bundle, 1);
+    expect(summary).toContain("2.0.0 → " + version);
+    expect(summary).toContain("modelstudioai/cli/pull/1");
+    expect(summary).toContain("modelstudioai/cli/releases/tag/v" + version);
+    expect(authorize(bytes, bundle, squashHead, [19], 1000).version).toEqual(version);
+    expect(() => authorize(bytes, bundle, squashHead, [22], 1000)).toThrow();
+    for (const change of [
+      { policy: policy === "automatic" ? "major" : "automatic" },
+      { previous: version },
+      { published: undefined },
+    ]) {
+      const altered = { ...bundle, authorization: { ...bundle.authorization, ...change } };
+      expect(() => authorize(bytes, altered, squashHead, [19], 1000)).toThrow();
+    }
+    expect(() =>
+      authorize(bytes, { ...bundle, version: "4.0.0" }, squashHead, [19], 1000),
+    ).toThrow();
+    Object.assign(run, { status: "completed", conclusion: "failure" });
+    const owner = {
+      done: false,
+      id: { generation: 12, mode: "stable", version, source: squashHead, digest },
+      approval: { ...approvalBinding(1, bundle), runId: 7, attempt: 1 },
+    };
+    const recover = () =>
+      recoverAgentReceipt(
+        api,
+        { ...env, GITHUB_SHA: nextBase, RECEIPT_PR: "1", GITHUB_EVENT_NAME: "workflow_dispatch" },
+        owner,
+      );
+    expect(await recover()).toEqual(bundle);
+    owner.approval.authorization.startId = 101;
+    await expect(recover()).rejects.toThrow();
+    owner.approval.authorization.startId = 100;
+    if (policy === "major") decision.body = "开源审批已通过 v3.0.0 REF-124";
+    else start.actor.id = 21;
+    await expect(recover()).rejects.toThrow();
+  },
+);
+
+test("stale major replacement inherits its original policy and requires new clearance", async () => {
+  const { open, gate, state, settings, api, reviews } = releaseScenario("major", "3.0.0");
+  await open();
+  reviews.set(1, [
+    {
+      ...review(initialHead),
+      user: { id: 19, type: "User", login: "reviewer" },
+      body: "开源审批已通过 v3.0.0 REF-123",
+    },
+  ]);
+  state.main = nextBase;
+  expect(await gate(settings)).toBe("stale-restarted");
+  state.openHead = editedHead;
+  const plan = await prepare(api, settings, {
+    runId: "41",
+    supersedes: "1",
+    mode: "live",
+    policy: "major",
+  });
+  await openPreparedRelease(api, settings, {
+    ...plan,
+    supersedes: "1",
+    version: "3.0.0",
+    head: editedHead,
+    body: "Notes",
+  });
+  expect(await originalStart(api, settings, 2)).toMatchObject({ policy: "major", startId: 100 });
+  expect(await gate(settings)).toBe("waiting-for-ci");
+  state.ciHead = editedHead;
+  reviews.set(2, reviews.get(1));
+  expect(await gate(settings)).toBe("waiting-for-open-source-approval");
+  reviews.set(2, [{ ...reviews.get(1)[0], id: 2, commit_id: editedHead }]);
+  expect(await gate(settings)).toBe("publish-dispatched");
 });

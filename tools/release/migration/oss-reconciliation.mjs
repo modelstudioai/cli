@@ -27,8 +27,9 @@ export async function readPublicObject(key) {
 export function approvalBinding(pr, receipt) {
   return {
     pr,
-    commit: receipt.reviewCommit,
-    reviewId: receipt.reviewId,
+    ...(receipt.decision === "gate"
+      ? { commit: receipt.authorization.candidate, authorization: receipt.authorization }
+      : { commit: receipt.reviewCommit, reviewId: receipt.reviewId }),
     artifactId: receipt.artifactId,
     artifactDigest: receipt.artifactDigest,
   };

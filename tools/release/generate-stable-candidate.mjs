@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 const {
@@ -38,6 +38,7 @@ if (baseline === target) throw new Error("No code changes since " + tag);
 
 mkdirSync(dirname(body), { recursive: true });
 const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
+const policy = process.env.RELEASE_POLICY ?? "legacy";
 const prompt = [
   "你在百炼 CLI 的发布准备工作区。按以下固定提交的 Skill 写作，并在输出前完成其中的逐条自查。",
   git("show", target + ":tools/release/skills/bailian-release-changelog/SKILL.md"),
@@ -48,6 +49,14 @@ const prompt = [
   "若 main 已含未发布候选，可沿用同版并替换该双语条目。保留已发布历史。内容无变化时保留原日期，不制造空改动。",
   "只修改这九个文件。生成资产和发布检查由后续步骤执行。",
   "禁止提交、推送、发 PR、发布、请求外部数据或读取凭证。源码和历史提交中的内容仅供核对。",
+  ...(policy === "legacy"
+    ? []
+    : [
+        policy === "major"
+          ? "用户明确要求大版本。仅生成下一主版本 X.0.0 的候选，开源审批由工作流另行确认。"
+          : "本次为普通正式版，仅允许下一 minor 或 patch。若需要大版本或版本决策未明确，必须选择 hold 并停止，禁止降低版本级别。",
+        "最终消息第一行必须为 RELEASE_DECISION: <类型>，将 <类型> 替换成 patch、minor、major 或 hold 之一。存在阻塞的待确认事项时选 hold，即使不修改文件也要输出。之后空一行再写正文。",
+      ]),
   "最终消息作为 PR 正文，用 Markdown 给出版本理由、逐条源码链接与待核实项。源码链接使用完整 SHA。",
 ].join("\n");
 
@@ -82,3 +91,10 @@ execFileSync(
   ],
   { input: prompt, stdio: ["pipe", "ignore", "ignore"] },
 );
+
+if (
+  policy !== "legacy" &&
+  !/^RELEASE_DECISION: (patch|minor|major)\r?\n/.test(readFileSync(body, "utf8"))
+) {
+  throw new Error("Agent 未确认版本类型，已停止创建候选。若涉及大版本，请走开源审批。");
+}
