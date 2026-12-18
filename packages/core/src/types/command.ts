@@ -30,6 +30,8 @@ export interface ValueFlag {
    * survive inference: `choices: ["mp3", "wav"] as const`.
    */
   choices?: readonly string[];
+  /** Accept legacy values without advertising them in help or widening the parsed type. */
+  choiceAliases?: Readonly<Record<string, string>>;
   /** Match choices without regard to case and return the declared spelling. */
   caseInsensitiveChoices?: boolean;
 }
@@ -353,6 +355,19 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   defaultApiBaseUrl?: (
     ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize">,
   ) => string | undefined;
+  /**
+   * Select a service or public catalog using the effective Profile, before
+   * requesting credentials. Validate the origin before creating a missing key.
+   */
+  resolveApiTarget?: (
+    ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize" | "output"> & {
+      baseUrl: string;
+      baseUrlIsDefault: boolean;
+      workspaceId?: string;
+      consoleRegion?: string;
+      consoleSite?: Settings["consoleSite"];
+    },
+  ) => { flags?: ParsedFlags<F>; resolveBaseUrl?: () => string | undefined } | undefined;
   /** Credential this command requires. See {@link AuthRequirement}. */
   auth: AuthRequirement;
   /** Commands with their own credentials must never inherit the Profile account. */

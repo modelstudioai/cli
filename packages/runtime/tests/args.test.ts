@@ -139,6 +139,22 @@ test("parseFlags supports the --flag=value form", () => {
   expect(parseFlags(["--prompt=cat"], OPTS).prompt).toBe("cat");
 });
 
+test("parseFlags normalizes legacy choices and still validates the canonical value", () => {
+  const flags = {
+    mode: {
+      type: "string",
+      description: "Mode",
+      valueHint: "<fast|full>",
+      choices: ["fast", "full"],
+      choiceAliases: { quick: "fast", broken: "missing" },
+    },
+  } as const;
+  expect(parseFlags(["--mode=quick"], flags).mode).toBe("fast");
+  for (const invalid of ["broken", "constructor"]) {
+    expect(() => parseFlags(["--mode", invalid], flags)).toThrow(/fast, full/);
+  }
+});
+
 test("parseFlags coerces boolean flags to real booleans", () => {
   expect(parseFlags(["--prompt", "x", "--watermark", "false"], OPTS).watermark).toBe(false);
   expect(parseFlags(["--prompt", "x", "--watermark=true"], OPTS).watermark).toBe(true);
