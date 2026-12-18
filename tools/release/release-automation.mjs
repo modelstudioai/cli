@@ -190,35 +190,69 @@ function markdownTable(section, heading) {
   return rows;
 }
 
-function replaceContinuousTables(text, placeholder) {
-  const lines = text.split("\n");
+function splitHeadingSection(text, heading) {
+  const start = text.indexOf(heading);
+  requireThat(start >= 0, "Missing capability table: " + heading);
+  requireThat(text.indexOf(heading, start + 1) < 0, "Duplicate capability table: " + heading);
+  const bodyStart = start + heading.length;
+  const rest = text.slice(bodyStart);
+  const cut = rest.search(/\n## /);
+  return {
+    head: text.slice(0, bodyStart),
+    body: cut < 0 ? rest : rest.slice(0, cut),
+    tail: cut < 0 ? "" : rest.slice(cut),
+  };
+}
+
+// Replace only the first contiguous markdown table under a heading; later pipe lines stay visible.
+function replaceParsedTable(text, heading, placeholder) {
+  const { head, body, tail } = splitHeadingSection(text, heading);
+  const lines = body.split("\n");
   const out = [];
   let inTable = false;
-  let count = 0;
+  let tableEnded = false;
+  let replaced = false;
   for (const line of lines) {
-    if (line.trim().includes("|")) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      if (inTable) {
+        inTable = false;
+        tableEnded = true;
+      }
+      out.push(line);
+      continue;
+    }
+    if (trimmed.includes("|")) {
+      if (tableEnded) {
+        out.push(line);
+        continue;
+      }
       if (!inTable) {
         out.push(placeholder);
         inTable = true;
-        count += 1;
+        replaced = true;
       }
       continue;
     }
-    inTable = false;
+    if (inTable) {
+      inTable = false;
+      tableEnded = true;
+    }
     out.push(line);
   }
-  requireThat(count > 0, "Missing capability markdown table");
-  return out.join("\n");
+  requireThat(replaced, "Missing capability markdown table: " + heading.trim());
+  return head + out.join("\n") + tail;
 }
 
 function capabilityListLockedShell(text) {
   let shell = text.replace(/\(\d+ entries\)/g, "([[ENTRY_COUNT]] entries)");
   shell = shell.replace(/^Snapshot baseline:.*$/m, "[[SNAPSHOT]]");
-  return replaceContinuousTables(shell, "[[TABLE]]");
+  shell = replaceParsedTable(shell, "## Full-pull section titles (hard)\n", "[[FULL_PULL_TABLE]]");
+  return replaceParsedTable(shell, "## Capability rows\n", "[[TABLE]]");
 }
 
 function relatedDomainsLockedShell(text) {
-  return replaceContinuousTables(text, "[[PREFER_TABLE]]");
+  return replaceParsedTable(text, "# Related capability domains", "[[PREFER_TABLE]]");
 }
 
 export function validateCapabilityAssetRegions(beforeList, afterList, beforeRelated, afterRelated) {
@@ -251,18 +285,21 @@ export function loadCapabilityCommandIndex(root = ".") {
   return commands;
 }
 
+const ENTRY_PLACEHOLDER = /^<[A-Za-z0-9\u4e00-\u9fff\s._:/\-,，。、%]+>$/;
+const ENTRY_OPTIONAL = /^\[[A-Za-z0-9\u4e00-\u9fff\s._:/\-,，。、%]+]$/;
+
+function isEntryPlaceholder(token) {
+  return ENTRY_PLACEHOLDER.test(token) || ENTRY_OPTIONAL.test(token);
+}
+
 function isEntryFlagValue(token) {
-  return (
-    /^<[^<>]+>$/.test(token) ||
-    /^\[[^[\]]+]$/.test(token) ||
-    /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(token)
-  );
+  return isEntryPlaceholder(token) || /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(token);
 }
 
 function capabilityEntryCommand(entry) {
   const trimmed = entry.trim();
   if (!trimmed.startsWith("bl ") || trimmed.includes("…")) return null;
-  if (/[;；`$()|\n\r]|&&/.test(trimmed)) return null;
+  if (/[;；&`$()|\\\n\r]|&&/.test(trimmed)) return null;
   const tokens = trimmed.split(/\s+/).filter(Boolean);
   if (tokens[0] !== "bl") return null;
   const path = [];
@@ -276,14 +313,22 @@ function capabilityEntryCommand(entry) {
   }
   if (!path.length) return null;
   while (index < tokens.length) {
-    const flag = tokens[index];
-    if (flag === "bl" || !/^--[a-z0-9-]+$/.test(flag)) return null;
-    index += 1;
-    if (index >= tokens.length) break;
-    const value = tokens[index];
-    if (/^--[a-z0-9-]+$/.test(value)) continue;
-    if (!isEntryFlagValue(value)) return null;
-    index += 1;
+    const token = tokens[index];
+    if (token === "bl") return null;
+    if (/^--[a-z0-9-]+$/.test(token)) {
+      index += 1;
+      if (index >= tokens.length) break;
+      const value = tokens[index];
+      if (/^--[a-z0-9-]+$/.test(value)) continue;
+      if (!isEntryFlagValue(value)) return null;
+      index += 1;
+      continue;
+    }
+    if (isEntryPlaceholder(token)) {
+      index += 1;
+      continue;
+    }
+    return null;
   }
   return "bl " + path.join(" ");
 }
@@ -295,7 +340,10 @@ function requireTableHeader(row, expected, label) {
 }
 
 function validateFullPullTitles(capabilityList, rowDomains) {
-  if (!capabilityList.includes("## Full-pull section titles (hard)\n")) return;
+  requireThat(
+    capabilityList.includes("## Full-pull section titles (hard)\n"),
+    "Missing full-pull section titles",
+  );
   const titles = markdownTable(capabilityList, "## Full-pull section titles (hard)\n");
   requireThat(titles.length >= 3, "Full-pull titles must contain data rows");
   requireTableHeader(titles[0], ["能力域", "展示名（固定）"], "full-pull title");

@@ -205,6 +205,12 @@ function fixture() {
           const defaults = {
             "capability-list.md": `# Capability list
 
+## Full-pull section titles (hard)
+
+| 能力域 | 展示名（固定） |
+| --- | --- |
+| bailian-cli | 平台与通用能力 |
+
 ## Capability rows
 
 | id | name (zh) | 能力域 | purpose (zh) | entry | changelog |
@@ -1357,6 +1363,12 @@ test("live generation and Gate accept precisely the repository generator's relea
   const commands = loadCapabilityCommandIndex();
   const capabilityList = `# Capability list
 
+## Full-pull section titles (hard)
+
+| 能力域 | 展示名（固定） |
+| --- | --- |
+| bailian-cli | 平台与通用能力 |
+
 ## Capability rows
 
 | id | name (zh) | 能力域 | purpose (zh) | entry | changelog |
@@ -1370,6 +1382,12 @@ test("live generation and Gate accept precisely the repository generator's relea
 | bailian-cli | text-chat | chat |
 `;
   const escapedPipeList = `# Capability list
+
+## Full-pull section titles (hard)
+
+| 能力域 | 展示名（固定） |
+| --- | --- |
+| bailian-cli | 平台与通用能力 |
 
 ## Capability rows
 
@@ -1505,6 +1523,12 @@ test("live generation and Gate accept precisely the repository generator's relea
   ).toThrow(/Duplicate related domain skill/);
   const disconnected = `# Capability list
 
+## Full-pull section titles (hard)
+
+| 能力域 | 展示名（固定） |
+| --- | --- |
+| bailian-cli | 平台与通用能力 |
+
 ## Capability rows
 
 | id | name (zh) | 能力域 | purpose (zh) | entry | changelog |
@@ -1567,6 +1591,14 @@ Keep this prose locked.
       relatedDomains,
     ),
   ).toThrow(/only change entry count, snapshot, or markdown tables/);
+  expect(() =>
+    validateCapabilityAssetRegions(
+      sectionProse,
+      sectionProse + "\n## Trailing | host rule\n\n| keep | visible |\n",
+      relatedDomains,
+      relatedDomains,
+    ),
+  ).toThrow(/only change entry count, snapshot, or markdown tables/);
   expect(() => validateCapabilityAssets(sectionProse, relatedDomains, { commands })).not.toThrow();
   expect(() =>
     validateCapabilityAssets(
@@ -1578,6 +1610,37 @@ Keep this prose locked.
       { commands },
     ),
   ).toThrow(/Unknown full-pull domain skill/);
+  expect(() =>
+    validateCapabilityAssets(
+      capabilityList.replace("## Full-pull section titles (hard)\n\n", ""),
+      relatedDomains,
+      { commands },
+    ),
+  ).toThrow(/Missing full-pull section titles|Unexpected capability list columns/);
+  expect(() =>
+    validateCapabilityAssets(
+      capabilityList.replace(
+        "## Full-pull section titles (hard)",
+        "## Full-pull section titles (soft)",
+      ),
+      relatedDomains,
+      { commands },
+    ),
+  ).toThrow(/Missing full-pull section titles/);
+  expect(() =>
+    validateCapabilityAssets(
+      capabilityList.replace("bl text chat --message <你的问题>", "bl text chat --message <x&y>"),
+      relatedDomains,
+      { commands },
+    ),
+  ).toThrow(/Invalid capability entry/);
+  expect(() =>
+    validateCapabilityAssets(
+      capabilityList.replace("bl text chat --message <你的问题>", "bl text chat <你的问题>"),
+      relatedDomains,
+      { commands },
+    ),
+  ).not.toThrow();
   const indentedList = capabilityList.replace(
     "| text-chat | 文本对话 |",
     "  | text-chat | 文本对话 |",

@@ -572,6 +572,12 @@ test("live validator treats capability asset edits as substantive on an unpublis
   const draft = "## [2.23.0] - 2026-12-11\n\n- Draft.\n\n" + old;
   const capabilityList = `# Capability list
 
+## Full-pull section titles (hard)
+
+| 能力域 | 展示名（固定） |
+| --- | --- |
+| bailian-cli | 平台与通用能力 |
+
 ## Capability rows
 
 | id | name (zh) | 能力域 | purpose (zh) | entry | changelog |
