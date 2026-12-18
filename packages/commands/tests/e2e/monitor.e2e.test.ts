@@ -239,16 +239,36 @@ describe("e2e: monitor summary", () => {
     expect(stderr).toContain("--top must be an integer between 1 and 20");
   });
 
-  test("monitor summary --sample 需要 --depth deep", async () => {
-    const { stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
+  test("monitor summary --sample 与显式 quick/standard 冲突时报用法错误", async () => {
+    for (const depth of ["quick", "standard"]) {
+      const { stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
+        "monitor",
+        "summary",
+        "--sample",
+        "3",
+        "--depth",
+        depth,
+        "--quiet",
+      ]);
+      expect(exitCode).toBe(2);
+      expect(stderr).toContain("--sample cannot be combined with --depth quick or standard");
+    }
+  });
+
+  test("monitor summary 只给 --sample 时自动提升到 deep", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(MONITOR_ROUTES, [
       "monitor",
       "summary",
       "--sample",
-      "3",
-      "--quiet",
+      "2",
+      "--dry-run",
+      "--output",
+      "json",
     ]);
-    expect(exitCode).toBe(2);
-    expect(stderr).toContain("--sample requires --depth deep");
+    expect(exitCode, stderr).toBe(0);
+    const plan = parseStdoutJson<{ depth?: string; depthPromoted?: boolean }>(stdout);
+    expect(plan.depth).toBe("deep");
+    expect(plan.depthPromoted).toBe(true);
   });
 
   test("monitor summary --days 超上限报用法错误", async () => {

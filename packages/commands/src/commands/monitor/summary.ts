@@ -56,21 +56,46 @@ function validateSummaryFlags(flags: {
   sample?: number;
   concurrent?: number;
   timezone?: string;
-}): string | undefined {
+}): LocalizedText | undefined {
   if (!isIntegerInRange(flags.days, 1, MAX_WINDOW_DAYS)) {
-    return `--days must be an integer between 1 and ${MAX_WINDOW_DAYS}.`;
+    return {
+      "en-US": `--days must be an integer between 1 and ${MAX_WINDOW_DAYS}.`,
+      "zh-CN": `--days 必须是 1 到 ${MAX_WINDOW_DAYS} 之间的整数。`,
+    };
   }
-  if (!isIntegerInRange(flags.top, 1, 20)) return "--top must be an integer between 1 and 20.";
-  if (!isIntegerInRange(flags.sample, 0, 10))
-    return "--sample must be an integer between 0 and 10.";
+  if (!isIntegerInRange(flags.top, 1, 20)) {
+    return {
+      "en-US": "--top must be an integer between 1 and 20.",
+      "zh-CN": "--top 必须是 1 到 20 之间的整数。",
+    };
+  }
+  if (!isIntegerInRange(flags.sample, 0, 10)) {
+    return {
+      "en-US": "--sample must be an integer between 0 and 10.",
+      "zh-CN": "--sample 必须是 0 到 10 之间的整数。",
+    };
+  }
   if (!isIntegerInRange(flags.concurrent, 1, 8)) {
-    return "--concurrent must be an integer between 1 and 8.";
+    return {
+      "en-US": "--concurrent must be an integer between 1 and 8.",
+      "zh-CN": "--concurrent 必须是 1 到 8 之间的整数。",
+    };
   }
   if (flags.timezone != null && !TIMEZONE_PATTERN.test(flags.timezone)) {
-    return "--timezone must be a fixed offset like +08:00.";
+    return {
+      "en-US": "--timezone must be a fixed offset like +08:00.",
+      "zh-CN": "--timezone 必须是固定偏移，例如 +08:00。",
+    };
   }
-  if (flags.sample != null && (flags.depth ?? "standard") !== "deep") {
-    return "--sample requires --depth deep.";
+  // --sample without --depth promotes the run to deep (handled in run).
+  // An explicit quick/standard is a real conflict and must be reported.
+  if (flags.sample != null && flags.depth != null && flags.depth !== "deep") {
+    return {
+      "en-US":
+        "--sample cannot be combined with --depth quick or standard. Omit --depth to run deep, or drop --sample.",
+      "zh-CN":
+        "--sample 不能与 --depth quick/standard 同时使用。省略 --depth 即按 deep 执行，或去掉 --sample。",
+    };
   }
   if (flags.startTime && flags.endTime) {
     const start = /^\d+$/.test(flags.startTime)
@@ -82,7 +107,10 @@ function validateSummaryFlags(flags: {
       Number.isFinite(end) &&
       end - start > MAX_WINDOW_DAYS * 86_400_000
     ) {
-      return `The summary window must not exceed ${MAX_WINDOW_DAYS} days.`;
+      return {
+        "en-US": `The summary window must not exceed ${MAX_WINDOW_DAYS} days.`,
+        "zh-CN": `研判窗口不能超过 ${MAX_WINDOW_DAYS} 天。`,
+      };
     }
   }
   return undefined;
@@ -151,8 +179,10 @@ export default defineTelemetryCommand({
       type: "number",
       valueHint: "<n>",
       description: {
-        "en-US": "Failure log samples per model, 0-10; requires --depth deep (default: 3)",
-        "zh-CN": "每模型失败日志采样条数，0-10；需 --depth deep（默认：3）",
+        "en-US":
+          "Failure log samples per model, 0-10 (default: 3). Without --depth this promotes the run to deep; an explicit quick/standard is rejected.",
+        "zh-CN":
+          "每模型失败日志采样条数，0-10（默认：3）。未指定 --depth 时自动按 deep 执行；显式 quick/standard 会被拒绝。",
       },
     },
     timezone: {
@@ -242,7 +272,10 @@ export default defineTelemetryCommand({
   validate: (flags) => validateSummaryFlags(flags),
   async run(ctx) {
     const { settings, flags, identity } = ctx;
-    const depth: SummaryDepth = flags.depth ?? "standard";
+    // Asking for samples only makes sense in deep; when the user did not pick a
+    // depth, promote instead of leaving them with a rejected invocation.
+    const depthPromoted = flags.sample != null && flags.depth == null;
+    const depth: SummaryDepth = flags.depth ?? (depthPromoted ? "deep" : "standard");
     const timezone = flags.timezone ?? "+08:00";
     const { startTime, endTime } = resolveTimeRange(flags, DEFAULT_DAYS);
     const days = Math.max(1, Math.round((endTime - startTime) / 86_400_000));
@@ -269,6 +302,7 @@ export default defineTelemetryCommand({
       ctx.output.result({
         command: "monitor.summary",
         depth,
+        depthPromoted,
         period: { startTime, endTime, days, timezone },
         limits: { concurrent: request.concurrent, top: request.top, sample: request.sample },
         planned: [
@@ -317,6 +351,19 @@ export default defineTelemetryCommand({
       return;
     }
 
+    if (depthPromoted) {
+      ctx.output.warning({
+        code: "MONITOR_SUMMARY_DEPTH_PROMOTED",
+        message: {
+          "en-US":
+            "--sample was given without --depth, so this run uses deep: it additionally reads failure-log samples, request bodies and the extra evidence (quota history, alert history/templates, model catalog).",
+          "zh-CN":
+            "指定了 --sample 但未指定 --depth，本次按 deep 执行：会额外读取失败日志采样、请求正文与补充证据（配额变更史、告警历史/模板、模型目录）。",
+        },
+        details: { depth, sample: request.sample },
+      });
+    }
+
     const outcome = await fetchSummaryEvidence(ctx.client, request, {
       progress: (text) => ctx.output.progress(text),
       debug: (details) =>
@@ -331,6 +378,7 @@ export default defineTelemetryCommand({
       language: ctx.localize({ "en-US": "en-US", "zh-CN": "zh-CN" }) as "en-US" | "zh-CN",
       timing: outcome.timing,
       calls: outcome.calls,
+      depthPromoted,
       drilldownCommands: [],
     });
     // Handoff commands name the classified models, so they are rendered after assembly.

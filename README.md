@@ -211,6 +211,8 @@ bl monitor summary --days 30 --out ./stability-report.json
 
 `--depth quick` stops after the first layer; `standard` (default) adds the per-model error mix, peak day/hour and cross checks (alert coverage, log/delivery switches, instantaneous rate limits); `deep` adds failure-log samples and request bodies where the platform kept them. `--model`, `--api-key-id`, `--channel` and `--source` narrow every read. Defaults: 30 days (max 31), top 5 failing models, `+08:00` peak alignment, 4 parallel reads.
 
+Giving `--sample` without `--depth` promotes the run to `deep` (a warning says so, and `analysis.depthPromoted` records it); combining `--sample` with an explicit `quick`/`standard` is a usage error. `--sample 0` keeps the extra deep evidence but skips log sampling.
+
 The command never writes: quota increases, alert rules and log/delivery switches only appear as recommendations. Missing data is reported as `unknown` with a reason code, never as zero. Audit logs reach back at most 168 hours; hourly 429 series locate the relative peak and may be undersampled; rate-limit pressure is an instantaneous 5-minute value. Use `--fail-on warning|alert` to exit non-zero after the report is printed, for scheduled checks.
 
 `--out` archives the same JSON document (also in text mode) and never overwrites an existing file. Request/response bodies are included only when the platform retained them; review the file before sharing.

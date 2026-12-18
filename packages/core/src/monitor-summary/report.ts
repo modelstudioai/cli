@@ -46,6 +46,7 @@ export interface BuildReportInput {
   language: SummaryLanguage;
   timing: { elapsedMs: number };
   calls: { planned: number; executed: number; retried: number; failed: number };
+  depthPromoted?: boolean;
   /** Reproducible drill-down commands rendered with the product identity. */
   drilldownCommands: string[];
   now?: number;
@@ -663,6 +664,7 @@ export function buildSummaryReport(input: BuildReportInput): MonitorSummaryRepor
     },
     analysis: {
       depth: request.depth,
+      depthPromoted: input.depthPromoted ?? false,
       modelsDrilled: evidence.drilled,
       modelsSkipped: evidence.skipped,
       deepDiveMissing,

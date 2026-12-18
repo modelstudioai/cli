@@ -457,6 +457,7 @@ function parseReport(stdout: string) {
       fetchErrors: Array<{ source: string; message: string }>;
       validation: string[];
       depth: string;
+      depthPromoted: boolean;
       deepDiveMissing: string[];
     };
     handoff: { drilldown: string[] };
@@ -747,4 +748,23 @@ test("non-deep runs report zero sampled rows instead of the default", async () =
   const { stdout, exitCode } = await invoke({ days: 7 });
   expect(exitCode).toBe(0);
   expect(parseReport(stdout).coverage.sampling.rowsPerModel).toBe(0);
+});
+
+test("--sample without --depth promotes to deep and says so", async () => {
+  const { stdout, stderr, exitCode } = await invoke({ days: 7, sample: 2 });
+  expect(exitCode).toBe(0);
+  const report = parseReport(stdout);
+  expect(report.analysis.depth).toBe("deep");
+  expect(report.analysis.depthPromoted).toBe(true);
+  expect(report.coverage.sampling.rowsPerModel).toBe(2);
+  expect(calls.some((call) => call.api === auditLogsApi)).toBe(true);
+  expect(calls.some((call) => call.api === quotaHistoryApi)).toBe(true);
+  const warnings = stderr
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { warning?: { code?: string } });
+  expect(warnings.some((record) => record.warning?.code === "MONITOR_SUMMARY_DEPTH_PROMOTED")).toBe(
+    true,
+  );
 });

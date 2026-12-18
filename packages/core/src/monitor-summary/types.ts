@@ -333,6 +333,8 @@ export interface SummaryCoverage {
 
 export interface SummaryAnalysis {
   depth: SummaryDepth;
+  /** True when --sample without --depth promoted the run to deep. */
+  depthPromoted: boolean;
   modelsDrilled: string[];
   modelsSkipped: Array<{ model: string; reason: ReasonCode }>;
   deepDiveMissing: string[];
