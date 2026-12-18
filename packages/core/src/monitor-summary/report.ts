@@ -163,6 +163,24 @@ export function buildSummaryReport(input: BuildReportInput): MonitorSummaryRepor
       }),
     );
   }
+  if (request.depth === "deep" && request.sample === 0) {
+    deepDiveMissing.push(
+      localize({
+        "en-US":
+          "deep with --sample 0: log sampling and request bodies are disabled; evidence stops at error-code granularity.",
+        "zh-CN": "deep 且 --sample 0：已关闭日志采样与请求正文，证据只到错误码粒度。",
+      }),
+    );
+  }
+  if (request.depth === "standard") {
+    deepDiveMissing.push(
+      localize({
+        "en-US":
+          "standard depth does not sample logs; use --depth deep for raw error text and request bodies.",
+        "zh-CN": "standard 深度不做日志采样；需要报错原文与请求正文请用 --depth deep。",
+      }),
+    );
+  }
 
   for (const model of evidence.drilled) {
     const row = modelRows.find((item) => item.model === model);
@@ -334,7 +352,8 @@ export function buildSummaryReport(input: BuildReportInput): MonitorSummaryRepor
         };
       });
 
-    if (request.depth !== "quick" && samples.length === 0) {
+    // Only claim retention/delivery reasons when sampling was actually attempted.
+    if (request.depth === "deep" && request.sample > 0 && samples.length === 0) {
       deepDiveMissing.push(
         localize({
           "en-US": `${model}: no audit/inference samples (failures outside the 168h retention or delivery off); evidence stops at error-code granularity.`,
@@ -637,7 +656,8 @@ export function buildSummaryReport(input: BuildReportInput): MonitorSummaryRepor
       },
       deliverySwitch: delivery?.deliverySwitch ?? null,
       auditRetentionHours: SUMMARY_THRESHOLDS.auditMaxHours,
-      sampling: { rowsPerModel: request.sample, fullScan: false },
+      // Rows actually requested per model; 0 when this depth does not sample.
+      sampling: { rowsPerModel: request.depth === "deep" ? request.sample : 0, fullScan: false },
       quotaPressure,
       quotaChanges,
     },

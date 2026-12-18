@@ -451,11 +451,13 @@ function parseReport(stdout: string) {
     coverage: {
       deliverySwitch: boolean | null;
       alertRules: { count: number | null; uncoveredFailedModels: string[] };
+      sampling: { rowsPerModel: number; fullScan: boolean };
     };
     analysis: {
       fetchErrors: Array<{ source: string; message: string }>;
       validation: string[];
       depth: string;
+      deepDiveMissing: string[];
     };
     handoff: { drilldown: string[] };
   };
@@ -722,4 +724,27 @@ test("--out with --dry-run writes nothing", async () => {
   const { exitCode } = await invoke({ days: 7, out: target }, { dryRun: true });
   expect(exitCode).toBe(0);
   expect(existsSync(target)).toBe(false);
+});
+
+test("--depth deep --sample 0 disables sampling but keeps the extra deep evidence", async () => {
+  const { stdout, exitCode } = await invoke({ days: 7, depth: "deep", sample: 0 });
+  expect(exitCode).toBe(0);
+  expect(calls.some((call) => call.api === auditLogsApi)).toBe(false);
+  expect(calls.some((call) => call.api === inferenceLogsApi)).toBe(false);
+  expect(calls.some((call) => call.api === originLogApi)).toBe(false);
+  // Extra deep reads still run.
+  expect(calls.some((call) => call.api === quotaHistoryApi)).toBe(true);
+  expect(calls.some((call) => call.api === alertHistoriesApi)).toBe(true);
+  expect(calls.some((call) => call.api === alertTemplatesApi)).toBe(true);
+  expect(calls.some((call) => call.api === quotaCatalogApi)).toBe(true);
+  const report = parseReport(stdout);
+  expect(report.coverage.sampling.rowsPerModel).toBe(0);
+  expect(report.analysis.deepDiveMissing.join(" ")).toContain("--sample 0");
+  expect(report.recommendations.every((entry) => entry.diagnostics.length === 0)).toBe(true);
+});
+
+test("non-deep runs report zero sampled rows instead of the default", async () => {
+  const { stdout, exitCode } = await invoke({ days: 7 });
+  expect(exitCode).toBe(0);
+  expect(parseReport(stdout).coverage.sampling.rowsPerModel).toBe(0);
 });

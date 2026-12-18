@@ -456,6 +456,7 @@ describe("monitor-summary report", () => {
     expect(report.coverage.alertRules.uncoveredFailedModels).toEqual(["model-a"]);
     expect(report.coverage.deliverySwitch).toBe(false);
     expect(report.analysis.deepDiveMissing.join(" ")).toContain("限流余量");
+    expect(report.coverage.sampling.rowsPerModel).toBe(0);
   });
 
   test("missing data stays unknown and is never zero-filled", () => {

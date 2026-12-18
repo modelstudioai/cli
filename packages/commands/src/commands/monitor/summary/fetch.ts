@@ -803,45 +803,48 @@ export async function fetchSummaryEvidence(
     evidence.perModel[model] = { ...evidence.perModel[model]!, hourly429: hourly };
   }
 
-  if (request.depth !== "deep" || request.sample === 0) {
+  if (request.depth !== "deep") {
     return finish(context, evidence);
   }
 
   // --- S4: sampling, bodies and extra cross checks ----------------------------
-  context.step(5, {
-    "en-US": "Sampling failure logs and fetching request bodies where the platform kept them…",
-    "zh-CN": "采样失败日志，并在平台保留时回捞请求正文…",
-  });
-  // Log reads are the most flow-control-prone APIs; serialize them per model.
-  const sampleConcurrency = 1;
-  const sampleResults = await mapLimit(drilledNames, sampleConcurrency, async (model) => {
+  // --sample 0 only disables log sampling; the extra deep evidence still runs.
+  if (request.sample > 0) {
     context.step(5, {
-      "en-US": `Sampling ${model} (${drilledNames.indexOf(model) + 1}/${drilledNames.length})…`,
-      "zh-CN": `采样 ${model}（${drilledNames.indexOf(model) + 1}/${drilledNames.length}）…`,
+      "en-US": "Sampling failure logs and fetching request bodies where the platform kept them…",
+      "zh-CN": "采样失败日志，并在平台保留时回捞请求正文…",
     });
-    const [audit, inference] = await Promise.all([
-      runSource<LogSampleRow[]>(context, `S4.audit:${model}`, LIST_AUDIT_LOGS_API, () =>
-        fetchAuditSamples(context, model),
-      ),
-      runSource<LogSampleRow[]>(context, `S4.inference:${model}`, LIST_INFERENCE_LOGS_API, () =>
-        fetchInferenceSamples(context, model),
-      ),
-    ]);
-    const samples = [...(audit.data ?? []), ...(inference.data ?? [])];
-    const bodies =
-      samples.length > 0
-        ? await runSource<LogSampleRow[]>(
-            context,
-            `S4.bodies:${model}`,
-            ORIGIN_LOG_API,
-            () => fetchBodies(context, model, samples),
-            (rows) => rows.every((row) => !row.contentAvailable),
-          )
-        : skippedSource<LogSampleRow[]>(`S4.bodies:${model}`, ORIGIN_LOG_API, "no_data");
-    return { model, audit, inference, bodies };
-  });
-  for (const { model, audit, inference, bodies } of sampleResults) {
-    evidence.perModel[model] = { ...evidence.perModel[model]!, audit, inference, bodies };
+    // Log reads are the most flow-control-prone APIs; serialize them per model.
+    const sampleConcurrency = 1;
+    const sampleResults = await mapLimit(drilledNames, sampleConcurrency, async (model) => {
+      context.step(5, {
+        "en-US": `Sampling ${model} (${drilledNames.indexOf(model) + 1}/${drilledNames.length})…`,
+        "zh-CN": `采样 ${model}（${drilledNames.indexOf(model) + 1}/${drilledNames.length}）…`,
+      });
+      const [audit, inference] = await Promise.all([
+        runSource<LogSampleRow[]>(context, `S4.audit:${model}`, LIST_AUDIT_LOGS_API, () =>
+          fetchAuditSamples(context, model),
+        ),
+        runSource<LogSampleRow[]>(context, `S4.inference:${model}`, LIST_INFERENCE_LOGS_API, () =>
+          fetchInferenceSamples(context, model),
+        ),
+      ]);
+      const samples = [...(audit.data ?? []), ...(inference.data ?? [])];
+      const bodies =
+        samples.length > 0
+          ? await runSource<LogSampleRow[]>(
+              context,
+              `S4.bodies:${model}`,
+              ORIGIN_LOG_API,
+              () => fetchBodies(context, model, samples),
+              (rows) => rows.every((row) => !row.contentAvailable),
+            )
+          : skippedSource<LogSampleRow[]>(`S4.bodies:${model}`, ORIGIN_LOG_API, "no_data");
+      return { model, audit, inference, bodies };
+    });
+    for (const { model, audit, inference, bodies } of sampleResults) {
+      evidence.perModel[model] = { ...evidence.perModel[model]!, audit, inference, bodies };
+    }
   }
 
   context.step(5, {
