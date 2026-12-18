@@ -3,11 +3,13 @@ import { join } from "node:path";
 import {
   BailianError,
   ExitCode,
+  isBeijingWorkspaceEndpoint,
   defineCommand,
   fetchSkillsIndex,
   formatCommand,
   getConfigDir,
   getSkillRegistryBaseUrl,
+  mcpBaseUrl,
   readSkillLock,
   runWithConcurrency,
   skillBaseUrl,
@@ -18,11 +20,17 @@ import {
   type SkillsIndex,
 } from "bailian-cli-core";
 import { readJson, writeJsonAtomic } from "../config/agent/writers/utils.ts";
+import { workspaceApiSite } from "../shared/workspace.ts";
 import type { CatalogSkill } from "./catalog.ts";
-import { skillSource, validName, type Selection } from "./targets.ts";
+import {
+  installedSource,
+  skillSource,
+  validName,
+  type Selection,
+  type SkillSource,
+} from "./targets.ts";
 
 type Context = Pick<CommandContext, "client" | "output" | "identity">;
-type Source = "cloud" | "oss";
 const maxAge = 24 * 60 * 60 * 1000;
 const timeoutMs = 2000;
 
@@ -48,7 +56,7 @@ export function observeRegistry(ctx: Pick<Context, "client">, index: SkillsIndex
   return index;
 }
 
-async function checkInstalled(ctx: Context, source: Source, offline: boolean) {
+async function checkInstalled(ctx: Context, source: SkillSource, offline: boolean) {
   const location = source === "oss" ? getSkillRegistryBaseUrl() : ctx.client.baseUrl;
   const installs = Object.entries(readSkillLock().skills).flatMap(([key, entry]) => {
     const id = source === "oss" ? (entry.canonicalName ?? key) : entry.remoteId;
@@ -58,7 +66,7 @@ async function checkInstalled(ctx: Context, source: Source, offline: boolean) {
       !validName(id) ||
       !current ||
       entry.pinnedVersion ||
-      (entry.sourceType === "openapi" ? "cloud" : "oss") !== source ||
+      installedSource(entry) !== source ||
       (entry.sourceLocation && entry.sourceLocation !== location) ||
       (entry.scope === "project" && entry.projectRoot !== process.cwd())
     )
@@ -71,11 +79,13 @@ async function checkInstalled(ctx: Context, source: Source, offline: boolean) {
   const signal = AbortSignal.timeout(timeoutMs);
   const ids = [...new Set(installs.map((entry) => entry.id))];
   const observed = source === "oss" ? ossReads.get(ctx.client) : undefined;
-  const versions = source === "cloud" ? cloudReads.get(ctx.client) : undefined;
+  const versions = source === "store" ? cloudReads.get(ctx.client) : undefined;
+  // Keep existing update checks usable after renaming the public source.
+  const cacheSource = source === "store" ? "cloud" : source;
   await runWithConcurrency(
     ids.map((id) => async () => {
       const digest = createHash("sha256")
-        .update(JSON.stringify([source, location, id]))
+        .update(JSON.stringify([cacheSource, location, id]))
         .digest("hex");
       const path = join(getConfigDir(), "skill-update-cache", digest + ".json");
       const cached = readJson(path);
@@ -165,24 +175,71 @@ export function defineSkillCommand<F extends FlagsDef, Prepared = undefined>({
 }): Command<F, Prepared> {
   return defineCommand({
     ...command,
-    defaultApiBaseUrl({ flags, settings, localize }) {
+    resolveApiTarget(target) {
+      const { flags, settings, localize, output, baseUrl, workspaceId } = target;
       const selection: Selection = flags as Selection;
-      if (updateCheck || (localDryRun && settings.dryRun)) return;
-      // Public packages only use the cloud when add checks their MCP dependencies.
       const source = skillSource(selection);
-      if (source === "oss" && (!command.prepare || selection.withMcp === false)) return;
-      const id = selection.workspaceId ?? settings.workspaceId;
-      if (id) return skillBaseUrl(id);
-      if (source === "oss") return;
-      throw new BailianError(
-        localize({
-          "en-US":
-            "Set workspace_id or BAILIAN_WORKSPACE_ID, pass --workspace-id, or provide --base-url to access the cloud Skill API.",
-          "zh-CN":
-            "访问云端 Skill API 需要配置 workspace_id、设置 BAILIAN_WORKSPACE_ID，或传入 --workspace-id、--base-url。",
-        }),
-        ExitCode.USAGE,
-      );
+      const host = workspaceApiSite(target);
+      // A configured proxy owns its routes. Never retry API errors on another origin.
+      if (host === "unknown") return;
+      if (host === "international") {
+        // Only add with MCP enabled needs optional credentials for an OSS package.
+        if (source === "oss") {
+          output.warning({
+            code: "SKILL_MCP_SKIPPED",
+            message: {
+              "en-US":
+                "MCP OpenAPI is unavailable on international sites. Skipping MCP dependency checks and activation for this OSS install.",
+              "zh-CN":
+                "国际站暂不支持 MCP OpenAPI。本次仅安装 OSS Skill，跳过 MCP 依赖检查和开通。",
+            },
+          });
+          return { flags: { ...flags, withMcp: false } };
+        }
+        if (
+          selection.code !== undefined ||
+          selection.source === "store" ||
+          selection.type?.toLowerCase() === "private"
+        ) {
+          throw new BailianError(
+            localize({
+              "en-US":
+                "Skill OpenAPI is unavailable on international sites. Omit --source store and --type private to browse public OSS skills. Use --name with an OSS skill name instead of --code.",
+              "zh-CN":
+                "国际站暂不支持 Skill OpenAPI。请省略 --source store 和 --type private 浏览公开 OSS Skill，指定单个 Skill 时请用 --name 传入 OSS 名称，不能使用 --code。",
+            }),
+            ExitCode.USAGE,
+          );
+        }
+        output.warning({
+          code: "SKILL_OSS_FALLBACK",
+          message: {
+            "en-US":
+              "Skill OpenAPI is unavailable on international sites. Using the public OSS registry.",
+            "zh-CN": "国际站暂不支持 Skill OpenAPI，已改用公开 OSS Registry。",
+          },
+        });
+        return { flags: { ...flags, source: "oss" } };
+      }
+      if (localDryRun && settings.dryRun) return;
+      return {
+        resolveBaseUrl() {
+          const id = selection.workspaceId ?? workspaceId;
+          if (id !== undefined) return source === "oss" ? mcpBaseUrl(id) : skillBaseUrl(id);
+          if (isBeijingWorkspaceEndpoint(baseUrl)) return baseUrl;
+          // An OSS package without MCP dependencies needs no workspace.
+          if (source === "oss") return;
+          throw new BailianError(
+            localize({
+              "en-US":
+                "Cloud skills require a workspace endpoint. Pass --workspace-id, set BAILIAN_WORKSPACE_ID or workspace_id, or pass the workspace API Host as --base-url.",
+              "zh-CN":
+                "云端 Skill 需要工作空间专属地址。请传入 --workspace-id，配置 BAILIAN_WORKSPACE_ID 或 workspace_id，或用 --base-url 指定工作空间 API Host。",
+            }),
+            ExitCode.USAGE,
+          );
+        },
+      };
     },
     async run(ctx) {
       try {
@@ -193,10 +250,13 @@ export function defineSkillCommand<F extends FlagsDef, Prepared = undefined>({
           const offline = updateCheck === "offline";
           const workspaceId = ctx.settings.workspaceId;
           const client =
-            offline && source === "cloud" && workspaceId
+            offline && source === "store" && workspaceId
               ? ctx.client.withDefaultBaseUrl(() => skillBaseUrl(workspaceId))
               : ctx.client;
           await checkInstalled({ ...ctx, client }, source, offline);
+          // A combined list also observed the public index, even if the cloud catalog was empty.
+          if (source === "store" && ossReads.has(ctx.client))
+            await checkInstalled(ctx, "oss", offline);
         } catch {
           ctx.output.debug({
             "en-US": "Skill update check unavailable.",

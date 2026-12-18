@@ -46,7 +46,9 @@ function checkRegistryTargets(
   if (reservedPaths.has(resolve(canonical)))
     throw new BailianError(`SOURCE_CONFLICT: ${canonical}`);
   checkContent(canonical, entry);
-  const allowed = new Set(getAgentTargets().map((agent) => resolve(agent.skillsDir, name)));
+  const allowed = new Map(
+    getAgentTargets().map((agent) => [resolve(agent.skillsDir, name), agent.id]),
+  );
   const recorded = new Set((entry?.links ?? []).map((path) => resolve(path)));
   const paths = new Set([
     ...recorded,
@@ -55,7 +57,8 @@ function checkRegistryTargets(
   ]);
   for (const path of paths) {
     if (reservedPaths.has(resolve(path))) throw new BailianError(`SOURCE_CONFLICT: ${path}`);
-    if (!allowed.has(path)) throw new BailianError(`INVALID_TARGET: ${path}`);
+    const agent = allowed.get(path);
+    if (!agent) throw new BailianError(`INVALID_TARGET: ${path}`);
     if (!present(path)) continue;
     const stat = lstatSync(path);
     if (stat.isSymbolicLink() && resolve(dirname(path), readlinkSync(path)) === resolve(canonical))
@@ -68,7 +71,12 @@ function checkRegistryTargets(
       !/^sha256:[0-9a-f]{64}$/.test(entry?.contentHash ?? "")
     )
       continue;
-    checkContent(path, recorded.has(path) ? entry : undefined);
+    try {
+      checkContent(path, recorded.has(path) ? entry : undefined);
+    } catch (error) {
+      if (!(error instanceof BailianError)) throw error;
+      return { agent, path, error };
+    }
   }
 }
 
@@ -139,7 +147,28 @@ export async function runRegistryLifecycle(
           }),
         );
       const targets = agents.filter((agent) => !reservedPaths.has(resolve(agent.skillsDir, name)));
-      checkRegistryTargets(name, locked, targets, reservedPaths, preview);
+      const conflict = checkRegistryTargets(name, locked, targets, reservedPaths, preview);
+      if (conflict) {
+        if (action !== "update") throw conflict.error;
+        // Preflight stops before fan-out. Only the blocked destination has a result.
+        firstError ??= conflict.error;
+        const message = conflict.error.message;
+        return {
+          name,
+          status: "failed",
+          reason: message,
+          agent_results: [
+            {
+              agent: conflict.agent,
+              scope: "user",
+              installed_path: conflict.path,
+              status: "failed",
+              reason: message.split(":")[0]!,
+              message,
+            },
+          ],
+        };
+      }
       if (action === "remove") {
         const links = planUnlinkSkillFromAgents(name, locked!.links);
         if (preview) return { name, status: "remove", canonical, links };

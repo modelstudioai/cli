@@ -17,11 +17,14 @@ import {
 
 export const sourceFlag = {
   type: "string",
-  choices: ["oss", "cloud"],
-  valueHint: "<oss|cloud>",
+  choices: ["oss", "store"],
+  choiceAliases: { cloud: "store" },
+  valueHint: "<oss|store>",
   description: {
-    "en-US": "Skill catalog. Use oss for the public registry or cloud for the workspace OpenAPI.",
-    "zh-CN": "Skill 目录。oss 表示公开 Registry，cloud 表示工作空间 OpenAPI。",
+    "en-US":
+      "Select store for the Skill OpenAPI on a Beijing workspace endpoint or oss for the public registry. International sites support oss only.",
+    "zh-CN":
+      "store 通过北京工作空间专属地址访问 Skill OpenAPI，oss 使用公开 OSS 目录。国际站仅支持 oss。",
   },
 } as const;
 export const selectorFlags = {
@@ -37,8 +40,8 @@ export const selectorFlags = {
     type: "string",
     valueHint: "<code,...>",
     description: {
-      "en-US": "Cloud OpenAPI skill codes returned by skill search, separated by commas",
-      "zh-CN": "skill search 返回的云端 OpenAPI Skill 编码，多个编码用逗号分隔",
+      "en-US": "Skill codes returned by skill search --source store, separated by commas",
+      "zh-CN": "skill search --source store 返回的 Skill 编码，多个编码用逗号分隔",
     },
   },
 } as const satisfies FlagsDef;
@@ -59,11 +62,14 @@ export const targetFlags = {
   },
 } as const satisfies FlagsDef;
 
+export type SkillSource = (typeof sourceFlag.choices)[number];
+
 export interface Selection {
   workspaceId?: string;
+  type?: string;
   agent?: string;
   scope?: "user" | "project";
-  source?: "oss" | "cloud";
+  source?: SkillSource;
   name?: string;
   code?: string;
   all?: boolean;
@@ -71,19 +77,22 @@ export interface Selection {
   withMcp?: boolean;
   diff?: boolean;
 }
-export function skillSource(flags: Selection) {
+export function installedSource(entry: SkillLockEntry): SkillSource {
+  return entry.sourceType === "openapi" ? "store" : "oss";
+}
+export function skillSource(flags: Selection): SkillSource {
   if (flags.all || flags.name !== undefined) return "oss";
-  if (flags.code !== undefined) return "cloud";
-  return flags.source ?? "cloud";
+  if (flags.code !== undefined) return "store";
+  return flags.source ?? "store";
 }
 export function needsCloud(flags: Selection) {
-  return skillSource(flags) === "cloud";
+  return skillSource(flags) === "store";
 }
 // A missing directory can still belong to another source and be restored by its next update.
-export function otherSourcePaths(source: "cloud" | "oss", lock: SkillLockFile) {
+export function otherSourcePaths(source: SkillSource, lock: SkillLockFile) {
   const paths = new Set<string>();
   for (const [key, entry] of Object.entries(lock.skills)) {
-    if ((entry.sourceType === "openapi" ? "cloud" : "oss") === source) continue;
+    if (installedSource(entry) === source) continue;
     paths.add(resolve(entry.installedPath ?? join(getSkillsDir(), entry.canonicalName ?? key)));
     for (const link of entry.links ?? []) paths.add(resolve(link));
   }
@@ -113,9 +122,9 @@ export function validateSelection(
   if (flags.source && flags.source !== skillSource(flags))
     return {
       "en-US":
-        "--name and --all use OSS. --code uses the cloud OpenAPI. Set --source accordingly or omit it.",
+        "--name and --all use OSS (--source oss). --code uses the Skill OpenAPI (--source store). Use the matching source or omit --source.",
       "zh-CN":
-        "--name 和 --all 使用 OSS，--code 使用云端 OpenAPI。请省略 --source 或选择对应来源。",
+        "--name 和 --all 对应 --source oss，--code 对应 --source store。请选择对应来源或省略 --source。",
     };
   const selector = flags.name ?? flags.code;
   if (selector !== undefined) {
@@ -169,7 +178,7 @@ export function selectedEntries(flags: Selection, lock = readSkillLock()) {
   return Object.entries(lock.skills).filter(([key, entry]) => {
     if ((entry.scope ?? "user") !== (flags.scope ?? "user")) return false;
     if (entry.scope === "project" && entry.projectRoot !== process.cwd()) return false;
-    if ((entry.sourceType === "openapi" ? "cloud" : "oss") !== skillSource(flags)) return false;
+    if (installedSource(entry) !== skillSource(flags)) return false;
     if (flags.agent && flags.agent !== "all" && entry.installedPath && entry.agent !== flags.agent)
       return false;
     return names === "all" || names.includes(entrySelector(key, entry));

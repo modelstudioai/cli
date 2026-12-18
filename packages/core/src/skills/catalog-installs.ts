@@ -52,11 +52,13 @@ export function readCatalogInstalls(
   baseUrl: string,
   source?: SkillLockEntry["sourceType"],
   lock = readSkillLock(),
+  { includeUntracked = true } = {},
 ) {
   const project = process.cwd();
   const canonical = resolve(getSkillsDir());
   const roots = installationRoots(project, canonical);
-  const existingRoots = [...roots].filter(([root]) => existsSync(root));
+  // A combined list scans untracked files once, independently of the remote catalogs.
+  const existingRoots = includeUntracked ? [...roots].filter(([root]) => existsSync(root)) : [];
   const records = new Map<string, { name: string; entry: SkillLockEntry; paths: string[] }[]>();
   const claimedPaths = new Set<string>();
   const idsByName = new Map<string, Set<string>>();

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -9,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { buildSkillLockEntry, httpTransport } from "bailian-cli-core";
+import { buildSkillLockEntry, httpTransport, REGIONS } from "bailian-cli-core";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { buildTarBr } from "../../../core/tests/helpers/skill-archive.ts";
 import {
@@ -100,7 +101,7 @@ test.each([
   expect(result.stderr).not.toContain("--console-region");
 });
 
-test("cloud requests derive the workspace gateway only when the base URL is implicit", async ({
+test("cloud skills prefer the selected workspace over official model hosts and preserve custom proxies", async ({
   onTestFinished,
 }) => {
   const config = mkdtempSync(join(tmpdir(), "bl-skill-workspace-"));
@@ -111,8 +112,11 @@ test("cloud requests derive the workspace gateway only when the base URL is impl
   const requests: string[] = [];
   vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
     const request = new Request(input, init);
+    expect(request.method).toBe("GET");
+    expect(request.body).toBeNull();
     expect(request.headers.get("Authorization")).toBe("Bearer fixture-key");
     expect(new URL(request.url).pathname).toBe(collection);
+    expect(new URL(request.url).search).toBe("?pageNo=1&pageSize=30");
     requests.push(new URL(request.url).origin);
     return success(page(1, 30, 0, []));
   });
@@ -122,21 +126,52 @@ test("cloud requests derive the workspace gateway only when the base URL is impl
   }
   await search([]);
   await search([], { BAILIAN_WORKSPACE_ID: "ws-env" });
-  await search(["--workspace-id", "ws-flag"], { BAILIAN_WORKSPACE_ID: "ws-env" });
+  await search(["--source", "store", "--workspace-id", "ws-flag"], {
+    BAILIAN_WORKSPACE_ID: "ws-env",
+  });
   writeFileSync(
     path,
     JSON.stringify({ workspace_id: "ws-config", base_url: "https://dashscope.aliyuncs.com" }),
   );
   await search(["--workspace-id", "ws-flag"]);
+  await search([], { DASHSCOPE_BASE_URL: REGIONS.cn });
+  const savedHost = "https://ws_saved.cn-beijing.maas.aliyuncs.com";
+  await search(["--base-url", savedHost, "--workspace-id", "ws-override"]);
+  await search(["--base-url", REGIONS.cn], { BAILIAN_WORKSPACE_ID: "ws-env" });
   await search([], { DASHSCOPE_BASE_URL: origin });
   await search(["--base-url", "https://override.example.test"], { DASHSCOPE_BASE_URL: origin });
+  writeFileSync(path, JSON.stringify({ base_url: savedHost }));
+  await search([]);
+  // Login stores a verified workspace origin bound to the Profile key without base_url.
+  const boundHost = "https://ws-bound.cn-beijing.maas.aliyuncs.com";
+  writeFileSync(
+    path,
+    JSON.stringify({
+      api_key: "fixture-key",
+      console_site: "international",
+      _model_key_origin: {
+        binding: createHash("sha256").update("fixture-key").digest("hex"),
+        origin: REGIONS.cn,
+        workspaceId: "ws-bound",
+        workspaceOrigin: boundHost,
+      },
+    }),
+  );
+  await search([], { DASHSCOPE_API_KEY: "" });
+  await search(["--workspace-id", "ws-flag"], { DASHSCOPE_API_KEY: "" });
   expect(requests).toEqual([
     "https://ws-config.cn-beijing.maas.aliyuncs.com",
     "https://ws-env.cn-beijing.maas.aliyuncs.com",
     "https://ws-flag.cn-beijing.maas.aliyuncs.com",
-    "https://dashscope.aliyuncs.com",
+    "https://ws-flag.cn-beijing.maas.aliyuncs.com",
+    "https://ws-config.cn-beijing.maas.aliyuncs.com",
+    "https://ws-override.cn-beijing.maas.aliyuncs.com",
+    "https://ws-env.cn-beijing.maas.aliyuncs.com",
     origin,
     "https://override.example.test",
+    savedHost,
+    boundHost,
+    "https://ws-flag.cn-beijing.maas.aliyuncs.com",
   ]);
 
   writeFileSync(path, "{}");
@@ -145,7 +180,134 @@ test("cloud requests derive the workspace gateway only when the base URL is impl
   expect(missing.stderr).toContain("--workspace-id");
   const invalid = await run(["search", "--workspace-id", "other.example/path"], env);
   expect(invalid.exitCode, invalid.stderr).toBe(2);
-  expect(requests).toHaveLength(6);
+  const publicHost = await run(["list"], { ...env, DASHSCOPE_BASE_URL: REGIONS.cn });
+  expect(publicHost.exitCode, publicHost.stderr).toBe(2);
+  expect(publicHost.stderr).toContain("--workspace-id");
+  expect(requests).toHaveLength(12);
+});
+
+test("international search uses only the public index, including preview, filtering and pagination", async () => {
+  const registry = "https://public.example.test/skills";
+  const env = {
+    DASHSCOPE_BASE_URL: "https://ws_fixture.ap-southeast-1.maas.aliyuncs.com",
+    BAILIAN_WORKSPACE_ID: "ws-fixture",
+    BAILIAN_SKILL_REGISTRY_URL: registry,
+  };
+  const requests: string[] = [];
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    requests.push(request.url);
+    expect(request.method).toBe("GET");
+    expect(request.headers.has("Authorization")).toBe(false);
+    expect(request.body).toBeNull();
+    return Response.json({
+      skills: {
+        other: { description: "Other" },
+        reader: { description: "PDF reader" },
+        "pdf-maker": { remoteId: "skill_pdf", version: "2" },
+        converter: { description: "Convert to pdf" },
+      },
+    });
+  });
+  const args = [
+    "search",
+    "--keyword",
+    " PdF ",
+    "--type",
+    "official",
+    "--page-size",
+    "1",
+    "--page",
+    "2",
+    "--limit",
+    "2",
+  ];
+  const preview = await run([...args, "--dry-run"], env);
+  expect(preview.exitCode, preview.stderr).toBe(0);
+  expect(JSON.parse(preview.stdout)).toEqual({
+    method: "GET",
+    url: registry + "/index.json",
+    limit: 2,
+  });
+  for (const flags of [
+    ["--type", "PRIVATE"],
+    ["--source", "store"],
+    ["--source", "cloud"],
+    ["--source", "oss", "--type", "private"],
+  ]) {
+    const result = await run(["search", ...flags], env);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stderr).toMatch(/OSS/);
+  }
+  expect(requests).toEqual([]);
+  const result = await run(args, env);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.stderr).toContain("SKILL_OSS_FALLBACK");
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    source: "oss",
+    total: 3,
+    page_start: 2,
+    page_end: 3,
+    page_size: 1,
+    skills: [
+      { skill_name: "pdf-maker", skill_code: "skill_pdf", latest_version: "2", source: "oss" },
+      { skill_name: "converter", skill_code: null, source: "oss" },
+    ],
+  });
+  const explicit = await run([...args, "--source", "oss"], {
+    ...env,
+    DASHSCOPE_API_KEY: "",
+    DASHSCOPE_BASE_URL: REGIONS.cn,
+  });
+  expect(explicit.exitCode, explicit.stderr).toBe(0);
+  expect(explicit.stderr).not.toContain("SKILL_OSS_FALLBACK");
+  expect(JSON.parse(explicit.stdout)).toEqual(JSON.parse(result.stdout));
+  expect(requests).toEqual([registry + "/index.json", registry + "/index.json"]);
+});
+
+test("international site detection follows the effective profile before requiring a key", async ({
+  onTestFinished,
+}) => {
+  const config = mkdtempSync(join(tmpdir(), "bl-skill-intl-"));
+  onTestFinished(() => rmSync(config, { recursive: true, force: true }));
+  const env = {
+    BAILIAN_CONFIG_DIR: config,
+    BAILIAN_WORKSPACE_ID: "",
+    DASHSCOPE_BASE_URL: "",
+    DASHSCOPE_API_KEY: "",
+    BAILIAN_SKILL_REGISTRY_URL: "https://public.example.test",
+  };
+  const requests: string[] = [];
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    requests.push(request.url);
+    expect(request.headers.has("Authorization")).toBe(false);
+    return Response.json({ skills: { demo: {} } });
+  });
+  for (const profile of [
+    { console_site: "international" },
+    { console_region: "ap-southeast-1" },
+    { base_url: REGIONS.intl, console_site: "domestic" },
+    { base_url: REGIONS.us, active_config: "plan", plan: { api_key_capabilities: ["text.chat"] } },
+  ]) {
+    writeFileSync(join(config, "config.json"), JSON.stringify(profile));
+    const result = await run(["list", "--workspace-id", "ws-flag"], env);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).skills).toMatchObject([{ name: "demo", source: "oss" }]);
+    expect(requests.splice(0)).toEqual(["https://public.example.test/index.json"]);
+  }
+  // An explicit anonymous selection must not load an unrelated default Profile.
+  writeFileSync(
+    join(config, "config.json"),
+    JSON.stringify({
+      active_config: "plan",
+      plan: { api_key_capabilities: ["text.chat"] },
+      aliyun_oauth: {},
+    }),
+  );
+  const anonymous = await run(["list", "--source", "oss"], env);
+  expect(anonymous.exitCode, anonymous.stderr).toBe(0);
+  expect(requests).toEqual(["https://public.example.test/index.json"]);
 });
 
 test.each([

@@ -70,15 +70,15 @@ bl mcp activate --server mcp-example
 
 #### Flags
 
-| Flag                     | Type   | Required | Description                                                                                                                                    |
-| ------------------------ | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--target <server.tool>` | string | yes      | Server code and tool name separated by the first dot                                                                                           |
-| `--json <obj>`           | string | no       | Base tool arguments as a JSON object                                                                                                           |
-| `--arg <k=v>`            | array  | no       | Set a tool argument (repeatable). Values are parsed as JSON when possible and override --json.                                                 |
-| `--query <text>`         | string | no       | Set the query argument to this text after applying --json and --arg                                                                            |
-| `--url <url>`            | string | no       | MCP endpoint that receives the API key. Try Streamable HTTP first, then classic SSE at the same URL if initialization returns HTTP 404 or 405. |
-| `--api-key <key>`        | string | no       | API key                                                                                                                                        |
-| `--base-url <url>`       | string | no       | API base URL                                                                                                                                   |
+| Flag                     | Type   | Required | Description                                                                                                                                                                             |
+| ------------------------ | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--target <server.tool>` | string | yes      | Server code and tool name separated by the first dot                                                                                                                                    |
+| `--json <obj>`           | string | no       | Base tool arguments as a JSON object                                                                                                                                                    |
+| `--arg <k=v>`            | array  | no       | Set a tool argument (repeatable). Values are parsed as JSON when possible and override --json.                                                                                          |
+| `--query <text>`         | string | no       | Set the query argument to this text after applying --json and --arg                                                                                                                     |
+| `--url <url>`            | string | no       | Trusted MCP endpoint that receives the API key. Required on international sites. Try Streamable HTTP first, then classic SSE at the same URL if initialization returns HTTP 404 or 405. |
+| `--api-key <key>`        | string | no       | API key                                                                                                                                                                                 |
+| `--base-url <url>`       | string | no       | API base URL                                                                                                                                                                            |
 
 #### Examples
 
@@ -322,6 +322,7 @@ bl mcp get --server mcp-example --dry-run
 
 #### Notes
 
+- MCP OpenAPI requires a Beijing workspace. Use --workspace-id to select it. International sites do not support this API.
 - The CLI scans the selected type to compute the activated total before paging. connected_agents and config_paths report managed native entries whose fingerprints still match.
 
 #### Examples
@@ -450,12 +451,12 @@ bl mcp tool search --query "look up an order" --limit 5
 
 #### Flags
 
-| Flag               | Type   | Required | Description                                                                                                                                    |
-| ------------------ | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--server <code>`  | string | yes      | Server code from `mcp list` (e.g. market-cmapi00073529)                                                                                        |
-| `--url <url>`      | string | no       | MCP endpoint that receives the API key. Try Streamable HTTP first, then classic SSE at the same URL if initialization returns HTTP 404 or 405. |
-| `--api-key <key>`  | string | no       | API key                                                                                                                                        |
-| `--base-url <url>` | string | no       | API base URL                                                                                                                                   |
+| Flag               | Type   | Required | Description                                                                                                                                                                             |
+| ------------------ | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--server <code>`  | string | yes      | Server code from `mcp list` (e.g. market-cmapi00073529)                                                                                                                                 |
+| `--url <url>`      | string | no       | Trusted MCP endpoint that receives the API key. Required on international sites. Try Streamable HTTP first, then classic SSE at the same URL if initialization returns HTTP 404 or 405. |
+| `--api-key <key>`  | string | no       | API key                                                                                                                                                                                 |
+| `--base-url <url>` | string | no       | API base URL                                                                                                                                                                            |
 
 #### Examples
 

@@ -43,13 +43,23 @@ function fixture(workspaceId?: string) {
     manifest: undefined as string | undefined,
     ossNames: ["reader"],
     ossHash: undefined as string | undefined,
+    ossRemoteId: undefined as string | undefined,
     active: new Set<string>(["ready"]),
   };
+  function publishOssRevision(installed: string) {
+    const revision = join(home, "new-revision");
+    mkdirSync(revision);
+    writeFileSync(join(revision, "SKILL.md"), readFileSync(join(installed, "SKILL.md")));
+    state.manifest = "{}";
+    writeFileSync(join(revision, "mcp-config.json"), state.manifest);
+    state.ossHash = core.computeDirContentHash(revision);
+  }
   const requests: string[] = [];
   const env = {
     HOME: home,
     USERPROFILE: home,
     BAILIAN_CONFIG_DIR: join(home, "config"),
+    DASHSCOPE_OUTPUT: "",
     DASHSCOPE_API_KEY: "fixture-key",
     DASHSCOPE_BASE_URL: workspaceId ? "" : origin,
     BAILIAN_WORKSPACE_ID: workspaceId ?? "",
@@ -65,13 +75,9 @@ function fixture(workspaceId?: string) {
     all_proxy: "",
     no_proxy: "",
   };
-  const run = (args: string[], config = {}) =>
-    runCommandInProcess(
-      SKILL_ROUTES,
-      ["skill", ...args, "--output", "json"],
-      { ...env, ...config },
-      { cwd: project },
-    );
+  const invoke = (args: string[], config = {}) =>
+    runCommandInProcess(SKILL_ROUTES, ["skill", ...args], { ...env, ...config }, { cwd: project });
+  const run = (args: string[], config = {}) => invoke([...args, "--output", "json"], config);
   const ok = (data: unknown) =>
     Response.json({ success: true, data, request_id: "fixture-request" });
   vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
@@ -99,6 +105,8 @@ function fixture(workspaceId?: string) {
     }
     expect(request.method).toBe("GET");
     if (url.origin === registry) {
+      expect(url.search).toBe("");
+      expect(request.body).toBeNull();
       expect(request.headers.has("Authorization")).toBe(false);
       const name = state.ossNames.find(
         (candidate) => url.pathname === `/${candidate}/skill.tar.br`,
@@ -115,7 +123,11 @@ function fixture(workspaceId?: string) {
         skills: Object.fromEntries(
           state.ossNames.map((name) => [
             name,
-            { description: `Public ${name}`, contentHash: state.ossHash },
+            {
+              description: `Public ${name}`,
+              contentHash: state.ossHash,
+              remoteId: state.ossRemoteId,
+            },
           ]),
         ),
       });
@@ -177,7 +189,7 @@ function fixture(workspaceId?: string) {
       { status: 404 },
     );
   });
-  return { home, project, state, run, requests };
+  return { home, project, state, run, invoke, requests, publishOssRevision };
 }
 
 const cursor = ["--agent", "cursor", "--scope", "project"];
@@ -194,12 +206,12 @@ test("ambiguous lifecycle selectors fail before authentication, requests or writ
     ["update", "--name", "reader", "--all"],
     ["update", "--code", ""],
     ["add", "--name", "reader,"],
-    ["list", "--name", "reader", "--source", "cloud"],
+    ["list", "--name", "reader", "--source", "store"],
     ["list", "--code", id, "--source", "oss"],
-    ["add", "--source", "cloud", "--all"],
-    ["update", "--source", "cloud", "--all"],
+    ["add", "--source", "store", "--all"],
+    ["update", "--source", "store", "--all"],
     ["add", "--source", "oss", "--code", id],
-    ["update", "--source", "cloud", "--name", "reader"],
+    ["update", "--source", "store", "--name", "reader"],
     ["remove", "--source", "oss", "--code", id],
   ]) {
     const result = await run(args, noKey);
@@ -222,20 +234,124 @@ test("bare add --all installs only public packages without cloud credentials", a
     );
 });
 
+test("update --all defaults to a table and respects flag, environment and Profile output", async () => {
+  const { home, invoke, publishOssRevision } = fixture();
+  const installed = join(home, "config", "skills", "reader");
+  const added = await invoke(["add", "--name", "reader", "--with-mcp", "false"]);
+  expect(added.exitCode, added.stderr).toBe(0);
+  expect(JSON.parse(added.stdout).summary.succeeded).toBe(1);
+  publishOssRevision(installed);
+  const args = ["update", "--all", "--dry-run"];
+  const preview = await invoke(args);
+  expect(preview.exitCode, preview.stderr).toBe(0);
+  expect(preview.stdout).toMatch(/^NAME\s+STATUS\s+DETAIL\s+reader\s+update\s+-\s*$/);
+  const explicit = await invoke([...args, "--output", "json"]);
+  const report = JSON.parse(explicit.stdout);
+  expect(report.skills).toMatchObject([{ name: "reader", status: "update", agent_results: [] }]);
+  expect(JSON.parse((await invoke(args, { DASHSCOPE_OUTPUT: "json" })).stdout)).toEqual(report);
+  writeFileSync(join(home, "config", "config.json"), JSON.stringify({ output: "json" }));
+  expect(JSON.parse((await invoke(args)).stdout)).toEqual(report);
+  expect((await invoke([...args, "--output", "text"])).stdout).toBe(preview.stdout);
+  expect(existsSync(join(installed, "mcp-config.json"))).toBe(false);
+});
+
+test("international update refreshes only OSS installs and leaves same-name cloud skills removable offline", async () => {
+  const { home, state, run, invoke, requests, publishOssRevision } = fixture();
+  const publicSite = { DASHSCOPE_BASE_URL: core.REGIONS.intl, DASHSCOPE_API_KEY: "" };
+  const workspace = {
+    DASHSCOPE_BASE_URL: "https://ws-fixture.ap-southeast-1.maas.aliyuncs.com",
+    BAILIAN_WORKSPACE_ID: "ws-fixture",
+  };
+  const installed = join(home, ".qoder", "skills", "reader");
+  const cloudFile = join(home, ".cursor", "skills", "reader", "SKILL.md");
+  const cloud = await run(["add", "--code", id, "--agent", "cursor"]);
+  expect(cloud.exitCode, cloud.stderr).toBe(0);
+  const original = readFileSync(cloudFile, "utf8");
+  const cloudList = ["list", "--code", id, "--agent", "cursor"];
+  const before = await run(cloudList);
+  expect(before.exitCode, before.stderr).toBe(0);
+  expect(JSON.parse(before.stdout).skills).toMatchObject([{ status: "installed" }]);
+  const add = await run(["add", "--name", "reader", "--agent", "qoder"], publicSite);
+  expect(add.exitCode, add.stderr).toBe(0);
+  const previousHash = core.computeDirContentHash(installed);
+  publishOssRevision(installed);
+  state.latest = "1.1";
+  requests.length = 0;
+  const outdated = await run(["list", "--agent", "qoder"], publicSite);
+  expect(outdated.exitCode, outdated.stderr).toBe(0);
+  expect(JSON.parse(outdated.stdout).skills).toMatchObject([
+    { name: "reader", source: "oss", status: "outdated", installed_path: installed },
+  ]);
+  expect(requests.splice(0)).toEqual(["/index.json"]);
+
+  const preview = await run(["update", "--dry-run"], publicSite);
+  expect(preview.exitCode, preview.stderr).toBe(0);
+  expect(JSON.parse(preview.stdout).results).toMatchObject([
+    { code: "reader", source: "oss", agent: "qoder", reason: "UPDATED" },
+  ]);
+  expect(requests.splice(0)).toEqual(["/index.json"]);
+  expect(core.computeDirContentHash(installed)).toBe(previousHash);
+
+  const updated = await run(["update"], workspace);
+  expect(updated.exitCode, updated.stderr).toBe(0);
+  expect(JSON.parse(updated.stdout).summary).toEqual({ succeeded: 1, failed: 0, noop: 0 });
+  expect(requests.splice(0)).toEqual(["/index.json", "/reader/skill.tar.br"]);
+  expect(core.computeDirContentHash(installed)).toBe(state.ossHash);
+  expect(readFileSync(cloudFile, "utf8")).toBe(original);
+  const current = await invoke(["update"], workspace);
+  expect(current.exitCode, current.stderr).toBe(0);
+  expect(current.stdout).toMatch(/reader\s+qoder\s+user\s+up-to-date/);
+  expect(current.stdout).toContain("UP_TO_DATE");
+  expect(current.stdout).toContain(installed);
+  expect(current.stderr).toContain("OSS");
+  expect(requests.splice(0)).toEqual(["/index.json"]);
+  const list = await run(["list", "--source", "oss", "--agent", "qoder"], workspace);
+  expect(list.exitCode, list.stderr).toBe(0);
+  expect(JSON.parse(list.stdout).skills).toMatchObject([
+    { name: "reader", source: "oss", status: "installed", installed_path: installed },
+  ]);
+  expect(requests.splice(0)).toEqual(["/index.json"]);
+
+  const removed = await run(["remove", "--code", id], publicSite);
+  expect(removed.exitCode, removed.stderr).toBe(0);
+  expect(requests).toEqual([]);
+  expect(existsSync(cloudFile)).toBe(false);
+  expect(core.computeDirContentHash(installed)).toBe(state.ossHash);
+  const remaining = await run(cloudList);
+  expect(remaining.exitCode, remaining.stderr).toBe(0);
+  expect(JSON.parse(remaining.stdout).skills).toMatchObject([{ status: "not-installed" }]);
+});
+
+test("international cloud selectors cannot silently target an OSS package with the same name", async () => {
+  const { home, state, requests, run } = fixture();
+  state.ossNames = [id];
+  const international = { DASHSCOPE_BASE_URL: core.REGIONS.intl, DASHSCOPE_API_KEY: "" };
+  for (const args of [
+    ["get", "--code", id],
+    ["add", "--code", id],
+    ["update", "--code", id],
+    ["list", "--code", id],
+    ["list", "--source", "store"],
+    ["update", "--source", "store"],
+  ]) {
+    const result = await run(args, international);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stderr).toMatch(/oss/i);
+    expect(result.stdout).toBe("");
+  }
+  expect(requests).toEqual([]);
+  expect(existsSync(join(home, "config", "skills"))).toBe(false);
+});
+
 test("update --all applies a new OSS revision only to installed project skills", async () => {
-  const { home, project, state, requests, run } = fixture();
+  const { project, state, requests, run, publishOssRevision } = fixture();
   const noCloud = { DASHSCOPE_API_KEY: "", DASHSCOPE_BASE_URL: "", BAILIAN_WORKSPACE_ID: "" };
   state.ossNames = ["reader", "not-installed"];
   const add = await run(["add", "--name", "reader", ...cursor, "--with-mcp", "false"], noCloud);
   expect(add.exitCode, add.stderr).toBe(0);
   const root = join(project, ".cursor", "skills");
   const installed = join(root, "reader");
-  const revision = join(home, "new-revision");
-  mkdirSync(revision);
-  writeFileSync(join(revision, "SKILL.md"), readFileSync(join(installed, "SKILL.md")));
-  state.manifest = "{}";
-  writeFileSync(join(revision, "mcp-config.json"), state.manifest);
-  state.ossHash = core.computeDirContentHash(revision);
+  publishOssRevision(installed);
 
   const list = await run(["list", "--name", "reader", ...cursor], noCloud);
   expect(list.exitCode, list.stderr).toBe(0);
@@ -263,8 +379,120 @@ test("list selects and filters by public name or exact OpenAPI code", async () =
   expect(requests.splice(0)).toEqual(["/index.json"]);
   const cloudList = await run(["list", "--code", id]);
   expect(cloudList.exitCode, cloudList.stderr).toBe(0);
-  expect(JSON.parse(cloudList.stdout).skills).toMatchObject([{ skill_code: id, source: "cloud" }]);
+  expect(JSON.parse(cloudList.stdout).skills).toMatchObject([{ skill_code: id, source: "store" }]);
   expect(requests).not.toContain("/index.json");
+});
+
+test("default list combines catalogs without merging installations with the same name and code", async () => {
+  const { home, state, requests, invoke, run } = fixture("ws-list");
+  const cloud = "https://ws-list.cn-beijing.maas.aliyuncs.com";
+  state.ossRemoteId = id;
+  state.ossHash = "new-index-hash";
+  state.latest = "2.0";
+  const cloudPath = join(home, ".cursor", "skills", "reader");
+  const ossPath = join(home, ".qoder", "skills", "reader");
+  for (const path of [cloudPath, ossPath]) {
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, "SKILL.md"), "reader");
+  }
+  const root = join(home, "config", "skills");
+  mkdirSync(root, { recursive: true });
+  const common = {
+    canonicalName: "reader",
+    remoteId: id,
+    installedVersion: "1.0",
+    installedAt: "2026-01-01",
+  };
+  const skills = {
+    cursor: {
+      ...common,
+      sourceType: "openapi",
+      sourceLocation: cloud,
+      agent: "cursor",
+      installedPath: cloudPath,
+    },
+    qoder: {
+      ...common,
+      sourceType: "oss",
+      sourceLocation: registry,
+      agent: "qoder",
+      installedPath: ossPath,
+      contentHash: "new-index-hash",
+    },
+  };
+  const lock = join(root, "skill-lock.json");
+  const original = JSON.stringify({ version: 1, skills });
+  writeFileSync(lock, original);
+  const result = await invoke(["list"]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).registries).toEqual({ store: cloud, oss: registry });
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    registry: cloud,
+    skills: [
+      {
+        name: "reader",
+        skill_code: id,
+        source: "store",
+        agent: "cursor",
+        installed_path: cloudPath,
+        status: "outdated",
+        latest_version: "2.0",
+      },
+      {
+        name: "reader",
+        skill_code: id,
+        source: "oss",
+        agent: "qoder",
+        installed_path: ossPath,
+        status: "installed",
+        latest_version: null,
+      },
+    ],
+  });
+  expect(requests.splice(0).sort()).toEqual([collection, "/index.json"]);
+  expect(JSON.parse(result.stderr).warning.details).toMatchObject({
+    source: "store",
+    update_command: "bl skill update",
+  });
+
+  state.ossHash = "next-index-hash";
+  const table = await invoke(["list", "--output", "text", "--status", "outdated"]);
+  expect(table.exitCode, table.stderr).toBe(0);
+  const normalized = table.stdout.replaceAll(cloudPath, "<CLOUD>").replaceAll(ossPath, "<OSS>");
+  expect(
+    normalized
+      .trim()
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/)),
+  ).toEqual([
+    ["NAME", "SOURCE", "STATUS", "AGENT", "SCOPE", "VERSION", "PATH"],
+    ["reader", "store", "outdated", "cursor", "user", "2.0", "<CLOUD>"],
+    ["reader", "oss", "outdated", "qoder", "user", "-", "<OSS>"],
+  ]);
+  expect(table.stderr).toContain("bl skill update --all");
+  expect(requests.splice(0).sort()).toEqual([collection, "/index.json"]);
+  const filtered = await run(["list", "--agent", "qoder", "--status", "outdated"]);
+  expect(filtered.exitCode, filtered.stderr).toBe(0);
+  expect(JSON.parse(filtered.stdout).skills).toMatchObject([
+    { name: "reader", source: "oss", agent: "qoder" },
+  ]);
+  expect(requests.splice(0).sort()).toEqual([collection, "/index.json"]);
+  expect(readFileSync(lock, "utf8")).toBe(original);
+});
+
+test("combined list reports an untracked file once even when both catalogs contain its name", async () => {
+  const { project, state, run } = fixture();
+  state.cloudCodes = ["reader"];
+  const path = join(project, ".cursor", "skills", "reader");
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, "SKILL.md"), "handmade");
+  const result = await run(["list", ...cursor]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).skills).toMatchObject([
+    { name: "reader", source: "store", status: "not-installed", installed_path: null },
+    { name: "reader", source: "local", status: "untracked", installed_path: path },
+    { name: "reader", source: "oss", status: "not-installed", installed_path: null },
+  ]);
 });
 
 test("name and code select separate sources for same-name installs, including legacy records", async () => {
@@ -292,11 +520,22 @@ test("name and code select separate sources for same-name installs, including le
     { name: "reader", source: "oss", status: "installed" },
   ]);
   expect(requests.splice(0)).toEqual(["/index.json"]);
-  const cloudList = await run(["list"]);
+  const combinedList = await run(["list"]);
+  expect(combinedList.exitCode, combinedList.stderr).toBe(0);
+  expect(JSON.parse(combinedList.stdout).skills).toMatchObject([
+    { name: "reader", source: "oss", status: "installed", installed_path: join(root, "reader") },
+    { name: "reader", source: "oss", status: "missing", installed_path: missingOssPath },
+    { skill_code: id, source: "store", status: "not-installed" },
+  ]);
+  expect(requests.splice(0).sort()).toEqual([collection, "/index.json"]);
+  const cloudList = await run(["list", "--source", "store"]);
   expect(cloudList.exitCode, cloudList.stderr).toBe(0);
   expect(JSON.parse(cloudList.stdout).skills).toMatchObject([
-    { skill_code: id, source: "cloud", status: "not-installed" },
+    { skill_code: id, source: "store", status: "not-installed" },
   ]);
+  const legacyList = await run(["list", "--source=cloud"]);
+  expect(legacyList.exitCode, legacyList.stderr).toBe(0);
+  expect(JSON.parse(legacyList.stdout)).toEqual(JSON.parse(cloudList.stdout));
   const conflict = await run(["add", "--code", id, "--agent", "claude-code"]);
   expect(conflict.exitCode).toBe(1);
   expect(JSON.parse(conflict.stdout).results[0].reason).toBe("SOURCE_CONFLICT");
@@ -349,7 +588,7 @@ test("name and code select separate sources for same-name installs, including le
   expect(requests).toEqual([]);
 });
 test("cloud installs share packages, respect pins, preview and apply updates, then remove offline", async () => {
-  const { home, project, state, run, requests } = fixture("ws-install");
+  const { home, project, state, run, invoke, requests } = fixture("ws-install");
   const cursorFile = join(project, ".cursor", "skills", "reader", "SKILL.md");
   const claudeFile = join(project, ".claude", "skills", "reader", "SKILL.md");
   const lock = join(home, "config", "skills", "skill-lock.json");
@@ -364,16 +603,20 @@ test("cloud installs share packages, respect pins, preview and apply updates, th
   ]);
   expect(existsSync(lock)).toBe(false);
   state.expire = true;
-  const installed = await run([...add, ...cursor]);
+  const installed = await run([...add, ...cursor, "--workspace-id", "ws-install"], {
+    DASHSCOPE_BASE_URL: core.REGIONS.cn,
+    BAILIAN_WORKSPACE_ID: "ws-other",
+  });
   expect(installed.exitCode, installed.stderr).toBe(0);
   expect(JSON.parse(installed.stdout)).toMatchObject({
     summary: { succeeded: 1 },
+    results: [{ source: "store" }],
     mcp_dependency_status: "metadata_unavailable",
   });
   expect(requests.filter((path) => path.endsWith("/content"))).toHaveLength(2);
   expect(readFileSync(cursorFile, "utf8")).toContain("1.0");
   expect(Object.values(JSON.parse(readFileSync(lock, "utf8")).skills)).toMatchObject([
-    { sourceLocation: "https://ws-install.cn-beijing.maas.aliyuncs.com" },
+    { sourceType: "openapi", sourceLocation: "https://ws-install.cn-beijing.maas.aliyuncs.com" },
   ]);
   const again = await run([...add, ...cursor]);
   expect(JSON.parse(again.stdout).summary.noop).toBe(1);
@@ -381,7 +624,7 @@ test("cloud installs share packages, respect pins, preview and apply updates, th
   expect(pinned.exitCode, pinned.stderr).toBe(0);
   expect(JSON.parse(pinned.stdout).mcp_dependency_status).toBe("disabled");
   state.latest = "1.1";
-  const list = await run(["list", "--source", "cloud", ...cursor, "--status", "outdated"]);
+  const list = await run(["list", "--source", "store", ...cursor, "--status", "outdated"]);
   expect(JSON.parse(list.stdout).skills).toMatchObject([
     {
       name: "reader",
@@ -397,7 +640,7 @@ test("cloud installs share packages, respect pins, preview and apply updates, th
       code: "SKILL_UPDATE_AVAILABLE",
       details: {
         scope: "project",
-        source: "cloud",
+        source: "store",
         update_command: "bl skill update --scope project",
         skills: [{ skill_code: id, agent: "cursor", current: "1.0", latest: "1.1" }],
       },
@@ -411,12 +654,24 @@ test("cloud installs share packages, respect pins, preview and apply updates, th
     download_required: true,
     content_path: collection + "/" + id + "/versions/1.1/content",
   });
+  const textPlan = await invoke([...update, "--dry-run"]);
+  expect(textPlan.exitCode, textPlan.stderr).toBe(0);
+  expect(textPlan.stdout).toMatch(/skill_document\s+cursor\s+project\s+update\s+1\.0 → 1\.1/);
+  expect(textPlan.stdout).toContain(collection + "/" + id + "/versions/1.1/content");
   expect(readFileSync(lock)).toEqual(before);
   expect(requests).not.toContain("/1.1");
   const updated = await run(update);
   expect(updated.exitCode, updated.stderr).toBe(0);
   expect(JSON.parse(updated.stdout).results[0].diff.modified).toEqual(["SKILL.md"]);
   expect(readFileSync(cursorFile, "utf8")).toContain("1.1");
+  state.latest = "1.2";
+  const applied = await invoke(update);
+  expect(applied.exitCode, applied.stderr).toBe(0);
+  expect(applied.stdout).toMatch(/skill_document\s+cursor\s+project\s+updated\s+1\.1 → 1\.2/);
+  expect(applied.stdout).toContain("UPDATED");
+  expect(applied.stdout).toContain(join(project, ".cursor", "skills", "reader"));
+  expect(applied.stdout).toContain("~ SKILL.md");
+  expect(readFileSync(cursorFile, "utf8")).toContain("1.2");
   const fixed = await run(["update", "--code", id, ...claude]);
   expect(JSON.parse(fixed.stdout).summary.noop).toBe(1);
   expect(readFileSync(claudeFile, "utf8")).toContain("1.0");
@@ -432,7 +687,7 @@ test("cloud installs share packages, respect pins, preview and apply updates, th
 });
 
 test("untracked and edited files survive; invalid replacement preserves both installation and lock", async () => {
-  const { home, project, run, state } = fixture();
+  const { home, project, run, invoke, state } = fixture();
   const directory = join(project, ".cursor", "skills", "reader");
   mkdirSync(directory, { recursive: true });
   const file = join(directory, "SKILL.md");
@@ -454,6 +709,10 @@ test("untracked and edited files survive; invalid replacement preserves both ins
   expect(readFileSync(lock)).toEqual(before);
   expect(readFileSync(file, "utf8")).toContain("1.0");
   writeFileSync(file, "local edit");
+  const conflictReport = await invoke(["update", "--code", id, ...cursor]);
+  expect(conflictReport.exitCode).toBe(1);
+  expect(conflictReport.stdout).toMatch(/cursor\s+project\s+failed\s+-\s+MODIFIED_CONFLICT/);
+  expect(conflictReport.stdout).toContain(directory);
   for (const action of ["update", "remove"]) {
     const result = await run([action, "--code", id, ...cursor]);
     expect(result.exitCode).toBe(1);
@@ -475,8 +734,8 @@ test("list reconciles disk, scoped records and the catalog; update restores a mi
   writeFileSync(join(root, "handmade", "SKILL.md"), "handmade");
   const mixed = await run([...args, "--status", "untracked,installed"]);
   expect(JSON.parse(mixed.stdout).skills).toMatchObject([
-    { name: "handmade", status: "untracked" },
-    { name: "reader", status: "installed" },
+    { name: "handmade", source: "local", status: "untracked" },
+    { name: "reader", source: "store", status: "installed" },
   ]);
   rmSync(join(root, "reader"), { recursive: true });
   const missing = await run([...args, "--status", "missing"]);
@@ -486,7 +745,7 @@ test("list reconciles disk, scoped records and the catalog; update restores a mi
   expect(repair.exitCode, repair.stderr).toBe(0);
   expect(readFileSync(join(root, "reader", "SKILL.md"), "utf8")).toContain("1.0");
   expect(requests.filter((path) => path === "/1.0")).toHaveLength(fetched);
-  const emptyUser = await run(["list", "--source", "cloud", "--scope", "user"]);
+  const emptyUser = await run(["list", "--source", "store", "--scope", "user"]);
   expect(JSON.parse(emptyUser.stdout).skills).toMatchObject([
     { status: "not-installed", scope: "user" },
   ]);
@@ -569,6 +828,69 @@ test("manual MCP setup preserves local installation and reports a console link",
     ],
   });
   expect(existsSync(join(project, ".cursor", "skills", "reader", "SKILL.md"))).toBe(true);
+});
+
+test("international OSS installs skip MCP dependencies with or without a key", async () => {
+  const { home, run, requests, state } = fixture();
+  state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });
+  const installed = join(home, "config", "skills", "reader");
+  const args = ["add", "--name", "reader"];
+  const workspace = {
+    DASHSCOPE_BASE_URL: "https://ws-sg.ap-southeast-1.maas.aliyuncs.com",
+    BAILIAN_WORKSPACE_ID: "ws-sg",
+  };
+  const preview = await run([...args, "--with-mcp", "true", "--dry-run"], workspace);
+  expect(preview.exitCode, preview.stderr).toBe(0);
+  expect(preview.stderr).toContain("SKILL_MCP_SKIPPED");
+  expect(JSON.parse(preview.stdout)).toMatchObject({
+    mcp_dependency_status: "disabled",
+    mcp_dep_results: [],
+  });
+  expect(existsSync(installed)).toBe(false);
+
+  const result = await run(["add", "--all"], {
+    DASHSCOPE_BASE_URL: core.REGIONS.intl,
+    DASHSCOPE_API_KEY: "",
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.stderr).toContain("SKILL_MCP_SKIPPED");
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    summary: { succeeded: 1, failed: 0 },
+    mcp_dependency_status: "disabled",
+    mcp_dep_results: [],
+  });
+  expect(readFileSync(join(installed, "SKILL.md"), "utf8")).toContain("Public fixture");
+  expect(readFileSync(join(installed, "mcp-config.json"), "utf8")).toBe(state.manifest);
+  writeFileSync(
+    join(home, "config", "config.json"),
+    JSON.stringify({ console_site: "international" }),
+  );
+  const consoleOnly = await run([...args, "--workspace-id", "ws-sg"], { DASHSCOPE_BASE_URL: "" });
+  expect(consoleOnly.exitCode, consoleOnly.stderr).toBe(0);
+  expect(consoleOnly.stderr).toContain("SKILL_MCP_SKIPPED");
+  expect(JSON.parse(consoleOnly.stdout).mcp_dependency_status).toBe("disabled");
+  const silent = await run([...args, "--with-mcp", "false"], workspace);
+  expect(silent.exitCode, silent.stderr).toBe(0);
+  expect(silent.stderr).not.toContain("SKILL_MCP_SKIPPED");
+  expect(requests.every((path) => ["/index.json", "/reader/skill.tar.br"].includes(path))).toBe(
+    true,
+  );
+  expect(state.active.has("market-finance")).toBe(false);
+});
+
+test("OSS dependency activation honors the command workspace over a public model endpoint", async () => {
+  const { run, requests, state } = fixture("ws-install");
+  state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });
+  const result = await run(["add", "--name", "reader", "--workspace-id", "ws-install"], {
+    DASHSCOPE_BASE_URL: core.REGIONS.cn,
+    BAILIAN_WORKSPACE_ID: "ws-other",
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(requests).toContain("/api/v1/mcp/servers/market-finance/activate");
+  expect(state.active.has("market-finance")).toBe(true);
+  expect(JSON.parse(result.stdout).mcp_dep_results).toMatchObject([
+    { code: "market-finance", status: "succeeded" },
+  ]);
 });
 
 test("OSS fan-out reads the same manifest, supports explicit credentials and keeps installation available without a key", async () => {
@@ -660,7 +982,7 @@ test("bulk OSS installation activates a shared dependency once and identifies bo
 });
 
 test("legacy OSS previews and repairs only missing agent links, then reports a noop", async () => {
-  const { home, state, run, requests } = fixture();
+  const { home, state, run, invoke, requests } = fixture();
   const canonical = join(home, "config", "skills", "reader");
   const existing = join(home, ".claude", "skills", "reader");
   const missing = join(home, ".cursor", "skills", "reader");
@@ -682,6 +1004,20 @@ test("legacy OSS previews and repairs only missing agent links, then reports a n
   );
   const args = ["update", "--name", "reader"];
   const before = readFileSync(lock);
+  const text = await invoke(["update", "--all", "--dry-run", "--quiet"]);
+  expect(text.exitCode, text.stderr).toBe(0);
+  expect(text.stdout).toMatch(/NAME\s+STATUS\s+DETAIL\s+reader\s+repaired/);
+  expect(text.stdout).toMatch(/AGENT\s+SCOPE\s+STATUS\s+REASON\s+INSTALLED_PATH/);
+  const rows = text.stdout.split("\n");
+  expect(rows.find((line) => line.includes(existing))).toMatch(
+    /reader\s+claude-code\s+user\s+noop\s+UP_TO_DATE/,
+  );
+  expect(rows.find((line) => line.includes(missing))).toMatch(
+    /reader\s+cursor\s+user\s+succeeded\s+REPAIRED/,
+  );
+  expect(requests.splice(0)).toEqual(["/index.json"]);
+  expect(existsSync(missing)).toBe(false);
+  expect(readFileSync(lock)).toEqual(before);
   for (const preview of [true, false]) {
     const result = await run(preview ? [...args, "--dry-run"] : args);
     expect(result.exitCode, result.stderr).toBe(0);
@@ -709,6 +1045,60 @@ test("legacy OSS previews and repairs only missing agent links, then reports a n
     reason: "UP_TO_DATE",
   });
   expect(requests).toEqual(["/index.json", "/index.json", "/index.json"]);
+});
+
+test("OSS update shows each agent's link failure and the next preflight conflict without overwriting files", async () => {
+  const { home, state, invoke, run } = fixture();
+  const canonical = join(home, "config", "skills", "reader");
+  const blocked = join(home, ".cursor", "skills", "reader");
+  const healthy = join(home, ".claude", "skills", "reader");
+  mkdirSync(canonical, { recursive: true });
+  mkdirSync(join(home, ".cursor", "skills"), { recursive: true });
+  mkdirSync(join(home, ".claude", "skills"), { recursive: true });
+  writeFileSync(join(canonical, "SKILL.md"), "legacy");
+  symlinkSync(canonical, healthy, "junction");
+  state.ossHash = "same-index-hash";
+  const lock = join(home, "config", "skills", "skill-lock.json");
+  writeFileSync(
+    lock,
+    JSON.stringify({
+      version: 1,
+      skills: { reader: { sourceType: "oss", contentHash: state.ossHash, links: [healthy] } },
+    }),
+  );
+  // A foreign file appears between the destination check and link creation.
+  const fanOut = core.fanOutSkillToAgents;
+  vi.spyOn(core, "fanOutSkillToAgents").mockImplementationOnce((...args) => {
+    writeFileSync(blocked, "user content");
+    return fanOut(...args);
+  });
+  const result = await invoke(["update", "--all", "--output", "text"]);
+  expect(result.exitCode, result.stderr).toBe(1);
+  const rows = result.stdout.split("\n");
+  expect(rows.find((line) => line.includes(blocked))).toMatch(
+    /cursor\s+user\s+failed\s+LINK_FAILED/,
+  );
+  expect(rows.find((line) => line.includes(healthy))).toMatch(
+    /claude-code\s+user\s+noop\s+UP_TO_DATE/,
+  );
+  expect(result.stdout).toContain("existing file/dir not managed by bl skill");
+  expect(result.stderr).toContain("existing file/dir not managed by bl skill");
+  expect(JSON.parse(readFileSync(lock, "utf8")).skills.reader.links).toEqual([healthy]);
+
+  const conflict = await invoke(["update", "--name", "reader"]);
+  expect(conflict.exitCode).toBe(1);
+  expect(conflict.stdout).toMatch(/cursor\s+user\s+failed\s+UNTRACKED_CONFLICT/);
+  expect(conflict.stdout).toContain(blocked);
+  const json = await run(["update", "--all"]);
+  expect(json.exitCode).toBe(1);
+  expect(JSON.parse(json.stdout).results[0]).toMatchObject({
+    reason: "UNTRACKED_CONFLICT",
+    agent_results: [
+      { agent: "cursor", installed_path: blocked, status: "failed", reason: "UNTRACKED_CONFLICT" },
+    ],
+  });
+  expect(readFileSync(blocked, "utf8")).toBe("user content");
+  expect(lstatSync(healthy).isSymbolicLink()).toBe(true);
 });
 
 test("legacy OSS removal restores the canonical package, symlink, fallback copy and ledger on commit failure", async () => {

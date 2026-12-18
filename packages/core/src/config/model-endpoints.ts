@@ -73,6 +73,9 @@ export function hostnameOf(input: string | undefined): string | undefined {
 
 export type ModelHostClass = "domestic" | "international" | "unknown";
 
+// Accept the same workspace labels as workspaceMaaSBaseUrl.
+const workspaceHost = /^([a-z0-9_-]+)\.([a-z0-9-]+)\.(?:pre-)?maas\.aliyuncs\.com$/i;
+
 /**
  * Classify a model-domain host: mainland whitelist → domestic;
  * known official international (incl. Hong Kong) → international;
@@ -88,18 +91,9 @@ export function classifyModelHost(hostOrUrl: string | undefined): ModelHostClass
     return "domestic";
   }
 
-  const tokenPlanMatch = hostname.match(
-    /^token-plan\.([a-z0-9-]+)\.(?:pre-)?maas\.aliyuncs\.com$/i,
-  );
-  if (tokenPlanMatch) {
-    return classifyWorkspaceRegion(tokenPlanMatch[1]!);
-  }
-
-  const workspaceMaasMatch = hostname.match(
-    /^[a-z0-9-]+\.([a-z0-9-]+)\.(?:pre-)?maas\.aliyuncs\.com$/i,
-  );
+  const workspaceMaasMatch = hostname.match(workspaceHost);
   if (workspaceMaasMatch) {
-    return classifyWorkspaceRegion(workspaceMaasMatch[1]!);
+    return classifyWorkspaceRegion(workspaceMaasMatch[2]!);
   }
 
   const regionalDashscopeMatch = hostname.match(/^([a-z0-9-]+)\.dashscope\.aliyuncs\.com$/i);
@@ -119,4 +113,10 @@ export function classifyWorkspaceRegion(region: string): ModelHostClass {
 /** True for known official international / non-Beijing model endpoints. */
 export function isNonBeijingDashScopeEndpoint(endpointUrl: string): boolean {
   return classifyModelHost(endpointUrl) === "international";
+}
+
+/** A public model gateway, trial host or Token Plan host cannot identify a workspace. */
+export function isBeijingWorkspaceEndpoint(baseUrl: string): boolean {
+  const match = hostnameOf(baseUrl)?.match(workspaceHost);
+  return match?.[2] === "cn-beijing" && match[1] !== "trial" && match[1] !== "token-plan";
 }

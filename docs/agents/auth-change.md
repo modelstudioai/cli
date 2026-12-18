@@ -29,7 +29,19 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - `openapi` — 阿里云 OpenAPI 签名域,用 AccessKey ID/Secret 调用 Token Plan 等 OpenAPI
 - `none` — 本地命令、登录/配置类命令、无需 credential 的命令
 
-同一命令同时支持公开来源和鉴权来源时，可通过 `requiresApiKey(flags)` 声明何时解析 API Key。例如 Skill 的 OSS Registry 可匿名读取，云端目录使用当前 Profile 的百炼 API Key。`skill get/add/update/remove` 的 `--name` 选择公开 OSS Registry，`--code` 选择云端 OpenAPI。移除按所选来源筛选本地记录，可离线执行。`skill list` 默认查询云端，`--source oss` 列出公开目录。`skill add --all` 从 OSS 安装，`skill update --all` 匿名更新已安装的 OSS Skill。不带选择器的 `skill update` 默认走云端。OSS 安装检查包声明的 MCP 时，`requiresApiKey` 返回 `"optional"`，由 runtime 注入已配置的 API Key；无 MCP 依赖的包可匿名安装。
+同一命令同时支持公开来源和鉴权来源时，先确定来源，再通过 `requiresApiKey` 声明是否需要 API Key。Skill 命令遵循以下规则。
+
+- 国内站的 `skill list` 默认合并云端和 OSS 目录，`skill search` 和 `skill update` 默认只使用云端目录。Skill OpenAPI 使用百炼 API Key 和北京工作空间专属地址，工作空间 ID 按 `--workspace-id` > `BAILIAN_WORKSPACE_ID` > Profile 的 `workspace_id` 解析。未指定 ID 时可复用已配置的工作空间专属地址。只配置了公共 DashScope 地址时提示补充工作空间 ID。保留自定义代理地址。
+- `skill list` 指定 `--name` 或 `--source oss` 时只查询 OSS，无需 API Key。指定 `--code` 或 `--source store` 时只查询 Skill OpenAPI。合并目录时保留不同来源的同名记录，按 Agent 和来源分别判断安装状态。
+- 国际站暂不支持 Skill OpenAPI。`skill list`、`skill search`、`skill update` 默认匿名访问 OSS。显式指定 `--source store`、`--type private` 或用 `--code` 请求云端时，返回 `USAGE` 并提示改用 OSS。禁止将云端编码直接当作 OSS 名称，也不要在收到服务端错误后跨来源重试。
+- `skill search` 可用 `--source oss` 访问公开目录。`skill get/add/update/remove` 的 `--name` 选择 OSS，`--code` 选择云端。移除仅筛选对应来源的本地记录，国际站也支持离线执行 `skill remove --code`。`skill add --all` 从 OSS 安装，`skill update --all` 匿名更新已安装的 OSS Skill。
+- 国内站安装 OSS Skill 并检查包声明的 MCP 时，`requiresApiKey` 返回 `"optional"`，由 runtime 注入已配置的 API Key。无 MCP 依赖的包可匿名安装。国际站 `skill add --name` 和 `skill add --all` 跳过 MCP 自动配置并发出警告，继续安装 OSS Skill。显式指定 `--with-mcp false` 时不发出此警告。
+
+### MCP 端点与鉴权
+
+- MCP 服务管理（`list/get/activate/deactivate/connect/create/update/delete`）和 `mcp tool search/list/call` 使用百炼普通 API Key。工作空间 ID 按 `--workspace-id` > `BAILIAN_WORKSPACE_ID` > 生效 Profile 的 `workspace_id` 解析，优先于国内站官方模型地址。未指定 ID 时可复用北京工作空间专属地址，公共地址需补充 ID。保留自定义代理。
+- 命中国际站官方模型地址，或未显式配置模型地址且生效 Profile 的站点或地域为国际站时，上述命令在自动建 Key 或发起业务请求前返回 `USAGE`。不得自动回退到北京。
+- `mcp tools` 和 `mcp call` 走 MCP 协议。国内站沿用模型地址，保留自定义上游，国际站须显式指定 `--url`。该端点会收到 API Key。`mcp disconnect` 仅操作本地注册，可离线执行。
 
 ### 可选 console 副凭证
 
