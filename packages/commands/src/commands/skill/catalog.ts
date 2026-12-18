@@ -1,7 +1,31 @@
 import { observeCloudSkill } from "./update-check.ts";
-import { BailianError, ExitCode, type CommandContext } from "bailian-cli-core";
+import {
+  BailianError,
+  ExitCode,
+  type CommandContext,
+  type SkillIndexEntry,
+  type readCatalogInstalls,
+} from "bailian-cli-core";
 
 type CatalogContext = Pick<CommandContext, "client" | "localize">;
+
+export function describeRegistrySkill(
+  name: string,
+  entry: SkillIndexEntry,
+  local: ReturnType<typeof readCatalogInstalls>,
+) {
+  const version = entry.version ?? null;
+  return {
+    skill_name: name,
+    skill_code: entry.remoteId ?? null,
+    description: entry.description ?? null,
+    source: "oss",
+    latest_version: version,
+    published_at: entry.publishedAt ?? null,
+    content_hash: entry.contentHash ?? null,
+    ...local.inspect(entry.remoteId ?? name, version, name, entry.contentHash),
+  };
+}
 
 export interface CatalogSkill {
   id: string;

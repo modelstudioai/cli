@@ -29,7 +29,7 @@ import {
   writePinnedVersion,
 } from "bailian-cli-runtime";
 
-const SKILL_UPDATE_CMD = "bl skill update --all";
+const SKILL_UPDATE_ARGS = "skill update --source oss";
 
 /** Own nested output so installer and skill subprocesses cannot corrupt stdout. */
 function runUpdateCommand(command: string, output: CommandOutput, jsonDiagnostics = false): Buffer {
@@ -110,7 +110,7 @@ function updateAgentSkill(
   output.progress({ "en-US": "Updating agent skill...", "zh-CN": "正在更新 Agent Skill..." });
   try {
     // Capture the nested command's result so this invocation owns stdout.
-    const childOutput = runUpdateCommand(`${SKILL_UPDATE_CMD} --output json`, output, true);
+    const childOutput = runUpdateCommand(`bl ${SKILL_UPDATE_ARGS} --output json`, output, true);
     output.info({ "en-US": "✓ Agent skill updated.", "zh-CN": "✓ Agent Skill 已更新。" });
     return { status: "updated", result: skillUpdateResult(childOutput) };
   } catch (error) {
@@ -125,8 +125,8 @@ function updateAgentSkill(
         : undefined;
     output.warning({
       message: {
-        "en-US": `Agent skill update skipped. Run manually: ${formatCommand(invocation, "skill update --all")}`,
-        "zh-CN": `已跳过 Agent Skill 更新。请手动运行：${formatCommand(invocation, "skill update --all")}`,
+        "en-US": `Agent skill update skipped. Run manually: ${formatCommand(invocation, SKILL_UPDATE_ARGS)}`,
+        "zh-CN": `已跳过 Agent Skill 更新。请手动运行：${formatCommand(invocation, SKILL_UPDATE_ARGS)}`,
       },
       code: "SKILL_UPDATE_SKIPPED",
       details: { exit_code: failure?.status, signal: failure?.signal, error: failure?.diagnostic },
