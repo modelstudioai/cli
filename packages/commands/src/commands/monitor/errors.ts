@@ -10,7 +10,8 @@ import {
   resolveTimeRange,
 } from "../shared/telemetry.ts";
 
-const ERROR_CODE_API = "zeldaEasy.bailian-telemetry.platform-model.getModelErrorCodeStatisticData";
+export const ERROR_CODE_API =
+  "zeldaEasy.bailian-telemetry.platform-model.getModelErrorCodeStatisticData";
 
 interface ErrorCodeRow {
   httpStatusCode?: string;
