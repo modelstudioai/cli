@@ -190,6 +190,7 @@ export { default as monitorOverview } from "./commands/monitor/overview.ts";
 export { default as monitorModels } from "./commands/monitor/models.ts";
 export { default as monitorMetrics } from "./commands/monitor/metrics.ts";
 export { default as monitorErrors } from "./commands/monitor/errors.ts";
+export { default as monitorSummary } from "./commands/monitor/summary.ts";
 export { default as monitorDeliveryStatus } from "./commands/monitor/delivery-status.ts";
 export { default as monitorDeliveryEnable } from "./commands/monitor/delivery-enable.ts";
 export { default as monitorDeliveryDisable } from "./commands/monitor/delivery-disable.ts";

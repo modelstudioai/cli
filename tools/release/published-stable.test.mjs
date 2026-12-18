@@ -132,26 +132,35 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
     const fakeBin = join(dir, ".git", "bin");
     mkdirSync(fakeBin);
     const prompt = join(dir, ".git", "agent-prompt");
-    writeFileSync(join(fakeBin, "codex"), '#!/bin/sh\ncat > "$FIXTURE_PROMPT"\n', { mode: 0o755 });
-    const generate = spawnSync(
-      process.execPath,
-      [fileURLToPath(new URL("./generate-stable-candidate.mjs", import.meta.url))],
-      {
-        cwd: dir,
-        encoding: "utf8",
-        env: {
-          PATH: fakeBin + ":" + process.env.PATH,
-          RELEASE_BASE: base,
-          RELEASE_PUBLISHED_VERSION: version,
-          RELEASE_PUBLISHED_SHA: published,
-          RELEASE_CODEX_BASE_URL: "https://fixture.invalid/v1",
-          RELEASE_CODEX_MODEL: "fixture",
-          RELEASE_CODEX_API_KEY: "fake-test-input",
-          RELEASE_BODY_FILE: join(dir, ".git", "body"),
-          FIXTURE_PROMPT: prompt,
-        },
-      },
+    const body = join(dir, ".git", "body");
+    writeFileSync(
+      join(fakeBin, "codex"),
+      '#!/bin/sh\ncat > "$FIXTURE_PROMPT"\nprintf "RELEASE_DECISION: %s\\n\\nNotes\\n" "$FIXTURE_DECISION" > "$RELEASE_BODY_FILE"\n',
+      { mode: 0o755 },
     );
+    const runGeneration = (policy, decision) =>
+      spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL("./generate-stable-candidate.mjs", import.meta.url))],
+        {
+          cwd: dir,
+          encoding: "utf8",
+          env: {
+            PATH: fakeBin + ":" + process.env.PATH,
+            RELEASE_BASE: base,
+            RELEASE_PUBLISHED_VERSION: version,
+            RELEASE_PUBLISHED_SHA: published,
+            RELEASE_CODEX_BASE_URL: "https://fixture.invalid/v1",
+            RELEASE_CODEX_MODEL: "fixture",
+            RELEASE_CODEX_API_KEY: "fake-test-input",
+            RELEASE_BODY_FILE: body,
+            RELEASE_POLICY: policy,
+            FIXTURE_DECISION: decision,
+            FIXTURE_PROMPT: prompt,
+          },
+        },
+      );
+    const generate = runGeneration("automatic", "minor");
     expect(generate.status).toBe(0);
     const input = readFileSync(prompt, "utf8");
     expect(input.split(skill)).toHaveLength(2);
@@ -179,7 +188,7 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
     expect(input).toContain("用证据清单反查两份正文");
     expect(input).toContain("证据不足时仅在 PR 正文列为待核实，不写入日志");
     expect(input).toContain("v2.22.0 的提交是 " + published);
-    const validate = () => {
+    const validate = (policy = "automatic") => {
       writeFileSync(out, "");
       return spawnSync(
         process.execPath,
@@ -193,6 +202,8 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
             RELEASE_PUBLISHED_SHA: published,
             RELEASE_PUBLISHED_VERSION: version,
             GITHUB_OUTPUT: out,
+            RELEASE_POLICY: policy,
+            RELEASE_BODY_FILE: body,
           },
         },
       );
@@ -215,8 +226,17 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
       expect(validate().status).not.toBe(0);
     }
     writeFileSync(join(dir, logs[0]), draft);
-    writeFileSync(join(dir, "unexpected.txt"), "unexpected");
+    expect(runGeneration("automatic", "hold").status).not.toBe(0);
+    expect(runGeneration("major", "major").status).toBe(0);
+    expect(readFileSync(prompt, "utf8")).toContain("用户明确要求大版本");
+    for (const { dir: pkg } of ALL_PACKAGES)
+      writeFileSync(join(dir, pkg, "package.json"), JSON.stringify({ version: "3.0.0" }));
+    for (const name of logs) writeFileSync(join(dir, name), draft.replace("2.23.0", "3.0.0"));
     expect(validate().status).not.toBe(0);
+    expect(validate("major").status).toBe(0);
+    expect(readFileSync(out, "utf8")).toBe("version=3.0.0\n");
+    writeFileSync(join(dir, "unexpected.txt"), "unexpected");
+    expect(validate("major").status).not.toBe(0);
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }

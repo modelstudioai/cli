@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { ALL_PACKAGES } from "./lib/packages.mjs";
-
+import { compareVersions, policyDecision, startPolicy } from "./release-policy.mjs";
 import { publishedStable } from "./lib/published-stable.mjs";
 
 const ACTIONS_BOT = "github-actions[bot]";
@@ -13,7 +14,7 @@ const NUMBER = /^[1-9][0-9]*$/;
 const VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 // Repository-wide run history identifies the retired Start by its immutable ID.
 const OLD_START = "449307191";
-const PUBLISH_TITLE = "准备正式版发布 PR";
+const LEGACY_TITLE = "准备正式版发布 PR";
 const RESTART_MARKER = "<!-- stable-release:restart -->";
 const MANIFESTS = ALL_PACKAGES.map(({ dir }) => dir + "/package.json");
 const CHANGELOGS = ["CHANGELOG.md", "CHANGELOG.zh.md"];
@@ -285,20 +286,7 @@ export function validatePaths(files, live = false) {
   }
 }
 
-export function compareVersions(previous, version) {
-  const previousMatch = VERSION.exec(previous);
-  const versionMatch = VERSION.exec(version);
-  requireThat(previousMatch && versionMatch, "Stable versions must be major.minor.patch");
-  const [major, minor, patch] = previousMatch.slice(1).map(BigInt);
-  const allowed = [
-    [major, minor + 1n, 0n],
-    [major, minor, patch + 1n],
-  ].map((parts) => parts.join("."));
-  requireThat(
-    allowed.includes(version),
-    "Automatic releases support the next minor or patch version",
-  );
-}
+export { compareVersions, validateReleaseDecision } from "./release-policy.mjs";
 
 export function validateManifest(before, after, version) {
   const { version: _beforeVersion, ...previous } = before;
@@ -559,14 +547,47 @@ async function passingCI(api, config, pr, head) {
 
 const GATE_CHECK_NAME = "Stable release Gate";
 
-function gateRecordId(number, base) {
-  return "stable-release:" + validNumber(number) + ":" + validSha(base);
+const CANDIDATE_CHECK = "Stable release candidate";
+
+function gateRecordId(number, base, decision) {
+  const id = "stable-release:" + validNumber(number) + ":" + validSha(base);
+  // Keep legacy IDs unchanged. New ones bind the initiator and, for majors,
+  // the exact review and clearance reference used at merge time.
+  return decision
+    ? id + ":" + createHash("sha256").update(JSON.stringify(decision)).digest("hex")
+    : id;
 }
 
-function isGateRecord(check, config, head, externalId) {
+function candidateId(pr, base, policy, version) {
+  return ["stable-candidate", validNumber(pr.number), validSha(base), policy, version].join(":");
+}
+
+async function releaseDecision(api, config, pr, start, version) {
+  const reviews = await api.list("/pulls/" + pr.number + "/reviews");
+  if (start?.policy) return policyDecision(start, config, pr, version, reviews);
+  return approved(reviews, config.reviewers, pr.head.sha) ? undefined : null;
+}
+
+async function requireIssuedHead(api, config, pr, start, version) {
+  if (!start?.policy) return;
+  const metadata = candidate(pr, config);
+  requireThat(
+    metadata &&
+      (await hasGateRecord(
+        api,
+        config,
+        pr.head.sha,
+        candidateId(pr, metadata.base, start.policy, version),
+        CANDIDATE_CHECK,
+      )),
+    "Release candidate changed or was not issued by the release App",
+  );
+}
+
+function isGateRecord(check, config, head, externalId, name = GATE_CHECK_NAME) {
   return (
     check.app?.slug === config.bot.toLowerCase().replace(/\[bot\]$/, "") &&
-    check.name === GATE_CHECK_NAME &&
+    check.name === name &&
     check.head_sha === head &&
     check.external_id === externalId &&
     check.status === "completed" &&
@@ -574,13 +595,17 @@ function isGateRecord(check, config, head, externalId) {
   );
 }
 
-async function hasGateRecord(api, config, head, externalId) {
-  const query = new URLSearchParams({ check_name: GATE_CHECK_NAME, filter: "all" });
+async function hasGateRecord(api, config, head, externalId, name = GATE_CHECK_NAME) {
+  const query = new URLSearchParams({ check_name: name, filter: "all" });
   const checks = await api.list("/commits/" + head + "/check-runs?" + query, "check_runs");
-  return checks.some((check) => isGateRecord(check, config, head, externalId));
+  return checks.some((check) => isGateRecord(check, config, head, externalId, name));
 }
 
 export async function verifyMerge(api, config, number, sha, expectedVersion) {
+  return (await verifyRelease(api, config, number, sha, expectedVersion)).version;
+}
+
+export async function verifyRelease(api, config, number, sha, expectedVersion) {
   const pr = await readPull(api, number);
   const metadata = candidate(pr, config);
   requireThat(
@@ -607,15 +632,23 @@ export async function verifyMerge(api, config, number, sha, expectedVersion) {
     "Merged tree differs from the reviewed release head",
   );
   requireThat(await passingCI(api, config, pr, head), "Release head has no passing CI");
+  const version = await releaseVersion(api, sha);
+  const start = await config.resolveStart?.(pr.number);
+  await requireIssuedHead(api, config, pr, start, version);
+  const decision = await releaseDecision(api, config, pr, start, version);
+  requireThat(decision !== null, "Release head lacks current approval");
+  if (decision) {
+    const trailer = reviewedCommit.message?.trimEnd().split("\n").at(-1);
+    const match = /^Published-stable: (\d+\.\d+\.\d+) ([a-f0-9]{40})$/.exec(trailer ?? "");
+    requireThat(match, "Missing published baseline on issued release commit");
+    compareVersions(match[1], version, start.policy);
+    decision.previous = match[1];
+    decision.published = match[2];
+  }
   requireThat(
-    approved(await api.list("/pulls/" + pr.number + "/reviews"), config.reviewers, head),
-    "Release head lacks current approval",
-  );
-  requireThat(
-    await hasGateRecord(api, config, head, gateRecordId(pr.number, metadata.base)),
+    await hasGateRecord(api, config, head, gateRecordId(pr.number, metadata.base, decision)),
     "Release head lacks the release App Gate record",
   );
-  const version = await releaseVersion(api, sha);
   requireThat(
     !expectedVersion || expectedVersion === version,
     "Publish version does not match the merge commit",
@@ -633,7 +666,7 @@ export async function verifyMerge(api, config, number, sha, expectedVersion) {
       "Release tag belongs to a different commit",
     );
   }
-  return version;
+  return { version, decision };
 }
 
 export async function originalStart(api, config, number) {
@@ -664,9 +697,11 @@ export async function originalStart(api, config, number) {
       "Untrusted original Start",
     );
     if (run.path === ".github/workflows/publish.yml") {
+      const policy = startPolicy(run, config);
+      if (policy) return { id: run.id, mode: "live", ...policy };
       // Only historical lookups accept the former title. New starts must match the current workflow.
       requireThat(
-        run.display_title === PUBLISH_TITLE || run.display_title === "Publish stable (Agent)",
+        run.display_title === LEGACY_TITLE || run.display_title === "Publish stable (Agent)",
         "Not a stable Publish request",
       );
       return { id: run.id, mode: "live" };
@@ -853,13 +888,19 @@ export async function refreshCandidate(api, config, number, mode, manualRetry = 
   return requestRestart(api, config, pr, meta.base, main);
 }
 
-export async function prepare(api, config, { runId, supersedes = "", mode }) {
+export async function prepare(api, config, { runId, supersedes = "", mode, policy }) {
   validNumber(runId);
   const kind = supersedes ? "r" : "s";
   const key = validNumber(supersedes || runId);
   const previous = await previousRequest(api, config, kind, key);
   const open = await activePull(api, config);
+  const matchesPolicy = async (number) =>
+    !policy || ((await config.resolveStart(number)).policy ?? "legacy") === policy;
   if (mode && open) {
+    requireThat(
+      await matchesPolicy(open.number),
+      "Active candidate belongs to another release policy",
+    );
     requireThat(
       !open.draft && (await config.resolveMode(open.number)) === mode,
       "Active candidate is draft or belongs to another mode",
@@ -878,7 +919,8 @@ export async function prepare(api, config, { runId, supersedes = "", mode }) {
         !(await previousRequest(api, config, "r", String(closed.number)))
       ) {
         requireThat(
-          (await config.resolveMode(closed.number)) === mode,
+          (await config.resolveMode(closed.number)) === mode &&
+            (await matchesPolicy(closed.number)),
           "Pending restart belongs to another mode",
         );
         return { refresh: validNumber(closed.number) };
@@ -925,8 +967,8 @@ export async function prepare(api, config, { runId, supersedes = "", mode }) {
   };
 }
 
-async function recordGate(proofApi, api, config, number, base, sha) {
-  const externalId = gateRecordId(number, base);
+async function recordGate(proofApi, api, config, number, base, sha, decision) {
+  const externalId = gateRecordId(number, base, decision);
   if (!(await hasGateRecord(api, config, sha, externalId))) {
     const record = await proofApi.write("/check-runs", "POST", {
       name: GATE_CHECK_NAME,
@@ -954,7 +996,10 @@ export async function runGate(api, config, proofApi) {
     return "no-release";
   }
   if (open.draft) return "draft";
-  const live = config.resolveMode && (await config.resolveMode(open.number)) === "live";
+  const start = await config.resolveStart?.(open.number);
+  const live = start
+    ? start.mode === "live"
+    : config.resolveMode && (await config.resolveMode(open.number)) === "live";
   if (live) requireThat(config.allowLive, "Automatic delivery is disabled");
 
   const metadata = candidate(open, config);
@@ -966,8 +1011,11 @@ export async function runGate(api, config, proofApi) {
 
   const sha = validSha(open.head.sha);
   if (!(await passingCI(api, config, open, sha))) return "waiting-for-ci";
-  if (!approved(await api.list("/pulls/" + open.number + "/reviews"), config.reviewers, sha))
-    return "waiting-for-approval";
+  const version = await releaseVersion(api, sha);
+  await requireIssuedHead(api, config, open, start, version);
+  const decision = await releaseDecision(api, config, open, start, version);
+  if (decision === null)
+    return start?.policy === "major" ? "waiting-for-open-source-approval" : "waiting-for-approval";
 
   const { status, files, commits } = await api.get("/compare/" + main + "..." + sha);
   requireThat(
@@ -975,7 +1023,6 @@ export async function runGate(api, config, proofApi) {
     "Release head must descend from its recorded base",
   );
   validatePaths(files, live);
-  const version = await releaseVersion(api, sha);
   const baseline = await config.publication(api, main);
   const baselineLine = "Published-stable: " + baseline.version + " " + baseline.sha;
   requireThat(
@@ -984,7 +1031,7 @@ export async function runGate(api, config, proofApi) {
       commits[0].commit.message.trimEnd().split("\n").at(-1) === baselineLine,
     "Published baseline changed or missing; create a fresh candidate",
   );
-  compareVersions(baseline.version, version);
+  compareVersions(baseline.version, version, start?.policy);
   let substantive = (await releaseVersion(api, main)) !== version;
   if (live)
     for (const path of SKILL_MANIFESTS) {
@@ -1050,7 +1097,8 @@ export async function runGate(api, config, proofApi) {
     fresh.draft ||
     fresh.head.sha !== sha ||
     !candidate(fresh, config) ||
-    !approved(await api.list("/pulls/" + open.number + "/reviews"), config.reviewers, sha)
+    fresh.head.ref !== open.head.ref ||
+    !isDeepStrictEqual(decision, await releaseDecision(api, config, fresh, start, version))
   ) {
     return "candidate-changed";
   }
@@ -1059,7 +1107,7 @@ export async function runGate(api, config, proofApi) {
     await requestRestart(api, config, fresh, main, finalMain);
     return "stale-restarted";
   }
-  if (config.resolveMode && (await config.resolveMode(open.number)) === "live") {
+  if (live && !start?.policy) {
     const reviews = await api.list("/pulls/" + open.number + "/reviews");
     const qualified = reviews.some(
       (review) =>
@@ -1082,8 +1130,13 @@ export async function runGate(api, config, proofApi) {
     ),
     "Enable the required CI check with the up-to-date branch policy before automatic merging",
   );
-  await recordGate(proofApi, api, config, open.number, main, sha);
-  if (!approved(await api.list("/pulls/" + open.number + "/reviews"), config.reviewers, sha))
+  const boundDecision = decision && {
+    ...decision,
+    previous: baseline.version,
+    published: baseline.sha,
+  };
+  await recordGate(proofApi, api, config, open.number, main, sha, boundDecision);
+  if (!isDeepStrictEqual(decision, await releaseDecision(api, config, fresh, start, version)))
     return "candidate-changed";
   const mergeBase = await currentMain(api);
   if (mergeBase !== main) {
@@ -1105,7 +1158,7 @@ export async function runGate(api, config, proofApi) {
 export async function openPreparedRelease(
   api,
   config,
-  { branch, base, version, supersedes, body },
+  { branch, base, version, supersedes, body, head },
 ) {
   const metadata = parseReleaseBranch(branch);
   requireThat(
@@ -1118,26 +1171,71 @@ export async function openPreparedRelease(
     "Invalid prepared release metadata",
   );
   const previous = await previousRequest(api, config, metadata.kind, metadata.key);
-  if (previous) return previous.html_url;
+  const issue = async (pr) => {
+    if (!["automatic", "major"].includes(config.policy)) return pr.html_url;
+    requireThat(
+      candidate(pr, config) &&
+        pr.state === "open" &&
+        pr.head.ref === branch &&
+        pr.head.sha === validSha(head),
+      "Release candidate is not the exact generated commit",
+    );
+    const externalId = candidateId(pr, base, config.policy, version);
+    if (!(await hasGateRecord(api, config, head, externalId, CANDIDATE_CHECK))) {
+      const check = await api.write("/check-runs", "POST", {
+        name: CANDIDATE_CHECK,
+        head_sha: head,
+        external_id: externalId,
+        status: "completed",
+        conclusion: "success",
+      });
+      requireThat(
+        isGateRecord(check, config, head, externalId, CANDIDATE_CHECK),
+        "Invalid release App candidate record",
+      );
+    }
+    return pr.html_url;
+  };
+  if (previous) return issue(previous);
   const existing = await activePull(api, config);
   if (existing) return existing.html_url;
   requireThat(
     (await currentMain(api)) === base,
     "main advanced during generation; restart from its latest commit",
   );
+  const notice =
+    config.policy === "major"
+      ? "> **大版本，等待开源审批**。完成开源流程后，由授权负责人在当前提交上选择 Approve，正文只填一行 `开源审批已通过 v" +
+        version +
+        " <公开确认编号>`，替换尖括号及其中内容。不要填写内部链接或敏感信息。提交变化后需重新确认。\n\n"
+      : config.policy === "automatic"
+        ? "> **自动发布**。同一提交通过 CI 和发布校验后自动合并并交付，无需人工审批。\n\n"
+        : "";
   const pr = await api.write("/pulls", "POST", {
-    title: (config.liveStart ? "[Agent 正式发布] " : "[Agent 发布测试] ") + "Release v" + version,
+    title:
+      (config.policy === "major"
+        ? "[大版本 · 需开源审批] "
+        : config.policy === "automatic"
+          ? "[自动发布] "
+          : config.liveStart
+            ? "[Agent 正式发布] "
+            : "[Agent 发布测试] ") +
+      "Release v" +
+      version,
     head: branch,
     base: "main",
     body:
+      notice +
       (config.preview
         ? "> 此 PR 用于发布预演，请勿手动合并。通过 CI 和审批后，流程会生成只读发布计划。\n\n"
         : "") +
       (supersedes ? "替代已关闭的 Release PR #" + validNumber(supersedes) + "。\n\n" : "") +
-      body,
+      (config.policy === "major" || config.policy === "automatic"
+        ? body.replace(/^RELEASE_DECISION: (major|minor|patch)\r?\n/, "").trimStart()
+        : body),
   });
   requireThat(candidate(pr, config), "Release PR was not created by the configured GitHub App");
-  return pr.html_url;
+  return issue(pr);
 }
 
 export async function requestReleaseReview(api, config, { runId, supersedes = "" }) {
@@ -1231,7 +1329,8 @@ async function main() {
     token: env.GH_TOKEN,
     apiUrl: env.GITHUB_API_URL,
   });
-  config.resolveMode = async (number) => (await originalStart(api, config, number)).mode;
+  config.resolveStart = (number) => originalStart(api, config, number);
+  config.resolveMode = async (number) => (await config.resolveStart(number)).mode;
   if (["plan", "gate", "recover-publish"].includes(action)) {
     const { repositoryLedger } = await import("./migration/repository-ledger.mjs");
     config.repaired = (number, source, runs) =>
@@ -1255,33 +1354,42 @@ async function main() {
     const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
     out("eligible", String(await authorizeSignal(api, config, event.workflow_run)));
   } else if (action === "plan") {
+    let policy;
     if (!env.RELEASE_SUPERSEDES) {
       const run = await api.get("/actions/runs/" + validNumber(env.GITHUB_RUN_ID));
+      policy = startPolicy(run, config)?.policy;
       requireThat(
         env.AGENT_START_MODE === "live" &&
           config.allowLive &&
           run.path === ".github/workflows/publish.yml" &&
           run.head_branch === "main" &&
           run.event === "workflow_dispatch" &&
-          run.display_title === PUBLISH_TITLE,
+          run.repository?.full_name === config.repository &&
+          run.id === Number(env.GITHUB_RUN_ID) &&
+          policy &&
+          policy === env.START_POLICY,
         "Start stable through Publish on main with live delivery enabled.",
       );
     }
-    const mode = env.RELEASE_SUPERSEDES
-      ? await config.resolveMode(env.RELEASE_SUPERSEDES)
-      : env.AGENT_START_MODE;
+    const original = env.RELEASE_SUPERSEDES
+      ? await config.resolveStart(env.RELEASE_SUPERSEDES)
+      : null;
+    const mode = original?.mode ?? env.AGENT_START_MODE;
+    policy = original ? (original.policy ?? "legacy") : policy;
+    out("policy", policy);
     requireThat(mode === "test" || (mode === "live" && config.allowLive), "Release mode disabled");
     out("mode", mode);
     const plan = await prepare(api, config, {
       runId: env.GITHUB_RUN_ID,
       supersedes: env.RELEASE_SUPERSEDES,
       mode,
+      policy,
     });
     if (plan.refresh) {
       out("refresh", plan.refresh);
       log("候选 #" + plan.refresh + " 的 main 基线已过期；本次运行由 Gate 接续重建。");
     } else if (plan.finished) log("此请求的候选已经结束：" + plan.finished);
-    else if (plan.existing) log("已有待审 Release PR " + plan.existing);
+    else if (plan.existing) log("已有同策略 Release PR " + plan.existing);
     else {
       const baseline = await config.publication(api, plan.base);
       if (baseline.sha === plan.base)
@@ -1302,14 +1410,15 @@ async function main() {
       "Published baseline changed during generation",
     );
   } else if (action === "open") {
-    config.liveStart = env.RELEASE_SUPERSEDES
-      ? (await config.resolveMode(env.RELEASE_SUPERSEDES)) === "live"
-      : env.AGENT_START_MODE === "live";
+    config.liveStart = env.CANDIDATE_MODE === "live";
+    config.policy = env.RELEASE_POLICY;
+    requireThat(["automatic", "major", "legacy"].includes(config.policy), "Missing release policy");
     log(
       await openPreparedRelease(api, config, {
         branch: env.RELEASE_BRANCH,
         base: env.RELEASE_BASE,
         version: env.RELEASE_VERSION,
+        head: env.RELEASE_HEAD,
         supersedes: env.RELEASE_SUPERSEDES,
         body: readFileSync(env.RELEASE_BODY_FILE, "utf8"),
       }),

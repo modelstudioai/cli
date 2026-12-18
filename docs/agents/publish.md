@@ -18,20 +18,25 @@ Stable 候选由 `tools/release/skills/bailian-release-changelog/SKILL.md` 生�
 在 GitHub Actions → **Publish** → Run workflow 的「发布方式」中选择版本。正常发布时「故障补发」（`repair`）留空。
 
 - **beta 版**（默认）选来源分支，在 `channel` 填 npm 标签，如 `mcp`、`plugin`。`beta` 是保留标签，不能直接填写。旧分支先同步新版 Publish。
-- **正式版**选 `main`，留空 `channel`。审批 Bot 的 Release PR 后，CI 通过才会正式交付。
+- **正式版**选 `main`，留空 `channel`。仅发下一 minor 或 patch。Bot 创建 Release PR，通过 CI 和发布校验后自动合并并交付，无须人工 Review。
+- **大版本（需开源审批）**同样选 `main`，留空 `channel`。只准备下一个主版本 `X.0.0`。完成开源流程并在该 Release PR 确认后才可合并。
 
-通过 GitHub CLI 或 API 触发新版工作流时，`mode` 也要传 `beta 版` 或 `正式版`。发布脚本内部仍使用 `channel` 和 `stable`。
+通过 GitHub CLI 或 API 触发新版工作流时，`mode` 要传 `beta 版`、`正式版` 或 `大版本（需开源审批）`。发布脚本内部仍使用 `channel` 和 `stable`。
 
 ```mermaid
 flowchart TD
     P[Actions · Publish] --> M{发布方式}
     M -->|正式版 · main| A[Agent 生成七包版本、双语日志并按需核对能力清单]
-    A --> B[Bot 发起或复用 Release PR]
-    B --> C{同一提交获授权审批且 CI 通过}
-    C -->|是| D{main 仍是候选基线}
+    M -->|大版本 · main| A
+    A --> B[Bot 创建或复用同策略 Release PR]
+    B --> C{当前提交通过 CI 和发布校验}
+    C -->|未通过| Stop[等待或停止]
+    C -->|普通正式版通过| D{main 仍是候选基线}
+    C -->|大版本通过| Review[授权负责人确认该版本及提交已通过开源审批]
+    Review --> D
     D -->|已变化| R[关闭旧 PR，按新基线重新生成]
     R --> A
-    D -->|是| E[合并并校验实际合并 SHA 与已审源码树]
+    D -->|是| E[自动合并并核对实际 SHA 与候选源码树]
     E --> F[一次构建并保存原始产物]
     F --> G[GitHub Release 草稿与 OSS 版本文件]
     G --> H[验证资产并公开 GitHub Release]
@@ -44,7 +49,7 @@ flowchart TD
     O --> Q[更新 sync-release.json]
 ```
 
-Stable 使用已审批产物执行 `npm publish --tag latest`。先发 core、runtime、commands，再发 bailian-cli、knowledge-studio-cli 和两个 dsh 插件。每包成功即更新自己的 `latest`，不再创建临时 npm 标签或单独切换标签。发包前检查版本，防止降级。以命令退出状态为准，不在写入后回查或自动重试。
+Stable 使用通过校验的产物执行 `npm publish --tag latest`。先发 core、runtime、commands，再发 bailian-cli、knowledge-studio-cli 和两个 dsh 插件。每包成功即更新自己的 `latest`，不再创建临时 npm 标签或单独切换标签。发包前检查版本，防止降级。以命令退出状态为准，不在写入后回查或自动重试。
 
 中途失败会保留已发布的包，后续包和默认 CDN 指针暂停。先核对原运行，再用 `PR号:finish-npm` 补缺。独立恢复只跳过 SHA-512 与原包相符且 `latest` 已就位的版本。内容冲突、标签不符或状态不明时先停下核实。详见[交付与恢复](../../tools/release/migration/OPERATIONS.md)。
 
@@ -76,10 +81,10 @@ Stable 使用已审批产物执行 `npm publish --tag latest`。先发 core、ru
 
 两种模式：
 
-| 模式    | 用途                                                                                    | 触发方式                              |
-| ------- | --------------------------------------------------------------------------------------- | ------------------------------------- |
-| beta 版 | npm dist-tag +（仅 bailian-cli）二进制 + CDN **一律**覆盖 `sync-release.json`           | 在 `channel` 填写 npm 标签            |
-| 正式版  | npm latest + GitHub Release `v<ver>` + CDN **`manifest.json`**（及 `latest.json` 别名） | 在 `main` 发起，审核 Agent Release PR |
+| 模式    | 用途                                                                                    | 触发方式                             |
+| ------- | --------------------------------------------------------------------------------------- | ------------------------------------ |
+| beta 版 | npm dist-tag +（仅 bailian-cli）二进制 + CDN **一律**覆盖 `sync-release.json`           | 在 `channel` 填写 npm 标签           |
+| 正式版  | npm latest + GitHub Release `v<ver>` + CDN **`manifest.json`**（及 `latest.json` 别名） | 在 `main` 发起，仅大版本需要开源审批 |
 
 正式发布固定覆盖全部七包和二进制。
 
@@ -106,15 +111,15 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 
 生成和 Gate 使用同一份已发布版本及其 tag 提交。GitHub 正式 Release、二进制资产、七个 npm 包的 latest 和两个稳定 CDN 指针必须一致；较新版本已被占用、账本未完成或无法核实时，先处理原发布。候选的父提交仍固定为当时的 main。线上基准在生成或审核期间改变时，需要重新生成候选。
 
-例如线上为 2.22.0，main 上一次 test 已合入 2.23.0 且回执完成，下一次仍可更新 2.23.0 的未发布中英文条目。没有实质差异时，Publish 在运行摘要中说明原因并结束。正式交付需要有实质变更的新 live 候选和该 head 的独立审批。
+例如线上为 2.22.0，main 上一次 test 已合入 2.23.0 且回执完成，下一次仍可更新 2.23.0 的未发布中英文条目。没有实质差异时，Publish 在运行摘要中说明原因并结束。正式交付需要有实质变更的新 live 候选。
 
 ### 正式版发布
 
-1. 在 Actions → **Publish** 选择 main 和「正式版」。Agent 在隔离作业生成版本、中英文日志，并在能力清单存在时核对其增量，独立 GitHub App 校验并创建 Release PR。已有相同基线的有效候选会复用。没有新差异时不会创建空 PR。
-2. 核对 PR 的版本和变更范围后点击 Approve。授权审核与 CI 必须落在同一个最新 head。基线过期会关闭旧 PR 并重新生成，新 PR 需重新审批。
+1. 由发布名单内的人员在 **Publish** 选 `main` 发起。GitHub 登录名和数字 ID 必须分别在 `RELEASE_APPROVERS` 和 `RELEASE_REVIEWER_IDS` 中。仅原发起人可以重跑原请求。Agent 生成版本和双语日志，并在能力清单资产存在时核对其增量；发布 App 将校验过的候选提交与 PR 绑定。同一基线且策略一致才复用，已有其他策略的候选要先处理。无新变更时不建空 PR。
+2. 普通「正式版」自动继续。例如线上 `2.25.0` 只允许 `2.25.1` 或 `2.26.0`。重大调整或版本判断不明确时应停止，不能把大版本改小放行。常规不兼容调整仍按 minor 处理，写清迁移。只有「大版本（需开源审批）」才能准备 `3.0.0`。开源流程通过后，授权负责人在该 PR 最新提交上选择 **Approve**，评审正文只填一行，例如 `开源审批已通过 v3.0.0 OSS-123`。替换成实际版本和可公开的确认编号（1–64 位英数字、下划线或短横线，首位英数字）。不要粘贴内部链接或审批材料。系统核对确认人、版本、评审和提交，不直接访问外部审批系统。普通 Approve 不解锁大版本。
 3. Gate 自动合并并将实际合并 SHA 交给另一次 **Publish** 运行（「发布正式版 · PR #…」）。核对交付运行中的 **Confirm automatic delivery** 成功后再确认完成。仅 Release PR 合并或 GitHub Release 公开都不足以证明全量成功。
 
-「检查发布条件」由发布候选分支的 CI 结束或评审提交触发。评审通过时 CI 只运行无权限的通知任务，不重跑测试。无论测试和审批哪项先完成，都要核对同一提交的两项结果。「定时检查发布进度」每半小时兜底检查一次。`publish-stable.mjs` 仅支持本地 `--dry-run`。
+「检查发布条件」由候选 CI 或评审触发。大版本的评审通知不代替当前提交的 CI。基线过期后按原策略重建，大版本重新确认。不要手改候选分支，提交与 App 记录不符时停止。旧请求沿用原审批要求。「定时检查发布进度」每半小时兜底检查一次。`publish-stable.mjs` 仅支持本地 `--dry-run`。
 
 ## 重跑与不可变发布（immutable releases）
 

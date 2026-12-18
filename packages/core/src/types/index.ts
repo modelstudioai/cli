@@ -16,6 +16,7 @@ export type {
 export {
   defineCommand,
   credentialFlagDefs,
+  visibleGlobalFlags,
   GLOBAL_FLAGS,
   CONCURRENT_FLAG,
   ASYNC_FLAG,

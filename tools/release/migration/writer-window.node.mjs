@@ -361,7 +361,11 @@ test("one Publish entry, with separate agent opt-in and unchanged manual channel
   const pub = workflow("publish");
   assert.equal(pub.jobs["publish-stable"], undefined);
   assert.equal(pub.jobs["publish-channel"].env.RELEASE_ENTRY, "${{ vars.RELEASE_ENTRY }}");
-  assert.deepEqual(pub.on.workflow_dispatch.inputs.mode.options, ["beta 版", "正式版"]);
+  assert.deepEqual(pub.on.workflow_dispatch.inputs.mode.options, [
+    "beta 版",
+    "正式版",
+    "大版本（需开源审批）",
+  ]);
   assert.deepEqual(Object.keys(pub.on.workflow_dispatch.inputs), ["mode", "channel", "repair"]);
   assert.match(
     pub.env.RELEASE_ENTRY,
@@ -374,8 +378,38 @@ test("one Publish entry, with separate agent opt-in and unchanged manual channel
   assert.match(pub.jobs.plan.if, /inputs.mode == '正式版'/);
   assert.match(
     pub.env.AGENT_START_MODE,
-    /inputs.mode == '正式版' && inputs.repair == '' && 'live'/,
+    /inputs.mode == '正式版' .*inputs.mode == '大版本（需开源审批）'.*inputs.repair == '' && 'live'/,
   );
   assert.equal(pub.on.workflow_call, undefined);
   assert.ok(pub.on.repository_dispatch.types.includes("agent-release-live"));
+});
+
+void test("actual Publish input guard accepts both stable choices only on enabled main without a channel", () => {
+  const jobs = workflow("publish").jobs;
+  const run = (mode, overrides = {}) =>
+    spawnSync("bash", ["-c", jobs["validate-entry"].steps[0].run], {
+      env: {
+        GITHUB_REPOSITORY: "modelstudioai/cli",
+        GITHUB_REF: "refs/heads/main",
+        GITHUB_EVENT_NAME: "workflow_dispatch",
+        RELEASE_AUTOMATION_ENABLED: "true",
+        AGENT_RELEASE_LIVE_ENABLED: "true",
+        RELEASE_ENTRY: "prepared",
+        FC: "https://fixture.invalid",
+        MODE: mode,
+        CHANNEL: "",
+        ...overrides,
+      },
+    }).status;
+  for (const mode of ["正式版", "大版本（需开源审批）"]) {
+    assert.equal(run(mode), 0);
+    for (const overrides of [
+      { CHANNEL: "mcp" },
+      { GITHUB_REF: "refs/heads/feature" },
+      { AGENT_RELEASE_LIVE_ENABLED: "false" },
+      { FC: "" },
+    ])
+      assert.notEqual(run(mode, overrides), 0);
+  }
+  assert.notEqual(run("major"), 0);
 });

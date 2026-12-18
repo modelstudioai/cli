@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { ALL_PACKAGES } from "./lib/packages.mjs";
 import {
   compareVersions,
+  validateReleaseDecision,
   candidateChangelog,
   substantiveChangelog,
   validateManifest,
@@ -74,7 +75,10 @@ git(["merge-base", "--is-ancestor", published, base]);
 for (const file of manifests)
   if (JSON.parse(git(["show", published + ":" + file])).version !== previous)
     throw new Error("Invalid published manifests");
-compareVersions(previous, version);
+const policy = process.env.RELEASE_POLICY ?? "legacy";
+compareVersions(previous, version, policy);
+if (policy !== "legacy")
+  validateReleaseDecision(now(process.env.RELEASE_BODY_FILE), previous, version, policy);
 if (process.env.CANDIDATE_MODE === "live")
   for (const file of SKILL_MANIFESTS) validateSkillVersion(before(file), now(file), version);
 const capabilityPresence =

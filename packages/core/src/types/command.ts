@@ -30,6 +30,8 @@ export interface ValueFlag {
    * survive inference: `choices: ["mp3", "wav"] as const`.
    */
   choices?: readonly string[];
+  /** Accept legacy values without advertising them in help or widening the parsed type. */
+  choiceAliases?: Readonly<Record<string, string>>;
   /** Match choices without regard to case and return the declared spelling. */
   caseInsensitiveChoices?: boolean;
 }
@@ -269,6 +271,16 @@ export function credentialFlagDefs(cmd: {
   return {};
 }
 
+/** Global flags minus the ones this command opts out of via `hiddenGlobalFlags`. */
+export function visibleGlobalFlags(cmd?: {
+  hiddenGlobalFlags?: readonly (keyof typeof GLOBAL_FLAGS)[];
+}): FlagsDef {
+  const hidden = new Set<string>(cmd?.hiddenGlobalFlags ?? []);
+  return Object.fromEntries(
+    Object.entries(GLOBAL_FLAGS).filter(([key]) => !hidden.has(key)),
+  ) as FlagsDef;
+}
+
 /**
  * What a command's `run` receives: `client` for all network calls (its
  * credential is already injected per the command's `auth`), `settings` for the
@@ -346,6 +358,11 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   defaultInteractiveOutput?: Settings["output"];
   /** Existing command switches that explicitly request diagnostic output (for example --trace). */
   verboseFlags?: readonly (keyof F & string)[];
+  /**
+   * Global flags this command opts out of: hidden from its help / introspect /
+   * reference and rejected by the parser. Other commands keep them.
+   */
+  hiddenGlobalFlags?: readonly (keyof typeof GLOBAL_FLAGS)[];
   /** Apply defaultOutput over a Profile preference; flag/env still take precedence. */
   defaultOutputOverridesProfile?: boolean;
   description: LocalizedText;
@@ -353,6 +370,19 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   defaultApiBaseUrl?: (
     ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize">,
   ) => string | undefined;
+  /**
+   * Select a service or public catalog using the effective Profile, before
+   * requesting credentials. Validate the origin before creating a missing key.
+   */
+  resolveApiTarget?: (
+    ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize" | "output"> & {
+      baseUrl: string;
+      baseUrlIsDefault: boolean;
+      workspaceId?: string;
+      consoleRegion?: string;
+      consoleSite?: Settings["consoleSite"];
+    },
+  ) => { flags?: ParsedFlags<F>; resolveBaseUrl?: () => string | undefined } | undefined;
   /** Credential this command requires. See {@link AuthRequirement}. */
   auth: AuthRequirement;
   /** Commands with their own credentials must never inherit the Profile account. */
