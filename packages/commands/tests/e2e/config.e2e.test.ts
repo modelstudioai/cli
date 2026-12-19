@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { describe, expect, test } from "vite-plus/test";
@@ -832,9 +832,16 @@ describe("e2e: config", () => {
     }
   });
 
-  test("config agent codex 写入 config.toml 与 auth.json（官方 env_key 结构）", async () => {
+  test("config agent codex 绑定 provider 凭据且保留 Codex 登录", async () => {
     const home = mkdtempSync(join(tmpdir(), "bl-config-agent-codex-"));
     try {
+      mkdirSync(join(home, ".codex"), { recursive: true });
+      const existingAuth = { auth_mode: "chatgpt", tokens: { access_token: "existing" } };
+      writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify(existingAuth));
+      writeFileSync(
+        join(home, ".codex", "config.toml"),
+        'cli_auth_credentials_store = "ephemeral"\n',
+      );
       const { stderr, exitCode } = await runCommandE2e(
         CONFIG_ROUTES,
         [
@@ -854,12 +861,20 @@ describe("e2e: config", () => {
       expect(exitCode, stderr).toBe(0);
       const toml = readFileSync(join(home, ".codex", "config.toml"), "utf8");
       expect(toml).toContain('model_provider = "bailian-cli"');
-      expect(toml).toContain('env_key = "OPENAI_API_KEY"');
-      expect(toml).toContain("requires_openai_auth = true");
+      expect(toml).not.toContain('env_key = "OPENAI_API_KEY"');
+      expect(toml).not.toContain("requires_openai_auth");
+      expect(toml).toContain('cli_auth_credentials_store = "ephemeral"');
+      expect(toml).toContain("[model_providers.bailian-cli.auth]");
       // 默认即 responses（新版 Codex 已不支持 chat）
       expect(toml).toContain('wire_api = "responses"');
-      const auth = JSON.parse(readFileSync(join(home, ".codex", "auth.json"), "utf8"));
-      expect(auth.OPENAI_API_KEY).toBe("sk-codex-placeholder");
+      expect(JSON.parse(readFileSync(join(home, ".codex", "auth.json"), "utf8"))).toEqual(
+        existingAuth,
+      );
+      const credentials = JSON.parse(
+        readFileSync(join(home, ".codex", "bailian-cli-auth.json"), "utf8"),
+      );
+      expect(credentials.api_key).toBe("sk-codex-placeholder");
+      expect(existsSync(join(home, ".codex", "codex-auth.mjs"))).toBe(true);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
