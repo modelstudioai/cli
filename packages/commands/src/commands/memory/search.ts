@@ -1,6 +1,5 @@
 import {
   defineCommand,
-  memoryEndpoint,
   memorySearchPath,
   type FlagsDef,
   type ParsedFlags,
@@ -18,7 +17,7 @@ import {
   WORKSPACE_FLAG,
   checkMemoryScopeLengths,
   parseJsonArrayFlag,
-  resolveWorkspaceId,
+  resolveMemoryEndpoint,
 } from "./shared.ts";
 
 const SEARCH_FLAGS = {
@@ -199,7 +198,7 @@ export default defineCommand({
     if (flags.libraryId) body.memory_library_id = flags.libraryId;
 
     const format = settings.output;
-    const url = memoryEndpoint(resolveWorkspaceId(ctx), memorySearchPath());
+    const url = resolveMemoryEndpoint(ctx, memorySearchPath());
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint: url, method: "POST", request: body });

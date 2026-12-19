@@ -86,7 +86,7 @@ test("knowledge search and chat map to the domestic rag-workspace plane", () => 
   expect(classifyServicePlane(knowledgeChatEndpoint(workspaceId))?.key).toBe("rag-workspace");
 });
 
-test("memory endpoints map to the domestic memory plane", () => {
+test("memory endpoints are region-aware (follow the host)", () => {
   const memoryPaths = [
     memoryAddAsyncPath(),
     memoryEventPath("event-one"),
@@ -100,8 +100,13 @@ test("memory endpoints map to the domestic memory plane", () => {
   for (const path of memoryPaths) {
     const plane = classifyServicePlane(memoryEndpoint(workspaceId, path));
     expect(plane?.key, path).toBe("memory");
-    expect(plane?.site, path).toBe("domestic");
+    expect(plane?.site, path).toBe("follow");
   }
+  const intlPlane = classifyServicePlane(
+    memoryEndpoint(workspaceId, memoryListPath(), "ap-southeast-1"),
+  );
+  expect(intlPlane?.key).toBe("memory");
+  expect(intlPlane?.site).toBe("follow");
 });
 
 test("overridable planes carry no product verdict", () => {
@@ -164,7 +169,6 @@ test("domestic planes are only ever built on mainland hosts", () => {
     ragEndpoint(workspaceId, RAG_PATHS.indexList),
     knowledgeSearchEndpoint(workspaceId),
     knowledgeChatEndpoint(workspaceId),
-    memoryEndpoint(workspaceId, memoryAddAsyncPath()),
   ];
   for (const requestUrl of mainlandUrls) {
     const plane = classifyServicePlane(requestUrl);
@@ -193,7 +197,9 @@ test("productSiteOf ignores follow planes and stays conservative on conflict", (
     prefixes: ["/api/test/"],
   };
   expect(productSiteOf([syntheticInternationalPlane])).toBe("international");
-  expect(productSiteOf([planes.get("memory")!, syntheticInternationalPlane])).toBe("domestic");
+  expect(productSiteOf([planes.get("rag-workspace")!, syntheticInternationalPlane])).toBe(
+    "domestic",
+  );
 });
 
 /**
