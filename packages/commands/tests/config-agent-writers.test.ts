@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from "fs";
-import { execFileSync } from "child_process";
+import { execFile, execFileSync } from "child_process";
+import { createServer } from "http";
 import { homedir } from "os";
 import { join } from "path";
 import { enterIsolatedHome, type IsolatedHomeHandle } from "e2e/isolation";
@@ -612,6 +613,116 @@ describe("config agent writers", () => {
     const auth = config.model_providers["bailian-cli"].auth;
     expect(execFileSync(auth.command, auth.args, { encoding: "utf8" })).toBe("sk-keyring-test");
   });
+
+  // Opt in with an absolute path to a Codex binary supporting provider auth.command.
+  for (const store of ["file", "ephemeral", "keyring"]) {
+    test.skipIf(!process.env.CODEX_TEST_BIN)(
+      `codex sends the provider key with ${store} storage`,
+      async () => {
+        const dir = join(home, ".codex");
+        mkdirSync(dir, { recursive: true });
+        const temp = join(home, "tmp");
+        mkdirSync(temp, { recursive: true });
+        const login = JSON.stringify({
+          auth_mode: "chatgpt",
+          tokens: {
+            id_token: "eyJhbGciOiJub25lIn0.e30.",
+            access_token: "existing",
+            refresh_token: "existing-refresh",
+          },
+        });
+        writeFileSync(join(dir, "auth.json"), login);
+        writeFileSync(join(dir, "config.toml"), `cli_auth_credentials_store = "${store}"\n`);
+        const requests: (string | undefined)[] = [];
+        const server = createServer((req, res) => {
+          if (req.method === "GET" && req.url?.startsWith("/v1/models")) {
+            res.writeHead(200, { "Content-Type": "application/json" }).end('{"models":[]}');
+            return;
+          }
+          if (req.method === "POST" && req.url === "/v1/responses") {
+            requests.push(req.headers.authorization);
+            const message = {
+              id: "msg_test",
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "ok" }],
+            };
+            res.writeHead(200, { "Content-Type": "text/event-stream" });
+            for (const event of [
+              { type: "response.created", response: { id: "resp_test" } },
+              { type: "response.output_item.done", output_index: 0, item: message },
+              { type: "response.completed", response: { id: "resp_test", output: [message] } },
+            ]) {
+              res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+            }
+            res.end();
+            return;
+          }
+          res.writeHead(404).end();
+        });
+        await new Promise<void>((resolve, reject) => {
+          server.once("error", reject).listen(0, "127.0.0.1", resolve);
+        });
+        try {
+          const address = server.address();
+          if (!address || typeof address === "string") throw new Error("Missing test server port");
+          const baseUrl = `http://127.0.0.1:${address.port}/v1`;
+          codex.write({
+            baseUrl,
+            apiKey: "sk-provider-test",
+            model: "qwen3-coder-plus",
+          });
+          expect(readFileSync(join(dir, "config.toml"), "utf8")).toContain(baseUrl);
+          await new Promise<void>((resolve, reject) => {
+            execFile(
+              process.env.CODEX_TEST_BIN!,
+              [
+                "exec",
+                "--skip-git-repo-check",
+                "--ephemeral",
+                "-c",
+                "analytics.enabled=false",
+                "-c",
+                "check_for_update_on_startup=false",
+                "--disable",
+                "shell_snapshot",
+                "--disable",
+                "plugins",
+                "hello",
+              ],
+              {
+                cwd: home,
+                timeout: 15000,
+                env: {
+                  PATH: process.env.PATH,
+                  SystemRoot: process.env.SystemRoot,
+                  HOME: home,
+                  USERPROFILE: home,
+                  TMP: temp,
+                  TEMP: temp,
+                  TMPDIR: temp,
+                  CODEX_HOME: dir,
+                  // Keep background plugin discovery offline and out of the temporary home.
+                  GIT_ALLOW_PROTOCOL: "file",
+                  OPENAI_API_KEY: "sk-unrelated-test",
+                },
+              },
+              (error, _out, stderr) => {
+                if (error) reject(new Error(stderr || error.message));
+                else resolve();
+              },
+            ).stdin?.end();
+          });
+          expect(requests).toEqual(["Bearer sk-provider-test"]);
+          expect(readFileSync(join(dir, "auth.json"), "utf8")).toBe(login);
+        } finally {
+          server.closeAllConnections();
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
+      },
+      20000,
+    );
+  }
 
   test("已存在的配置文件会被备份为 .bak.<epoch>", () => {
     mkdirSync(join(home, ".openclaw"), { recursive: true });
