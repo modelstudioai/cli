@@ -1,6 +1,5 @@
 import {
   defineCommand,
-  memoryEndpoint,
   profileSchemaPath,
   type FlagsDef,
   type ProfileSchemaListResponse,
@@ -11,7 +10,7 @@ import {
   MEMORY_WORKSPACE_NOTE,
   WORKSPACE_FLAG,
   checkMemoryScopeLengths,
-  resolveWorkspaceId,
+  resolveMemoryEndpoint,
 } from "./shared.ts";
 
 const PROFILE_LIST_FLAGS = {
@@ -53,7 +52,7 @@ export default defineCommand({
 
     const format = settings.output;
     const url =
-      memoryEndpoint(resolveWorkspaceId(ctx), profileSchemaPath()) +
+      resolveMemoryEndpoint(ctx, profileSchemaPath()) +
       buildQuery({
         page_size: flags.pageSize,
         page_num: flags.page,

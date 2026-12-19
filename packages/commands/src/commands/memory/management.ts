@@ -1,5 +1,4 @@
 import {
-  memoryEndpoint,
   type CommandContext,
   type FlagsDef,
   type LocalizedText,
@@ -8,7 +7,7 @@ import {
   type MemoryEntity,
 } from "bailian-cli-core";
 import { buildQuery } from "../shared/params.ts";
-import { resolveWorkspaceId, checkMemoryScopeLengths } from "./shared.ts";
+import { resolveMemoryEndpoint, checkMemoryScopeLengths } from "./shared.ts";
 
 export const label = (en: string, zh: string) => ({ "en-US": en, "zh-CN": zh });
 export const nameFlag = {
@@ -116,7 +115,7 @@ export async function managementRequest<T>(
   options: { query?: Record<string, string | number | undefined>; body?: unknown },
   format: (data: T, translate: Translate) => string,
 ) {
-  const endpoint = memoryEndpoint(resolveWorkspaceId(ctx), path) + buildQuery(options.query ?? {});
+  const endpoint = resolveMemoryEndpoint(ctx, path) + buildQuery(options.query ?? {});
   if (ctx.settings.dryRun) {
     ctx.output.result({ method, endpoint, request: options.body });
     return;
