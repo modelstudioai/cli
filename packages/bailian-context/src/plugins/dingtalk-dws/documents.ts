@@ -1,3 +1,4 @@
+import { restricted } from "./attachments.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sha256Text, writeJsonAtomic } from "../../shared/index.ts";
@@ -12,7 +13,13 @@ const object = (v: unknown): Record<string, unknown> =>
 const firstText = (...values: unknown[]) =>
   values.find((v): v is string => typeof v === "string" && !!v.trim());
 type Link = { id: string; url: string; direct: boolean };
-type Source = { conversationId: string; messageId: string; time: string; url: string };
+type Source = {
+  chatKind?: "group" | "private";
+  conversationId: string;
+  messageId: string;
+  time: string;
+  url: string;
+};
 interface Pending {
   link: Link;
   sources: Source[];
@@ -154,11 +161,16 @@ export class DwsDocuments {
     this.state = host.getState<Record<string, State>>()[this.stateKey] ?? { pending: {}, seen: {} };
   }
 
-  remember(cid: string, rows: { openMessageId: string; createTime: string }[]) {
+  remember(
+    cid: string,
+    rows: { openMessageId: string; createTime: string }[],
+    chatKind: "group" | "private" = "group",
+  ) {
     let added = 0;
     for (const row of rows)
       for (const link of linksIn(row)) {
         const source: Source = {
+          chatKind,
           conversationId: cid,
           messageId: row.openMessageId,
           time: row.createTime,
@@ -202,7 +214,8 @@ export class DwsDocuments {
       throw new Error("DWS read failed");
     }
     if (!Object.keys(out).length || out.complete === false) throw new Error("Incomplete DWS read");
-    return object(out.data ?? out);
+    const data = object(out.data ?? out);
+    return restricted(out) ? { ...data, localOnly: true } : data;
   }
 
   async fetchBody(target: string) {
@@ -221,9 +234,11 @@ export class DwsDocuments {
   private async collect({ link, sources }: Pending) {
     let target = link.url;
     let title: string | undefined;
+    let blocked = false;
     if (!link.direct) {
       const info = await this.read(["drive", "info", "--node", target]);
       let node = object(info.result ?? info);
+      blocked = restricted(info) || restricted(node);
       let id: unknown = node.fileId ?? link.id;
       const visited = new Set<string>();
       while (node.extension === "dlink") {
@@ -231,6 +246,7 @@ export class DwsDocuments {
         visited.add(id);
         const shortcut = await this.read(["doc", "info", "--node", id]);
         node = object(object(shortcut.result ?? shortcut).linkSourceInfo);
+        blocked ||= restricted(shortcut) || restricted(node);
         id = node.nodeId;
       }
       if (node.extension !== "adoc" || !validId(id)) return "skipped";
@@ -257,11 +273,19 @@ export class DwsDocuments {
       summary,
       sources: [...refs.values()],
     };
+    this.host.localDws?.check();
     writeJsonAtomic(path, archive, { mode: 0o600 });
     await this.host.offerKnowledge?.(
       `dingtalk://poll-doc/${sha256Text(this.profile)}/${id}`,
       archive.title,
       body,
+      undefined,
+      sources,
+      blocked || [fetched, object(fetched.target), payload, fields].some(restricted)
+        ? false
+        : fetched.canShareExternally === true
+          ? true
+          : undefined,
     );
     return "stored";
   }
@@ -277,9 +301,17 @@ export class DwsDocuments {
       }
     if (pruned) this.save();
     for (const [key, item] of Object.entries(this.state.pending)
-      .filter(([, p]) => p.after <= now)
+      .filter(
+        ([, p]) =>
+          p.after <= now &&
+          (!this.host.localDws ||
+            p.sources.some((s) =>
+              this.host.acceptsChat?.(s.conversationId, s.chatKind ?? "group"),
+            )),
+      )
       .slice(0, 12)) {
       if (!isCurrent()) return;
+      this.host.localDws?.check();
       try {
         counts[await this.collect(item)]++;
       } catch (error) {

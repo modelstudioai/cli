@@ -4,9 +4,11 @@ import { ContextError } from "../shared/errors.ts";
 import { Catalog, digest, id, keyOf } from "./store.ts";
 import { Registry, type Grant, type Evidence, type Source } from "./registry.ts";
 import { Jobs, type Job } from "./jobs.ts";
+import { dwsGuard } from "./dws-cloud.ts";
 import { DwsIngress, type DwsPolicy } from "./dws.ts";
 import { Delivery, Vault, type KeyStore, type Manifest } from "./delivery.ts";
 import type { Revision } from "./registry.ts";
+import type { CloudDream } from "./cloud-dream.ts";
 import { Journal } from "./governance.ts";
 import { Router, type Models, type Purpose, type Rule } from "./routing.ts";
 import { Gateway, type Remote } from "./gateway.ts";
@@ -31,6 +33,7 @@ export interface ArchiveOptions {
   dailyGrant?: Grant;
   modelSender?: Sender;
   remote?: Remote;
+  manualTarget?: string;
   stages?: Stages;
   dws?: DwsPolicy;
   manifest?: Manifest;
@@ -49,6 +52,9 @@ export class Archive {
   readonly usage: UsageLedger;
   readonly router: Router;
   readonly journal: Journal;
+  cloudDream?: CloudDream;
+  native?: import("./native-memory.ts").NativeMemory;
+  originals?: import("./originals.ts").Originals;
   readonly gateway?: Gateway;
   readonly dws?: DwsIngress;
   readonly delivery?: Delivery;
@@ -68,6 +74,13 @@ export class Archive {
         const sender = options.modelSender;
         if (!sender || !options.enabled?.[purpose]) throw Error("unbound");
         const ctx = this.context.getStore();
+        if (
+          options.manualTarget &&
+          (purpose === "synthesis"
+            ? ctx?.source !== "dream"
+            : ctx?.source !== "manual" && !(ctx?.source === "dws" && dwsGuard.getStore()?.()))
+        )
+          throw Error("manual_only");
         const event: UsageEvent = {
           id: id(),
           traceId: ctx?.traceId ?? id(),
@@ -127,6 +140,11 @@ export class Archive {
       this.vault.sweep();
     }
   }
+  synthesize(inputs: { evidence: Evidence; text: string }[], traceId: string) {
+    return this.context.run({ source: "dream", traceId, parent: id() }, () =>
+      this.journal.combine(inputs),
+    );
+  }
   declareDocument(object: string, final: boolean, taskEnded: boolean) {
     const delivery = this.delivery;
     const path = delivery?.manifest.entries?.get(object);
@@ -180,15 +198,32 @@ export class Archive {
     if (this.store.get("mode", "writer") === "readonly" || this.options.scopeValid?.() === false)
       return;
     this.delivery?.rescan();
+    await this.originals?.drain();
     const gateway = this.gateway;
     if (!gateway) return;
     for (const job of this.store.all<Job>("job")) {
       if (this.options.scopeValid?.() === false) return;
       if (!["messages", "knowledge", "custom"].includes(job.action)) continue;
+      if (this.options.manualTarget && job.target !== this.options.manualTarget) continue;
       try {
         if (job.state === "sent" && job.expires <= this.store.now()) this.jobs.claim(job.key);
-        else if (job.state === "pending") await gateway.poll(job.key);
-        else if (["ready", "delay", "leased"].includes(job.state) && job.due <= this.store.now()) {
+        else if (job.state === "pending") {
+          if (!this.options.manualTarget) await gateway.poll(job.key);
+          else if (job.deadline <= this.store.now()) {
+            this.store.atomic(() => {
+              const active = this.store.require<Job>("job", job.key);
+              if (active.state !== "pending") return;
+              this.store.put("job", job.key, { ...active, state: "unknown" });
+              this.store.put("review", job.key, { source: job.source, reason: "reconcile" });
+            });
+          } else if ((this.store.get<number>("nextPoll", job.key) ?? 0) <= this.store.now()) {
+            this.store.put("nextPoll", job.key, this.store.now() + 60000);
+            await gateway.poll(job.key);
+          }
+        } else if (
+          ["ready", "delay", "leased"].includes(job.state) &&
+          job.due <= this.store.now()
+        ) {
           if (job.action === "knowledge" && this.delivery && this.store.get("delivery", job.source))
             await this.sendDocument(job.key);
           else if (this.options.reloadPayload)

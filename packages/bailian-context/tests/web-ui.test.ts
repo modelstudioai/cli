@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startDaemonServer, type RunningDaemon } from "../src/daemon/index.ts";
 import { createRuntimeBundle } from "../src/runtime-bundle.ts";
+import { applySetupPatch, inspectSetupStatus } from "../src/adapters/bailian/cloud-init.ts";
 import { renderLocalWebUi } from "../src/web-ui/index.ts";
 
 describe("Phase 3 Local Web UI & Governance HTTP endpoints", () => {
@@ -39,6 +40,8 @@ describe("Phase 3 Local Web UI & Governance HTTP endpoints", () => {
       authToken: "ui_token_abc",
       watchFiles: false,
       extensions: {
+        permissions: async () => inspectSetupStatus(bundle.engine.stateStore).permissions,
+        setupUpdate: async (patch) => applySetupPatch(bundle.engine.stateStore, patch),
         dream: (opts) => bundle.dream.run(opts),
         inboxList: async () => bundle.governance.listInbox(),
         inboxApprove: (id) => bundle.governance.approveInboxItem(id),
@@ -57,6 +60,24 @@ describe("Phase 3 Local Web UI & Governance HTTP endpoints", () => {
     expect(html).toContain("bailian-context");
     expect(html).toContain("Inbox 审批台");
     expect(html).toContain("ui_token_abc");
+
+    expect(html).toContain("初始化与权限");
+    const permissions = daemon.url + "/v1/permissions";
+    expect((await fetch(permissions)).status).toBe(401);
+    const headers = { "x-pctx-token": "ui_token_abc", "content-type": "application/json" };
+    const get = async () => await (await fetch(permissions, { headers })).json();
+    expect(await get()).toMatchObject({ mode: "auto", v3: true, privateEgress: false });
+    const post = (patch: object) =>
+      fetch(permissions, { headers, method: "POST", body: JSON.stringify(patch) });
+    expect((await post({ syncPrivate: true })).status).toBe(400);
+    expect((await post({ dingtalk: "invalid" })).status).toBe(400);
+    expect((await post({ dingtalk: "local" })).status).toBe(200);
+    expect(await get()).toMatchObject({ mode: "auto", dingtalkPreference: "local" });
+    expect((await post({ mode: "manual", defaultScope: "private" })).status).toBe(200);
+    const changed = await get();
+    expect(changed).toMatchObject({ mode: "manual", defaultScope: "private" });
+    expect(JSON.stringify(changed)).not.toMatch(/apiKey|workspaceId|ui_token_abc/);
+    await post({ mode: "auto", defaultScope: "default" });
 
     // 2. Inbox list & approve via HTTP (with x-pctx-token)
     const inboxData = (await (await fetch(`${daemon.url}/v1/inbox`)).json()) as {

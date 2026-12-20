@@ -8,9 +8,11 @@ export interface DwsMessage {
   version: number;
   sent: number;
   senderId?: string;
+  isSelf?: boolean;
   subjectId?: string;
   replyTo?: string;
   quoted?: boolean;
+  blocked?: boolean;
   withdrawn?: boolean;
   text: string;
 }
@@ -18,6 +20,8 @@ export interface DwsPolicy {
   tenant: string;
   account: string;
   allowed: string[];
+  /** Explicitly inherit the built-in collector's unscoped subscription after its own filters. */
+  allChats?: boolean;
   ignored: string[];
   allowPrivate?: boolean;
   autoMinutes: string[];
@@ -59,7 +63,8 @@ export class DwsIngress {
       kind !== "unknown" &&
       (kind === "group" || (kind === "private" && !!policy.allowPrivate)) &&
       !policy.ignored.includes(chat) &&
-      policy.allowed.includes(chat)
+      ((policy.allChats === true && !policy.allowed.length && policy.grant.target === "local") ||
+        policy.allowed.includes(chat))
     );
   }
   async backfill(
@@ -107,6 +112,19 @@ export class DwsIngress {
       });
     }
   }
+  canSummarize(chat: string, message: string, version: number, text: string) {
+    const key = keyOf(this.policy.tenant, this.policy.account, chat, message);
+    const row = this.store.get<{ version: number; evidence: string }>("message", key);
+    if (!row || row.version !== version || this.store.get("retracted", key)) return false;
+    const evidence = this.store.require<Evidence>("evidence", row.evidence);
+    if (evidence.hash !== digest(text)) return false;
+    try {
+      this.registry.verify(evidence, ["read", "retain", "summary"]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   ingest(message: DwsMessage) {
     const { tenant, account, grant } = this.policy;
     if (
@@ -139,7 +157,11 @@ export class DwsIngress {
       const evidence = this.registry.evidence(rev, message.text, key, undefined, {
         speaker,
         subject,
-        self: !speaker ? "unknown" : message.senderId === account ? "self" : "other",
+        self: !speaker
+          ? "unknown"
+          : (message.isSelf ?? message.senderId === account)
+            ? "self"
+            : "other",
       });
       this.store.put("message", key, {
         source,
@@ -147,6 +169,8 @@ export class DwsIngress {
         speaker,
         subject,
         reply: message.replyTo && keyOf(tenant, account, message.chat, message.replyTo),
+        kind: message.kind,
+        blocked: message.blocked || message.quoted || undefined,
         sent: message.sent,
         evidence: evidence.key,
       });

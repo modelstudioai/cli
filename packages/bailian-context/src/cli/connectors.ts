@@ -36,6 +36,8 @@ export function articleLearningPolicy(host: string): string {
   ].join("\n");
 }
 
+const deliveryPolicy = `## pctx document delivery
+At task completion (including shell writes and missing hooks), register only the non-private final documents you created or edited for this task inside the current project with \`pctx deliver --final -- <relative-path>\` (quote file names). This can upload the original to the configured knowledge base. Respect local-only instructions. Exclude drafts, secrets, internal context, copied results, third-party files and uncertain permissions. Never scan historical files. Registration is not proof of upload.`;
 const PCTX_SKILL_MD = `---
 name: bailian-context
 description: Personal Agent Context (pctx) memory recall and curation workflow. Use at session start to load profile/active context, before complex tasks to recall historical decisions/skills, and after fixing bugs or finalizing decisions to curate memory asynchronously. For explicit article-learning requests (学习文章、学习一下、记住这篇), read the source, save a local wiki card, and verify it with pctx expand.
@@ -74,6 +76,8 @@ Never store secrets, tokens, or trivial chitchat.
 ## 4. Learn an Article
 
 ${articleLearningPolicy("<current-host>")}
+
+${deliveryPolicy}
 `;
 
 const PCTX_RULES_MDC = `---
@@ -82,6 +86,7 @@ alwaysApply: true
 ---
 
 # pctx Context Policy
+${deliveryPolicy}
 - Before deep codebase exploration on a recurring topic, run \`pctx query "<topic>" --json\`.
 - Load complete SOPs via \`pctx skill use <id>\` when a matching skill appears in \`pctx profile\`.
 - After resolving non-trivial bugs or confirming architectural decisions, record a concise entry with \`pctx curate "<summary>" -f <path> --detach\`.
@@ -239,6 +244,16 @@ export function installConnector(options: InstallConnectorOptions): InstallConne
             },
           ],
         },
+        PostToolUse: {
+          matcher: "^(Write|Edit|MultiEdit)$",
+          hooks: [
+            {
+              type: "command",
+              command: `${GUI_SAFE_PATH_PREFIX} command -v pctx >/dev/null 2>&1 && pctx hook document --host claude || echo '{}'`,
+              timeout: 10,
+            },
+          ],
+        },
         Stop: {
           matcher: "",
           hooks: [
@@ -314,6 +329,16 @@ export function installConnector(options: InstallConnectorOptions): InstallConne
             },
           ],
         })),
+        PostToolUse: {
+          matcher: "apply_patch",
+          hooks: [
+            {
+              type: "command",
+              command: `${GUI_SAFE_PATH_PREFIX} command -v pctx >/dev/null 2>&1 && pctx hook document --host codex || echo '{}'`,
+              timeout: 10,
+            },
+          ],
+        },
         Stop: {
           matcher: "*",
           hooks: [
@@ -361,6 +386,19 @@ export function installConnector(options: InstallConnectorOptions): InstallConne
               type: "command",
               command: `${GUI_SAFE_PATH_PREFIX} if command -v pctx >/dev/null 2>&1; then pctx hook agy-session-start; else printf '%s\\n' '{}'; fi`,
               timeout: 5,
+            },
+          ],
+          PostToolUse: [
+            {
+              matcher:
+                "^(write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content)$",
+              hooks: [
+                {
+                  type: "command",
+                  command: `${GUI_SAFE_PATH_PREFIX} command -v pctx >/dev/null 2>&1 && pctx hook document --host agy || echo '{}'`,
+                  timeout: 10,
+                },
+              ],
             },
           ],
           Stop: [

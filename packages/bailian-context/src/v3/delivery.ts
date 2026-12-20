@@ -49,7 +49,7 @@ function inside(root: string, path: string) {
   const part = relative(root, path);
   return !isAbsolute(part) && part !== ".." && !part.startsWith(".." + sep);
 }
-function inspect(manifest: Manifest, alias: string, read: boolean) {
+export function inspect(manifest: Manifest, alias: string, read: boolean) {
   const root = realpathSync(manifest.root),
     path = resolve(root, alias);
   if (

@@ -1,3 +1,4 @@
+import {legacyHome} from "./legacy-home.ts";
 import { mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,7 +54,7 @@ describe("Phase 2 Auto Dream, Inbox Gatekeeper, Forget, and Cron", () => {
   const makeHome = () => {
     const dir = mkdtempSync(join(tmpdir(), "pctx-dream-"));
     dirs.push(dir);
-    return dir;
+    return legacyHome(dir);
   };
 
   afterEach(() => {

@@ -11,6 +11,8 @@ export interface ActiveSignal {
 }
 
 export interface StandardAttachment {
+  externalShare?: boolean;
+  resource?: { type: "mediaId" | "fileId"; id: string };
   name: string;
   uri?: string;
   mime?: string;
@@ -19,11 +21,13 @@ export interface StandardAttachment {
 }
 
 export interface StandardMessage {
+  externalShare?: boolean;
   chatKind?: "group" | "private" | "unknown";
   revision?: number;
   subjectId?: string;
   withdrawn?: boolean;
   quoted?: boolean;
+  localOnly?: boolean;
   id: string;
   bucketId: string;
   bucketName?: string;
@@ -79,12 +83,30 @@ export interface PluginDoctorResult {
 export type PluginHealthStatus = "running" | "stopped" | "degraded";
 
 export interface PluginHostContext {
+  /** Only the local shadow collector may resume the built-in plugin's local projections. */
+  localDws?: {
+    bind(
+      profile: string,
+      direct: string | undefined,
+      ignored: string[],
+      privateChats: boolean,
+    ): void;
+    check(): void;
+    directArtifacts?(): boolean;
+  };
   acceptsChat?: (chat: string, kind: "group" | "private" | "unknown") => boolean;
   readonly pluginId: string;
   readonly dataDir: string;
   readonly scope: Scope;
   ingestMessages(messages: StandardMessage[]): Promise<void>;
-  offerKnowledge?(uri: string, title: string, text: string, conversationId?: string): Promise<void>;
+  offerKnowledge?(
+    uri: string,
+    title: string,
+    text: string,
+    conversationId?: string,
+    groups?: import("../v3/dws-cloud.ts").GroupReference[],
+    externalShare?: boolean,
+  ): Promise<void>;
   getState<T extends Record<string, unknown>>(): T;
   setState<T extends Record<string, unknown>>(patch: Partial<T>): void;
   emitActiveSignal(item: ActiveSignal): void;
@@ -111,6 +133,7 @@ export interface ContextSourcePlugin {
   switchMode?(mode: "live" | "poll"): Promise<void>;
 
   listActiveBuckets?(sinceIso: string, cfg: Record<string, unknown>): Promise<string[]>;
+  readAttachment?(row: StandardMessage, att: StandardAttachment): Promise<Buffer>;
   pullMessages?(
     bucketId: string,
     sinceIso: string,

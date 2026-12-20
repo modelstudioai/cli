@@ -1,3 +1,4 @@
+import {legacyHome} from "./legacy-home.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,7 @@ describe("Phase 3 PluginHost hot-plug, isolation, debounce, race safety & URI po
   const makeHome = () => {
     const dir = mkdtempSync(join(tmpdir(), "pctx-plugin-host-"));
     dirs.push(dir);
-    return dir;
+    return legacyHome(dir);
   };
 
   afterEach(() => {

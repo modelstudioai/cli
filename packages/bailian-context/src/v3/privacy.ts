@@ -1,0 +1,53 @@
+import type { PctxConfig } from "../shared/index.ts";
+const fold = (value: string) =>
+  value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .toLowerCase();
+export function matchesSensitive(text: string, cfg?: PctxConfig) {
+  const words = cfg?.controls?.sensitiveTerms;
+  if (!words?.length) return false;
+  const normalized = fold(text);
+  return words.some((term) => normalized.includes(fold(term)));
+}
+// Never ask a remote classifier if a fragment is safe to send.
+export function unsafeText(raw: string, cfg?: PctxConfig) {
+  if (matchesSensitive(raw, cfg)) return true;
+  const text = raw.normalize("NFKC").replace(/\p{Cf}/gu, "");
+  return (
+    /保密|机密|禁止外发|不得外发|禁止分享|无权转发|请勿外发|不可外发|仅供内部|仅限内部|禁止外传|不得上传|禁止转发|不外传|勿外传|请勿上传|不可外传|不得分享|无权外发|未经授权|严禁外发|仅本地|敏感资料|内部专用|\b(?:confidential|do not (?:share|upload)|internal use only|local[- ]only)\b|["']?private["']?\s*[:=]\s*true|(?:^|\n)\s*(?:#{1,6}\s*)?private\b/iu.test(
+      text,
+    ) ||
+    /(?:未(?:公开|披露|发布)|尚未披露|内部|底价|保密).{0,32}(?:定价|价格|报价|折扣|营收|财报|薪资|成本|预算)|(?:报价|底价|薪酬|薪资|工资|财报).{0,32}(?:未公开|未披露|待讨论|未发布|不公开)/u.test(
+      text,
+    ) ||
+    /(?<!\d)(?:\+?86[- ]?)?1[3-9]\d[- ]?\d{4}[- ]?\d{4}(?!\d)|(?<!\d)\d{17}[\dx](?!\d)|(?:银行卡|卡号|身份证|家庭住址|病史|病历|工资|薪资|验证码)\s*[:=为是]?\s*[\d\p{L}]{2,}|[\w.+%-]{1,128}@[\w.-]{1,190}\.[a-z]{2,}\b/iu.test(
+      text,
+    ) ||
+    /\bBearer\s+\S+|(?:cookie|client[_-]?secret|secret[_-]?key|密钥|口令|访问令牌)["']?\s*[:=]|https?:\/\/[^/\s]+:[^/\s]+@/iu.test(
+      text,
+    ) ||
+    !text.trim() ||
+    text.includes("\0") ||
+    /(?:^|[\s|{,>])["']?scope["']?\s*[:=]\s*["']?private\b|dingtalk:\/\/|(?:禁止上传|仅限本地|不(?:要|得)外传|私密|密码[：:])/imu.test(
+      text,
+    ) ||
+    /^\s*(?:>\s*)?(?:scope:\s*private\b|source:\s*dingtalk:\/\/)|-----BEGIN [^\n]*PRIVATE KEY-----|\b(?:sk-[\w-]{14,}|LTAI\w{12,})|(?:authorization\s*:\s*bearer|(?:api[_-]?key|password|access[_-]?key[_-]?secret|(?:access[_-]?|refresh[_-]?)?token|authorization)["']?\s*[:=])|https?:\/\/\S+\?(?:\S*&)?(?:token|signature|x-oss-signature|access_token)=/imu.test(
+      text,
+    )
+  );
+}
+
+// Automatic ingestion excludes secondary outputs and ephemeral material. A user
+// can still search for words such as "草稿" without storing the search.
+export function excludedFromArchive(text: string, cfg?: PctxConfig) {
+  return (
+    unsafeText(text, cfg) ||
+    /pctx-ref-|pctx-v3:|(?:^|\n)\s*(?:#{1,6}\s*)?(?:Dream 知识归纳|召回结果|检索结果|临时待办|草稿|draft\b)|(?:derived|generated|temporary)\s*[:=]\s*true|仅本次|仅供本次|此次临时|临时(?:要求|任务|安排)|未定稿|第三方资料|无权分享|转发自|客户提供|外部提供|转发消息|引用消息|待确认提案|未经核实|来源不明|禁止转载|无权转载|仅供参考不得转发/imu.test(
+      text,
+    )
+  );
+}
+
+export const personalSignal =
+  /(?:我|本人).{0,24}(?:长期|今后|以后|习惯|偏好|一贯|一直|始终|改为|改用|通常|喜欢|不再|叫我|负责|希望每次|更喜欢)|(?:请|以后)叫我/u;

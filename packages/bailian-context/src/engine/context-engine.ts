@@ -1,3 +1,4 @@
+import { excludedFromArchive } from "../v3/privacy.ts";
 import { randomUUID } from "node:crypto";
 import {
   cleanCacheLogs,
@@ -80,6 +81,7 @@ export interface ProfileResponse {
 }
 
 export interface QueryRequest {
+  localOnly?: boolean;
   query: string;
   mode?: QueryMode;
   scope?: Scope;
@@ -99,6 +101,8 @@ export interface QueryResponse {
 }
 
 export interface CurateRequest {
+  localOnly?: boolean;
+  verifiedSelf?: boolean;
   text: string;
   scope?: Scope;
   host?: string;
@@ -144,8 +148,10 @@ export interface ContextEngineDeps {
 }
 
 export class ContextEngine {
+  recordWiki?: (text: string, unchanged: () => boolean) => Promise<void>;
   declareDocument?: (object: string, final: boolean, taskEnded: boolean) => unknown;
-  recordDaily?: (journal: string, segmentId: string, text: string) => Promise<void>;
+  recordDaily?: (journal: string, segmentId: string, text: string, self?: boolean) => Promise<void>;
+  allowCloudHit?: (item: Pick<StashedFullItem, "id" | "origin" | "source" | "scope">) => boolean;
   recordCacheHit?: (kind: "memory" | "knowledge") => void;
   private readonly cacheLegs = new WeakMap<QueryResponse, ("memory" | "knowledge")[]>();
   readonly stateStore: StateStore;
@@ -227,6 +233,11 @@ export class ContextEngine {
       this.lastInternalReindexAt = start;
     }
     const docs = this.mdStore.listAllDocuments();
+    // Protect legacy journals containing mixed scopes without changing their files.
+    if (this.getConfig().v3)
+      for (const doc of docs) {
+        if (doc.kind === "daily" && /^> scope: private\b/imu.test(doc.body)) doc.scope = "private";
+      }
     this.index.rebuild(docs);
     this.queryCache.clear();
     if (options.fromWatcher) {
@@ -257,9 +268,9 @@ export class ContextEngine {
       });
     }
 
-    const profileText = this.mdStore.readProfile();
+    const profileText = cfg.bailian.memory.profileEnabled ? "" : this.mdStore.readProfile();
     const activeText = this.mdStore.readActive();
-    const interests = this.mdStore.readInterests().topics;
+    const interests = cfg.bailian.memory.profileEnabled ? [] : this.mdStore.readInterests().topics;
 
     const allDocs = this.index.listAll().filter((d) => isScopeAllowed(scopes, d.scope));
     const skills = allDocs
@@ -335,6 +346,8 @@ export class ContextEngine {
     const cacheKey = sha256Text(
       JSON.stringify({
         q: queryText.toLowerCase(),
+        localOnly: req.localOnly === true,
+        requestedScope: req.scope ?? cfg.scopes.default,
         scopes,
         mode,
         topK,
@@ -343,7 +356,11 @@ export class ContextEngine {
       }),
     );
     const cached = this.queryCache.get(cacheKey);
-    if (cached) {
+    if (
+      cached &&
+      (!this.allowCloudHit ||
+        cached.items.every((item) => item.origin === "local" || this.allowCloudHit!(item)))
+    ) {
       for (const kind of this.cacheLegs.get(cached) ?? []) this.recordCacheHit?.(kind);
       const traceId = randomUUID();
       const response: QueryResponse = {
@@ -359,7 +376,7 @@ export class ContextEngine {
         host: req.host,
         scopes,
         mode,
-        query: queryText,
+        query: this.allowCloudHit ? undefined : queryText,
         tier: "T0",
         hitCount: response.items.length,
         sources: [...new Set(response.items.map((i) => i.origin))],
@@ -391,7 +408,12 @@ export class ContextEngine {
     const kbReady = Boolean(this.cloudKnowledge && (this.cloudKnowledge.isConfigured?.() ?? true));
     const hasCloudSource = (mode !== "chunks" && memReady) || (mode !== "memories" && kbReady);
 
-    if (hasHighConfLocal || !hasCloudSource) {
+    if (
+      req.localOnly ||
+      hasHighConfLocal ||
+      !hasCloudSource ||
+      (this.allowCloudHit && (req.scope ?? cfg.scopes.default) === "private")
+    ) {
       const sliced = localCandidates.slice(0, topK);
       const compact = cropCandidatesForLlm(
         sliced,
@@ -501,7 +523,11 @@ export class ContextEngine {
     for (const id of ids) {
       // 1. BFF 10-minute in-memory cache hit
       const stashed = this.expandCache.get(id);
-      if (stashed && isScopeAllowed(scopes, stashed.scope)) {
+      if (
+        stashed &&
+        isScopeAllowed(scopes, stashed.scope) &&
+        (stashed.origin === "local" || !this.allowCloudHit || this.allowCloudHit(stashed))
+      ) {
         results.push({
           id,
           found: true,
@@ -560,7 +586,11 @@ export class ContextEngine {
       }
 
       // 4. Fallback: Bailian cloud skill export
-      if (this.cloudMemory?.exportSkill) {
+      if (
+        this.cloudMemory?.exportSkill &&
+        (!this.allowCloudHit ||
+          ((options.scope ?? cfg.scopes.default) !== "private" && scopes.includes("default")))
+      ) {
         const exported = await this.cloudMemory.exportSkill(id).catch((err: unknown) => {
           this.logger.warn({
             module: "engine",
@@ -571,7 +601,7 @@ export class ContextEngine {
           return undefined;
         });
         if (exported && isScopeAllowed(scopes, exported.scope)) {
-          this.expandCache.set(id, exported);
+          if (!this.allowCloudHit) this.expandCache.set(id, exported);
           results.push({
             id,
             found: true,
@@ -637,7 +667,20 @@ export class ContextEngine {
     const kind = req.kind ?? "daily";
     const jobKey = cfg.v3
       ? sha256Text(
-          JSON.stringify([kind, targetScope, text, req.title, req.source, req.host, req.files]),
+          JSON.stringify([
+            kind,
+            targetScope,
+            text,
+            req.title,
+            req.source,
+            req.host,
+            req.files,
+            req.summary,
+            req.tags,
+            req.links,
+            req.localOnly,
+            req.verifiedSelf,
+          ]),
         )
       : `curate:${kind}:${targetScope}:${sha256Text(text).slice(0, 12)}`;
 
@@ -645,6 +688,21 @@ export class ContextEngine {
       let id: string;
       let relPath: string;
 
+      // Only original curate calls can grant automatic ingestion. Never scan
+      // the wiki directory or re-import a projection written by Dream.
+      const original =
+        cfg.v3 &&
+        !req.localOnly &&
+        targetScope === "default" &&
+        !req.source &&
+        !req.links?.length &&
+        ![req.title, req.summary, ...(req.tags ?? []), ...(req.files ?? [])].some(
+          (value) =>
+            !!value &&
+            (excludedFromArchive(value, cfg) ||
+              /^(private|derived|dream|recall|temporary|local-only|draft)$/iu.test(value)),
+        ) &&
+        !excludedFromArchive(text, cfg);
       if (kind === "daily") {
         const segmentId = cfg.v3 ? randomUUID() : undefined;
         const res = this.mdStore.appendDailyEntry({
@@ -657,8 +715,13 @@ export class ContextEngine {
         });
         relPath = res.relPath;
         id = `daily:${segmentId ?? sha256Text(text).slice(0, 8)}`;
-        if (segmentId && targetScope !== "private" && !req.source && !/^### /mu.test(text)) {
-          await this.recordDaily?.(relPath, segmentId, text);
+        if (segmentId && original && !/^### /mu.test(text)) {
+          await this.recordDaily?.(
+            relPath,
+            segmentId,
+            text,
+            req.verifiedSelf === true && !req.host,
+          );
         }
       } else {
         const doc = this.mdStore.writeDigestEntry({
@@ -680,6 +743,17 @@ export class ContextEngine {
         });
         id = doc.id;
         relPath = doc.relPath;
+        if (
+          kind === "wiki" &&
+          original &&
+          !req.files?.length &&
+          this.recordWiki &&
+          !/(?:https?:\/\/|\[\[|(?:来源|转载|摘自|转述|参考文献|原文|出处)[:：]|(?:^|\n)>|\/(?:Users|home|private|var)\/)/imu.test(
+            text,
+          )
+        ) {
+          await this.recordWiki(text, () => this.mdStore.loadDocument(doc.absPath).raw === doc.raw);
+        }
       }
 
       this.reindex();
@@ -758,7 +832,7 @@ export class ContextEngine {
       host,
       scopes: response.scopes,
       mode: response.mode,
-      query: queryText,
+      query: this.allowCloudHit ? undefined : queryText,
       tier: response.tier,
       hitCount: response.items.length,
       sources: [...new Set(response.items.map((i) => i.origin))],

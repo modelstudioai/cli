@@ -1,3 +1,4 @@
+import { BudgetDenied } from "./budget.ts";
 import { Jobs, type Job, type Receipt } from "./jobs.ts";
 import type { Evidence, Source } from "./registry.ts";
 import { digest, keyOf } from "./store.ts";
@@ -21,7 +22,7 @@ export interface Remote {
   ): Promise<{ parse: string; job: string; document: string; file: string; probe?: string }>;
   remove(id: string, kind?: "memory" | "knowledge"): Promise<boolean>;
 }
-interface Reference {
+export interface Reference {
   key: string;
   source: string;
   version: number;
@@ -78,6 +79,11 @@ export class Gateway {
     try {
       ids = await this.remote.submit(action, payload, job);
     } catch (error) {
+      if (error instanceof BudgetDenied) {
+        this.store.put("review", key, { source: job.source, reason: "budget_exceeded" });
+        this.jobs.fail(job, "invalid");
+        return;
+      }
       if (error instanceof RejectedSend) {
         this.jobs.fail(job, error.reason, error.retryAt);
         return;

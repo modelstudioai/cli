@@ -1,4 +1,6 @@
+import { identify, openIdentity } from "./identity.ts";
 import { z } from "zod";
+import { download, attachmentsOf, restrictedMessage, restricted } from "./attachments.ts";
 import { DwsHistory } from "./history.ts";
 import { sha256Text, toWholeSecondIso } from "../../shared/index.ts";
 import {
@@ -152,6 +154,7 @@ export function createDingtalkDwsPlugin(
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let history: DwsHistory | undefined;
+  let pinnedProfile: string | undefined;
   let changeMode: ((mode: "poll" | "live") => Promise<void>) | undefined;
   let streamGeneration = 0;
 
@@ -229,6 +232,19 @@ export function createDingtalkDwsPlugin(
             .parse(JSON.parse(result.stdout));
           profile = current.currentProfile;
         }
+        if (host.localDws) {
+          const ignored = cfg.tiers?.tier3Ignore ?? [];
+          if (!Array.isArray(ignored) || !ignored.every((id) => typeof id === "string"))
+            throw new Error("Invalid DWS ignore list");
+          host.localDws.bind(
+            profile,
+            cfg.directChat?.conversationId,
+            ignored,
+            !!cfg.directChat ||
+              !!cfg.subscriptions?.some((s) => s === "all-messages" || s === "all-direct"),
+          );
+          pinnedProfile = cfg.profile = profile;
+        }
         history = new DwsHistory(
           runner,
           host,
@@ -237,6 +253,7 @@ export function createDingtalkDwsPlugin(
             (!cfg.directChat || cid === cfg.directChat.conversationId) &&
             !cfg.tiers?.tier3Ignore?.includes(cid),
           !cfg.directChat &&
+            !(host.localDws && cfg.tiers?.tier3Ignore?.length) &&
             Boolean(cfg.subscriptions?.some((s) => s === "minutes" || s === "all-messages")),
         );
         return history;
@@ -517,7 +534,7 @@ export function createDingtalkDwsPlugin(
         (await getHistory()).start();
       } else {
         // Remember when live collection began, for a later history handover.
-        if (cfg.profile && cfg.profile !== "default") await getHistory();
+        if (host.localDws || (cfg.profile && cfg.profile !== "default")) await getHistory();
         connect();
       }
     },
@@ -532,6 +549,7 @@ export function createDingtalkDwsPlugin(
       await closeStream();
       await history?.pause();
       history = undefined;
+      pinnedProfile = undefined;
       changeMode = undefined;
     },
 
@@ -559,6 +577,7 @@ export function createDingtalkDwsPlugin(
       return cids;
     },
 
+    readAttachment: (row, att) => download(runner, pinnedProfile, row, att),
     async pullMessages(bucketId, sinceIso, untilIso, rawCfg): Promise<StandardMessage[]> {
       const cfg = parseDwsConfig(rawCfg);
       if (
@@ -567,6 +586,7 @@ export function createDingtalkDwsPlugin(
       )
         return [];
       const { startIso, endIso } = normalizeWholeSecondRange(sinceIso, untilIso);
+      if (pinnedProfile) cfg.profile = pinnedProfile;
       const targetArgs =
         cfg.directChat && bucketId === cfg.directChat.conversationId
           ? ["--user", cfg.directChat.userId]
@@ -600,6 +620,13 @@ export function createDingtalkDwsPlugin(
         throw new Error("dws chat +chat-messages returned an invalid or incomplete result");
       }
       const rows = unwrapDwsList(parsed, ["messages", "items"]);
+      const ownOpen = await openIdentity(runner, pinnedProfile, rows);
+      const denied = [
+        parsed,
+        ...["result", "data"].map((k) => (parsed as Record<string, unknown>)[k]),
+      ].some(
+        (item) => !!item && typeof item === "object" && restricted(item as Record<string, unknown>),
+      );
 
       const messages: StandardMessage[] = [];
       for (const row of rows) {
@@ -638,17 +665,25 @@ export function createDingtalkDwsPlugin(
           chatKind:
             r.singleChat === false ? "group" : r.singleChat === true ? "private" : "unknown",
           revision: typeof r.revision === "number" ? r.revision : undefined,
-          withdrawn: r.withdrawn === true,
-          quoted: !!r.replyTo,
-          senderId: typeof r.senderId === "string" ? r.senderId : undefined,
-          isSelf:
-            typeof r.isSelf === "boolean"
-              ? r.isSelf
-              : typeof r.senderId === "string" && cfg.profile?.split(":")[1] === r.senderId,
+          subjectId: typeof r.subjectId === "string" ? r.subjectId : undefined,
+          localOnly:
+            denied ||
+            restrictedMessage(r) ||
+            (r.openConversationId != null && r.openConversationId !== bucketId) ||
+            typeof idVal !== "string" ||
+            typeof tsVal !== "string",
+          ...identify(r, cfg.profile, ownOpen),
+          profile: cfg.profile,
           timestamp: typeof tsVal === "string" ? tsVal : endIso,
           text,
           mentionsMe: r["mentionsMe"] === true || r["isAtMe"] === true,
-          attachments: attachments.length > 0 ? attachments : undefined,
+          attachments: pinnedProfile
+            ? r.openConversationId != null && r.openConversationId !== bucketId
+              ? undefined
+              : attachmentsOf(r)
+            : attachments.length > 0
+              ? attachments
+              : undefined,
         });
       }
       return messages;

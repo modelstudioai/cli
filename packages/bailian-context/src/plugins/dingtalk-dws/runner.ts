@@ -12,7 +12,7 @@ export interface DwsEventStreamHandle {
 }
 
 export interface DwsCommandRunner {
-  exec(args: string[], timeoutMs?: number): Promise<DwsExecResult>;
+  exec(args: string[], timeoutMs?: number, cwd?: string): Promise<DwsExecResult>;
   spawnEventStream(
     args: string[],
     handlers: {
@@ -24,9 +24,9 @@ export interface DwsCommandRunner {
 }
 
 export class SystemDwsRunner implements DwsCommandRunner {
-  async exec(args: string[], timeoutMs = 20_000): Promise<DwsExecResult> {
+  async exec(args: string[], timeoutMs = 20_000, cwd?: string): Promise<DwsExecResult> {
     return new Promise<DwsExecResult>((resolve) => {
-      const child = spawn("dws", args, { stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn("dws", args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
       let stdout = "";
       let stderr = "";
       const timer = setTimeout(() => {

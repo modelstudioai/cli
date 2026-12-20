@@ -1,3 +1,5 @@
+import { provision, type RuleOptions, listMemory, reserveCreation } from "../../v3/memory-rules.ts";
+import { Catalog, keyOf } from "../../v3/store.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -28,7 +30,17 @@ import {
 } from "./client.ts";
 import type { BailianKnowledgeAdapter } from "./knowledge-adapter.ts";
 
+import { automation, bindDream, configureMode, permissionView } from "../../v3/permissions.ts";
+import type { Automation } from "../../shared/index.ts";
+
 export interface SetupPatch {
+  controls?: PctxConfig["controls"];
+  mode?: Automation;
+  defaultScope?: "default" | "private";
+  agent?: "auto" | "local";
+  attachments?: "auto" | "local";
+  dingtalk?: "auto" | "local";
+  channels?: Partial<Record<"groups" | "direct" | "documents" | "minutes", "auto" | "local">>;
   importBl?: boolean;
   apiKey?: string;
   workspaceId?: string;
@@ -49,6 +61,7 @@ export interface SetupPatch {
 }
 
 export interface SetupStatusView {
+  permissions: ReturnType<typeof permissionView>;
   enabled: boolean;
   syncPrivate: boolean;
   dreamIncludePrivate: boolean;
@@ -70,6 +83,7 @@ export function inspectSetupStatus(stateStore: StateStore, blConfigPath?: string
   const cfg = stateStore.loadConfig();
   const auth = resolveBailianAuth(cfg, blConfigPath);
   return {
+    permissions: permissionView(cfg, !!auth.apiKey && !!auth.workspaceId),
     enabled: cfg.bailian.enabled,
     syncPrivate: cfg.bailian.syncPrivate,
     dreamIncludePrivate: cfg.dream.includePrivate,
@@ -86,6 +100,25 @@ export function applySetupPatch(
   blConfigPath?: string,
 ): SetupStatusView {
   const cfg = stateStore.loadConfig();
+  const wasAuto = automation(cfg) === "auto";
+  if (patch.controls) {
+    if (cfg.v3?.mode !== "shadow" || cfg.v3.tenant !== "local" || cfg.v3.principal !== "local")
+      throw new ContextError("SCOPE_DENIED", "仅允许 V3 本机可写身份修改归档策略", 403);
+    cfg.controls = {
+      ...cfg.controls,
+      ...patch.controls,
+      generation: (cfg.controls?.generation ?? 0) + 1,
+    };
+    if (
+      Object.entries(patch).every(
+        ([key, value]) =>
+          key === "controls" || value === undefined || (key === "importBl" && value === false),
+      )
+    ) {
+      stateStore.saveConfig(cfg);
+      return inspectSetupStatus(stateStore, blConfigPath);
+    }
+  }
 
   if (patch.importBl) {
     const bl = readBlActiveProfileDefaults(blConfigPath);
@@ -128,8 +161,83 @@ export function applySetupPatch(
     cfg.bailian.llm.dreamModel = patch.dreamModel.trim();
   }
 
-  if (patch.enableCloud) cfg.bailian.enabled = true;
-  if (patch.disableCloud) cfg.bailian.enabled = false;
+  if ([patch.enableCloud, patch.disableCloud, patch.mode !== undefined].filter(Boolean).length > 1)
+    throw new ContextError("INVALID_INPUT", "请只选择一种云端模式", 400);
+  if (patch.mode !== undefined) configureMode(cfg, patch.mode);
+  else if (cfg.v3 && (patch.enableCloud || patch.disableCloud)) {
+    if (patch.disableCloud) cfg.bailian.enabled = false;
+    else
+      configureMode(
+        cfg,
+        cfg.v3.automation === "local" ? "manual" : (cfg.v3.automation ?? "manual"),
+      );
+  } else {
+    if (patch.enableCloud) cfg.bailian.enabled = true;
+    if (patch.disableCloud) cfg.bailian.enabled = false;
+  }
+  if (patch.agent !== undefined || patch.attachments !== undefined) {
+    if (
+      !cfg.v3 ||
+      [patch.agent, patch.attachments].some(
+        (value) => value !== undefined && value !== "auto" && value !== "local",
+      )
+    )
+      throw new ContextError(
+        "INVALID_INPUT",
+        "Invalid document policy / 文档权限须为 auto 或 local",
+        400,
+      );
+    const previous = cfg.documents;
+    const agent = patch.agent ?? previous?.agent ?? "local",
+      attachments = patch.attachments ?? previous?.attachments ?? "local";
+    if (agent !== previous?.agent || attachments !== previous?.attachments)
+      cfg.documents = {
+        agent,
+        attachments,
+        agentSince:
+          previous && previous.agent === agent
+            ? (previous.agentSince ?? previous.since)
+            : Date.now(),
+        since: previous && previous.attachments === attachments ? previous.since : Date.now(),
+      };
+  }
+  if (patch.dingtalk !== undefined) {
+    if (!cfg.v3 || !["local", "auto"].includes(patch.dingtalk))
+      throw new ContextError("INVALID_INPUT", "V3 钉钉模式须为 auto 或 local", 400);
+    if (cfg.dingtalkArchive?.mode !== patch.dingtalk)
+      cfg.dingtalkArchive = { ...cfg.dingtalkArchive, mode: patch.dingtalk, since: Date.now() };
+  }
+  if (patch.channels) {
+    if (!cfg.v3) throw new ContextError("INVALID_INPUT", "钉钉分项权限需要 V3", 400);
+    const policy = (cfg.dingtalkArchive ??= { mode: "local", since: Date.now() });
+    for (const key of ["groups", "direct", "documents", "minutes"] as const) {
+      const mode = patch.channels[key];
+      if (mode === undefined || policy[key]?.mode === mode) continue;
+      if (mode !== "auto" && mode !== "local")
+        throw new ContextError("INVALID_INPUT", "钉钉模式须为 auto 或 local", 400);
+      policy[key] = { mode, since: Date.now() };
+    }
+  }
+  if (
+    ((!wasAuto && automation(cfg) === "auto") ||
+      (patch.defaultScope === "default" && cfg.scopes.default === "private")) &&
+    cfg.dingtalkArchive?.mode === "auto"
+  )
+    cfg.dingtalkArchive.since = Date.now();
+  if (
+    cfg.documents &&
+    ((!wasAuto && automation(cfg) === "auto") ||
+      (patch.defaultScope === "default" && cfg.scopes.default === "private"))
+  ) {
+    cfg.documents.agentSince = Date.now();
+    cfg.documents.since = Date.now();
+  }
+  bindDream(cfg);
+  if (patch.defaultScope !== undefined) {
+    if (!["default", "private"].includes(patch.defaultScope))
+      throw new ContextError("INVALID_INPUT", "无效默认范围", 400);
+    cfg.scopes.default = patch.defaultScope;
+  }
   if (patch.syncPrivate !== undefined) cfg.bailian.syncPrivate = Boolean(patch.syncPrivate);
   if (patch.includePrivate !== undefined) cfg.dream.includePrivate = Boolean(patch.includePrivate);
 
@@ -143,13 +251,17 @@ export interface ProvisionedResourceRecord {
   resource:
     | "userId"
     | "memoryLibraryId"
+    | "profileSchemaId"
     | "obsProjectId"
     | "skillProjectId"
     | "categoryId"
     | "indexId"
     | "agentId";
   id: string;
-  action: "existing_config" | "reused_remote" | "created" | "planned_dry_run";
+  action: "existing_config" | "reused_remote" | "created" | "planned_dry_run" | "review";
+  difference?: string[];
+  version?: number;
+  policy?: string;
   name?: string;
 }
 
@@ -256,21 +368,33 @@ async function waitForSeedImportJob(options: {
   }
 }
 
-export async function runCloudInit(options: {
-  stateStore: StateStore;
-  transport: BailianTransport;
-  knowledgeAdapter: BailianKnowledgeAdapter;
-  type?: CloudInitType;
-  prefix?: string;
-  dryRun?: boolean;
-  blConfigPath?: string;
-}): Promise<CloudInitResult> {
+export async function runCloudInit(
+  options: RuleOptions & {
+    stateStore: StateStore;
+    transport: BailianTransport;
+    knowledgeAdapter: BailianKnowledgeAdapter;
+    type?: CloudInitType;
+    prefix?: string;
+    dryRun?: boolean;
+    blConfigPath?: string;
+  },
+): Promise<CloudInitResult> {
   const { stateStore, transport, knowledgeAdapter } = options;
   const initType: CloudInitType = options.type ?? "all";
   const prefix = slugify(options.prefix ?? "pctx", 12);
   const dryRun = options.dryRun ?? false;
 
   const cfg = stateStore.loadConfig();
+  const original = JSON.stringify(cfg);
+  if (
+    cfg.v3 &&
+    (cfg.v3.mode !== "shadow" ||
+      cfg.v3.tenant !== "local" ||
+      cfg.v3.principal !== "local" ||
+      automation(cfg) === "local") &&
+    !dryRun
+  )
+    throw new ContextError("SCOPE_DENIED", "当前身份或本地模式不允许初始化云资源", 403);
   const auth = resolveBailianAuth(cfg, options.blConfigPath);
 
   if (!auth.apiKey) {
@@ -335,17 +459,15 @@ export async function runCloudInit(options: {
         name: libName,
       });
     } else {
-      const listUrl = `${memoryEndpoint(workspaceId, "/api/v2/apps/memory/libraries")}?page_num=1&page_size=50`;
-      const listed = await transport
-        .requestJson<{ memory_libraries?: MemoryLibraryItem[]; data?: MemoryLibraryItem[] }>({
-          url: listUrl,
-          meter: { kind: "memory", operation: "library.list" },
-          method: "GET",
-        })
-        .catch((): { memory_libraries?: MemoryLibraryItem[]; data?: MemoryLibraryItem[] } => ({}));
-      const libs: MemoryLibraryItem[] = listed.memory_libraries ?? listed.data ?? [];
-      const found = libs.find((l) => l.name === libName);
-
+      const libs = (await listMemory(
+        transport,
+        workspaceId,
+        "libraries",
+      )) as unknown as MemoryLibraryItem[];
+      const matches = libs.filter((l) => l.name === libName);
+      if (matches.length > 1 || (matches.length && !matches[0].memory_library_id))
+        throw new ContextError("INVALID_INPUT", "请核对重名记忆库", 409);
+      const found = matches[0];
       if (found?.memory_library_id) {
         const reusedId = found.memory_library_id;
         libraryId = reusedId;
@@ -356,6 +478,14 @@ export async function runCloudInit(options: {
           name: libName,
         });
       } else {
+        if (cfg.v3) {
+          const store = new Catalog(stateStore.paths.home, cfg.v3.tenant, cfg.v3.principal);
+          try {
+            reserveCreation(store, keyOf(workspaceId, libName));
+          } finally {
+            store.close();
+          }
+        }
         const created = await transport.requestJson<{ memory_library_id?: string }>({
           url: memoryEndpoint(workspaceId, "/api/v2/apps/memory/libraries"),
           meter: { kind: "memory", operation: "library.create" },
@@ -383,128 +513,150 @@ export async function runCloudInit(options: {
       cfg.bailian.memory.libraryId = libraryId;
     }
 
-    // 1.3 obsProjectId & skillProjectId
-    const needObs = !cfg.bailian.memory.obsProjectId;
-    const needSkill = !cfg.bailian.memory.skillProjectId;
+    if (cfg.v3) {
+      if (
+        !dryRun &&
+        cfg.bailian.memory.libraryId &&
+        resources.some((r) => r.resource === "memoryLibraryId" && r.action === "existing_config")
+      ) {
+        const libraries = await listMemory(transport, workspaceId, "libraries");
+        if (libraries.filter((row) => row.memory_library_id === libraryId).length !== 1)
+          throw new ContextError("SCOPE_DENIED", "目标记忆库无法核实", 403);
+      }
+      await provision(
+        cfg,
+        transport,
+        libraryId ?? "<auto:" + libName + ">",
+        prefix,
+        dryRun,
+        options,
+        resources,
+        stateStore.paths.home,
+      );
+    } else {
+      // 1.3 obsProjectId & skillProjectId
+      const needObs = !cfg.bailian.memory.obsProjectId;
+      const needSkill = !cfg.bailian.memory.skillProjectId;
 
-    if (!needObs) {
-      resources.push({
-        resource: "obsProjectId",
-        id: cfg.bailian.memory.obsProjectId!,
-        action: "existing_config",
-      });
-    }
-    if (!needSkill) {
-      resources.push({
-        resource: "skillProjectId",
-        id: cfg.bailian.memory.skillProjectId!,
-        action: "existing_config",
-      });
-    }
-
-    if (dryRun) {
-      if (needObs) {
+      if (!needObs) {
         resources.push({
           resource: "obsProjectId",
-          id: `<auto:${obsRuleName}>`,
-          action: "planned_dry_run",
-          name: obsRuleName,
+          id: cfg.bailian.memory.obsProjectId!,
+          action: "existing_config",
         });
       }
-      if (needSkill) {
+      if (!needSkill) {
         resources.push({
           resource: "skillProjectId",
-          id: `<auto:${skillRuleName}>`,
-          action: "planned_dry_run",
-          name: skillRuleName,
+          id: cfg.bailian.memory.skillProjectId!,
+          action: "existing_config",
         });
       }
-    } else if ((needObs || needSkill) && libraryId) {
-      const rulesUrl = `${memoryEndpoint(workspaceId, "/api/v2/apps/memory/memory_projects")}?memory_library_id=${encodeURIComponent(libraryId)}&page_num=1&page_size=50`;
-      const listedRules = await transport
-        .requestJson<{ memory_projects?: MemoryRuleItem[]; data?: MemoryRuleItem[] }>({
-          url: rulesUrl,
-          meter: { kind: "memory", operation: "project.list" },
-          method: "GET",
-        })
-        .catch((): { memory_projects?: MemoryRuleItem[]; data?: MemoryRuleItem[] } => ({}));
-      const rules: MemoryRuleItem[] = listedRules.memory_projects ?? listedRules.data ?? [];
 
-      if (needObs) {
-        const existingObs = rules.find((r) => r.name === obsRuleName);
-        if (existingObs?.project_id) {
-          cfg.bailian.memory.obsProjectId = existingObs.project_id;
+      if (dryRun) {
+        if (needObs) {
           resources.push({
             resource: "obsProjectId",
-            id: existingObs.project_id,
-            action: "reused_remote",
-            name: obsRuleName,
-          });
-        } else {
-          const createdObs = await transport.requestJson<{ project_id?: string }>({
-            url: memoryEndpoint(workspaceId, "/api/v2/apps/memory/memory_projects"),
-            meter: { kind: "memory", operation: "project.create" },
-            method: "POST",
-            body: {
-              memory_library_id: libraryId,
-              name: obsRuleName,
-              memory_type: "observation",
-              description: "Personal facts, decisions, and engineering lessons curated by pctx",
-            },
-          });
-          if (!createdObs.project_id) {
-            throw new ContextError(
-              "BAILIAN_ERROR",
-              "Failed to create observation rule: missing project_id in response.",
-              502,
-            );
-          }
-          cfg.bailian.memory.obsProjectId = createdObs.project_id;
-          resources.push({
-            resource: "obsProjectId",
-            id: createdObs.project_id,
-            action: "created",
+            id: `<auto:${obsRuleName}>`,
+            action: "planned_dry_run",
             name: obsRuleName,
           });
         }
-      }
+        if (needSkill) {
+          resources.push({
+            resource: "skillProjectId",
+            id: `<auto:${skillRuleName}>`,
+            action: "planned_dry_run",
+            name: skillRuleName,
+          });
+        }
+      } else if ((needObs || needSkill) && libraryId) {
+        const rulesUrl = `${memoryEndpoint(workspaceId, "/api/v2/apps/memory/memory_projects")}?memory_library_id=${encodeURIComponent(libraryId)}&page_num=1&page_size=50`;
+        const listedRules = await transport
+          .requestJson<{ memory_projects?: MemoryRuleItem[]; data?: MemoryRuleItem[] }>({
+            url: rulesUrl,
+            meter: { kind: "memory", operation: "project.list" },
+            method: "GET",
+          })
+          .catch((): { memory_projects?: MemoryRuleItem[]; data?: MemoryRuleItem[] } => ({}));
+        const rules: MemoryRuleItem[] = listedRules.memory_projects ?? listedRules.data ?? [];
 
-      if (needSkill) {
-        const existingSkill = rules.find((r) => r.name === skillRuleName);
-        if (existingSkill?.project_id) {
-          cfg.bailian.memory.skillProjectId = existingSkill.project_id;
-          resources.push({
-            resource: "skillProjectId",
-            id: existingSkill.project_id,
-            action: "reused_remote",
-            name: skillRuleName,
-          });
-        } else {
-          const createdSkill = await transport.requestJson<{ project_id?: string }>({
-            url: memoryEndpoint(workspaceId, "/api/v2/apps/memory/memory_projects"),
-            meter: { kind: "memory", operation: "project.create" },
-            method: "POST",
-            body: {
-              memory_library_id: libraryId,
-              name: skillRuleName,
-              memory_type: "skill",
-              description: "Reusable SOPs and workflow skills curated by pctx",
-            },
-          });
-          if (!createdSkill.project_id) {
-            throw new ContextError(
-              "BAILIAN_ERROR",
-              "Failed to create skill rule: missing project_id in response.",
-              502,
-            );
+        if (needObs) {
+          const existingObs = rules.find((r) => r.name === obsRuleName);
+          if (existingObs?.project_id) {
+            cfg.bailian.memory.obsProjectId = existingObs.project_id;
+            resources.push({
+              resource: "obsProjectId",
+              id: existingObs.project_id,
+              action: "reused_remote",
+              name: obsRuleName,
+            });
+          } else {
+            const createdObs = await transport.requestJson<{ project_id?: string }>({
+              url: memoryEndpoint(workspaceId, "/api/v2/apps/memory/memory_projects"),
+              meter: { kind: "memory", operation: "project.create" },
+              method: "POST",
+              body: {
+                memory_library_id: libraryId,
+                name: obsRuleName,
+                memory_type: "observation",
+                description: "Personal facts, decisions, and engineering lessons curated by pctx",
+              },
+            });
+            if (!createdObs.project_id) {
+              throw new ContextError(
+                "BAILIAN_ERROR",
+                "Failed to create observation rule: missing project_id in response.",
+                502,
+              );
+            }
+            cfg.bailian.memory.obsProjectId = createdObs.project_id;
+            resources.push({
+              resource: "obsProjectId",
+              id: createdObs.project_id,
+              action: "created",
+              name: obsRuleName,
+            });
           }
-          cfg.bailian.memory.skillProjectId = createdSkill.project_id;
-          resources.push({
-            resource: "skillProjectId",
-            id: createdSkill.project_id,
-            action: "created",
-            name: skillRuleName,
-          });
+        }
+
+        if (needSkill) {
+          const existingSkill = rules.find((r) => r.name === skillRuleName);
+          if (existingSkill?.project_id) {
+            cfg.bailian.memory.skillProjectId = existingSkill.project_id;
+            resources.push({
+              resource: "skillProjectId",
+              id: existingSkill.project_id,
+              action: "reused_remote",
+              name: skillRuleName,
+            });
+          } else {
+            const createdSkill = await transport.requestJson<{ project_id?: string }>({
+              url: memoryEndpoint(workspaceId, "/api/v2/apps/memory/memory_projects"),
+              meter: { kind: "memory", operation: "project.create" },
+              method: "POST",
+              body: {
+                memory_library_id: libraryId,
+                name: skillRuleName,
+                memory_type: "skill",
+                description: "Reusable SOPs and workflow skills curated by pctx",
+              },
+            });
+            if (!createdSkill.project_id) {
+              throw new ContextError(
+                "BAILIAN_ERROR",
+                "Failed to create skill rule: missing project_id in response.",
+                502,
+              );
+            }
+            cfg.bailian.memory.skillProjectId = createdSkill.project_id;
+            resources.push({
+              resource: "skillProjectId",
+              id: createdSkill.project_id,
+              action: "created",
+              name: skillRuleName,
+            });
+          }
         }
       }
     }
@@ -808,7 +960,10 @@ export async function runCloudInit(options: {
   }
 
   if (!dryRun) {
+    if (JSON.stringify(stateStore.loadConfig()) !== original)
+      throw new ContextError("INVALID_INPUT", "配置在初始化期间发生变化，请核对已创建资源", 409);
     cfg.bailian.enabled = true;
+    bindDream(cfg);
     stateStore.saveConfig(cfg);
   }
 

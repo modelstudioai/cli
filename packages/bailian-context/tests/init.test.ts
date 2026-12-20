@@ -51,3 +51,35 @@ describe("pctx init", () => {
     expect(existsSync(join(home, "config.json"))).toBe(true);
   });
 });
+
+it("unifies fresh init, opt-out and idempotent re-init without silently enabling legacy profiles", async () => {
+  const home = mkdtempSync(join(tmpdir(), "pctx-permissions-"));
+  try {
+    const read = () => JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
+    await runCli(["init", "--home", home, "--json"]);
+    expect(read()).toMatchObject({
+      v3: { automation: "auto", mode: "shadow" },
+      models: { generation: "qwen-plus", classification: "decision-model" },
+      bailian: { enabled: true, syncPrivate: false },
+    });
+    expect(read().dingtalkArchive.mode).toBe("auto");
+    await runCli(["permissions", "--home", home, "--dingtalk", "local"]);
+    expect(read().dingtalkArchive.mode).toBe("local");
+    expect(read().v3.automation).toBe("auto");
+    await runCli(["permissions", "--home", home, "--mode", "local", "--default-scope", "private"]);
+    expect(read()).toMatchObject({
+      v3: { automation: "local" },
+      bailian: { enabled: false },
+      scopes: { default: "private" },
+    });
+    const local = read();
+    await runCli(["init", "--home", home, "--json"]);
+    expect(read()).toEqual(local);
+    await expect(runCli(["permissions", "--home", home, "--mode", "invalid"])).rejects.toThrow();
+    expect(read()).toEqual(local);
+    await runCli(["setup", "--home", home, "--mode", "manual"]);
+    expect(read()).toMatchObject({ v3: { automation: "manual" }, bailian: { enabled: true } });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

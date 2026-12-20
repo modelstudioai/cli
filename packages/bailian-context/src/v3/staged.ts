@@ -1,3 +1,4 @@
+import { BudgetDenied } from "./budget.ts";
 import type { Remote } from "./gateway.ts";
 import type { Job, Jobs } from "./jobs.ts";
 import { id, keyOf } from "./store.ts";
@@ -13,7 +14,7 @@ export interface Stages {
     ticket: string,
     cursor?: string,
   ): Promise<{ state: string; documents: { file: string; state: string }[]; next?: string }>;
-  probe(file: string, target: string): Promise<string | undefined>;
+  probe(file: string, target: string, job?: Job): Promise<string | undefined>;
 }
 interface Ticket {
   key: string;
@@ -97,7 +98,11 @@ export function stageKnowledge(
           const ticket = await step("append", () => stages.append(file, job.target));
           if (!ticket) throw Error("missing_ticket");
           task = store.put<Ticket>("ticket", handle, { ...task, ticket, phase: "indexed" });
-        } catch {
+        } catch (error) {
+          if (error instanceof BudgetDenied) {
+            store.put("ticket", handle, { ...task, phase: "uploaded" });
+            return pending;
+          }
           store.put("ticket", handle, { ...task, phase: "unknown" });
           return { ...pending, job: "UNKNOWN" };
         }
@@ -126,7 +131,7 @@ export function stageKnowledge(
         parse: "PARSE_SUCCESS",
         job: "COMPLETED",
         document,
-        probe: await step("search", () => stages.probe(file, job.target)),
+        probe: await step("search", () => stages.probe(file, job.target, job)),
       };
     },
   };

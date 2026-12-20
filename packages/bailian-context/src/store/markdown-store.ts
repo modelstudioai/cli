@@ -163,8 +163,10 @@ export class MarkdownStore {
     title?: string;
   }): { filePath: string; relPath: string } {
     const dateStr = formatDateYmd(entry.date);
-    const filePath = join(this.paths.dailyDir, `${dateStr}.md`);
-    const relPath = `daily/${dateStr}.md`;
+    // V3 indexes documents by scope. Never mix private segments into a readable daily file.
+    const dayKey = entry.segmentId && entry.scope === "private" ? `${dateStr}.private` : dateStr;
+    const filePath = join(this.paths.dailyDir, `${dayKey}.md`);
+    const relPath = `daily/${dayKey}.md`;
     mkdirSync(this.paths.dailyDir, { recursive: true });
 
     const ts = (entry.date ?? new Date()).toISOString();
@@ -179,7 +181,7 @@ export class MarkdownStore {
     if (!existsSync(filePath)) {
       const initial = serializeMarkdownWithFrontmatter(
         {
-          id: `daily-${dateStr}`,
+          id: `daily-${dayKey}`,
           scope: entry.scope,
           kind: "daily",
           summary: `Daily context log for ${dateStr}`,

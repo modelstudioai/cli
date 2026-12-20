@@ -5,7 +5,7 @@ import { ContextError } from "../shared/errors.ts";
 // A private write capability is shared only by pctx's execution layer, never accepted from the wire.
 export const pctxWriter = Symbol("pctx.writer");
 export const memoryOps =
-  "add search list node.show update delete skill.export event.get profile.create profile.list profile.show profile.update profile.delete profile.get library.list library.create project.list project.create".split(
+  "add search list node.show update delete skill.export event.get profile.create profile.list profile.show profile.update profile.delete profile.get library.list library.create project.list project.show project.create".split(
     " ",
   );
 const tag = z
@@ -88,6 +88,10 @@ const eventSchema = z
     startedAt: counter,
     status: state,
     operation: tag,
+    extraction: z
+      .array(z.enum(["fact", "skill", "profile"]))
+      .max(3)
+      .optional(),
     source: tag,
     model: tag.optional(),
     requested: tag.optional(),

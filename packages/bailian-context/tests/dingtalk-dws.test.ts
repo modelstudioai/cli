@@ -1,3 +1,4 @@
+import {legacyHome} from "./legacy-home.ts";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -126,7 +127,7 @@ describe("Phase 3 builtin:dingtalk-dws plugin & official dws CLI contract", () =
   const makeHome = () => {
     const dir = mkdtempSync(join(tmpdir(), "pctx-dws-"));
     dirs.push(dir);
-    return dir;
+    return legacyHome(dir);
   };
 
   afterEach(() => {

@@ -1,3 +1,4 @@
+import {legacyHome} from "./legacy-home.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -189,7 +190,7 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
   const makeHome = () => {
     const dir = mkdtempSync(join(tmpdir(), "pctx-bailian-"));
     dirs.push(dir);
-    return dir;
+    return legacyHome(dir);
   };
 
   afterEach(() => {

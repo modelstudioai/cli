@@ -4,6 +4,8 @@ import {
   BailianParsexAdapter,
   FetchBailianTransport,
   resolveBailianAuth,
+  runCloudInit,
+  type CloudInitType,
   type BailianTransport,
 } from "./adapters/bailian/index.ts";
 import { HeuristicLlmProvider, type LlmProvider } from "./adapters/llm/index.ts";
@@ -12,6 +14,9 @@ import { PluginHost, type ContextSourcePlugin } from "./plugins/index.ts";
 import { ContextError } from "./shared/index.ts";
 import { Archive, type ArchiveOptions } from "./v3/runtime.ts";
 import { PctxMeter } from "./v3/meter.ts";
+import { automation } from "./v3/permissions.ts";
+import { manualBridge } from "./v3/bailian.ts";
+import { ManualArchive } from "./v3/manual.ts";
 import { observeSend } from "./v3/ports.ts";
 
 export interface RuntimeBundleOptions {
@@ -27,7 +32,15 @@ export interface RuntimeBundleOptions {
 }
 
 export interface RuntimeBundle {
+  initializeCloud: (
+    options: import("./v3/memory-rules.ts").RuleOptions & {
+      type?: CloudInitType;
+      prefix?: string;
+      dryRun?: boolean;
+    },
+  ) => ReturnType<typeof runCloudInit>;
   archive?: Archive;
+  manual?: ManualArchive;
   engine: ContextEngine;
   transport: BailianTransport;
   bailianMemory: BailianMemoryAdapter;
@@ -40,14 +53,26 @@ export interface RuntimeBundle {
   pluginHost: PluginHost;
 }
 
+import { budgetTransport } from "./v3/budget.ts";
 export function createRuntimeBundle(options: RuntimeBundleOptions = {}): RuntimeBundle {
   const engine = new ContextEngine({ home: options.home });
   const initial = engine.getConfig();
   const scope = initial.v3;
   const writable = scope?.mode === "shadow";
+  const getAuth = () => resolveBailianAuth(engine.getConfig(), options.blConfigPath);
+  const bridge =
+    writable &&
+    !options.archive &&
+    scope.tenant === "local" &&
+    scope.principal === "local" &&
+    automation(initial) !== "local" &&
+    initial.bailian.enabled
+      ? manualBridge(engine, initial, () => getAuth().apiKey, options.transport)
+      : undefined;
   const archive = scope
     ? new Archive({
         ...(writable ? options.archive : {}),
+        ...bridge?.options,
         home: engine.stateStore.paths.home,
         tenant: scope.tenant,
         principal: scope.principal,
@@ -83,19 +108,22 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
             writable &&
             initial.models &&
             initial.split?.enabled &&
-            options.archive?.enabled?.split
+            ((bridge && automation(initial) !== "search") || options.archive?.enabled?.split)
           ),
           route: !!(
             writable &&
             initial.models &&
             initial.route?.enabled &&
-            options.archive?.enabled?.route
+            ((bridge && automation(initial) !== "search") || options.archive?.enabled?.route)
           ),
           synthesis: !!(
             writable &&
             initial.models &&
-            initial.dream.synthesisEnabled &&
-            options.archive?.enabled?.synthesis
+            ((bridge &&
+              automation(initial) !== "search" &&
+              initial.dream.autoKnowledge?.target === bridge.target &&
+              initial.dream.synthesisEnabled) ||
+              (initial.dream.synthesisEnabled && options.archive?.enabled?.synthesis))
           ),
         },
       })
@@ -137,7 +165,6 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
     };
   }
 
-  const getAuth = () => resolveBailianAuth(engine.getConfig(), options.blConfigPath);
   const legacyTransport =
     options.transport ??
     new FetchBailianTransport(() => getAuth().apiKey, {
@@ -209,8 +236,48 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
     cloudKnowledge: bailianKnowledge,
   });
 
+  const manual =
+    bridge && archive && automation(initial) !== "search"
+      ? new ManualArchive(archive, bridge, engine)
+      : undefined;
+  if (bridge && archive) bridge.attach(archive, meter, manual);
+  // Provisioning is a closed workflow. Its transport is never given to plugins or legacy writers.
+  const initializeCloud: RuntimeBundle["initializeCloud"] = (request) => {
+    const initTransport = meter.bind(
+      budgetTransport(
+        options.transport ??
+          new FetchBailianTransport(() => getAuth().apiKey, {
+            observe: observeSend,
+            redirect: "error",
+          }),
+        () => engine.getConfig(),
+        () => archive?.store,
+      ),
+    );
+    const adapter = new BailianKnowledgeAdapter({
+      transport: initTransport,
+      getConfig: () => engine.getConfig(),
+      getWorkspaceId: () => getAuth().workspaceId,
+      stateStore: engine.stateStore,
+    });
+    return runCloudInit({
+      ...request,
+      stateStore: engine.stateStore,
+      transport: initTransport,
+      knowledgeAdapter: adapter,
+      blConfigPath: options.blConfigPath,
+    });
+  };
+
   const pluginHost = new PluginHost({
     archive,
+    archiveDws:
+      manual && automation(initial) === "auto"
+        ? async (input) => (getAuth().apiKey ? manual.autoDws(input) : undefined)
+        : undefined,
+    // The local CLI owns the legacy plugin configuration. SDK scopes require an explicit policy.
+    inheritDws:
+      writable && !options.archive && scope.tenant === "local" && scope.principal === "local",
     engine,
     llm,
     bailianMemory,
@@ -243,7 +310,9 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
   const scheduler = new CronScheduler();
 
   return {
+    initializeCloud,
     archive,
+    manual,
     engine,
     transport,
     bailianMemory,

@@ -33,6 +33,16 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
   #tab-usage td {white-space:nowrap;font-variant-numeric:tabular-nums;}
   #usage-stats {line-height:1.8;}
   #usage-detail:empty {display:none;}
+  #tab-permissions {max-width:850px;line-height:1.65;}
+  #tab-permissions h2 {font-size:17px;margin:0 0 8px;}
+  #tab-permissions p {margin:6px 0 12px;color:var(--muted);}
+  #tab-permissions button {padding:8px 12px;}
+  #tab-permissions button:disabled {opacity:.55;cursor:default;}
+  #perm-options {display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));margin:12px 0;}
+  #perm-options label {border:1px solid var(--border);padding:12px;border-radius:8px;cursor:pointer;}
+  #perm-options label:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 6%,var(--card));}
+  #perm-options small {display:block;margin:6px 0 0 24px;color:var(--muted);font-size:13px;}
+  #perm-feedback {display:block;overflow-wrap:anywhere;}
   nav button { border: 1px solid var(--border); background: var(--card); color: var(--fg); padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; }
   nav button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
   main { padding: 16px 24px 32px; max-width: 1100px; }
@@ -69,6 +79,7 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
   <button data-tab="plugins">可插拔插件 (Plugins)</button>
   <button data-tab="logs">系统日志 (Logs)</button>
   <button data-tab="usage">用量 Usage</button>
+  <button data-tab="permissions">初始化与权限</button>
 </nav>
 <main>
   <section id="tab-inbox" class="panel active"><div id="inbox-list">Loading...</div></section>
@@ -161,6 +172,30 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
       <button id="usage-next" class="btn" disabled>下一页</button>
       <pre id="usage-detail" style="white-space:pre-wrap"></pre>
     </div>
+  </section>
+  <section id="tab-permissions" class="panel">
+    <form id="perm-form" class="card">
+      <h2>选择归档方式</h2>
+      <p id="perm-current">正在读取本机配置…</p>
+      <div id="perm-options">
+        <label><input type="radio" name="mode" value="local"> 仅本地<small>本地记录、检索和日记治理，关闭百炼。</small></label>
+        <label><input type="radio" name="mode" value="search"> 云端检索<small>允许发送普通检索词，不自动提交日记。</small></label>
+        <label><input type="radio" name="mode" value="manual"> 手动批准<small>按次授权模型处理文件，确认候选后写库。</small></label>
+        <label><input type="radio" name="mode" value="auto"> 自动归档 · 新用户默认<small>新普通日记可发给模型并按结果写库，可能产生费用。个人记忆需确认本人身份。</small></label>
+      </div>
+      <label>钉钉归档 <select name="dingtalk"><option value="auto">跟随自动归档</option><option value="local">仅本地</option></select></label>
+      <p>开启插件并使用自动模式时，新群消息及关联文档和纪要的合格正文可发送给百炼，可能产生费用。私聊和历史记录不自动上传。</p>
+      <div class="row"><label>默认记录范围 <select name="defaultScope"><option value="default">普通</option><option value="private">私密</option></select></label><button id="perm-save" class="btn primary" disabled>保存权限</button></div>
+      <p>V3 将 private 内容留在本机。未标记的私人话题可能被当作普通内容。默认私密时，无权访问私密范围的宿主需明确指定普通范围。</p>
+    </form>
+    <div class="card">
+      <h2>关联百炼资源</h2>
+      <p id="perm-resources"></p>
+      <p>使用当前配置的凭据与业务空间，创建或复用 Memory 和知识库。已有资源可用 pctx setup 绑定。只看本页不会调用云服务。</p>
+      <button id="perm-init" type="button" class="btn" disabled>初始化云资源</button>
+    </div>
+    <div class="card"><h2>钉钉与 Dream</h2><p id="perm-sources"></p><p>在插件页管理钉钉采集。钉钉私聊属于会话类型，当前私聊内容仅保存在本地。用 pctx dream status 查看归纳状态。</p></div>
+    <output id="perm-feedback" role="status"></output>
   </section>
   <section id="tab-logs" class="panel">
     <div class="card">
@@ -519,6 +554,47 @@ async function usageRefresh(cursor){
   usageNext.disabled=!data.nextCursor;usageNext.onclick=()=>usageRefresh(data.nextCursor);
  }catch{if(generation===usageGeneration)status.textContent="查询失败，请检查权限、日期和时区";}
 }
+const perm=id=>document.getElementById("perm-"+id);
+let permState,permBusy=false;
+async function permissions(path="/v1/permissions",payload){
+  if(permBusy)return;
+  permBusy=true;
+  perm("init").disabled=perm("save").disabled=true;
+  perm("feedback").textContent=payload?"正在保存…":"";
+  try {
+    if(payload){
+      const response=await apiFetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      if(!response.ok)throw Error();
+      perm("feedback").textContent="已保存。请重启 pctx 后台加载新设置。";
+    }
+    const result=await apiFetch("/v1/permissions");
+    if(!result.ok)throw Error();
+    const v=permState=await result.json();
+    const state=flag=>flag?"已配置":"待配置";
+    perm("current").textContent=(v.v3?"V3":"旧版 · 选择模式后启用 V3")+" · 百炼"+(v.bailian?"已开启":"已关闭")+" · 云检索"+(v.retrieval?"已配置":"待配置");
+    perm("resources").textContent="凭据及空间"+state(v.credentialsConfigured)+" · Memory "+state(v.memoryConfigured)+" · 知识库"+state(v.knowledgeConfigured);
+    perm("sources").textContent="钉钉"+({disabled:"未启用",local:"仅本地",auto:"自动归档",legacy:"沿用旧版策略"}[v.dingtalk])+" · Dream "+({disabled:"已关闭",local:"仅本地",knowledge:"自动归纳并写入知识库"}[v.dream]);
+    for(const field of perm("form").querySelectorAll("input"))field.checked=field.value===v.mode;
+    perm("form").elements.defaultScope.value=v.defaultScope;
+    perm("form").elements.dingtalk.value=v.dingtalkPreference;
+    perm("save").disabled=false;
+    perm("init").disabled=!v.v3||!v.bailian||!v.credentialsConfigured||v.mode==="local";
+  }catch{
+    perm("feedback").textContent="操作未能确认，请用 pctx permissions 核对本机配置。";
+    perm("save").disabled=!permState;
+  }finally{permBusy=false;}
+}
+perm("form").onsubmit=event=>{
+  event.preventDefault();
+  const body=Object.fromEntries(new FormData(event.currentTarget));
+  if(!body.mode){perm("feedback").textContent="请先选择归档方式。";return;}
+  if(body.mode===permState.mode)delete body.mode;
+  if(body.dingtalk===permState.dingtalkPreference)delete body.dingtalk;
+  permissions("/v1/permissions",body);
+};
+perm("init").onclick=()=>{
+  if(confirm("使用已保存的模式和当前百炼空间，创建或复用记忆库、知识库并配置检索服务？可能产生费用。"))permissions("/v1/cloud/init",{type:"all"});
+};
 usageForm.onsubmit=event=>{event.preventDefault();usageRefresh();};
 document.querySelectorAll("nav button").forEach(btn=>{
   btn.onclick = () => {
@@ -528,6 +604,7 @@ document.querySelectorAll("nav button").forEach(btn=>{
     document.getElementById("tab-"+btn.dataset.tab).classList.add("active");
     if (btn.dataset.tab === "logs") refreshLogs();
     if (btn.dataset.tab === "usage") usageRefresh();
+    if (btn.dataset.tab === "permissions") permissions();
     if (btn.dataset.tab === "memories") refreshMemories();
   };
 });

@@ -1,3 +1,4 @@
+import {legacyHome} from "./legacy-home.ts";
 import { it, expect, vi } from "vitest";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import { pctxEntry } from "../src/v3/meter.ts";
 
 function setup() {
   const { home } = fixture();
+  legacyHome(home);
   const sent = vi.fn();
   const transport = {
     async requestJson<Result>(request: BailianHttpRequest) {

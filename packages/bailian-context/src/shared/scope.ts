@@ -7,7 +7,10 @@ export function resolveAllowedScopes(
   requestedScope?: Scope,
 ): Scope[] {
   const profileKey = hostProfile ?? "cli";
-  const hostScopes: Scope[] = config.scopes.profiles[profileKey] ?? [config.scopes.default];
+  // A change in the owner's default write scope cannot grant private reads to a new host.
+  const hostScopes: Scope[] = Object.hasOwn(config.scopes.profiles, profileKey)
+    ? config.scopes.profiles[profileKey]
+    : [config.v3 ? "default" : config.scopes.default];
 
   if (!requestedScope) {
     return [...new Set(hostScopes)];

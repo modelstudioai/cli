@@ -1,3 +1,4 @@
+import { restricted } from "./attachments.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,7 +11,12 @@ const scanInterval = 5 * 60_000;
 const week = 7 * 24 * 3600_000;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
-type Candidate = { taskUuid: string; title?: string; conversationId?: string };
+type Candidate = {
+  group?: import("../../v3/dws-cloud.ts").GroupReference;
+  taskUuid: string;
+  title?: string;
+  conversationId?: string;
+};
 interface Pending extends Candidate {
   attempts: number;
   retryAt: number;
@@ -125,13 +131,19 @@ export class DwsMinutes {
       throw new Error("DWS minutes " + args[0] + " failed (" + res.exitCode + ")");
     const body = record(JSON.parse(res.stdout));
     if (body.error || body.success === false) throw new Error("DWS minutes returned an error");
-    return record(body.data ?? body);
+    const data = record(body.data ?? body);
+    return restricted(body) ? { ...data, localOnly: true } : data;
   }
 
   private async actions(id: string) {
     const todos = await this.read(["+action-items", "--id", id]);
     if (todos.complete !== true || !["ready", "known_empty"].includes(String(todos.state)))
       throw new Error("DWS minutes actions incomplete");
+    if (
+      restricted(todos) ||
+      (Array.isArray(todos.items) && todos.items.some((item) => restricted(record(item))))
+    )
+      return [];
     return todos.state === "known_empty"
       ? []
       : z
@@ -164,7 +176,7 @@ export class DwsMinutes {
 
   private async collect(item: Pending, key: string) {
     const path = join(this.dir, key + ".md");
-    if (existsSync(path) && !item.needsActions) return;
+    if (existsSync(path) && !item.needsActions) return false;
     const summaryResult = await this.read(["get", "summary", "--id", item.taskUuid]);
     const summaryBody = record(summaryResult.result ?? summaryResult);
     const summary = stringValue(
@@ -188,17 +200,25 @@ export class DwsMinutes {
       actions = await this.actions(item.taskUuid);
     } catch (err) {
       // Keep a readable summary even when DingTalk generates the separate todo artifact later.
+      this.host.localDws?.check();
       item.needsActions = true;
       this.save();
       writeFileAtomic(path, [...blocks, "行动项尚未读取。"].join("\n\n") + "\n", { mode: 0o600 });
       throw err;
     }
+    this.host.localDws?.check();
     if (actions.length) blocks.push("## 行动项", actions.join("\n"));
     writeFileAtomic(path, blocks.join("\n\n") + "\n", { mode: 0o600 });
+    return restricted(summaryResult) || restricted(summaryBody)
+      ? false
+      : summaryResult.canShareExternally === true
+        ? true
+        : undefined;
   }
 
   async sync(isCurrent: () => boolean, scanAccount: boolean) {
     const now = Date.now();
+    this.host.localDws?.check();
     let discovered = 0;
     let scanned = false;
     let scanFailed = false;
@@ -217,6 +237,7 @@ export class DwsMinutes {
         ]);
         if (!isCurrent()) return;
         const { minutes } = listSchema.parse(result);
+        this.host.localDws?.check();
         this.remember(minutes);
         discovered = minutes.length;
         this.state.lastScan = now;
@@ -231,8 +252,17 @@ export class DwsMinutes {
     for (const [key, item] of Object.entries(this.state.pending)) {
       if (!isCurrent()) return;
       if (item.retryAt > now) continue;
+      if (this.host.localDws) {
+        this.host.localDws.check();
+        if (
+          item.conversationId
+            ? !this.host.acceptsChat?.(item.conversationId, item.group?.chatKind ?? "group")
+            : !scanAccount
+        )
+          continue;
+      }
       try {
-        await this.collect(item, key);
+        const externalShare = await this.collect(item, key);
         if (!isCurrent()) return;
         const markdown = readFileSync(join(this.dir, key + ".md"), "utf8");
         await this.host.offerKnowledge?.(
@@ -240,6 +270,8 @@ export class DwsMinutes {
           item.title ?? markdown.split("\n")[0]!.slice(2),
           markdown,
           item.conversationId,
+          item.group ? [item.group] : undefined,
+          externalShare,
         );
         delete this.state.pending[key];
         stored++;

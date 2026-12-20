@@ -1,4 +1,6 @@
+import { identify, openIdentity } from "./identity.ts";
 import { z } from "zod";
+import { attachmentsOf, restrictedMessage, restricted } from "./attachments.ts";
 import type { PluginHostContext, StandardMessage } from "../contract.ts";
 import { sha256Text, toWholeSecondIso } from "../../shared/index.ts";
 import type { DwsCommandRunner } from "./runner.ts";
@@ -12,21 +14,23 @@ const pageSchema = z.object({
     hasMore: z.boolean(),
     nextCursor: z.string().nullish(),
     conversationMessagesList: z.array(
-      z.object({
-        openConversationId: z.string().min(1),
-        title: z.string().optional(),
-        singleChat: z.boolean().nullish(),
-        messages: z.array(
-          z
-            .object({
-              openMessageId: z.string().min(1),
-              createTime: z.string().min(1),
-              content: z.unknown(),
-              sender: z.string().nullish(),
-            })
-            .passthrough(),
-        ),
-      }),
+      z
+        .object({
+          openConversationId: z.string().min(1),
+          title: z.string().optional(),
+          singleChat: z.boolean().nullish(),
+          messages: z.array(
+            z
+              .object({
+                openMessageId: z.string().min(1),
+                createTime: z.string().min(1),
+                content: z.unknown(),
+                sender: z.string().nullish(),
+              })
+              .passthrough(),
+          ),
+        })
+        .passthrough(),
     ),
   }),
 });
@@ -89,37 +93,9 @@ export class DwsHistory {
     return { text: await this.minutes.readApproved(decodeURIComponent(id)) };
   }
 
-  private async page(start: string, end: string, cursor?: string) {
-    const args = [
-      "chat",
-      "message",
-      "list-all",
-      "--start",
-      start,
-      "--end",
-      end,
-      "--limit",
-      "100",
-      "--profile",
-      this.profile,
-      "-f",
-      "json",
-    ];
-    if (cursor) args.push("--cursor", cursor);
-    const res = await this.runner.exec(args);
-    if (res.exitCode !== 0)
-      throw new Error(`dws chat message list-all exited with code ${res.exitCode}`);
-    let payload: unknown;
-    try {
-      payload = JSON.parse(res.stdout);
-    } catch {
-      throw new Error("Malformed JSON from DWS history");
-    }
-    const parsed = pageSchema.safeParse(payload);
-    if (!parsed.success) throw new Error("Invalid DWS history page");
-    return parsed.data.result;
+  private page(start: string, end: string, cursor?: string) {
+    return readHistoryPage(this.runner, this.profile, start, end, cursor);
   }
-
   async probe() {
     const now = Date.now();
     await this.page(toWholeSecondIso(new Date(now - 1000)), toWholeSecondIso(new Date(now)));
@@ -127,14 +103,16 @@ export class DwsHistory {
 
   async sync(includeMinutes = false) {
     if (this.work) return this.work;
+    this.host.localDws?.check();
+    const localArtifacts = !this.host.acceptsChat || !!this.host.localDws;
     const generation = this.generation;
     this.work = this.readWindows(generation)
       .finally(async () => {
-        if (!this.host.acceptsChat && includeMinutes && generation === this.generation)
+        if (localArtifacts && includeMinutes && generation === this.generation)
           await this.minutes.sync(() => generation === this.generation, this.accountMinutes);
       })
       .finally(async () => {
-        if (!this.host.acceptsChat && generation === this.generation)
+        if (localArtifacts && generation === this.generation)
           await this.documents.sync(() => generation === this.generation);
       })
       .finally(() => {
@@ -156,11 +134,14 @@ export class DwsHistory {
       const cursors = new Set<string>();
       let cursor: string | undefined;
       do {
+        this.host.localDws?.check();
         const page = await this.page(toWholeSecondIso(new Date(start)), endIso, cursor);
         if (generation !== this.generation) return;
+        this.host.localDws?.check();
         for (const group of page.conversationMessagesList) {
           if (generation !== this.generation) return;
           if (!this.accepts(group.openConversationId)) continue;
+          this.host.localDws?.check();
           const chatKind =
             group.singleChat === false
               ? "group"
@@ -187,22 +168,56 @@ export class DwsHistory {
                   });
             }
           }
-          if (group.singleChat === false && !this.host.acceptsChat)
-            newDocumentRefs += this.documents.remember(group.openConversationId, group.messages);
-          if (!this.host.acceptsChat)
+          const ownOpen = await openIdentity(
+            this.runner,
+            this.host.localDws ? this.profile : undefined,
+            group.messages,
+          );
+          if (generation !== this.generation) return;
+          this.host.localDws?.check();
+          const notices = group.messages.filter(
+            (row) => !identify(row, this.profile, ownOpen).withdrawn,
+          );
+          if (
+            (chatKind === "group" ||
+              (this.host.localDws?.directArtifacts?.() && chatKind === "private")) &&
+            (!this.host.acceptsChat || this.host.localDws)
+          )
+            newDocumentRefs += this.documents.remember(group.openConversationId, notices, chatKind);
+          if (!this.host.acceptsChat || this.host.localDws)
             this.minutes.remember(
-              group.messages.flatMap((row) =>
+              notices.flatMap((row) =>
                 notificationMinutes(row).map((taskUuid) => ({
                   taskUuid,
                   conversationId: group.openConversationId,
+                  group:
+                    chatKind !== "unknown"
+                      ? {
+                          chatKind,
+                          conversationId: group.openConversationId,
+                          messageId: row.openMessageId,
+                          time: row.createTime,
+                        }
+                      : undefined,
                 })),
               ),
             );
           const messages: StandardMessage[] = group.messages.map((row) => ({
             chatKind,
             revision: typeof row.revision === "number" ? row.revision : undefined,
-            withdrawn: row.withdrawn === true,
-            quoted: !!row.replyTo,
+            subjectId: typeof row.subjectId === "string" ? row.subjectId : undefined,
+            localOnly:
+              restricted(group) ||
+              restrictedMessage(row) ||
+              (row.openConversationId != null &&
+                row.openConversationId !== group.openConversationId) ||
+              (row.singleChat != null && row.singleChat !== group.singleChat),
+            attachments:
+              (row.openConversationId == null ||
+                row.openConversationId === group.openConversationId) &&
+              (row.singleChat == null || row.singleChat === group.singleChat)
+                ? attachmentsOf(row)
+                : undefined,
             bucketId: group.openConversationId,
             bucketName: group.title,
             id: row.openMessageId,
@@ -215,11 +230,7 @@ export class DwsHistory {
                   : JSON.stringify(row.content),
             sender: row.sender ?? "unknown",
             profile: this.profile,
-            senderId: typeof row.senderId === "string" ? row.senderId : undefined,
-            isSelf:
-              typeof row.isSelf === "boolean"
-                ? row.isSelf
-                : typeof row.senderId === "string" && this.profile.split(":")[1] === row.senderId,
+            ...identify(row, this.profile, ownOpen),
           }));
           if (messages.length) await this.host.ingestMessages(messages);
           count += messages.length;
@@ -230,6 +241,8 @@ export class DwsHistory {
         if (cursor) cursors.add(cursor);
       } while (cursor);
       const progress = { ...this.progress, through: endIso, lastPollAt: new Date().toISOString() };
+      if (generation !== this.generation) return;
+      this.host.localDws?.check();
       this.host.setState({ history: progress });
       this.progress = progress;
       start = end;
@@ -269,4 +282,47 @@ export class DwsHistory {
     clearTimeout(this.timer);
     await this.work?.catch(() => undefined);
   }
+}
+
+export async function readHistoryPage(
+  runner: DwsCommandRunner,
+  profile: string,
+  start: string,
+  end: string,
+  cursor?: string,
+) {
+  const args = [
+    "chat",
+    "message",
+    "list-all",
+    "--start",
+    start,
+    "--end",
+    end,
+    "--limit",
+    "100",
+    "--profile",
+    profile,
+    "-f",
+    "json",
+  ];
+  if (cursor) args.push("--cursor", cursor);
+  const res = await runner.exec(args);
+  if (res.exitCode !== 0)
+    throw new Error(`dws chat message list-all exited with code ${res.exitCode}`);
+  let payload: unknown;
+  try {
+    payload = JSON.parse(res.stdout);
+  } catch {
+    throw new Error("Malformed JSON from DWS history");
+  }
+  const parsed = pageSchema.safeParse(payload);
+  if (!parsed.success) throw new Error("Invalid DWS history page");
+  const page = parsed.data.result;
+  if (
+    restricted(payload as Record<string, unknown>) ||
+    restricted((payload as { result: Record<string, unknown> }).result)
+  )
+    for (const chat of page.conversationMessagesList) chat.localOnly = true;
+  return page;
 }

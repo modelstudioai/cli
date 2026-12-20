@@ -1,0 +1,553 @@
+import { excludedFromArchive, unsafeText, matchesSensitive, personalSignal } from "./privacy.ts";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
+import { eligibleName } from "./document-check.ts";
+import { basename, extname, sep } from "node:path";
+import type { ContextEngine } from "../engine/index.ts";
+import { ContextError } from "../shared/index.ts";
+import { dwsGuard, dwsPolicyKey, type DwsInput } from "./dws-cloud.ts";
+import { dwsAuto, automation, resources } from "./permissions.ts";
+import type { Archive } from "./runtime.ts";
+import type { Evidence, Revision } from "./registry.ts";
+import type { Decision } from "./routing.ts";
+import type { Job } from "./jobs.ts";
+import { keyOf, digest, id as newToken } from "./store.ts";
+import { historicalMessages, type Range } from "./history.ts";
+import type { DwsCommandRunner } from "../plugins/dingtalk-dws/runner.ts";
+
+interface Plan {
+  id: string;
+  source: string;
+  version: number;
+  target: string;
+  hash: string;
+  file: string;
+  until: number;
+  decisions: Decision[];
+  policy?: string;
+}
+function invalid(message: string): never {
+  throw new ContextError("INVALID_INPUT", message, 400);
+}
+function input(file: string, home: string, limit: number) {
+  let path: string;
+  let text: string;
+  try {
+    path = realpathSync(file);
+    if (
+      lstatSync(file).isSymbolicLink() ||
+      path.startsWith(realpathSync(home) + sep) ||
+      ![".txt", ".md"].includes(extname(path).toLowerCase()) ||
+      path.split(sep).some((s) => s.startsWith("."))
+    )
+      throw Error();
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const before = fstatSync(fd);
+      if (!before.isFile() || before.size > limit || !before.size) throw Error();
+      const bytes = readFileSync(fd);
+      const after = fstatSync(fd);
+      if (
+        bytes.length !== before.size ||
+        after.mtimeMs !== before.mtimeMs ||
+        after.size !== before.size
+      )
+        throw Error();
+      text = new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return invalid(
+      "Use a stable UTF-8 .txt or .md outside pctx home / 请选择稳定、非隐藏、未链接的 UTF-8 文本，大小上限 " +
+        limit +
+        " B",
+    );
+  }
+  if (unsafeText(text))
+    return invalid("Sensitive or empty input / 空内容、私密数据或疑似凭据，已阻止发送");
+  return { file: keyOf(path), hash: digest(text), text };
+}
+type Options = { self?: boolean; model?: boolean; as?: "knowledge" | "memory" };
+type Bridge = { target: string; check(): void };
+
+/** File plans are read-only. Eligible new curate entries may use an explicit automatic policy. */
+export class ManualArchive {
+  constructor(
+    readonly archive: Archive,
+    private bridge: Bridge,
+    private engine: ContextEngine,
+  ) {}
+  private get store() {
+    return this.archive.store;
+  }
+  private evidence(key: string) {
+    return this.store.require<Evidence>("evidence", key);
+  }
+  private getPlan(id: string) {
+    const plan = this.store.get<Plan>("manualPlan", id);
+    if (!plan || plan.target !== this.bridge.target)
+      return invalid("Unknown plan or target changed / 计划无效或目标已变更");
+    return plan;
+  }
+  private select(plan: Plan, choice: string) {
+    return plan.decisions
+      .filter((d) => d.choice === choice && d.gate === "candidate")
+      .map((d) => this.evidence(d.evidence));
+  }
+  private marker(plan: Plan) {
+    const key = this.select(plan, "A")
+      .map((e) => e.key)
+      .sort()[0];
+    return key ? "pctx-ref-" + key.slice(0, 24) : undefined;
+  }
+  async plan(path: string, opts: Options) {
+    this.bridge.check();
+    if (
+      !!opts.model === !!opts.as ||
+      (opts.as && !["knowledge", "memory"].includes(opts.as)) ||
+      (opts.as === "memory" && !opts.self)
+    )
+      return invalid(
+        "Choose --allow-model or --as knowledge|memory. Memory requires --self / 请选择模型分流或指定目标，个人记忆需本人确认",
+      );
+    const { file, text, hash } = input(
+      path,
+      this.engine.stateStore.paths.home,
+      opts.as === "knowledge" ? 1048576 : 8192,
+    );
+    if (matchesSensitive(text, this.engine.getConfig())) return invalid("已命中本地敏感词");
+    return this.prepare(file, text, hash, opts);
+  }
+  async autoDaily(text: string, self: boolean, valid: () => boolean) {
+    const cfg = this.engine.getConfig();
+    if (automation(cfg) !== "auto" || excludedFromArchive(text, cfg) || !valid()) return;
+    const available = resources(cfg);
+    if (!available.knowledge && !(self && available.memory)) return;
+    const hash = digest(text);
+    if (this.store.get("generatedKnowledge", hash)) return;
+    const file = keyOf("daily", hash);
+    const proposal = await dwsGuard.run(valid, () =>
+      this.prepare(file, text, hash, { model: true, self }),
+    );
+    const p = this.getPlan(proposal.plan);
+    if (!valid() || automation(this.engine.getConfig()) !== "auto") return;
+    const targets = {
+      knowledge: available.knowledge && !!this.select(p, "A").length,
+      memory: self && available.memory && !!this.select(p, "B").length,
+    };
+    if (!targets.knowledge && !targets.memory) return;
+    return dwsGuard.run(valid, () => this.publish(p, text, targets, valid));
+  }
+  // Preview stores only a scoped digest and a short-lived one-use ticket.
+  async backfill(
+    paths: string[],
+    destination: "knowledge" | "memory" | Range,
+    token?: string,
+    runner?: DwsCommandRunner,
+  ) {
+    this.bridge.check();
+    const cfg = this.engine.getConfig();
+    const permission = () => {
+      const live = this.engine.getConfig();
+      return keyOf(
+        this.bridge.target,
+        live.controls,
+        live.bailian.memory.rules,
+        live.bailian.memory.profileEnabled,
+        live.scopes.default,
+        live.v3,
+        dwsPolicyKey(live),
+      );
+    };
+    if (
+      cfg.controls?.backfill !== "manual" ||
+      cfg.scopes.default !== "default" ||
+      !cfg.v3 ||
+      cfg.v3.mode !== "shadow"
+    )
+      throw new ContextError("SCOPE_DENIED", "请先开启 --backfill manual，并使用非私密范围", 403);
+    const policy = permission(),
+      home = this.engine.stateStore.paths.home;
+    const isDws = typeof destination !== "string";
+    if (isDws ? paths.length : !paths.length || paths.length > 50)
+      return invalid("请选择 1 至 50 个历史文件或一个钉钉时间窗");
+    const checkFile = (path: string) => {
+      if (!eligibleName(basename(path)) || matchesSensitive(basename(path), cfg))
+        return invalid("文件名称或类型不允许补归档");
+      const entry = input(path, home, destination === "memory" ? 8192 : 1048576);
+      if (
+        excludedFromArchive(entry.text, cfg) ||
+        this.store.get("generatedKnowledge", entry.hash) ||
+        (destination === "knowledge" && personalSignal.test(entry.text))
+      )
+        return invalid("存在受限、派生或混合内容，请单独复核");
+      return { file: entry.file, hash: entry.hash, bytes: Buffer.byteLength(entry.text) };
+    };
+    const files = paths.map(checkFile);
+    if (new Set(files.map((f) => f.hash)).size !== files.length)
+      return invalid("请先移除同批重复文件");
+    const rows = isDws
+      ? await historicalMessages(this.engine.stateStore, this.archive, cfg, destination, runner)
+      : [];
+    const size = files.length + rows.length;
+    const fingerprint = keyOf(
+      policy,
+      destination,
+      files,
+      rows.map((r) => [r.original.key, digest(r.text), r.self]),
+    );
+    const now = this.store.now(),
+      kind = "backfillGrant";
+    type Ticket = { fingerprint: string; until: number };
+    if (!token) {
+      const until = now + 15 * 60000;
+      const grant = size ? newToken() : undefined;
+      this.store.db
+        .prepare("DELETE FROM records WHERE kind=? AND json_extract(value,'$.until')<=?")
+        .run(kind, now);
+      if (grant) this.store.put<Ticket>(kind, keyOf(grant), { until, fingerprint });
+      return {
+        state: "preview",
+        destination,
+        count: size,
+        bytes:
+          files.reduce((n, f) => n + f.bytes, 0) +
+          rows.reduce((n, r) => n + Buffer.byteLength(r.text), 0),
+        fingerprint,
+        approval: grant,
+        expires: grant ? new Date(until).toISOString() : undefined,
+      };
+    }
+    const ticket = this.store.atomic(() => {
+      const key = keyOf(token),
+        prior = this.store.get<Ticket>(kind, key);
+      if (
+        !size ||
+        !prior ||
+        prior.until <= now ||
+        prior.fingerprint !== fingerprint ||
+        permission() !== policy
+      )
+        return invalid("补归档授权无效、内容已变更或预览已过期");
+      this.store.drop(kind, key);
+      return prior;
+    });
+    const current = () => this.store.now() < ticket.until && permission() === policy;
+    const items = [];
+    for (let i = 0; i < size; i++) {
+      if (!current()) return invalid("权限已变更或批准已过期，请核对已提交任务");
+      if (isDws) {
+        const row = rows[i]!;
+        const plan = await this.routeDws({ ...row, valid: () => current() && row.valid() }, true);
+        items.push({
+          index: i,
+          plan,
+          jobs: plan
+            ? this.store
+                .all<Job>("job", this.getPlan(plan).source)
+                .map((j) => ({ id: j.key, state: j.state }))
+            : undefined,
+        });
+      } else {
+        const path = paths[i]!;
+        if (keyOf(checkFile(path)) !== keyOf(files[i])) return invalid("原件已变更");
+        const plan = await this.plan(path, { as: destination, self: destination === "memory" });
+        if (!current() || keyOf(checkFile(path)) !== keyOf(files[i]))
+          return invalid("原件或权限已变更");
+        const status = await dwsGuard.run(current, () =>
+          this.approve(plan.plan, path, {
+            knowledge: destination === "knowledge",
+            memory: destination === "memory",
+          }),
+        );
+        items.push({ index: i, plan: plan.plan, jobs: "jobs" in status ? status.jobs : [] });
+      }
+    }
+    return { state: "processed", count: size, items };
+  }
+  async autoDws(input: DwsInput) {
+    return this.routeDws(input, false);
+  }
+  private async routeDws(input: DwsInput, backfill: boolean) {
+    const cfg = this.engine.getConfig();
+    const { text, original, kind } = input;
+    const since = cfg.dingtalkArchive?.since;
+    const policy = dwsPolicyKey(cfg);
+    const valid = () => {
+      const live = this.engine.getConfig();
+      if (
+        !dwsAuto(live) ||
+        policy !== dwsPolicyKey(live) ||
+        matchesSensitive(text, live) ||
+        !input.valid()
+      )
+        return false;
+      this.archive.registry.verify(original, ["read", "retain"]);
+      return true;
+    };
+    if (
+      since === undefined ||
+      !((backfill || input.sent >= since) && input.sent <= this.store.now()) ||
+      !valid() ||
+      excludedFromArchive(text, cfg) ||
+      this.store.get("generatedKnowledge", digest(text)) ||
+      Buffer.byteLength(text) > 8192 ||
+      /https?:\/\/\S+\?|pctx-ref-|pctx-v3:|内部机密|禁止转发|禁止外传|不外传|保密|机密/iu.test(text)
+    )
+      return;
+    const self =
+      kind === "message" &&
+      input.self &&
+      original.self === "self" &&
+      !!original.speaker &&
+      /(?:^|[，。；\s,;])(?:我|本人)/u.test(text) &&
+      !/(转述|代拟|他说|她说|同事说|[“”「」"])/u.test(text);
+    const r = resources(cfg);
+    if (!r.knowledge && !(r.memory && self)) return;
+    return dwsGuard.run(valid, async () => {
+      const file = keyOf("dws", kind, input.object, policy);
+      const proposal = await this.prepare(file, text, digest(text), { model: true, self }, input);
+      const p = this.getPlan(proposal.plan);
+      if (!valid()) return;
+      const targets = {
+        knowledge: r.knowledge && !!this.select(p, "A").length,
+        memory: self && r.memory && !!this.select(p, "B").length,
+      };
+      if (targets.knowledge || targets.memory) await this.publish(p, text, targets, valid);
+      return proposal.plan;
+    });
+  }
+  private async prepare(file: string, text: string, hash: string, opts: Options, dws?: DwsInput) {
+    this.bridge.check();
+    const { registry, options } = this.archive;
+    if (opts.model && (!options.enabled?.split || !options.enabled.route))
+      return invalid("Models disabled / 双模型未开启");
+    const target = this.bridge.target;
+    const { source } = registry.register(dws ? "dws" : "manual", keyOf(target, file), {
+      onlineOnly: !!dws,
+      rights: ["read", "retain", "split", "route", "search", "query", "publish", "messages"],
+      target,
+      readers: [this.store.principal],
+      until: Number.MAX_SAFE_INTEGER,
+    });
+    if (dws)
+      this.store.put("dwsLink", source, {
+        original: dws.original.key,
+        policy: dwsPolicyKey(this.engine.getConfig()),
+      });
+    const rev = registry.revise(
+      source,
+      hash,
+      undefined,
+      undefined,
+      dws?.kind === "message" ? dws.original.key : "1",
+    );
+    const rule = opts.model ? "infer" : opts.as === "memory" ? "remember" : "formal";
+    const actor = dws?.original.speaker ?? keyOf(target, this.store.principal);
+    const evidence = registry.evidence(
+      rev,
+      text,
+      keyOf("manual", rule, !!opts.self),
+      undefined,
+      opts.self ? { speaker: actor, subject: actor, self: "self" } : { self: "unknown" },
+    );
+    if (opts.self && rule !== "formal") this.archive.native?.noteInterest(evidence, text);
+    const decisions = await this.archive.evaluate(evidence, text, rule);
+    this.bridge.check();
+    registry.current(rev);
+    const policy = keyOf(this.engine.getConfig().bailian.memory.rules);
+    const id = keyOf(evidence.key, decisions, target, policy);
+    const plan = this.store.put<Plan>("manualPlan", id, {
+      id,
+      source,
+      version: rev.version,
+      target,
+      hash,
+      file,
+      policy,
+      until: this.store.now() + 15 * 60000,
+      decisions,
+    });
+    return {
+      ...this.status(id),
+      plan: id,
+      preview: plan.decisions.map((d) => {
+        const [start, end] = this.evidence(d.evidence).span;
+        return {
+          choice: d.choice,
+          gate: d.gate,
+          reason: d.reason,
+          span: [start, end],
+          text: Array.from(text).slice(start, end).join(""),
+        };
+      }),
+      knowledgeReference: this.marker(plan),
+    };
+  }
+  status(id?: string) {
+    this.bridge.check();
+    const cfg = this.engine.getConfig();
+    const details = (p: Plan) => ({
+      plan: p.id,
+      version: p.version,
+      expires: new Date(p.until).toISOString(),
+      decisions: p.decisions.map((d) => ({
+        choice: d.choice,
+        gate: d.gate,
+        reason: d.reason,
+        span: this.evidence(d.evidence).span,
+      })),
+      jobs: this.store
+        .all<Job>("job", p.source)
+        .filter(
+          (j) =>
+            j.version === p.version &&
+            j.target === p.target &&
+            j.evidence.some((k) => p.decisions.some((d) => d.evidence === k)),
+        )
+        .map((j) => ({
+          id: j.key,
+          destination: j.action === "knowledge" ? "knowledge" : "memory",
+          state: j.state,
+          attempts: j.attempts,
+        })),
+    });
+    if (id) return details(this.getPlan(id));
+    return {
+      mode: automation(cfg),
+      dream: this.archive.cloudDream?.status(),
+      route: !!this.archive.options.enabled?.route,
+      split: !!this.archive.options.enabled?.split,
+      memory: !!(
+        cfg.bailian.memory.libraryId &&
+        cfg.bailian.memory.userId &&
+        cfg.bailian.memory.obsProjectId
+      ),
+      knowledge: !!(
+        cfg.bailian.knowledge.agentId &&
+        cfg.bailian.knowledge.indexId &&
+        cfg.bailian.knowledge.categoryId
+      ),
+      plans: this.store
+        .all<Plan>("manualPlan")
+        .filter((p) => p.target === this.bridge.target)
+        .sort((a, b) => b.until - a.until)
+        .slice(0, 20)
+        .map(details),
+    };
+  }
+  async approve(
+    id: string,
+    path: string,
+    targets: { memory: boolean; knowledge: boolean; profile?: boolean },
+  ) {
+    this.bridge.check();
+    const p = this.getPlan(id);
+    const { file, hash, text } = input(path, this.engine.stateStore.paths.home, 1048576);
+    if (file !== p.file || hash !== p.hash || p.until <= this.store.now())
+      return invalid("File changed or approval expired / 原件已变更或批准窗口已过期");
+    return this.publish(p, text, targets);
+  }
+  private async publish(
+    p: Plan,
+    text: string,
+    targets: { memory: boolean; knowledge: boolean; profile?: boolean },
+    valid?: () => boolean,
+  ) {
+    const id = p.id;
+    this.bridge.check();
+    const current = this.engine.getConfig();
+    if (matchesSensitive(text, current)) return invalid("已命中本地敏感词");
+    const cfg = current.bailian;
+    if (p.policy !== keyOf(cfg.memory.rules))
+      return invalid("Rules changed. Re-plan / 记忆规则已变更，请重新生成计划");
+    const kb = this.select(p, "A"),
+      mem = this.select(p, "B");
+    // A paused fact destination must not suppress independently eligible knowledge or profiles.
+    if (valid && targets.memory && current.controls?.facts === "manual") {
+      const points = Array.from(text);
+      const profileOnly =
+        cfg.memory.profileEnabled &&
+        mem.every((e) => personalSignal.test(points.slice(...e.span).join("")));
+      if (!profileOnly) {
+        this.store.put("review", keyOf("fact", p.id), {
+          source: p.source,
+          plan: p.id,
+          reason: "fact_approval_required",
+        });
+        targets = { ...targets, memory: false };
+        if (!targets.knowledge) return this.status(p.id);
+      }
+    }
+    if (
+      (!targets.knowledge && !targets.memory && !targets.profile) ||
+      (targets.knowledge &&
+        (!kb.length ||
+          !cfg.knowledge.indexId ||
+          !cfg.knowledge.agentId ||
+          !cfg.knowledge.categoryId)) ||
+      ((targets.memory || targets.profile) &&
+        (!mem.length ||
+          !cfg.memory.userId ||
+          !cfg.memory.libraryId ||
+          (targets.memory && !cfg.memory.obsProjectId)))
+    )
+      return invalid("No eligible selection or target / 请选择已配置且有明确候选的目标库");
+    const { registry, jobs, gateway } = this.archive;
+    if (!gateway) throw Error("unbound");
+    const actor = valid ? "auto-policy" : this.store.principal;
+    const until = this.store.now() + 24 * 3600000;
+    const sends = this.store.atomic(() => {
+      const rev = this.store.require<Revision>("revision", keyOf(p.source, p.version));
+      registry.current(rev);
+      const approved: { job: Job; payload: Buffer }[] = [];
+      const points = Array.from(text);
+      if (targets.knowledge) {
+        const slices = kb.map((item) => {
+          const part = points.slice(...item.span).join("");
+          if (digest(part) !== item.hash) throw Error("changed");
+          return part;
+        });
+        const payload = Buffer.from(slices.join("\n\n") + "\n\n" + this.marker(p) + "\n");
+        const slot = keyOf(p.source, p.version, p.target);
+        const previous = this.store.get<string>("manualKnowledge", slot);
+        const job = jobs.approve("knowledge", kb, digest(payload), actor, until);
+        if (previous && previous !== job.key)
+          return invalid("该版本已有知识投递计划，请核对原任务");
+        this.store.put("manualKnowledge", slot, job.key);
+        approved.push({ job, payload });
+      }
+      if (targets.memory || targets.profile) {
+        const delivery = this.archive.approveMessages(mem, text, actor, until);
+        if (!this.archive.native) throw Error("unavailable");
+        this.archive.native.prepare(
+          delivery.job,
+          delivery.payload,
+          !!valid,
+          targets.profile,
+          targets.memory,
+        );
+        approved.push(delivery);
+      }
+      return approved;
+    });
+    for (const { job, payload } of sends) {
+      this.bridge.check();
+      await gateway.send(job.key, () => {
+        if (valid && !valid()) throw Error("invalidated");
+        return payload;
+      });
+      const pending = this.store.require<Job>("job", job.key);
+      if (pending.state === "pending") await gateway.poll(job.key).catch(() => undefined);
+    }
+    return this.status(id);
+  }
+}

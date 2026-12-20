@@ -1,4 +1,7 @@
 import { z } from "zod";
+const DwsChannel = z
+  .object({ mode: z.enum(["local", "auto"]), since: z.number().int().nonnegative() })
+  .strict();
 
 /**
  * Simplified two-level visibility scope:
@@ -38,6 +41,24 @@ export const BailianMemoryConfigSchema = z.object({
   libraryId: z.string().optional(),
   obsProjectId: z.string().optional(),
   skillProjectId: z.string().optional(),
+  profileEnabled: z.boolean().optional(),
+  rules: z
+    .object({
+      scope: z.string(),
+      version: z.literal(1),
+      bindings: z.record(
+        z.string(),
+        z.object({
+          id: z.string(),
+          hash: z.string(),
+          name: z.string(),
+          mapping: z.record(z.string(), z.string()).optional(),
+        }),
+      ),
+      previous: z.record(z.string(), z.array(z.string())),
+      monthlyLimitFen: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
   planVersion: z.enum(["pro", "lite"]).default("pro"),
 });
 export type BailianMemoryConfig = z.infer<typeof BailianMemoryConfigSchema>;
@@ -49,8 +70,60 @@ export const BailianKnowledgeConfigSchema = z.object({
 });
 export type BailianKnowledgeConfig = z.infer<typeof BailianKnowledgeConfigSchema>;
 
+export const AutomationSchema = z.enum(["local", "search", "manual", "auto"]);
+export type Automation = z.infer<typeof AutomationSchema>;
+export const ArchiveControlsSchema = z
+  .object({
+    generation: z.number().int().nonnegative().optional(),
+    wiki: z.enum(["auto", "local"]).optional(),
+    daily: z.enum(["auto", "local"]).optional(),
+    facts: z.enum(["auto", "manual"]).optional(),
+    skillReview: z.enum(["auto", "manual"]).optional(),
+    backfill: z.enum(["off", "manual"]).optional(),
+    sensitiveTerms: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(128)
+          .refine(
+            (s) =>
+              !!s
+                .normalize("NFKC")
+                .replace(/\p{Cf}/gu, "")
+                .trim(),
+          ),
+      )
+      .max(128)
+      .optional(),
+    cloudLimitFen: z.number().int().min(0).max(100000000).nullable().optional(),
+    reserveFen: z.number().int().min(1).max(100000000).optional(),
+  })
+  .strict();
+export type ArchiveControls = z.infer<typeof ArchiveControlsSchema>;
 export const ConfigSchema = z.object({
+  controls: ArchiveControlsSchema.optional(),
   version: z.literal(1).default(1),
+  documents: z
+    .object({
+      agent: z.enum(["auto", "local"]),
+      attachments: z.enum(["auto", "local"]),
+      agentSince: z.number().int().nonnegative().optional(),
+      since: z.number().int().nonnegative(),
+    })
+    .optional(),
+  dingtalkArchive: z
+    .object({
+      mode: z.enum(["local", "auto"]),
+      since: z.number().int().nonnegative(),
+      groups: DwsChannel.optional(),
+      direct: DwsChannel.optional(),
+      documents: DwsChannel.optional(),
+      minutes: DwsChannel.optional(),
+    })
+    .strict()
+    .optional(),
   v3: z
     .object({
       tenant: z.string().min(1),
@@ -58,6 +131,8 @@ export const ConfigSchema = z.object({
       epoch: z.number().int().positive().default(1),
       detail: z.boolean().default(false),
       mode: z.enum(["shadow", "readonly"]).default("shadow"),
+      cloud: z.literal("manual").optional(),
+      automation: AutomationSchema.optional(),
     })
     .strict()
     .optional(),
@@ -156,6 +231,10 @@ export const ConfigSchema = z.object({
       cron: z.string().default("0 23 * * *"),
       scanDays: z.number().int().min(1).max(30).default(2),
       synthesisEnabled: z.boolean().optional(),
+      autoKnowledge: z
+        .object({ since: z.number().int().positive(), target: z.string().regex(/^[0-9a-f]{64}$/) })
+        .strict()
+        .optional(),
       maxUnits: z.number().int().min(1).max(20).default(5),
       includePrivate: z.boolean().default(false),
     })
@@ -382,7 +461,30 @@ export const LogRecordSchema = z.object({
 export type LogRecord = z.infer<typeof LogRecordSchema>;
 
 export function createDefaultConfig(): PctxConfig {
-  return ConfigSchema.parse({});
+  // Only new homes receive these defaults. Parsing an existing profile must never grant new access.
+  return ConfigSchema.parse({
+    documents: { agent: "auto", attachments: "auto", since: Date.now() },
+    dingtalkArchive: {
+      mode: "auto",
+      since: Date.now(),
+      groups: { mode: "auto", since: Date.now() },
+      direct: { mode: "auto", since: Date.now() },
+      documents: { mode: "auto", since: Date.now() },
+      minutes: { mode: "auto", since: Date.now() },
+    },
+    v3: {
+      tenant: "local",
+      principal: "local",
+      mode: "shadow",
+      detail: true,
+      cloud: "manual",
+      automation: "auto",
+    },
+    models: { generation: "qwen-plus", classification: "decision-model" },
+    split: { enabled: true, temperature: 0, enableThinking: false, maxTokens: 512, maxFacts: 8 },
+    route: { enabled: true, mode: "systemone", questionType: "choice" },
+    bailian: { enabled: true },
+  });
 }
 
 export function createDefaultState(): PctxState {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import {
   knowledgeSearchEndpoint,
@@ -189,11 +189,26 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
     categoryType?: "UNSTRUCTURED" | "SESSION_FILE";
     tags?: string[];
   }): Promise<{ fileId: string; leaseId: string; signedUrl: string }> {
-    const buf = readFileSync(options.filePath);
-    const stat = statSync(options.filePath);
+    return this.uploadBytes(readFileSync(options.filePath), {
+      ...options,
+      fileName: options.fileName ?? basename(options.filePath),
+    });
+  }
+
+  async uploadBytes(
+    buf: Buffer,
+    options: {
+      workspaceId: string;
+      fileName: string;
+      recheck?: () => void;
+      categoryId: string;
+      categoryType?: "UNSTRUCTURED" | "SESSION_FILE";
+      tags?: string[];
+    },
+  ) {
     // Live Bailian `applyFileUploadLease` requires base64-encoded MD5 (not hex)
     const contentMd5 = createHash("md5").update(buf).digest("base64");
-    const fileName = options.fileName ?? basename(options.filePath);
+    const fileName = options.fileName;
 
     const lease = await this.transport.requestJson<RagUploadLeaseResponse>({
       url: ragEndpoint(options.workspaceId, RAG_PATHS.applyFileUploadLease),
@@ -203,7 +218,7 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
         category: options.categoryId,
         ...(options.categoryType ? { categoryType: options.categoryType } : {}),
         fileName,
-        sizeBytes: String(stat.size),
+        sizeBytes: String(buf.length),
         contentMd5,
       },
     });
@@ -219,7 +234,9 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
         if (typeof v === "string") ossHeaders[k] = v;
       }
     }
+    options.recheck?.();
     await this.transport.putRaw(leaseParam.url, buf, ossHeaders);
+    options.recheck?.();
 
     const added = await this.transport.requestJson<RagAddFileResponse>({
       url: ragEndpoint(options.workspaceId, RAG_PATHS.addFile),

@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { BudgetDenied } from "./budget.ts";
 import type { Evidence } from "./registry.ts";
+import { unsafeText, personalSignal } from "./privacy.ts";
 import { Jobs } from "./jobs.ts";
 import { digest, keyOf } from "./store.ts";
 
@@ -134,6 +136,7 @@ export class Router {
       return [decide(input, "review", "invalid_authorization")];
     }
     if (digest(text) !== input.hash) return [decide(input, "review", "changed")];
+    if (unsafeText(text)) return [decide(input, "review", "restricted")];
     if (prior) {
       try {
         for (const part of prior) registry.verify(store.require("evidence", part.evidence));
@@ -163,6 +166,7 @@ export class Router {
     if (!this.enabled.split || !this.enabled.route) return [decide(input, "review", "disabled")];
     if (store.get("run", run))
       return [{ evidence: input.key, gate: "review", reason: "in_progress" }];
+    let splitReturned = false;
     try {
       registry.verify(input, ["read", "split", "route"]);
       if (revision.hash !== input.hash) throw Error("missing_context");
@@ -182,6 +186,7 @@ export class Router {
         text,
         await this.models.invoke("split", generation(splitPrompt, text)),
       );
+      splitReturned = true;
       const decisions: Decision[] = [];
       for (const [ordinal, part] of parts.entries()) {
         registry.verify(input, ["read", "route"]);
@@ -196,6 +201,7 @@ export class Router {
           ordinal,
           evidence: item.key,
         });
+        if (unsafeText(part.state)) throw Error("restricted");
         if (!this.enabled.route) throw Error("disabled");
         if (/(?:同事|朋友|他人).*(?:喜欢|偏爱|要|偏好)|尚未决定|待议|临时/u.test(part.state)) {
           decisions.push(decide(item, "skip", "rule", "D"));
@@ -211,10 +217,24 @@ export class Router {
         }
         const { choice, confidence } = answer.data;
         if (
+          choice === "B" &&
+          store.get("dwsLink", item.source) &&
+          !/^(?:我(?!们)|本人)/u.test(
+            Array.from(text)
+              .slice(...item.span)
+              .join("")
+              .trim(),
+          )
+        ) {
+          decisions.push(decide(item, "review", "subject_unconfirmed", choice));
+          continue;
+        }
+        if (
           choice === "C" ||
           (confidence !== undefined && confidence < 0.8) ||
           (choice === "B" && !verified) ||
-          (choice === "A" && /我(?:希望|喜欢|偏好|习惯|一向)/u.test(part.state))
+          (choice === "A" &&
+            (personalSignal.test(part.state) || /我(?:希望|喜欢|偏好|习惯|一向)/u.test(part.state)))
         ) {
           decisions.push(decide(item, "review", "ambiguous", choice));
           continue;
@@ -226,7 +246,18 @@ export class Router {
       registry.verify(input);
       store.put("run", run, { source: input.source, state: "complete" });
       return store.put("result", run, decisions);
-    } catch {
+    } catch (error) {
+      if (error instanceof BudgetDenied) {
+        // Nothing left the process if the split reservation failed. A later explicit
+        // request may try again. Never replay partially processed facts.
+        if (!splitReturned) store.drop("run", run);
+        store.put("review", run, {
+          source: input.source,
+          state: "review",
+          reason: "budget_exceeded",
+        });
+        return [decide(input, "review", "budget_exceeded")];
+      }
       store.put("review", run, {
         source: input.source,
         state: "review",

@@ -1,0 +1,490 @@
+import { budgetTransport, BudgetDenied } from "./budget.ts";
+import { NativeMemory } from "./native-memory.ts";
+import {
+  memoryEndpoint,
+  memoryAddAsyncPath,
+  memorySearchPath,
+  memoryEventPath,
+  knowledgeSearchEndpoint,
+  ragEndpoint,
+  RAG_PATHS,
+  type MemoryAddAsyncResponse,
+  type MemoryEventResponse,
+  type RagIndexJobStatusResponse,
+  type RagDescribeFileResponse,
+} from "bailian-cli-core";
+import {
+  BailianMemoryAdapter,
+  BailianKnowledgeAdapter,
+  FetchBailianTransport,
+  type BailianTransport,
+  type BailianHttpRequest,
+} from "../adapters/bailian/index.ts";
+import type { ContextEngine, StashedFullItem } from "../engine/index.ts";
+import { ContextError, type PctxConfig } from "../shared/index.ts";
+import type { ManualArchive } from "./manual.ts";
+import { unsafeText, excludedFromArchive, matchesSensitive } from "./privacy.ts";
+import { dwsGuard, validDws } from "./dws-cloud.ts";
+import { Originals } from "./originals.ts";
+import { CloudDream } from "./cloud-dream.ts";
+import type { Source } from "./registry.ts";
+import type { Archive } from "./runtime.ts";
+import { RejectedSend, type Reference, type Remote } from "./gateway.ts";
+import type { Stages } from "./staged.ts";
+import { createModelSender, observeSend } from "./ports.ts";
+import { automation, targetOf } from "./permissions.ts";
+import type { PctxMeter } from "./meter.ts";
+
+const denied = () =>
+  new ContextError(
+    "SCOPE_DENIED",
+    "Cloud access is unavailable or has changed / 云端授权不可用或已变更",
+    403,
+  );
+/** Only the local CLI's explicit manual mode can construct this bridge. Never open the legacy transport. */
+export function manualBridge(
+  engine: ContextEngine,
+  initial: PctxConfig,
+  apiKey: () => string | undefined,
+  injected?: BailianTransport,
+) {
+  const { memory, knowledge, workspaceId } = initial.bailian;
+  if (!workspaceId || !/^[a-z0-9][a-z0-9-]{0,62}$/u.test(workspaceId)) return;
+  const target = targetOf(initial);
+  const mode = automation(initial);
+  let dream: CloudDream | undefined;
+  let bound: Archive | undefined;
+  const origin = new URL(memoryEndpoint(workspaceId, "/")).origin;
+  const current = () => {
+    const cfg = engine.getConfig();
+    return (
+      mode !== "local" &&
+      automation(cfg) === mode &&
+      targetOf(cfg) === target &&
+      cfg.bailian.memory.obsProjectId === memory.obsProjectId &&
+      cfg.bailian.memory.skillProjectId === memory.skillProjectId &&
+      JSON.stringify(cfg.bailian.memory.rules) === JSON.stringify(memory.rules) &&
+      cfg.bailian.memory.profileEnabled === memory.profileEnabled
+    );
+  };
+  const check = () => {
+    if (!current() || dwsGuard.getStore()?.() === false) throw denied();
+  };
+  // Keep errors, service bodies and signed upload URLs out of app logs.
+  const raw = budgetTransport(
+    injected ?? new FetchBailianTransport(apiKey, { observe: observeSend, redirect: "error" }),
+    () => engine.getConfig(),
+    () => bound?.store,
+  );
+  const transport: BailianTransport = {
+    async requestJson<T>(req: BailianHttpRequest) {
+      check();
+      if (new URL(req.url).origin !== origin) throw denied();
+      if (
+        mode === "search" &&
+        !(
+          req.url === knowledgeSearchEndpoint(workspaceId) ||
+          req.url === memoryEndpoint(workspaceId, memorySearchPath()) ||
+          (req.method === "GET" && new URL(req.url).pathname.endsWith("/user_profile"))
+        )
+      )
+        throw denied();
+      try {
+        const result = await raw.requestJson<T>({ ...req, observe: observeSend });
+        check();
+        if (
+          !result ||
+          typeof result !== "object" ||
+          ("success" in result && result.success === false)
+        )
+          throw Error("invalid_response");
+        return result;
+      } catch (error) {
+        if (error instanceof BudgetDenied) {
+          throw error;
+        }
+        const status = error instanceof ContextError ? error.statusCode : 502;
+        if (
+          error instanceof ContextError &&
+          error.code === "BAILIAN_ERROR" &&
+          (status === 401 || status === 403) &&
+          req.url === memoryEndpoint(workspaceId, memoryAddAsyncPath())
+        )
+          throw new RejectedSend("denied");
+        throw new ContextError(
+          "BAILIAN_ERROR",
+          "Bailian request failed / 百炼请求失败 (HTTP " + status + ")",
+          status,
+        );
+      }
+    },
+    async putRaw(url, data, headers) {
+      check();
+      if (mode === "search") throw denied();
+      const dst = new URL(url);
+      if (
+        dst.protocol !== "https:" ||
+        !dst.hostname.endsWith(".aliyuncs.com") ||
+        dst.username ||
+        dst.password
+      )
+        throw denied();
+      await raw.putRaw(url, data, headers);
+      check();
+    },
+  };
+  const getConfig = () => ({ ...initial, bailian: { ...initial.bailian, syncPrivate: false } });
+  const options = { getConfig, getWorkspaceId: () => workspaceId, stateStore: engine.stateStore };
+  const uploader = new BailianKnowledgeAdapter({ ...options, transport });
+  const sendModel = createModelSender(transport, workspaceId);
+  const remote: Remote = {
+    async submit(action, bytes, job) {
+      if (
+        action !== "messages" ||
+        job.target !== target ||
+        !memory.userId ||
+        !memory.libraryId ||
+        !bound?.native
+      )
+        throw denied();
+      const texts = JSON.parse(Buffer.from(bytes).toString("utf8")) as string[];
+      const result = await transport.requestJson<MemoryAddAsyncResponse>({
+        url: memoryEndpoint(workspaceId, memoryAddAsyncPath()),
+        method: "POST",
+        body: {
+          user_id: memory.userId,
+          memory_library_id: memory.libraryId,
+          ...bound.native.body(job, texts),
+          meta_data: { scope: "default", source: "pctx-v3:" + job.key },
+        },
+      });
+      const events = result.events ?? [];
+      if (events.some((e) => !e.event_id)) throw Error("incomplete_receipt");
+      return [
+        ...new Set(
+          [result.event_id, ...events.map((e) => e.event_id)].filter(
+            (x): x is string => typeof x === "string" && !!x,
+          ),
+        ),
+      ];
+    },
+    async event(id) {
+      const result = await transport.requestJson<MemoryEventResponse>({
+        method: "GET",
+        url: memoryEndpoint(workspaceId, memoryEventPath(id)),
+      });
+      const event = result.events?.find((item) => item.event_id === id);
+      if (
+        !event ||
+        (event.user_id && event.user_id !== memory.userId) ||
+        (event.memory_library_id && event.memory_library_id !== memory.libraryId)
+      )
+        throw Error("unmatched_event");
+      const state = event.status === "SUCCESS" ? "SUCCEEDED" : event.status;
+      if (
+        state !== "SUCCEEDED" &&
+        state !== "FAILED" &&
+        state !== "UNRECORDED" &&
+        state !== "PENDING" &&
+        state !== "RUNNING"
+      )
+        throw Error("unknown_event");
+      bound?.native?.recordEvent(id, state, event);
+      return {
+        state,
+        nodes: (event.result ?? []).flatMap((item) =>
+          item.event !== "DELETE" && item.memory_node_id ? [item.memory_node_id] : [],
+        ),
+      };
+    },
+    async file() {
+      throw denied();
+    },
+    async remove() {
+      throw denied();
+    },
+  };
+  const stages: Stages = {
+    async upload(bytes, job) {
+      if (
+        job.target !== target ||
+        !knowledge.indexId ||
+        !knowledge.agentId ||
+        !knowledge.categoryId
+      )
+        throw denied();
+      bound?.originals?.check(job);
+      const extension = bound?.originals?.extension(job) ?? ".md";
+      const result = await uploader.uploadBytes(Buffer.from(bytes), {
+        workspaceId,
+        fileName: "pctx-" + job.payload.slice(0, 24) + extension,
+        recheck: () => {
+          check();
+          bound?.originals?.check(job);
+          dream?.checkUpload(job.source);
+        },
+        categoryId: knowledge.categoryId,
+        tags: ["pctx", "default"],
+      });
+      return result.fileId;
+    },
+    async describe(file) {
+      const { data } = await transport.requestJson<RagDescribeFileResponse>({
+        url: ragEndpoint(workspaceId, RAG_PATHS.describeFile),
+        method: "POST",
+        body: { fileId: file },
+      });
+      if (data?.fileId !== file) throw Error("wrong_file");
+      const status = data.status;
+      return status === "SUCCESS" ? "PARSE_SUCCESS" : (status ?? "UNKNOWN");
+    },
+    async append(file, destination) {
+      if (destination !== target || !knowledge.indexId) throw denied();
+      const result = await transport.requestJson<{
+        data?: { id?: string; jobId?: string; ingestionId?: string; ingestion_id?: string };
+      }>({
+        url: ragEndpoint(workspaceId, RAG_PATHS.indexJobCreate),
+        method: "POST",
+        body: { indexId: knowledge.indexId, sourceType: "DATA_CENTER_FILE", docIds: [file] },
+      });
+      return (
+        result.data?.ingestionId ??
+        result.data?.ingestion_id ??
+        result.data?.jobId ??
+        result.data?.id ??
+        ""
+      );
+    },
+    async status(ticket, cursor) {
+      if (!knowledge.indexId) throw denied();
+      const url = new URL(ragEndpoint(workspaceId, RAG_PATHS.indexJobStatus));
+      const page = Number(cursor ?? 1);
+      url.search = new URLSearchParams({
+        index_id: knowledge.indexId,
+        job_id: ticket,
+        page_size: "100",
+        page_number: String(page),
+      }).toString();
+      const { data } = await transport.requestJson<RagIndexJobStatusResponse>({
+        url: url.href,
+        method: "GET",
+      });
+      const rows = data?.rows ?? [];
+      const count = data?.total_count;
+      if (
+        !data ||
+        !Number.isSafeInteger(count) ||
+        !count ||
+        rows.length !== Math.min(100, count - (page - 1) * 100)
+      )
+        return { state: "PENDING", documents: [] };
+      return {
+        state: data.ingestion_status ?? "UNKNOWN",
+        next: page * 100 < count ? String(page + 1) : undefined,
+        documents: rows.map((row) => ({
+          file: row.doc_id ?? "",
+          state: [row.code, row.status].some((s) => s?.includes("FAILED"))
+            ? "FAILED"
+            : (row.code ?? row.status ?? "UNKNOWN"),
+        })),
+      };
+    },
+    async probe(file, destination, job) {
+      if (!job || destination !== target || !knowledge.agentId) throw denied();
+      const ext = bound?.originals?.extension(job);
+      const marker = ext
+        ? (bound?.originals?.feature(job) ?? "pctx-" + job.payload.slice(0, 24) + ext)
+        : "pctx-ref-" + job.evidence[0].slice(0, 24);
+      const result = await transport.requestJson<{ data?: { nodes?: Hit[] }; nodes?: Hit[] }>({
+        url: knowledgeSearchEndpoint(workspaceId),
+        method: "POST",
+        body: { agent_id: knowledge.agentId, query: marker },
+      });
+      return (result.data?.nodes ?? result.nodes ?? []).some(
+        (n) => n.metadata?.doc_id === file && (ext ? !!n.text?.trim() : n.text?.includes(marker)),
+      )
+        ? file
+        : undefined;
+    },
+  };
+  type Hit = { text?: string; metadata?: { doc_id?: string } };
+  return {
+    target,
+    check,
+    options: {
+      manualTarget: target,
+      verifyOnline: (row: Source) =>
+        current() &&
+        (bound?.store.get("originalBinding", row.source)
+          ? !!bound.originals?.valid(row)
+          : row.origin === "dws"
+            ? !!bound && validDws(bound, engine.getConfig(), row)
+            : !!dream?.valid(row)),
+      remote,
+      stages,
+      modelSender: (async (purpose, body) => {
+        const cfg = engine.getConfig();
+        if (
+          purpose === "synthesis"
+            ? !dream?.enabled()
+            : !cfg.models || !cfg.split?.enabled || !cfg.route?.enabled
+        )
+          throw denied();
+        if (matchesSensitive(JSON.stringify(body), cfg)) throw denied();
+        return sendModel(purpose, body);
+      }) as typeof sendModel,
+    },
+    attach(archive: Archive, meter: PctxMeter, manual?: ManualArchive) {
+      bound = archive;
+      if (mode === "auto")
+        archive.originals = new Originals(
+          archive,
+          () => engine.getConfig(),
+          engine.mdStore.paths.home,
+          target,
+          () => current() && !!apiKey(),
+        );
+      const cloud = new CloudDream(archive, engine, target);
+      archive.cloudDream = dream = cloud;
+      if (mode === "auto" && manual) {
+        engine.recordWiki = async (text, unchanged) => {
+          const valid = () =>
+            current() &&
+            !!apiKey() &&
+            engine.getConfig().scopes.default === "default" &&
+            engine.getConfig().controls?.wiki !== "local" &&
+            !matchesSensitive(text, engine.getConfig()) &&
+            unchanged();
+          try {
+            if (!valid() || excludedFromArchive(text) || Buffer.byteLength(text) > 8192) return;
+            // Share note identity with daily ingestion but never enable Memory
+            // or synthesis for a wiki card.
+            await manual.autoDaily(text, false, valid);
+          } catch {
+            engine.logger.warn({
+              module: "engine",
+              event: "wiki.review",
+              message:
+                "Wiki saved locally, check archive status / 知识卡已保存在本地，请核对归档状态",
+            });
+          }
+        };
+      }
+      engine.recordDaily = async (journal, segment, text, self) => {
+        try {
+          if (!current() || mode === "search" || engine.getConfig().scopes.default === "private")
+            return;
+          cloud.register(journal, segment, text);
+          if (
+            mode === "auto" &&
+            manual &&
+            apiKey() &&
+            engine.getConfig().controls?.daily !== "local"
+          )
+            await manual.autoDaily(
+              text,
+              !!self,
+              () =>
+                current() &&
+                engine.getConfig().scopes.default === "default" &&
+                engine.getConfig().controls?.daily !== "local" &&
+                cloud.validateDaily(journal, segment, text),
+            );
+        } catch {
+          engine.logger.warn({
+            module: "dream",
+            event: "registration.failed",
+            message: "Automatic archive needs review. Check archive status.",
+          });
+        }
+      };
+      const readTransport = meter.bind(transport);
+      archive.native = new NativeMemory(
+        archive,
+        () => engine.getConfig(),
+        readTransport,
+        target,
+        () => current() && !!apiKey(),
+      );
+      const mem = new BailianMemoryAdapter({ ...options, transport: readTransport });
+      const kb = new BailianKnowledgeAdapter({ ...options, transport: readTransport });
+      function visible(hit: Pick<StashedFullItem, "id" | "origin" | "source" | "scope">) {
+        if (
+          ("kind" in hit && hit.kind === "skill" && hit.origin !== "bailian_rag") ||
+          hit.scope !== "default" ||
+          !current()
+        )
+          return false;
+        const kind = hit.origin === "bailian_rag" ? "knowledge" : "memory";
+        const remoteId = kind === "knowledge" ? hit.source?.replace(/^bailian:kb:/u, "") : hit.id;
+        if (!remoteId || /^kb_\d+_/u.test(remoteId)) return false;
+        const refs = archive.store
+          .all<Reference>("ref")
+          .filter((r) => r.remote === remoteId && r.kind === kind);
+        if (refs.some((r) => archive.store.get("taskOrigin", r.key))) return false;
+        if (refs.length)
+          return refs.some(
+            (ref) =>
+              ref.target === target &&
+              (kind !== "memory" || archive.native?.allows(ref.key)) &&
+              archive.gateway?.visible(ref),
+          );
+        // Existing, authorized pre-V3 data may be queried. Never expose pending V3 uploads.
+        if (
+          kind === "knowledge" &&
+          archive.store.all<{ file: string }>("ticket").some((t) => t.file === remoteId)
+        )
+          return false;
+        return !hit.source?.startsWith("pctx-v3:");
+      }
+      engine.allowCloudHit = visible;
+      engine.setCloudProviders({
+        cloudMemory: {
+          isConfigured: () => current() && mem.isConfigured() && !!memory.libraryId,
+          searchMemory: async (q, scopes, k) => {
+            if (!scopes.includes("default") || unsafeText(q, engine.getConfig())) return [];
+            const hits = await mem.searchMemory(q, ["default"], k);
+            const selected = [];
+            for (const hit of hits) {
+              if (hit.kind !== "skill") {
+                if (visible(hit)) selected.push(hit);
+                continue;
+              }
+              if (hit.scope !== "default") continue;
+              const approved = await archive.native?.approvedSkill(hit.id);
+              if (approved && approved.content === hit.fullContent)
+                selected.push({
+                  ...hit,
+                  title: approved.title,
+                  summary: approved.content.slice(0, 128),
+                  source: "pctx-v3:approved",
+                  fullContent: approved.content,
+                });
+            }
+            return selected;
+          },
+          exportSkill: async (id) => {
+            const item = await archive.native?.approvedSkill(id);
+            return item
+              ? {
+                  id,
+                  scope: "default",
+                  kind: "skill",
+                  origin: "bailian_memory",
+                  source: "pctx-v3:approved",
+                  ...item,
+                }
+              : undefined;
+          },
+        },
+        cloudKnowledge: {
+          isConfigured: () => current() && kb.isConfigured() && !!knowledge.indexId,
+          searchKnowledge: async (q, scopes, k) =>
+            scopes.includes("default") && !unsafeText(q, engine.getConfig())
+              ? (await kb.searchKnowledge(q, ["default"], k)).filter(visible)
+              : [],
+        },
+      });
+    },
+  };
+}

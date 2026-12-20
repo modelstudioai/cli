@@ -39,7 +39,7 @@ export class StateStore {
   saveConfig(config: PctxConfig): void {
     const valid = ConfigSchema.parse(config);
     // Enforce 0o600 permissions whenever config.json stores an API key
-    const mode = valid.bailian.apiKey ? 0o600 : undefined;
+    const mode = valid.bailian.apiKey || valid.controls?.sensitiveTerms?.length ? 0o600 : undefined;
     writeJsonAtomic(this.paths.config, valid, { mode });
   }
 

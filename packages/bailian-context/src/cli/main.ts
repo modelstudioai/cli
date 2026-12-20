@@ -1,4 +1,8 @@
 import { randomBytes } from "node:crypto";
+import { controlFlags, parseControls } from "./controls.ts";
+import { budgetStatus } from "../v3/budget.ts";
+import { permissionText, parseMode } from "../v3/permissions.ts";
+import { StateStore } from "../store/state-store.ts";
 import { usageForHome } from "../v3/runtime.ts";
 import { pctxEntry } from "../v3/meter.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -7,7 +11,6 @@ import { fileURLToPath } from "node:url";
 import {
   applySetupPatch,
   inspectSetupStatus,
-  runCloudInit,
   type CloudInitType,
   type SetupPatch,
 } from "../adapters/bailian/index.ts";
@@ -276,13 +279,37 @@ export interface CliRuntimeHooks {
 const HELP_TEXT = `pctx v${pkg.version} — Bailian Personal Agent Context CLI (packages/bailian-context)
 
 Usage:
-  pctx init [--home <dir>] [--force] [--json]
-  pctx setup [--show] [--import-bl] [--api-key <k>] [--workspace-id <ws>] [--base-url <url>]
+  pctx init [--cloud] [--mode local|search|manual|auto] [--home <dir>] [--force] [--json]
+  pctx deliver [--final] -- <document...>  Register project documents. Final queues now, otherwise wait 5 minutes.
+    登记当前项目文档，定稿立即排队，其他等待 5 分钟稳定。
+  pctx permissions [--mode local|search|manual|auto] [--dingtalk auto|local] [--groups auto|local] [--direct auto|local] [--dws-documents auto|local] [--minutes auto|local] [--agent auto|local] [--attachments auto|local] [--default-scope default|private] [--json]
+    [--wiki auto|local] [--daily auto|local] [--facts auto|manual] [--skill-review auto|manual]
+    [--backfill off|manual] [--sensitive-file <terms.json>|off] [--cloud-limit-fen <N>|off] [--reserve-fen <N>]
+    Daily = immediate routing only. 日记即时分流与 Dream 独立，技能自动送抽后仍待审批。内置敏感检测始终生效。
+  pctx budget [--json]  UTC 月度云请求预留，非平台账单。0 分阻止百炼请求，off 不限。
+  pctx archive backfill [--as knowledge|memory] [--self] [--approve <token>] -- <file.md|file.txt>...
+  pctx archive backfill --dws groups|direct --from <ISO> --to <ISO> [--approve <token>]
+    钉钉按绑定账号只读复核已登记消息，最多一小时，批准后按原策略分流。
+    历史文件先本地预览，15 分钟内用同一批文件和批准码复验后投递。默认关闭。
+    默认 V3、百炼开启、自动归档。--cloud 创建或复用云端资源，可能产生费用。
+    local 仅本地，search 仅云检索，manual 手动分流与批准，auto 对新日记和独立 Wiki 分流。
+    Auto checks source and sensitivity before routing. External materials require sharing permission.
+    自动归档先核验来源及敏感标记，第三方资料需具备外发权限。技能仍需审批。
+    私密记录请加 --scope private。钉钉插件独立启用，新配置默认自动归档群聊和私聊的新消息及关联文档和纪要。--direct local 关闭私聊外发。
+    Auto uploads eligible Agent documents and DingTalk attachments as originals. Opt out with --agent local or --attachments local.
+    自动模式可向知识库上传交付文档和钉钉附件原件。分别用 --agent local、--attachments local 退出。
+  pctx setup [--mode local|search|manual|auto] [--default-scope default|private] [--show] [--import-bl] [--api-key <k>] [--workspace-id <ws>] [--base-url <url>]
              [--user-id <id>] [--library-id <id>] [--obs-project-id <id>] [--skill-project-id <id>]
              [--category-id <id>] [--index-id <id>] [--agent-id <id>]
              [--summary-model <m>] [--dream-model <m>] [--enable-cloud|--disable-cloud]
              [--sync-private <true|false>] [--include-private <true|false>] [--json]
   pctx cloud init [--type <all|memory|knowledge>] [--prefix <name>] [--dry-run] [--json]
+    [--profiles on|off] [--schema-id <id> --field-map <JSON>] [--confirm-rule-upgrade] [--monthly-limit-fen <n>]
+  pctx memory profile|status
+  pctx memory task [--approve-send|--review-only] [--require-global-isolation]  < completed-task.json
+  pctx memory review|use|export <job> <node>
+  pctx memory approve <job> <node> <version>
+  pctx memory revoke <job>
   pctx serve [--foreground|-F] [--home <dir>] [--port <n>] [--host <ip>] [--json]
   pctx stop [--force] [--home <dir>] [--json]
   pctx restart [--home <dir>] [--port <n>] [--host <ip>] [--json]
@@ -295,8 +322,15 @@ Usage:
   pctx expand <id...> [--scope <default|private>] [--local] [--json]
   pctx traverse <path_or_id> [--depth <n>] [--local] [--json]
   pctx skill use <id> [--local] [--json]
-  pctx curate <text> [--title <t>] [--kind <daily|personal|procedure|wiki|skill>] [--scope <default|private>] [-f <file>] [--detach] [--local] [--json]
+  pctx curate <text> [--self] [--title <t>] [--kind <daily|personal|procedure|wiki|skill>] [--scope <default|private>] [-f <file>] [--detach] [--local] [--json]
   pctx dream [--dry-run] [--if-due] [--local] [--json]
+  pctx dream status [--json]
+  pctx dream enable-cloud --knowledge | disable-cloud
+  Dream 云归纳只处理新登记的非私密本地日记，允许 Plus 推理和知识库写入，可能产生费用。
+  pctx archive plan <file.md|file.txt> (--allow-model | --as knowledge|memory) [--self] [--json]
+  pctx archive approve <plan> <file> [--knowledge] [--memory] [--profile] [--json]
+  pctx archive status [plan] [--json]
+  Archive commands require manual approval / 文件分流需手动授权。--allow-model 将文件发送给 Plus 和 Decision，--self 确认本人陈述。审批另行提交。
   pctx usage summary|list|show [id] [--kind all|model|knowledge|memory] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--tz Asia/Shanghai] [--model name] [--purpose split|route|synthesis] [--limit n] [--snapshot id] [--cursor id] [--json]
     [--view operation|command|attempt|decision] [--operation name] [--source name] [--command pctx.kb.sync]
     Only calls initiated by pctx / 仅统计 pctx 发起的调用。独立 bl、kscli、外部 SDK 和宿主推理不计入。
@@ -478,12 +512,106 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     return 0;
   }
 
-  if (command === "init") {
-    const result = initPctxHome({ home, force: boolFlag(parsed.flags, "force") });
+  if (command === "init" || command === "permissions") {
+    const init = command === "init";
+    const controls = parseControls(parsed.flags, argv);
+    const allowed = [
+      ...controlFlags,
+      "home",
+      "json",
+      "mode",
+      "bl-config",
+      "dingtalk",
+      "groups",
+      "direct",
+      "dws-documents",
+      "minutes",
+      "agent",
+      "attachments",
+      "default-scope",
+      ...(init ? ["force", "cloud", "import-bl"] : ["show"]),
+    ];
+    const mode = "mode" in parsed.flags ? parseMode(parsed.flags.mode) : undefined;
+    const { agent, attachments, dingtalk } = parsed.flags;
+    const selections: NonNullable<
+      import("../adapters/bailian/cloud-init.ts").SetupPatch["channels"]
+    > = {};
+    for (const key of ["groups", "direct", "documents", "minutes"] as const) {
+      const value = parsed.flags[key === "documents" ? "dws-documents" : key];
+      if (value === undefined) continue;
+      if (value !== "local" && value !== "auto")
+        throw new ContextError("INVALID_INPUT", "钉钉模式须为 auto 或 local", 400);
+      selections[key] = value;
+    }
+    const channels = Object.keys(selections).length ? selections : undefined;
+    if (
+      (agent !== undefined && agent !== "auto" && agent !== "local") ||
+      (attachments !== undefined && attachments !== "auto" && attachments !== "local")
+    )
+      throw new ContextError("INVALID_INPUT", "原件归档须为 auto 或 local", 400);
+    if (dingtalk !== undefined && dingtalk !== "auto" && dingtalk !== "local")
+      throw new ContextError("INVALID_INPUT", "钉钉模式须为 auto 或 local", 400);
+    const defaultScope = parsed.flags["default-scope"];
+    if (defaultScope !== undefined && defaultScope !== "default" && defaultScope !== "private")
+      throw new ContextError("INVALID_INPUT", "默认范围须为 default 或 private", 400);
+    const cloud = boolFlag(parsed.flags, "cloud");
+    if (
+      restPos.length ||
+      Object.keys(parsed.flags).some((k) => !allowed.includes(k)) ||
+      ((mode || defaultScope || dingtalk || controls || channels || agent || attachments) &&
+        parsed.flags.show) ||
+      (mode === "local" && cloud)
+    )
+      throw new ContextError("INVALID_INPUT", "参数不兼容，请查看 pctx --help", 400);
+    const result = init
+      ? initPctxHome({ home, force: boolFlag(parsed.flags, "force") })
+      : undefined;
+    const store = new StateStore(home);
+    if (!existsSync(store.paths.config))
+      throw new ContextError("INVALID_INPUT", "请先运行 pctx init", 400);
+    const importBl = boolFlag(parsed.flags, "import-bl");
+    if (
+      mode ||
+      importBl ||
+      defaultScope ||
+      dingtalk ||
+      controls ||
+      channels ||
+      agent ||
+      attachments
+    )
+      applySetupPatch(
+        store,
+        { mode, importBl, defaultScope, dingtalk, controls, channels, agent, attachments },
+        blConfigPath,
+      );
+    if (cloud) {
+      const runtime = hooks.createBundle?.(home) ?? createRuntimeBundle({ home, blConfigPath });
+      try {
+        await runtime.initializeCloud({ type: "all" });
+      } finally {
+        if (!hooks.createBundle) runtime.archive?.close();
+      }
+    }
+    const view = inspectSetupStatus(store, blConfigPath).permissions;
+    const restart =
+      !!(
+        mode ||
+        importBl ||
+        cloud ||
+        defaultScope ||
+        dingtalk ||
+        controls ||
+        channels ||
+        agent ||
+        attachments
+      ) && !!readPidFile(store.paths.home);
     writeOut(
-      result,
+      { ...result, permissions: view, restart },
       asJson,
-      `Initialized bailian-context at ${result.home}\n  created: ${result.created.length}, skipped: ${result.skipped.length}`,
+      (result ? "Initialized bailian-context at " + result.home + "\n" : "") +
+        permissionText(view) +
+        (restart ? "\n后台运行中，请重启后台以加载新权限。" : ""),
     );
     return 0;
   }
@@ -517,6 +645,51 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     return 0;
   }
 
+  if (command === "deliver" || (command === "hook" && restPos[0] === "document")) {
+    const hook = command === "hook";
+    let queued = 0;
+    try {
+      const { fromStdin, enqueueDocuments } = await import("./document-hook.ts");
+      const event = hook
+        ? await fromStdin(strFlag(parsed.flags, "host") ?? "")
+        : { cwd: process.cwd(), files: restPos };
+      if (
+        !hook &&
+        (!restPos.length ||
+          Object.keys(parsed.flags).some((k) => !["home", "json", "final"].includes(k)))
+      )
+        throw new ContextError("INVALID_INPUT", "pctx deliver [--final] -- <document...>", 400);
+      const store = new StateStore(home);
+      if (
+        event?.files.length &&
+        existsSync(store.paths.config) &&
+        !forceLocal &&
+        !parsed.flags.private &&
+        !parsed.flags.scope
+      )
+        queued = enqueueDocuments(
+          store.paths.home,
+          store.loadConfig(),
+          event.cwd,
+          event.files,
+          !hook && boolFlag(parsed.flags, "final"),
+        );
+    } catch (error) {
+      if (!hook) throw error;
+    }
+    if (hook) process.stdout.write("{}\n");
+    else
+      writeOut(
+        { queued, requested: restPos.length },
+        asJson,
+        "Queued for review / 已登记 " +
+          queued +
+          " / " +
+          restPos.length +
+          "，未登记项留在本地。登记不代表入库成功。Upload not confirmed.",
+      );
+    return hook || queued === restPos.length ? 0 : 1;
+  }
   if (command === "hook") {
     const [hookEvent] = restPos;
     // Drain piped stdin non-blockingly so host runners (e.g. Antigravity hooks.json) never see EPIPE
@@ -664,6 +837,209 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
   const cfg = engine.getConfig();
   const homeDir = engine.stateStore.paths.home;
 
+  if (
+    ["curate", "query"].includes(command) &&
+    "scope" in parsed.flags &&
+    !["default", "private"].includes(String(parsed.flags.scope))
+  )
+    throw new ContextError("INVALID_INPUT", "请明确指定 --scope private 或 default", 400);
+  if (command === "dream" && restPos.length) {
+    const action = restPos[0];
+    const target = bundle.archive?.options.manualTarget;
+    const cloud = bundle.archive?.cloudDream;
+    if (action === "status" && restPos.length === 1) {
+      const view = cloud?.status() ?? {
+        local: cfg.dream.enabled,
+        cron: cfg.dream.cron,
+        autoKnowledge: false,
+      };
+      writeOut(view, asJson, JSON.stringify(view, null, 2));
+      return 0;
+    }
+    if (
+      restPos.length !== 1 ||
+      !["enable-cloud", "disable-cloud"].includes(action) ||
+      Object.keys(parsed.flags).some((k) => !["knowledge", "json", "home"].includes(k))
+    )
+      throw new ContextError("INVALID_INPUT", "Invalid Dream options", 400);
+    if (action === "enable-cloud") {
+      if (
+        !target ||
+        !bundle.manual ||
+        !cloud ||
+        !boolFlag(parsed.flags, "knowledge") ||
+        !cfg.models ||
+        !cfg.bailian.knowledge.agentId ||
+        !cfg.bailian.knowledge.indexId ||
+        !cfg.bailian.knowledge.categoryId
+      )
+        throw new ContextError(
+          "SCOPE_DENIED",
+          "请先配置 V3、百炼、知识库与模型，并显式指定 --knowledge",
+          403,
+        );
+      if (!cloud.enabled()) {
+        cfg.dream.enabled = true;
+        cfg.dream.synthesisEnabled = true;
+        cfg.dream.autoKnowledge = { since: Date.now(), target };
+      }
+    } else {
+      cfg.dream.synthesisEnabled = false;
+      delete cfg.dream.autoKnowledge;
+    }
+    engine.stateStore.saveConfig(cfg);
+    writeOut(
+      { autoKnowledge: !!cfg.dream.autoKnowledge, restart: true },
+      asJson,
+      "Dream 配置已更新，请重启 pctx 后台使配置生效",
+    );
+    return 0;
+  }
+
+  if (command === "memory") {
+    const service = bundle.archive?.native;
+    if (
+      !service ||
+      forceLocal ||
+      Object.keys(parsed.flags).some(
+        (k) =>
+          !["home", "json", "approve-send", "review-only", "require-global-isolation"].includes(k),
+      )
+    )
+      throw new ContextError("SCOPE_DENIED", "请核对云端权限与参数", 403);
+    const [op, job, node, version] = restPos;
+    if (
+      ("review-only" in parsed.flags &&
+        (op !== "task" ||
+          "approve-send" in parsed.flags ||
+          parsed.flags["review-only"] !== true)) ||
+      ("approve-send" in parsed.flags && (op !== "task" || parsed.flags["approve-send"] !== true))
+    )
+      throw new ContextError("INVALID_INPUT", "请明确选择任务送抽或仅待审", 400);
+    let data: unknown;
+    if (op === "profile" && !job) data = await service.profile();
+    else if (op === "status" && !job) data = service.status();
+    else if (op === "revoke" && job && restPos.length === 2) data = service.revoke(job);
+    else if (op === "task" && !job && !process.stdin.isTTY) {
+      let input = "";
+      process.stdin.setEncoding("utf8");
+      for await (const chunk of process.stdin) {
+        input += chunk;
+        if (input.length > 65536) throw new ContextError("INVALID_INPUT", "轨迹过长", 400);
+      }
+      let task: unknown;
+      try {
+        task = JSON.parse(input);
+      } catch {
+        throw new ContextError("INVALID_INPUT", "需要有效任务 JSON", 400);
+      }
+      data = await service.task(
+        task,
+        parsed.flags["approve-send"] === true,
+        !("require-global-isolation" in parsed.flags) && !("review-only" in parsed.flags),
+      );
+    } else if (
+      (op === "review" || op === "use" || op === "export" || op === "approve") &&
+      job &&
+      node &&
+      restPos.length === (op === "approve" ? 4 : 3)
+    )
+      data = await service.skill(job, node, op, version);
+    else throw new ContextError("INVALID_INPUT", "请检查 memory 命令参数", 400);
+    writeOut(data, asJson, JSON.stringify(data, null, 2));
+    return 0;
+  }
+  if (command === "budget") {
+    if (
+      !bundle.archive ||
+      restPos.length ||
+      Object.keys(parsed.flags).some((k) => !["home", "json"].includes(k))
+    )
+      throw new ContextError("INVALID_INPUT", "请使用 pctx budget [--json]", 400);
+    const info = budgetStatus(bundle.archive.store, bundle.engine.getConfig());
+    writeOut(info, asJson, JSON.stringify(info, null, 2));
+    return 0;
+  }
+  if (command === "archive") {
+    const manual = bundle.manual;
+    if (!manual)
+      throw new ContextError("SCOPE_DENIED", "Manual cloud mode disabled / 未开启手动云归档", 403);
+    const [sub, first, second] = restPos;
+    const flagKeys = Object.keys(parsed.flags);
+    const valid = (allowed: string[]) =>
+      flagKeys.every((k) => ["home", "json", ...allowed].includes(k));
+    const destination = strFlag(parsed.flags, "as");
+    let result: unknown;
+    if (sub === "backfill") {
+      const approval = parsed.flags.approve;
+      if (
+        forceLocal ||
+        ("approve" in parsed.flags && (typeof approval !== "string" || !approval)) ||
+        argv.filter((t) => t === "--approve" || t.startsWith("--approve=")).length > 1
+      )
+        throw new ContextError("INVALID_INPUT", "请先预览，再明确指定批准码", 400);
+      const token = typeof approval === "string" ? approval : undefined;
+      const { dws, from, to } = parsed.flags;
+      if (
+        (dws === "groups" || dws === "direct") &&
+        valid(["dws", "from", "to", "approve"]) &&
+        restPos.length === 1 &&
+        typeof from === "string" &&
+        typeof to === "string"
+      )
+        result = await manual.backfill([], { channel: dws, from, to }, token);
+      else if (
+        valid(["approve", "as", "self"]) &&
+        (!("as" in parsed.flags) || destination === "knowledge" || destination === "memory") &&
+        (destination === "memory" ? parsed.flags.self === true : !("self" in parsed.flags))
+      )
+        result = await manual.backfill(
+          restPos.slice(1),
+          destination === "memory" ? "memory" : "knowledge",
+          token,
+        );
+      else
+        throw new ContextError(
+          "INVALID_INPUT",
+          "请指定历史文件或钉钉时间窗，个人记忆需 --self",
+          400,
+        );
+    } else if (
+      sub === "plan" &&
+      first &&
+      restPos.length === 2 &&
+      valid(["as", "self", "allow-model"]) &&
+      (!("as" in parsed.flags) || destination === "knowledge" || destination === "memory")
+    ) {
+      result = await manual.plan(first, {
+        model: boolFlag(parsed.flags, "allow-model"),
+        self: boolFlag(parsed.flags, "self"),
+        as: destination as "knowledge" | "memory" | undefined,
+      });
+    } else if (
+      sub === "approve" &&
+      first &&
+      second &&
+      restPos.length === 3 &&
+      valid(["knowledge", "memory", "profile"])
+    ) {
+      result = await manual.approve(first, second, {
+        knowledge: boolFlag(parsed.flags, "knowledge"),
+        memory: boolFlag(parsed.flags, "memory"),
+        profile: boolFlag(parsed.flags, "profile"),
+      });
+    } else if (sub === "status" && restPos.length <= 2 && valid([])) {
+      result = manual.status(first);
+    } else
+      throw new ContextError(
+        "INVALID_INPUT",
+        "Invalid archive arguments / 请检查归档参数，参见 pctx --help",
+        400,
+      );
+    writeOut(result, asJson, JSON.stringify(result, null, 2));
+    return 0;
+  }
+
   if (command === "usage") {
     const keys = argv.filter((token) => token.startsWith("--")).map((token) => token.split("=")[0]);
     if (new Set(keys).size !== keys.length || restPos.length > (restPos[0] === "show" ? 2 : 1))
@@ -806,6 +1182,8 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
 
   if (command === "setup") {
     const patch: SetupPatch = {
+      mode: "mode" in parsed.flags ? parseMode(parsed.flags.mode) : undefined,
+      defaultScope: parsed.flags["default-scope"] as Scope | undefined,
       importBl: boolFlag(parsed.flags, "import-bl") || undefined,
       apiKey: strFlag(parsed.flags, "api-key"),
       workspaceId: strFlag(parsed.flags, "workspace-id"),
@@ -837,12 +1215,8 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     writeOut(
       view,
       asJson,
-      `pctx Bailian Setup (${view.enabled ? "cloud enabled" : "local-only"}):\n` +
-        `  auth: apiKey=${view.auth.apiKey ?? "(unset)"} (${view.auth.apiKeySource}), workspaceId=${view.auth.workspaceId ?? "(unset)"} (${view.auth.workspaceIdSource})\n` +
-        `  privacy: syncPrivate=${view.syncPrivate}, dreamIncludePrivate=${view.dreamIncludePrivate}\n` +
-        `  memory: userId=${view.memory.userId ?? "(unset)"}, libraryId=${view.memory.libraryId ?? "(unset)"}, obsProjectId=${view.memory.obsProjectId ?? "(unset)"}, skillProjectId=${view.memory.skillProjectId ?? "(unset)"}\n` +
-        `  knowledge: categoryId=${view.knowledge.categoryId ?? "(unset)"}, indexId=${view.knowledge.indexId ?? "(unset)"}, agentId=${view.knowledge.agentId ?? "(unset)"}\n` +
-        `  Summary & Dream: local / 摘要与 Dream 本地运行 (SDK models: ${view.llm.summaryModel}, ${view.llm.dreamModel})`,
+      permissionText(view.permissions) +
+        (hasMutation && readPidFile(homeDir) ? "\n请重启后台加载新配置。" : ""),
     );
     return 0;
   }
@@ -864,22 +1238,58 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
         400,
       );
     }
-    const res = await runCloudInit({
-      stateStore: engine.stateStore,
-      transport: bundle.transport,
-      knowledgeAdapter: bundle.bailianKnowledge,
+    const profiles = strFlag(parsed.flags, "profiles");
+    const schemaId = strFlag(parsed.flags, "schema-id");
+    const monthlyLimitFen =
+      parsed.flags["monthly-limit-fen"] === undefined
+        ? undefined
+        : Number(strFlag(parsed.flags, "monthly-limit-fen"));
+    let fieldMap: Record<string, string> | undefined;
+    if (parsed.flags["field-map"] !== undefined) {
+      try {
+        fieldMap = JSON.parse(strFlag(parsed.flags, "field-map") ?? "");
+        if (
+          !schemaId ||
+          !fieldMap ||
+          Array.isArray(fieldMap) ||
+          typeof fieldMap !== "object" ||
+          Object.values(fieldMap).some((v) => typeof v !== "string" || !v.trim())
+        )
+          throw Error();
+      } catch {
+        throw new ContextError("INVALID_INPUT", "请输入模板 ID 和字段映射对象", 400);
+      }
+    }
+    if (
+      ("profiles" in parsed.flags && profiles !== "on" && profiles !== "off") ||
+      (monthlyLimitFen !== undefined &&
+        (!Number.isSafeInteger(monthlyLimitFen) || monthlyLimitFen < 0)) ||
+      ("confirm-rule-upgrade" in parsed.flags && parsed.flags["confirm-rule-upgrade"] !== true)
+    )
+      throw new ContextError("INVALID_INPUT", "规则配置参数无效", 400);
+    const res = await bundle.initializeCloud({
+      profiles: profiles as "on" | "off" | undefined,
+      schemaId,
+      fieldMap,
+      monthlyLimitFen,
+      confirmUpgrade: parsed.flags["confirm-rule-upgrade"] === true,
       type: rawType as CloudInitType,
       prefix: strFlag(parsed.flags, "prefix"),
       dryRun: boolFlag(parsed.flags, "dry-run"),
-      blConfigPath,
     });
     const lines = res.resources.map(
-      (r) => `  - ${r.resource}: ${r.id} [${r.action}]${r.name ? ` (${r.name})` : ""}`,
+      (r) =>
+        `  - ${r.resource}: ${r.id} [${r.action}]${r.name ? ` (${r.name})` : ""} ${r.policy ?? ""} ${r.difference?.join(",") ?? ""}`,
     );
     writeOut(
       res,
       asJson,
-      `pctx cloud init (${res.type}${res.dryRun ? ", dry-run" : ""}) in workspace ${res.workspaceId}:\n${lines.join("\n")}`,
+      `pctx cloud init (${res.type}${res.dryRun ? ", dry-run" : ""}) in workspace ${res.workspaceId}:\n${lines.join("\n")}` +
+        (res.dryRun
+          ? ""
+          : "\n" +
+            permissionText(inspectSetupStatus(engine.stateStore, blConfigPath).permissions) +
+            (readPidFile(homeDir) ? "\n请重启后台加载新配置。" : "")),
     );
     return 0;
   }
@@ -1047,17 +1457,9 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
               : pluginHost.disablePlugin(id),
           ),
         setupStatus: async () => inspectSetupStatus(engine.stateStore, blConfigPath),
+        permissions: async () => inspectSetupStatus(engine.stateStore, blConfigPath).permissions,
         setupUpdate: async (patch) => applySetupPatch(engine.stateStore, patch, blConfigPath),
-        cloudInit: (req) =>
-          runCloudInit({
-            stateStore: engine.stateStore,
-            transport: bundle.transport,
-            knowledgeAdapter: bundle.bailianKnowledge,
-            type: req.type,
-            prefix: req.prefix,
-            dryRun: req.dryRun,
-            blConfigPath,
-          }),
+        cloudInit: (req) => bundle.initializeCloud(req),
         renderWebUi: (tok) => renderLocalWebUi(pkg.version, tok),
         onStop: async () => {
           scheduler.stop();
@@ -1166,6 +1568,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           asOf,
         })
       : await engine.query({
+          localOnly: !!cfg.v3 && forceLocal,
           query: queryText,
           mode,
           scope,
@@ -1283,6 +1686,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
       | "skill"
       | undefined;
     const detach = boolFlag(parsed.flags, "detach");
+    const verifiedSelf = boolFlag(parsed.flags, "self") && !hostProfile;
 
     if (daemonClient) {
       const data = await daemonClient.request<CurateResponse | { accepted: boolean }>(
@@ -1297,6 +1701,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           title,
           kind,
           detach,
+          verifiedSelf,
         },
       );
       if (detach) {
@@ -1313,6 +1718,8 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     }
 
     const res = await engine.curate({
+      localOnly: !!cfg.v3 && forceLocal,
+      verifiedSelf,
       text,
       files,
       tags,
@@ -1331,7 +1738,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     if (ifDue && !dryRun) {
       const res = daemonClient
         ? await daemonClient.request<DreamCatchUpResult>("POST", "/v1/dream", { ifDue: true })
-        : await dream.maybeCatchUp();
+        : await dream.maybeCatchUp({ localOnly: forceLocal });
       writeOut(
         res,
         asJson,
@@ -1344,13 +1751,13 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
 
     const res = daemonClient
       ? await daemonClient.request<DreamRunResult>("POST", "/v1/dream", { dryRun })
-      : await dream.run({ dryRun });
+      : await dream.run({ dryRun, localOnly: forceLocal });
     writeOut(
       res,
       asJson,
       res.reason === "disabled"
         ? "Dream disabled / Dream 已关闭"
-        : `Auto Dream (${res.dryRun ? "dry-run" : "applied"}): scanned=${res.scannedDailyFiles.length}, applied=${res.applied.length}, inbox=${res.queuedToInbox.length}`,
+        : `Auto Dream (${res.dryRun ? "dry-run" : "applied"}): scanned=${res.scannedDailyFiles.length}, applied=${res.applied.length}, inbox=${res.queuedToInbox.length} cloud=${res.cloud?.state ?? "off"} (${res.cloud?.count ?? 0})`,
     );
     return 0;
   }

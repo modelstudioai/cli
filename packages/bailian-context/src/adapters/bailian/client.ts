@@ -186,6 +186,7 @@ function safeEndpointPath(rawUrl: string): string {
 }
 
 export class FetchBailianTransport implements BailianTransport {
+  private readonly redirect?: "error";
   private readonly send: (work: () => Promise<Response>) => Promise<Response>;
   private readonly getApiKey: () => string | undefined;
   private readonly logger?: PctxLogger;
@@ -194,11 +195,13 @@ export class FetchBailianTransport implements BailianTransport {
     apiKeyOrGetter: string | (() => string | undefined),
     options: {
       logger?: PctxLogger;
+      redirect?: "error";
       observe?: (work: () => Promise<Response>) => Promise<Response>;
     } = {},
   ) {
     this.getApiKey = typeof apiKeyOrGetter === "function" ? apiKeyOrGetter : () => apiKeyOrGetter;
     this.logger = options.logger;
+    this.redirect = options.redirect;
     this.send = options.observe ?? ((work) => work());
   }
 
@@ -253,6 +256,7 @@ export class FetchBailianTransport implements BailianTransport {
     try {
       resp = await (req.observe ?? this.send)(() =>
         fetch(req.url, {
+          redirect: this.redirect,
           method: req.method,
           headers,
           body: payload,
@@ -331,6 +335,7 @@ export class FetchBailianTransport implements BailianTransport {
     try {
       resp = await this.send(() =>
         fetch(url, {
+          redirect: this.redirect,
           method: "PUT",
           headers,
           body: Buffer.from(data),

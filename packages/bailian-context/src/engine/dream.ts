@@ -82,6 +82,7 @@ export function filterDailyContentForDream(
 
 export interface DreamRunResult {
   governance?: { state: string; count: number };
+  cloud?: { state: string; count: number; job?: string };
   reason?: "disabled";
   dryRun: boolean;
   scannedDailyFiles: string[];
@@ -210,7 +211,7 @@ export class DreamEngine {
    * Uses a `1m -> 5m -> 15m` backoff if network/Wi-Fi is transiently unavailable right after wake.
    */
   async maybeCatchUp(
-    options: { now?: Date; ignoreCooldown?: boolean } = {},
+    options: { now?: Date; ignoreCooldown?: boolean; localOnly?: boolean } = {},
   ): Promise<DreamCatchUpResult> {
     const now = options.now ?? new Date();
     const check = this.isCatchUpDue(options);
@@ -232,7 +233,7 @@ export class DreamEngine {
       meta: { matchedWindow: windowIso },
     });
     try {
-      const result = await this.run({ dryRun: false, now });
+      const result = await this.run({ dryRun: false, now, localOnly: options.localOnly });
       if (this.archive && !result.reason)
         this.archive.store.put("window", String(matchedMin), true);
       this.retryState = null;
@@ -275,7 +276,9 @@ export class DreamEngine {
     }
   }
 
-  async run(options: { dryRun?: boolean; now?: Date } = {}): Promise<DreamRunResult> {
+  async run(
+    options: { dryRun?: boolean; now?: Date; localOnly?: boolean } = {},
+  ): Promise<DreamRunResult> {
     const start = Date.now();
     const refNow = options.now ?? new Date();
     const dryRun = options.dryRun ?? false;
@@ -336,6 +339,9 @@ export class DreamEngine {
       return {
         dryRun,
         governance,
+        cloud: options.localOnly
+          ? undefined
+          : await archive.cloudDream?.run(dryRun, cfg.dream.maxUnits),
         scannedDailyFiles: docs.map((doc) => doc.relPath),
         applied: [],
         queuedToInbox: [],

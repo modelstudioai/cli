@@ -73,10 +73,12 @@ export function instrumentRemote(remote: Remote, ledger: UsageLedger, staged = f
     source: string,
     traceId: string,
     operationId?: string,
+    extraction?: UsageEvent["extraction"],
   ) => {
     const prior = operationId ? ledger.prior(operationId, pctxWriter) : undefined;
     const event: UsageEvent = {
       id: operationId ?? id(),
+      extraction,
       traceId,
       kind,
       operation,
@@ -110,6 +112,9 @@ export function instrumentRemote(remote: Remote, ledger: UsageLedger, staged = f
         "archive",
         job.traceId,
         job.operationId,
+        action === "messages"
+          ? ledger.store.get<{ kinds: UsageEvent["extraction"] }>("nativeSend", job.key)?.kinds
+          : undefined,
       ),
     event: (key, trace) =>
       call("memory", "event.get", () => remote.event(key, trace), "archive", trace ?? id()),

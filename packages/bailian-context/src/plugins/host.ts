@@ -1,5 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Archive } from "../v3/runtime.ts";
+import { type DwsInput, type GroupReference, messageBody } from "../v3/dws-cloud.ts";
+import { excludedFromArchive } from "../v3/privacy.ts";
+import { dwsAuto, dwsChannel } from "../v3/permissions.ts";
+import { keyOf } from "../v3/store.ts";
+import type { Evidence } from "../v3/registry.ts";
+import { DwsIngress } from "../v3/dws.ts";
+import { isDeepStrictEqual } from "node:util";
 import { pctxEntry } from "../v3/meter.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +24,7 @@ import {
   formatDateYmd,
 } from "../shared/index.ts";
 import type { ContextEngine, DirtyFlusher, PointerResolver } from "../engine/index.ts";
-import type { LlmProvider } from "../adapters/llm/index.ts";
+import { HeuristicLlmProvider, type LlmProvider } from "../adapters/llm/index.ts";
 import type {
   BailianKnowledgeAdapter,
   BailianMemoryAdapter,
@@ -53,6 +60,8 @@ interface PluginStateSlice extends Record<string, unknown> {
 const bucketRetryReason = "Bucket write failed, retry pending / 写入失败，等待重试";
 
 interface ActivePluginRuntime {
+  inheritDws?: boolean;
+  localIngress?: DwsIngress;
   id: string;
   entry: PluginEntryConfig;
   plugin: ContextSourcePlugin;
@@ -76,6 +85,8 @@ export interface PluginStatusSummary {
 }
 
 export interface PluginHostOptions {
+  archiveDws?: (input: DwsInput) => Promise<string | undefined>;
+  inheritDws?: boolean;
   archive?: Archive;
   engine: ContextEngine;
   llm: LlmProvider;
@@ -92,6 +103,8 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
   private readonly llm: LlmProvider;
   private readonly bailianMemory?: BailianMemoryAdapter;
   private readonly archive?: Archive;
+  private readonly inheritDws: boolean;
+  private readonly archiveDws?: PluginHostOptions["archiveDws"];
   private readonly bailianKnowledge?: BailianKnowledgeAdapter;
   private readonly bailianParsex?: BailianParsexAdapter;
   private readonly debounceMs: number;
@@ -103,6 +116,8 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
 
   constructor(options: PluginHostOptions) {
     this.archive = options.archive;
+    this.inheritDws = options.inheritDws === true;
+    this.archiveDws = options.archiveDws;
     this.engine = options.engine;
     this.llm = options.llm;
     this.bailianMemory = options.bailianMemory;
@@ -225,6 +240,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     }
 
     if (!entry.enabled && entry.source === "builtin:dingtalk-dws") {
+      if (cfg.dingtalkArchive?.mode === "auto") cfg.dingtalkArchive.since = Date.now();
       this.patchPluginState(id, (s) => {
         delete s.history;
         s.historyStart = {
@@ -356,6 +372,10 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         bucket?.lastProcessedAt ?? new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
       const untilIso = new Date().toISOString();
 
+      if (rt.inheritDws) {
+        this.checkLocalDws(rt);
+        if (!rt.localIngress?.accepts(bucketId, "group")) return;
+      }
       let messages;
       const flushStart = Date.now();
       try {
@@ -429,6 +449,115 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     });
   }
 
+  private async autoChat(
+    rt: ActivePluginRuntime,
+    input: Omit<DwsInput, "valid">,
+    authorized: () => boolean,
+  ) {
+    const archive = this.archive;
+    if (
+      !archive ||
+      !rt.inheritDws ||
+      !this.archiveDws ||
+      !input.text ||
+      excludedFromArchive(input.text, this.engine.getConfig()) ||
+      !dwsAuto(this.engine.getConfig())
+    )
+      return;
+    const valid = () => {
+      this.checkLocalDws(rt);
+      return authorized();
+    };
+    try {
+      if (!valid()) return;
+      await pctxEntry("dws", () => this.archiveDws!({ ...input, valid }));
+    } catch {
+      // Cloud errors must not rewind the collection cursor or repeat a send.
+      archive.store.put("review", keyOf(input.original.key, input.kind, input.object), {
+        source: input.original.source,
+        evidence: input.original.key,
+        reason: "dws_cloud_review",
+      });
+    }
+  }
+
+  private async autoChatArtifact(
+    rt: ActivePluginRuntime,
+    uri: string,
+    title: string,
+    text: string,
+    refs: GroupReference[],
+    legacyPermission: boolean,
+  ) {
+    const ingress = rt.localIngress;
+    if (!ingress || !dwsAuto(this.engine.getConfig())) return;
+    const { tenant, account } = ingress.policy;
+    const minutes = uri.startsWith("dingtalk://poll-minutes/");
+    const prefix = minutes ? "poll-minutes" : "poll-doc";
+    if (!uri.startsWith("dingtalk://" + prefix + "/" + sha256Text(account) + "/")) return;
+    const allowed = rt.entry.config.minutesAutoKb;
+    for (const ref of refs) {
+      const chatKind = ref.chatKind ?? "group";
+      if (!ingress.accepts(ref.conversationId, chatKind)) continue;
+      if (
+        minutes &&
+        Array.isArray(allowed) &&
+        allowed.length &&
+        !allowed.includes(ref.conversationId)
+      )
+        continue;
+      const key = keyOf(tenant, account, ref.conversationId, ref.messageId);
+      const row = ingress.store.get<{ kind: string; sent: number; evidence: string }>(
+        "message",
+        key,
+      );
+      if (
+        !row ||
+        row.sent !== Date.parse(ref.time) ||
+        row.kind !== chatKind ||
+        !ingress.store.get("dwsChatRef", row.evidence)
+      )
+        continue;
+      const original = ingress.store.require<Evidence>("evidence", row.evidence);
+      const body = minutes
+        ? text
+            .replace(
+              /^来源：https:\/\/shanji\.dingtalk\.com\/meeting\/minutes\?taskUuid=\S+$/mu,
+              "",
+            )
+            .trim()
+        : text;
+      if (
+        !body ||
+        excludedFromArchive(title, this.engine.getConfig()) ||
+        /私密|保密|机密|不得外传|禁止上传|禁止转发|仅限本地|不外传/u.test(title)
+      )
+        return;
+      const allowedArtifact = () =>
+        dwsChannel(
+          this.engine.getConfig(),
+          chatKind,
+          row.sent,
+          minutes ? "minutes" : "document",
+          legacyPermission,
+        );
+      if (!allowedArtifact()) continue;
+      await this.autoChat(
+        rt,
+        {
+          kind: minutes ? "minutes" : "document",
+          object: keyOf(uri),
+          text: body,
+          original,
+          sent: row.sent,
+          self: false,
+        },
+        allowedArtifact,
+      );
+      return;
+    }
+  }
+
   private async writeMessages(
     rt: ActivePluginRuntime,
     bucketId: string,
@@ -441,7 +570,8 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     const byDay = new Map<string, StandardMessage[][]>();
     if (this.archive || this.engine.getConfig().v3) {
       const archive = this.archive;
-      const ingress = archive?.dws;
+      const ingress = archive?.dws ?? rt.localIngress;
+      if (rt.inheritDws) this.checkLocalDws(rt);
       const scope = this.engine.getConfig().v3;
       if (
         !archive ||
@@ -453,9 +583,13 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         scope.principal !== archive.options.principal
       )
         return;
+      const localRows: StandardMessage[] = [];
       for (const row of rows) {
+        const kind = row.chatKind ?? "unknown";
+        if (!ingress.accepts(row.bucketId, kind)) continue;
         const sent = Date.parse(row.timestamp);
         if (!Number.isFinite(sent)) continue;
+        const evidenceText = row.attachments?.length ? keyOf(row.text, row.attachments) : row.text;
         const evidence = ingress.ingest({
           chat: row.bucketId,
           kind: row.chatKind ?? "unknown",
@@ -463,22 +597,144 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
           version: row.revision ?? sent,
           sent,
           senderId: row.senderId,
+          isSelf: rt.inheritDws ? row.isSelf : undefined,
           subjectId: row.subjectId,
           quoted: row.quoted,
+          blocked:
+            !!row.localOnly ||
+            row.externalShare === false ||
+            row.profile !== ingress.policy.account ||
+            !!row.attachments?.length,
           withdrawn: row.withdrawn,
-          text: row.text,
+          text: evidenceText,
         });
         if (evidence) {
-          if (/https?:\/\/\S+\?/iu.test(row.text)) {
+          // Group membership or a download grant alone does not grant cloud sharing.
+          const owner =
+            row.isSelf === true &&
+            !!row.senderId &&
+            row.senderId === ingress.policy.account.split(":")[1];
+          const trusted =
+            !!rt.inheritDws &&
+            kind !== "unknown" &&
+            row.profile === ingress.policy.account &&
+            !row.quoted &&
+            !row.withdrawn &&
+            !row.localOnly &&
+            row.externalShare !== false &&
+            (!row.text.trim() || !excludedFromArchive(row.text, this.engine.getConfig())) &&
+            !/撤回|禁止外发|不得外发|禁止分享|禁止转发|禁止外传|仅供内部|未经许可|无权转发/u.test(
+              row.text,
+            );
+          const allowedMessage = () =>
+            trusted &&
+            !!row.senderId?.trim() &&
+            dwsChannel(
+              this.engine.getConfig(),
+              kind,
+              sent,
+              "message",
+              owner || row.externalShare === true,
+            );
+          if (
+            trusted &&
+            /alidocs\.dingtalk\.com|shanji\.dingtalk\.com|taskUuid|minutesId|dentryUuid|nodeId/iu.test(
+              row.text,
+            )
+          )
+            archive.store.put("dwsChatRef", evidence.key, true);
+          if (rt.inheritDws && row.attachments?.length) {
+            const eligible = trusted && !!row.senderId?.trim();
+            if (eligible && archive.originals && rt.plugin.readAttachment) {
+              for (const att of row.attachments) {
+                const allowedAttachment = () =>
+                  att.externalShare !== false &&
+                  dwsChannel(
+                    this.engine.getConfig(),
+                    kind,
+                    sent,
+                    "attachment",
+                    owner || att.externalShare === true,
+                  );
+                if (!allowedAttachment()) continue;
+                if (!att.resource || excludedFromArchive(att.name, this.engine.getConfig())) {
+                  if (this.engine.getConfig().documents?.attachments === "auto")
+                    archive.store.put("review", keyOf(evidence.key, "attachment"), {
+                      source: evidence.source,
+                      evidence: evidence.key,
+                      reason: "attachment_metadata_unverified",
+                    });
+                  continue;
+                }
+                const object = keyOf(evidence.source, att.resource.type, att.resource.id);
+                try {
+                  await archive.originals.attachment({
+                    name: att.name,
+                    original: evidence,
+                    sent,
+                    object,
+                    valid: () => {
+                      this.checkLocalDws(rt);
+                      return allowedAttachment();
+                    },
+                    read: () => rt.plugin.readAttachment!(row, att),
+                  });
+                } catch {
+                  archive.store.put("review", keyOf(evidence.key, object), {
+                    source: evidence.source,
+                    evidence: evidence.key,
+                    reason: "attachment_restricted_or_failed",
+                  });
+                }
+              }
+            }
+          } else if (/https?:\/\/\S+\?/iu.test(row.text)) {
             archive.store.put("review", evidence.key, {
               source: evidence.source,
               evidence: evidence.key,
               reason: "link_parameters",
             });
+          } else if (
+            rt.inheritDws &&
+            this.archiveDws &&
+            allowedMessage() &&
+            !row.attachments?.length
+          ) {
+            await this.autoChat(
+              rt,
+              {
+                kind: "message",
+                text: messageBody(row.text),
+                original: evidence,
+                object: evidence.source,
+                sent,
+                self: owner && (!row.subjectId || row.subjectId === row.senderId),
+              },
+              allowedMessage,
+            );
+          } else if (archive.options.manualTarget) {
+            archive.store.put("review", evidence.key, {
+              source: evidence.source,
+              evidence: evidence.key,
+              reason: "local_only",
+            });
           } else await archive.evaluate(evidence, row.text);
         }
+        if (
+          rt.inheritDws &&
+          !row.withdrawn &&
+          row.text.trim() &&
+          ingress.canSummarize(row.bucketId, row.id, row.revision ?? sent, evidenceText)
+        ) {
+          // Replaying after a crash can repair a missing daily marker, never a withdrawn message.
+          localRows.push({
+            ...row,
+            text: row.text.replace(/https?:\/\/[^\s?]+\?\S+/giu, "[link]"),
+          });
+        }
       }
-      return;
+      if (!localRows.length) return;
+      rows = localRows;
     }
     for (const row of rows) {
       const date = dws ? new Date(row.timestamp) : new Date();
@@ -513,7 +769,9 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
                 .update(JSON.stringify([markers, value]))
                 .digest("hex")
             : randomUUID();
-        const distilled = await this.llm.summarizeBatch(messages);
+        const summarizer = rt.inheritDws ? new HeuristicLlmProvider() : this.llm;
+        const distilled = await summarizer.summarizeBatch(messages);
+        if (rt.inheritDws) this.checkLocalDws(rt);
         const attLines = distilled.attachments.map(
           (a) => `- [${a.disposition}] ${a.name}${a.uri ? ` (${a.uri})` : ""} — ${a.reason}`,
         );
@@ -538,7 +796,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
 
         // Route kb_candidate attachments strictly through Inbox approval (never auto-pollute KB)
         for (const att of distilled.attachments) {
-          if (att.disposition === "kb_candidate") {
+          if (!rt.inheritDws && att.disposition === "kb_candidate") {
             const inboxItem: InboxItem = {
               id: `inbox_kb_${effectId(att.uri ?? att.name)}`,
               createdAt: new Date().toISOString(),
@@ -559,6 +817,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
 
         if (
           dws &&
+          !this.archive &&
           this.engine.getConfig().plugins[pluginId]?.enabled &&
           this.bailianMemory?.isConfigured()
         ) {
@@ -586,11 +845,13 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         this.engine.logger.info({
           module: "plugin",
           event: "bucket.flushed",
-          message: `Flushed ${messages.length} messages from ${pluginId}/${bucketId} to daily log`,
+          message: rt.inheritDws
+            ? "DingTalk local summary saved"
+            : `Flushed ${messages.length} messages from ${pluginId}/${bucketId} to daily log`,
           durationMs: Date.now() - flushStart,
           meta: {
             pluginId,
-            bucketId,
+            ...(rt.inheritDws ? {} : { bucketId }),
             messageCount: messages.length,
             actionCount: distilled.actionItems.length,
             decisionCount: distilled.decisions.length,
@@ -649,9 +910,17 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
   }
 
   private async startSinglePlugin(id: string, entry: PluginEntryConfig): Promise<void> {
+    const inheritDws =
+      this.inheritDws &&
+      !!this.archive &&
+      !this.archive.dws &&
+      id === "dingtalk-dws" &&
+      entry.enabled;
     if (
       (this.archive || this.engine.getConfig().v3) &&
-      (!this.archive?.dws || entry.source !== "builtin:dingtalk-dws" || entry.scope === "private")
+      ((!this.archive?.dws && !inheritDws) ||
+        entry.source !== "builtin:dingtalk-dws" ||
+        entry.scope === "private")
     )
       return;
     let plugin: ContextSourcePlugin;
@@ -681,6 +950,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     }
 
     const runtime: ActivePluginRuntime = {
+      inheritDws,
       id,
       entry,
       plugin,
@@ -741,14 +1011,59 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
       // swallow stop failure to keep daemon shutdown resilient
     }
 
-    if (rt.entry.source === "builtin:dingtalk-dws") await this.flushPendingBuckets(id);
+    if (rt.entry.source === "builtin:dingtalk-dws" && !rt.inheritDws)
+      await this.flushPendingBuckets(id);
     this.active.delete(id);
   }
 
+  private checkLocalDws(rt: ActivePluginRuntime) {
+    const cfg = this.engine.getConfig();
+    const current = cfg.plugins[rt.id];
+    if (
+      this.active.get(rt.id) !== rt ||
+      !current?.enabled ||
+      cfg.v3?.mode !== "shadow" ||
+      !this.archive?.registry.scopeValid() ||
+      !isDeepStrictEqual(current, rt.entry)
+    )
+      throw new Error("DWS authorization changed, reload required");
+  }
+
   private createHostContext(rt: ActivePluginRuntime): PluginHostContext {
+    const ingress = () => this.archive?.dws ?? rt.localIngress;
     return {
+      localDws: rt.inheritDws
+        ? {
+            check: () => this.checkLocalDws(rt),
+            directArtifacts: () => !!this.engine.getConfig().dingtalkArchive?.direct,
+            bind: (profile, direct, ignored, privateChats) => {
+              this.checkLocalDws(rt);
+              const prior = this.getPluginState(rt.id).history as { profile?: string } | undefined;
+              if (!profile || (prior?.profile && prior.profile !== profile))
+                throw new Error(
+                  "DWS account changed; re-enable the plugin to select a new account",
+                );
+              const archive = this.archive!;
+              rt.localIngress = new DwsIngress(archive.registry, {
+                tenant: archive.options.tenant,
+                account: profile,
+                allowed: direct ? [direct] : [],
+                allChats: !direct,
+                ignored,
+                allowPrivate: privateChats,
+                autoMinutes: [],
+                grant: {
+                  target: "local",
+                  readers: [archive.store.principal],
+                  rights: ["read", "retain", "summary"],
+                  until: Number.MAX_SAFE_INTEGER,
+                },
+              });
+            },
+          }
+        : undefined,
       acceptsChat: this.archive
-        ? (chat, kind) => this.archive?.dws?.accepts(chat, kind) ?? false
+        ? (chat, kind) => ingress()?.accepts(chat, kind) ?? false
         : undefined,
       pluginId: rt.id,
       dataDir: join(
@@ -757,7 +1072,9 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         "plugin-" + encodeURIComponent(rt.id),
       ),
       scope: rt.entry.scope,
-      offerKnowledge: async (uri, title, text, conversationId) => {
+      offerKnowledge: async (uri, title, text, conversationId, groups, externalShare) => {
+        if (rt.inheritDws && externalShare !== false && groups?.length && this.archiveDws)
+          return this.autoChatArtifact(rt, uri, title, text, groups, externalShare === true);
         if (this.archive || this.engine.getConfig().v3) return;
         if (rt.entry.source !== "builtin:dingtalk-dws" || rt.entry.scope === "private") return;
         const current = this.engine.getConfig();
@@ -817,7 +1134,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         });
       },
       markDirty: (bucketId: string, meta) => {
-        if (this.archive && !this.archive.dws?.accepts(bucketId, "group")) return;
+        if (this.archive && !ingress()?.accepts(bucketId, "group")) return;
         let count = 0;
         const now = new Date().toISOString();
         this.patchPluginState(rt.id, (s) => {
@@ -865,7 +1182,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
       emitArtifactReady: (ref: ArtifactRef) => {
         if (this.archive || this.engine.getConfig().v3) {
           if (ref.kind !== "custom" && ref.bucketId)
-            this.archive?.dws?.enqueue({ id: ref.id, chat: ref.bucketId, kind: ref.kind });
+            ingress()?.enqueue({ id: ref.id, chat: ref.bucketId, kind: ref.kind });
           return;
         }
         void this.processArtifact(rt.id, ref).catch(() => {

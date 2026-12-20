@@ -6,7 +6,6 @@ import {
   applySetupPatch,
   inspectSetupStatus,
   resolveBailianAuth,
-  runCloudInit,
   type BailianHttpRequest,
   type BailianTransport,
 } from "../src/adapters/bailian/index.ts";
@@ -36,6 +35,10 @@ class MockCloudInitTransport implements BailianTransport {
       return item as T;
     }
 
+    if (req.url.includes("/memory_projects/") && req.method === "GET")
+      return this.rules.find(
+        (row) => row.project_id === new URL(req.url).pathname.split("/").pop(),
+      ) as T;
     // Memory Rules (Projects)
     if (req.url.includes("/api/v2/apps/memory/memory_projects") && req.method === "GET") {
       return { memory_projects: this.rules } as T;
@@ -43,7 +46,7 @@ class MockCloudInitTransport implements BailianTransport {
     if (req.url.includes("/api/v2/apps/memory/memory_projects") && req.method === "POST") {
       const body = req.body as { name: string; memory_type?: string };
       const id = body.memory_type === "skill" ? "proj_skill_01" : "proj_obs_01";
-      const item = { project_id: id, name: body.name, memory_type: body.memory_type };
+      const item = { ...body, project_id: id };
       this.rules.push(item);
       return item as T;
     }
@@ -157,6 +160,10 @@ describe("pctx setup, 3-tier auth priority (zero dsh binding) & pctx cloud init"
       const fallbackAuth = resolveBailianAuth(bundle.engine.getConfig(), blConfigPath);
       expect(fallbackAuth.apiKey).toBe("sk-bl-active-12345678");
       expect(fallbackAuth.apiKeySource).toBe("bl-config");
+      expect(inspectSetupStatus(bundle.engine.stateStore, blConfigPath).permissions).toMatchObject({
+        credentialsConfigured: true,
+        retrieval: false,
+      });
       expect(fallbackAuth.workspaceId).toBe("llm-active-ws");
       expect(fallbackAuth.blActiveProfile).toBe("work_prod");
 
@@ -247,10 +254,7 @@ describe("pctx setup, 3-tier auth priority (zero dsh binding) & pctx cloud init"
     });
 
     // 1. Dry-run makes zero mutating cloud calls and does not persist IDs
-    const dry = await runCloudInit({
-      stateStore: bundle.engine.stateStore,
-      transport,
-      knowledgeAdapter: bundle.bailianKnowledge,
+    const dry = await bundle.initializeCloud({
       type: "all",
       dryRun: true,
     });
@@ -258,13 +262,16 @@ describe("pctx setup, 3-tier auth priority (zero dsh binding) & pctx cloud init"
     expect(dry.resources).toHaveLength(7);
     expect(dry.resources.every((r) => r.action === "planned_dry_run")).toBe(true);
     expect(transport.requests).toHaveLength(0);
-    expect(inspectSetupStatus(bundle.engine.stateStore).enabled).toBe(false);
+    expect(inspectSetupStatus(bundle.engine.stateStore).permissions).toMatchObject({
+      mode: "auto",
+      bailian: true,
+      memoryConfigured: false,
+      knowledgeConfigured: false,
+      retrieval: false,
+    });
 
     // 2. Real `cloud init --type all` creates all 7 resources (userId, library, 2 rules, category, index, agent)
-    const created = await runCloudInit({
-      stateStore: bundle.engine.stateStore,
-      transport,
-      knowledgeAdapter: bundle.bailianKnowledge,
+    const created = await bundle.initializeCloud({
       type: "all",
       prefix: "pctx",
     });
@@ -290,6 +297,13 @@ describe("pctx setup, 3-tier auth priority (zero dsh binding) & pctx cloud init"
 
     const savedCfg = bundle.engine.getConfig();
     expect(savedCfg.bailian.enabled).toBe(true);
+    expect(inspectSetupStatus(bundle.engine.stateStore).permissions).toMatchObject({
+      mode: "auto",
+      dream: "knowledge",
+      retrieval: true,
+      routing: true,
+    });
+    expect(savedCfg.dream.autoKnowledge).toBeDefined();
     expect(savedCfg.bailian.memory.userId).toMatch(/^pctx_/);
     expect(savedCfg.bailian.memory.libraryId).toBe("lib_auto_01");
     expect(savedCfg.bailian.knowledge.indexId).toBe("idx_auto_01");
@@ -302,10 +316,7 @@ describe("pctx setup, 3-tier auth priority (zero dsh binding) & pctx cloud init"
       apiKey: "sk-cloud-init-secret-1234",
       workspaceId: "llm-cloud-ws",
     });
-    const reused = await runCloudInit({
-      stateStore: bundle2.engine.stateStore,
-      transport,
-      knowledgeAdapter: bundle2.bailianKnowledge,
+    const reused = await bundle2.initializeCloud({
       type: "all",
       prefix: "pctx",
     });

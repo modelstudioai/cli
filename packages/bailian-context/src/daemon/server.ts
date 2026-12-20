@@ -38,6 +38,7 @@ export interface DaemonExtensions {
   ) => Promise<unknown>;
   pluginsMode?: (id: string, mode: unknown) => Promise<unknown>;
   setupStatus?: () => Promise<unknown>;
+  permissions?: () => Promise<unknown>;
   setupUpdate?: (patch: SetupPatch) => Promise<unknown>;
   cloudInit?: (req: {
     type?: CloudInitType;
@@ -170,6 +171,7 @@ function verifyRequestSecurity(
     const requiresToken =
       (pathname.startsWith("/v1/") && method !== "GET") ||
       pathname === "/v1/setup" ||
+      pathname === "/v1/permissions" ||
       pathname.startsWith("/v1/usage/") ||
       pathname === "/v1/logs" ||
       pathname === "/v1/memories";
@@ -291,6 +293,23 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       return;
     }
 
+    if (pathname === "/v1/permissions" && extensions?.permissions) {
+      if (method === "POST" && extensions.setupUpdate) {
+        const body = await readJsonBody(req);
+        if (
+          !Object.keys(body).length ||
+          Object.keys(body).some(
+            (k) => !["mode", "defaultScope", "dingtalk", "agent", "attachments"].includes(k),
+          )
+        )
+          throw new ContextError("INVALID_INPUT", "Invalid permission options", 400);
+        await extensions.setupUpdate(body as SetupPatch);
+      }
+      if (method === "GET" || method === "POST") {
+        sendJson(res, 200, await extensions.permissions());
+        return;
+      }
+    }
     if (method === "GET" && pathname === "/v1/setup" && extensions?.setupStatus) {
       const data = await extensions.setupStatus();
       sendJson(res, 200, data);
@@ -373,6 +392,8 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
     if (method === "POST" && pathname === "/v1/curate") {
       const body = await readJsonBody(req);
       const reqPayload = {
+        localOnly: body["localOnly"] === true,
+        verifiedSelf: body["verifiedSelf"] === true && !body["host"],
         text: typeof body["text"] === "string" ? body["text"] : "",
         title: typeof body["title"] === "string" ? body["title"] : undefined,
         scope: typeof body["scope"] === "string" ? (body["scope"] as Scope) : undefined,
@@ -516,10 +537,10 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
         kbDocsCount: Object.keys(state.kbDocs).length,
         statusSummary: {
           cloudEnabled: liveCfg.bailian.enabled,
-          syncPrivate: liveCfg.bailian.syncPrivate,
+          syncPrivate: !liveCfg.v3 && liveCfg.bailian.syncPrivate,
           dreamEnabled: liveCfg.dream.enabled,
           dreamCron: liveCfg.dream.cron,
-          dreamIncludePrivate: liveCfg.dream.includePrivate,
+          dreamIncludePrivate: !liveCfg.v3 && liveCfg.dream.includePrivate,
           memoryConfigured: Boolean(liveCfg.bailian.memory.libraryId),
           knowledgeConfigured: Boolean(
             liveCfg.bailian.knowledge.indexId && liveCfg.bailian.knowledge.agentId,
