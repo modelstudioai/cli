@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { usageForHome } from "../v3/runtime.ts";
+import { pctxEntry } from "../v3/meter.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,7 +50,11 @@ import {
 } from "../shared/index.ts";
 import { initPctxHome, type TraverseNode } from "../store/index.ts";
 import { renderLocalWebUi } from "../web-ui/index.ts";
-import { installConnector, type SupportedConnectorAgent } from "./connectors.ts";
+import {
+  articleLearningPolicy,
+  installConnector,
+  type SupportedConnectorAgent,
+} from "./connectors.ts";
 import pkg from "../../package.json" with { type: "json" };
 
 export interface ParsedArgs {
@@ -291,10 +297,14 @@ Usage:
   pctx skill use <id> [--local] [--json]
   pctx curate <text> [--title <t>] [--kind <daily|personal|procedure|wiki|skill>] [--scope <default|private>] [-f <file>] [--detach] [--local] [--json]
   pctx dream [--dry-run] [--if-due] [--local] [--json]
+  pctx usage summary|list|show [id] [--kind all|model|knowledge|memory] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--tz Asia/Shanghai] [--model name] [--purpose split|route|synthesis] [--limit n] [--snapshot id] [--cursor id] [--json]
+    [--view operation|command|attempt|decision] [--operation name] [--source name] [--command pctx.kb.sync]
+    Only calls initiated by pctx / 仅统计 pctx 发起的调用。独立 bl、kscli、外部 SDK 和宿主推理不计入。
   pctx inbox <list|approve|reject> [id] [--local] [--json]
   pctx kb sync <filePath> [--scope <default|private>] [--category <id>] [--index-id <id>] [--dry-run] [--local] [--json]
   pctx forget <query> [--scope <default|private>] [--apply] [--local] [--json]
   pctx plugin <list|enable|disable|add|remove|doctor> [args...] [--json]
+  pctx plugin mode dingtalk-dws <live|poll> [--json]
   pctx reindex [--local] [--json]
   pctx mcp-stdio [--home <dir>]
   pctx hook <agy-session-start|agy-stop|codex-session-start|claude-session-start|stop> [--host <profile>] [--home <dir>]
@@ -424,7 +434,7 @@ async function followRawTextFile(filePath: string, signal?: AbortSignal): Promis
   });
 }
 
-function formatBootstrapContextBlock(data: ProfileResponse): string {
+function formatBootstrapContextBlock(data: ProfileResponse, connector?: "codex"): string {
   const skillsLine =
     data.catalog.skills.length > 0
       ? data.catalog.skills.map((s) => `${s.id} (${s.name}: ${s.description})`).join("; ")
@@ -438,6 +448,7 @@ function formatBootstrapContextBlock(data: ProfileResponse): string {
     `Recent Interests: ${interestsLine}`,
     `Available Skills: ${skillsLine}`,
     'Tip: Use `pctx query "<topic>" --json` for historical recall and `pctx curate "<summary>" --detach` to persist key learnings.',
+    connector ? articleLearningPolicy(connector) : "",
     "</pctx_bootstrap>",
   ]
     .filter(Boolean)
@@ -445,6 +456,9 @@ function formatBootstrapContextBlock(data: ProfileResponse): string {
 }
 
 export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promise<number> {
+  return pctxEntry("cli", () => executeCli(argv, hooks));
+}
+async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<number> {
   const parsed = parseArgv(argv);
   const [command, ...restPos] = parsed.positionals;
   const asJson = boolFlag(parsed.flags, "json");
@@ -569,7 +583,7 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
         const payload = {
           hookSpecificOutput: {
             hookEventName: "SessionStart",
-            additionalContext: formatBootstrapContextBlock(profileData),
+            additionalContext: formatBootstrapContextBlock(profileData, "codex"),
           },
         };
         process.stdout.write(`${JSON.stringify(payload)}\n`);
@@ -649,6 +663,26 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
   }
   const cfg = engine.getConfig();
   const homeDir = engine.stateStore.paths.home;
+
+  if (command === "usage") {
+    const keys = argv.filter((token) => token.startsWith("--")).map((token) => token.split("=")[0]);
+    if (new Set(keys).size !== keys.length || restPos.length > (restPos[0] === "show" ? 2 : 1))
+      throw new ContextError(
+        "INVALID_INPUT",
+        "Duplicate or extra usage argument / 用量查询参数重复或多余",
+        400,
+      );
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(parsed.flags)) {
+      if (["json", "home", "local", "debug", "bl-config"].includes(key)) continue;
+      if (typeof value !== "string")
+        throw new ContextError("INVALID_INPUT", "Missing usage option / 缺少查询参数值", 400);
+      params.append(key, value);
+    }
+    const result = usageForHome(homeDir, cfg, restPos[0] ?? "summary", params, restPos[1]);
+    writeOut(result, asJson, JSON.stringify(result, null, 2));
+    return 0;
+  }
 
   if (command === "clean" || (command === "logs" && restPos[0] === "clean")) {
     const keepDaysRaw = strFlag(parsed.flags, "keep-days");
@@ -808,7 +842,7 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
         `  privacy: syncPrivate=${view.syncPrivate}, dreamIncludePrivate=${view.dreamIncludePrivate}\n` +
         `  memory: userId=${view.memory.userId ?? "(unset)"}, libraryId=${view.memory.libraryId ?? "(unset)"}, obsProjectId=${view.memory.obsProjectId ?? "(unset)"}, skillProjectId=${view.memory.skillProjectId ?? "(unset)"}\n` +
         `  knowledge: categoryId=${view.knowledge.categoryId ?? "(unset)"}, indexId=${view.knowledge.indexId ?? "(unset)"}, agentId=${view.knowledge.agentId ?? "(unset)"}\n` +
-        `  llm: summary=${view.llm.summaryModel}, dream=${view.llm.dreamModel}`,
+        `  Summary & Dream: local / 摘要与 Dream 本地运行 (SDK models: ${view.llm.summaryModel}, ${view.llm.dreamModel})`,
     );
     return 0;
   }
@@ -968,6 +1002,15 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
 
     const authToken = randomBytes(24).toString("hex");
 
+    let pluginControl = Promise.resolve();
+    function controlPlugins<T>(work: () => Promise<T>) {
+      const next = pluginControl.then(work);
+      pluginControl = next.then(
+        () => undefined,
+        () => undefined,
+      );
+      return next;
+    }
     await pluginHost.startAll();
 
     const running = await startDaemonServer({
@@ -977,8 +1020,7 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       port,
       authToken,
       extensions: {
-        dream: (opts) =>
-          opts.ifDue ? dream.maybeCatchUp({ ignoreCooldown: true }) : dream.run(opts),
+        dream: (opts) => (opts.ifDue && !opts.dryRun ? dream.maybeCatchUp() : dream.run(opts)),
         inboxList: async () => governance.listInbox(),
         inboxApprove: (id) => governance.approveInboxItem(id),
         inboxReject: (id) => governance.rejectInboxItem(id),
@@ -996,9 +1038,14 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
         },
         forget: (req) => governance.forgetSemantic(req),
         pluginsList: async () => pluginHost.listPlugins(),
-        pluginsReload: () => pluginHost.reload(),
-        pluginsToggle: (id, enabled) =>
-          enabled ? pluginHost.enablePlugin(id) : pluginHost.disablePlugin(id),
+        pluginsReload: () => controlPlugins(() => pluginHost.reload()),
+        pluginsMode: (id, mode) => controlPlugins(() => pluginHost.setMode(id, mode)),
+        pluginsToggle: (id, enabled, skipDoctor, since) =>
+          controlPlugins(() =>
+            enabled
+              ? pluginHost.enablePlugin(id, { skipDoctor, since })
+              : pluginHost.disablePlugin(id),
+          ),
         setupStatus: async () => inspectSetupStatus(engine.stateStore, blConfigPath),
         setupUpdate: async (patch) => applySetupPatch(engine.stateStore, patch, blConfigPath),
         cloudInit: (req) =>
@@ -1014,7 +1061,7 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
         renderWebUi: (tok) => renderLocalWebUi(pkg.version, tok),
         onStop: async () => {
           scheduler.stop();
-          await pluginHost.stopAll();
+          await controlPlugins(() => pluginHost.stopAll());
         },
       },
     });
@@ -1030,7 +1077,8 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     runCacheHygiene();
     scheduler.startPeriodic(
       async () => {
-        const catchUp = await dream.maybeCatchUp();
+        await bundle.archive?.maintain();
+        const catchUp = await pctxEntry("dream", () => dream.maybeCatchUp());
         if (catchUp.triggered) {
           runCacheHygiene();
         }
@@ -1280,10 +1328,10 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
   if (command === "dream") {
     const dryRun = boolFlag(parsed.flags, "dry-run");
     const ifDue = boolFlag(parsed.flags, "if-due");
-    if (ifDue) {
+    if (ifDue && !dryRun) {
       const res = daemonClient
         ? await daemonClient.request<DreamCatchUpResult>("POST", "/v1/dream", { ifDue: true })
-        : await dream.maybeCatchUp({ ignoreCooldown: true });
+        : await dream.maybeCatchUp();
       writeOut(
         res,
         asJson,
@@ -1300,7 +1348,9 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
     writeOut(
       res,
       asJson,
-      `Auto Dream (${res.dryRun ? "dry-run" : "applied"}): scanned=${res.scannedDailyFiles.length}, applied=${res.applied.length}, inbox=${res.queuedToInbox.length}`,
+      res.reason === "disabled"
+        ? "Dream disabled / Dream 已关闭"
+        : `Auto Dream (${res.dryRun ? "dry-run" : "applied"}): scanned=${res.scannedDailyFiles.length}, applied=${res.applied.length}, inbox=${res.queuedToInbox.length}`,
     );
     return 0;
   }
@@ -1435,10 +1485,24 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
         list
           .map(
             (p) =>
-              `- ${p.id} [${p.enabled ? "enabled" : "disabled"} / ${p.status}] scope=${p.scope} source=${p.source}`,
+              `- ${p.id} [${p.enabled ? "enabled" : "disabled"} / ${p.status}] scope=${p.scope} source=${p.source}${p.mode ? ` mode=${p.mode} lastPoll=${p.lastPollAt ?? "-"} lastEvent=${p.lastEventAt ?? "-"}` : ""}`,
           )
           .join("\n") || "No plugins registered.",
       );
+      return 0;
+    }
+    if (sub === "mode") {
+      if (id !== "dingtalk-dws" || (source !== "poll" && source !== "live")) {
+        throw new ContextError(
+          "INVALID_INPUT",
+          "Usage: pctx plugin mode dingtalk-dws <live|poll>",
+          400,
+        );
+      }
+      const summary = daemonClient
+        ? await daemonClient.request("POST", "/v1/plugins/dingtalk-dws/mode", { mode: source })
+        : await pluginHost.setMode(id, source);
+      writeOut(summary, asJson, `Set ${id} mode to ${source}.`);
       return 0;
     }
     if (sub === "doctor") {
@@ -1452,16 +1516,22 @@ export async function runCli(argv: string[], hooks: CliRuntimeHooks = {}): Promi
       return res.ok ? 0 : 1;
     }
     if (sub === "enable" && id) {
-      const summary = await pluginHost.enablePlugin(id, {
-        skipDoctor: boolFlag(parsed.flags, "skip-doctor"),
-      });
-      await daemonClient?.request("POST", "/v1/plugins/reload", {}).catch(() => undefined);
+      const skipDoctor = boolFlag(parsed.flags, "skip-doctor");
+      const since = strFlag(parsed.flags, "since");
+      const summary = daemonClient
+        ? await daemonClient.request<Awaited<ReturnType<typeof pluginHost.enablePlugin>>>(
+            "POST",
+            `/v1/plugins/${encodeURIComponent(id)}/enable`,
+            { skipDoctor, since },
+          )
+        : await pluginHost.enablePlugin(id, { skipDoctor, since, start: false });
       writeOut(summary, asJson, `Enabled plugin "${id}" (status=${summary.status}).`);
       return 0;
     }
     if (sub === "disable" && id) {
-      const summary = await pluginHost.disablePlugin(id);
-      await daemonClient?.request("POST", "/v1/plugins/reload", {}).catch(() => undefined);
+      const summary = daemonClient
+        ? await daemonClient.request("POST", `/v1/plugins/${encodeURIComponent(id)}/disable`, {})
+        : await pluginHost.disablePlugin(id);
       writeOut(summary, asJson, `Disabled plugin "${id}".`);
       return 0;
     }

@@ -299,7 +299,7 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
     const addReq = transport.requests.find((r) => r.url.includes("/add-async"));
     expect((addReq?.body as { meta_data?: { scope?: string } })?.meta_data?.scope).toBe("private");
 
-    // 2. KB sync with scope="private" prefixes uploaded fileName with "[private] " and tags "scope:private"
+    // 2. Private KB files carry both the filename prefix and the private tag.
     const privFile = join(home, "personal-plan.md");
     writeFileSync(privFile, "# Personal Plan\nConfidential personal notes.", "utf-8");
     const kbPriv = await bundle.bailianKnowledge.syncFile({
@@ -315,7 +315,7 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
       /^[A-Za-z0-9+/]{22}==$/,
     );
     const addFileReq = transport.requests.find((r) => r.url.includes("addFile"));
-    expect((addFileReq?.body as { parser?: string })?.parser).toBe("AUTO_SELECT");
+    expect(addFileReq?.body).toMatchObject({ parser: "AUTO_SELECT", tags: ["pctx", "private"] });
 
     // SESSION_FILE upload omits `parser` per live gateway contract
     await bundle.bailianKnowledge.uploadFileToDataCenter({
@@ -380,6 +380,9 @@ describe("Phase 2 Bailian adapters & Tier 2 RRF hybrid retrieval", () => {
     expect(first.action).toBe("uploaded");
     expect(first.docId).toBe("file_doc_1");
     expect(first.indexId).toBe("idx_main");
+    expect(transport.requests.find((r) => r.url.includes("addFile"))?.body).toMatchObject({
+      tags: ["pctx", "default"],
+    });
     expect(transport.ossUploads).toHaveLength(1);
     expect(
       transport.requests.some(

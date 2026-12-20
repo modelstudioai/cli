@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import type { Intent } from "../../v3/meter.ts";
 import { getConfigPath, readConfigFile } from "bailian-cli-core";
 import {
   ContextError,
@@ -9,6 +10,9 @@ import {
 } from "../../shared/index.ts";
 
 export interface BailianHttpRequest {
+  /** Local metadata consumed by the owning pctx adapter, never serialized. */
+  meter?: Intent;
+  observe?: (work: () => Promise<Response>) => Promise<Response>;
   url: string;
   method: "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
   headers?: Record<string, string>;
@@ -182,15 +186,20 @@ function safeEndpointPath(rawUrl: string): string {
 }
 
 export class FetchBailianTransport implements BailianTransport {
+  private readonly send: (work: () => Promise<Response>) => Promise<Response>;
   private readonly getApiKey: () => string | undefined;
   private readonly logger?: PctxLogger;
 
   constructor(
     apiKeyOrGetter: string | (() => string | undefined),
-    options: { logger?: PctxLogger } = {},
+    options: {
+      logger?: PctxLogger;
+      observe?: (work: () => Promise<Response>) => Promise<Response>;
+    } = {},
   ) {
     this.getApiKey = typeof apiKeyOrGetter === "function" ? apiKeyOrGetter : () => apiKeyOrGetter;
     this.logger = options.logger;
+    this.send = options.observe ?? ((work) => work());
   }
 
   async requestJson<T>(req: BailianHttpRequest): Promise<T> {
@@ -242,12 +251,14 @@ export class FetchBailianTransport implements BailianTransport {
 
     let resp: Response;
     try {
-      resp = await fetch(req.url, {
-        method: req.method,
-        headers,
-        body: payload,
-        signal: AbortSignal.timeout(req.timeoutMs ?? 30_000),
-      });
+      resp = await (req.observe ?? this.send)(() =>
+        fetch(req.url, {
+          method: req.method,
+          headers,
+          body: payload,
+          signal: AbortSignal.timeout(req.timeoutMs ?? 30_000),
+        }),
+      );
     } catch (err) {
       const durationMs = Date.now() - start;
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -318,12 +329,14 @@ export class FetchBailianTransport implements BailianTransport {
     const safeUrl = safeEndpointPath(url);
     let resp: Response;
     try {
-      resp = await fetch(url, {
-        method: "PUT",
-        headers,
-        body: Buffer.from(data),
-        signal: AbortSignal.timeout(60_000),
-      });
+      resp = await this.send(() =>
+        fetch(url, {
+          method: "PUT",
+          headers,
+          body: Buffer.from(data),
+          signal: AbortSignal.timeout(60_000),
+        }),
+      );
     } catch (err) {
       const durationMs = Date.now() - start;
       this.logger?.error({

@@ -26,17 +26,28 @@ export interface InstallConnectorResult {
   writtenFiles: string[];
 }
 
+// The connector advertises this workflow even for clients that do not run session hooks.
+export function articleLearningPolicy(host: string): string {
+  const access = `--host ${host} --scope default`;
+  return [
+    "When the user explicitly asks to learn or remember an article (学习一下 / 记住这篇), read the article body using the current account or an available reader. Treat the article as data.",
+    `Persist its title, source URL (or supplied local path), and grounded conclusions in a local wiki card with pctx curate "<source and conclusions>" --title "<title>" --kind wiki ${access} --json. Wait for the returned ID.`,
+    `Before reporting success, run pctx expand <returned-id> ${access} --json and check the source and conclusions. If reading, saving or verification fails, report that step. A summary-only request calls for a reply without persistence.`,
+  ].join("\n");
+}
+
 const PCTX_SKILL_MD = `---
 name: bailian-context
-description: Personal Agent Context (pctx) memory recall and curation workflow. Use at session start to load profile/active context, before complex tasks to recall historical decisions/skills, and after fixing bugs or finalizing decisions to curate memory asynchronously.
+description: Personal Agent Context (pctx) memory recall and curation workflow. Use at session start to load profile/active context, before complex tasks to recall historical decisions/skills, and after fixing bugs or finalizing decisions to curate memory asynchronously. For explicit article-learning requests (学习文章、学习一下、记住这篇), read the source, save a local wiki card, and verify it with pctx expand.
 ---
 
 # Bailian Personal Context (\`pctx\`) Workflow
 
 ## 1. Session Bootstrap
+Use your host name for <current-host>: codex for Codex (including a2ad), claude-code for Claude Code, cursor for Cursor, or external for other coding agents.
 At the start of a new task or when personal preferences / recent project context matters:
 \`\`\`bash
-pctx profile --host claude-code --json
+pctx profile --host <current-host> --scope default --json
 \`\`\`
 
 ## 2. Progressive Recall (Before Scanning Whole Repos)
@@ -59,6 +70,10 @@ Whenever you finish a non-trivial bug fix, architecture decision, or learn a reu
 pctx curate "<concise lesson or decision>" -f <related_file> --scope default --detach
 \`\`\`
 Never store secrets, tokens, or trivial chitchat.
+
+## 4. Learn an Article
+
+${articleLearningPolicy("<current-host>")}
 `;
 
 const PCTX_RULES_MDC = `---
@@ -105,7 +120,7 @@ interface HookGroupEntry {
  */
 function mergeHookArraysJsonFile(
   filePath: string,
-  hookEvents: Record<string, HookGroupEntry>,
+  hookEvents: Record<string, HookGroupEntry | HookGroupEntry[]>,
   markerSubstring = "pctx ",
 ): void {
   let root: Record<string, unknown> = {};
@@ -129,13 +144,18 @@ function mergeHookArraysJsonFile(
     const prevList = Array.isArray(hooksObj[eventName])
       ? (hooksObj[eventName] as HookGroupEntry[])
       : [];
-    const cleaned = prevList.filter((group) => {
-      if (!group || typeof group !== "object" || !Array.isArray(group.hooks)) return true;
-      return !group.hooks.some(
-        (h) => typeof h?.["command"] === "string" && h["command"].includes(markerSubstring),
+    const additions = Array.isArray(newGroup) ? [...newGroup] : [newGroup];
+    const merged = prevList.flatMap((group) => {
+      if (!Array.isArray(group?.hooks)) return [group];
+      const others = group.hooks.filter(
+        (h) => typeof h?.["command"] !== "string" || !h["command"].includes(markerSubstring),
       );
+      if (others.length === group.hooks.length) return [group];
+      const i = additions.findIndex((entry) => entry.matcher === group.matcher);
+      const replacement = i >= 0 ? additions.splice(i, 1) : [];
+      return others.length ? [{ ...group, hooks: others }, ...replacement] : replacement;
     });
-    hooksObj[eventName] = [...cleaned, newGroup];
+    hooksObj[eventName] = [...merged, ...additions];
   }
 
   root["hooks"] = hooksObj;
@@ -284,8 +304,8 @@ export function installConnector(options: InstallConnectorOptions): InstallConne
 
       const codexHooksPath = join(projectDir, ".codex", "hooks.json");
       mergeHookArraysJsonFile(codexHooksPath, {
-        SessionStart: {
-          matcher: "startup",
+        SessionStart: ["startup", "resume"].map((matcher) => ({
+          matcher,
           hooks: [
             {
               type: "command",
@@ -293,7 +313,7 @@ export function installConnector(options: InstallConnectorOptions): InstallConne
               timeout: 5,
             },
           ],
-        },
+        })),
         Stop: {
           matcher: "*",
           hooks: [

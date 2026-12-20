@@ -140,7 +140,21 @@ export class MarkdownStore {
     this.writeActive(`${lines.join("\n").trimEnd()}\n`);
   }
 
+  dailyMessageKeys(day: string): Set<string> {
+    const path = join(this.paths.dailyDir, `${day}.md`);
+    const keys = new Set<string>();
+    if (existsSync(path)) {
+      for (const match of readFileSync(path, "utf-8").matchAll(
+        /^<!-- pctx-im ([a-f0-9 ]+) -->$/gm,
+      )) {
+        for (const key of match[1]!.split(" ")) keys.add(key);
+      }
+    }
+    return keys;
+  }
+
   appendDailyEntry(entry: {
+    segmentId?: string;
     text: string;
     scope: Scope;
     source?: string;
@@ -156,6 +170,7 @@ export class MarkdownStore {
     const ts = (entry.date ?? new Date()).toISOString();
     const header = entry.title ? `### ${entry.title} (${ts})` : `### Entry (${ts})`;
     const metaParts = [`scope: ${entry.scope}`];
+    if (entry.segmentId) metaParts.push(`segmentId: ${entry.segmentId}`);
     if (entry.source) metaParts.push(`source: ${entry.source}`);
     if (entry.files?.length) metaParts.push(`files: ${entry.files.join(", ")}`);
 

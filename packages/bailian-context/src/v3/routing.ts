@@ -1,0 +1,238 @@
+import { z } from "zod";
+import type { Evidence } from "./registry.ts";
+import { Jobs } from "./jobs.ts";
+import { digest, keyOf } from "./store.ts";
+
+export const splitPrompt =
+  "将用户原文拆成可独立理解的最小事实。独立陈述分别输出，单个事实不强拆，噪音也原样输出。每条保留主体、第一人称、否定、时态、归属、条件、未定、重复及必要上下文。不得推断、补充、判断去向或输出标签。只返回JSON数组，每项为两个字符串组成的数组，第一项是原文中精确连续的对应引文，第二项是独立事实文本。无需补充上下文时直接沿用原句。";
+export const routeBody = {
+  model: "decision-model",
+  questions: {
+    route: {
+      type: "choice",
+      instructions:
+        "判断新增信息的去向，仅返回一个大写选项字母。团队事实须已确认且有实质变化，个人信息须是叙述者本人稳定偏好或长期职责。忽略重复、提议、临时要求和他人偏好。",
+      criteria: {
+        A: "只有团队事实，写知识库",
+        B: "只有个人信息，写记忆库",
+        C: "两者兼有，双写",
+        D: "两者皆无，跳过",
+      },
+    },
+  },
+};
+export type Purpose = "split" | "route" | "synthesis";
+export interface Models {
+  invoke(purpose: Purpose, body: Record<string, unknown>): Promise<unknown>;
+}
+export function generation(prompt: string, text: string) {
+  return {
+    model: "qwen-plus",
+    enable_thinking: false,
+    temperature: 0,
+    max_tokens: 512,
+    messages: [
+      { role: "system", content: prompt },
+      { role: "user", content: text },
+    ],
+  };
+}
+export type Rule =
+  | "infer"
+  | "formal"
+  | "remember"
+  | "duplicate"
+  | "temporary"
+  | "forbidden"
+  | "withdraw"
+  | "derived"
+  | "format";
+type Choice = "A" | "B" | "C" | "D";
+export interface Decision {
+  evidence: string;
+  choice?: Choice;
+  gate: "review" | "candidate" | "skip";
+  reason: string;
+}
+const output = z
+  .object({ choice: z.enum(["A", "B", "C", "D"]), confidence: z.number().min(0).max(1).optional() })
+  .strict();
+const clean = (text: string) => text.replace(/[\p{P}\s]/gu, "");
+export function validateSplit(text: string, value: unknown) {
+  if (typeof value !== "string") throw Error("invalid_split");
+  const parts = z
+    .array(z.tuple([z.string().min(1), z.string().min(1)]))
+    .min(1)
+    .max(8)
+    .parse(JSON.parse(value.trim().replace(/^\x60{3}(?:json)?\s*|\x60{3}$/g, "")));
+  const seen = new Set<string>();
+  let index = 0;
+  const result = parts.map(([quote, state]) => {
+    const offset = text.indexOf(quote);
+    if (
+      !clean(quote) ||
+      !state.trim() ||
+      Buffer.byteLength(state) > 1024 ||
+      offset < index ||
+      text.lastIndexOf(quote) !== offset ||
+      clean(state) !== clean(quote) ||
+      seen.has(clean(state)) ||
+      clean(text.slice(index, offset))
+    )
+      throw Error("unverified_span");
+    seen.add(clean(state));
+    index = offset + quote.length;
+    const span: [number, number] = [
+      Array.from(text.slice(0, offset)).length,
+      Array.from(text.slice(0, index)).length,
+    ];
+    if (
+      /(?:同事|朋友|他人).*(?:我|本人)|[，。；,].*(?:我|本人)/u.test(quote) ||
+      /^(?:这句话|上述|其余)/u.test(quote)
+    )
+      throw Error("mixed_subject");
+    return { state, span };
+  });
+  if (
+    clean(text.slice(index)) ||
+    (parts.length > 1 &&
+      /(?:撤回|仅限|仅预发|除非|只在|如果|生效.*新增|不再.*今后|等投票)/u.test(text))
+  )
+    throw Error("lost_context");
+  return result;
+}
+export class Router {
+  constructor(
+    readonly jobs: Jobs,
+    readonly models: Models,
+    readonly enabled: Record<Purpose, boolean> = { split: true, route: true, synthesis: true },
+  ) {}
+  async evaluate(input: Evidence, text: string, rule: Rule = "infer"): Promise<Decision[]> {
+    const { registry, store } = this.jobs;
+    const run = keyOf(input.key, rule, "v3.1");
+    const decide = (
+      item: Evidence,
+      gate: Decision["gate"],
+      reason: string,
+      choice?: Choice,
+    ): Decision => {
+      const decision = { evidence: item.key, gate, reason, choice };
+      return store.put("decision", keyOf(run, item.key), decision);
+    };
+    if (rule === "withdraw") {
+      registry.withdraw(input.key);
+      return [decide(input, "skip", "withdraw")];
+    }
+    if (rule === "forbidden") registry.withdraw(input.key);
+    if (["duplicate", "derived", "forbidden", "format", "temporary"].includes(rule))
+      return [decide(input, "skip", rule, "D")];
+    const prior = store.get<Decision[]>("result", run);
+    let revision;
+    try {
+      revision = registry.verify(input);
+    } catch {
+      return [decide(input, "review", "invalid_authorization")];
+    }
+    if (digest(text) !== input.hash) return [decide(input, "review", "changed")];
+    if (prior) {
+      try {
+        for (const part of prior) registry.verify(store.require("evidence", part.evidence));
+        return prior;
+      } catch {
+        return [decide(input, "review", "stale_result")];
+      }
+    }
+    const verified = input.self === "self" && !!input.speaker && input.speaker === input.subject;
+    if (/撤回这句话|撤销上述/u.test(text)) return [decide(input, "review", "resolve_withdrawal")];
+    if (
+      !/[，,。；;\n]/u.test(text) &&
+      /(?:纯转发|无更新|仅排版|尚未决定|临时要求|收到谢谢)/u.test(text)
+    )
+      return [decide(input, "skip", "rule", "D")];
+    if (rule === "formal" || rule === "remember") {
+      const memory = rule === "remember";
+      if ((memory && !verified) || /(?:同事|他人|代拟|转述|待议)|[，。；,].*我/u.test(text))
+        return [decide(input, "review", "scope")];
+      try {
+        registry.verify(input, ["read", memory ? "messages" : "publish"]);
+      } catch {
+        return [decide(input, "review", "permission")];
+      }
+      return [decide(input, "candidate", rule, memory ? "B" : "A")];
+    }
+    if (!this.enabled.split || !this.enabled.route) return [decide(input, "review", "disabled")];
+    if (store.get("run", run))
+      return [{ evidence: input.key, gate: "review", reason: "in_progress" }];
+    try {
+      registry.verify(input, ["read", "split", "route"]);
+      if (revision.hash !== input.hash) throw Error("missing_context");
+      const claimed = store.atomic(() => {
+        if (store.get("run", run)) return false;
+        store.put("run", run, {
+          source: input.source,
+          epoch: input.epoch,
+          version: input.version,
+          state: "splitting",
+          at: store.now(),
+        });
+        return true;
+      });
+      if (!claimed) return [{ evidence: input.key, gate: "review", reason: "in_progress" }];
+      const parts = validateSplit(
+        text,
+        await this.models.invoke("split", generation(splitPrompt, text)),
+      );
+      const decisions: Decision[] = [];
+      for (const [ordinal, part] of parts.entries()) {
+        registry.verify(input, ["read", "route"]);
+        const item = registry.evidence(revision, text, input.segment, part.span, {
+          self: input.self,
+          speaker: input.speaker,
+          subject: input.subject,
+        });
+        store.put("candidate", keyOf(run, ordinal), {
+          source: item.source,
+          run,
+          ordinal,
+          evidence: item.key,
+        });
+        if (!this.enabled.route) throw Error("disabled");
+        if (/(?:同事|朋友|他人).*(?:喜欢|偏爱|要|偏好)|尚未决定|待议|临时/u.test(part.state)) {
+          decisions.push(decide(item, "skip", "rule", "D"));
+          continue;
+        }
+        const answer = output.safeParse(
+          await this.models.invoke("route", { ...routeBody, state: part.state }),
+        );
+        registry.verify(item);
+        if (!answer.success) {
+          decisions.push(decide(item, "review", "invalid_route"));
+          continue;
+        }
+        const { choice, confidence } = answer.data;
+        if (
+          choice === "C" ||
+          (confidence !== undefined && confidence < 0.8) ||
+          (choice === "B" && !verified) ||
+          (choice === "A" && /我(?:希望|喜欢|偏好|习惯|一向)/u.test(part.state))
+        ) {
+          decisions.push(decide(item, "review", "ambiguous", choice));
+          continue;
+        }
+        if (choice !== "D")
+          registry.verify(item, ["read", choice === "A" ? "publish" : "messages"]);
+        decisions.push(decide(item, choice === "D" ? "skip" : "candidate", "model", choice));
+      }
+      registry.verify(input);
+      store.put("run", run, { source: input.source, state: "complete" });
+      return store.put("result", run, decisions);
+    } catch {
+      store.put("review", run, {
+        source: input.source,
+        state: "review",
+        reason: "inference_or_validation",
+      });
+      return [decide(input, "review", "inference_or_validation")];
+    }
+  }
+}

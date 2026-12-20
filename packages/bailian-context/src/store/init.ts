@@ -22,6 +22,7 @@ export interface InitResult {
 }
 
 const DEFAULT_GITIGNORE = `# Volatile runtime caches and sidecars (never commit)
+v3/
 cache/
 daemon.pid
 *.tmp

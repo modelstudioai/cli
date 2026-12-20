@@ -19,10 +19,17 @@ export interface StandardAttachment {
 }
 
 export interface StandardMessage {
+  chatKind?: "group" | "private" | "unknown";
+  revision?: number;
+  subjectId?: string;
+  withdrawn?: boolean;
+  quoted?: boolean;
   id: string;
   bucketId: string;
   bucketName?: string;
   sender: string;
+  senderId?: string;
+  profile?: string;
   isSelf?: boolean;
   timestamp: string;
   text: string;
@@ -72,12 +79,16 @@ export interface PluginDoctorResult {
 export type PluginHealthStatus = "running" | "stopped" | "degraded";
 
 export interface PluginHostContext {
+  acceptsChat?: (chat: string, kind: "group" | "private" | "unknown") => boolean;
   readonly pluginId: string;
+  readonly dataDir: string;
   readonly scope: Scope;
+  ingestMessages(messages: StandardMessage[]): Promise<void>;
+  offerKnowledge?(uri: string, title: string, text: string, conversationId?: string): Promise<void>;
   getState<T extends Record<string, unknown>>(): T;
   setState<T extends Record<string, unknown>>(patch: Partial<T>): void;
   emitActiveSignal(item: ActiveSignal): void;
-  markDirty(bucketId: string, meta?: { atMe?: boolean; bucketName?: string }): void;
+  markDirty(bucketId: string, meta?: { atMe?: boolean; bucketName?: string; since?: string }): void;
   emitArtifactReady(ref: ArtifactRef): void;
   reportHealth(status: PluginHealthStatus, reason?: string): void;
   log?(
@@ -97,6 +108,7 @@ export interface ContextSourcePlugin {
   doctor(cfg: Record<string, unknown>): Promise<PluginDoctorResult>;
   start?(host: PluginHostContext, cfg: Record<string, unknown>): Promise<void>;
   stop?(): Promise<void>;
+  switchMode?(mode: "live" | "poll"): Promise<void>;
 
   listActiveBuckets?(sinceIso: string, cfg: Record<string, unknown>): Promise<string[]>;
   pullMessages?(

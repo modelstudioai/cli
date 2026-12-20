@@ -1,4 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import type { Archive } from "../v3/runtime.ts";
+import { pctxEntry } from "../v3/meter.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,9 +10,11 @@ import {
   ContextError,
   isScopeAllowed,
   slugify,
+  sha256Text,
   type InboxItem,
   type PluginEntryConfig,
   type Scope,
+  formatDateYmd,
 } from "../shared/index.ts";
 import type { ContextEngine, DirtyFlusher, PointerResolver } from "../engine/index.ts";
 import type { LlmProvider } from "../adapters/llm/index.ts";
@@ -27,6 +31,7 @@ import type {
   PluginHealthStatus,
   PluginHostContext,
   PointerResolution,
+  StandardMessage,
 } from "./contract.ts";
 
 interface DirtyBucketRecord {
@@ -40,8 +45,12 @@ interface DirtyBucketRecord {
 
 interface PluginStateSlice extends Record<string, unknown> {
   buckets?: Record<string, DirtyBucketRecord>;
+  resumedSince?: string;
+  pausedAt?: string;
   lastAliveAt?: string;
 }
+
+const bucketRetryReason = "Bucket write failed, retry pending / 写入失败，等待重试";
 
 interface ActivePluginRuntime {
   id: string;
@@ -61,9 +70,13 @@ export interface PluginStatusSummary {
   reason?: string;
   schemes: string[];
   dirtyBuckets: string[];
+  mode?: "poll" | "live";
+  lastPollAt?: string;
+  lastEventAt?: string;
 }
 
 export interface PluginHostOptions {
+  archive?: Archive;
   engine: ContextEngine;
   llm: LlmProvider;
   bailianMemory?: BailianMemoryAdapter;
@@ -78,6 +91,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
   private readonly engine: ContextEngine;
   private readonly llm: LlmProvider;
   private readonly bailianMemory?: BailianMemoryAdapter;
+  private readonly archive?: Archive;
   private readonly bailianKnowledge?: BailianKnowledgeAdapter;
   private readonly bailianParsex?: BailianParsexAdapter;
   private readonly debounceMs: number;
@@ -88,6 +102,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
   private schemeToPlugin = new Map<string, string>();
 
   constructor(options: PluginHostOptions) {
+    this.archive = options.archive;
     this.engine = options.engine;
     this.llm = options.llm;
     this.bailianMemory = options.bailianMemory;
@@ -98,7 +113,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     this.builtinLoaders = {
       "builtin:dingtalk-dws": async () => {
         const mod = await import("./dingtalk-dws/index.ts");
-        return mod.dingtalkDwsPlugin;
+        return mod.createDingtalkDwsPlugin();
       },
       ...options.builtinLoaders,
     };
@@ -147,6 +162,16 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         scope: entry.scope,
         status: runtime?.status ?? "stopped",
         reason: runtime?.reason,
+        ...(entry.source === "builtin:dingtalk-dws"
+          ? {
+              mode: entry.config.mode === "poll" ? ("poll" as const) : ("live" as const),
+              lastPollAt: (slice.history as { lastPollAt?: string } | undefined)?.lastPollAt,
+              lastEventAt: Object.values(slice.buckets ?? {})
+                .map((b) => b.lastEventAt)
+                .sort()
+                .at(-1),
+            }
+          : {}),
         schemes: runtime?.plugin.schemes ? [...runtime.plugin.schemes] : [],
         dirtyBuckets,
       };
@@ -165,7 +190,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
 
   async enablePlugin(
     id: string,
-    options: { skipDoctor?: boolean } = {},
+    options: { skipDoctor?: boolean; start?: boolean; since?: string } = {},
   ): Promise<PluginStatusSummary> {
     const cfg = this.engine.getConfig();
     const entry = cfg.plugins[id];
@@ -173,6 +198,20 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
       throw new ContextError("NOT_FOUND", `Plugin "${id}" is not registered in config.json.`, 404);
     }
 
+    if (
+      options.since !== undefined &&
+      (entry.enabled ||
+        entry.source !== "builtin:dingtalk-dws" ||
+        entry.config.mode !== "poll" ||
+        !Number.isFinite(Date.parse(options.since)) ||
+        Date.parse(options.since) > Date.now())
+    ) {
+      throw new ContextError(
+        "INVALID_INPUT",
+        "--since requires a past timestamp and a disabled DingTalk plugin in poll mode.",
+        400,
+      );
+    }
     if (!options.skipDoctor) {
       const check = await this.doctorPlugin(id);
       if (!check.ok) {
@@ -185,11 +224,50 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
       }
     }
 
+    if (!entry.enabled && entry.source === "builtin:dingtalk-dws") {
+      this.patchPluginState(id, (s) => {
+        delete s.history;
+        s.historyStart = {
+          profile: entry.config.profile,
+          since: new Date(options.since ?? Date.now()).toISOString(),
+        };
+        if (s.pausedAt) {
+          s.resumedSince = new Date().toISOString();
+          for (const b of Object.values(s.buckets ?? {})) {
+            b.lastProcessedAt = s.resumedSince;
+            b.dirty = false;
+            b.eventCount = 0;
+          }
+          delete s.pausedAt;
+        }
+      });
+    }
     entry.enabled = true;
     this.engine.stateStore.saveConfig(cfg);
     await this.stopSinglePlugin(id);
-    await this.startSinglePlugin(id, entry);
+    if (options.start !== false) await this.startSinglePlugin(id, entry);
 
+    return this.listPlugins().find((p) => p.id === id)!;
+  }
+
+  async setMode(id: string, mode: unknown): Promise<PluginStatusSummary> {
+    const cfg = this.engine.getConfig();
+    const entry = cfg.plugins[id];
+    if (entry?.source !== "builtin:dingtalk-dws" || (mode !== "poll" && mode !== "live")) {
+      throw new ContextError("INVALID_INPUT", "Expected dingtalk-dws mode live or poll.", 400);
+    }
+    const runtime = this.active.get(id);
+    if (entry.enabled && runtime && (entry.config.mode ?? "live") !== mode) {
+      if (!runtime.plugin.switchMode) throw new Error("Plugin does not support mode switching");
+      await runtime.plugin.switchMode(mode);
+    }
+    const latest = this.engine.getConfig();
+    latest.plugins[id]!.config.mode = mode;
+    this.engine.stateStore.saveConfig(latest);
+    if (runtime) {
+      runtime.entry.config.mode = mode;
+      if (mode === "poll") await this.flushPendingBuckets(id);
+    }
     return this.listPlugins().find((p) => p.id === id)!;
   }
 
@@ -202,6 +280,11 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     entry.enabled = false;
     this.engine.stateStore.saveConfig(cfg);
     await this.stopSinglePlugin(id);
+    if (entry.source === "builtin:dingtalk-dws") {
+      this.patchPluginState(id, (s) => {
+        s.pausedAt = new Date().toISOString();
+      });
+    }
     return this.listPlugins().find((p) => p.id === id)!;
   }
 
@@ -290,75 +373,34 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         return;
       }
 
-      if (messages.length > 0) {
-        const distilled = await this.llm.summarizeBatch(messages);
-        const bucketLabel = bucket?.bucketName ?? bucketId;
-        const attLines = distilled.attachments.map(
-          (a) => `- [${a.disposition}] ${a.name}${a.uri ? ` (${a.uri})` : ""} — ${a.reason}`,
-        );
-        const fullDaily = [
-          distilled.summary,
-          distilled.decisions.length
-            ? `\n**Decisions:**\n${distilled.decisions.map((d) => `- ${d}`).join("\n")}`
-            : "",
-          attLines.length ? `\n**Attachments:**\n${attLines.join("\n")}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n");
-
-        this.engine.mdStore.appendDailyEntry({
-          title: `${pluginId}: ${bucketLabel}`,
-          text: fullDaily,
-          scope: rt.entry.scope,
-          source: `${rt.plugin.schemes?.[0] ?? pluginId}://chat/${bucketId}`,
-        });
-
-        for (const action of distilled.actionItems) {
-          this.engine.mdStore.upsertActiveSignal({
-            id: `${pluginId}_${bucketId}_${randomUUID().slice(0, 6)}`,
-            category: "mention",
-            title: action,
-            sourceUri: `${rt.plugin.schemes?.[0] ?? pluginId}://chat/${bucketId}`,
-          });
-        }
-
-        // Route kb_candidate attachments strictly through Inbox approval (never auto-pollute KB)
-        for (const att of distilled.attachments) {
-          if (att.disposition === "kb_candidate") {
-            const inboxItem: InboxItem = {
-              id: `inbox_kb_${randomUUID().slice(0, 8)}`,
-              createdAt: new Date().toISOString(),
-              status: "pending",
-              kind: "kb_candidate",
-              scope: att.scope,
-              title: att.name,
-              reason: att.reason,
-              source: `${rt.plugin.schemes?.[0] ?? pluginId}://chat/${bucketId}`,
-              trust: "external_untrusted",
-              payload: {
-                uri: att.uri,
-              },
-            };
-            this.engine.stateStore.addInboxItem(inboxItem);
-          }
-        }
-
-        this.engine.reindex();
-        this.engine.logger.info({
+      try {
+        if (messages.length)
+          await pctxEntry("dws", () =>
+            this.writeMessages(rt, bucketId, bucket?.bucketName ?? bucketId, messages, flushStart),
+          );
+      } catch {
+        rt.status = "degraded";
+        rt.reason = bucketRetryReason;
+        this.engine.logger.warn({
           module: "plugin",
-          event: "bucket.flushed",
-          message: `Flushed ${messages.length} messages from ${pluginId}/${bucketId} to daily log`,
-          durationMs: Date.now() - flushStart,
-          meta: {
-            pluginId,
-            bucketId,
-            messageCount: messages.length,
-            actionCount: distilled.actionItems.length,
-            decisionCount: distilled.decisions.length,
-          },
+          event: "bucket.write_failed",
+          message: rt.reason,
         });
+        if (this.active.get(pluginId) === rt && !rt.timers.has(bucketId)) {
+          const retry = setTimeout(() => {
+            rt.timers.delete(bucketId);
+            if (this.active.get(pluginId) === rt) void this.flushBucket(pluginId, bucketId);
+          }, 60_000);
+          retry.unref();
+          rt.timers.set(bucketId, retry);
+        }
+        return;
       }
 
+      if (rt.reason === bucketRetryReason) {
+        rt.status = "running";
+        rt.reason = undefined;
+      }
       // Advance watermark only after durable write succeeded; preserve dirty flag if new events arrived concurrently!
       let remainingEvents = 0;
       this.patchPluginState(pluginId, (s) => {
@@ -387,7 +429,178 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     });
   }
 
+  private async writeMessages(
+    rt: ActivePluginRuntime,
+    bucketId: string,
+    bucketLabel: string,
+    rows: StandardMessage[],
+    flushStart: number,
+  ) {
+    const pluginId = rt.id;
+    const dws = rt.entry.source === "builtin:dingtalk-dws";
+    const byDay = new Map<string, StandardMessage[][]>();
+    if (this.archive || this.engine.getConfig().v3) {
+      const archive = this.archive;
+      const ingress = archive?.dws;
+      const scope = this.engine.getConfig().v3;
+      if (
+        !archive ||
+        !ingress ||
+        !dws ||
+        scope?.mode !== "shadow" ||
+        rt.entry.scope === "private" ||
+        scope.tenant !== archive.options.tenant ||
+        scope.principal !== archive.options.principal
+      )
+        return;
+      for (const row of rows) {
+        const sent = Date.parse(row.timestamp);
+        if (!Number.isFinite(sent)) continue;
+        const evidence = ingress.ingest({
+          chat: row.bucketId,
+          kind: row.chatKind ?? "unknown",
+          message: row.id,
+          version: row.revision ?? sent,
+          sent,
+          senderId: row.senderId,
+          subjectId: row.subjectId,
+          quoted: row.quoted,
+          withdrawn: row.withdrawn,
+          text: row.text,
+        });
+        if (evidence) {
+          if (/https?:\/\/\S+\?/iu.test(row.text)) {
+            archive.store.put("review", evidence.key, {
+              source: evidence.source,
+              evidence: evidence.key,
+              reason: "link_parameters",
+            });
+          } else await archive.evaluate(evidence, row.text);
+        }
+      }
+      return;
+    }
+    for (const row of rows) {
+      const date = dws ? new Date(row.timestamp) : new Date();
+      if (!Number.isFinite(date.getTime())) throw new Error("Invalid message date");
+      const day = formatDateYmd(date);
+      const batches = byDay.get(day) ?? [];
+      // AddMemory accepts at most 50 messages. Commit each accepted batch's markers
+      // separately so a later failure cannot replay an already accepted batch.
+      if (!batches.length || (dws && batches.at(-1)!.length >= 50)) batches.push([]);
+      batches.at(-1)!.push(row);
+      byDay.set(day, batches);
+    }
+    for (const [day, batches] of byDay)
+      for (const batch of batches) {
+        const date = dws ? new Date(batch[0]!.timestamp) : new Date();
+        const seen = dws ? this.engine.mdStore.dailyMessageKeys(day) : new Set<string>();
+        const markers: string[] = [];
+        const messages = batch.filter((row) => {
+          if (!dws) return true;
+          const key = createHash("sha256")
+            .update(JSON.stringify([rt.entry.config.profile, bucketId, row.id]))
+            .digest("hex");
+          if (seen.has(key)) return false;
+          seen.add(key);
+          markers.push(key);
+          return true;
+        });
+        if (!messages.length) continue;
+        const effectId = (value: string) =>
+          dws
+            ? createHash("sha256")
+                .update(JSON.stringify([markers, value]))
+                .digest("hex")
+            : randomUUID();
+        const distilled = await this.llm.summarizeBatch(messages);
+        const attLines = distilled.attachments.map(
+          (a) => `- [${a.disposition}] ${a.name}${a.uri ? ` (${a.uri})` : ""} — ${a.reason}`,
+        );
+        const fullDaily = [
+          distilled.summary,
+          distilled.decisions.length
+            ? `\n**Decisions:**\n${distilled.decisions.map((d) => `- ${d}`).join("\n")}`
+            : "",
+          attLines.length ? `\n**Attachments:**\n${attLines.join("\n")}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+
+        for (const action of distilled.actionItems) {
+          this.engine.mdStore.upsertActiveSignal({
+            id: `${pluginId}_${bucketId}_${effectId(action)}`,
+            category: "mention",
+            title: action,
+            sourceUri: `${rt.plugin.schemes?.[0] ?? pluginId}://chat/${bucketId}`,
+          });
+        }
+
+        // Route kb_candidate attachments strictly through Inbox approval (never auto-pollute KB)
+        for (const att of distilled.attachments) {
+          if (att.disposition === "kb_candidate") {
+            const inboxItem: InboxItem = {
+              id: `inbox_kb_${effectId(att.uri ?? att.name)}`,
+              createdAt: new Date().toISOString(),
+              status: "pending",
+              kind: "kb_candidate",
+              scope: rt.entry.scope === "private" ? "private" : att.scope,
+              title: att.name,
+              reason: att.reason,
+              source: `${rt.plugin.schemes?.[0] ?? pluginId}://chat/${bucketId}`,
+              trust: "external_untrusted",
+              payload: {
+                uri: att.uri,
+              },
+            };
+            this.engine.stateStore.addInboxItem(inboxItem);
+          }
+        }
+
+        if (
+          dws &&
+          this.engine.getConfig().plugins[pluginId]?.enabled &&
+          this.bailianMemory?.isConfigured()
+        ) {
+          const configured = rt.entry.config.profile;
+          const account =
+            messages[0]!.profile ?? (typeof configured === "string" ? configured : "default");
+          await this.bailianMemory.extractChat(
+            messages,
+            rt.entry.scope,
+            `dingtalk://chat/${bucketId}`,
+            createHash("sha256").update(account).digest("hex"),
+          );
+        }
+        this.engine.mdStore.appendDailyEntry({
+          title: `${pluginId}: ${bucketLabel.replace(/[\r\n]/g, " ")}`,
+          date,
+          text: markers.length
+            ? `${fullDaily.replace(/^### /gm, "#### ").replaceAll("<!-- pctx-im", "&lt;!-- pctx-im")}\n<!-- pctx-im ${markers.join(" ")} -->`
+            : fullDaily,
+          scope: rt.entry.scope,
+          source: `${rt.plugin.schemes?.[0] ?? pluginId}://chat/${bucketId}`,
+        });
+
+        this.engine.reindex();
+        this.engine.logger.info({
+          module: "plugin",
+          event: "bucket.flushed",
+          message: `Flushed ${messages.length} messages from ${pluginId}/${bucketId} to daily log`,
+          durationMs: Date.now() - flushStart,
+          meta: {
+            pluginId,
+            bucketId,
+            messageCount: messages.length,
+            actionCount: distilled.actionItems.length,
+            decisionCount: distilled.decisions.length,
+          },
+        });
+      }
+  }
+
   async resolvePointer(uri: string): Promise<PointerResolution | undefined> {
+    if (this.archive || this.engine.getConfig().v3) return undefined;
     const schemeMatch = uri.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//);
     if (!schemeMatch?.[1]) return undefined;
     const scheme = schemeMatch[1].toLowerCase();
@@ -436,6 +649,11 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
   }
 
   private async startSinglePlugin(id: string, entry: PluginEntryConfig): Promise<void> {
+    if (
+      (this.archive || this.engine.getConfig().v3) &&
+      (!this.archive?.dws || entry.source !== "builtin:dingtalk-dws" || entry.scope === "private")
+    )
+      return;
     let plugin: ContextSourcePlugin;
     try {
       plugin = await this.loadPluginModule(entry.source);
@@ -498,6 +716,12 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     }
   }
 
+  private async flushPendingBuckets(id: string) {
+    for (const [cid, bucket] of Object.entries(this.getPluginState(id).buckets ?? {})) {
+      if (bucket.dirty) await this.flushBucket(id, cid);
+    }
+  }
+
   private async stopSinglePlugin(id: string): Promise<void> {
     const rt = this.active.get(id);
     if (!rt) return;
@@ -517,13 +741,69 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
       // swallow stop failure to keep daemon shutdown resilient
     }
 
+    if (rt.entry.source === "builtin:dingtalk-dws") await this.flushPendingBuckets(id);
     this.active.delete(id);
   }
 
   private createHostContext(rt: ActivePluginRuntime): PluginHostContext {
     return {
+      acceptsChat: this.archive
+        ? (chat, kind) => this.archive?.dws?.accepts(chat, kind) ?? false
+        : undefined,
       pluginId: rt.id,
+      dataDir: join(
+        this.engine.mdStore.paths.home,
+        "sources",
+        "plugin-" + encodeURIComponent(rt.id),
+      ),
       scope: rt.entry.scope,
+      offerKnowledge: async (uri, title, text, conversationId) => {
+        if (this.archive || this.engine.getConfig().v3) return;
+        if (rt.entry.source !== "builtin:dingtalk-dws" || rt.entry.scope === "private") return;
+        const current = this.engine.getConfig();
+        if (!current.plugins[rt.id]?.enabled || current.plugins[rt.id]?.scope === "private") return;
+        const cfg = current.bailian;
+        if (!cfg.enabled || !cfg.knowledge.indexId || !this.bailianKnowledge) return;
+        const allowed = current.plugins[rt.id]?.config.minutesAutoKb;
+        if (
+          uri.startsWith("dingtalk://poll-minutes/") &&
+          conversationId &&
+          Array.isArray(allowed) &&
+          allowed.includes(conversationId)
+        ) {
+          await this.engine.queue.enqueue("plugin:kb:" + uri, () =>
+            this.syncMarkdown(uri, title, text, rt.entry.scope),
+          );
+          return;
+        }
+        this.engine.stateStore.addInboxItem({
+          id: "inbox_dws_" + sha256Text(JSON.stringify([uri, text])),
+          createdAt: new Date().toISOString(),
+          status: "pending",
+          kind: "kb_candidate",
+          scope: rt.entry.scope,
+          title,
+          reason: "DingTalk · 原文入库 / Upload original to Knowledge",
+          source: uri,
+          trust: "external_untrusted",
+          payload: { uri },
+        });
+      },
+      ingestMessages: async (messages) => {
+        if (!messages.length) return;
+        const first = messages[0]!;
+        await this.engine.queue.enqueue(randomUUID(), () =>
+          pctxEntry("dws", () =>
+            this.writeMessages(
+              rt,
+              first.bucketId,
+              first.bucketName ?? first.bucketId,
+              messages,
+              Date.now(),
+            ),
+          ),
+        );
+      },
       getState: <T extends Record<string, unknown>>() => this.getPluginState(rt.id) as T,
       setState: <T extends Record<string, unknown>>(patch: Partial<T>) => {
         this.patchPluginState(rt.id, (s) => {
@@ -531,11 +811,13 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         });
       },
       emitActiveSignal: (signal: ActiveSignal) => {
+        if (this.archive || this.engine.getConfig().v3) return;
         void this.engine.queue.enqueue(`plugin:active:${rt.id}:${signal.id}`, async () => {
           this.engine.mdStore.upsertActiveSignal(signal);
         });
       },
       markDirty: (bucketId: string, meta) => {
+        if (this.archive && !this.archive.dws?.accepts(bucketId, "group")) return;
         let count = 0;
         const now = new Date().toISOString();
         this.patchPluginState(rt.id, (s) => {
@@ -546,7 +828,14 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
             dirty: true,
             eventCount: count,
             lastEventAt: now,
-            lastProcessedAt: prev?.lastProcessedAt ?? now,
+            lastProcessedAt:
+              prev?.lastProcessedAt ??
+              new Date(
+                Math.max(
+                  Date.parse(meta?.since ?? now),
+                  typeof s.resumedSince === "string" ? Date.parse(s.resumedSince) : 0,
+                ),
+              ).toISOString(),
             hasAtMe: Boolean(prev?.hasAtMe || meta?.atMe),
             bucketName: meta?.bucketName ?? prev?.bucketName,
           };
@@ -574,7 +863,20 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         });
       },
       emitArtifactReady: (ref: ArtifactRef) => {
-        void this.processArtifact(rt.id, ref);
+        if (this.archive || this.engine.getConfig().v3) {
+          if (ref.kind !== "custom" && ref.bucketId)
+            this.archive?.dws?.enqueue({ id: ref.id, chat: ref.bucketId, kind: ref.kind });
+          return;
+        }
+        void this.processArtifact(rt.id, ref).catch(() => {
+          rt.status = "degraded";
+          rt.reason = "Artifact sync failed / 来源同步失败";
+          this.engine.logger.warn({
+            module: "plugin",
+            event: "artifact.failed",
+            message: rt.reason,
+          });
+        });
       },
       reportHealth: (status: PluginHealthStatus, reason?: string) => {
         const prevStatus = rt.status;
@@ -617,6 +919,23 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
     };
   }
 
+  private async syncMarkdown(uri: string, title: string, text: string, scope: Scope) {
+    const directory = mkdtempSync(join(tmpdir(), "pctx-art-"));
+    try {
+      const name = `${slugify(title || "minutes")}.md`;
+      const filePath = assertPathWithinDir(directory, name);
+      writeFileSync(filePath, text, { mode: 0o600 });
+      await this.bailianKnowledge!.syncFile({
+        filePath,
+        logicalKey: uri,
+        fileNameOverride: name,
+        scope,
+      });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+
   private async processArtifact(pluginId: string, ref: ArtifactRef): Promise<void> {
     const rt = this.active.get(pluginId);
     if (!rt || !rt.plugin.pullArtifact) return;
@@ -648,14 +967,18 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         .join("\n");
 
       this.engine.mdStore.appendDailyEntry({
-        title: `${artifact.kind.toUpperCase()}: ${artifact.title}`,
-        text: dailyBody,
+        title: `${artifact.kind.toUpperCase()}: ${artifact.title.replace(/[\r\n]/g, " ")}`,
+        text: dailyBody.replace(/^### /gm, "#### "),
         scope: rt.entry.scope,
         source: artifact.sourceUri,
       });
 
       // 2. Cloud Bailian Memory v2: durable decisions (non-private)
-      if (rt.entry.scope !== "private" && this.bailianMemory?.isConfigured()) {
+      if (
+        rt.entry.source !== "builtin:dingtalk-dws" &&
+        rt.entry.scope !== "private" &&
+        this.bailianMemory?.isConfigured()
+      ) {
         for (const decision of artifact.decisions) {
           await this.bailianMemory
             .addMemory({
@@ -669,27 +992,42 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
       }
 
       // 3. Cloud Bailian Knowledge RAG: full minutes text if autoKb enabled
+      if (rt.entry.source === "builtin:dingtalk-dws" && !artifact.autoKb && artifact.fullText) {
+        await this.createHostContext(rt).offerKnowledge?.(
+          artifact.sourceUri,
+          artifact.title,
+          artifact.fullText,
+        );
+      }
       if (
         artifact.autoKb &&
+        this.engine.getConfig().bailian.enabled &&
         artifact.fullText &&
         this.bailianKnowledge &&
         rt.entry.scope !== "private"
       ) {
-        const tmpDir = mkdtempSync(join(tmpdir(), "pctx-art-"));
-        const safeFileName = `${slugify(artifact.title || artifact.id)}.md`;
-        const tmpFile = assertPathWithinDir(tmpDir, safeFileName);
         try {
-          writeFileSync(tmpFile, `# ${artifact.title}\n\n${artifact.fullText}\n`, "utf-8");
-          await this.bailianKnowledge
-            .syncFile({
-              filePath: tmpFile,
-              logicalKey: artifact.sourceUri,
-              fileNameOverride: safeFileName,
-              scope: rt.entry.scope,
-            })
-            .catch(() => undefined);
-        } finally {
-          rmSync(tmpDir, { recursive: true, force: true });
+          await this.syncMarkdown(
+            artifact.sourceUri,
+            artifact.title,
+            artifact.fullText,
+            rt.entry.scope,
+          );
+        } catch (error) {
+          // A live summary event may not recur. Keep a retryable pointer, never the body.
+          this.engine.stateStore.addInboxItem({
+            id: "inbox_dws_" + sha256Text(JSON.stringify([artifact.sourceUri, artifact.fullText])),
+            status: "pending",
+            createdAt: new Date().toISOString(),
+            kind: "kb_candidate",
+            scope: rt.entry.scope,
+            title: artifact.title,
+            reason: "Retry Knowledge upload / 重试知识库上传",
+            source: artifact.sourceUri,
+            trust: "external_untrusted",
+            payload: { uri: artifact.sourceUri },
+          });
+          throw error;
         }
       }
 

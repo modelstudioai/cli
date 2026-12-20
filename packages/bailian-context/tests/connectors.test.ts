@@ -99,7 +99,18 @@ describe("pctx connectors install & lifecycle hooks", () => {
     const mergedCodexHooks = JSON.parse(
       readFileSync(join(fakeUserHome, ".codex", "hooks.json"), "utf-8"),
     );
-    expect(mergedCodexHooks.hooks.SessionStart).toHaveLength(2);
+    expect(mergedCodexHooks.hooks.SessionStart.map((g: { matcher: string }) => g.matcher)).toEqual([
+      "*",
+      "startup",
+      "resume",
+    ]);
+    const skill = readFileSync(
+      join(fakeUserHome, ".codex", "skills", "bailian-context", "SKILL.md"),
+      "utf8",
+    );
+    expect(skill).toContain("学习一下");
+    expect(skill).toContain("pctx expand <returned-id>");
+
     expect(mergedCodexHooks.hooks.SessionStart[0].hooks[0].command).toBe("existing-hook");
 
     // 1. Fail-open when pctx home is not initialized yet: returns `{}` without creating files or throwing
@@ -137,6 +148,12 @@ describe("pctx connectors install & lifecycle hooks", () => {
     };
     expect(codexStartJson.hookSpecificOutput.hookEventName).toBe("SessionStart");
     expect(codexStartJson.hookSpecificOutput.additionalContext).toContain("<pctx_bootstrap>");
+    expect(codexStartJson.hookSpecificOutput.additionalContext).toContain(
+      "--kind wiki --host codex --scope default",
+    );
+    expect(codexStartJson.hookSpecificOutput.additionalContext).toContain(
+      "pctx expand <returned-id> --host codex --scope default",
+    );
 
     outChunks.length = 0;
     expect(await runCli(["hook", "claude-session-start", "--home", pctxHome, "--local"])).toBe(0);

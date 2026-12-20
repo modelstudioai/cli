@@ -1,0 +1,317 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { PctxConfig } from "../shared/index.ts";
+import { ContextError } from "../shared/errors.ts";
+import { Catalog, digest, id, keyOf } from "./store.ts";
+import { Registry, type Grant, type Evidence, type Source } from "./registry.ts";
+import { Jobs, type Job } from "./jobs.ts";
+import { DwsIngress, type DwsPolicy } from "./dws.ts";
+import { Delivery, Vault, type KeyStore, type Manifest } from "./delivery.ts";
+import type { Revision } from "./registry.ts";
+import { Journal } from "./governance.ts";
+import { Router, type Models, type Purpose, type Rule } from "./routing.ts";
+import { Gateway, type Remote } from "./gateway.ts";
+import { instrumentRemote, withOutbound } from "./ports.ts";
+import { stageKnowledge, type Stages } from "./staged.ts";
+import { pctxWriter, UsageLedger, type UsageEvent, type Attempt } from "./usage.ts";
+
+export interface InferenceReply {
+  result: unknown;
+  resolved?: string;
+  tokens?: Attempt["tokens"];
+}
+export type Sender = (purpose: Purpose, body: Record<string, unknown>) => Promise<InferenceReply>;
+export interface ArchiveOptions {
+  home: string;
+  tenant: string;
+  principal: string;
+  now?: () => number;
+  access?: () => { epoch: number; detail: boolean; aggregate: boolean };
+  grant: Grant;
+  /** Separate opt-in for original, explicitly curated local notes. */
+  dailyGrant?: Grant;
+  modelSender?: Sender;
+  remote?: Remote;
+  stages?: Stages;
+  dws?: DwsPolicy;
+  manifest?: Manifest;
+  keys?: KeyStore;
+  enabled?: Record<Purpose, boolean>;
+  dream?: boolean;
+  verifyOnline?: (row: Source) => boolean;
+  scopeValid?: () => boolean;
+  /** Re-read only the original approved spans. Returned bytes must match the approval digest. */
+  reloadPayload?: (job: Job) => Uint8Array;
+}
+export class Archive {
+  readonly store: Catalog;
+  readonly registry: Registry;
+  readonly jobs: Jobs;
+  readonly usage: UsageLedger;
+  readonly router: Router;
+  readonly journal: Journal;
+  readonly gateway?: Gateway;
+  readonly dws?: DwsIngress;
+  readonly delivery?: Delivery;
+  readonly vault?: Vault;
+  private readonly context = new AsyncLocalStorage<{
+    traceId: string;
+    source: string;
+    parent: string;
+  }>();
+  constructor(readonly options: ArchiveOptions) {
+    this.store = new Catalog(options.home, options.tenant, options.principal, options.now);
+    this.registry = new Registry(this.store, options.verifyOnline, options.scopeValid);
+    this.jobs = new Jobs(this.registry);
+    this.usage = new UsageLedger(this.store, options.access);
+    const models: Models = {
+      invoke: async (purpose, body) => {
+        const sender = options.modelSender;
+        if (!sender || !options.enabled?.[purpose]) throw Error("unbound");
+        const ctx = this.context.getStore();
+        const event: UsageEvent = {
+          id: id(),
+          traceId: ctx?.traceId ?? id(),
+          parent: ctx?.parent,
+          source: ctx?.source ?? "dream",
+          operation: purpose,
+          purpose,
+          requested: purpose === "route" ? "decision-model" : "qwen-plus",
+          kind: "model",
+          startedAt: this.store.now(),
+          status: "failed",
+          revision: 1,
+          producer: "archive",
+          event: id(),
+          attempts: [],
+        };
+        try {
+          const response = await withOutbound(event, () => sender(purpose, body), this.store.now);
+          event.status = "success";
+          const attempt = event.attempts.at(-1);
+          if (attempt) attempt.tokens = response.tokens;
+          event.model = response.resolved;
+          return response.result;
+        } finally {
+          if (event.attempts.length) this.usage.record(event, pctxWriter);
+          else if (event.status === "success") this.usage.gaps++;
+        }
+      },
+    };
+    this.router = new Router(
+      this.jobs,
+      models,
+      options.enabled ?? { split: false, route: false, synthesis: false },
+    );
+    this.journal = new Journal(
+      this.jobs,
+      options.grant,
+      models,
+      options.dream ?? true,
+      !!options.enabled?.synthesis,
+    );
+    if (options.remote)
+      this.gateway = new Gateway(
+        this.jobs,
+        instrumentRemote(
+          options.stages
+            ? stageKnowledge(this.jobs, options.stages, options.remote, this.usage)
+            : options.remote,
+          this.usage,
+          !!options.stages,
+        ),
+      );
+    if (options.dws) this.dws = new DwsIngress(this.registry, options.dws);
+    if (options.manifest) this.delivery = new Delivery(this.registry, options.manifest);
+    if (options.keys) {
+      this.vault = new Vault(this.registry, options.keys);
+      this.vault.sweep();
+    }
+  }
+  declareDocument(object: string, final: boolean, taskEnded: boolean) {
+    const delivery = this.delivery;
+    const path = delivery?.manifest.entries?.get(object);
+    if (!delivery || !path) throw Error("not_authorized");
+    const { source, due } = delivery.declare(object, path, { final, taskEnded });
+    const revision = delivery.evaluate(source);
+    return {
+      source,
+      due,
+      state: !revision ? "waiting" : final ? "review" : "draft",
+      version: revision?.version,
+    };
+  }
+  approveDocument(source: string, version: number, actor: string, until: number) {
+    if (!this.delivery) throw Error("not_authorized");
+    const revision = this.store.require<Revision>("revision", keyOf(source, version));
+    const bytes = this.delivery.read(revision);
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (!text.trim() || text.includes("\0")) throw Error("unsupported_document");
+    return this.store.atomic(() => {
+      const evidence = this.registry.evidence(revision, text, "document");
+      return this.jobs.approve("knowledge", [evidence], revision.hash, actor, until);
+    });
+  }
+  async sendDocument(key: string) {
+    const { gateway, delivery, vault } = this;
+    if (!gateway || !delivery) throw Error("unbound");
+    const job = this.store.require<Job>("job", key);
+    if (job.action !== "knowledge") throw Error("invalid_destination");
+    const revision = this.store.require<Revision>("revision", keyOf(job.source, job.version));
+    let copy: string | undefined;
+    try {
+      await gateway.send(key, () => {
+        const bytes = delivery.read(revision);
+        if (!vault) return bytes;
+        copy = vault.save(
+          revision,
+          bytes,
+          "snapshot",
+          Math.min(job.deadline, this.store.now() + 600000),
+        );
+        return vault.read(copy, "snapshot");
+      });
+    } finally {
+      if (copy && vault) vault.remove(copy);
+    }
+  }
+  /** Independent of Dream. Never replay a sent/unknown job to recover its receipt. */
+  async maintain() {
+    this.vault?.sweep();
+    if (this.store.get("mode", "writer") === "readonly" || this.options.scopeValid?.() === false)
+      return;
+    this.delivery?.rescan();
+    const gateway = this.gateway;
+    if (!gateway) return;
+    for (const job of this.store.all<Job>("job")) {
+      if (this.options.scopeValid?.() === false) return;
+      if (!["messages", "knowledge", "custom"].includes(job.action)) continue;
+      try {
+        if (job.state === "sent" && job.expires <= this.store.now()) this.jobs.claim(job.key);
+        else if (job.state === "pending") await gateway.poll(job.key);
+        else if (["ready", "delay", "leased"].includes(job.state) && job.due <= this.store.now()) {
+          if (job.action === "knowledge" && this.delivery && this.store.get("delivery", job.source))
+            await this.sendDocument(job.key);
+          else if (this.options.reloadPayload)
+            await gateway.send(job.key, () => this.options.reloadPayload!(job));
+        }
+      } catch {
+        this.store.put("review", job.key, { source: job.source, reason: "reconcile" });
+      }
+    }
+    await gateway.cleanup();
+  }
+  close() {
+    this.store.close();
+  }
+  async curateDaily(journal: string, segmentId: string, text: string) {
+    const grant = this.options.dailyGrant;
+    if (
+      !grant ||
+      !grant.rights.includes("retain") ||
+      !grant.rights.includes("read") ||
+      !grant.readers.includes(this.store.principal) ||
+      grant.until <= this.store.now()
+    )
+      return;
+    const anchor = keyOf(segmentId, 0);
+    const item = this.store.atomic(() => {
+      const { source } = this.registry.register("daily", keyOf(journal, anchor), grant);
+      const rev = this.registry.revise(source, digest(text));
+      const proof = this.registry.evidence(rev, text, anchor);
+      this.store.put("dailyLink", keyOf(journal, anchor), { evidence: proof.key, hash: rev.hash });
+      return proof;
+    });
+    await this.evaluate(item, text);
+  }
+  async evaluate(item: Evidence, text: string, rule: Rule = "infer") {
+    const source = this.store.require<Source>("source", item.source).origin;
+    const key = keyOf(item.key, rule, "v3.1");
+    const span = this.store.atomic(
+      () =>
+        this.store.get<{ traceId: string; parent: string; source: string }>("trace", key) ??
+        this.store.put("trace", key, { traceId: id(), parent: id(), source }),
+    );
+    this.store.put("traceSource", keyOf(item.source, span.traceId), {
+      source: item.source,
+      traceId: span.traceId,
+    });
+    const startedAt = this.store.now();
+    const result = await this.context.run(span, () => this.router.evaluate(item, text, rule));
+    for (const candidate of result)
+      this.store.put("evidenceTrace", candidate.evidence, span.traceId);
+    this.usage.record(
+      {
+        id: span.parent,
+        traceId: span.traceId,
+        source,
+        startedAt,
+        operation: rule,
+        kind: "decision",
+        status: result.some((item) => item.gate === "review")
+          ? "review"
+          : result.every((item) => item.gate === "skip")
+            ? "skipped"
+            : "success",
+        producer: "archive",
+        event: span.parent,
+        revision: 1,
+        attempts: [],
+      },
+      pctxWriter,
+    );
+    return result;
+  }
+  approveMessages(
+    evidence: Evidence[],
+    text: string,
+    actor: string,
+    until: number,
+    dependency?: string,
+  ) {
+    if (!evidence.length) throw Error("invalid_approval");
+    const original = this.registry.verify(evidence[0]);
+    if (digest(text) !== original.hash) throw Error("changed");
+    const messages = evidence.map((item) => {
+      this.registry.verify(item, ["read", "messages"]);
+      const decisions = this.store
+        .all<import("./routing.ts").Decision>("decision")
+        .filter((row) => row.evidence === item.key);
+      if (decisions.some((row) => row.choice !== "B" || row.gate !== "candidate"))
+        throw Error("review_required");
+      if (!decisions.length && this.store.get("result", keyOf(item.key, "infer", "v3.1")))
+        throw Error("select_individual_spans");
+      const span = Array.from(text)
+        .slice(...item.span)
+        .join("");
+      if (digest(span) !== item.hash) throw Error("changed");
+      return span;
+    });
+    const payload = Buffer.from(JSON.stringify(messages));
+    const job = this.jobs.approve("messages", evidence, digest(payload), actor, until, dependency);
+    return { job, payload };
+  }
+}
+export function usageForHome(
+  home: string,
+  cfg: PctxConfig,
+  mode: string,
+  params: URLSearchParams,
+  span?: string,
+) {
+  if ((mode !== "summary" && mode !== "list" && mode !== "show") || (mode === "show" && !span))
+    throw new ContextError(
+      "INVALID_INPUT",
+      "Use summary, list or show <id> / 请选择汇总、列表或明细",
+      400,
+    );
+  const store = new Catalog(home, cfg.v3?.tenant ?? "local", cfg.v3?.principal ?? "local");
+  try {
+    return new UsageLedger(store, () => ({
+      epoch: cfg.v3?.epoch ?? 1,
+      detail: cfg.v3?.detail ?? true,
+      aggregate: true,
+    })).query(mode, params, span);
+  } finally {
+    store.close();
+  }
+}

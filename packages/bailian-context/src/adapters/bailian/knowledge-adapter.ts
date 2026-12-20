@@ -43,7 +43,7 @@ function inferCloudKbChunkScope(
   }
   if (
     Array.isArray(meta["tags"]) &&
-    meta["tags"].some((t) => String(t).toLowerCase() === "scope:private")
+    meta["tags"].some((tag) => /^(?:scope:)?private$/i.test(String(tag)))
   ) {
     return "private";
   }
@@ -78,18 +78,21 @@ export interface KbSyncResult {
 }
 
 export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
+  private readonly meter?: import("../../v3/meter.ts").PctxMeter;
   private readonly transport: BailianTransport;
   private readonly getConfig: () => PctxConfig;
   private readonly getWorkspaceId: () => string | undefined;
   private readonly stateStore: StateStore;
 
   constructor(options: {
+    meter?: import("../../v3/meter.ts").PctxMeter;
     transport: BailianTransport;
     getConfig: () => PctxConfig;
     getWorkspaceId: () => string | undefined;
     stateStore: StateStore;
   }) {
     this.transport = options.transport;
+    this.meter = options.meter;
     this.getConfig = options.getConfig;
     this.getWorkspaceId = options.getWorkspaceId;
     this.stateStore = options.stateStore;
@@ -123,6 +126,7 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
     const url = knowledgeSearchEndpoint(workspaceId);
     const resp = await this.transport.requestJson<KnowledgeSearchResponse>({
       url,
+      meter: { kind: "knowledge", operation: "search" },
       method: "POST",
       body,
     });
@@ -193,6 +197,7 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
 
     const lease = await this.transport.requestJson<RagUploadLeaseResponse>({
       url: ragEndpoint(options.workspaceId, RAG_PATHS.applyFileUploadLease),
+      meter: { kind: "knowledge", operation: "lease" },
       method: "POST",
       body: {
         category: options.categoryId,
@@ -218,6 +223,7 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
 
     const added = await this.transport.requestJson<RagAddFileResponse>({
       url: ragEndpoint(options.workspaceId, RAG_PATHS.addFile),
+      meter: { kind: "knowledge", operation: "addFile" },
       method: "POST",
       body: {
         leaseId,
@@ -227,11 +233,23 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
         ...(options.tags?.length ? { tags: options.tags } : {}),
       },
     });
-    const fileId = added.data?.fileId ?? leaseId;
+    const fileId = added.data?.fileId;
+    if (!fileId) {
+      throw new ContextError(
+        "BAILIAN_ERROR",
+        added.message || "File registration returned no file ID.",
+        502,
+      );
+    }
     return { fileId, leaseId, signedUrl: leaseParam.url };
   }
 
   async syncFile(req: KbSyncRequest): Promise<KbSyncResult> {
+    return this.meter
+      ? this.meter.run({ kind: "knowledge", operation: "syncFile" }, () => this.executeSync(req))
+      : this.executeSync(req);
+  }
+  private async executeSync(req: KbSyncRequest): Promise<KbSyncResult> {
     const absPath = resolve(req.filePath);
     const recordKey = req.logicalKey?.trim() || absPath;
     const cfg = this.getConfig();
@@ -302,6 +320,7 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
       await this.transport
         .requestJson<unknown>({
           url: ragEndpoint(workspaceId, RAG_PATHS.indexDeleteFile),
+          meter: { kind: "knowledge", operation: "delete" },
           method: "POST",
           body: { index_id: targetIndex, doc_ids: [prev.docId] },
         })
@@ -310,6 +329,7 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
       await this.transport
         .requestJson<unknown>({
           url: ragEndpoint(workspaceId, RAG_PATHS.deleteFile),
+          meter: { kind: "knowledge", operation: "delete" },
           method: "POST",
           body: { fileId: prev.fileId ?? prev.docId },
         })
@@ -322,12 +342,13 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
       filePath: absPath,
       fileName: formatCloudKbFileName(req.fileNameOverride ?? basename(absPath), scope),
       categoryId,
-      tags: ["source:pctx", `scope:${scope}`],
+      tags: ["pctx", scope],
     });
 
     // 3. Import registered data-center file into the Knowledge Base index!
     const jobResp = await this.transport.requestJson<RagJobCreateResponse>({
       url: ragEndpoint(workspaceId, RAG_PATHS.indexJobCreate),
+      meter: { kind: "knowledge", operation: "append" },
       method: "POST",
       body: {
         indexId,
@@ -338,6 +359,9 @@ export class BailianKnowledgeAdapter implements CloudKnowledgeProvider {
     const jobId =
       (jobResp as { data?: { id?: string; jobId?: string } }).data?.id ??
       (jobResp as { data?: { jobId?: string } }).data?.jobId;
+    if ("success" in jobResp && jobResp.success === false) {
+      throw new ContextError("BAILIAN_ERROR", "Knowledge import failed / 知识库导入失败", 502);
+    }
 
     this.stateStore.updateState((s) => {
       s.kbDocs[recordKey] = {

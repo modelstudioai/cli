@@ -1,3 +1,4 @@
+import { kbCommand } from "../v3/meter.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ import {
   ContextError,
   resolveAllowedScopes,
   slugify,
+  sha256Text,
   type InboxItem,
   type PctxInbox,
   type Scope,
@@ -204,6 +206,22 @@ export class GovernanceEngine {
             );
           }
 
+          const original = item.id.startsWith("inbox_dws_");
+          const current = this.engine.getConfig();
+          if (
+            original &&
+            (!current.bailian.enabled ||
+              !current.plugins["dingtalk-dws"]?.enabled ||
+              current.plugins["dingtalk-dws"]?.scope !== item.scope ||
+              item.id !==
+                "inbox_dws_" + sha256Text(JSON.stringify([item.payload.uri, resolved.text])))
+          ) {
+            throw new ContextError(
+              "SCOPE_DENIED",
+              "DWS source changed or sync disabled / 来源已变更或同步已关闭",
+              403,
+            );
+          }
           const tmpDir = mkdtempSync(join(tmpdir(), "pctx-kb-approve-"));
           try {
             let uploadPath = resolved.tempFilePath;
@@ -219,7 +237,9 @@ export class GovernanceEngine {
               uploadPath = assertPathWithinDir(tmpDir, safeName);
               writeFileSync(
                 uploadPath,
-                `# ${resolved.title || item.title}\n\n${resolved.text}\n`,
+                original
+                  ? resolved.text
+                  : `# ${resolved.title || item.title}\n\n${resolved.text}\n`,
                 "utf-8",
               );
             }
@@ -287,7 +307,7 @@ export class GovernanceEngine {
       throw new ContextError("BAILIAN_ERROR", "Bailian knowledge adapter is not configured.", 400);
     }
     return this.engine.queue.enqueue(`kb:sync:${req.logicalKey ?? req.filePath}`, () =>
-      this.bailianKnowledge!.syncFile(req),
+      kbCommand(() => this.bailianKnowledge!.syncFile(req)),
     );
   }
 

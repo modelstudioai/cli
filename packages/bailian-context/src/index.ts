@@ -1,4 +1,5 @@
 export * from "./shared/index.ts";
+export * as v3 from "./v3/index.ts";
 export * from "./plugins/index.ts";
 export * from "./store/index.ts";
 export * from "./engine/index.ts";

@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import type { Archive } from "../v3/runtime.ts";
+import { journalParts } from "../v3/governance.ts";
+import type { Job } from "../v3/jobs.ts";
+import { digest } from "../v3/store.ts";
 import {
   estimateTokens,
   ScopeSchema,
@@ -30,10 +34,6 @@ export function filterDailyContentForDream(
   doc: LocalMemoryDocument,
   includePrivate: boolean,
 ): string | null {
-  if (includePrivate) {
-    return doc.body;
-  }
-
   const lines = doc.body.split("\n");
   const preamble: string[] = [];
   const sections: string[][] = [];
@@ -52,11 +52,14 @@ export function filterDailyContentForDream(
   if (current) sections.push(current);
 
   if (sections.length === 0) {
-    return doc.scope === "private" ? null : doc.body;
+    return !includePrivate && doc.scope === "private" ? null : doc.body;
   }
 
   const keptSections = sections.filter((sec) => {
     const metaLine = sec.find((l) => l.trimStart().startsWith(">"));
+    // These entries already have a dedicated Memory or Knowledge route.
+    if (metaLine && /source: dingtalk:\/\/(chat|minutes|doc)\//.test(metaLine)) return false;
+    if (includePrivate) return true;
     if (!metaLine) {
       return doc.scope !== "private";
     }
@@ -78,6 +81,8 @@ export function filterDailyContentForDream(
 }
 
 export interface DreamRunResult {
+  governance?: { state: string; count: number };
+  reason?: "disabled";
   dryRun: boolean;
   scannedDailyFiles: string[];
   applied: Array<{ type: string; id: string; relPath: string; cloudSynced: boolean }>;
@@ -104,17 +109,20 @@ export interface DreamCatchUpResult {
 }
 
 export class DreamEngine {
+  private readonly archive?: Archive;
   private readonly engine: ContextEngine;
   private readonly llm: LlmProvider;
   private readonly bailianMemory?: BailianMemoryAdapter;
   private retryState: { windowMin: number; attempts: number; nextRetryAtMs: number } | null = null;
 
   constructor(options: {
+    archive?: Archive;
     engine: ContextEngine;
     llm: LlmProvider;
     bailianMemory?: BailianMemoryAdapter;
   }) {
     this.engine = options.engine;
+    this.archive = options.archive;
     this.llm = options.llm;
     this.bailianMemory = options.bailianMemory;
   }
@@ -133,8 +141,20 @@ export class DreamEngine {
     const now = options.now ?? new Date();
     const nowMs = now.getTime();
     const cfg = this.engine.getConfig();
-    if (!cfg.dream.enabled) {
+    if (!cfg.dream.enabled || cfg.v3?.mode === "readonly") {
       return { due: false, reason: "disabled" };
+    }
+    if (
+      this.archive?.store
+        .all<Job>("job")
+        .some(
+          (job) =>
+            job.action === "segment" &&
+            (((job.state === "delay" || job.state === "ready") && job.due <= nowMs) ||
+              (job.state === "leased" && job.expires <= nowMs)),
+        )
+    ) {
+      return { due: true, reason: "completed", matchedWindow: now };
     }
 
     const state = this.engine.stateStore.loadState();
@@ -167,8 +187,9 @@ export class DreamEngine {
     }
 
     const matchedMin = Math.floor(matchedWindow.getTime() / 60_000);
+    if (this.archive?.store.get("window", String(matchedMin)))
+      return { due: false, reason: "not_due" };
     if (
-      !options.ignoreCooldown &&
       this.retryState &&
       this.retryState.windowMin === matchedMin &&
       nowMs < this.retryState.nextRetryAtMs
@@ -212,6 +233,8 @@ export class DreamEngine {
     });
     try {
       const result = await this.run({ dryRun: false, now });
+      if (this.archive && !result.reason)
+        this.archive.store.put("window", String(matchedMin), true);
       this.retryState = null;
       return {
         triggered: true,
@@ -258,7 +281,68 @@ export class DreamEngine {
     const dryRun = options.dryRun ?? false;
     const cfg = this.engine.getConfig();
     const state = this.engine.stateStore.loadState();
+    if (!cfg.dream.enabled || cfg.v3?.mode === "readonly") {
+      return {
+        dryRun,
+        reason: "disabled",
+        scannedDailyFiles: [],
+        applied: [],
+        queuedToInbox: [],
+        interests: [],
+        checkpoint: state.dreamCheckpoint,
+      };
+    }
 
+    if (cfg.v3 || this.archive) {
+      const archive = this.archive;
+      if (
+        !archive ||
+        !cfg.v3 ||
+        cfg.v3.tenant !== archive.options.tenant ||
+        cfg.v3.principal !== archive.options.principal
+      ) {
+        throw new Error("V3 scope changed, restart required / 身份变更需重启");
+      }
+      const cutoff = refNow.getTime() - cfg.dream.scanDays * 86400000;
+      const pending = archive.journal.pendingKeys();
+      const docs = this.engine.mdStore.listDailyDocumentsSince(
+        null,
+        pending.size ? Infinity : cfg.dream.scanDays,
+        refNow.getTime(),
+      );
+      const parts = docs.flatMap((doc) =>
+        journalParts(doc.relPath, doc.body)
+          .filter((part) => doc.mtimeMs >= cutoff || pending.has(archive.journal.segmentKey(part)))
+          .filter((part) => !/^\s*# Daily Log[^\n]*\s*$/u.test(part.text))
+          .map((part) => ({ ...part, private: part.private || doc.scope === "private" })),
+      );
+      archive.journal.enabled = true;
+      const governance = await archive.journal.run(
+        parts,
+        async (evidence) => {
+          const part = parts.find(
+            (item) => item.anchor === evidence.segment && digest(item.text) === evidence.hash,
+          );
+          if (!part) throw new Error("invalid");
+          // Daily notes are not a model grant. Keep original evidence for local review only.
+          archive.store.put("review", evidence.key, {
+            source: evidence.source,
+            evidence: evidence.key,
+            reason: "journal",
+          });
+        },
+        { preview: dryRun, limit: cfg.dream.maxUnits },
+      );
+      return {
+        dryRun,
+        governance,
+        scannedDailyFiles: docs.map((doc) => doc.relPath),
+        applied: [],
+        queuedToInbox: [],
+        interests: [],
+        checkpoint: state.dreamCheckpoint,
+      };
+    }
     const rawDailyDocs = this.engine.mdStore.listDailyDocumentsSince(
       state.dreamCheckpoint,
       cfg.dream.scanDays,
@@ -548,7 +632,11 @@ export class DreamEngine {
     validFrom?: string,
   ): Promise<{ synced: boolean; memoryNodeId?: string }> {
     const cfg = this.engine.getConfig();
-    if ((scope === "private" && !cfg.bailian.syncPrivate) || !this.bailianMemory?.isConfigured()) {
+    if (
+      cfg.v3 ||
+      (scope === "private" && !cfg.bailian.syncPrivate) ||
+      !this.bailianMemory?.isConfigured()
+    ) {
       return { synced: false };
     }
     try {

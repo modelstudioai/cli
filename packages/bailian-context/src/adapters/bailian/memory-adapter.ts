@@ -21,6 +21,7 @@ import type {
   StashedFullItem,
 } from "../../engine/index.ts";
 import type { BailianTransport } from "./client.ts";
+import type { StandardMessage } from "../../plugins/contract.ts";
 
 export interface AddCloudMemoryInput {
   content: string;
@@ -94,6 +95,7 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     const url = memoryEndpoint(workspaceId, memorySearchPath());
     const resp = await this.transport.requestJson<MemorySearchResponse>({
       url,
+      meter: { kind: "memory", operation: "search" },
       method: "POST",
       body,
     });
@@ -102,6 +104,55 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     return nodes
       .map((node) => this.nodeToCandidate(node))
       .filter((item) => cloudEligibleScopes.includes(item.scope));
+  }
+
+  async extractChat(rows: StandardMessage[], scope: Scope, source: string, account: string) {
+    const { enabled, syncPrivate, memory } = this.getConfig().bailian;
+    const workspace = this.getWorkspaceId();
+    if (!enabled || !workspace || !memory.userId || (scope === "private" && !syncPrivate)) return;
+    const messages = rows.filter((row) => row.text.trim());
+    if (!messages.length) return;
+    const body: MemoryAddRequest = {
+      user_id: memory.userId,
+      ...(memory.libraryId ? { memory_library_id: memory.libraryId } : {}),
+      ...(memory.obsProjectId ? { project_ids: [memory.obsProjectId] } : {}),
+      messages: messages.map((row) => ({
+        role: row.isSelf === true ? "user" : "assistant",
+        content: row.isSelf === true ? row.text : `[钉钉发言人 ${row.sender}] ${row.text}`,
+      })),
+      meta_data: {
+        scope,
+        source,
+        account,
+        valid_from: messages[0]!.timestamp,
+        provenance: JSON.stringify(
+          messages.map(({ id, sender, senderId, timestamp, isSelf }) => ({
+            id,
+            sender,
+            senderId,
+            timestamp,
+            isSelf,
+          })),
+        ),
+      },
+    };
+    const response = await this.transport.requestJson<MemoryAddAsyncResponse>({
+      url: memoryEndpoint(workspace, memoryAddAsyncPath()),
+      meter: { kind: "memory", operation: "add" },
+      method: "POST",
+      body,
+    });
+    if (
+      ("success" in response && response.success === false) ||
+      !(response.event_id || response.events?.some((event) => event.event_id)) ||
+      response.events?.some((event) => event.status === "FAILED")
+    ) {
+      throw new ContextError(
+        "BAILIAN_ERROR",
+        "Memory extraction was not accepted / 记忆抽取未受理",
+        502,
+      );
+    }
   }
 
   async addMemory(input: AddCloudMemoryInput): Promise<AddCloudMemoryResult | undefined> {
@@ -145,6 +196,7 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     const url = memoryEndpoint(workspaceId, memoryAddAsyncPath());
     const response = await this.transport.requestJson<MemoryAddAsyncResponse>({
       url,
+      meter: { kind: "memory", operation: "add" },
       method: "POST",
       body,
     });
@@ -206,6 +258,7 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     const url = memoryEndpoint(workspaceId, memoryNodePath(nodeId));
     await this.transport.requestJson<unknown>({
       url,
+      meter: { kind: "memory", operation: "update" },
       method: "PATCH",
       body,
     });
@@ -244,6 +297,7 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
     const url = memoryEndpoint(workspaceId, memorySkillExportPath(nodeId));
     const resp = await this.transport.requestJson<MemorySkillExportResponse>({
       url,
+      meter: { kind: "memory", operation: "skill.export" },
       method: "GET",
     });
     return resp.memory_node;
@@ -260,6 +314,7 @@ export class BailianMemoryAdapter implements CloudSearchProvider {
       try {
         const resp = await this.transport.requestJson<MemoryEventResponse>({
           url,
+          meter: { kind: "memory", operation: "event.get" },
           method: "GET",
         });
         const events = resp.events ?? [];

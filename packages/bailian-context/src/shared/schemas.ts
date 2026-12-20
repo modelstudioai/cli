@@ -51,6 +51,42 @@ export type BailianKnowledgeConfig = z.infer<typeof BailianKnowledgeConfigSchema
 
 export const ConfigSchema = z.object({
   version: z.literal(1).default(1),
+  v3: z
+    .object({
+      tenant: z.string().min(1),
+      principal: z.string().min(1),
+      epoch: z.number().int().positive().default(1),
+      detail: z.boolean().default(false),
+      mode: z.enum(["shadow", "readonly"]).default("shadow"),
+    })
+    .strict()
+    .optional(),
+  models: z
+    .object({ generation: z.literal("qwen-plus"), classification: z.literal("decision-model") })
+    .strict()
+    .optional(),
+  split: z
+    .object({
+      enabled: z.boolean(),
+      temperature: z.literal(0),
+      enableThinking: z.literal(false),
+      maxTokens: z.literal(512),
+      maxFacts: z.literal(8),
+    })
+    .strict()
+    .optional(),
+  route: z
+    .object({
+      enabled: z.boolean(),
+      mode: z.literal("systemone"),
+      questionType: z.literal("choice"),
+    })
+    .strict()
+    .optional(),
+  policy: z
+    .object({ onInvalid: z.literal("review"), autoPublish: z.literal(false) })
+    .strict()
+    .optional(),
   daemon: z
     .object({
       host: z.string().default("127.0.0.1"),
@@ -119,6 +155,7 @@ export const ConfigSchema = z.object({
       enabled: z.boolean().default(true),
       cron: z.string().default("0 23 * * *"),
       scanDays: z.number().int().min(1).max(30).default(2),
+      synthesisEnabled: z.boolean().optional(),
       maxUnits: z.number().int().min(1).max(20).default(5),
       includePrivate: z.boolean().default(false),
     })

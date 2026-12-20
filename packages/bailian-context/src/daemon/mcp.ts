@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline";
+import { pctxEntry } from "../v3/meter.ts";
 import { ContextError, type QueryMode, type Scope } from "../shared/index.ts";
 import type { ContextEngine } from "../engine/index.ts";
 
@@ -127,7 +128,28 @@ export async function handleMcpJsonRpc(
     return {
       jsonrpc: "2.0",
       id,
-      result: { tools: MCP_TOOLS },
+      result: {
+        tools: engine.declareDocument
+          ? [
+              ...MCP_TOOLS,
+              {
+                name: "context_deliver",
+                description:
+                  "Declare a pre-authorized document for local review / 登记清单内的交付件，等待本地复核",
+                inputSchema: {
+                  type: "object",
+                  properties: {
+                    object: { type: "string" },
+                    final: { type: "boolean" },
+                    taskEnded: { type: "boolean" },
+                  },
+                  required: ["object"],
+                  additionalProperties: false,
+                },
+              },
+            ]
+          : MCP_TOOLS,
+      },
     };
   }
 
@@ -140,7 +162,7 @@ export async function handleMcpJsonRpc(
         : {};
 
     try {
-      const data = await dispatchMcpTool(engine, name, args);
+      const data = await pctxEntry("mcp", () => dispatchMcpTool(engine, name, args));
       return {
         jsonrpc: "2.0",
         id,
@@ -175,6 +197,17 @@ async function dispatchMcpTool(
   const scope = typeof args["scope"] === "string" ? (args["scope"] as Scope) : undefined;
 
   switch (name) {
+    case "context_deliver":
+      if (
+        !engine.declareDocument ||
+        typeof args.object !== "string" ||
+        Object.keys(args).some((key) => !["object", "final", "taskEnded"].includes(key)) ||
+        [args.final, args.taskEnded].some(
+          (value) => value !== undefined && typeof value !== "boolean",
+        )
+      )
+        throw new ContextError("SCOPE_DENIED", "Invalid delivery / 交付声明无效", 403);
+      return engine.declareDocument(args.object, args.final === true, args.taskEnded === true);
     case "context_bootstrap":
       return engine.profile({ host, scope });
     case "context_recall":

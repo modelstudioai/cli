@@ -144,6 +144,10 @@ export interface ContextEngineDeps {
 }
 
 export class ContextEngine {
+  declareDocument?: (object: string, final: boolean, taskEnded: boolean) => unknown;
+  recordDaily?: (journal: string, segmentId: string, text: string) => Promise<void>;
+  recordCacheHit?: (kind: "memory" | "knowledge") => void;
+  private readonly cacheLegs = new WeakMap<QueryResponse, ("memory" | "knowledge")[]>();
   readonly stateStore: StateStore;
   readonly mdStore: MarkdownStore;
   readonly sidecar: SidecarStore;
@@ -340,6 +344,7 @@ export class ContextEngine {
     );
     const cached = this.queryCache.get(cacheKey);
     if (cached) {
+      for (const kind of this.cacheLegs.get(cached) ?? []) this.recordCacheHit?.(kind);
       const traceId = randomUUID();
       const response: QueryResponse = {
         ...cached,
@@ -475,6 +480,10 @@ export class ContextEngine {
       latencyMs: Date.now() - start,
     };
 
+    const legs: ("memory" | "knowledge")[] = [];
+    if (mode !== "chunks" && memReady && memResult.status === "fulfilled") legs.push("memory");
+    if (mode !== "memories" && kbReady && ragResult.status === "fulfilled") legs.push("knowledge");
+    this.cacheLegs.set(response, legs);
     this.queryCache.set(cacheKey, response);
     this.recordRetrievalSidecars(response, queryText, req.host);
     return response;
@@ -626,14 +635,20 @@ export class ContextEngine {
     resolveAllowedScopes(cfg, req.host, targetScope);
 
     const kind = req.kind ?? "daily";
-    const jobKey = `curate:${kind}:${targetScope}:${sha256Text(text).slice(0, 12)}`;
+    const jobKey = cfg.v3
+      ? sha256Text(
+          JSON.stringify([kind, targetScope, text, req.title, req.source, req.host, req.files]),
+        )
+      : `curate:${kind}:${targetScope}:${sha256Text(text).slice(0, 12)}`;
 
     return this.queue.enqueue(jobKey, async () => {
       let id: string;
       let relPath: string;
 
       if (kind === "daily") {
+        const segmentId = cfg.v3 ? randomUUID() : undefined;
         const res = this.mdStore.appendDailyEntry({
+          segmentId,
           text,
           scope: targetScope,
           title: req.title,
@@ -641,9 +656,13 @@ export class ContextEngine {
           files: req.files,
         });
         relPath = res.relPath;
-        id = `daily:${sha256Text(text).slice(0, 8)}`;
+        id = `daily:${segmentId ?? sha256Text(text).slice(0, 8)}`;
+        if (segmentId && targetScope !== "private" && !req.source && !/^### /mu.test(text)) {
+          await this.recordDaily?.(relPath, segmentId, text);
+        }
       } else {
         const doc = this.mdStore.writeDigestEntry({
+          fileName: cfg.v3 ? randomUUID() : undefined,
           kind,
           title: req.title ?? text.slice(0, 40),
           summary: req.summary ?? (text.length > 80 ? `${text.slice(0, 80)}...` : text),

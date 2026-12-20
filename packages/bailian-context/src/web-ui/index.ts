@@ -25,7 +25,14 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
   .badge.ok { color: var(--ok); border-color: var(--ok); }
   .badge.warn { color: var(--warn); border-color: var(--warn); }
   .badge.err { color: var(--err); border-color: var(--err); }
-  nav { display: flex; gap: 8px; padding: 12px 24px 0; }
+  nav { display: flex; flex-wrap:wrap; gap: 8px; padding: 12px 24px 0; }
+  #usage-form { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr)); align-items:end; }
+  #usage-form label { display:grid; gap:5px; color:var(--muted);font-size:12px; }
+  #usage-form input,#usage-form select { width:100%;min-width:0;height:34px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--border);padding:6px; }
+  #usage-form .btn {height:34px;}
+  #tab-usage td {white-space:nowrap;font-variant-numeric:tabular-nums;}
+  #usage-stats {line-height:1.8;}
+  #usage-detail:empty {display:none;}
   nav button { border: 1px solid var(--border); background: var(--card); color: var(--fg); padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; }
   nav button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
   main { padding: 16px 24px 32px; max-width: 1100px; }
@@ -61,6 +68,7 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
   <button data-tab="traces">Context Trace &amp; 检索调试</button>
   <button data-tab="plugins">可插拔插件 (Plugins)</button>
   <button data-tab="logs">系统日志 (Logs)</button>
+  <button data-tab="usage">用量 Usage</button>
 </nav>
 <main>
   <section id="tab-inbox" class="panel active"><div id="inbox-list">Loading...</div></section>
@@ -131,6 +139,28 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
       <button class="btn" id="reload-plugins">热重载插件</button>
     </div>
     <div id="plugin-list">Loading...</div>
+  </section>
+  <section id="tab-usage" class="panel">
+    <div class="card">
+      <h2>用量与调用明细</h2>
+      <p>仅统计 pctx 发起的调用，含后台任务。查询本页不计入用量。未知 token 不按零计算。</p>
+      <form id="usage-form">
+        <label>类别 <select name="kind"><option value="all">全部</option><option value="model">模型</option><option value="memory">记忆</option><option value="knowledge">知识库</option><option value="decision">规则</option></select></label>
+        <label>起始 <input name="from" type="date"></label>
+        <label>截止（不含） <input name="to" type="date"></label>
+        <label>时区 <input name="tz" value="Asia/Shanghai"></label>
+        <label>模型 <input name="model" placeholder="qwen-plus"></label>
+        <label>视图 <select name="view"><option value="">默认</option><option value="command">命令</option><option value="attempt">单次发送</option></select></label>
+        <label>操作 <input name="operation" placeholder="search"></label>
+        <label>命令 <input name="command" placeholder="pctx.kb.sync"></label>
+        <label>用途 <select name="purpose"><option value="">全部</option><option>split</option><option>route</option><option>synthesis</option></select></label>
+        <button class="btn primary">查询</button>
+      </form>
+      <p id="usage-stats" role="status"></p>
+      <div style="overflow:auto"><table><thead><tr><th>时间</th><th>操作</th><th>模型</th><th>状态</th><th>发送</th><th>已知 token</th><th>详情</th></tr></thead><tbody id="usage-rows"></tbody></table></div>
+      <button id="usage-next" class="btn" disabled>下一页</button>
+      <pre id="usage-detail" style="white-space:pre-wrap"></pre>
+    </div>
   </section>
   <section id="tab-logs" class="panel">
     <div class="card">
@@ -431,6 +461,65 @@ document.getElementById("refresh-memories").onclick = refreshMemories;
 document.getElementById("mem-kind").onchange = refreshMemories;
 document.getElementById("mem-scope").onchange = refreshMemories;
 document.getElementById("mem-superseded").onchange = refreshMemories;
+const usageForm=document.getElementById("usage-form"),usageNext=document.getElementById("usage-next");
+let usageGeneration=0;
+usageForm.elements.kind.onchange=()=>{
+ usageForm.elements.operation.value="";usageForm.elements.command.value="";usageForm.elements.view.value="";
+ if(usageForm.elements.kind.value!=="model"){
+  usageForm.elements.model.value="";
+  usageForm.elements.purpose.value="";
+ }
+};
+usageForm.oninput=()=>{usageGeneration++;usageNext.disabled=true;document.getElementById("usage-detail").textContent="";document.getElementById("usage-rows").replaceChildren();};
+async function usageRefresh(cursor){
+ const generation=++usageGeneration;
+ const params=new URLSearchParams();
+ if(cursor)params.set("cursor",cursor);
+ else {
+  if(usageForm.elements.model.value||usageForm.elements.purpose.value)usageForm.elements.kind.value="model";
+  for(const [name,value] of new FormData(usageForm))if(value)params.set(name,value);
+  params.set("limit","20");
+ }
+ const rows=document.getElementById("usage-rows"),status=document.getElementById("usage-stats"),detail=document.getElementById("usage-detail");
+ rows.replaceChildren();detail.textContent="";usageNext.disabled=true;
+ try {
+  if(!cursor){
+   const initial=await apiFetch("/v1/usage/summary?"+params);
+   if(!initial.ok)throw Error();
+   const overview=await initial.json();
+   if(generation!==usageGeneration)return;
+   if(!overview.detail){
+     status.textContent="pctx · 汇总权限 · "+overview.matched+" 项 · "+overview.summary.attempts+" 次发送";
+     detail.textContent=JSON.stringify({summary:overview.summary,groups:overview.groups},null,2);
+     return;
+   }
+   params.set("snapshot",overview.snapshot);
+   for(const name of ["from","to","tz"])params.delete(name);
+  }
+  const response=await apiFetch("/v1/usage/events?"+params);
+  if(!response.ok)throw Error();
+  const data=await response.json();
+  if(generation!==usageGeneration)return;
+  const stats=data.summary;
+  status.textContent="pctx · "+data.window.tz+" · "+data.matched+" 项 · "+stats.attempts+" 次发送 · 已知输入 / 输出 / 总量 "+["input","output","total"].map(field=>stats.known[field].sum??"未知").join(" / ")+" · 缺总量 "+stats.known.total.missing;
+  for(const item of data.items){
+   const row=rows.insertRow();
+   const stamp=new Date(item.startedAt).toLocaleString("zh-CN",{timeZone:data.window.tz,hour12:false});
+   const totals=item.attempts.map(attempt=>attempt.tokens?.total).filter(total=>total!=null);
+   const known=totals.length?totals.reduce((sum,total)=>sum+total,0):item.kind==="model"?"未知":"—";
+   for(const value of [stamp,item.command&&data.view==="command"?item.command:item.operation,item.model||item.requested||"—",item.status,item.attempts.length,known])row.insertCell().textContent=value;
+   const button=document.createElement("button");button.textContent="展开";row.insertCell().append(button);
+   button.onclick=async()=>{
+    const query=new URLSearchParams({snapshot:data.snapshot,kind:item.kind,view:data.view});
+    const result=await apiFetch("/v1/usage/events/"+encodeURIComponent(item.id)+"?"+query);
+    const payload=await result.json();
+    if(generation===usageGeneration)detail.textContent=result.ok?JSON.stringify({item:payload.items[0],trace:payload.trace},null,2):"读取权限或快照已失效";
+   };
+  }
+  usageNext.disabled=!data.nextCursor;usageNext.onclick=()=>usageRefresh(data.nextCursor);
+ }catch{if(generation===usageGeneration)status.textContent="查询失败，请检查权限、日期和时区";}
+}
+usageForm.onsubmit=event=>{event.preventDefault();usageRefresh();};
 document.querySelectorAll("nav button").forEach(btn=>{
   btn.onclick = () => {
     document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));
@@ -438,6 +527,7 @@ document.querySelectorAll("nav button").forEach(btn=>{
     btn.classList.add("active");
     document.getElementById("tab-"+btn.dataset.tab).classList.add("active");
     if (btn.dataset.tab === "logs") refreshLogs();
+    if (btn.dataset.tab === "usage") usageRefresh();
     if (btn.dataset.tab === "memories") refreshMemories();
   };
 });

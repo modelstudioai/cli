@@ -227,6 +227,7 @@ async function waitForSeedImportJob(options: {
         };
       }>({
         url: statusUrl.toString(),
+        meter: { kind: "knowledge", operation: "job.status" },
         method: "GET",
       })
       .catch(() => undefined);
@@ -338,6 +339,7 @@ export async function runCloudInit(options: {
       const listed = await transport
         .requestJson<{ memory_libraries?: MemoryLibraryItem[]; data?: MemoryLibraryItem[] }>({
           url: listUrl,
+          meter: { kind: "memory", operation: "library.list" },
           method: "GET",
         })
         .catch((): { memory_libraries?: MemoryLibraryItem[]; data?: MemoryLibraryItem[] } => ({}));
@@ -356,6 +358,7 @@ export async function runCloudInit(options: {
       } else {
         const created = await transport.requestJson<{ memory_library_id?: string }>({
           url: memoryEndpoint(workspaceId, "/api/v2/apps/memory/libraries"),
+          meter: { kind: "memory", operation: "library.create" },
           method: "POST",
           body: {
             name: libName,
@@ -421,6 +424,7 @@ export async function runCloudInit(options: {
       const listedRules = await transport
         .requestJson<{ memory_projects?: MemoryRuleItem[]; data?: MemoryRuleItem[] }>({
           url: rulesUrl,
+          meter: { kind: "memory", operation: "project.list" },
           method: "GET",
         })
         .catch((): { memory_projects?: MemoryRuleItem[]; data?: MemoryRuleItem[] } => ({}));
@@ -439,6 +443,7 @@ export async function runCloudInit(options: {
         } else {
           const createdObs = await transport.requestJson<{ project_id?: string }>({
             url: memoryEndpoint(workspaceId, "/api/v2/apps/memory/memory_projects"),
+            meter: { kind: "memory", operation: "project.create" },
             method: "POST",
             body: {
               memory_library_id: libraryId,
@@ -477,6 +482,7 @@ export async function runCloudInit(options: {
         } else {
           const createdSkill = await transport.requestJson<{ project_id?: string }>({
             url: memoryEndpoint(workspaceId, "/api/v2/apps/memory/memory_projects"),
+            meter: { kind: "memory", operation: "project.create" },
             method: "POST",
             body: {
               memory_library_id: libraryId,
@@ -525,6 +531,7 @@ export async function runCloudInit(options: {
       const catList = await transport
         .requestJson<RagListCategoryResponse>({
           url: ragEndpoint(workspaceId, RAG_PATHS.listCategory),
+          meter: { kind: "knowledge", operation: "category.list" },
           method: "POST",
           body: { type: "UNSTRUCTURED", categoryName },
         })
@@ -551,6 +558,7 @@ export async function runCloudInit(options: {
       } else {
         const addedCat = await transport.requestJson<RagAddCategoryResponse>({
           url: ragEndpoint(workspaceId, RAG_PATHS.addCategory),
+          meter: { kind: "knowledge", operation: "category.add" },
           method: "POST",
           body: { categoryName, categoryType: "UNSTRUCTURED" },
         });
@@ -592,6 +600,7 @@ export async function runCloudInit(options: {
       const listedIdx = await transport
         .requestJson<RagIndexListResponse>({
           url: idxUrl.toString(),
+          meter: { kind: "knowledge", operation: "index.list" },
           method: "GET",
         })
         .catch(() => undefined);
@@ -630,6 +639,7 @@ export async function runCloudInit(options: {
 
           const createdIdx = await transport.requestJson<RagCreateIndexV2Response>({
             url: ragEndpoint(workspaceId, RAG_PATHS.indexCreateV2),
+            meter: { kind: "knowledge", operation: "index.create" },
             method: "POST",
             body: {
               name: kbName,
@@ -697,6 +707,7 @@ export async function runCloudInit(options: {
       const svcList = await transport
         .requestJson<RagAgentListResponse>({
           url: ragEndpoint(workspaceId, RAG_PATHS.agentList),
+          meter: { kind: "knowledge", operation: "service.list" },
           method: "POST",
           body: {
             agent_scene: "search",
@@ -740,6 +751,7 @@ export async function runCloudInit(options: {
         };
         const createdSvc = await transport.requestJson<RagAgentMutationResponse>({
           url: ragEndpoint(workspaceId, RAG_PATHS.agentCreate),
+          meter: { kind: "knowledge", operation: "service.create" },
           method: "POST",
           body: {
             agent_name: serviceName,
@@ -761,6 +773,7 @@ export async function runCloudInit(options: {
         await transport
           .requestJson<RagAgentMutationResponse>({
             url: ragEndpoint(workspaceId, RAG_PATHS.agentUpdate),
+            meter: { kind: "knowledge", operation: "service.update" },
             method: "POST",
             body: {
               agent_id: agentId,
@@ -774,6 +787,7 @@ export async function runCloudInit(options: {
         await transport
           .requestJson<RagAgentMutationResponse>({
             url: ragEndpoint(workspaceId, RAG_PATHS.agentDeploy),
+            meter: { kind: "knowledge", operation: "service.deploy" },
             method: "POST",
             body: {
               agent_id: agentId,

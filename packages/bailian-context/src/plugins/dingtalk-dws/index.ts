@@ -1,4 +1,6 @@
-import { toWholeSecondIso } from "../../shared/index.ts";
+import { z } from "zod";
+import { DwsHistory } from "./history.ts";
+import { sha256Text, toWholeSecondIso } from "../../shared/index.ts";
 import {
   defineContextPlugin,
   type ArtifactRef,
@@ -10,7 +12,14 @@ import {
 } from "../contract.ts";
 import { SystemDwsRunner, type DwsCommandRunner, type DwsEventStreamHandle } from "./runner.ts";
 
+const DirectChatSchema = z.object({
+  userId: z.string().min(1),
+  conversationId: z.string().min(1),
+  since: z.iso.datetime({ offset: true }).optional(),
+});
+
 export interface DingtalkDwsConfig {
+  directChat?: z.infer<typeof DirectChatSchema>;
   profile?: string;
   subscriptions?: string[];
   tiers?: {
@@ -23,6 +32,8 @@ export interface DingtalkDwsConfig {
 }
 
 interface DingtalkEventFrame {
+  event_time?: number;
+  create_time?: string;
   type?: string;
   eventType?: string;
   event_type?: string;
@@ -31,6 +42,7 @@ interface DingtalkEventFrame {
   retry_after_seconds?: number;
   next_retry_at?: string;
   conversationId?: string;
+  conversation_id?: string;
   openConversationId?: string;
   conversationName?: string;
   cid?: string;
@@ -53,6 +65,7 @@ function parseDwsConfig(raw: Record<string, unknown>): DingtalkDwsConfig {
       ? (raw["tiers"] as DingtalkDwsConfig["tiers"])
       : undefined;
   return {
+    directChat: DirectChatSchema.optional().parse(raw["directChat"]),
     profile: typeof raw["profile"] === "string" ? raw["profile"] : undefined,
     subscriptions: Array.isArray(raw["subscriptions"])
       ? raw["subscriptions"].map(String)
@@ -138,6 +151,18 @@ export function createDingtalkDwsPlugin(
   let streamHandle: DwsEventStreamHandle | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
+  let history: DwsHistory | undefined;
+  let changeMode: ((mode: "poll" | "live") => Promise<void>) | undefined;
+  let streamGeneration = 0;
+
+  async function closeStream() {
+    streamGeneration++;
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    const handle = streamHandle;
+    streamHandle = undefined;
+    await handle?.stop();
+  }
 
   async function listAtMeConversationsSince(
     sinceIso: string,
@@ -191,11 +216,43 @@ export function createDingtalkDwsPlugin(
       stopped = false;
       const cfg = parseDwsConfig(rawCfg);
       let attempt = 0;
+      let onReady: (() => void) | undefined;
+      let onFailure: ((error: Error) => void) | undefined;
+      let streamReady = false;
+      const getHistory = async () => {
+        if (history) return history;
+        let profile = cfg.profile;
+        if (!profile || profile === "default") {
+          const result = await runner.exec(["profile", "list", "-f", "json"]);
+          const current = z
+            .object({ currentProfile: z.string().min(1) })
+            .parse(JSON.parse(result.stdout));
+          profile = current.currentProfile;
+        }
+        history = new DwsHistory(
+          runner,
+          host,
+          profile,
+          (cid) =>
+            (!cfg.directChat || cid === cfg.directChat.conversationId) &&
+            !cfg.tiers?.tier3Ignore?.includes(cid),
+          !cfg.directChat &&
+            Boolean(cfg.subscriptions?.some((s) => s === "minutes" || s === "all-messages")),
+        );
+        return history;
+      };
 
       const connect = () => {
         if (stopped) return;
-        // Official dws event contract: --flatten -f ndjson; `[event] ready` arrives on stderr
-        const args = ["event", "+listen-im", "--flatten", "-f", "ndjson"];
+        const generation = ++streamGeneration;
+        const target = cfg.directChat;
+        const allMessages = !target && cfg.subscriptions?.includes("all-messages");
+        const directEvent = "user_im_message_receive_o2o_all";
+        const groupEvent = "user_im_message_receive_group_all";
+        const args = allMessages
+          ? ["event", "consume", directEvent, groupEvent, "--flatten", "-f", "ndjson"]
+          : ["event", "+listen-im", "-f", "ndjson"];
+        if (target) args.push("--kind", "sender", "--user", target.userId);
         if (cfg.profile) args.push("--profile", cfg.profile);
 
         let readyHandled = false;
@@ -216,16 +273,28 @@ export function createDingtalkDwsPlugin(
         };
 
         const handleReady = () => {
-          if (readyHandled || stopped) return;
+          if (readyHandled || stopped || generation !== streamGeneration) return;
           readyHandled = true;
           attempt = 0;
           lastRetryable = undefined;
           suggestedRetrySec = undefined;
           nextRetryAtIso = undefined;
           host.reportHealth("running");
-          host.log?.("info", "dws.stream_ready", "dws event +listen-im connected and ready", {
+          host.log?.("info", "dws.stream_ready", "DingTalk message stream ready", {
             profile: cfg.profile ?? "default",
+            subscriptions: allMessages ? [directEvent, groupEvent] : undefined,
           });
+
+          streamReady = true;
+          onReady?.();
+          if (allMessages) return;
+
+          if (target) {
+            if (!cfg.tiers?.tier3Ignore?.includes(target.conversationId)) {
+              host.markDirty(target.conversationId, { since: target.since });
+            }
+            return;
+          }
 
           // Targeted catch-up while offline: ONLY tier1 whitelist + @me conversations (avoids pull storm!)
           const st = host.getState<{ lastAliveAt?: string }>();
@@ -268,6 +337,7 @@ export function createDingtalkDwsPlugin(
             }
           },
           onLine: (line) => {
+            if (stopped || generation !== streamGeneration) return;
             const parsed = safeJsonParse(line);
             if (!parsed || typeof parsed !== "object") return;
             const frame = parsed as DingtalkEventFrame;
@@ -279,6 +349,43 @@ export function createDingtalkDwsPlugin(
             }
 
             const evKind = (frame.eventType ?? frame.event_type ?? frame.type ?? "").toLowerCase();
+            const cid =
+              frame.conversation_id ??
+              frame.openConversationId ??
+              frame.conversationId ??
+              frame.cid;
+            if (allMessages) {
+              if (cid && cfg.tiers?.tier3Ignore?.includes(cid)) return;
+              if (cid && (evKind === directEvent || evKind === groupEvent)) {
+                const chatType = evKind === directEvent ? "direct" : "group";
+                const createdAt = Date.parse(frame.create_time ?? "");
+                const eventTime = Number.isFinite(createdAt) ? createdAt : frame.event_time;
+                const sinceMs = Math.min(eventTime ?? Date.now(), Date.now());
+                host.markDirty(cid, { since: new Date(sinceMs).toISOString() });
+                host.log?.(
+                  "info",
+                  "dws.message_received",
+                  `Received a DingTalk ${chatType} message`,
+                  { chatType },
+                );
+              }
+              return;
+            }
+            if (target) {
+              if (
+                evKind === "user_im_message_receive_user" &&
+                cid === target.conversationId &&
+                !cfg.tiers?.tier3Ignore?.includes(cid)
+              ) {
+                host.markDirty(cid, { since: target.since });
+                host.log?.(
+                  "info",
+                  "dws.message_received",
+                  "Received a message in the configured direct chat",
+                );
+              }
+              return;
+            }
             host.setState({ lastAliveAt: new Date().toISOString() });
 
             // 1. Structured calendar / todo / approval -> 0-LLM rule write to active.md
@@ -322,9 +429,10 @@ export function createDingtalkDwsPlugin(
             }
 
             // 3. IM message -> never store raw chat text; mark bucket dirty if allowed by tiers
-            const cid = frame.openConversationId ?? frame.conversationId ?? frame.cid;
             if (cid) {
-              const mentionsMe = Boolean(frame.mentionsMe ?? frame.isAtMe);
+              const mentionsMe =
+                evKind === "user_im_message_receive_at" ||
+                Boolean(frame.mentionsMe ?? frame.isAtMe);
               const text = frame.text ?? frame.content ?? "";
               if (isMessageAllowedByTiers(cid, text, mentionsMe, cfg)) {
                 host.markDirty(cid, { atMe: mentionsMe, bucketName: frame.conversationName });
@@ -332,7 +440,12 @@ export function createDingtalkDwsPlugin(
             }
           },
           onExit: (code, signal) => {
-            if (stopped) return;
+            if (stopped || generation !== streamGeneration) return;
+            streamReady = false;
+            if (onFailure) {
+              onFailure(new Error(`DWS stream closed before handover (code=${code})`));
+              return;
+            }
 
             // Strict dws `0/2/1` retry budget to avoid triggering 1-hour `terminal_hold` lock:
             // retryable === false -> 0 retries; retryable === true -> max 2 retries; unknown -> max 1 retry.
@@ -370,20 +483,56 @@ export function createDingtalkDwsPlugin(
         });
       };
 
-      connect();
+      changeMode = async (mode) => {
+        const poller = await getHistory();
+        if (mode === "poll") {
+          await poller.probe();
+          await closeStream();
+          poller.start();
+          return;
+        }
+        streamReady = false;
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await new Promise<void>((resolve, reject) => {
+            onReady = resolve;
+            onFailure = reject;
+            deadline = setTimeout(() => reject(new Error("DWS stream ready timeout")), 30_000);
+            connect();
+          });
+          await poller.pause();
+          await poller.sync();
+          if (!streamReady) throw new Error("DWS stream closed during handover");
+        } catch (err) {
+          await closeStream();
+          poller.start();
+          throw err;
+        } finally {
+          clearTimeout(deadline);
+          onReady = undefined;
+          onFailure = undefined;
+        }
+      };
+      if (rawCfg["mode"] === "poll") {
+        (await getHistory()).start();
+      } else {
+        // Remember when live collection began, for a later history handover.
+        if (cfg.profile && cfg.profile !== "default") await getHistory();
+        connect();
+      }
+    },
+
+    async switchMode(mode) {
+      if (!changeMode) throw new Error("Plugin is not running");
+      await changeMode(mode);
     },
 
     async stop() {
       stopped = true;
-      if (retryTimer) {
-        clearTimeout(retryTimer);
-        retryTimer = undefined;
-      }
-      if (streamHandle) {
-        const handle = streamHandle;
-        streamHandle = undefined;
-        await handle.stop();
-      }
+      await closeStream();
+      await history?.pause();
+      history = undefined;
+      changeMode = undefined;
     },
 
     async listActiveBuckets(sinceIso, rawCfg): Promise<string[]> {
@@ -412,10 +561,18 @@ export function createDingtalkDwsPlugin(
 
     async pullMessages(bucketId, sinceIso, untilIso, rawCfg): Promise<StandardMessage[]> {
       const cfg = parseDwsConfig(rawCfg);
+      if (
+        cfg.tiers?.tier3Ignore?.includes(bucketId) ||
+        (cfg.directChat && bucketId !== cfg.directChat.conversationId)
+      )
+        return [];
       const { startIso, endIso } = normalizeWholeSecondRange(sinceIso, untilIso);
-      const targetArgs = bucketId.startsWith("user:")
-        ? ["--open-dingtalk-id", bucketId.slice(5)]
-        : ["--group", bucketId];
+      const targetArgs =
+        cfg.directChat && bucketId === cfg.directChat.conversationId
+          ? ["--user", cfg.directChat.userId]
+          : bucketId.startsWith("user:")
+            ? ["--open-dingtalk-id", bucketId.slice(5)]
+            : ["--group", bucketId];
       const args = [
         "chat",
         "+chat-messages",
@@ -432,8 +589,16 @@ export function createDingtalkDwsPlugin(
       if (cfg.profile) args.push("--profile", cfg.profile);
 
       const res = await runner.exec(args);
-      if (res.exitCode !== 0) return [];
+      if (res.exitCode !== 0)
+        throw new Error(`dws chat +chat-messages exited with code ${res.exitCode}`);
       const parsed = safeJsonParse(res.stdout);
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        ("complete" in parsed && parsed.complete === false)
+      ) {
+        throw new Error("dws chat +chat-messages returned an invalid or incomplete result");
+      }
       const rows = unwrapDwsList(parsed, ["messages", "items"]);
 
       const messages: StandardMessage[] = [];
@@ -445,7 +610,9 @@ export function createDingtalkDwsPlugin(
             ? r["text"]
             : typeof r["content"] === "string"
               ? r["content"]
-              : "";
+              : r["content"] == null
+                ? ""
+                : JSON.stringify(r["content"]);
         const rawAtts = Array.isArray(r["attachments"]) ? r["attachments"] : [];
         const attachments = rawAtts
           .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === "object"))
@@ -455,15 +622,29 @@ export function createDingtalkDwsPlugin(
             sizeBytes: typeof a["sizeBytes"] === "number" ? a["sizeBytes"] : undefined,
           }));
 
-        const idVal = r["id"] ?? r["messageId"] ?? r["msgId"];
+        const idVal = r["openMessageId"] ?? r["id"] ?? r["messageId"] ?? r["msgId"];
         const senderVal = r["sender"] ?? r["senderNick"] ?? r["senderName"];
-        const tsVal = r["timestamp"] ?? r["createdAt"] ?? r["createAt"];
+        const tsVal = r["timestamp"] ?? r["createdAt"] ?? r["createTime"] ?? r["createAt"];
 
         messages.push({
-          id: typeof idVal === "string" ? idVal : `msg_${messages.length}`,
+          id:
+            typeof idVal === "string" && idVal
+              ? idVal
+              : sha256Text(
+                  JSON.stringify([idVal, tsVal, senderVal, r.senderId, text, attachments]),
+                ),
           bucketId,
           sender: typeof senderVal === "string" ? senderVal : "unknown",
-          isSelf: r["isSelf"] === true,
+          chatKind:
+            r.singleChat === false ? "group" : r.singleChat === true ? "private" : "unknown",
+          revision: typeof r.revision === "number" ? r.revision : undefined,
+          withdrawn: r.withdrawn === true,
+          quoted: !!r.replyTo,
+          senderId: typeof r.senderId === "string" ? r.senderId : undefined,
+          isSelf:
+            typeof r.isSelf === "boolean"
+              ? r.isSelf
+              : typeof r.senderId === "string" && cfg.profile?.split(":")[1] === r.senderId,
           timestamp: typeof tsVal === "string" ? tsVal : endIso,
           text,
           mentionsMe: r["mentionsMe"] === true || r["isAtMe"] === true,
@@ -521,6 +702,11 @@ export function createDingtalkDwsPlugin(
         return { unavailable: true, message: `Unsupported DingTalk URI format: ${uri}` };
       }
       const [, resourceType, resourceId] = match;
+      if (resourceType === "poll-doc" || resourceType === "poll-minutes") {
+        if (!history)
+          return { unavailable: true, message: "DWS polling account unavailable / 轮询账号不可用" };
+        return history.resolveKnowledge(resourceType, resourceId!);
+      }
 
       if (resourceType === "doc") {
         const args = ["doc", "read", "--node-id", resourceId!, "--format", "json"];

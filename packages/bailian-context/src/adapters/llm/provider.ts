@@ -104,6 +104,7 @@ export class BailianLlmProvider implements LlmProvider {
       choices?: Array<{ message?: { content?: string } }>;
     }>({
       url,
+      meter: { kind: "model", operation: "other", model, purpose: "other" },
       method: "POST",
       body: {
         model,
@@ -189,7 +190,7 @@ export class HeuristicLlmProvider implements LlmProvider {
           title: firstLine.replace(/\([^)]*\)$/, "").trim() || "Daily Highlight",
           summary: body.slice(0, 72),
           content: body,
-          scope: "default",
+          scope: /^>\s*scope:\s*private\b/.test(body) ? "private" : "default",
           source: doc.relPath,
           links: [],
         });

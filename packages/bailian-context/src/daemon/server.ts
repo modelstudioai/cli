@@ -1,4 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
+import { usageForHome } from "../v3/runtime.ts";
+import { pctxEntry } from "../v3/meter.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {
   ContextError,
@@ -28,7 +30,13 @@ export interface DaemonExtensions {
   forget?: (req: { query: string; scope?: Scope; dryRun?: boolean }) => Promise<unknown>;
   pluginsList?: () => Promise<unknown>;
   pluginsReload?: () => Promise<unknown>;
-  pluginsToggle?: (id: string, enabled: boolean) => Promise<unknown>;
+  pluginsToggle?: (
+    id: string,
+    enabled: boolean,
+    skipDoctor?: boolean,
+    since?: string,
+  ) => Promise<unknown>;
+  pluginsMode?: (id: string, mode: unknown) => Promise<unknown>;
   setupStatus?: () => Promise<unknown>;
   setupUpdate?: (patch: SetupPatch) => Promise<unknown>;
   cloudInit?: (req: {
@@ -162,6 +170,7 @@ function verifyRequestSecurity(
     const requiresToken =
       (pathname.startsWith("/v1/") && method !== "GET") ||
       pathname === "/v1/setup" ||
+      pathname.startsWith("/v1/usage/") ||
       pathname === "/v1/logs" ||
       pathname === "/v1/memories";
     if (requiresToken) {
@@ -222,31 +231,33 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
     const reqStart = Date.now();
     const reqMethod = req.method ?? "GET";
     const reqPath = (req.url ?? "/").split("?")[0] ?? "/";
-    void handleRequest(req, res).catch((error: unknown) => {
-      const durationMs = Date.now() - reqStart;
-      if (error instanceof ContextError) {
-        engine.logger.warn({
+    void pctxEntry(req.headers.origin ? "web" : "daemon", () => handleRequest(req, res)).catch(
+      (error: unknown) => {
+        const durationMs = Date.now() - reqStart;
+        if (error instanceof ContextError) {
+          engine.logger.warn({
+            module: "daemon",
+            event: "http.request_error",
+            message: `${reqMethod} ${reqPath} -> ${error.statusCode} (${error.code}): ${error.message}`,
+            durationMs,
+            meta: { status: error.statusCode, code: error.code, method: reqMethod, path: reqPath },
+          });
+          sendJson(res, error.statusCode, {
+            error: { code: error.code, message: error.message, details: error.details },
+          });
+          return;
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        engine.logger.error({
           module: "daemon",
-          event: "http.request_error",
-          message: `${reqMethod} ${reqPath} -> ${error.statusCode} (${error.code}): ${error.message}`,
+          event: "http.internal_error",
+          message: `${reqMethod} ${reqPath} -> 500: ${message}`,
           durationMs,
-          meta: { status: error.statusCode, code: error.code, method: reqMethod, path: reqPath },
+          meta: { status: 500, method: reqMethod, path: reqPath },
         });
-        sendJson(res, error.statusCode, {
-          error: { code: error.code, message: error.message, details: error.details },
-        });
-        return;
-      }
-      const message = error instanceof Error ? error.message : String(error);
-      engine.logger.error({
-        module: "daemon",
-        event: "http.internal_error",
-        message: `${reqMethod} ${reqPath} -> 500: ${message}`,
-        durationMs,
-        meta: { status: 500, method: reqMethod, path: reqPath },
-      });
-      sendJson(res, 500, { error: { code: "INTERNAL_ERROR", message } });
-    });
+        sendJson(res, 500, { error: { code: "INTERNAL_ERROR", message } });
+      },
+    );
   });
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -396,6 +407,32 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
 
     if (method === "POST" && pathname === "/v1/reindex") {
       sendJson(res, 200, engine.reindex());
+      return;
+    }
+
+    if (method === "GET" && pathname.startsWith("/v1/usage/")) {
+      if (!authToken)
+        throw new ContextError(
+          "SCOPE_DENIED",
+          "Usage requires authentication / 用量查询需鉴权",
+          403,
+        );
+      const match = /^\/v1\/usage\/(summary|events)(?:\/([\w.-]+))?$/.exec(pathname);
+      if (!match || (match[1] === "summary" && match[2]))
+        throw new ContextError("NOT_FOUND", "Unknown usage endpoint / 未知用量入口", 404);
+      const mode = match[1] === "summary" ? "summary" : match[2] ? "show" : "list";
+      res.setHeader("Cache-Control", "no-store");
+      sendJson(
+        res,
+        200,
+        usageForHome(
+          engine.stateStore.paths.home,
+          engine.getConfig(),
+          mode,
+          parsedUrl.searchParams,
+          match[2],
+        ),
+      );
       return;
     }
 
@@ -607,6 +644,15 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       return;
     }
 
+    if (
+      method === "POST" &&
+      pathname === "/v1/plugins/dingtalk-dws/mode" &&
+      extensions?.pluginsMode
+    ) {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await extensions.pluginsMode("dingtalk-dws", body.mode));
+      return;
+    }
     if (method === "POST" && pathname === "/v1/plugins/reload" && extensions?.pluginsReload) {
       const data = await extensions.pluginsReload();
       sendJson(res, 200, data);
@@ -624,7 +670,13 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       const id = decodeURIComponent(
         pathname.slice("/v1/plugins/".length, pathname.length - suffix.length),
       );
-      const data = await extensions.pluginsToggle(id, enable);
+      const body = await readJsonBody(req);
+      const data = await extensions.pluginsToggle(
+        id,
+        enable,
+        body.skipDoctor === true,
+        typeof body.since === "string" ? body.since : undefined,
+      );
       sendJson(res, 200, data);
       return;
     }

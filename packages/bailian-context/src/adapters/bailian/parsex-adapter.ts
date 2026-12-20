@@ -140,6 +140,7 @@ export class BailianParsexAdapter {
 
     const submitResp = await this.transport.requestJson<ParsexSubmitResponse>({
       url: parsexEndpoint(baseUrl, "parse", "submit"),
+      meter: { kind: "source", operation: "parsex.submit" },
       method: "POST",
       body: submitBody,
     });
@@ -160,6 +161,7 @@ export class BailianParsexAdapter {
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const resultResp = await this.transport.requestJson<ParsexResultResponse>({
         url: resultUrl,
+        meter: { kind: "source", operation: "parsex.status" },
         method: "POST",
         body: { biz_id: bizId },
       });
