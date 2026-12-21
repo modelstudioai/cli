@@ -189,7 +189,28 @@ export async function pollDashScopeTask(
   }
 }
 
-/** Download a succeeded task artifact; keep task_id on download / disk failures. */
+function taskDownloadFailure(
+  ctx: { localize: (text: LocalizedText) => string },
+  taskId: string,
+  error: unknown,
+): never {
+  const originalMessage = error instanceof Error ? error.message : String(error);
+  const exitCode = error instanceof BailianError ? error.exitCode : ExitCode.GENERAL;
+  throw new BailianError(
+    `${originalMessage} task_id=${taskId}`,
+    exitCode,
+    ctx.localize({
+      "en-US": `Task already succeeded. Query or re-download with task_id ${taskId}; do not resubmit.`,
+      "zh-CN": `任务已成功。请用 task_id ${taskId} 查询或重新下载，勿重新提交。`,
+    }),
+    { cause: error },
+  );
+}
+
+/**
+ * Legacy download: default overwrite (clobber). Kept for unmigrated callers
+ * (image/omni translate) until they move to deliverArtifacts.
+ */
 export async function downloadDashScopeTaskResult(
   ctx: {
     localize: (text: LocalizedText) => string;
@@ -204,16 +225,6 @@ export async function downloadDashScopeTaskResult(
       quiet: ctx.settings.quiet || ctx.settings.output === "json",
     });
   } catch (error) {
-    const originalMessage = error instanceof Error ? error.message : String(error);
-    const exitCode = error instanceof BailianError ? error.exitCode : ExitCode.GENERAL;
-    throw new BailianError(
-      `${originalMessage} task_id=${taskId}`,
-      exitCode,
-      ctx.localize({
-        "en-US": `Task already succeeded. Query or re-download with task_id ${taskId}; do not resubmit.`,
-        "zh-CN": `任务已成功。请用 task_id ${taskId} 查询或重新下载，勿重新提交。`,
-      }),
-      { cause: error },
-    );
+    taskDownloadFailure(ctx, taskId, error);
   }
 }

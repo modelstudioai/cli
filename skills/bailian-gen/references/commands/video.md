@@ -83,7 +83,10 @@ bl video download --task-id 3b256896-xxxx --out video.mp4 --force
 | `--prompt-extend <bool>`         | boolean | no       | Enable prompt extend (true/false). Omit flag to omit the parameter (DashScope default).    |
 | `--watermark <bool>`             | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true). |
 | `--seed <n>`                     | number  | no       | Random seed for reproducible generation                                                    |
-| `--download <path>`              | string  | no       | Save video to file on completion                                                           |
+| `--out <path>`                   | string  | no       | Save video to this file on completion                                                      |
+| `--download <path>`              | string  | no       | Alias of --out                                                                             |
+| `--out-dir <dir>`                | string  | no       | Save auto-named outputs to this directory (mutually exclusive with --out)                  |
+| `--force`                        | switch  | no       | Replace an existing output file (default: refuse to overwrite)                             |
 | `--async`                        | switch  | no       | Return async task id without waiting                                                       |
 | `--concurrent <n>`               | number  | no       | Run N parallel requests (default: 1)                                                       |
 | `--poll-interval <seconds>`      | number  | no       | Polling interval when waiting (default: 15)                                                |
@@ -93,6 +96,7 @@ bl video download --task-id 3b256896-xxxx --out video.mp4 --force
 #### Notes
 
 - Only compatible edit models are accepted (happyhorse-1.0-video-edit, wan2.7-videoedit). Use video generate / video ref for HappyWan or Wan generation models.
+- Wait-mode uses at least 600s (--timeout lower values are raised). An existing --out/--download file is not overwritten silently; pass --force. --async cannot be combined with --out/--download/--out-dir.
 
 #### Examples
 
@@ -217,7 +221,10 @@ bl video generate --prime --workspace-id <id> --model wan3.0-video-prime --promp
 | `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag to omit the parameter (DashScope default).                                                                  |
 | `--watermark <bool>`        | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).                                                               |
 | `--seed <n>`                | number  | no       | Random seed for reproducible generation                                                                                                                  |
-| `--download <path>`         | string  | no       | Save video to file on completion                                                                                                                         |
+| `--out <path>`              | string  | no       | Save video to this file on completion                                                                                                                    |
+| `--download <path>`         | string  | no       | Alias of --out                                                                                                                                           |
+| `--out-dir <dir>`           | string  | no       | Save auto-named outputs to this directory (mutually exclusive with --out)                                                                                |
+| `--force`                   | switch  | no       | Replace an existing output file (default: refuse to overwrite)                                                                                           |
 | `--async`                   | switch  | no       | Return async task id without waiting                                                                                                                     |
 | `--concurrent <n>`          | number  | no       | Run N parallel requests (default: 1)                                                                                                                     |
 | `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 15)                                                                                                              |
@@ -228,6 +235,7 @@ bl video generate --prime --workspace-id <id> --model wan3.0-video-prime --promp
 
 - Without an explicit --model, --prompt-extend and --seed select wan3.0-video when the Profile default is unset, HappyWan, or auto; other Profile defaults keep their configured model.
 - Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45. --image-voice / --video-voice pair by position and must not exceed the matching media count.
+- Wait-mode uses at least 600s (--timeout lower values are raised). An existing --out/--download file is not overwritten silently; pass --force. --async cannot be combined with --out/--download/--out-dir.
 - HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
 
@@ -271,7 +279,10 @@ bl video ref --prompt "Image 1 drinks water" --image person.jpg --watermark fals
 | `--ref-image <url-or-path>` | string  | no       | Optional reference face image when the video has multiple people                           |
 | `--video-extension <bool>`  | boolean | no       | Extend video by alternating reverse/forward playback when audio is longer (default: false) |
 | `--face-threshold <n>`      | number  | no       | Face match threshold 120–200 (default: 170; only with --ref-image)                         |
-| `--download <path>`         | string  | no       | Save video to this file on completion (default: <output-dir>/videos/<task_id>.mp4)         |
+| `--out <path>`              | string  | no       | Save video to this file on completion (default: <output-dir>/videos/<task_id>.mp4)         |
+| `--download <path>`         | string  | no       | Alias of --out                                                                             |
+| `--out-dir <dir>`           | string  | no       | Save auto-named outputs to this directory (mutually exclusive with --out)                  |
+| `--force`                   | switch  | no       | Replace an existing output file (default: refuse to overwrite)                             |
 | `--async`                   | switch  | no       | Return async task id without waiting                                                       |
 | `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 15)                                                |
 | `--api-key <key>`           | string  | no       | API key                                                                                    |
@@ -280,6 +291,7 @@ bl video ref --prompt "Image 1 drinks water" --image person.jpg --watermark fals
 #### Notes
 
 - Fixed model videoretalk (Beijing only). Wait-mode polling uses at least 600s (--timeout lower values are raised).
+- An existing --out/--download file is no longer overwritten silently; pass --force to replace. --async cannot be combined with --out/--download/--out-dir.
 
 #### Examples
 
@@ -310,7 +322,10 @@ bl video retalk --video ./face.mp4 --audio ./speech.wav --ref-image ./person.jpg
 | `--animate-emotion <bool>`  | boolean | no       | Animate facial emotion (server default: true)                                                                                                                    |
 | `--min-len <n>`             | number  | no       | Short-side length 540 or 720 (server default: 720; 720P costs more than 540P)                                                                                    |
 | `--super-resolution <bool>` | boolean | no       | Enable super-resolution (maps to use_SR; server default: false; with min_len=540 outputs 1080P billed as 540P)                                                   |
-| `--download <path>`         | string  | no       | Save video to this file on completion (default: <output-dir>/videos/<task_id>.mp4)                                                                               |
+| `--out <path>`              | string  | no       | Save video to this file on completion (default: <output-dir>/videos/<task_id>.mp4)                                                                               |
+| `--download <path>`         | string  | no       | Alias of --out                                                                                                                                                   |
+| `--out-dir <dir>`           | string  | no       | Save auto-named outputs to this directory (mutually exclusive with --out)                                                                                        |
+| `--force`                   | switch  | no       | Replace an existing output file (default: refuse to overwrite)                                                                                                   |
 | `--async`                   | switch  | no       | Return async task id without waiting                                                                                                                             |
 | `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 15)                                                                                                                      |
 | `--api-key <key>`           | string  | no       | API key                                                                                                                                                          |
@@ -319,6 +334,7 @@ bl video retalk --video ./face.mp4 --audio ./speech.wav --ref-image ./person.jpg
 #### Notes
 
 - Fixed model video-style-transform (Beijing only). Wait-mode polling uses at least 600s (--timeout lower values are raised).
+- An existing --out/--download file is no longer overwritten silently; pass --force to replace. --async cannot be combined with --out/--download/--out-dir.
 
 #### Examples
 

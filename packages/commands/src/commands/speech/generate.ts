@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "fs";
-import { basename, extname, join } from "path";
+import { extname, join } from "path";
 import { randomBytes } from "crypto";
 import {
   assertReferenceAudioRawWithinLimit,
@@ -17,9 +17,29 @@ import {
   type AudioGenerationRequest,
   type AudioGenerationResponse,
   type FlagsDef,
+  type LocalizedText,
   type ParsedFlags,
 } from "bailian-cli-core";
-import { downloadFile } from "bailian-cli-runtime";
+import {
+  allocateDestPaths,
+  FORCE_FLAG,
+  preflightDeliveryDirectory,
+  preflightDestPaths,
+  reportDeliveryResult,
+  safeOutPrefix,
+  urlArtifactSpec,
+  withDeliveryBudget,
+} from "../shared/delivery.ts";
+import { saveArtifacts } from "../shared/save-artifacts.ts";
+
+const SPEECH_SUB_DIR = "speech";
+
+/** Timeout hint for the sync generate flow, which has no task_id to fetch later. */
+const NO_TASK_TIMEOUT_HINT: LocalizedText = {
+  "en-US":
+    "Increase --timeout. The request may still complete on the server and be billed; the result cannot be fetched later.",
+  "zh-CN": "请加大 --timeout。服务端可能仍会完成请求并计费，且结果无法稍后获取。",
+};
 
 const DEFAULT_MODEL = "qwen-audio-3.1-tts-next";
 const MAX_TEXT_PROMPT_CHARS = 3000;
@@ -175,6 +195,7 @@ const GENERATE_FLAGS = {
       "zh-CN": "文件名前缀（仅文件名片段；不能跳出输出目录）",
     },
   },
+  ...FORCE_FLAG,
 } satisfies FlagsDef;
 type GenerateFlags = ParsedFlags<typeof GENERATE_FLAGS>;
 
@@ -350,20 +371,6 @@ function validateVoiceMentions(textPrompt: string, referenceCount: number): stri
   return undefined;
 }
 
-function safeOutPrefix(prefix: string | undefined): string {
-  if (prefix === undefined || prefix.trim().length === 0) {
-    return `audio-gen-${randomBytes(6).toString("hex")}`;
-  }
-  const base = basename(prefix.trim());
-  if (base !== prefix.trim() || base.includes("..") || base.includes("/") || base.includes("\\")) {
-    throw new BailianError(
-      "--out-prefix must be a filename fragment without directory separators.",
-      ExitCode.USAGE,
-    );
-  }
-  return base;
-}
-
 export default defineCommand({
   description: {
     "en-US": "Generate podcast/dialogue audio content from a text prompt",
@@ -374,6 +381,12 @@ export default defineCommand({
   usageArgs: "--text-prompt <text> [--audio <url-or-path>] [flags]",
   flags: GENERATE_FLAGS,
   notes: [
+    {
+      "en-US":
+        "--timeout is the total budget for the request and download. An existing file is never overwritten silently: auto names get a numeric suffix, and --force with an explicit --out-prefix replaces the existing file. Results add artifacts[] next to the existing fields; if the response has no audio URL or saving fails, artifacts[] still reports the failure and request_id is kept.",
+      "zh-CN":
+        "--timeout 是请求与下载的总预算。已存在的文件不会被静默覆盖：自动命名会追加数字后缀，显式 --out-prefix 配合 --force 才会替换已有文件。结果在原有字段之外新增 artifacts[]；响应缺少音频 URL 或保存失败时，仍会报告 artifacts[] 并保留 request_id。",
+    },
     {
       "en-US":
         "Unlike `speech synthesize`, this command uses text_prompt/references and does not accept system or cloned voice IDs.",
@@ -490,7 +503,10 @@ export default defineCommand({
     const request: AudioGenerationRequest = { model, input };
 
     // Validate destination naming before POST so bad --out-prefix never burns a generation.
-    const prefix = safeOutPrefix(flags.outPrefix);
+    const prefix = safeOutPrefix(flags.outPrefix, {
+      fallback: () => `audio-gen-${randomBytes(6).toString("hex")}`,
+      localize: ctx.localize,
+    });
 
     if (dryRun) {
       const dryInput =
@@ -504,78 +520,171 @@ export default defineCommand({
       return;
     }
 
-    const destDir = resolveOutputDir(settings, {
-      flagDir: flags.outDir,
-      subDir: flags.outDir ? undefined : "speech",
+    // Fail on an unwritable output directory before the billed POST.
+    preflightDeliveryDirectory(settings, {
+      outDir: flags.outDir,
+      subDir: SPEECH_SUB_DIR,
+      localize: ctx.localize,
     });
-    const destPath = join(destDir, `${prefix}.${format}`);
+    const explicitPrefix = (flags.outPrefix?.trim().length ?? 0) > 0;
+    const force = flags.force === true;
+    const fileName = `${prefix}.${format}`;
+    // --force with an explicit --out-prefix keeps a deterministic name; otherwise never overwrite.
+    const destPath =
+      force && explicitPrefix
+        ? join(
+            resolveOutputDir(
+              settings,
+              flags.outDir ? { flagDir: flags.outDir } : { subDir: SPEECH_SUB_DIR },
+            ),
+            fileName,
+          )
+        : allocateDestPaths({
+            count: 1,
+            outDir: flags.outDir,
+            settings,
+            subDir: SPEECH_SUB_DIR,
+            nameForIndex: () => fileName,
+          })[0]!;
+    if (force && explicitPrefix) {
+      preflightDestPaths([destPath], { force: true, localize: ctx.localize });
+    }
 
-    const response = await ctx.client.requestJson<AudioGenerationResponse>({
-      path: endpoint,
-      method: "POST",
-      body: request,
+    const budget = withDeliveryBudget({
+      timeoutSec: settings.timeout,
+      localize: ctx.localize,
+      timeoutHint: NO_TASK_TIMEOUT_HINT,
     });
+    try {
+      const response = await ctx.client.requestJson<AudioGenerationResponse>({
+        path: endpoint,
+        method: "POST",
+        body: request,
+        signal: budget.signal,
+      });
 
-    const audioUrl = response.output?.audio?.url?.trim();
-    if (!audioUrl) {
-      throw new BailianError(
-        ctx.localize({
+      const audioUrl = response.output?.audio?.url?.trim();
+      const requestId = response.request_id?.trim();
+      if (!audioUrl) {
+        const missingUrlMessage = ctx.localize({
           "en-US": "Audio generation response did not include output.audio.url.",
           "zh-CN": "音频生成响应未包含 output.audio.url。",
-        }),
-        ExitCode.GENERAL,
-        ctx.localize({
+        });
+        const missingUrlHint = ctx.localize({
           "en-US":
             "This mode returns a download URL (audio.data is empty). Do not retry automatically.",
           "zh-CN": "此模式返回下载 URL（audio.data 为空）。请勿自动重试。",
-        }),
-      );
-    }
-
-    try {
-      await downloadFile(audioUrl, destPath, {
+        });
+        const saved = await saveArtifacts({
+          items: [
+            {
+              index: 0,
+              destPath: "",
+              priorFailure: {
+                stage: "generate",
+                error: { message: missingUrlMessage, code: ExitCode.GENERAL },
+                recovery: { kind: "none", hint: missingUrlHint },
+              },
+            },
+          ],
+          quiet: settings.quiet || settings.output === "json",
+          signal: budget.signal,
+          concurrency: 1,
+        });
+        try {
+          reportDeliveryResult({
+            artifacts: saved.artifacts,
+            budget,
+            output: { result: (data) => ctx.output.result(data) },
+          });
+        } catch (summary) {
+          if (!(summary instanceof BailianError) || budget.interrupted || saved.hasInterrupted) {
+            throw summary;
+          }
+          throw new BailianError(
+            requestId ? `${summary.message} request_id=${requestId}` : summary.message,
+            summary.exitCode,
+            missingUrlHint,
+            {
+              cause: summary,
+              ...(requestId ? { api: { requestId } } : {}),
+            },
+          );
+        }
+        return;
+      }
+      const saved = await saveArtifacts({
+        items: [
+          urlArtifactSpec({
+            index: 0,
+            destPath,
+            url: audioUrl,
+            force,
+            format,
+            recovery: {
+              kind: "url",
+              hint: ctx.localize({
+                "en-US":
+                  "Audio was generated successfully; re-download from url. Do not regenerate.",
+                "zh-CN": "音频已生成成功；请从 url 重新下载，勿重新生成。",
+              }),
+            },
+          }),
+        ],
         quiet: settings.quiet || settings.output === "json",
+        signal: budget.signal,
+        concurrency: 1,
       });
-    } catch (error) {
-      const originalMessage = error instanceof Error ? error.message : String(error);
-      const exitCode = error instanceof BailianError ? error.exitCode : ExitCode.GENERAL;
-      const requestId = response.request_id?.trim();
-      // Keep the signed URL in hint only — telemetry records message / api.requestId, not hint.
-      throw new BailianError(
-        requestId ? `${originalMessage} request_id=${requestId}` : originalMessage,
-        exitCode,
-        ctx.localize({
-          "en-US": `Audio was generated successfully. Re-download from: ${audioUrl}; do not regenerate.`,
-          "zh-CN": `音频已生成成功。请从以下地址重新下载，勿重新生成：${audioUrl}`,
-        }),
-        {
-          cause: error,
-          ...(requestId ? { api: { requestId } } : {}),
-        },
-      );
-    }
 
-    const result = {
-      ...response,
-      model,
-      url: audioUrl,
-      saved: destPath,
-    };
-
-    let text: string | undefined;
-    if (settings.output === "text") {
-      const duration = response.output?.audio?.duration;
-      const lines = [
-        `model: ${model}`,
-        `saved: ${destPath}`,
-        `format: ${format}`,
-        flags.sampleRate !== undefined ? `sample_rate: ${flags.sampleRate}` : undefined,
-        flags.channels !== undefined ? `channels: ${flags.channels}` : undefined,
-        duration !== undefined ? `duration: ${duration}` : undefined,
-        response.request_id ? `request_id: ${response.request_id}` : undefined,
-      ];
-      text = lines.filter((line): line is string => line !== undefined).join("\n");
+      const failed = saved.artifacts.find((artifact) => artifact.status === "failed");
+      let text: string | undefined;
+      if (settings.output === "text") {
+        const duration = response.output?.audio?.duration;
+        const lines = [
+          `model: ${model}`,
+          `saved: ${destPath}`,
+          `format: ${format}`,
+          flags.sampleRate !== undefined ? `sample_rate: ${flags.sampleRate}` : undefined,
+          flags.channels !== undefined ? `channels: ${flags.channels}` : undefined,
+          duration !== undefined ? `duration: ${duration}` : undefined,
+          response.request_id ? `request_id: ${response.request_id}` : undefined,
+        ];
+        text = lines.filter((line): line is string => line !== undefined).join("\n");
+      }
+      try {
+        reportDeliveryResult({
+          artifacts: saved.artifacts,
+          budget,
+          output: { result: (data) => ctx.output.result(data, { text }) },
+          legacy: () => ({ ...response, model, url: audioUrl, saved: destPath }),
+        });
+      } catch (summary) {
+        // Keep the original failure, request_id and signed URL (hint only) after a disk/download error.
+        if (
+          !failed ||
+          budget.interrupted ||
+          saved.hasInterrupted ||
+          !(summary instanceof BailianError)
+        ) {
+          throw summary;
+        }
+        const originalMessage = failed.error?.message ?? summary.message;
+        throw new BailianError(
+          requestId ? `${originalMessage} request_id=${requestId}` : originalMessage,
+          summary.exitCode,
+          // Keep the signed URL in hint only; telemetry records message / api.requestId, not hint.
+          ctx.localize({
+            "en-US": `Audio was generated successfully. Re-download from: ${audioUrl}; do not regenerate.`,
+            "zh-CN": `音频已生成成功。请从以下地址重新下载，勿重新生成：${audioUrl}`,
+          }),
+          {
+            cause: summary,
+            ...(requestId ? { api: { requestId } } : {}),
+          },
+        );
+      }
+    } finally {
+      budget.release();
     }
-    ctx.output.result(result, { text });
   },
 });

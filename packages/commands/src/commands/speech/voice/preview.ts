@@ -1,5 +1,3 @@
-import { dirname } from "path";
-import { mkdirSync } from "fs";
 import {
   BailianError,
   buildVoiceRequest,
@@ -8,15 +6,31 @@ import {
   queryVoice,
   speechVoiceCustomizationPath,
   type FlagsDef,
+  type LocalizedText,
   type ParsedFlags,
 } from "bailian-cli-core";
-import { downloadFile } from "bailian-cli-runtime";
+import {
+  deliverArtifacts,
+  FORCE_FLAG,
+  preflightDestPaths,
+  priorOutcomeFromError,
+  urlArtifactSpec,
+  withDeliveryBudget,
+} from "../../shared/delivery.ts";
 import {
   isOmniManagedVoiceId,
   OMNI_VOICE_UNSUPPORTED_OP,
   validateVoiceId,
   VOICE_ID_FLAG,
 } from "./shared.ts";
+
+/** Timeout hint for preview --out, which has no task_id to fetch later. */
+const PREVIEW_TIMEOUT_HINT: LocalizedText = {
+  "en-US":
+    "Increase --timeout and retry preview. The query may still complete on the server; there is no task_id to fetch later.",
+  "zh-CN":
+    "请加大 --timeout 后重新执行 preview。查询可能仍会在服务端完成，且没有 task_id 可稍后获取。",
+};
 
 const PREVIEW_FLAGS = {
   ...VOICE_ID_FLAG,
@@ -28,6 +42,7 @@ const PREVIEW_FLAGS = {
       "zh-CN": "将参考音频下载到此路径",
     },
   },
+  ...FORCE_FLAG,
 } satisfies FlagsDef;
 type PreviewFlags = ParsedFlags<typeof PREVIEW_FLAGS>;
 
@@ -37,7 +52,7 @@ export default defineCommand({
     "zh-CN": "获取复刻音色的参考音频地址",
   },
   auth: "apiKey",
-  usageArgs: "--id <voice-id> [--out <path>]",
+  usageArgs: "--id <voice-id> [--out <path>] [--force]",
   flags: PREVIEW_FLAGS,
   notes: [
     {
@@ -45,6 +60,12 @@ export default defineCommand({
         "Returns resource_link from query_voice. This is the enrollment reference audio, not a synthesized preview. Use `speech synthesize` to hear the voice. Design voices may not include resource_link.",
       "zh-CN":
         "返回 query_voice 的 resource_link。这是复刻时的参考音频，不是合成试听。试听请用 `speech synthesize`。设计音色可能不含 resource_link。",
+    },
+    {
+      "en-US":
+        "Without --out this is a pure URL query: nothing is written to disk and no artifacts[] is returned. With --out, query and download share the --timeout budget; the audio is saved without overwriting an existing file unless --force is passed, and artifacts[] is added next to the existing fields. If the query succeeds but resource_link is missing, the command still throws and returns no artifacts[].",
+      "zh-CN":
+        "不带 --out 时仅查询并返回 URL：不写磁盘，也不返回 artifacts[]。带 --out 时查询与下载共用 --timeout 总预算；保存音频时已存在的文件除非加 --force 否则不会被覆盖，并在原有字段之外新增 artifacts[]。若查询成功但缺少 resource_link，命令仍直接抛错，不返回 artifacts[]。",
     },
   ],
   exampleArgs: ["--id <voice-id> --output json", "--id <voice-id> --out reference.wav"],
@@ -66,10 +87,8 @@ export default defineCommand({
       return;
     }
 
-    const response = await queryVoice(ctx.client, voiceId);
-    const resourceLink = response.output?.resource_link?.trim();
-    if (!resourceLink) {
-      throw new BailianError(
+    const missingLinkError = () =>
+      new BailianError(
         ctx.localize({
           "en-US": "No reference audio URL (resource_link) is available for this voice.",
           "zh-CN": "该音色没有可用的参考音频地址（resource_link）。",
@@ -82,30 +101,92 @@ export default defineCommand({
             "设计音色可能不返回 resource_link。请使用 `speech synthesize --voice <id>` 做合成试听。",
         }),
       );
+
+    // Pure URL query: no disk access, no budget, and no artifacts[].
+    if (!flags.out) {
+      const response = await queryVoice(ctx.client, voiceId);
+      const resourceLink = response.output?.resource_link?.trim();
+      if (!resourceLink) throw missingLinkError();
+      const resolvedVoiceId = response.output?.voice_id ?? voiceId;
+      ctx.output.result(
+        {
+          voice_id: resolvedVoiceId,
+          resource_link: resourceLink,
+          request_id: response.request_id,
+        },
+        {
+          text:
+            settings.output === "text"
+              ? `voice_id: ${resolvedVoiceId}\nresource_link: ${resourceLink}`
+              : undefined,
+        },
+      );
+      return;
     }
 
-    let saved: string | undefined;
-    if (flags.out) {
-      mkdirSync(dirname(flags.out), { recursive: true });
-      await downloadFile(resourceLink, flags.out, {
+    // Explicit destination is checked before any request so a bad path fails early.
+    preflightDestPaths([flags.out], { force: flags.force === true, localize: ctx.localize });
+
+    const savedPath = flags.out;
+    const budget = withDeliveryBudget({
+      timeoutSec: settings.timeout,
+      localize: ctx.localize,
+      timeoutHint: PREVIEW_TIMEOUT_HINT,
+    });
+    try {
+      let response;
+      try {
+        response = await queryVoice(ctx.client, voiceId, budget.signal);
+      } catch (error) {
+        await deliverArtifacts({
+          items: [
+            {
+              index: 0,
+              destPath: savedPath,
+              ...priorOutcomeFromError(error, "poll", budget.signal),
+            },
+          ],
+          output: ctx.output,
+          quiet: settings.quiet || settings.output === "json",
+          budget,
+        });
+        return;
+      }
+
+      const resourceLink = response.output?.resource_link?.trim();
+      // Design voices may omit resource_link; there is no downloadable artifact to report.
+      if (!resourceLink) throw missingLinkError();
+
+      const resolvedVoiceId = response.output?.voice_id ?? voiceId;
+      await deliverArtifacts({
+        items: [
+          urlArtifactSpec({
+            index: 0,
+            destPath: savedPath,
+            url: resourceLink,
+            force: flags.force === true,
+          }),
+        ],
+        output: {
+          result: (data) =>
+            ctx.output.result(data, {
+              text:
+                settings.output === "text"
+                  ? `voice_id: ${resolvedVoiceId}\nsaved: ${savedPath}`
+                  : undefined,
+            }),
+        },
         quiet: settings.quiet || settings.output === "json",
+        budget,
+        legacy: () => ({
+          voice_id: resolvedVoiceId,
+          resource_link: resourceLink,
+          saved: savedPath,
+          request_id: response.request_id,
+        }),
       });
-      saved = flags.out;
+    } finally {
+      budget.release();
     }
-
-    const result = {
-      voice_id: response.output?.voice_id ?? voiceId,
-      resource_link: resourceLink,
-      saved,
-      request_id: response.request_id,
-    };
-
-    let text: string | undefined;
-    if (settings.output === "text") {
-      text = saved
-        ? `voice_id: ${result.voice_id}\nsaved: ${saved}`
-        : `voice_id: ${result.voice_id}\nresource_link: ${resourceLink}`;
-    }
-    ctx.output.result(result, { text });
   },
 });

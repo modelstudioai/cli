@@ -19,6 +19,12 @@ import { basename, dirname, isAbsolute, join, parse } from "path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createProgressBar } from "../output/progress.ts";
+import { abortableSleep } from "./polling.ts";
+
+/** URL transfer attempts including the first try (NETWORK only). */
+const URL_DOWNLOAD_MAX_ATTEMPTS = 3;
+/** Backoff before the 2nd and 3rd attempts. */
+const URL_DOWNLOAD_RETRY_DELAYS_MS = [250, 500] as const;
 
 export type PublishSource =
   | { kind: "url"; url: string }
@@ -533,14 +539,159 @@ async function readUrlStream(
   return { stream: body, progressLength, expectedLength };
 }
 
+function isRetryableNetworkDownloadError(error: unknown): boolean {
+  return error instanceof PublishFileError && error.exitCode === ExitCode.NETWORK;
+}
+
+async function resolveByteSource(
+  source: PublishSource,
+  opts: { signal?: AbortSignal; requireComplete: boolean; quiet?: boolean },
+): Promise<{
+  byteSource: AsyncIterable<Uint8Array>;
+  expectedLength: number | undefined;
+  progressLength: number | undefined;
+  showProgress: boolean;
+}> {
+  if (source.kind === "url") {
+    const opened = await readUrlStream(source.url, {
+      signal: opts.signal,
+      requireComplete: opts.requireComplete,
+    });
+    const byteSource = (async function* () {
+      const reader = opened.stream.getReader();
+      const cancel = () => {
+        void reader.cancel(opts.signal?.reason).catch(() => {});
+      };
+      opts.signal?.addEventListener("abort", cancel, { once: true });
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return;
+          yield value;
+        }
+      } finally {
+        opts.signal?.removeEventListener("abort", cancel);
+        reader.releaseLock();
+      }
+    })();
+    return {
+      byteSource,
+      expectedLength: opened.expectedLength,
+      progressLength: opened.progressLength,
+      showProgress: true,
+    };
+  }
+  if (source.kind === "bytes") {
+    const data = source.data;
+    return {
+      byteSource: (async function* () {
+        yield data;
+      })(),
+      expectedLength: opts.requireComplete ? data.byteLength : undefined,
+      progressLength: undefined,
+      showProgress: false,
+    };
+  }
+  return {
+    byteSource: source.stream,
+    expectedLength: undefined,
+    progressLength: undefined,
+    showProgress: false,
+  };
+}
+
+/**
+ * One transfer+publish attempt into destPath. Cleans `.part` on failure.
+ * Callers retry only when this throws NETWORK for URL sources.
+ */
+async function publishFileOnce(
+  options: PublishFileOptions,
+  target: ResolvedPublishTarget,
+): Promise<{ size: number; path: string }> {
+  const clobber = options.clobber === true;
+  const requireComplete = options.requireComplete !== false;
+  const tempPath = join(target.parentReal, `.download-${randomUUID()}.part`);
+  const createMode = target.mode ?? 0o666;
+  const descriptor = openSync(tempPath, "wx", createMode);
+  let fdHandedOff = false;
+  let received = 0;
+  let publishTarget = target;
+
+  try {
+    const resolved = await resolveByteSource(options.source, {
+      signal: options.signal,
+      requireComplete,
+      quiet: options.quiet,
+    });
+    const progress =
+      resolved.showProgress &&
+      resolved.progressLength !== undefined &&
+      resolved.progressLength > 0 &&
+      !options.quiet
+        ? createProgressBar(resolved.progressLength, "Downloading")
+        : null;
+
+    const output = createWriteStream(tempPath, { fd: descriptor });
+    fdHandedOff = true;
+
+    try {
+      await pipeline(
+        async function* ({ signal }: { signal?: AbortSignal } = {}) {
+          for await (const chunk of resolved.byteSource) {
+            signal?.throwIfAborted();
+            received += chunk.byteLength;
+            progress?.update(received);
+            yield chunk;
+          }
+        },
+        output,
+        { signal: options.signal },
+      );
+    } catch (error) {
+      wrapPipelineError(error, options.source.kind);
+    } finally {
+      progress?.finish();
+    }
+
+    if (resolved.expectedLength !== undefined && received !== resolved.expectedLength) {
+      throw new PublishFileError(
+        "Incomplete download / 下载的文件不完整",
+        ExitCode.GENERAL,
+        "download",
+      );
+    }
+    if (publishTarget.mode !== undefined) chmodSync(tempPath, publishTarget.mode);
+
+    options.signal?.throwIfAborted();
+    publishTarget = reverifyPublishTarget(publishTarget, options.destPath, clobber);
+    publishTempToDest(tempPath, publishTarget.path, clobber);
+  } catch (error) {
+    if (!fdHandedOff) {
+      try {
+        closeSync(descriptor);
+      } catch {
+        // Best-effort close before unlinking the temp file.
+      }
+    }
+    try {
+      unlinkSync(tempPath);
+    } catch {
+      // Best-effort cleanup of the temporary file.
+    }
+    throw error;
+  }
+
+  return { size: received, path: publishTarget.path };
+}
+
 /**
  * Atomically publish bytes to destPath via a temp file in the resolved parent directory.
+ * URL transfers retry NETWORK failures a limited number of times (transport only).
  */
 export async function publishFile(
   options: PublishFileOptions,
 ): Promise<{ size: number; path: string }> {
   const clobber = options.clobber === true;
-  const requireComplete = options.requireComplete !== false;
   options.signal?.throwIfAborted();
 
   let target = resolvePublishTarget(options.destPath);
@@ -558,114 +709,25 @@ export async function publishFile(
     path: join(parentReal, basename(target.path)),
   };
 
-  const tempPath = join(target.parentReal, `.download-${randomUUID()}.part`);
-  // openSync applies umask to 0o666; existing files keep their resolved mode.
-  const createMode = target.mode ?? 0o666;
-  const descriptor = openSync(tempPath, "wx", createMode);
-  // createWriteStream takes ownership of the fd once constructed; until then we must close it.
-  let fdHandedOff = false;
-  let received = 0;
-  let progressLength: number | undefined;
-  let expectedLength: number | undefined;
-
-  try {
-    let byteSource: AsyncIterable<Uint8Array>;
-
-    if (options.source.kind === "url") {
-      const opened = await readUrlStream(options.source.url, {
-        signal: options.signal,
-        requireComplete,
-      });
-      progressLength = opened.progressLength;
-      expectedLength = opened.expectedLength;
-      byteSource = (async function* () {
-        const reader = opened.stream.getReader();
-        const cancel = () => {
-          void reader.cancel(options.signal?.reason).catch(() => {});
-        };
-        options.signal?.addEventListener("abort", cancel, { once: true });
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) return;
-            yield value;
-          }
-        } finally {
-          options.signal?.removeEventListener("abort", cancel);
-          reader.releaseLock();
-        }
-      })();
-    } else if (options.source.kind === "bytes") {
-      const data = options.source.data;
-      expectedLength = requireComplete ? data.byteLength : undefined;
-      byteSource = (async function* () {
-        yield data;
-      })();
-    } else {
-      byteSource = options.source.stream;
-    }
-
-    // Progress bar is for remote URL transfers only — bytes/stream are local writes.
-    const progress =
-      options.source.kind === "url" &&
-      progressLength !== undefined &&
-      progressLength > 0 &&
-      !options.quiet
-        ? createProgressBar(progressLength, "Downloading")
-        : null;
-
-    const output = createWriteStream(tempPath, { fd: descriptor });
-    fdHandedOff = true;
-
-    try {
-      await pipeline(
-        async function* ({ signal }: { signal?: AbortSignal } = {}) {
-          for await (const chunk of byteSource) {
-            signal?.throwIfAborted();
-            received += chunk.byteLength;
-            progress?.update(received);
-            yield chunk;
-          }
-        },
-        output,
-        { signal: options.signal },
-      );
-    } catch (error) {
-      wrapPipelineError(error, options.source.kind);
-    } finally {
-      progress?.finish();
-    }
-
-    if (expectedLength !== undefined && received !== expectedLength) {
-      throw new PublishFileError(
-        "Incomplete download / 下载的文件不完整",
-        ExitCode.GENERAL,
-        "download",
-      );
-    }
-    if (target.mode !== undefined) chmodSync(tempPath, target.mode);
-
-    options.signal?.throwIfAborted();
-    target = reverifyPublishTarget(target, options.destPath, clobber);
-
-    publishTempToDest(tempPath, target.path, clobber);
-  } catch (error) {
-    if (!fdHandedOff) {
-      try {
-        closeSync(descriptor);
-      } catch {
-        // Best-effort close before unlinking the temp file.
-      }
-    }
-    try {
-      unlinkSync(tempPath);
-    } catch {
-      // Best-effort cleanup of the temporary file.
-    }
-    throw error;
+  if (options.source.kind !== "url") {
+    return publishFileOnce(options, target);
   }
 
-  return { size: received, path: target.path };
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= URL_DOWNLOAD_MAX_ATTEMPTS; attempt += 1) {
+    options.signal?.throwIfAborted();
+    try {
+      return await publishFileOnce(options, target);
+    } catch (error) {
+      lastError = error;
+      if (!isRetryableNetworkDownloadError(error) || attempt >= URL_DOWNLOAD_MAX_ATTEMPTS) {
+        throw error;
+      }
+      const delayMs = URL_DOWNLOAD_RETRY_DELAYS_MS[attempt - 1] ?? 500;
+      await abortableSleep(delayMs, options.signal);
+    }
+  }
+  throw lastError;
 }
 
 /**

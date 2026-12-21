@@ -1,5 +1,3 @@
-import { mkdirSync, writeFileSync } from "fs";
-import { dirname, join } from "path";
 import { randomBytes } from "crypto";
 import {
   BailianError,
@@ -8,12 +6,18 @@ import {
   ExitCode,
   isOmniVoiceTargetModel,
   postVoiceRequest,
-  resolveOutputDir,
   speechVoiceCustomizationPath,
   type FlagsDef,
   type ParsedFlags,
   type VoiceCreateOutput,
 } from "bailian-cli-core";
+import { publishFile } from "bailian-cli-runtime";
+import {
+  allocateDestPaths,
+  FORCE_FLAG,
+  preflightDeliveryDirectory,
+  preflightDestPaths,
+} from "../../shared/delivery.ts";
 import {
   validateLanguageHints,
   validateVoicePrefix,
@@ -23,6 +27,7 @@ import {
 
 const DESIGN_SAMPLE_RATES = new Set([16000, 24000, 48000]);
 const DESIGN_FORMATS = new Set(["pcm", "wav", "mp3"]);
+const PREVIEW_SUB_DIR = "speech";
 
 const DESIGN_FLAGS = {
   prompt: {
@@ -89,6 +94,7 @@ const DESIGN_FLAGS = {
       "zh-CN": "预览音频本地路径（可选；默认写入音频输出目录）",
     },
   },
+  ...FORCE_FLAG,
 } satisfies FlagsDef;
 type DesignFlags = ParsedFlags<typeof DESIGN_FLAGS>;
 
@@ -108,6 +114,12 @@ export default defineCommand({
   flags: DESIGN_FLAGS,
   notes: [
     ...VOICE_RIGHTS_NOTES,
+    {
+      "en-US":
+        "The preview path is checked before the voice is created. An existing --out file is never overwritten silently unless --force is passed; auto-named previews get a unique name. If saving fails after the voice was created, the voice_id is reported so you can use get/delete instead of recreating.",
+      "zh-CN":
+        "创建音色之前会先检查预览保存路径。已存在的 --out 文件除非加 --force 否则不会被静默覆盖；自动命名的预览会使用唯一文件名。若音色创建后保存失败，会报告 voice_id，请用 get/delete 处理而不要重新创建。",
+    },
     {
       "en-US":
         "The response includes a one-shot preview_audio (Base64). Querying the voice later may not return preview_audio again. Formal listen tests use `speech synthesize`.",
@@ -196,6 +208,14 @@ export default defineCommand({
       return;
     }
 
+    // Check the destination before the voice is created so a bad path never leaves an orphan voice.
+    const force = flags.force === true;
+    if (flags.out) {
+      preflightDestPaths([flags.out], { force, localize: ctx.localize });
+    } else {
+      preflightDeliveryDirectory(settings, { subDir: PREVIEW_SUB_DIR, localize: ctx.localize });
+    }
+
     const response = await postVoiceRequest<VoiceCreateOutput>(ctx.client, request);
 
     const voiceId = response.output?.voice_id;
@@ -225,14 +245,18 @@ export default defineCommand({
     try {
       destPath =
         flags.out ??
-        join(
-          resolveOutputDir(settings, { subDir: "speech" }),
-          `voice-design-${randomBytes(6).toString("hex")}.${extension}`,
-        );
-      if (flags.out) {
-        mkdirSync(dirname(destPath), { recursive: true });
-      }
-      writeFileSync(destPath, Buffer.from(audioData, "base64"));
+        allocateDestPaths({
+          count: 1,
+          settings,
+          subDir: PREVIEW_SUB_DIR,
+          nameForIndex: () => `voice-design-${randomBytes(6).toString("hex")}.${extension}`,
+        })[0]!;
+      await publishFile({
+        destPath,
+        source: { kind: "bytes", data: Buffer.from(audioData, "base64") },
+        clobber: flags.out ? force : false,
+        quiet: true,
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new BailianError(
@@ -249,6 +273,7 @@ export default defineCommand({
             ? `音色已创建：${voiceId}。请修正输出路径后用 get/delete 处理，不要重新创建。`
             : "请先修正输出路径再重试。",
         }),
+        { cause: error },
       );
     }
 

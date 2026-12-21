@@ -340,114 +340,166 @@ describe("e2e: speech voice design dry-run / mock HTTP", () => {
     }
   });
 
-  test("save path failure after create still reports voice_id", async () => {
+  /** Mock create_voice server that counts POSTs and can run a hook before replying. */
+  async function startDesignServer(
+    voiceId: string,
+    beforeReply?: () => void,
+  ): Promise<{ port: number; posts: () => number; close: () => Promise<void> }> {
+    let posts = 0;
     const wavBytes = Buffer.from("RIFF....WAVEfmt ");
     const server = createServer((_incoming, outgoing) => {
+      posts += 1;
+      beforeReply?.();
       outgoing.writeHead(200, { "Content-Type": "application/json" });
       outgoing.end(
         JSON.stringify({
           output: {
-            voice_id: "demo-vd-save-fail",
+            voice_id: voiceId,
             target_model: "cosyvoice-v3.5-plus",
             preview_audio: {
               data: wavBytes.toString("base64"),
-              response_format: "wav",
+              response_format: "mp3",
               sample_rate: 24000,
             },
           },
-          request_id: "req-design-save",
+          request_id: "req-design-delivery",
         }),
       );
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address() as AddressInfo;
+    return {
+      port: address.port,
+      posts: () => posts,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    };
+  }
+
+  const designArgs = (outPath: string | undefined, port: number, extra: string[] = []) => [
+    "speech",
+    "voice",
+    "design",
+    "--prompt",
+    "沉稳温暖的中文播音员",
+    "--preview-text",
+    VALID_PREVIEW_TEXT,
+    "--prefix",
+    "demo",
+    "--target-model",
+    "cosyvoice-v3.5-plus",
+    ...(outPath ? ["--out", outPath] : []),
+    ...extra,
+    "--api-key",
+    "sk-e2e",
+    "--base-url",
+    `http://127.0.0.1:${port}`,
+    "--quiet",
+  ];
+
+  test("--out pointing at a directory fails preflight before create", async () => {
+    const server = await startDesignServer("demo-vd-preflight-dir");
     const tempDir = mkdtempSync(join(tmpdir(), "bl-voice-design-save-"));
     tempDirs.push(tempDir);
-    // --out points at an existing directory so writeFileSync fails after create.
     const badOut = join(tempDir, "is-a-directory");
     mkdirSync(badOut);
     try {
-      const result = await runCommandInProcess(SPEECH_VOICE_ROUTES, [
-        "speech",
-        "voice",
-        "design",
-        "--prompt",
-        "沉稳温暖的中文播音员",
-        "--preview-text",
-        VALID_PREVIEW_TEXT,
-        "--prefix",
-        "demo",
-        "--target-model",
-        "cosyvoice-v3.5-plus",
-        "--out",
-        badOut,
-        "--api-key",
-        "sk-e2e",
-        "--base-url",
-        `http://127.0.0.1:${address.port}`,
-        "--quiet",
-      ]);
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toMatch(/demo-vd-save-fail/);
-      expect(result.stderr).toMatch(/save|保存|get\/delete|不要重新创建|do not recreate/i);
+      const result = await runCommandInProcess(
+        SPEECH_VOICE_ROUTES,
+        designArgs(badOut, server.port),
+      );
+      expect(result.exitCode).toBe(2);
+      expect(server.posts()).toBe(0);
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await server.close();
     }
   });
 
-  test("output dir mkdir failure after create still reports voice_id", async () => {
-    const wavBytes = Buffer.from("RIFF....WAVEfmt ");
-    const server = createServer((_incoming, outgoing) => {
-      outgoing.writeHead(200, { "Content-Type": "application/json" });
-      outgoing.end(
-        JSON.stringify({
-          output: {
-            voice_id: "demo-vd-mkdir-fail",
-            target_model: "cosyvoice-v3.5-plus",
-            preview_audio: {
-              data: wavBytes.toString("base64"),
-              response_format: "wav",
-              sample_rate: 24000,
-            },
-          },
-          request_id: "req-design-mkdir",
-        }),
+  test("existing --out is refused before create unless --force replaces it", async () => {
+    const server = await startDesignServer("demo-vd-force");
+    const tempDir = mkdtempSync(join(tmpdir(), "bl-voice-design-force-"));
+    tempDirs.push(tempDir);
+    const outPath = join(tempDir, "preview.mp3");
+    writeFileSync(outPath, "existing");
+    try {
+      const refused = await runCommandInProcess(
+        SPEECH_VOICE_ROUTES,
+        designArgs(outPath, server.port),
       );
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address() as AddressInfo;
+      expect(refused.exitCode).toBe(2);
+      expect(refused.stderr).toMatch(/--force/);
+      expect(server.posts()).toBe(0);
+      expect(readFileSync(outPath, "utf8")).toBe("existing");
+
+      const forced = await runCommandInProcess(
+        SPEECH_VOICE_ROUTES,
+        designArgs(outPath, server.port, ["--force"]),
+      );
+      expect(forced.exitCode, forced.stderr).toBe(0);
+      expect(server.posts()).toBe(1);
+      expect(readFileSync(outPath)).toEqual(Buffer.from("RIFF....WAVEfmt "));
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("save failure after create keeps voice_id and the do-not-recreate hint", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "bl-voice-design-race-"));
+    tempDirs.push(tempDir);
+    const outPath = join(tempDir, "preview.mp3");
+    // The file appears after preflight (race), so publish must not overwrite it.
+    const server = await startDesignServer("demo-vd-save-fail", () =>
+      writeFileSync(outPath, "raced"),
+    );
+    try {
+      const result = await runCommandInProcess(
+        SPEECH_VOICE_ROUTES,
+        designArgs(outPath, server.port),
+      );
+      expect(result.exitCode).toBe(1);
+      expect(server.posts()).toBe(1);
+      expect(result.stderr).toMatch(/demo-vd-save-fail/);
+      expect(result.stderr).toMatch(/get\/delete|不要重新创建|do not recreate/i);
+      expect(readFileSync(outPath, "utf8")).toBe("raced");
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("default output dir failure is caught before create", async () => {
+    const server = await startDesignServer("demo-vd-mkdir-fail");
     const tempDir = mkdtempSync(join(tmpdir(), "bl-voice-design-mkdir-"));
     tempDirs.push(tempDir);
-    // Make default ~/bailian-output a file so resolveOutputDir mkdir fails.
+    // Make default ~/bailian-output a file so the directory preflight fails.
     writeFileSync(join(tempDir, "bailian-output"), "not-a-directory");
     try {
       const result = await runCommandInProcess(
         SPEECH_VOICE_ROUTES,
-        [
-          "speech",
-          "voice",
-          "design",
-          "--prompt",
-          "沉稳温暖的中文播音员",
-          "--preview-text",
-          VALID_PREVIEW_TEXT,
-          "--prefix",
-          "demo",
-          "--target-model",
-          "cosyvoice-v3.5-plus",
-          "--api-key",
-          "sk-e2e",
-          "--base-url",
-          `http://127.0.0.1:${address.port}`,
-          "--quiet",
-        ],
+        designArgs(undefined, server.port),
         { HOME: tempDir },
       );
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toMatch(/demo-vd-mkdir-fail/);
-      expect(result.stderr).toMatch(/save|保存|get\/delete|不要重新创建|do not recreate/i);
+      expect(result.exitCode).not.toBe(0);
+      expect(server.posts()).toBe(0);
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await server.close();
+    }
+  });
+
+  test("default save uses the response_format extension and a fresh file", async () => {
+    const server = await startDesignServer("demo-vd-default-ext");
+    const tempDir = mkdtempSync(join(tmpdir(), "bl-voice-design-ext-"));
+    tempDirs.push(tempDir);
+    try {
+      const result = await runCommandInProcess(
+        SPEECH_VOICE_ROUTES,
+        [...designArgs(undefined, server.port), "--output", "json"],
+        { HOME: tempDir },
+      );
+      expect(result.exitCode, result.stderr).toBe(0);
+      const body = parseStdoutJson<{ saved?: string }>(result.stdout);
+      expect(body.saved).toMatch(/voice-design-[0-9a-f]{12}\.mp3$/);
+      expect(existsSync(body.saved!)).toBe(true);
+    } finally {
+      await server.close();
     }
   });
 });

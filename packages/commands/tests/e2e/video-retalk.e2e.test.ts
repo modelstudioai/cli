@@ -408,7 +408,7 @@ describe("e2e: video retalk", () => {
       response.end();
     });
 
-    const { stderr, exitCode } = await runCommandInProcess(VIDEO_RETALK_ROUTES, [
+    const { stdout, stderr, exitCode } = await runCommandInProcess(VIDEO_RETALK_ROUTES, [
       "video",
       "retalk",
       "--base-url",
@@ -423,12 +423,25 @@ describe("e2e: video retalk", () => {
       "0.05",
       "--timeout",
       "10",
+      "--output",
+      "json",
     ]);
     expect(exitCode).toBe(1);
-    expect(stderr).toMatch(/face not detected/);
-    // Server FAILED message stays verbatim; task_id lives in the hint only.
+    expect(
+      parseStdoutJson<{ artifacts?: Array<{ status?: string; stage?: string; task_id?: string }> }>(
+        stdout,
+      ).artifacts,
+    ).toEqual([
+      expect.objectContaining({
+        status: "failed",
+        stage: "poll",
+        task_id: "task-retalk-fail",
+        error: expect.objectContaining({ message: expect.stringContaining("face not detected") }),
+      }),
+    ]);
+    expect(stderr).toMatch(/1 artifact failed|有 1 个产物/);
+    // Server FAILED message stays verbatim on the artifact; summary does not prefix Task failed.
     expect(stderr).not.toMatch(/face not detected task_id=/);
-    expect(stderr).toMatch(/task_id[= ]task-retalk-fail|task-retalk-fail/);
     expect(stderr).not.toMatch(/Task failed:/);
   });
 });

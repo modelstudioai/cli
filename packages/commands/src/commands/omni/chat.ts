@@ -1,5 +1,4 @@
 import { parseModelStreamEvent } from "../shared/model-stream.ts";
-import { writeFileSync } from "fs";
 import { extname } from "path";
 import {
   defineCommand,
@@ -15,7 +14,24 @@ import {
   type LocalizedText,
 } from "bailian-cli-core";
 
-import { resolveOutputDir } from "bailian-cli-core";
+import { publishFile } from "bailian-cli-runtime";
+import {
+  allocateDestPaths,
+  FORCE_FLAG,
+  preflightDeliveryDirectory,
+  preflightDestPaths,
+  throwIfInterrupted,
+  withDeliveryBudget,
+} from "../shared/delivery.ts";
+
+const OMNI_AUDIO_SUB_DIR = "omni";
+
+/** Timeout hint for streamed omni chat, which has no task_id to fetch later. */
+const OMNI_TIMEOUT_HINT: LocalizedText = {
+  "en-US":
+    "Increase --timeout. The request may still complete on the server and be billed; the result cannot be fetched later.",
+  "zh-CN": "请加大 --timeout。服务端可能仍会完成请求并计费，且结果无法稍后获取。",
+};
 
 interface VoiceEntry {
   voice: string;
@@ -122,6 +138,38 @@ function buildWavHeader(dataLength: number): Buffer {
   return header;
 }
 
+/** Wrap a local audio save failure; the audio bytes are not recoverable after the stream ends. */
+function toAudioSaveError(
+  error: unknown,
+  localize: (message: LocalizedText) => string,
+): BailianError {
+  const message = error instanceof Error ? error.message : String(error);
+  const exitCode = error instanceof BailianError ? error.exitCode : ExitCode.GENERAL;
+  return new BailianError(
+    localize({
+      "en-US": `Failed to save audio: ${message}`,
+      "zh-CN": `保存音频失败：${message}`,
+    }),
+    exitCode,
+    localize({
+      "en-US":
+        "The text content was still returned. Fix the output path (or pass --force to replace an existing file) and run again; the generated audio was not kept.",
+      "zh-CN":
+        "文本内容已返回。请修正输出路径（或加 --force 覆盖已存在的文件）后重新运行；已生成的音频未保留。",
+    }),
+    { cause: error },
+  );
+}
+
+/** Timeout / Ctrl-C after the stream must keep the budget error, not a --force save hint. */
+function isDeliveryAbortError(error: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted) return true;
+  if (error instanceof BailianError) {
+    return error.exitCode === ExitCode.TIMEOUT || error.exitCode === ExitCode.INTERRUPTED;
+  }
+  return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+}
+
 export default defineCommand({
   description: {
     "en-US": "Multimodal chat with text + audio output (Qwen-Omni)",
@@ -210,6 +258,7 @@ export default defineCommand({
         "zh-CN": "将音频保存到文件（默认：自动生成路径）",
       },
     },
+    ...FORCE_FLAG,
     textOnly: {
       type: "switch",
       description: {
@@ -232,6 +281,12 @@ export default defineCommand({
     },
   },
   notes: [
+    {
+      "en-US":
+        "Audio is written without overwriting an existing file unless --force is passed (default names are unique). The text content is always returned even if saving the audio fails; this command does not return artifacts[].",
+      "zh-CN":
+        "保存音频时不会覆盖已存在的文件，除非加 --force（默认文件名唯一）。即使音频保存失败，文本 content 也会返回；本命令不返回 artifacts[]。",
+    },
     {
       "en-US":
         "For file translation (documents / images / audio), use `omni translate` instead of this multimodal chat entry.",
@@ -466,75 +521,122 @@ export default defineCommand({
       return;
     }
 
+    // Check the audio destination before the billed request. The default name is only known
+    // after the stream, so only its directory is checked up front.
+    if (!textOnly) {
+      if (flags.audioOut) {
+        preflightDestPaths([flags.audioOut], {
+          force: flags.force === true,
+          localize: ctx.localize,
+        });
+      } else {
+        preflightDeliveryDirectory(settings, {
+          subDir: OMNI_AUDIO_SUB_DIR,
+          localize: ctx.localize,
+        });
+      }
+    }
+
     const modeLabel = textOnly ? "text-only" : `text+audio, voice: ${voice}`;
     ctx.output.info({
       "en-US": `[Model: ${model}] [${modeLabel}]`,
       "zh-CN": `[模型: ${model}] [${textOnly ? "仅文本" : `文本及音频，音色: ${voice}`}]`,
     });
 
-    // --- Stream request ---
-    const res = await ctx.client.request({
-      path: chatPath(),
-      method: "POST",
-      body,
-      stream: true,
+    const budget = withDeliveryBudget({
+      timeoutSec: settings.timeout,
+      localize: ctx.localize,
+      timeoutHint: OMNI_TIMEOUT_HINT,
     });
+    try {
+      // --- Stream request ---
+      const res = await ctx.client.request({
+        path: chatPath(),
+        method: "POST",
+        body,
+        stream: true,
+        signal: budget.signal,
+      });
 
-    let textContent = "";
-    let audioBase64 = "";
-    const streamText = format === "text" && !!process.stdout.isTTY;
-    const resultOut = process.stdout;
+      let textContent = "";
+      let audioBase64 = "";
+      const streamText = format === "text" && !!process.stdout.isTTY;
+      const resultOut = process.stdout;
 
-    for await (const event of parseSSE(res)) {
-      if (event.data === "[DONE]") break;
-      const parsed = parseModelStreamEvent(event) as unknown as StreamChunk | undefined;
-      if (!parsed) continue;
+      for await (const event of parseSSE(res)) {
+        if (event.data === "[DONE]") break;
+        const parsed = parseModelStreamEvent(event) as unknown as StreamChunk | undefined;
+        if (!parsed) continue;
 
-      for (const choice of parsed.choices ?? []) {
-        const delta = choice.delta;
+        for (const choice of parsed.choices ?? []) {
+          const delta = choice.delta;
 
-        // Collect text content
-        if (delta.content) {
-          textContent += delta.content;
-          if (streamText) {
-            resultOut.write(delta.content);
+          // Collect text content
+          if (delta.content) {
+            textContent += delta.content;
+            if (streamText) {
+              resultOut.write(delta.content);
+            }
+          }
+
+          // Collect audio data
+          if (delta.audio?.data) {
+            audioBase64 += delta.audio.data;
           }
         }
+      }
 
-        // Collect audio data
-        if (delta.audio?.data) {
-          audioBase64 += delta.audio.data;
+      // --- Save audio ---
+      let audioSaved: string | undefined;
+      let saveError: BailianError | undefined;
+      let deliveryAbort: unknown;
+      if (audioBase64 && !textOnly) {
+        const pcmBuffer = Buffer.from(audioBase64, "base64");
+        const wavBuffer = Buffer.concat([buildWavHeader(pcmBuffer.length), pcmBuffer]);
+        try {
+          budget.signal.throwIfAborted();
+          const destPath =
+            flags.audioOut ??
+            allocateDestPaths({
+              count: 1,
+              settings,
+              subDir: OMNI_AUDIO_SUB_DIR,
+              nameForIndex: () => `omni_${Date.now()}.wav`,
+            })[0]!;
+          await publishFile({
+            destPath,
+            source: { kind: "bytes", data: wavBuffer },
+            clobber: flags.audioOut ? flags.force === true : false,
+            quiet: true,
+            signal: budget.signal,
+          });
+          audioSaved = destPath;
+          ctx.output.info({
+            "en-US": `Audio saved: ${audioSaved}`,
+            "zh-CN": `音频已保存: ${audioSaved}`,
+          });
+        } catch (error) {
+          if (isDeliveryAbortError(error, budget.signal)) deliveryAbort = error;
+          else saveError = toAudioSaveError(error, ctx.localize);
         }
       }
-    }
 
-    // --- Save audio ---
-    let audioSaved: string | undefined;
-    if (audioBase64 && !textOnly) {
-      const pcmBuffer = Buffer.from(audioBase64, "base64");
-      const wavHeader = buildWavHeader(pcmBuffer.length);
-      const wavBuffer = Buffer.concat([wavHeader, pcmBuffer]);
-
-      let destPath = flags.audioOut;
-      if (!destPath) {
-        // eslint-disable-next-line @typescript-eslint/unbound-method
-        const { join } = await import("path");
-        const destDir = resolveOutputDir(settings, { subDir: "omni" });
-        const timestamp = Date.now();
-        destPath = join(destDir, `omni_${timestamp}.wav`);
+      // Always emit the text content, even when the audio could not be saved.
+      const result: Record<string, unknown> = { content: textContent };
+      if (audioSaved) {
+        result.audio_saved = audioSaved;
+        result.voice = voice;
       }
+      ctx.output.result(result, streamText ? { text: "" } : undefined);
 
-      writeFileSync(destPath, wavBuffer);
-      audioSaved = destPath;
-
-      ctx.output.info({ "en-US": `Audio saved: ${destPath}`, "zh-CN": `音频已保存: ${destPath}` });
+      throwIfInterrupted(budget);
+      if (deliveryAbort !== undefined) {
+        const reason = budget.signal.aborted ? budget.signal.reason : deliveryAbort;
+        throw reason instanceof Error ? reason : deliveryAbort;
+      }
+      if (saveError) throw saveError;
+    } finally {
+      budget.release();
     }
-
-    const result: Record<string, unknown> = { content: textContent };
-    if (audioSaved) {
-      result.audio_saved = audioSaved;
-      result.voice = voice;
-    }
-    ctx.output.result(result, streamText ? { text: "" } : undefined);
   },
 });

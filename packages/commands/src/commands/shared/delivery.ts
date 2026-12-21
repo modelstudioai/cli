@@ -114,17 +114,64 @@ function pathExists(path: string): boolean {
   }
 }
 
+const SAFE_ARTIFACT_NAME_MAX = 180;
+
+/** Truncate a file name to maxLength while keeping a real extension when possible. */
+function clipArtifactFileName(name: string, maxLength: number): string {
+  if (name.length <= maxLength) return name;
+  const extension = extname(name);
+  if (!extension || extension === "." || extension.length >= maxLength) {
+    return name.slice(0, maxLength);
+  }
+  const stemBudget = maxLength - extension.length;
+  const stem = name.slice(0, name.length - extension.length);
+  const clippedStem = (stem.slice(0, stemBudget) || "artifact").slice(0, stemBudget);
+  return `${clippedStem}${extension}`;
+}
+
 /**
  * Flatten server/user-supplied names so auto paths cannot escape the output directory
  * via `/`, `\\`, `..`, or NUL (e.g. task_id=`../escaped.mp4`).
+ * Dangerous names become `artifact` plus the original extension when present.
  */
 export function safeArtifactFileName(name: string, fallback = "artifact"): string {
   // Normalize Windows separators before basename so `..\x` cannot escape on POSIX hosts.
   const normalized = name.split("\\").join("/");
-  let base = basename(normalized).split("\u0000").join("");
-  if (!base || base === "." || base === ".." || base.includes("..")) return fallback;
-  if (base.includes("/") || base.includes("\\")) return fallback;
-  return base.length > 180 ? base.slice(0, 180) : base;
+  const base = basename(normalized).split("\u0000").join("");
+  const extension = extname(base);
+  const dangerous =
+    !base ||
+    base === "." ||
+    base === ".." ||
+    base.includes("..") ||
+    base.includes("/") ||
+    base.includes("\\");
+  const keptExtension = extension && extension !== "." ? extension : "";
+  const raw = dangerous ? `${fallback}${keptExtension}` : base;
+  return clipArtifactFileName(raw || fallback, SAFE_ARTIFACT_NAME_MAX);
+}
+
+/**
+ * Validate `--out-prefix` as a bare file name fragment (USAGE on separators / `..`).
+ * Blank or missing input falls back to `fallback()`.
+ */
+export function safeOutPrefix(
+  prefix: string | undefined,
+  options: { fallback: () => string; localize: Localize },
+): string {
+  const trimmed = prefix?.trim() ?? "";
+  if (trimmed.length === 0) return options.fallback();
+  const base = basename(trimmed);
+  if (base !== trimmed || base.includes("..") || base.includes("/") || base.includes("\\")) {
+    throw new BailianError(
+      options.localize({
+        "en-US": "--out-prefix must be a filename fragment without directory separators.",
+        "zh-CN": "--out-prefix 必须是不含目录分隔符的文件名片段。",
+      }),
+      ExitCode.USAGE,
+    );
+  }
+  return base;
 }
 
 function uniquePath(directory: string, name: string, taken: Set<string>): string {
@@ -257,6 +304,8 @@ export interface DeliveryBudget {
 export function withDeliveryBudget(options: {
   timeoutSec: number;
   localize: Localize;
+  /** Replaces the default task_id-based timeout hint (for flows without task IDs). */
+  timeoutHint?: LocalizedText;
 }): DeliveryBudget {
   const controller = new AbortController();
   const deadline = Date.now() + options.timeoutSec * 1000;
@@ -269,11 +318,13 @@ export function withDeliveryBudget(options: {
         "zh-CN": `交付在 ${options.timeoutSec} 秒后超时。`,
       }),
       ExitCode.TIMEOUT,
-      options.localize({
-        "en-US":
-          "Increase --timeout. Remote tasks may still finish and be billed; fetch them later by task_id.",
-        "zh-CN": "请加大 --timeout。远端任务可能仍会完成并计费，可稍后凭 task_id 获取。",
-      }),
+      options.localize(
+        options.timeoutHint ?? {
+          "en-US":
+            "Increase --timeout. Remote tasks may still finish and be billed; fetch them later by task_id.",
+          "zh-CN": "请加大 --timeout。远端任务可能仍会完成并计费，可稍后凭 task_id 获取。",
+        },
+      ),
     );
   const interruptError = () =>
     new BailianError(

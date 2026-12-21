@@ -232,7 +232,15 @@ afterEach(() => {
 async function invoke(
   scenario: Scenario,
   display: (typeof displays)[number],
-  options: { dryRun?: boolean; streamBody?: string; fail?: boolean; audioOut?: string } = {},
+  options: {
+    dryRun?: boolean;
+    streamBody?: string;
+    fail?: boolean;
+    audioOut?: string;
+    audioForce?: boolean;
+    /** Runs when the streamed response is served (after request-time preflight). */
+    onStream?: () => Promise<void>;
+  } = {},
 ) {
   let stdout = "",
     stderr = "",
@@ -286,8 +294,10 @@ async function invoke(
         }),
         { status: 400 },
       );
-    if (options.streamBody !== undefined)
+    if (options.streamBody !== undefined) {
+      await options.onStream?.();
       return new Response(options.streamBody, { headers: { "Content-Type": "text/event-stream" } });
+    }
     if (scenario.kind === "file") {
       if (address.includes("getPolicy"))
         return Response.json({
@@ -426,6 +436,7 @@ async function invoke(
         ...scenario.flags,
         ...(scenario.kind === "file" ? { file } : {}),
         ...(options.audioOut ? { audioOut: options.audioOut } : {}),
+        ...(options.audioForce ? { force: true } : {}),
       },
       client,
       localize,
@@ -614,10 +625,10 @@ test.each(jsonDisplays)(
   },
 );
 test.each(jsonDisplays)(
-  "omni file failure never prefixes JSON with streamed text %j",
+  "omni audio save failure still emits content and never prefixes JSON with streamed text %j",
   async (display) => {
     const directory = await mkdtemp(join(tmpdir(), "inference-omni-failure-"));
-    const file = join(directory, "missing", "output.wav");
+    const file = join(directory, "output.wav");
     try {
       const result = await invoke(
         {
@@ -628,18 +639,71 @@ test.each(jsonDisplays)(
           stream: true,
         },
         display,
-        { audioOut: file, streamBody: audioStream },
+        {
+          audioOut: file,
+          streamBody: audioStream,
+          // A file appearing after preflight must not be overwritten silently.
+          onStream: () => writeFile(file, "existing"),
+        },
       );
       expect(result.exitCode).toBe(1);
-      expect(result.results).toBe(0);
-      expect(result.stdout + result.rawOut + result.rawErr).toBe("");
+      expect(result.results).toBe(1);
+      expect(result.rawOut + result.rawErr).toBe("");
+      expect(JSON.parse(result.stdout)).toEqual({ content: "Hello fixture" });
+      expect(await readFile(file, "utf8")).toBe("existing");
       const errors = result.stderr
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line))
         .filter((record) => record.error);
       expect(errors).toHaveLength(1);
-      expect(errors[0].error.message).toMatch(/ENOENT|no such file/);
+      expect(errors[0].error.message).toMatch(/Failed to save audio|保存音频失败/);
+      expect(errors[0].error.message).toMatch(/already exists|已存在/);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+test.each(jsonDisplays)(
+  "omni --audio-out preflight fails before the request and --force replaces a file %j",
+  async (display) => {
+    const directory = await mkdtemp(join(tmpdir(), "inference-omni-preflight-"));
+    try {
+      const blocker = join(directory, "blocker");
+      await writeFile(blocker, "not-a-directory");
+      const scenario = {
+        name: "audio",
+        command: commands.textOmni,
+        flags: { message: ["fixture prompt"], model: "qwen-fixture", voice: "Tina" },
+        kind: "omni",
+        stream: true,
+      } as const;
+      const blocked = await invoke(scenario, display, {
+        audioOut: join(blocker, "output.wav"),
+        streamBody: audioStream,
+      });
+      expect(blocked.exitCode).toBe(2);
+      expect(blocked.results).toBe(0);
+      expect(blocked.requests).toHaveLength(0);
+
+      const existing = join(directory, "existing.wav");
+      await writeFile(existing, "existing");
+      const refused = await invoke(scenario, display, {
+        audioOut: existing,
+        streamBody: audioStream,
+      });
+      expect(refused.exitCode).toBe(2);
+      expect(refused.requests).toHaveLength(0);
+      expect(await readFile(existing, "utf8")).toBe("existing");
+
+      const forced = await invoke(scenario, display, {
+        audioOut: existing,
+        audioForce: true,
+        streamBody: audioStream,
+      });
+      expect(forced.exitCode, forced.stderr).toBe(0);
+      expect((await readFile(existing)).subarray(0, 4).toString()).toBe("RIFF");
+      expect(JSON.parse(forced.stdout)).not.toHaveProperty("artifacts");
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

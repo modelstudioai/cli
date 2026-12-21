@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -129,6 +129,12 @@ function taskImages(
   return { choices: scenario === "empty" ? [] : [choiceImage] };
 }
 
+/** Split the legacy result fields from artifacts[]. */
+function splitArtifacts(data: Record<string, unknown> & { artifacts?: unknown }) {
+  const { artifacts, ...legacy } = data;
+  return { artifacts: artifacts as Array<Record<string, unknown>>, legacy };
+}
+
 const commands = [
   { name: "generate", command: generate },
   { name: "edit", command: edit },
@@ -220,6 +226,8 @@ function flagsFor(name: string, mode: (typeof modes)[number], concurrent = 2) {
     pollInterval: 0,
     outPrefix: "fixed",
     outDir: join(directory, "explicit"),
+    // Repeated runs in one test reuse the same names; --force keeps them deterministic.
+    force: true,
     ...(name === "generate" ? { seed: 42, watermark: false } : {}),
   };
 }
@@ -249,7 +257,8 @@ for (const entry of commands) {
             const saved = [1, 2].map((number) =>
               join(directory, "explicit", `fixed_00${number}.png`),
             );
-            expect(data).toEqual({
+            const { artifacts, legacy } = splitArtifacts(data);
+            expect(legacy).toEqual({
               urls: [1, 2].map((number) => `${origin}/files/${number}.png`),
               saved,
               total: 2,
@@ -257,6 +266,14 @@ for (const entry of commands) {
                 ? { task_ids: ["task-1", "task-2"] }
                 : {}),
             });
+            expect(artifacts).toHaveLength(2);
+            expect(artifacts.map((artifact) => artifact.status)).toEqual(["saved", "saved"]);
+            expect(artifacts.map((artifact) => artifact.url)).toEqual(
+              [1, 2].map((number) => `${origin}/files/${number}.png`),
+            );
+            expect(artifacts.map((artifact) => artifact.task_id)).toEqual(
+              mode === "wait" ? ["task-1", "task-2"] : [undefined, undefined],
+            );
             for (const path of saved) expect(readFileSync(path, "utf8")).toBe("payload");
             expect(downloads).toBe(2);
             expect(requests).toHaveLength(mode === "wait" ? 4 : 2);
@@ -309,12 +326,15 @@ for (const entry of commands) {
       const { outDir: _outDir, ...defaultFlags } = flags;
       const result = await invoke(entry.command, defaultFlags, { format: "json", quiet: true });
       expect(result.exitCode, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toEqual({
+      const { artifacts, legacy } = splitArtifacts(JSON.parse(result.stdout));
+      expect(legacy).toEqual({
         urls: [`${origin}/files/1.png`],
         saved: [join(directory, "images", "fixed.png")],
         total: 1,
         ...(entry.name === "generate" && mode === "wait" ? { task_id: "task-1" } : {}),
       });
+      expect(artifacts).toHaveLength(1);
+      expect(artifacts[0]).toMatchObject({ index: 0, status: "saved", format: "png", size: 7 });
     },
   );
 
@@ -341,7 +361,6 @@ for (const entry of commands) {
         tty: true,
       });
       expect(result.exitCode).toBe(1);
-      expect(result.stdout).toBe("");
       const records = result.stderr
         .trim()
         .split("\n")
@@ -350,6 +369,7 @@ for (const entry of commands) {
       expect(errors).toHaveLength(1);
       expect(records.every((record) => record.debug || record.error)).toBe(true);
       if (failure === "submit-error") {
+        expect(result.stdout).toBe("");
         expect(errors[0].error).toMatchObject({
           message: "Original service failure",
           api_code: "ServiceLimit",
@@ -357,10 +377,32 @@ for (const entry of commands) {
           http_status: 429,
         });
       }
-      if (failure === "task-failed")
-        expect(errors[0].error.message).toContain("Original task failure");
-      if (failure === "download-error") expect(errors[0].error.message).toContain("503");
-      if (failure === "empty") expect(errors[0].error.message).toContain("no images");
+      if (failure === "empty") {
+        const { artifacts, legacy } = splitArtifacts(JSON.parse(result.stdout));
+        expect(legacy).toEqual({});
+        expect(artifacts).toHaveLength(1);
+        expect(artifacts[0]).toMatchObject({
+          status: "failed",
+          stage: "generate",
+        });
+        expect(JSON.stringify(artifacts[0]!.error)).toContain("no URL");
+      }
+      // Task and download failures are reported per artifact before the summary error.
+      if (failure === "task-failed" || failure === "download-error") {
+        const { artifacts, legacy } = splitArtifacts(JSON.parse(result.stdout));
+        expect(legacy).toEqual({});
+        expect(artifacts).toHaveLength(1);
+        expect(artifacts[0]).toMatchObject({
+          status: "failed",
+          stage: failure === "task-failed" ? "poll" : "download",
+        });
+        expect(JSON.stringify(artifacts[0]!.error)).toContain(
+          failure === "task-failed" ? "Original task failure" : "503",
+        );
+        if (failure === "task-failed" && entry.name === "generate") {
+          expect(artifacts[0]).toMatchObject({ task_id: "task-1" });
+        }
+      }
     },
   );
 
@@ -418,7 +460,9 @@ for (const entry of commands) {
         quiet: true,
       });
       expect(result.exitCode, result.stderr).toBe(0);
-      const data = format === "json" ? JSON.parse(result.stdout) : parseYaml(result.stdout);
+      const rawData = format === "json" ? JSON.parse(result.stdout) : parseYaml(result.stdout);
+      const { artifacts, legacy: data } = splitArtifacts(rawData);
+      expect(artifacts).toHaveLength(3);
       const saved = savedPaths(3);
       expect(data).toEqual({
         urls: fileUrls([1, 2, 3]),
@@ -440,7 +484,7 @@ for (const entry of commands) {
       quiet: true,
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({
+    expect(splitArtifacts(JSON.parse(result.stdout)).legacy).toEqual({
       urls: fileUrls([1, 2]),
       saved: savedPaths(2),
       total: 2,
@@ -456,7 +500,11 @@ for (const entry of commands) {
       quiet: true,
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const data = JSON.parse(result.stdout);
+    const data = splitArtifacts(JSON.parse(result.stdout)).legacy as {
+      urls: string[];
+      total: number;
+      saved: string[];
+    };
     expect(data.urls).toEqual(fileUrls([1, 2]));
     expect(data.total).toBe(2);
     expect(data.saved).toEqual(savedPaths(2));
@@ -464,20 +512,26 @@ for (const entry of commands) {
     expect(downloads).toBe(2);
   });
 
-  test(`${entry.name} async partial empty results keeps the remaining images`, async () => {
+  test(`${entry.name} async partial empty results keeps the remaining images and reports the empty task`, async () => {
     asyncImageShape = "partial-empty";
     const result = await invoke(entry.command, flagsFor(entry.name, "wait", 3), {
       format: "json",
       quiet: true,
     });
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({
-      urls: fileUrls([1, 3]),
-      saved: savedPaths(2),
-      total: 2,
-      ...(entry.name === "generate" ? { task_ids: ["task-1", "task-2", "task-3"] } : {}),
+    expect(result.exitCode).toBe(1);
+    const { artifacts, legacy } = splitArtifacts(JSON.parse(result.stdout));
+    expect(legacy).toEqual({});
+    expect(artifacts).toHaveLength(3);
+    expect(artifacts.map((artifact) => artifact.status)).toEqual(["saved", "failed", "saved"]);
+    expect(artifacts[1]).toMatchObject({
+      status: "failed",
+      stage: "poll",
+      task_id: "task-2",
     });
+    expect(JSON.stringify(artifacts[1]!.error)).toContain("task-2");
     expect(downloads).toBe(2);
+    expect(readFileSync(savedPaths(2)[0]!, "utf8")).toBe("payload");
+    expect(readFileSync(join(directory, "explicit", "fixed_002.png"), "utf8")).toBe("payload");
   });
 
   test(`${entry.name} async empty results still fails without images`, async () => {
@@ -487,8 +541,14 @@ for (const entry of commands) {
       quiet: true,
     });
     expect(result.exitCode).toBe(1);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("All tasks completed but no images returned.");
+    const { artifacts, legacy } = splitArtifacts(JSON.parse(result.stdout));
+    expect(legacy).toEqual({});
+    expect(artifacts).toHaveLength(2);
+    expect(artifacts.map((artifact) => artifact.task_id)).toEqual(["task-1", "task-2"]);
+    expect(
+      artifacts.every((artifact) => artifact.status === "failed" && artifact.stage === "poll"),
+    ).toBe(true);
+    expect(result.stderr).toContain("2 artifacts failed to save.");
     expect(downloads).toBe(0);
   });
 
@@ -498,12 +558,84 @@ for (const entry of commands) {
       quiet: true,
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({
+    expect(splitArtifacts(JSON.parse(result.stdout)).legacy).toEqual({
       urls: fileUrls([1, 2, 3]),
       saved: savedPaths(3),
       total: 3,
       ...(entry.name === "generate" ? { task_ids: ["task-1", "task-2", "task-3"] } : {}),
     });
     expect(downloads).toBe(3);
+  });
+}
+
+for (const entry of commands) {
+  test(`${entry.name} --force --out-prefix rejects a directory dest before any request`, async () => {
+    mkdirSync(join(directory, "explicit", "fixed.png"), { recursive: true });
+    const result = await invoke(
+      entry.command,
+      { ...flagsFor(entry.name, "sync", 1), force: true },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode).toBe(2);
+    expect(requests).toEqual([]);
+  });
+
+  test(`${entry.name} never overwrites silently and replaces with --force`, async () => {
+    const existing = join(directory, "explicit", "fixed.png");
+    mkdirSync(join(directory, "explicit"), { recursive: true });
+    writeFileSync(existing, "original");
+    const flags = { ...flagsFor(entry.name, "sync", 1), force: false };
+
+    const kept = await invoke(entry.command, flags, { format: "json", quiet: true });
+    expect(kept.exitCode, kept.stderr).toBe(0);
+    const keptResult = splitArtifacts(JSON.parse(kept.stdout));
+    expect(readFileSync(existing, "utf8")).toBe("original");
+    expect(keptResult.legacy.saved).toEqual([join(directory, "explicit", "fixed_1.png")]);
+    expect(keptResult.artifacts[0]).toMatchObject({ status: "saved" });
+
+    const replaced = await invoke(
+      entry.command,
+      { ...flags, force: true },
+      { format: "json", quiet: true },
+    );
+    expect(replaced.exitCode, replaced.stderr).toBe(0);
+    expect(splitArtifacts(JSON.parse(replaced.stdout)).legacy.saved).toEqual([existing]);
+    expect(readFileSync(existing, "utf8")).toBe("payload");
+  });
+
+  test.each(["../escape", "nested/name", "..\\escape"])(
+    `${entry.name} rejects out-prefix %s before any request`,
+    async (outPrefix) => {
+      const result = await invoke(
+        entry.command,
+        { ...flagsFor(entry.name, "sync", 1), outPrefix },
+        { format: "json", quiet: true },
+      );
+      expect(result.exitCode).toBe(2);
+      expect(requests).toEqual([]);
+      expect(existsSync(join(directory, "escape.png"))).toBe(false);
+    },
+  );
+
+  test(`${entry.name} --async ignores delivery flags`, async () => {
+    const result = await invoke(
+      entry.command,
+      { ...flagsFor(entry.name, "async", 1), outPrefix: "../escape" },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ task_ids: ["task-1"] });
+    expect(downloads).toBe(0);
+  });
+
+  test(`${entry.name} reports download failures per artifact`, async () => {
+    scenario = "download-error";
+    const result = await invoke(entry.command, flagsFor(entry.name, "sync", 2), {
+      format: "json",
+      quiet: true,
+    });
+    expect(result.exitCode).toBe(1);
+    const { artifacts } = splitArtifacts(JSON.parse(result.stdout));
+    expect(artifacts.map((artifact) => artifact.status)).toEqual(["failed", "failed"]);
   });
 }

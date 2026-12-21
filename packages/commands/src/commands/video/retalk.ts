@@ -94,6 +94,12 @@ export default defineCommand({
       "zh-CN":
         "固定模型 videoretalk（仅北京）。等待模式轮询至少 600 秒（更小的 --timeout 会被抬高）。",
     },
+    {
+      "en-US":
+        "An existing --out/--download file is no longer overwritten silently; pass --force to replace. --async cannot be combined with --out/--download/--out-dir.",
+      "zh-CN":
+        "--out/--download 指向的已存在文件不再静默覆盖，需加 --force。--async 不能与 --out/--download/--out-dir 同时使用。",
+    },
   ],
   validate: (flags) => {
     const sharedError = specializedLifecycleFlagError(flags);
@@ -173,7 +179,10 @@ export default defineCommand({
       },
       extractVideoUrl: extractVideoUrlField,
       pollInterval: flags.pollInterval,
+      out: flags.out,
       download: flags.download,
+      outDir: flags.outDir,
+      force: flags.force,
       async: flags.async,
     });
   },

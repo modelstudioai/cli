@@ -5,7 +5,6 @@ import {
   type DashScopeVideoEditRequest,
   type DashScopeAsyncResponse,
   type DashScopeTaskResponse,
-  resolveOutputDir,
   BailianError,
   ExitCode,
   resolveBooleanFlag,
@@ -14,12 +13,27 @@ import {
   CONCURRENT_FLAG,
   redactDataUri,
 } from "bailian-cli-core";
-import { poll } from "bailian-cli-runtime";
-import { downloadFile, formatBytes } from "bailian-cli-runtime";
-import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
+import { poll, getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
-import { isVideoEditModel } from "./model-defaults.ts";
-import { previewMediaUrl, temporaryUploadPreviewOptions } from "./specialized-shared.ts";
+import {
+  FORCE_FLAG,
+  OUT_DIR_FLAG,
+  preflightDeliveryDirectory,
+  preflightDestPaths,
+  resolveExplicitFilePath,
+  submitSettled,
+  throwIfInterrupted,
+  throwIfNoneSubmitted,
+  validateDeliveryFlags,
+  withDeliveryBudget,
+} from "../shared/delivery.ts";
+import { deliverVideosPipelined, type VideoTaskOutcome } from "./deliver-shared.ts";
+import { isVideoEditModel, taskVideoUrls } from "./model-defaults.ts";
+import {
+  previewMediaUrl,
+  SPECIALIZED_VIDEO_TIMEOUT_FLOOR_SEC,
+  temporaryUploadPreviewOptions,
+} from "./specialized-shared.ts";
 
 const DEFAULT_VIDEO_EDIT_MODEL = "happyhorse-1.0-video-edit";
 
@@ -125,14 +139,24 @@ export default defineCommand({
         "zh-CN": "用于复现生成结果的随机种子",
       },
     },
+    out: {
+      type: "string",
+      valueHint: "<path>",
+      description: {
+        "en-US": "Save video to this file on completion",
+        "zh-CN": "完成后将视频保存到此文件",
+      },
+    },
     download: {
       type: "string",
       valueHint: "<path>",
       description: {
-        "en-US": "Save video to file on completion",
-        "zh-CN": "完成后将视频保存到文件",
+        "en-US": "Alias of --out",
+        "zh-CN": "--out 的别名",
       },
     },
+    ...OUT_DIR_FLAG,
+    ...FORCE_FLAG,
     ...ASYNC_FLAG,
     ...CONCURRENT_FLAG,
     pollInterval: {
@@ -176,6 +200,12 @@ export default defineCommand({
       "zh-CN":
         "仅接受兼容的编辑模型（happyhorse-1.0-video-edit、wan2.7-videoedit）。HappyWan / Wan 生成类模型请使用 video generate / video ref。",
     },
+    {
+      "en-US":
+        "Wait-mode uses at least 600s (--timeout lower values are raised). An existing --out/--download file is not overwritten silently; pass --force. --async cannot be combined with --out/--download/--out-dir.",
+      "zh-CN":
+        "等待模式至少 600 秒（更小的 --timeout 会被抬高）。--out/--download 已存在文件不再静默覆盖，需加 --force。--async 不能与 --out/--download/--out-dir 同时使用。",
+    },
   ],
   validate: (flags) => {
     const model = flags.model || DEFAULT_VIDEO_EDIT_MODEL;
@@ -185,7 +215,13 @@ export default defineCommand({
         "zh-CN": `video edit 不支持模型 "${model}"。请使用 happyhorse-1.0-video-edit 或 wan2.7-videoedit；生成类模型请改用 video generate / video ref。`,
       };
     }
-    return undefined;
+    return validateDeliveryFlags({
+      out: flags.out,
+      download: flags.download,
+      outDir: flags.outDir,
+      async: flags.async,
+      knownItemCount: getConcurrency(flags),
+    });
   },
   async run(ctx) {
     const { settings, flags } = ctx;
@@ -261,6 +297,22 @@ export default defineCommand({
       return;
     }
 
+    const explicitOut = resolveExplicitFilePath(flags);
+    const force = flags.force === true;
+    const concurrent = getConcurrency(flags);
+
+    if (!flags.async) {
+      if (explicitOut) {
+        preflightDestPaths([explicitOut], { force, localize: ctx.localize });
+      } else {
+        preflightDeliveryDirectory(settings, {
+          outDir: flags.outDir,
+          subDir: "videos",
+          localize: ctx.localize,
+        });
+      }
+    }
+
     const resolvedVideoUrl = await ctx.client.uploadFile(videoUrl, model);
     const resolvedRefImages: string[] = [];
     for (const imgUrl of refImages) {
@@ -268,104 +320,104 @@ export default defineCommand({
     }
     const body = buildEditBody(resolvedVideoUrl, resolvedRefImages);
 
-    const concurrent = getConcurrency(flags);
-    const responses = await runConcurrent(
-      concurrent,
-      ctx.output,
-      () =>
-        ctx.client.requestJson<DashScopeAsyncResponse>({
-          path: videoGeneratePath(),
-          method: "POST",
-          body,
-          async: true,
-        }),
-      "tasks",
-    );
-
-    const taskIds = responses.map((response) => response.output.task_id);
-
     ctx.output.info({ "en-US": `[Model: ${model}]`, "zh-CN": `[模型：${model}]` });
     ctx.output.info({
       "en-US": "Note: Video editing typically takes 5-8 minutes. Please be patient.",
       "zh-CN": "提示：视频编辑通常需要 5–8 分钟，请耐心等待。",
     });
 
-    // --async: return task ID(s) immediately
     if (flags.async) {
-      ctx.output.result(taskIds.length === 1 ? { task_id: taskIds[0] } : { task_ids: taskIds });
+      const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize: ctx.localize });
+      try {
+        const submissions = await submitSettled(
+          concurrent,
+          ctx.output,
+          () =>
+            ctx.client.requestJson<DashScopeAsyncResponse>({
+              path: videoGeneratePath(),
+              method: "POST",
+              body,
+              async: true,
+              signal: budget.signal,
+            }),
+          "tasks",
+        );
+        const taskIds = submissions
+          .filter((submission) => submission.ok)
+          .map((submission) => submission.value.output.task_id);
+        if (taskIds.length > 0) {
+          ctx.output.result(taskIds.length === 1 ? { task_id: taskIds[0] } : { task_ids: taskIds });
+        }
+        throwIfInterrupted(budget);
+        throwIfNoneSubmitted(submissions);
+        const firstFailure = submissions.find((entry) => !entry.ok);
+        if (firstFailure && !firstFailure.ok) throw firstFailure.error;
+      } finally {
+        budget.release();
+      }
       return;
     }
 
-    // --- Poll until completion ---
-    // Video editing is compute-intensive; default timeout = 600s (10 min)
     const pollInterval = flags.pollInterval ?? 15;
-    const editTimeout = Math.max(settings.timeout, 600);
+    const timeoutSec = Math.max(settings.timeout, SPECIALIZED_VIDEO_TIMEOUT_FLOOR_SEC);
+    const budget = withDeliveryBudget({ timeoutSec, localize: ctx.localize });
+    try {
+      const submissions = await submitSettled(
+        concurrent,
+        ctx.output,
+        () =>
+          ctx.client.requestJson<DashScopeAsyncResponse>({
+            path: videoGeneratePath(),
+            method: "POST",
+            body,
+            async: true,
+            signal: budget.signal,
+          }),
+        "tasks",
+      );
+      throwIfNoneSubmitted(submissions, budget);
 
-    const results = await Promise.all(
-      taskIds.map((taskId) =>
-        poll<DashScopeTaskResponse>(ctx.client, {
-          output: ctx.output,
-          url: ctx.client.url(taskPath(taskId)),
-          intervalSec: pollInterval,
-          timeoutSec: editTimeout,
-          isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
-          isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
-          getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
-          getErrorMessage: (data) => {
-            const output = (data as DashScopeTaskResponse).output;
-            return output.message || output.code || undefined;
-          },
+      await deliverVideosPipelined(
+        submissions.map(async (submission): Promise<VideoTaskOutcome> => {
+          if (!submission.ok) {
+            return { kind: "failed", stage: "generate", error: submission.error };
+          }
+          const taskId = submission.value.output.task_id;
+          try {
+            const result = await poll<DashScopeTaskResponse>(ctx.client, {
+              output: ctx.output,
+              url: ctx.client.url(taskPath(taskId)),
+              intervalSec: pollInterval,
+              timeoutSec: budget.remainingSec(),
+              signal: budget.signal,
+              isComplete: (data) =>
+                (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
+              isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
+              getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
+              getErrorMessage: (data) => {
+                const output = (data as DashScopeTaskResponse).output;
+                return output.message || output.code || undefined;
+              },
+            });
+            return { kind: "videos", taskId, urls: taskVideoUrls(result.output) };
+          } catch (error) {
+            return { kind: "failed", stage: "poll", taskId, error };
+          }
         }),
-      ),
-    );
-
-    const videos: Array<{ taskId: string; videoUrl: string }> = [];
-    for (let resultIndex = 0; resultIndex < results.length; resultIndex++) {
-      const result = results[resultIndex]!;
-      const videoUrl =
-        result.output.video_url || (result.output.results && result.output.results[0]?.url);
-      if (videoUrl) videos.push({ taskId: taskIds[resultIndex]!, videoUrl });
-    }
-
-    if (videos.length === 0) {
-      throw new BailianError("All tasks completed but no video URLs returned.", ExitCode.GENERAL);
-    }
-
-    // --download: save to file
-    if (flags.download) {
-      const destPath = flags.download;
-      const { size } = await downloadFile(videos[0]!.videoUrl, destPath, {
-        quiet: settings.quiet || settings.output === "json",
-      });
-
-      ctx.output.result({
-        task_id: videos[0]!.taskId,
-        video_url: videos[0]!.videoUrl,
-        status: "SUCCEEDED",
-        saved: destPath,
-        size: formatBytes(size),
-      });
-      return;
-    }
-
-    // Default: auto-download to output directory
-    const path = await import("path");
-    const destDir = resolveOutputDir(settings, { subDir: "videos" });
-    const saved: Array<{ task_id: string; video_url: string; saved: string }> = [];
-    await Promise.all(
-      videos.map(async ({ taskId, videoUrl }) => {
-        const destPath = path.join(destDir, `${taskId}.mp4`);
-        await downloadFile(videoUrl, destPath, {
-          quiet: settings.quiet || settings.output === "json",
-        });
-        saved.push({ task_id: taskId, video_url: videoUrl, saved: destPath });
-      }),
-    );
-
-    if (saved.length === 1) {
-      ctx.output.result(saved[0]!);
-    } else {
-      ctx.output.result({ videos: saved, total: saved.length });
+        {
+          explicitOut,
+          outDir: flags.outDir,
+          force,
+          settings,
+          output: ctx.output,
+          budget,
+          localize: ctx.localize,
+          baseUrl: ctx.client.baseUrl,
+          config: ctx.client.modelConfigName,
+        },
+      );
+    } finally {
+      budget.release();
     }
   },
 });

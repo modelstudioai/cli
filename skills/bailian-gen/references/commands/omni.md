@@ -37,6 +37,7 @@ Index: [index.md](index.md)
 | `--list-voices`        | switch | no       | List available output voices and exit                                                                                                                                                                         |
 | `--audio-format <fmt>` | string | no       | Audio output format (default: wav)                                                                                                                                                                            |
 | `--audio-out <path>`   | string | no       | Save audio to file (default: auto-generate)                                                                                                                                                                   |
+| `--force`              | switch | no       | Replace an existing output file (default: refuse to overwrite)                                                                                                                                                |
 | `--text-only`          | switch | no       | Output text only, no audio generation                                                                                                                                                                         |
 | `--max-tokens <n>`     | number | no       | Maximum tokens to generate                                                                                                                                                                                    |
 | `--temperature <n>`    | number | no       | Sampling temperature (0.0, 2.0]                                                                                                                                                                               |
@@ -45,6 +46,7 @@ Index: [index.md](index.md)
 
 #### Notes
 
+- Audio is written without overwriting an existing file unless --force is passed (default names are unique). The text content is always returned even if saving the audio fails; this command does not return artifacts[].
 - For file translation (documents / images / audio), use `omni translate` instead of this multimodal chat entry.
 - Cloned voices (qwen-omni-vc-*) are bound to the enrollment model. Omitting --model is rejected only when the resolved model is still qwen3.8-omni-flash, because audio output would auto-switch to qwen3.5-omni-plus. A Profile default_omni_model other than qwen3.8-omni-flash is used as-is.
 

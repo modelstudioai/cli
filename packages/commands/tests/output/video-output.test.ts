@@ -211,7 +211,11 @@ for (const entry of cases) {
       if (entry.mode === "automatic" || entry.mode === "async") flags.concurrent = 2;
       if (entry.mode === "async") flags.async = true;
       const runs = [];
-      const delivers = entry.name === "generate" || entry.name === "download";
+      const delivers =
+        entry.name === "generate" ||
+        entry.name === "download" ||
+        entry.name === "edit" ||
+        entry.name === "reference";
       for (const quiet of [false, true]) {
         // Delivery commands refuse to overwrite, so each run starts without prior outputs.
         rmSync(destination, { force: true });
@@ -349,7 +353,7 @@ test("querying a FAILED task preserves service fields and still succeeds with JS
 });
 
 test.each(generators.filter((entry) => entry.name !== "generate"))(
-  "$name polling failure retains a single structured error",
+  "$name polling failure reports artifacts and a structured error",
   async ({ command, flags }) => {
     const result = await invoke(
       command,
@@ -357,9 +361,30 @@ test.each(generators.filter((entry) => entry.name !== "generate"))(
       { format: "json", quiet: false, verbose: false, failedTask: true },
     );
     expect(result.exitCode).toBe(1);
-    expect(result.stdout).toBe("");
+    expect(result.data).toEqual({
+      artifacts: [
+        expect.objectContaining({
+          index: 0,
+          status: "failed",
+          stage: "poll",
+          task_id: "task-1",
+          error: expect.objectContaining({
+            message: expect.stringContaining("Original service failure"),
+          }),
+        }),
+        expect.objectContaining({
+          index: 1,
+          status: "failed",
+          stage: "poll",
+          task_id: "task-2",
+          error: expect.objectContaining({
+            message: expect.stringContaining("Original service failure"),
+          }),
+        }),
+      ],
+    });
     expect(result.diagnostics).toHaveLength(1);
-    expect(result.diagnostics[0].error.message).toContain("Original service failure");
+    expect(result.diagnostics[0].error.message).toMatch(/2 artifacts failed|有 2 个产物/);
   },
 );
 
@@ -382,6 +407,38 @@ test("generate --async partial submit still reports created task_ids before the 
   });
   expect(result.requests).toHaveLength(2);
 });
+
+test.each([
+  {
+    name: "edit",
+    command: edit,
+    flags: { prompt: "Change the background", video: "https://example.invalid/source.mp4" },
+    data: { task_id: "task-1" },
+  },
+  {
+    name: "reference",
+    command: reference,
+    flags: { prompt: "Image 1 moves", image: ["https://example.invalid/image.png"] },
+    data: { task_id: "task-1", base_url: "https://api.invalid", config: "default" },
+  },
+])(
+  "$name --async partial submit still reports created task_ids before the first error",
+  async ({ command, flags, data }) => {
+    const result = await invoke(
+      command,
+      { ...flags, concurrent: 2, async: true },
+      { format: "json", quiet: true, verbose: false, asyncFailAt: 2 },
+    );
+    expect(result.exitCode).toBe(ExitCode.QUOTA);
+    expect(result.data).toEqual(data);
+    expect(result.diagnostics).toHaveLength(1);
+    expect(result.diagnostics[0].error).toMatchObject({
+      code: ExitCode.QUOTA,
+      message: "second failed",
+    });
+    expect(result.requests).toHaveLength(2);
+  },
+);
 
 test("generate polling failure reports every task before one summary error", async () => {
   const result = await invoke(

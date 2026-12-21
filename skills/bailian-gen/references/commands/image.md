@@ -39,6 +39,7 @@ Index: [index.md](index.md)
 | `--prompt-extend <bool>`    | boolean | no       | Enable prompt extend (true/false). Omit flag to use CLI default (true).                           |
 | `--watermark <bool>`        | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).        |
 | `--out-dir <dir>`           | string  | no       | Download images to directory                                                                      |
+| `--force`                   | switch  | no       | Replace an existing output file (default: refuse to overwrite)                                    |
 | `--out-prefix <prefix>`     | string  | no       | Filename prefix (default: edited)                                                                 |
 | `--async`                   | switch  | no       | Return async task id without waiting                                                              |
 | `--concurrent <n>`          | number  | no       | Run N parallel requests (default: 1)                                                              |
@@ -49,6 +50,7 @@ Index: [index.md](index.md)
 #### Notes
 
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST. Auto edit accepts a single --image only.
+- --timeout is the total budget for submit, polling and download. An existing file is never overwritten silently: auto names get a numeric suffix, and --force with an explicit --out-prefix replaces the existing file. --async ignores --out-dir/--out-prefix/--force and only returns task IDs. Results add artifacts[] next to the existing fields; failed items are reported before the command exits non-zero.
 
 #### Examples
 
@@ -108,6 +110,7 @@ bl image edit --image ./photo.png --prompt "Replace the background with a beach"
 | `--async`                   | switch  | no       | Return async task id without waiting                                                                                     |
 | `--concurrent <n>`          | number  | no       | Run N parallel requests (default: 1)                                                                                     |
 | `--out-dir <dir>`           | string  | no       | Download images to directory                                                                                             |
+| `--force`                   | switch  | no       | Replace an existing output file (default: refuse to overwrite)                                                           |
 | `--out-prefix <prefix>`     | string  | no       | Filename prefix (default: image)                                                                                         |
 | `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 3)                                                                               |
 | `--api-key <key>`           | string  | no       | API key                                                                                                                  |
@@ -116,6 +119,7 @@ bl image edit --image ./photo.png --prompt "Replace the background with a beach"
 #### Notes
 
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
+- --timeout is the total budget for submit, polling and download. An existing file is never overwritten silently: auto names get a numeric suffix, and --force with an explicit --out-prefix replaces the existing file. --async ignores --out-dir/--out-prefix/--force and only returns task IDs. Results add artifacts[] next to the existing fields; failed items are reported before the command exits non-zero.
 
 #### Examples
 

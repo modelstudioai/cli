@@ -21,6 +21,12 @@ import {
 } from "./helpers.ts";
 import { SPEECH_GENERATE_ROUTES } from "./topic-routes.ts";
 
+/** Offline cases that assert the default MaaS host must not inherit .env endpoints. */
+const EMPTY_ENDPOINT_ENV = {
+  DASHSCOPE_BASE_URL: "",
+  BAILIAN_WORKSPACE_ID: "",
+};
+
 const tempDirs: string[] = [];
 
 afterEach(() => {
@@ -129,16 +135,20 @@ describe("e2e: speech generate help / validation", () => {
   });
 
   test("rejects malicious workspace id and unsupported region via us base-url", async () => {
-    const badWorkspace = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
-      "speech",
-      "generate",
-      "--text-prompt",
-      "hello",
-      "--workspace-id",
-      "evil.example.com",
-      "--dry-run",
-      "--quiet",
-    ]);
+    const badWorkspace = await runCommandInProcess(
+      SPEECH_GENERATE_ROUTES,
+      [
+        "speech",
+        "generate",
+        "--text-prompt",
+        "hello",
+        "--workspace-id",
+        "evil.example.com",
+        "--dry-run",
+        "--quiet",
+      ],
+      EMPTY_ENDPOINT_ENV,
+    );
     expect(badWorkspace.exitCode).toBe(2);
     expect(badWorkspace.stderr).toMatch(/Workspace ID|点号|underscores/i);
 
@@ -161,18 +171,22 @@ describe("e2e: speech generate help / validation", () => {
 
 describe("e2e: speech generate dry-run / mock HTTP", () => {
   test("dry-run without --audio omits references and leaves the workspace host unresolved", async () => {
-    const { stdout, stderr, exitCode } = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
-      "speech",
-      "generate",
-      "--workspace-id",
-      "ws_test",
-      "--text-prompt",
-      "hi",
-      "--dry-run",
-      "--output",
-      "json",
-      "--quiet",
-    ]);
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      SPEECH_GENERATE_ROUTES,
+      [
+        "speech",
+        "generate",
+        "--workspace-id",
+        "ws_test",
+        "--text-prompt",
+        "hi",
+        "--dry-run",
+        "--output",
+        "json",
+        "--quiet",
+      ],
+      EMPTY_ENDPOINT_ENV,
+    );
     expect(exitCode, stderr).toBe(0);
     const body = parseStdoutJson<{
       endpoint?: string;
@@ -187,24 +201,28 @@ describe("e2e: speech generate dry-run / mock HTTP", () => {
 
   test("dry-run with workspace previews a pending host and redacts local audio", async () => {
     const wav = makeTempWav();
-    const { stdout, stderr, exitCode } = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
-      "speech",
-      "generate",
-      "--workspace-id",
-      "ws_test",
-      "--text-prompt",
-      "用 @voice1 的声音介绍今天的天气。",
-      "--audio",
-      wav,
-      "--volume",
-      "0",
-      "--aigc-tag",
-      "false",
-      "--dry-run",
-      "--output",
-      "json",
-      "--quiet",
-    ]);
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      SPEECH_GENERATE_ROUTES,
+      [
+        "speech",
+        "generate",
+        "--workspace-id",
+        "ws_test",
+        "--text-prompt",
+        "用 @voice1 的声音介绍今天的天气。",
+        "--audio",
+        wav,
+        "--volume",
+        "0",
+        "--aigc-tag",
+        "false",
+        "--dry-run",
+        "--output",
+        "json",
+        "--quiet",
+      ],
+      EMPTY_ENDPOINT_ENV,
+    );
     expect(exitCode, stderr).toBe(0);
     const body = parseStdoutJson<{
       endpoint?: string;
@@ -253,14 +271,11 @@ describe("e2e: speech generate dry-run / mock HTTP", () => {
   });
 
   test("default missing workspace → USAGE", async () => {
-    const result = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
-      "speech",
-      "generate",
-      "--text-prompt",
-      "hello",
-      "--dry-run",
-      "--quiet",
-    ]);
+    const result = await runCommandInProcess(
+      SPEECH_GENERATE_ROUTES,
+      ["speech", "generate", "--text-prompt", "hello", "--dry-run", "--quiet"],
+      EMPTY_ENDPOINT_ENV,
+    );
     expect(result.exitCode).toBe(2);
     expect(result.stderr).toMatch(/Workspace ID|工作空间/i);
   });
@@ -466,6 +481,94 @@ describe("e2e: speech generate dry-run / mock HTTP", () => {
     }
   });
 
+  test("delivery: artifacts[], no silent overwrite, --force, preflight before POST", async () => {
+    const audioPayload = Buffer.from("fake-audio-bytes");
+    let synthesizePosts = 0;
+    const server = createServer((incoming, outgoing) => {
+      const url = incoming.url ?? "";
+      if (url.startsWith("/api/v1/services/audio/tts/SpeechSynthesizer")) {
+        synthesizePosts += 1;
+        const address = server.address() as AddressInfo;
+        outgoing.writeHead(200, { "Content-Type": "application/json" });
+        outgoing.end(
+          JSON.stringify({
+            output: {
+              audio: { url: `http://127.0.0.1:${address.port}/audio.wav`, data: "", id: "a1" },
+            },
+            request_id: "req-gen-delivery",
+          }),
+        );
+        return;
+      }
+      if (url.startsWith("/audio.wav")) {
+        outgoing.writeHead(200, { "Content-Type": "audio/wav" });
+        outgoing.end(audioPayload);
+        return;
+      }
+      outgoing.writeHead(404);
+      outgoing.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address() as AddressInfo;
+    const outDir = makeE2eOutputDir("speech-generate-delivery");
+    const generateArgs = (extra: string[], targetDir = outDir) => [
+      "speech",
+      "generate",
+      "--text-prompt",
+      "短播客",
+      "--base-url",
+      `http://127.0.0.1:${address.port}`,
+      "--api-key",
+      "sk-e2e",
+      "--out-dir",
+      targetDir,
+      "--out-prefix",
+      "sample",
+      ...extra,
+      "--output",
+      "json",
+      "--quiet",
+    ];
+
+    try {
+      const first = await runCommandInProcess(SPEECH_GENERATE_ROUTES, generateArgs([]));
+      expect(first.exitCode, first.stderr).toBe(0);
+      const firstBody = parseStdoutJson<{
+        saved?: string;
+        url?: string;
+        artifacts?: Array<{ status?: string; path?: string; format?: string }>;
+      }>(first.stdout);
+      expect(firstBody.saved).toBe(join(outDir, "sample.wav"));
+      expect(firstBody.artifacts).toHaveLength(1);
+      expect(firstBody.artifacts?.[0]).toMatchObject({ status: "saved", format: "wav" });
+
+      // Second run must not clobber the first file: auto name gets a numeric suffix.
+      const second = await runCommandInProcess(SPEECH_GENERATE_ROUTES, generateArgs([]));
+      expect(second.exitCode, second.stderr).toBe(0);
+      expect(parseStdoutJson<{ saved?: string }>(second.stdout).saved).toBe(
+        join(outDir, "sample_1.wav"),
+      );
+
+      // --force with an explicit prefix replaces the deterministic name.
+      writeFileSync(join(outDir, "sample.wav"), "old");
+      const forced = await runCommandInProcess(SPEECH_GENERATE_ROUTES, generateArgs(["--force"]));
+      expect(forced.exitCode, forced.stderr).toBe(0);
+      expect(parseStdoutJson<{ saved?: string }>(forced.stdout).saved).toBe(
+        join(outDir, "sample.wav"),
+      );
+      expect(readFileSync(join(outDir, "sample.wav"))).toEqual(audioPayload);
+
+      // An output dir that cannot be created is rejected before the billed POST.
+      const postsBefore = synthesizePosts;
+      const blocked = join(outDir, "sample.wav", "nested");
+      const rejected = await runCommandInProcess(SPEECH_GENERATE_ROUTES, generateArgs([], blocked));
+      expect(rejected.exitCode).not.toBe(0);
+      expect(synthesizePosts).toBe(postsBefore);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   test("download HTTP failure keeps request_id and audio URL", async () => {
     let synthesizePosts = 0;
     const server = createServer((incoming, outgoing) => {
@@ -529,6 +632,68 @@ describe("e2e: speech generate dry-run / mock HTTP", () => {
       );
       expect(failed.stderr).not.toMatch(/url=http:\/\//);
       expect(failed.stderr).toMatch(/do not regenerate|勿重新生成/i);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test("missing audio URL after a successful POST reports artifacts and request_id", async () => {
+    let synthesizePosts = 0;
+    const server = createServer((incoming, outgoing) => {
+      const url = incoming.url ?? "";
+      if (url.startsWith("/api/v1/services/audio/tts/SpeechSynthesizer")) {
+        synthesizePosts += 1;
+        outgoing.writeHead(200, { "Content-Type": "application/json" });
+        outgoing.end(
+          JSON.stringify({
+            output: { audio: { data: "", id: "audio-missing-url" } },
+            request_id: "req-gen-missing-url",
+          }),
+        );
+        return;
+      }
+      outgoing.writeHead(404);
+      outgoing.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address() as AddressInfo;
+    const outDir = makeE2eOutputDir("speech-generate-missing-url");
+
+    try {
+      const failed = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
+        "speech",
+        "generate",
+        "--text-prompt",
+        "短播客",
+        "--base-url",
+        `http://127.0.0.1:${address.port}`,
+        "--api-key",
+        "sk-e2e",
+        "--out-dir",
+        outDir,
+        "--out-prefix",
+        "sample",
+        "--output",
+        "json",
+        "--quiet",
+      ]);
+      expect(failed.exitCode).toBe(1);
+      expect(synthesizePosts).toBe(1);
+      expect(
+        parseStdoutJson<{
+          artifacts?: Array<{ status?: string; stage?: string; error?: { message?: string } }>;
+        }>(failed.stdout).artifacts,
+      ).toEqual([
+        expect.objectContaining({
+          status: "failed",
+          stage: "generate",
+          error: expect.objectContaining({
+            message: expect.stringContaining("output.audio.url"),
+          }),
+        }),
+      ]);
+      expect(failed.stderr).toMatch(/request_id=req-gen-missing-url/);
+      expect(failed.stderr).toMatch(/Do not retry automatically|请勿自动重试/);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

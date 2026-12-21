@@ -121,6 +121,9 @@ test("safeArtifactFileName blocks path escape via task_id-like names", () => {
   expect(safeArtifactFileName("..\\escaped.mp4")).toBe("escaped.mp4");
   expect(safeArtifactFileName("a/b/c.mp4")).toBe("c.mp4");
   expect(safeArtifactFileName("..")).toBe("artifact");
+  expect(safeArtifactFileName("a..b.mp4")).toBe("artifact.mp4");
+  expect(safeArtifactFileName(`${"x".repeat(200)}.mp4`).endsWith(".mp4")).toBe(true);
+  expect(safeArtifactFileName(`${"x".repeat(200)}.mp4`).length).toBeLessThanOrEqual(180);
   const settings = { outputDir: directory } as Settings;
   const [path] = allocateDestPaths({
     count: 1,

@@ -19,6 +19,23 @@ import { Readable } from "node:stream";
 import { BailianError, ExitCode, httpTransport } from "bailian-cli-core";
 import { downloadFile, publishFile, PublishFileError } from "../src/utils/download.ts";
 
+// Keep NETWORK retry tests fast; abort-during-backoff uses the real sleep.
+const sleepMock = vi.hoisted(() => ({
+  enabled: true,
+  impl: async (_ms?: number, signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+  },
+}));
+
+vi.mock("../src/utils/polling.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/utils/polling.ts")>();
+  return {
+    ...actual,
+    abortableSleep: (ms: number, signal?: AbortSignal) =>
+      sleepMock.enabled ? sleepMock.impl(ms, signal) : actual.abortableSleep(ms, signal),
+  };
+});
+
 // Simulate a failed replacement / write / link without relying on platform-specific locks.
 const injection = vi.hoisted(() => ({
   publishErrorCode: undefined as string | undefined,
@@ -83,6 +100,10 @@ beforeEach(() => {
   injection.publishErrorCode = undefined;
   injection.writeErrorCode = undefined;
   injection.linkErrorCode = undefined;
+  sleepMock.enabled = true;
+  sleepMock.impl = async (_ms?: number, signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+  };
   directory = mkdtempSync(join(tmpdir(), "bl-download-publish-"));
   destination = join(directory, "take.wav");
   writeFileSync(destination, "original-audio", { mode: 0o600 });
@@ -445,7 +466,7 @@ test("disk write failures during URL transfer are tagged as publish stage", asyn
 
 test("fetch failed maps to NETWORK; other TypeErrors stay GENERAL", async () => {
   const networkPath = join(directory, "net.wav");
-  vi.spyOn(httpTransport, "fetch").mockRejectedValueOnce(
+  const networkFetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(
     new TypeError("fetch failed", {
       cause: Object.assign(new Error("getaddrinfo"), { code: "ENOTFOUND" }),
     }),
@@ -462,11 +483,14 @@ test("fetch failed maps to NETWORK; other TypeErrors stay GENERAL", async () => 
     expect(error).toBeInstanceOf(PublishFileError);
     expect((error as PublishFileError).stage).toBe("download");
     expect((error as PublishFileError).exitCode).toBe(ExitCode.NETWORK);
+    expect((error as PublishFileError).cause).toBeTruthy();
     return true;
   });
+  expect(networkFetch).toHaveBeenCalledTimes(3);
 
+  networkFetch.mockRestore();
   const badUrlPath = join(directory, "bad-url.wav");
-  vi.spyOn(httpTransport, "fetch").mockRejectedValueOnce(new TypeError("Invalid URL"));
+  const badFetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new TypeError("Invalid URL"));
 
   await expect(
     publishFile({
@@ -482,6 +506,8 @@ test("fetch failed maps to NETWORK; other TypeErrors stay GENERAL", async () => 
     expect((error as PublishFileError).message).toMatch(/Invalid URL/);
     return true;
   });
+  // GENERAL is not retried.
+  expect(badFetch).toHaveBeenCalledTimes(1);
 });
 
 test("throwAsPublishDownloadError classifies terminated body as NETWORK", async () => {
@@ -503,7 +529,7 @@ test("throwAsPublishDownloadError classifies terminated body as NETWORK", async 
 
 test("terminated body with ECONNRESET maps to NETWORK", async () => {
   const targetPath = join(directory, "reset.wav");
-  vi.spyOn(httpTransport, "fetch").mockRejectedValueOnce(
+  const fetchSpy = vi.spyOn(httpTransport, "fetch").mockRejectedValue(
     new TypeError("terminated", {
       cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }),
     }),
@@ -523,6 +549,110 @@ test("terminated body with ECONNRESET maps to NETWORK", async () => {
     expect((error as PublishFileError).message).toMatch(/ECONNRESET/);
     return true;
   });
+  expect(fetchSpy).toHaveBeenCalledTimes(3);
+  expect(readdirSync(directory).every((name) => !name.endsWith(".part"))).toBe(true);
+});
+
+test("ECONNRESET then success on second attempt publishes the file", async () => {
+  const targetPath = join(directory, "retry-ok.wav");
+  const payload = "retry-payload";
+  const fetchSpy = vi
+    .spyOn(httpTransport, "fetch")
+    .mockRejectedValueOnce(
+      new TypeError("terminated", {
+        cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }),
+      }),
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(payload));
+            controller.close();
+          },
+        }),
+        { headers: { "content-length": String(payload.length) } },
+      ),
+    );
+
+  const published = await publishFile({
+    destPath: targetPath,
+    source: { kind: "url", url: "https://example.invalid/file" },
+    clobber: false,
+    quiet: true,
+  });
+
+  expect(published.size).toBe(payload.length);
+  expect(realpathSync.native(published.path)).toBe(realpathSync.native(targetPath));
+  expect(readFileSync(targetPath, "utf8")).toBe(payload);
+  expect(fetchSpy).toHaveBeenCalledTimes(2);
+  expect(readdirSync(directory).every((name) => !name.endsWith(".part"))).toBe(true);
+});
+
+test("HTTP non-2xx and USAGE are not retried", async () => {
+  const httpPath = join(directory, "http-fail.wav");
+  const httpFetch = vi
+    .spyOn(httpTransport, "fetch")
+    .mockResolvedValue(new Response("nope", { status: 503 }));
+
+  await expect(
+    publishFile({
+      destPath: httpPath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    expect((error as PublishFileError).message).toMatch(/HTTP 503/);
+    return true;
+  });
+  expect(httpFetch).toHaveBeenCalledTimes(1);
+  httpFetch.mockRestore();
+
+  const usagePath = `${directory}/take.wav/../sibling.bin`;
+  const usageFetch = vi.spyOn(httpTransport, "fetch");
+  await expect(
+    publishFile({
+      destPath: usagePath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.USAGE);
+    return true;
+  });
+  expect(usageFetch).not.toHaveBeenCalled();
+});
+
+test("abort during NETWORK retry backoff does not continue fetching", async () => {
+  sleepMock.enabled = false;
+  const targetPath = join(directory, "abort-backoff.wav");
+  const controller = new AbortController();
+  const fetchSpy = vi.spyOn(httpTransport, "fetch").mockRejectedValue(
+    new TypeError("fetch failed", {
+      cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }),
+    }),
+  );
+
+  const pending = publishFile({
+    destPath: targetPath,
+    source: { kind: "url", url: "https://example.invalid/file" },
+    clobber: false,
+    quiet: true,
+    signal: controller.signal,
+  });
+  queueMicrotask(() => controller.abort(new BailianError("Interrupted.", ExitCode.INTERRUPTED)));
+
+  await expect(pending).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(BailianError);
+    expect((error as BailianError).exitCode).toBe(ExitCode.INTERRUPTED);
+    return true;
+  });
+  expect(fetchSpy.mock.calls.length).toBeLessThan(3);
 });
 
 test("rejects .. traversal through a regular file", async () => {
@@ -672,27 +802,25 @@ test("closes temp fd when URL open fails before write", async () => {
     }),
   );
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    await expect(
-      publishFile({
-        destPath: targetPath,
-        source: { kind: "url", url: "https://example.invalid/file" },
-        clobber: false,
-        quiet: true,
-      }),
-    ).rejects.toSatisfy((error: unknown) => {
-      expect(error).toBeInstanceOf(PublishFileError);
-      expect((error as PublishFileError).exitCode).toBe(ExitCode.NETWORK);
-      return true;
-    });
-  }
+  await expect(
+    publishFile({
+      destPath: targetPath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.NETWORK);
+    return true;
+  });
 
   expect(readdirSync(directory).every((name) => !name.endsWith(".part"))).toBe(true);
 });
 
 test("UND_ERR_ socket codes map to NETWORK", async () => {
   const targetPath = join(directory, "undici.wav");
-  vi.spyOn(httpTransport, "fetch").mockRejectedValueOnce(
+  const fetchSpy = vi.spyOn(httpTransport, "fetch").mockRejectedValue(
     new TypeError("terminated", {
       cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
     }),
@@ -711,4 +839,5 @@ test("UND_ERR_ socket codes map to NETWORK", async () => {
     expect((error as PublishFileError).message).toMatch(/UND_ERR_SOCKET/);
     return true;
   });
+  expect(fetchSpy).toHaveBeenCalledTimes(3);
 });

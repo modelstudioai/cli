@@ -9,7 +9,7 @@ import {
   parseStdoutJson,
 } from "e2e/output";
 import { captureRegistryHelp } from "e2e/registry-smoke";
-import { runNodeMain, type RunCliResult } from "e2e/runner";
+import { runNodeMain, spawnNodeMain, type RunCliResult, type SpawnedNodeMain } from "e2e/runner";
 import { buildIsolatedCliEnv } from "e2e/isolation";
 import { runInProcess } from "e2e/in-process";
 import { CommandRegistry, createCli, resolve } from "bailian-cli-runtime";
@@ -117,6 +117,22 @@ export async function runCommandE2e(
   return runNodeMain(harnessMainTs, args, {
     cwd: options.cwd ?? commandsPackageRoot,
     seedCredentials: options.seedCredentials,
+    env: {
+      BAILIAN_E2E_ROUTES: serializeRoutes(routes),
+      ...envOverrides,
+    },
+  });
+}
+
+/** Harness subprocess with a live child handle, for signal-driven cases (SIGINT). */
+export function spawnCommandE2e(
+  routes: E2eRouteExports,
+  args: string[],
+  envOverrides: NodeJS.ProcessEnv = {},
+  options: Pick<CommandE2eRunOptions, "cwd"> = {},
+): SpawnedNodeMain {
+  return spawnNodeMain(harnessMainTs, args, {
+    cwd: options.cwd ?? commandsPackageRoot,
     env: {
       BAILIAN_E2E_ROUTES: serializeRoutes(routes),
       ...envOverrides,

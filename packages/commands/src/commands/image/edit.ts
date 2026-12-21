@@ -1,15 +1,11 @@
 import {
   defineCommand,
-  taskPath,
-  resolveOutputDir,
-  generateFilename,
   stripUndefined,
   type CommandOutput,
   type Client,
   type DashScopeImageRequest,
   type DashScopeImageSyncResponse,
   type DashScopeAsyncResponse,
-  type DashScopeTaskResponse,
   type FlagsDef,
   type ParsedFlags,
   type Settings,
@@ -27,11 +23,7 @@ import {
   buildImageEditArgs,
   parseAigcImageResults,
 } from "bailian-cli-core";
-import { poll } from "bailian-cli-runtime";
-import { downloadFile } from "bailian-cli-runtime";
-import { runConcurrent, downloadParallel, getConcurrency } from "bailian-cli-runtime";
-import { resolveImageSize } from "bailian-cli-runtime";
-import { join } from "path";
+import { getConcurrency, resolveImageSize } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_CLI_TRUE, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
 import {
   isAutoModel,
@@ -42,7 +34,24 @@ import {
   mcpSingleImageOnlyError,
   type Localize,
 } from "../shared/aigc-mcp.ts";
-import { collectTaskImageUrls } from "../shared/task-images.ts";
+import {
+  FORCE_FLAG,
+  submitSettled,
+  throwIfInterrupted,
+  throwIfNoneSubmitted,
+  validateDeliveryFlags,
+  withDeliveryBudget,
+} from "../shared/delivery.ts";
+import {
+  IMAGE_NO_TASK_TIMEOUT_HINT,
+  defaultImagePrefix,
+  deliverImages,
+  pollImageTasks,
+  prepareImageDelivery,
+  syncImageUrls,
+  type ImageDeliveryPlan,
+  type ImageOutcome,
+} from "./deliver-shared.ts";
 
 const EDIT_FLAGS = {
   image: {
@@ -125,6 +134,7 @@ const EDIT_FLAGS = {
     valueHint: "<dir>",
     description: { "en-US": "Download images to directory", "zh-CN": "将图片下载到指定目录" },
   },
+  ...FORCE_FLAG,
   outPrefix: {
     type: "string",
     valueHint: "<prefix>",
@@ -201,9 +211,28 @@ export default defineCommand({
       "zh-CN":
         '模型 "auto"（通过 --model auto 或将配置默认模型设为 "auto"）改走百炼官方 MCP，参数面更小；MCP 不支持的参数会直接报用法错误，而不回退 REST。auto 编辑仅支持单个 --image。',
     },
+    {
+      "en-US":
+        "--timeout is the total budget for submit, polling and download. An existing file is never overwritten silently: auto names get a numeric suffix, and --force with an explicit --out-prefix replaces the existing file. --async ignores --out-dir/--out-prefix/--force and only returns task IDs. Results add artifacts[] next to the existing fields; failed items are reported before the command exits non-zero.",
+      "zh-CN":
+        "--timeout 是提交、轮询与下载的总预算。已存在的文件不会被静默覆盖：自动命名会追加数字后缀，显式 --out-prefix 配合 --force 才会替换已有文件。--async 会忽略 --out-dir/--out-prefix/--force，仅返回任务 ID。结果在原有字段之外新增 artifacts[]；失败项会先报告，再以非零退出。",
+    },
   ],
+  validate: (flags) => (flags.async ? undefined : validateDeliveryFlags({ outDir: flags.outDir })),
   async run(ctx) {
     const { settings, flags } = ctx;
+    const prompt = flags.prompt;
+    // --async only returns task IDs and ignores delivery flags.
+    const planDelivery = (): ImageDeliveryPlan =>
+      prepareImageDelivery({
+        flags,
+        settings,
+        localize: ctx.localize,
+        defaultPrefix: defaultImagePrefix("edited", prompt),
+        knownItemCount: (flags.n ?? 1) * getConcurrency(flags),
+      });
+    // Validate destination before any upload or generation request (dry-run writes nothing).
+    const earlyPlan = flags.async || settings.dryRun ? undefined : planDelivery();
     // Normalize --image to string array (supports both single and repeated flags)
     let rawImages: string[] = [];
     if (Array.isArray(flags.image)) {
@@ -211,7 +240,6 @@ export default defineCommand({
     } else if (typeof flags.image === "string") {
       rawImages = [flags.image];
     }
-    const prompt = flags.prompt;
 
     const resolvedModel = flags.model || settings.defaultImageModel;
     if (isAutoModel(resolvedModel)) {
@@ -339,17 +367,32 @@ export default defineCommand({
       return;
     }
 
-    ctx.output.info({
+    const concurrent = getConcurrency(flags);
+    const modeInfo = {
       "en-US": `[Model: ${model}] [Mode: ${route.useSync ? "sync" : "async"}] [Images: ${resolvedImages.length}]`,
       "zh-CN": `[模型：${model}] [模式：${route.useSync ? "同步" : "异步"}] [图片：${resolvedImages.length}]`,
-    });
+    };
+    ctx.output.info(modeInfo);
 
-    const concurrent = getConcurrency(flags);
+    if (!route.useSync && flags.async) {
+      await handleAsyncSubmit(ctx.client, ctx.output, settings, ctx.localize, route.path, body, {
+        concurrent,
+      });
+      return;
+    }
 
+    const plan = earlyPlan ?? planDelivery();
     if (route.useSync) {
-      await handleSyncMode(ctx.client, ctx.output, settings, route.path, body, flags, concurrent);
+      await handleSyncMode(ctx.client, ctx.output, settings, ctx.localize, route.path, body, {
+        concurrent,
+        plan,
+      });
     } else {
-      await handleAsyncMode(ctx.client, ctx.output, settings, route.path, body, flags, concurrent);
+      await handleAsyncWait(ctx.client, ctx.output, settings, ctx.localize, route.path, body, {
+        concurrent,
+        plan,
+        pollInterval: flags.pollInterval ?? 3,
+      });
     }
   },
 });
@@ -395,137 +438,192 @@ async function handleAutoMcpMode(
     return;
   }
 
+  const plan = prepareImageDelivery({
+    flags,
+    settings,
+    localize,
+    defaultPrefix: defaultImagePrefix("edited", flags.prompt),
+    knownItemCount: concurrent,
+  });
+
   commandOutput.info({
     "en-US": "[Model: auto] [Mode: mcp] [Images: 1]",
     "zh-CN": "[模型：auto] [模式：mcp] [图片：1]",
   });
 
-  // One shared MCP session; --concurrent fans out parallel tools/call on it.
-  await withAigcMcpSession(client, AIGC_MCP_SERVER.image, localize, async (callTool) => {
-    const perRequest = await runConcurrent(concurrent, commandOutput, async () => {
-      const inner = await callTool(AIGC_MCP_TOOL.imageEdit, args);
-      return parseAigcImageResults(inner);
-    });
-
-    const imageUrls = perRequest.flat();
-    if (imageUrls.length === 0) {
-      throw new BailianError("Edit completed but no images returned.", ExitCode.GENERAL);
-    }
-
-    await saveImages(imageUrls, flags, settings, commandOutput);
+  const budget = withDeliveryBudget({
+    timeoutSec: settings.timeout,
+    localize,
+    timeoutHint: IMAGE_NO_TASK_TIMEOUT_HINT,
   });
+  try {
+    // One shared MCP session; --concurrent fans out parallel tools/call on it.
+    const outcomes = await withAigcMcpSession(
+      client,
+      AIGC_MCP_SERVER.image,
+      localize,
+      async (callTool) => {
+        const settled = await submitSettled(concurrent, commandOutput, async () =>
+          parseAigcImageResults(await callTool(AIGC_MCP_TOOL.imageEdit, args)),
+        );
+        throwIfNoneSubmitted(settled, budget);
+        return settled.map((entry): ImageOutcome =>
+          entry.ok
+            ? { kind: "images", urls: entry.value }
+            : { kind: "failed", stage: "generate", error: entry.error },
+        );
+      },
+      { signal: budget.signal },
+    );
+
+    await deliverImages({
+      outcomes,
+      plan,
+      settings,
+      output: commandOutput,
+      budget,
+      localize,
+    });
+  } finally {
+    budget.release();
+  }
 }
 
 async function handleSyncMode(
   client: Client,
   commandOutput: CommandOutput,
   settings: Settings,
+  localize: Localize,
   path: string,
   body: DashScopeImageRequest,
-  flags: EditFlags,
-  concurrent: number,
+  options: { concurrent: number; plan: ImageDeliveryPlan },
 ): Promise<void> {
-  const results = await runConcurrent(concurrent, commandOutput, () =>
-    client.requestJson<DashScopeImageSyncResponse>({
-      path,
-      method: "POST",
-      body,
-    }),
-  );
-
-  const imageUrls = results
-    .flatMap((result) => result.output.choices || [])
-    .flatMap((choice) => choice.message?.content || [])
-    .map((item) => item.image)
-    .filter(Boolean);
-
-  if (imageUrls.length === 0) {
-    throw new BailianError("Edit completed but no images returned.", ExitCode.GENERAL);
-  }
-
-  await saveImages(imageUrls, flags, settings, commandOutput);
-}
-
-async function handleAsyncMode(
-  client: Client,
-  commandOutput: CommandOutput,
-  settings: Settings,
-  path: string,
-  body: DashScopeImageRequest,
-  flags: EditFlags,
-  concurrent: number,
-): Promise<void> {
-  const responses = await runConcurrent(
-    concurrent,
-    commandOutput,
-    () =>
-      client.requestJson<DashScopeAsyncResponse>({
+  const budget = withDeliveryBudget({
+    timeoutSec: settings.timeout,
+    localize,
+    timeoutHint: IMAGE_NO_TASK_TIMEOUT_HINT,
+  });
+  try {
+    const settled = await submitSettled(options.concurrent, commandOutput, () =>
+      client.requestJson<DashScopeImageSyncResponse>({
         path,
         method: "POST",
         body,
-        async: true,
+        signal: budget.signal,
       }),
-    "tasks",
-  );
-  const taskIds = responses.map((response) => response.output.task_id);
+    );
+    throwIfNoneSubmitted(settled, budget);
 
-  if (flags.async) {
-    commandOutput.result({ task_ids: taskIds });
-    return;
-  }
-
-  const pollInterval = flags.pollInterval ?? 3;
-  const pollPromises = taskIds.map((taskId) =>
-    poll<DashScopeTaskResponse>(client, {
+    await deliverImages({
+      outcomes: settled.map((entry): ImageOutcome =>
+        entry.ok
+          ? { kind: "images", urls: syncImageUrls(entry.value) }
+          : { kind: "failed", stage: "generate", error: entry.error },
+      ),
+      plan: options.plan,
+      settings,
       output: commandOutput,
-      url: client.url(taskPath(taskId)),
-      intervalSec: pollInterval,
-      timeoutSec: settings.timeout,
-      isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
-      isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
-      getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
-      getErrorMessage: (data) => {
-        const output = (data as DashScopeTaskResponse).output;
-        return output.message || output.code || undefined;
-      },
-    }),
-  );
-
-  const results = await Promise.all(pollPromises);
-  const imageUrls = results.flatMap((result) => collectTaskImageUrls(result.output));
-
-  if (imageUrls.length === 0) {
-    throw new BailianError("All tasks completed but no images returned.", ExitCode.GENERAL);
+      budget,
+      localize,
+    });
+  } finally {
+    budget.release();
   }
-
-  await saveImages(imageUrls, flags, settings, commandOutput);
 }
 
-async function saveImages(
-  imageUrls: string[],
-  flags: EditFlags,
-  settings: Settings,
+/** --async: submit task(s) and return their IDs; partial submits still report billed IDs. */
+async function handleAsyncSubmit(
+  client: Client,
   commandOutput: CommandOutput,
+  settings: Settings,
+  localize: Localize,
+  path: string,
+  body: DashScopeImageRequest,
+  options: { concurrent: number },
 ): Promise<void> {
-  const outDir = resolveOutputDir(settings, {
-    flagDir: flags.outDir,
-    subDir: flags.outDir ? undefined : "images",
-  });
+  const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
+  try {
+    const submissions = await submitSettled(
+      options.concurrent,
+      commandOutput,
+      () =>
+        client.requestJson<DashScopeAsyncResponse>({
+          path,
+          method: "POST",
+          body,
+          async: true,
+          signal: budget.signal,
+        }),
+      "tasks",
+    );
+    const taskIds = submissions
+      .filter((entry) => entry.ok)
+      .map((entry) => entry.value.output.task_id);
+    if (taskIds.length > 0) commandOutput.result({ task_ids: taskIds });
+    // Interrupt wins over settle failures.
+    throwIfInterrupted(budget);
+    throwIfNoneSubmitted(submissions);
+    const firstFailure = submissions.find((entry) => !entry.ok);
+    if (firstFailure && !firstFailure.ok) throw firstFailure.error;
+  } finally {
+    budget.release();
+  }
+}
 
-  const prefix = flags.outPrefix || generateFilename("edited", flags.prompt);
+/** Submit task(s), poll them under one budget, then deliver every finished image. */
+async function handleAsyncWait(
+  client: Client,
+  commandOutput: CommandOutput,
+  settings: Settings,
+  localize: Localize,
+  path: string,
+  body: DashScopeImageRequest,
+  options: { concurrent: number; plan: ImageDeliveryPlan; pollInterval: number },
+): Promise<void> {
+  const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
+  try {
+    const submissions = await submitSettled(
+      options.concurrent,
+      commandOutput,
+      () =>
+        client.requestJson<DashScopeAsyncResponse>({
+          path,
+          method: "POST",
+          body,
+          async: true,
+          signal: budget.signal,
+        }),
+      "tasks",
+    );
+    throwIfNoneSubmitted(submissions, budget);
 
-  // Parallel download all images
-  const items =
-    imageUrls.length > 1
-      ? imageUrls.map((url, index) => {
-          const filename = `${prefix}_${String(index + 1).padStart(3, "0")}.png`;
-          return { url, destPath: join(outDir, filename) };
-        })
-      : [{ url: imageUrls[0], destPath: join(outDir, `${prefix}.png`) }];
+    const taskIds = submissions.flatMap((entry) => (entry.ok ? [entry.value.output.task_id] : []));
+    const polled = await pollImageTasks({
+      client,
+      output: commandOutput,
+      taskIds,
+      pollInterval: options.pollInterval,
+      budget,
+    });
 
-  const saved = await downloadParallel(items, downloadFile, {
-    quiet: settings.quiet || settings.output === "json",
-  });
+    // Keep submission order; failed submissions have no task_id to poll.
+    let polledCursor = 0;
+    const outcomes = submissions.map((entry): ImageOutcome => {
+      if (!entry.ok) return { kind: "failed", stage: "generate", error: entry.error };
+      const outcome = polled[polledCursor]!;
+      polledCursor += 1;
+      return outcome;
+    });
 
-  commandOutput.result({ urls: imageUrls, saved, total: imageUrls.length });
+    await deliverImages({
+      outcomes,
+      plan: options.plan,
+      settings,
+      output: commandOutput,
+      budget,
+      localize,
+    });
+  } finally {
+    budget.release();
+  }
 }
