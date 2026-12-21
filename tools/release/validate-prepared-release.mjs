@@ -14,6 +14,7 @@ import {
   RELATED_DOMAINS,
   CAPABILITY_ASSETS,
   validateCapabilityAssets,
+  validateCapabilityAssetRegions,
   loadCapabilityCommandIndex,
 } from "./release-automation.mjs";
 
@@ -21,12 +22,15 @@ const base = process.env.RELEASE_BASE;
 if (!/^[0-9a-f]{40}$/.test(base ?? "")) throw new Error("Invalid release base");
 const git = (args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
 function hasPathAtBase(path) {
+  let stdout;
   try {
-    execFileSync("git", ["cat-file", "-e", base + ":" + path], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
+    stdout = execFileSync("git", ["ls-tree", "--name-only", base, "--", path], {
+      encoding: "utf8",
+    }).trim();
+  } catch (error) {
+    throw new Error("Failed to probe capability asset " + path + ": " + error.message);
   }
+  return stdout === path;
 }
 const patch = process.argv[2];
 if (patch) {
@@ -81,15 +85,24 @@ if (policy !== "legacy")
   validateReleaseDecision(now(process.env.RELEASE_BODY_FILE), previous, version, policy);
 if (process.env.CANDIDATE_MODE === "live")
   for (const file of SKILL_MANIFESTS) validateSkillVersion(before(file), now(file), version);
-const capabilityPresence =
-  process.env.CANDIDATE_MODE === "live" ? CAPABILITY_ASSETS.map((file) => hasPathAtBase(file)) : [];
-if (capabilityPresence.some(Boolean) && !capabilityPresence.every(Boolean))
-  throw new Error("Capability list and related domains must be added together");
-const capabilityAssetsPresent = capabilityPresence.every(Boolean);
-if (capabilityAssetsPresent && files.some((file) => CAPABILITY_ASSETS.includes(file.filename)))
-  validateCapabilityAssets(now(CAPABILITY_LIST), now(RELATED_DOMAINS), {
+let capabilityAssetsPresent = false;
+if (process.env.CANDIDATE_MODE === "live") {
+  const capabilityPresence = CAPABILITY_ASSETS.map((file) => hasPathAtBase(file));
+  if (capabilityPresence.some(Boolean) && !capabilityPresence.every(Boolean))
+    throw new Error("Capability list and related domains must be added together");
+  capabilityAssetsPresent = capabilityPresence.every(Boolean);
+}
+if (capabilityAssetsPresent) {
+  const beforeList = before(CAPABILITY_LIST);
+  const afterList = now(CAPABILITY_LIST);
+  const beforeRelated = before(RELATED_DOMAINS);
+  const afterRelated = now(RELATED_DOMAINS);
+  if (beforeList !== afterList || beforeRelated !== afterRelated)
+    validateCapabilityAssetRegions(beforeList, afterList, beforeRelated, afterRelated);
+  validateCapabilityAssets(afterList, afterRelated, {
     commands: loadCapabilityCommandIndex(),
   });
+}
 for (const file of manifests)
   validateManifest(JSON.parse(before(file)), JSON.parse(now(file)), version);
 const dates = ["CHANGELOG.md", "CHANGELOG.zh.md"].map((file) =>

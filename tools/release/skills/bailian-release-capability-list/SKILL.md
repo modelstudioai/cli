@@ -33,9 +33,9 @@ description: 按固定 Git 范围核对并更新百炼 CLI 能力清单与 relat
 - `id` 使用稳定的小写连字符标识。既有能力不随意改名或删除；确需删除时，在最终消息说明替代入口和迁移依据。
 - `能力域` 使用从该文件出发指向领域 `SKILL.md` 的相对链接，并与 `GROUP_OWNER_SKILL` 一致；目标 skill 须在发布名单 `SKILL_MANIFESTS` 中。新增或变更能力域时同步 `Full-pull section titles` 的固定展示名映射。
 - `purpose (zh)` 一句说明用户能完成什么，不写内部实现。
-- `entry` 必须是经源码核实的 `bl` 命令路径，保留必填参数和占位符，不写 `…`；高风险创建入口按现有约定使用 `--dry-run` 预览。prepare 会核对命令路径是否出现在生成 reference、以及能力域是否在 `SKILL_MANIFESTS`；Gate 只做结构与域/prefer 复核。**必填 flag 与参数组合由本 Skill 自查，机器不会拦。**
-- `changelog` 保留历史注记，并把本次版本的相关变化追加到对应行。不要为每个 flag 或修复新建一行，也不要把 T1 安装提示复制进清单。
-- 顶部 snapshot 注记中的版本只反映实际折叠到的 changelog 版本；本次没有清单级变化时不要为了刷新版本号制造 diff。
+- `entry` 必须是经源码核实的**单条** `bl` 命令路径：仅命令段、位置参数占位、`--flag`、`<占位>`、`[可选]` 与简单枚举值；占位符内不要空格，不写 `…`，不用 `;` / `&` / `|` / `` ` `` / `$()` 等控制符。高风险创建入口按现有约定使用 `--dry-run` 预览。机器只做数据契约核对（命令路径、域/prefer、计数），不做 Markdown 对抗解析。**必填 flag 与参数组合由本 Skill 自查。**
+- `changelog` 保留历史注记。追加本次版本前先读该行已有注记：同版本号或同义内容已在则不要重复追加，只补缺失信息。不要为每个 flag 或修复新建一行，也不要把 T1 安装提示复制进清单。
+- 顶部必须有 `Capability list … (N entries)`，且 `N` 等于 Capability rows 数据行数；snapshot 可随折叠版本更新。Full-pull 展示名表与 Capability rows / related prefer **只改表格本身**；各节表外说明文案保持不变，展示名映射不可留空。
 
 ## 3. 同步相关能力域
 
@@ -48,7 +48,7 @@ description: 按固定 Git 范围核对并更新百炼 CLI 能力清单与 relat
 ## 4. 交稿前自查
 
 - 清单数据行 id 唯一，六列完整，能力域链接与领域 skill / `SKILL_MANIFESTS` 一致。
-- 每个 `entry` 的命令路径都能在生成 reference 或命令入口中找到；必填参数已按源码保留，无 `…`、无猜测参数。
+- 每个 `entry` 的命令路径必须以生成 reference 收录为准（prepare 只对照 `references/commands/`，源码有注册但手册未收录仍会被拒）；必填参数已按源码保留，无 `…`、无猜测参数。
 - `related-domains.md` 的所有 prefer `id` 均存在于最终清单。
 - 没有修改 `reach.md`、业务 `SKILL.md`、安装提示或其他发布文件；契约和路由变化应随功能提前合入。
 - 执行 `git diff --check`，复核 `git diff --stat` 只包含允许的发布文件。

@@ -326,6 +326,86 @@ test("stable generator enables capability reconciliation when both assets exist"
   }
 });
 
+test("stable generator fails closed when the capability skill is empty", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cli-release-capabilities-empty-skill-"));
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "user.name=fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgSign=false",
+        ...args,
+      ],
+      { cwd: dir, encoding: "utf8" },
+    ).trim();
+  const old = "## [2.22.0] - 2026-12-10\n\n- Released.\n";
+  const draft = "## [2.23.0] - 2026-12-11\n\n- Draft.\n\n" + old;
+  try {
+    git("init", "-q");
+    for (const skillDir of [
+      "skills/bailian-release-changelog",
+      "skills/bailian-release-capability-list",
+    ]) {
+      mkdirSync(join(dir, "tools/release", skillDir), { recursive: true });
+      writeFileSync(
+        join(dir, "tools/release", skillDir, "SKILL.md"),
+        skillDir.endsWith("capability-list")
+          ? "\n"
+          : readFileSync(new URL("./" + skillDir + "/SKILL.md", import.meta.url), "utf8"),
+      );
+    }
+    const capabilityDir = "skills/bailian-protocol/references/guides";
+    mkdirSync(join(dir, capabilityDir), { recursive: true });
+    writeFileSync(join(dir, capabilityDir, "capability-list.md"), "# Capability list\n");
+    writeFileSync(join(dir, capabilityDir, "related-domains.md"), "# Related capability domains\n");
+    for (const { dir: pkg } of ALL_PACKAGES) {
+      mkdirSync(join(dir, pkg), { recursive: true });
+      writeFileSync(join(dir, pkg, "package.json"), JSON.stringify({ version }));
+    }
+    for (const name of ["CHANGELOG.md", "CHANGELOG.zh.md"]) writeFileSync(join(dir, name), old);
+    git("add", ".");
+    git("commit", "-qm", "published");
+    const published = git("rev-parse", "HEAD");
+    git("tag", "v2.22.0");
+    for (const { dir: pkg } of ALL_PACKAGES)
+      writeFileSync(join(dir, pkg, "package.json"), JSON.stringify({ version: "2.23.0" }));
+    for (const name of ["CHANGELOG.md", "CHANGELOG.zh.md"]) writeFileSync(join(dir, name), draft);
+    git("commit", "-qam", "test merge");
+    const base = git("rev-parse", "HEAD");
+    const fakeBin = join(dir, ".git", "bin");
+    mkdirSync(fakeBin);
+    writeFileSync(join(fakeBin, "codex"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const generate = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL("./generate-stable-candidate.mjs", import.meta.url))],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          PATH: fakeBin + ":" + process.env.PATH,
+          RELEASE_BASE: base,
+          RELEASE_PUBLISHED_VERSION: version,
+          RELEASE_PUBLISHED_SHA: published,
+          RELEASE_CODEX_BASE_URL: "https://fixture.invalid/v1",
+          RELEASE_CODEX_MODEL: "fixture",
+          RELEASE_CODEX_API_KEY: "fake-test-input",
+          RELEASE_BODY_FILE: join(dir, ".git", "body"),
+        },
+      },
+    );
+    expect(generate.status).not.toBe(0);
+    expect(generate.stderr).toMatch(/Capability skill is empty/);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
 test("stable generator fails closed when capability assets exist without the skill", () => {
   const dir = mkdtempSync(join(tmpdir(), "cli-release-capabilities-skill-"));
   const git = (...args) =>
@@ -491,6 +571,14 @@ test("live validator treats capability asset edits as substantive on an unpublis
   const old = "## [2.22.0] - 2026-12-10\n\n- Released.\n";
   const draft = "## [2.23.0] - 2026-12-11\n\n- Draft.\n\n" + old;
   const capabilityList = `# Capability list
+
+Capability list (1 entries).
+
+## Full-pull section titles (hard)
+
+| 能力域 | 展示名（固定） |
+| --- | --- |
+| bailian-cli | 平台与通用能力 |
 
 ## Capability rows
 
