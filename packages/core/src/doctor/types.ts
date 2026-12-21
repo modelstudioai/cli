@@ -322,6 +322,8 @@ export interface ReportSummary {
 export interface HandoffInfo {
   exportCommand?: string;
   ticketUrl?: string;
+  /** Ready-to-run ticket command pre-filled from this run's question. */
+  ticketCommand?: string;
   relatedSkills: string[];
   modelAdvisorHint?: string;
 }

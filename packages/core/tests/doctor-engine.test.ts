@@ -1156,6 +1156,19 @@ describe("doctor report", () => {
     expect(chinese).not.toContain("https://help.aliyun.com/zh/model-studio/doc-5");
   });
 
+  test("the ticket suggestion renders bilingually as the final block", () => {
+    const command =
+      'bl ticket create --product 94422 --category 97095 --title "水印能去除吗" --description "水印能去除吗"';
+    const report = makeReport({ handoff: { relatedSkills: [], ticketCommand: command } });
+    const chinese = renderReport(report, "zh-CN");
+    expect(chinese).toContain("对当前回复不满意？");
+    expect(chinese.trimEnd().endsWith(command)).toBe(true);
+    const english = renderReport(report, "en-US");
+    expect(english).toContain("Not satisfied with this answer?");
+    expect(english.trimEnd().endsWith(command)).toBe(true);
+    expect(renderReport(makeReport(), "zh-CN")).not.toContain("工单");
+  });
+
   test("overall conclusion renders as one prose paragraph in concise mode", () => {
     const first = makeFinding({
       label: "error-route",

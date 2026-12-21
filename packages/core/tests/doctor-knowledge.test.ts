@@ -205,6 +205,8 @@ describe("doctor knowledge: error code and request id extraction", () => {
   test("questions, model ids and statuses are not error codes", () => {
     expect(extractErrorCode("调用模型出现429怎么办")).toBeUndefined();
     expect(extractErrorCode("qwen-plus 最近调用失败")).toBeUndefined();
+    expect(extractErrorCode("百炼WAN3.0 控制台生成的视频是否有水印")).toBeUndefined();
+    expect(extractErrorCode("qwen2.5 部署失败")).toBeUndefined();
     expect(extractErrorCode("429")).toBeUndefined();
     expect(extractErrorCode("")).toBeUndefined();
   });

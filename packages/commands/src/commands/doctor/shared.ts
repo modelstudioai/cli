@@ -34,7 +34,7 @@ import { createThinkingStream } from "./thinking-stream.ts";
 import { createPlanBoard } from "./plan-board.ts";
 
 /** Flag-agnostic context surface shared by every doctor command. */
-type DoctorContext = Pick<
+export type DoctorContext = Pick<
   CommandContext,
   "settings" | "identity" | "output" | "client" | "localize"
 >;
@@ -151,6 +151,23 @@ function createDoctorLlm(
     maxTokens: 16_384,
     timeoutMs: 180_000,
     onThinking,
+  });
+}
+
+/** Fast non-thinking LLM for the ticket title summary; same credential gate as the diagnosis LLM. */
+export function createTicketTitleLlm(ctx: DoctorContext): LLMClient | undefined {
+  const credential = ctx.client.exportApiCredential();
+  if (!credential?.token.trim()) return undefined;
+  return createLLMClient({
+    baseUrl: ctx.client.baseUrl,
+    apiKey: credential.token,
+    fetch: createInstrumentedFetch({
+      identity: ctx.identity,
+      settings: ctx.settings,
+      debug: (diagnostic) => ctx.output.debug(diagnostic),
+    }),
+    maxTokens: 256,
+    timeoutMs: 20_000,
   });
 }
 

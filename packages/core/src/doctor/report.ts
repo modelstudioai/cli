@@ -344,6 +344,15 @@ export function renderReport(
         : `Evidence: ${report.evidence.length} record(s) collected (raw data in JSON output).${exportHint}`,
     );
   }
+  if (report.handoff.ticketCommand) {
+    if (lines.length > 0) lines.push("");
+    lines.push(
+      zh
+        ? "对当前回复不满意？可提交工单人工跟进（已按本轮问题预填参数，执行时会先请你确认）："
+        : "Not satisfied with this answer? File a support ticket (parameters pre-filled from your question; you will be asked to confirm before submission):",
+    );
+    lines.push(`  ${report.handoff.ticketCommand}`);
+  }
   return lines.join("\n");
 }
 

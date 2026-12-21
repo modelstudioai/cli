@@ -38,7 +38,9 @@ export function extractHttpStatus(text: string): number | undefined {
 export function extractErrorCode(text: string): string | undefined {
   const leading = /^([A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z0-9_]+)*)\s*[:：]/.exec(text.trim());
   if (leading) return leading[1];
-  const dotted = /\b[A-Z][A-Za-z0-9]*(?:\.[A-Za-z0-9_]+)+\b/.exec(text);
+  // Each dotted segment must start with a letter: version-like tokens such as
+  // WAN3.0 or qwen2.5 are model names, not error codes.
+  const dotted = /\b[A-Z][A-Za-z0-9]*(?:\.[A-Za-z][A-Za-z0-9_]*)+\b/.exec(text);
   if (dotted) return dotted[0];
   const trimmed = text.trim();
   return /^[A-Za-z][A-Za-z0-9]*$/.test(trimmed) ? trimmed : undefined;

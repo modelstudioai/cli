@@ -45,12 +45,71 @@ const STATUS_NOTE: Record<string, { "en-US": string; "zh-CN": string }> = {
 
 type StepState = "pending" | "running" | "done";
 
+/**
+ * Per-action step names keyed by the step's command string. Finding labels
+ * are categories shared by several steps (e.g. "credentials" covers both
+ * `auth status` and `config show`), which renders as duplicate opaque lines;
+ * the checklist instead says what each step actually does.
+ */
+const STEP_ACTIONS: Record<string, { "en-US": string; "zh-CN": string }> = {
+  "docs wiki search": { "en-US": "Consult official docs", "zh-CN": "查阅官方文档" },
+  "error-code wiki": { "en-US": "Look up the error-code table", "zh-CN": "查错误码对照表" },
+  "web search": { "en-US": "Search the web", "zh-CN": "联网搜索" },
+  "search web": { "en-US": "Search the web", "zh-CN": "联网搜索" },
+  "auth status": {
+    "en-US": "Check API key and console credentials",
+    "zh-CN": "检查 API Key 与控制台凭证",
+  },
+  "config show": { "en-US": "Show effective configuration", "zh-CN": "查看当前生效配置" },
+  "monitor overview": { "en-US": "Account call overview", "zh-CN": "查看账号调用总览" },
+  "monitor errors": {
+    "en-US": "Count errors in the time window",
+    "zh-CN": "统计时间窗内的错误分布",
+  },
+  "monitor metrics": { "en-US": "Query call volume and latency", "zh-CN": "查询调用量与延迟指标" },
+  "monitor models": { "en-US": "Per-model call usage", "zh-CN": "查看各模型调用情况" },
+  "monitor delivery status": {
+    "en-US": "Check telemetry delivery authorization",
+    "zh-CN": "检查观测数据投递授权",
+  },
+  "quota list": { "en-US": "Show rate limits (RPM/TPM)", "zh-CN": "查看限流配置（RPM/TPM）" },
+  "quota check": { "en-US": "Check recent quota usage", "zh-CN": "检查近期配额用量" },
+  "usage free": { "en-US": "Check free quota remaining", "zh-CN": "查询免费额度余量" },
+  "usage token-plan": { "en-US": "Check token plan entitlement", "zh-CN": "查询 Token 套餐权益" },
+  "usage coding-plan": {
+    "en-US": "Check coding plan entitlement",
+    "zh-CN": "查询 Coding 套餐权益",
+  },
+  "log status": { "en-US": "Check inference log switches", "zh-CN": "检查推理日志开关" },
+  "log inference list": { "en-US": "Sample recent requests", "zh-CN": "抽取近期请求样本" },
+  "log inference get": {
+    "en-US": "Fetch the specific request record",
+    "zh-CN": "查询指定请求记录",
+  },
+  "model list": { "en-US": "Check model lifecycle info", "zh-CN": "查询模型生命周期信息" },
+  "model search": { "en-US": "Verify the model exists", "zh-CN": "确认模型是否存在" },
+  "deploy list": { "en-US": "List deployments", "zh-CN": "查看部署列表" },
+  "deploy get": { "en-US": "Map endpoint to its model", "zh-CN": "解析接入点对应的模型" },
+  "deploy instances": { "en-US": "List deployment instances", "zh-CN": "查看部署实例列表" },
+  "deploy capacity get": {
+    "en-US": "Check provisioned capacity detail",
+    "zh-CN": "查询预留容量详情",
+  },
+  "deploy capacity list": {
+    "en-US": "List provisioned capacity instances",
+    "zh-CN": "查看预留容量实例",
+  },
+  "skill list": { "en-US": "List installed skills", "zh-CN": "查看已安装技能" },
+};
+
 interface BoardStep extends PlanBoardStep {
   state: StepState;
   note?: { "en-US": string; "zh-CN": string };
 }
 
 function stepName(step: PlanBoardStep, locale: DoctorLocale): string {
+  const action = STEP_ACTIONS[step.command];
+  if (action) return action[locale];
   if (step.label && isDoctorLabel(step.label)) return labelName(step.label, locale);
   return step.command;
 }

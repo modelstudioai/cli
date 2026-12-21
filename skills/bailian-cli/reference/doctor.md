@@ -40,6 +40,7 @@ Index: [index.md](index.md)
 - When the message mentions an error code or HTTP status and no API key is configured, the command routes fully offline against the installed docs wiki (no credential, no network).
 - The look-back window is chosen by the agent (1-30 days, default 7); there are no time flags.
 - A bare question positional is an alias for --message.
+- Every answer ends with a ready-to-run ticket command pre-filled from the question (concise summarized title, product and category set; models pick the title and category when available). Run it only if the answer is unsatisfying; submission asks for confirmation.
 
 #### Examples
 

@@ -557,6 +557,19 @@ export const TOKEN_PLAN_ROUTES: E2eRouteExports = {
   "token-plan harness-quota": "tokenPlanHarnessQuota",
 };
 
+export const TICKET_ROUTES: E2eRouteExports = {
+  "ticket list": "ticketList",
+  "ticket get": "ticketGet",
+  "ticket notes": "ticketNotes",
+  "ticket product": "ticketProduct",
+  "ticket category": "ticketCategory",
+  "ticket create": "ticketCreate",
+  "ticket reply": "ticketReply",
+  "ticket reopen": "ticketReopen",
+  "ticket close": "ticketClose",
+  "ticket evaluate": "ticketEvaluate",
+};
+
 export const SKILL_ROUTES: E2eRouteExports = {
   "skill add": "skillAdd",
   "skill search": "skillSearch",

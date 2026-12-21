@@ -49,6 +49,7 @@ interface ReportShape {
   degradations: { stage: string; kind: string }[];
   trajectory: { kind: string }[];
   summary: { overallStatus: string };
+  handoff?: { ticketCommand?: string };
 }
 
 let wikiRoot: string;
@@ -367,6 +368,74 @@ describe("e2e: doctor live progress", () => {
     expect(stderr).not.toContain("Diagnosis plan");
     expect(stderr).not.toContain("✓");
     expect(stderr).not.toContain("Synthesis complete");
+  });
+});
+
+describe("e2e: doctor ticket suggestion", () => {
+  test("an offline answer ends with a pre-filled ticket command, no diagnosis wording", async () => {
+    const message = "报错 Throttling.RateQuota 怎么处理";
+    const env = { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot };
+    const text = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "ask", "--message", message, "--output", "text"],
+      env,
+    );
+    expect(text.exitCode, text.stderr).toBe(0);
+    expect(text.stdout).toContain("Not satisfied with this answer?");
+    expect(text.stdout).toContain("ticket create --product 94422 --category 97095");
+    expect(text.stdout).toContain(message);
+    expect(text.stdout.trimEnd().endsWith('"')).toBe(true);
+
+    const json = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "ask", "--message", message, "--output", "json"],
+      env,
+    );
+    expect(json.exitCode, json.stderr).toBe(0);
+    const report = parseStdoutJson<ReportShape>(json.stdout);
+    expect(report.handoff?.ticketCommand).toContain("Error code: Throttling.RateQuota");
+    expect(report.handoff?.ticketCommand).not.toMatch(/doctor|diagnos/i);
+  });
+
+  test("quotes and dollar signs in the question are shell-escaped", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "ask", "--message", 'InvalidApiKey: 报错 "引号" 和 $美元', "--output", "text"],
+      { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
+    );
+    expect(exitCode, stderr).toBe(0);
+    expect(stdout).toContain(String.raw`\"引号\"`);
+    expect(stdout).toContain(String.raw`\$美元`);
+  });
+
+  test("dry-run pre-fills the default category; no question means no suggestion", async () => {
+    const withMessage = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      [
+        "doctor",
+        "ask",
+        "--message",
+        "qwen-plus 最近调用失败",
+        "--dry-run",
+        "--api-key",
+        "sk-e2e-dummy",
+        "--output",
+        "json",
+      ],
+      NO_CREDENTIALS,
+    );
+    expect(withMessage.exitCode, withMessage.stderr).toBe(0);
+    const planned = parseStdoutJson<ReportShape>(withMessage.stdout);
+    expect(planned.handoff?.ticketCommand).toContain("--category 97095");
+    expect(planned.handoff?.ticketCommand).toContain("qwen-plus 最近调用失败");
+
+    const bare = await runCommandInProcess(
+      DOCTOR_ROUTES,
+      ["doctor", "ask", "--dry-run", "--api-key", "sk-e2e-dummy", "--output", "json"],
+      NO_CREDENTIALS,
+    );
+    expect(bare.exitCode, bare.stderr).toBe(0);
+    expect(parseStdoutJson<ReportShape>(bare.stdout).handoff?.ticketCommand).toBeUndefined();
   });
 });
 

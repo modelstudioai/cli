@@ -369,6 +369,16 @@ export { default as tokenPlanCreateKey } from "./commands/token-plan/create-key.
 export { default as tokenPlanAssignSeats } from "./commands/token-plan/assign-seats.ts";
 export { default as tokenPlanAddMember } from "./commands/token-plan/add-member.ts";
 export { default as tokenPlanHarnessQuota } from "./commands/token-plan/harness-quota.ts";
+export { default as ticketList } from "./commands/ticket/list.ts";
+export { default as ticketGet } from "./commands/ticket/get.ts";
+export { default as ticketNotes } from "./commands/ticket/notes.ts";
+export { default as ticketProduct } from "./commands/ticket/product.ts";
+export { default as ticketCategory } from "./commands/ticket/category.ts";
+export { default as ticketCreate } from "./commands/ticket/create.ts";
+export { default as ticketReply } from "./commands/ticket/reply.ts";
+export { default as ticketReopen } from "./commands/ticket/reopen.ts";
+export { default as ticketClose } from "./commands/ticket/close.ts";
+export { default as ticketEvaluate } from "./commands/ticket/evaluate.ts";
 export { default as managedAgentInit } from "./commands/managed-agent/init.ts";
 export { default as managedAgentValidate } from "./commands/managed-agent/validate.ts";
 export { default as managedAgentPlan } from "./commands/managed-agent/plan.ts";
