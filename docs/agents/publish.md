@@ -9,6 +9,8 @@
 
 新增、删除或重命名根目录下的 Skill 时，同步 `tools/release/release-automation.mjs` 的 `SKILL_MANIFESTS`。稳定版候选校验会逐项检查，Skill 入口仅允许改动版本号。目录迁移和指南修改应先随功能变更合入。命令手册检查覆盖新增、修改和删除的文件。channel 构建跳过入口版本同步。
 
+Stable 候选由 `tools/release/skills/bailian-release-changelog/SKILL.md` 生成。当目标提交同时存在 `skills/bailian-protocol/references/guides/capability-list.md`、`related-domains.md` 与 `tools/release/skills/bailian-release-capability-list/SKILL.md` 时，`generate-stable-candidate.mjs` 还会注入能力清单 Skill，让同一个 Agent 按固定 Git 范围核对并更新能力清单。资产存在但 Skill 缺失时直接失败。两份能力资产已纳入 live 候选白名单；修改它们会计入实质变更。prepare 做完整校验（六列表、唯一 `id`、能力域 ∈ `SKILL_MANIFESTS`、entry 命令路径对照生成 reference、prefer → 清单 `id`）；Gate 只重复结构与域/prefer 校验，不再经 API 拉取命令手册。必填 flag 与参数组合仍由 Agent / 人工对照源码。main 上两份能力资产都不存在时，prepare / Gate 跳过能力相关 substantive 与结构校验，保持原有九文件发布行为；只存在其中一份则失败。channel 仍不允许修改它们。
+
 ## 发布方式：GitHub Actions 总入口
 
 发版**必须**通过 CI 完成，不要本地手动 `pnpm publish`。
@@ -24,7 +26,7 @@
 ```mermaid
 flowchart TD
     P[Actions · Publish] --> M{发布方式}
-    M -->|正式版 · main| A[Agent 生成七包版本与双语日志]
+    M -->|正式版 · main| A[Agent 生成七包版本、双语日志并按需核对能力清单]
     M -->|大版本 · main| A
     A --> B[Bot 创建或复用同策略 Release PR]
     B --> C{当前提交通过 CI 和发布校验}
@@ -113,7 +115,7 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 
 ### 正式版发布
 
-1. 由发布名单内的人员在 **Publish** 选 `main` 发起。GitHub 登录名和数字 ID 必须分别在 `RELEASE_APPROVERS` 和 `RELEASE_REVIEWER_IDS` 中。仅原发起人可以重跑原请求。Agent 生成版本和双语日志，发布 App 将校验过的候选提交与 PR 绑定。同一基线且策略一致才复用，已有其他策略的候选要先处理。无新变更时不建空 PR。
+1. 由发布名单内的人员在 **Publish** 选 `main` 发起。GitHub 登录名和数字 ID 必须分别在 `RELEASE_APPROVERS` 和 `RELEASE_REVIEWER_IDS` 中。仅原发起人可以重跑原请求。Agent 生成版本和双语日志，并在能力清单资产存在时核对其增量；发布 App 将校验过的候选提交与 PR 绑定。同一基线且策略一致才复用，已有其他策略的候选要先处理。无新变更时不建空 PR。
 2. 普通「正式版」自动继续。例如线上 `2.25.0` 只允许 `2.25.1` 或 `2.26.0`。重大调整或版本判断不明确时应停止，不能把大版本改小放行。常规不兼容调整仍按 minor 处理，写清迁移。只有「大版本（需开源审批）」才能准备 `3.0.0`。开源流程通过后，授权负责人在该 PR 最新提交上选择 **Approve**，评审正文只填一行，例如 `开源审批已通过 v3.0.0 OSS-123`。替换成实际版本和可公开的确认编号（1–64 位英数字、下划线或短横线，首位英数字）。不要粘贴内部链接或审批材料。系统核对确认人、版本、评审和提交，不直接访问外部审批系统。普通 Approve 不解锁大版本。
 3. Gate 自动合并并将实际合并 SHA 交给另一次 **Publish** 运行（「发布正式版 · PR #…」）。核对交付运行中的 **Confirm automatic delivery** 成功后再确认完成。仅 Release PR 合并或 GitHub Release 公开都不足以证明全量成功。
 

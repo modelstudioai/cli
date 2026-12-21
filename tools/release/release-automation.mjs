@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { ALL_PACKAGES } from "./lib/packages.mjs";
@@ -134,6 +134,133 @@ export const SKILL_MANIFESTS = [
   "skills/bailian-web-search/SKILL.md",
 ];
 
+export const CAPABILITY_LIST = "skills/bailian-protocol/references/guides/capability-list.md";
+export const RELATED_DOMAINS = "skills/bailian-protocol/references/guides/related-domains.md";
+export const CAPABILITY_ASSETS = [CAPABILITY_LIST, RELATED_DOMAINS];
+const CAPABILITY_DOMAIN_SKILLS = new Set(
+  SKILL_MANIFESTS.map((path) => path.slice("skills/".length, -"/SKILL.md".length)),
+);
+
+function splitMarkdownTableRow(line) {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  const cells = [];
+  let current = "";
+  for (let index = 0; index < trimmed.length; index++) {
+    if (trimmed[index] === "\\" && trimmed[index + 1] === "|") {
+      current += "|";
+      index += 1;
+      continue;
+    }
+    if (trimmed[index] === "|") {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += trimmed[index];
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function markdownTable(section, heading) {
+  const start = section.indexOf(heading);
+  requireThat(start >= 0, "Missing capability table: " + heading);
+  requireThat(section.indexOf(heading, start + 1) < 0, "Duplicate capability table: " + heading);
+  const body = section.slice(start + heading.length).split(/\n## /, 1)[0];
+  return body
+    .split("\n")
+    .filter((line) => line.startsWith("|"))
+    .map((line) => splitMarkdownTableRow(line));
+}
+
+function addCapabilityCommandsFromReference(text, commands) {
+  for (const match of text.matchAll(/^### `bl ([^`]+)`/gm)) commands.add("bl " + match[1].trim());
+  for (const match of text.matchAll(/^## bl ([^\n]+)$/gm)) commands.add("bl " + match[1].trim());
+  for (const match of text.matchAll(/^\| `bl ([^`]+)` \|/gm)) commands.add("bl " + match[1].trim());
+}
+
+export function loadCapabilityCommandIndex(root = ".") {
+  const commands = new Set();
+  for (const skill of CAPABILITY_DOMAIN_SKILLS) {
+    const directory = join(root, "skills", skill, "references", "commands");
+    if (!existsSync(directory)) continue;
+    for (const file of readdirSync(directory)) {
+      if (!file.endsWith(".md")) continue;
+      addCapabilityCommandsFromReference(readFileSync(join(directory, file), "utf8"), commands);
+    }
+  }
+  return commands;
+}
+
+function capabilityEntryCommand(entry) {
+  const tokens = entry.trim().split(/\s+/).filter(Boolean);
+  if (tokens[0] !== "bl") return null;
+  const path = [];
+  for (const token of tokens.slice(1)) {
+    if (token.startsWith("-")) break;
+    path.push(token);
+  }
+  return path.length ? "bl " + path.join(" ") : null;
+}
+
+export function validateCapabilityAssets(capabilityList, relatedDomains, options = {}) {
+  const commands = options.commands;
+  const rows = markdownTable(capabilityList, "## Capability rows\n");
+  requireThat(rows.length >= 3, "Capability list must contain data rows");
+  requireThat(
+    rows[0].join("|") === "id|name (zh)|能力域|purpose (zh)|entry|changelog",
+    "Unexpected capability list columns",
+  );
+  requireThat(
+    rows[1].length === 6 && rows[1].every((cell) => /^:?-{3,}:?$/.test(cell)),
+    "Invalid capability list table separator",
+  );
+  const ids = new Set();
+  for (const cells of rows.slice(2)) {
+    requireThat(cells.length === 6, "Capability rows must have six columns");
+    const [id, name, domain, purpose, entry, changelog] = cells;
+    requireThat(/^[a-z][a-z0-9-]*$/.test(id), "Invalid capability id: " + id);
+    requireThat(!ids.has(id), "Duplicate capability id: " + id);
+    requireThat(name && purpose && entry && changelog, "Incomplete capability row: " + id);
+    const domainMatch = /^\[(bailian-[a-z0-9-]+)\]\(\.\.\/\.\.\/\.\.\/\1\/SKILL\.md\)$/.exec(
+      domain,
+    );
+    requireThat(domainMatch, "Invalid capability domain link: " + id);
+    requireThat(
+      CAPABILITY_DOMAIN_SKILLS.has(domainMatch[1]),
+      "Unknown capability domain skill: " + id,
+    );
+    const command = capabilityEntryCommand(entry);
+    requireThat(command && !entry.includes("…"), "Invalid capability entry: " + id);
+    if (commands)
+      requireThat(
+        commands.has(command),
+        "Unknown capability entry command: " + id + " (" + command + ")",
+      );
+    ids.add(id);
+  }
+
+  const related = markdownTable(relatedDomains, "# Related capability domains");
+  requireThat(related.length >= 2, "Related domains table must contain data rows");
+  requireThat(
+    related[0].join("|") === "domain skill|prefer (ordered list `id`s)|notes",
+    "Unexpected related domains columns",
+  );
+  requireThat(
+    related[1].length === 3 && related[1].every((cell) => /^:?-{3,}:?$/.test(cell)),
+    "Invalid related domains table separator",
+  );
+  for (const cells of related.slice(2)) {
+    requireThat(cells.length === 3, "Related domain rows must have three columns");
+    const [domain, prefer] = cells;
+    requireThat(/^bailian-[a-z0-9-]+$/.test(domain), "Invalid related domain: " + domain);
+    requireThat(CAPABILITY_DOMAIN_SKILLS.has(domain), "Unknown related domain skill: " + domain);
+    for (const id of prefer.split(",").map((value) => value.trim())) {
+      requireThat(ids.has(id), "Unknown related capability id: " + id);
+    }
+  }
+}
+
 export function validateSkillVersion(before, after, version) {
   const end = before.indexOf("\n---\n", 4);
   requireThat(before.startsWith("---\n") && end > 0, "Invalid skill frontmatter");
@@ -147,7 +274,9 @@ export function validateSkillVersion(before, after, version) {
   );
 }
 export function validatePaths(files, live = false) {
-  const required = live ? [...REQUIRED_FILES, ...SKILL_MANIFESTS] : REQUIRED_FILES;
+  const required = live
+    ? [...REQUIRED_FILES, ...SKILL_MANIFESTS, ...CAPABILITY_ASSETS]
+    : REQUIRED_FILES;
   requireThat(files.length > 0, "Empty release diff");
   for (const { filename, status } of files) {
     requireThat(
@@ -911,6 +1040,34 @@ export async function runGate(api, config, proofApi) {
       validateSkillVersion(before, after, version);
       if (before !== after) substantive = true;
     }
+  let capabilityAssetsPresent = false;
+  if (live) {
+    const presence = await Promise.all(
+      CAPABILITY_ASSETS.map(async (path) => {
+        try {
+          await content(api, path, main);
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+    );
+    if (presence.some(Boolean) && !presence.every(Boolean))
+      requireThat(false, "Capability list and related domains must be added together");
+    capabilityAssetsPresent = presence.every(Boolean);
+  }
+  if (capabilityAssetsPresent)
+    for (const path of CAPABILITY_ASSETS) {
+      const before = await content(api, path, main),
+        after = await content(api, path, sha);
+      if (before !== after) substantive = true;
+    }
+  // Command-path checks stay in prepare (local reference index); Gate only rechecks structure.
+  if (capabilityAssetsPresent && files.some((file) => CAPABILITY_ASSETS.includes(file.filename)))
+    validateCapabilityAssets(
+      await content(api, CAPABILITY_LIST, sha),
+      await content(api, RELATED_DOMAINS, sha),
+    );
   const expectedDate = await Promise.all(
     CHANGELOGS.map(async (name) => {
       const before = await content(api, name, main),

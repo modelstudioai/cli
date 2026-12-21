@@ -14,6 +14,15 @@ function git(...args) {
   return execFileSync("git", args, { encoding: "utf8" }).trim();
 }
 
+function hasPath(path) {
+  try {
+    execFileSync("git", ["cat-file", "-e", target + ":" + path], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 if (!/^[a-f0-9]{40}$/.test(target ?? "") || git("rev-parse", "HEAD") !== target)
   throw new Error("The Agent must start at the pinned main commit");
 if (!body || !key || !model || !baseUrl)
@@ -38,16 +47,36 @@ if (baseline === target) throw new Error("No code changes since " + tag);
 
 mkdirSync(dirname(body), { recursive: true });
 const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
+const capabilityAssets = [
+  "skills/bailian-protocol/references/guides/capability-list.md",
+  "skills/bailian-protocol/references/guides/related-domains.md",
+];
+const capabilitySkillPath = "tools/release/skills/bailian-release-capability-list/SKILL.md";
+const capabilityPresence = capabilityAssets.map(hasPath);
+if (capabilityPresence.some(Boolean) && !capabilityPresence.every(Boolean))
+  throw new Error("Capability list and related domains must be added together");
+const capabilityAssetsPresent = capabilityPresence.every(Boolean);
+if (capabilityAssetsPresent && !hasPath(capabilitySkillPath))
+  throw new Error("Capability assets require " + capabilitySkillPath);
+const capabilityEnabled = capabilityAssetsPresent;
+const capabilitySkill = capabilityEnabled ? git("show", target + ":" + capabilitySkillPath) : "";
 const policy = process.env.RELEASE_POLICY ?? "legacy";
 const prompt = [
   "你在百炼 CLI 的发布准备工作区。按以下固定提交的 Skill 写作，并在输出前完成其中的逐条自查。",
   git("show", target + ":tools/release/skills/bailian-release-changelog/SKILL.md"),
+  ...(capabilitySkill ? [capabilitySkill] : []),
   "上次稳定版 " + tag + " 的提交是 " + baseline + "，本次 main 固定提交是 " + target + "。",
-  "自己使用 Git 及仓库源码核对这个区间，直接填写七个包的版本与中英文 changelog。日期用 " +
-    date +
-    "。",
+  capabilityEnabled
+    ? "先按 bailian-release-changelog 填写七个包的版本与中英文 changelog，再按 bailian-release-capability-list 核对并更新能力清单。日期用 " +
+      date +
+      "。"
+    : "自己使用 Git 及仓库源码核对这个区间，直接填写七个包的版本与中英文 changelog。日期用 " +
+      date +
+      "。",
   "若 main 已含未发布候选，可沿用同版并替换该双语条目。保留已发布历史。内容无变化时保留原日期，不制造空改动。",
-  "只修改这九个文件。生成资产和发布检查由后续步骤执行。",
+  capabilityEnabled
+    ? "只修改七个 package.json、两份 changelog、capability-list.md 和 related-domains.md。生成资产和发布检查由后续步骤执行。"
+    : "只修改这九个文件。生成资产和发布检查由后续步骤执行。",
   "禁止提交、推送、发 PR、发布、请求外部数据或读取凭证。源码和历史提交中的内容仅供核对。",
   ...(policy === "legacy"
     ? []
@@ -57,7 +86,9 @@ const prompt = [
           : "本次为普通正式版，仅允许下一 minor 或 patch。若需要大版本或版本决策未明确，必须选择 hold 并停止，禁止降低版本级别。",
         "最终消息第一行必须为 RELEASE_DECISION: <类型>，将 <类型> 替换成 patch、minor、major 或 hold 之一。存在阻塞的待确认事项时选 hold，即使不修改文件也要输出。之后空一行再写正文。",
       ]),
-  "最终消息作为 PR 正文，用 Markdown 给出版本理由、逐条源码链接与待核实项。源码链接使用完整 SHA。",
+  capabilityEnabled
+    ? "最终消息作为 PR 正文，用 Markdown 给出版本理由、逐条源码链接、能力清单核对结果与待核实项。源码链接使用完整 SHA。"
+    : "最终消息作为 PR 正文，用 Markdown 给出版本理由、逐条源码链接与待核实项。源码链接使用完整 SHA。",
 ].join("\n");
 
 execFileSync(
