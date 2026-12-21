@@ -1,5 +1,4 @@
 import { httpTransport } from "bailian-cli-core";
-import { writeFileSync } from "fs";
 import {
   BailianError,
   defineCommand,
@@ -33,7 +32,7 @@ import {
   buildSpeechToTextArgs,
   parseAigcAsrTexts,
 } from "bailian-cli-core";
-import { poll } from "bailian-cli-runtime";
+import { poll, publishFile } from "bailian-cli-runtime";
 import {
   isAutoModel,
   assertAutoMcpAvailable,
@@ -42,6 +41,7 @@ import {
   resolveAutoAsrInput,
   type Localize,
 } from "../shared/aigc-mcp.ts";
+import { FORCE_FLAG, preflightDestPaths } from "../shared/delivery.ts";
 
 const RECOGNIZE_FLAGS = {
   url: {
@@ -128,6 +128,7 @@ const RECOGNIZE_FLAGS = {
       "zh-CN": "将完整转写结果保存到 JSON 文件",
     },
   },
+  ...FORCE_FLAG,
   ...ASYNC_FLAG,
   pollInterval: {
     type: "number",
@@ -139,6 +140,21 @@ const RECOGNIZE_FLAGS = {
   },
 } satisfies FlagsDef;
 type RecognizeFlags = ParsedFlags<typeof RECOGNIZE_FLAGS>;
+
+/** Write ASR JSON through publishFile so existing --out files are not clobbered. */
+async function saveRecognizeJson(
+  destPath: string,
+  payload: unknown,
+  force: boolean,
+  settings: Settings,
+): Promise<void> {
+  await publishFile({
+    destPath,
+    clobber: force,
+    quiet: settings.quiet || settings.output === "json",
+    source: { kind: "bytes", data: Buffer.from(`${JSON.stringify(payload, null, 2)}\n`) },
+  });
+}
 
 function assertSyncFlashFlagsAllowed(
   flags: RecognizeFlags,
@@ -216,6 +232,12 @@ export default defineCommand({
       "zh-CN":
         '模型 "auto"（通过 --model auto 或将配置默认模型设为 "auto"）改走百炼官方 MCP，参数面更小、输出为简化文本；MCP 不支持的参数会直接报用法错误，而不回退 REST。',
     },
+    {
+      "en-US":
+        "An existing --out file is not overwritten unless --force is passed. Transcription text is still printed to stdout; --out only saves the JSON payload.",
+      "zh-CN":
+        "已存在的 --out 文件除非加 --force 否则不会覆盖。转写文本仍输出到 stdout；--out 只保存 JSON 内容。",
+    },
   ],
   async run(ctx) {
     const { settings, flags } = ctx;
@@ -225,6 +247,10 @@ export default defineCommand({
       rawUrls = flags.url;
     } else if (typeof flags.url === "string") {
       rawUrls = [flags.url];
+    }
+
+    if (flags.out && !settings.dryRun) {
+      preflightDestPaths([flags.out], { force: flags.force === true, localize: ctx.localize });
     }
 
     const resolvedModel = flags.model || settings.defaultSpeechRecognitionModel;
@@ -380,7 +406,7 @@ async function handleAutoMcpMode(
   const texts = parseAigcAsrTexts(result);
 
   if (flags.out) {
-    writeFileSync(flags.out, JSON.stringify(texts, null, 2) + "\n");
+    await saveRecognizeJson(flags.out, texts, flags.force === true, settings);
     commandOutput.info({
       "en-US": `Full result saved to: ${flags.out}`,
       "zh-CN": `完整结果已保存至：${flags.out}`,
@@ -430,7 +456,7 @@ async function handleSyncFlashMode(
   });
 
   if (flags.out) {
-    writeFileSync(flags.out, JSON.stringify(response, null, 2) + "\n");
+    await saveRecognizeJson(flags.out, response, flags.force === true, settings);
   }
 
   const text = settings.output === "text" ? extractAsrFlashText(response, flashFamily) : "";
@@ -568,9 +594,8 @@ async function handleAsyncMode(
 
   // Save to --out file
   if (flags.out) {
-    const outPath = flags.out;
     const outData = allTransData.length === 1 ? allTransData[0] : allTransData;
-    writeFileSync(outPath, JSON.stringify(outData, null, 2) + "\n");
+    await saveRecognizeJson(flags.out, outData, flags.force === true, settings);
   }
 
   if (settings.output === "json" || textParts.length > 0) {

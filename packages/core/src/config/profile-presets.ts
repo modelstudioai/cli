@@ -33,6 +33,8 @@ const MODEL_PROFILE_PRESETS: Readonly<Record<string, ModelProfilePreset>> = {
       "video.ref",
       "video.task.get",
       "video.download",
+      "task.get",
+      "task.download",
     ],
   },
 };

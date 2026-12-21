@@ -42,6 +42,7 @@ import {
 } from "../shared/aigc-mcp.ts";
 import {
   FORCE_FLAG,
+  NO_DOWNLOAD_FLAG,
   OUT_DIR_FLAG,
   allocateDestPaths,
   assertDeliveryFlags,
@@ -49,6 +50,7 @@ import {
   preflightDeliveryDirectory,
   preflightDestPaths,
   priorOutcomeFromError,
+  reportUrlOnlyResult,
   submitSettled,
   throwIfNoneSubmitted,
   urlArtifactSpec,
@@ -429,6 +431,7 @@ const SYNTHESIZE_FLAGS = {
   },
   ...OUT_DIR_FLAG,
   ...FORCE_FLAG,
+  ...NO_DOWNLOAD_FLAG,
   stream: {
     type: "switch",
     description: {
@@ -538,6 +541,12 @@ export default defineCommand({
         "zh-CN": "--stream 不能与 --concurrent > 1 同时使用。",
       };
     }
+    if (flags.stream === true && flags.noDownload) {
+      return {
+        "en-US": "--no-download cannot be combined with --stream.",
+        "zh-CN": "--no-download 不能与 --stream 同时使用。",
+      };
+    }
     return validateDeliveryFlags(speechDeliveryInput(flags));
   },
   async run(ctx) {
@@ -628,14 +637,16 @@ export default defineCommand({
     }
 
     assertDeliveryFlags(speechDeliveryInput(flags), ctx.localize);
-    if (flags.out) {
-      preflightDestPaths([flags.out], { force: flags.force === true, localize: ctx.localize });
-    } else if (!useStream || flags.outDir) {
-      preflightDeliveryDirectory(settings, {
-        outDir: flags.outDir,
-        subDir: "speech",
-        localize: ctx.localize,
-      });
+    if (!flags.noDownload) {
+      if (flags.out) {
+        preflightDestPaths([flags.out], { force: flags.force === true, localize: ctx.localize });
+      } else if (!useStream || flags.outDir) {
+        preflightDeliveryDirectory(settings, {
+          outDir: flags.outDir,
+          subDir: "speech",
+          localize: ctx.localize,
+        });
+      }
     }
 
     ctx.output.info({
@@ -671,10 +682,14 @@ function speechDeliveryInput(flags: {
   outDir?: string;
   stream?: boolean;
   concurrent?: number;
+  force?: boolean;
+  noDownload?: boolean;
 }): DeliveryFlagInput {
   return {
     out: flags.out,
     outDir: flags.outDir,
+    force: flags.force,
+    noDownload: flags.noDownload,
     knownItemCount: flags.stream ? 1 : getConcurrency(flags),
   };
 }
@@ -721,14 +736,16 @@ async function handleAutoMcpMode(
   }
 
   assertDeliveryFlags(speechDeliveryInput(flags), localize);
-  if (flags.out) {
-    preflightDestPaths([flags.out], { force: flags.force === true, localize });
-  } else {
-    preflightDeliveryDirectory(settings, {
-      outDir: flags.outDir,
-      subDir: "speech",
-      localize,
-    });
+  if (!flags.noDownload) {
+    if (flags.out) {
+      preflightDestPaths([flags.out], { force: flags.force === true, localize });
+    } else {
+      preflightDeliveryDirectory(settings, {
+        outDir: flags.outDir,
+        subDir: "speech",
+        localize,
+      });
+    }
   }
 
   commandOutput.info({
@@ -763,9 +780,13 @@ async function handleAutoMcpMode(
       budget,
       legacy: (rows) =>
         rows.length === 1
-          ? { saved: rows[0]!.destPath, audio_url: rows[0]!.url, voice }
+          ? {
+              ...(flags.noDownload ? {} : { saved: rows[0]!.destPath }),
+              audio_url: rows[0]!.url,
+              voice,
+            }
           : {
-              saved: rows.map((row) => row.destPath),
+              ...(flags.noDownload ? {} : { saved: rows.map((row) => row.destPath) }),
               audio_urls: rows.map((row) => row.url),
               total: rows.length,
               voice,
@@ -802,6 +823,56 @@ async function deliverSpeech(options: {
   const withUrl = submissions.flatMap((submission, submissionIndex) =>
     submission.ok && submission.value.url ? [{ submissionIndex, audio: submission.value }] : [],
   );
+  if (flags.noDownload) {
+    const items = submissions.map((submission, index) => {
+      if (!submission.ok) {
+        const prior = priorOutcomeFromError(submission.error, "generate", budget.signal);
+        return {
+          index,
+          priorFailure: prior.priorFailure,
+          priorInterrupted: prior.priorInterrupted,
+        };
+      }
+      const url = submission.value.url;
+      if (!url) {
+        return {
+          index,
+          priorFailure: {
+            stage: "generate" as const,
+            error: {
+              message: localize({
+                "en-US": "API returned no audio URL.",
+                "zh-CN": "接口未返回音频 URL。",
+              }),
+              code: ExitCode.GENERAL,
+            },
+            recovery: { kind: "none" as const },
+          },
+        };
+      }
+      return { index, url, format: options.format };
+    });
+    const rows: SpeechRow[] = submissions.flatMap((submission, index) =>
+      submission.ok && submission.value.url
+        ? [
+            {
+              index,
+              destPath: "",
+              url: submission.value.url,
+              expiresAt: submission.value.expiresAt,
+            },
+          ]
+        : [],
+    );
+    reportUrlOnlyResult({
+      items,
+      output: delivery.output,
+      budget,
+      legacy: () => options.legacy(rows),
+    });
+    return;
+  }
+
   const destPaths = allocateDestPaths({
     count: withUrl.length,
     explicitOut: flags.out || undefined,
@@ -902,7 +973,7 @@ async function handleNonStreamMode(
         if (rows.length === 1) {
           const row = rows[0]!;
           return {
-            saved: row.destPath,
+            ...(flags.noDownload ? {} : { saved: row.destPath }),
             audio_url: row.url,
             model: body.model,
             voice: body.input.voice,
@@ -910,7 +981,7 @@ async function handleNonStreamMode(
           };
         }
         return {
-          saved: rows.map((row) => row.destPath),
+          ...(flags.noDownload ? {} : { saved: rows.map((row) => row.destPath) }),
           audio_urls: rows.map((row) => row.url),
           total: rows.length,
           model: body.model,

@@ -20,12 +20,14 @@ import { accessSync, constants, existsSync, lstatSync, statSync } from "fs";
 import { pollDashScopeTask } from "../shared/dashscope-task.ts";
 import {
   FORCE_FLAG,
+  NO_DOWNLOAD_FLAG,
   OUT_DIR_FLAG,
   allocateDestPaths,
   deliverArtifacts,
   preflightDeliveryDirectory,
   preflightDestPaths,
   priorOutcomeFromError,
+  reportUrlOnlyResult,
   resolveExplicitFilePath,
   throwIfInterrupted,
   urlArtifactSpec,
@@ -63,6 +65,7 @@ export const SPECIALIZED_VIDEO_SHARED_FLAGS = {
   },
   ...OUT_DIR_FLAG,
   ...FORCE_FLAG,
+  ...NO_DOWNLOAD_FLAG,
   ...ASYNC_FLAG,
   pollInterval: {
     type: "number",
@@ -201,6 +204,8 @@ export function specializedLifecycleFlagError(flags: {
   out?: string;
   download?: string;
   outDir?: string;
+  force?: boolean;
+  noDownload?: boolean;
   pollInterval?: number;
 }): LocalizedText | undefined {
   if (
@@ -223,6 +228,8 @@ export function specializedLifecycleFlagError(flags: {
     download: flags.download,
     outDir: flags.outDir,
     async: flags.async,
+    force: flags.force,
+    noDownload: flags.noDownload,
   });
   if (deliveryError) return deliveryError;
   return downloadPathError(resolveExplicitFilePath(flags));
@@ -288,6 +295,7 @@ type SpecializedLifecycleOptions = {
   outDir?: string;
   force?: boolean;
   async?: boolean;
+  noDownload?: boolean;
 };
 
 /** Submit / poll / download lifecycle shared by retalk and style. */
@@ -340,14 +348,16 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
     return;
   }
 
-  if (explicitOut) {
-    preflightDestPaths([explicitOut], { force, localize });
-  } else {
-    preflightDeliveryDirectory(settings, {
-      outDir: options.outDir,
-      subDir: "videos",
-      localize,
-    });
+  if (!options.noDownload) {
+    if (explicitOut) {
+      preflightDestPaths([explicitOut], { force, localize });
+    } else {
+      preflightDeliveryDirectory(settings, {
+        outDir: options.outDir,
+        subDir: "videos",
+        localize,
+      });
+    }
   }
 
   const timeoutSec = Math.max(settings.timeout, SPECIALIZED_VIDEO_TIMEOUT_FLOOR_SEC);
@@ -402,6 +412,43 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
     }
 
     const videoUrl = options.extractVideoUrl(taskResponse);
+    if (options.noDownload) {
+      if (!videoUrl) {
+        reportUrlOnlyResult({
+          items: [
+            {
+              index: 0,
+              task_id: taskId,
+              priorFailure: {
+                stage: "poll",
+                error: {
+                  message: localize({
+                    "en-US": `Task succeeded but no video URL was returned. task_id=${taskId}`,
+                    "zh-CN": `任务成功但未返回视频 URL。task_id=${taskId}`,
+                  }),
+                  code: ExitCode.GENERAL,
+                },
+              },
+            },
+          ],
+          output: ctx.output,
+          budget,
+        });
+        return;
+      }
+      reportUrlOnlyResult({
+        items: [{ index: 0, url: videoUrl, format: "mp4", task_id: taskId }],
+        output: ctx.output,
+        budget,
+        legacy: () => ({
+          ...taskResponse,
+          task_id: taskId,
+          video_url: videoUrl,
+        }),
+      });
+      return;
+    }
+
     const [destPath] = allocateDestPaths({
       count: 1,
       explicitOut,

@@ -73,7 +73,15 @@ export interface SaveArtifactsResult {
 const TASK_GET_HINT =
   "Retry with the same Profile, region, and endpoint. / 请使用相同的 Profile、地域和接入点重试。";
 
-function reportUrl(spec: ArtifactSpec): string | undefined {
+/** Fields used to infer recovery when an item does not set one. */
+export interface RecoverySource {
+  recovery?: ArtifactRecovery;
+  task_id?: string;
+  url?: string;
+  source?: ArtifactSpec["source"];
+}
+
+function reportUrl(spec: RecoverySource): string | undefined {
   if (spec.url) return spec.url;
   if (spec.source?.kind === "url") return spec.source.url;
   return undefined;
@@ -93,7 +101,8 @@ function baseFields(
   };
 }
 
-function defaultRecovery(spec: ArtifactSpec): ArtifactRecovery {
+/** Infer recovery from an explicit value, then task_id, then a report URL. */
+export function defaultRecovery(spec: RecoverySource): ArtifactRecovery {
   if (spec.recovery) return spec.recovery;
   if (spec.task_id) {
     return { kind: "task_get", hint: TASK_GET_HINT };

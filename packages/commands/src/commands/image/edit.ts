@@ -36,6 +36,7 @@ import {
 } from "../shared/aigc-mcp.ts";
 import {
   FORCE_FLAG,
+  NO_DOWNLOAD_FLAG,
   submitSettled,
   throwIfInterrupted,
   throwIfNoneSubmitted,
@@ -135,6 +136,7 @@ const EDIT_FLAGS = {
     description: { "en-US": "Download images to directory", "zh-CN": "将图片下载到指定目录" },
   },
   ...FORCE_FLAG,
+  ...NO_DOWNLOAD_FLAG,
   outPrefix: {
     type: "string",
     valueHint: "<prefix>",
@@ -218,7 +220,22 @@ export default defineCommand({
         "--timeout 是提交、轮询与下载的总预算。已存在的文件不会被静默覆盖：自动命名会追加数字后缀，显式 --out-prefix 配合 --force 才会替换已有文件。--async 会忽略 --out-dir/--out-prefix/--force，仅返回任务 ID。结果在原有字段之外新增 artifacts[]；失败项会先报告，再以非零退出。",
     },
   ],
-  validate: (flags) => (flags.async ? undefined : validateDeliveryFlags({ outDir: flags.outDir })),
+  validate: (flags) => {
+    if (flags.async) {
+      if (flags.noDownload) {
+        return {
+          "en-US": "--no-download cannot be combined with --async.",
+          "zh-CN": "--no-download 不能与 --async 同时使用。",
+        };
+      }
+      return undefined;
+    }
+    return validateDeliveryFlags({
+      outDir: flags.outDir,
+      force: flags.force,
+      noDownload: flags.noDownload,
+    });
+  },
   async run(ctx) {
     const { settings, flags } = ctx;
     const prompt = flags.prompt;

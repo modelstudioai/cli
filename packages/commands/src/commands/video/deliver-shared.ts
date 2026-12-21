@@ -5,9 +5,11 @@ import {
   multipleArtifactsForSingleOut,
   priorOutcomeFromError,
   reportDeliveryResult,
+  reportUrlOnlyResult,
   urlArtifactSpec,
   type DeliveryBudget,
   type Localize,
+  type UrlOnlyItem,
 } from "../shared/delivery.ts";
 import {
   saveArtifacts,
@@ -34,6 +36,8 @@ export interface DeliverVideosOptions {
   downloadConcurrency?: number;
   /** Explicit recovery per item (MCP task IDs are not verified for task get). */
   recoveryFor?: (url: string | undefined) => ArtifactRecovery;
+  /** Wait and return URLs without writing files. */
+  noDownload?: boolean;
 }
 
 type VideoSavedRow = { index: number; taskId: string; url: string; destPath: string };
@@ -167,10 +171,80 @@ export function planVideoItems(
  * As each task poll settles, save its artifacts immediately so early completions
  * are not starved by a slow peer under the shared --timeout budget.
  */
+function urlOnlyVideoItems(
+  outcomes: VideoTaskOutcome[],
+  options: DeliverVideosOptions,
+): { items: UrlOnlyItem[]; urls: Array<{ taskId: string; url: string }> } {
+  const items: UrlOnlyItem[] = [];
+  const urls: Array<{ taskId: string; url: string }> = [];
+  const routeFields = {
+    ...(options.baseUrl ? { base_url: options.baseUrl } : {}),
+    ...(options.config ? { config: options.config } : {}),
+  };
+  for (const outcome of outcomes) {
+    if (outcome.kind === "failed") {
+      const prior = priorOutcomeFromError(outcome.error, outcome.stage, options.budget.signal);
+      items.push({
+        index: items.length,
+        ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
+        ...routeFields,
+        ...(options.recoveryFor ? { recovery: options.recoveryFor(undefined) } : {}),
+        priorFailure: prior.priorFailure,
+        priorInterrupted: prior.priorInterrupted,
+      });
+      continue;
+    }
+    if (outcome.urls.length === 0) {
+      items.push({
+        index: items.length,
+        task_id: outcome.taskId,
+        ...routeFields,
+        priorFailure: {
+          stage: "poll",
+          error: {
+            message: options.localize({
+              "en-US": `Video task succeeded but returned no URL: ${outcome.taskId}`,
+              "zh-CN": `视频任务已成功但未返回 URL：${outcome.taskId}`,
+            }),
+            code: ExitCode.GENERAL,
+          },
+        },
+      });
+      continue;
+    }
+    for (const url of outcome.urls) {
+      items.push({
+        index: items.length,
+        url,
+        format: "mp4",
+        task_id: outcome.taskId,
+        ...routeFields,
+        recovery: options.recoveryFor?.(url),
+      });
+      urls.push({ taskId: outcome.taskId, url });
+    }
+  }
+  return { items, urls };
+}
+
 export async function deliverVideosPipelined(
   outcomePromises: Promise<VideoTaskOutcome>[],
   options: DeliverVideosOptions,
 ): Promise<void> {
+  if (options.noDownload) {
+    const outcomes = await Promise.all(outcomePromises);
+    const planned = urlOnlyVideoItems(outcomes, options);
+    reportUrlOnlyResult({
+      items: planned.items,
+      output: options.output,
+      budget: options.budget,
+      legacy: () => {
+        const videos = planned.urls.map((row) => ({ task_id: row.taskId, video_url: row.url }));
+        return videos.length === 1 ? videos[0]! : { videos, total: videos.length };
+      },
+    });
+    return;
+  }
   const quiet = options.settings.quiet || options.settings.output === "json";
   const limit = createAsyncLimiter(Math.max(1, options.downloadConcurrency ?? 4));
   const parts = await Promise.all(

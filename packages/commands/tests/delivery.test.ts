@@ -31,6 +31,7 @@ const {
   preflightDestPaths,
   priorOutcomeFromError,
   remapInterruptedArtifacts,
+  reportUrlOnlyResult,
   resolveExplicitFilePath,
   safeArtifactFileName,
   submitSettled,
@@ -63,6 +64,10 @@ test.each([
   { input: { async: true, out: "a.mp4" }, match: "--async" },
   { input: { async: true, outDir: "dir" }, match: "--async" },
   { input: { out: "a.mp4", knownItemCount: 2 }, match: "--out-dir" },
+  { input: { noDownload: true, async: true }, match: "--no-download" },
+  { input: { noDownload: true, out: "a.mp4" }, match: "--no-download" },
+  { input: { noDownload: true, outDir: "dir" }, match: "--no-download" },
+  { input: { noDownload: true, force: true }, match: "--no-download" },
 ])("validateDeliveryFlags rejects $input", ({ input, match }) => {
   const message = bilingual(validateDeliveryFlags(input));
   expect(message["en-US"]).toContain(match);
@@ -78,6 +83,7 @@ test.each([
   { out: "a.mp4", download: "a.mp4" },
   { outDir: "dir", knownItemCount: 3 },
   { async: true, knownItemCount: 4 },
+  { noDownload: true },
 ])("validateDeliveryFlags accepts %o", (input) => {
   expect(validateDeliveryFlags(input)).toBeUndefined();
 });
@@ -419,4 +425,111 @@ test("deliverArtifacts emits legacy fields only when every artifact saved", asyn
   expect(results[1]).toEqual({
     artifacts: [expect.objectContaining({ status: "failed", stage: "poll" })],
   });
+});
+
+test("reportUrlOnlyResult fills default recovery for failed and interrupted items", () => {
+  const budget = withDeliveryBudget({ timeoutSec: 60, localize });
+  const results: Array<{ artifacts: Array<{ recovery?: { kind?: string } }> }> = [];
+  const output = {
+    result: (value: { artifacts: Array<{ recovery?: { kind?: string } }> }) => {
+      results.push(value);
+    },
+  };
+  try {
+    expect(() =>
+      reportUrlOnlyResult({
+        items: [
+          {
+            index: 0,
+            task_id: "task-fail",
+            priorFailure: { stage: "poll", error: { message: "failed", code: ExitCode.GENERAL } },
+          },
+        ],
+        output,
+        budget,
+      }),
+    ).toThrow(expect.objectContaining({ exitCode: ExitCode.GENERAL }));
+    expect(() =>
+      reportUrlOnlyResult({
+        items: [
+          {
+            index: 0,
+            url: "https://cdn.example/still.png",
+            priorFailure: {
+              stage: "generate",
+              error: { message: "no url", code: ExitCode.GENERAL },
+            },
+          },
+        ],
+        output,
+        budget,
+      }),
+    ).toThrow(expect.objectContaining({ exitCode: ExitCode.GENERAL }));
+    expect(() =>
+      reportUrlOnlyResult({
+        items: [{ index: 0, task_id: "task-stop", priorInterrupted: true }],
+        output,
+        budget,
+      }),
+    ).toThrow(expect.objectContaining({ exitCode: ExitCode.INTERRUPTED }));
+    expect(() =>
+      reportUrlOnlyResult({
+        items: [
+          {
+            index: 0,
+            task_id: "task-explicit",
+            recovery: { kind: "none" },
+            priorFailure: { stage: "poll", error: { message: "failed", code: ExitCode.GENERAL } },
+          },
+        ],
+        output,
+        budget,
+      }),
+    ).toThrow(expect.objectContaining({ exitCode: ExitCode.GENERAL }));
+  } finally {
+    budget.release();
+  }
+  expect(results[0]?.artifacts[0]?.recovery?.kind).toBe("task_get");
+  expect(results[1]?.artifacts[0]?.recovery?.kind).toBe("url");
+  expect(results[2]?.artifacts[0]?.recovery?.kind).toBe("task_get");
+  expect(results[3]?.artifacts[0]?.recovery?.kind).toBe("none");
+});
+
+test("reportUrlOnlyResult fills default recovery for saved URL-only items", () => {
+  const budget = withDeliveryBudget({ timeoutSec: 60, localize });
+  const results: Array<{ artifacts: Array<{ recovery?: { kind?: string } }> }> = [];
+  const output = {
+    result: (value: { artifacts: Array<{ recovery?: { kind?: string } }> }) => {
+      results.push(value);
+    },
+  };
+  try {
+    reportUrlOnlyResult({
+      items: [{ index: 0, url: "https://cdn.example/ok.png", task_id: "task-ok" }],
+      output,
+      budget,
+    });
+    reportUrlOnlyResult({
+      items: [{ index: 0, url: "https://cdn.example/direct.png" }],
+      output,
+      budget,
+    });
+    reportUrlOnlyResult({
+      items: [
+        {
+          index: 0,
+          url: "https://cdn.example/explicit.png",
+          task_id: "task-explicit-ok",
+          recovery: { kind: "url" },
+        },
+      ],
+      output,
+      budget,
+    });
+  } finally {
+    budget.release();
+  }
+  expect(results[0]?.artifacts[0]?.recovery?.kind).toBe("task_get");
+  expect(results[1]?.artifacts[0]?.recovery?.kind).toBe("url");
+  expect(results[2]?.artifacts[0]?.recovery?.kind).toBe("url");
 });

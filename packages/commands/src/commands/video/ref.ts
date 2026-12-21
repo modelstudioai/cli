@@ -17,6 +17,7 @@ import { poll, getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
 import {
   FORCE_FLAG,
+  NO_DOWNLOAD_FLAG,
   OUT_DIR_FLAG,
   preflightDeliveryDirectory,
   preflightDestPaths,
@@ -169,6 +170,7 @@ export default defineCommand({
     },
     ...OUT_DIR_FLAG,
     ...FORCE_FLAG,
+    ...NO_DOWNLOAD_FLAG,
     ...ASYNC_FLAG,
     ...CONCURRENT_FLAG,
     pollInterval: {
@@ -229,6 +231,8 @@ export default defineCommand({
       download: flags.download,
       outDir: flags.outDir,
       async: flags.async,
+      force: flags.force,
+      noDownload: flags.noDownload,
       knownItemCount: getConcurrency(flags),
     });
   },
@@ -381,7 +385,7 @@ export default defineCommand({
     const force = flags.force === true;
     const concurrent = getConcurrency(flags);
 
-    if (!flags.async) {
+    if (!flags.async && !flags.noDownload) {
       if (explicitOut) {
         preflightDestPaths([explicitOut], { force, localize: ctx.localize });
       } else {
@@ -508,6 +512,7 @@ export default defineCommand({
           budget,
           localize: ctx.localize,
           ...(happyWan ? { baseUrl: client.baseUrl, config: client.modelConfigName } : {}),
+          noDownload: flags.noDownload === true,
         },
       );
     } finally {

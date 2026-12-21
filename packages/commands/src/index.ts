@@ -29,6 +29,8 @@ export { default as videoRetalk } from "./commands/video/retalk.ts";
 export { default as videoStyle } from "./commands/video/style.ts";
 export { default as videoTaskGet } from "./commands/video/task-get.ts";
 export { default as videoDownload } from "./commands/video/download.ts";
+export { default as taskGet } from "./commands/task/get.ts";
+export { default as taskDownload } from "./commands/task/download.ts";
 export { default as visionDescribe } from "./commands/vision/describe.ts";
 export { default as decisionPredict } from "./commands/decision/predict.ts";
 export { default as parsexParseSubmit } from "./commands/parsex/parse-submit.ts";

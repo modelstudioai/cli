@@ -20,10 +20,12 @@ import {
   preflightDeliveryDirectory,
   preflightDestPaths,
   priorOutcomeFromError,
+  reportUrlOnlyResult,
   safeOutPrefix,
   urlArtifactSpec,
   type DeliveryBudget,
   type Localize,
+  type UrlOnlyItem,
 } from "../shared/delivery.ts";
 import type { ArtifactSpec } from "../shared/save-artifacts.ts";
 
@@ -48,6 +50,7 @@ export interface ImageDeliveryPlan {
   explicitPrefix: boolean;
   outDir?: string;
   force: boolean;
+  noDownload?: boolean;
 }
 
 /**
@@ -55,7 +58,7 @@ export interface ImageDeliveryPlan {
  * Callers skip this for --async, which ignores delivery flags.
  */
 export function prepareImageDelivery(options: {
-  flags: { outDir?: string; outPrefix?: string; force?: boolean };
+  flags: { outDir?: string; outPrefix?: string; force?: boolean; noDownload?: boolean };
   settings: Settings;
   localize: Localize;
   defaultPrefix: () => string;
@@ -63,23 +66,29 @@ export function prepareImageDelivery(options: {
   knownItemCount?: number;
 }): ImageDeliveryPlan {
   const { flags, settings, localize } = options;
-  assertDeliveryFlags({ outDir: flags.outDir }, localize);
+  assertDeliveryFlags(
+    { outDir: flags.outDir, force: flags.force, noDownload: flags.noDownload },
+    localize,
+  );
   const prefix = safeOutPrefix(flags.outPrefix, {
     fallback: options.defaultPrefix,
     localize,
   });
-  preflightDeliveryDirectory(settings, {
-    outDir: flags.outDir,
-    subDir: IMAGE_SUB_DIR,
-    localize,
-  });
+  if (!flags.noDownload) {
+    preflightDeliveryDirectory(settings, {
+      outDir: flags.outDir,
+      subDir: IMAGE_SUB_DIR,
+      localize,
+    });
+  }
   const plan: ImageDeliveryPlan = {
     prefix,
     explicitPrefix: (flags.outPrefix?.trim().length ?? 0) > 0,
     outDir: flags.outDir,
     force: flags.force === true,
+    noDownload: flags.noDownload === true,
   };
-  if (plan.force && plan.explicitPrefix && (options.knownItemCount ?? 0) > 0) {
+  if (!plan.noDownload && plan.force && plan.explicitPrefix && (options.knownItemCount ?? 0) > 0) {
     preflightDestPaths(imageDestPaths(options.knownItemCount!, plan, settings), {
       force: true,
       localize,
@@ -172,6 +181,70 @@ export async function deliverImages(options: DeliverImagesOptions): Promise<void
   const planned = outcomes.flatMap((outcome) =>
     outcome.kind === "images" ? outcome.urls.map((url) => ({ url, taskId: outcome.taskId })) : [],
   );
+  const taskIds = options.taskIds;
+
+  if (plan.noDownload) {
+    const items: UrlOnlyItem[] = [];
+    const urls: string[] = [];
+    for (const outcome of outcomes) {
+      if (outcome.kind === "failed") {
+        const prior = priorOutcomeFromError(outcome.error, outcome.stage, budget.signal);
+        items.push({
+          index: items.length,
+          ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
+          priorFailure: prior.priorFailure,
+          priorInterrupted: prior.priorInterrupted,
+        });
+        continue;
+      }
+      if (outcome.urls.length === 0) {
+        items.push({
+          index: items.length,
+          ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
+          priorFailure: {
+            stage: outcome.taskId ? "poll" : "generate",
+            error: {
+              message: localize(
+                outcome.taskId
+                  ? {
+                      "en-US": `Image task succeeded but returned no URL: ${outcome.taskId}`,
+                      "zh-CN": `图片任务已成功但未返回 URL：${outcome.taskId}`,
+                    }
+                  : {
+                      "en-US": "Image request completed but returned no URL.",
+                      "zh-CN": "图片请求已完成但未返回 URL。",
+                    },
+              ),
+              code: ExitCode.GENERAL,
+            },
+            recovery: outcome.taskId ? undefined : { kind: "none" },
+          },
+        });
+        continue;
+      }
+      for (const url of outcome.urls) {
+        items.push({
+          index: items.length,
+          url,
+          format: "png",
+          ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
+        });
+        urls.push(url);
+      }
+    }
+    reportUrlOnlyResult({
+      items,
+      output: options.output,
+      budget,
+      legacy: () => ({
+        urls,
+        total: urls.length,
+        ...(taskIds && taskIds.length === 1 ? { task_id: taskIds[0] } : {}),
+        ...(taskIds && taskIds.length > 1 ? { task_ids: taskIds } : {}),
+      }),
+    });
+    return;
+  }
 
   const destPaths = imageDestPaths(planned.length, plan, settings);
   const items: ArtifactSpec[] = [];
@@ -230,7 +303,6 @@ export async function deliverImages(options: DeliverImagesOptions): Promise<void
     }
   }
 
-  const taskIds = options.taskIds;
   await deliverArtifacts({
     items,
     output: options.output,

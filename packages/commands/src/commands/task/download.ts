@@ -1,0 +1,402 @@
+import {
+  defineCommand,
+  taskPath,
+  ExitCode,
+  type DashScopeTaskResponse,
+  type FlagsDef,
+} from "bailian-cli-core";
+import { abortable, formatBytes } from "bailian-cli-runtime";
+import {
+  FORCE_FLAG,
+  OUT_DIR_FLAG,
+  allocateDestPaths,
+  deliverArtifacts,
+  multipleArtifactsForSingleOut,
+  preflightDeliveryDirectory,
+  preflightDestPaths,
+  priorOutcomeFromError,
+  urlArtifactSpec,
+  validateDeliveryFlags,
+  withDeliveryBudget,
+  type Localize,
+} from "../shared/delivery.ts";
+import {
+  artifactFormatFromUrl,
+  collectTaskArtifactUrls,
+  type TaskArtifactUrl,
+} from "../shared/task-artifacts.ts";
+import type { ArtifactSpec } from "../shared/save-artifacts.ts";
+import { VIDEO_TASK_ENDPOINT_NOTE } from "../video/model-defaults.ts";
+
+const DOWNLOAD_FLAGS = {
+  taskId: {
+    type: "string",
+    valueHint: "<id>",
+    description: {
+      "en-US": "Completed async task ID to download from",
+      "zh-CN": "要下载产物的已完成异步任务 ID",
+    },
+  },
+  url: {
+    type: "string",
+    valueHint: "<url>",
+    description: {
+      "en-US": "Download this still-valid artifact URL directly",
+      "zh-CN": "直接下载仍有效的产物 URL",
+    },
+  },
+  index: {
+    type: "number",
+    valueHint: "<n>",
+    description: {
+      "en-US": "Download only this 0-based artifact index from the task",
+      "zh-CN": "只下载任务中该 0 起始序号的产物",
+    },
+  },
+  out: {
+    type: "string",
+    valueHint: "<path>",
+    description: {
+      "en-US": "Save a single artifact to this file",
+      "zh-CN": "将单个产物保存到该文件",
+    },
+  },
+  ...OUT_DIR_FLAG,
+  ...FORCE_FLAG,
+} satisfies FlagsDef;
+
+function inferSubDir(format: string | undefined): string {
+  if (format === "mp4" || format === "mov" || format === "webm") return "videos";
+  if (format === "png" || format === "jpg" || format === "jpeg" || format === "webp") {
+    return "images";
+  }
+  if (format === "wav" || format === "mp3" || format === "pcm") return "speech";
+  return "translations";
+}
+
+export default defineCommand({
+  description: {
+    "en-US": "Download completed task artifacts by task ID or URL",
+    "zh-CN": "通过任务 ID 或 URL 下载已完成的任务产物",
+  },
+  auth: "apiKey",
+  usageArgs: "(--task-id <id> | --url <url>) [--index <n>] [--out <path> | --out-dir <dir>]",
+  flags: DOWNLOAD_FLAGS,
+  exampleArgs: [
+    "--task-id 3b256896-xxxx --out result.mp4",
+    "--task-id 3b256896-xxxx --index 1 --out-dir ./out",
+    "--url https://example.com/result.png --out image.png",
+  ],
+  notes: [
+    VIDEO_TASK_ENDPOINT_NOTE,
+    {
+      "en-US":
+        "Pass exactly one of --task-id or --url. --task-id re-queries the original task and saves every returned artifact (video, image, or translation). Use --index to fetch one item. An existing --out file is not overwritten unless --force is passed.",
+      "zh-CN":
+        "必须且只能提供 --task-id 或 --url 之一。--task-id 会按原任务重新查询并保存全部产物（视频、图片或翻译）。可用 --index 只取其中一项。已存在的 --out 文件除非加 --force 否则不会覆盖。",
+    },
+  ],
+  validate: (flags) => {
+    const hasTaskId = Boolean(flags.taskId);
+    const hasUrl = Boolean(flags.url);
+    if (hasTaskId === hasUrl) {
+      return {
+        "en-US": "Pass exactly one of --task-id or --url.",
+        "zh-CN": "必须且只能提供 --task-id 或 --url 之一。",
+      };
+    }
+    if (flags.url && flags.index !== undefined) {
+      return {
+        "en-US": "--index can only be used with --task-id.",
+        "zh-CN": "--index 只能与 --task-id 一起使用。",
+      };
+    }
+    if (flags.index !== undefined && (!Number.isInteger(flags.index) || flags.index < 0)) {
+      return {
+        "en-US": "--index must be a non-negative integer.",
+        "zh-CN": "--index 必须是非负整数。",
+      };
+    }
+    return validateDeliveryFlags({ out: flags.out, outDir: flags.outDir, force: flags.force });
+  },
+  async run(ctx) {
+    const { settings, flags } = ctx;
+    const force = flags.force === true;
+    const localize = ctx.localize;
+
+    if (settings.dryRun) {
+      ctx.output.result({
+        action: "download",
+        ...(flags.taskId ? { task_id: flags.taskId } : {}),
+        ...(flags.url ? { url: flags.url } : {}),
+        ...(flags.index !== undefined ? { index: flags.index } : {}),
+        ...(flags.out ? { out: flags.out } : {}),
+        ...(flags.outDir ? { out_dir: flags.outDir } : {}),
+      });
+      return;
+    }
+
+    if (flags.out) {
+      preflightDestPaths([flags.out], { force, localize });
+    } else if (flags.outDir) {
+      preflightDeliveryDirectory(settings, {
+        outDir: flags.outDir,
+        subDir: "translations",
+        localize,
+      });
+    }
+
+    const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
+    try {
+      let artifacts: TaskArtifactUrl[];
+      let taskId: string | undefined = flags.taskId;
+      if (flags.url) {
+        artifacts = [{ url: flags.url, format: artifactFormatFromUrl(flags.url) }];
+      } else {
+        try {
+          const taskInfo = await abortable(
+            ctx.client.requestJson<DashScopeTaskResponse>({
+              path: taskPath(flags.taskId!),
+              signal: budget.signal,
+            }),
+            budget.signal,
+          );
+          const specs = taskDownloadSpecs(taskInfo, flags.index, localize);
+          if (specs.failure) {
+            await deliverArtifacts({
+              items: [
+                {
+                  index: 0,
+                  destPath: flags.out ?? "",
+                  task_id: flags.taskId,
+                  ...(ctx.client.baseUrl ? { base_url: ctx.client.baseUrl } : {}),
+                  ...(ctx.client.modelConfigName ? { config: ctx.client.modelConfigName } : {}),
+                  priorFailure: specs.failure,
+                },
+              ],
+              output: ctx.output,
+              quiet: settings.quiet || settings.output === "json",
+              budget,
+            });
+            return;
+          }
+          artifacts = specs.artifacts;
+        } catch (error) {
+          await deliverArtifacts({
+            items: [
+              {
+                index: 0,
+                destPath: flags.out ?? "",
+                task_id: flags.taskId,
+                ...(ctx.client.baseUrl ? { base_url: ctx.client.baseUrl } : {}),
+                ...(ctx.client.modelConfigName ? { config: ctx.client.modelConfigName } : {}),
+                ...priorOutcomeFromError(error, "poll", budget.signal),
+              },
+            ],
+            output: ctx.output,
+            quiet: settings.quiet || settings.output === "json",
+            budget,
+          });
+          return;
+        }
+      }
+
+      if (flags.out && artifacts.length > 1) {
+        const failure = multipleArtifactsForSingleOut(artifacts.length, localize);
+        await deliverArtifacts({
+          items: artifacts.map((artifact, index) => ({
+            ...urlArtifactSpec({
+              index,
+              destPath: flags.out!,
+              url: artifact.url,
+              force,
+              format: artifact.format,
+              taskId,
+              baseUrl: ctx.client.baseUrl,
+              config: ctx.client.modelConfigName,
+            }),
+            ...failure,
+          })),
+          output: ctx.output,
+          quiet: settings.quiet || settings.output === "json",
+          budget,
+        });
+        return;
+      }
+
+      const subDir = inferSubDir(artifacts[0]?.format);
+      if (!flags.out && !flags.outDir) {
+        preflightDeliveryDirectory(settings, { subDir, localize });
+      }
+
+      const destPaths = allocateDestPaths({
+        count: artifacts.length,
+        explicitOut: flags.out,
+        outDir: flags.outDir,
+        settings,
+        subDir,
+        nameForIndex: (index) => {
+          const artifact = artifacts[index]!;
+          const format = artifact.format ?? "bin";
+          const prefix = taskId ? `${taskId}` : "artifact";
+          return artifacts.length > 1 ? `${prefix}_${index}.${format}` : `${prefix}.${format}`;
+        },
+      });
+
+      const items: ArtifactSpec[] = artifacts.map((artifact, index) =>
+        urlArtifactSpec({
+          index,
+          destPath: destPaths[index]!,
+          url: artifact.url,
+          force,
+          format: artifact.format,
+          taskId,
+          baseUrl: ctx.client.baseUrl,
+          config: ctx.client.modelConfigName,
+          ...(!taskId
+            ? {
+                recovery: {
+                  kind: "url" as const,
+                  hint: localize({
+                    "en-US": "Re-download from url while the link is still valid.",
+                    "zh-CN": "链接仍有效时可从 url 重新下载。",
+                  }),
+                },
+              }
+            : {}),
+        }),
+      );
+
+      await deliverArtifacts({
+        items,
+        output: ctx.output,
+        quiet: settings.quiet || settings.output === "json",
+        budget,
+        legacy: (saved) =>
+          saved.length === 1
+            ? {
+                ...(taskId ? { task_id: taskId } : {}),
+                url: artifacts[0]!.url,
+                saved: destPaths[0],
+                size: formatBytes(saved[0]?.size ?? 0),
+              }
+            : {
+                ...(taskId ? { task_id: taskId } : {}),
+                saved: destPaths,
+                urls: artifacts.map((artifact) => artifact.url),
+                total: destPaths.length,
+              },
+      });
+    } finally {
+      budget.release();
+    }
+  },
+});
+
+function taskDownloadSpecs(
+  taskInfo: DashScopeTaskResponse,
+  index: number | undefined,
+  localize: Localize,
+): {
+  artifacts: TaskArtifactUrl[];
+  failure?: ArtifactSpec["priorFailure"];
+} {
+  const status = taskInfo.output.task_status;
+  if (status !== "SUCCEEDED") {
+    const message =
+      serverOutputMessage(taskInfo.output) ??
+      localize({
+        "en-US": `Task is not complete (status: ${status}).`,
+        "zh-CN": `任务尚未完成（状态：${status}）。`,
+      });
+    return {
+      artifacts: [],
+      failure: {
+        stage: "poll",
+        error: { message, code: ExitCode.GENERAL },
+        recovery:
+          status === "FAILED"
+            ? { kind: "none" }
+            : {
+                kind: "task_get",
+                hint: localize({
+                  "en-US": "Wait for the task to complete before downloading.",
+                  "zh-CN": "请等待任务完成后再下载。",
+                }),
+              },
+      },
+    };
+  }
+
+  // qwen-mt-uni can report SUCCEEDED while the business call failed.
+  if (isOmniBusinessFailure(taskInfo.output)) {
+    const message =
+      serverOutputMessage(taskInfo.output) ??
+      localize({
+        "en-US": "Translation business call failed.",
+        "zh-CN": "翻译业务调用失败。",
+      });
+    return {
+      artifacts: [],
+      failure: {
+        stage: "poll",
+        error: {
+          message,
+          code: taskInfo.output.Code ?? ExitCode.GENERAL,
+        },
+        recovery: { kind: "none" },
+      },
+    };
+  }
+
+  const artifacts = collectTaskArtifactUrls(taskInfo.output);
+  if (artifacts.length === 0) {
+    return {
+      artifacts: [],
+      failure: {
+        stage: "poll",
+        error: {
+          message: localize({
+            "en-US": "No download URL available for this task.",
+            "zh-CN": "该任务没有可用的下载 URL。",
+          }),
+          code: ExitCode.GENERAL,
+        },
+        recovery: { kind: "none" },
+      },
+    };
+  }
+  if (index !== undefined) {
+    const selected = artifacts[index];
+    if (!selected) {
+      return {
+        artifacts: [],
+        failure: {
+          stage: "poll",
+          error: {
+            message: localize({
+              "en-US": `--index ${index} is out of range; this task has ${artifacts.length} artifact(s).`,
+              "zh-CN": `--index ${index} 超出范围；该任务共有 ${artifacts.length} 个产物。`,
+            }),
+            code: ExitCode.USAGE,
+          },
+        },
+      };
+    }
+    return { artifacts: [selected] };
+  }
+  return { artifacts };
+}
+
+/** Prefer the server Message/message; callers fall back to local copy when both are absent. */
+function serverOutputMessage(output: DashScopeTaskResponse["output"]): string | undefined {
+  const text = output.Message || output.message;
+  if (text === undefined || text === "") return undefined;
+  return String(text);
+}
+
+/** Omni tasks expose Success / Data.TranslatedFileUrl; other async tasks omit both. */
+function isOmniBusinessFailure(output: DashScopeTaskResponse["output"]): boolean {
+  if (output.Success === undefined && !output.Data?.TranslatedFileUrl) return false;
+  return output.Success !== true;
+}

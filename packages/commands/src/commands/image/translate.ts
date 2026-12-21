@@ -4,7 +4,6 @@ import {
   ASYNC_FLAG,
   BailianError,
   ExitCode,
-  resolveOutputDir,
   stripUndefined,
   type DashScopeAsyncResponse,
   type FlagsDef,
@@ -12,9 +11,22 @@ import {
   type LocalizedText,
 } from "bailian-cli-core";
 import { existsSync, statSync } from "fs";
-import { join } from "path";
 import { randomBytes } from "crypto";
-import { downloadDashScopeTaskResult, pollDashScopeTask } from "../shared/dashscope-task.ts";
+import { pollDashScopeTask } from "../shared/dashscope-task.ts";
+import {
+  FORCE_FLAG,
+  NO_DOWNLOAD_FLAG,
+  OUT_DIR_FLAG,
+  allocateDestPaths,
+  deliverArtifacts,
+  preflightDeliveryDirectory,
+  preflightDestPaths,
+  priorOutcomeFromError,
+  reportUrlOnlyResult,
+  urlArtifactSpec,
+  validateDeliveryFlags,
+  withDeliveryBudget,
+} from "../shared/delivery.ts";
 import { hasNonAscii, isHttpUrl, parseTermPairs } from "../shared/translation.ts";
 
 const DEFAULT_MODEL = "qwen-mt-image";
@@ -79,11 +91,17 @@ const TRANSLATE_FLAGS = {
       "zh-CN": "跳过图片主体上的文字翻译（ext.config.imageSegment）",
     },
   },
-  outDir: {
+  out: {
     type: "string",
     valueHint: "<path>",
-    description: { "en-US": "Download directory", "zh-CN": "下载目录" },
+    description: {
+      "en-US": "Save the translated image to this file (single output only)",
+      "zh-CN": "将译后图片保存到该文件（仅限单个产物）",
+    },
   },
+  ...OUT_DIR_FLAG,
+  ...FORCE_FLAG,
+  ...NO_DOWNLOAD_FLAG,
   ...ASYNC_FLAG,
   pollInterval: {
     type: "number",
@@ -228,9 +246,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Always submits asynchronously. Use --async to return the task ID immediately, or wait and download the translated JPG. Query with `video task get --task-id`. Local files upload to temporary OSS (requires OssResourceResolve).",
+        "Always submits asynchronously. Use --async to return the task ID immediately, --no-download to wait and return the URL, or wait and download the translated JPG. An existing --out file is not overwritten unless --force is passed. Query or re-download with `task get` / `task download --task-id`. Local files upload to temporary OSS (requires OssResourceResolve).",
       "zh-CN":
-        "始终异步提交。使用 --async 立即返回任务 ID，或等待完成后下载译后 JPG。可用 `video task get --task-id` 查询。本地文件会上传临时 OSS（需 OssResourceResolve）。",
+        "始终异步提交。使用 --async 立即返回任务 ID，使用 --no-download 等待并返回 URL，或等待完成后下载译后 JPG。已存在的 --out 文件除非加 --force 否则不会覆盖。可用 `task get` / `task download --task-id` 查询或补下载。本地文件会上传临时 OSS（需 OssResourceResolve）。",
     },
   ],
   validate: (flags) => {
@@ -243,7 +261,21 @@ export default defineCommand({
         "zh-CN": "--poll-interval 必须为正数。",
       };
     }
-    return undefined;
+    if (flags.async) {
+      if (flags.noDownload) {
+        return {
+          "en-US": "--no-download cannot be combined with --async.",
+          "zh-CN": "--no-download 不能与 --async 同时使用。",
+        };
+      }
+      return undefined;
+    }
+    return validateDeliveryFlags({
+      out: flags.out,
+      outDir: flags.outDir,
+      force: flags.force,
+      noDownload: flags.noDownload,
+    });
   },
   async run(ctx) {
     const { settings, flags } = ctx;
@@ -297,67 +329,146 @@ export default defineCommand({
       return;
     }
 
+    const force = flags.force === true;
+    const noDownload = flags.noDownload === true;
+    if (!flags.async && !noDownload) {
+      if (flags.out) {
+        preflightDestPaths([flags.out], { force, localize });
+      } else {
+        preflightDeliveryDirectory(settings, {
+          outDir: flags.outDir,
+          subDir: "images",
+          localize,
+        });
+      }
+    }
+
     const imageUrl = localInput ? await ctx.client.uploadFile(image, model) : image;
     const liveRequest: ImageTranslationRequest = {
       ...request,
       input: { ...request.input, image_url: imageUrl },
     };
 
-    const submitted = await ctx.client.requestJson<DashScopeAsyncResponse>({
-      path: endpointPath,
-      method: "POST",
-      body: liveRequest,
-      async: true,
-    });
+    const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
+    try {
+      const submitted = await ctx.client.requestJson<DashScopeAsyncResponse>({
+        path: endpointPath,
+        method: "POST",
+        body: liveRequest,
+        async: true,
+        signal: budget.signal,
+      });
 
-    const taskId = submitted.output.task_id;
-    if (flags.async) {
-      ctx.output.result({ task_id: taskId, request_id: submitted.request_id });
-      return;
-    }
+      const taskId = submitted.output.task_id;
+      if (flags.async) {
+        ctx.output.result({ task_id: taskId, request_id: submitted.request_id });
+        return;
+      }
 
-    const taskResponse = await pollDashScopeTask(ctx, taskId, {
-      pollInterval: flags.pollInterval ?? 5,
-    });
+      let taskResponse;
+      try {
+        taskResponse = await pollDashScopeTask(
+          { ...ctx, settings: { ...settings, timeout: budget.remainingSec() } },
+          taskId,
+          { pollInterval: flags.pollInterval ?? 5, signal: budget.signal },
+        );
+      } catch (error) {
+        await deliverArtifacts({
+          items: [
+            {
+              index: 0,
+              destPath: "",
+              task_id: taskId,
+              ...priorOutcomeFromError(error, "poll", budget.signal),
+            },
+          ],
+          output: ctx.output,
+          quiet: settings.quiet || settings.output === "json",
+          budget,
+        });
+        return;
+      }
 
-    const imageResultUrl = taskResponse.output.image_url;
-    if (!imageResultUrl) {
-      throw new BailianError(
-        localize({
-          "en-US": "Task succeeded but output.image_url is missing.",
-          "zh-CN": "任务成功但缺少 output.image_url。",
+      const imageResultUrl = taskResponse.output.image_url;
+      if (!imageResultUrl) {
+        const missing = {
+          index: 0,
+          destPath: "",
+          task_id: taskId,
+          priorFailure: {
+            stage: "poll" as const,
+            error: {
+              message: localize({
+                "en-US": "Task succeeded but output.image_url is missing.",
+                "zh-CN": "任务成功但缺少 output.image_url。",
+              }),
+              code: ExitCode.GENERAL,
+            },
+          },
+        };
+        if (noDownload) {
+          reportUrlOnlyResult({
+            items: [{ index: 0, task_id: taskId, priorFailure: missing.priorFailure }],
+            output: ctx.output,
+            budget,
+          });
+        } else {
+          await deliverArtifacts({
+            items: [missing],
+            output: ctx.output,
+            quiet: settings.quiet || settings.output === "json",
+            budget,
+          });
+        }
+        return;
+      }
+
+      if (noDownload) {
+        reportUrlOnlyResult({
+          items: [{ index: 0, url: imageResultUrl, format: "jpg", task_id: taskId }],
+          output: ctx.output,
+          budget,
+          legacy: () => ({
+            ...taskResponse,
+            task_id: taskId,
+            image_url: imageResultUrl,
+          }),
+        });
+        return;
+      }
+
+      const destPath =
+        flags.out ??
+        allocateDestPaths({
+          count: 1,
+          outDir: flags.outDir,
+          settings,
+          subDir: "images",
+          nameForIndex: () => `image-translate-${randomBytes(6).toString("hex")}.jpg`,
+        })[0]!;
+      await deliverArtifacts({
+        items: [
+          urlArtifactSpec({
+            index: 0,
+            destPath,
+            url: imageResultUrl,
+            force,
+            format: "jpg",
+            taskId,
+          }),
+        ],
+        output: ctx.output,
+        quiet: settings.quiet || settings.output === "json",
+        budget,
+        legacy: () => ({
+          ...taskResponse,
+          task_id: taskId,
+          image_url: imageResultUrl,
+          saved: destPath,
         }),
-        ExitCode.GENERAL,
-      );
+      });
+    } finally {
+      budget.release();
     }
-
-    const outDir = resolveOutputDir(settings, {
-      flagDir: flags.outDir,
-      subDir: flags.outDir ? undefined : "images",
-    });
-    const destPath = join(outDir, `image-translate-${randomBytes(6).toString("hex")}.jpg`);
-    await downloadDashScopeTaskResult(ctx, taskId, imageResultUrl, destPath);
-
-    const serverMessage = taskResponse.output.message;
-    const result = {
-      ...taskResponse,
-      task_id: taskId,
-      image_url: imageResultUrl,
-      saved: destPath,
-    };
-
-    let text: string | undefined;
-    if (settings.output === "text") {
-      text = [
-        `image_url: ${imageResultUrl}`,
-        `saved: ${destPath}`,
-        serverMessage ? `message: ${serverMessage}` : undefined,
-        taskResponse.request_id ? `request_id: ${taskResponse.request_id}` : undefined,
-      ]
-        .filter((line): line is string => line !== undefined)
-        .join("\n");
-    }
-
-    ctx.output.result(result, text !== undefined ? { text } : undefined);
   },
 });

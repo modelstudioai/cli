@@ -16,6 +16,7 @@ import {
   runConcurrent,
 } from "bailian-cli-runtime";
 import {
+  defaultRecovery,
   deliverySummaryError,
   saveArtifacts,
   type ArtifactRecord,
@@ -50,12 +51,25 @@ export const OUT_DIR_FLAG = {
   },
 } satisfies FlagsDef;
 
+/** `--no-download`: wait and return remote URLs without writing files. */
+export const NO_DOWNLOAD_FLAG = {
+  noDownload: {
+    type: "switch",
+    description: {
+      "en-US": "Wait for completion and return remote URLs without saving files",
+      "zh-CN": "等待完成并返回远端 URL，不保存文件",
+    },
+  },
+} satisfies FlagsDef;
+
 export interface DeliveryFlagInput {
   out?: string;
   outDir?: string;
   /** Legacy alias of `out` (video generate). */
   download?: string;
   async?: boolean;
+  force?: boolean;
+  noDownload?: boolean;
   /** Number of artifacts known before the request (e.g. --concurrent). */
   knownItemCount?: number;
 }
@@ -87,6 +101,26 @@ export function validateDeliveryFlags(input: DeliveryFlagInput): LocalizedText |
       "en-US": "--out saves a single file; use --out-dir when producing multiple outputs.",
       "zh-CN": "--out 只能保存单个文件；生成多个产物时请使用 --out-dir。",
     };
+  }
+  if (input.noDownload) {
+    if (input.async) {
+      return {
+        "en-US": "--no-download cannot be combined with --async.",
+        "zh-CN": "--no-download 不能与 --async 同时使用。",
+      };
+    }
+    if (explicitOut || input.outDir) {
+      return {
+        "en-US": "--no-download returns URLs and cannot be combined with --out/--out-dir.",
+        "zh-CN": "--no-download 只返回 URL，不能与 --out/--out-dir 同时使用。",
+      };
+    }
+    if (input.force) {
+      return {
+        "en-US": "--no-download does not write files, so --force is not applicable.",
+        "zh-CN": "--no-download 不写文件，不能与 --force 同时使用。",
+      };
+    }
   }
   return undefined;
 }
@@ -513,6 +547,68 @@ export function reportDeliveryResult(options: {
     : deliverySummaryError(result);
   if (summary) throw summary;
   return result;
+}
+
+export interface UrlOnlyItem {
+  index: number;
+  url?: string;
+  format?: string;
+  task_id?: string;
+  base_url?: string;
+  config?: string;
+  recovery?: ArtifactRecovery;
+  priorFailure?: ArtifactSpec["priorFailure"];
+  priorInterrupted?: boolean;
+}
+
+/** Report remote URLs without writing files (`--no-download`). */
+export function reportUrlOnlyResult(options: {
+  items: UrlOnlyItem[];
+  output: Pick<CommandOutput, "result">;
+  budget: DeliveryBudget;
+  legacy?: (artifacts: ArtifactRecord[]) => Record<string, unknown>;
+}): SaveArtifactsResult {
+  const artifacts: ArtifactRecord[] = options.items.map((item) => {
+    if (item.priorFailure) {
+      return {
+        index: item.index,
+        status: "failed",
+        stage: item.priorFailure.stage,
+        error: item.priorFailure.error,
+        ...(item.url ? { url: item.url } : {}),
+        ...(item.format ? { format: item.format } : {}),
+        ...(item.task_id ? { task_id: item.task_id } : {}),
+        ...(item.base_url ? { base_url: item.base_url } : {}),
+        ...(item.config ? { config: item.config } : {}),
+        recovery: item.priorFailure.recovery ?? defaultRecovery(item),
+      };
+    }
+    if (item.priorInterrupted) {
+      return {
+        index: item.index,
+        status: "interrupted",
+        ...(item.url ? { url: item.url } : {}),
+        ...(item.task_id ? { task_id: item.task_id } : {}),
+        recovery: defaultRecovery(item),
+      };
+    }
+    return {
+      index: item.index,
+      status: "saved",
+      ...(item.url ? { url: item.url } : {}),
+      ...(item.format ? { format: item.format } : {}),
+      ...(item.task_id ? { task_id: item.task_id } : {}),
+      ...(item.base_url ? { base_url: item.base_url } : {}),
+      ...(item.config ? { config: item.config } : {}),
+      recovery: defaultRecovery(item),
+    };
+  });
+  return reportDeliveryResult({
+    artifacts,
+    output: options.output,
+    budget: options.budget,
+    legacy: options.legacy,
+  });
 }
 
 /** Save artifacts, emit one result with legacy fields + artifacts[], then throw the summary (O1/O2). */

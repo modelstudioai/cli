@@ -23,7 +23,7 @@ import generate from "../../src/commands/video/generate.ts";
 import reference from "../../src/commands/video/ref.ts";
 import edit from "../../src/commands/video/edit.ts";
 import download from "../../src/commands/video/download.ts";
-import taskGet from "../../src/commands/video/task-get.ts";
+import taskGet from "../../src/commands/task/get.ts";
 
 let directory: string;
 beforeEach(() => {
@@ -320,6 +320,7 @@ for (const entry of cases) {
             task_id: "task-1",
             task_status: "SUCCEEDED",
             video_url: "https://video.invalid/task-1.mp4",
+            artifacts: [{ url: "https://video.invalid/task-1.mp4", format: "mp4" }],
             request_id: "request-test",
           });
         }
@@ -485,7 +486,7 @@ test("download reports a non-SUCCEEDED task as a failed poll artifact (C1b)", as
           message: "Task is not complete (status: FAILED): Original service failure",
           code: 1,
         },
-        recovery: expect.objectContaining({ kind: "task_get" }),
+        recovery: { kind: "none" },
       },
     ],
   });

@@ -40,6 +40,7 @@ Index: [index.md](index.md)
 | `--watermark <bool>`        | boolean | no       | Enable watermark (true/false). Omit flag to use the Profile setting or CLI default (true).        |
 | `--out-dir <dir>`           | string  | no       | Download images to directory                                                                      |
 | `--force`                   | switch  | no       | Replace an existing output file (default: refuse to overwrite)                                    |
+| `--no-download`             | switch  | no       | Wait for completion and return remote URLs without saving files                                   |
 | `--out-prefix <prefix>`     | string  | no       | Filename prefix (default: edited)                                                                 |
 | `--async`                   | switch  | no       | Return async task id without waiting                                                              |
 | `--concurrent <n>`          | number  | no       | Run N parallel requests (default: 1)                                                              |
@@ -111,6 +112,7 @@ bl image edit --image ./photo.png --prompt "Replace the background with a beach"
 | `--concurrent <n>`          | number  | no       | Run N parallel requests (default: 1)                                                                                     |
 | `--out-dir <dir>`           | string  | no       | Download images to directory                                                                                             |
 | `--force`                   | switch  | no       | Replace an existing output file (default: refuse to overwrite)                                                           |
+| `--no-download`             | switch  | no       | Wait for completion and return remote URLs without saving files                                                          |
 | `--out-prefix <prefix>`     | string  | no       | Filename prefix (default: image)                                                                                         |
 | `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 3)                                                                               |
 | `--api-key <key>`           | string  | no       | API key                                                                                                                  |
@@ -178,24 +180,27 @@ bl image generate --prompt "Product shots" --n 2 --concurrent 3  # 6 images in p
 
 #### Flags
 
-| Flag                        | Type    | Required | Description                                                        |
-| --------------------------- | ------- | -------- | ------------------------------------------------------------------ |
-| `--image <url-or-path>`     | string  | yes      | Image URL or local file                                            |
-| `--source-lang <lang>`      | string  | no       | Source language name or code (default: auto)                       |
-| `--target-lang <lang>`      | string  | yes      | Target language name or code                                       |
-| `--model <model>`           | string  | no       | Model ID (default: qwen-mt-image; optional: qwen-mt-image-2.0)     |
-| `--domain-hint <text>`      | string  | no       | English domain hint (maps to ext.domainHint)                       |
-| `--term <source=target>`    | array   | no       | Terminology pair source=target (repeatable; maps to terminologies) |
-| `--image-segment <bool>`    | boolean | no       | Skip translating text on image subjects (ext.config.imageSegment)  |
-| `--out-dir <path>`          | string  | no       | Download directory                                                 |
-| `--async`                   | switch  | no       | Return async task id without waiting                               |
-| `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 5)                         |
-| `--api-key <key>`           | string  | no       | API key                                                            |
-| `--base-url <url>`          | string  | no       | API base URL                                                       |
+| Flag                        | Type    | Required | Description                                                               |
+| --------------------------- | ------- | -------- | ------------------------------------------------------------------------- |
+| `--image <url-or-path>`     | string  | yes      | Image URL or local file                                                   |
+| `--source-lang <lang>`      | string  | no       | Source language name or code (default: auto)                              |
+| `--target-lang <lang>`      | string  | yes      | Target language name or code                                              |
+| `--model <model>`           | string  | no       | Model ID (default: qwen-mt-image; optional: qwen-mt-image-2.0)            |
+| `--domain-hint <text>`      | string  | no       | English domain hint (maps to ext.domainHint)                              |
+| `--term <source=target>`    | array   | no       | Terminology pair source=target (repeatable; maps to terminologies)        |
+| `--image-segment <bool>`    | boolean | no       | Skip translating text on image subjects (ext.config.imageSegment)         |
+| `--out <path>`              | string  | no       | Save the translated image to this file (single output only)               |
+| `--out-dir <dir>`           | string  | no       | Save auto-named outputs to this directory (mutually exclusive with --out) |
+| `--force`                   | switch  | no       | Replace an existing output file (default: refuse to overwrite)            |
+| `--no-download`             | switch  | no       | Wait for completion and return remote URLs without saving files           |
+| `--async`                   | switch  | no       | Return async task id without waiting                                      |
+| `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 5)                                |
+| `--api-key <key>`           | string  | no       | API key                                                                   |
+| `--base-url <url>`          | string  | no       | API base URL                                                              |
 
 #### Notes
 
-- Always submits asynchronously. Use --async to return the task ID immediately, or wait and download the translated JPG. Query with `video task get --task-id`. Local files upload to temporary OSS (requires OssResourceResolve).
+- Always submits asynchronously. Use --async to return the task ID immediately, --no-download to wait and return the URL, or wait and download the translated JPG. An existing --out file is not overwritten unless --force is passed. Query or re-download with `task get` / `task download --task-id`. Local files upload to temporary OSS (requires OssResourceResolve).
 
 #### Examples
 

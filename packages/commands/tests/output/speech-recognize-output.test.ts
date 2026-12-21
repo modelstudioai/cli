@@ -530,7 +530,7 @@ test("qwen3 sync keeps request and choices text extraction", async () => {
   });
 });
 
-test.each(["submit", "download", "task", "file"] as const)(
+test.each(["submit", "download", "task"] as const)(
   "failure %s emits one JSON error and no final stdout",
   async (mode) => {
     if (mode === "submit" || mode === "download") failure = mode;
@@ -544,7 +544,6 @@ test.each(["submit", "download", "task", "file"] as const)(
       {
         ...flags,
         pollInterval: 0,
-        ...(mode === "file" ? { out: join(directory, "missing", "result.json") } : {}),
       },
       { format: "json", quiet: true, verbose: true },
     );
@@ -566,14 +565,30 @@ test.each(["submit", "download", "task", "file"] as const)(
   },
 );
 
-test("sync failed file write emits no result", async () => {
+test("existing --out without --force fails before the request", async () => {
+  const existingOut = join(directory, "result.json");
+  writeFileSync(existingOut, "{}\n");
   const result = await invoke(
-    { ...flags, model: "fun-asr-flash", out: join(directory, "missing", "result.json") },
+    { ...flags, pollInterval: 0, out: existingOut },
     { format: "json", quiet: true },
   );
-  expect(result.exitCode).toBe(1);
+  expect(result.exitCode).toBe(2);
   expect(result.stdout).toBe("");
   expect(JSON.parse(result.stderr).error).toBeDefined();
+  expect(requests).toEqual([]);
+});
+
+test("sync existing --out without --force emits no result", async () => {
+  const existingOut = join(directory, "sync.json");
+  writeFileSync(existingOut, "{}\n");
+  const result = await invoke(
+    { ...flags, model: "fun-asr-flash", out: existingOut },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(2);
+  expect(result.stdout).toBe("");
+  expect(JSON.parse(result.stderr).error).toBeDefined();
+  expect(requests).toEqual([]);
 });
 
 test.each([
@@ -620,7 +635,11 @@ test.each(["sync", "async", "batch", "submit", "file-error", "usage"])(
     if (mode === "sync") args.splice(args.length - 2, 2);
     if (mode === "batch") args.push("--url", "https://example.com/two.wav");
     if (mode === "submit") args.push("--async");
-    if (mode === "file-error") args.push("--out", join(directory, "missing", "result.json"));
+    if (mode === "file-error") {
+      const existingOut = join(directory, "result.json");
+      writeFileSync(existingOut, "{}\n");
+      args.push("--out", existingOut);
+    }
     if (mode === "usage") args.push("--speaker-count", "2");
     const child = spawn(
       process.execPath,
@@ -677,7 +696,7 @@ test.each(["sync", "async", "batch", "submit", "file-error", "usage"])(
           .map((line) => JSON.parse(line))
       : [];
     if (mode === "file-error" || mode === "usage") {
-      expect(exitCode, stderr).toBe(mode === "usage" ? 2 : 1);
+      expect(exitCode, stderr).toBe(2);
       expect(stdout).toBe("");
       expect(records.filter((record) => record.error)).toHaveLength(1);
     } else {

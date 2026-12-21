@@ -45,6 +45,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-g
 | Image edit / multi-image merge              | `bl image edit` (repeat `--image`)                     | `qwen-image-3.0`                                                                                                                                                                                     |
 | Image text translation (layout-preserving)  | `bl image translate`                                   | Default `qwen-mt-image` (async); optional `qwen-mt-image-2.0`. Not image edit.                                                                                                                       |
 | File multimodal translation                 | `bl omni translate`                                    | `qwen-mt-uni` (async file→file). Keep `bl omni --message` for multimodal chat.                                                                                                                       |
+| Query or re-download async artifacts        | `bl task get` / `bl task download`                     | Generic recovery for video, image, and translation tasks. `bl video task get` / `bl video download` remain for video-only follow-up.                                                                 |
 | Text-to-video / image-to-video              | `bl video generate`                                    | `happywan`                                                                                                                                                                                           |
 | Video edit                                  | `bl video edit`                                        | `happyhorse-1.0-video-edit` (also `wan2.7-videoedit`); preset comic/ink restyle → `bl video style`                                                                                                   |
 | Talking-head / lip sync                     | `bl video retalk`                                      | Fixed `videoretalk` (no `--model`; Beijing only)                                                                                                                                                     |
@@ -68,7 +69,7 @@ HappyWan endpoint by channel:
   - **Endpoint only**: Token Plan base URL with those video defaults unset falls back to `wan3.0-video`.
   - **Legacy-only flags** (`--seed`, `--file`, `--negative-prompt`, `--prompt-extend`) without an explicit `--model`: fall back to `wan3.0-video` when the Profile default is unset, HappyWan, or `auto`; other configured Profile models keep priority. Explicit `--model happyhorse-1.1-*` remains available.
   - Do **not** switch Token Plan users onto a workspace `--base-url` just to call standard HappyWan. HappyWan Prime still needs a workspace endpoint.
-- **Async follow-up**: for HappyWan or Prime `--async`, pass returned `base_url` / `config` as `--base-url` / `--config` to `bl video task get` or `bl video download`, with the same API key overrides as submission.
+- **Async follow-up**: for HappyWan or Prime `--async`, pass returned `base_url` / `config` as `--base-url` / `--config` to `bl task get` / `bl task download` (or the video-only `bl video task get` / `bl video download`), with the same API key overrides as submission. Use `--no-download` when the user only needs the remote URL.
 
 See the [HappyWan video API reference](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference) for regional endpoints.
 
@@ -199,5 +200,5 @@ Prefer (ids): `video-generate` → `image-edit` → `speech-synthesize` → `bat
 
 - [bailian-protocol](../bailian-protocol/SKILL.md) — shared protocol (install via `bl skill init`)
 - [Command index and global flags](references/commands/index.md)
-- Generation and editing — [image](references/commands/image.md), [video](references/commands/video.md) and [speech](references/commands/speech.md)
+- Generation and editing — [image](references/commands/image.md), [video](references/commands/video.md), [speech](references/commands/speech.md) and [task](references/commands/task.md)
 - Multimodal input and output — [vision](references/commands/vision.md) and [omni](references/commands/omni.md)

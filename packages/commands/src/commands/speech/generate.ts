@@ -23,11 +23,14 @@ import {
 import {
   allocateDestPaths,
   FORCE_FLAG,
+  NO_DOWNLOAD_FLAG,
   preflightDeliveryDirectory,
   preflightDestPaths,
   reportDeliveryResult,
+  reportUrlOnlyResult,
   safeOutPrefix,
   urlArtifactSpec,
+  validateDeliveryFlags,
   withDeliveryBudget,
 } from "../shared/delivery.ts";
 import { saveArtifacts } from "../shared/save-artifacts.ts";
@@ -196,6 +199,7 @@ const GENERATE_FLAGS = {
     },
   },
   ...FORCE_FLAG,
+  ...NO_DOWNLOAD_FLAG,
 } satisfies FlagsDef;
 type GenerateFlags = ParsedFlags<typeof GENERATE_FLAGS>;
 
@@ -464,7 +468,11 @@ export default defineCommand({
     if (flags.quality !== undefined && (format !== "mp3" || flags.enableCbr === true)) {
       return "--quality requires --format mp3 without CBR (--enable-cbr false or omitted).";
     }
-    return undefined;
+    return validateDeliveryFlags({
+      outDir: flags.outDir,
+      force: flags.force,
+      noDownload: flags.noDownload,
+    });
   },
   async run(ctx) {
     const { settings, flags } = ctx;
@@ -520,34 +528,38 @@ export default defineCommand({
       return;
     }
 
-    // Fail on an unwritable output directory before the billed POST.
-    preflightDeliveryDirectory(settings, {
-      outDir: flags.outDir,
-      subDir: SPEECH_SUB_DIR,
-      localize: ctx.localize,
-    });
+    const noDownload = flags.noDownload === true;
     const explicitPrefix = (flags.outPrefix?.trim().length ?? 0) > 0;
     const force = flags.force === true;
     const fileName = `${prefix}.${format}`;
-    // --force with an explicit --out-prefix keeps a deterministic name; otherwise never overwrite.
-    const destPath =
-      force && explicitPrefix
-        ? join(
-            resolveOutputDir(
+    let destPath = "";
+    if (!noDownload) {
+      // Fail on an unwritable output directory before the billed POST.
+      preflightDeliveryDirectory(settings, {
+        outDir: flags.outDir,
+        subDir: SPEECH_SUB_DIR,
+        localize: ctx.localize,
+      });
+      // --force with an explicit --out-prefix keeps a deterministic name; otherwise never overwrite.
+      destPath =
+        force && explicitPrefix
+          ? join(
+              resolveOutputDir(
+                settings,
+                flags.outDir ? { flagDir: flags.outDir } : { subDir: SPEECH_SUB_DIR },
+              ),
+              fileName,
+            )
+          : allocateDestPaths({
+              count: 1,
+              outDir: flags.outDir,
               settings,
-              flags.outDir ? { flagDir: flags.outDir } : { subDir: SPEECH_SUB_DIR },
-            ),
-            fileName,
-          )
-        : allocateDestPaths({
-            count: 1,
-            outDir: flags.outDir,
-            settings,
-            subDir: SPEECH_SUB_DIR,
-            nameForIndex: () => fileName,
-          })[0]!;
-    if (force && explicitPrefix) {
-      preflightDestPaths([destPath], { force: true, localize: ctx.localize });
+              subDir: SPEECH_SUB_DIR,
+              nameForIndex: () => fileName,
+            })[0]!;
+      if (force && explicitPrefix) {
+        preflightDestPaths([destPath], { force: true, localize: ctx.localize });
+      }
     }
 
     const budget = withDeliveryBudget({
@@ -611,6 +623,29 @@ export default defineCommand({
             },
           );
         }
+        return;
+      }
+      if (noDownload) {
+        reportUrlOnlyResult({
+          items: [
+            {
+              index: 0,
+              url: audioUrl,
+              format,
+              recovery: {
+                kind: "url",
+                hint: ctx.localize({
+                  "en-US":
+                    "Audio was generated successfully; re-download from url. Do not regenerate.",
+                  "zh-CN": "音频已生成成功；请从 url 重新下载，勿重新生成。",
+                }),
+              },
+            },
+          ],
+          output: ctx.output,
+          budget,
+          legacy: () => ({ ...response, model, url: audioUrl }),
+        });
         return;
       }
       const saved = await saveArtifacts({

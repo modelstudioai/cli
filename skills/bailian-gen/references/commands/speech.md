@@ -57,6 +57,7 @@ Index: [index.md](index.md)
 | `--out-dir <path>`      | string  | no       | Output directory for the generated audio                                                                                                  |
 | `--out-prefix <text>`   | string  | no       | Filename prefix (basename only; cannot escape the output directory)                                                                       |
 | `--force`               | switch  | no       | Replace an existing output file (default: refuse to overwrite)                                                                            |
+| `--no-download`         | switch  | no       | Wait for completion and return remote URLs without saving files                                                                           |
 | `--api-key <key>`       | string  | no       | API key                                                                                                                                   |
 | `--base-url <url>`      | string  | no       | API base URL                                                                                                                              |
 
@@ -99,6 +100,7 @@ bl speech generate --workspace-id <id> --text-prompt "Introduce today's weather 
 | `--context <text>`          | string | no       | Context enhancement word list to improve accuracy on proper nouns; must contain the target words themselves (a topic description alone has little effect); max 400 chars. Takes effect only on Qwen-Audio-3.0-ASR-Flash and Fun-ASR-Flash models     |
 | `--channel-id <n>`          | number | no       | Audio channel ID (default: 0)                                                                                                                                                                                                                        |
 | `--out <path>`              | string | no       | Save full transcription result to JSON file                                                                                                                                                                                                          |
+| `--force`                   | switch | no       | Replace an existing output file (default: refuse to overwrite)                                                                                                                                                                                       |
 | `--async`                   | switch | no       | Return async task id without waiting                                                                                                                                                                                                                 |
 | `--poll-interval <seconds>` | number | no       | Polling interval in seconds (default: 2)                                                                                                                                                                                                             |
 | `--api-key <key>`           | string | no       | API key                                                                                                                                                                                                                                              |
@@ -107,6 +109,7 @@ bl speech generate --workspace-id <id> --text-prompt "Introduce today's weather 
 #### Notes
 
 - Model "auto" (via --model auto or a config default model of "auto") routes to the official Bailian MCP with a reduced parameter set and simplified text output; MCP-incompatible flags fail fast with a usage error instead of falling back to REST.
+- An existing --out file is not overwritten unless --force is passed. Transcription text is still printed to stdout; --out only saves the JSON payload.
 
 #### Examples
 
@@ -180,6 +183,7 @@ bl speech recognize --url https://example.com/audio.mp3 --model qwen-audio-3.0-a
 | `--out <path>`                   | string | no       | Save audio to this file (single output only; default: auto-named under the output directory)                                                                                               |
 | `--out-dir <dir>`                | string | no       | Save auto-named outputs to this directory (mutually exclusive with --out)                                                                                                                  |
 | `--force`                        | switch | no       | Replace an existing output file (default: refuse to overwrite)                                                                                                                             |
+| `--no-download`                  | switch | no       | Wait for completion and return remote URLs without saving files                                                                                                                            |
 | `--stream`                       | switch | no       | Stream raw PCM audio to stdout (pipe to player); JSON output requires --out                                                                                                                |
 | `--concurrent <n>`               | number | no       | Run N parallel requests (default: 1)                                                                                                                                                       |
 | `--api-key <key>`                | string | no       | API key                                                                                                                                                                                    |

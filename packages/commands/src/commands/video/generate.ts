@@ -29,6 +29,7 @@ import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailia
 import { PRIME_FLAGS, resolvePrimeEndpoint, validatePrimeFlags } from "../shared/prime.ts";
 import {
   FORCE_FLAG,
+  NO_DOWNLOAD_FLAG,
   OUT_DIR_FLAG,
   assertDeliveryFlags,
   preflightDeliveryDirectory,
@@ -176,6 +177,7 @@ export default defineCommand({
     },
     ...OUT_DIR_FLAG,
     ...FORCE_FLAG,
+    ...NO_DOWNLOAD_FLAG,
     file: {
       type: "string",
       valueHint: "<url-or-path>",
@@ -238,6 +240,12 @@ export default defineCommand({
     },
     {
       "en-US":
+        "MCP auto-mode task IDs cannot be queried with task get or video download. Re-download from the returned artifact URL while the link is still valid, for example with task download --url.",
+      "zh-CN":
+        "MCP auto 模式的任务 ID 不能用 task get 或 video download 查询。请在链接仍有效时从返回的产物 URL 重新下载，例如使用 task download --url。",
+    },
+    {
+      "en-US":
         "Without an explicit --model, --file, --negative-prompt, --prompt-extend and --seed select wan3.0-video when the Profile default is unset, HappyWan, or auto; other Profile defaults keep their configured model. A Profile default of auto therefore falls back to wan3.0-video for those legacy flags instead of entering MCP.",
       "zh-CN":
         "未显式指定 --model 时，若 Profile 未配置、为 HappyWan 或 auto，则 --file、--negative-prompt、--prompt-extend 和 --seed 选用 wan3.0-video；其他已配置的 Profile 默认模型保持不变。因此 Profile 默认为 auto 时，这些旧参会回退到 wan3.0-video，而不会进入 MCP。",
@@ -262,9 +270,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "--timeout is the total budget for submit, polling and download (default 300s); long videos may need a larger --timeout. On timeout the remote task may still finish and be billed; the report keeps task_id so the video can be fetched later with video download.",
+        "--timeout is the total budget for submit, polling and download (default 300s); long videos may need a larger --timeout. On timeout the remote task may still finish and be billed. REST tasks keep task_id for later task download or video download; MCP auto mode keeps the artifact URL for later task download --url.",
       "zh-CN":
-        "--timeout 是提交、轮询与下载的总预算（默认 300 秒），长视频可能需要加大 --timeout。超时后远端任务仍可能完成并计费；报告保留 task_id，可稍后用 video download 补取。",
+        "--timeout 是提交、轮询与下载的总预算（默认 300 秒），长视频可能需要加大 --timeout。超时后远端任务仍可能完成并计费。REST 任务保留 task_id，可稍后用 task download 或 video download 补取；MCP auto 模式保留产物 URL，可稍后用 task download --url 补取。",
     },
     {
       "en-US":
@@ -336,14 +344,16 @@ export default defineCommand({
       }
 
       assertDeliveryFlags(videoDeliveryInput(flags), ctx.localize);
-      if (explicitOut) {
-        preflightDestPaths([explicitOut], { force, localize: ctx.localize });
-      } else {
-        preflightDeliveryDirectory(settings, {
-          outDir: flags.outDir,
-          subDir: "videos",
-          localize: ctx.localize,
-        });
+      if (!flags.noDownload) {
+        if (explicitOut) {
+          preflightDestPaths([explicitOut], { force, localize: ctx.localize });
+        } else {
+          preflightDeliveryDirectory(settings, {
+            outDir: flags.outDir,
+            subDir: "videos",
+            localize: ctx.localize,
+          });
+        }
       }
 
       ctx.output.info({
@@ -397,6 +407,7 @@ export default defineCommand({
                 budget,
                 localize: ctx.localize,
                 recoveryFor: (url) => (url ? { kind: "url" } : { kind: "none" }),
+                noDownload: flags.noDownload === true,
               },
             );
           },
@@ -553,7 +564,7 @@ export default defineCommand({
     }
 
     assertDeliveryFlags(videoDeliveryInput(flags), ctx.localize);
-    if (!flags.async) {
+    if (!flags.async && !flags.noDownload) {
       if (explicitOut) {
         preflightDestPaths([explicitOut], { force, localize: ctx.localize });
       } else {
@@ -674,6 +685,7 @@ export default defineCommand({
           budget,
           localize: ctx.localize,
           ...(includesEndpoint ? { baseUrl: client.baseUrl, config: client.modelConfigName } : {}),
+          noDownload: flags.noDownload === true,
         },
       );
     } finally {
@@ -687,6 +699,8 @@ function videoDeliveryInput(flags: {
   outDir?: string;
   download?: string;
   async?: boolean;
+  force?: boolean;
+  noDownload?: boolean;
   concurrent?: number;
 }): DeliveryFlagInput {
   return {
@@ -694,6 +708,8 @@ function videoDeliveryInput(flags: {
     outDir: flags.outDir,
     download: flags.download,
     async: flags.async,
+    force: flags.force,
+    noDownload: flags.noDownload,
     knownItemCount: getConcurrency(flags),
   };
 }

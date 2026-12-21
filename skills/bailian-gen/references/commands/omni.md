@@ -113,7 +113,10 @@ bl omni --message "Read this passage aloud" --audio-out greeting.wav
 | `--term <source=target>`    | array   | no       | Glossary pair source=target (repeatable; maps to ext.glossary, max 100; empty target keeps source) |
 | `--sensitive <text>`        | array   | no       | Sensitive phrase kept untranslated on exact match (repeatable; maps to ext.sensitives, max 50)     |
 | `--image-segment <bool>`    | boolean | no       | Skip translating text on image subjects (ext.config.imageSegment; images only)                     |
-| `--out-dir <path>`          | string  | no       | Download directory                                                                                 |
+| `--out <path>`              | string  | no       | Save the translated file to this path (single output only)                                         |
+| `--out-dir <dir>`           | string  | no       | Save auto-named outputs to this directory (mutually exclusive with --out)                          |
+| `--force`                   | switch  | no       | Replace an existing output file (default: refuse to overwrite)                                     |
+| `--no-download`             | switch  | no       | Wait for completion and return remote URLs without saving files                                    |
 | `--async`                   | switch  | no       | Return async task id without waiting                                                               |
 | `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 5)                                                         |
 | `--api-key <key>`           | string  | no       | API key                                                                                            |
@@ -121,7 +124,7 @@ bl omni --message "Read this passage aloud" --audio-out greeting.wav
 
 #### Notes
 
-- Always submits asynchronously. Use --async to return the task ID immediately. Task SUCCEEDED still requires output.Success=true before download. Query with `video task get --task-id`. Supported: pdf/docx/pptx/xlsx/txt/html/md/png/jpg/mp3/wav. Video and legacy doc/ppt are rejected. --image-segment only affects image inputs.
+- Always submits asynchronously. Use --async to return the task ID immediately, or --no-download to wait and return the URL. Task SUCCEEDED still requires output.Success=true before download. An existing --out file is not overwritten unless --force is passed. Query or re-download with `task get` / `task download --task-id`. Supported: pdf/docx/pptx/xlsx/txt/html/md/png/jpg/mp3/wav. Video and legacy doc/ppt are rejected. --image-segment only affects image inputs.
 
 #### Examples
 

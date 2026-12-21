@@ -192,7 +192,7 @@ command again to persist a newer preset:
 - Reference-to-video model (`default_reference_to_video_model`): `happywan`
 - Speech synthesis model (`default_speech_model`): `qwen-audio-3.0-tts-plus` (Token Plan does not support `qwen-audio-3.1-tts-flash` / `qwen-audio-3.1-tts-plus`)
 - Speech recognition model (`default_speech_recognition_model`): `qwen-audio-3.0-asr-flash`
-- API Key capabilities: `text.chat`, `vision.describe`, `image.generate`, `image.edit`, `speech.recognize`, `speech.synthesize`, `video.generate`, `video.ref`, `video.task.get`, `video.download`
+- API Key capabilities: `text.chat`, `vision.describe`, `image.generate`, `image.edit`, `speech.recognize`, `speech.synthesize`, `video.generate`, `video.ref`, `video.task.get`, `video.download`, `task.get`, `task.download`
 
 The usual priority applies to this profile too: per-command `--api-key` / `--base-url`, then `DASHSCOPE_API_KEY` / `DASHSCOPE_BASE_URL`, then the selected profile. Unset environment overrides when you want to use the credentials saved in `token-plan`.
 

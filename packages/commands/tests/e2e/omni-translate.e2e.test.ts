@@ -340,7 +340,7 @@ describe("e2e: omni translate loopback", () => {
       response.end();
     });
 
-    const { stderr, exitCode } = await runCommandInProcess(OMNI_TRANSLATE_ROUTES, [
+    const { stdout, exitCode } = await runCommandInProcess(OMNI_TRANSLATE_ROUTES, [
       "omni",
       "translate",
       "--base-url",
@@ -359,7 +359,8 @@ describe("e2e: omni translate loopback", () => {
       "json",
     ]);
     expect(exitCode).toBe(1);
-    expect(stderr).toMatch(/biz translation failed/);
+    const body = parseStdoutJson<{ artifacts?: Array<{ error?: { message?: string } }> }>(stdout);
+    expect(body.artifacts?.[0]?.error?.message).toMatch(/biz translation failed/);
   });
 
   test("SUCCEEDED without Success fails without waiting for timeout", async () => {
@@ -396,7 +397,7 @@ describe("e2e: omni translate loopback", () => {
       response.end();
     });
 
-    const { stderr, exitCode } = await runCommandInProcess(OMNI_TRANSLATE_ROUTES, [
+    const { stdout, exitCode } = await runCommandInProcess(OMNI_TRANSLATE_ROUTES, [
       "omni",
       "translate",
       "--base-url",
@@ -415,7 +416,10 @@ describe("e2e: omni translate loopback", () => {
       "json",
     ]);
     expect(exitCode).toBe(1);
-    expect(stderr).toMatch(/missing Success field|Translation business call failed/i);
+    const body = parseStdoutJson<{ artifacts?: Array<{ error?: { message?: string } }> }>(stdout);
+    expect(body.artifacts?.[0]?.error?.message).toMatch(
+      /missing Success field|Translation business call failed/i,
+    );
     expect(getCount).toBe(1);
   });
 
@@ -451,7 +455,7 @@ describe("e2e: omni translate loopback", () => {
       response.end();
     });
 
-    const { stderr, exitCode } = await runCommandInProcess(OMNI_TRANSLATE_ROUTES, [
+    const { stdout, exitCode } = await runCommandInProcess(OMNI_TRANSLATE_ROUTES, [
       "omni",
       "translate",
       "--base-url",
@@ -470,7 +474,8 @@ describe("e2e: omni translate loopback", () => {
       "json",
     ]);
     expect(exitCode).toBe(1);
-    expect(stderr).toMatch(/CANCELED/);
+    const body = parseStdoutJson<{ artifacts?: Array<{ error?: { message?: string } }> }>(stdout);
+    expect(body.artifacts?.[0]?.error?.message).toMatch(/CANCELED/);
     expect(getCount).toBe(1);
   });
 
@@ -520,7 +525,7 @@ describe("e2e: omni translate loopback", () => {
     const outDir = makeE2eOutputDir("omni-translate-dl-fail");
     tempDirs.push(outDir);
 
-    const { stderr, exitCode } = await runCommandInProcess(OMNI_TRANSLATE_ROUTES, [
+    const { stdout, stderr, exitCode } = await runCommandInProcess(OMNI_TRANSLATE_ROUTES, [
       "omni",
       "translate",
       "--base-url",
@@ -541,9 +546,13 @@ describe("e2e: omni translate loopback", () => {
       "json",
     ]);
     expect(exitCode).toBe(1);
-    expect(stderr).toMatch(/Download failed: HTTP 503/);
-    expect(stderr).toMatch(/task-dl-fail-omni/);
-    expect(stderr).toMatch(/already succeeded|已成功/);
+    const body = parseStdoutJson<{
+      artifacts?: Array<{ task_id?: string; status?: string; error?: { message?: string } }>;
+    }>(stdout);
+    expect(body.artifacts?.[0]?.task_id).toBe("task-dl-fail-omni");
+    expect(body.artifacts?.[0]?.status).toBe("failed");
+    expect(body.artifacts?.[0]?.error?.message).toMatch(/Download failed: HTTP 503/);
+    expect(stderr).toMatch(/failed to save|保存失败/);
   });
 
   test("timeout includes submitted task_id", async () => {
@@ -573,7 +582,7 @@ describe("e2e: omni translate loopback", () => {
       response.end();
     });
 
-    const { stderr, exitCode } = await runCommandInProcess(OMNI_TRANSLATE_ROUTES, [
+    const { stdout, stderr, exitCode } = await runCommandInProcess(OMNI_TRANSLATE_ROUTES, [
       "omni",
       "translate",
       "--base-url",
@@ -592,7 +601,8 @@ describe("e2e: omni translate loopback", () => {
       "json",
     ]);
     expect(exitCode).toBe(5);
-    expect(stderr).toMatch(/task-timeout-1/);
+    const body = parseStdoutJson<{ artifacts?: Array<{ task_id?: string }> }>(stdout);
+    expect(body.artifacts?.[0]?.task_id).toBe("task-timeout-1");
     expect(stderr).toMatch(/timed out|超时/i);
   });
 
@@ -617,7 +627,7 @@ describe("e2e: omni translate loopback", () => {
       response.end();
     });
 
-    const { stderr, exitCode } = await runCommandInProcess(OMNI_TRANSLATE_ROUTES, [
+    const { stdout, stderr, exitCode } = await runCommandInProcess(OMNI_TRANSLATE_ROUTES, [
       "omni",
       "translate",
       "--base-url",
@@ -636,7 +646,8 @@ describe("e2e: omni translate loopback", () => {
       "json",
     ]);
     expect(exitCode).toBe(5);
-    expect(stderr).toMatch(/task-hang-1/);
+    const body = parseStdoutJson<{ artifacts?: Array<{ task_id?: string }> }>(stdout);
+    expect(body.artifacts?.[0]?.task_id).toBe("task-hang-1");
     expect(stderr).toMatch(/timed out|超时/i);
   });
 

@@ -62,17 +62,23 @@ stdout 与 stderr 分别解析：stdout 是一个 JSON 文档；stderr 的每个
 
 **P0 / P1 已迁移命令（走 `withDeliveryBudget` + `saveArtifacts`）：**
 
-| 命令                                                        | 说明                                                                                                                                                                               |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `video generate` / `video download` / `speech synthesize`   | P0                                                                                                                                                                                 |
-| `image generate` / `image edit`                             | P1；`--out-dir` / `--out-prefix` / `--force`；`--async` 只返回 task ID，**忽略**交付 flag（不报 USAGE）；请求成功但未返回图片 URL 时仍报告 `artifacts[]`，异步保留 `task_id`       |
-| `video edit` / `video ref` / `video retalk` / `video style` | P1；`--out` / `--download` / `--out-dir` / `--force`；`--async` 与 `--out` / `--download` / `--out-dir` 同用报 USAGE；等待模式总预算保留 600s 下限                                 |
-| `speech generate`                                           | P1；`--out-dir` / `--out-prefix` / `--force`；保存失败保留签名 URL 与 request_id；响应缺 URL 时仍报告 `artifacts[]` 与 request_id                                                  |
-| `speech voice preview`                                      | P1；仅带 `--out` 时落盘并返回 `artifacts[]`，查询与下载共用总预算；查询成功但缺 `resource_link` 时直接抛错、不出 `artifacts[]`；不带 `--out` 是纯 URL 查询，无预算无 `artifacts[]` |
-| `omni chat --audio-out`                                     | P1；**不返回 `artifacts[]`**：文本 `content` 始终返回，音频默认不覆盖（`--force` 才替换），保存失败不吞文本                                                                        |
-| `speech voice design --out`                                 | P1；预览路径在创建音色前预检，已存在需 `--force`；用 `publishFile` 写盘，**不返回 `artifacts[]`**，保存失败时报告 `voice_id`                                                       |
+| 命令                                                        | 说明                                                                                                                                                                                                                                    |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `video generate` / `video download` / `speech synthesize`   | P0                                                                                                                                                                                                                                      |
+| `image generate` / `image edit`                             | P1；`--out-dir` / `--out-prefix` / `--force` / `--no-download`；`--async` 只返回 task ID，**忽略**交付路径 flag（不报 USAGE），但 `--async --no-download` 报 USAGE；请求成功但未返回图片 URL 时仍报告 `artifacts[]`，异步保留 `task_id` |
+| `video edit` / `video ref` / `video retalk` / `video style` | P1；`--out` / `--download` / `--out-dir` / `--force`；`--async` 与 `--out` / `--download` / `--out-dir` 同用报 USAGE；等待模式总预算保留 600s 下限                                                                                      |
+| `speech generate`                                           | P1；`--out-dir` / `--out-prefix` / `--force`；保存失败保留签名 URL 与 request_id；响应缺 URL 时仍报告 `artifacts[]` 与 request_id                                                                                                       |
+| `speech voice preview`                                      | P1；仅带 `--out` 时落盘并返回 `artifacts[]`，查询与下载共用总预算；查询成功但缺 `resource_link` 时直接抛错、不出 `artifacts[]`；不带 `--out` 是纯 URL 查询，无预算无 `artifacts[]`                                                      |
+| `omni chat --audio-out`                                     | P1；**不返回 `artifacts[]`**：文本 `content` 始终返回，音频默认不覆盖（`--force` 才替换），保存失败不吞文本                                                                                                                             |
+| `speech voice design --out`                                 | P1；预览路径在创建音色前预检，已存在需 `--force`；用 `publishFile` 写盘，**不返回 `artifacts[]`**，保存失败时报告 `voice_id`                                                                                                            |
+| `image translate` / `omni translate`                        | P1；等待模式走总预算 + no-clobber + `--force` + `artifacts[]`；`--async` 只返回 task ID，仍忽略 `--out` / `--out-dir` / `--force`，但与 `--no-download` 同用报 USAGE；`omni translate` 仍要求 `output.Success=true`                     |
+| `task download`                                             | P1；`--task-id` 重查原任务或 `--url` 直下；`--index` 只取一项；查询失败 / 未完成 / 无 URL / 序号越界先报告失败 `artifacts[]`                                                                                                            |
 
-**仍走旧 `downloadFile` / `downloadDashScopeTaskResult`（默认可覆盖，W9b）：** `image translate`、`omni translate`、`billing export-task`、`eval` 报告、`app workflow export`。迁移时须单独评估兼容性，并补 `--force` 说明。
+**仍走旧 `downloadFile`（默认可覆盖，W9b）：** `billing export-task`、`eval` 报告、`app workflow export`。迁移时须单独评估兼容性，并补 `--force` 说明。
+
+**`--no-download`：** 等待完成并返回远端 URL，不写盘。与 `--async`、`--out` / `--out-dir` / `--download`、`--force` 互斥。URL-only 成功项使用 `status: "saved"`，带 `url`，不带 `path`。`image generate` / `image edit` 的 `--async` 仍忽略交付路径 flag，但 `--async --no-download` 报 USAGE。`speech synthesize --stream` 不能与 `--no-download` 同用。
+
+**ASR `--out`：** `speech recognize --out` 用 `publishFile` 写 JSON，已存在需 `--force`；转写文本仍输出到 stdout，不返回 `artifacts[]`。
 
 **预算范围：** `--timeout` 是整次 run 的总预算，覆盖提交、轮询、下载/发布，共用一个 `AbortSignal`；`video edit` / `ref` / `retalk` / `style` **等待模式**取 `max(--timeout, 600)`，`--async` 与其余命令（含 `video generate`）无隐藏下限。预算耗尽 → 在途与排队项 `failed` + exit 5；首次 Ctrl-C → `interrupted` + exit 130，第二次 Ctrl-C 由 runtime 立即 `process.exit(130)`。
 
@@ -98,8 +104,9 @@ stdout 与 stderr 分别解析：stdout 是一个 JSON 文档；stderr 的每个
 - [ ] 显式 `--out` 意外收到多个产物时一个都不落盘，每项以 `stage: publish` 失败
 - [ ] `--timeout` 是提交、轮询、下载共用的总预算；`video edit` / `ref` / `retalk` / `style` 仅等待模式取 `max(--timeout, 600)`，`--async` 与其余命令无隐藏下限；单项普通失败不取消其他项；首次 Ctrl-C 中止并报告 `interrupted`，第二次由 runtime 直接退出 130
 - [ ] 不带 `--out` 的 speech 原始音频 stdout 流尽力而为，没有报告；带 `--out` 的流只在完整结束且字节数 > 0 时发布
-- [ ] 仍用 `downloadFile` / `downloadDashScopeTaskResult` 的命令（见上方未迁移清单）保持旧的覆盖行为；迁移时需单独评估兼容性，不得假设 `image edit` 等已迁移命令仍会覆盖
-- [ ] `--async`：video 系命令与交付 flag 同用报 USAGE；image 系命令忽略交付 flag；`omni chat` 不输出 `artifacts[]`
+- [ ] 仍用 `downloadFile` 的命令（见上方未迁移清单）保持旧的覆盖行为；迁移时需单独评估兼容性，不得假设 `image edit` 等已迁移命令仍会覆盖
+- [ ] `--async`：video 系命令与交付 flag 同用报 USAGE；image 系命令忽略交付路径 flag；`--async --no-download` 一律 USAGE；`omni chat` 不输出 `artifacts[]`
+- [ ] `--no-download` 等待完成后只返回 URL：成功项 `status: "saved"` 且无 `path`；不得落盘
 - [ ] SIGINT 行为由真实子进程回归守护：`packages/commands/tests/e2e/delivery-sigint.e2e.test.ts`（长轮询 mock、Ctrl-C→130、连续 Ctrl-C→130、纯超时→5）；「先超时再 Ctrl-C」需可控 fixture，暂列 P2，目前仅有 `remapInterruptedArtifacts` 单测
 
 OpenAgentPack SDK 没有 logger 注入接口：仅在 SDK 调用上下文内，以 AsyncLocalStorage 路由 transport 与 console；并发和延迟回调仍使用各自 output，外部 console 调用保持原行为。非结构化 SDK 日志仅保留安全摘要，禁止复制 `/files` 响应体或凭证；类型化 feedback 按 info/warning 输出。诊断写入失败不能改变 SDK 业务成功或失败。
@@ -128,7 +135,7 @@ OpenAgentPack SDK 没有 logger 注入接口：仅在 SDK 调用上下文内，�
 - [ ] 错误 cause 中的结构化对象复用安全序列化；服务端 message、api_code、request_id 不改写
 - [ ] JSON 诊断每条一行；stdout 为单个业务 JSON 文档，stderr 单独解析
 - [ ] speech synthesize 的原始音频仅在 text 流式模式下直接写 stdout；JSON 流式需 --out 文件并返回元数据，未指定文件时在请求和文件操作前报用法错误；dry-run 仍允许 JSON 预览。--list-voices 的 JSON 返回音色条目与已有文档链接，内置列表未知时 voices/total 为 null
-- [ ] speech recognize 的同步 JSON 返回完整服务响应；异步完成后返回原始任务响应并附加 transcriptions 数组，保留失败子任务和 request_id。text 保留转写、说话人和批量分隔；--out 仍保存原有转写文件结构，下载及写盘失败不提前输出最终结果；部分子任务失败不改变原有退出码
+- [ ] speech recognize 的同步 JSON 返回完整服务响应；异步完成后返回原始任务响应并附加 transcriptions 数组，保留失败子任务和 request_id。text 保留转写、说话人和批量分隔；--out 仍保存原有转写文件结构，已存在需 --force，下载及写盘失败不提前输出最终结果；部分子任务失败不改变原有退出码
 - [ ] usage freetier 的启用 JSON 保留原始响应数组（含零模型时的 `[]`）；停用 JSON 返回 `{ processed: [{ model, result }], skipped: [model] }`（含空对象），跳过项仍不发起停用请求。按模型串行修改：业务失败 / 超时 / 未在 successModels（或 successCount）确认成功时 fail-fast，不再请求后续模型；HTTP/网络异常先输出已确认进度并用 warning 记录进度，再原样抛出原始错误（不二次包装，保留 cause.code / ERROR_STACK）。失败与超时先用 warning 提示并保留业务结果，再抛摘要：仅轮询超时 → `TIMEOUT(5)`（文案用「超时未确认」）；服务端拒绝 / 未确认成功 → `GENERAL(1)`；成功文案（Enabled / Disabled）仅在该模型操作成功时输出
 - [ ] Token Plan 创建密钥的完整响应和一次性明文仍属于业务结果，quiet 不裁剪；不得通过 warning/debug 泄露明文。
 - [ ] 原始流与原生交互仅限上表；Command Pack API 1 由宿主缓存并提交一次结果，不再直接转发 stdout
@@ -150,7 +157,7 @@ OpenAgentPack SDK 没有 logger 注入接口：仅在 SDK 调用上下文内，�
 ```sh
 pnpm exec vp test packages/runtime/tests/output-reporter.test.ts packages/runtime/tests/output-reporter.e2e.test.ts
 # 改动产物交付时追加
-pnpm exec vp test packages/commands/tests/delivery.test.ts packages/commands/tests/save-artifacts.test.ts packages/commands/tests/output/video-output.test.ts packages/commands/tests/output/image-output.test.ts packages/commands/tests/output/inference-output.test.ts packages/commands/tests/output/speech-synthesize-output.test.ts packages/commands/tests/output/aigc-auto-output.test.ts packages/commands/tests/e2e/delivery-sigint.e2e.test.ts
+pnpm exec vp test packages/commands/tests/delivery.test.ts packages/commands/tests/save-artifacts.test.ts packages/commands/tests/task-artifacts.test.ts packages/commands/tests/output/video-output.test.ts packages/commands/tests/output/image-output.test.ts packages/commands/tests/output/inference-output.test.ts packages/commands/tests/output/speech-synthesize-output.test.ts packages/commands/tests/output/speech-recognize-output.test.ts packages/commands/tests/output/aigc-auto-output.test.ts packages/commands/tests/e2e/delivery-sigint.e2e.test.ts packages/commands/tests/e2e/task.e2e.test.ts packages/commands/tests/e2e/image-translate.e2e.test.ts packages/commands/tests/e2e/omni-translate.e2e.test.ts
 pnpm exec vp check
 ```
 

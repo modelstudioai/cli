@@ -161,6 +161,7 @@ export default defineCommand({
       outDir: flags.outDir,
       force: flags.force,
       async: flags.async,
+      noDownload: flags.noDownload === true,
     });
   },
 });

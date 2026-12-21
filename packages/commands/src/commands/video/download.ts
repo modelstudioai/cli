@@ -128,17 +128,16 @@ function downloadSpecs(
         priorFailure: {
           stage: "poll",
           error: { message, code: ExitCode.GENERAL },
-          ...(status === "FAILED"
-            ? {}
-            : {
-                recovery: {
+          recovery:
+            status === "FAILED"
+              ? { kind: "none" }
+              : {
                   kind: "task_get" as const,
                   hint: localize({
                     "en-US": "Wait for the task to complete before downloading.",
                     "zh-CN": "请等待任务完成后再下载。",
                   }),
                 },
-              }),
         },
       },
     ];
@@ -158,6 +157,7 @@ function downloadSpecs(
             }),
             code: ExitCode.GENERAL,
           },
+          recovery: { kind: "none" },
         },
       },
     ];
