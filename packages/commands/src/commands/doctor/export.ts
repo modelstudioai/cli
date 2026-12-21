@@ -68,8 +68,8 @@ export default defineCommand({
         }),
         ExitCode.GENERAL,
         ctx.localize({
-          "en-US": "Run a doctor command first, or pass --report <path>.",
-          "zh-CN": "请先运行 doctor 命令，或传入 --report <路径>。",
+          "en-US": "Run doctor ask first, or pass --report <path>.",
+          "zh-CN": "请先运行 doctor ask 命令，或传入 --report <路径>。",
         }),
       );
     }

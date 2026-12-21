@@ -1,5 +1,5 @@
 /**
- * Unified `doctor` entry offline contracts: help / usage errors, offline error
+ * Unified `doctor ask` entry offline contracts: help / usage errors, offline error
  * routing from --message (matched / dotted / unknown / wiki-missing), credential
  * gating for the agent path, dry-run zero evidence, and the redacted export
  * package persisted across processes. No live credential or network required.
@@ -75,7 +75,7 @@ afterAll(() => {
 
 describe("e2e: doctor help and usage", () => {
   test.each([
-    { path: ["doctor"], pattern: /--message/ },
+    { path: ["doctor", "ask"], pattern: /--message/ },
     { path: ["doctor", "export"], pattern: /--report/ },
   ])("$path --help renders", async ({ path, pattern }) => {
     const { stderr, exitCode } = await runCommandHelp(DOCTOR_ROUTES, [...path, "--help"]);
@@ -86,7 +86,7 @@ describe("e2e: doctor help and usage", () => {
   test("removed time flags are rejected: the agent owns the window", async () => {
     const { stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "--days", "1", "--api-key", "sk-e2e-dummy"],
+      ["doctor", "ask", "--days", "1", "--api-key", "sk-e2e-dummy"],
       NO_CREDENTIALS,
     );
     expect(exitCode).toBe(2);
@@ -107,7 +107,7 @@ describe("e2e: doctor offline routing from --message", () => {
   test("a bare error code routes offline with zero credentials", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "--message", "InvalidApiKey", "--output", "json"],
+      ["doctor", "ask", "--message", "InvalidApiKey", "--output", "json"],
       { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
     );
     expect(exitCode, stderr).toBe(0);
@@ -129,7 +129,14 @@ describe("e2e: doctor offline routing from --message", () => {
   test("a code prefix keeps the server message verbatim in both locales", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "--message", "InvalidApiKey: Invalid API-key provided.", "--output", "json"],
+      [
+        "doctor",
+        "ask",
+        "--message",
+        "InvalidApiKey: Invalid API-key provided.",
+        "--output",
+        "json",
+      ],
       { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
     );
     expect(exitCode, stderr).toBe(0);
@@ -143,7 +150,7 @@ describe("e2e: doctor offline routing from --message", () => {
   test("a dotted code inside a sentence routes by full match", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "--message", "报错 Throttling.RateQuota 怎么处理", "--output", "json"],
+      ["doctor", "ask", "--message", "报错 Throttling.RateQuota 怎么处理", "--output", "json"],
       { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
     );
     expect(exitCode, stderr).toBe(0);
@@ -155,7 +162,7 @@ describe("e2e: doctor offline routing from --message", () => {
   test("a message mentioning 429 routes offline without an explicit code", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "--message", "调用模型出现429怎么办", "--output", "json"],
+      ["doctor", "ask", "--message", "调用模型出现429怎么办", "--output", "json"],
       { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
     );
     expect(exitCode, stderr).toBe(0);
@@ -168,7 +175,7 @@ describe("e2e: doctor offline routing from --message", () => {
   test("an unknown code stays unknown with a user-exec install step", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "--message", "NoSuchCode", "--output", "json"],
+      ["doctor", "ask", "--message", "NoSuchCode", "--output", "json"],
       { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
     );
     expect(exitCode, stderr).toBe(0);
@@ -183,7 +190,7 @@ describe("e2e: doctor offline routing from --message", () => {
   test("a missing wiki degrades to the built-in HTTP fallback", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "--message", "429", "--output", "json"],
+      ["doctor", "ask", "--message", "429", "--output", "json"],
       { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: emptyRoot },
     );
     expect(exitCode, stderr).toBe(0);
@@ -199,7 +206,7 @@ describe("e2e: doctor credential gating and dry-run", () => {
   test("the front door without an API key fails at the auth stage", async () => {
     const { exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "--output", "json"],
+      ["doctor", "ask", "--output", "json"],
       NO_CREDENTIALS,
     );
     expect(exitCode).toBe(3);
@@ -208,7 +215,7 @@ describe("e2e: doctor credential gating and dry-run", () => {
   test("a question without error evidence still requires an API key", async () => {
     const { exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "--message", "为什么我的调用一直失败", "--output", "json"],
+      ["doctor", "ask", "--message", "为什么我的调用一直失败", "--output", "json"],
       { ...NO_CREDENTIALS, BAILIAN_SKILLS_DIR: wikiRoot },
     );
     expect(exitCode).toBe(3);
@@ -217,7 +224,7 @@ describe("e2e: doctor credential gating and dry-run", () => {
   test("the front door --dry-run stays offline", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(
       DOCTOR_ROUTES,
-      ["doctor", "--dry-run", "--api-key", "sk-e2e-dummy", "--output", "json"],
+      ["doctor", "ask", "--dry-run", "--api-key", "sk-e2e-dummy", "--output", "json"],
       NO_CREDENTIALS,
     );
     expect(exitCode, stderr).toBe(0);
@@ -238,6 +245,7 @@ describe("e2e: doctor credential gating and dry-run", () => {
       DOCTOR_ROUTES,
       [
         "doctor",
+        "ask",
         "--message",
         "qwen-plus 最近调用失败",
         "--dry-run",
@@ -261,6 +269,7 @@ describe("e2e: doctor credential gating and dry-run", () => {
       DOCTOR_ROUTES,
       [
         "doctor",
+        "ask",
         "qwen4-max支持prime模式吗？",
         "--dry-run",
         "--api-key",
@@ -289,6 +298,7 @@ describe("e2e: doctor live progress", () => {
       DOCTOR_ROUTES,
       [
         "doctor",
+        "ask",
         "--message",
         "qwen-plus 最近调用失败",
         "--dry-run",
@@ -319,6 +329,7 @@ describe("e2e: doctor live progress", () => {
       DOCTOR_ROUTES,
       [
         "doctor",
+        "ask",
         "--message",
         "qwen-plus 最近调用失败",
         "--dry-run",
@@ -341,6 +352,7 @@ describe("e2e: doctor live progress", () => {
       DOCTOR_ROUTES,
       [
         "doctor",
+        "ask",
         "--message",
         "qwen-plus 最近调用失败",
         "--dry-run",
@@ -366,7 +378,7 @@ describe("e2e: doctor export", () => {
       NO_CREDENTIALS,
     );
     expect(exitCode).toBe(1);
-    expect(stderr).toMatch(/doctor command first|--report/);
+    expect(stderr).toMatch(/doctor ask first|--report/);
   });
 
   test("a diagnosis persists and exports a redacted package across processes", async () => {
@@ -381,7 +393,7 @@ describe("e2e: doctor export", () => {
     };
     const diagnosed = await runCommandE2e(
       DOCTOR_ROUTES,
-      ["doctor", "--message", "InvalidApiKey", "--output", "json"],
+      ["doctor", "ask", "--message", "InvalidApiKey", "--output", "json"],
       sharedEnv,
       { cwd: workRoot },
     );

@@ -89,6 +89,7 @@ export const DOCTOR_TOOL_MANIFEST: readonly ToolManifestEntry[] = [
   { tool: "auth.status", commandPath: ["auth", "status"], readOnly: true, credential: "none" },
   { tool: "config.show", commandPath: ["config", "show"], readOnly: true, credential: "none" },
   { tool: "skill.list", commandPath: ["skill", "list"], readOnly: true, credential: "apiKey" },
+  { tool: "search.web", commandPath: ["search", "web"], readOnly: true, credential: "apiKey" },
 ];
 
 const MANIFEST_BY_TOOL = new Map(DOCTOR_TOOL_MANIFEST.map((entry) => [entry.tool, entry]));

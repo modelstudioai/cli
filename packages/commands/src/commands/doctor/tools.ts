@@ -23,6 +23,7 @@ import monitorModels from "../monitor/models.ts";
 import monitorOverview from "../monitor/overview.ts";
 import quotaCheck from "../quota/check.ts";
 import quotaList from "../quota/list.ts";
+import searchWeb from "../search/web.ts";
 import skillList from "../skill/list.ts";
 import usageCodingPlan from "../usage/coding-plan.ts";
 import usageFree from "../usage/free.ts";
@@ -52,4 +53,5 @@ export const DOCTOR_TOOL_COMMANDS: Record<string, AnyCommand> = {
   "auth status": authStatus,
   "config show": configShow,
   "skill list": skillList,
+  "search web": searchWeb,
 };

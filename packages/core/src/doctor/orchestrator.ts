@@ -20,10 +20,10 @@ import {
 } from "./knowledge.ts";
 import { isDoctorLabel, type DoctorLabel } from "./label-vocab.ts";
 import { createPlan, defaultStop } from "./planner.ts";
+import { retrieveDocs } from "./docs-loop.ts";
 import { buildReport } from "./report.ts";
 import { mergeFindingConclusions, synthesizeFindings } from "./synthesizer.ts";
 import { findToolManifestEntry } from "./tool-manifest.ts";
-import { searchWikiDocs } from "./wiki-search.ts";
 import { resolveDiagnosticWindow } from "./window.ts";
 import type {
   Citation,
@@ -64,7 +64,9 @@ const MAX_CITATIONS = 12;
 /** Human-facing command path for a plan step (product-independent). */
 function stepCommand(step: PlanStep): string {
   if (step.kind === "knowledge") {
-    return step.knowledgeScope === "wiki-search" ? "docs wiki search" : "error-code wiki";
+    if (step.knowledgeScope === "wiki-search") return "docs wiki search";
+    if (step.knowledgeScope === "web-search") return "web search";
+    return "error-code wiki";
   }
   if (step.kind === "tool" && step.invocation) {
     const entry = findToolManifestEntry(step.invocation.tool);
@@ -136,58 +138,162 @@ function runKnowledgeStep(
 }
 
 /**
- * General docs-wiki lookup for free-form questions: verbatim matched sections
- * and model catalog records become evidence + citations. Offline and structural;
- * answering the question is the synthesizer's job, never this step's.
+ * General docs lookup for free-form questions: an LLM-driven retrieval loop
+ * over the wiki skill, with a code-controlled web fallback when it misses.
+ * Verbatim sections become evidence + citations; answering is the synthesizer's job.
  */
-function runWikiSearchStep(
+interface DocsSearchOutcome {
+  evidence: Evidence;
+  citations: Citation[];
+  hits: number;
+  scope: "wiki-search" | "web-search";
+  degradations: Degradation[];
+}
+
+/** Pull the answer text out of a search.web model-mode McpToolResult envelope. */
+function extractWebText(raw: unknown): string {
+  if (!raw || typeof raw !== "object") return "";
+  const content = (raw as { content?: unknown }).content;
+  if (!Array.isArray(content)) return "";
+  const texts: string[] = [];
+  for (const block of content) {
+    if (
+      block &&
+      typeof block === "object" &&
+      typeof (block as { text?: unknown }).text === "string"
+    ) {
+      texts.push((block as { text: string }).text);
+    }
+  }
+  return texts.join("\n").trim();
+}
+
+/**
+ * Network fallback: a chat model with built-in web search. The result is a
+ * non-authoritative lead, labeled as such; it never overrides local docs.
+ */
+async function runWebSearchStep(
+  searchText: string,
+  store: ReturnType<typeof createEvidenceStore>,
+  deps: DiagnosticDeps,
+  window: ResolvedWindow,
+): Promise<DocsSearchOutcome> {
+  const query = evidenceQuery("search web", { query: searchText, mode: "model" }, window);
+  let result: ToolCallResult;
+  try {
+    result = await deps.toolHost.call({
+      tool: "search.web",
+      args: { query: searchText, mode: "model" },
+      window,
+    });
+  } catch (error) {
+    result = {
+      tool: "search.web",
+      status: "error",
+      error: { code: "GENERAL", message: error instanceof Error ? error.message : String(error) },
+      query,
+    };
+  }
+  const answer = extractWebText(result.raw);
+  if (result.status === "ok" && answer) {
+    const citation: Citation = {
+      id: "cite-web-1",
+      sourcePointer: `web:${searchText}`,
+      kind: "web",
+    };
+    const evidence = store.add({
+      tool: "knowledge.web-search",
+      status: "ok",
+      raw: { question: searchText, answer, source: "web-search", authoritative: false },
+      query,
+    });
+    return { evidence, citations: [citation], hits: 1, scope: "web-search", degradations: [] };
+  }
+  const evidence = store.add({
+    tool: "knowledge.web-search",
+    status: result.status === "ok" ? "no_data" : result.status,
+    raw: result.raw ?? (result.error ? { error: result.error } : null),
+    query,
+  });
+  return {
+    evidence,
+    citations: [],
+    hits: 0,
+    scope: "web-search",
+    degradations: [
+      {
+        stage: "knowledge",
+        fallback: "no-docs",
+        kind: "web_search_failed",
+        message: result.error?.message ?? "web search returned no answer",
+      },
+    ],
+  };
+}
+
+/** Retrieve docs via the LLM loop; fall back to web search when it misses. */
+async function runDocsSearchStep(
   query: string,
   store: ReturnType<typeof createEvidenceStore>,
-  skillsDir?: string,
-): KnowledgeOutcome {
-  const outcome = searchWikiDocs(query, skillsDir);
-  const evidenceQueryRecord = evidenceQuery("knowledge wiki-search", { question: query });
-  if (outcome.status !== "ok") {
+  deps: DiagnosticDeps,
+  window: ResolvedWindow,
+): Promise<DocsSearchOutcome> {
+  const degradations: Degradation[] = [];
+  if (!deps.llm) {
+    // Documentation retrieval is an online LLM tool loop; there is no offline
+    // fallback. Degrade honestly and point the user at resolving a key.
     const evidence = store.add(
       {
         tool: "knowledge.wiki-search",
         status: "no_data",
-        raw: { reason: outcome.status, path: outcome.path },
-        query: evidenceQueryRecord,
+        raw: { question: query, hits: [], anchor: readWikiAnchor(deps.skillsDir) },
+        query: evidenceQuery("knowledge wiki-search", { question: query }),
       },
-      { missing: ["wiki-skill"] },
+      { missing: ["credential"] },
     );
+    degradations.push({
+      stage: "knowledge",
+      fallback: "no-docs",
+      kind: "llm_unavailable",
+      message: "documentation retrieval needs an online LLM; run with an API key",
+    });
+    return { evidence, citations: [], hits: 0, scope: "wiki-search", degradations };
+  }
+
+  const retrieval = await retrieveDocs(query, deps.llm, store, {
+    skillsDir: deps.skillsDir,
+    signal: deps.signal,
+  });
+  degradations.push(...retrieval.degradations);
+  if (retrieval.hits > 0) {
     return {
-      evidence,
-      citations: [],
-      hits: 0,
-      degradation: {
-        stage: "knowledge",
-        fallback: "no-docs",
-        kind: "wiki_unavailable",
-        message: `docs wiki ${outcome.status}: ${outcome.path}`,
-      },
+      evidence: retrieval.evidence,
+      citations: retrieval.citations,
+      hits: retrieval.hits,
+      scope: "wiki-search",
+      degradations,
     };
   }
-  const citations: Citation[] = outcome.hits.slice(0, MAX_CITATIONS).map((hit, index) => ({
-    id: `cite-${index + 1}`,
-    sourcePointer: `wiki:${hit.relativePath}#L${hit.line}`,
-    kind: "wiki",
-  }));
-  const evidence = store.add({
-    tool: "knowledge.wiki-search",
-    status: outcome.hits.length > 0 ? "ok" : "no_data",
-    raw: {
-      question: query,
-      hits: outcome.hits.map((hit, index) => ({
-        ...hit,
-        ...(citations[index] ? { citationId: citations[index].id } : {}),
-      })),
-      anchor: readWikiAnchor(skillsDir),
-    },
-    query: evidenceQueryRecord,
+
+  // Web search is the only network fallback; gate it on a resolved API key so
+  // offline runs (no key) stay zero-network and degrade honestly.
+  if (deps.credentials.apiKey !== "missing") {
+    const web = await runWebSearchStep(query, store, deps, window);
+    return { ...web, degradations: [...degradations, ...web.degradations] };
+  }
+  degradations.push({
+    stage: "knowledge",
+    fallback: "no-docs",
+    kind: "web_unavailable",
+    message: "docs retrieval found nothing; no API key for the web search fallback",
   });
-  return { evidence, citations, hits: outcome.hits.length };
+  return {
+    evidence: retrieval.evidence,
+    citations: retrieval.citations,
+    hits: 0,
+    scope: "wiki-search",
+    degradations,
+  };
 }
 
 /** Credential gate: a missing domain demotes the call to not_run, never throws. */
@@ -250,31 +356,51 @@ export async function runDiagnostic(
         step.kind === "knowledge" &&
         (step.knowledgeQuery || step.knowledgeScope !== "wiki-search")
       ) {
-        const wikiSearch = step.knowledgeScope === "wiki-search";
-        const outcome = wikiSearch
-          ? runWikiSearchStep(step.knowledgeQuery ?? "", store, deps.skillsDir)
-          : runKnowledgeStep(
-              step.knowledgeQuery ?? "",
-              step.knowledgeHttp ?? request.evidence.http,
-              store,
-              deps.skillsDir,
-            );
+        if (step.knowledgeScope === "wiki-search") {
+          const outcome = await runDocsSearchStep(step.knowledgeQuery ?? "", store, deps, window);
+          citations.push(...outcome.citations);
+          degradations.push(...outcome.degradations);
+          labels[outcome.evidence.id] = "documentation";
+          trajectory.push({
+            kind: "knowledge",
+            step: index + 1,
+            query: step.knowledgeQuery ?? "",
+            hits: outcome.hits,
+            scope: outcome.scope,
+          });
+          deps.onProgress?.({
+            kind: "step-done",
+            index: index + 1,
+            total: totalSteps,
+            label: "documentation",
+            command: stepCommand({ ...step, knowledgeScope: outcome.scope }),
+            status: outcome.hits > 0 ? "ok" : "no_data",
+            records: outcome.hits,
+          });
+          continue;
+        }
+        const outcome = runKnowledgeStep(
+          step.knowledgeQuery ?? "",
+          step.knowledgeHttp ?? request.evidence.http,
+          store,
+          deps.skillsDir,
+        );
         citations.push(...outcome.citations);
         if (outcome.degradation) degradations.push(outcome.degradation);
-        labels[outcome.evidence.id] = wikiSearch ? "documentation" : "error-route";
+        labels[outcome.evidence.id] = "error-route";
         trajectory.push({
           kind: "knowledge",
           step: index + 1,
           query: step.knowledgeQuery ?? "",
           hits: outcome.hits,
-          scope: wikiSearch ? "wiki-search" : "error-route",
+          scope: "error-route",
         });
         deps.onProgress?.({
           kind: "step-done",
           index: index + 1,
           total: totalSteps,
-          label: wikiSearch ? "documentation" : "error-route",
-          command: wikiSearch ? "docs wiki search" : "error-code wiki",
+          label: "error-route",
+          command: "error-code wiki",
           status: outcome.hits > 0 ? "ok" : "no_data",
           records: outcome.hits,
         });
@@ -435,7 +561,7 @@ export interface OfflineErrorDeps {
 }
 
 /**
- * Offline fast path for error evidence extracted from `doctor --message`:
+ * Offline fast path for error evidence extracted from `doctor ask --message`:
  * structural wiki routing with zero credentials and zero network. Unmatched
  * codes stay unknown with the built-in HTTP fallback as a human next step —
  * never an invented explanation.

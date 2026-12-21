@@ -9,19 +9,19 @@ Index: [index.md](index.md)
 
 | Command            | Authentication                  | Description                                                                          |
 | ------------------ | ------------------------------- | ------------------------------------------------------------------------------------ |
-| `bl doctor`        | API Key when required by source | Run a Bailian diagnosis from one message: questions, error codes and server messages |
+| `bl doctor ask`    | API Key when required by source | Run a Bailian diagnosis from one message: questions, error codes and server messages |
 | `bl doctor export` | No Auth                         | Export a redacted support package from the last (or a given) diagnosis report        |
 
 ## Command details
 
-### `bl doctor`
+### `bl doctor ask`
 
 | Field              | Value                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------ |
-| **Name**           | `doctor`                                                                             |
+| **Name**           | `doctor ask`                                                                         |
 | **Description**    | Run a Bailian diagnosis from one message: questions, error codes and server messages |
 | **Authentication** | API Key when required by source                                                      |
-| **Usage**          | `bl doctor [<question>] [--message <text>] [flags]`                                  |
+| **Usage**          | `bl doctor ask [<question>] [--message <text>] [flags]`                              |
 
 #### Flags
 
@@ -44,23 +44,23 @@ Index: [index.md](index.md)
 #### Examples
 
 ```bash
-bl doctor
+bl doctor ask
 ```
 
 ```bash
-bl doctor --message "Why are my calls failing with 429?"
+bl doctor ask --message "Why are my calls failing with 429?"
 ```
 
 ```bash
-bl doctor --message "Throttling.RateQuota"
+bl doctor ask --message "Throttling.RateQuota"
 ```
 
 ```bash
-bl doctor "Does qwen4-max support prime mode?"
+bl doctor ask "Does qwen4-max support prime mode?"
 ```
 
 ```bash
-bl doctor --message "InvalidApiKey" --output json
+bl doctor ask --message "InvalidApiKey" --output json
 ```
 
 ### `bl doctor export`

@@ -25,7 +25,7 @@ import type {
   ToolCallResult,
   ToolHost,
 } from "../src/doctor/types.ts";
-import type { LLMClient } from "../src/advisor/engine/types.ts";
+import type { LLMClient, ToolCall } from "../src/advisor/engine/types.ts";
 
 const NOW_MS = 1_760_000_000_000;
 const NOW_ISO = new Date(NOW_MS).toISOString();
@@ -57,10 +57,13 @@ function emptySkillsRoot(): string {
 function installWikiSearchFixture(): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-wiki-orch-")));
   tempRoots.push(root);
-  const docPath = join(root, "bailian-docs-llm-wiki", "wiki", "guides", "prime.md");
+  const skillDir = join(root, "bailian-docs-llm-wiki");
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(join(skillDir, "SKILL.md"), "# Docs Wiki\n\nSearch wiki/ and models/ on demand.\n");
+  const docPath = join(skillDir, "wiki", "guides", "prime.md");
   mkdirSync(dirname(docPath), { recursive: true });
   writeFileSync(docPath, "#高速推理\n\n## Prime 模式\n\nqwen4-max 支持 Prime 模式。\n");
-  const catalogPath = join(root, "bailian-docs-llm-wiki", "models", "models.jsonl");
+  const catalogPath = join(skillDir, "models", "models.jsonl");
   mkdirSync(dirname(catalogPath), { recursive: true });
   writeFileSync(catalogPath, JSON.stringify({ model: "qwen4-max", name: "Qwen4-Max" }));
   return root;
@@ -138,6 +141,35 @@ function unusedLlm(): LLMClient {
       throw new Error("LLM must not be called");
     },
   };
+}
+
+function retrievalToolCall(name: string, args: Record<string, unknown>, id = "call-1"): ToolCall {
+  return { id, type: "function", function: { name, arguments: JSON.stringify(args) } };
+}
+
+/**
+ * LLM that drives the docs retrieval loop with scripted tool turns. chatJson
+ * fails so planning and synthesis fall back to the deterministic path, isolating
+ * the retrieval loop under test.
+ */
+function docsRetrievalLlm(turns: ToolCall[][]): LLMClient {
+  let turn = 0;
+  return {
+    chat: async () => "",
+    chatJson: async () => {
+      throw new Error("deterministic fallback");
+    },
+    chatWithTools: async () => {
+      const toolCalls = turns[turn] ?? [];
+      turn += 1;
+      return { content: "", toolCalls };
+    },
+  };
+}
+
+/** LLM whose retrieval loop gathers nothing (no tool calls). */
+function noHitsLlm(): LLMClient {
+  return docsRetrievalLlm([[]]);
 }
 
 describe("runDiagnostic", () => {
@@ -291,7 +323,13 @@ describe("runDiagnostic", () => {
   test("a free-form question consults the docs wiki and cites matched sections", async () => {
     const report = await runDiagnostic(
       makeRequest("doctor", { question: "qwen4-max支持prime模式吗？" }),
-      makeDeps({ skillsDir: installWikiSearchFixture() }),
+      makeDeps({
+        skillsDir: installWikiSearchFixture(),
+        llm: docsRetrievalLlm([
+          [retrievalToolCall("search_files", { path: "wiki/guides/prime.md", pattern: "Prime" })],
+          [],
+        ]),
+      }),
     );
     expect(report.plan.steps[0]).toMatchObject({
       kind: "knowledge",
@@ -336,6 +374,7 @@ describe("runDiagnostic", () => {
 
   test("matched docs hits correct a misleading no_data reason code", async () => {
     let chatJsonCalls = 0;
+    let retrievalTurn = 0;
     const llm: LLMClient = {
       chat: async () => "",
       chatJson: async <Result>() => {
@@ -355,7 +394,20 @@ describe("runDiagnostic", () => {
           ],
         } as Result;
       },
-      chatWithTools: async () => ({ content: "", toolCalls: [] }),
+      chatWithTools: async () => {
+        retrievalTurn += 1;
+        return retrievalTurn === 1
+          ? {
+              content: "",
+              toolCalls: [
+                retrievalToolCall("search_files", {
+                  path: "wiki/guides/prime.md",
+                  pattern: "Prime",
+                }),
+              ],
+            }
+          : { content: "", toolCalls: [] };
+      },
     };
     const report = await runDiagnostic(
       makeRequest("doctor", { question: "qwen4-max支持prime模式吗？" }),
@@ -539,5 +591,298 @@ describe("agent-selected window", () => {
     const absent = await runDiagnostic(makeRequest("doctor"), makeDeps({ llm: windowLlm() }));
     expect(absent.plan.windowDays).toBeUndefined();
     expect(absent.window).toEqual(window);
+  });
+});
+
+/** Raw layer present, synthesized wiki layer absent: the loop reads raw on demand. */
+function installRawOnlyFixture(): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-raw-only-")));
+  tempRoots.push(root);
+  const skillDir = join(root, "bailian-docs-llm-wiki");
+  mkdirSync(skillDir, { recursive: true });
+  writeFileSync(join(skillDir, "SKILL.md"), "# Docs Wiki\n\nSearch raw/ on demand.\n");
+  const rawPath = join(skillDir, "raw", "api-key", "prefixes.md");
+  mkdirSync(dirname(rawPath), { recursive: true });
+  writeFileSync(
+    rawPath,
+    "---\nsource_url: https://help.aliyun.com/zh/model-studio/api-key-prefixes\n---\n\n# API Key 前缀\n\n## sk-ws- 前缀\n\nsk-ws- 开头的 Key 属于业务空间。\n",
+  );
+  return root;
+}
+
+describe("docs retrieval loop and web fallback", () => {
+  test("the loop reads a raw-layer file on demand and cites it", async () => {
+    const calls: ToolCallRequest[] = [];
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "sk-ws- 前缀是什么" }),
+      makeDeps({
+        skillsDir: installRawOnlyFixture(),
+        toolHost: fakeToolHost({}, calls),
+        llm: docsRetrievalLlm([
+          [retrievalToolCall("read_file", { path: "raw/api-key/prefixes.md" })],
+          [],
+        ]),
+      }),
+    );
+    const wikiEvidence = report.evidence.find((item) => item.tool === "knowledge.wiki-search");
+    expect(wikiEvidence).toBeDefined();
+    expect((wikiEvidence!.raw as { hits: unknown[] }).hits.length).toBeGreaterThan(0);
+    expect(report.citations[0]!.sourcePointer).toMatch(
+      /^wiki:bailian-docs-llm-wiki\/raw\/.*#L\d+$/,
+    );
+    expect(report.citations[0]!.url).toBe(
+      "https://help.aliyun.com/zh/model-studio/api-key-prefixes",
+    );
+    const knowledgeEvent = report.trajectory.find((event) => event.kind === "knowledge");
+    expect(knowledgeEvent).toMatchObject({ scope: "wiki-search" });
+    // A local hit means no network fallback was needed.
+    expect(calls.some((call) => call.tool === "search.web")).toBe(false);
+  });
+
+  test("a cited wiki doc resolves its official URL through its raw source link", async () => {
+    const root = installRawOnlyFixture();
+    const guidePath = join(root, "bailian-docs-llm-wiki", "wiki", "guides", "keys.md");
+    mkdirSync(dirname(guidePath), { recursive: true });
+    writeFileSync(guidePath, "# API Key\n\n详见 [前缀说明](../../raw/api-key/prefixes.md)。\n");
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "sk-ws- 前缀是什么" }),
+      makeDeps({
+        skillsDir: root,
+        llm: docsRetrievalLlm([
+          [retrievalToolCall("read_file", { path: "wiki/guides/keys.md" })],
+          [],
+        ]),
+      }),
+    );
+    expect(report.citations[0]!.sourcePointer).toContain("wiki/guides/keys.md");
+    expect(report.citations[0]!.url).toBe(
+      "https://help.aliyun.com/zh/model-studio/api-key-prefixes",
+    );
+  });
+
+  test("a doc without source_url or raw link gets no official URL", async () => {
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "qwen4-max支持prime模式吗？" }),
+      makeDeps({
+        skillsDir: installWikiSearchFixture(),
+        llm: docsRetrievalLlm([
+          [retrievalToolCall("read_file", { path: "wiki/guides/prime.md" })],
+          [],
+        ]),
+      }),
+    );
+    expect(report.citations.length).toBeGreaterThan(0);
+    expect(report.citations[0]!.url).toBeUndefined();
+  });
+
+  test("a retrieval miss with no API key stays offline and degrades honestly", async () => {
+    const calls: ToolCallRequest[] = [];
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "完全无关的问题xyz" }),
+      makeDeps({
+        skillsDir: emptySkillsRoot(),
+        credentials: { console: "missing", apiKey: "missing" },
+        toolHost: fakeToolHost({}, calls),
+        llm: noHitsLlm(),
+      }),
+    );
+    expect(calls.some((call) => call.tool === "search.web")).toBe(false);
+    expect(report.degradations.some((item) => item.kind === "web_unavailable")).toBe(true);
+    const docEvidence = report.evidence.find((item) => item.tool === "knowledge.wiki-search");
+    expect(docEvidence?.coverage.missing).toContain("wiki-skill");
+  });
+
+  test("a retrieval miss with an API key falls back to a labeled web search", async () => {
+    const calls: ToolCallRequest[] = [];
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "完全无关的问题xyz" }),
+      makeDeps({
+        skillsDir: emptySkillsRoot(),
+        llm: noHitsLlm(),
+        toolHost: fakeToolHost(
+          {
+            "search.web": {
+              raw: { content: [{ type: "text", text: "网络线索答案" }], isError: false },
+            },
+          },
+          calls,
+        ),
+      }),
+    );
+    const webCall = calls.find((call) => call.tool === "search.web");
+    expect(webCall).toBeDefined();
+    expect(webCall!.args).toMatchObject({ mode: "model" });
+    const webEvidence = report.evidence.find((item) => item.tool === "knowledge.web-search");
+    expect(webEvidence?.coverage.missing).toEqual([]);
+    expect((webEvidence!.raw as { answer: string }).answer).toBe("网络线索答案");
+    expect((webEvidence!.raw as { authoritative: boolean }).authoritative).toBe(false);
+    expect(report.citations.some((citation) => citation.kind === "web")).toBe(true);
+    const knowledgeEvent = report.trajectory.find((event) => event.kind === "knowledge");
+    expect(knowledgeEvent).toMatchObject({ scope: "web-search" });
+  });
+
+  test("a web search failure degrades instead of failing the run", async () => {
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "完全无关的问题xyz" }),
+      makeDeps({
+        skillsDir: emptySkillsRoot(),
+        llm: noHitsLlm(),
+        toolHost: fakeToolHost({
+          "search.web": { status: "error", error: { code: "GENERAL", message: "web boom" } },
+        }),
+      }),
+    );
+    expect(report.degradations.some((item) => item.kind === "web_search_failed")).toBe(true);
+    const webEvidence = report.evidence.find((item) => item.tool === "knowledge.web-search");
+    expect(webEvidence?.coverage.missing).toEqual(["error"]);
+  });
+
+  test("without an LLM, free-form retrieval degrades honestly with no web search", async () => {
+    const calls: ToolCallRequest[] = [];
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "qwen4-max支持prime模式吗？" }),
+      makeDeps({
+        skillsDir: installWikiSearchFixture(),
+        credentials: { console: "missing", apiKey: "missing" },
+        toolHost: fakeToolHost({}, calls),
+      }),
+    );
+    expect(calls.some((call) => call.tool === "search.web")).toBe(false);
+    expect(report.degradations.some((item) => item.kind === "llm_unavailable")).toBe(true);
+    const docEvidence = report.evidence.find((item) => item.tool === "knowledge.wiki-search");
+    expect(docEvidence?.coverage.missing).toContain("credential");
+    expect((docEvidence!.raw as { hits: unknown[] }).hits).toEqual([]);
+  });
+
+  test("dry-run free-form question performs zero network", async () => {
+    const calls: ToolCallRequest[] = [];
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "sk-ws- 前缀是什么", dryRun: true }),
+      makeDeps({
+        skillsDir: installRawOnlyFixture(),
+        llm: unusedLlm(),
+        toolHost: fakeToolHost({}, calls),
+      }),
+    );
+    expect(calls).toEqual([]);
+    expect(report.evidence).toEqual([]);
+  });
+
+  test("the web fallback uses the agent-resolved look-back window", async () => {
+    const calls: ToolCallRequest[] = [];
+    let chatJsonCalls = 0;
+    const llm: LLMClient = {
+      chat: async () => "",
+      chatJson: async <Result>() => {
+        chatJsonCalls += 1;
+        if (chatJsonCalls === 1) {
+          return {
+            rationale: "probe",
+            days: 3,
+            steps: [{ label: "credentials", tool: "auth.status", args: {} }],
+          } as Result;
+        }
+        return { findings: [] } as Result;
+      },
+      chatWithTools: async () => ({ content: "", toolCalls: [] }),
+    };
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "完全无关的问题xyz" }),
+      makeDeps({
+        skillsDir: emptySkillsRoot(),
+        llm,
+        toolHost: fakeToolHost(
+          { "search.web": { raw: { content: [{ type: "text", text: "答案" }], isError: false } } },
+          calls,
+        ),
+      }),
+    );
+    const webCall = calls.find((call) => call.tool === "search.web");
+    expect(webCall).toBeDefined();
+    expect(webCall!.window).toEqual(report.window);
+    expect(report.window.end - report.window.start).toBe(3 * 86_400_000);
+  });
+
+  test("a line-targeted read captures the target section as evidence, not the file head", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-line-target-")));
+    tempRoots.push(root);
+    const skillDir = join(root, "bailian-docs-llm-wiki");
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(join(skillDir, "SKILL.md"), "# Docs Wiki\n\nSearch wiki/ on demand.\n");
+    const docPath = join(skillDir, "wiki", "api", "reference.md");
+    mkdirSync(dirname(docPath), { recursive: true });
+    // Head filler pushes the temperature definition well past the 1200-char excerpt cap.
+    const filler = Array.from(
+      { length: 60 },
+      (_unused, index) => `填充行 ${index} padding padding padding padding padding`,
+    ).join("\n");
+    const docText = `# API 参考\n\n${filler}\n\n## 限制与注意事项\n\ntemperature 取值范围 [0,2)，默认 0.7。\n`;
+    writeFileSync(docPath, docText);
+    const docLines = docText.split("\n");
+    const temperatureLine = docLines.findIndex((line) => line.includes("temperature")) + 1;
+    const headingLine = temperatureLine - 2;
+
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "temperature 允许填哪些值" }),
+      makeDeps({
+        skillsDir: root,
+        llm: docsRetrievalLlm([
+          [retrievalToolCall("read_file", { path: "wiki/api/reference.md" })],
+          [
+            retrievalToolCall(
+              "read_file",
+              { path: "wiki/api/reference.md", startLine: headingLine, lineCount: 10 },
+              "call-2",
+            ),
+          ],
+          [],
+        ]),
+      }),
+    );
+    const wikiEvidence = report.evidence.find((item) => item.tool === "knowledge.wiki-search");
+    const hits = (wikiEvidence!.raw as { hits: { line: number; excerpt: string }[] }).hits;
+    expect(hits.length).toBe(1);
+    expect(hits[0]!.line).toBe(headingLine);
+    expect(hits[0]!.excerpt).toContain("temperature");
+    expect(hits[0]!.excerpt).toContain("[0,2)");
+    expect(report.citations[0]!.sourcePointer).toBe(
+      `wiki:bailian-docs-llm-wiki/wiki/api/reference.md#L${headingLine}`,
+    );
+  });
+
+  test("a search match on a giant single line centers the excerpt on the keyword", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-giant-line-")));
+    tempRoots.push(root);
+    const skillDir = join(root, "bailian-docs-llm-wiki");
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(join(skillDir, "SKILL.md"), "# Docs Wiki\n\nSearch raw/ on demand.\n");
+    const docPath = join(skillDir, "raw", "api", "reference.md");
+    mkdirSync(dirname(docPath), { recursive: true });
+    // One multi-kilobyte line: video filler first, the temperature definition far
+    // past the 1200-char excerpt cap — mirrors the raw HTML-blob reference docs.
+    const giantLine = `${"video fps padding ".repeat(200)}temperature 取值范围 [0,2)，默认 0.7。${"tail padding ".repeat(50)}`;
+    writeFileSync(docPath, `# API 参考\n\n${giantLine}\n`);
+
+    const report = await runDiagnostic(
+      makeRequest("doctor", { question: "temperature 允许填哪些值" }),
+      makeDeps({
+        skillsDir: root,
+        llm: docsRetrievalLlm([
+          [
+            retrievalToolCall("search_files", {
+              path: "raw/api/reference.md",
+              pattern: "temperature",
+            }),
+          ],
+          [],
+        ]),
+      }),
+    );
+    const wikiEvidence = report.evidence.find((item) => item.tool === "knowledge.wiki-search");
+    const hits = (wikiEvidence!.raw as { hits: { line: number; excerpt: string }[] }).hits;
+    expect(hits.length).toBe(1);
+    expect(hits[0]!.line).toBe(3);
+    expect(hits[0]!.excerpt).toContain("temperature");
+    expect(hits[0]!.excerpt).toContain("[0,2)");
   });
 });

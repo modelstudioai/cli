@@ -1,5 +1,5 @@
 /**
- * `doctor [--message <text>] ["question"]`: the single diagnostic front door.
+ * `doctor ask [--message <text>] ["question"]`: the single diagnostic front door.
  * One unified input carries questions, error codes and server messages; the
  * command extracts error evidence (code / HTTP status / request id) from it.
  * Without a credential but with routable error evidence it runs the offline

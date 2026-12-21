@@ -217,6 +217,30 @@ function documentationFinding(items: Evidence[], locale: DoctorLocale): Finding 
       nextSteps: [],
     };
   }
+  const webItem = items.find((item) => {
+    const raw = item.raw as { source?: string; answer?: string } | null;
+    return (
+      raw !== null &&
+      typeof raw === "object" &&
+      raw.source === "web-search" &&
+      typeof raw.answer === "string" &&
+      raw.answer.length > 0
+    );
+  });
+  if (webItem) {
+    return {
+      label: "documentation",
+      status: "unknown",
+      reasonCode: "unverified",
+      conclusion: {
+        "en-US": `${name}: local docs missed; a web search returned a non-authoritative lead (evidence ${webItem.id}). Verify against official Bailian docs before relying on it; run with an API key to let the LLM interpret it.`,
+        "zh-CN": `${name}：本地文档未命中；联网搜索给出一条非权威线索（证据 ${webItem.id}）。请以百炼官方文档核实后再采用；使用 API Key 运行可由 LLM 解读。`,
+      },
+      evidenceRefs: items.map((item) => item.id),
+      citationRefs: [],
+      nextSteps: [],
+    };
+  }
   const unavailable = items.find((item) => item.coverage.missing.length > 0);
   return {
     label: "documentation",
@@ -532,7 +556,9 @@ function evidenceForPrompt(
   return evidence.map((item) => {
     const serialized = JSON.stringify(item.raw ?? null);
     const limit =
-      item.tool === "knowledge.wiki-search" || item.tool === "knowledge.error-route"
+      item.tool === "knowledge.wiki-search" ||
+      item.tool === "knowledge.web-search" ||
+      item.tool === "knowledge.error-route"
         ? KNOWLEDGE_EVIDENCE_RAW_LIMIT
         : EVIDENCE_RAW_LIMIT;
     return {
@@ -572,9 +598,11 @@ export async function synthesizeFindings(input: SynthesisInput): Promise<Synthes
         "(9) if the question asks how to do something, still judge the evidence and put the how-to guidance into nextSteps; " +
         "(10) knowledge.wiki-search evidence carries verbatim documentation sections and model catalog records in raw.hits (each hit has a citationId); answer capability/how-to questions grounded in those docs, cite the matching citationIds in citationRefs, and when the docs support a definite answer (including that a model or flag is not documented or not listed) use status pass with those citationIds; use status unknown only when the docs give no usable information — never guess; when the docs list supported models (e.g. prime variants in the catalog) and the asked model is absent from that list, state explicitly that current docs do not list it as supported; for documentation findings with matched hits never use reasonCode no_data (that refers to the telemetry window) — use unverified. " +
         "(11) knowledge.error-route evidence carries authoritativeExcerpt: verbatim error-code entries with documented causes and solutions; when the user asks how to handle an error, build an ordered troubleshooting chain in nextSteps grounded in those entries plus the live evidence (identify the exact error code from error distribution or request samples, check its documented cause, then apply the documented solution such as quota check/adjustment or backoff retry) — express the order through the array order only, never through ordinal words in the action text; cite the matching citationIds in citationRefs, and keep server messages verbatim. " +
-        '(12) conclusions and next-step actions are user-facing prose: never embed internal parameters such as raw epoch timestamps, window start/end values, workspace ids or evidence/citation ids (they stay in the JSON report); refer to the look-back window in words only (e.g. "the past 7 days"). ' +
+        '(12) conclusions and next-step actions are user-facing prose: never embed internal parameters such as raw epoch timestamps, window start/end values, workspace ids or evidence/citation ids (they stay in the JSON report); refer to the look-back window in words only (e.g. "the past 7 days"). Never narrate the retrieval/diagnosis pipeline itself — no "本次检索到的文档只覆盖…", "命中的段落", "检索未覆盖", "the docs I retrieved only cover…" or similar process talk. State the substantive answer, and express any genuine uncertainty in business terms from the user\'s standpoint (e.g. "控制台是否强制添加 AI 标识，以控制台生成设置为准，可向官方确认"), never as a report of what the retrieval did or did not find. ' +
         '(13) also reply with a top-level "conclusion" object (non-empty en-US and zh-CN): ONE final answer to the question in coherent prose — a short connected paragraph (2-5 sentences: the verdict first, then the key supporting facts and caveats), NEVER a numbered or bulleted list; this holds for free-form questions and for error-code/wiki answers alike. The per-finding conclusions remain the detailed breakdown. ' +
         "(14) nextSteps are follow-ups for the USER, not a replay of your own collection: never suggest re-running a command listed in executed with status ok whose result is already reflected in the conclusions; for unavailable sources (no_data/error/timeout/no_permission) you may suggest re-collecting, phrased as a retry or a different time window; prefer concrete user-side actions (code/config changes, quota adjustment, contacting support). Budget: at most 3 nextSteps TOTAL across all findings, most important first. " +
+        "(15) knowledge.web-search evidence (raw.answer, raw.authoritative=false) is a NON-authoritative network lead used only when local docs missed: you may relay it to avoid leaving the user empty-handed, but you MUST label it as unverified internet information, advise confirming against official Bailian docs/console, cite its web citationId, and never present it as an official fact or use status pass on it alone — use status unknown with reasonCode unverified. " +
+        "(16) The asker is a Bailian PLATFORM USER, not necessarily a local CLI operator: answer from the user's standpoint (console, API, account, billing, model capability). Do NOT default to inspecting or changing the local bl CLI config/credentials unless the question is explicitly about the CLI itself; e.g. 'I lost my API Key' is about recovering it in the console, not reading local config. " +
         'Reply as JSON: {"conclusion": {"en-US": "...", "zh-CN": "..."}, "findings": [{"label": "quota-pressure", "status": "warn", "reasonCode": null, ' +
         '"conclusion": {"en-US": "...", "zh-CN": "..."}, "evidenceRefs": ["ev-1"], "citationRefs": [], ' +
         '"nextSteps": [{"action": {"en-US": "...", "zh-CN": "..."}, "command": "quota list", "risk": "read"}]}]}.',

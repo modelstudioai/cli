@@ -161,7 +161,7 @@ export { default as usageCodingPlan } from "./commands/usage/coding-plan.ts";
 export { default as pipelineRun } from "./commands/pipeline/run.ts";
 export { default as pipelineValidate } from "./commands/pipeline/validate.ts";
 export { default as advisorRecommend } from "./commands/advisor/recommend.ts";
-export { default as doctor } from "./commands/doctor/front.ts";
+export { default as doctorAsk } from "./commands/doctor/front.ts";
 export { default as doctorExport } from "./commands/doctor/export.ts";
 export { default as modelList } from "./commands/model/list.ts";
 export { default as modelSearch } from "./commands/model/search.ts";

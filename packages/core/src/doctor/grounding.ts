@@ -30,6 +30,7 @@ export function groundFindings(
 ): GroundingOutcome {
   const evidenceById = new Map(evidence.map((item) => [item.id, item]));
   const citationIds = new Set(citations.map((item) => item.id));
+  const citationById = new Map(citations.map((item) => [item.id, item]));
   const violations: GroundingViolation[] = [];
   const grounded: Finding[] = [];
 
@@ -44,6 +45,13 @@ export function groundFindings(
       (finding.label === "documentation" || finding.label === "error-route") &&
       finding.citationRefs.length > 0 &&
       finding.citationRefs.every((ref) => citationIds.has(ref));
+    // A web lead is non-authoritative: on its own it can never back a definite
+    // status, even though its citation resolves.
+    const webOnlyDocs =
+      finding.label === "documentation" &&
+      finding.citationRefs.length > 0 &&
+      finding.citationRefs.every((ref) => citationById.get(ref)?.kind === "web") &&
+      referenced.every((item) => item.tool === "knowledge.web-search");
 
     if (finding.status !== "unknown") {
       if (referenced.length === 0 && !groundedByDocs) {
@@ -51,6 +59,13 @@ export function groundFindings(
           kind: "missing-evidence",
           findingLabel: finding.label,
           detail: `status ${finding.status} without resolvable evidenceRefs`,
+        });
+      }
+      if (webOnlyDocs) {
+        local.push({
+          kind: "missing-evidence",
+          findingLabel: finding.label,
+          detail: "a non-authoritative web lead alone cannot back a definite status",
         });
       }
       if (referenced.some((item) => item.coverage.missing.length > 0)) {

@@ -380,6 +380,19 @@ describe("doctor planner", () => {
     expect(outcome.plan.steps.length).toBeGreaterThan(1);
   });
 
+  test("an empty LLM plan is valid for a free-form documentation question", async () => {
+    const llm = fakeLlm(async () => ({ rationale: "docs only", steps: [] }));
+    const outcome = await createPlan(
+      makeRequest("doctor", { question: "视频水印能去除吗" }),
+      window,
+      llm,
+    );
+    expect(outcome.degradation).toBeUndefined();
+    // Only the automatically-added wiki lookup remains — no account telemetry sweep.
+    expect(outcome.plan.steps.map((step) => step.kind)).toEqual(["knowledge"]);
+    expect(outcome.plan.steps[0]).toMatchObject({ knowledgeScope: "wiki-search" });
+  });
+
   test("LLM failure degrades to the menu and keeps the message", async () => {
     const llm = fakeLlm(async () => {
       throw new Error("llm down");
@@ -1110,6 +1123,39 @@ describe("doctor report", () => {
     expect(english).not.toContain("Bailian diagnosis report");
   });
 
+  test("concise rendering lists official URLs from cited citations, deduplicated", () => {
+    const urlA = "https://help.aliyun.com/zh/model-studio/a";
+    const urlC = "https://help.aliyun.com/zh/model-studio/c";
+    const report = makeReport({
+      findings: [makeFinding({ citationRefs: ["cite-1", "cite-2"] })],
+      citations: [
+        { id: "cite-1", sourcePointer: "wiki:a.md#L1", kind: "wiki", url: urlA },
+        { id: "cite-2", sourcePointer: "wiki:b.md#L2", kind: "wiki", url: urlA },
+        { id: "cite-3", sourcePointer: "wiki:c.md#L3", kind: "wiki", url: urlC },
+      ],
+    });
+    const chinese = renderReport(report, "zh-CN");
+    expect(chinese).toContain("参考文档（官方）：");
+    expect(chinese.split(urlA).length - 1).toBe(1);
+    expect(chinese).not.toContain(urlC);
+    expect(renderReport(report, "en-US")).toContain("References (official docs):");
+  });
+
+  test("without citation refs the URL list falls back to all citations, capped at 5", () => {
+    const citations = Array.from({ length: 7 }, (_unused, index) => ({
+      id: `cite-${index + 1}`,
+      sourcePointer: `wiki:doc-${index}.md#L1`,
+      kind: "wiki" as const,
+      url: `https://help.aliyun.com/zh/model-studio/doc-${index}`,
+    }));
+    const report = makeReport({ findings: [makeFinding()], citations });
+    const chinese = renderReport(report, "zh-CN");
+    expect(chinese).toContain("参考文档（官方）：");
+    expect(chinese).toContain("https://help.aliyun.com/zh/model-studio/doc-0");
+    expect(chinese).toContain("https://help.aliyun.com/zh/model-studio/doc-4");
+    expect(chinese).not.toContain("https://help.aliyun.com/zh/model-studio/doc-5");
+  });
+
   test("overall conclusion renders as one prose paragraph in concise mode", () => {
     const first = makeFinding({
       label: "error-route",
@@ -1315,9 +1361,13 @@ describe("doctor handoff and vocabulary", () => {
     expect(isDoctorLabel("error-route")).toBe(true);
     expect(isDoctorLabel("made-up")).toBe(false);
     expect(labelName("deprecation", "zh-CN")).toBe(DOCTOR_LABELS.deprecation["zh-CN"]);
-    expect(DOCTOR_TOOL_MANIFEST).toHaveLength(23);
+    expect(DOCTOR_TOOL_MANIFEST).toHaveLength(24);
     for (const entry of DOCTOR_TOOL_MANIFEST) expect(entry.readOnly).toBe(true);
     expect(findToolManifestEntry("monitor.errors")?.commandPath).toEqual(["monitor", "errors"]);
+    expect(findToolManifestEntry("search.web")).toMatchObject({
+      commandPath: ["search", "web"],
+      credential: "apiKey",
+    });
     expect(isDoctorTool("deploy.delete")).toBe(false);
   });
 });

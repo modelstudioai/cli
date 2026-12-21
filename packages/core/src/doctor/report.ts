@@ -168,7 +168,9 @@ function checksPerformed(trajectory: readonly DoctorTrajectoryEvent[]): string[]
         : event.kind === "knowledge"
           ? event.scope === "wiki-search"
             ? "docs wiki search"
-            : "error-code wiki"
+            : event.scope === "web-search"
+              ? "web search"
+              : "error-code wiki"
           : undefined;
     if (name && !checks.includes(name)) checks.push(name);
   }
@@ -192,6 +194,23 @@ function stripStepOrdinal(text: string): string {
   return text
     .replace(/^(?:第[一二三四五六七八九十百\d]+步|Step\s*\d+|\d+[.、)])[\s：:.\-—]*/i, "")
     .trim();
+}
+
+/** Concise text shows at most this many official reference URLs. */
+const REFERENCE_URL_LIMIT = 5;
+
+/**
+ * Official help.aliyun.com URLs to show: prefer citations the findings actually
+ * reference, fall back to all citations; deduplicated, capped.
+ */
+function officialDocUrls(report: DoctorReport): string[] {
+  const citedIds = new Set(report.findings.flatMap((finding) => finding.citationRefs));
+  const pool =
+    citedIds.size > 0
+      ? report.citations.filter((citation) => citedIds.has(citation.id))
+      : report.citations;
+  const urls = pool.map((citation) => citation.url).filter((url): url is string => Boolean(url));
+  return [...new Set(urls)].slice(0, REFERENCE_URL_LIMIT);
 }
 
 /**
@@ -283,6 +302,12 @@ export function renderReport(
           : `  … ${remaining} more in --verbose or JSON output`,
       );
     }
+  }
+  const referenceUrls = officialDocUrls(report);
+  if (referenceUrls.length > 0) {
+    if (lines.length > 0) lines.push("");
+    lines.push(zh ? "参考文档（官方）：" : "References (official docs):");
+    for (const url of referenceUrls) lines.push(`  - ${url}`);
   }
   if (verbose) {
     const docSources = [

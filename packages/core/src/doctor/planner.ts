@@ -226,8 +226,12 @@ function validateLlmPlan(
   request: DoctorRequest,
   window: ResolvedWindow,
 ): Plan | undefined {
-  if (!Array.isArray(parsed.steps) || parsed.steps.length === 0) return undefined;
+  if (!Array.isArray(parsed.steps)) return undefined;
   if (parsed.steps.length > MAX_TOOL_CALLS) return undefined;
+  // A free-form documentation question needs no account telemetry: an empty tool
+  // plan is valid there (the wiki lookup is added separately), not a failure.
+  const allowEmpty = request.command === "doctor" && Boolean(request.question);
+  if (parsed.steps.length === 0 && !allowEmpty) return undefined;
   const steps: PlanStep[] = [];
   for (const [index, step] of parsed.steps.entries()) {
     if (typeof step.tool !== "string" || !isDoctorTool(step.tool)) return undefined;

@@ -26,7 +26,7 @@ export type InputMode = "offline" | "agent";
 
 export type DoctorLocale = "en-US" | "zh-CN";
 
-/** Error-evidence slots extracted from the unified `doctor --message` input. */
+/** Error-evidence slots extracted from the unified `doctor ask --message` input. */
 export interface EvidenceSlots {
   code?: string;
   http?: number;
@@ -122,7 +122,7 @@ export interface PlanStep {
   /** HTTP status for error-route steps derived from free text (question/message). */
   knowledgeHttp?: number;
   /** Which knowledge source a knowledge step consults (default error-route). */
-  knowledgeScope?: "error-route" | "wiki-search";
+  knowledgeScope?: "error-route" | "wiki-search" | "web-search";
   branches?: BranchRule[];
 }
 
@@ -242,7 +242,9 @@ export interface Citation {
   id: string;
   /** Stable pointer, e.g. "wiki:model-api-reference/preparations/error-code.md#L120". */
   sourcePointer: string;
-  kind: "wiki" | "skill" | "reference";
+  kind: "wiki" | "skill" | "reference" | "web";
+  /** Official source URL (help.aliyun.com) when resolvable from the cited doc. */
+  url?: string;
 }
 
 export interface NextStep {
@@ -281,7 +283,7 @@ export type DoctorTrajectoryEvent =
       step: number;
       query: string;
       hits: number;
-      scope?: "error-route" | "wiki-search";
+      scope?: "error-route" | "wiki-search" | "web-search";
     }
   | { kind: "synthesize"; step: number; findings: number; degraded: boolean }
   | { kind: "grounding"; step: number; violations: GroundingViolation[] };
@@ -368,7 +370,7 @@ export interface ExportPackage {
 
 export interface KnowledgeHit {
   sourcePointer: string;
-  kind: "wiki" | "skill" | "reference";
+  kind: "wiki" | "skill" | "reference" | "web";
   excerpt: string;
 }
 
