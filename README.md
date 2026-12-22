@@ -343,6 +343,8 @@ Skill commands check unpinned installations from the selected sources and report
 
 In China, Skill installation activates inactive MCP dependencies by default, which may incur charges. Use `--dry-run` to preview the activation plan. On international sites, `bl skill add --name <name>` and `bl skill add --all` install OSS skills but skip MCP setup with a warning. Pass `--with-mcp false` to skip setup without this warning.
 
+By default, `bl skill init`, `bl skill add` and `bl skill update` install each skill under `~/.bailian/skills` and link it into every coding agent they detect. To keep skills in `~/.bailian/skills` only, run `bl config set --key skill_fanout --value false`; an explicit `--agent <id>` still installs into that agent.
+
 **MCP routing.** With an official international model URL, or an international Profile and no configured model URL, the CLI rejects MCP management and `bl mcp tool` commands before sending a request. In these cases, direct MCP sessions (`bl mcp tools` and `bl mcp call`) require `--url <endpoint>`. Use only a trusted endpoint because it receives your API key. In Beijing, both commands default to the model base URL.
 
 Use an ordinary Bailian API key to list activated MCP servers (`bl mcp list`), inspect server details and tools (`bl mcp get --server <code>`), and manage custom servers (`bl mcp create`, `update`, `delete`). Use `--dry-run` to preview changes. Deleting a custom server requires `bl mcp delete --server <code> --yes`.

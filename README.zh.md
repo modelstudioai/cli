@@ -342,6 +342,8 @@ bl auth login --console --token-stdin --console-site international --console-reg
 
 国内站安装 Skill 时默认开通包内声明且尚未启用的 MCP 依赖，可能产生费用。使用 `--dry-run` 可预览开通计划。国际站执行 `bl skill add --name <name>` 或 `bl skill add --all` 时，CLI 会安装 OSS Skill，跳过 MCP 自动配置并发出警告。加 `--with-mcp false` 可跳过配置且不显示此警告。
 
+默认情况下，`bl skill init`、`bl skill add` 和 `bl skill update` 会把 Skill 安装到 `~/.bailian/skills`，并链接到检测到的每个编程 Agent。如果只想保留在 `~/.bailian/skills`，执行 `bl config set --key skill_fanout --value false`；显式指定 `--agent <id>` 时仍会安装到该 Agent。
+
 **MCP 路由** 取决于模型地址和 Profile。若使用国际站官方模型地址，或未配置模型地址且 Profile 属于国际站，MCP 管理命令和 `bl mcp tool` 子命令会在发送请求前报错。在这两种情况下，`bl mcp tools` 和 `bl mcp call` 须通过 `--url <endpoint>` 指定 MCP 会话端点。该端点会收到 API Key，请仅使用可信地址。国内站这两个命令默认使用模型 Base URL。
 
 使用百炼普通 API Key 即可列出已启用的 MCP 服务（`bl mcp list`）、查看服务详情和工具（`bl mcp get --server <code>`），以及管理自定义服务（`bl mcp create`、`update`、`delete`）。可用 `--dry-run` 预览变更。删除自定义服务须执行 `bl mcp delete --server <code> --yes`。

@@ -3,7 +3,6 @@ import { existsSync, lstatSync, readlinkSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
   BailianError,
-  detectInstalledAgents,
   fanOutSkillToAgents,
   fetchSkillsIndex,
   getAgentTargets,
@@ -26,6 +25,7 @@ import { formatTable } from "bailian-cli-runtime";
 import { canonicalSkillPath, planFanoutLinks, summarizeAgents } from "./dry-run-plan.ts";
 import {
   checkContent,
+  fanoutAgents,
   otherSourcePaths,
   present,
   selectedEntries,
@@ -95,7 +95,7 @@ function agentResult(link: { agent: string; path: string }, reason: string, outc
 
 export async function runRegistryLifecycle(
   action: "add" | "update" | "remove",
-  ctx: Pick<CommandContext, "output" | "settings" | "localize" | "client">,
+  ctx: Pick<CommandContext, "output" | "settings" | "localize" | "client" | "identity">,
   flags: Selection,
   staged?: SkillAddPackages,
 ) {
@@ -115,7 +115,7 @@ export async function runRegistryLifecycle(
       (index) => observeRegistry(ctx, index),
     ));
   const addIndex = action === "add" ? await loadIndex() : undefined;
-  const agents = action === "remove" ? [] : detectInstalledAgents();
+  const agents = action === "remove" ? [] : fanoutAgents(ctx);
   const requested = selectedNames(flags);
   const installed = new Map(selectedEntries(flags, lock));
   const names =

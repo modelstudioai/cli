@@ -403,7 +403,7 @@ export async function runSkillLifecycle(
     if (action === "add") {
       const source = skillSource(flags);
       const ids = requested === "all" ? Object.keys((await ossIndex()).skills) : requested;
-      const targets = installTargets(flags);
+      const targets = installTargets(flags, ctx.settings);
       for (const id of ids) {
         try {
           const existing = Object.entries(lock.skills).filter(
