@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
+import { parse } from "yaml";
 import cliPackage from "../packages/cli/package.json" with { type: "json" };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -41,6 +42,12 @@ test.each(names)(
     }
   },
 );
+
+test.each(names)("%s keeps its description within the Agent Skills limit", (name) => {
+  const source = readFileSync(join(skills, name, "SKILL.md"), "utf8");
+  const frontmatter = parse(source.split(/^---$/m)[1]) as { description: string };
+  expect(frontmatter.description.length).toBeLessThanOrEqual(1024);
+});
 
 test("formatting, commit and release cover command groups without collecting guides", () => {
   const hook = readFileSync(join(root, ".vite-hooks/pre-commit"), "utf8");

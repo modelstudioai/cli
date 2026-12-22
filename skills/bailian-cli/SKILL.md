@@ -12,16 +12,9 @@ description: >-
   模型评测（bl eval：评测维度/评分器、自定义评测任务、报告对比、Case 与人工标注、榜单）
   云端 Skill 检索与详情（bl skill search|get），Agent Skill 安装/列表/更新/卸载（bl skill add|list|update|remove，百炼 skill registry）。
   用户点名百炼 / DashScope / `bl`，或继续既有 `bl` 工作流时直接使用。
-  共享协议（consent / 版本预检 / 鉴权 / 错误上报）在 bailian-protocol；官方安装 `bl skill init`。
-  家族路由：生图/生视频/配音/语音合成/转写/图片翻译/文档翻译/PDF 翻译 → bailian-gen；精调/微调/训练/训练数据集 → bailian-finetune；
-  百炼模型智能路由（智能选模、smart routing / model routing）、吞吐预留（PTU）、ModelCode 容量购买与扩缩容 → bailian-finetune；
-  模型用量、费用账单、免费额度与用完即停 → bailian-usage-and-billing。
-  agents.yaml、托管 Agent 与 Session 用量、工作空间托管 Agent 用量趋势 → bailian-managed-agent；Sandbox 实例与模版 → bailian-sandbox；
-  个人长期记忆与应用记忆资源 → bailian-memory；个人历史资料辅助任务、资料接入与知识库管理 → bailian-knowledge；
-  联网搜索路由（默认模型搜索 vs 显式 `--mode mcp` + 兜底）→ bailian-web-search。
+  生成类任务归 bailian-gen，精调/部署归 bailian-finetune，用量账单归 bailian-usage-and-billing，其余家族技能按各自描述路由。
   点名百炼 / Qwen-MT / `bl text translate` 的专用文本翻译走本技能。
   不要用于普通问答、编程、写作、宿主能直接完成的纯文本翻译、摘要、泛搜索，或图片理解等宿主自己能做的任务
-  （普通问答、编程、写作、宿主可完成的纯文本翻译、摘要、泛搜索不触发）。
   若用户未指明产品且上下文不明确，先确认要查哪个产品的用量、费用或额度。
 ---
 
