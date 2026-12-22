@@ -7,11 +7,10 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { BailianError, ExitCode } from "bailian-cli-core";
 
-export type ReportMode = "direct" | "template" | "guided";
-export function destination(file: string, mode: ReportMode = "guided") {
+export function destination(file: string) {
   return {
     path: resolve(file),
-    mode,
+    mode: "guided",
     format: extname(file).toLowerCase() === ".pdf" ? "pdf" : "html",
   };
 }

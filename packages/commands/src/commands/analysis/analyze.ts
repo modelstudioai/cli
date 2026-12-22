@@ -18,7 +18,6 @@ import { readInput } from "./input.ts";
 import { periods, type Kind } from "./period.ts";
 import { preparePrompt } from "./prompt.ts";
 import { destination, prepareWriter } from "./report-files.ts";
-import { visualMessages } from "./visual.ts";
 import { collect } from "./query.ts";
 
 const label = (english: string, chinese: string) => ({ "en-US": english, "zh-CN": chinese });
@@ -33,14 +32,6 @@ const common = {
     "Save a visual report to a new file. Local Chrome or Chromium is required for PDF.",
     "保存可视化报告到新文件。PDF 需要本机安装 Chrome 或 Chromium。",
   ),
-  reportMode: {
-    ...text(
-      "<mode>",
-      "With --report, use model layout with checked data references (guided, default), raw HTML (direct), or fixed layout (template)",
-      "配合 --report 使用。guided（默认）由模型编排章节与图表，CLI 校验数据引用。direct 保存原始 HTML，template 统一排版",
-    ),
-    choices: ["direct", "template", "guided"] as const,
-  },
   days: text(
     "<n>",
     "Last 1–31 complete days (UTC+8, default 7), compared with the preceding period",
@@ -87,8 +78,6 @@ const budget = {
 } as const;
 type Options = ParsedFlags<typeof common> & { budget?: number };
 function validate(flags: Options) {
-  if (flags.reportMode !== undefined && flags.report === undefined)
-    return label("--report-mode requires --report.", "--report-mode 需要同时指定 --report。");
   if (
     flags.report !== undefined &&
     (!/[^/\\]\.(?:html|pdf)$/i.test(flags.report) || flags.report.includes("\0"))
@@ -173,7 +162,7 @@ function command(kind: Kind) {
         ),
     flags: billing ? billingFlags : common,
     usageArgs:
-      "[--days <n> | --start <date> --end <date> | --input <file|->] [--question <text>] [--analysis-model <model>] [--report <file.html|file.pdf> [--report-mode <mode>]]",
+      "[--days <n> | --start <date> --end <date> | --input <file|->] [--question <text>] [--analysis-model <model>] [--report <file.html|file.pdf>]",
     exampleArgs: [
       "--days 7 --dry-run",
       label(
@@ -182,8 +171,7 @@ function command(kind: Kind) {
       ),
       "--input - --output json",
       "--days 7 --report analysis.html",
-      "--days 7 --report analysis.html --report-mode direct",
-      "--days 7 --report analysis.pdf --report-mode template",
+      "--days 7 --report analysis.pdf",
     ],
     notes: [
       warning,
@@ -209,7 +197,7 @@ function command(kind: Kind) {
       const flags: Options = ctx.flags;
       const language = ctx.localize(label("en-US", "zh-CN")) as Language;
       const model = flags.analysisModel?.trim() || "qwen4-max";
-      const report = flags.report ? destination(flags.report, flags.reportMode) : undefined;
+      const report = flags.report ? destination(flags.report) : undefined;
       const range = periods(flags);
       const source = flags.input ? "input" : "openapi";
       const input = flags.input ? await readInput(flags.input) : undefined;
@@ -259,7 +247,7 @@ function command(kind: Kind) {
             range.period,
             range.previousPeriod,
           );
-      const daily: DailySeries | undefined = report?.mode === "guided" ? new Map() : undefined;
+      const daily: DailySeries | undefined = report ? new Map() : undefined;
       const facts = analyzeFacts(kind, raw, flags.budget, daily);
       const prompt = preparePrompt(
         facts,
@@ -279,15 +267,13 @@ function command(kind: Kind) {
         method: "POST",
         body: {
           model,
-          messages:
-            guided?.messages ??
-            (report ? visualMessages(prompt, report.mode, reportZh) : prompt.messages),
+          messages: guided?.messages ?? prompt.messages,
           stream: false,
           enable_search: false,
           enable_thinking: thinking,
           ...(thinking ? { thinking_budget: 2048 } : {}),
           temperature: 0.1,
-          max_tokens: report ? (report.mode === "direct" ? 10000 : 4800) : 1200,
+          max_tokens: report ? 4800 : 1200,
         },
       });
       const choice = response?.choices?.[0];
@@ -302,19 +288,8 @@ function command(kind: Kind) {
           ExitCode.GENERAL,
         );
       }
-      if (report && writeReport) {
-        const html = guided
-          ? guided.render(content)
-          : report.mode === "direct"
-            ? (await import("./report-html.ts")).staticDocument(content)
-            : (await import("./template.ts")).renderReport(
-                content,
-                facts,
-                prompt.evidence,
-                reportZh,
-                prompt.modelAliases,
-              );
-        await writeReport(html);
+      if (report && writeReport && guided) {
+        await writeReport(guided.render(content));
         const aliases = Object.entries(prompt.modelAliases).map(([id, name]) => id + " = " + name);
         const receipt = [ctx.localize(title) + " · " + report.path, ...aliases].join("\n");
         ctx.output.result(

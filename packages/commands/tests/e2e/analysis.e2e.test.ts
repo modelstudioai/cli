@@ -69,6 +69,8 @@ test.each(["billing", "usage"])("%s documents both auth domains", async (kind) =
   const help = await runCommandHelp(USAGE_ROUTES, [kind, "analyze", "--help"]);
   expect(help.stderr).toMatch(/API Key.*OpenAPI/);
   expect(help.stderr).toContain("--analysis-model");
+  expect(help.stderr).toContain("--report");
+  expect(help.stderr).not.toContain("--report-mode");
   expect(help.stderr.includes("--budget")).toBe(kind === "billing");
 });
 

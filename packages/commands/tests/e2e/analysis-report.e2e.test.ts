@@ -51,79 +51,24 @@ function run(kind: string, ...options: string[]) {
     ...options,
   ]);
 }
-const html =
-  '<!DOCTYPE html><html><head><meta charset="utf-8"><style>@page {size:A4} p {color:#143;}</style></head><body><p>  结论 &amp; 核对 M1  </p></body></html>\n';
-test.each(["usage", "billing"])(
-  "%s explicit direct saves the only model answer byte-for-byte",
-  async (kind) => {
-    const chat = answer(html);
-    const result = await run(
-      kind,
-      "--report",
-      path,
-      "--report-mode",
-      "direct",
-      "--question",
-      "Check private-model ws-test sk-abcdef",
-    );
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(chat).toHaveBeenCalledOnce();
-    const request = JSON.stringify(chat.mock.calls[0]?.[0].body);
-    expect(request).not.toMatch(/private-model|ws-test|sk-abcdef/);
-    expect(request).toContain('"enable_thinking":true');
-    expect(readFileSync(path, "utf8")).toBe(html);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      report: { mode: "direct", path, format: "html" },
-    });
-    expect(result.stdout).not.toContain("private thought");
-  },
-);
-test("template escapes and retains prose while chart values come from evidence", async () => {
-  const chat = answer(
-    JSON.stringify({
-      title: "原题",
-      summary: "  原文 <b>结论</b> & 下一句  ",
-      sections: [{ heading: "分析", body: "金额 12.50\n另起一行。", chart: "F1" }],
-      next: "核查记录",
-    }),
-  );
-  const result = await run("billing", "--report", path, "--report-mode", "template");
-  expect(result.exitCode, result.stderr).toBe(0);
-  expect(chat).toHaveBeenCalledOnce();
-  const document = readFileSync(path, "utf8");
-  for (const text of [
-    "原题",
-    "  原文 &lt;b&gt;结论&lt;/b&gt; &amp; 下一句  ",
-    "金额 12.50\n另起一行。",
-    "核查记录",
-    "12.5",
-    "CNY",
-  ])
-    expect(document).toContain(text);
-  expect(document).not.toContain("private thought");
-});
-test("dry-run plans the PDF without writing or calling Chat", async () => {
-  const chat = answer(html);
-  const pdf = join(folder, "new.pdf");
-  const result = await run("billing", "--report", pdf, "--report-mode", "template", "--dry-run");
-  expect(result.exitCode, result.stderr).toBe(0);
-  expect(JSON.parse(result.stdout)).toMatchObject({
-    inferenceCalls: 0,
-    report: { format: "pdf", mode: "template" },
-  });
-  expect(existsSync(pdf)).toBe(false);
+const fragment =
+  "<main><header><h1>M1 · 费用</h1><p>原文 &amp; {F1.current}</p></header><aside>F1.current F2.sharePercent</aside><section><h2>模型分布</h2><figure>C1</figure><p>M1 的本期金额为 {F2.current}。</p></section><footer>核对账单。</footer></main>";
+test.each(["usage", "billing"])("%s rejects a removed mode before inference", async (kind) => {
+  const chat = answer(fragment);
+  for (const mode of ["direct", "template", "guided"]) {
+    const result = await run(kind, "--report", path, "--report-mode", mode);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stderr).toContain("--report-mode");
+    expect(existsSync(path)).toBe(false);
+  }
   expect(chat).not.toHaveBeenCalled();
 });
-test.each([
-  ["--report", "bad.md"],
-  ["--report-mode", "direct"],
-  ["--report", "out.html", "--report-mode", "oops"],
-])("rejects invalid report flags %j", async (...options) => {
-  const result = await run("usage", ...options, "--dry-run");
+test("rejects an unsupported report extension", async () => {
+  const result = await run("usage", "--report", "bad.md", "--dry-run");
   expect(result.exitCode, result.stderr).toBe(2);
 });
 test("existing file is rejected before Chat", async () => {
-  const chat = answer(html);
+  const chat = answer(fragment);
   writeFileSync(path, "original");
   const result = await run("usage", "--report", path);
   expect(result.exitCode).not.toBe(0);
@@ -131,61 +76,16 @@ test("existing file is rejected before Chat", async () => {
   expect(chat).not.toHaveBeenCalled();
 });
 test.each([
-  "<script>alert(1)</script>",
-  "<img src=x>",
-  "<div onclick='go()'>test</div>",
-  "<style>@import 'x';</style>",
-  "<style>p{background:image-set('x' 1x)}</style>",
-  "<p style='background:u&#114;l(https://example.org)'>text</p>",
-  "<svg></svg>",
-  "<meta http-equiv='refresh' content='0;url=x'>",
-])("rejects active or external HTML %s", async (part) => {
-  const chat = answer(html.replace("<body>", "<body>" + part));
-  const result = await run("usage", "--report", path, "--report-mode", "direct");
-  expect(chat).toHaveBeenCalledOnce();
-  expect(result.exitCode).not.toBe(0);
-  expect(existsSync(path)).toBe(false);
-});
-test.each([
-  ["direct", html, "length"],
-  ["direct", "```html\n" + html + "```", "stop"],
-  ["template", '{"title":"incomplete"}', "stop"],
-  [
-    "template",
-    '{"title":"x","summary":"y","sections":[{"heading":"h","body":"b","chart":"F999"}],"next":"z"}',
-    "stop",
-  ],
-])("does not silently repair or retry %s", async (mode, content, finish) => {
+  [fragment, "length"],
+  ["```html\n" + fragment + "```", "stop"],
+  ["<!DOCTYPE html><html><body>Incomplete</body></html>", "stop"],
+  ['{"title":"incomplete"}', "stop"],
+])("does not repair or retry invalid report responses %#", async (content, finish) => {
   const chat = answer(content, finish);
-  const result = await run("usage", "--report", path, "--report-mode", mode);
+  const result = await run("usage", "--report", path);
   expect(chat).toHaveBeenCalledOnce();
   expect(result.exitCode).not.toBe(0);
   expect(existsSync(path)).toBe(false);
-});
-
-test("single group shares use the overall denominator and render a local model key", async () => {
-  const data = JSON.parse(readFileSync(input, "utf8"));
-  data.usage.items.push({
-    model: "sk-personal-secret",
-    metrics: [{ metricCode: "MODEL_USAGE_CALL_COUNT", unit: "times", value: "12" }],
-  });
-  writeFileSync(input, JSON.stringify(data.usage));
-  const chat = answer(
-    JSON.stringify({
-      title: "M1",
-      summary: "M1 & M2",
-      sections: [{ heading: "Group", body: "Model M1", chart: "F3" }],
-      next: "Next",
-    }),
-  );
-  const result = await run("usage", "--report", path, "--report-mode", "template");
-  expect(result.exitCode, result.stderr).toBe(0);
-  const document = readFileSync(path, "utf8");
-  expect(document).toContain("75%");
-  expect(document).toContain("private-model");
-  expect(document + result.stdout + JSON.stringify(chat.mock.calls)).not.toContain(
-    "sk-personal-secret",
-  );
 });
 test("an output created during inference is never replaced", async () => {
   vi.spyOn(Client.prototype, "requestJson").mockImplementation(async () => {
@@ -205,32 +105,55 @@ test("does not require qwen4-specific settings for alternate models", async () =
   expect(body).not.toHaveProperty("thinking_budget");
 });
 test("no paid call when the destination directory is missing", async () => {
-  const chat = answer(html);
+  const chat = answer(fragment);
   const result = await run("billing", "--report", join(folder, "missing", "report.html"));
   expect(result.exitCode).not.toBe(0);
   expect(chat).not.toHaveBeenCalled();
 });
 
-const guidedArgs = () => ["--report", path, "--report-mode", "guided"];
-const fragment =
-  "<main><header><h1>M1 · 费用</h1><p>原文 &amp; {F1.current}</p></header><aside>F1.current F2.sharePercent</aside><section><h2>模型分布</h2><figure>C1</figure><p>M1 的本期金额为 {F2.current}。</p></section><footer>核对账单。</footer></main>";
-test.each(["usage", "billing"])("%s defaults to guided for HTML and PDF", async (kind) => {
-  const chat = answer(fragment.replace("F2.sharePercent", "F2.current"));
-  const preview = await run(kind, "--report", path + ".pdf", "--dry-run");
-  expect(preview.exitCode, preview.stderr).toBe(0);
-  expect(JSON.parse(preview.stdout).report).toMatchObject({ format: "pdf", mode: "guided" });
-  expect(chat).not.toHaveBeenCalled();
-  const result = await run(kind, "--report", path);
-  expect(result.exitCode, result.stderr).toBe(0);
-  expect(chat).toHaveBeenCalledOnce();
-  expect(JSON.parse(result.stdout).report).toMatchObject({ format: "html", mode: "guided" });
-  expect(readFileSync(path, "utf8")).toContain("private-model");
-});
+test.each(["usage", "billing"])(
+  "%s previews PDF and generates a validated HTML report",
+  async (kind) => {
+    // The combined input includes both cost and calls. Select the matching metric and chart.
+    const chat = answer(
+      kind === "billing"
+        ? fragment
+        : "<main><header><h1>Calls</h1><p>Total {F3.current}</p></header><aside>F3.current F5.current</aside><section><h2>Models</h2><figure>C2</figure></section><footer>Check usage.</footer></main>",
+    );
+    const pdf = join(folder, "report.pdf");
+    const preview = await run(kind, "--report", pdf, "--dry-run");
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    expect(JSON.parse(preview.stdout)).toMatchObject({
+      inferenceCalls: 0,
+      report: { format: "pdf", path: pdf, mode: "guided" },
+    });
+    expect(existsSync(pdf)).toBe(false);
+    expect(chat).not.toHaveBeenCalled();
+    const result = await run(kind, "--report", path);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(chat).toHaveBeenCalledOnce();
+    expect(chat.mock.calls[0]?.[0].body).toMatchObject({
+      model: "qwen4-max",
+      enable_thinking: true,
+      max_tokens: 4800,
+    });
+    expect(result.stdout).not.toContain("private thought");
+    expect(JSON.parse(result.stdout).report).toMatchObject({
+      format: "html",
+      path,
+      mode: "guided",
+    });
+    const document = readFileSync(path, "utf8");
+    expect(document).toContain("private-model");
+    expect(document).toContain(kind === "billing" ? "12.50 CNY" : "4 times");
+  },
+);
 test("guided renders the selected chart, KPI references and model-written text in a single masked call", async () => {
   const chat = answer(fragment);
   const result = await run(
     "billing",
-    ...guidedArgs(),
+    "--report",
+    path,
     "--question",
     "费用 private-model ws-test sk-abcdef",
   );
@@ -256,18 +179,24 @@ test.each([
   "5.0 倍",
   "增幅最大",
   "<script>alert(1)</script>",
+  "<div onclick='go()'>test</div>",
+  "<style>@import 'x';</style>",
+  "<style>p{background:image-set('x' 1x)}</style>",
+  "<p style='background:u&#114;l(https://example.org)'>text</p>",
+  "<svg></svg>",
+  "<meta http-equiv='refresh' content='0;url=x'>",
   "<a href='file:///'>x</a>",
   "<img src='https://example.org'>",
 ])("guided rejects unbound, unsafe or unsupported content %s", async (part) => {
   const chat = answer(fragment.replace("原文", part));
-  const result = await run("billing", ...guidedArgs());
+  const result = await run("billing", "--report", path);
   expect(chat).toHaveBeenCalledOnce();
   expect(result.exitCode).not.toBe(0);
   expect(existsSync(path)).toBe(false);
 });
 test("guided rejects a chart without an evidence source", async () => {
   const chat = answer(fragment.replace("C1", "C900"));
-  const result = await run("usage", ...guidedArgs());
+  const result = await run("usage", "--report", path);
   expect(chat).toHaveBeenCalledOnce();
   expect(result.exitCode).not.toBe(0);
   expect(existsSync(path)).toBe(false);
@@ -295,7 +224,7 @@ test("guided keeps call growth, duration growth and duration per call distinct",
   answer(
     "<main><header><h1>视频</h1><p>总量 {F5.factor}，次数 {F4.factor}，单次 {F5.perCallFactor}。</p></header><aside>F4.current F5.current</aside><section><h2>两期比较</h2><figure>C1</figure></section><footer>核查用量。</footer></main>",
   );
-  const result = await run("usage", ...guidedArgs(), "--question", "视频时长");
+  const result = await run("usage", "--report", path, "--question", "视频时长");
   expect(result.exitCode, result.stderr).toBe(0);
   const output = readFileSync(path, "utf8").replace(/<[^>]+>/g, "");
   expect(output).toMatch(/总量 28.4 倍，次数 5 倍，单次 5.68 倍/);
@@ -304,18 +233,22 @@ test("guided keeps call growth, duration growth and duration per call distinct",
 test("guided distribution shows the share of the total, not the share of the leader", async () => {
   const data = JSON.parse(readFileSync(input, "utf8"));
   data.usage.items.push({
-    model: "second-model",
+    model: "sk-personal-secret",
     metrics: [{ metricCode: "MODEL_USAGE_CALL_COUNT", unit: "times", value: 12 }],
   });
   writeFileSync(input, JSON.stringify(data.usage));
-  answer(
+  const chat = answer(
     "<main><header><h1>量</h1><p>总共 {F1.current}</p></header><aside>F1.current F3.current</aside><section><h2>分布</h2><figure>C1</figure></section><footer>核查。</footer></main>",
   );
-  const result = await run("usage", ...guidedArgs());
+  const result = await run("usage", "--report", path);
   expect(result.exitCode, result.stderr).toBe(0);
   const output = readFileSync(path, "utf8");
   expect(output).toContain("width:75%");
   expect(output).toContain("width:25%");
+  expect(output).toContain("private-model");
+  expect(output + result.stdout + JSON.stringify(chat.mock.calls)).not.toContain(
+    "sk-personal-secret",
+  );
 });
 test("guided offers daily charts only when all dates reconcile with the period total", async () => {
   const { billing } = JSON.parse(readFileSync(input, "utf8"));
@@ -329,13 +262,7 @@ test("guided offers daily charts only when all dates reconcile with the period t
     if (index === 1) billing.resultByTime[1].total.amount = "3";
     if (index === 2) billing.resultByTime.pop();
     writeFileSync(input, JSON.stringify(billing));
-    const result = await run(
-      "billing",
-      "--report",
-      join(folder, "daily-" + index + ".html"),
-      "--report-mode",
-      "guided",
-    );
+    const result = await run("billing", "--report", join(folder, "daily-" + index + ".html"));
     expect(result.exitCode, result.stderr).toBe(0);
     const body = chat.mock.calls[index]?.[0].body as { messages: { content: string }[] };
     const charts = JSON.parse(body.messages[1]!.content).charts as Record<string, { type: string }>;
@@ -352,7 +279,7 @@ test("guided rejects references to a multiplier with zero baseline", async () =>
   };
   writeFileSync(input, JSON.stringify({ billing, previousBilling }));
   const chat = answer(fragment.replace("F1.current", "F1.factor"));
-  const result = await run("billing", ...guidedArgs());
+  const result = await run("billing", "--report", path);
   expect(chat).toHaveBeenCalledOnce();
   expect(result.exitCode).not.toBe(0);
   expect(existsSync(path)).toBe(false);

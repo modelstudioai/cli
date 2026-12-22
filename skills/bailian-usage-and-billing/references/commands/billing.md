@@ -23,19 +23,18 @@ Index: [index.md](index.md)
 
 ### `bl billing analyze`
 
-| Field              | Value                                                                                                                                                                                        |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `billing analyze`                                                                                                                                                                            |
-| **Description**    | Analyze postpaid bills with online usage using one paid Chat request                                                                                                                         |
-| **Authentication** | API Key + OpenAPI for live queries                                                                                                                                                           |
-| **Usage**          | `bl billing analyze [--days <n> \| --start <date> --end <date> \| --input <file\|->] [--question <text>] [--analysis-model <model>] [--report <file.html\|file.pdf> [--report-mode <mode>]]` |
+| Field              | Value                                                                                                                                                                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `billing analyze`                                                                                                                                                     |
+| **Description**    | Analyze postpaid bills with online usage using one paid Chat request                                                                                                  |
+| **Authentication** | API Key + OpenAPI for live queries                                                                                                                                    |
+| **Usage**          | `bl billing analyze [--days <n> \| --start <date> --end <date> \| --input <file\|->] [--question <text>] [--analysis-model <model>] [--report <file.html\|file.pdf>]` |
 
 #### Flags
 
 | Flag                                                  | Type   | Required | Description                                                                                                                                                 |
 | ----------------------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--report <file.html\|file.pdf>`                      | string | no       | Save a visual report to a new file. Local Chrome or Chromium is required for PDF.                                                                           |
-| `--report-mode <direct\|template\|guided>`            | string | no       | With --report, use model layout with checked data references (guided, default), raw HTML (direct), or fixed layout (template)                               |
 | `--days <n>`                                          | string | no       | Last 1–31 complete days (UTC+8, default 7), compared with the preceding period                                                                              |
 | `--start <YYYY-MM-DD>`                                | string | no       | First day, inclusive                                                                                                                                        |
 | `--end <YYYY-MM-DD>`                                  | string | no       | Last day, inclusive                                                                                                                                         |
@@ -80,11 +79,7 @@ bl billing analyze --days 7 --report analysis.html
 ```
 
 ```bash
-bl billing analyze --days 7 --report analysis.html --report-mode direct
-```
-
-```bash
-bl billing analyze --days 7 --report analysis.pdf --report-mode template
+bl billing analyze --days 7 --report analysis.pdf
 ```
 
 ### `bl billing breakdown`

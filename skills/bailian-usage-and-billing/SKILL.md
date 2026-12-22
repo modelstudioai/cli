@@ -39,7 +39,7 @@ description: >-
 - 默认比较最近 7 个完整自然日（UTC+8）和前 7 天。账单取后付费账单金额，用量取在线推理，二者范围有差异。先用 `--dry-run` 看计划。`--model` 筛选业务模型，分析默认用 `qwen4-max`，可用 `--analysis-model` 覆盖，不继承通用文本模型设置，`--question` 指定问题，`billing analyze --budget` 可传本期同币种预算。
 - 已有日粒度查询结果时，优先用 `--input <file>` 或 `--input -`，不再请求 OpenAPI。支持 `usage overview/models/trend`、`billing overview/trend` 的 JSON。模型列表必须完整。可按同范围组合 `billing`、`usage` 和可选的等长上期 `previousBilling`、`previousUsage`。先核对各次查询的筛选条件。
 - 用 `--output json` 查看 `conclusion`，按 `findings[].evidence` 的编号查 `evidence` 并核实 `facts` 中的数值。先阅读 `limitations`。若 `status=partial`，只引用已核对的数据。实时查询的 `nextSteps` 可附只读命令，默认不执行。文件输入不推断原始筛选条件。`usage` 顶层字段记录本次推理的 Token，业务用量在 `facts.usage`。缺少分组或对比数据时不要按零计算。
-- 用户要求可视化报告时，在分析命令中加 `--report <新文件.html|新文件.pdf>`，PDF 需本机 Chrome 或 Chromium。默认 `guided` 由模型编排章节与选图，CLI 校验数据引用并填入数值、图表和本地模型名。需要保留模型生成的静态 HTML 时用 `--report-mode direct`，需要固定排版和模型名对照时用 `--report-mode template`。报告模式下 `qwen4-max` 开启思考，`--output json` 返回文件信息和本次 `modelAliases`。代号仅在当前报告内有效。分享前检查模型名，根据原始数据核实模型结论。格式或安全检查失败时不要自动重试。
+- 用户要求可视化报告时，在分析命令中加 `--report <新文件.html|新文件.pdf>`，PDF 需本机 Chrome 或 Chromium。由模型编排章节与选图，CLI 校验数据引用并填入数值、图表和本地模型名。报告模式下 `qwen4-max` 开启思考，`--output json` 返回文件信息和本次 `modelAliases`。代号仅在当前报告内有效。分享前检查模型名，根据原始数据核实模型结论。格式或安全检查失败时不要自动重试。
 
 ## Agent 调用
 
