@@ -143,8 +143,8 @@ export function diagnose(
           "exhausted",
           "RESET_CARD_AVAILABLE",
           label(
-            "Quota depleted. Confirm a reset card in the console to restore it.",
-            "额度耗尽，可在控制台确认使用重置卡。",
+            "Quota depleted. Review a card reference before reset-card use.",
+            "额度耗尽，请核对重置卡引用后再执行 reset-card use。",
           ),
         );
       else

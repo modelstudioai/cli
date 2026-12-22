@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { dirname } from "path";
 import { randomUUID } from "node:crypto";
 import {
@@ -136,6 +137,14 @@ export function readJsonc(path: string): Record<string, unknown> {
   }
 }
 
+// Capture the same serialized files as the real adapters without creating backups or directories.
+const staged = new AsyncLocalStorage<Map<string, string>>();
+export function stageAgentFiles(agent: AgentDef, params: WriteParams) {
+  const files = new Map<string, string>();
+  const summary = staged.run(files, () => agent.write(params));
+  return { files, summary };
+}
+
 /** Atomically write `data` as pretty JSON with owner-only permissions. */
 export function writeJsonAtomic(path: string, data: unknown): void {
   writeTextAtomic(path, JSON.stringify(data, null, 2) + "\n");
@@ -143,6 +152,11 @@ export function writeJsonAtomic(path: string, data: unknown): void {
 
 /** Atomically write raw text with owner-only permissions. */
 export function writeTextAtomic(path: string, content: string): void {
+  const target = staged.getStore();
+  if (target) {
+    target.set(path, content);
+    return;
+  }
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${randomUUID()}.tmp`;
   const handle = openSync(tmp, "wx", 0o600);
@@ -159,10 +173,12 @@ export function writeTextAtomic(path: string, content: string): void {
 }
 
 /** Private backup. Multiple Agent updates in the same second keep separate copies. */
-export function backup(path: string): void {
+export function backup(path: string): string | undefined {
+  if (staged.getStore()) return;
   if (!existsSync(path)) return;
   const name = `${path}.bak.${Date.now()}-${randomUUID()}`;
   writeFileSync(name, readFileSync(path), { flag: "wx", mode: 0o600 });
+  return name;
 }
 
 /** Whether a base URL targets the Anthropic-messages compatible endpoint. */

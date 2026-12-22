@@ -1,3 +1,4 @@
+import { contract, check } from "../token-plan/diagnostics.ts";
 import { defineCommand, unwrapResponse } from "bailian-cli-core";
 import { renderQuotaBox, readNumber, type QuotaSection } from "./quota-box.ts";
 
@@ -98,8 +99,28 @@ export default defineCommand({
     const result = await ctx.client.console(TOKEN_PLAN_USAGE_API, {});
     const windows = readWindows(unwrapResponse(result as Record<string, unknown>));
 
+    const usage = toJson(windows);
+    const partial =
+      !usage.hasQuotaData ||
+      windows.some((row) => row.resetTime === undefined || row.percentage === undefined);
+    const meta = contract(
+      "personal",
+      "self",
+      settings.consoleRegion ??
+        (settings.consoleSite === "international" ? "ap-southeast-1" : "cn-beijing"),
+      [
+        check(
+          TOKEN_PLAN_USAGE_API,
+          usage.hasQuotaData ? "ok" : "no_data",
+          usage.hasQuotaData ? "REPORTED" : "NO_DATA",
+          { windows: windows.length },
+          partial ? "Check status / 查看 status" : "",
+        ),
+      ],
+      partial,
+    );
     ctx.output.result(
-      toJson(windows),
+      { ...usage, ...meta, usageUnit: "ratio", source: TOKEN_PLAN_USAGE_API },
       format === "text" ? { text: renderView(windows, Date.now()) } : undefined,
     );
   },

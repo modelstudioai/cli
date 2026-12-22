@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, afterEach, expect, test, vi } from "vite-plus/test";
 import {
   BailianError,
@@ -33,7 +36,7 @@ const keyResponse = {
   Data: {
     ApiKeyId: "key-test",
     MaskedApiKey: "placeholder-***",
-    PlainApiKey: "placeholder-one-time-key",
+    PlainApiKey: "sk-sp-placeholder-one-time-key",
     Description: "Test key",
   },
 };
@@ -182,23 +185,23 @@ const cases: Scenario[] = [
     command: commands.tokenPlanCreateKey,
     flags: { accountId: "account-test", workspaceId: "ws-test", description: "Test key" },
     response: keyResponse,
-    want: keyResponse,
-    text: "PlainApiKey (shown once): placeholder-one-time-key",
+    want: { keyId: "key-test", delivered: true },
+    text: "key-test",
   },
   {
     name: "token-plan assign-seats",
     command: commands.tokenPlanAssignSeats,
     flags: { workspaceId: "ws-test", seatType: "pro", accountId: ["one", "two"] },
     response: assignmentResponse,
-    want: assignmentResponse,
-    text: "Seats assigned successfully.",
+    want: { verified: ["one", "two"], unresolved: [] },
+    text: "BatchAssignSeats",
   },
   {
     name: "token-plan add-member",
     command: commands.tokenPlanAddMember,
     flags: { accountName: "Demo", orgId: "org-test", specType: "pro" },
     response: memberResponse,
-    want: memberResponse,
+    want: { accountId: "account-test", seatAssigned: true },
     text: "account-test",
   },
   {
@@ -291,6 +294,11 @@ async function invoke(
       },
     },
   });
+  const privateDir =
+    scenario.command === commands.tokenPlanCreateKey
+      ? mkdtempSync(join(tmpdir(), "tp-output-"))
+      : undefined;
+  const secretFile = privateDir ? join(privateDir, "key") : undefined;
   const client = {
     baseUrl: REGIONS.cn,
     resolveOpenApiHost: (host: string) => host,
@@ -335,6 +343,7 @@ async function invoke(
             },
           ],
         };
+      if (api.endsWith("/subscription")) return { status: "VALID", specCode: "pro" };
       if (api.endsWith("token-plan.detail"))
         return {
           items: [
@@ -353,25 +362,91 @@ async function invoke(
     openApiQueryJson: async (options: Record<string, unknown>) => {
       openCalls.push(structuredClone(options));
       if (failure) throw new BailianError("Original OpenAPI failure", ExitCode.GENERAL);
+      if (options.action === "GetOrganization") return { Data: { OrgId: "org-test" } };
+      if (options.action === "GetTokenPlanAccountDetail")
+        return {
+          Data: {
+            AccountId: "admin",
+            OrgMemberships: [
+              {
+                OrgId: "org-test",
+                RoleCode: "ORG_OWNER",
+                Workspaces: [{ WorkspaceId: "ws-test" }],
+              },
+            ],
+          },
+        };
+      if (options.action === "GetSeatSubscriptionSummary")
+        return {
+          Data: {
+            ProductCode: "sfm_tokenplanteams_dp_cn",
+            SubscriptionGroupList: [
+              {
+                SpecType: "pro",
+                SubscriptionTotalNumber: 2,
+                SubscriptionAssignedNumber: 0,
+                EquityList: [{ EquityType: "CREDITS", TotalValue: 100, SurplusValue: 100 }],
+              },
+            ],
+          },
+        };
+      if (
+        options.action === "GetSubscriptionSeatDetails" &&
+        scenario.command !== commands.tokenPlanListSeats
+      ) {
+        if (scenario.command === commands.tokenPlanCreateKey)
+          return { Data: { Total: 1, Items: [seat] } };
+        const posted = openCalls.some((call) => call.method === "POST" && call.path !== "/");
+        const accounts =
+          scenario.command === commands.tokenPlanAddMember
+            ? ["account-test", null]
+            : ["one", "two"];
+        return {
+          Data: {
+            Total: 2,
+            Items: accounts.map((id, index) => ({
+              ...seat,
+              SeatId: "seat-" + index,
+              AssignedStatus: posted && id ? "ASSIGNED" : "UNASSIGNED",
+              AccountId: posted ? id : undefined,
+            })),
+          },
+        };
+      }
       return structuredClone(scenario.response);
     },
   };
   let exitCode = 0;
   try {
     try {
-      await scenario.command.run({
+      const context = {
         settings,
-        flags: scenario.flags,
+        flags: secretFile ? { ...scenario.flags, secretFile } : scenario.flags,
         client,
         localize,
         output: reporter.output,
         identity: { binName: "bl", version: "test", clientName: "test", npmPackage: "test" },
-      } as never);
+      };
+      if (scenario.command.prepare) {
+        const prepared = await scenario.command.prepare(context as never);
+        if (display.dryRun) reporter.output.result(prepared.preview);
+        else
+          await scenario.command.run({
+            ...context,
+            prepared: prepared.data,
+            confirmed: true,
+          } as never);
+      } else await scenario.command.run(context as never);
+      if (secretFile && !display.dryRun) {
+        expect(readFileSync(secretFile, "utf8").trim()).toBe(keyResponse.Data.PlainApiKey);
+        expect(statSync(secretFile).mode & 0o077).toBe(0);
+      }
     } catch (error) {
       exitCode = reporter.error(error);
     }
     return { stdout, stderr, strayOut, strayErr, exitCode };
   } finally {
+    if (privateDir) rmSync(privateDir, { recursive: true, force: true });
     stdoutSpy.mockRestore();
     stderrSpy.mockRestore();
   }
@@ -390,20 +465,35 @@ test.each(matrix)(
     expect(result.exitCode, result.stderr + result.strayErr).toBe(0);
     expect(result.strayOut).toBe("");
     expect(result.strayErr).toBe("");
-    if (display.format === "json") expect(JSON.parse(result.stdout)).toEqual(scenario.want);
+    if (display.format === "json" && scenario.name.includes("token-plan")) {
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        schemaVersion: 1,
+        queriedAt: expect.any(String),
+        ...(scenario.want as object),
+      });
+    } else if (display.format === "json") expect(JSON.parse(result.stdout)).toEqual(scenario.want);
     else expect(result.stdout).toContain(scenario.text);
-    expect(result.stderr).not.toContain("placeholder-one-time-key");
+    expect(result.stdout + result.stderr).not.toMatch(
+      /placeholder-one-time-key|placeholder-\*\*\*/,
+    );
     expect(calls.length + openCalls.length).toBeGreaterThan(0);
   },
 );
-test.each(cases)("$name dry-run is one JSON result without API calls", async (scenario) => {
+test.each(cases)("$name dry-run returns a plan without mutations", async (scenario) => {
   const result = await invoke(scenario, { format: "json", quiet: true, dryRun: true });
   expect(result.exitCode, result.stderr).toBe(0);
   expect(result.strayOut).toBe("");
   expect(result.strayErr).toBe("");
   expect(JSON.parse(result.stdout)).toBeTypeOf("object");
   expect(calls).toEqual([]);
-  expect(openCalls).toEqual([]);
+  if (scenario.command.prepare)
+    expect(openCalls.map((row) => row.action)).toEqual([
+      "GetOrganization",
+      "GetTokenPlanAccountDetail",
+      "GetSubscriptionSeatDetails",
+      "GetSeatSubscriptionSummary",
+    ]);
+  else expect(openCalls).toEqual([]);
 });
 
 test.each(["text", "json"] as const)(
@@ -534,11 +624,18 @@ test.each(["text", "json"] as const)(
     }
   },
 );
-test("OpenAPI parameters and one-time key disclosure stay unchanged", async () => {
+test("OpenAPI parameters stay unchanged and one-time key stays private", async () => {
   const scenario = cases.find((item) => item.name === "token-plan create-key")!;
   const result = await invoke(scenario, { format: "json", quiet: true });
-  expect(JSON.parse(result.stdout).Data.PlainApiKey).toBe("placeholder-one-time-key");
-  expect(openCalls[0]).toMatchObject({
+  expect(JSON.parse(result.stdout).keyId).toBe("key-test");
+  expect(result.stdout).not.toMatch(/PlainApiKey|MaskedApiKey|placeholder/);
+  expect(openCalls.map((call) => call.action)).toEqual([
+    "GetTokenPlanAccountDetail",
+    "GetSubscriptionSeatDetails",
+    "CreateTokenPlanKey",
+    "GetSubscriptionSeatDetails",
+  ]);
+  expect(openCalls[2]).toMatchObject({
     action: "CreateTokenPlanKey",
     method: "POST",
     version: "2026-02-10",

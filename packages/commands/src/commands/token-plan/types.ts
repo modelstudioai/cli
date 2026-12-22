@@ -1,5 +1,6 @@
 export interface TokenPlanSeatEquity {
   EquityType?: string;
+  EquityUnit?: string;
   CycleInstanceId?: string;
   CycleStartTime?: number;
   CycleEndTime?: number;
@@ -13,6 +14,7 @@ export interface TokenPlanSeatDetail {
   EquityList?: TokenPlanSeatEquity[];
   EndTime?: number;
   SeatId?: string;
+  WorkspaceId?: string;
   SpecType?: string;
   StartTime?: number;
   AssignedStatus?: string;

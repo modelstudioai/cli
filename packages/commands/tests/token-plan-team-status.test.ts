@@ -27,11 +27,18 @@ async function run(
   packs: unknown[] = [{ Items: [], Total: 0 }],
   billing?: { tiers?: unknown; seats?: unknown; packages?: unknown },
   tier?: string,
+  role = "ORG_OWNER",
+  language: "en-US" | "zh-CN" = "zh-CN",
 ) {
   const result = vi.fn();
   const openApiQueryJson = vi.fn(async ({ queryParams, action }) => {
     if (action === "GetTokenPlanAccountDetail")
-      return { Data: { AccountId: "secret-account", OrgMemberships: [] } };
+      return {
+        Data: {
+          AccountId: "secret-account",
+          OrgMemberships: role ? [{ OrgId: "org", RoleCode: role, Workspaces: [] }] : [],
+        },
+      };
     if (action === "CheckTokenPlanAutoRenewal") return { Data: { AutoRenewal: 0 } };
     if (action === "GetSeatSubscriptionSummary" || action === "GetSubscriptionSummary") {
       const value =
@@ -61,7 +68,7 @@ async function run(
       openApiQueryJson,
     },
     settings: { output: "text" },
-    localize: (t: LocalizedText) => (typeof t === "string" ? t : t["zh-CN"]),
+    localize: (text: LocalizedText) => (typeof text === "string" ? text : text[language]),
     output: { result },
   } as never);
   const [report, view] = result.mock.calls[0]!;
@@ -262,4 +269,125 @@ test("filters retain the visible subtotal, and failed pages preserve BSS totals"
   expect(failed.report.sharedPackages.total).toBe(0);
   expect(failed.report.seatPages).toBeNull();
   expect(failed.report.partial).toBe(true);
+});
+test("ordinary members only see their own seat and no organization balance", async () => {
+  const { report } = await run(
+    [{ Total: 2, Items: [seat, { ...seat, SeatId: "other", AccountId: "another" }] }],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    "ORG_MEMBER",
+  );
+  expect(report).toMatchObject({
+    scope: "self",
+    visibility: "self",
+    sharedPackages: null,
+    seatQuota: null,
+    subscriptionStats: null,
+    summary: { total: 1 },
+  });
+  expect(report.seats.map((item: { seatId: string }) => item.seatId)).toEqual(["seat-1"]);
+});
+test.each(["en-US", "zh-CN"] as const)(
+  "member status keeps successful seat text and JSON consistent in %s",
+  async (language) => {
+    const { report, text } = await run(
+      [{ Total: 2, Items: [seat, { ...seat, SeatId: "hidden-seat", AccountId: "other" }] }],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "ORG_MEMBER",
+      language,
+    );
+    expect(report).toMatchObject({ visibility: "self", seatPages: null, summary: { total: 1 } });
+    expect(text).not.toMatch(/Seat query failed|席位查询失败|hidden-seat/);
+    expect(text).toContain(language === "en-US" ? "Visible seats: 1" : "可见席位 1");
+    expect(report.seats).toHaveLength(1);
+  },
+);
+test.each(["en-US", "zh-CN"] as const)(
+  "member status distinguishes no own seats from a failed query in %s",
+  async (language) => {
+    const { report, text } = await run(
+      [{ Total: 1, Items: [{ ...seat, AccountId: "other" }] }],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "ORG_MEMBER",
+      language,
+    );
+    expect(report).toMatchObject({ visibility: "self", seatPages: null, summary: { total: 0 } });
+    expect(text).not.toMatch(/Seat query failed|席位查询失败/);
+    expect(text).toContain(
+      language === "en-US"
+        ? "No matching active seats visible."
+        : "未查到可见且符合条件的有效席位。",
+    );
+  },
+);
+test.each(["en-US", "zh-CN"] as const)(
+  "member status still reports actual seat query failures in %s",
+  async (language) => {
+    const { report, text } = await run(
+      [new Error("seat unavailable")],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "ORG_MEMBER",
+      language,
+    );
+    expect(report).toMatchObject({ partial: true, summary: { total: null } });
+    expect(report.errors).toContainEqual(expect.objectContaining({ source: "seats" }));
+    expect(text).toContain(language === "en-US" ? "Seat query failed" : "席位查询失败");
+    expect(text).not.toMatch(/No matching active seats visible|未查到可见且符合条件的有效席位/);
+  },
+);
+test.each(["", "UNRECOGNIZED"])(
+  "unverified role %s never exposes a third party or shared packages",
+  async (role) => {
+    const { report, text } = await run(
+      [{ Total: 2, Items: [seat, { ...seat, SeatId: "hidden-seat", AccountId: "other" }] }],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      role,
+    );
+    expect(report).toMatchObject({
+      scope: "self",
+      partial: true,
+      sharedPackages: null,
+      seatQuota: null,
+      subscriptionStats: null,
+      summary: { total: 1 },
+    });
+    expect(JSON.stringify(report) + text).not.toContain("hidden-seat");
+  },
+);
+test("partial status removes signed URLs and echoed credentials", async () => {
+  const { report, text } = await run([{ Items: [seat], Total: 1 }], undefined, [
+    new Error(
+      "Denied https://example.org/path?signature=exampleBearer Authorization: Bearer private-example",
+    ),
+  ]);
+  expect(JSON.stringify(report) + text).not.toMatch(/exampleBearer|private-example/);
+  expect(report.partial).toBe(true);
+});
+test("tracks active shared package details independently from billing totals", async () => {
+  const { report, text } = await run(visible, undefined, [{ Items: [pack], Total: 1 }], billing);
+  expect(report).toMatchObject({
+    partial: true,
+    sharedPackageDetails: {
+      source: "ListSubscriptionSharedPackages",
+      status: "count_mismatch",
+      activeCount: 1,
+      summaryCount: 0,
+    },
+  });
+  expect(report.sharedPackages.items).toHaveLength(1);
+  expect(text).toContain("共享包明细与账务汇总数量不一致");
 });

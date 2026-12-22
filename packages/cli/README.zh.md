@@ -299,6 +299,31 @@ MCP 管理命令和云端 Skill 命令会用工作空间 ID 自动拼接北京�
 
 用 `bl mcp connect --server <code> --transport streamable-http --agent cursor` 注册工作空间端点。接入时默认开通尚未启用的服务。用 `--and-activate=false` 可仅接入已启用的服务。项目级注册需在项目根目录加 `--scope project`。Agent 配置和备份可能含有 API Key。用 `bl mcp disconnect --server <code> --agent cursor` 可离线移除相同作用域的本地托管注册。
 
+使用 `bl token-plan status --include-prices` 同时查看状态与公开报价。授权后使用 `--dry-run` 预览席位、续费、代扣和接入计划，可能读取远端状态。仅在核对目标及影响并明确同意后传 `--yes`。写后显示待核验时，先回查，勿盲目重试。
+
+| 任务           | 命令（在 `bl token-plan` 后使用）                                                                                                                                                                        |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 个人密钥       | `key get` 查询标识，`key create` 和 `key reset` 必须传 `--secret-file <新文件>`。重置会使旧密钥失效。原团队 `create-key` 同样需要新文件。                                                                |
+| 团队席位       | `list-seats` 默认取完分页。`add-member` 使用已知的 `--account-name`，服务端返回账号 ID。分配和回收用 `assign-seats`、`revoke-seats`，重复传 `--account-id`。回收只影响席位。                             |
+| 邀请链接       | `invite link get/create/revoke` 需 `--org-id`。生成时指定 `--sso-source`、`--expire-type` 和 `--secret-file`。链接与密钥只写入新建的 0600 私有文件，Windows 请使用 WSL。                                 |
+| 自动续费与代扣 | `autorenew periods` 查可选周期，`autorenew set --edition team --mode on --period 1M --dry-run` 预览。使用 `payment get`、`payment unbind` 查询和解除代扣，显式指定版本。                                 |
+| 重置卡         | 从 `status --edition personal --output json` 取得 `cardRef`，`reset-card use --card-ref <引用>` 将消耗一张卡。                                                                                           |
+| 接入           | `connect --agent codex --edition personal --model <模型> --preview` 预览。写入需指定 `--key-file <私有文件>` 并移除 `--preview`。可重复传 `--with-tools <权益码>` 查询指引。不会自动发起推理或安装工具。 |
+
+使用 `bl token-plan catalog --anonymous --region cn-beijing` 只查公共目录。登录后可查看工具权益，加 `--include-models` 可核对供应商和规格。公开报价不代表本人到手价或购买资格，购买前请在 `buy` 链接核价，价格变化时停止确认。
+
+运行 `bl token-plan catalog` 可免登录查询各版本模型数量、个人版价格和售卖状态。国内站个人版按月、季、年询价，月度 Credits 为控制台套餐卡片参考值，实际额度以 `status` 为准。用 `--edition team` 查看国内站单席月付、年付报价和每月额度。国际站团队版支持单席月付与年付美元询价，档位与额度采用已核对的商品配置，金额实时查询且不含税，账号税费以购买页为准。JSON 标注档位配置来源及核对日期。各周期均展示整期总价。JSON 的 `price` 保留月价，`prices` 按周期列出报价。加 `--include-models` 展开模型列表。实际成交价以控制台为准。
+
+运行 `bl token-plan autorenew get` 只读查看个人版与团队版的自动续费状态和续费周期。可用 `--edition personal` 或 `--edition team` 单独查询。个人版还需要 Console 访问权限。`bl token-plan status --edition all` 的 `autoRenew` 字段包含相同结果，团队版到期时间按席位查看。查询不会改变续费设置或触发支付。
+
+使用 OpenAPI 凭证运行 `bl token-plan account get` 查看当前账号在各组织和工作空间中的角色及成员状态。运行 `bl token-plan org get` 查看当前组织、所有者账号 ID 和单点登录方式。登录方式查询失败时仍保留组织信息。
+
+运行 `bl token-plan status --edition all` 可用同一 OpenAPI 身份同时查询个人版和团队版（推荐 `bl auth login --oauth`）。JSON 中 `account` 和 `organization` 分别提供账号、组织及工作空间角色、单点登录方式。个人、席位和共享包额度分别展示。单侧失败时，JSON 中该版本为 `null`，查看 `partial` 和 `errors` 确认原因。省略 `--edition` 默认汇总可查范围。`checks` 提供判断依据和恢复指引，`warnings` 记录缺项。个人版按模型、工具和单位分别列出近 24 小时消耗，额度展示剩余量。团队版可用 `--tier standard --assignment assigned` 筛选席位，`mine` 仅在可核对时标记归属。
+
+登录控制台后，运行 `bl token-plan status --edition personal` 查看个人订阅、额度与重置时间、工具权益、可用重置卡和额外用量包。使用 `--output json` 时，可通过 `partial` 和 `errors` 判断哪些查询未成功。
+
+运行 `bl token-plan status --edition team` 分页汇总可见的有效席位，查看分配状态、剩余 Credits、周期结束和订阅到期时间。加 `--seat-id <id>` 只查看一个席位。团队版使用 OpenAPI 凭证（支持 `bl auth login --oauth`），默认在 `sharedPackages` 中单独汇总生效共享用量包的余额和最近周期结束时间。指定 `--seat-id` 时跳过共享包。查询不完整时检查 `partial` 和 `errors`。缺失额度显示为 `—`。
+
 使用已有的普通 API Key 或 Token Plan 订阅 Key，都执行同一条命令：
 
 ```bash

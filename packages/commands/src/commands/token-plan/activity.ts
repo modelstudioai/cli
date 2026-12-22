@@ -1,3 +1,4 @@
+import { safeMessage } from "./privacy.ts";
 import { failureCode } from "./diagnostics.ts";
 import { BailianError, type Client, unwrapConsoleResponse } from "bailian-cli-core";
 import { readNumber } from "../usage/quota-box.ts";
@@ -46,7 +47,7 @@ export async function loadActivity(client: Client, international: boolean) {
       errors.push({
         source,
         reasonCode: failureCode(error),
-        message: error instanceof Error ? error.message : String(error),
+        message: safeMessage(error),
       });
       return null;
     }

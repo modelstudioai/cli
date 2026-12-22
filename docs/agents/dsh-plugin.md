@@ -52,6 +52,8 @@
 - [ ] `dist/`（node）+ `dist/web/client.js`（浏览器）；根 `.gitignore` 忽略 `dist` / `*.tsbuildinfo`
 - [ ] `main` / `types` / `exports` / `files` 与产物一致
 - [ ] tsdown `clean: false`
+- [ ] CSS 虚拟模块 ID 仅使用序号与文件名，不得包含构建目录；真实路径保存在构建内映射中，用于读取和 watch。同一文件复用 ID，同名不同目录文件必须区分。
+- [ ] 检查最终 npm tarball 的 JS 和 source map，确认不携带开发机绝对路径；保留模块加载、CSS 注入及 source map 调试能力。
 
 ### C. web 半边界
 

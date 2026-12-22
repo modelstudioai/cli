@@ -1,3 +1,4 @@
+import { safeMessage } from "./privacy.ts";
 import {
   BailianError,
   httpTransport,
@@ -176,12 +177,21 @@ export function periods(options?: OrderTime) {
     throw new BailianError("Unsupported billing cycle. / 暂不支持该付款周期。");
   return supported.length ? supported : ["month" as const];
 }
-export function previewCycles(quote: PaymentRequest, available: BillingPeriod[]) {
+function billingCycle(period: BillingPeriod, annualInMonths: boolean) {
+  return period === "year" && annualInMonths
+    ? { pricingCycle: "Month", duration: "12", pricingCycleTitle: "个月" }
+    : cycles[period];
+}
+export function previewCycles(
+  quote: PaymentRequest,
+  available: BillingPeriod[],
+  annualInMonths = false,
+) {
   return available.map((period) => ({
     ...quote,
     dependsOn: "GetCommodity",
     whenSupported: period,
-    params: { ...quote.params, ...cycles[period] },
+    params: { ...quote.params, ...billingCycle(period, annualInMonths) },
   }));
 }
 export async function quotePeriods(
@@ -189,6 +199,7 @@ export async function quotePeriods(
   timeout: number,
   expected: Record<string, string>,
   available: BillingPeriod[],
+  annualInMonths = false,
 ) {
   const prices: Prices = {};
   const errors: { source: string; message: string }[] = [];
@@ -196,7 +207,7 @@ export async function quotePeriods(
   for (const period of available) {
     try {
       prices[period] = await queryPrice(
-        { ...quote, params: { ...quote.params, ...cycles[period] } },
+        { ...quote, params: { ...quote.params, ...billingCycle(period, annualInMonths) } },
         timeout,
         expected,
         period,
@@ -205,7 +216,7 @@ export async function quotePeriods(
       prices[period] = null;
       errors.push({
         source: period === "month" ? "price" : "price." + period,
-        message: error instanceof Error ? error.message : String(error),
+        message: safeMessage(error),
       });
     }
   }

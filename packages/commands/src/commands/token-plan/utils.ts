@@ -82,7 +82,7 @@ function resolveRegion(baseUrl: string): Region {
 }
 
 /** ModelStudio OpenAPI host for the given DashScope base URL preset. */
-function modelStudioHost(baseUrl: string): string {
+export function modelStudioHost(baseUrl: string): string {
   const region = resolveRegion(baseUrl);
   return MODEL_STUDIO_HOSTS[region] ?? MODEL_STUDIO_HOSTS.cn!;
 }
@@ -139,7 +139,7 @@ export async function callTokenPlanApi<T extends TokenPlanApiResponse>(opts: {
 }): Promise<T> {
   const { client, action, path, method, queryParams } = opts;
   const host = modelStudioHost(client.baseUrl);
-  return client.openApiQueryJson<T>({
+  const response = await client.openApiQueryJson<T>({
     host,
     path,
     action,
@@ -147,4 +147,7 @@ export async function callTokenPlanApi<T extends TokenPlanApiResponse>(opts: {
     method,
     queryParams,
   });
+  if (response.Success === false)
+    throw new BailianError(response.Message || response.Code || action);
+  return response;
 }

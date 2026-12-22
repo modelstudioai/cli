@@ -300,6 +300,31 @@ Use `bl mcp activate --server <code,...>` or `bl mcp deactivate --server <code,.
 
 Use `bl mcp connect --server <code> --transport streamable-http --agent cursor` to register the workspace endpoint. Connecting activates an inactive service by default. Use `--and-activate=false` to connect only to active services. Add `--scope project` from the project root for project-level registration. Agent config files and backups can contain your API key. `bl mcp disconnect --server <code> --agent cursor` removes the matching local registration offline. Use the same scope for both commands.
 
+Use `bl token-plan status --include-prices` to add public quotes. Run `--dry-run` to review seat, renewal, payment and agent plans. Planning can read live state. Supply `--yes` only after explicit approval. Recheck pending operations before retrying.
+
+| Task                | Commands under `bl token-plan`                                                                                                                                                                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Personal keys       | `key get` shows an ID. `key create`, `key reset` and the existing team `create-key` require `--secret-file <new-path>`. Reset invalidates the old key.                                                                                          |
+| Team seats          | `list-seats` reads all pages by default. `add-member` takes a known `--account-name` and returns the ID. Repeat `--account-id` for `assign-seats` and `revoke-seats`. Revocation preserves membership.                                          |
+| Invitations         | `invite link get/create/revoke` require `--org-id`. Creation also needs `--sso-source`, `--expire-type` and `--secret-file`. Keys and links are delivered only to new private files (0600, use WSL on Windows).                                 |
+| Renewal and payment | Check `autorenew periods` before `autorenew set --edition team --mode on --period 1M --dry-run`. Use `payment get` and `payment unbind` with an explicit edition.                                                                               |
+| Reset cards         | Read `cardRef` from personal status. `reset-card use --card-ref <ref>` consumes one card.                                                                                                                                                       |
+| Agents              | Preview `connect --agent codex --edition personal --model <model> --preview`. To apply, remove `--preview` and supply `--key-file <private-path>`. Repeat `--with-tools <plan-code>` for guidance. No automatic inference or tool installation. |
+
+Use `bl token-plan catalog --anonymous --region cn-beijing` for public data only. Signed-in users can view benefits and add `--include-models` for provider and specification matches. Public quotes do not establish eligibility or account prices. Follow `buy` and stop if the amount changes.
+
+Run `bl token-plan catalog` without signing in to compare model counts, personal prices and availability. Domestic quotes cover full months, quarters and years for personal plans, and months and years per team seat. International team quotes cover one seat for a month or a full year in USD. Tier specifications use verified product configuration. Monetary amounts are queried live and exclude tax; check account taxes on Buy. JSON identifies the tier configuration source and its verification date. Personal monthly Credits are plan card references. Check `status` for actual grants. JSON keeps the monthly `price` and lists quotes by period in `prices`. Add `--include-models` to list models. Check the final price in the console.
+
+Run `bl token-plan autorenew get` to check renewal settings and periods for both editions. Use `--edition personal` or `--edition team` to narrow the query. Personal lookup also requires Console access. `bl token-plan status --edition all` includes these results in `autoRenew` and shows team expiry per seat. Reads never change settings or initiate payments.
+
+With OpenAPI credentials, use `bl token-plan account get` to inspect your organization and workspace roles. Use `bl token-plan org get` for the current organization, owner account ID and SSO options. Organization details remain available if the SSO lookup fails.
+
+Run `bl token-plan status --edition all` with one OpenAPI identity (OAuth recommended) to view your account, organization, workspace roles and SSO options alongside separate personal, seat and shared package balances. In JSON, a failed edition is `null`. Inspect `partial` and `errors` for missing results. By default `status` checks both editions. Inspect `checks` for evidence and recovery guidance and `warnings` for missing data. Personal activity covers the last 24 hours by model, tool and unit. Filter team seats with `--tier standard --assignment assigned`. A null `mine` indicates unverified ownership.
+
+After Console sign-in, run `bl token-plan status --edition personal` to check your subscription, usage and reset times, tool benefits, available reset cards and add-ons. Use `--output json` and check `partial` and `errors` before relying on individual results.
+
+Run `bl token-plan status --edition team` to summarize visible active seats, assignments, remaining Credits, cycle ends and subscription expiry. Use `--seat-id <id>` for one seat. Team mode requires OpenAPI credentials (`bl auth login --oauth` is supported) and reports active shared packages separately under `sharedPackages` unless `--seat-id` is set. Check `partial` and `errors` for incomplete results. Missing quota values appear as `—`.
+
 To use an existing ordinary API key or a Token Plan subscription key, run the same command:
 
 ```bash

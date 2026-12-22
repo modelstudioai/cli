@@ -1,3 +1,5 @@
+import { contract, check } from "../diagnostics.ts";
+import { billingTarget } from "../bss-summary.ts";
 import { BailianError, defineCommand, type Client, type LocalizedText } from "bailian-cli-core";
 import {
   callTokenPlanApi,
@@ -111,7 +113,24 @@ export async function loadAccount(client: Client) {
     method: "GET",
     queryParams: {},
   });
-  return accountReport(result.Data);
+  const data = accountReport(result.Data);
+  return {
+    ...contract(
+      "team",
+      "self",
+      billingTarget(client).international ? "ap-southeast-1" : "cn-beijing",
+      [
+        check(
+          action,
+          data.partial ? "unknown" : "ok",
+          data.partial ? "MEMBERSHIP_INCOMPLETE" : "REPORTED",
+          { organizations: data.organizations?.length ?? null },
+          data.partial ? "Check organization / 核对组织" : "",
+        ),
+      ],
+    ),
+    ...data,
+  };
 }
 export default defineCommand({
   auth: "openapi",

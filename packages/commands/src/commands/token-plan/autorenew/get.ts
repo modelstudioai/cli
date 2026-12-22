@@ -1,3 +1,5 @@
+import { safeMessage } from "../privacy.ts";
+import { contract, check } from "../diagnostics.ts";
 import {
   BailianError,
   defineCommand,
@@ -73,6 +75,7 @@ function renewal(
 }
 interface Instance {
   InstanceID: string;
+  ProductCode?: string;
   RenewStatus?: string;
   RenewalDuration?: number;
   RenewalDurationUnit?: string;
@@ -105,7 +108,10 @@ async function personal(client: Client, reads: Reads) {
   const mode = row?.RenewStatus;
   if (!row || (mode !== "AutoRenewal" && mode !== "NotRenewal" && mode !== "ManualRenewal"))
     throw new BailianError("Personal renewal status unavailable. / 未返回匹配的个人版续费状态。");
-  return renewal(mode, row.RenewalDuration, row.RenewalDurationUnit, data?.endTime);
+  return {
+    ...renewal(mode, row.RenewalDuration, row.RenewalDurationUnit, data?.endTime),
+    ...(row.ProductCode ? { productCode: row.ProductCode } : {}),
+  };
 }
 async function team(client: Client) {
   const { host, commodity } = billingTarget(client);
@@ -146,15 +152,33 @@ export async function loadRenewals(client: Client, edition: Edition, reads?: Rea
           {
             edition: key,
             source: "autoRenew",
-            message: result.reason instanceof Error ? result.reason.message : String(result.reason),
+            message: safeMessage(result.reason),
           },
         ]
       : [],
   );
   return {
-    schemaVersion: 1,
+    ...contract(
+      edition,
+      edition === "personal" ? "self" : edition === "team" ? "organization" : "self+organization",
+      billingTarget(client).international ? "ap-southeast-1" : "cn-beijing",
+      errors.flatMap(([key, result]) =>
+        result.status === "rejected"
+          ? [check(key, "failed", "QUERY_FAILED", {}, "Check billing permissions / 核对费用权限")]
+          : result.value
+            ? [
+                check(
+                  key,
+                  result.value.enabled === null ? "not_applicable" : "ok",
+                  result.value.mode,
+                  { period: result.value.period },
+                  "",
+                ),
+              ]
+            : [],
+      ),
+    ),
     edition,
-    queriedAt: new Date().toISOString(),
     personal: p.status === "fulfilled" ? p.value : null,
     team: t.status === "fulfilled" ? t.value : null,
     partial: failures.length > 0,

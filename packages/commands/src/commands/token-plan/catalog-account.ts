@@ -1,3 +1,4 @@
+import { safeMessage } from "./privacy.ts";
 import { type Client, unwrapConsoleResponse, BailianError } from "bailian-cli-core";
 import { check, failureCheck, failureCode, type Translate } from "./diagnostics.ts";
 const center = "zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/";
@@ -40,6 +41,7 @@ export async function accountCatalog(
   models: { modelId: string; provider?: string }[],
   international: boolean,
   localize: Translate,
+  selectedCodes?: readonly string[],
 ) {
   const checks: ReturnType<typeof check>[] = [];
   const label = (english: string, chinese: string) =>
@@ -67,7 +69,7 @@ export async function accountCatalog(
           {
             source,
             reasonCode: failureCode(error),
-            message: error instanceof Error ? error.message : String(error),
+            message: safeMessage(error),
           },
           localize,
         ),
@@ -145,7 +147,9 @@ export async function accountCatalog(
         })
       : null,
   ]);
-  const planCodes = [...new Set(benefits?.flatMap((item) => item.planCodes))];
+  const planCodes = [...new Set(benefits?.flatMap((item) => item.planCodes))].filter(
+    (code) => !selectedCodes || selectedCodes.includes(code),
+  );
   const access = planCodes.length
     ? await attempt("guide", async () => {
         const text: unknown = await read(guide, { planCodes });

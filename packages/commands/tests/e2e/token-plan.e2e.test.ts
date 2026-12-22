@@ -12,6 +12,91 @@ import {
 import { TOKEN_PLAN_ROUTES } from "./topic-routes.ts";
 
 describe("e2e: token-plan", () => {
+  test.each([
+    "key get",
+    "key create",
+    "key reset",
+    "invite link get",
+    "invite link create",
+    "invite link revoke",
+    "reset-card use",
+    "payment get",
+    "payment unbind",
+    "autorenew periods",
+    "autorenew set",
+    "revoke-seats",
+    "connect",
+  ])("%s exposes help, introspection and usage errors", async (path) => {
+    const args = ["token-plan", ...path.split(" ")];
+    const help = await runCommandHelp(TOKEN_PLAN_ROUTES, [...args, "--help"]);
+    expect(help.exitCode, help.stderr).toBe(0);
+    expect(help.stderr).toContain("--output");
+    const schema = await runCommandInProcess(TOKEN_PLAN_ROUTES, [...args, "--introspect"]);
+    expect(schema.exitCode, schema.stderr).toBe(0);
+    expect(JSON.parse(schema.stdout)).toBeTypeOf("object");
+    if (path !== "key get") {
+      const invalid = await runCommandInProcess(TOKEN_PLAN_ROUTES, [...args, "--quiet"]);
+      expect(invalid.exitCode, invalid.stderr).toBe(2);
+    }
+  });
+  test.each([
+    "key get",
+    "key create --secret-file ./unused",
+    "key reset --secret-file ./unused",
+    "invite link get --org-id org",
+    "invite link create --org-id org --sso-source SAML --expire-type DAYS_7 --secret-file ./unused",
+    "invite link revoke --org-id org",
+    "payment get --edition team",
+    "autorenew periods --edition personal",
+    "reset-card use --card-ref 0123456789abcdef",
+  ])("%s dry run is offline", async (path) => {
+    const preview = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
+      "token-plan",
+      ...path.split(" "),
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    expect(JSON.parse(preview.stdout)).toBeTypeOf("object");
+  });
+  test.each([
+    "add-member",
+    "assign-seats",
+    "revoke-seats",
+    "connect",
+    "payment unbind",
+    "autorenew set",
+    "key create",
+    "key reset",
+    "create-key",
+    "invite link create",
+    "invite link revoke",
+    "reset-card use",
+  ])("%s exposes explicit confirmation", async (path) => {
+    const result = await runCommandHelp(TOKEN_PLAN_ROUTES, [
+      "token-plan",
+      ...path.split(" "),
+      "--help",
+    ]);
+    expect(result.stderr).toContain("--yes");
+  });
+  test.each([
+    "key create --secret-file ./unused",
+    "key reset --secret-file ./unused",
+    "invite link revoke --org-id org",
+    "reset-card use --card-ref 0123456789abcdef",
+  ])("%s stops before auth or mutation", async (path) => {
+    const result = await runCommandInProcess(TOKEN_PLAN_ROUTES, [
+      "token-plan",
+      ...path.split(" "),
+      "--output",
+      "json",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(7);
+    expect(result.stdout).toBe("");
+    expect(JSON.parse(result.stderr).error.type).toBe("requires_confirmation");
+  });
   test("autorenew get only previews selected read operations", async () => {
     const args = ["token-plan", "autorenew", "get"];
     const help = await runCommandHelp(TOKEN_PLAN_ROUTES, [...args, "--help"]);
@@ -433,7 +518,7 @@ describe("e2e: token-plan", () => {
 });
 
 describe.skipIf(!isConsoleE2EReady())("e2e: token-plan harness-quota（Console）", () => {
-  test("harness-quota --dry-run 输出两个网关请求计划", async () => {
+  test("harness-quota --dry-run 输出权益与订阅请求计划", async () => {
     const { stdout, stderr, exitCode } = await runConsoleCommandE2e(TOKEN_PLAN_ROUTES, [
       "token-plan",
       "harness-quota",
@@ -450,6 +535,7 @@ describe.skipIf(!isConsoleE2EReady())("e2e: token-plan harness-quota（Console�
       "zeldaEasy.bailian-commerce.tokenPlan.queryTokenPlanEquityInfo",
     );
     expect(data.requests?.[0]?.data).toEqual({});
+    expect(data.requests?.[2]?.api).toMatch(/subscription$/);
   });
 
   test("harness-quota --type 透传给 harness 列表接口", async () => {

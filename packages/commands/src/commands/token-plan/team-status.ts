@@ -1,3 +1,6 @@
+import { safeMessage } from "./privacy.ts";
+import { seatAccess } from "./access.ts";
+import type { loadAccount } from "./account/get.ts";
 import { summaryRequests, loadBillingStats, loadBillingQuota } from "./bss-summary.ts";
 import { failureCode } from "./diagnostics.ts";
 import { BailianError, type Client, type LocalizedText } from "bailian-cli-core";
@@ -119,9 +122,23 @@ function cycle(item: Pick<TokenPlanSeatDetail, "EquityList">) {
     cycleEndTime: timestamp(credits?.CycleEndTime),
   };
 }
+export function equities(item: Pick<TokenPlanSeatDetail, "EquityList">) {
+  return (
+    item.EquityList?.map((row) => ({
+      type: row.EquityType ?? null,
+      unit: row.EquityUnit ?? row.EquityType ?? null,
+      cycleId: row.CycleInstanceId ?? null,
+      start: timestamp(row.CycleStartTime),
+      end: timestamp(row.CycleEndTime),
+      total: amount(row.CycleTotalValue),
+      remaining: amount(row.CycleSurplusValue),
+    })) ?? null
+  );
+}
 function parseSeat(item: TokenPlanSeatDetail, accountId?: string) {
   return {
     seatId: item.SeatId!,
+    equities: equities(item),
     mine:
       item.AssignedStatus === "UNASSIGNED"
         ? false
@@ -151,11 +168,11 @@ type PageItem = Pick<
   TokenPlanSeatDetail,
   "InstanceCode" | "EquityList" | "Status" | "EndTime" | "StartTime"
 >;
-async function pages<T extends PageItem>(
+export async function pages<T extends PageItem>(
   client: Client,
   api: string,
   route: string,
-  params: (page: number) => ReturnType<typeof query> | ReturnType<typeof packageQuery>,
+  params: (page: number) => import("bailian-cli-core").AcsQueryParams,
   key: (item: T) => string | undefined,
 ) {
   const byId = new Map<string, T>();
@@ -205,6 +222,8 @@ async function loadPackages(client: Client) {
   const items = records
     .filter((item) => item.Status === "NORMAL")
     .map((item) => ({
+      status: item.Status,
+      equities: equities(item),
       ...cycle(item),
       startTime: timestamp(item.StartTime),
       endTime: timestamp(item.EndTime),
@@ -233,7 +252,7 @@ function nearest(items: { endTime: number | null }[]) {
 export async function loadTeamStatus(
   client: Client,
   seatId?: string,
-  identity?: Promise<{ accountId: string }>,
+  identity?: ReturnType<typeof loadAccount>,
   filters?: { tier?: string; assignment?: string },
 ) {
   const billing = seatId ? undefined : summaryRequests(client);
@@ -276,8 +295,7 @@ export async function loadTeamStatus(
             {
               source,
               reasonCode: failureCode(result.reason),
-              message:
-                result.reason instanceof Error ? result.reason.message : String(result.reason),
+              message: safeMessage(result.reason),
             },
           ]
         : [],
@@ -286,12 +304,43 @@ export async function loadTeamStatus(
     failures.push({
       source: "account",
       reasonCode: failureCode(account.reason),
-      message: account.reason instanceof Error ? account.reason.message : String(account.reason),
+      message: safeMessage(account.reason),
     });
-  const records = details.status === "fulfilled" ? details.value.items : [];
-  const visibleSeats = records.map((item) =>
-    parseSeat(item, account.status === "fulfilled" ? account.value?.accountId : undefined),
+  const access = await seatAccess(
+    client,
+    account.status === "fulfilled" ? account.value : undefined,
   );
+  const role = access.role;
+  const member = !access.organizationWide;
+  if (member && role !== "ORG_MEMBER" && account.status !== "rejected")
+    failures.push({
+      source: "account",
+      reasonCode: "ROLE_UNVERIFIED",
+      message: "Cannot verify organization access / 无法核验组织权限",
+    });
+  const visibleFailures = failures.filter(
+    (row) =>
+      !(
+        member &&
+        row.reasonCode === "FORBIDDEN" &&
+        row.source !== "account" &&
+        row.source !== "seats"
+      ),
+  );
+  const restricted = failures
+    .filter((row) => !visibleFailures.includes(row))
+    .map((row) => row.source);
+  if (member && !restricted.includes("sharedPackages")) restricted.push("sharedPackages");
+  const records = details.status === "fulfilled" ? details.value.items : [];
+  const visibleSeats = records
+    .filter(
+      (row) =>
+        !member ||
+        (!!access.self && row.AccountId === access.self && row.AssignedStatus === "ASSIGNED"),
+    )
+    .map((item) =>
+      parseSeat(item, account.status === "fulfilled" ? account.value?.accountId : undefined),
+    );
   const fallbackQuota =
     details.status === "fulfilled" && !seatId && !seatQuota
       ? {
@@ -307,15 +356,30 @@ export async function loadTeamStatus(
       (!filters?.assignment || item.assignedStatus === filters.assignment),
   );
   const packageDetails = packs.status === "fulfilled" ? packs.value : null;
-  const sharedPackages = packQuota
-    ? {
-        pages: packageDetails?.pages ?? null,
-        items: packageDetails?.items ?? [],
-        nearestCycleEndTime: packageDetails?.nearestCycleEndTime ?? null,
-        ...packQuota,
-        remainingPercent: percent(packQuota.remainingCredits, packQuota.totalCredits),
-      }
-    : packageDetails;
+  const sharedPackages = member
+    ? null
+    : packQuota
+      ? {
+          pages: packageDetails?.pages ?? null,
+          items: packageDetails?.items ?? [],
+          nearestCycleEndTime: packageDetails?.nearestCycleEndTime ?? null,
+          ...packQuota,
+          remainingPercent: percent(packQuota.remainingCredits, packQuota.totalCredits),
+        }
+      : packageDetails;
+  const sharedPackageDetails =
+    member || seatId
+      ? undefined
+      : {
+          source: packagesAction,
+          status: !packageDetails
+            ? "unavailable"
+            : packQuota && packQuota.total !== packageDetails.total
+              ? "count_mismatch"
+              : "reported",
+          activeCount: packageDetails?.total ?? null,
+          summaryCount: packQuota?.total ?? null,
+        };
   const subscriptionStats = stats.status === "fulfilled" ? stats.value : null;
   const incomplete =
     sharedPackages?.items.some(
@@ -326,24 +390,28 @@ export async function loadTeamStatus(
   const unassigned = seats.filter((s) => s.assignedStatus === "UNASSIGNED").length;
   // A product-wide BSS balance never describes a filtered set or an individual seat.
   const useBilling =
-    seatQuota && !filters && (details.status === "rejected" || seatQuota.total === seats.length);
+    seatQuota &&
+    !member &&
+    !filters &&
+    (details.status === "rejected" || seatQuota.total === seats.length);
   const remainingCredits = useBilling ? seatQuota.remainingCredits : sum(seats, "remainingCredits");
   const totalCredits = useBilling ? seatQuota.totalCredits : sum(seats, "totalCredits");
-  const sources = seatId
-    ? undefined
-    : {
-        subscriptionStats: subscriptionStats
-          ? groups.status === "fulfilled"
-            ? "GetSeatSubscriptionSummary"
-            : statsAction
-          : null,
-        seatQuota: seatQuota ? "GetSubscriptionSummary" : fallbackQuota ? action : null,
-        sharedPackages: packQuota
-          ? "GetSubscriptionSummary"
-          : packageDetails
-            ? packagesAction
+  const sources =
+    seatId || member
+      ? undefined
+      : {
+          subscriptionStats: subscriptionStats
+            ? groups.status === "fulfilled"
+              ? "GetSeatSubscriptionSummary"
+              : statsAction
             : null,
-      };
+          seatQuota: seatQuota ? "GetSubscriptionSummary" : fallbackQuota ? action : null,
+          sharedPackages: packQuota
+            ? "GetSubscriptionSummary"
+            : packageDetails
+              ? packagesAction
+              : null,
+        };
   const missing = seats.filter(
     (s) => s.remainingCredits === null || s.totalCredits === null,
   ).length;
@@ -351,16 +419,24 @@ export async function loadTeamStatus(
     edition: "team" as const,
     generatedAt: Date.now(),
     scope: seatId ? "seat" : "visible",
-    partial: missing > 0 || incomplete || failures.length > 0,
-    seatPages: details.status === "fulfilled" ? details.value.pages : null,
-    errors: failures,
+    restricted,
+    visibility: member ? "self" : "organization",
+    role: role ?? "unknown",
+    partial:
+      missing > 0 ||
+      incomplete ||
+      sharedPackageDetails?.status === "count_mismatch" ||
+      visibleFailures.length > 0,
+    seatPages: !member && details.status === "fulfilled" ? details.value.pages : null,
+    errors: visibleFailures,
     ...(seatId
       ? {}
       : {
           sharedPackages,
-          subscriptionStats,
+          sharedPackageDetails,
+          subscriptionStats: member ? null : subscriptionStats,
           sources,
-          seatQuota: seatQuota ?? fallbackQuota,
+          seatQuota: member ? null : (seatQuota ?? fallbackQuota),
         }),
     harness: { status: "not_applicable" },
     filters,
@@ -453,6 +529,7 @@ export function renderTeamStatus(
       );
   }
   lines.push(
+    l("Visibility", "可见范围") + "  " + report.visibility + " · " + report.role,
     l("Personal tool benefits do not apply to teams.", "个人附赠工具权益不适用于团队版。"),
   );
   if (s.nearestExpireTime)
@@ -460,7 +537,8 @@ export function renderTeamStatus(
   for (const error of report.errors ?? [])
     if (error.source !== "sharedPackages" || report.sharedPackages)
       lines.push(error.source + " · " + error.message);
-  if (report.seatPages === null) lines.push(l("Seat query failed", "席位查询失败"));
+  if (report.errors.some((error) => error.source === "seats"))
+    lines.push(l("Seat query failed", "席位查询失败"));
   else if (!s.total)
     lines.push(l("No matching active seats visible.", "未查到可见且符合条件的有效席位。"));
   else if (report.scope === "visible") {
@@ -484,31 +562,37 @@ export function renderTeamStatus(
     );
   if (report.scope === "visible") {
     const packs = report.sharedPackages;
+    if (report.sharedPackageDetails?.status === "count_mismatch")
+      lines.push(
+        l("Shared package details and billing counts differ.", "共享包明细与账务汇总数量不一致。"),
+      );
     lines.push("", l("Shared packages", "团队共享用量包"));
-    if (!packs)
+    if (!packs && report.restricted.includes("sharedPackages"))
+      lines.push(l("Outside member scope", "当前成员不可见"));
+    else if (!packs)
       lines.push(
         "  " +
           l("Query failed", "查询失败") +
           " · " +
           report.errors?.find((item) => item.source === "sharedPackages")?.message,
       );
-    else if (!packs.total)
+    else if (!packs.total && !packs.items.length)
       lines.push("  " + l("No active shared packages", "暂无生效的共享用量包"));
     else {
       lines.push(
+        "  " + l("Pages read", "已读页数") + "  " + (packs.pages ?? "—"),
         "  " + l("Active packages", "生效包数") + "  " + packs.total,
         "  " + quota(packs),
         "  " + l("Earliest cycle end", "最近周期结束") + "  " + time(packs.nearestCycleEndTime),
       );
       if (packs.nearestExpireTime)
         lines.push(l("Next expiration", "最近到期") + " " + time(packs.nearestExpireTime));
-      if (packs.total > 0)
-        packs.items.forEach((item, index) =>
-          lines.push(
-            "  #" + (index + 1) + "  " + quota(item),
-            "    " + l("Cycle ends", "本周期结束") + "  " + time(item.cycleEndTime),
-          ),
-        );
+      packs.items.forEach((item, index) =>
+        lines.push(
+          "  #" + (index + 1) + "  " + quota(item),
+          "    " + l("Cycle ends", "本周期结束") + "  " + time(item.cycleEndTime),
+        ),
+      );
     }
   }
   for (const seat of report.seats) {

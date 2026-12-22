@@ -177,7 +177,13 @@ test("aggregates eleven read-only sources without printing card numbers or insta
     remainingPercent: 70,
     availableQuota: 7,
   });
-  expect(data.resetCards).toEqual([{ cardType: "RESET_ALL", expiresAt: 1800000000000 }]);
+  expect(data.resetCards).toEqual([
+    {
+      cardRef: expect.stringMatching(/^[a-f0-9]{16}$/),
+      cardType: "RESET_ALL",
+      expiresAt: 1800000000000,
+    },
+  ]);
   expect(JSON.stringify(data)).not.toContain("secret-");
   expect(text).not.toContain("secret-");
   expect(text).not.toContain("已用");
@@ -343,4 +349,22 @@ test("identity enrichment never hides available balances", async () => {
   expect(sso.data.partial).toBe(true);
   expect(sso.data.organization.orgId).toBe("o");
   expect(sso.data.errors[0]).toMatchObject({ source: "loginOptions", message: "options failed" });
+});
+test("distinguishes zero short-window usage, missing reset and missing window", async () => {
+  const { data, text } = await run();
+  expect(data.checks).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        source: "personal.usage.per5Hour",
+        reasonCode: "WINDOW_PARTIAL",
+        evidence: { usedRatio: 0, resetTime: null },
+      }),
+      expect.objectContaining({
+        source: "personal.usage.per1Week",
+        reasonCode: "WINDOW_NOT_REPORTED",
+        evidence: { usedRatio: null, resetTime: null },
+      }),
+    ]),
+  );
+  expect(text).toContain("1周  未提供");
 });

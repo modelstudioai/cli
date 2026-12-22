@@ -1,3 +1,5 @@
+import { safeMessage } from "../privacy.ts";
+import { contract, check, failureCheck } from "../diagnostics.ts";
 import {
   BailianError,
   defineCommand,
@@ -53,7 +55,7 @@ async function orgReport(data: Organization | undefined, endpoint: string, timeo
   const ssoTypes = await loginOptions(endpoint, data.OrgId, timeout).catch((error: unknown) => {
     errors.push({
       source: "loginOptions",
-      message: error instanceof Error ? error.message : String(error),
+      message: safeMessage(error),
     });
     return null;
   });
@@ -127,7 +129,25 @@ export async function loadOrg(client: Client, timeout: number, pre: boolean) {
     method: "GET",
     queryParams: {},
   });
-  return orgReport(result.Data, orgEndpoints(client, pre).loginEndpoint, timeout);
+  const data = await orgReport(result.Data, orgEndpoints(client, pre).loginEndpoint, timeout);
+  return {
+    ...contract(
+      "team",
+      "organization",
+      orgEndpoints(client, pre).endpoint.includes("ap-southeast-1")
+        ? "ap-southeast-1"
+        : "cn-beijing",
+      [
+        check(action, "ok", "REPORTED", { orgId: data.orgId }, ""),
+        ...data.errors.map((error) =>
+          failureCheck(error, (message) =>
+            typeof message === "string" ? message : message["en-US"],
+          ),
+        ),
+      ],
+    ),
+    ...data,
+  };
 }
 export default defineCommand({
   auth: "openapi",

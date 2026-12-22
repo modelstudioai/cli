@@ -14,7 +14,7 @@ function gateway(
   offers?: {
     commodity?: unknown;
     periods?: string[];
-    teamQuote?: (values: Record<string, string>) => unknown;
+    teamQuote?: (values: Record<string, string>, period: string) => unknown;
     quote?: (tier: string, period: string) => unknown;
     stock?: (tier: string) => unknown;
   },
@@ -25,7 +25,7 @@ function gateway(
     expect(headers.has("cookie")).toBe(false);
     const body = typeof init?.body === "string" ? init.body : "";
     const params = JSON.parse(new URLSearchParams(body).get("params")!);
-    if (params.commodityCode === "sfm_tokenplanteams_dp_cn") {
+    if (["sfm_tokenplanteams_dp_cn", "sfm_tokenplanteams_dp_intl"].includes(params.commodityCode)) {
       if (!params.components)
         return Response.json(offers?.commodity ?? { code: 403, message: "commodity unavailable" });
       const spec = params.components.find(
@@ -38,7 +38,10 @@ function gateway(
         ]),
       );
       return Response.json(
-        offers?.teamQuote?.(values) ?? { code: 400, message: "quote unavailable" },
+        offers?.teamQuote?.(values, params.duration + ":" + params.pricingCycle) ?? {
+          code: 400,
+          message: "quote unavailable",
+        },
       );
     }
     if (params.commodityCode) {
@@ -192,6 +195,18 @@ test("personal offers match tiers, preserve zero and separate quote and stock fa
   });
   const [data, view] = await run({ edition: "personal" });
   expect(fetch).toHaveBeenCalledTimes(10);
+  expect(data.checks).toContainEqual(
+    expect.objectContaining({
+      source: "buyer",
+      reasonCode: "ACCOUNT_QUOTE_UNVERIFIED",
+      evidence: expect.objectContaining({
+        quoteScope: "public",
+        actualPrice: null,
+        eligibility: null,
+        discounts: null,
+      }),
+    }),
+  );
   expect(data.editions[0].offers).toMatchObject([
     {
       tier: "lite",
@@ -315,8 +330,18 @@ test("team specifications survive model and price failures", async () => {
 test("international team discovery never queries the domestic product", async () => {
   const fetch = gateway(() => ({ data: { total: 1, list: [] } }));
   const [data] = await run({ edition: "team" }, "international");
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(data.editions).toEqual([{ edition: "team", total: 1 }]);
+  expect(fetch).toHaveBeenCalledTimes(7);
+  expect(data.editions[0]).toMatchObject({
+    edition: "team",
+    total: 1,
+    offers: expect.arrayContaining([expect.objectContaining({ tier: "standard", price: null })]),
+  });
+  for (const [, init] of fetch.mock.calls) {
+    const params = JSON.parse(
+      new URLSearchParams(typeof init?.body === "string" ? init.body : "").get("params")!,
+    );
+    if (params.commodityCode) expect(params.commodityCode).toBe("sfm_tokenplanteams_dp_intl");
+  }
 });
 test("personal period quotes isolate failures and keep monthly prices compatible", async () => {
   const fetch = gateway(() => ({ data: { total: 1, list: [] } }), {
@@ -351,4 +376,147 @@ test("international offers omit domestic reference grants and unverified billing
   expect(fetch).toHaveBeenCalledTimes(9);
   expect(data.editions[0].offers[0]).not.toHaveProperty("referenceCreditsPerMonth");
   expect(Object.keys(data.editions[0].offers[0].prices)).toEqual(["month"]);
+});
+function internationalQuote(values: Record<string, string>, period: string, currency = "USD") {
+  const price = { standard: 3000, pro: 10000, max: 20000 }[values.plan_type]!;
+  const months = period === "12:Month" ? 12 : 1;
+  return {
+    code: 200,
+    data: {
+      price: {
+        articleItemResults: [
+          {
+            moduleResults: [{ moduleAttributeMap: values }],
+            price: {
+              quantity: 1,
+              totalPrice: price * months,
+              discountedTotalPrice: price * months,
+            },
+            settlement: { pricingCurrency: currency },
+          },
+        ],
+      },
+    },
+  };
+}
+test("international team prices use live USD quotes, explicit factors and full-period totals", async () => {
+  const fetch = gateway(() => ({ data: { total: 1, list: [] } }), {
+    teamQuote: internationalQuote,
+  });
+  const [data, view] = await run({ edition: "team" }, "international");
+  expect(data.errors).toEqual([]);
+  expect(data.quotaWindows.team).toHaveLength(3);
+  for (const window of data.quotaWindows.team) {
+    expect(window).toMatchObject({
+      source: "verifiedProductConfiguration",
+      checkedAt: "2026-12-21",
+    });
+  }
+  expect(data.checks).toContainEqual(
+    expect.objectContaining({ source: "quotaWindows", reasonCode: "CONFIGURATION_REFERENCE" }),
+  );
+  expect(view.text).toContain("International team quotes exclude tax");
+  expect(data.editions[0].offers).toMatchObject([
+    {
+      tier: "standard",
+      price: { catalogPrice: 30, currency: "USD" },
+      prices: { year: { catalogPrice: 360, period: "year" } },
+      configurationSource: { source: "verifiedProductConfiguration" },
+    },
+    { tier: "pro", price: { catalogPrice: 100 }, prices: { year: { catalogPrice: 1200 } } },
+    { tier: "max", price: { catalogPrice: 200 }, prices: { year: { catalogPrice: 2400 } } },
+  ]);
+  expect(data.warnings.map((row: { reasonCode: string }) => row.reasonCode)).not.toContain(
+    "REGIONAL_PRICE_UNVERIFIED",
+  );
+  for (const [, init] of fetch.mock.calls) {
+    const form = new URLSearchParams(typeof init?.body === "string" ? init.body : ""),
+      params = JSON.parse(form.get("params")!);
+    if (params.commodityCode) {
+      expect(form.get("action")).toBe("QueryOrderLight");
+      expect(form.get("region")).toBe("ap-southeast-1");
+      expect(params.components[0].instanceProperty).toContainEqual({
+        code: "priceType",
+        name: "priceType",
+        value: "monthPrice",
+      });
+    }
+  }
+});
+test("domestic team quota windows retain their live commodity source", async () => {
+  const configured = structuredClone(commodity);
+  configured.data.components.subscription_spec.plan_type = [{ value: "custom", text: "CUSTOM" }];
+  gateway(() => ({ data: { total: 1, list: [] } }), { commodity: configured });
+  const [data] = await run({ edition: "team" });
+  expect(data.quotaWindows.team).toEqual([
+    {
+      tier: "custom",
+      cycle: "byDynamicMonth",
+      amount: 12345,
+      unit: "Credits/seat",
+      source: "GetCommodity",
+    },
+  ]);
+  expect(data.checks).toContainEqual(
+    expect.objectContaining({ source: "quotaWindows", reasonCode: "REPORTED" }),
+  );
+});
+test("catalog help describes international prices and tax in both languages", () => {
+  expect(catalog.notes).toContainEqual(
+    expect.objectContaining({
+      "en-US": expect.stringContaining("monthly and annual USD quotes per seat, before tax"),
+      "zh-CN": expect.stringContaining("国际站团队版支持单席月付、年付美元报价，不含税"),
+    }),
+  );
+  expect(JSON.stringify(catalog.notes)).not.toMatch(/list models only|国际站团队版仅查询模型/);
+});
+test("international quotes isolate missing annual prices and reject wrong currencies and specifications", async () => {
+  gateway(() => ({ data: { total: 1, list: [] } }), {
+    teamQuote: (values, period) => {
+      if (values.plan_type === "standard" && period === "12:Month")
+        return { code: 400, message: "year unavailable" };
+      if (values.plan_type === "pro") return internationalQuote(values, period, "CNY");
+      return internationalQuote(
+        { ...values, seat_num: values.plan_type === "max" ? "2" : "1" },
+        period,
+      );
+    },
+  });
+  const [data] = await run({ edition: "team" }, "international");
+  expect(data.editions[0].offers).toMatchObject([
+    { tier: "standard", price: { currency: "USD" }, prices: { year: null } },
+    { tier: "pro", price: null, prices: { year: null } },
+    { tier: "max", price: null },
+  ]);
+  expect(data.errors).toHaveLength(5);
+  expect(data.warnings.map((row: { reasonCode: string }) => row.reasonCode)).toContain(
+    "REGIONAL_PRICE_UNVERIFIED",
+  );
+});
+test("international team dry-run includes exact factors and twelve-month annual requests with zero network calls", async () => {
+  const fetch = gateway(() => ({}));
+  const result = vi.fn();
+  await catalog.run({
+    settings: { consoleSite: "international", timeout: 5, dryRun: true },
+    flags: { edition: "team", anonymous: true },
+    client: {},
+    localize: (value: LocalizedText) => (typeof value === "string" ? value : value["en-US"]),
+    output: { result },
+  } as never);
+  const requests = result.mock.calls[0][0].requests;
+  const quotes = requests.filter(
+    (request: { params?: { commodityCode?: string } }) => request.params?.commodityCode,
+  );
+  expect(quotes).toHaveLength(6);
+  expect(
+    quotes.filter((request: { params: { duration: string } }) => request.params.duration === "12"),
+  ).toHaveLength(3);
+  expect(
+    quotes.every(
+      (request: { params: { pricingCycle: string }; dependsOn: string }) =>
+        request.params.pricingCycle === "Month" &&
+        request.dependsOn === "verifiedProductConfiguration",
+    ),
+  ).toBe(true);
+  expect(fetch).not.toHaveBeenCalled();
 });

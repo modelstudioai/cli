@@ -80,6 +80,8 @@ export interface ClientOpenApiQueryOpts {
   method: "GET" | "POST";
   queryParams: AcsQueryParams;
   signal?: AbortSignal;
+  /** Private response field paths to omit from errors without changing successful payloads. */
+  sensitiveResponseFields?: readonly (readonly string[])[];
 }
 
 export interface ClientOpenApiJsonOpts {
@@ -92,6 +94,8 @@ export interface ClientOpenApiJsonOpts {
   body?: unknown;
   queryParams?: AcsQueryParams;
   signal?: AbortSignal;
+  /** Private response field paths to omit from errors without changing successful payloads. */
+  sensitiveResponseFields?: readonly (readonly string[])[];
 }
 
 export interface OpenApiResponse {
@@ -500,22 +504,45 @@ export class Client {
       data = JSON.parse(rawText) as T;
     } catch {
       throw new BailianError(
-        redact(`${res.status} ${res.statusText} - ${rawText.slice(0, 500)}`),
+        redact(
+          `${res.status} ${res.statusText} - ${
+            opts.sensitiveResponseFields?.length
+              ? "Invalid JSON response / 响应不是有效 JSON"
+              : rawText.slice(0, 500)
+          }`,
+        ),
         ExitCode.GENERAL,
         undefined,
         { api: { httpStatus: res.status, retryAfterMs: authRetryAfter(res.headers) } },
       );
     }
     if (!res.ok || data.Success === false) {
+      const responseSecrets: string[] = [];
+      for (const fields of opts.sensitiveResponseFields ?? []) {
+        let value: unknown = data;
+        for (const field of fields) {
+          if (!value || typeof value !== "object" || !Object.hasOwn(value, field)) {
+            value = undefined;
+            break;
+          }
+          value = (value as Record<string, unknown>)[field];
+        }
+        if (typeof value === "string" && value) responseSecrets.push(value);
+      }
+      const redactResponse = (value: string) =>
+        responseSecrets.reduce(
+          (message, secret) => message.replaceAll(secret, "[REDACTED]"),
+          redact(value),
+        );
       throw new BailianError(
-        redact(`${data.Code || res.status} - ${data.Message || res.statusText}`),
+        redactResponse(`${data.Code || res.status} - ${data.Message || res.statusText}`),
         ExitCode.GENERAL,
         undefined,
         {
           api: {
             httpStatus: res.status,
-            apiCode: data.Code,
-            requestId: data.RequestId,
+            apiCode: data.Code && redactResponse(data.Code),
+            requestId: data.RequestId && redactResponse(data.RequestId),
             retryAfterMs: authRetryAfter(res.headers),
           },
         },

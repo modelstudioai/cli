@@ -1,3 +1,5 @@
+import { safeMessage } from "./privacy.ts";
+import { readCatalog } from "./catalog.ts";
 import { prepareTokenPlanRequest } from "./utils.ts";
 import { activityRequests, loadActivity } from "./activity.ts";
 import { contract, diagnose, failureCheck, failureCode, check } from "./diagnostics.ts";
@@ -44,15 +46,25 @@ function renderStatus(
   if (!usage) lines.push("  " + unknown);
   else {
     const units: Record<string, string> = { Hour: "小时", Day: "天", Week: "周", Month: "个月" };
-    if (!usage.hasQuotaData && !usage.windows.length) lines.push("  " + missing);
-    for (const window of usage.windows) {
+    const windows = [
+      ...usage.windows,
+      ...(
+        [
+          { key: "per5Hour", count: 5, unit: "Hour" },
+          { key: "per1Week", count: 1, unit: "Week" },
+        ] as const
+      )
+        .filter((expected) => !usage.windows.some((window) => window.key === expected.key))
+        .map((window) => ({ ...window, remainingPercent: undefined, resetTime: undefined })),
+    ];
+    for (const window of windows) {
       const name = label(
         `${window.count}-${window.unit.toLowerCase()}`,
         `${window.count}${units[window.unit]}`,
       );
       const bar = window.remainingPercent === undefined ? missing : gauge(window.remainingPercent);
       lines.push(`  ${name}  ${bar}`);
-      if (window.resetTime !== undefined)
+      if (window.resetTime !== undefined || window.key === "per5Hour" || window.key === "per1Week")
         lines.push(`    ${label("Resets", "下次重置")}  ${time(window.resetTime)}`);
     }
     const { per1MonthRemainingCredits: remaining, per1MonthTotalCredits: total } = usage;
@@ -91,6 +103,16 @@ function renderStatus(
     `  ${label("Available reset cards", "可用重置卡")}  ${resetCards?.length ?? unknown}`,
     `  ${label("Active add-ons", "生效用量包")}  ${addons?.activeCount ?? unknown}`,
   );
+  for (const card of resetCards ?? [])
+    if (card.cardRef)
+      lines.push(
+        "  " +
+          card.cardRef +
+          " · " +
+          (card.cardType ?? unknown) +
+          " · " +
+          (card.expiresAt ? time(card.expiresAt) : unknown),
+      );
   if (addons) {
     lines.push(
       `  ${label("Add-on Credits remaining / total", "额外 Credits 剩余 / 总量")}  ${amount(addons.remainingCredits)} / ${amount(addons.totalCredits)}`,
@@ -204,7 +226,7 @@ async function allStatus(client: Client, timeout: number, pre: boolean) {
           edition,
           source,
           reasonCode: failureCode(error),
-          message: error instanceof Error ? error.message : String(error),
+          message: safeMessage(error),
         },
       ];
     }
@@ -234,10 +256,7 @@ async function allStatus(client: Client, timeout: number, pre: boolean) {
             {
               edition: "all",
               source: "autoRenew",
-              message:
-                autoRenew.reason instanceof Error
-                  ? autoRenew.reason.message
-                  : String(autoRenew.reason),
+              message: safeMessage(autoRenew.reason),
             },
           ]),
     ],
@@ -289,8 +308,15 @@ export default defineCommand({
   },
   useOpenApiWhen: (flags) => flags.edition !== "personal",
   usageArgs:
-    "[--edition <personal|team|all>] [--seat-id <id>] [--tier <tier>] [--assignment <state>]",
+    "[--include-prices] [--edition <personal|team|all>] [--seat-id <id>] [--tier <tier>] [--assignment <state>]",
   flags: {
+    includePrices: {
+      type: "switch",
+      description: {
+        "en-US": "Also query public catalog prices (no order)",
+        "zh-CN": "附加公开目录报价，不下单",
+      },
+    },
     tier: {
       type: "string",
       choices: ["standard", "pro", "max"] as const,
@@ -394,6 +420,7 @@ export default defineCommand({
       ];
       ctx.output.result({
         requests,
+        ...(ctx.flags.includePrices ? { publicPricing: ["GetCommodity", "QueryOrderLight"] } : {}),
         ...(edition !== "team"
           ? {
               conditionalRequests: [
@@ -416,7 +443,16 @@ export default defineCommand({
     const localize = ctx.localize;
     const label = (english: string, chinese: string) =>
       localize({ "en-US": english, "zh-CN": chinese });
-    function emit(
+    const prices = ctx.flags.includePrices
+      ? readCatalog(ctx, { edition, anonymous: true, includeModels: false, region }).then(
+          (result) => ({ result, error: null }),
+          (error: unknown) => ({
+            result: null,
+            error: error instanceof Error ? safeMessage(error) : "QueryOrderLight",
+          }),
+        )
+      : null;
+    async function emit(
       report: {
         partial: boolean;
         errors?: { source: string; message: string; edition?: string; reasonCode?: string }[];
@@ -453,15 +489,41 @@ export default defineCommand({
             ),
           ),
         );
-        if (
-          !personal.usage?.windows.some((row) => row.unit === "Hour") ||
-          !personal.usage.windows.some((row) => row.unit === "Week")
-        )
-          summary.push(
-            label("Unreported hourly or weekly quotas are unknown.", "未返回的小时或周额度未知。"),
+        for (const key of ["per5Hour", "per1Week"] as const) {
+          const window = personal.usage?.windows.find((row) => row.key === key);
+          // Absence can be normal for a tier. Preserve the evidence without marking status failed.
+          checks.push(
+            check(
+              "personal.usage." + key,
+              !window ? "no_data" : "ok",
+              !window
+                ? "WINDOW_NOT_REPORTED"
+                : window.remainingPercent !== undefined && window.resetTime !== undefined
+                  ? "WINDOW_REPORTED"
+                  : "WINDOW_PARTIAL",
+              { usedRatio: window?.percentage ?? null, resetTime: window?.resetTime ?? null },
+              label(
+                "Check the current plan in the console for unreported fields.",
+                "未返回的字段请在控制台核对当前套餐。",
+              ),
+            ),
           );
+        }
       }
       if (team) {
+        if (team.sharedPackageDetails?.status === "count_mismatch")
+          checks.push(
+            check(
+              "team.sharedPackages",
+              "unknown",
+              "PACKAGE_COUNT_MISMATCH",
+              team.sharedPackageDetails,
+              label(
+                "Compare active package details and billing in the console.",
+                "请在控制台核对生效包明细和账务汇总。",
+              ),
+            ),
+          );
         checks.push(
           check(
             "team.harness",
@@ -485,9 +547,22 @@ export default defineCommand({
             ),
           );
       }
+      const pricing = await prices;
+      if (pricing?.result) {
+        const { data } = pricing.result;
+        checks.push(
+          ...data.checks
+            .filter((item) => item.source !== "account")
+            .map((item) => ({ ...item, source: "catalog." + item.source })),
+        );
+        text += "\n\n" + pricing.result.text;
+      } else if (pricing?.error)
+        checks.push(failureCheck({ source: "catalog", message: pricing.error }, localize));
       const meta = contract(
         edition,
-        report.scope ?? (edition === "personal" ? "self" : "visible"),
+        edition === "team" && team?.visibility === "self" && !id
+          ? "self"
+          : (report.scope ?? (edition === "personal" ? "self" : "visible")),
         region,
         checks,
         report.partial,
@@ -505,7 +580,7 @@ export default defineCommand({
             meta.warnings.map((row) => row.source).join(", "),
         );
       ctx.output.result(
-        { ...report, ...meta },
+        { ...report, ...meta, ...(pricing ? { catalog: pricing.result?.data ?? null } : {}) },
         ctx.settings.output === "text"
           ? { text: [region + " · " + meta.timeZone, ...summary, "", text].join("\n") }
           : {},
@@ -530,7 +605,7 @@ export default defineCommand({
               {
                 source: "autoRenew",
                 reasonCode: failureCode(error),
-                message: error instanceof Error ? error.message : String(error),
+                message: safeMessage(error),
               },
             ],
           }),

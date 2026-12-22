@@ -1,8 +1,10 @@
+import { safeMessage } from "./privacy.ts";
+import { cardRef } from "./card-ref.ts";
 import { failureCode } from "./diagnostics.ts";
 import { BailianError, type ConsoleCall, unwrapConsoleResponse } from "bailian-cli-core";
 import { readNumber } from "../usage/quota-box.ts";
 import { readWindows, TOKEN_PLAN_USAGE_API } from "../usage/token-plan.ts";
-import { buildRows, harnessRequests } from "./harness-quota.ts";
+import { buildRows, harnessRequests, subscriptionRequest } from "./harness-quota.ts";
 import type { HarnessBenefitItem, TokenPlanEquityInfo } from "./types.ts";
 
 const PERSONAL = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/";
@@ -10,10 +12,7 @@ const PERSONAL = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/";
 export function statusRequests(international: boolean) {
   const suffix = international ? "intl" : "cn";
   return {
-    subscription: {
-      api: PERSONAL + "subscription",
-      data: { queryInstanceInfoRequest: { commodityCode: `sfm_tokenplansolo_public_${suffix}` } },
-    },
+    subscription: subscriptionRequest(international),
     usage: { api: TOKEN_PLAN_USAGE_API, data: {} },
     addons: {
       api: PERSONAL + "addon/summary",
@@ -96,6 +95,7 @@ function parseAddons(data: Payload) {
 function parseCards(data: unknown) {
   // The endpoint lists available cards. Never expose their redeemable card numbers.
   return items(Array.isArray(data) ? data : record(data).result).map((card) => ({
+    ...(typeof card.cardNo === "string" && card.cardNo ? { cardRef: cardRef(card.cardNo) } : {}),
     cardType: typeof card.cardType === "string" ? card.cardType : null,
     effectiveAt: readNumber(card.effectiveAt),
     expiresAt: readNumber(card.expiresAt),
@@ -148,7 +148,7 @@ export async function loadPersonalStatus(call: ConsoleCall, requests: Requests) 
       {
         source,
         reasonCode: failureCode(error),
-        message: error instanceof Error ? error.message : String(error),
+        message: safeMessage(error),
       },
     ];
   });

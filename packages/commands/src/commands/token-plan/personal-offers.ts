@@ -1,3 +1,4 @@
+import { safeMessage } from "./privacy.ts";
 import type { TeamOffer } from "./team-offers.ts";
 import {
   BailianError,
@@ -61,7 +62,7 @@ export async function personalPeriods(
         {
           edition: "personal" as const,
           source: "commodity",
-          message: error instanceof Error ? error.message : String(error),
+          message: safeMessage(error),
         },
       ],
     };
@@ -141,9 +142,7 @@ export async function loadOffer(
       .then((value) => ({ value, errors: [] }))
       .catch((error: unknown) => ({
         value: null,
-        errors: [
-          { source: "stock", message: error instanceof Error ? error.message : String(error) },
-        ],
+        errors: [{ source: "stock", message: safeMessage(error) }],
       })),
   ]);
   return {

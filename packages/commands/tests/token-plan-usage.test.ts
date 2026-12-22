@@ -164,7 +164,10 @@ describe("usage token-plan json", () => {
 
     await runTokenPlan(makeUsageResponse(0.5), "json");
 
-    expect(JSON.parse(output.join(""))).toEqual({
+    expect(JSON.parse(output.join(""))).toMatchObject({
+      schemaVersion: 1,
+      usageUnit: "ratio",
+      timestampUnit: "ms",
       per1MonthPercentage: 0.5,
       per1MonthResetTime: 1_786_000_000_000,
       hasQuotaData: true,
@@ -176,7 +179,13 @@ describe("usage token-plan json", () => {
 
     await runTokenPlan(makeUsageResponse(), "json");
 
-    expect(JSON.parse(output.join(""))).toEqual({ hasQuotaData: false });
+    expect(JSON.parse(output.join(""))).toMatchObject({
+      schemaVersion: 1,
+      usageUnit: "ratio",
+      timestampUnit: "ms",
+      hasQuotaData: false,
+      completeness: "partial",
+    });
   });
 
   test("outputs every per* quota window returned by the API", async () => {
@@ -193,7 +202,10 @@ describe("usage token-plan json", () => {
       "json",
     );
 
-    expect(JSON.parse(output.join(""))).toEqual({
+    expect(JSON.parse(output.join(""))).toMatchObject({
+      schemaVersion: 1,
+      usageUnit: "ratio",
+      timestampUnit: "ms",
       per5HourPercentage: 0.43,
       per5HourResetTime: 1_785_868_560_000,
       per1WeekPercentage: 0.13,
@@ -210,7 +222,11 @@ describe("usage token-plan json", () => {
       "json",
     );
 
-    expect(JSON.parse(output.join(""))).toEqual({
+    expect(JSON.parse(output.join(""))).not.toHaveProperty("per1MonthPercentage");
+    expect(JSON.parse(output.join(""))).toMatchObject({
+      schemaVersion: 1,
+      usageUnit: "ratio",
+      timestampUnit: "ms",
       per1MonthResetTime: 1_786_000_000_000,
       hasQuotaData: false,
     });

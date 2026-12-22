@@ -545,6 +545,19 @@ export const CONSOLE_FLAGS_DRY_RUN_ROUTES: E2eRouteExports = {
 };
 
 export const TOKEN_PLAN_ROUTES: E2eRouteExports = {
+  "token-plan key get": "tokenPlanKeyGet",
+  "token-plan key create": "tokenPlanKeyCreate",
+  "token-plan key reset": "tokenPlanKeyReset",
+  "token-plan invite link get": "tokenPlanInviteLinkGet",
+  "token-plan invite link create": "tokenPlanInviteLinkCreate",
+  "token-plan invite link revoke": "tokenPlanInviteLinkRevoke",
+  "token-plan reset-card use": "tokenPlanResetCardUse",
+  "token-plan payment get": "tokenPlanPaymentGet",
+  "token-plan payment unbind": "tokenPlanPaymentUnbind",
+  "token-plan autorenew periods": "tokenPlanAutorenewPeriods",
+  "token-plan autorenew set": "tokenPlanAutorenewSet",
+  "token-plan revoke-seats": "tokenPlanRevokeSeats",
+  "token-plan connect": "tokenPlanConnect",
   "token-plan autorenew get": "tokenPlanAutorenewGet",
   "token-plan account get": "tokenPlanAccountGet",
   "token-plan org get": "tokenPlanOrgGet",

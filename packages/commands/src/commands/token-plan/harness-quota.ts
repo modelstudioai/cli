@@ -1,5 +1,6 @@
+import { contract, check } from "./diagnostics.ts";
 import { randomUUID } from "node:crypto";
-import { defineCommand, unwrapResponse } from "bailian-cli-core";
+import { defineCommand, unwrapResponse, unwrapConsoleResponse } from "bailian-cli-core";
 import { renderQuotaBox, readNumber, type QuotaSection } from "../usage/quota-box.ts";
 import { formatNumber } from "../shared/format.ts";
 import type { HarnessBenefitItem, TokenPlanEquityInfo } from "./types.ts";
@@ -7,6 +8,16 @@ import type { HarnessBenefitItem, TokenPlanEquityInfo } from "./types.ts";
 const HARNESS_LIST_API = "zeldaEasy.broadscope-bailian.token-plan.detail";
 const EQUITY_INFO_API = "zeldaEasy.bailian-commerce.tokenPlan.queryTokenPlanEquityInfo";
 
+export function subscriptionRequest(international: boolean) {
+  return {
+    api: "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/subscription",
+    data: {
+      queryInstanceInfoRequest: {
+        commodityCode: "sfm_tokenplansolo_public_" + (international ? "intl" : "cn"),
+      },
+    },
+  };
+}
 export function harnessRequests(type?: string) {
   return {
     benefits: { api: HARNESS_LIST_API, data: type ? { type } : {} },
@@ -139,14 +150,45 @@ export default defineCommand({
     const { settings, flags } = ctx;
     const format = settings.output;
     const { benefits, equity } = harnessRequests(flags.type);
+    const international = settings.consoleSite === "international";
+    const subscription = subscriptionRequest(international);
+    const region = settings.consoleRegion ?? (international ? "ap-southeast-1" : "cn-beijing");
 
     if (settings.dryRun) {
       ctx.output.result({
-        requests: [benefits, equity],
+        requests: [benefits, equity, subscription],
       });
       return;
     }
 
+    const membership = await ctx.client
+      .console(subscription.api, subscription.data)
+      .then((response) => unwrapConsoleResponse(response) as { specCode?: string; status?: string })
+      .catch(() => null);
+    const tier = membership?.specCode ?? null;
+    const excluded = membership?.status === "INVALID" || tier === "lite" || tier === "essential";
+    if (excluded) {
+      ctx.output.result(
+        {
+          ...contract("personal", "self", region, [
+            check(subscription.api, "not_applicable", "NO_TOOL_BENEFIT", { tier }, ""),
+          ]),
+          generatedAt: Date.now(),
+          items: [],
+          tier,
+          applicability: "not_applicable",
+          independentQuota: true,
+          overage: "not_applicable",
+        },
+        {
+          text: ctx.localize({
+            "en-US": "Token Plan Harness Quota · Not applicable to this subscription.",
+            "zh-CN": "Token Plan Harness 权益额度 · 当前订阅不适用。",
+          }),
+        },
+      );
+      return;
+    }
     const [benefitsResult, equityResult] = await Promise.all([
       ctx.client.console(benefits.api, benefits.data),
       ctx.client.console(equity.api, equity.data),
@@ -158,11 +200,51 @@ export default defineCommand({
 
     const generatedAt = Date.now();
     ctx.output.result(
-      { generatedAt, items: rows },
+      {
+        generatedAt,
+        items: rows,
+        tier,
+        ...contract("personal", "self", region, [
+          check(
+            subscription.api,
+            membership?.status === "VALID" ? "ok" : "unknown",
+            membership?.status === "VALID" ? "REPORTED" : "SUBSCRIPTION_UNVERIFIED",
+            { tier },
+            "Check status / 核对订阅",
+          ),
+          check(
+            HARNESS_LIST_API,
+            rows.length ? "ok" : "no_data",
+            rows.length ? "CATALOG" : "NO_MATCH",
+            {},
+            "",
+          ),
+          check(
+            EQUITY_INFO_API,
+            rows.some((row) => row.status === "issued") ? "ok" : "no_data",
+            "GRANTS",
+            { count: rows.filter((row) => row.status === "issued").length },
+            "",
+          ),
+        ]),
+        independentQuota: true,
+        overage: "additional_charges_possible",
+        applicability:
+          rows.some((row) => row.status === "issued") ||
+          (membership?.status === "VALID" && ["standard", "pro"].includes(tier ?? ""))
+            ? "personal"
+            : "unknown",
+      },
       format === "text"
         ? {
             text: rows.length
-              ? renderQuotaBox("Token Plan Harness Quota", rows.map(toSection), generatedAt)
+              ? renderQuotaBox("Token Plan Harness Quota", rows.map(toSection), generatedAt) +
+                "\n" +
+                ctx.localize({
+                  "en-US":
+                    "Eligible personal plans only. Tool quotas are independent. Overage may incur fees.",
+                  "zh-CN": "仅适用含附赠权益的个人版，工具额度独立，超额可能付费。",
+                })
               : ctx.localize({
                   "en-US": "No harness with entitlement quota found.",
                   "zh-CN": "未找到具有权益额度的 harness。",
