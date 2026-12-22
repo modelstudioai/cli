@@ -6,7 +6,7 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
-## [2.26.0] - 2026-12-22
+## [2.26.0] - 2026-12-23
 
 ### 用量与账单
 
@@ -26,7 +26,7 @@
 
 - [新增] **公开目录免凭证检索**：`bl skill search --source oss` 无需工作空间或 API Key 搜索公开 OSS 目录；国际站默认改用 OSS。`bl skill list` 默认合并 store 与 OSS，同名分行，未跟踪目录标 `local`。
 - [变更] **更新默认覆盖双目录（不兼容变更）**：`bl skill update` 默认与 `--all` 现同时更新 store 与 OSS 安装，存在 store 安装时需 API Key；仅 OSS 用 `--source oss` 或 `--name all`，仅 store 用 `--source store`。国际站仍仅 OSS。
-- [变更] **来源值 cloud 更名 store（不兼容变更）**：`skill list/search/get/update` JSON 的 `source` 值由 `cloud` 改为 `store`，`skill list` 合并时新增 `registries.store/oss`；`--source cloud` 仍可用。脚本判断来源需改用 `store`。
+- [变更] **来源值 cloud 更名 store（不兼容变更）**：`skill list/get` JSON 的 `source` 值由 `cloud` 改为 `store`，`skill update` 结果行新增 `source`（store/oss），`skill list` 合并时新增 `registries.store/oss`；`--source cloud` 仍可用。脚本判断来源需改用 `store`。
 - [修复] **SkillLocation 类型导出**：`bailian-cli-core` 现导出 `SkillLocation` 类型，修复 Skill 目录声明的类型引用。
 
 ## [2.25.0] - 2026-12-17
