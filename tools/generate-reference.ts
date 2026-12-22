@@ -98,6 +98,7 @@ const AUTH_LABELS = {
 } satisfies Record<AuthRequirement, string>;
 
 function authLabel(command: AnyCommand): string {
+  if (command.requiresOpenApi) return "API Key + OpenAPI for live queries";
   return command.requiresApiKey ? "API Key when required by source" : AUTH_LABELS[command.auth];
 }
 

@@ -48,6 +48,7 @@
     "chalk": "catalog:",
     "json5": "catalog:",
     "marked": "catalog:",
+    "parse5": "catalog:",
     "smol-toml": "catalog:",
     "yaml": "catalog:"
   },
