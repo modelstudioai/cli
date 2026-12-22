@@ -1,0 +1,345 @@
+import { Client } from "bailian-cli-core";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, test, vi, afterEach } from "vite-plus/test";
+import { runCommandHelp, runCommandInProcess } from "./helpers.ts";
+import { USAGE_ROUTES } from "./topic-routes.ts";
+
+describe("usage and billing analysis", () => {
+  test.each(["usage", "billing"])(
+    "%s previews current and previous periods without credentials",
+    async (kind) => {
+      const result = await runCommandInProcess(USAGE_ROUTES, [
+        kind,
+        "analyze",
+        "--start",
+        "2026-12-10",
+        "--end",
+        "2026-12-16",
+        "--analysis-model",
+        "qwen-plus",
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        model: "qwen-plus",
+        previousPeriod: { start: "2026-12-03", end: "2026-12-09" },
+        inferenceCalls: 0,
+      });
+    },
+  );
+  test.each([
+    ["--days", "0"],
+    ["--days", "32"],
+    ["--start", "2026-12-10"],
+    ["--workspace-id", " "],
+    ["--input", "-", "--days", "7"],
+    ["--input", "-", "--model", "sample"],
+  ])("rejects invalid scope %j before auth", async (...args) => {
+    const result = await runCommandInProcess(USAGE_ROUTES, [
+      "usage",
+      "analyze",
+      ...args,
+      "--dry-run",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(2);
+    expect(result.stderr).toContain(args[0]);
+  });
+});
+
+const period = { start: "2026-12-10", end: "2026-12-16" };
+const credentials = [
+  "--api-key",
+  "fake-model-key",
+  "--access-key-id",
+  "fake-access-key",
+  "--access-key-secret",
+  "fake-secret",
+];
+const json = ["--output", "json"];
+const dateArgs = ["--start", period.start, "--end", period.end];
+const metrics = [{ metricCode: "MODEL_USAGE_CALL_COUNT", unit: "times", value: "4" }];
+
+afterEach(() => vi.restoreAllMocks());
+
+test.each(["billing", "usage"])("%s documents both auth domains", async (kind) => {
+  const help = await runCommandHelp(USAGE_ROUTES, [kind, "analyze", "--help"]);
+  expect(help.stderr).toMatch(/API Key.*OpenAPI/);
+  expect(help.stderr).toContain("--analysis-model");
+  expect(help.stderr.includes("--budget")).toBe(kind === "billing");
+});
+
+test("one Chat request for a combined input, with no OpenAPI credentials, no raw labels or unrecognized fields", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "analysis-test-"));
+  const file = join(folder, "input.json");
+  const query = vi
+    .spyOn(Client.prototype, "openApiJson")
+    .mockRejectedValue(new Error("extra read"));
+  const chat = vi.spyOn(Client.prototype, "requestJson").mockResolvedValue({
+    choices: [
+      {
+        message: {
+          content: JSON.stringify({ findings: [{ text: "Check M1", evidence: ["F2"] }] }),
+        },
+      },
+    ],
+    usage: { total_tokens: 88 },
+  });
+  try {
+    writeFileSync(
+      file,
+      JSON.stringify({
+        usage: { period, items: [{ model: "private-model", metrics }] },
+        billing: {
+          period,
+          totalAmount: "12.50",
+          currency: "CNY",
+          groupBy: "BASE_MODEL",
+          groups: [{ key: "private-model", amount: "12.50" }],
+        },
+        note: "private-data",
+      }),
+    );
+    const args = [
+      "billing",
+      "analyze",
+      "--input",
+      file,
+      "--question",
+      "Check private-model ws-account sk-abcdef",
+      "--budget",
+      "15",
+      ...json,
+    ];
+    const preview = await runCommandInProcess(USAGE_ROUTES, [...args, "--dry-run"]);
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    expect(chat).not.toHaveBeenCalled();
+    const result = await runCommandInProcess(USAGE_ROUTES, [
+      ...args,
+      "--api-key",
+      "fake-model-key",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      analysis: "Check private-model",
+      status: "ok",
+      conclusion: "Check private-model",
+      nextSteps: expect.arrayContaining([
+        expect.not.objectContaining({ command: expect.any(String) }),
+      ]),
+      facts: { billing: { budgetRemaining: 2.5 } },
+      usage: { total_tokens: 88 },
+    });
+    expect(result.stderr).toContain("ANALYSIS_INFERENCE");
+    expect(query).not.toHaveBeenCalled();
+    expect(chat).toHaveBeenCalledTimes(1);
+    const request = chat.mock.calls[0]![0];
+    expect(request.body).toMatchObject({
+      stream: false,
+      enable_search: false,
+      enable_thinking: false,
+    });
+    expect(JSON.stringify(request.body)).not.toMatch(
+      /private-model|private-data|ws-account|sk-abcdef/,
+    );
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+test("real auth middleware, pagination, consistent filters, and no extra inference", async () => {
+  const query = vi.spyOn(Client.prototype, "openApiJson").mockImplementation(async (options) => {
+    const params = options.queryParams!;
+    const next = Boolean(params.nextToken);
+    const data =
+      options.action === "GetModelUsageTrend"
+        ? {
+            metricCode: "MODEL_USAGE_CALL_COUNT",
+            total: "8",
+            groupByTotal: [{ key: "ws-private", value: "8" }],
+            resultByTime: [{ period: "2026-12-12", total: "8" }],
+          }
+        : {
+            list: [
+              { dimensions: [{ code: "MODEL_NAME", value: next ? "second" : "first" }], metrics },
+            ],
+            totalCount: 2,
+            nextTokens: next ? [] : ["cursor"],
+          };
+    return { Success: true, data };
+  });
+  const chat = vi
+    .spyOn(Client.prototype, "requestJson")
+    .mockResolvedValue({ choices: [{ message: { content: "Done" } }] });
+  const result = await runCommandInProcess(USAGE_ROUTES, [
+    "usage",
+    "analyze",
+    ...dateArgs,
+    "--model",
+    "first,second",
+    "--group-by",
+    "workspace",
+    "--workspace-id",
+    "ws-private",
+    "--analysis-model",
+    "chosen",
+    ...credentials,
+    ...json,
+  ]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(query).toHaveBeenCalledTimes(5);
+  for (const [request] of query.mock.calls) {
+    expect(String(request.queryParams?.filter)).toContain("ws-private");
+    expect(String(request.queryParams?.filter)).toContain("second");
+  }
+  expect(chat).toHaveBeenCalledTimes(1);
+  expect(chat.mock.calls[0]![0].body).toMatchObject({ model: "chosen" });
+  expect(JSON.stringify(chat.mock.calls)).not.toContain("ws-private");
+  expect(JSON.parse(result.stdout).facts.usage.distributions[0]).toMatchObject({
+    dimension: "WORKSPACE_ID",
+    groups: [{ sharePercent: 100 }],
+  });
+});
+test.each([
+  { data: { list: [], totalCount: 0 } },
+  { data: { list: [], totalCount: 2, nextToken: "stale" } },
+  { success: false, message: "rejected" },
+])("bad or empty OpenAPI data never reaches Chat", async (response) => {
+  vi.spyOn(Client.prototype, "openApiJson").mockResolvedValue({ RequestId: "test", ...response });
+  const chat = vi.spyOn(Client.prototype, "requestJson").mockRejectedValue(new Error("unexpected"));
+  const result = await runCommandInProcess(USAGE_ROUTES, [
+    "usage",
+    "analyze",
+    ...dateArgs,
+    ...credentials,
+    ...json,
+  ]);
+  expect(result.exitCode).not.toBe(0);
+  expect(chat).not.toHaveBeenCalled();
+});
+
+test("analyze defaults to Max even with a configured general text model", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "analysis-profile-"));
+  try {
+    writeFileSync(join(folder, "config.json"), JSON.stringify({ default_text_model: "qwen-plus" }));
+    const result = await runCommandInProcess(
+      USAGE_ROUTES,
+      ["usage", "analyze", "--dry-run", ...json],
+      { BAILIAN_CONFIG_DIR: folder },
+    );
+    expect(JSON.parse(result.stdout).model).toBe("qwen4-max");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+test("live billing fetches relevant trends once, keeps filters on next steps and does not invent pricing", async () => {
+  const queries = vi.spyOn(Client.prototype, "openApiJson").mockImplementation(async (options) => {
+    const params = options.queryParams!;
+    const data =
+      options.action === "GetBillingTrend"
+        ? {
+            costTotals: { amount: "7", currency: "CNY" },
+            groupByTotal: [{ key: "custom-model", amount: 7 }],
+          }
+        : options.action === "GetModelUsageTrend"
+          ? {
+              metricCode: params.metricCode,
+              total: "4",
+              resultByTime: [{ period: "20261212", total: "4" }],
+            }
+          : {
+              list: [
+                {
+                  dimensions: [{ code: "MODEL_NAME", value: "custom-model" }],
+                  metrics: [
+                    ...metrics,
+                    { metricCode: "MEDIA_DURATION", unit: "seconds", value: "4" },
+                  ],
+                },
+              ],
+              totalCount: 1,
+            };
+    return { Success: true, data };
+  });
+  const chat = vi.spyOn(Client.prototype, "requestJson").mockResolvedValue({
+    choices: [
+      {
+        message: {
+          content: JSON.stringify({
+            findings: [{ text: "The price increased.", evidence: ["F1"] }],
+            checks: ["billing-details", "sources"],
+          }),
+        },
+      },
+    ],
+  });
+  const result = await runCommandInProcess(USAGE_ROUTES, [
+    "billing",
+    "analyze",
+    ...dateArgs,
+    "--model",
+    "custom-model",
+    "--workspace-id",
+    "ws-example",
+    ...credentials,
+    ...json,
+  ]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(
+    queries.mock.calls
+      .filter(([request]) => request.action === "GetModelUsageTrend")
+      .map(([request]) => request.queryParams?.metricCode),
+  ).toEqual(["MODEL_USAGE_CALL_COUNT", "MEDIA_DURATION"]);
+  expect(chat).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(chat.mock.calls)).not.toContain("ws-example");
+  const data = JSON.parse(result.stdout);
+  expect(data.status).toBe("partial");
+  expect(data.conclusion).toBeNull();
+  expect(data.nextSteps[0].command).toContain("--base-model custom-model");
+  expect(data.nextSteps[0].command).toContain("--workspace-id ws-example");
+  expect(data.nextSteps[0].command).not.toContain("fake-");
+  expect(data.nextSteps[1].command).not.toContain("billing trend");
+  expect(data.nextSteps[1].command).toContain("--model custom-model");
+  expect(data.limitations.join(" ")).toMatch(/price|pricing/i);
+});
+
+test("duration-only checks keep the source metric", async () => {
+  vi.spyOn(Client.prototype, "openApiJson").mockImplementation(async (options) => ({
+    Success: true,
+    data:
+      options.action === "GetModelUsageTrend"
+        ? {
+            metricCode: "MEDIA_DURATION",
+            total: "30",
+            resultByTime: [{ period: "20261211", total: "30" }],
+          }
+        : {
+            list: [
+              {
+                dimensions: [{ code: "MODEL_NAME", value: "movie" }],
+                metrics: [{ metricCode: "MEDIA_DURATION", unit: "seconds", value: "30" }],
+              },
+            ],
+            totalCount: 1,
+          },
+  }));
+  vi.spyOn(Client.prototype, "requestJson").mockResolvedValue({
+    choices: [{ message: { content: '{"checks":["sources","peak-day"]}' } }],
+  });
+  const result = await runCommandInProcess(USAGE_ROUTES, [
+    "usage",
+    "analyze",
+    ...dateArgs,
+    ...credentials,
+    ...json,
+  ]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(
+    JSON.parse(result.stdout).nextSteps.map((step: { command: string }) => step.command),
+  ).toEqual([
+    expect.stringContaining("--metric media-duration"),
+    expect.stringContaining("--metric media-duration"),
+  ]);
+});

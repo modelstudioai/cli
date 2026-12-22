@@ -93,6 +93,7 @@ export interface RunContext {
   commandPacks: CommandPackManager;
   /** Network surface with the credential baked in — set by {@link authStage}. */
   client: Client;
+  openApiClient?: Client;
   /** Rewrite the profile pinned in runtime recovery hints (API Key fallback). */
   setRecoveryConfigName?: (name: string | undefined) => void;
 }
@@ -335,6 +336,17 @@ export const authStage: Middleware = async (ctx, next) => {
   };
   const apiKeyRequirement = command.requiresApiKey?.(ctx.flags) ?? true;
   if (command.auth === "apiKey" && apiKeyRequirement) {
+    const needsOpenApi = command.requiresOpenApi?.(ctx.flags);
+    if (needsOpenApi && !settings.dryRun) {
+      const control = ctx.controlSources ?? sources;
+      const provider = createProvider(control);
+      provider.assertAvailable();
+      ctx.openApiClient = new Client({
+        ...base,
+        openApiProvider: bindOpenApiConsoleCredentials(provider),
+        openApiAccountSources: control,
+      });
+    }
     // Commands whose network target switches with a flag declare authCapability
     // so Profile selection follows the actual connection; others key off path.
     const capability = command.authCapability
@@ -348,7 +360,9 @@ export const authStage: Middleware = async (ctx, next) => {
     const selection = selectApiKeyResolutionSources(sources, capability);
     // A command-owned --workspace-id is not part of the global credential flags.
     let apiSources =
-      (ctx.provisionModelKey || settings.dryRun) && typeof ctx.flags?.workspaceId === "string"
+      !command.requiresOpenApi &&
+      (ctx.provisionModelKey || settings.dryRun) &&
+      typeof ctx.flags?.workspaceId === "string"
         ? {
             ...selection.sources,
             flags: { ...selection.sources.flags, workspaceId: ctx.flags.workspaceId },
@@ -381,7 +395,13 @@ export const authStage: Middleware = async (ctx, next) => {
       cred = resolveApiKey(apiSources);
     } catch (err) {
       const missing = err instanceof CredentialError && err.reason === "missing-api-key";
-      if (missing && apiKeyRequirement === true && ctx.provisionModelKey && route !== "external") {
+      if (
+        missing &&
+        apiKeyRequirement === true &&
+        ctx.provisionModelKey &&
+        needsOpenApi !== false &&
+        route !== "external"
+      ) {
         const provisioned = await ensureModelApiKey(apiSources, {
           ...modelOptions,
           useWorkspaceEndpoint: route === "inference",
@@ -403,7 +423,10 @@ export const authStage: Middleware = async (ctx, next) => {
     const workspaceId = resolveWorkspaceId(apiSources);
     let workspaceOrigin =
       ctx.provisionModelKey && cred && route === "inference"
-        ? await resolveModelWorkspaceOrigin(apiSources, modelOptions)
+        ? await resolveModelWorkspaceOrigin(apiSources, {
+            ...modelOptions,
+            cachedOnly: needsOpenApi === false,
+          })
         : undefined;
     if (
       !workspaceOrigin &&

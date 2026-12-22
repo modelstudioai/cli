@@ -23,6 +23,7 @@ export interface CommandSchemaNode {
   path: readonly string[];
   description: LocalizedText;
   auth: AuthRequirement;
+  conditionalAuth?: AuthRequirement[];
   consoleScope?: "account";
   usage: string;
   flags: Record<string, FlagDef>;
@@ -123,6 +124,7 @@ export function buildCommandSchema(
           path: buildCommandInvocation(identity, commandPath).path,
           description: localizedCommandText(command.description, identity),
           auth: command.auth,
+          ...(command.requiresOpenApi ? { conditionalAuth: ["openapi" as const] } : {}),
           ...(command.consoleScope ? { consoleScope: command.consoleScope } : {}),
           usage: `${prefix}${command.usageArgs ? ` ${command.usageArgs}` : ""}`,
           flags: flagsSchema({ ...command.flags, ...confirmationFlagDefs(command) }, identity),

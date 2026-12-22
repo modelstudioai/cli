@@ -9,35 +9,37 @@ Use this index for the skill-scoped quick index and global flags.
 
 ## Quick index
 
-| Command                                | Authentication | Description                                                                                             | Detail                   |
-| -------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------- | ------------------------ |
-| `bl benefit free-tier`                 | Console        | Query account-wide free-tier balances and auto-stop status by model                                     | [benefit.md](benefit.md) |
-| `bl benefit free-tier free-quota-only` | Console        | Stop model calls when free quota is exhausted (--on) or allow paid usage (--off)                        | [benefit.md](benefit.md) |
-| `bl billing breakdown`                 | AK/SK          | Query fee composition for a single model (origin → discounts → payable)                                 | [billing.md](billing.md) |
-| `bl billing details`                   | AK/SK          | Query paginated billing detail rows                                                                     | [billing.md](billing.md) |
-| `bl billing dimensions`                | AK/SK          | List billing filter dimension candidate values                                                          | [billing.md](billing.md) |
-| `bl billing export`                    | AK/SK          | Export all matching billing details to a file, or submit with --async                                   | [billing.md](billing.md) |
-| `bl billing export get`                | AK/SK          | Check an existing billing export, or wait and download it with --output-file                            | [billing.md](billing.md) |
-| `bl billing export list`               | AK/SK          | List recent billing detail exports                                                                      | [billing.md](billing.md) |
-| `bl billing overview`                  | AK/SK          | Query billing overview totals and grouped amounts                                                       | [billing.md](billing.md) |
-| `bl billing trend`                     | AK/SK          | Query billing amount trends over time                                                                   | [billing.md](billing.md) |
-| `bl usage breakdown`                   | AK/SK          | Query detailed usage breakdown for a single model                                                       | [usage.md](usage.md)     |
-| `bl usage dimensions`                  | AK/SK          | List model-usage filter dimension candidate values                                                      | [usage.md](usage.md)     |
-| `bl usage free`                        | Console        | [Deprecated] Query account-wide free-tier balances and auto-stop status by model                        | [usage.md](usage.md)     |
-| `bl usage freetier`                    | Console        | [Deprecated] Enable or disable auto-stop for free-tier models. Enables by default; use --off to disable | [usage.md](usage.md)     |
-| `bl usage models`                      | AK/SK          | List model usage by model with pagination                                                               | [usage.md](usage.md)     |
-| `bl usage overview`                    | AK/SK          | Show aggregate model usage for the selected filters                                                     | [usage.md](usage.md)     |
-| `bl usage stats`                       | Console        | [Deprecated] Query model usage statistics                                                               | [usage.md](usage.md)     |
-| `bl usage summary`                     | Console        | [Deprecated] Show a unified usage summary: free-tier quota and recent usage overview                    | [usage.md](usage.md)     |
-| `bl usage trend`                       | AK/SK          | Query a single model-usage metric trend over time                                                       | [usage.md](usage.md)     |
+| Command                                | Authentication                     | Description                                                                                             | Detail                   |
+| -------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `bl benefit free-tier`                 | Console                            | Query account-wide free-tier balances and auto-stop status by model                                     | [benefit.md](benefit.md) |
+| `bl benefit free-tier free-quota-only` | Console                            | Stop model calls when free quota is exhausted (--on) or allow paid usage (--off)                        | [benefit.md](benefit.md) |
+| `bl billing analyze`                   | API Key + OpenAPI for live queries | Analyze postpaid bills with online usage using one paid Chat request                                    | [billing.md](billing.md) |
+| `bl billing breakdown`                 | AK/SK                              | Query fee composition for a single model (origin → discounts → payable)                                 | [billing.md](billing.md) |
+| `bl billing details`                   | AK/SK                              | Query paginated billing detail rows                                                                     | [billing.md](billing.md) |
+| `bl billing dimensions`                | AK/SK                              | List billing filter dimension candidate values                                                          | [billing.md](billing.md) |
+| `bl billing export`                    | AK/SK                              | Export all matching billing details to a file, or submit with --async                                   | [billing.md](billing.md) |
+| `bl billing export get`                | AK/SK                              | Check an existing billing export, or wait and download it with --output-file                            | [billing.md](billing.md) |
+| `bl billing export list`               | AK/SK                              | List recent billing detail exports                                                                      | [billing.md](billing.md) |
+| `bl billing overview`                  | AK/SK                              | Query billing overview totals and grouped amounts                                                       | [billing.md](billing.md) |
+| `bl billing trend`                     | AK/SK                              | Query billing amount trends over time                                                                   | [billing.md](billing.md) |
+| `bl usage analyze`                     | API Key + OpenAPI for live queries | Analyze online model usage using one paid Chat request                                                  | [usage.md](usage.md)     |
+| `bl usage breakdown`                   | AK/SK                              | Query detailed usage breakdown for a single model                                                       | [usage.md](usage.md)     |
+| `bl usage dimensions`                  | AK/SK                              | List model-usage filter dimension candidate values                                                      | [usage.md](usage.md)     |
+| `bl usage free`                        | Console                            | [Deprecated] Query account-wide free-tier balances and auto-stop status by model                        | [usage.md](usage.md)     |
+| `bl usage freetier`                    | Console                            | [Deprecated] Enable or disable auto-stop for free-tier models. Enables by default; use --off to disable | [usage.md](usage.md)     |
+| `bl usage models`                      | AK/SK                              | List model usage by model with pagination                                                               | [usage.md](usage.md)     |
+| `bl usage overview`                    | AK/SK                              | Show aggregate model usage for the selected filters                                                     | [usage.md](usage.md)     |
+| `bl usage stats`                       | Console                            | [Deprecated] Query model usage statistics                                                               | [usage.md](usage.md)     |
+| `bl usage summary`                     | Console                            | [Deprecated] Show a unified usage summary: free-tier quota and recent usage overview                    | [usage.md](usage.md)     |
+| `bl usage trend`                       | AK/SK                              | Query a single model-usage metric trend over time                                                       | [usage.md](usage.md)     |
 
 ## By group
 
-| Group     | Commands                                                                                         | Reference                |
-| --------- | ------------------------------------------------------------------------------------------------ | ------------------------ |
-| `benefit` | `free-tier`, `free-tier free-quota-only`                                                         | [benefit.md](benefit.md) |
-| `billing` | `breakdown`, `details`, `dimensions`, `export`, `export get`, `export list`, `overview`, `trend` | [billing.md](billing.md) |
-| `usage`   | `breakdown`, `dimensions`, `free`, `freetier`, `models`, `overview`, `stats`, `summary`, `trend` | [usage.md](usage.md)     |
+| Group     | Commands                                                                                                    | Reference                |
+| --------- | ----------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `benefit` | `free-tier`, `free-tier free-quota-only`                                                                    | [benefit.md](benefit.md) |
+| `billing` | `analyze`, `breakdown`, `details`, `dimensions`, `export`, `export get`, `export list`, `overview`, `trend` | [billing.md](billing.md) |
+| `usage`   | `analyze`, `breakdown`, `dimensions`, `free`, `freetier`, `models`, `overview`, `stats`, `summary`, `trend` | [usage.md](usage.md)     |
 
 ## Global flags
 

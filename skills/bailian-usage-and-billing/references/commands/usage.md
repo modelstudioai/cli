@@ -7,19 +7,85 @@ Index: [index.md](index.md)
 
 ## Commands in this group
 
-| Command               | Authentication | Description                                                                                             |
-| --------------------- | -------------- | ------------------------------------------------------------------------------------------------------- |
-| `bl usage breakdown`  | AK/SK          | Query detailed usage breakdown for a single model                                                       |
-| `bl usage dimensions` | AK/SK          | List model-usage filter dimension candidate values                                                      |
-| `bl usage free`       | Console        | [Deprecated] Query account-wide free-tier balances and auto-stop status by model                        |
-| `bl usage freetier`   | Console        | [Deprecated] Enable or disable auto-stop for free-tier models. Enables by default; use --off to disable |
-| `bl usage models`     | AK/SK          | List model usage by model with pagination                                                               |
-| `bl usage overview`   | AK/SK          | Show aggregate model usage for the selected filters                                                     |
-| `bl usage stats`      | Console        | [Deprecated] Query model usage statistics                                                               |
-| `bl usage summary`    | Console        | [Deprecated] Show a unified usage summary: free-tier quota and recent usage overview                    |
-| `bl usage trend`      | AK/SK          | Query a single model-usage metric trend over time                                                       |
+| Command               | Authentication                     | Description                                                                                             |
+| --------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `bl usage analyze`    | API Key + OpenAPI for live queries | Analyze online model usage using one paid Chat request                                                  |
+| `bl usage breakdown`  | AK/SK                              | Query detailed usage breakdown for a single model                                                       |
+| `bl usage dimensions` | AK/SK                              | List model-usage filter dimension candidate values                                                      |
+| `bl usage free`       | Console                            | [Deprecated] Query account-wide free-tier balances and auto-stop status by model                        |
+| `bl usage freetier`   | Console                            | [Deprecated] Enable or disable auto-stop for free-tier models. Enables by default; use --off to disable |
+| `bl usage models`     | AK/SK                              | List model usage by model with pagination                                                               |
+| `bl usage overview`   | AK/SK                              | Show aggregate model usage for the selected filters                                                     |
+| `bl usage stats`      | Console                            | [Deprecated] Query model usage statistics                                                               |
+| `bl usage summary`    | Console                            | [Deprecated] Show a unified usage summary: free-tier quota and recent usage overview                    |
+| `bl usage trend`      | AK/SK                              | Query a single model-usage metric trend over time                                                       |
 
 ## Command details
+
+### `bl usage analyze`
+
+| Field              | Value                                                                                                                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Name**           | `usage analyze`                                                                                                                                                                            |
+| **Description**    | Analyze online model usage using one paid Chat request                                                                                                                                     |
+| **Authentication** | API Key + OpenAPI for live queries                                                                                                                                                         |
+| **Usage**          | `bl usage analyze [--days <n> \| --start <date> --end <date> \| --input <file\|->] [--question <text>] [--analysis-model <model>] [--report <file.html\|file.pdf> [--report-mode <mode>]]` |
+
+#### Flags
+
+| Flag                                                  | Type   | Required | Description                                                                                                                                                 |
+| ----------------------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--report <file.html\|file.pdf>`                      | string | no       | Save a visual report to a new file. Local Chrome or Chromium is required for PDF.                                                                           |
+| `--report-mode <direct\|template\|guided>`            | string | no       | With --report, use model layout with checked data references (guided, default), raw HTML (direct), or fixed layout (template)                               |
+| `--days <n>`                                          | string | no       | Last 1–31 complete days (UTC+8, default 7), compared with the preceding period                                                                              |
+| `--start <YYYY-MM-DD>`                                | string | no       | First day, inclusive                                                                                                                                        |
+| `--end <YYYY-MM-DD>`                                  | string | no       | Last day, inclusive                                                                                                                                         |
+| `--model <code,...>`                                  | string | no       | Filter queried models, comma-separated                                                                                                                      |
+| `--workspace-id <id>`                                 | string | no       | Explicit workspace filter. Omit to query all visible workspaces                                                                                             |
+| `--api-key-id <id,...>`                               | string | no       | API Key ID filter (comma-separated). Discover via: usage dimensions --dimension api-key-id                                                                  |
+| `--region-id <cn-beijing\|ap-southeast-1\|us-east-1>` | string | no       | ModelStudio OpenAPI region (env: BAILIAN_MODELSTUDIO_REGION). Must match the OAuth profile region. For pre-release set BAILIAN_PRE=1 instead of cn-hangzhou |
+| `--group-by <workspace\|api-key-id>`                  | string | no       | Break down the trend by anonymized workspace or API key                                                                                                     |
+| `--analysis-model <model>`                            | string | no       | Chat model for analysis (default: qwen4-max, independent of the text model)                                                                                 |
+| `--question <text>`                                   | string | no       | Question sent to Chat. Do not include secrets.                                                                                                              |
+| `--input <file\|->`                                   | string | no       | Reuse query JSON (file or stdin) without OpenAPI reads                                                                                                      |
+| `--api-key <key>`                                     | string | no       | API key                                                                                                                                                     |
+| `--base-url <url>`                                    | string | no       | API base URL                                                                                                                                                |
+| `--access-key-id <key>`                               | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)                                                                                              |
+| `--access-key-secret <key>`                           | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET)                                                                                      |
+| `--security-token <token>`                            | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)                                                                                        |
+
+#### Notes
+
+- One Chat request will send aggregated statistics with masked labels and your question to the configured model endpoint. Inference charges may apply.
+- With --report, qwen4-max uses thinking. Output is a file receipt and local model alias key. Review model claims against the query.
+- The analysis default is independent of default_text_model. JSON findings cite evidence. Suggested checks are not executed.
+- Live reads require OpenAPI. --input accepts daily usage overview/models/trend JSON or a bundle with usage, billing, previousUsage and previousBilling. Use complete model lists.
+
+#### Examples
+
+```bash
+bl usage analyze --days 7 --dry-run
+```
+
+```bash
+bl usage analyze --days 7 --question "What changed the most?"
+```
+
+```bash
+bl usage analyze --input - --output json
+```
+
+```bash
+bl usage analyze --days 7 --report analysis.html
+```
+
+```bash
+bl usage analyze --days 7 --report analysis.html --report-mode direct
+```
+
+```bash
+bl usage analyze --days 7 --report analysis.pdf --report-mode template
+```
 
 ### `bl usage breakdown`
 
