@@ -197,11 +197,18 @@ export function substantiveChangelog(before, after) {
   return normalized(before) !== normalized(after);
 }
 
-export function candidateChangelog(published, before, after, version, publishedVersion) {
+export function candidateChangelog(
+  published,
+  before,
+  after,
+  version,
+  publishedVersion,
+  policy = "legacy",
+) {
   const top = (text) => /^## \[([^\]]+)\] - /m.exec(text)?.[1];
   requireThat(top(published) === publishedVersion, "Published changelog/tag disagree");
   if (before !== published) {
-    compareVersions(publishedVersion, top(before));
+    compareVersions(publishedVersion, top(before), top(before) === version ? policy : "legacy");
     validateChangelog(published, before, top(before));
   }
   return validateChangelog(published, after, version);
@@ -671,7 +678,7 @@ async function publish(api, config, number, sha) {
     if (
       runs.some((run) => !run.conclusion) ||
       (await finishedStablePublish(api, runs)) ||
-      (mode === "live" && config.repaired?.(number, sha, runs))
+      (mode === "live" && repairedCompletion(config.readLedger?.(), number, sha, runs))
     )
       return "publish-already-dispatched";
     throw new Error(
@@ -759,6 +766,107 @@ export async function refreshCandidate(api, config, number, mode, manualRetry = 
   return requestRestart(api, config, pr, meta.base, main);
 }
 
+// Only a new authorized Start may supersede a build that never reached upload.
+// This is not a completion receipt: Gate, replay and repair still reject that run.
+async function verifyUnadmittedBuild(api, config, previous, runs, ledger, base, policy) {
+  const [run] = runs;
+  const source = previous.merge_commit_sha;
+  requireThat(
+    runs.length === 1 &&
+      run.repository?.full_name === config.repository &&
+      run.actor?.type === "Bot" &&
+      run.status === "completed" &&
+      run.conclusion === "failure" &&
+      run.run_attempt === 1 &&
+      Number.isSafeInteger(run.run_number) &&
+      ledger?.done === true &&
+      ledger.id.generation < run.run_number &&
+      ledger.id.source !== source &&
+      ledger.approval?.pr !== previous.number &&
+      ledger.approval?.runId !== run.id,
+    "Cannot prove that the previous build failed before release reservation",
+  );
+  requireDeliveryWorkflow(run);
+  const start = await config.resolveStart(previous.number);
+  requireThat(
+    start.mode === "live" && start.policy === policy && ["automatic", "major"].includes(policy),
+    "A replacement must use the original release policy",
+  );
+  const relation = await api.get("/compare/" + source + "..." + base);
+  requireThat(
+    relation.status === "ahead" && relation.merge_base_commit?.sha === source,
+    "Merge the build fix into main before starting a new candidate",
+  );
+  const path = "/actions/runs/" + validNumber(run.id);
+  const jobs = await api.list(path + "/attempts/1/jobs", "jobs");
+  const expected = new Map([
+    ["核对发布或补发请求", "success"],
+    ["构建并保存正式版产物", "failure"],
+    ["确认本次交付范围", "failure"],
+    ["锁定本次发布及原始产物", "skipped"],
+    ["上传 GitHub 发布文件", "skipped"],
+    ["记录 GitHub 文件上传结果", "skipped"],
+    ["登记 OSS 上传任务", "skipped"],
+    ["上传 OSS 文件", "skipped"],
+    ["记录 OSS 上传结果", "skipped"],
+    ["公开 GitHub Release", "skipped"],
+    ["确认待发布的 npm 包", "skipped"],
+    ["按依赖顺序发布 npm 包", "skipped"],
+    ["记录 npm 发布结果", "skipped"],
+    ["更新 CDN 默认下载版本", "skipped"],
+    ["确认正式版发布完成", "skipped"],
+    ["核实人工补齐的 OSS 文件", "skipped"],
+  ]);
+  requireThat(new Set(jobs.map((job) => job.name)).size === jobs.length, "Duplicate delivery job");
+  for (const job of jobs) {
+    requireThat(
+      job.run_id === run.id &&
+        job.run_attempt === 1 &&
+        job.head_sha === source &&
+        job.status === "completed" &&
+        job.conclusion === (expected.get(job.name) ?? "skipped"),
+      "Unexpected job or possible release write in previous delivery",
+    );
+    expected.delete(job.name);
+  }
+  const steps = jobs.find((job) => job.name === "构建并保存正式版产物")?.steps;
+  const uploads = steps?.filter((step) => step.name.startsWith("Run actions/upload-artifact@"));
+  requireThat(
+    expected.size === 0 &&
+      steps?.some(
+        (step) => step.name === "构建固定版本的发布产物" && step.conclusion === "failure",
+      ) &&
+      uploads?.length === 1 &&
+      uploads[0].conclusion === "skipped",
+    "No evidence of a failed build before artifact upload",
+  );
+  const artifacts = await api.get(path + "/artifacts");
+  requireThat(
+    artifacts.total_count === 0 &&
+      Array.isArray(artifacts.artifacts) &&
+      artifacts.artifacts.length === 0,
+    "Previous delivery may have produced an artifact",
+  );
+  // This verifies the protected ledger, all tags/claims and releases, seven npm
+  // packages and both CDN pointers. The issued head pins the original baseline.
+  const baseline = await config.publication(api, base);
+  const head = await api.get("/git/commits/" + validSha(previous.head.sha));
+  requireThat(
+    head.message?.trimEnd().split("\n").at(-1) ===
+      "Published-stable: " + baseline.version + " " + baseline.sha,
+    "Published baseline changed after the failed build",
+  );
+  log(
+    "上次发布 PR #" +
+      previous.number +
+      " 的构建 " +
+      run.id +
+      " 在上传前失败，未产生发布占用。保留失败记录，从 " +
+      base +
+      " 重新生成候选。",
+  );
+}
+
 export async function prepare(api, config, { runId, supersedes = "", mode, policy }) {
   validNumber(runId);
   const kind = supersedes ? "r" : "s";
@@ -811,22 +919,24 @@ export async function prepare(api, config, { runId, supersedes = "", mode, polic
     );
   }
   const previousMerge = config.preview ? null : await latestGateMerge(api, config);
-  if (previousMerge) {
-    const mode = config.resolveMode ? await config.resolveMode(previousMerge.number) : "test";
-    const published = await stablePublishRuns(
-      api,
-      previousMerge.number,
-      previousMerge.merge_commit_sha,
-      mode,
-    );
-    requireThat(
-      (await finishedStablePublish(api, published)) ||
-        (mode === "live" &&
-          config.repaired?.(previousMerge.number, previousMerge.merge_commit_sha, published)),
-      "The previous stable release still needs to finish publishing",
-    );
-  }
   const base = await currentMain(api);
+  if (previousMerge) {
+    const previousMode = config.resolveMode
+      ? await config.resolveMode(previousMerge.number)
+      : "test";
+    const source = previousMerge.merge_commit_sha;
+    const runs = await stablePublishRuns(api, previousMerge.number, source, previousMode);
+    if (!(await finishedStablePublish(api, runs))) {
+      const ledger = previousMode === "live" ? config.readLedger?.() : null;
+      if (!repairedCompletion(ledger, previousMerge.number, source, runs)) {
+        requireThat(
+          previousMode === "live" && mode === "live" && config.allowLive && ledger,
+          "The previous stable release still needs to finish publishing",
+        );
+        await verifyUnadmittedBuild(api, config, previousMerge, runs, ledger, base, policy);
+      }
+    }
+  }
   return {
     base,
     branch:
@@ -922,6 +1032,7 @@ export async function runGate(api, config, proofApi) {
         after,
         version,
         baseline.version,
+        start?.policy,
       );
     }),
   );
@@ -1176,8 +1287,7 @@ async function main() {
   config.resolveMode = async (number) => (await config.resolveStart(number)).mode;
   if (["plan", "gate", "recover-publish"].includes(action)) {
     const { repositoryLedger } = await import("./migration/repository-ledger.mjs");
-    config.repaired = (number, source, runs) =>
-      repairedCompletion(repositoryLedger(config.repository).read(), number, source, runs);
+    config.readLedger = () => repositoryLedger(config.repository).read();
   }
   config.reviewerIds = [];
   if (env.AGENT_RELEASE_LIVE_ENABLED === "true" && env.RELEASE_ENTRY === "prepared") {

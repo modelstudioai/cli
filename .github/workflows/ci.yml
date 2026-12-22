@@ -47,6 +47,9 @@ jobs:
           node-version: "22"
           cache: pnpm
 
+      - name: Check both CLI README copies
+        run: node --input-type=module -e 'import { assertReadmeSync } from "./tools/release/lib/validate.mjs"; assertReadmeSync()'
+
       - run: pnpm install --frozen-lockfile
 
       - run: pnpm run sync:skill-assets

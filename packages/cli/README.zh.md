@@ -196,6 +196,28 @@ bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
 
 兼容期保留已弃用的 `usage stats`、`usage summary`、`usage free` 和 `usage freetier`。统计合计用 `usage overview`，模型列表用 `usage models`，额度查询和设置迁到 `benefit free-tier`。原综合摘要请分别查询用量和额度。
 
+## 稳定性全局研判
+
+需要 Console 登录（`bl auth login --oauth` 或 `bl auth login --console`）。`monitor summary` 用一条只读命令跑完整条研判链路：总量、失败模型、逐模型根因定性、证据与分级待办。
+
+```sh
+bl monitor summary --days 30
+bl monitor summary --days 7 --depth quick
+bl monitor summary --days 30 --depth deep --top 8
+bl monitor summary --days 7 --fail-on alert --output json
+bl monitor summary --days 30 --out ./stability-report.json
+```
+
+`--depth quick` 只跑首层；`standard`（默认）加逐模型错误码构成、峰值日/峰值时段与交叉核对（告警覆盖、日志/投递开关、瞬时限流余量）；`deep` 再加失败日志采样，并在平台保留时回捞请求正文。`--model`、`--api-key-id`、`--channel`、`--source` 会收窄每一次取数。默认近 30 天（上限 31）、下钻失败模型前 5 个、峰值按 `+08:00` 对齐、4 路并行只读。
+
+只给 `--sample` 不给 `--depth` 时自动按 `deep` 执行（会发 warning 说明，报告里 `analysis.depthPromoted` 记录）；`--sample` 与显式 `quick`/`standard` 同用会报用法错误。`--sample 0` 保留 deep 的补充证据，只跳过日志采样。
+
+时间与其他 `monitor`/`log` 命令同口径，使用机器本地时区：不带偏移的 `--start-time`/`--end-time` 按本地时间解释，时间范围与峰值日/峰值时段都标出同一本地偏移，与日志里打印的调用时间对得上。需要绝对窗口时显式带偏移（或 `Z`）。`--start-time` 覆盖 `--days`，并发 warning 说明。`--api-key-id` 会同时收窄监控读取与两类日志采样；`--channel`/`--source` 收窄监控与审计读取（推理日志接口无这两个字段，报告会在证据缺口里说明）。`--concurrent` 约束所有并行阶段；日志采样固定串行以避开网关限流。
+
+命令全程不写云资源：提额、建告警、开日志/投递只写进建议。缺数按 `unknown` + 原因码报告，不补零。审计日志最多回溯 168 小时；小时级 429 只用于相对峰值定位，可能欠采样；限流余量是当下 5 分钟瞬时值。定时巡检可用 `--fail-on warning|alert`：先输出报告，再以非零码退出。
+
+`--out` 归档同一份 JSON 文档（text 模式亦然），且不覆盖已存在的文件。请求/响应正文仅在平台保留时包含，分享前请先检查文件内容。
+
 ## ParseX
 
 通过业务空间专属 ParseX API 解析文档、音视频，并按 Schema 抽取结构化字段：

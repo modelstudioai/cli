@@ -121,7 +121,9 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 
 ## 重跑与不可变发布（immutable releases）
 
-- 正式版失败后保留原始运行和产物。在 **Publish** 选当前 main 和「正式版」，留空 `channel`，仅这时填写 `repair`，按[恢复手册](../../tools/release/migration/OPERATIONS.md)补缺，不要重新运行构建、切换到 beta 版 或覆盖已发布资产。
+- 普通 PR 和 main CI 在安装依赖前检查根目录和 `packages/cli/` 下的 `README.md`、`README.zh.md`。两份语言版本各自逐字节一致，发布构建保留相同检查。
+- 仅当原交付在构建发布包这一步失败、尚未上传或占用版本时，先合入修复，再由授权发布人在更新后的 main 按原发布方式发起新请求，留空 `channel` 和 `repair`。流程核对唯一运行、任务和产物记录、台账与已发布基线后重新生成候选，照常执行 CI 和审批。证据不全时停止。保留原失败记录，不要重跑原构建。
+- 已登记的正式版交付失败后保留原始运行和产物。在 **Publish** 选当前 main 和「正式版」，留空 `channel`，仅这时填写 `repair`，按[恢复手册](../../tools/release/migration/OPERATIONS.md)补缺，不要重新运行构建、切换到 beta 版 或覆盖已发布资产。
 - beta 版沿用原流程。同版本已公开且资产齐全时按 SHA256SUMS 和 GitHub 摘要校验并复用。已公开但资产缺失时停止，草稿才能重建。新运行的 UTC 时间可能产生不同的 beta 版本。
 - `latest` 或 CDN 状态不确定时先核对所有目标，不凭返回码重试写入。
 
