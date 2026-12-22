@@ -1823,6 +1823,17 @@ function failedBeforeUpload() {
     job("确认本次交付范围", "failure"),
     job("锁定本次发布及原始产物", "skipped"),
     job("上传 GitHub 发布文件", "skipped"),
+    job("记录 GitHub 文件上传结果", "skipped"),
+    job("登记 OSS 上传任务", "skipped"),
+    job("上传 OSS 文件", "skipped"),
+    job("记录 OSS 上传结果", "skipped"),
+    job("公开 GitHub Release", "skipped"),
+    job("确认待发布的 npm 包", "skipped"),
+    job("按依赖顺序发布 npm 包", "skipped"),
+    job("记录 npm 发布结果", "skipped"),
+    job("更新 CDN 默认下载版本", "skipped"),
+    job("确认正式版发布完成", "skipped"),
+    job("核实人工补齐的 OSS 文件", "skipped"),
   ];
   const artifacts = { total_count: 0, artifacts: [] };
   const ledger = {
@@ -1867,6 +1878,11 @@ test.each([
   ["in flight", ({ run }) => (run.status = "in_progress")],
   ["multiple deliveries", ({ dispatchedRuns, run }) => dispatchedRuns.push({ ...run, id: 124 })],
   ["incomplete history", ({ jobs }) => jobs.splice(3, 1)],
+  ["missing GitHub writer", ({ jobs }) => jobs.splice(4, 1)],
+  ["missing OSS writer", ({ jobs }) => jobs.splice(7, 1)],
+  ["missing npm writer", ({ jobs }) => jobs.splice(11, 1)],
+  ["missing CDN writer", ({ jobs }) => jobs.splice(13, 1)],
+  ["duplicate reservation", ({ jobs }) => jobs.push({ ...jobs[3] })],
   ["missing upload record", ({ jobs }) => jobs[1].steps.pop()],
   ["possible upload", ({ jobs }) => (jobs[1].steps[1].conclusion = "failure")],
   ["rejected admission", ({ jobs }) => (jobs[0].conclusion = "failure")],
@@ -1897,4 +1913,15 @@ test.each([
   change(scenario);
   await expect(scenario.plan()).rejects.toThrow();
   expect(scenario.calls).toEqual([]);
+});
+
+test("only a major request can revise an unpublished draft of the same major", async () => {
+  const { candidateChangelog } = await import("./release-automation.mjs");
+  const published = "## [2.0.0] - 2026-01-01\n\n- Previous release.\n";
+  const draft = "## [3.0.0] - 2026-02-01\n\n- Initial draft.\n\n" + published;
+  const revised = draft.replace("Initial draft", "Revised entry");
+  const check = (policy) => candidateChangelog(published, draft, revised, "3.0.0", "2.0.0", policy);
+  expect(() => check("automatic")).toThrow();
+  expect(() => check("legacy")).toThrow();
+  expect(check("major")).toBe("2026-02-01");
 });

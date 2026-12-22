@@ -197,11 +197,18 @@ export function substantiveChangelog(before, after) {
   return normalized(before) !== normalized(after);
 }
 
-export function candidateChangelog(published, before, after, version, publishedVersion) {
+export function candidateChangelog(
+  published,
+  before,
+  after,
+  version,
+  publishedVersion,
+  policy = "legacy",
+) {
   const top = (text) => /^## \[([^\]]+)\] - /m.exec(text)?.[1];
   requireThat(top(published) === publishedVersion, "Published changelog/tag disagree");
   if (before !== published) {
-    compareVersions(publishedVersion, top(before));
+    compareVersions(publishedVersion, top(before), top(before) === version ? policy : "legacy");
     validateChangelog(published, before, top(before));
   }
   return validateChangelog(published, after, version);
@@ -797,7 +804,20 @@ async function verifyUnadmittedBuild(api, config, previous, runs, ledger, base, 
     ["构建并保存正式版产物", "failure"],
     ["确认本次交付范围", "failure"],
     ["锁定本次发布及原始产物", "skipped"],
+    ["上传 GitHub 发布文件", "skipped"],
+    ["记录 GitHub 文件上传结果", "skipped"],
+    ["登记 OSS 上传任务", "skipped"],
+    ["上传 OSS 文件", "skipped"],
+    ["记录 OSS 上传结果", "skipped"],
+    ["公开 GitHub Release", "skipped"],
+    ["确认待发布的 npm 包", "skipped"],
+    ["按依赖顺序发布 npm 包", "skipped"],
+    ["记录 npm 发布结果", "skipped"],
+    ["更新 CDN 默认下载版本", "skipped"],
+    ["确认正式版发布完成", "skipped"],
+    ["核实人工补齐的 OSS 文件", "skipped"],
   ]);
+  requireThat(new Set(jobs.map((job) => job.name)).size === jobs.length, "Duplicate delivery job");
   for (const job of jobs) {
     requireThat(
       job.run_id === run.id &&
@@ -1012,6 +1032,7 @@ export async function runGate(api, config, proofApi) {
         after,
         version,
         baseline.version,
+        start?.policy,
       );
     }),
   );
