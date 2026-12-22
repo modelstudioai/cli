@@ -135,6 +135,8 @@ Available on every command (in addition to command-specific flags):
 | `--help`                | switch | no       | Show help                                                                                                                               |
 | `--version`             | switch | no       | Print version                                                                                                                           |
 
+A few commands opt out of specific global flags; the command's own reference lists them under its flags table.
+
 ## Model auth flags
 
 Available on model-domain commands (API-key auth); also listed per command below:

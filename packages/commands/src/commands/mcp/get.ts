@@ -1,4 +1,5 @@
 import { WORKSPACE_FLAG } from "../shared/workspace.ts";
+import { resolveMcpApiTarget } from "./api-target.ts";
 import { BailianError, defineCommand } from "bailian-cli-core";
 import { validateServer } from "./server-management.ts";
 import { requestMcpServer } from "./server-response.ts";
@@ -16,6 +17,7 @@ export default defineCommand<typeof flags, ServerDetail>({
     "zh-CN": "查询 MCP 服务详情和工具定义",
   },
   auth: "apiKey",
+  resolveApiTarget: resolveMcpApiTarget,
   flags,
   usageArgs: "--server <code> [flags]",
   exampleArgs: ["--server mcp-example", "--server mcp-example --dry-run"],

@@ -2,11 +2,11 @@ import {
   formatCommand,
   buildCommandInvocation,
   renderCommandText,
-  GLOBAL_FLAGS,
   MODEL_AUTH_FLAGS,
   credentialFlagDefs,
   OPENAPI_AUTH_FLAGS,
   ExitCode,
+  visibleGlobalFlags,
   type AuthRequirement,
   type CommandRisk,
   type FlagDef,
@@ -101,13 +101,18 @@ export function buildCommandSchema(
   const entries = registry.entries(path);
   const accountOnly =
     entries.length > 0 && entries.every(({ command }) => command.consoleScope === "account");
+  // A leaf scope exposes only the global flags that command accepts.
+  const leafCommand =
+    entries.length === 1 && entries[0]!.path.join(" ") === path.join(" ")
+      ? entries[0]!.command
+      : undefined;
   return {
     schema_version: 1,
     bin: invocation.bin,
     version: identity.version,
     scope: invocation.path,
     exitCodes: ExitCode,
-    globalFlags: flagsSchema(GLOBAL_FLAGS, identity),
+    globalFlags: flagsSchema(visibleGlobalFlags(leafCommand), identity),
     credentialFlags: {
       apiKey: flagsSchema(MODEL_AUTH_FLAGS, identity),
       console: flagsSchema(

@@ -200,6 +200,28 @@ bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
 
 兼容期保留已弃用的 `usage stats`、`usage summary`、`usage free` 和 `usage freetier`。统计合计用 `usage overview`，模型列表用 `usage models`，额度查询和设置迁到 `benefit free-tier`。原综合摘要请分别查询用量和额度。
 
+## 稳定性全局研判
+
+需要 Console 登录（`bl auth login --oauth` 或 `bl auth login --console`）。`monitor summary` 用一条只读命令跑完整条研判链路：总量、失败模型、逐模型根因定性、证据与分级待办。
+
+```sh
+bl monitor summary --days 30
+bl monitor summary --days 7 --depth quick
+bl monitor summary --days 30 --depth deep --top 8
+bl monitor summary --days 7 --fail-on alert --output json
+bl monitor summary --days 30 --out ./stability-report.json
+```
+
+`--depth quick` 只跑首层；`standard`（默认）加逐模型错误码构成、峰值日/峰值时段与交叉核对（告警覆盖、日志/投递开关、瞬时限流余量）；`deep` 再加失败日志采样，并在平台保留时回捞请求正文。`--model`、`--api-key-id`、`--channel`、`--source` 会收窄每一次取数。默认近 30 天（上限 31）、下钻失败模型前 5 个、峰值按 `+08:00` 对齐、4 路并行只读。
+
+只给 `--sample` 不给 `--depth` 时自动按 `deep` 执行（会发 warning 说明，报告里 `analysis.depthPromoted` 记录）；`--sample` 与显式 `quick`/`standard` 同用会报用法错误。`--sample 0` 保留 deep 的补充证据，只跳过日志采样。
+
+时间与其他 `monitor`/`log` 命令同口径，使用机器本地时区：不带偏移的 `--start-time`/`--end-time` 按本地时间解释，时间范围与峰值日/峰值时段都标出同一本地偏移，与日志里打印的调用时间对得上。需要绝对窗口时显式带偏移（或 `Z`）。`--start-time` 覆盖 `--days`，并发 warning 说明。`--api-key-id` 会同时收窄监控读取与两类日志采样；`--channel`/`--source` 收窄监控与审计读取（推理日志接口无这两个字段，报告会在证据缺口里说明）。`--concurrent` 约束所有并行阶段；日志采样固定串行以避开网关限流。
+
+命令全程不写云资源：提额、建告警、开日志/投递只写进建议。缺数按 `unknown` + 原因码报告，不补零。审计日志最多回溯 168 小时；小时级 429 只用于相对峰值定位，可能欠采样；限流余量是当下 5 分钟瞬时值。定时巡检可用 `--fail-on warning|alert`：先输出报告，再以非零码退出。
+
+`--out` 归档同一份 JSON 文档（text 模式亦然），且不覆盖已存在的文件。请求/响应正文仅在平台保留时包含，分享前请先检查文件内容。
+
 ## ParseX
 
 通过业务空间专属 ParseX API 解析文档、音视频，并按 Schema 抽取结构化字段：
@@ -302,21 +324,33 @@ bl auth login --console --token-stdin --console-site international --console-reg
 
 自动创建时，CLI 依次读取命令支持的 `--workspace-id`、环境变量 `BAILIAN_WORKSPACE_ID` 和 Profile 的 `workspace_id`。指定空间后，CLI 在该空间创建 Key。实时推理从首次请求起就优先使用显式配置的 `base_url`，未指定时使用该空间的官方推理地址。无法确定目标空间时停止创建。未指定空间时使用当前 Console 空间，要求专属端点的命令会先提示配置空间。`--dry-run` 不会建 Key。
 
-MCP 管理命令和云端 Skill 命令会用工作空间 ID 自动拼接北京地域的专属域名。可用 `bl config set workspace_id <id>` 配置一次，也可通过 `BAILIAN_WORKSPACE_ID` 或 `--workspace-id` 指定。若已通过参数、环境变量或 Profile 设置模型 Base URL，则优先使用该地址。
+**国内站（北京）** 的云端 Skill 命令、MCP 服务管理命令（含 `bl mcp connect`）和 `bl mcp tool` 的所有子命令使用北京工作空间专属地址。CLI 依次读取 `--workspace-id`、环境变量 `BAILIAN_WORKSPACE_ID` 和生效 Profile 的 `workspace_id`。可用 `bl config set workspace_id <id>` 配置一次。工作空间 ID 优先于国内站官方模型地址。未指定 ID 时，可用已配置的北京工作空间专属地址。若只配置了 DashScope 公共地址，还需提供工作空间 ID。自定义代理地址保持不变。
 
 使用百炼 API Key 查询云端 Skill，例如 `bl skill search --keyword pdf --type official`。用结果中的 `skill_code` 执行 `bl skill get --code <skill_code>`，可查看最新版本及本地安装路径。省略 `--type` 会同时检索官方 Skill 和当前工作空间的私有 Skill。`skill get` 默认读取最新版本包中 `mcp-config.json` 声明的 MCP 服务编码。只需元数据时，加 `--with-mcp false` 可跳过下载。
 
 用 `bl skill add --code <skill_code> --agent cursor --scope project` 安装搜索到的 Skill。加 `--skill-version 1.0` 可固定版本。`bl skill list --scope project` 显示安装位置和状态。`bl skill update --code <skill_code> --scope project --diff --dry-run` 预览更新，去掉 `--dry-run` 后应用。`bl skill remove --code <skill_code> --agent cursor --scope project` 只移除该 Agent 的本地安装，可离线执行。
 
-对指定 Skill 执行 `get`、`add`、`update`、`remove` 时，使用 `--code` 传入云端 OpenAPI 编码，或用 `--name` 传入公开 OSS Registry 名称，二者互斥。例如，`bl skill add --name spark-video` 安装一个公开 Skill，`bl skill add --all` 安装公开 OSS Registry 中的全部 Skill。用 `bl skill list --source oss` 查看公开目录。
+国内站的 `bl skill list` 默认合并 Skill OpenAPI（`store`）和公开 OSS Registry（`oss`）的查询结果。`bl skill search` 默认搜索云端目录。
 
-运行 Skill 命令时，CLI 会检查当前来源中未固定版本的已安装项，并在 stderr 提示可用更新。检查会复用本次目录查询，版本信息缓存 24 小时；卸载时只读有效缓存。运行 `bl skill update` 更新已安装的云端 Skill，或用 `bl skill update --all` 更新已安装的 OSS Skill。原有写法 `bl skill update --name all` 与 `bl skill update --all` 等效。
+`bl skill update` 和 `bl skill update --all` 都会更新所选范围内已安装的 Skill，先更新云端 Skill，再更新 OSS Skill。更新云端 Skill 需要北京工作空间的 API Key。所选范围内只安装了 OSS Skill 时，无需 API Key。
 
-安装时默认开通包内声明且尚未启用的 MCP 依赖，可能产生费用。使用 `--dry-run` 可预览开通计划。仅安装 Skill 可加 `--with-mcp false`。
+要限定 `list` 或 `update` 的来源，可用 `--source store` 或 `--code <skill_code>` 选择云端，用 `--source oss` 或 `--name <name>` 选择 OSS。`bl skill update --name all` 只更新已安装的 OSS Skill。
+
+**国际站** 暂不支持 Skill OpenAPI。`bl skill list`、`bl skill search`、`bl skill update` 和 `bl skill update --all` 默认只使用公开 OSS Registry，无需 API Key。指定 `--source store`、`--type private` 或用 `--code` 访问云端时，CLI 会报错并提示如何使用 OSS。仍可用 `bl skill remove --code <skill_code>` 离线卸载。
+
+`bl skill list` 按来源分行列出同名 Skill，分别显示各 Agent 的安装状态。默认输出 JSON，目录记录的 `source` 为 `store` 或 `oss`。合并列表中，没有安装记录的本地目录标记为 `local`，每个路径只列一次。`registry` 保留云端地址，新增的 `registries.store` 和 `registries.oss` 分别给出两个目录的地址。`updatedAt` 如有返回，表示 OSS 索引的更新时间。用 `bl skill list --status installed,outdated --output text` 可在表格的 `SOURCE` 列查看来源。
+
+各站点均可用 `bl skill list --source oss` 浏览公开目录，或用 `bl skill search --source oss --keyword video` 搜索。执行 `get`、`add`、`update` 或 `remove` 时，用 `--name` 传入 OSS 中的 Skill 名称。例如，`bl skill add --name spark-video` 安装一个公开 Skill，`bl skill add --all` 安装公开 OSS Registry 中的全部 Skill。
+
+运行 Skill 命令时，CLI 会检查所选来源中未固定版本的已安装项，并在 stderr 提示可用更新。检查会复用本次目录查询，版本信息缓存 24 小时，卸载时只读有效缓存。`bl skill update` 默认以文本表格列出各 Agent 的状态、原因和安装路径。遇到链接冲突时，查看 `REASON` 和 `INSTALLED_PATH` 即可定位路径。脚本可用 `--output json` 获取结构化报告。
+
+国内站安装 Skill 时默认开通包内声明且尚未启用的 MCP 依赖，可能产生费用。使用 `--dry-run` 可预览开通计划。国际站执行 `bl skill add --name <name>` 或 `bl skill add --all` 时，CLI 会安装 OSS Skill，跳过 MCP 自动配置并发出警告。加 `--with-mcp false` 可跳过配置且不显示此警告。
+
+**MCP 路由** 取决于模型地址和 Profile。若使用国际站官方模型地址，或未配置模型地址且 Profile 属于国际站，MCP 管理命令和 `bl mcp tool` 子命令会在发送请求前报错。在这两种情况下，`bl mcp tools` 和 `bl mcp call` 须通过 `--url <endpoint>` 指定 MCP 会话端点。该端点会收到 API Key，请仅使用可信地址。国内站这两个命令默认使用模型 Base URL。
 
 使用百炼普通 API Key 即可列出已启用的 MCP 服务（`bl mcp list`）、查看服务详情和工具（`bl mcp get --server <code>`），以及管理自定义服务（`bl mcp create`、`update`、`delete`）。可用 `--dry-run` 预览变更。删除自定义服务须执行 `bl mcp delete --server <code> --yes`。
 
-可用自然语言查找工具，例如 `bl mcp tool search --query "查询订单" --limit 5`。推荐请求可能触发 OneKey 服务开通。已知服务编码时，可用 `bl mcp tool list --server <code>` 通过 OpenAPI 查看工具和入参定义。查询工具也可能触发 OneKey 服务开通。两个命令都支持用 `--dry-run` 在本地预览。要通过真实 MCP 会话查看工具，可用 `bl mcp tools --server <code>`，也可用 `--url <endpoint>` 指定端点。
+可用自然语言查找工具，例如 `bl mcp tool search --query "查询订单" --limit 5`。推荐请求可能触发 OneKey 服务开通。已知服务编码时，可用 `bl mcp tool list --server <code>` 通过 OpenAPI 查看工具和入参定义。查询工具也可能触发 OneKey 服务开通。两个命令都支持用 `--dry-run` 在本地预览。要通过真实 MCP 会话查看工具，可用 `bl mcp tools --server <code>`。
 
 通过 OpenAPI 调用工具可用 `bl mcp tool call --server <code> --tool getOrder --arg orderId=A123`。用 `--dry-run` 可预览参数。调用工具可能触发 OneKey 服务开通。通过 MCP 会话调用同一工具可用 `bl mcp call --target <code>.getOrder --arg orderId=A123`。两个命令都先取 `--json`，再按顺序应用 `--arg`，最后用 `--query` 的文本覆盖同名参数。
 
@@ -378,7 +412,7 @@ bl config set --key language --value zh-CN
 bl update
 ```
 
-升级 CLI 至最新版本，并同步更新已安装的 Agent Skills。每个版本的变更详情记录在 [CHANGELOG.zh.md](https://github.com/modelstudioai/cli/blob/main/CHANGELOG.zh.md)。
+`bl update` 将 CLI 升级至最新版本，升级时只同步已安装的 OSS Skill。国内站如需同时更新云端 Skill，可运行 `bl skill update`。每个版本的变更详情记录在 [CHANGELOG.zh.md](https://github.com/modelstudioai/cli/blob/main/CHANGELOG.zh.md)。
 
 ## 参与贡献
 
