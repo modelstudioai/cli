@@ -194,10 +194,6 @@ bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
 
 用完即停须指定范围（`--model` 或 `--all`）和方向（`--on` 或 `--off`）。确认后才将 `--dry-run` 换成 `--yes`。关闭后可能继续产生费用。
 
-需要 AI 解读时运行 `bl usage analyze --days 7` 或 `bl billing analyze --days 7 --question "费用增长主要来自哪里？"`。两者按北京时间取完整自然日，与等长上期比较。账单分析会结合在线用量。实时查询使用 OpenAPI，分析时用 API Key 向配置的 Chat 端点发送隐藏标识的汇总统计和问题，可能产生推理费用。用 `--dry-run` 预览，或通过 `--input report.json`、`--input -` 复用 JSON，跳过 OpenAPI 查询。`--model` 筛选业务模型，分析默认使用 `qwen4-max`，不继承通用文本模型设置。用 `--analysis-model` 指定其他模型。JSON 中的 `findings` 通过编号引用 `evidence`，`nextSteps` 给出可选排查步骤。
-
-生成可视化报告可用 `bl billing analyze --days 7 --report bill.html` 或 `bl usage analyze --days 7 --report usage.pdf`。请使用新文件名。PDF 需要本机安装 Chrome 或 Chromium。默认模式 `guided` 由模型撰写解读、编排章节和选图，CLI 校验数据引用，在本地填入数值、图表和模型名。引用无效时停止生成，不自动重试。`--report-mode direct` 校验并原样保存模型生成的静态 HTML，`--report-mode template` 使用固定排版并附模型名对照。每种模式只调用一次 Chat，使用 `qwen4-max` 时开启思考。JSON 输出包含文件信息和 `modelAliases`。分享前请检查模型名称，并结合原始查询核实分析结论。
-
 兼容期保留已弃用的 `usage stats`、`usage summary`、`usage free` 和 `usage freetier`。统计合计用 `usage overview`，模型列表用 `usage models`，额度查询和设置迁到 `benefit free-tier`。原综合摘要请分别查询用量和额度。
 
 ## 稳定性全局研判

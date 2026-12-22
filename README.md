@@ -195,10 +195,6 @@ Billing exports use the same filters and sort order as `billing details` and inc
 
 Choose one scope (`--model` or `--all`) and one direction (`--on` or `--off`). Replace `--dry-run` with `--yes` after confirmation. Turning the setting off allows paid usage.
 
-To request an AI explanation, run `bl usage analyze --days 7` or `bl billing analyze --days 7 --question "What drove the increase?"`. Both compare complete days (UTC+8) with the preceding period. Billing includes online usage for context. Live queries use OpenAPI. Each analysis sends masked aggregates and your question to the configured Chat endpoint using an API key and may incur charges. Preview with `--dry-run`. To reuse a saved query without OpenAPI, pass `--input report.json` or pipe JSON to `--input -`. Use `--model` to filter the data and `--analysis-model` to override the analysis default, `qwen4-max`, independently of the general text model. JSON findings cite entries in `evidence`. Suggested `nextSteps` are never run automatically.
-
-For a visual report, use `bl billing analyze --days 7 --report bill.html` or `bl usage analyze --days 7 --report usage.pdf`. Choose a new filename. PDF requires local Chrome or Chromium. By default (`guided`), the model writes the analysis, arranges sections and selects charts. The CLI checks data references and fills in values, charts and model names locally. Invalid references stop generation without an automatic retry. Use `--report-mode direct` to save validated model HTML as returned or `--report-mode template` for a fixed layout with a local model alias key. Each mode uses one Chat request with thinking enabled for `qwen4-max`. JSON output includes the file receipt and `modelAliases`. Check claims against the original queries and review model names before sharing.
-
 The deprecated commands `usage stats`, `usage summary`, `usage free` and `usage freetier` remain available. Use `usage overview` for totals, `usage models` for model rows and `benefit free-tier` for quota queries and settings. Query usage and quota separately for a combined summary.
 
 ## Stability review
