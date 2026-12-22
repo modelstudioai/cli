@@ -1,3 +1,4 @@
+import { includeRequestedModels } from "../src/commands/analysis/billing-models.ts";
 import { validBindings } from "../src/commands/analysis/claims.ts";
 import { describe, expect, test } from "vite-plus/test";
 import { evidenceLines } from "../src/commands/analysis/report.ts";
@@ -780,4 +781,169 @@ test("masks exact model codes beside punctuation without swallowing versioned su
   expect(JSON.parse(prompt.messages[1]!.content as string).question).toBe(
     "Model:M1; M1: check usage.",
   );
+});
+
+test.each([true, false])(
+  "checks previously listed daily amounts on days skipped by a supplemental query (%s)",
+  async (conflict) => {
+    const other = "DIMENSION_GROUP_OTHERS_VALUE";
+    const extra = { key: "extra", amount: 12 };
+    const costTotals = { currency: "CNY", amount: 36 };
+    const input = {
+      period: { start: "2026-12-10", end: "2026-12-11" },
+      groupBy: "BASE_MODEL",
+      costTotals,
+      groupByTotal: [
+        { key: "main", amount: 12 },
+        { key: other, amount: 24 },
+      ],
+      resultByTime: [
+        {
+          period: "20261210",
+          total: { amount: 20 },
+          periodDetails: [
+            { key: "main", amount: 8 },
+            conflict ? extra : { key: other, amount: 12 },
+          ],
+        },
+        {
+          period: "20261211",
+          total: { amount: 16 },
+          periodDetails: [
+            { key: "main", amount: 4 },
+            { key: other, amount: 12 },
+          ],
+        },
+      ],
+    };
+    await includeRequestedModels(
+      "extra",
+      [input],
+      new Set(["extra"]),
+      async () => [],
+      async () => ({
+        costTotals: { currency: "CNY", amount: 12 },
+        groupByTotal: [extra],
+        resultByTime: [{ period: "2026-12-11", total: { amount: 12 }, periodDetails: [extra] }],
+      }),
+    );
+    const peak = analyzeFacts("billing", input).billing?.peak;
+    expect(peak?.amount).toBe(20);
+    expect(peak?.leader).toEqual(conflict ? undefined : { name: "Other", amount: 12 });
+  },
+);
+
+describe("units from usage queries", () => {
+  test("normalizes implicit counts and token spelling across models, periods and trends", () => {
+    const items = [undefined, "tokens", "Tokens"].map((unit, index) => ({
+      model: "model-" + index,
+      metrics: [
+        { metricCode: "MODEL_USAGE_CALL_COUNT", value: 2, unit: index ? "次" : undefined },
+        { metricCode: "TOKEN", value: 45, unit },
+      ],
+    }));
+    const usage = analyzeFacts("usage", {
+      usage: {
+        period,
+        items,
+        trends: [{ metricCode: "TOKEN", total: 135, unit: "TOKEN", resultByTime: [] }],
+      },
+      previousUsage: {
+        period: previous,
+        metrics: [
+          { metricCode: "TOKEN", unit: "Tokens", value: 100 },
+          { metricCode: "MODEL_USAGE_CALL_COUNT", unit: "times", value: 4 },
+        ],
+      },
+    }).usage!;
+    expect(usage.metrics).toMatchObject([
+      { current: 6, previous: 4, unit: "times" },
+      { current: 135, previous: 100, unit: "tokens" },
+    ]);
+  });
+  test.each(["ms", undefined])("rejects unverified media units %s", (unit) => {
+    const input = models();
+    expect(() =>
+      analyzeFacts("usage", {
+        usage: input,
+        previousUsage: {
+          period: previous,
+          metrics: [{ metricCode: "MEDIA_DURATION", value: 500, unit }],
+        },
+      }),
+    ).toThrow();
+  });
+});
+
+describe("explicit direction of signed changes", () => {
+  const sample = (amount: number) =>
+    preparePrompt(
+      analyzeFacts("billing", {
+        billing: { period, currency: "CNY", totalAmount: amount },
+        previousBilling: { period: previous, currency: "CNY", totalAmount: 100 },
+      }),
+      undefined,
+      "zh-CN",
+    );
+  test.each([
+    [120, "费用下降了 20%。", false],
+    [80, "费用增长 20 元。", false],
+    [80, "费用下降了 20%。", true],
+    [120, "费用增长 20 元。", true],
+  ] as const)("checks the direction of an explicit literal for %i: %s", (amount, text, keep) => {
+    const prompt = sample(amount);
+    expect(
+      readAdvice(JSON.stringify({ findings: [{ text, evidence: ["F1"] }] }), prompt).findings,
+    ).toHaveLength(keep ? 1 : 0);
+  });
+  test.each([
+    [120, "费用下降了 {F1.changePercent}%。"],
+    [80, "费用增加了 {F1.delta} 元。"],
+    [80, "Expenses rose by {F1.changePercent}%."],
+    [120, "Costs dropped by {F1.delta} CNY."],
+  ] as const)("drops reversed claims for %i: %s", (amount, text) => {
+    const prompt = sample(amount);
+    expect(
+      readAdvice(JSON.stringify({ findings: [{ text, evidence: ["F1"] }] }), prompt).findings,
+    ).toEqual([]);
+    expect(validBindings(text, prompt.evidence)).toBe(false);
+  });
+  test.each([
+    [80, "费用下降了 {F1.changePercent}%。", "费用下降了 20%。"],
+    [120, "费用增加 {F1.delta} 元。", "费用增加 20 元。"],
+    [80, "变化率为 {F1.changePercent}%。", "变化率为 -20%。"],
+    [80, "Costs fell by {F1.delta} CNY.", "Costs fell by 20 CNY."],
+  ] as const)("keeps supported or neutral claims for %i: %s", (amount, text, expected) => {
+    expect(
+      readAdvice(JSON.stringify({ findings: [{ text, evidence: ["F1"] }] }), sample(amount))
+        .findings[0]?.text,
+    ).toBe(expected);
+  });
+});
+
+test("keeps prior-only model amounts out of current rankings and masks names in the question", () => {
+  const facts = analyzeFacts("billing", {
+    billing: {
+      period,
+      currency: "CNY",
+      totalAmount: 50,
+      groupBy: "BASE_MODEL",
+      groups: [{ key: "active-model", amount: 50 }],
+    },
+    previousBilling: {
+      period: previous,
+      currency: "CNY",
+      totalAmount: 30,
+      groupBy: "BASE_MODEL",
+      groups: [{ key: "old-model", amount: 30 }],
+    },
+  });
+  const prompt = preparePrompt(facts, "OLD-MODEL 和 active-model 的费用？", "zh-CN");
+  expect(JSON.stringify(prompt.messages)).not.toMatch(/old-model|active-model/i);
+  expect(prompt.modelAliases).toMatchObject({ M1: "old-model", M2: "active-model" });
+  const prior = Object.values(prompt.evidence).find((row) => row.name === "M1");
+  expect(prior).toMatchObject({ previous: 30, currency: "CNY" });
+  expect(prior?.current).toBeUndefined();
+  expect(prior?.delta).toBeUndefined();
+  expect(facts.billing?.groups.map((group) => group.name)).toEqual(["active-model"]);
 });

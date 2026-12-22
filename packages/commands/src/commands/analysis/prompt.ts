@@ -30,6 +30,7 @@ export function preparePrompt(
     const known = new Set([
       ...(usage?.models ?? []).map((item) => item.name),
       ...(usage?.inactive ?? []),
+      ...(bill?.previousOnly ?? []).map((item) => item.name),
       ...(bill?.dimension === "BASE_MODEL" ? bill.groups.map((item) => item.name) : []),
     ]);
     if (bill?.peak?.leader) known.add(bill.peak.leader.name);
@@ -74,6 +75,11 @@ export function preparePrompt(
     const groups = bill.groups.filter((group, index) => index < 10 || important.has(group.name));
     for (const group of groups) {
       add("bill-group", { ...group, name: label(group.name), currency });
+    }
+    for (const group of bill.previousOnly ?? []) {
+      if (asked.has(group.name)) {
+        add("previous-bill-group", { name: alias(group.name), previous: group.amount, currency });
+      }
     }
     if (bill.peak) {
       const { date, amount, sharePercent, leader } = bill.peak;

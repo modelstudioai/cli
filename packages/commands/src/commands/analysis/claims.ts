@@ -2,6 +2,25 @@ import type { Evidence } from "./prompt.ts";
 
 const periodValue =
   /^(?:current|previous|delta|changePercent|factor|callFactor|perCallFactor|perCall|previousPerCall|perCallDelta|increaseAmount|decreaseAmount)$/;
+// Only interpret a verb directly adjoining a signed change. Levels, shares
+// and free-form explanations don't imply a direction by themselves.
+export function changeDirection(prefix: string, field: string) {
+  if (!/^(delta|changePercent|perCallDelta|increaseAmount|decreaseAmount)$/.test(field)) return 0;
+  if (
+    /(?:减少|下降|降低|下滑|回落|下跌)了?\s*$|\b(?:fell|decreased|dropped|declined|down)(?: by)?\s*$/i.test(
+      prefix,
+    )
+  )
+    return -1;
+  if (
+    /(?:增长|增加|上涨|上升|提高|提升)了?\s*$|\b(?:rose|increased|grew|up)(?: by)?\s*$/i.test(
+      prefix,
+    )
+  )
+    return 1;
+  return 0;
+}
+
 const dayWords = /当天|当日|单日|这天|该日|峰值日|(?:that|same|peak|single) day|on the day/i;
 const periodWords =
   /本周|本期|上期|上周|整周|全期|周期|(?:this|last|current|previous|whole) (?:week|period)|weekly/i;
@@ -75,6 +94,12 @@ export function validBindings(value: string, evidence: Evidence) {
           continue;
         }
         if (field.startsWith("budget")) continue;
+        const amount = row[field];
+        if (
+          typeof amount === "number" &&
+          changeDirection(part.slice(0, match.index), field) * amount < 0
+        )
+          return false;
         const owner = ownerOf(row, field);
         priorValue = { owner };
         if (pending.size > 1 || (subject && subject !== owner)) return false;

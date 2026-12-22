@@ -512,3 +512,77 @@ test("fetches active tool usage trends with the same model filters", async () =>
   expect(trends).toHaveLength(1);
   expect(String(trends[0]?.[0].queryParams?.filter)).toContain("tool-model");
 });
+
+test.each([true, false])(
+  "billing peak follows the recovered daily groups (details present: %s)",
+  async (hasDetails) => {
+    const other = "DIMENSION_GROUP_OTHERS_VALUE";
+    const top = Array.from({ length: 10 }, (_, index) => ({ key: "model-" + index, amount: 10 }));
+    vi.spyOn(Client.prototype, "openApiJson").mockImplementation(
+      async ({ action, queryParams }) => {
+        if (action === "ListModelUsageSummary")
+          return { Success: true, data: { list: [], totalCount: 0 } };
+        if (action === "ListBillingDimensionValues")
+          return { Success: true, data: [{ value: "extra-model" }] };
+        expect(action).toBe("GetBillingTrend");
+        const targeted = String(queryParams?.filter).includes("BASE_MODEL");
+        const day = JSON.parse(String(queryParams?.timePeriod)).start;
+        const groups = targeted
+          ? [{ key: "extra-model", amount: 8 }]
+          : [...top, { key: other, amount: 13 }];
+        const total = { amount: targeted ? 8 : 113, currency: "CNY" };
+        return {
+          Success: true,
+          data: {
+            costTotals: total,
+            groupByTotal: groups,
+            resultByTime:
+              targeted && !hasDetails
+                ? []
+                : [
+                    {
+                      period: targeted ? day : day.replaceAll("-", ""),
+                      total,
+                      periodDetails: structuredClone(groups),
+                    },
+                  ],
+          },
+        };
+      },
+    );
+    const chat = vi
+      .spyOn(Client.prototype, "requestJson")
+      .mockResolvedValue({ choices: [{ message: { content: "{}" } }] });
+    const result = await runCommandInProcess(USAGE_ROUTES, [
+      "billing",
+      "analyze",
+      "--start",
+      period.start,
+      "--end",
+      period.start,
+      "--question",
+      "extra-model 的费用？",
+      ...credentials,
+      ...json,
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    const { facts, highlights } = JSON.parse(result.stdout);
+    expect(facts.billing.groups).toContainEqual(
+      expect.objectContaining({ name: "Other", current: 5 }),
+    );
+    expect(facts.billing.peak.amount).toBe(113);
+    expect(facts.billing.peak.leader).toEqual(
+      hasDetails ? { name: "model-0", amount: 10 } : undefined,
+    );
+    expect(highlights.join(" ")).not.toContain("Other  13");
+    expect(chat).toHaveBeenCalledTimes(1);
+    const request = chat.mock.calls[0]![0].body as { messages: { content: string }[] };
+    const evidence = Object.values(JSON.parse(request.messages[1]!.content).evidence) as {
+      kind: string;
+      amount: number;
+    }[];
+    expect(
+      evidence.filter((row) => row.kind === "bill-peak-group").map((row) => row.amount),
+    ).toEqual(hasDetails ? [10] : []);
+  },
+);

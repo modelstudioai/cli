@@ -562,3 +562,45 @@ test("offers a chart of the selected model's own daily usage without sending raw
   expect(html).toContain("alpha 在 2026-12-11 调用了 45");
   expect(html).toContain("12-10 · 35");
 });
+
+test.each([" ", "\n"])(
+  "guided report rejects an explicit decrease against a positive rate (%j)",
+  async (space) => {
+    const data = JSON.parse(readFileSync(input, "utf8"));
+    data.previousBilling = {
+      ...data.billing,
+      period: { start: "2026-12-03", end: "2026-12-09" },
+      totalAmount: "10",
+      groups: [{ key: "private-model", amount: "10" }],
+    };
+    writeFileSync(input, JSON.stringify(data));
+    answer(
+      fragment.replace("原文 &amp; {F1.current}", "费用下降了" + space + "{F1.changePercent}"),
+    );
+    const result = await run("billing", "--report", path);
+    expect(result.exitCode).not.toBe(0);
+    expect(existsSync(path)).toBe(false);
+  },
+);
+
+test("guided report masks a previous-only model and retains its previous value", async () => {
+  const data = JSON.parse(readFileSync(input, "utf8"));
+  data.previousBilling = {
+    ...data.billing,
+    period: { start: "2026-12-03", end: "2026-12-09" },
+    totalAmount: "10",
+    groups: [{ key: "prior-only", amount: "10" }],
+  };
+  writeFileSync(input, JSON.stringify(data));
+  const chat = answer(fragment.replace("原文 &amp; {F1.current}", "M2 上期费用为 {F3.previous}"));
+  const result = await run(
+    "billing",
+    "--report",
+    path,
+    "--question",
+    "private-model 和 prior-only 的费用？",
+  );
+  expect(JSON.stringify(chat.mock.calls[0]![0].body)).not.toMatch(/private-model|prior-only/);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(readFileSync(path, "utf8")).toContain("prior-only 上期费用为 10.00 元");
+});

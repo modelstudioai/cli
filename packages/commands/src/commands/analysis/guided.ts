@@ -1,4 +1,4 @@
-import { validBindings } from "./claims.ts";
+import { changeDirection, validBindings } from "./claims.ts";
 import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
 import { BailianError, ExitCode, type ChatMessage } from "bailian-cli-core";
 import type { DailySeries, Facts } from "./facts.ts";
@@ -96,12 +96,18 @@ export function guidedReport(
     };
   }
   function prose(value: string) {
-    if (!validBindings(value, evidence)) reject("subject or period mismatch");
+    // A line break inside a paragraph can separate a verb from its value.
+    if (!validBindings(value.replace(/\n/g, " "), evidence)) reject("subject or period mismatch");
     const parts = value.split(/(\{F\d+\.[a-zA-Z]+\}|M\d+|Group \d+)/g);
     return parts
       .map((part, index) => {
         if (index % 2) {
-          if (part.startsWith("{")) return escapeHtml(reference(part.slice(1, -1)).value);
+          if (part.startsWith("{")) {
+            const key = part.slice(1, -1);
+            const result = reference(key).value;
+            const direction = changeDirection(parts[index - 1] ?? "", key.split(".")[1]!);
+            return escapeHtml(direction < 0 ? result.replace(/^-/, "") : result);
+          }
           if (groupNames.has(part)) return escapeHtml(part);
           if (!Object.hasOwn(prompt.modelAliases, part)) reject("model");
           return escapeHtml(resolveName(part));

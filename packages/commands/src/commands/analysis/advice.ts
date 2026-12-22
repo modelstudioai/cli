@@ -1,4 +1,4 @@
-import { matchesPeriod, validBindings } from "./claims.ts";
+import { changeDirection, matchesPeriod, validBindings } from "./claims.ts";
 import { stripVTControlCharacters } from "node:util";
 import type { preparePrompt, Evidence } from "./prompt.ts";
 import { format } from "./report.ts";
@@ -10,8 +10,8 @@ const unsupported =
 const uncertain =
   /无法|不能|不足以|缺[少乏]|未提供|不确定|尚不清楚|没有.{0,6}证据|cannot|can't|unknown|unavailable|not (?:available|provided|possible)|no evidence|insufficient|unable to/i;
 
-function matchesValue(raw: string, row: Evidence[string], text: string) {
-  const token = raw.trim();
+function matchesValue(match: RegExpMatchArray, row: Evidence[string], text: string) {
+  const token = match[0].trim();
   if (/^\d{4}-/.test(token)) return row.date === token;
   const amount = Number.parseFloat(token.replaceAll(",", ""));
   let fields: string[] = [];
@@ -27,13 +27,15 @@ function matchesValue(raw: string, row: Evidence[string], text: string) {
     (/tokens?$/i.test(token) && row.code === "TOKEN")
   )
     fields = ["current", "previous", "value", "perCall", "previousPerCall", "delta"];
+  const change = fields.includes("changePercent") ? "changePercent" : "delta";
+  const direction = changeDirection(text.slice(0, match.index), change);
+  if (direction && fields.includes(change)) fields = [change];
   return fields.some((key) => {
     if (!matchesPeriod(text, row, key, text.match(/\d{4}-\d\d-\d\d/)?.[0])) return false;
     const value = row[key];
-    return (
-      typeof value === "number" &&
-      (value === amount || Number(format(value).replaceAll(",", "")) === amount)
-    );
+    if (typeof value !== "number" || direction * value < 0) return false;
+    const expected = direction < 0 ? Math.abs(value) : value;
+    return expected === amount || Number(format(expected).replaceAll(",", "")) === amount;
   });
 }
 
@@ -72,11 +74,10 @@ function supported(text: string, rows: Evidence[string][]) {
   if (/增幅最大|增速最快|fastest growth|largest percentage/i.test(text)) return false;
   const plain = text.replace(/\b(?:M\d+|Group \d+)\b/g, "");
   if (/[{}]|https?:\/\/|\x60{3}|\bF\d+\b/i.test(plain)) return false;
-  const tokens =
-    plain.match(
-      /\d{4}-\d\d-\d\d|[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:[%％]|元|CNY|USD|秒|次|tokens?|seconds?|calls?)?/gi,
-    ) ?? [];
-  return tokens.every((raw) =>
+  const tokens = plain.matchAll(
+    /\d{4}-\d\d-\d\d|[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:[%％]|元|CNY|USD|秒|次|tokens?|seconds?|calls?)?/gi,
+  );
+  return [...tokens].every((raw) =>
     rows.some(
       (item) =>
         (!labels.length || labels.includes(String(item.name))) && matchesValue(raw, item, plain),
@@ -182,11 +183,9 @@ function resolveClaim(
       if (/^(秒|seconds?\b)/i.test(suffix) && row.code !== "MEDIA_DURATION") return original;
       if (/^(Token[s]?\b)/i.test(suffix) && row.code !== "TOKEN") return original;
       if (typeof value === "number") {
-        const decrease = /(减少|下降|降低|下滑|回落|fell by|decreased by|dropped by)\s*$/i.test(
-          sentence.slice(0, offset),
+        return format(
+          changeDirection(sentence.slice(0, offset), field) < 0 ? Math.abs(value) : value,
         );
-        if (decrease && field === "delta" && value > 0) return original;
-        return format(decrease && field === "delta" ? Math.abs(value) : value);
       }
       return field === "date" && typeof value === "string" ? value : original;
     },

@@ -94,9 +94,22 @@ function completeDays(period: Period, points: { date: string; value: number }[],
     Math.abs(points.reduce((sum, point) => sum + point.value, 0) - total) < 0.000001
   );
 }
+// Match the implicit units accepted by usage models. Keep distinct units
+// (e.g. seconds and milliseconds) separate, without guessing conversions.
+function metricUnit(code: string, raw: unknown) {
+  const unit = typeof raw === "string" ? raw.trim() : raw;
+  if (code === "TOKEN" && (unit == null || unit === "" || /^tokens?$/i.test(name(unit))))
+    return "tokens";
+  if (
+    (code === calls || code === "TOOL_CALL_COUNT") &&
+    (unit == null || unit === "" || /^(?:times|次|calls?|count)$/i.test(name(unit)))
+  )
+    return "times";
+  return name(unit);
+}
 function metric(data: Row): Metric {
   const code = name(data.metricCode);
-  const unit = name(data.unit);
+  const unit = metricUnit(code, data.unit);
   const value = number(data.value);
   if (!allowed.has(code) || value < 0 || unit.length > 32) invalid();
   return { code, unit, value };
@@ -264,7 +277,7 @@ function usageFacts(
     const code = name(trend.metricCode);
     const expected = current.total.get(code);
     if (!expected || number(trend.total) !== expected.value) invalid();
-    if (trend.unit !== undefined && trend.unit !== expected.unit) invalid();
+    if (trend.unit !== undefined && metricUnit(code, trend.unit) !== expected.unit) invalid();
     const period = checkPeriod(data.period);
     const points = rows(trend.resultByTime).map((point) => {
       const date = dateOf(point.period, period);
@@ -403,6 +416,14 @@ function billFacts(
       ...compare(group.amount, old?.amount),
     };
   });
+  // Keep unmatched prior bills available for masking and questions, never
+  // as current rows. Absence from a top-N result does not imply zero spend.
+  const previousOnly =
+    dimension === "BASE_MODEL"
+      ? oldGroups.filter(
+          (item) => item.name !== "Other" && !groups.some((group) => group.name === item.name),
+        )
+      : [];
   const points = rows(data.resultByTime ?? []).map((point) => {
     const total = row(point.total);
     if (total.currency !== undefined && total.currency !== currency) invalid();
@@ -423,6 +444,7 @@ function billFacts(
     ...compare(value, before?.value),
     dimension,
     groups,
+    ...(previousOnly.length ? { previousOnly } : {}),
     drivers: before
       ? drivers(
           groups,
