@@ -158,6 +158,7 @@ export { default as usageStats } from "./commands/usage/stats.ts";
 export { default as usageSummary } from "./commands/usage/summary.ts";
 export { default as usageTrend } from "./commands/usage/trend.ts";
 export { default as usageDimensions } from "./commands/usage/dimensions.ts";
+export { usageAnalyze, billingAnalyze } from "./commands/analysis/analyze.ts";
 export { usageOverview, usageModels } from "./commands/usage/overview.ts";
 export { default as usageBreakdown } from "./commands/usage/breakdown.ts";
 export { default as usageTokenPlan } from "./commands/usage/token-plan.ts";

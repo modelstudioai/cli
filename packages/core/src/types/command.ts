@@ -271,8 +271,10 @@ export function credentialFlagDefs(cmd: {
   /** Account-wide Console operations do not accept a workspace filter. */
   consoleScope?: "account";
   optionalConsole?: boolean;
+  requiresOpenApi?: AnyCommand["requiresOpenApi"];
 }): FlagsDef {
   if (cmd.auth === "apiKey") {
+    if (cmd.requiresOpenApi) return { ...MODEL_AUTH_FLAGS, ...OPENAPI_AUTH_FLAGS };
     return cmd.optionalConsole ? { ...MODEL_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS } : MODEL_AUTH_FLAGS;
   }
   if (cmd.auth === "console")
@@ -328,6 +330,8 @@ export interface CommandContext<F extends FlagsDef = FlagsDef, Prepared = undefi
   positionals?: Record<string, string>;
   /** Network surface; the credential for the command's `auth` is pre-injected. */
   client: Client;
+  /** Separate control-plane client for model commands that also query OpenAPI. */
+  openApiClient?: Client;
   /** 配置持久化能力；lint 限定 commands/config/** 使用。 */
   configStore: ConfigStore;
   /** 鉴权持久化能力；lint 限定 commands/auth/** 使用。 */
@@ -420,6 +424,9 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   requiresModelWorkspace?: (
     ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize">,
   ) => boolean;
+  /** Opt in to a separate OpenAPI client for live reads. Workspace filters belong to that query.
+   * Return false for supplied data to use existing model credentials without control-plane lookups. */
+  requiresOpenApi?: (flags: ParsedFlags<F>) => boolean;
   /** A public source can optionally use an available key to resolve authenticated dependencies. */
   requiresApiKey?: (
     flags: ParsedFlags<F>,
