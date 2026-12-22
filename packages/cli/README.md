@@ -176,6 +176,27 @@ Evaluation sets are created with `dataset create --schema eval-<format>` (Consol
 
 `bl knowledge doc import --index-id <id> --doc-id <fileId>` imports an existing file into a knowledge base; `doc list --details` shows per-file processing settings. Media support includes parser options, streaming uploads, and media references in search/chunk output. Chat JSON separates the final answer from phases, tools, docs, usage, and raw events; quiet mode hides progress and informational messages while preserving the final result, including every JSON field. See the [command guide](https://github.com/modelstudioai/cli/blob/main/docs/knowledge/knowledge-cli-guide.md).
 
+## Model usage, billing and free quota
+
+Sign in with `bl auth login --oauth`. Usage and billing use OpenAPI. Free quota uses the Console session. Pass `--workspace-id` to narrow usage and billing to one workspace. By default they cover all visible workspaces.
+
+```sh
+bl usage overview --days 7
+bl usage models --days 7 --page 1 --page-size 20
+bl billing details --days 7 --zero-filter true --page 2 --page-size 10
+bl billing export --days 7 --zero-filter true --output-file ./billing.xlsx
+bl benefit free-tier --quota-status all --page 1 --page-size 20
+bl benefit free-tier free-quota-only --model qwen-plus --on --dry-run
+```
+
+The three list commands default to page 1 with 20 rows per page. Model usage supports up to 50 rows per page and billing details up to 20. Later pages may require multiple requests. Keep dates, filters, sort order and page size unchanged when paging. Free quota is filtered and sorted before pagination. Use `--all` instead of pagination flags to return all matching quotas. JSON includes the current page in `items` and indicates whether another page exists in `pagination.hasMore`.
+
+Billing exports use the same filters and sort order as `billing details` and include every matching row. Omit pagination flags. The command waits and saves the file in the current directory by default. Use `--output-file` to pick a new path. Existing files are never overwritten. To submit only, use `--async` in place of `--output-file`. List recent tasks with `bl billing export list`. Check status with `bl billing export get --task-id <id>` or add `--output-file ./billing.xlsx` to resume the download.
+
+Choose one scope (`--model` or `--all`) and one direction (`--on` or `--off`). Replace `--dry-run` with `--yes` after confirmation. Turning the setting off allows paid usage.
+
+The deprecated commands `usage stats`, `usage summary`, `usage free` and `usage freetier` remain available. Use `usage overview` for totals, `usage models` for model rows and `benefit free-tier` for quota queries and settings. Query usage and quota separately for a combined summary.
+
 ## ParseX
 
 Parse documents or audio/video and extract structured fields through the workspace-scoped ParseX API:
@@ -278,21 +299,33 @@ Built-in commands use an existing API key first. If a required ordinary API key 
 
 For automatic creation, the CLI checks `--workspace-id` (where supported), then `BAILIAN_WORKSPACE_ID`, then the Profile’s `workspace_id`. It creates the key in the selected workspace. For real-time inference, an explicitly configured `base_url` takes precedence over the workspace endpoint, including on the first request. Creation stops if the workspace cannot be resolved. Without a workspace ID, the CLI uses the current Console workspace unless the command requires a dedicated endpoint, in which case it prompts for a workspace first. A dry run never creates a key.
 
-MCP management and cloud Skill commands use the configured workspace ID to build the Beijing workspace endpoint. Set it once with `bl config set workspace_id <id>`, or use `BAILIAN_WORKSPACE_ID` or `--workspace-id`. An explicit model base URL (flag, environment or profile) takes precedence.
+**China (Beijing).** Cloud Skill commands, MCP server management (including `bl mcp connect`) and all `bl mcp tool` subcommands use a Beijing workspace endpoint. The CLI checks `--workspace-id`, then `BAILIAN_WORKSPACE_ID`, then the effective Profile’s `workspace_id`. Set it once with `bl config set workspace_id <id>`. The selected ID takes precedence over official China model URLs. Without an ID, configure a dedicated Beijing workspace URL. A public DashScope URL alone is insufficient. Custom proxy URLs are preserved.
 
 Search the cloud Skill catalog with a Bailian API key, for example `bl skill search --keyword pdf --type official`. Pass a returned `skill_code` to `bl skill get --code <skill_code>` to see the latest version and local installation paths. Omit `--type` to include private skills in your workspace. `skill get` also reads MCP server codes from the latest package’s `mcp-config.json` by default. Use `--with-mcp false` to skip the package download.
 
 Install a search result with `bl skill add --code <skill_code> --agent cursor --scope project`. Add `--skill-version 1.0` to pin a version. `bl skill list --scope project` shows installation paths and states. Preview updates with `bl skill update --code <skill_code> --scope project --diff --dry-run` and omit `--dry-run` to apply. `bl skill remove --code <skill_code> --agent cursor --scope project` removes that local installation offline.
 
-When targeting a skill with `get`, `add`, `update` or `remove`, use either `--code` with its cloud OpenAPI code or `--name` with its public OSS registry name. For example, `bl skill add --name spark-video` installs one OSS skill. `bl skill add --all` installs the entire public OSS registry. Browse that registry with `bl skill list --source oss`.
+In China, `bl skill list` combines results from the Skill OpenAPI (`store`) and the public OSS registry (`oss`) by default. `bl skill search` defaults to the cloud.
 
-Skill commands check unpinned installations from the selected source and report available updates on stderr. The check reuses catalog reads and caches revisions for 24 hours. Removal uses the cache offline. Run `bl skill update` to update installed cloud skills, or `bl skill update --all` to update installed OSS skills. `bl skill update --name all` remains an alias for `bl skill update --all`.
+`bl skill update` and `bl skill update --all` both update installed skills in the selected scope, first from the cloud and then from OSS. Cloud updates require an API key for the Beijing workspace. If only OSS skills are installed in that scope, no key is needed.
 
-Installation activates inactive MCP dependencies by default, which may incur charges. Use `--dry-run` to preview the activation plan. To install only the Skill, pass `--with-mcp false`.
+To limit `list` or `update` to one source, use `--source store` or `--code <skill_code>` for the cloud, and `--source oss` or `--name <name>` for OSS. `bl skill update --name all` updates only installed OSS skills.
+
+**International sites.** The Skill OpenAPI is currently unavailable. By default, `bl skill list`, `bl skill search`, `bl skill update` and `bl skill update --all` use only the public OSS registry without an API key. Requests for `--source store`, `--type private` or a cloud `--code` fail with guidance on using OSS. You can still run `bl skill remove --code <skill_code>` offline.
+
+`bl skill list` shows separate rows for same-name skills from different sources and tracks installation status by agent. The default JSON output identifies each catalog row by `source` (`store` or `oss`). The combined list reports each untracked directory once as `local`. It keeps `registry` for the cloud URL and adds `registries.store` and `registries.oss` for both URLs. When present, `updatedAt` is the OSS index timestamp. Use `bl skill list --status installed,outdated --output text` for a table with a `SOURCE` column.
+
+On any site, browse OSS with `bl skill list --source oss` or `bl skill search --source oss --keyword video`. Pass the OSS name to `get`, `add`, `update` or `remove` with `--name`. For example, `bl skill add --name spark-video` installs one OSS skill. `bl skill add --all` installs the entire public OSS registry.
+
+Skill commands check unpinned installations from the selected sources and report available updates on stderr. The check reuses catalog reads and caches revisions for 24 hours. Removal uses the cache offline. By default, `bl skill update` prints a text table with each agent’s status, reason and installation path. Check `REASON` and `INSTALLED_PATH` to locate link conflicts. For structured results in scripts, pass `--output json`.
+
+In China, Skill installation activates inactive MCP dependencies by default, which may incur charges. Use `--dry-run` to preview the activation plan. On international sites, `bl skill add --name <name>` and `bl skill add --all` install OSS skills but skip MCP setup with a warning. Pass `--with-mcp false` to skip setup without this warning.
+
+**MCP routing.** With an official international model URL, or an international Profile and no configured model URL, the CLI rejects MCP management and `bl mcp tool` commands before sending a request. In these cases, direct MCP sessions (`bl mcp tools` and `bl mcp call`) require `--url <endpoint>`. Use only a trusted endpoint because it receives your API key. In Beijing, both commands default to the model base URL.
 
 Use an ordinary Bailian API key to list activated MCP servers (`bl mcp list`), inspect server details and tools (`bl mcp get --server <code>`), and manage custom servers (`bl mcp create`, `update`, `delete`). Use `--dry-run` to preview changes. Deleting a custom server requires `bl mcp delete --server <code> --yes`.
 
-Search for tools with a natural-language query, for example `bl mcp tool search --query "look up an order" --limit 5`. Recommendations can trigger OneKey activation. For a known server, use `bl mcp tool list --server <code>` to read its tools and input schemas through OpenAPI. Listing tools can also trigger OneKey activation. Both commands support a local `--dry-run` preview. To inspect tools through an MCP session, use `bl mcp tools --server <code>` with an optional `--url <endpoint>`.
+Search for tools with a natural-language query, for example `bl mcp tool search --query "look up an order" --limit 5`. Recommendations can trigger OneKey activation. For a known server, use `bl mcp tool list --server <code>` to read its tools and input schemas through OpenAPI. Listing tools can also trigger OneKey activation. Both commands support a local `--dry-run` preview. To inspect tools through an MCP session, use `bl mcp tools --server <code>`.
 
 To call a tool through OpenAPI, run `bl mcp tool call --server <code> --tool getOrder --arg orderId=A123`. Use `--dry-run` to preview the arguments. Calling a tool may activate a OneKey service. To call through an MCP session, use `bl mcp call --target <code>.getOrder --arg orderId=A123`. Both commands apply `--json` first, then repeated `--arg` values, and finally `--query` as text.
 
@@ -354,7 +387,7 @@ Config file location: `~/.bailian/config.json`
 bl update
 ```
 
-Upgrades the CLI to the latest version and refreshes the installed Agent Skills. Release notes for every version live in [CHANGELOG.md](https://github.com/modelstudioai/cli/blob/main/CHANGELOG.md).
+`bl update` upgrades the CLI to the latest version and refreshes only installed OSS skills. In China, run `bl skill update` to include cloud skills. Release notes for every version live in [CHANGELOG.md](https://github.com/modelstudioai/cli/blob/main/CHANGELOG.md).
 
 ## Contributing
 

@@ -1,10 +1,10 @@
 /**
  * Generator: reads the bl product command map (`packages/cli/src/commands.ts`) and writes
  * per-skill reference trees:
- *   - `skills/<skill>/reference/index.md` — skill-scoped quick index + global flags
- *   - `skills/<skill>/reference/<group>.md` — per top-level command group details
+ *   - `skills/<skill>/references/commands/index.md` — skill-scoped quick index + global flags
+ *   - `skills/<skill>/references/commands/<group>.md` — per top-level command group details
  *
- * Ownership of each top-level command group is declared in `GROUP_OWNER_SKILL` below.
+ * Group ownership defaults to `GROUP_OWNER_SKILL`. Individual exceptions live in `ownerSkillForCommand`.
  * Unmapped groups fall back to `bailian-cli` (hub) so new commands never block generation.
  *
  * Committed to git; consumed by bailian-* Agent Skills (`bl skill init`).
@@ -31,6 +31,7 @@ import {
 } from "../packages/core/src/index.ts";
 import { commands } from "../packages/cli/src/commands.ts";
 import { confirmationFlagDefs } from "../packages/runtime/src/confirm.ts";
+import { checkedCommandFiles, commandDirectory, commandHeader } from "./command-reference-files.ts";
 import { writeKnowledgeReferences } from "./generate-knowledge-reference.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -44,6 +45,9 @@ const DEFAULT_OWNER_SKILL = "bailian-cli";
  * When adding a new top-level `bl <group>`, either add it here or accept the hub fallback.
  */
 const GROUP_OWNER_SKILL: Readonly<Record<string, string>> = {
+  usage: "bailian-usage-and-billing",
+  billing: "bailian-usage-and-billing",
+  benefit: "bailian-usage-and-billing",
   // bailian-gen — media generation / A/V understanding
   image: "bailian-gen",
   video: "bailian-gen",
@@ -67,8 +71,7 @@ const GROUP_OWNER_SKILL: Readonly<Record<string, string>> = {
 };
 
 const GENERATED_BANNER =
-  "> Auto-generated from `packages/cli/src/commands.ts`. Do not edit by hand.\n" +
-  "> Regenerate: `pnpm --filter bailian-cli run generate:reference`.";
+  commandHeader + "\n> Regenerate: `pnpm --filter bailian-cli run generate:reference`.";
 
 /**
  * Optional agent-facing notice injected at the top of a group's reference file.
@@ -204,6 +207,17 @@ function commandSection(path: string, cmd: AnyCommand): string {
     }),
   );
 
+  if (cmd.hiddenGlobalFlags?.length) {
+    lines.push(
+      "",
+      `Not accepted by this command (global flags it opts out of): ${cmd.hiddenGlobalFlags
+        .map(
+          (key) => `\`--${key.replace(/[A-Z]/g, (character) => `-${character.toLowerCase()}`)}\``,
+        )
+        .join(", ")}.`,
+    );
+  }
+
   if (cmd.notes?.length) {
     lines.push("#### Notes", "");
     lines.push(formatNotes(cmd.notes));
@@ -229,8 +243,10 @@ function groupByTopLevel(entries: [string, AnyCommand][]): Map<string, [string, 
   return groups;
 }
 
-function ownerSkillForGroup(group: string): string {
-  return GROUP_OWNER_SKILL[group] ?? DEFAULT_OWNER_SKILL;
+function ownerSkillForCommand(path: string): string {
+  // Subscription quotas share the usage prefix but still belong to the hub.
+  if (path === "usage token-plan" || path === "usage coding-plan") return DEFAULT_OWNER_SKILL;
+  return GROUP_OWNER_SKILL[topLevel(path)] ?? DEFAULT_OWNER_SKILL;
 }
 
 function buildGroupFile(group: string, groupEntries: [string, AnyCommand][]): string {
@@ -309,6 +325,8 @@ function buildIndex(
     "",
     formatFlagsTable(GLOBAL_FLAGS),
     "",
+    "A few commands opt out of specific global flags; the command's own reference lists them under its flags table.",
+    "",
     "## Model auth flags",
     "",
     "Available on model-domain commands (API-key auth); also listed per command below:",
@@ -331,7 +349,7 @@ function buildIndex(
     "",
     "- Use this index to locate commands. Before giving command-specific steps, read the linked command-group reference for its authentication requirements, flags, notes, and examples; the index is not a substitute for that reference.",
     "- For first interactive Console or OpenAPI use, prefer `bl auth login --oauth` (Console session + OpenAPI STS). Credentials do not imply full business permissions.",
-    "- Console commands (`app list`, `usage free`, `console call`) need console credentials: preferred `bl auth login --oauth`; compatible `bl auth login --console`.",
+    "- Console commands (`app list`, `benefit free-tier`, `console call`) need console credentials: preferred `bl auth login --oauth`; compatible `bl auth login --console`.",
     "- Most API commands use `DASHSCOPE_API_KEY` or `bl auth login --api-key`. Token Plan subscription API Keys are for model consumption, not Token Plan management.",
     "- Token Plan / OpenAPI-domain commands: preferred `bl auth login --oauth` (STS); or `bl auth login --open-api` / `BAILIAN_ACCESS_KEY_*` / `ALIBABA_CLOUD_ACCESS_KEY_*` (include Security Token for STS).",
     "- Default output: **text** unless explicitly set to `json` with `--output`, `DASHSCOPE_OUTPUT`, or config.",
@@ -341,23 +359,13 @@ function buildIndex(
   return lines.join("\n");
 }
 
-function clearGeneratedMarkdown(refDir: string): void {
-  if (!existsSync(refDir)) return;
-  for (const name of readdirSync(refDir)) {
-    if (name.endsWith(".md")) {
-      rmSync(join(refDir, name));
-    }
-  }
-}
-
 function writeSkillReference(
   skillName: string,
   skillGroups: Map<string, [string, AnyCommand][]>,
   skillsDirectory: string,
 ): { groupCount: number; commandCount: number } {
-  const refDir = join(skillsDirectory, skillName, "reference");
+  const refDir = commandDirectory(skillsDirectory, skillName);
   mkdirSync(refDir, { recursive: true });
-  clearGeneratedMarkdown(refDir);
 
   if (skillName === "bailian-knowledge") {
     writeKnowledgeReferences(refDir);
@@ -382,34 +390,34 @@ function writeSkillReference(
 
 export function writeReference(skillsDirectory: string = SKILLS_DIR): void {
   const entries = Object.entries(commands).sort(([a], [b]) => a.localeCompare(b));
-  const groups = groupByTopLevel(entries);
-
-  // skillName → (group → entries)
-  const bySkill = new Map<string, Map<string, [string, AnyCommand][]>>();
-
-  for (const [group, groupEntries] of groups) {
-    const skillName = ownerSkillForGroup(group);
-    const skillMap = bySkill.get(skillName) ?? new Map<string, [string, AnyCommand][]>();
-    skillMap.set(group, groupEntries);
-    bySkill.set(skillName, skillMap);
+  const bySkill = new Map<string, [string, AnyCommand][]>();
+  for (const entry of entries) {
+    const skillName = ownerSkillForCommand(entry[0]);
+    const owned = bySkill.get(skillName) ?? [];
+    owned.push(entry);
+    bySkill.set(skillName, owned);
   }
 
-  // Clear reference dirs for known owner skills that ended up empty (should not happen,
-  // but keeps stale files from previous ownership maps from lingering).
-  const knownSkills = new Set<string>([
-    DEFAULT_OWNER_SKILL,
-    ...Object.values(GROUP_OWNER_SKILL),
-    ...bySkill.keys(),
-  ]);
-  for (const skillName of knownSkills) {
-    if (!bySkill.has(skillName)) {
-      clearGeneratedMarkdown(join(skillsDirectory, skillName, "reference"));
+  // Include former owners and skills without commands. The hook covers them too.
+  const skillNames = new Set(bySkill.keys());
+  if (existsSync(skillsDirectory)) {
+    for (const entry of readdirSync(skillsDirectory, { withFileTypes: true })) {
+      if (entry.isDirectory() && entry.name.startsWith("bailian-")) skillNames.add(entry.name);
     }
   }
+  // Finish every check before deleting anything. Only delete the files we checked.
+  const previousFiles = [...skillNames].flatMap((name) =>
+    checkedCommandFiles(commandDirectory(skillsDirectory, name)),
+  );
+  for (const path of previousFiles) rmSync(path);
 
   const summaries: string[] = [];
   for (const skillName of [...bySkill.keys()].sort((a, b) => a.localeCompare(b))) {
-    const result = writeSkillReference(skillName, bySkill.get(skillName)!, skillsDirectory);
+    const result = writeSkillReference(
+      skillName,
+      groupByTopLevel(bySkill.get(skillName)!),
+      skillsDirectory,
+    );
     summaries.push(`${skillName}: ${result.groupCount} groups / ${result.commandCount} commands`);
   }
 

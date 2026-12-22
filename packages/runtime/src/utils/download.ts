@@ -39,13 +39,24 @@ function resolveDownloadTarget(destPath: string): { path: string; mode?: number 
 export async function downloadFile(
   url: string,
   destPath: string,
-  opts?: { quiet?: boolean },
+  opts?: {
+    quiet?: boolean;
+    signal?: AbortSignal;
+    /** Require a complete HTTP 200 response even if the caller has no expected file size. */
+    requireComplete?: boolean;
+  },
 ): Promise<{ size: number }> {
   const target = resolveDownloadTarget(destPath);
-  const res = await httpTransport.fetch(url);
+  const res = opts?.signal
+    ? await httpTransport.fetch(url, { signal: opts.signal })
+    : await httpTransport.fetch(url);
 
   if (!res.ok) {
     throw new BailianError(`Download failed: HTTP ${res.status}`, ExitCode.GENERAL);
+  }
+  if (opts?.requireComplete && (res.status !== 200 || res.headers.has("content-range"))) {
+    await res.body?.cancel().catch(() => {});
+    throw new BailianError("Incomplete download / 下载的文件不完整", ExitCode.GENERAL);
   }
   const body = res.body;
   if (!body) throw new BailianError("No response body", ExitCode.GENERAL);
@@ -81,8 +92,18 @@ export async function downloadFile(
         }
       },
       createWriteStream(tempPath, { fd: descriptor }),
+      { signal: opts?.signal },
     ).finally(() => progress?.finish());
+    if (
+      opts?.requireComplete &&
+      res.headers.has("content-length") &&
+      !res.headers.has("content-encoding") &&
+      received !== contentLength
+    ) {
+      throw new BailianError("Incomplete download / 下载的文件不完整", ExitCode.GENERAL);
+    }
     if (target.mode !== undefined) chmodSync(tempPath, target.mode);
+    opts?.signal?.throwIfAborted();
     renameSync(tempPath, target.path);
   } catch (error) {
     try {

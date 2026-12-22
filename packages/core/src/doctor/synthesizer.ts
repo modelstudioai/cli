@@ -16,11 +16,11 @@ import type {
   Finding,
   FindingStatus,
   NextStep,
-  ReasonCode,
+  DoctorReasonCode,
 } from "./types.ts";
 
 const FINDING_STATUSES: readonly FindingStatus[] = ["pass", "warn", "fail", "unknown"];
-const REASON_CODES: readonly Exclude<ReasonCode, null>[] = [
+const REASON_CODES: readonly Exclude<DoctorReasonCode, null>[] = [
   "not_run",
   "not_applicable",
   "no_permission",
@@ -30,7 +30,7 @@ const REASON_CODES: readonly Exclude<ReasonCode, null>[] = [
 ];
 
 /** Map a tool status to the finding reason code used when it cannot conclude. */
-export function reasonCodeForToolStatus(status: string): ReasonCode {
+export function reasonCodeForToolStatus(status: string): DoctorReasonCode {
   switch (status) {
     case "no_data":
       return "no_data";
@@ -46,7 +46,7 @@ export function reasonCodeForToolStatus(status: string): ReasonCode {
 }
 
 /** Map the first missing coverage dimension to a reason code. */
-function reasonCodeForMissing(missing: string | undefined): ReasonCode {
+function reasonCodeForMissing(missing: string | undefined): DoctorReasonCode {
   switch (missing) {
     case "data":
       return "no_data";
@@ -295,7 +295,7 @@ export function synthesizeDeterministic(
     const usable = items.filter((item) => item.coverage.missing.length === 0);
     const allEmpty = usable.length > 0 && usable.every(evidenceIsEmptyArray);
     const status: FindingStatus = allEmpty ? "pass" : "unknown";
-    const reasonCode: ReasonCode = allEmpty
+    const reasonCode: DoctorReasonCode = allEmpty
       ? null
       : usable.length === 0
         ? reasonCodeForMissing(items[0]!.coverage.missing[0])
@@ -377,15 +377,15 @@ function validateOneFinding(
     return { reason: `invalid status "${String(shape.status)}"` };
   }
   const status = shape.status as FindingStatus;
-  let reasonCode: ReasonCode = null;
+  let reasonCode: DoctorReasonCode = null;
   if (shape.reasonCode != null) {
     if (
       typeof shape.reasonCode !== "string" ||
-      !REASON_CODES.includes(shape.reasonCode as Exclude<ReasonCode, null>)
+      !REASON_CODES.includes(shape.reasonCode as Exclude<DoctorReasonCode, null>)
     ) {
       return { reason: `invalid reasonCode "${String(shape.reasonCode)}"` };
     }
-    reasonCode = shape.reasonCode as ReasonCode;
+    reasonCode = shape.reasonCode as DoctorReasonCode;
   }
   // A definite conclusion carries no "cannot conclude" reason code.
   if (status !== "unknown") reasonCode = null;

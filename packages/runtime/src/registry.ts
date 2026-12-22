@@ -15,6 +15,7 @@ import {
   MODEL_AUTH_FLAGS,
   OPENAPI_AUTH_FLAGS,
   credentialFlagDefs,
+  visibleGlobalFlags,
 } from "bailian-cli-core";
 
 import { camelToKebab } from "./args.ts";
@@ -553,7 +554,7 @@ ${authFlagSections ? `${authFlagSections}\n\n` : ""}${b(this.localize(HELP_TEXT.
       }
     }
     out.write(`\n${b(this.localize(HELP_TEXT.globalFlags))}\n`);
-    out.write(this.buildFlagLines(GLOBAL_FLAGS, a, d) + "\n");
+    out.write(this.buildFlagLines(visibleGlobalFlags(cmd), a, d) + "\n");
     if (cmd.notes && cmd.notes.length > 0) {
       out.write(`\n${b(this.localize(HELP_TEXT.notes))}\n`);
       for (const note of cmd.notes) {

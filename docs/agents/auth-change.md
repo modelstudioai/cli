@@ -29,7 +29,20 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - `openapi` — 阿里云 OpenAPI 签名域,用 AccessKey ID/Secret 调用 Token Plan 等 OpenAPI
 - `none` — 本地命令、登录/配置类命令、无需 credential 的命令
 
-同一命令同时支持公开来源和鉴权来源时，可通过 `requiresApiKey(flags)` 声明何时解析 API Key。例如 Skill 的 OSS Registry 可匿名读取，云端目录使用当前 Profile 的百炼 API Key。`skill get/add/update/remove` 的 `--name` 选择公开 OSS Registry，`--code` 选择云端 OpenAPI。移除按所选来源筛选本地记录，可离线执行。`skill list` 默认查询云端，`--source oss` 列出公开目录。`skill add --all` 从 OSS 安装，`skill update --all` 匿名更新已安装的 OSS Skill。不带选择器的 `skill update` 默认走云端。OSS 安装检查包声明的 MCP 时，`requiresApiKey` 返回 `"optional"`，由 runtime 注入已配置的 API Key；无 MCP 依赖的包可匿名安装。
+同一命令同时支持公开来源和鉴权来源时，先确定来源，再通过 `requiresApiKey` 声明是否需要 API Key。Skill 命令遵循以下规则。
+
+- 国内站的 `skill list` 默认合并云端和 OSS 目录，`skill search` 默认只使用云端目录。Skill OpenAPI 使用百炼 API Key 和北京工作空间专属地址，工作空间 ID 按 `--workspace-id` > `BAILIAN_WORKSPACE_ID` > Profile 的 `workspace_id` 解析。未指定 ID 时可复用已配置的工作空间专属地址。只配置了公共 DashScope 地址时提示补充工作空间 ID。保留自定义代理地址。
+- 国内站的 `skill update` 和 `skill update --all` 先更新所选范围内已安装的云端 Skill，再更新 OSS Skill。所选范围内只有 OSS 安装记录时，无需 API Key。
+- `skill list` 和 `skill update` 指定 `--name` 或 `--source oss` 时只访问 OSS，无需 API Key，包括 `skill update --name all`。指定 `--code` 或 `--source store` 时只访问 Skill OpenAPI。合并目录时保留不同来源的同名记录，按 Agent 和来源分别判断安装状态。
+- 国际站暂不支持 Skill OpenAPI。`skill list`、`skill search`、`skill update` 和 `skill update --all` 默认匿名访问 OSS。显式指定 `--source store`、`--type private` 或用 `--code` 请求云端时，返回 `USAGE` 并提示改用 OSS。禁止将云端编码直接当作 OSS 名称，也不要在收到服务端错误后跨来源重试。
+- `skill search` 可用 `--source oss` 访问公开目录。`skill get/add/remove` 的 `--name` 选择 OSS，`--code` 选择云端。移除仅筛选对应来源的本地记录，国际站也支持离线执行 `skill remove --code`。`skill add --all` 从 OSS 安装。
+- 国内站安装 OSS Skill 并检查包声明的 MCP 时，`requiresApiKey` 返回 `"optional"`，由 runtime 注入已配置的 API Key。无 MCP 依赖的包可匿名安装。国际站 `skill add --name` 和 `skill add --all` 跳过 MCP 自动配置并发出警告，继续安装 OSS Skill。显式指定 `--with-mcp false` 时不发出此警告。
+
+### MCP 端点与鉴权
+
+- MCP 服务管理（`list/get/activate/deactivate/connect/create/update/delete`）和 `mcp tool search/list/call` 使用百炼普通 API Key。工作空间 ID 按 `--workspace-id` > `BAILIAN_WORKSPACE_ID` > 生效 Profile 的 `workspace_id` 解析，优先于国内站官方模型地址。未指定 ID 时可复用北京工作空间专属地址，公共地址需补充 ID。保留自定义代理。
+- 命中国际站官方模型地址，或未显式配置模型地址且生效 Profile 的站点或地域为国际站时，上述命令在自动建 Key 或发起业务请求前返回 `USAGE`。不得自动回退到北京。
+- `mcp tools` 和 `mcp call` 走 MCP 协议。国内站沿用模型地址，保留自定义上游，国际站须显式指定 `--url`。该端点会收到 API Key。`mcp disconnect` 仅操作本地注册，可离线执行。
 
 ### 可选 console 副凭证
 
@@ -97,7 +110,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - `/v1/exchange` 接受完整的 PascalCase 或 camelCase STS 字段，不跨两套字段拼接。两种格式均校验非空字符串凭据及未来到期时间，不输出原始响应体。
 - RT 刷新开始前保存 pending 状态；新 RT 必须安全持久化后才能继续 STS/业务请求。刷新结果不确定时不重放旧 RT；没有返回新 RT 时保留旧值。会话锁跨进程协调，配置写入使用文件锁、唯一临时文件与原子替换。
 - 会话文件绑定端点/client/scope/**site** 指纹（`oauthConfigurationFingerprint` 含 `console_site ?? "domestic"`），公开元数据被改动时须重新登录，不能把旧 RT 发往新端点；存量 beta 会话因指纹加入 site 一次性失效需重登（CHANGELOG 已注明）。同一 OAuth 会话在相同 gateway、region、site 下复用一个 Console Token。`switchAgent` 仅选择本次请求的业务空间，兑换锁、冷却和失效记录也跨空间共享。旧缓存中存在多个不同 Token 时重新兑换一次，成功后只保存新 Token。
-- `workspace init` 是显式凭证的混合调用，声明 `auth: "none"`。命令用传入的 AK/SK 签名调用 OpenAPI、兑换临时 Console Token，并用本次 `loginInfo` 结果记录账号。纯 Console Gateway 命令仍声明 `auth: "console"`。`auth generate-access-token` 也复用所选 OpenAPI 凭据，不再要求手工重复输入已登录的凭据。
+- `workspace init` 声明 `auth: "openapi"` 和高风险计费操作，执行需 `--yes`，`--dry-run` 可离线预览。Zelda 调用和 BailianControl 签名请求共用 `ctx.client`，绑定同一组 OpenAPI 凭证。执行前先校验 BailianControl 路由，OAuth 配置缺少 `bailiancontrol_host` 时在任何写操作前退出。显式 AK/SK 可带 STS Token。绑定 OpenAPI 身份的调用保留已有的独立 Console 登录。当前没有 Console 登录时，使用已保存的 OpenAPI 凭据成功换票后保存 Token，OAuth 在安全存储写入成功后恢复 Console 登录。显式传入的临时凭据不落盘。高风险 OpenAPI 命令禁止仅传 `--security-token` 时回退到其他凭证。兑换 Console Token 时需要可写的配置目录。纯 Console Gateway 命令仍声明 `auth: "console"`。`auth generate-access-token` 也复用所选 OpenAPI 凭据，不再要求手工重复输入已登录的凭据。
 - 完整退出或 `--aliyun` 撤销 RT 并删除安全缓存；部分 `--console`/`--open-api` 仅停用对应域。删除有 OAuth 会话的 Profile 前必须先退出 OAuth，避免遗留无法撤销的安全缓存。重新登录替换本地引用，不把本地替换描述为服务端旧授权已撤销。
 
 ### Console token 签发与刷新
@@ -200,7 +213,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 ### D. 用户面文档
 
 - [ ] `README.md` / `README.zh.md` "Authentication" 段落
-- [ ] 各 `skills/<skill>/reference/` 通过 `pnpm run sync:skill-assets` 重建
+- [ ] 各 `skills/<skill>/references/commands/` 通过 `pnpm run sync:skill-assets` 重建
 
 ### E. 测试
 

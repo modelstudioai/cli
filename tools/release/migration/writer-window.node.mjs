@@ -86,6 +86,18 @@ else process.exit(1);`,
   assert.notEqual(run({ MARKER: "f".repeat(40) }), 0);
   assert.notEqual(run({ MISSING: "1", MARKER: root, RELEASE_LEDGER_ROOT: "" }), 0);
   assert.equal(run({ RELEASE_ENTRY: "maintenance" }, "maintenance"), 0);
+  const cleanup = (extra) => run({ ...both, ...extra }, "cleanup");
+  assert.equal(cleanup({}), 0);
+  assert.equal(cleanup({ RELEASE_ENTRY: "maintenance" }), 0);
+  for (const extra of [
+    feature,
+    { RELEASE_ENTRY: "" },
+    { RELEASE_ENTRY: "prepared" },
+    { VIRGIN: "1", RELEASE_LEDGER_ROOT: "" },
+    { MAIN: root },
+    { MISSING: "1" },
+  ])
+    assert.notEqual(cleanup(extra), 0);
   for (const extra of [
     { HEAD: "3".repeat(40), STATE: "{}" },
     { MISSING: "1" },
@@ -114,7 +126,9 @@ else process.exit(1);`,
     const args = () => ({ HEAD: "3".repeat(40), STATE: JSON.stringify({ state }) });
     assert.equal(run(args()), 0);
     assert.equal(channel(args()), 0);
+    assert.equal(cleanup(args()), 0);
     state.done = false;
+    assert.notEqual(cleanup(args()), 0);
     assert.notEqual(channel({ ...args(), ...both }), 0);
     assert.notEqual(run({ ...args(), ...both }), 0);
     assert.notEqual(channel(args()), 0);
@@ -129,6 +143,23 @@ test("destructive cleanup verifies quiet window before joining the common writer
   const w = workflow("cleanup-npm-tags");
   assert.equal(w.concurrency, undefined);
   assert.equal(w.jobs.cleanup.needs, "admit");
+  const inputs = w.on.workflow_dispatch.inputs;
+  assert.equal(inputs.dry_run.default, true);
+  assert.equal(inputs.bailian_memo_dsh.default, false);
+  const clean = w.jobs.cleanup.steps.at(-1);
+  for (const { name } of ALL_PACKAGES) {
+    const input = name.replaceAll("-", "_");
+    assert.equal(inputs[input].description, name);
+    assert.ok(Object.values(clean.env).includes("${{ inputs." + input + " }}"));
+  }
+  assert.equal(w.jobs.cleanup.concurrency.queue, "max");
+  assert.match(w.jobs.cleanup.concurrency.group, /!inputs.dry_run && 'release-prepared-writers'/);
+  assert.ok(
+    w.jobs.cleanup.steps.some(
+      (step) =>
+        step.if === "inputs.dry_run == false" && step.run.includes('checkManualWindow("cleanup")'),
+    ),
+  );
   const step = w.jobs.admit.steps[0],
     dir = mkdtempSync(join(tmpdir(), "cleanup-admit-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -136,16 +167,24 @@ test("destructive cleanup verifies quiet window before joining the common writer
     join(dir, "gh"),
     `#!/bin/sh
 case "$*" in
-  *"/actions/runs?status="*) ;;
+  *"api --method GET repos/modelstudioai/cli/actions/runs?status="*) ;;
   *) exit 1;;
 esac
 case "$*" in
-  *"$BLOCK"*) echo "$RESPONSE"; exit "$CODE";;
+  *"$BLOCK"*)
+    if [ -n "$FIRST" ] && [ ! -e "$SEEN" ]; then
+      touch "$SEEN"
+      echo "$FIRST"
+    else
+      echo "$RESPONSE"
+    fi
+    exit "$CODE";;
   *) echo '{"total_count":0,"workflow_runs":[]}';;
 esac
 `,
   );
   chmodSync(join(dir, "gh"), 0o755);
+  writeFileSync(join(dir, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const run = (extra) =>
     spawnSync("bash", ["-e", "-c", step.run], {
       env: {
@@ -155,18 +194,48 @@ esac
         GITHUB_REF: "refs/heads/main",
         RELEASE_ENTRY: "maintenance",
         BLOCK: "never",
+        FIRST: "",
+        SEEN: join(mkdtempSync(join(dir, "read-")), "seen"),
         RESPONSE: "null",
         CODE: "0",
         ...extra,
       },
     }).status;
   assert.equal(run({}), 0);
-  const active = (workflow_id, name = "ci") =>
+  assert.equal(run({ RELEASE_ENTRY: "manual" }), 0);
+  assert.notEqual(run({ RELEASE_ENTRY: "" }), 0);
+  const active = (workflow_id, name = "ci", total_count = 1) =>
     JSON.stringify({
-      total_count: 1,
+      total_count,
       workflow_runs: [{ workflow_id, path: ".github/workflows/" + name + ".yml" }],
     });
   assert.equal(run({ BLOCK: "runs?", RESPONSE: active(42) }), 0);
+  // When a job leaves queued, GitHub can update the list before the count.
+  const transient = {
+    RELEASE_ENTRY: "manual",
+    BLOCK: "status=queued&",
+    FIRST: '{"total_count":1,"workflow_runs":[]}',
+    RESPONSE: '{"total_count":0,"workflow_runs":[]}',
+  };
+  assert.equal(run(transient), 0);
+  assert.equal(
+    run({
+      ...transient,
+      BLOCK: "status=in_progress&",
+      FIRST: active(42, "ci", 0),
+      RESPONSE: active(42),
+    }),
+    0,
+  );
+  assert.notEqual(run({ ...transient, RESPONSE: active(1, "publish") }), 0);
+  for (const FIRST of [
+    active(1, "publish", 2),
+    '{"total_count":101,"workflow_runs":[]}',
+    '{"total_count":1,"workflow_runs":[{}]}',
+    "null",
+  ])
+    assert.notEqual(run({ ...transient, FIRST }), 0);
+
   for (const status of ["queued", "pending", "requested", "waiting", "in_progress"])
     for (const RESPONSE of [
       active(1, "publish"),
@@ -184,10 +253,7 @@ esac
     { GITHUB_REF: "refs/tags/old" },
   ])
     assert.notEqual(run(extra), 0);
-  for (const group of [
-    w.jobs.cleanup.concurrency,
-    ...["publish", "prepare-release"].map((n) => workflow(n).concurrency),
-  ]) {
+  for (const group of [w.jobs.cleanup.concurrency, workflow("publish").concurrency]) {
     assert.match(group.group, /release-prepared-writers/);
     assert.equal(group["cancel-in-progress"], false);
   }
@@ -198,9 +264,11 @@ esac
     readFileSync(new URL("../publish-channel.mjs", import.meta.url), "utf8"),
     /checkManualWindow\("manual-channel"\);\s+claimRelease/,
   );
+  assert.equal(channel.steps.at(-1).env.RELEASE_CHANNEL, "${{ inputs.channel }}");
+  assert.match(publish.jobs["channel-unavailable"].if, /inputs.mode == 'beta 版'/);
   for (const expr of [channel.if, publish.concurrency.group]) {
     assert.match(expr, /github.ref_type == 'branch'/);
-    assert.match(expr, /inputs.mode == 'channel'/);
+    assert.match(expr, /inputs.mode == 'beta 版'/);
     assert.match(expr, /vars.RELEASE_ENTRY == 'manual'/);
   }
 });
@@ -290,22 +358,58 @@ else {
 });
 
 test("one Publish entry, with separate agent opt-in and unchanged manual channel ownership", () => {
-  const pub = workflow("publish"),
-    prep = workflow("prepare-release");
+  const pub = workflow("publish");
   assert.equal(pub.jobs["publish-stable"], undefined);
   assert.equal(pub.jobs["publish-channel"].env.RELEASE_ENTRY, "${{ vars.RELEASE_ENTRY }}");
-  assert.deepEqual(pub.on.workflow_dispatch.inputs.mode.options, ["channel", "stable"]);
-  assert.deepEqual(Object.keys(pub.on.workflow_dispatch.inputs), ["mode", "channel"]);
-  for (const workflow of [pub, prep]) {
-    assert.match(
-      workflow.env.RELEASE_ENTRY,
-      /vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true'/,
-    );
-    assert.match(workflow.env.RELEASE_ENTRY, /vars.AGENT_RELEASE_LIVE_ENABLED == 'true'/);
-  }
+  assert.deepEqual(pub.on.workflow_dispatch.inputs.mode.options, [
+    "beta 版",
+    "正式版",
+    "大版本（需开源审批）",
+  ]);
+  assert.deepEqual(Object.keys(pub.on.workflow_dispatch.inputs), ["mode", "channel", "repair"]);
+  assert.match(
+    pub.env.RELEASE_ENTRY,
+    /vars.RELEASE_ENTRY == 'manual' && vars.AGENT_RELEASE_WITH_PUBLISH == 'true'/,
+  );
+  assert.match(pub.env.RELEASE_ENTRY, /vars.AGENT_RELEASE_LIVE_ENABLED == 'true'/);
+  assert.match(pub.concurrency.group, /inputs.mode == '正式版' && inputs.repair != ''/);
+  assert.match(pub.concurrency.group, /github.event.action == 'agent-release-live'/);
   assert.match(pub.jobs.plan.if, /github.ref == 'refs\/heads\/main'/);
-  assert.match(pub.jobs.plan.if, /inputs.mode == 'stable'/);
-  assert.match(pub.env.AGENT_START_MODE, /inputs.mode == 'stable' && 'live'/);
-  assert.equal(prep.on.workflow_call, undefined);
-  assert.deepEqual(prep.on.repository_dispatch.types, ["agent-release-live"]);
+  assert.match(pub.jobs.plan.if, /inputs.mode == '正式版'/);
+  assert.match(
+    pub.env.AGENT_START_MODE,
+    /inputs.mode == '正式版' .*inputs.mode == '大版本（需开源审批）'.*inputs.repair == '' && 'live'/,
+  );
+  assert.equal(pub.on.workflow_call, undefined);
+  assert.ok(pub.on.repository_dispatch.types.includes("agent-release-live"));
+});
+
+void test("actual Publish input guard accepts both stable choices only on enabled main without a channel", () => {
+  const jobs = workflow("publish").jobs;
+  const run = (mode, overrides = {}) =>
+    spawnSync("bash", ["-c", jobs["validate-entry"].steps[0].run], {
+      env: {
+        GITHUB_REPOSITORY: "modelstudioai/cli",
+        GITHUB_REF: "refs/heads/main",
+        GITHUB_EVENT_NAME: "workflow_dispatch",
+        RELEASE_AUTOMATION_ENABLED: "true",
+        AGENT_RELEASE_LIVE_ENABLED: "true",
+        RELEASE_ENTRY: "prepared",
+        FC: "https://fixture.invalid",
+        MODE: mode,
+        CHANNEL: "",
+        ...overrides,
+      },
+    }).status;
+  for (const mode of ["正式版", "大版本（需开源审批）"]) {
+    assert.equal(run(mode), 0);
+    for (const overrides of [
+      { CHANNEL: "mcp" },
+      { GITHUB_REF: "refs/heads/feature" },
+      { AGENT_RELEASE_LIVE_ENABLED: "false" },
+      { FC: "" },
+    ])
+      assert.notEqual(run(mode, overrides), 0);
+  }
+  assert.notEqual(run("major"), 0);
 });

@@ -5,6 +5,7 @@ import {
   UsageError,
   credentialFlagDefs,
   validateTimeout,
+  visibleGlobalFlags,
 } from "bailian-cli-core";
 import type { CommandRegistry } from "./registry.ts";
 import { assertRequiredFlags, parseFlags, parsePath } from "./args.ts";
@@ -61,7 +62,7 @@ export function resolve(
     const definitions: FlagsDef =
       target.kind === "leaf"
         ? {
-            ...GLOBAL_FLAGS,
+            ...visibleGlobalFlags(target.command),
             ...credentialFlagDefs(target.command),
             ...confirmationFlagDefs(target.command),
             ...target.command.flags,

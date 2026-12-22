@@ -2,17 +2,21 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { repositoryLedger } from "./repository-ledger.mjs";
-import { approved, makeGithub, originalStart, verifyMerge } from "../release-automation.mjs";
+import {
+  approved,
+  makeGithub,
+  matchesDeliveryTitle,
+  originalStart,
+  requireDeliveryWorkflow,
+  verifyRelease,
+} from "../release-automation.mjs";
 
 export async function authorizeAgentRun(api, env, event) {
   const repo = "modelstudioai/cli";
   assert.equal(env.GITHUB_REPOSITORY, repo);
   assert.equal(env.GITHUB_REF, "refs/heads/main");
   assert.equal(env.GITHUB_EVENT_NAME, "repository_dispatch");
-  assert.equal(
-    env.GITHUB_WORKFLOW_REF,
-    repo + "/.github/workflows/prepare-release.yml@refs/heads/main",
-  );
+  assert.equal(env.GITHUB_WORKFLOW_REF, repo + "/.github/workflows/publish.yml@refs/heads/main");
   assert.equal(env.AGENT_RELEASE_LIVE_ENABLED, "true");
   assert.equal(env.RELEASE_ENTRY, "prepared");
   assert.equal(event.action, "agent-release-live");
@@ -33,7 +37,7 @@ export async function authorizeAgentRun(api, env, event) {
   assert.equal(run.repository.full_name, repo);
   assert.equal(run.head_branch, "main");
   assert.equal(run.head_sha, merge_sha);
-  assert.equal(run.path, ".github/workflows/prepare-release.yml");
+  requireDeliveryWorkflow(run);
   assert.equal(run.event, env.GITHUB_EVENT_NAME);
   assert.equal(run.actor.login, event.sender.login);
   assert.equal(run.status, "in_progress");
@@ -49,16 +53,38 @@ async function approvedMergeReceipt(
   const config = {
     repository: repo,
     bot: env.RELEASE_BOT_LOGIN,
+    reviewerIds: JSON.parse(env.RELEASE_REVIEWER_IDS),
     reviewers: new Set(
       env.RELEASE_APPROVERS.split(",").map((n) => n.trim().replace(/^@/, "").toLowerCase()),
     ),
   };
-  assert.equal((await originalStart(api, config, release_pr)).mode, "live");
-  await verifyMerge(api, config, release_pr, merge_sha, release_version);
+  const allowed = config.reviewerIds;
+  assert.ok(
+    Array.isArray(allowed) && allowed.every((userId) => Number.isSafeInteger(userId) && userId > 0),
+  );
+  const start = await originalStart(api, config, release_pr);
+  assert.equal(start.mode, "live");
+  const { decision } = await verifyRelease(
+    api,
+    { ...config, resolveStart: async () => start },
+    release_pr,
+    merge_sha,
+    release_version,
+  );
+  if (start.policy) {
+    assert.equal(decision?.policy, start.policy);
+    return {
+      source: merge_sha,
+      version: release_version,
+      runId: id,
+      attempt,
+      decision: "gate",
+      authorization: decision,
+    };
+  }
+  // Before automatic Start, live releases always required a named approval.
   const pr = await api.get("/pulls/" + release_pr);
   const reviews = await api.list("/pulls/" + release_pr + "/reviews");
-  const allowed = JSON.parse(env.RELEASE_REVIEWER_IDS);
-  assert.ok(Array.isArray(allowed) && allowed.every((id) => Number.isSafeInteger(id) && id > 0));
   const review = [...reviews]
     .sort((a, b) => b.id - a.id)
     .find(
@@ -90,10 +116,7 @@ export async function recoverAgentReceipt(api, env, state) {
   assert.equal(env.GITHUB_REF, "refs/heads/main");
   assert.equal(env.AGENT_RELEASE_LIVE_ENABLED, "true");
   assert.equal(env.RELEASE_ENTRY, "prepared");
-  assert.equal(
-    env.GITHUB_WORKFLOW_REF,
-    repo + "/.github/workflows/prepare-release.yml@refs/heads/main",
-  );
+  assert.equal(env.GITHUB_WORKFLOW_REF, repo + "/.github/workflows/publish.yml@refs/heads/main");
   assert.equal(env.GITHUB_RUN_ATTEMPT, "1", "Use a fresh repair dispatch");
   assert.equal(state?.done, false, "No active admission");
   const { id, approval } = state;
@@ -121,11 +144,14 @@ export async function verifiedProducerReceipt(api, env, id, approval) {
     assert.equal(run.run_number, id.generation);
     assert.equal(run.repository.full_name, repo);
     assert.equal(run.event, "repository_dispatch");
-    assert.equal(run.path, ".github/workflows/prepare-release.yml");
+    requireDeliveryWorkflow(run, true);
     assert.equal(run.actor.login, "github-actions[bot]");
     assert.equal(run.head_branch, "main");
     assert.equal(run.head_sha, id.source);
-    assert.equal(run.display_title, "Agent release live PR #" + approval.pr + " at " + id.source);
+    assert.ok(
+      matchesDeliveryTitle(run.display_title, approval.pr, id.source),
+      "Wrong delivery title",
+    );
     assert.equal(run.status, "completed");
     assert.ok(
       ["failure", "cancelled", "timed_out"].includes(run.conclusion),
@@ -139,8 +165,9 @@ export async function verifiedProducerReceipt(api, env, id, approval) {
     id: approval.runId,
     attempt: approval.attempt,
   });
+  assert.deepEqual(receipt.authorization, approval.authorization, "Release authorization changed");
   assert.equal(receipt.reviewId, approval.reviewId);
-  assert.equal(receipt.reviewCommit, approval.commit);
+  assert.equal(receipt.authorization?.candidate ?? receipt.reviewCommit, approval.commit);
   return receipt;
 }
 export function recordedAgentReceipt(env, state) {

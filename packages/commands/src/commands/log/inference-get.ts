@@ -16,7 +16,7 @@ import {
 } from "./shared.ts";
 import { LIST_INFERENCE_LOGS_API } from "./inference-list.ts";
 
-const ORIGIN_LOG_API = "zeldaEasy.bailian-telemetry.model.getModelOriginLog";
+export const ORIGIN_LOG_API = "zeldaEasy.bailian-telemetry.model.getModelOriginLog";
 
 export default defineTelemetryCommand({
   description: {

@@ -26,12 +26,23 @@ import {
 } from "./mcp.ts";
 import { SdkMcpAdapter } from "./mcp-sdk.ts";
 import { ConsoleSession } from "./console-session.ts";
+import { anonymousConsoleCall, catalogConsoleSettings } from "../console/gateway.ts";
 import { getOpenApiCallerIdentity } from "../auth/refresh-token.ts";
 import { debugRequest, debugResponse } from "./diagnostics.ts";
 import { getApiKeyLoginKind } from "../config/profile-presets.ts";
-import { trackingHeaders } from "./headers.ts";
+import { buildSourceConfig, trackingHeaders, type TrackingIdentity } from "./headers.ts";
 import type { ProductSite } from "./service-planes.ts";
 import { createRequestSignals, type RequestSignals } from "./request-signals.ts";
+
+type ConsoleArgs = Parameters<ConsoleSession["request"]>;
+
+/** Internal shared transport metadata, also used before a login session exists. */
+export function consoleRequestOptions(deps: {
+  identity?: TrackingIdentity;
+  debug?: HttpDeps["debug"];
+}) {
+  return { cli: deps.identity && buildSourceConfig(deps.identity), debug: deps.debug };
+}
 
 /** Client 的结构化依赖:身份 + 有效配置 + 各域凭证(按命令的 auth 注入)。 */
 export interface ClientDeps {
@@ -117,6 +128,7 @@ export interface OpenApiResponse {
  */
 export class Client {
   private consoleSession: ConsoleSession;
+  private readonly consoleOptions: ReturnType<typeof consoleRequestOptions>;
   private readonly requestSignals: RequestSignals;
   private openApiAccount?: { credential: OpenApiCredential; uid: Promise<string | undefined> };
 
@@ -125,7 +137,13 @@ export class Client {
     // tests) still get a coherent private record. The per-run record injected
     // by authStage is preferred, because derived Clients must share it.
     this.requestSignals = deps.requestSignals ?? createRequestSignals();
-    this.consoleSession = new ConsoleSession({ ...deps, requestSignals: this.requestSignals });
+    this.consoleOptions = consoleRequestOptions(deps);
+    this.console = this.console.bind(this);
+    this.consoleSession = new ConsoleSession({
+      ...deps,
+      ...this.consoleOptions,
+      requestSignals: this.requestSignals,
+    });
   }
 
   private get http(): HttpDeps {
@@ -418,12 +436,24 @@ export class Client {
     return this.consoleSession.prepare();
   }
 
-  console<T>(
+  /** Public catalog requests never prepare a session, even when this Client has credentials. */
+  readonly consoleAnonymous = (
     api: string,
     data: Record<string, unknown>,
-    beforeSend?: () => Promise<void>,
-  ): Promise<T> {
-    return this.consoleSession.request<T>(api, data, beforeSend);
+    options?: { followModelRegion?: boolean },
+  ): Promise<unknown> => {
+    const { settings } = this.deps;
+    const target = options?.followModelRegion
+      ? catalogConsoleSettings(settings, this.baseUrl)
+      : settings;
+    return anonymousConsoleCall(target, this.consoleOptions)(api, data);
+  };
+
+  /** The constructor binds this callback. Keep the method signature for existing SDK callers. */
+  console<T>(this: void, ...args: ConsoleArgs): Promise<T>;
+  console<T>(...args: ConsoleArgs): Promise<T>;
+  console<T>(...args: ConsoleArgs): Promise<T> {
+    return this.consoleSession.request<T>(...args);
   }
 
   /** Attribute a command-owned Console login to this invocation only. */

@@ -226,7 +226,7 @@ test("retired stable writer rejects direct CI use and preserves the local valida
   ]) {
     const result = run("publish-stable.mjs", args);
     expect(result.status, result.stderr).toBe(ok ? 0 : 1);
-    if (!ok) expect(result.stderr).toContain("Publish → stable");
+    if (!ok) expect(result.stderr).toContain("Publish → 正式版");
     expect(result.stdout).not.toMatch(/NPM_PUBLISH|CREATE_TAG|PUSH_TAG|POINTERS/);
   }
 });

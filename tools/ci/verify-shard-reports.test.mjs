@@ -193,8 +193,12 @@ test("workflow keeps the required check, complete four-way matrix, and failure-s
   const workflow = parse(
     readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8"),
   );
-  expect(workflow.jobs.check.name).toBe("lint + typecheck + test");
-  expect(workflow.jobs.check.if).toBe("${{ always() }}");
+  expect(workflow.jobs.check.name).toBe(
+    "${{ github.event_name == 'pull_request_review' && '评审通知（不运行测试）' || 'lint + typecheck + test' }}",
+  );
+  expect(workflow.jobs.check.if).toBe(
+    "${{ always() && github.event_name != 'pull_request_review' }}",
+  );
   expect(workflow.jobs.check.needs).toEqual(["quality", "test"]);
   expect(workflow.jobs["memory-sync"]).toBeUndefined();
   expect(workflow.jobs.test.strategy.matrix.shard).toEqual([1, 2, 3, 4]);

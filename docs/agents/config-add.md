@@ -45,7 +45,7 @@ config 文件     ─┘
 ### C. 全局 flag(如果加的是 flag)
 
 - [ ] `packages/core/src/types/command.ts:GLOBAL_FLAGS`
-- [ ] `packages/runtime/src/registry.ts` 会**自动**从 `GLOBAL_FLAGS` 生成 root help;`tools/generate-reference.ts` 会生成 `reference/index.md` 的全局 flag 段
+- [ ] `packages/runtime/src/registry.ts` 会**自动**从 `GLOBAL_FLAGS` 生成 root help;`tools/generate-reference.ts` 会生成 `references/commands/index.md` 的全局 flag 段
 - [ ] flag 的 type 标注(`switch` / `boolean` / `number` / `array` / `string`),让 `packages/runtime/src/args.ts` 正确解析
 - [ ] 改完全局 flag 后跑 `pnpm --filter bailian-cli run generate:reference`
 

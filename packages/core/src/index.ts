@@ -25,6 +25,7 @@ export * from "./speech/index.ts";
 export * from "./types/index.ts";
 export * from "./utils/index.ts";
 export * from "./telemetry/index.ts";
+export * from "./monitor-summary/index.ts";
 export * from "./advisor/index.ts";
 export * from "./doctor/index.ts";
 export * from "./install/index.ts";

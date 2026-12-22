@@ -24,7 +24,7 @@ import type {
   InputMode,
   NextStep,
   Plan,
-  ReasonCode,
+  DoctorReasonCode,
   ReportSummary,
   ResolvedWindow,
 } from "./types.ts";
@@ -141,7 +141,7 @@ const STATUS_WORD: Record<FindingStatus, { "en-US": string; "zh-CN": string }> =
 };
 
 /** Human wording for "cannot conclude" reason codes — no protocol jargon. */
-const REASON_TEXT: Record<Exclude<ReasonCode, null>, { "en-US": string; "zh-CN": string }> = {
+const REASON_TEXT: Record<Exclude<DoctorReasonCode, null>, { "en-US": string; "zh-CN": string }> = {
   not_run: { "en-US": "not run — missing credential", "zh-CN": "未执行——缺少凭证" },
   not_applicable: { "en-US": "not applicable", "zh-CN": "不适用" },
   no_permission: { "en-US": "permission denied", "zh-CN": "无权限" },

@@ -445,6 +445,10 @@ test.each([
         authorizations.push(authorization);
         const payload = JSON.parse(new URLSearchParams(init?.body as string).get("params")!);
         expect(payload.Data.cornerstoneParam.switchAgent).toBe(switchAgent ?? 123);
+        expect(payload.Data.cornerstoneParam.cli).toEqual({
+          channel: "bailian-cli",
+          tags: { t1: "public", t2: tokenTestIdentity.binName, t3: tokenTestIdentity.version },
+        });
         expect(readConfigFile("token-plan").access_token).toBe(
           authorization === "Bearer new-token" && switchAgent === undefined
             ? "new-token"

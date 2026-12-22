@@ -229,7 +229,7 @@ export interface Evidence {
 
 export type FindingStatus = "pass" | "warn" | "fail" | "unknown";
 
-export type ReasonCode =
+export type DoctorReasonCode =
   | "not_run"
   | "not_applicable"
   | "no_permission"
@@ -258,7 +258,7 @@ export interface NextStep {
 export interface Finding {
   label: string;
   status: FindingStatus;
-  reasonCode: ReasonCode;
+  reasonCode: DoctorReasonCode;
   conclusion: BilingualText;
   evidenceRefs: string[];
   citationRefs: string[];

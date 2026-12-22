@@ -56,12 +56,14 @@ export {
   refundConsolePage,
   SUPPORT_TICKET_URL,
   ERROR_CODE_DOC_URL,
+  MONITOR_SUMMARY_DOCS,
 } from "./urls.ts";
 
 // Output facilities consumed by commands
 export { formatTable } from "./output/table.ts";
 export {
   renderBoxTable,
+  renderTableHeader,
   renderGauge,
   type BoxTableOptions,
   type BarColumn,

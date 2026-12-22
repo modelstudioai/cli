@@ -30,6 +30,8 @@ export interface ValueFlag {
    * survive inference: `choices: ["mp3", "wav"] as const`.
    */
   choices?: readonly string[];
+  /** Accept legacy values without advertising them in help or widening the parsed type. */
+  choiceAliases?: Readonly<Record<string, string>>;
   /** Match choices without regard to case and return the declared spelling. */
   caseInsensitiveChoices?: boolean;
 }
@@ -188,7 +190,7 @@ export const MODEL_AUTH_FLAGS = {
 } satisfies FlagsDef;
 
 /** Console 域目标/作用域 flag,`auth: "console"` 命令可见。 */
-export const CONSOLE_AUTH_FLAGS = {
+const ACCOUNT_CONSOLE_FLAGS = {
   consoleRegion: {
     type: "string",
     valueHint: "<region>",
@@ -213,6 +215,10 @@ export const CONSOLE_AUTH_FLAGS = {
       "zh-CN": "切换代理访问的 UID",
     },
   },
+} satisfies FlagsDef;
+
+export const CONSOLE_AUTH_FLAGS = {
+  ...ACCOUNT_CONSOLE_FLAGS,
   workspaceId: {
     type: "string",
     valueHint: "<id>",
@@ -262,14 +268,31 @@ export type SourceFlags = ParsedFlags<
 /** 该命令可见的凭证域 flag 定义。 */
 export function credentialFlagDefs(cmd: {
   auth: AuthRequirement;
+  /** Account-wide Console operations do not accept a workspace filter. */
+  consoleScope?: "account";
   optionalConsole?: boolean;
 }): FlagsDef {
   if (cmd.auth === "apiKey") {
     return cmd.optionalConsole ? { ...MODEL_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS } : MODEL_AUTH_FLAGS;
   }
-  if (cmd.auth === "console") return CONSOLE_AUTH_FLAGS;
-  if (cmd.auth === "openapi") return OPENAPI_AUTH_FLAGS;
+  if (cmd.auth === "console")
+    return cmd.consoleScope === "account" ? ACCOUNT_CONSOLE_FLAGS : CONSOLE_AUTH_FLAGS;
+  if (cmd.auth === "openapi") {
+    return cmd.optionalConsole
+      ? { ...OPENAPI_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS }
+      : OPENAPI_AUTH_FLAGS;
+  }
   return {};
+}
+
+/** Global flags minus the ones this command opts out of via `hiddenGlobalFlags`. */
+export function visibleGlobalFlags(cmd?: {
+  hiddenGlobalFlags?: readonly (keyof typeof GLOBAL_FLAGS)[];
+}): FlagsDef {
+  const hidden = new Set<string>(cmd?.hiddenGlobalFlags ?? []);
+  return Object.fromEntries(
+    Object.entries(GLOBAL_FLAGS).filter(([key]) => !hidden.has(key)),
+  ) as FlagsDef;
 }
 
 /**
@@ -351,6 +374,11 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   defaultInteractiveOutput?: Settings["output"];
   /** Existing command switches that explicitly request diagnostic output (for example --trace). */
   verboseFlags?: readonly (keyof F & string)[];
+  /**
+   * Global flags this command opts out of: hidden from its help / introspect /
+   * reference and rejected by the parser. Other commands keep them.
+   */
+  hiddenGlobalFlags?: readonly (keyof typeof GLOBAL_FLAGS)[];
   /** Apply defaultOutput over a Profile preference; flag/env still take precedence. */
   defaultOutputOverridesProfile?: boolean;
   description: LocalizedText;
@@ -358,10 +386,25 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   defaultApiBaseUrl?: (
     ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize">,
   ) => string | undefined;
+  /**
+   * Select a service or public catalog using the effective Profile, before
+   * requesting credentials. Validate the origin before creating a missing key.
+   */
+  resolveApiTarget?: (
+    ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize" | "output"> & {
+      baseUrl: string;
+      baseUrlIsDefault: boolean;
+      workspaceId?: string;
+      consoleRegion?: string;
+      consoleSite?: Settings["consoleSite"];
+    },
+  ) => { flags?: ParsedFlags<F>; resolveBaseUrl?: () => string | undefined } | undefined;
   /** Credential this command requires. See {@link AuthRequirement}. */
   auth: AuthRequirement;
   /** Commands with their own credentials must never inherit the Profile account. */
   telemetryAccountSource?: "console";
+  /** Account-wide Console operations do not accept a workspace filter. */
+  consoleScope?: "account";
   /**
    * Capability key used for Profile API-key selection (see
    * `selectApiKeyResolutionSources`). Defaults to the command path joined with
@@ -383,11 +426,11 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
     positionals?: Record<string, string>,
   ) => boolean | "optional";
   /**
-   * Best-effort secondary console credential for `auth: "apiKey"` commands.
-   * When true, the runtime additionally resolves the console credential and
-   * injects it when available; a missing/expired console session never blocks
-   * the command. Console-domain flags become visible so the precheck target can
-   * be selected explicitly.
+   * Best-effort secondary console credential for `auth: "apiKey"` or
+   * `auth: "openapi"` commands. When true, the runtime additionally resolves
+   * the console credential and injects it when available; a missing/expired
+   * console session never blocks the command. Console-domain flags become
+   * visible so the precheck target can be selected explicitly.
    */
   optionalConsole?: boolean;
   /**

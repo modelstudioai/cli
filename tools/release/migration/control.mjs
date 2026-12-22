@@ -1,18 +1,26 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, readFileSync, openSync, closeSync, createReadStream } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  openSync,
+  closeSync,
+  createReadStream,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { releaseSummary } from "../release-policy.mjs";
+import { requireDeliveryWorkflow } from "../release-automation.mjs";
 import { currentAgentReceipt, recordedAgentReceipt } from "./agent-authorization.mjs";
 import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mjs";
 import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconciliation.mjs";
 import { publishCdn, checkPointers, previousPointers } from "./stable-pointers.mjs";
 import { claimRelease } from "./ownership.mjs";
 import { deliverGithubAsset, verifyStableRelease } from "./github-delivery.mjs";
-import { deliverNpmArchive } from "./npm-delivery.mjs";
-import { ALL_PACKAGES } from "../lib/packages.mjs";
-import { promoteNpm } from "./promotion.mjs";
+import { publishNpm } from "./promotion.mjs";
 import { deliverLegacyOss } from "./legacy-oss.mjs";
 import {
   repositoryLedger,
@@ -25,7 +33,7 @@ import {
   requireNpmGrants,
   recordNpmSuccess,
 } from "./repository-ledger.mjs";
-import { validateSelection, requireDistTagOidc } from "./dispatch-policy.mjs";
+import { validateSelection } from "./dispatch-policy.mjs";
 import { matrixAssetNames } from "../lib/binary-build.mjs";
 
 const repo = "modelstudioai/cli";
@@ -44,7 +52,6 @@ assert.ok(
     "oss-once",
     "oss-confirm",
     "oss-reconcile",
-    "npm",
     "npm-plan",
     "npm-write",
     "npm-confirm",
@@ -90,7 +97,6 @@ if (automatic) {
       "oss-reserve",
       "oss-once",
       "oss-confirm",
-      "npm",
       "github-public",
       "npm-plan",
       "npm-write",
@@ -99,10 +105,9 @@ if (automatic) {
       "complete",
     ],
     "reconcile-oss": ["oss-reconcile"],
-    npm: ["claim", "npm"],
+    npm: ["claim", "npm-plan", "npm-write"],
     "finish-npm": [
       "claim",
-      "npm",
       "github-public",
       "npm-plan",
       "npm-write",
@@ -127,7 +132,7 @@ const run = api("actions/runs/" + runId + "/attempts/" + attempt);
 assert.equal(run.repository.full_name, repo);
 assert.equal(run.head_branch, "main");
 assert.equal(run.event, "repository_dispatch");
-assert.equal(run.path, ".github/workflows/prepare-release.yml");
+requireDeliveryWorkflow(run, recovery);
 assert.equal(run.head_sha, source);
 assert.equal(run.run_attempt, attempt);
 const art = api("actions/artifacts/" + artifactId);
@@ -159,24 +164,15 @@ try {
   assert.equal(plan.distTag, "latest");
   assert.equal(plan.prerelease, false);
   assert.equal(plan.version, receipt.version);
-  // These routes require successful all-package staging in the same workflow run.
-  // A standalone promote repair verifies the archives before moving tags.
-  const stagedInRun = automatic || target === "resume-before-oss" || target === "finish-npm";
   const destination =
     phase === "claim"
       ? ["resume-before-oss", "finish-npm", "confirm-cdn"].includes(target)
         ? "all"
         : target
       : phase;
-  if (["claim", "github", "npm"].includes(phase))
+  if (["claim", "github"].includes(phase))
     validateSelection(destination, phase === "claim" ? process.env.ITEM : selector, plan.version);
   else assert.equal(selector, "all");
-  if (
-    phase === "npm-write" ||
-    (phase === "claim" && target !== "confirm-cdn" && ["all", "promote"].includes(destination))
-  ) {
-    requireDistTagOidc(execFileSync("npm", ["--version"], { encoding: "utf8" }));
-  }
   const digest = receipt.digest.slice(7);
   const id = {
     generation: run.run_number,
@@ -250,6 +246,16 @@ try {
           assert.deepEqual(current, state);
           return { ...current, done: true };
         });
+        if (process.env.GITHUB_STEP_SUMMARY) {
+          try {
+            appendFileSync(
+              process.env.GITHUB_STEP_SUMMARY,
+              releaseSummary(receipt, Number(process.env.RECEIPT_PR)),
+            );
+          } catch {
+            console.warn("::warning::发布已完成，写入运行摘要失败");
+          }
+        }
       }
     } else if (phase === "github-pointer") {
       assert.equal(state.oss, null);
@@ -283,7 +289,7 @@ try {
         assert.equal(stopped.repository.full_name, repo);
         assert.equal(stopped.id, Number(runId));
         assert.equal(stopped.run_attempt, Number(attempt));
-        assert.equal(stopped.path, ".github/workflows/prepare-release.yml");
+        requireDeliveryWorkflow(stopped, true);
         assert.equal(
           stopped.event,
           execution === receipt.runId + "/" + receipt.attempt
@@ -327,14 +333,14 @@ try {
       if (phase === "npm-confirm") {
         change((current) => recordNpmSuccess(current, execution, process.env.NPM_WRITE_EXECUTION));
       } else {
-        await promoteNpm(grantsFor(ledger, id, phase, execution), id, plan, dir, {
+        await publishNpm(grantsFor(ledger, id, phase, execution), id, plan, dir, {
           planOnly: phase === "npm-plan",
-          stagedInRun,
+          recovery,
+          selector: target === "npm" ? process.env.ITEM : "all",
+          verifyOnly: target === "promote",
         });
       }
     } else {
-      if (phase === "npm")
-        assert.ok(requireOwner(ledger.read(), id).oss?.complete, "OSS outcome unresolved");
       if (phase === "github") {
         assert.equal(state.oss, null, "GitHub assets already sealed");
         // A tag creation race is resolved by observing the authoritative ref.
@@ -406,17 +412,11 @@ try {
           isDraft: true,
         });
       }
-      const names =
-        phase === "npm"
-          ? ALL_PACKAGES.map((p) => p.name)
-          : [...matrixAssetNames(plan.version), "SHA256SUMS"];
+      const names = [...matrixAssetNames(plan.version), "SHA256SUMS"];
       const selected = selector === "all" ? names : [selector];
       assert.ok(selected.every((x) => names.includes(x)));
       for (const item of selected) {
-        const status =
-          phase === "npm"
-            ? await deliverNpmArchive(dir, plan, item, { recovery })
-            : await deliverGithubAsset(dir, plan, item, repo);
+        const status = await deliverGithubAsset(dir, plan, item, repo);
         console.log(JSON.stringify({ phase, item, status, digest, source, artifactId }));
       }
     }

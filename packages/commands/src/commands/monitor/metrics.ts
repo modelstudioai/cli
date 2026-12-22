@@ -15,7 +15,7 @@ import {
   resolveTimeRange,
 } from "../shared/telemetry.ts";
 
-const METRICS_API = "zeldaEasy.bailian-telemetry.platform-model.getModelMonitorDataWithOss";
+export const METRICS_API = "zeldaEasy.bailian-telemetry.platform-model.getModelMonitorDataWithOss";
 
 /** Metrics exposed by the platform model monitor. */
 const METRIC_NAMES = [

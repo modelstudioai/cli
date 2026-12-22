@@ -14,7 +14,7 @@ const { values } = parseArgs({
 });
 try {
   if (!values["dry-run"])
-    throw Error("Use Publish → stable on main. Only --dry-run is supported locally.");
+    throw Error("Use Publish → 正式版 on main. Only --dry-run is supported locally.");
   const {
     coreJson: { version },
   } = await runCheck();
