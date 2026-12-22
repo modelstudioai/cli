@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
-## [2.26.0] - 2026-12-22
+## [2.26.0] - 2026-12-23
 
 ### Usage & billing
 
@@ -26,7 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - [Added] **Public catalog without credentials**: `bl skill search --source oss` searches the public OSS registry without a workspace or API key; international sites default to OSS. `bl skill list` merges store and OSS by default, with separate rows per source and `local` for untracked directories.
 - [Changed] **Updates cover both catalogs by default (Breaking change)**: `bl skill update` and `--all` now update store and OSS installs together and need an API key when store installs exist; use `--source oss` or `--name all` for OSS only, `--source store` for store only. International sites remain OSS-only.
-- [Changed] **Source value renamed cloud to store (Breaking change)**: JSON `source` in `skill list/search/get/update` is now `store`; combined `skill list` adds `registries.store/oss`. `--source cloud` still works. Scripts must match `store`.
+- [Changed] **Source value renamed cloud to store (Breaking change)**: JSON `source` in `skill list`/`skill get` is now `store`; `skill update` rows gain `source` (`store`/`oss`); combined `skill list` adds `registries.store/oss`. `--source cloud` still works. Scripts must match `store`.
 - [Fixed] **SkillLocation type export**: `bailian-cli-core` now exports the `SkillLocation` type used by skill catalog declarations.
 
 ## [2.25.0] - 2026-12-17
