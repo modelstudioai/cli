@@ -315,7 +315,10 @@ test("duration-only checks keep the source metric", async () => {
         ? {
             metricCode: "MEDIA_DURATION",
             total: "30",
-            resultByTime: [{ period: "20261211", total: "30" }],
+            resultByTime: Array.from({ length: 7 }, (_, index) => ({
+              period: "202612" + (index + 10),
+              total: index === 1 ? "30" : "0",
+            })),
           }
         : {
             list: [

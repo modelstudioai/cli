@@ -1,4 +1,4 @@
-import type { DailySeries, Facts } from "./facts.ts";
+import type { DailySeries } from "./facts.ts";
 import type { Evidence } from "./prompt.ts";
 
 type Fact = Evidence[string];
@@ -88,7 +88,7 @@ export function fieldLabel(row: Fact, key: string, zh: boolean) {
 function comparable(row: Fact) {
   return typeof row.previous === "number" && typeof row.current === "number";
 }
-export function catalog(source: Evidence, facts: Facts, daily: DailySeries, zh: boolean) {
+export function catalog(source: Evidence, daily: DailySeries, zh: boolean) {
   const evidence: Evidence = {};
   for (const [id, sourceRow] of Object.entries(source)) {
     const row = { ...sourceRow };
@@ -153,16 +153,7 @@ export function catalog(source: Evidence, facts: Facts, daily: DailySeries, zh: 
       .get(billing ? "bill" : String(total.code))
       ?.slice()
       .sort((left, right) => left.date.localeCompare(right.date));
-    const days = 1 + (Date.parse(facts.period.end) - Date.parse(facts.period.start)) / 86400000;
-    if (
-      points &&
-      points.length === days &&
-      days > 1 &&
-      new Set(points.map((point) => point.date)).size === days &&
-      points.every((point) => point.value >= 0) &&
-      Math.abs(points.reduce((sum, point) => sum + point.value, 0) - Number(total.current)) <
-        0.000001
-    ) {
+    if (points && points.length > 1) {
       add(
         "series",
         metric + (zh ? " · 每日趋势" : " · Daily trend"),

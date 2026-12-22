@@ -379,3 +379,42 @@ test("guided identifies the omitted count as current usage detail only", async (
   expect(result.exitCode, result.stderr).toBe(0);
   expect(readFileSync(path, "utf8")).toContain("本期明细省略 1 个模型");
 });
+
+test.each([
+  ["M1 本期费用 {F3.current}，M2 本期费用 {F2.current}。", false],
+  ["M1 费用 {F2.current}，占 {F3.sharePercent}。", false],
+  ["M1 费用 {F1.current}。", false],
+  ["M1 和 M2 分别为 {F2.current} 和 {F3.current}。", false],
+  ["M1 spent {F3.current} and M2 spent {F2.current}.", false],
+  ["M1 spent {F2.current} and M2 spent {F3.current}.", true],
+  ["M1、M2 分别花费 {F3.current} 和 {F2.current}。", false],
+  ["M1，费用为 {F1.current}。", false],
+  ["M1 费用 {F2.current}，账单总额 {F1.current}。", true],
+  ["M1 费用 {F2.current}，占 {F2.sharePercent}；M2 费用 {F3.current}。", true],
+  ["本期账单 {F1.current}，其中 M1 为 {F2.current}、M2 为 {F3.current}。", true],
+])("checks the subject of report values: %s", async (summary, valid) => {
+  const { billing } = JSON.parse(readFileSync(input, "utf8"));
+  billing.groups = [
+    { key: "alpha", amount: "9" },
+    { key: "beta", amount: "3.50" },
+  ];
+  writeFileSync(input, JSON.stringify(billing));
+  const chat = answer(fragment.replace("原文 &amp; {F1.current}", summary));
+  const result = await run("billing", "--report", path);
+  expect(chat).toHaveBeenCalledOnce();
+  expect(result.exitCode === 0, result.stderr).toBe(valid);
+  expect(existsSync(path)).toBe(valid);
+});
+test("checks report values for anonymized workspace groups", async () => {
+  const { billing } = JSON.parse(readFileSync(input, "utf8"));
+  billing.groupBy = "WORKSPACE_ID";
+  billing.groups = [
+    { key: "first", amount: 10 },
+    { key: "second", amount: 2.5 },
+  ];
+  writeFileSync(input, JSON.stringify(billing));
+  answer(fragment.replaceAll("M1", "Group 2"));
+  const result = await run("billing", "--report", path);
+  expect(result.exitCode).not.toBe(0);
+  expect(existsSync(path)).toBe(false);
+});

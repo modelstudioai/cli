@@ -22,7 +22,36 @@ export function preparePrompt(
   };
   const bill = facts.billing;
   const usage = facts.usage;
+  let task = question?.trim();
   const important = new Set<string>();
+  if (task) {
+    for (const id of identifiers) if (id.trim()) task = task.replaceAll(id.trim(), "[redacted]");
+    const known = new Set([
+      ...(usage?.models ?? []).map((item) => item.name),
+      ...(usage?.inactive ?? []),
+      ...(bill?.dimension === "BASE_MODEL" ? bill.groups.map((item) => item.name) : []),
+    ]);
+    if (bill?.peak?.leader) known.add(bill.peak.leader.name);
+    // Match once, longest first. A generated alias must never match another model.
+    const lower = task.toLowerCase();
+    const names = [...known]
+      .filter((name) => lower.includes(name.toLowerCase()))
+      .sort((left, right) => right.length - left.length);
+    if (names.length) {
+      const lookup = new Map(names.map((name) => [name.toLowerCase(), name]));
+      const choices = names.map((name) => name.replace(/[.*+?^{}()|[\]\\$]/g, "\\$&"));
+      task = task.replace(new RegExp(choices.join("|"), "gi"), (match) => {
+        const name = known.has(match) ? match : lookup.get(match.toLowerCase())!;
+        important.add(name);
+        return alias(name);
+      });
+    }
+    if (important.size > 15)
+      throw new BailianError(
+        "Narrow the scope to 15 named models per question. / 每次请最多指定 15 个模型进行分析。",
+        ExitCode.USAGE,
+      );
+  }
   const priority = (name?: string) => {
     if (name) important.add(name);
   };
@@ -125,7 +154,10 @@ export function preparePrompt(
           absentFromPreviousList: item.absentFromPreviousList,
         });
     }
-    for (const name of usage.inactive?.slice(0, 15) ?? [])
+    const inactive = [...(usage.inactive ?? [])].sort(
+      (left, right) => Number(aliases.has(right)) - Number(aliases.has(left)),
+    );
+    for (const name of inactive.slice(0, 15))
       add("absent-from-current-list", { name: alias(name) });
   }
   for (const entry of Object.values(evidence)) {
@@ -144,18 +176,7 @@ export function preparePrompt(
       /(?:sk-|LTAI|ws-|wksp-|Bearer\s+)[a-zA-Z0-9_.-]+|[\w.+-]+@[\w.-]+\.\w+|\b\d{12,}\b/gi,
       "[redacted]",
     );
-  let task = question?.trim();
-  if (task) {
-    for (const id of identifiers) if (id.trim()) task = task.replaceAll(id.trim(), "[redacted]");
-    const known = new Set([
-      ...aliases.keys(),
-      ...(usage?.models ?? []).map((item) => item.name),
-      ...(bill?.dimension === "BASE_MODEL" ? bill.groups.map((item) => item.name) : []),
-    ]);
-    for (const name of [...known].sort((left, right) => right.length - left.length))
-      task = task.replaceAll(name, aliases.get(name) ?? "[omitted]");
-    task = redact(task);
-  }
+  if (task) task = redact(task);
   const focus =
     facts.kind === "billing"
       ? "Explain net bill changes using comparable group deltas and offsets, separately from largest current amount. Link usage only for identical model aliases. Distinguish peak-day figures from period totals and media duration from calls."

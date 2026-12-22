@@ -80,6 +80,17 @@ function dateOf(raw: unknown, period: Period) {
   if (date < period.start || date > period.end) invalid();
   return checkPeriod({ start: date, end: date }).start;
 }
+// Dates have already been normalized and checked against the requested range.
+// A partial series may still have a usable total, but cannot establish a peak.
+function completeDays(period: Period, points: { date: string; value: number }[], total: number) {
+  const days = 1 + (Date.parse(period.end) - Date.parse(period.start)) / 86_400_000;
+  return (
+    points.length === days &&
+    new Set(points.map((point) => point.date)).size === days &&
+    points.every((point) => point.value >= 0) &&
+    Math.abs(points.reduce((sum, point) => sum + point.value, 0) - total) < 0.000001
+  );
+}
 function metric(data: Row): Metric {
   const code = name(data.metricCode);
   const unit = name(data.unit);
@@ -243,9 +254,14 @@ function usageFacts(
     const expected = current.total.get(code);
     if (!expected || number(trend.total) !== expected.value) invalid();
     if (trend.unit !== undefined && trend.unit !== expected.unit) invalid();
+    const period = checkPeriod(data.period);
     const points = rows(trend.resultByTime).map((point) => {
-      const date = dateOf(point.period, checkPeriod(data.period));
+      const date = dateOf(point.period, period);
       const value = number(point.total);
+      return { date, value, point };
+    });
+    if (!completeDays(period, points, expected.value)) return [];
+    for (const { date, value, point } of points) {
       const leader = billPeak?.leader?.name;
       if (
         trend.groupBy === "MODEL_NAME" &&
@@ -262,10 +278,10 @@ function usageFacts(
           atBillingPeak.push({ code, date, unit: expected.unit, name: leader, value: amount });
         }
       }
-      return { date, value };
-    });
-    daily?.set(code, [...points]);
-    const peak = points.sort((left, right) => right.value - left.value)[0];
+    }
+    const values = points.map(({ date, value }) => ({ date, value }));
+    daily?.set(code, values);
+    const peak = values.reduce((best, point) => (point.value > best.value ? point : best));
     return peak && peak.value
       ? [{ code, unit: expected.unit, ...peak, sharePercent: ratio(peak.value, expected.value) }]
       : [];
@@ -354,10 +370,9 @@ function billFacts(
         dimension === "BASE_MODEL" ? billGroups(point.periodDetails, dimension)[0] : undefined,
     };
   });
-  daily?.set(
-    "bill",
-    points.map(({ date, amount }) => ({ date, value: amount })),
-  );
+  const values = points.map(({ date, amount }) => ({ date, value: amount }));
+  const complete = completeDays(checkPeriod(data.period), values, value);
+  if (complete) daily?.set("bill", values);
   return {
     currency,
     ...compare(value, before?.value),
@@ -371,7 +386,7 @@ function billFacts(
           ),
         )
       : undefined,
-    peak: points.sort((left, right) => right.amount - left.amount)[0],
+    peak: complete ? points.sort((left, right) => right.amount - left.amount)[0] : undefined,
     ...(budget !== undefined ? { budget, budgetRemaining: round(budget - value) } : {}),
   };
 }

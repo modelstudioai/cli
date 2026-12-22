@@ -27,13 +27,11 @@ const bill = {
   groupBy: "BASE_MODEL",
   costTotals: { amount: "100.01", currency: "CNY" },
   groupByTotal: [{ key: "custom-model", amount: "80" }],
-  resultByTime: [
-    {
-      period: "20261212",
-      total: { amount: "80", currency: "CNY" },
-      periodDetails: [{ key: "custom-model", amount: "70" }],
-    },
-  ],
+  resultByTime: Array.from({ length: 7 }, (_, index) => ({
+    period: "202612" + (index + 10),
+    total: { amount: index === 2 ? "80" : index === 0 ? "20.01" : "0", currency: "CNY" },
+    periodDetails: index === 2 ? [{ key: "custom-model", amount: "70" }] : [],
+  })),
 };
 describe("analysis evidence", () => {
   test("reuses exact previous periods in trend JSON but never mislabels missing days", () => {
@@ -245,10 +243,11 @@ describe("drivers, peak-day evidence and grounded advice", () => {
           groupBy: "MODEL_NAME",
           metricCode: "MEDIA_DURATION",
           total: 60,
-          resultByTime: [
-            { period: "20261212", total: 10, periodDetails: [{ key: "custom-model", value: "8" }] },
-            { period: "20261213", total: 50 },
-          ],
+          resultByTime: Array.from({ length: 7 }, (_, index) => ({
+            period: "202612" + (index + 10),
+            total: index === 2 ? 10 : index === 3 ? 50 : 0,
+            periodDetails: index === 2 ? [{ key: "custom-model", value: "8" }] : [],
+          })),
         },
       ],
     };
@@ -405,9 +404,11 @@ test("same-model peak-day amount cannot exceed period amount", () => {
         groupBy: "MODEL_NAME",
         metricCode: "MEDIA_DURATION",
         total: 100,
-        resultByTime: [
-          { period: "20261212", total: 100, periodDetails: [{ key: "custom-model", value: "95" }] },
-        ],
+        resultByTime: Array.from({ length: 7 }, (_, index) => ({
+          period: "202612" + (index + 10),
+          total: index === 2 ? 100 : 0,
+          periodDetails: index === 2 ? [{ key: "custom-model", value: "95" }] : [],
+        })),
       },
     ],
   };
@@ -423,7 +424,10 @@ test("citations cannot swap models, units, currencies, or apply a period total t
         { key: "foo", amount: "180" },
         { key: "bar", amount: "20" },
       ],
-      resultByTime: [{ period: "20261212", total: { amount: "50", currency: "USD" } }],
+      resultByTime: Array.from({ length: 7 }, (_, index) => ({
+        period: "202612" + (index + 10),
+        total: { amount: index === 2 ? "50" : "25", currency: "USD" },
+      })),
     }),
     undefined,
     "zh-CN",
@@ -533,4 +537,116 @@ describe("multiple entities in one cited finding", () => {
   test("one bad comparison cannot suppress a separate, verifiable claim", () => {
     expect(read("M1 花了 20 元，M2 花了 180 元。M1 占 90%。")).toEqual(["alpha 占 90%。"]);
   });
+});
+
+describe("question-specific evidence", () => {
+  const items = Array.from({ length: 17 }, (_, index) => ({
+    model: "model-" + (index + 1),
+    metrics: [{ metricCode: "MODEL_USAGE_CALL_COUNT", unit: "times", value: 17 - index }],
+  }));
+  test("includes named models outside the usual selection without changing totals or exposing names", () => {
+    const facts = analyzeFacts("usage", { period, items });
+    const prompt = preparePrompt(facts, "model-16 和 model-17 各调用了多少次？", "zh-CN");
+    const payload = JSON.parse(prompt.messages[1]!.content as string);
+    expect(payload.question).not.toMatch(/omitted|model-/);
+    expect(prompt.restore(payload.question)).toBe("model-16 和 model-17 各调用了多少次？");
+    const details = Object.values(prompt.evidence).filter((row) => row.kind === "model-usage");
+    expect(details).toHaveLength(15);
+    expect(prompt.evidence.F1?.current).toBe(153);
+    for (const item of items.slice(-2)) {
+      expect(
+        details.some(
+          (row) =>
+            prompt.modelAliases[String(row.name)] === item.model &&
+            row.current === item.metrics[0]!.value,
+        ),
+      ).toBe(true);
+    }
+  });
+  test("also keeps named bill groups beyond the first ten", () => {
+    const facts = analyzeFacts("billing", {
+      period,
+      groupBy: "BASE_MODEL",
+      currency: "CNY",
+      totalAmount: 153,
+      groups: items.map((item) => ({ key: item.model, amount: item.metrics[0]!.value })),
+    });
+    const prompt = preparePrompt(facts, "model-16 的费用", "zh-CN");
+    expect(
+      Object.values(prompt.evidence).some(
+        (row) => row.kind === "bill-group" && prompt.modelAliases[String(row.name)] === "model-16",
+      ),
+    ).toBe(true);
+  });
+  test("does not silently drop names when the question alone exceeds the detail limit", () => {
+    expect(() =>
+      preparePrompt(
+        analyzeFacts("usage", { period, items }),
+        items.map((item) => item.model).join(", "),
+        "en-US",
+      ),
+    ).toThrow(/scope|范围/);
+  });
+});
+
+describe("only reconciled days support peak claims", () => {
+  const range = { start: "2026-12-10", end: "2026-12-11" };
+  test.each([
+    { days: [["20261210", 4]], valid: false },
+    { days: [["20261210", 100]], valid: false },
+    {
+      days: [
+        ["20261210", 4],
+        ["2026-12-10", 96],
+      ],
+      valid: false,
+    },
+    {
+      days: [
+        ["20261210", 4],
+        ["20261211", 90],
+      ],
+      valid: false,
+    },
+    {
+      days: [
+        ["20261211", 96],
+        ["20261210", 4],
+      ],
+      valid: true,
+    },
+  ])("uses both dates and totals for usage and billing %j", ({ days, valid }) => {
+    const usage = {
+      period: range,
+      metricCode: "MODEL_USAGE_CALL_COUNT",
+      unit: "times",
+      total: 100,
+      resultByTime: days.map(([date, total]) => ({ period: date, total })),
+    };
+    const billing = {
+      period: range,
+      currency: "CNY",
+      totalAmount: 100,
+      resultByTime: days.map(([date, amount]) => ({ period: date, total: { amount } })),
+    };
+    const daily = new Map();
+    const facts = analyzeFacts("billing", { usage, billing }, undefined, daily);
+    expect(facts.billing?.current).toBe(100);
+    expect(facts.usage?.metrics[0]?.current).toBe(100);
+    expect(facts.billing?.peak?.date).toBe(valid ? range.end : undefined);
+    expect(facts.usage?.peaks[0]?.date).toBe(valid ? range.end : undefined);
+    expect(daily.size).toBe(valid ? 2 : 0);
+    const rows = Object.values(preparePrompt(facts, undefined, "en-US").evidence);
+    expect(rows.some((row) => String(row.kind).includes("peak"))).toBe(valid);
+  });
+});
+
+test("matching a model never rewrites its alias as another model name", () => {
+  const facts = analyzeFacts("usage", {
+    period,
+    items: ["model-long", "m1"].map((model) => ({ ...models().items[0], model })),
+  });
+  const prompt = preparePrompt(facts, "MODEL-LONG 本周用了多少？", "zh-CN");
+  const question = JSON.parse(prompt.messages[1]!.content as string).question;
+  expect(prompt.restore(question)).toBe("model-long 本周用了多少？");
 });
