@@ -71,7 +71,7 @@ export function documentEvent(input: unknown, host: string) {
   }
   return { cwd, files: [...new Set(files)] };
 }
-export async function fromStdin(host: string) {
+export async function hookInput() {
   if (process.stdin.isTTY) return;
   let size = 0;
   const chunks: Buffer[] = [];
@@ -80,7 +80,10 @@ export async function fromStdin(host: string) {
     if (size <= 2 * 1024 * 1024) chunks.push(chunk);
   }
   if (!size || size > 2 * 1024 * 1024) return;
-  return documentEvent(JSON.parse(Buffer.concat(chunks).toString()), host);
+  return obj(JSON.parse(Buffer.concat(chunks).toString()));
+}
+export async function fromStdin(host: string) {
+  return documentEvent(await hookInput(), host);
 }
 export function enqueueDocuments(
   home: string,

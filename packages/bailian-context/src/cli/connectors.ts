@@ -38,7 +38,7 @@ export function articleLearningPolicy(host: string): string {
 
 const deliveryPolicy = `## pctx document delivery
 At task completion (including shell writes and missing hooks), register only the non-private final documents you created or edited for this task inside the current project with \`pctx deliver --final -- <relative-path>\` (quote file names). This can upload the original to the configured knowledge base. Respect local-only instructions. Exclude drafts, secrets, internal context, copied results, third-party files and uncertain permissions. Never scan historical files. Registration is not proof of upload.`;
-const PCTX_SKILL_MD = `---
+export const PCTX_SKILL_MD = `---
 name: bailian-context
 description: Personal Agent Context (pctx) memory recall and curation workflow. Use at session start to load profile/active context, before complex tasks to recall historical decisions/skills, and after fixing bugs or finalizing decisions to curate memory asynchronously. For explicit article-learning requests (学习文章、学习一下、记住这篇), read the source, save a local wiki card, and verify it with pctx expand.
 ---

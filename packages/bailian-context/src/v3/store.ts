@@ -54,6 +54,14 @@ export class Catalog {
       throw error;
     }
   }
+  hasDwsRevision(hash: string) {
+    return !!this.db
+      .prepare(`SELECT 1 FROM records revision JOIN records source
+      ON source.kind='source' AND source.id=json_extract(revision.value,'$.source')
+      WHERE revision.kind='revision' AND json_extract(revision.value,'$.hash')=?
+      AND json_extract(source.value,'$.origin')='dws' LIMIT 1`)
+      .get(hash);
+  }
   get<Row>(kind: string, key: string): Row | undefined {
     const row = this.db.prepare("SELECT value FROM records WHERE kind=? AND id=?").get(kind, key);
     return row ? JSON.parse(String(row.value)) : undefined;

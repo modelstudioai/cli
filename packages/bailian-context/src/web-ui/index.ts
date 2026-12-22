@@ -1,3 +1,4 @@
+import { workspace } from "./workspace.ts";
 export function renderLocalWebUi(version: string, authToken = ""): string {
   const safeTokenJson = JSON.stringify(authToken);
   return `<!DOCTYPE html>
@@ -193,6 +194,7 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
       <p id="perm-resources"></p>
       <p>使用当前配置的凭据与业务空间，创建或复用 Memory 和知识库。已有资源可用 pctx setup 绑定。只看本页不会调用云服务。</p>
       <button id="perm-init" type="button" class="btn" disabled>初始化云资源</button>
+      <div id="hosts"></div>
     </div>
     <div class="card"><h2>钉钉与 Dream</h2><p id="perm-sources"></p><p>在插件页管理钉钉采集。钉钉私聊属于会话类型，当前私聊内容仅保存在本地。用 pctx dream status 查看归纳状态。</p></div>
     <output id="perm-feedback" role="status"></output>
@@ -556,6 +558,7 @@ async function usageRefresh(cursor){
 }
 const perm=id=>document.getElementById("perm-"+id);
 let permState,permBusy=false;
+${workspace}
 async function permissions(path="/v1/permissions",payload){
   if(permBusy)return;
   permBusy=true;
@@ -570,6 +573,7 @@ async function permissions(path="/v1/permissions",payload){
     const result=await apiFetch("/v1/permissions");
     if(!result.ok)throw Error();
     const v=permState=await result.json();
+    hostPanel();
     const state=flag=>flag?"已配置":"待配置";
     perm("current").textContent=(v.v3?"V3":"旧版 · 选择模式后启用 V3")+" · 百炼"+(v.bailian?"已开启":"已关闭")+" · 云检索"+(v.retrieval?"已配置":"待配置");
     perm("resources").textContent="凭据及空间"+state(v.credentialsConfigured)+" · Memory "+state(v.memoryConfigured)+" · 知识库"+state(v.knowledgeConfigured);

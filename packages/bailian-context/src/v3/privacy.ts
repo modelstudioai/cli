@@ -4,12 +4,35 @@ const fold = (value: string) =>
     .normalize("NFKC")
     .replace(/\p{Cf}/gu, "")
     .toLowerCase();
+export function externalChatReference(text: string) {
+  return /(?:dingtalk|dingdoc|alidocs):\/\/|(?:alidocs|dingtalk|dingdoc)\.[\w.-]+\/|(?:钉钉|dingtalk|alidocs|dingdoc)\s*(?:群聊|聊天|消息|文档|纪要|原文|引用|转发|记录|附件|message|quote|source)*\s*[：:>]|(?:引用|转发|摘自|来源|来自|quoted from|forwarded from)\s*[:：]?\s*(?:钉钉|dingtalk|alidocs|dingdoc)|["']?(?:msgId|conversationId|dingTalkMessageId|quotedMessage|dentryId)["']?\s*[:=]|(?:^|\n)\s*>\s*(?:\[?钉钉|dingtalk|alidocs|dingdoc)|(?:^|\n)\s*(?:source|origin|来源)["']?\s*[:=]\s*["']?(?:dws|dingtalk|钉钉)\b/imu.test(
+    fold(text),
+  );
+}
 export function matchesSensitive(text: string, cfg?: PctxConfig) {
   const words = cfg?.controls?.sensitiveTerms;
   if (!words?.length) return false;
   const normalized = fold(text);
   return words.some((term) => normalized.includes(fold(term)));
 }
+// Independent of the user's classification settings. Check nested JSON strings
+// too, since model messages can contain serialized excerpts and tool output.
+export function credentialRisk(raw: string) {
+  const text = raw
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .replace(/\\(["'])/gu, "$1");
+  if (
+    /(?:密码|口令|访问令牌|密钥|验证码)\s*(?:是|为|[:=])\s*\S+|(?:password|api[ _-]?key|access[ _-]?token|client[ _-]?secret)\s+(?:is\s+)?[a-z0-9._~-]{12,}|\bBearer\s+\S+/iu.test(
+      text,
+    )
+  )
+    return true;
+  return /-----BEGIN [^\n]*PRIVATE KEY-----|(?:sk-[\w-]{14,}|LTAI\w{12,}|AKIA[A-Z0-9]{16}|gh[pousr]_[\w]{20,}|github_pat_[\w]{20,}|xox[baprs]-[\w-]{12,}|eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]+)|\b(?:Bearer|Basic)\s+[\w+/=.-]{6,}|[a-z][a-z0-9+.-]*:\/\/[^/\s]+:[^/\s]+@|(?:^|[^\w])(?:authorization|cookie|client[_-]?secret|secret[_-]?key|api[_-]?key|password|access[_-]?key[_-]?secret|(?:access[_-]?|refresh[_-]?)?token|x-oss-signature|signature|密码|密钥|口令|访问令牌)["']?\s*[:=]/iu.test(
+    text,
+  );
+}
+
 // Never ask a remote classifier if a fragment is safe to send.
 export function unsafeText(raw: string, cfg?: PctxConfig) {
   if (matchesSensitive(raw, cfg)) return true;
@@ -33,6 +56,26 @@ export function unsafeText(raw: string, cfg?: PctxConfig) {
       text,
     ) ||
     /^\s*(?:>\s*)?(?:scope:\s*private\b|source:\s*dingtalk:\/\/)|-----BEGIN [^\n]*PRIVATE KEY-----|\b(?:sk-[\w-]{14,}|LTAI\w{12,})|(?:authorization\s*:\s*bearer|(?:api[_-]?key|password|access[_-]?key[_-]?secret|(?:access[_-]?|refresh[_-]?)?token|authorization)["']?\s*[:=])|https?:\/\/\S+\?(?:\S*&)?(?:token|signature|x-oss-signature|access_token)=/imu.test(
+      text,
+    )
+  );
+}
+
+export function hardRestriction(raw: string) {
+  const text = fold(raw);
+  return (
+    !text.trim() ||
+    text.includes("\0") ||
+    credentialRisk(text) ||
+    /禁止外发|不得外发|禁止分享|无权转发|请勿外发|不可外发|仅供内部|仅限内部|禁止外传|不得上传|禁止转发|不外传|勿外传|请勿上传|不可外传|不得分享|无权外发|未经授权|严禁外发|仅本地|仅限本地|内部专用|禁止上传|不(?:要|得)外传|dingtalk:\/\/|scope["']?\s*[:=]\s*["']?private\b|\b(?:do not (?:share|upload)|internal use only|local[- ]only)\b/iu.test(
+      text,
+    )
+  );
+}
+export function archiveRestriction(text: string) {
+  return (
+    hardRestriction(text) ||
+    /pctx-ref-|pctx-v3:|(?:^|\n)\s*(?:#{1,6}\s*)?(?:Dream 知识归纳|召回结果|检索结果|临时待办|草稿|draft\b)|(?:derived|generated|temporary)\s*[:=]\s*true|仅本次|仅供本次|此次临时|临时(?:要求|任务|安排)|未定稿|第三方资料|无权分享|转发自|客户提供|外部提供|转发消息|引用消息|待确认提案|未经核实|来源不明|禁止转载|无权转载|仅供参考不得转发/imu.test(
       text,
     )
   );

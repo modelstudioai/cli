@@ -1,6 +1,7 @@
+import { access, pathScopes, readPolicy, rememberObject } from "./source-policy.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve, parse, basename } from "node:path";
+import { isAbsolute, relative, resolve, parse, basename, dirname } from "node:path";
 import { homedir } from "node:os";
 import { inspect, type Manifest } from "./delivery.ts";
 import { documentAuto, targetOf } from "./permissions.ts";
@@ -11,8 +12,12 @@ import type { Evidence, Source } from "./registry.ts";
 import type { Archive } from "./runtime.ts";
 import type { Job } from "./jobs.ts";
 import type { PctxConfig } from "../shared/index.ts";
+import { policy as hostPolicy } from "./host-policy.ts";
 
 type Pending = {
+  version?: number;
+  host?: string;
+  binding?: string;
   root: string;
   alias: string;
   key: string;
@@ -22,6 +27,15 @@ type Pending = {
   policy: string;
 };
 type Binding = { kind: "agent" | "attachments"; policy: string; object: string };
+function hostAllowed(store: Catalog, cfg: PctxConfig, row: Pending) {
+  if ((row.version ?? 0) !== readPolicy(store).version || !access(store, "agents.documents").sync)
+    return false;
+  if (!row.host) return true;
+  return (
+    hostPolicy(store, row.host, cfg).documents &&
+    (!row.binding || store.get<{ token: string }>("hostInstall", row.host)?.token === row.binding)
+  );
+}
 export type AttachmentInput = {
   name: string;
   original: Evidence;
@@ -60,6 +74,8 @@ export function recordDocument(
   cwd: string,
   file: string,
   final = false,
+  host?: string,
+  binding?: string,
 ) {
   if (!documentAuto(cfg, "agent") || !file || !isAbsolute(cwd) || !eligibleName(basename(file)))
     return false;
@@ -82,15 +98,35 @@ export function recordDocument(
     )
   )
     return false;
+  const limits = access(
+    store,
+    "agents.documents",
+    pathScopes(store, "agents.documents", resolve(root, alias)),
+  );
+  if (!limits.sync || (limits.private && !readPolicy(store).privacy.syncPrivate)) return false;
   const snapshot = inspect(manifest(root, home, store), alias, true);
   const key = keyOf(root, alias);
   const hash = digest(snapshot.bytes!);
+  const [document, folder] = pathScopes(store, "agents.documents", resolve(root, alias));
+  rememberObject(store, cfg, "agents.documents", document, "文件", basename(alias));
+  if (folder)
+    rememberObject(
+      store,
+      cfg,
+      "agents.documents",
+      folder,
+      "目录",
+      basename(dirname(resolve(root, alias))),
+    );
   const policy = documentPolicy(cfg, "agent");
   return store.atomic(() => {
     const prior = store.get<Pending>("agentPending", key);
     const same = prior?.policy === policy && prior.stamp === snapshot.stamp && prior.hash === hash;
     const due = final ? store.now() : same ? prior.due : store.now() + 300000;
     store.put<Pending>("agentPending", key, {
+      version: limits.version,
+      host,
+      binding,
       root,
       alias,
       key,
@@ -192,7 +228,7 @@ export class Originals {
       const managed = this.store.all<Pending>("agentManaged");
       const offset = this.store.get<number>("agentScan", "offset") ?? 0;
       for (const row of managed.slice(offset, offset + 32)) {
-        if (row.policy !== policy) continue;
+        if (row.policy !== policy || !hostAllowed(this.store, config, row)) continue;
         try {
           if (
             realpathSync(row.root) === row.root &&
@@ -228,6 +264,7 @@ export class Originals {
           const cfg = this.config();
           if (
             !current() ||
+            !hostAllowed(this.store, cfg, row) ||
             !documentAuto(cfg, "agent") ||
             row.policy !== documentPolicy(cfg, "agent") ||
             targetOf(cfg) !== this.target ||

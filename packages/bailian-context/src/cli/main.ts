@@ -1,4 +1,7 @@
 import { randomBytes } from "node:crypto";
+import { homedir } from "node:os";
+import { Catalog, digest } from "../v3/store.ts";
+import { canonical, choose, hosts, manage, mcp, policy, sharedSkill } from "./agents.ts";
 import { controlFlags, parseControls } from "./controls.ts";
 import { budgetStatus } from "../v3/budget.ts";
 import { permissionText, parseMode } from "../v3/permissions.ts";
@@ -341,6 +344,12 @@ Usage:
   pctx plugin mode dingtalk-dws <live|poll> [--json]
   pctx reindex [--local] [--json]
   pctx mcp-stdio [--home <dir>]
+  pctx connect [codex|claude|cursor|qoder|antigravity|agy|--all]  接入宿主 / connect hosts
+  pctx connect <codex|claude|qoder> --transcript-root <dir>  绑定转录目录 / bind transcript directory
+  pctx connect skill [--dir <path>] | pctx connect mcp  安装技能或输出配置 / skill or MCP config
+  pctx disconnect <host>  停止新增采集，保留历史 / keep history
+  pctx agents [doctor|repair] [host]  检查或修复 / inspect or repair
+  pctx permissions --host <host> [--mode local|search|manual|auto] [--chat on|off] [--documents on|off] [--inherit]
   pctx hook <agy-session-start|agy-stop|codex-session-start|claude-session-start|stop> [--host <profile>] [--home <dir>]
   pctx connectors install <claude|cursor|codex|agy|desktop> [--global|-g] [--dir <path>] [--type <skill|mcp|all>] [--json]
 
@@ -512,6 +521,116 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     return 0;
   }
 
+  const managedHook = command === "hook" && restPos[0] === "agent";
+  if (
+    managedHook ||
+    command === "agents" ||
+    command === "connect" ||
+    command === "disconnect" ||
+    (command === "permissions" && "host" in parsed.flags)
+  ) {
+    const flag = (key: string) => strFlag(parsed.flags, key);
+    const local = new StateStore(
+      managedHook && flag("store") ? Buffer.from(flag("store")!, "base64url").toString() : home,
+    );
+    const dir = local.paths.home;
+    const [target, selected] = restPos;
+    if (
+      "transcript-root" in parsed.flags &&
+      (command !== "connect" ||
+        !target ||
+        !["codex", "claude", "qoder"].includes(target) ||
+        !flag("transcript-root"))
+    )
+      throw Error("Invalid transcript root / 转录目录参数无效");
+    const output = (result: unknown) => writeOut(result, true, "");
+    if (command === "connect" && target === "mcp") {
+      output({ mcpServers: { pctx: mcp(dir) } });
+      return 0;
+    }
+    if (command === "connect" && target === "skill") {
+      output(sharedSkill(flag("dir") ?? resolve(homedir(), ".agents", "skills")));
+      return 0;
+    }
+    if (!existsSync(local.paths.config)) throw Error("Run pctx init / 请先初始化");
+    const cfg = local.loadConfig();
+    if (!cfg.v3) throw Error("V3 required / 需要 V3");
+    const catalog = new Catalog(dir, cfg.v3.tenant, cfg.v3.principal);
+    try {
+      if (managedHook) {
+        let response: unknown = {};
+        try {
+          const host = canonical(flag("host") ?? "");
+          const { hookInput } = await import("./document-hook.ts");
+          const { receive } = await import("./session.ts");
+          const result = receive(
+            catalog,
+            cfg,
+            host,
+            flag("binding") ?? "",
+            flag("event") ?? "",
+            (await hookInput()) ?? {},
+          );
+          if (result?.bootstrap) {
+            const bundle = hooks.createBundle?.(dir) ?? createRuntimeBundle({ home: dir });
+            try {
+              const additionalContext = formatBootstrapContextBlock(
+                await bundle.engine.profile({ host, scope: "default" }),
+              );
+              response =
+                host === "antigravity"
+                  ? { injectSteps: [{ systemMessage: { systemMessage: additionalContext } }] }
+                  : host === "cursor"
+                    ? { additional_context: additionalContext }
+                    : { hookSpecificOutput: { hookEventName: flag("event"), additionalContext } };
+            } finally {
+              if (!hooks.createBundle) bundle.archive?.close();
+            }
+          }
+        } catch {
+          /* Host operations must remain available. */
+        }
+        process.stdout.write(JSON.stringify(response) + "\n");
+      } else if (command === "permissions") {
+        if (
+          restPos.length ||
+          Object.keys(parsed.flags).some(
+            (key) =>
+              !["home", "json", "mode", "host", "chat", "documents", "inherit"].includes(key),
+          )
+        )
+          throw Error("Invalid flags / 参数无效");
+        output(
+          catalog.atomic(() => policy(catalog, canonical(flag("host") ?? ""), cfg, parsed.flags)),
+        );
+      } else if (command === "agents") {
+        if (target && !["doctor", "repair", "list"].includes(target))
+          throw Error("Invalid action / 操作无效");
+        output(manage(catalog, dir, target ?? "list", selected ? [selected] : hosts));
+      } else {
+        if (selected || (command === "disconnect" && !target) || (target && parsed.flags.all))
+          throw Error("Expected one host / 请指定一个宿主");
+        output(
+          manage(
+            catalog,
+            dir,
+            command,
+            target
+              ? [target]
+              : boolFlag(parsed.flags, "all")
+                ? hosts
+                : asJson
+                  ? []
+                  : await choose(),
+            flag("transcript-root"),
+          ),
+        );
+      }
+    } finally {
+      catalog.close();
+    }
+    return 0;
+  }
   if (command === "init" || command === "permissions") {
     const init = command === "init";
     const controls = parseControls(parsed.flags, argv);
@@ -1460,6 +1579,52 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
         permissions: async () => inspectSetupStatus(engine.stateStore, blConfigPath).permissions,
         setupUpdate: async (patch) => applySetupPatch(engine.stateStore, patch, blConfigPath),
         cloudInit: (req) => bundle.initializeCloud(req),
+        hostPolicy:
+          bundle.archive && !forceLocal
+            ? (host, flags, revision, preview) => {
+                const archive = bundle.archive!;
+                const store = archive.store;
+                return store.atomic(() => {
+                  const live = engine.stateStore.loadConfig();
+                  if (
+                    !archive.registry.scopeValid() ||
+                    live.v3?.tenant !== "local" ||
+                    live.v3.principal !== "local" ||
+                    live.v3.mode !== "shadow"
+                  )
+                    throw new ContextError("SCOPE_DENIED", "宿主身份已变化", 403);
+                  const [info] = manage(store, homeDir, "list", [host]);
+                  const connected = !!store.get("hostInstall", host);
+                  const version = () =>
+                    digest(
+                      JSON.stringify([
+                        host,
+                        live,
+                        store.get("hostInstall", host),
+                        store.get("hostRevision", host),
+                        store.get("hostPolicy", host),
+                        info.status.startsWith("异常"),
+                      ]),
+                    );
+                  if (
+                    Object.keys(flags).length &&
+                    (!connected ||
+                      revision !== version() ||
+                      (flags.inherit && Object.keys(flags).length !== 1))
+                  )
+                    throw new ContextError("INVALID_INPUT", "接入或策略已变化，请重新读取", 409);
+                  const result = policy(store, host, live, flags, preview);
+                  if (JSON.stringify(live) !== JSON.stringify(engine.stateStore.loadConfig()))
+                    throw new ContextError("INVALID_INPUT", "配置已变化", 409);
+                  return {
+                    ...result,
+                    status: info.status,
+                    connected,
+                    revision: version(),
+                  };
+                });
+              }
+            : undefined,
         renderWebUi: (tok) => renderLocalWebUi(pkg.version, tok),
         onStop: async () => {
           scheduler.stop();

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { timingSafeEqual } from "node:crypto";
 import { usageForHome } from "../v3/runtime.ts";
 import { pctxEntry } from "../v3/meter.ts";
@@ -16,6 +17,12 @@ import { handleMcpJsonRpc, type JsonRpcRequest } from "./mcp.ts";
 import { startLocalMarkdownWatcher, type LocalWatcherHandle } from "./watcher.ts";
 
 export interface DaemonExtensions {
+  hostPolicy?: (
+    host: string,
+    flags: Record<string, unknown>,
+    revision?: string,
+    preview?: boolean,
+  ) => unknown;
   dream?: (options: { dryRun?: boolean; ifDue?: boolean }) => Promise<unknown>;
   inboxList?: () => Promise<unknown>;
   inboxApprove?: (id: string) => Promise<unknown>;
@@ -293,6 +300,39 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       return;
     }
 
+    if (method === "POST" && pathname === "/v1/hosts") {
+      const body = z
+        .strictObject({
+          host: z.enum(["codex", "claude", "cursor", "qoder", "antigravity"]),
+          revision: z.string().optional(),
+          preview: z.boolean().optional(),
+          flags: z.strictObject({
+            mode: z.enum(["manual", "local", "search", "auto"]).optional(),
+            chat: z.enum(["on", "off"]).optional(),
+            documents: z.enum(["on", "off"]).optional(),
+            inherit: z.literal(true).optional(),
+          }),
+        })
+        .safeParse(await readJsonBody(req));
+      const identity = engine.getConfig().v3;
+      if (
+        !body.success ||
+        !authToken ||
+        !extensions?.hostPolicy ||
+        identity?.mode !== "shadow" ||
+        identity.tenant !== "local" ||
+        identity.principal !== "local"
+      )
+        throw new ContextError("SCOPE_DENIED", "宿主接口未就绪", 403);
+      const result = extensions.hostPolicy(
+        body.data.host,
+        body.data.flags,
+        body.data.revision,
+        body.data.preview,
+      );
+      sendJson(res, 200, result);
+      return;
+    }
     if (pathname === "/v1/permissions" && extensions?.permissions) {
       if (method === "POST" && extensions.setupUpdate) {
         const body = await readJsonBody(req);
