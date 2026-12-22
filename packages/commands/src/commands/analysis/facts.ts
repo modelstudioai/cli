@@ -6,6 +6,9 @@ import {
 import { checkPeriod, invalid, periods, type Kind } from "./period.ts";
 
 export type DailySeries = Map<string, { date: string; value: number }[]>;
+export function modelSeriesKey(code: string, model: string) {
+  return JSON.stringify([code, model]);
+}
 type Row = Record<string, unknown>;
 type Metric = { code: string; unit: string; value: number };
 type Series = {
@@ -248,6 +251,14 @@ function usageFacts(
   });
   const atBillingPeak: { date: string; name: string; code: string; value: number; unit: string }[] =
     [];
+  const modelPeaks: {
+    date: string;
+    value: number;
+    name: string;
+    code: string;
+    unit: string;
+    sharePercent?: number;
+  }[] = [];
   const peaks = trends.flatMap((trend) => {
     if (trend.period !== undefined) samePeriod(trend, checkPeriod(data.period));
     const code = name(trend.metricCode);
@@ -279,6 +290,39 @@ function usageFacts(
         }
       }
     }
+    if (trend.groupBy === "MODEL_NAME") {
+      // Only trust a model trace if every day appears exactly once and its
+      // sum reconciles with that model's total, not the whole account.
+      const series = new Map<string, { date: string; value: number }[]>();
+      for (const { date, value, point } of points) {
+        for (const detail of rows(point.periodDetails ?? [])) {
+          if (
+            typeof detail.key !== "string" ||
+            !current.models.has(detail.key) ||
+            detail.value == null
+          )
+            continue;
+          const amount = number(detail.value);
+          const trace = series.get(detail.key) ?? [];
+          if (amount > value) continue;
+          trace.push({ date, value: amount });
+          series.set(detail.key, trace);
+        }
+      }
+      for (const [model, trace] of series) {
+        const total = current.models.get(model)?.get(code)?.value;
+        if (!total || !completeDays(period, trace, total)) continue;
+        const peak = trace.reduce((best, point) => (point.value > best.value ? point : best));
+        modelPeaks.push({
+          name: model,
+          code,
+          unit: expected.unit,
+          ...peak,
+          sharePercent: ratio(peak.value, total),
+        });
+        daily?.set(modelSeriesKey(code, model), trace);
+      }
+    }
     const values = points.map(({ date, value }) => ({ date, value }));
     daily?.set(code, values);
     const peak = values.reduce((best, point) => (point.value > best.value ? point : best));
@@ -291,6 +335,7 @@ function usageFacts(
     models,
     inactive,
     peaks,
+    modelPeaks,
     atBillingPeak,
     distributions,
     completeModelList: current.complete,

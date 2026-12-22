@@ -1,4 +1,4 @@
-import type { DailySeries } from "./facts.ts";
+import { modelSeriesKey, type DailySeries } from "./facts.ts";
 import type { Evidence } from "./prompt.ts";
 
 type Fact = Evidence[string];
@@ -66,7 +66,10 @@ export function fieldLabel(row: Fact, key: string, zh: boolean) {
     current: ["本期" + label, "Current " + label],
     delta: [label + "增减", label + " change"],
     factor: [label + "倍数", label + " multiple"],
-    sharePercent: ["本期占比", "Period share"],
+    sharePercent:
+      row.kind === "model-peak"
+        ? ["峰值日占该模型本期比例", "Peak share of model total"]
+        : ["本期占比", "Period share"],
     changePercent: ["变化率", "Change rate"],
     perCall: ["单次" + label, label + " per call"],
     previousPerCall: ["上期单次" + label, "Previous " + label + " per call"],
@@ -88,7 +91,12 @@ export function fieldLabel(row: Fact, key: string, zh: boolean) {
 function comparable(row: Fact) {
   return typeof row.previous === "number" && typeof row.current === "number";
 }
-export function catalog(source: Evidence, daily: DailySeries, zh: boolean) {
+export function catalog(
+  source: Evidence,
+  daily: DailySeries,
+  zh: boolean,
+  aliases: Record<string, string> = {},
+) {
   const evidence: Evidence = {};
   for (const [id, sourceRow] of Object.entries(source)) {
     const row = { ...sourceRow };
@@ -149,21 +157,32 @@ export function catalog(source: Evidence, daily: DailySeries, zh: boolean) {
     }
     if (billing && Number(total.budget) > 0)
       add("budget", zh ? "本期预算使用情况" : "Budget usage", [total]);
-    const points = daily
-      .get(billing ? "bill" : String(total.code))
-      ?.slice()
-      .sort((left, right) => left.date.localeCompare(right.date));
-    if (points && points.length > 1) {
+    function addSeries(key: string, title: string) {
+      const points = daily
+        .get(key)
+        ?.slice()
+        .sort((left, right) => left.date.localeCompare(right.date));
+      if (!points || points.length < 2) return;
       add(
         "series",
-        metric + (zh ? " · 每日趋势" : " · Daily trend"),
+        title + (zh ? " · 每日趋势" : " · Daily trend"),
         points.map((point) => ({
-          date: point.date,
+          ...point,
           current: point.value,
           unit: total.unit,
           currency: total.currency,
         })),
       );
+    }
+    addSeries(billing ? "bill" : String(total.code), metric);
+    if (!billing) {
+      for (const peak of all.filter(
+        (row) => row.kind === "model-peak" && row.code === total.code,
+      )) {
+        const alias = String(peak.name);
+        if (aliases[alias])
+          addSeries(modelSeriesKey(String(total.code), aliases[alias]), alias + " · " + metric);
+      }
     }
   }
   for (const measure of all) {

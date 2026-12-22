@@ -77,6 +77,52 @@ const budget = {
   description: label("Budget in the bill currency for this period", "本期预算，单位与账单币种一致"),
 } as const;
 type Options = ParsedFlags<typeof common> & { budget?: number };
+// Render locally only. A file does not prove the original query filters.
+function reportScope(
+  flags: Options,
+  region: string | undefined,
+  billing: boolean,
+  online: boolean,
+  models: string[],
+  zh: boolean,
+) {
+  if (!region)
+    return zh
+      ? "输入文件 · 请以原始查询的筛选范围为准"
+      : "Input file · Verify scope against the original query";
+  const parts = [region];
+  if (billing) parts.push(zh ? "后付费账单" : "Postpaid billing");
+  if (online) parts.push(zh ? "在线推理" : "Online inference");
+  const split = (value: string) => [
+    ...new Set(
+      value
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ];
+  for (const [label, value] of [
+    [zh ? "工作空间" : "Workspace", flags.workspaceId],
+    ["API Key ID", flags.apiKeyId],
+  ] as const) {
+    if (!value) continue;
+    const ids = split(value);
+    const labels = ids.slice(0, 3).map((id) => (id.length >= 6 ? "…" + id.slice(-3) : "***"));
+    parts.push(label + " " + labels.join(", ") + (ids.length > 3 ? " +" + (ids.length - 3) : ""));
+  }
+  if (flags.model) {
+    const selected = split(flags.model);
+    const known = selected.filter((model) => models.includes(model)).slice(0, 3);
+    const extra = selected.length - known.length;
+    parts.push(
+      (zh ? "模型筛选 " : "Model filter ") + [...known, ...(extra ? ["+" + extra] : [])].join(", "),
+    );
+  }
+  if (!flags.workspaceId && !flags.apiKeyId && !flags.model)
+    parts.push(zh ? "全部可见范围" : "All visible data");
+  return parts.join(" · ");
+}
+
 function validate(flags: Options) {
   if (
     flags.report !== undefined &&
@@ -237,8 +283,8 @@ function command(kind: Kind) {
           ExitCode.AUTH,
         );
       const writeReport = report ? await prepareWriter(report) : undefined;
-      const raw = flags.input
-        ? input
+      const live = flags.input
+        ? undefined
         : await collect(
             kind,
             ctx.openApiClient!,
@@ -248,7 +294,7 @@ function command(kind: Kind) {
             range.previousPeriod,
           );
       const daily: DailySeries | undefined = report ? new Map() : undefined;
-      const facts = analyzeFacts(kind, raw, flags.budget, daily);
+      const facts = analyzeFacts(kind, live ?? input, flags.budget, daily);
       const prompt = preparePrompt(
         facts,
         flags.question,
@@ -258,7 +304,20 @@ function command(kind: Kind) {
       );
       const reportZh = language === "zh-CN" || /[\u4e00-\u9fff]/.test(flags.question ?? "");
       const guided = daily
-        ? (await import("./guided.ts")).guidedReport(prompt, facts, daily, reportZh)
+        ? (await import("./guided.ts")).guidedReport(
+            prompt,
+            facts,
+            daily,
+            reportZh,
+            reportScope(
+              flags,
+              live?.regionId,
+              billing,
+              Boolean(facts.usage),
+              Object.values(prompt.modelAliases),
+              reportZh,
+            ),
+          )
         : undefined;
       const thinking = Boolean(report && model === "qwen4-max");
       ctx.output.warning({ code: "ANALYSIS_INFERENCE", message: warning });

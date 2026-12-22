@@ -37,6 +37,7 @@ description: >-
 
 - 用量变化用 `bl usage analyze --days 7`。费用或费用与用量联合分析用 `bl billing analyze --days 7`，一次推理即可。实时查询需要 OpenAPI，分析模型使用与 `text chat` 相同的 API Key 和端点。
 - 默认比较最近 7 个完整自然日（UTC+8）和前 7 天。账单取后付费账单金额，用量取在线推理，二者范围有差异。先用 `--dry-run` 看计划。`--model` 筛选业务模型，分析默认用 `qwen4-max`，可用 `--analysis-model` 覆盖，不继承通用文本模型设置，`--question` 指定问题，`billing analyze --budget` 可传本期同币种预算。
+- 要查单个模型的峰值日，使用按模型分组的每日趋势，核对 `facts.usage.modelPeaks`。只有总览、模型列表或空间分组时，不能用整体峰值代替模型峰值。实时账单按基础模型分组时，会按需补查问题中点名且未进前十的模型。
 - 已有日粒度查询结果时，优先用 `--input <file>` 或 `--input -`，不再请求 OpenAPI。支持 `usage overview/models/trend`、`billing overview/trend` 的 JSON。模型列表必须完整。可按同范围组合 `billing`、`usage` 和可选的等长上期 `previousBilling`、`previousUsage`。先核对各次查询的筛选条件。
 - 用 `--output json` 查看 `conclusion`，按 `findings[].evidence` 的编号查 `evidence` 并核实 `facts` 中的数值。先阅读 `limitations`。若 `status=partial`，只引用已核对的数据。实时查询的 `nextSteps` 可附只读命令，默认不执行。文件输入不推断原始筛选条件。`usage` 顶层字段记录本次推理的 Token，业务用量在 `facts.usage`。缺少分组或对比数据时不要按零计算。
 - 用户要求可视化报告时，在分析命令中加 `--report <新文件.html|新文件.pdf>`，PDF 需本机 Chrome 或 Chromium。由模型编排章节与选图，CLI 校验数据引用并填入数值、图表和本地模型名。报告模式下 `qwen4-max` 开启思考，`--output json` 返回文件信息和本次 `modelAliases`。代号仅在当前报告内有效。分享前检查模型名，根据原始数据核实模型结论。格式或安全检查失败时不要自动重试。
@@ -76,7 +77,7 @@ bl benefit free-tier --output json
 根据任务只选一句，按本次发现调整。使用“本期”，不要重算天数、推断异常或添加未核实的数字。
 
 - 后付费账单或费用与用量联查（`bl billing analyze`），可以问“要用百炼模型生成本期费用图表报告，对比上期的费用和用量变化吗？单次调用可能收费。”
-- 在线推理用量（`bl usage analyze`），可以问“要用百炼模型生成本期用量图表报告，看看用量最高的模型在哪些天消耗最集中吗？单次调用可能收费。”
+- 在线推理用量（`bl usage analyze`），可以问“要用百炼模型生成本期用量图表报告，看看主要模型的用量分布和每日变化吗？单次调用可能收费。”
 
 这是当前任务的回答格式，独立于共享协议按会话触发的能力列表。相同建议只展示一次，不为推荐追加查询或调用模型。执行前按[可选的模型分析](#可选的模型分析)说明数据发送范围及费用，取得明确同意。
 

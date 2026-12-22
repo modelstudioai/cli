@@ -1,9 +1,15 @@
+import { includeRequestedModels, type BillTrend } from "./billing-models.ts";
 import { type Client, type Language } from "bailian-cli-core";
 import { billingActionPath, resolveBillingQuery } from "../billing/query.ts";
-import { callModelStudioOpenApi, resolveModelStudioTarget } from "../shared/modelstudio-openapi.ts";
+import {
+  callModelStudioOpenApi,
+  dimensionItems,
+  resolveModelStudioTarget,
+} from "../shared/modelstudio-openapi.ts";
 import type { CursorPage } from "../shared/usage-pagination.ts";
 import {
   MODEL_USAGE_AVAILABLE_FROM,
+  USAGE_METRIC_CLI_TO_CODE,
   resolveUsageQuery,
   usageActionPath,
   usageOverviewBody,
@@ -13,6 +19,7 @@ import {
 import { invalid, type Kind } from "./period.ts";
 
 export interface Filters {
+  question?: string;
   model?: string;
   workspaceId?: string;
   apiKeyId?: string;
@@ -43,27 +50,25 @@ export async function collect(
         : undefined;
   const get = <Data>(action: string, path: string, body: Record<string, unknown>) =>
     callModelStudioOpenApi<Data>({ client, target, action, path, method: "GET", body });
-  const bill = async (range: Period) => {
-    const query = resolveBillingQuery({
-      flags: { ...scope, ...range, feeType: "billing", chargeType: "postpaid" },
+  const billQuery = (range: Period, baseModel?: string) =>
+    resolveBillingQuery({
+      flags: { ...scope, ...range, baseModel, feeType: "billing", chargeType: "postpaid" },
       language,
     });
+  const bill = async (range: Period, baseModel?: string) => {
+    const query = billQuery(range, baseModel);
     const groupBy = group ?? "BASE_MODEL";
-    const result = await get<Record<string, unknown>>(
-      "GetBillingTrend",
-      billingActionPath("GetBillingTrend"),
-      {
-        locale: query.locale,
-        regionId: target.regionId,
-        granularity: query.granularity,
-        timePeriod: query.timePeriod,
-        filter: query.filter,
-        groupBy: [{ code: groupBy }],
-        topNum: 10,
-        zeroFilter: true,
-        includeHistoryPeriod: false,
-      },
-    );
+    const result = await get<BillTrend>("GetBillingTrend", billingActionPath("GetBillingTrend"), {
+      locale: query.locale,
+      regionId: target.regionId,
+      granularity: query.granularity,
+      timePeriod: query.timePeriod,
+      filter: query.filter,
+      groupBy: [{ code: groupBy }],
+      topNum: 10,
+      zeroFilter: true,
+      includeHistoryPeriod: false,
+    });
     return { ...result, period: range, groupBy };
   };
   const models = async (range: Period, trends = false) => {
@@ -116,12 +121,7 @@ export async function collect(
     }
     const series = [];
     if (trends) {
-      for (const metricCode of [
-        "MODEL_USAGE_CALL_COUNT",
-        "TOKEN",
-        "MEDIA_DURATION",
-        "IMAGE_COUNT",
-      ]) {
+      for (const metricCode of Object.values(USAGE_METRIC_CLI_TO_CODE)) {
         if (
           !items.some((item) =>
             item.metrics?.some(
@@ -158,5 +158,35 @@ export async function collect(
     usage && previousPeriod.start >= MODEL_USAGE_AVAILABLE_FROM
       ? await models(previousPeriod)
       : undefined;
-  return { billing, previousBilling, usage, previousUsage };
+  if (billing && previousBilling && !group && flags.question) {
+    const known = new Set<string>();
+    for (const data of [usage, previousUsage]) {
+      for (const item of data?.items ?? []) if (item.model) known.add(item.model);
+    }
+    await includeRequestedModels(
+      flags.question,
+      [billing, previousBilling],
+      known,
+      async (range) => {
+        const { locale, filter, timePeriod, granularity } = billQuery(range);
+        const result = await get<{ value?: string }[] | { list?: { value?: string }[] }>(
+          "ListBillingDimensionValues",
+          billingActionPath("ListBillingDimensionValues"),
+          {
+            dimensionCode: "BASE_MODEL",
+            locale,
+            filter,
+            timePeriod,
+            granularity,
+            zeroFilter: false,
+          },
+        );
+        return dimensionItems(result).flatMap((row) =>
+          typeof row.value === "string" && row.value ? [row.value] : [],
+        );
+      },
+      bill,
+    );
+  }
+  return { billing, previousBilling, usage, previousUsage, regionId: target.regionId };
 }

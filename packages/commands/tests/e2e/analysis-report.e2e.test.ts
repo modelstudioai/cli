@@ -418,3 +418,147 @@ test("checks report values for anonymized workspace groups", async () => {
   expect(result.exitCode).not.toBe(0);
   expect(existsSync(path)).toBe(false);
 });
+
+test.each([
+  ["M1 在 {F4.date} 当天花了 {F2.current}。", false],
+  ["M1 本周费用 {F5.amount}。", false],
+  ["M1 当日费用 {F2.current}。", false],
+  ["本期费用 {F2.current} 来自 M2。", false],
+  ["本期费用 {F2.current}，来自 M2。", false],
+  ["{F4.date} 费用为 {F2.current}，来自 M1。", false],
+  ["{F2.current} was spent by M2.", false],
+  ["M1 spent {F2.current} on {F4.date}.", false],
+  ["M1 在 {F4.date} 当天花了 {F5.amount}。", true],
+  ["本周 M1 花了 {F2.current}，峰值日 {F4.date} 花了 {F5.amount}。", true],
+  ["M1 本期费用 {F2.current}，优先核查 {F4.date}。", true],
+])("binds report numbers to period and subject: %s", async (text, valid) => {
+  const billing = {
+    period: { start: "2026-12-10", end: "2026-12-11" },
+    totalAmount: 100,
+    currency: "CNY",
+    groupBy: "BASE_MODEL",
+    groups: [
+      { key: "alpha", amount: 80 },
+      { key: "beta", amount: 20 },
+    ],
+    resultByTime: [
+      { period: "20261210", total: { amount: 60 }, periodDetails: [{ key: "alpha", amount: 50 }] },
+      { period: "20261211", total: { amount: 40 } },
+    ],
+  };
+  writeFileSync(input, JSON.stringify(billing));
+  answer(fragment.replace("原文 &amp; {F1.current}", text));
+  const result = await run("billing", "--report", path);
+  expect(result.exitCode === 0, result.stderr).toBe(valid);
+  expect(existsSync(path)).toBe(valid);
+  if (valid) expect(readFileSync(path, "utf8")).toMatch(/输入文件|Input file/);
+});
+
+test("live scope is shown locally with masked filters and resolved region", async () => {
+  vi.spyOn(Client.prototype, "openApiJson").mockImplementation(async (opts) => ({
+    Success: true,
+    data:
+      opts.action === "GetBillingTrend"
+        ? {
+            costTotals: { amount: 5, currency: "CNY" },
+            groupByTotal: [{ key: "alpha", amount: 5 }],
+          }
+        : { list: [], totalCount: 0 },
+  }));
+  const chat = answer(fragment);
+  const result = await runCommandInProcess(USAGE_ROUTES, [
+    "billing",
+    "analyze",
+    "--region-id",
+    "cn-beijing",
+    "--workspace-id",
+    "ws-privatered",
+    "--api-key-id",
+    "private-keyxyz",
+    "--model",
+    "alpha",
+    "--api-key",
+    "fake-key",
+    "--access-key-id",
+    "fake-access",
+    "--access-key-secret",
+    "fake-secret",
+    "--report",
+    path,
+    "--output",
+    "json",
+  ]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  const html = readFileSync(path, "utf8");
+  expect(html).toContain("cn-beijing");
+  expect(html).toMatch(/Model filter.*alpha|模型筛选.*alpha/);
+  expect(html).toMatch(/后付费|Postpaid/i);
+  expect(html).toMatch(/…red/);
+  expect(html).toMatch(/…xyz/);
+  expect(html + JSON.stringify(chat.mock.calls)).not.toMatch(/ws-privatered|private-keyxyz/);
+});
+
+test("offers a chart of the selected model's own daily usage without sending raw names", async () => {
+  const metricCode = "MODEL_USAGE_CALL_COUNT";
+  writeFileSync(
+    input,
+    JSON.stringify({
+      period: { start: "2026-12-10", end: "2026-12-11" },
+      groupBy: "MODEL_NAME",
+      unit: "times",
+      metricCode,
+      total: 120,
+      groupByTotal: [
+        { key: "alpha", value: 80 },
+        { key: "beta", value: 40 },
+      ],
+      resultByTime: [
+        {
+          period: "20261210",
+          total: 70,
+          periodDetails: [
+            { key: "alpha", value: 35 },
+            { key: "beta", value: 35 },
+          ],
+        },
+        {
+          period: "20261211",
+          total: 50,
+          periodDetails: [
+            { key: "alpha", value: 45 },
+            { key: "beta", value: 5 },
+          ],
+        },
+      ],
+    }),
+  );
+  const chat = vi.spyOn(Client.prototype, "requestJson").mockImplementation(async (opts) => {
+    const body = opts.body as { messages: { content: string }[] };
+    const payload = JSON.parse(body.messages[1]!.content);
+    const chart = Object.keys(payload.charts).find(
+      (id) => payload.charts[id].type === "series" && payload.charts[id].title.includes("M1"),
+    );
+    const peak = Object.keys(payload.evidence).find(
+      (id) => payload.evidence[id].kind === "model-peak" && payload.evidence[id].name === "M1",
+    );
+    return {
+      choices: [
+        {
+          message: {
+            content: fragment
+              .replace("{F1.current}", "M1 在 {" + peak + ".date} 调用了 {" + peak + ".value}")
+              .replace("F2.sharePercent", peak + ".date")
+              .replace("C1", chart ?? "missing")
+              .replace("M1 的本期金额为 {F2.current}。", "核对日期。"),
+          },
+        },
+      ],
+    };
+  });
+  const result = await run("usage", "--question", "alpha 哪天用得最多？", "--report", path);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.stringify(chat.mock.calls)).not.toContain("alpha");
+  const html = readFileSync(path, "utf8");
+  expect(html).toContain("alpha 在 2026-12-11 调用了 45");
+  expect(html).toContain("12-10 · 35");
+});

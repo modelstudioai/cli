@@ -1,3 +1,4 @@
+import { replaceModels } from "./model-names.ts";
 import { BailianError, ExitCode, type Language, type ChatMessage } from "bailian-cli-core";
 import type { Facts } from "./facts.ts";
 
@@ -32,26 +33,12 @@ export function preparePrompt(
       ...(bill?.dimension === "BASE_MODEL" ? bill.groups.map((item) => item.name) : []),
     ]);
     if (bill?.peak?.leader) known.add(bill.peak.leader.name);
-    // Match once, longest first. A generated alias must never match another model.
-    const lower = task.toLowerCase();
-    const names = [...known]
-      .filter((name) => lower.includes(name.toLowerCase()))
-      .sort((left, right) => right.length - left.length);
-    if (names.length) {
-      const lookup = new Map(names.map((name) => [name.toLowerCase(), name]));
-      const choices = names.map((name) => name.replace(/[.*+?^{}()|[\]\\$]/g, "\\$&"));
-      task = task.replace(new RegExp(choices.join("|"), "gi"), (match) => {
-        const name = known.has(match) ? match : lookup.get(match.toLowerCase())!;
-        important.add(name);
-        return alias(name);
-      });
-    }
-    if (important.size > 15)
-      throw new BailianError(
-        "Narrow the scope to 15 named models per question. / 每次请最多指定 15 个模型进行分析。",
-        ExitCode.USAGE,
-      );
+    task = replaceModels(task, known, (name) => {
+      important.add(name);
+      return alias(name);
+    });
   }
+  const asked = new Set(important);
   const priority = (name?: string) => {
     if (name) important.add(name);
   };
@@ -154,6 +141,18 @@ export function preparePrompt(
           absentFromPreviousList: item.absentFromPreviousList,
         });
     }
+    for (const metric of usage.metrics) {
+      const ranked = usage.modelPeaks
+        .filter((item) => item.code === metric.code && selected.includes(item.name))
+        .sort((left, right) => {
+          const amount = (model: string) =>
+            byName.get(model)?.metrics.find((row) => row.code === metric.code)?.current ?? 0;
+          return amount(right.name) - amount(left.name);
+        });
+      for (const peak of ranked.filter((item, index) => index < 3 || asked.has(item.name))) {
+        add("model-peak", { ...peak, name: alias(peak.name) });
+      }
+    }
     const inactive = [...(usage.inactive ?? [])].sort(
       (left, right) => Number(aliases.has(right)) - Number(aliases.has(left)),
     );
@@ -184,6 +183,7 @@ export function preparePrompt(
   const context = [
     "Analyze Alibaba Cloud Model Studio aggregates. Answer the question directly. If absent, explain the main change. Use only the evidence provided.",
     focus,
+    "A model-peak is for one named model only. Its share is of that model’s own period total. A usage-peak is for all selected models combined. If no model-peak is provided, do not infer one from a usage-peak.",
     live
       ? "Postpaid bills and online usage have different coverage."
       : "Do not assume billing type, filters or complete coverage.",

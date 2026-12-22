@@ -1,3 +1,4 @@
+import { matchesPeriod, validBindings } from "./claims.ts";
 import { stripVTControlCharacters } from "node:util";
 import type { preparePrompt, Evidence } from "./prompt.ts";
 import { format } from "./report.ts";
@@ -9,7 +10,7 @@ const unsupported =
 const uncertain =
   /无法|不能|不足以|缺[少乏]|未提供|不确定|尚不清楚|没有.{0,6}证据|cannot|can't|unknown|unavailable|not (?:available|provided|possible)|no evidence|insufficient|unable to/i;
 
-function matchesValue(raw: string, row: Evidence[string]) {
+function matchesValue(raw: string, row: Evidence[string], text: string) {
   const token = raw.trim();
   if (/^\d{4}-/.test(token)) return row.date === token;
   const amount = Number.parseFloat(token.replaceAll(",", ""));
@@ -27,6 +28,7 @@ function matchesValue(raw: string, row: Evidence[string]) {
   )
     fields = ["current", "previous", "value", "perCall", "previousPerCall", "delta"];
   return fields.some((key) => {
+    if (!matchesPeriod(text, row, key, text.match(/\d{4}-\d\d-\d\d/)?.[0])) return false;
     const value = row[key];
     return (
       typeof value === "number" &&
@@ -77,8 +79,7 @@ function supported(text: string, rows: Evidence[string][]) {
   return tokens.every((raw) =>
     rows.some(
       (item) =>
-        (!labels.length || !item.name || labels.includes(String(item.name))) &&
-        matchesValue(raw, item),
+        (!labels.length || labels.includes(String(item.name))) && matchesValue(raw, item, plain),
     ),
   );
 }
@@ -93,6 +94,7 @@ function resolveSentence(
   evidence: Evidence,
   ids: string[],
 ) {
+  if (!validBindings(sentence, evidence)) return "";
   const labels = new Set(sentence.match(/\b(?:M\d+|Group \d+)\b/g) ?? []);
   const hasBillTotal = rows.some((row) => row.kind === "bill" || row.kind === "bill-peak");
   if (!labels.size || (labels.size === 1 && !hasBillTotal))

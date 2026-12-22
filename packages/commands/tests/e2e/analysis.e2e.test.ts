@@ -348,3 +348,167 @@ test("duration-only checks keep the source metric", async () => {
     expect.stringContaining("--metric media-duration"),
   ]);
 });
+
+test("live billing recovers a named model under Other in both periods without inflating the bill", async () => {
+  const calls = vi.spyOn(Client.prototype, "openApiJson").mockImplementation(async (opts) => {
+    const params = opts.queryParams!;
+    const current = String(params.timePeriod).includes(period.start);
+    if (opts.action === "GetBillingTrend") {
+      const targeted = String(params.filter).includes("BASE_MODEL");
+      const charge = current ? 4 : 2;
+      return {
+        Success: true,
+        data: {
+          costTotals: { amount: targeted ? charge : 100, currency: "CNY" },
+          groupByTotal: targeted
+            ? [{ key: "low-model", amount: charge }]
+            : [
+                { key: "major", amount: 90 },
+                { key: "DIMENSION_GROUP_OTHERS_VALUE", amount: 10 },
+              ],
+        },
+      };
+    }
+    if (opts.action === "GetModelUsageTrend")
+      return { Success: true, data: { total: 4, resultByTime: [] } };
+    return {
+      Success: true,
+      data: {
+        list: [{ dimensions: [{ code: "MODEL_NAME", value: "low-model" }], metrics }],
+        totalCount: 1,
+      },
+    };
+  });
+  const chat = vi
+    .spyOn(Client.prototype, "requestJson")
+    .mockResolvedValue({ choices: [{ message: { content: "{}" } }] });
+  const result = await runCommandInProcess(USAGE_ROUTES, [
+    "billing",
+    "analyze",
+    ...dateArgs,
+    "--question",
+    "low-model 花了多少？",
+    "--workspace-id",
+    "ws-original",
+    "--api-key-id",
+    "key-original",
+    ...credentials,
+    ...json,
+  ]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  const data = JSON.parse(result.stdout);
+  expect(data.facts.billing.groups).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: "low-model", current: 4, previous: 2, delta: 2 }),
+      expect.objectContaining({ name: "Other", current: 6 }),
+    ]),
+  );
+  expect(data.facts.billing.current).toBe(100);
+  const extras = calls.mock.calls.filter(([req]) =>
+    String(req.queryParams?.filter).includes("BASE_MODEL"),
+  );
+  expect(extras).toHaveLength(2);
+  for (const [req] of extras) {
+    const filter = String(req.queryParams?.filter);
+    for (const item of ["ws-original", "key-original", "postpaid", "low-model"])
+      expect(filter).toContain(item);
+  }
+  expect(chat).toHaveBeenCalledOnce();
+  expect(JSON.stringify(chat.mock.calls)).not.toContain("low-model");
+});
+
+test("uses billing candidates for a billed model absent from online usage, preserving missing prior values", async () => {
+  const requests = vi.spyOn(Client.prototype, "openApiJson").mockImplementation(async (opts) => {
+    const params = opts.queryParams!;
+    if (opts.action === "ListBillingDimensionValues")
+      return { Success: true, data: [{ value: "offline-only-2026-11-30" }] };
+    if (opts.action === "GetBillingTrend") {
+      const targeted = String(params.filter).includes("BASE_MODEL");
+      const current = String(params.timePeriod).includes(period.start);
+      return {
+        Success: true,
+        data: {
+          costTotals: { amount: targeted ? (current ? 3 : 0) : 100, currency: "CNY" },
+          groupByTotal: targeted
+            ? current
+              ? [{ key: "offline-only-2026-11-30", amount: 3 }]
+              : []
+            : [
+                { key: "offline-only", amount: 93 },
+                { key: "DIMENSION_GROUP_OTHERS_VALUE", amount: 7 },
+              ],
+        },
+      };
+    }
+    return { Success: true, data: { list: [], totalCount: 0 } };
+  });
+  vi.spyOn(Client.prototype, "requestJson").mockResolvedValue({
+    choices: [{ message: { content: "{}" } }],
+  });
+  const result = await runCommandInProcess(USAGE_ROUTES, [
+    "billing",
+    "analyze",
+    ...dateArgs,
+    "--question",
+    "offline-only-2026-11-30 的费用",
+    ...credentials,
+    ...json,
+  ]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  const group = JSON.parse(result.stdout).facts.billing.groups.find(
+    (row: { name: string }) => row.name === "offline-only-2026-11-30",
+  );
+  expect(group?.current).toBe(3);
+  expect(group?.previous).toBeUndefined();
+  expect(JSON.stringify(requests.mock.calls)).not.toContain("的费用");
+});
+
+test("fetches active tool usage trends with the same model filters", async () => {
+  const metricCode = "TOOL_CALL_COUNT";
+  const calls = vi.spyOn(Client.prototype, "openApiJson").mockImplementation(async (opts) => {
+    if (opts.action === "GetModelUsageTrend")
+      return {
+        Success: true,
+        data: {
+          metricCode,
+          total: 7,
+          resultByTime: Array.from({ length: 7 }, (_, index) => ({
+            period: "202612" + (index + 10),
+            total: 1,
+            periodDetails: [{ key: "tool-model", value: 1 }],
+          })),
+        },
+      };
+    return {
+      Success: true,
+      data: {
+        list: [
+          {
+            dimensions: [{ code: "MODEL_NAME", value: "tool-model" }],
+            metrics: [{ metricCode, unit: "times", value: 7 }],
+          },
+        ],
+        totalCount: 1,
+      },
+    };
+  });
+  vi.spyOn(Client.prototype, "requestJson").mockResolvedValue({
+    choices: [{ message: { content: "{}" } }],
+  });
+  const result = await runCommandInProcess(USAGE_ROUTES, [
+    "usage",
+    "analyze",
+    ...dateArgs,
+    "--model",
+    "tool-model",
+    ...credentials,
+    ...json,
+  ]);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).facts.usage.modelPeaks).toContainEqual(
+    expect.objectContaining({ name: "tool-model", value: 1 }),
+  );
+  const trends = calls.mock.calls.filter(([req]) => req.action === "GetModelUsageTrend");
+  expect(trends).toHaveLength(1);
+  expect(String(trends[0]?.[0].queryParams?.filter)).toContain("tool-model");
+});

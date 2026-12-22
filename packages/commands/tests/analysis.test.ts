@@ -1,3 +1,4 @@
+import { validBindings } from "../src/commands/analysis/claims.ts";
 import { describe, expect, test } from "vite-plus/test";
 import { evidenceLines } from "../src/commands/analysis/report.ts";
 import { readAdvice } from "../src/commands/analysis/advice.ts";
@@ -649,4 +650,134 @@ test("matching a model never rewrites its alias as another model name", () => {
   const prompt = preparePrompt(facts, "MODEL-LONG 本周用了多少？", "zh-CN");
   const question = JSON.parse(prompt.messages[1]!.content as string).question;
   expect(prompt.restore(question)).toBe("model-long 本周用了多少？");
+});
+
+describe("scope of numeric claims", () => {
+  const usage = models();
+  usage.items.push({ ...models(period, 7).items[0]!, model: "second" });
+  const prompt = preparePrompt(analyzeFacts("usage", usage), "custom-model", "zh-CN");
+  const own = Object.keys(prompt.evidence).find(
+    (id) =>
+      prompt.evidence[id]?.name === "M1" && prompt.evidence[id]?.code === "MODEL_USAGE_CALL_COUNT",
+  )!;
+  test.each([
+    "M1 调用 {F1.current} 次。",
+    "M1 调用 11 次。",
+    "M1 调用 {F1.current} 次，占全部调用的一部分。",
+    "本期 {F1.current} 次均来自 M1。",
+  ])("rejects aggregate usage attributed to one model: %s", (text) => {
+    expect(
+      readAdvice(JSON.stringify({ findings: [{ text, evidence: ["F1", own] }] }), prompt).findings,
+    ).toEqual([]);
+  });
+  test("keeps the explicitly named model's own calls", () => {
+    const text = "M1 调用 {" + own + ".current} 次。";
+    expect(
+      readAdvice(JSON.stringify({ findings: [{ text, evidence: ["F1", own] }] }), prompt)
+        .findings[0]?.text,
+    ).toContain("4 次");
+  });
+});
+
+test.each([
+  [[65, 15], 0],
+  [[35, 45], 1],
+  [[65, 14], -1],
+  [[65, undefined], -1],
+] as const)("retains only reconciled model peaks %j", (values, peak) => {
+  const range = { start: "2026-12-10", end: "2026-12-11" };
+  const metricCode = "MODEL_USAGE_CALL_COUNT";
+  const usage = {
+    period: range,
+    items: ["alpha", "beta"].map((model, index) => ({
+      model,
+      metrics: [{ metricCode, unit: "times", value: index ? 40 : 80 }],
+    })),
+    trends: [
+      {
+        groupBy: "MODEL_NAME",
+        metricCode,
+        total: 120,
+        resultByTime: [range.start, range.end].map((date, index) => ({
+          period: date,
+          total: index ? 50 : 70,
+          periodDetails:
+            values[index] === undefined ? [] : [{ key: "alpha", value: values[index] }],
+        })),
+      },
+    ],
+  };
+  const daily = new Map();
+  const facts = analyzeFacts("usage", usage, undefined, daily);
+  const prompt = preparePrompt(facts, "alpha", "zh-CN");
+  const row = Object.values(prompt.evidence).find(
+    (item) => item.kind === "model-peak" && item.name === "M1",
+  );
+  if (peak < 0) expect(row).toBeUndefined();
+  else
+    expect(row).toMatchObject({
+      date: peak ? range.end : range.start,
+      value: values[Number(peak)],
+    });
+  expect(JSON.stringify(prompt.messages)).not.toContain("alpha");
+});
+
+test("rejects literal period values applied to a single day in normal output", () => {
+  const prompt = preparePrompt(analyzeFacts("billing", bill), undefined, "zh-CN");
+  for (const text of ["M1 当天花了 80 元。", "M1 spent 80 CNY that day."]) {
+    expect(
+      readAdvice(JSON.stringify({ findings: [{ text, evidence: ["F2"] }] }), prompt).findings,
+    ).toEqual([]);
+  }
+});
+
+describe("attribution across modifiers", () => {
+  const evidence = {
+    F1: { kind: "usage", code: "MODEL_USAGE_CALL_COUNT", current: 100 },
+    F2: { kind: "model-usage", name: "M1", code: "MODEL_USAGE_CALL_COUNT", current: 80 },
+    F3: { kind: "usage-group", name: "Group 1", code: "MODEL_USAGE_CALL_COUNT", value: 60 },
+    F4: {
+      kind: "model-peak",
+      name: "M1",
+      code: "MODEL_USAGE_CALL_COUNT",
+      date: "2026-12-12",
+      value: 30,
+    },
+  };
+  test.each([
+    ["本期 {F1.current} 次，均来自 M1。", false],
+    ["本期 {F1.current} 次，全部由 M1 产生。", false],
+    ["{F1.current} calls, all from M1.", false],
+    ["峰值当天，M1 调用 {F2.current} 次。", false],
+    ["On the peak day, M1 had {F2.current} calls.", false],
+    ["M2 在 {F4.date} 达到峰值。", false],
+    ["M1 在 {F4.date} 达到峰值。", true],
+    ["Group 1 当日调用 {F3.value} 次。", false],
+    ["峰值当天，M1 调用 {F4.value} 次，本期调用 {F2.current} 次。", true],
+    ["本期 {F2.current} 次，均来自 M1。", true],
+    ["本期 {F1.current} 次，其中 M1 调用了 {F2.current} 次。", true],
+  ])("validates the whole sentence %s", (text, valid) => {
+    expect(validBindings(text, evidence)).toBe(valid);
+    if (!valid) {
+      const prompt = preparePrompt(analyzeFacts("usage", models()), undefined, "zh-CN");
+      prompt.evidence = evidence;
+      expect(
+        readAdvice(
+          JSON.stringify({ findings: [{ text, evidence: Object.keys(evidence) }] }),
+          prompt,
+        ).findings,
+      ).toEqual([]);
+    }
+  });
+});
+
+test("masks exact model codes beside punctuation without swallowing versioned suffixes", () => {
+  const prompt = preparePrompt(
+    analyzeFacts("usage", models()),
+    "Model:custom-model; custom-model: check usage.",
+    "en-US",
+  );
+  expect(JSON.parse(prompt.messages[1]!.content as string).question).toBe(
+    "Model:M1; M1: check usage.",
+  );
 });

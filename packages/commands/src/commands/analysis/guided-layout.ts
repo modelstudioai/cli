@@ -82,7 +82,7 @@ const css = `
 *{box-sizing:border-box}html{color-scheme:light}body{margin:0;background:#f1f3fa;color:#17243f;font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 main{max-width:900px;margin:28px auto;background:white;box-shadow:0 10px 42px #2826600c;padding:30px 42px 34px;border-top:5px solid #5b48e4}
 .meta,figcaption,.ends{display:flex;align-items:center;justify-content:space-between;gap:6px 16px;flex-wrap:wrap}
-.meta{font-size:13px;color:#596988}.meta b{letter-spacing:.08em;color:#503ccc}.icon{vertical-align:-2px;display:inline-block;width:16px;height:14px;margin-right:8px;background:linear-gradient(125deg,transparent 24%,#6853ee 25% 45%,transparent 46% 54%,#6853ee 55% 75%,transparent 76%)}
+.scope{font-size:12px;line-height:1.5;color:#526179;margin-top:6px;overflow-wrap:anywhere}.meta{font-size:13px;color:#596988}.meta b{letter-spacing:.08em;color:#503ccc}.icon{vertical-align:-2px;display:inline-block;width:16px;height:14px;margin-right:8px;background:linear-gradient(125deg,transparent 24%,#6853ee 25% 45%,transparent 46% 54%,#6853ee 55% 75%,transparent 76%)}
 h1,h2,p{margin:0;white-space:pre-wrap}h1{font-size:28px;line-height:1.35;letter-spacing:-.025em;margin:20px 0 9px}header p{font-size:16px}
 p{color:#34445f}aside{display:flex;flex-wrap:wrap;padding:18px 8px;background:#f2f1ff;border-radius:9px;margin-top:20px;gap:16px 0}
 .kpi{flex:1 1 150px;padding:0 18px;color:#51567d;font-size:13px}.kpi+.kpi{border-left:1px solid #d8d7f3}.kpi strong{display:block;color:#4937c0;font-size:clamp(21px,3vw,28px);line-height:1.35;letter-spacing:-.035em;margin-top:3px}
@@ -117,6 +117,7 @@ export function reportPage({
   facts,
   zh,
   title,
+  scope,
   summary,
   cards,
   sections,
@@ -125,6 +126,7 @@ export function reportPage({
   facts: Facts;
   zh: boolean;
   title: string;
+  scope?: string;
   summary: string;
   cards: { name: string; label: string; value: string }[];
   sections: string;
@@ -144,6 +146,7 @@ export function reportPage({
         : "Usage analysis";
   return `<!DOCTYPE html><html lang="${zh ? "zh-CN" : "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style>${css}</style></head>
 <body><main class="${compact ? "compact" : "regular"}"><div class="meta"><b><i class="icon"></i>BAILIAN　/　${label}</b><span>${dates(facts.period)}${facts.previousPeriod ? (zh ? "　对比　" : " vs ") + dates(facts.previousPeriod) : ""}</span></div>
+${scope ? `<div class="scope">${escapeHtml(scope)}</div>` : ""}
 <header><h1>${title}</h1><p>${summary}</p></header>
 <aside>${cards.map((card) => `<div class="kpi">${escapeHtml(card.name ? card.name + " · " : "")}${escapeHtml(card.label)}<strong class="${card.value.length > 13 ? "long" : ""}">${escapeHtml(card.value)}</strong></div>`).join("")}</aside>
 ${sections}<footer><b>${zh ? "下一步核查" : "Next check"}</b><p>${next}</p></footer></main></body></html>`;
