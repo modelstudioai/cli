@@ -1,3 +1,4 @@
+import { access, type SourceName } from "./source-policy.ts";
 import { BudgetDenied } from "./budget.ts";
 import { Jobs, type Job, type Receipt } from "./jobs.ts";
 import type { Evidence, Source } from "./registry.ts";
@@ -176,7 +177,17 @@ export class Gateway {
       const source = this.jobs.registry.check(ref.source, ["read", "search"], ref.epoch);
       if (!ref.evidence.every((item) => !this.store.get("withdrawn", item))) return false;
       const job = this.store.require<Job>("job", ref.key);
-      if (job.state !== "done") return false;
+      if (job.state !== "done" || this.store.get("dreamSuperseded", job.key)) return false;
+      const scope = this.store.get<{
+        source: SourceName;
+        parents?: string[];
+        sent?: number;
+        generation: number;
+      }>("dreamReceipt", job.key);
+      if (scope) {
+        const limits = access(this.store, scope.source, scope.parents, scope.sent);
+        if (!limits.sync || limits.private || limits.generation !== scope.generation) return false;
+      }
       if (job.dependency) {
         const parent = this.store.require<Job>("job", job.dependency);
         if (

@@ -46,7 +46,8 @@ description: Personal Agent Context (pctx) memory recall and curation workflow. 
 # Bailian Personal Context (\`pctx\`) Workflow
 
 ## 1. Session Bootstrap
-Use your host name for <current-host>: codex for Codex (including a2ad), claude-code for Claude Code, cursor for Cursor, or external for other coding agents.
+Prefer MCP context_bootstrap, context_recall, context_expand, context_curate and context_skill_use when available. Fall back to the CLI below. Without hooks, actively declare authorized final documents via context_deliver (manifest alias only) or pctx deliver --final. Never retry uncertain uploads. Use context_forget for preview only and leave confirmation to the user.
+Use codex, claude-code, cursor, qoder or antigravity for <current-host>. For other coding agents use external. Pass --host <current-host> on every CLI fallback, including delivery. Never bypass a denied call by switching interfaces. Never use --self for host content.
 At the start of a new task or when personal preferences / recent project context matters:
 \`\`\`bash
 pctx profile --host <current-host> --scope default --json
@@ -55,21 +56,21 @@ pctx profile --host <current-host> --scope default --json
 ## 2. Progressive Recall (Before Scanning Whole Repos)
 Query compact memories first (Tier 0/1/2, zero-LLM fast path):
 \`\`\`bash
-pctx query "<concise topic or error symbol>" --mode memories --json
+pctx query "<concise topic or error symbol>" --host <current-host> --mode memories --json
 \`\`\`
 - Use \`--mode chunks\` or \`--mode hybrid\` when searching long design docs or meeting minutes.
 - Use \`--as-of <ISO-timestamp>\` to inspect superseded historical decisions.
 - If a result has \`expandable: true\` (e.g. a skill SOP or long note), expand only the IDs you need:
 \`\`\`bash
-pctx expand <id1> <id2> --json
-pctx skill use <skill_id> --json
-pctx traverse <path_or_id> --json
+pctx expand <id1> <id2> --host <current-host> --json
+pctx skill use <skill_id> --host <current-host> --json
+pctx traverse <path_or_id> --host <current-host> --json
 \`\`\`
 
 ## 3. Asynchronous Curation (After Decisions / Bug Fixes)
 Whenever you finish a non-trivial bug fix, architecture decision, or learn a reusable rule, curate it without blocking the conversation:
 \`\`\`bash
-pctx curate "<concise lesson or decision>" -f <related_file> --scope default --detach
+pctx curate "<concise lesson or decision>" -f <related_file> --host <current-host> --scope default --detach
 \`\`\`
 Never store secrets, tokens, or trivial chitchat.
 

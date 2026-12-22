@@ -1,3 +1,4 @@
+import { startDaemonServer } from "../src/daemon/server.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -657,4 +658,45 @@ it("new skill consent never releases an older review or sends a custom restricte
   applySetupPatch(f.store, { controls: { sensitiveTerms: ["导出格式"] } });
   await service.task({ ...task(), task: "new" }, false);
   expect(f.adds()).toHaveLength(0);
+});
+it("reviews native skills through the authenticated Web route and rejects a stale approval", async () => {
+  const scenario = fixture();
+  await scenario.init();
+  const bundle = scenario.start(),
+    native = bundle.archive!.native!;
+  await native.task(task(), true);
+  const daemon = await startDaemonServer({
+    version: "test",
+    port: 0,
+    watchFiles: false,
+    authToken: "local",
+    engine: bundle.engine,
+    extensions: { archive: bundle.archive, cloudProfile: () => native.profile() },
+  });
+  try {
+    const post = (body: object) =>
+      fetch(daemon.url + "/v1/skill-review", {
+        method: "POST",
+        headers: { "x-pctx-token": "local", "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const listed = await post({ action: "list" });
+    expect(listed.status).toBe(200);
+    const { choices } = (await listed.json()) as { choices: { job: string; node: string }[] };
+    expect(choices).toHaveLength(1);
+    const item = choices[0];
+    expect(await native.approvedSkill(item.node)).toBeUndefined();
+    const review = async () =>
+      (await (await post({ ...item, action: "review" })).json()) as { version: string };
+    const first = await review();
+    scenario.state.version++;
+    expect((await post({ ...item, action: "approve", version: first.version })).status).toBe(403);
+    const updated = await review();
+    expect((await post({ ...item, action: "approve", version: updated.version })).status).toBe(200);
+    expect(await native.approvedSkill(item.node)).toMatchObject({ content: "验证步骤2" });
+    native.revoke(item.job);
+    expect((await post({ ...item, action: "review" })).status).toBe(403);
+  } finally {
+    await daemon.stop();
+  }
 });

@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Archive } from "../v3/runtime.ts";
 import { type DwsInput, type GroupReference, messageBody } from "../v3/dws-cloud.ts";
-import { excludedFromArchive } from "../v3/privacy.ts";
+import { archiveRestriction, excludedFromArchive } from "../v3/privacy.ts";
+import { access as sourceAccess, scopeId, rememberObject } from "../v3/source-policy.ts";
 import { dwsAuto, dwsChannel } from "../v3/permissions.ts";
 import { keyOf } from "../v3/store.ts";
 import type { Evidence } from "../v3/registry.ts";
@@ -460,7 +461,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
       !rt.inheritDws ||
       !this.archiveDws ||
       !input.text ||
-      excludedFromArchive(input.text, this.engine.getConfig()) ||
+      archiveRestriction(input.text) ||
       !dwsAuto(this.engine.getConfig())
     )
       return;
@@ -533,7 +534,12 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         /私密|保密|机密|不得外传|禁止上传|禁止转发|仅限本地|不外传/u.test(title)
       )
         return;
+      const channel = chatKind === "private" ? "dingtalk.direct" : "dingtalk.group";
+      const sourceName = minutes ? "dingtalk.minutes" : "dingtalk.documents";
+      const parents = [scopeId(ingress.store, channel, account, ref.conversationId)];
       const allowedArtifact = () =>
+        sourceAccess(ingress.store, channel, parents, row.sent).sync &&
+        sourceAccess(ingress.store, sourceName, parents, row.sent).sync &&
         dwsChannel(
           this.engine.getConfig(),
           chatKind,
@@ -546,6 +552,8 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         rt,
         {
           kind: minutes ? "minutes" : "document",
+          sourceName,
+          parents,
           object: keyOf(uri),
           text: body,
           original,
@@ -587,6 +595,10 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
       for (const row of rows) {
         const kind = row.chatKind ?? "unknown";
         if (!ingress.accepts(row.bucketId, kind)) continue;
+        const sourceName = kind === "private" ? "dingtalk.direct" : "dingtalk.group";
+        const parents = [scopeId(archive.store, sourceName, ingress.policy.account, row.bucketId)];
+        const limits = sourceAccess(archive.store, sourceName, parents);
+        if (!limits.collect && !row.withdrawn) continue;
         const sent = Date.parse(row.timestamp);
         if (!Number.isFinite(sent)) continue;
         const evidenceText = row.attachments?.length ? keyOf(row.text, row.attachments) : row.text;
@@ -609,6 +621,16 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
           text: evidenceText,
         });
         if (evidence) {
+          if (row.profile === ingress.policy.account && !row.withdrawn && kind !== "unknown")
+            rememberObject(
+              archive.store,
+              this.engine.getConfig(),
+              sourceName,
+              parents[0],
+              kind === "private" ? "私聊联系人" : "群聊",
+              row.bucketName,
+              evidence.key,
+            );
           // Group membership or a download grant alone does not grant cloud sharing.
           const owner =
             row.isSelf === true &&
@@ -622,11 +644,16 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
             !row.withdrawn &&
             !row.localOnly &&
             row.externalShare !== false &&
-            (!row.text.trim() || !excludedFromArchive(row.text, this.engine.getConfig())) &&
+            (!row.text.trim() || !archiveRestriction(row.text)) &&
             !/撤回|禁止外发|不得外发|禁止分享|禁止转发|禁止外传|仅供内部|未经许可|无权转发/u.test(
               row.text,
             );
+          const currentSource = () => {
+            const live = sourceAccess(archive.store, sourceName, parents, sent);
+            return live.sync && live.version === limits.version;
+          };
           const allowedMessage = () =>
+            currentSource() &&
             trusted &&
             !!row.senderId?.trim() &&
             dwsChannel(
@@ -638,16 +665,25 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
             );
           if (
             trusted &&
+            currentSource() &&
+            !limits.private &&
+            !excludedFromArchive(row.text, this.engine.getConfig()) &&
             /alidocs\.dingtalk\.com|shanji\.dingtalk\.com|taskUuid|minutesId|dentryUuid|nodeId/iu.test(
               row.text,
             )
           )
             archive.store.put("dwsChatRef", evidence.key, true);
           if (rt.inheritDws && row.attachments?.length) {
-            const eligible = trusted && !!row.senderId?.trim();
+            const eligible =
+              trusted &&
+              !!row.senderId?.trim() &&
+              (!row.text.trim() || !excludedFromArchive(row.text, this.engine.getConfig()));
             if (eligible && archive.originals && rt.plugin.readAttachment) {
               for (const att of row.attachments) {
                 const allowedAttachment = () =>
+                  currentSource() &&
+                  !limits.private &&
+                  sourceAccess(archive.store, "dingtalk.attachments", parents, sent).sync &&
                   att.externalShare !== false &&
                   dwsChannel(
                     this.engine.getConfig(),
@@ -670,6 +706,7 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
                 try {
                   await archive.originals.attachment({
                     name: att.name,
+                    parents,
                     original: evidence,
                     sent,
                     object,
@@ -705,6 +742,8 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
               {
                 kind: "message",
                 text: messageBody(row.text),
+                sourceName,
+                parents,
                 original: evidence,
                 object: evidence.source,
                 sent,
@@ -1036,6 +1075,10 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
         ? {
             check: () => this.checkLocalDws(rt),
             directArtifacts: () => !!this.engine.getConfig().dingtalkArchive?.direct,
+            canCollect: (kind) => {
+              this.checkLocalDws(rt);
+              return sourceAccess(this.archive!.store, `dingtalk.${kind}`).collect;
+            },
             bind: (profile, direct, ignored, privateChats) => {
               this.checkLocalDws(rt);
               const prior = this.getPluginState(rt.id).history as { profile?: string } | undefined;
@@ -1063,7 +1106,14 @@ export class PluginHost implements DirtyFlusher, PointerResolver {
           }
         : undefined,
       acceptsChat: this.archive
-        ? (chat, kind) => ingress()?.accepts(chat, kind) ?? false
+        ? (chat, kind) => {
+            const active = ingress();
+            if (!active?.accepts(chat, kind)) return false;
+            const source = kind === "private" ? "dingtalk.direct" : "dingtalk.group";
+            return sourceAccess(active.store, source, [
+              scopeId(active.store, source, active.policy.account, chat),
+            ]).collect;
+          }
         : undefined,
       pluginId: rt.id,
       dataDir: join(

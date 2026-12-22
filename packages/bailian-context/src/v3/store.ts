@@ -30,6 +30,7 @@ export class Catalog {
       kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL CHECK(json_valid(value)),
       PRIMARY KEY(kind,id)) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS by_source ON records(kind,json_extract(value,'$.source'));
+    CREATE INDEX IF NOT EXISTS revision_hash ON records(json_extract(value,'$.hash')) WHERE kind='revision';
     CREATE INDEX IF NOT EXISTS by_state ON records(kind,json_extract(value,'$.state'),json_extract(value,'$.due'));`);
     if (!this.get("identity", "scope")) this.put("identity", "scope", this.scope);
     if (this.get("identity", "scope") !== this.scope) {
@@ -53,6 +54,23 @@ export class Catalog {
       this.db.exec(nested ? "ROLLBACK TO " + point + "; RELEASE " + point : "ROLLBACK");
       throw error;
     }
+  }
+  containsDwsCopy(text: string) {
+    const parts = new Set([
+      text,
+      text.trim(),
+      ...text
+        .split(/\r?\n/u)
+        .map((line) => line.replace(/^\s*>\s*/u, "").trim())
+        .filter((line) => line.length >= 6),
+    ]);
+    if (parts.size === 1) return this.hasDwsRevision(digest(text));
+    return !!this.db
+      .prepare(`SELECT 1 FROM records revision JOIN records source
+      ON source.kind='source' AND source.id=json_extract(revision.value,'$.source')
+      WHERE revision.kind='revision' AND json_extract(revision.value,'$.hash') IN (SELECT value FROM json_each(?))
+      AND json_extract(source.value,'$.origin')='dws' LIMIT 1`)
+      .get(JSON.stringify([...parts].map((part) => digest(part))));
   }
   hasDwsRevision(hash: string) {
     return !!this.db

@@ -175,6 +175,17 @@ export class DwsMinutes {
   }
 
   private async collect(item: Pending, key: string) {
+    const check = () => {
+      this.host.localDws?.check();
+      if (
+        this.host.localDws?.canCollect?.("minutes") === false ||
+        (this.host.localDws &&
+          item.conversationId &&
+          !this.host.acceptsChat?.(item.conversationId, item.group?.chatKind ?? "group"))
+      )
+        throw Error("collection_disabled");
+    };
+    check();
     const path = join(this.dir, key + ".md");
     if (existsSync(path) && !item.needsActions) return false;
     const summaryResult = await this.read(["get", "summary", "--id", item.taskUuid]);
@@ -197,16 +208,17 @@ export class DwsMinutes {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     let actions: string[];
     try {
+      check();
       actions = await this.actions(item.taskUuid);
     } catch (err) {
       // Keep a readable summary even when DingTalk generates the separate todo artifact later.
-      this.host.localDws?.check();
+      check();
       item.needsActions = true;
       this.save();
       writeFileAtomic(path, [...blocks, "行动项尚未读取。"].join("\n\n") + "\n", { mode: 0o600 });
       throw err;
     }
-    this.host.localDws?.check();
+    check();
     if (actions.length) blocks.push("## 行动项", actions.join("\n"));
     writeFileAtomic(path, blocks.join("\n\n") + "\n", { mode: 0o600 });
     return restricted(summaryResult) || restricted(summaryBody)
@@ -217,6 +229,7 @@ export class DwsMinutes {
   }
 
   async sync(isCurrent: () => boolean, scanAccount: boolean) {
+    if (this.host.localDws?.canCollect?.("minutes") === false) return;
     const now = Date.now();
     this.host.localDws?.check();
     let discovered = 0;

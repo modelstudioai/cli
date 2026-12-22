@@ -7,6 +7,7 @@ import { ContextError, type PctxConfig } from "../shared/index.ts";
 import type { StateStore } from "../store/state-store.ts";
 import type { Archive } from "./runtime.ts";
 import type { Evidence } from "./registry.ts";
+import { access, scopeId } from "./source-policy.ts";
 import { dwsAuto } from "./permissions.ts";
 import { excludedFromArchive } from "./privacy.ts";
 import { digest, keyOf } from "./store.ts";
@@ -50,6 +51,8 @@ export async function historicalMessages(
   runner: DwsCommandRunner = new SystemDwsRunner(),
 ) {
   const { channel, from, to } = range;
+  const sourceName = channel === "direct" ? "dingtalk.direct" : "dingtalk.group";
+  if (!access(archive.store, sourceName).sync) throw denied();
   const start = Date.parse(from),
     end = Date.parse(to);
   const policy = cfg.dingtalkArchive;
@@ -159,7 +162,11 @@ export async function historicalMessages(
         const source = store.get<{ origin: string; target: string }>("source", stored.source);
         if (source?.origin !== "dws" || source.target !== "local" || proof.source !== stored.source)
           continue;
+        const parents = [scopeId(store, sourceName, profile, chat)];
+        if (!access(store, sourceName, parents, sent).sync) continue;
         results.set(key, {
+          sourceName,
+          parents,
           kind: "message",
           sent,
           object: proof.source,

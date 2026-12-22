@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
+import { policyCommand } from "./privacy.ts";
 import { Catalog, digest } from "../v3/store.ts";
 import { canonical, choose, hosts, manage, mcp, policy, sharedSkill } from "./agents.ts";
 import { controlFlags, parseControls } from "./controls.ts";
 import { budgetStatus } from "../v3/budget.ts";
-import { permissionText, parseMode } from "../v3/permissions.ts";
+import { permissionText, parseMode, targetOf } from "../v3/permissions.ts";
 import { StateStore } from "../store/state-store.ts";
 import { usageForHome } from "../v3/runtime.ts";
 import { pctxEntry } from "../v3/meter.ts";
@@ -283,7 +284,17 @@ const HELP_TEXT = `pctx v${pkg.version} — Bailian Personal Agent Context CLI (
 
 Usage:
   pctx init [--cloud] [--mode local|search|manual|auto] [--home <dir>] [--force] [--json]
-  pctx deliver [--final] -- <document...>  Register project documents. Final queues now, otherwise wait 5 minutes.
+  pctx privacy show|records
+  pctx privacy set [--enabled on|off] [--logic on|off] [--semantic on|off] [--sync-private on|off] [--preview]
+  pctx privacy scopes  Authorized objects / 查看可选范围和稳定标识
+  pctx privacy mark --scope-id <id> --scope private|local|stop|inherit [--preview]
+  pctx privacy mark --record <id> --scope private|ordinary|local|stop|inherit
+  pctx privacy mark --source <source> --account <account> --object <stable-id> --scope private|local|stop|inherit
+  pctx privacy mark --source agents.documents|manual --path <path> --scope private|local|stop|inherit
+  pctx sources list [--effective]
+  pctx sources set <source> [--collect on|off] [--sync on|off] [--dream active|reference|off] [--preview]
+  Semantic detection sends fragments to a model and may consume tokens. 待判断片段会先发送给模型，可能消耗 Token，即使结果为私密，本次发送也已发生。
+  pctx deliver [--host <host>] [--final] -- <document...>  Register project documents / 登记文档，定稿立即排队，否则等待五分钟
     登记当前项目文档，定稿立即排队，其他等待 5 分钟稳定。
   pctx permissions [--mode local|search|manual|auto] [--dingtalk auto|local] [--groups auto|local] [--direct auto|local] [--dws-documents auto|local] [--minutes auto|local] [--agent auto|local] [--attachments auto|local] [--default-scope default|private] [--json]
     [--wiki auto|local] [--daily auto|local] [--facts auto|manual] [--skill-review auto|manual]
@@ -326,15 +337,24 @@ Usage:
   pctx traverse <path_or_id> [--depth <n>] [--local] [--json]
   pctx skill use <id> [--local] [--json]
   pctx curate <text> [--self] [--title <t>] [--kind <daily|personal|procedure|wiki|skill>] [--scope <default|private>] [-f <file>] [--detach] [--local] [--json]
+  pctx dream reviews [--json]  Evidence and changes / 本地证据与变更
+  pctx dream approve|reject|renew <id> --expires <ms>  Approve, reject or recheck / 批准、驳回或重新核实
+  pctx dream configure focus|interest on|off  Local context / 关注事项与兴趣自动维护
+  pctx dream history | dream show --latest   Run history / 查看归纳记录
+  pctx dream retry --failed   Recheck eligible failures / 复验可恢复失败，未知写入不重发
+  pctx dream recover-schema <failed-ms> <count> <original-ms> [execute]   Preview or rerun one failed rederivation once / 预览或一次性重跑再归纳的结论字段错误
+  pctx dream rederive <original-ms> <count> <review-ms> [execute]   Preview or rederive one recovered review once / 预览或重新归纳一次已恢复的审核批次
+  pctx dream recover <unix-ms> <count> [execute]   Preview or recover one format failure / 预览或一次性恢复指定格式异常批次
   pctx dream [--dry-run] [--if-due] [--local] [--json]
+      Cloud Dream processes complete topics by source in turn. / 云归纳按来源轮转处理本轮完整主题，单条等候补证。
   pctx dream status [--json]
   pctx dream enable-cloud --knowledge | disable-cloud
-  Dream 云归纳只处理新登记的非私密本地日记，允许 Plus 推理和知识库写入，可能产生费用。
+  Dream 云归纳处理授权后的普通日记、Agent 原话、钉钉群聊及私聊原消息，允许 Plus 推理和知识库写入，可能产生费用。
   pctx archive plan <file.md|file.txt> (--allow-model | --as knowledge|memory) [--self] [--json]
   pctx archive approve <plan> <file> [--knowledge] [--memory] [--profile] [--json]
   pctx archive status [plan] [--json]
   Archive commands require manual approval / 文件分流需手动授权。--allow-model 将文件发送给 Plus 和 Decision，--self 确认本人陈述。审批另行提交。
-  pctx usage summary|list|show [id] [--kind all|model|knowledge|memory] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--tz Asia/Shanghai] [--model name] [--purpose split|route|synthesis] [--limit n] [--snapshot id] [--cursor id] [--json]
+  pctx usage summary|list|show [id] [--kind all|model|knowledge|memory] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--tz Asia/Shanghai] [--model name] [--purpose split|route|synthesis|privacy] [--limit n] [--snapshot id] [--cursor id] [--json]
     [--view operation|command|attempt|decision] [--operation name] [--source name] [--command pctx.kb.sync]
     Only calls initiated by pctx / 仅统计 pctx 发起的调用。独立 bl、kscli、外部 SDK 和宿主推理不计入。
   pctx inbox <list|approve|reject> [id] [--local] [--json]
@@ -524,6 +544,8 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
   const managedHook = command === "hook" && restPos[0] === "agent";
   if (
     managedHook ||
+    command === "privacy" ||
+    command === "sources" ||
     command === "agents" ||
     command === "connect" ||
     command === "disconnect" ||
@@ -557,6 +579,10 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     if (!cfg.v3) throw Error("V3 required / 需要 V3");
     const catalog = new Catalog(dir, cfg.v3.tenant, cfg.v3.principal);
     try {
+      if (command === "privacy" || command === "sources") {
+        writeOut(policyCommand(catalog, cfg, command, restPos, parsed.flags), true, "");
+        return 0;
+      }
       if (managedHook) {
         let response: unknown = {};
         try {
@@ -712,6 +738,18 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
         if (!hooks.createBundle) runtime.archive?.close();
       }
     }
+    if (init && !asJson && process.stdin.isTTY && process.stdout.isTTY) {
+      const targets = await choose();
+      const scope = store.loadConfig().v3;
+      if (targets.length && scope) {
+        const catalog = new Catalog(store.paths.home, scope.tenant, scope.principal);
+        try {
+          writeOut(manage(catalog, store.paths.home, "connect", targets), true, "");
+        } finally {
+          catalog.close();
+        }
+      }
+    }
     const view = inspectSetupStatus(store, blConfigPath).permissions;
     const restart =
       !!(
@@ -775,7 +813,10 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
       if (
         !hook &&
         (!restPos.length ||
-          Object.keys(parsed.flags).some((k) => !["home", "json", "final"].includes(k)))
+          Object.keys(parsed.flags).some(
+            (key) => !["home", "json", "final", "host"].includes(key),
+          ) ||
+          ("host" in parsed.flags && !strFlag(parsed.flags, "host")))
       )
         throw new ContextError("INVALID_INPUT", "pctx deliver [--final] -- <document...>", 400);
       const store = new StateStore(home);
@@ -792,6 +833,8 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           event.cwd,
           event.files,
           !hook && boolFlag(parsed.flags, "final"),
+          hook ? (strFlag(parsed.flags, "host") ?? "") : undefined,
+          hook ? undefined : strFlag(parsed.flags, "host"),
         );
     } catch (error) {
       if (!hook) throw error;
@@ -927,7 +970,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           if (client) {
             await client.request("POST", "/v1/dream", { ifDue: true });
           } else {
-            await hookBundle.dream.maybeCatchUp();
+            await hookBundle.dream.maybeCatchUp({ localOnly: forceLocal });
           }
         } catch {
           // fail-open
@@ -955,6 +998,21 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
   }
   const cfg = engine.getConfig();
   const homeDir = engine.stateStore.paths.home;
+  const caller = strFlag(parsed.flags, "host");
+  if (
+    bundle.archive &&
+    caller &&
+    [...hosts, "agy", "claude-code"].includes(caller) &&
+    ["curate", "query", "expand"].includes(command)
+  ) {
+    const access = policy(bundle.archive.store, canonical(caller), cfg);
+    if (
+      command === "curate"
+        ? !access.chat || (access.mode !== "auto" && !forceLocal)
+        : access.mode === "local" && !(command === "query" && forceLocal)
+    )
+      throw new ContextError("SCOPE_DENIED", "Host policy denies this action / 宿主权限不足", 403);
+  }
 
   if (
     ["curate", "query"].includes(command) &&
@@ -966,6 +1024,93 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     const action = restPos[0];
     const target = bundle.archive?.options.manualTarget;
     const cloud = bundle.archive?.cloudDream;
+    if (action === "rederive" || action === "recover-schema") {
+      if (
+        !cloud ||
+        !cfg.v3?.detail ||
+        forceLocal ||
+        ![4, 5].includes(restPos.length) ||
+        !restPos
+          .slice(1, 4)
+          .every((value) => /^[1-9]\d*$/u.test(value) && Number.isSafeInteger(Number(value))) ||
+        (restPos.length === 5 && (restPos[4] !== "execute" || boolFlag(parsed.flags, "dry-run")))
+      )
+        throw new ContextError("INVALID_INPUT", "Invalid rederivation / 再归纳参数无效", 400);
+      const view = await cloud.recover(
+        Number(restPos[1]),
+        Number(restPos[2]),
+        restPos.length === 5,
+        action === "rederive" ? Number(restPos[3]) : undefined,
+        action === "recover-schema" ? Number(restPos[3]) : undefined,
+      );
+      writeOut(view, asJson, JSON.stringify(view, null, 2));
+      return 0;
+    }
+    if (action === "recover") {
+      if (
+        !cloud ||
+        !cfg.v3?.detail ||
+        forceLocal ||
+        ![3, 4].includes(restPos.length) ||
+        (restPos.length === 4 && (restPos[3] !== "execute" || boolFlag(parsed.flags, "dry-run")))
+      )
+        throw new ContextError("INVALID_INPUT", "Invalid recovery / 无法恢复", 400);
+      const view = await cloud.recover(
+        Number(restPos[1]),
+        Number(restPos[2]),
+        restPos[3] === "execute",
+      );
+      writeOut(view, asJson, JSON.stringify(view, null, 2));
+      return 0;
+    }
+    if (["reviews", "approve", "reject", "renew", "configure"].includes(action)) {
+      if (
+        forceLocal ||
+        boolFlag(parsed.flags, "dry-run") ||
+        restPos.length !== (action === "reviews" ? 1 : action === "configure" ? 3 : 2)
+      )
+        throw new ContextError("INVALID_INPUT", "Invalid review action / 审核参数无效", 400);
+      const { reviewAction } = await import("../v3/reviews.ts");
+      const view = await reviewAction(
+        engine,
+        bundle.archive,
+        action === "reviews"
+          ? { action: "list" }
+          : action === "configure"
+            ? {
+                action,
+                kind: restPos[1],
+                enabled: restPos[2] === "on" ? true : restPos[2] === "off" ? false : undefined,
+              }
+            : { action, id: restPos[1], expires: Number(strFlag(parsed.flags, "expires")) },
+      );
+      writeOut(view, asJson, JSON.stringify(view, null, 2));
+      return 0;
+    }
+    if (restPos.length === 1 && ["history", "show", "retry"].includes(action)) {
+      if (!cloud || !bundle.archive?.registry.scopeValid() || !cfg.v3?.detail)
+        throw new ContextError(
+          "SCOPE_DENIED",
+          "Dream access unavailable / 当前不可访问归纳明细",
+          403,
+        );
+      if (
+        (action === "retry" &&
+          (!boolFlag(parsed.flags, "failed") || forceLocal || boolFlag(parsed.flags, "dry-run"))) ||
+        (action === "show" && !boolFlag(parsed.flags, "latest"))
+      )
+        throw new ContextError(
+          "INVALID_INPUT",
+          "Use --failed or --latest / 请指定相应筛选参数",
+          400,
+        );
+      const view =
+        action === "retry"
+          ? await cloud.run(false, cfg.dream.maxUnits, undefined, true)
+          : cloud.history(action === "show");
+      writeOut(view, asJson, JSON.stringify(view, null, 2));
+      return 0;
+    }
     if (action === "status" && restPos.length === 1) {
       const view = cloud?.status() ?? {
         local: cfg.dream.enabled,
@@ -1579,6 +1724,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
         permissions: async () => inspectSetupStatus(engine.stateStore, blConfigPath).permissions,
         setupUpdate: async (patch) => applySetupPatch(engine.stateStore, patch, blConfigPath),
         cloudInit: (req) => bundle.initializeCloud(req),
+        directory: forceLocal ? undefined : bundle.archive?.directory,
         hostPolicy:
           bundle.archive && !forceLocal
             ? (host, flags, revision, preview) => {
@@ -1626,6 +1772,18 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
                 });
               }
             : undefined,
+        canBindDream: () =>
+          !forceLocal &&
+          !!bundle.manual &&
+          !!bundle.archive?.cloudDream &&
+          bundle.archive.registry.scopeValid() &&
+          bundle.archive.options.manualTarget === targetOf(engine.getConfig()),
+        archive: bundle.archive,
+        recentJobs: () => bundle.archive?.recentJobs() ?? [],
+        cloudProfile:
+          !forceLocal && bundle.archive?.native
+            ? () => bundle.archive!.native!.profile()
+            : undefined,
         renderWebUi: (tok) => renderLocalWebUi(pkg.version, tok),
         onStop: async () => {
           scheduler.stop();
@@ -1671,7 +1829,50 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
   }
 
   if (command === "mcp-stdio") {
-    await runMcpStdio(engine, pkg.version);
+    const archive = bundle.archive;
+    if (archive && !engine.declareDocument) {
+      const { finalizePending } = await import("../v3/originals.ts");
+      engine.declareDocument = (alias, final) =>
+        finalizePending(
+          archive.store,
+          engine.stateStore.loadConfig(),
+          homeDir,
+          process.cwd(),
+          alias,
+          final,
+          host,
+        );
+    }
+    const hostFlag = strFlag(parsed.flags, "host");
+    const host = hostFlag ? canonical(hostFlag) : undefined;
+    const guard = host
+      ? (name: string, args: Record<string, unknown>) => {
+          const live = engine.stateStore.loadConfig();
+          const store = bundle.archive?.store;
+          const install = store?.get<{ token: string }>("hostInstall", host);
+          if (
+            !store ||
+            !install ||
+            install.token !== strFlag(parsed.flags, "binding") ||
+            live.scopes.default !== "default" ||
+            (args.scope !== undefined && args.scope !== "default") ||
+            args.files !== undefined
+          )
+            throw Error("Denied / 未授权");
+          const access = policy(store, host, live);
+          if (
+            (name === "context_deliver" && !access.documents) ||
+            (name === "context_curate" && (!access.chat || access.mode !== "auto")) ||
+            (access.mode === "local" && !["context_bootstrap", "context_skill_use"].includes(name))
+          )
+            throw Error("Denied by host policy / 宿主权限不足");
+          if (!["context_deliver", "context_forget"].includes(name)) {
+            args.host = host === "claude" ? "claude-code" : host;
+            args.scope = "default";
+          } else if (name === "context_forget") args.scope = "default";
+        }
+      : undefined;
+    await runMcpStdio(engine, pkg.version, guard);
     return 0;
   }
 

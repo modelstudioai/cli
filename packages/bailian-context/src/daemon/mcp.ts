@@ -19,6 +19,19 @@ export interface JsonRpcResponse {
 
 export const MCP_TOOLS = [
   {
+    name: "context_forget",
+    description: "Preview only. Confirm separately via pctx forget --apply / 仅预览，须在 CLI 确认",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string" },
+        scope: { type: "string", enum: ["default", "private"] },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "context_bootstrap",
     description:
       "Warm up a session with static profile (L0), active context (L1), recent interests, and compact skill catalog.",
@@ -96,6 +109,7 @@ export async function handleMcpJsonRpc(
   engine: ContextEngine,
   req: JsonRpcRequest,
   version: string,
+  guard?: (name: string, args: Record<string, unknown>) => void,
 ): Promise<JsonRpcResponse | null> {
   const id = req.id ?? null;
 
@@ -162,6 +176,7 @@ export async function handleMcpJsonRpc(
         : {};
 
     try {
+      guard?.(name, args);
       const data = await pctxEntry("mcp", () => dispatchMcpTool(engine, name, args));
       return {
         jsonrpc: "2.0",
@@ -197,6 +212,16 @@ async function dispatchMcpTool(
   const scope = typeof args["scope"] === "string" ? (args["scope"] as Scope) : undefined;
 
   switch (name) {
+    case "context_forget":
+      if (
+        !engine.previewForget ||
+        typeof args.query !== "string" ||
+        !args.query.trim() ||
+        (args.scope !== undefined && args.scope !== "default" && args.scope !== "private") ||
+        Object.keys(args).some((key) => !["query", "scope"].includes(key))
+      )
+        throw new ContextError("SCOPE_DENIED", "Preview only / 仅允许预览", 403);
+      return engine.previewForget(args.query, scope);
     case "context_deliver":
       if (
         !engine.declareDocument ||
@@ -242,14 +267,18 @@ async function dispatchMcpTool(
   }
 }
 
-export async function runMcpStdio(engine: ContextEngine, version: string): Promise<void> {
+export async function runMcpStdio(
+  engine: ContextEngine,
+  version: string,
+  guard?: Parameters<typeof handleMcpJsonRpc>[3],
+): Promise<void> {
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of rl) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
       const req = JSON.parse(trimmed) as JsonRpcRequest;
-      const resp = await handleMcpJsonRpc(engine, req, version);
+      const resp = await handleMcpJsonRpc(engine, req, version, guard);
       if (resp) {
         process.stdout.write(`${JSON.stringify(resp)}\n`);
       }

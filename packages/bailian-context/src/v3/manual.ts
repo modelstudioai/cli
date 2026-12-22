@@ -1,4 +1,13 @@
-import { excludedFromArchive, unsafeText, matchesSensitive, personalSignal } from "./privacy.ts";
+import { referenceIndex } from "./dream-ledger.ts";
+import { access, classify, pathScopes, readPolicy, type Material } from "./source-policy.ts";
+import {
+  classified,
+  hardRestriction,
+  archiveRestriction,
+  excludedFromArchive,
+  matchesSensitive,
+  personalSignal,
+} from "./privacy.ts";
 import {
   closeSync,
   constants,
@@ -71,7 +80,7 @@ function input(file: string, home: string, limit: number) {
         " B",
     );
   }
-  if (unsafeText(text))
+  if (hardRestriction(text))
     return invalid("Sensitive or empty input / 空内容、私密数据或疑似凭据，已阻止发送");
   return { file: keyOf(path), hash: digest(text), text };
 }
@@ -118,17 +127,44 @@ export class ManualArchive {
       return invalid(
         "Choose --allow-model or --as knowledge|memory. Memory requires --self / 请选择模型分流或指定目标，个人记忆需本人确认",
       );
+    const parents = pathScopes(this.store, "manual", path);
+    if (!access(this.store, "manual", parents).collect)
+      return invalid("Collection disabled / 来源已停止采集");
     const { file, text, hash } = input(
       path,
       this.engine.stateStore.paths.home,
       opts.as === "knowledge" ? 1048576 : 8192,
     );
-    if (matchesSensitive(text, this.engine.getConfig())) return invalid("已命中本地敏感词");
-    return this.prepare(file, text, hash, opts);
+
+    const live = () => input(path, this.engine.stateStore.paths.home, 1048576).hash === hash;
+    const decision = await classify(
+      this.archive,
+      this.engine.getConfig(),
+      { source: "manual", object: file, parents },
+      text,
+      live,
+    );
+    if (!decision.allow) return invalid("Restricted by privacy policy / 隐私策略已暂停处理");
+    return dwsGuard.run(decision.valid, () => this.prepare(file, text, hash, opts));
   }
-  async autoDaily(text: string, self: boolean, valid: () => boolean) {
+  async autoDaily(
+    text: string,
+    self: boolean,
+    permitted: () => boolean,
+    material: Material = { source: "daily", object: digest(text) },
+  ) {
+    if (!permitted()) return;
+    const decision = await classify(
+      this.archive,
+      this.engine.getConfig(),
+      material,
+      text,
+      permitted,
+    );
+    if (!decision.allow) return;
+    const valid = decision.valid;
     const cfg = this.engine.getConfig();
-    if (automation(cfg) !== "auto" || excludedFromArchive(text, cfg) || !valid()) return;
+    if (automation(cfg) !== "auto" || archiveRestriction(text) || !valid()) return;
     const available = resources(cfg);
     if (!available.knowledge && !(self && available.memory)) return;
     const hash = digest(text);
@@ -144,7 +180,23 @@ export class ManualArchive {
       memory: self && available.memory && !!this.select(p, "B").length,
     };
     if (!targets.knowledge && !targets.memory) return;
-    return dwsGuard.run(valid, () => this.publish(p, text, targets, valid));
+    const result = await dwsGuard.run(valid, () => this.publish(p, text, targets, valid));
+    if (valid() && decision.row.result === "ordinary") {
+      const parents = [...(material.parents ?? []), decision.row.id];
+      const limits = access(this.store, material.source, parents, material.sent);
+      if (limits.sync && limits.dream !== "off" && !limits.private) {
+        for (const job of this.store.all<Job>("job", p.source)) {
+          if (job.version !== p.version || job.state !== "done") continue;
+          this.store.put("dreamReceipt", job.key, {
+            source: material.source,
+            generation: limits.generation,
+            parents,
+            sent: material.sent,
+          });
+        }
+      }
+    }
+    return result;
   }
   // Preview stores only a scoped digest and a short-lived one-use ticket.
   async backfill(
@@ -160,6 +212,7 @@ export class ManualArchive {
       return keyOf(
         this.bridge.target,
         live.controls,
+        readPolicy(this.store).version,
         live.bailian.memory.rules,
         live.bailian.memory.profileEnabled,
         live.scopes.default,
@@ -180,6 +233,9 @@ export class ManualArchive {
     if (isDws ? paths.length : !paths.length || paths.length > 50)
       return invalid("请选择 1 至 50 个历史文件或一个钉钉时间窗");
     const checkFile = (path: string) => {
+      const limits = access(this.store, "manual", pathScopes(this.store, "manual", path));
+      if (!limits.sync || limits.private || readPolicy(this.store).privacy.semantic)
+        return invalid("Review required / 请单独核实文件权限");
       if (!eligibleName(basename(path)) || matchesSensitive(basename(path), cfg))
         return invalid("文件名称或类型不允许补归档");
       const entry = input(path, home, destination === "memory" ? 8192 : 1048576);
@@ -281,11 +337,13 @@ export class ManualArchive {
     const { text, original, kind } = input;
     const since = cfg.dingtalkArchive?.since;
     const policy = dwsPolicyKey(cfg);
+    const version = readPolicy(this.store).version;
     const valid = () => {
       const live = this.engine.getConfig();
       if (
         !dwsAuto(live) ||
         policy !== dwsPolicyKey(live) ||
+        version !== readPolicy(this.store).version ||
         matchesSensitive(text, live) ||
         !input.valid()
       )
@@ -297,12 +355,27 @@ export class ManualArchive {
       since === undefined ||
       !((backfill || input.sent >= since) && input.sent <= this.store.now()) ||
       !valid() ||
-      excludedFromArchive(text, cfg) ||
+      archiveRestriction(text) ||
       this.store.get("generatedKnowledge", digest(text)) ||
       Buffer.byteLength(text) > 8192 ||
       /https?:\/\/\S+\?|pctx-ref-|pctx-v3:|内部机密|禁止转发|禁止外传|不外传|保密|机密/iu.test(text)
     )
       return;
+    const decision = await classify(
+      this.archive,
+      cfg,
+      {
+        source: input.sourceName ?? "dingtalk.group",
+        object: input.object,
+        parents: input.parents,
+        sent: input.sent,
+      },
+      text,
+      valid,
+    );
+    if (!decision.allow) return;
+    if (!backfill && decision.row.result === "ordinary")
+      this.archive.cloudDream?.registerDws(input);
     const self =
       kind === "message" &&
       input.self &&
@@ -313,8 +386,17 @@ export class ManualArchive {
     const r = resources(cfg);
     if (!r.knowledge && !(r.memory && self)) return;
     return dwsGuard.run(valid, async () => {
-      const file = keyOf("dws", kind, input.object, policy);
-      const proposal = await this.prepare(file, text, digest(text), { model: true, self }, input);
+      const document = kind !== "message";
+      const file = document
+        ? keyOf("dws-document", kind, input.object, input.parents)
+        : keyOf("dws", kind, input.object, policy);
+      const proposal = await this.prepare(
+        file,
+        text,
+        digest(text),
+        document ? { as: "knowledge" } : { model: true, self },
+        input,
+      );
       const p = this.getPlan(proposal.plan);
       if (!valid()) return;
       const targets = {
@@ -322,6 +404,27 @@ export class ManualArchive {
         memory: self && r.memory && !!this.select(p, "B").length,
       };
       if (targets.knowledge || targets.memory) await this.publish(p, text, targets, valid);
+      if (
+        document &&
+        input.sourceName &&
+        input.parents?.length &&
+        decision.row.result === "ordinary" &&
+        valid()
+      ) {
+        const limits = access(this.store, input.sourceName, input.parents, input.sent);
+        const job = this.store
+          .all<Job>("job", p.source)
+          .find((candidate) => candidate.version === p.version && candidate.action === "knowledge");
+        if (job && limits.sync && limits.dream !== "off")
+          referenceIndex(
+            this.store,
+            job,
+            text,
+            input.sourceName,
+            limits.generation,
+            keyOf("chat", input.parents, undefined),
+          );
+      }
       return proposal.plan;
     });
   }
@@ -341,6 +444,7 @@ export class ManualArchive {
     if (dws)
       this.store.put("dwsLink", source, {
         original: dws.original.key,
+        version: readPolicy(this.store).version,
         policy: dwsPolicyKey(this.engine.getConfig()),
       });
     const rev = registry.revise(
@@ -360,10 +464,18 @@ export class ManualArchive {
       opts.self ? { speaker: actor, subject: actor, self: "self" } : { self: "unknown" },
     );
     if (opts.self && rule !== "formal") this.archive.native?.noteInterest(evidence, text);
-    const decisions = await this.archive.evaluate(evidence, text, rule);
+    const verify = dwsGuard.getStore();
+    const decisions = verify
+      ? await classified.run({ original: text, valid: verify }, () =>
+          this.archive.evaluate(evidence, text, rule),
+        )
+      : await this.archive.evaluate(evidence, text, rule);
     this.bridge.check();
     registry.current(rev);
-    const policy = keyOf(this.engine.getConfig().bailian.memory.rules);
+    const policy = keyOf(
+      this.engine.getConfig().bailian.memory.rules,
+      ...(readPolicy(this.store).version ? [readPolicy(this.store).version] : []),
+    );
     const id = keyOf(evidence.key, decisions, target, policy);
     const plan = this.store.put<Plan>("manualPlan", id, {
       id,
@@ -454,7 +566,11 @@ export class ManualArchive {
     const { file, hash, text } = input(path, this.engine.stateStore.paths.home, 1048576);
     if (file !== p.file || hash !== p.hash || p.until <= this.store.now())
       return invalid("File changed or approval expired / 原件已变更或批准窗口已过期");
-    return this.publish(p, text, targets);
+    const version = readPolicy(this.store).version;
+    return dwsGuard.run(
+      () => readPolicy(this.store).version === version,
+      () => this.publish(p, text, targets),
+    );
   }
   private async publish(
     p: Plan,
@@ -467,7 +583,13 @@ export class ManualArchive {
     const current = this.engine.getConfig();
     if (matchesSensitive(text, current)) return invalid("已命中本地敏感词");
     const cfg = current.bailian;
-    if (p.policy !== keyOf(cfg.memory.rules))
+    if (
+      p.policy !==
+      keyOf(
+        cfg.memory.rules,
+        ...(readPolicy(this.store).version ? [readPolicy(this.store).version] : []),
+      )
+    )
       return invalid("Rules changed. Re-plan / 记忆规则已变更，请重新生成计划");
     const kb = this.select(p, "A"),
       mem = this.select(p, "B");

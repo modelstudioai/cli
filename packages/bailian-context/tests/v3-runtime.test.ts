@@ -16,6 +16,96 @@ import { renderLocalWebUi } from "../src/web-ui/index.ts";
 import { runCli } from "../src/cli/main.ts";
 import type { BailianHttpRequest } from "../src/adapters/bailian/client.ts";
 
+it("clears only resolved reconciliation reviews after polling or reopening, without resending", async () => {
+  const { home, grant, clock, seed, jobs, store } = fixture();
+  const { source, evidence } = seed("paper");
+  const job = jobs.approve("knowledge", [evidence], evidence.hash, "owner", grant.until);
+  const submit = vi.fn(async () => observeSend(async () => ["file"]));
+  let polls = 0;
+  const open = () =>
+    new Archive({
+      home,
+      tenant: "local",
+      principal: "owner",
+      grant,
+      now: () => clock.now,
+      manualTarget: grant.target,
+      remote: {
+        submit,
+        event: async () => {
+          throw Error("unexpected event");
+        },
+        remove: async () => true,
+        file: async () =>
+          observeSend(async () => {
+            if (++polls === 1) throw Error("temporary");
+            return {
+              file: "file",
+              probe: "file",
+              parse: "PARSE_SUCCESS",
+              job: "COMPLETED",
+              document: "FINISH",
+            };
+          }),
+      },
+    });
+  const review = { source, reason: "reconcile" };
+  const archive = open();
+  try {
+    await archive.gateway!.send(job.key, () => Buffer.from("paper"));
+    await archive.maintain();
+    expect(store.get("review", job.key)).toEqual(review);
+    clock.now += 59999;
+    await archive.maintain();
+    expect(polls).toBe(1);
+    clock.now++;
+    await archive.maintain();
+    expect(store.get("job", job.key)).toMatchObject({ state: "done" });
+    expect(store.get("review", job.key)).toBeUndefined();
+    expect(store.get("nextPoll", job.key)).toBeUndefined();
+  } finally {
+    archive.close();
+  }
+  const unresolved = ["unknown", "failed", "done"].map((state) => {
+    const key = "unresolved-" + state;
+    store.put("job", key, { ...job, key, state, receipt: { state: "pending", ids: ["ticket"] } });
+    store.put("review", key, review);
+    return key;
+  });
+  store.put("cleanup", job.key, { source, state: "pending", due: grant.until });
+  for (const state of ["empty", "done"]) {
+    const key = "memory-" + state;
+    store.put("job", key, {
+      ...job,
+      key,
+      action: "messages",
+      state,
+      receipt: { state, ids: ["event"], nodes: state === "done" ? ["node"] : [] },
+    });
+    store.put("review", key, review);
+  }
+  for (const reason of ["reconcile", "budget_exceeded"]) {
+    store.put("review", job.key, { source, reason });
+    store.put("review", "unrelated", review);
+    const reopened = open();
+    try {
+      await reopened.maintain();
+      expect(store.get("review", job.key)).toEqual(
+        reason === "reconcile" ? undefined : { source, reason },
+      );
+      expect(store.get("review", "unrelated")).toEqual(review);
+      for (const key of unresolved) expect(store.get("review", key)).toEqual(review);
+      expect(store.get("review", "memory-empty")).toBeUndefined();
+      expect(store.get("review", "memory-done")).toBeUndefined();
+      expect(store.get("cleanup", job.key)).toMatchObject({ state: "pending" });
+    } finally {
+      reopened.close();
+    }
+  }
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(polls).toBe(2);
+});
+
 it("source to approval to event and usage via fake ports, no material in ledger", async () => {
   const { grant, home, clock } = fixture();
   const sent: BailianHttpRequest[] = [];

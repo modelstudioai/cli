@@ -9,6 +9,7 @@ import {
   type BailianTransport,
 } from "./adapters/bailian/index.ts";
 import { HeuristicLlmProvider, type LlmProvider } from "./adapters/llm/index.ts";
+import { LocalContext } from "./v3/local-context.ts";
 import { ContextEngine, CronScheduler, DreamEngine, GovernanceEngine } from "./engine/index.ts";
 import { PluginHost, type ContextSourcePlugin } from "./plugins/index.ts";
 import { ContextError } from "./shared/index.ts";
@@ -53,6 +54,8 @@ export interface RuntimeBundle {
   pluginHost: PluginHost;
 }
 
+import { access, agentSource } from "./v3/source-policy.ts";
+import { policy as hostPolicy } from "./v3/host-policy.ts";
 import { budgetTransport } from "./v3/budget.ts";
 export function createRuntimeBundle(options: RuntimeBundleOptions = {}): RuntimeBundle {
   const engine = new ContextEngine({ home: options.home });
@@ -104,6 +107,14 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
               },
         dream: writable && initial.dream.enabled,
         enabled: {
+          privacy: !!(
+            writable &&
+            initial.models &&
+            bridge &&
+            automation(initial) === "auto" &&
+            initial.split?.enabled &&
+            initial.route?.enabled
+          ),
           split: !!(
             writable &&
             initial.models &&
@@ -128,6 +139,15 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
         },
       })
     : undefined;
+  if (archive)
+    engine.allowCapture = (kind, host) =>
+      archive.registry.scopeValid() &&
+      access(archive.store, kind === "wiki" ? "wiki" : host ? agentSource(host) : "daily")
+        .collect &&
+      (!host ||
+        (access(archive.store, agentSource(host)).collect &&
+          hostPolicy(archive.store, host, engine.getConfig()).override.chat !== "off"));
+  if (archive && writable) engine.localContext = new LocalContext(archive, engine);
   if (archive && !writable) archive.store.put("mode", "writer", "readonly");
   if (archive?.options.dailyGrant && writable) {
     engine.recordDaily = async (journal, segmentId, text) => {
@@ -307,6 +327,8 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
     pointerResolver: pluginHost,
   });
 
+  engine.previewForget = (query, scope) =>
+    governance.forgetSemantic({ query, scope, dryRun: true });
   const scheduler = new CronScheduler();
 
   return {

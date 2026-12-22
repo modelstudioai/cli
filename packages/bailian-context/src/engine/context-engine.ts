@@ -1,4 +1,4 @@
-import { excludedFromArchive } from "../v3/privacy.ts";
+import { archiveRestriction, excludedFromArchive } from "../v3/privacy.ts";
 import { randomUUID } from "node:crypto";
 import {
   cleanCacheLogs,
@@ -148,9 +148,18 @@ export interface ContextEngineDeps {
 }
 
 export class ContextEngine {
-  recordWiki?: (text: string, unchanged: () => boolean) => Promise<void>;
+  localContext?: import("../v3/local-context.ts").LocalContext;
+  recordWiki?: (text: string, unchanged: () => boolean, host?: string) => Promise<void>;
   declareDocument?: (object: string, final: boolean, taskEnded: boolean) => unknown;
-  recordDaily?: (journal: string, segmentId: string, text: string, self?: boolean) => Promise<void>;
+  previewForget?: (query: string, scope?: Scope) => Promise<unknown>;
+  allowCapture?: (kind: string, host?: string) => boolean;
+  recordDaily?: (
+    journal: string,
+    segmentId: string,
+    text: string,
+    self?: boolean,
+    host?: string,
+  ) => Promise<void>;
   allowCloudHit?: (item: Pick<StashedFullItem, "id" | "origin" | "source" | "scope">) => boolean;
   recordCacheHit?: (kind: "memory" | "knowledge") => void;
   private readonly cacheLegs = new WeakMap<QueryResponse, ("memory" | "knowledge")[]>();
@@ -268,9 +277,17 @@ export class ContextEngine {
       });
     }
 
-    const profileText = cfg.bailian.memory.profileEnabled ? "" : this.mdStore.readProfile();
-    const activeText = this.mdStore.readActive();
-    const interests = cfg.bailian.memory.profileEnabled ? [] : this.mdStore.readInterests().topics;
+    const local =
+      !options.host && scopes.includes("default") ? (this.localContext?.active() ?? []) : [];
+    const values = (kind: string) =>
+      local.filter((row) => row.kind === kind).map((row) => row.value);
+    const profileText = cfg.bailian.memory.profileEnabled
+      ? ""
+      : [this.mdStore.readProfile(), ...values("profile")].filter(Boolean).join("\n");
+    const activeText = [this.mdStore.readActive(), ...values("focus")].filter(Boolean).join("\n");
+    const interests = cfg.bailian.memory.profileEnabled
+      ? []
+      : [...new Set([...this.mdStore.readInterests().topics, ...values("interest")])];
 
     const allDocs = this.index.listAll().filter((d) => isScopeAllowed(scopes, d.scope));
     const skills = allDocs
@@ -282,6 +299,14 @@ export class ContextEngine {
         tags: d.frontmatter.skill_tags ?? d.frontmatter.tags,
         scope: d.scope,
       }));
+    for (const item of local.filter((row) => row.kind === "skill"))
+      skills.push({
+        id: item.id,
+        name: item.value.split(/[:：]/u)[0],
+        description: item.value,
+        tags: [],
+        scope: "default",
+      });
     const digestCount = allDocs.filter(
       (d) =>
         (d.kind === "personal" || d.kind === "procedure" || d.kind === "wiki") &&
@@ -637,6 +662,14 @@ export class ContextEngine {
     id: string,
     options: { host?: string; scope?: Scope } = {},
   ): Promise<ExpandResultItem> {
+    if (
+      id.startsWith("local-review-") &&
+      !options.host &&
+      resolveAllowedScopes(this.getConfig(), options.host, options.scope).includes("default")
+    ) {
+      const item = this.localContext?.active().find((row) => row.id === id && row.kind === "skill");
+      if (item) return { id, found: true, origin: "local", content: item.value };
+    }
     const [first] = await this.expand([id], options);
     if (!first || !first.found) {
       throw new ContextError("NOT_FOUND", first?.message ?? `Skill "${id}" not found.`, 404);
@@ -685,6 +718,8 @@ export class ContextEngine {
       : `curate:${kind}:${targetScope}:${sha256Text(text).slice(0, 12)}`;
 
     return this.queue.enqueue(jobKey, async () => {
+      if (this.allowCapture?.(kind, req.host) === false)
+        throw new ContextError("SCOPE_DENIED", "Collection disabled / 来源已停止采集", 403);
       let id: string;
       let relPath: string;
 
@@ -702,7 +737,7 @@ export class ContextEngine {
             (excludedFromArchive(value, cfg) ||
               /^(private|derived|dream|recall|temporary|local-only|draft)$/iu.test(value)),
         ) &&
-        !excludedFromArchive(text, cfg);
+        !archiveRestriction(text);
       if (kind === "daily") {
         const segmentId = cfg.v3 ? randomUUID() : undefined;
         const res = this.mdStore.appendDailyEntry({
@@ -716,12 +751,17 @@ export class ContextEngine {
         relPath = res.relPath;
         id = `daily:${segmentId ?? sha256Text(text).slice(0, 8)}`;
         if (segmentId && original && !/^### /mu.test(text)) {
-          await this.recordDaily?.(
-            relPath,
-            segmentId,
-            text,
-            req.verifiedSelf === true && !req.host,
-          );
+          if (/^(关注事项|关注|兴趣|画像|技能)[：:]/u.test(text)) {
+            if (req.verifiedSelf === true && !req.host && !req.files?.length)
+              await this.localContext?.capture(relPath, segmentId, text);
+          } else
+            await this.recordDaily?.(
+              relPath,
+              segmentId,
+              text,
+              req.verifiedSelf === true && !req.host,
+              req.host,
+            );
         }
       } else {
         const doc = this.mdStore.writeDigestEntry({
@@ -752,7 +792,11 @@ export class ContextEngine {
             text,
           )
         ) {
-          await this.recordWiki(text, () => this.mdStore.loadDocument(doc.absPath).raw === doc.raw);
+          await this.recordWiki(
+            text,
+            () => this.mdStore.loadDocument(doc.absPath).raw === doc.raw,
+            req.host,
+          );
         }
       }
 

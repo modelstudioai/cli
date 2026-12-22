@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { Intent } from "../../v3/meter.ts";
+import { credentialRisk } from "../../v3/privacy.ts";
 import { getConfigPath, readConfigFile } from "bailian-cli-core";
 import {
   ContextError,
@@ -185,6 +186,12 @@ function safeEndpointPath(rawUrl: string): string {
   }
 }
 
+function checkContent(payload: string | Buffer) {
+  if (credentialRisk(payload.toString())) {
+    throw new ContextError("BAILIAN_ERROR", "Credential risk / 内容疑似包含凭据", 400);
+  }
+}
+
 export class FetchBailianTransport implements BailianTransport {
   private readonly redirect?: "error";
   private readonly send: (work: () => Promise<Response>) => Promise<Response>;
@@ -206,6 +213,7 @@ export class FetchBailianTransport implements BailianTransport {
   }
 
   async requestJson<T>(req: BailianHttpRequest): Promise<T> {
+    for (const value of new URL(req.url).searchParams.values()) checkContent(value);
     const start = Date.now();
     const endpoint = safeEndpointPath(req.url);
     const headers: Record<string, string> = {
@@ -237,6 +245,7 @@ export class FetchBailianTransport implements BailianTransport {
       headers["Content-Type"] = headers["Content-Type"] ?? "application/json";
       payload = JSON.stringify(req.body);
     }
+    if (payload) checkContent(payload);
 
     this.logger?.debug({
       module: "bailian",
@@ -291,10 +300,14 @@ export class FetchBailianTransport implements BailianTransport {
           detail: text.slice(0, 240),
         },
       });
+      const retry = resp.headers.get("retry-after");
+      const retryAt =
+        retry && (/^\d+$/u.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry));
       throw new ContextError(
         "BAILIAN_ERROR",
         `Bailian API ${req.method} ${endpoint} failed (${resp.status}): ${text.slice(0, 300)}`,
         resp.status,
+        typeof retryAt === "number" && Number.isSafeInteger(retryAt) ? { retryAt } : undefined,
       );
     }
 
@@ -329,6 +342,8 @@ export class FetchBailianTransport implements BailianTransport {
   }
 
   async putRaw(url: string, data: Uint8Array, headers: Record<string, string> = {}): Promise<void> {
+    const snapshot = Buffer.from(data);
+    checkContent(snapshot);
     const start = Date.now();
     const safeUrl = safeEndpointPath(url);
     let resp: Response;
@@ -338,7 +353,7 @@ export class FetchBailianTransport implements BailianTransport {
           redirect: this.redirect,
           method: "PUT",
           headers,
-          body: Buffer.from(data),
+          body: snapshot,
           signal: AbortSignal.timeout(60_000),
         }),
       );

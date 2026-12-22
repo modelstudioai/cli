@@ -107,7 +107,13 @@ export function applySetupPatch(
     cfg.controls = {
       ...cfg.controls,
       ...patch.controls,
-      generation: (cfg.controls?.generation ?? 0) + 1,
+      generation: Object.entries(patch.controls).every(
+        ([key, value]) =>
+          JSON.stringify(cfg.controls?.[key as keyof typeof patch.controls]) ===
+          JSON.stringify(value),
+      )
+        ? cfg.controls?.generation
+        : (cfg.controls?.generation ?? 0) + 1,
     };
     if (
       Object.entries(patch).every(

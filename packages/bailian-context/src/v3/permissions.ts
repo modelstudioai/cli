@@ -251,7 +251,11 @@ export function permissionText(v: ReturnType<typeof permissionView>) {
       " · 默认范围 " +
       v.defaultScope +
       " · 私密内容 " +
-      (v.privateEgress ? "旧版允许同步" : "仅本地"),
+      (v.v3
+        ? "请查 pctx privacy show / Check privacy show"
+        : v.privateEgress
+          ? "旧版允许同步"
+          : "仅本地"),
     "归档偏好 · Wiki " +
       v.controls.wiki +
       " · 日记即时分流 " +
@@ -262,7 +266,7 @@ export function permissionText(v: ReturnType<typeof permissionView>) {
       v.controls.skillReview +
       " · 历史补归档 " +
       v.controls.backfill,
-    "内置敏感检测始终启用 · 附加词 " +
+    "凭据保护始终启用 / Credential protection active · 附加词 " +
       v.controls.sensitiveTermsCount +
       " 个 · 云端月度预留上限 " +
       (v.controls.cloudLimitFen === null ? "未设置" : v.controls.cloudLimitFen + " 分") +

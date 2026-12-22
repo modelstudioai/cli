@@ -3,6 +3,7 @@ import type { Archive } from "../v3/runtime.ts";
 import { journalParts } from "../v3/governance.ts";
 import type { Job } from "../v3/jobs.ts";
 import { digest } from "../v3/store.ts";
+import { externalChatReference } from "../v3/privacy.ts";
 import {
   estimateTokens,
   ScopeSchema,
@@ -52,10 +53,14 @@ export function filterDailyContentForDream(
   if (current) sections.push(current);
 
   if (sections.length === 0) {
-    return !includePrivate && doc.scope === "private" ? null : doc.body;
+    return (!includePrivate && doc.scope === "private") || externalChatReference(doc.body)
+      ? null
+      : doc.body;
   }
 
+  if (externalChatReference(preamble.join("\n"))) preamble.length = 0;
   const keptSections = sections.filter((sec) => {
+    if (externalChatReference(sec.join("\n"))) return false;
     const metaLine = sec.find((l) => l.trimStart().startsWith(">"));
     // These entries already have a dedicated Memory or Knowledge route.
     if (metaLine && /source: dingtalk:\/\/(chat|minutes|doc)\//.test(metaLine)) return false;
@@ -145,6 +150,22 @@ export class DreamEngine {
     if (!cfg.dream.enabled || cfg.v3?.mode === "readonly") {
       return { due: false, reason: "disabled" };
     }
+    const cloud = this.archive?.cloudDream;
+    if (cloud?.enabled()) {
+      const since = cloud.status().since ?? nowMs;
+      const minute = Math.floor(nowMs / 60000);
+      const window = findLatestCronMatch(
+        cfg.dream.cron,
+        Math.max(Math.ceil(since / 60000), minute - 7 * 1440),
+        minute,
+      );
+      if (
+        window &&
+        !this.archive?.store.get("window", String(Math.floor(window.getTime() / 60000)))
+      )
+        return { due: true, reason: "completed", matchedWindow: window };
+      if (cloud.due(nowMs)) return { due: true, reason: "completed", matchedWindow: now };
+    }
     if (
       this.archive?.store
         .all<Job>("job")
@@ -159,6 +180,7 @@ export class DreamEngine {
     }
 
     const state = this.engine.stateStore.loadState();
+
     const rawDailyDocs = this.engine.mdStore.listDailyDocumentsSince(
       state.dreamCheckpoint,
       cfg.dream.scanDays,
@@ -233,8 +255,13 @@ export class DreamEngine {
       meta: { matchedWindow: windowIso },
     });
     try {
-      const result = await this.run({ dryRun: false, now, localOnly: options.localOnly });
-      if (this.archive && !result.reason)
+      const result = await this.run({
+        dryRun: false,
+        now,
+        localOnly: options.localOnly,
+        window: windowIso,
+      });
+      if (this.archive && !result.reason && result.cloud?.state !== "claimed")
         this.archive.store.put("window", String(matchedMin), true);
       this.retryState = null;
       return {
@@ -277,8 +304,42 @@ export class DreamEngine {
   }
 
   async run(
-    options: { dryRun?: boolean; now?: Date; localOnly?: boolean } = {},
+    options: { dryRun?: boolean; now?: Date; localOnly?: boolean; window?: string } = {},
   ): Promise<DreamRunResult> {
+    const started = Date.now();
+    try {
+      const result = await this.execute(options);
+      if (!result.reason)
+        this.engine.logger.info({
+          module: "dream",
+          event: result.dryRun ? "run.preview" : "run.completed",
+          durationMs: Date.now() - started,
+          message: "Dream run finished",
+          meta: {
+            scanned: result.scannedDailyFiles.length,
+            applied: result.applied.length,
+            pending: result.queuedToInbox.length,
+            governance: result.governance?.state,
+            cloud: result.cloud?.state,
+          },
+        });
+      return result;
+    } catch (error) {
+      this.engine.logger.warn({
+        module: "dream",
+        event: "run.failed",
+        durationMs: Date.now() - started,
+        message: "Dream run failed",
+      });
+      throw error;
+    }
+  }
+  private async execute(options: {
+    window?: string;
+    dryRun?: boolean;
+    now?: Date;
+    localOnly?: boolean;
+  }): Promise<DreamRunResult> {
     const start = Date.now();
     const refNow = options.now ?? new Date();
     const dryRun = options.dryRun ?? false;
@@ -341,7 +402,7 @@ export class DreamEngine {
         governance,
         cloud: options.localOnly
           ? undefined
-          : await archive.cloudDream?.run(dryRun, cfg.dream.maxUnits),
+          : await archive.cloudDream?.run(dryRun, cfg.dream.maxUnits, options.window),
         scannedDailyFiles: docs.map((doc) => doc.relPath),
         applied: [],
         queuedToInbox: [],

@@ -1,3 +1,4 @@
+import { access, scopeId } from "./source-policy.ts";
 import { Registry, type Grant, type Evidence } from "./registry.ts";
 import { digest, keyOf } from "./store.ts";
 
@@ -133,9 +134,32 @@ export class DwsIngress {
       !Number.isSafeInteger(message.version)
     )
       return;
+    const sourceName = message.kind === "private" ? "dingtalk.direct" : "dingtalk.group";
+    if (
+      !message.withdrawn &&
+      !access(this.store, sourceName, [scopeId(this.store, sourceName, account, message.chat)])
+        .collect
+    )
+      return;
     const key = keyOf(tenant, account, message.chat, message.message);
     return this.store.atomic(() => {
-      const prior = this.store.get<{ version: number; source: string }>("message", key);
+      const prior = this.store.get<{
+        version: number;
+        source: string;
+        evidence: string;
+        kind?: string;
+        blocked?: boolean;
+      }>("message", key);
+      // Changing an envelope timestamp cannot convert local-only content into a new grant.
+      if (
+        prior &&
+        !message.withdrawn &&
+        !message.blocked &&
+        !message.quoted &&
+        (prior.kind !== message.kind ||
+          this.store.get<Evidence>("evidence", prior.evidence)?.hash === digest(message.text))
+      )
+        return;
       if (prior && prior.version >= message.version && !message.withdrawn) return;
       if (message.withdrawn) {
         if (prior && prior.version <= message.version) this.registry.revoke(prior.source, true);

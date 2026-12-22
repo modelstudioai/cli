@@ -245,10 +245,22 @@ export class Registry {
       this.store.drop("traceSource", keyOf(source, link.traceId));
     }
   }
+  private forgetDreamBody(source: string, evidence?: string) {
+    for (const note of this.store.all<import("./dream-ledger.ts").Note>("dreamNote")) {
+      if (note.journal !== "dws" || !note.evidence) continue;
+      if (
+        evidence
+          ? note.evidence === evidence
+          : this.store.get<Evidence>("evidence", note.evidence)?.source === source
+      )
+        this.store.drop("dreamBody", note.key);
+    }
+  }
   withdraw(key: string) {
     this.store.atomic(() => {
       const evidence = this.store.require<Evidence>("evidence", key);
       this.redactTraces(evidence.source);
+      this.forgetDreamBody(evidence.source, key);
       this.store.put("withdrawn", key, { source: evidence.source, at: this.store.now() });
       for (const job of this.store.all<Task & { evidence: string[] }>("job", evidence.source)) {
         if (job.evidence.includes(key) && ["ready", "delay", "leased", "hold"].includes(job.state))
@@ -261,6 +273,7 @@ export class Registry {
     return this.store.atomic(() => {
       const row = this.store.require<Source>("source", source);
       if (row.revoked && !deleted) return;
+      this.forgetDreamBody(source);
       this.redactTraces(source);
       this.cancel(source);
       this.store.put("source", source, {

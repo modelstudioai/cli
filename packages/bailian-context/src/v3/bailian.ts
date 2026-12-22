@@ -1,4 +1,5 @@
 import { budgetTransport, BudgetDenied } from "./budget.ts";
+import { directoryReader } from "./catalog-read.ts";
 import { NativeMemory } from "./native-memory.ts";
 import {
   memoryEndpoint,
@@ -23,10 +24,14 @@ import {
 import type { ContextEngine, StashedFullItem } from "../engine/index.ts";
 import { ContextError, type PctxConfig } from "../shared/index.ts";
 import type { ManualArchive } from "./manual.ts";
-import { unsafeText, excludedFromArchive, matchesSensitive } from "./privacy.ts";
+import { keyOf } from "./store.ts";
+import { access, agentSource, classify } from "./source-policy.ts";
+import { policy as hostPolicy } from "./host-policy.ts";
+import { unsafeText, archiveRestriction, matchesSensitive, credentialRisk } from "./privacy.ts";
 import { dwsGuard, validDws } from "./dws-cloud.ts";
 import { Originals } from "./originals.ts";
 import { CloudDream } from "./cloud-dream.ts";
+import { drainHost } from "./host-policy.ts";
 import type { Source } from "./registry.ts";
 import type { Archive } from "./runtime.ts";
 import { RejectedSend, type Reference, type Remote } from "./gateway.ts";
@@ -79,7 +84,12 @@ export function manualBridge(
   const transport: BailianTransport = {
     async requestJson<T>(req: BailianHttpRequest) {
       check();
-      if (new URL(req.url).origin !== origin) throw denied();
+      if (
+        credentialRisk(JSON.stringify(req.body ?? {})) ||
+        (req.rawBody && credentialRisk(Buffer.from(req.rawBody).toString())) ||
+        new URL(req.url).origin !== origin
+      )
+        throw denied();
       if (
         mode === "search" &&
         !(
@@ -115,12 +125,13 @@ export function manualBridge(
           "BAILIAN_ERROR",
           "Bailian request failed / 百炼请求失败 (HTTP " + status + ")",
           status,
+          error instanceof ContextError ? error.details : undefined,
         );
       }
     },
     async putRaw(url, data, headers) {
       check();
-      if (mode === "search") throw denied();
+      if (mode === "search" || credentialRisk(Buffer.from(data).toString())) throw denied();
       const dst = new URL(url);
       if (
         dst.protocol !== "https:" ||
@@ -347,19 +358,27 @@ export function manualBridge(
       const cloud = new CloudDream(archive, engine, target);
       archive.cloudDream = dream = cloud;
       if (mode === "auto" && manual) {
-        engine.recordWiki = async (text, unchanged) => {
+        archive.drainHost = async () => {
+          if (current() && apiKey())
+            await drainHost(archive, manual, () => engine.stateStore.loadConfig());
+        };
+        engine.recordWiki = async (text, unchanged, host) => {
           const valid = () =>
             current() &&
             !!apiKey() &&
             engine.getConfig().scopes.default === "default" &&
+            (!host ||
+              (access(archive.store, agentSource(host)).sync &&
+                hostPolicy(archive.store, host, engine.getConfig()).chat &&
+                hostPolicy(archive.store, host, engine.getConfig()).mode === "auto")) &&
             engine.getConfig().controls?.wiki !== "local" &&
             !matchesSensitive(text, engine.getConfig()) &&
             unchanged();
           try {
-            if (!valid() || excludedFromArchive(text) || Buffer.byteLength(text) > 8192) return;
+            if (!valid() || archiveRestriction(text) || Buffer.byteLength(text) > 8192) return;
             // Share note identity with daily ingestion but never enable Memory
             // or synthesis for a wiki card.
-            await manual.autoDaily(text, false, valid);
+            await manual.autoDaily(text, false, valid, { source: "wiki", object: keyOf(text) });
           } catch {
             engine.logger.warn({
               module: "engine",
@@ -370,11 +389,29 @@ export function manualBridge(
           }
         };
       }
-      engine.recordDaily = async (journal, segment, text, self) => {
+      engine.recordDaily = async (journal, segment, text, self, host) => {
         try {
           if (!current() || mode === "search" || engine.getConfig().scopes.default === "private")
             return;
-          cloud.register(journal, segment, text);
+          const source = host ? agentSource(host) : "daily";
+          const material = { source, object: segment };
+          const limits = access(archive.store, source);
+          const permitted = () =>
+            current() &&
+            !!apiKey() &&
+            cloud.validateDaily(journal, segment, text) &&
+            (!host ||
+              (hostPolicy(archive.store, host, engine.getConfig()).mode === mode &&
+                hostPolicy(archive.store, host, engine.getConfig()).chat));
+          if (!limits.sync || !permitted()) {
+            if (limits.dream !== "off") cloud.filteredDaily();
+            return;
+          }
+          if (limits.dream !== "off" && cloud.enabled()) {
+            const decision = await classify(archive, engine.getConfig(), material, text, permitted);
+            if (decision.allow && decision.row.result === "ordinary")
+              cloud.register(journal, segment, text, host);
+          }
           if (
             mode === "auto" &&
             manual &&
@@ -388,7 +425,8 @@ export function manualBridge(
                 current() &&
                 engine.getConfig().scopes.default === "default" &&
                 engine.getConfig().controls?.daily !== "local" &&
-                cloud.validateDaily(journal, segment, text),
+                permitted(),
+              material,
             );
         } catch {
           engine.logger.warn({
@@ -437,7 +475,77 @@ export function manualBridge(
           return false;
         return !hit.source?.startsWith("pctx-v3:");
       }
+      cloud.lookup = async (term, kind) => {
+        const cfg = engine.getConfig();
+        if (!cloud.enabled() || !current() || !apiKey() || unsafeText(term, cfg)) return [];
+        const allowed = (ref: Reference) => {
+          if (
+            ref.kind !== kind ||
+            ref.target !== target ||
+            !archive.gateway?.visible(ref) ||
+            (kind === "memory" &&
+              (!archive.native?.allows(ref.key) ||
+                (!archive.store.get("nativeSend", ref.key) &&
+                  (cfg.bailian.memory.rules ||
+                    cfg.bailian.memory.profileEnabled ||
+                    !cfg.bailian.memory.obsProjectId))))
+          )
+            return false;
+          const origin =
+            archive.store.get<import("./dream-ledger.ts").Index>("dreamReference", ref.key) ??
+            archive.store.get<
+              Pick<
+                import("./dream-ledger.ts").Index,
+                "source" | "generation" | "parents" | "sent"
+              > & { audience?: string }
+            >("dreamReceipt", ref.key);
+          if (!origin || (origin.audience && origin.audience !== "default")) return false;
+          const limits = access(archive.store, origin.source, origin.parents, origin.sent);
+          return (
+            limits.sync &&
+            !limits.private &&
+            limits.dream !== "off" &&
+            limits.generation === origin.generation
+          );
+        };
+        const eligible = archive.store.all<Reference>("ref").filter(allowed);
+        if (!eligible.length) return [];
+        const hits =
+          kind === "memory"
+            ? await mem.searchMemory(term, ["default"], 3)
+            : await kb.searchKnowledge(term, ["default"], 3);
+        return hits.filter(visible).flatMap((hit) => {
+          const remote = kind === "knowledge" ? hit.source?.replace(/^bailian:kb:/u, "") : hit.id;
+          const ref = eligible.find((entry) => entry.remote === remote);
+          if (!ref || !hit.fullContent || unsafeText(hit.fullContent, cfg) || !allowed(ref))
+            return [];
+          return [{ key: ref.key, content: hit.fullContent.slice(0, 512) }];
+        });
+      };
       engine.allowCloudHit = visible;
+      archive.directory = directoryReader(
+        readTransport,
+        () => {
+          check();
+          const cfg = engine.getConfig();
+          if (
+            !apiKey() ||
+            mode === "search" ||
+            cfg.scopes.default === "private" ||
+            !archive.registry.scopeValid()
+          )
+            throw denied();
+          return cfg;
+        },
+        (id, knowledge, source) =>
+          visible({
+            id,
+            origin: knowledge ? "bailian_rag" : "bailian_memory",
+            scope: "default",
+            source: knowledge ? "bailian:kb:" + id : source,
+          }),
+        (node) => archive.native!.approvedSkill(node),
+      );
       engine.setCloudProviders({
         cloudMemory: {
           isConfigured: () => current() && mem.isConfigured() && !!memory.libraryId,

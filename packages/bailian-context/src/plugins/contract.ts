@@ -93,6 +93,7 @@ export interface PluginHostContext {
     ): void;
     check(): void;
     directArtifacts?(): boolean;
+    canCollect?(kind: "documents" | "minutes" | "attachments"): boolean;
   };
   acceptsChat?: (chat: string, kind: "group" | "private" | "unknown") => boolean;
   readonly pluginId: string;

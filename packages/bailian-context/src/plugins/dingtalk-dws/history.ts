@@ -175,16 +175,29 @@ export class DwsHistory {
           );
           if (generation !== this.generation) return;
           this.host.localDws?.check();
-          const notices = group.messages.filter(
-            (row) => !identify(row, this.profile, ownOpen).withdrawn,
-          );
+          const notices = group.messages.filter((row) => {
+            const identity = identify(row, this.profile, ownOpen);
+            return (
+              !identity.withdrawn &&
+              !identity.quoted &&
+              !restricted(group) &&
+              !restrictedMessage(row) &&
+              (row.openConversationId == null ||
+                row.openConversationId === group.openConversationId) &&
+              (row.singleChat == null || row.singleChat === group.singleChat)
+            );
+          });
           if (
+            this.host.localDws?.canCollect?.("documents") !== false &&
             (chatKind === "group" ||
               (this.host.localDws?.directArtifacts?.() && chatKind === "private")) &&
             (!this.host.acceptsChat || this.host.localDws)
           )
             newDocumentRefs += this.documents.remember(group.openConversationId, notices, chatKind);
-          if (!this.host.acceptsChat || this.host.localDws)
+          if (
+            (!this.host.acceptsChat || this.host.localDws) &&
+            this.host.localDws?.canCollect?.("minutes") !== false
+          )
             this.minutes.remember(
               notices.flatMap((row) =>
                 notificationMinutes(row).map((taskUuid) => ({
@@ -213,6 +226,7 @@ export class DwsHistory {
                 row.openConversationId !== group.openConversationId) ||
               (row.singleChat != null && row.singleChat !== group.singleChat),
             attachments:
+              this.host.localDws?.canCollect?.("attachments") !== false &&
               (row.openConversationId == null ||
                 row.openConversationId === group.openConversationId) &&
               (row.singleChat == null || row.singleChat === group.singleChat)

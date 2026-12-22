@@ -95,8 +95,8 @@ function setup(
   initial.updateState((state) => {
     state.plugins[id] = { history: { profile, since, through } };
   });
-  const send = vi.fn(async () => {
-    throw Error("no network");
+  const send = vi.fn(async (content: string) => {
+    throw Error("synthetic transport stopped at the content boundary: " + content.length);
   });
   const calls: string[][] = [];
   const runner: DwsCommandRunner = {
@@ -139,7 +139,21 @@ function setup(
   };
   bundle = createRuntimeBundle({
     home,
-    transport: { requestJson: send, putRaw: send },
+    transport: {
+      async requestJson<Result>(
+        request: import("../src/adapters/bailian/client.ts").BailianHttpRequest,
+      ) {
+        if (request.url.endsWith("/applyFileUploadLease"))
+          return {
+            data: {
+              leaseId: "fixture",
+              param: { url: "https://synthetic.oss-cn-beijing.aliyuncs.com/upload" },
+            },
+          } as Result;
+        return send(JSON.stringify(request.body)) as Promise<Result>;
+      },
+      putRaw: async (_url, data) => send(Buffer.from(data).toString()),
+    },
     builtinLoaders: { "builtin:dingtalk-dws": async () => createDingtalkDwsPlugin(runner) },
   });
   return {
@@ -276,6 +290,7 @@ it("uses only authorized new group documents and minutes, never signed links, ol
   expect(send).toHaveBeenCalledTimes(2);
   expect(calls).toContain("会议结论");
   expect(calls).toContain("规范更新");
+  expect(calls).not.toMatch(/qwen-plus|decision-model/u);
   expect(calls).not.toMatch(/redacted|dm-sample|ignored|unknown-sample|taskUuid|group-sample/);
   await vi.advanceTimersByTimeAsync(61000);
   expect(send).toHaveBeenCalledTimes(2);

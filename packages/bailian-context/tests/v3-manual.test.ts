@@ -5,7 +5,18 @@ import { documentEvent, enqueueDocuments } from "../src/cli/document-hook.ts";
 import { attachmentsOf, download } from "../src/plugins/dingtalk-dws/attachments.ts";
 import { it, expect, afterEach, vi } from "vitest";
 import { createRuntimeBundle, type RuntimeBundle } from "../src/runtime-bundle.ts";
+import {
+  access,
+  settings,
+  classify,
+  scopeId,
+  pathScopes,
+  readPolicy,
+} from "../src/v3/source-policy.ts";
+import { policyCommand } from "../src/cli/privacy.ts";
 import { runCli } from "../src/cli/main.ts";
+import { receive } from "../src/cli/session.ts";
+import { handleMcpJsonRpc } from "../src/daemon/mcp.ts";
 import { createDingtalkDwsPlugin, type DwsCommandRunner } from "../src/plugins/index.ts";
 import { mkdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -63,10 +74,14 @@ function setup() {
   const sent: { path: string; body: Record<string, unknown> }[] = [];
   let upload = "";
   const flags = {
+    ingesting: false,
     delay: false,
     timeout: false,
     wrongDoc: false,
     failModel: false,
+    privacyTimeout: false,
+    privacy: "ordinary",
+    synthesis: undefined as undefined | ((text: string) => Response | undefined),
     low: false,
     legacy: false,
     conflict: false,
@@ -81,8 +96,33 @@ function setup() {
     }
     if (path.endsWith("/chat/completions")) {
       if (flags.failModel) return Response.json({ message: "not logged" }, { status: 403 });
+      if (body.messages[0].content.includes("判断片段是否")) {
+        if (flags.privacyTimeout) throw new DOMException("Synthetic timeout", "TimeoutError");
+        flags.change?.();
+        return ok({
+          choices: [{ finish_reason: "stop", message: { content: flags.privacy } }],
+          usage: { total_tokens: 17 },
+        });
+      }
+      if (body.messages[0].content.includes('"keep"')) {
+        const parts = JSON.parse(body.messages[1].content) as { text: string }[];
+        return ok({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content: JSON.stringify({
+                  keep: parts.flatMap((part, index) => (part.text.includes("规则") ? [index] : [])),
+                }),
+              },
+            },
+          ],
+        });
+      }
       if (body.messages[0].content.includes("conclusions")) {
         flags.change?.();
+        const override = flags.synthesis?.(body.messages[1].content);
+        if (override) return override;
         return ok({
           choices: [
             {
@@ -152,7 +192,7 @@ function setup() {
     if (path.endsWith("/index_job/status"))
       return ok({
         data: {
-          ingestion_status: "COMPLETED",
+          ingestion_status: flags.ingesting ? "RUNNING" : "COMPLETED",
           total_count: 1,
           rows: [{ doc_id: "k1", code: "FINISH" }],
         },
@@ -412,9 +452,299 @@ it("preserves receipts and stops automatic polling at the manual deadline", asyn
   expect(sent).toHaveLength(count);
 });
 
-async function setupCloudDream() {
+it("accepts only unambiguous synthesis JSON and exact integer strings", async () => {
+  const { parseSynthesis } = await import("../src/v3/governance.ts");
+  const valid = {
+    scope: "default",
+    until: "9007199254740991",
+    conflicts: [],
+    conclusions: [{ claim: "确认", evidence: ["0", "1"] }],
+  };
+  const json = JSON.stringify(valid);
+  expect(parseSynthesis("```json\n" + json + "\n```").conclusions[0].evidence).toEqual([0, 1]);
+  for (const invalid of [
+    "mixed" + json,
+    json + json,
+    json.replace("{", '{"scope":"default",'),
+    ...["01", "-1", "9007199254740992", null].map((until) => JSON.stringify({ ...valid, until })),
+  ])
+    expect(() => parseSynthesis(invalid)).toThrow();
+});
+it("recovers exactly one failed topic once without leaking model fields", async () => {
+  const { b, flags, sent, start } = await setupCloudDream();
+  for (const label of ["甲", "乙", "丙", "丁", "戊"])
+    await b.engine.curate({ text: "【规范】流程" + label + "已确认" });
+  await b.engine.curate({ text: "【其他】明天开会" });
+  flags.synthesis = () =>
+    Response.json({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: {
+            content:
+              '{"sensitiveKey":"secretValue","scope":"default","until":1,"conflicts":[],"conclusions":[]}',
+          },
+        },
+      ],
+    });
+  const cloud = b.archive!.cloudDream!;
+  await b.dream.run();
+  const row = cloud.history(true).items[0];
+  expect(row.diagnostics?.[0]).toMatchObject({ stage: "schema", code: "extra" });
+  expect(JSON.stringify(b.archive!.store.all("synthesis"))).not.toContain("sensitiveKey");
+  expect(sent.find((entry) => entry.path.endsWith("completions"))?.body).toMatchObject({
+    response_format: { type: "json_object" },
+    enable_thinking: false,
+  });
+  expect((await cloud.recover(row.at, 4)).state).toBe("blocked");
+  expect((await cloud.recover(row.at, 5)).state).toBe("preview");
+  flags.synthesis = undefined;
+  const results = await Promise.all([
+    cloud.recover(row.at, 5, true),
+    cloud.recover(row.at, 5, true),
+  ]);
+  expect(results.map((result) => result.state).sort()).toEqual(["blocked", "done"]);
+  expect((await start().archive!.cloudDream!.recover(row.at, 5, true)).state).toBe("blocked");
+  expect(sent.filter((entry) => entry.path.endsWith("completions"))).toHaveLength(2);
+  expect(
+    b.archive!.store.all<{ state: string }>("dreamNote").filter((note) => note.state === "waiting"),
+  ).toHaveLength(1);
+});
+it.each(["no_conclusion", "invalid_evidence", "expired", "invalid_format"])(
+  "holds %s without sending a knowledge job",
+  async (reason) => {
+    const { b, flags, sent } = await setupCloudDream();
+    for (const label of ["甲", "乙"])
+      await b.engine.curate({ text: "【规范】流程" + label + "已确认" });
+    flags.synthesis = () =>
+      Response.json({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: {
+              content: JSON.stringify({
+                scope: "default",
+                until: reason === "expired" ? 1 : Number.MAX_SAFE_INTEGER,
+                conflicts: [],
+                conclusions:
+                  reason === "invalid_evidence"
+                    ? [{ claim: "结论", evidence: [0, 2] }]
+                    : reason === "invalid_format"
+                      ? undefined
+                      : [],
+              }),
+            },
+          },
+        ],
+      });
+    await b.dream.run();
+    const row = b.archive!.cloudDream!.history(true).items[0];
+    expect(row.reasons[reason]).toBe(2);
+    expect(sent.some((entry) => entry.path.endsWith("job/create"))).toBe(false);
+    if (reason === "invalid_format") {
+      expect(row.diagnostics?.[0]).toMatchObject({
+        field: "conclusions",
+        expected: "array",
+        actual: "undefined",
+      });
+      const hold = b.archive!.store.all<{ refs: string[] }>("synthesis")[0];
+      b.archive!.registry.withdraw(hold.refs[0]);
+      expect((await b.archive!.cloudDream!.recover(row.at, 2, true)).state).toBe("blocked");
+    }
+  },
+);
+function dreamResponse(...claims: string[]) {
+  return Response.json({
+    choices: [
+      {
+        finish_reason: "stop",
+        message: {
+          content: JSON.stringify({
+            scope: "default",
+            until: Number.MAX_SAFE_INTEGER,
+            conflicts: [],
+            conclusions: claims.map((claim) => ({ claim, evidence: [0, 1] })),
+          }),
+        },
+      },
+    ],
+  });
+}
+it.each(["type", "source", "oldValue", "newValue", "supplement", "replacement"])(
+  "rejects extra conclusion metadata %s without recording content",
+  async (extra) => {
+    const { b, flags, sent } = await setupCloudDream(true);
+    for (const text of ["【规范】手册支持离线导出", "【规范】离线导出功能可用"])
+      await b.engine.curate({ text });
+    flags.synthesis = () => extraResponse(extra);
+    await b.dream.run();
+    const diagnostic = b.archive!.cloudDream!.history(true).items[0].diagnostics;
+    expect(diagnostic).toEqual([
+      {
+        stage: "schema",
+        code: "extra",
+        field: "conclusions",
+        conclusionIndex: "1",
+        expected: "object",
+        actual: "object",
+      },
+    ]);
+    expect(JSON.stringify(b.archive!.store.all("synthesis"))).not.toContain("privateMarker");
+    const requests = sent.filter((item) =>
+      JSON.stringify(item.body.messages ?? []).includes("conclusions"),
+    );
+    expect(requests).toHaveLength(1);
+    expect(sent.some((item) => item.path.endsWith("job/create"))).toBe(false);
+    const body = requests[0].body;
+    expect(body).toMatchObject({
+      model: "qwen-plus",
+      enable_thinking: false,
+      temperature: 0,
+      response_format: { type: "json_object" },
+    });
+    const messages = body.messages as { role: string; content: string }[];
+    expect(messages.map((message) => message.role)).toEqual(["system", "user"]);
+    expect(JSON.parse(messages[1].content)).toHaveLength(2);
+    const { parseSynthesis } = await import("../src/v3/governance.ts");
+    const examples = messages[0].content
+      .split("\n")
+      .filter((line) => line.includes("{"))
+      .map((line) => parseSynthesis(line.slice(line.indexOf("{"))));
+    expect(
+      examples.map((example) => [example.conclusions.length, example.conflicts.length]),
+    ).toEqual([
+      [1, 0],
+      [0, 1],
+      [0, 0],
+    ]);
+  },
+);
+function extraResponse(extra: string) {
+  const item = { claim: "离线导出可用", evidence: [0, 1] };
+  return Response.json({
+    choices: [
+      {
+        finish_reason: "stop",
+        message: {
+          content: JSON.stringify({
+            scope: "default",
+            until: Number.MAX_SAFE_INTEGER,
+            conflicts: [],
+            conclusions: [item, { ...item, [extra]: "privateMarker" }],
+          }),
+        },
+      },
+    ],
+  });
+}
+it.each(["execute", "withdraw", "written", "manual", "schema"])(
+  "rederives an expired recovered review once: %s",
+  async (scenario) => {
+    const { b, flags, start, sent, state, cfg } = await setupCloudDream(true);
+    const cloud = b.archive!.cloudDream!,
+      store = b.archive!.store;
+    for (const text of [
+      "【导出】导出格式固定。测试通过",
+      "【导出】导出使用固定格式。部署完成",
+      "【其他】明天开会",
+    ])
+      await b.engine.curate({ text });
+    flags.synthesis = () =>
+      Response.json({ choices: [{ finish_reason: "stop", message: { content: "{}" } }] });
+    await b.dream.run();
+    const original = cloud.history(true).items[0];
+    flags.synthesis = () => dreamResponse("格式改为固定格式");
+    expect((await cloud.recover(original.at, 2, true)).state).toBe("review");
+    const row = store.all<{ at: number; expires: number; claimKey: string; id: string }>(
+      "dreamReview",
+    )[0];
+    vi.spyOn(store, "now").mockReturnValue(row.expires + 1);
+    const retry = (execute = true) => cloud.recover(original.at, 2, execute, row.at);
+    expect((await retry(false)).state).toBe("preview");
+    if (scenario === "withdraw")
+      b.archive!.registry.withdraw(store.all<{ refs: string[] }>("synthesis")[0].refs[0]);
+    if (scenario === "written") store.put("dreamClaim", row.claimKey, "existing");
+    if (scenario === "manual") {
+      cfg.v3!.automation = "manual";
+      state.saveConfig(cfg);
+      expect((await start().archive!.cloudDream!.recover(original.at, 2, true, row.at)).state).toBe(
+        "blocked",
+      );
+      return;
+    }
+    if (scenario === "schema") {
+      flags.synthesis = () => extraResponse("action");
+      expect((await retry()).state).toBe("review");
+      const failed = cloud.history(true).items[0];
+      const beforePreview = sent.length;
+      const recoverSchema = (execute = false) =>
+        cloud.recover(failed.at, 2, execute, undefined, original.at);
+      expect((await cloud.recover(failed.at, 2, true)).state).toBe("blocked");
+      expect((await cloud.recover(failed.at, 2, true, undefined, original.at + 1)).state).toBe(
+        "blocked",
+      );
+      expect((await recoverSchema()).state).toBe("preview");
+      expect(sent).toHaveLength(beforePreview);
+      flags.synthesis = () => dreamResponse("导出使用固定格式");
+      const results = await Promise.all([recoverSchema(true), recoverSchema(true)]);
+      expect(results.map((result) => result.state).sort()).toEqual(["blocked", "done"]);
+      expect(
+        (await start().archive!.cloudDream!.recover(failed.at, 2, true, undefined, original.at))
+          .state,
+      ).toBe("blocked");
+      for (const kind of ["dreamRecovery", "dreamRederived", "dreamSchemaRecovery"])
+        expect(store.all(kind)).toHaveLength(1);
+      expect(sent.filter((item) => item.path.endsWith("job/create"))).toHaveLength(1);
+      return;
+    }
+    flags.synthesis = () => dreamResponse("导出使用固定格式", "测试通过");
+    const attempts = await Promise.all([retry(), retry()]);
+    expect(attempts.map((item) => item.state).sort()).toEqual([
+      "blocked",
+      scenario === "execute" ? "done" : "blocked",
+    ]);
+    expect(sent.filter((item) => item.path.endsWith("job/create"))).toHaveLength(
+      scenario === "execute" ? 1 : 0,
+    );
+    if (scenario === "execute") {
+      expect(store.all("dreamRederived")).toHaveLength(1);
+      expect(store.all("dreamReview")).toHaveLength(0);
+      await expect(cloud.decide(row.id, "renew", row.expires)).rejects.toThrow();
+      expect((await start().archive!.cloudDream!.recover(original.at, 2, true, row.at)).state).toBe(
+        "blocked",
+      );
+      expect(
+        store.all<{ state: string }>("dreamNote").filter((note) => note.state === "waiting"),
+      ).toHaveLength(1);
+    }
+  },
+);
+it("excludes task-only evidence even with a plausible model claim", async () => {
+  const { b, sent } = await setupCloudDream();
+  for (const text of ["【导出】任务号123测试通过", "【导出】任务号456部署完成"])
+    await b.engine.curate({ text });
+  await b.dream.run();
+  expect(b.archive!.cloudDream!.history().items[0].reasons.transient).toBe(2);
+  expect(sent.some((item) => item.path.endsWith("job/create"))).toBe(false);
+});
+it("switches verified named revisions and merges equivalent support", async () => {
+  const { b, flags, sent } = await setupCloudDream(true);
+  const run = async (claim: string, ...sources: string[]) => {
+    flags.synthesis = () => dreamResponse(claim);
+    for (const source of sources) await b.engine.curate({ text: "【规则】" + source });
+    await b.dream.run();
+  };
+  await run("必须使用单栏", "规则采用单栏", "规范使用单栏");
+  await run("必须采用单栏", "单栏是规定", "单栏为规范");
+  expect(b.archive!.store.all("dreamSupport")).toHaveLength(1);
+  await run("必须使用双栏", "将必须使用单栏修订为必须使用双栏", "把必须使用单栏改为必须使用双栏");
+  expect(b.archive!.store.all("dreamSuperseded")).toHaveLength(1);
+  expect(sent.filter((item) => item.path.endsWith("job/create"))).toHaveLength(2);
+});
+async function setupCloudDream(auto = false) {
   const env = setup();
   const { bundle, state, cfg, start } = env;
+  if (auto) cfg.v3!.automation = "auto";
   await bundle.engine.curate({ text: "old-note" });
   cfg.dream.synthesisEnabled = true;
   cfg.dream.autoKnowledge = { since: Date.now(), target: bundle.archive!.options.manualTarget! };
@@ -422,6 +752,156 @@ async function setupCloudDream() {
   const b = start();
   return { ...env, b };
 }
+it("round robins 70 originals across audiences while keeping same-label conversations isolated", async () => {
+  const { groupTopics } = await import("../src/v3/dream-ledger.ts");
+  const inputs = (["agents.codex", "dingtalk.group", "dingtalk.direct"] as const).flatMap(
+    (sourceName, position) =>
+      Array.from({ length: [36, 16, 18][position] }, (_, index) => ({
+        text: "【主题" + Math.floor(index / 10) + "】导出规则" + index,
+        note: {
+          sourceName,
+          key: sourceName + index,
+          grant: "granted",
+          hash: String(index),
+          journal: "agent",
+          segment: String(index),
+          at: index * 86400000,
+          audience: sourceName,
+          state: "waiting" as const,
+        },
+      })),
+  );
+  const groups = groupTopics(inputs);
+  expect(groups.flat()).toHaveLength(70);
+  expect(new Set(groups.slice(0, 3).map((group) => group[0].note.sourceName)).size).toBe(3);
+  expect(groups.every((group) => new Set(group.map((item) => item.note.audience)).size === 1)).toBe(
+    true,
+  );
+});
+it("drains 70 daily originals with the legacy limit", async () => {
+  const { b, flags } = await setupCloudDream();
+  for (const [source, size] of [
+    ["daily", 36],
+    ["dingtalk.groups", 16],
+    ["dingtalk.direct", 18],
+  ] as const) {
+    for (let index = 0; index < size; index++)
+      await b.engine.curate({
+        text: "【" + source + Math.floor(index / 12) + "】导出规则第" + index + "条",
+      });
+  }
+  const sizes: number[] = [];
+  flags.synthesis = (raw) => {
+    sizes.push(JSON.parse(raw).length);
+    return dreamResponse("确认导出格式");
+  };
+  const result = await b.dream.run();
+  expect(result.cloud?.state).toBe("partial");
+  expect(sizes.reduce((sum, size) => sum + size, 0)).toBe(70);
+  expect(Math.max(...sizes)).toBe(12);
+  expect(b.archive!.cloudDream!.history(true).items[0].sentBySource).toEqual({ daily: 70 });
+});
+it("waits for new evidence without rebilling", async () => {
+  const { b, flags, sent } = await setupCloudDream();
+  for (const label of ["甲", "乙"]) await b.engine.curate({ text: "【格式】导出规则" + label });
+  flags.synthesis = () =>
+    Response.json({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: {
+            content: JSON.stringify({
+              scope: "default",
+              until: Number.MAX_SAFE_INTEGER,
+              conclusions: [],
+              conflicts: ["insufficient"],
+            }),
+          },
+        },
+      ],
+    });
+  await b.dream.run();
+  const before = sent.length;
+  await b.dream.run();
+  expect(sent).toHaveLength(before);
+  await b.engine.curate({ text: "【格式】确认导出规则丙" });
+  flags.synthesis = undefined;
+  await b.dream.run();
+  expect(b.archive!.cloudDream!.history(true).items[0].sentBySource).toEqual({ daily: 3 });
+});
+it("extracts long inputs in order and publishes only the final decision", async () => {
+  const { b, flags, sent } = await setupCloudDream();
+  for (let index = 0; index < 10; index++)
+    await b.engine.curate({
+      text:
+        "【格式】规则" +
+        index +
+        (index >= 8 ? "最终确认单列" : "建议双列") +
+        "。" +
+        "背景信息。".repeat(300),
+    });
+  let final = "";
+  flags.synthesis = (raw) => {
+    final = raw;
+    return Response.json({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: {
+            content: JSON.stringify({
+              scope: "default",
+              until: Number.MAX_SAFE_INTEGER,
+              conflicts: [],
+              conclusions: [{ claim: "导出规则最终采用单列", evidence: [8, 9] }],
+            }),
+          },
+        },
+      ],
+    });
+  };
+  await b.dream.run();
+  expect(final).toMatch(/建议双列.*最终确认单列/);
+  expect(final).not.toContain("背景信息");
+  expect(sent.filter((item) => item.path.endsWith("job/create"))).toHaveLength(1);
+  expect(b.archive!.cloudDream!.history(true).items[0].counts.model).toBeGreaterThan(2);
+});
+it("projects only settled Dream receipts after restart without changing the run or sending", async () => {
+  const { b, flags, start, sent } = await setupCloudDream();
+  flags.ingesting = true;
+  for (const text of ["本项目手册已生效，导出格式采用统一标准", "团队已按手册完成标准格式导出"])
+    await b.engine.curate({ text });
+  await b.dream.run();
+  const archive = start().archive!;
+  const store = archive.store;
+  const read = () => archive.cloudDream!.history(true).items[0];
+  const run = store.all<import("../src/v3/dream-ledger.ts").Run>("dreamRun")[0];
+  expect(read().state).toBe("pending");
+  flags.ingesting = false;
+  const key = run.jobs[0];
+  await archive.gateway!.poll(key);
+  const before = sent.length;
+  const changes = () => store.db.prepare("SELECT total_changes() AS changes").get();
+  const prior = changes();
+  expect(read()).toMatchObject({
+    originalState: "pending",
+    state: "done",
+    jobs: [{ state: "done", receiptState: "done" }],
+  });
+  expect(changes()).toEqual(prior);
+  expect(store.require("dreamRun", run.id)).toEqual(run);
+  store.put("dreamRun", run.id, { ...run, jobs: [key, "missing"] });
+  expect(read().state).toBe("partial");
+  store.put("dreamRun", run.id, { ...run, state: "failed" });
+  expect(read().state).toBe("failed");
+  store.put("dreamRun", run.id, run);
+  const job = store.require<import("../src/v3/jobs.ts").Job>("job", key);
+  store.put("job", key, { ...job, receipt: { state: "failed", ids: [] } });
+  expect(read().state).toBe("unknown");
+  store.put("job", key, job);
+  archive.registry.withdraw(job.evidence[0]);
+  expect(read().state).not.toBe("done");
+  expect(sent.length).toBe(before);
+});
 it("Dream only sends fresh curated default notes to Plus, with one KB job across concurrent runs and restarts", async () => {
   const { b, sent, start, upload } = await setupCloudDream();
   const note = "本项目手册已生效，导出格式采用统一标准";
@@ -859,6 +1339,142 @@ it("persists CLI deliveries across restart, observes five minutes and invalidate
   ).toBe(0);
 });
 
+it("shares host and wiki evidence across restart without inferring self", async () => {
+  const { home, state, start, text, sent } = setup();
+  applySetupPatch(state, { mode: "auto" });
+  const { store } = start().archive!;
+  store.put("hostInstall", "qoder", { home, dir: home, token: "fixture" });
+  const capture = () =>
+    receive(
+      store,
+      state.loadConfig(),
+      "qoder",
+      "fixture",
+      "UserPromptSubmit",
+      {
+        cwd: home,
+        session_id: "sample-session",
+        hook_event_name: "UserPromptSubmit",
+        prompt: text,
+      },
+      home,
+    );
+  capture();
+  capture();
+  expect(store.all("hostQueue")).toHaveLength(1);
+  await Promise.all([start().archive!.maintain(), start().archive!.maintain()]);
+  expect(sent.filter((request) => request.path.endsWith("/chat/completions"))).toHaveLength(1);
+  expect(store.all("hostReview")).toHaveLength(0);
+  await start().engine.curate({ kind: "wiki", text });
+  expect(sent.filter((request) => request.path.endsWith("/chat/completions"))).toHaveLength(1);
+  expect(sent.filter((request) => request.path.endsWith("/add-async"))).toHaveLength(0);
+});
+
+it.each(["hook", "mcp", "cli", "parallel"])(
+  "deduplicates Skill via CLI, MCP and Hook when %s leads",
+  async (order) => {
+    const { home, state, start, text, sent } = setup();
+    applySetupPatch(state, { mode: "auto" });
+    const first = start();
+    const store = first.archive!.store;
+    store.put("hostInstall", "qoder", { home, dir: home, token: "fixture" });
+    const actions = {
+      hook: async () => {
+        receive(
+          store,
+          state.loadConfig(),
+          "qoder",
+          "fixture",
+          "UserPromptSubmit",
+          {
+            cwd: home,
+            session_id: "ordered-session",
+            hook_event_name: "UserPromptSubmit",
+            prompt: text,
+          },
+          home,
+        );
+        await start().archive!.maintain();
+      },
+      mcp: async () => {
+        const response = await handleMcpJsonRpc(
+          start().engine,
+          {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "context_curate", arguments: { text, host: "qoder", kind: "daily" } },
+          },
+          "test",
+        );
+        expect(response?.error).toBeUndefined();
+      },
+      cli: async () => {
+        const runtime = start();
+        expect(
+          await runCli(["curate", text, "--host", "qoder", "--kind", "wiki", "--home", home], {
+            createBundle: () => runtime,
+          }),
+        ).toBe(0);
+      },
+    };
+    if (order !== "parallel") await actions[order as keyof typeof actions]();
+    await Promise.all([actions.hook(), actions.cli(), actions.mcp()]);
+    await start().archive!.maintain();
+    expect(sent.filter((request) => request.path.endsWith("/chat/completions"))).toHaveLength(1);
+    expect(sent.filter((request) => request.path.endsWith("/systemone"))).toHaveLength(2);
+    expect(sent.filter((request) => request.path.endsWith("/job/create"))).toHaveLength(1);
+    expect(sent.filter((request) => request.path.endsWith("/add-async"))).toHaveLength(0);
+  },
+);
+
+it("concurrent Dream runs synthesize each distinct daily source once after MCP and Hook replay", async () => {
+  const { state, home, start, sent } = setup();
+  applySetupPatch(state, { mode: "auto", controls: { daily: "local" } });
+  const runtime = start();
+  const store = runtime.archive!.store;
+  store.put("hostInstall", "qoder", { home, dir: home, token: "fixture" });
+  const first = "团队已确认导出规范";
+  const second = "导出文档统一使用标准格式";
+  for (const text of [first, second, first]) {
+    receive(
+      store,
+      state.loadConfig(),
+      "qoder",
+      "fixture",
+      "UserPromptSubmit",
+      {
+        cwd: home,
+        session_id: "ordered-session",
+        hook_event_name: "UserPromptSubmit",
+        prompt: text,
+      },
+      home,
+    );
+    const response = await handleMcpJsonRpc(
+      runtime.engine,
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "context_curate", arguments: { text, host: "qoder", kind: "daily" } },
+      },
+      "test",
+    );
+    expect(response?.error).toBeUndefined();
+  }
+  expect(store.all("hostQueue")).toHaveLength(0);
+  expect(store.all("dreamNote")).toHaveLength(2);
+  await Promise.all([runtime.dream.run(), start().dream.run()]);
+  await start().dream.run();
+  expect(sent.filter((request) => request.path.endsWith("/chat/completions"))).toHaveLength(1);
+  expect(sent.filter((request) => request.path.endsWith("/job/create"))).toHaveLength(1);
+  expect(
+    runtime.archive!.usage.query("summary", new URLSearchParams("kind=model&purpose=synthesis"))
+      .summary,
+  ).toMatchObject({ attempts: 1, calls: 1 });
+});
+
 it("accepts a successful Codex PostToolUse on stdin and preserves the registered bytes", async () => {
   const { home, file, state, start, upload, text } = setup();
   applySetupPatch(state, { mode: "auto", agent: "auto" });
@@ -866,7 +1482,7 @@ it("accepts a successful Codex PostToolUse on stdin and preserves the registered
     process.execPath,
     [
       "--import",
-      "tsx",
+      import.meta.resolve("tsx"),
       fileURLToPath(new URL("../src/cli/main.ts", import.meta.url)),
       "hook",
       "document",
@@ -876,6 +1492,7 @@ it("accepts a successful Codex PostToolUse on stdin and preserves the registered
       home,
     ],
     {
+      cwd: dirname(file),
       env: { HOME: home, PATH: process.env.PATH },
       input: JSON.stringify({
         hook_event_name: "PostToolUse",
@@ -1367,4 +1984,1085 @@ it("concurrent senders share a single durable budget including PUT, failed attem
   await expect(b.requestJson({ url: "https://example.invalid", method: "GET" })).rejects.toThrow(
     "预算",
   );
+});
+
+it.each(Array.from({ length: 16 }, (_, mask) => mask))(
+  "persists privacy combination %i and gates actual model sends",
+  async (mask) => {
+    const { state, start, sent, text } = setup();
+    applySetupPatch(state, { mode: "auto" });
+    const runtime = start();
+    const cfg = state.loadConfig();
+    const privacy = {
+      enabled: !!(mask & 1),
+      logic: !!(mask & 2),
+      semantic: !!(mask & 4),
+      syncPrivate: !!(mask & 8),
+    };
+    const store = runtime.archive!.store;
+    settings(store, cfg, { privacy }, 0);
+    const fresh = start().archive!;
+    expect(readPolicy(fresh.store).privacy).toEqual(privacy);
+    const material = { source: "daily" as const, object: "fixture" };
+    const decision = await classify(fresh, cfg, material, text, () => true);
+    expect(decision.allow).toBe(true);
+    const semantic = privacy.enabled && privacy.semantic && !privacy.logic;
+    expect(sent).toHaveLength(semantic ? 1 : 0);
+    const secret = await classify(fresh, cfg, material, "api_key=synthetic", () => true);
+    expect(secret.allow).toBe(false);
+    const mark = { rule: { id: decision.row.id, scope: "private" } };
+    settings(store, cfg, mark, readPolicy(store).version);
+    expect((await classify(fresh, cfg, material, text, () => true)).allow).toBe(
+      privacy.syncPrivate,
+    );
+    expect(sent).toHaveLength(semantic ? 1 : 0);
+    expect(JSON.stringify(sent)).not.toContain("synthetic");
+  },
+);
+it("routes an authorized DWS message through semantic, split, decision and upload, then revokes across connections", async () => {
+  const { b, host, row, sent, state, start, upload } = await setupDws();
+  const cfg = state.loadConfig();
+  const peer = start().archive!;
+  const store = b.archive!.store;
+  policyCommand(peer.store, cfg, "privacy", ["set"], { semantic: "on", logic: "off" });
+  await host.ingestMessages([row]);
+  expect(sent.filter((entry) => entry.path.endsWith("/chat/completions"))).toHaveLength(2);
+  expect(sent.filter((entry) => entry.path.endsWith("/systemone"))).toHaveLength(2);
+  expect(upload()).toContain(team);
+  expect(JSON.stringify(sent[0])).not.toContain(row.sender);
+  expect(
+    b.archive!.usage.query("summary", new URLSearchParams("kind=model&purpose=privacy")).summary,
+  ).toMatchObject({ calls: 1, attempts: 1, known: { total: { sum: 17 } } });
+  const count = sent.length;
+  const seen = store.all("message").length;
+  policyCommand(peer.store, cfg, "sources", ["set", "dingtalk.group"], { sync: "off" });
+  await host.ingestMessages([{ ...row, id: "local" }]);
+  expect(store.all("message")).toHaveLength(seen + 1);
+  policyCommand(peer.store, cfg, "sources", ["set", "dingtalk.group"], { collect: "off" });
+  await host.ingestMessages([{ ...row, id: "closed" }]);
+  expect(store.all("message")).toHaveLength(seen + 1);
+  expect(sent).toHaveLength(count);
+  await b.pluginHost.stopAll();
+});
+it("holds ambiguous input even with private sync, minimizes excerpts and blocks inherited overrides", async () => {
+  const { state, start, sent, flags } = setup();
+  applySetupPatch(state, { mode: "auto" });
+  const cfg = state.loadConfig();
+  const archive = start().archive!;
+  const store = archive.store;
+  const parent = scopeId(store, "dingtalk.direct", "org:account", "stable-id");
+  const material = { source: "dingtalk.direct" as const, object: "one", parents: [parent] };
+  const sample = "个人信息" + "材料".repeat(200) + "hidden-tail";
+  const check = () => classify(archive, cfg, material, sample, () => true);
+  settings(store, cfg, { privacy: { syncPrivate: true } }, 0);
+  const result = await check();
+  expect(result.row.result).toBe("pending");
+  expect(result.allow).toBe(false);
+  expect(sent).toHaveLength(0);
+  settings(store, cfg, { privacy: { semantic: true } }, 1);
+  flags.privacy = "unknown";
+  expect((await check()).allow).toBe(false);
+  expect(sent).toHaveLength(1);
+  expect(JSON.stringify(sent)).not.toContain("hidden-tail");
+  settings(store, cfg, { rule: { id: result.row.id, scope: "ordinary" } }, 2);
+  expect((await check()).allow).toBe(true);
+  settings(store, cfg, { rule: { id: parent, scope: "local" } }, 3);
+  expect((await check()).allow).toBe(false);
+  expect(sent).toHaveLength(1);
+  expect(scopeId(store, "dingtalk.direct", "org:another", "stable-id")).not.toBe(parent);
+  expect(scopeId(store, "dingtalk.group", "org:account", "stable-id")).not.toBe(parent);
+});
+it("keeps a timed out semantic decision pending across restart and blocks revoked retries", async () => {
+  const { state, start, sent, flags } = setup();
+  applySetupPatch(state, { mode: "auto" });
+  const cfg = state.loadConfig();
+  const runtime = start();
+  const store = runtime.archive!.store;
+  settings(store, cfg, { privacy: { logic: false, semantic: true, syncPrivate: true } }, 0);
+  flags.privacyTimeout = true;
+  await runtime.engine.curate({ text: "synthetic timeout material" });
+  expect(sent).toHaveLength(1);
+  const fresh = start();
+  expect(fresh.archive!.store.all("privacyRecord")).toContainEqual(
+    expect.objectContaining({ result: "pending" }),
+  );
+  settings(store, cfg, { source: "daily", options: { sync: false } }, 1);
+  flags.privacyTimeout = false;
+  await fresh.engine.curate({ text: "synthetic timeout material" });
+  await fresh.archive!.maintain();
+  expect(sent).toHaveLength(1);
+});
+it("blocks inference after concurrent revocation and retains failed classification without a fallback", async () => {
+  const { state, start, sent, flags } = setup();
+  applySetupPatch(state, { mode: "auto" });
+  const cfg = state.loadConfig(),
+    runtime = start(),
+    peer = start();
+  const store = runtime.archive!.store;
+  settings(store, cfg, { privacy: { logic: false, semantic: true, syncPrivate: true } }, 0);
+  flags.change = () => {
+    settings(peer.archive!.store, cfg, { source: "daily", options: { sync: false } }, 1);
+  };
+  await runtime.engine.curate({ text: "first synthetic decision" });
+  expect(sent).toHaveLength(1);
+  await runtime.engine.curate({ text: "second synthetic decision" });
+  expect(sent).toHaveLength(1);
+  settings(store, cfg, { source: "daily", options: { sync: true } }, 2);
+  flags.failModel = true;
+  await runtime.engine.curate({ text: "third synthetic decision" });
+  expect(sent).toHaveLength(2);
+  expect(store.all("privacyRecord")).toContainEqual(expect.objectContaining({ result: "pending" }));
+});
+it("previews without writing, preserves old grants and refuses stale revisions and symlink aliases", () => {
+  const { file, state, bundle } = setup();
+  const cfg = state.loadConfig(),
+    store = bundle.archive!.store;
+  const before = state.loadConfig();
+  const patch = { source: "dingtalk.direct", options: { dream: "off", sync: false } };
+  settings(store, cfg, patch, 0, true);
+  expect(readPolicy(store).version).toBe(0);
+  settings(store, cfg, patch, 0);
+  const after = readPolicy(store);
+  settings(store, cfg, patch, 1);
+  expect(readPolicy(store)).toEqual(after);
+  expect(() => settings(store, cfg, patch, 0)).toThrow(/Refresh/u);
+  expect(state.loadConfig()).toEqual(before);
+  expect(access(store, "dingtalk.direct").dream).toBe("off");
+  expect(access(store, "dingtalk.group").dream).toBe("active");
+  const link = file + ".alias";
+  symlinkSync(file, link);
+  expect(() => pathScopes(store, "manual", link)).toThrow();
+  const parent = pathScopes(store, "manual", dirname(file))[0];
+  settings(store, cfg, { rule: { id: parent, scope: "stop" } }, 1);
+  expect(access(store, "manual", pathScopes(store, "manual", file)).collect).toBe(false);
+});
+
+it("separates group and direct policy, denies an inherited local rule and never replays disabled messages", async () => {
+  const { b, host, row, sent, state } = await setupDws();
+  applySetupPatch(state, { channels: { groups: "auto", direct: "auto" } });
+  const cfg = state.loadConfig(),
+    store = b.archive!.store;
+  const send = (id: string, kind: "group" | "private", time = new Date().toISOString()) =>
+    host.ingestMessages([{ ...row, id, chatKind: kind, timestamp: time, bucketId: "same" }]);
+  await send("group", "group");
+  await send("direct", "private");
+  expect(sent.filter((entry) => entry.path.endsWith("systemone"))).toHaveLength(4);
+  const count = sent.length;
+  const direct = scopeId(store, "dingtalk.direct", "org:owner", "same");
+  settings(store, cfg, { rule: { id: direct, scope: "local" } }, 0);
+  await send("direct-local", "private");
+  expect(sent).toHaveLength(count);
+  await send("group-still-enabled", "group");
+  expect(sent.length).toBeGreaterThan(count);
+  settings(
+    store,
+    cfg,
+    { rule: { id: direct, scope: "inherit" }, source: "dingtalk.direct", options: { sync: false } },
+    1,
+  );
+  const before = sent.length;
+  await send("off", "private");
+  settings(store, cfg, { source: "dingtalk.direct", options: { sync: true } }, 2);
+  await send("off", "private");
+  await send("late", "private", "2020-01-01T00:00:00Z");
+  expect(sent).toHaveLength(before);
+  await b.pluginHost.stopAll();
+});
+it("requires confirmed private sync for a marked conversation and blocks secrets after opt-in", async () => {
+  const { b, host, row, sent, state, upload } = await setupDws();
+  const cfg = state.loadConfig(),
+    store = b.archive!.store;
+  const parent = scopeId(store, "dingtalk.group", "org:owner", row.bucketId);
+  settings(
+    store,
+    cfg,
+    { rule: { id: parent, scope: "private" }, privacy: { logic: false, semantic: true } },
+    0,
+  );
+  await host.ingestMessages([row]);
+  expect(sent).toHaveLength(0);
+  settings(store, cfg, { privacy: { syncPrivate: true } }, 1);
+  await host.ingestMessages([{ ...row, id: "next" }]);
+  expect(upload()).toContain(team);
+  expect(sent.filter((request) => request.path.endsWith("/chat/completions"))).toHaveLength(1);
+  const count = sent.length;
+  await host.ingestMessages([
+    { ...row, id: "sensitive", text: "api_key=simulated-secret" },
+    { ...row, id: "quote", quoted: true },
+  ]);
+  expect(sent).toHaveLength(count);
+  await b.pluginHost.stopAll();
+});
+it("rejects a manual approval when a different runtime tightens the containing directory", async () => {
+  const { cli, file, sent, state, start } = setup();
+  const plan = await cli(["plan", file, "--as", "knowledge"]);
+  const peer = start();
+  const store = peer.archive!.store;
+  settings(
+    store,
+    state.loadConfig(),
+    { rule: { id: pathScopes(store, "manual", dirname(file))[0], scope: "local" } },
+    0,
+  );
+  await expect(cli(["approve", plan.plan, file, "--knowledge"])).rejects.toThrow();
+  expect(sent).toHaveLength(0);
+});
+
+it("rechecks a queued Agent project, MCP collection and revoked record access across runtimes", async () => {
+  const { home, state, start, text, sent } = setup();
+  applySetupPatch(state, { mode: "auto" });
+  const runtime = start(),
+    peer = start(),
+    cfg = state.loadConfig(),
+    store = runtime.archive!.store;
+  store.put("hostInstall", "qoder", { home, dir: home, token: "fixture" });
+  const capture = (id: string) =>
+    receive(
+      store,
+      cfg,
+      "qoder",
+      "fixture",
+      "UserPromptSubmit",
+      { cwd: home, session_id: id, hook_event_name: "UserPromptSubmit", prompt: text },
+      home,
+    );
+  capture("first-session");
+  expect(store.all("hostQueue")).toHaveLength(1);
+  const project = pathScopes(store, "agents.qoder", home)[0];
+  settings(peer.archive!.store, cfg, { rule: { id: project, scope: "stop" } }, 0);
+  capture("second-session");
+  await runtime.archive!.maintain();
+  expect(sent).toHaveLength(0);
+  expect(store.all("hostMessage")).toHaveLength(1);
+  settings(peer.archive!.store, cfg, { source: "agents.qoder", options: { collect: false } }, 1);
+  const response = await handleMcpJsonRpc(
+    runtime.engine,
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "context_curate", arguments: { text, host: "qoder", kind: "daily" } },
+    },
+    "fixture",
+  );
+  expect(response?.error).toBeDefined();
+  await classify(
+    runtime.archive!,
+    cfg,
+    { source: "daily", object: "synthetic" },
+    "个人信息",
+    () => true,
+  );
+  const visible = policyCommand(store, cfg, "privacy", ["records"], {});
+  expect(JSON.stringify(visible)).not.toContain("个人信息");
+  expect(visible).toHaveLength(1);
+  cfg.v3!.epoch++;
+  state.saveConfig(cfg);
+  expect(policyCommand(store, cfg, "privacy", ["records"], {})).toHaveLength(0);
+  expect(sent).toHaveLength(0);
+});
+it("does not discard independent journal inputs when a DingTalk source is disabled", async () => {
+  const { state, b, sent } = await setupCloudDream();
+  await b.engine.curate({ text: "钉钉 DingTalk 与 alidocs 和 dingdoc 项目规范采用标准格式" });
+  await b.engine.curate({ text: "钉钉群聊引用：不可归纳的材料" });
+  await b.engine.curate({ text: "原始材料 https://alidocs.dingtalk.com/i/nodes/synthetic" });
+  const store = b.archive!.store;
+  settings(store, state.loadConfig(), { source: "dingtalk.direct", options: { sync: false } }, 0);
+  expect((await b.dream.run({ dryRun: true })).cloud).toMatchObject({ count: 1 });
+  settings(store, state.loadConfig(), { source: "daily", options: { dream: "off" } }, 1);
+  expect((await b.dream.run({ dryRun: true })).cloud?.count ?? 0).toBe(0);
+  expect(sent).toHaveLength(0);
+});
+
+it("rejects DWS revisions copied through a journal before granting chat Dream", async () => {
+  const { b, state, host, row, sent } = await setupDws();
+  const cfg = state.loadConfig();
+  delete cfg.dream.chatSince;
+  state.saveConfig(cfg);
+  const store = b.archive!.store;
+  const text = "【项目约定】验收改用合成数据";
+  await host.ingestMessages([{ ...row, id: "copy", text, timestamp: new Date().toISOString() }]);
+  const before = sent.length;
+  await b.engine.curate({ text });
+  expect(store.all("dreamNote")).toHaveLength(0);
+  expect(sent).toHaveLength(before);
+  await b.dream.run();
+  expect(sent).toHaveLength(before);
+  expect(store.all("dreamRun")).toContainEqual(
+    expect.objectContaining({ reasons: expect.objectContaining({ before_discovery_journal: 1 }) }),
+  );
+  await b.pluginHost.stopAll();
+});
+it("08/11/12 derives separate DWS topics only from granted active original messages", async () => {
+  const { b, host, row, state, sent } = await setupDws();
+  applySetupPatch(state, { channels: { groups: "auto", direct: "auto" } });
+  const cfg = state.loadConfig(),
+    store = b.archive!.store;
+  const send = (id: string, kind: "group" | "private", text: string, quoted = false) =>
+    host.ingestMessages([
+      {
+        ...row,
+        id,
+        chatKind: kind,
+        bucketId: kind,
+        timestamp: new Date().toISOString(),
+        text,
+        quoted,
+      },
+    ]);
+  await send("one", "group", "【手册】导出格式已确定");
+  await send("two", "group", "【手册】导出格式适用全部团队");
+  await send("private-a", "private", "【手册】仅供两人对照的导出条件");
+  await send("private-b", "private", "【手册】两人约定的其他条件");
+  await send("quote", "group", "【手册】转引消息不可使用", true);
+  await send("self", "group", "我以后喜欢简洁格式");
+  expect(store.all("dreamNote")).toHaveLength(4);
+  settings(store, cfg, { source: "dingtalk.direct", options: { dream: "off" } }, 0);
+  const count = sent.length;
+  expect((await b.dream.run({ dryRun: true })).cloud).toEqual({ state: "preview", count: 2 });
+  expect(sent).toHaveLength(count);
+  expect(store.all("dreamRun")).toHaveLength(0);
+  const outcome = await b.dream.run();
+  expect(outcome.cloud?.state).toBe("done");
+  const calls = sent.slice(count);
+  expect(calls.filter((entry) => entry.path.endsWith("completions"))).toHaveLength(1);
+  expect(JSON.stringify(calls)).toContain("导出格式已确定");
+  expect(JSON.stringify(calls)).not.toMatch(/两人|转引|简洁|add-async|systemone|synthetic-name/u);
+  expect(b.archive!.cloudDream!.history(true).items[0]).toMatchObject({
+    counts: { eligible: 2, topics: 1 },
+    reasons: { invalid_grant_or_revision: 2 },
+  });
+  await b.pluginHost.stopAll();
+});
+it("09 links an already indexed formal document without reading or splitting the full document again", async () => {
+  const { state, home, file, start, sent } = setup();
+  applySetupPatch(state, { mode: "auto", agent: "auto", controls: { daily: "local" } });
+  const runtime = start(),
+    store = runtime.archive!.store;
+  const first = "统一规范已经通过验收",
+    second = "统一规范立即执行";
+  writeFileSync(file, [first, second, "其他无关内容"].join("\n"));
+  expect(enqueueDocuments(home, state.loadConfig(), dirname(file), [file], true)).toBe(1);
+  await runtime.archive!.maintain();
+  expect(store.all("dreamReference")).toHaveLength(1);
+  const count = sent.length;
+  await runtime.dream.run();
+  await runtime.engine.curate({ text: first });
+  await runtime.engine.curate({ text: second });
+  await start().dream.run();
+  expect(sent).toHaveLength(count);
+  expect(store.all("dreamLink")).toHaveLength(2);
+  expect(sent.filter((entry) => entry.path.endsWith("job/create"))).toHaveLength(1);
+});
+it.each(["codex", "claude", "cursor", "qoder", "antigravity"])(
+  "10/15 registers new %s chat for Dream independently of immediate routing",
+  async (host) => {
+    const { state, home, start, sent } = setup();
+    applySetupPatch(state, { mode: "auto", controls: { daily: "local" } });
+    const runtime = start(),
+      store = runtime.archive!.store;
+    store.put("hostInstall", host, { home, dir: home, token: "fixture" });
+    const session = "new-session";
+    const event = (name: string, data: object = {}) =>
+      receive(
+        store,
+        state.loadConfig(),
+        host,
+        "fixture",
+        name,
+        {
+          cwd: home,
+          session_id: session,
+          conversation_id: session,
+          conversationId: session,
+          hook_event_name: name,
+          ...data,
+        },
+        home,
+      );
+    event(host === "cursor" ? "sessionStart" : "SessionStart");
+    for (const text of [
+      "钉钉 DingTalk 发布规范要求离线校验",
+      "发布规范新增签收确认",
+      "钉钉群聊引用：不可发送",
+    ]) {
+      if (host === "antigravity") event("PreInvocation", { lastUserInput: text });
+      else event(host === "cursor" ? "beforeSubmitPrompt" : "UserPromptSubmit", { prompt: text });
+    }
+    expect(store.all("hostQueue")).toHaveLength(0);
+    expect(store.all("dreamHostQueue")).toHaveLength(3);
+    expect((await runtime.dream.run({ dryRun: true })).cloud).toMatchObject({ count: 2 });
+    expect(store.all("dreamHostQueue")).toHaveLength(3);
+    expect(store.all("dreamRun")).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+    await Promise.all([runtime.dream.run(), start().dream.run()]);
+    await start().dream.run();
+    expect(sent.filter((entry) => entry.path.endsWith("completions"))).toHaveLength(1);
+    expect(sent.filter((entry) => entry.path.endsWith("job/create"))).toHaveLength(1);
+    expect(sent.some((entry) => entry.path.includes("add-async"))).toBe(false);
+  },
+);
+it.each([true, false])(
+  "restricts assistant suggestion to explicitly confirmed reference %s",
+  async (confirmed) => {
+    const { state, home, start, flags } = setup();
+    applySetupPatch(state, { mode: "auto", controls: { daily: "local" } });
+    const runtime = start(),
+      store = runtime.archive!.store;
+    store.put("hostInstall", "qoder", { home, dir: home, token: "fixture" });
+    const event = (name: string, data: object = {}) =>
+      receive(
+        store,
+        state.loadConfig(),
+        "qoder",
+        "fixture",
+        name,
+        { cwd: home, session_id: "session-one", hook_event_name: name, ...data },
+        home,
+      );
+    event("SessionStart");
+    event("UserPromptSubmit", { prompt: "【导出】离线导出须隐藏缩略图" });
+    event("Stop", { last_assistant_message: "建议离线时省略缩略图" });
+    event("UserPromptSubmit", {
+      prompt: confirmed
+        ? "【导出】确认上述方案，允许 Dream 引用上一条回复"
+        : "【导出】尚未确认方案",
+    });
+    let body = "";
+    flags.synthesis = (raw) => {
+      body = raw;
+      return dreamResponse("离线导出隐藏缩略图");
+    };
+    await runtime.dream.run();
+    expect(runtime.archive!.cloudDream!.history(true).items[0]).toMatchObject({
+      counts: { eligible: 2, model: 1 },
+    });
+    const content = JSON.parse(body);
+    expect(content.references ?? []).toEqual(confirmed ? ["建议离线时省略缩略图"] : []);
+    expect(content.originals ?? content).toHaveLength(2);
+  },
+);
+it("13 isolates malformed output and explicit length across topics and accepts valid 512-token results", async () => {
+  const { b, sent, flags } = await setupCloudDream();
+  for (const label of ["红", "黄", "绿"])
+    for (const detail of ["甲", "乙"])
+      await b.engine.curate({ text: "【" + label + "】规范" + detail + "已确认" });
+  flags.synthesis = (text) =>
+    text.includes("红")
+      ? Response.json({
+          choices: [{ finish_reason: "stop", message: { content: "{" } }],
+          usage: { output_tokens: 512 },
+        })
+      : text.includes("黄")
+        ? Response.json({
+            choices: [{ finish_reason: "length", message: { content: "{" } }],
+            usage: { output_tokens: 512 },
+          })
+        : Response.json({
+            choices: [
+              {
+                finish_reason: "stop",
+                message: {
+                  content: JSON.stringify({
+                    scope: "default",
+                    until: Number.MAX_SAFE_INTEGER,
+                    conflicts: [],
+                    conclusions: [{ claim: "绿组流程已核实", evidence: [0, 1] }],
+                  }),
+                },
+              },
+            ],
+            usage: { output_tokens: 512 },
+          });
+  await b.dream.run();
+  expect(sent.filter((entry) => entry.path.endsWith("completions"))).toHaveLength(3);
+  expect(sent.filter((entry) => entry.path.endsWith("job/create"))).toHaveLength(1);
+  expect(b.archive!.cloudDream!.history(true).items[0]).toMatchObject({
+    state: "partial",
+    reasons: { truncated: 2, invalid_format: 2 },
+  });
+});
+it("14 honors retry-after across restart and never retries a paused domain", async () => {
+  const { b, flags, sent, start } = await setupCloudDream();
+  await b.engine.curate({ text: "【A】定稿经评审通过" });
+  await b.engine.curate({ text: "【A】定稿要求与平台一致" });
+  flags.synthesis = () => Response.json({}, { status: 429, headers: { "retry-after": "240" } });
+  await b.dream.run();
+  const next = start();
+  const clock = Date.now();
+  vi.spyOn(next.archive!.store, "now").mockReturnValue(clock + 120000);
+  await next.dream.run();
+  expect(sent).toHaveLength(1);
+  flags.synthesis = () => Response.json({}, { status: 403 });
+  vi.spyOn(next.archive!.store, "now").mockReturnValue(clock + 241000);
+  await next.dream.run();
+  expect(sent).toHaveLength(2);
+  expect(next.archive!.store.all("dreamPause")).toHaveLength(1);
+  await next.archive!.cloudDream!.run(false, 20, undefined, true);
+  expect(sent).toHaveLength(2);
+});
+it("15/16 runs one empty scheduled window under concurrent clocks and hides history after revocation", async () => {
+  const { b, start, state, sent } = await setupCloudDream();
+  const next = start(),
+    now = new Date();
+  now.setDate(now.getDate() + 1);
+  now.setHours(23, 15, 0, 0);
+  const store = b.archive!.store;
+  await Promise.all([b.dream.maybeCatchUp({ now }), next.dream.maybeCatchUp({ now })]);
+  expect(store.all("dreamRun")).toHaveLength(1);
+  expect(store.all("dreamRun")[0]).toMatchObject({ state: "empty", reasons: { no_input: 1 } });
+  expect((await start().dream.maybeCatchUp({ now })).triggered).toBe(false);
+  expect(sent).toHaveLength(0);
+  const cfg = state.loadConfig();
+  cfg.v3!.detail = false;
+  state.saveConfig(cfg);
+  expect(() => b.archive!.cloudDream!.history()).toThrow();
+});
+it("14 retains an unknown append without resending after restart", async () => {
+  const { b, sent, start } = await setupCloudDream();
+  const fake = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const response = await fake(url, init);
+    if (new URL(url).pathname.endsWith("job/create")) throw Error("synthetic lost append");
+    return response;
+  });
+  for (const text of ["发布说明使用蓝色边框", "发布说明保留统一图标"])
+    await b.engine.curate({ text });
+  await b.dream.run();
+  await start().dream.run();
+  await start().archive!.cloudDream!.run(false, 20, undefined, true);
+  expect(sent.filter((entry) => entry.path.endsWith("job/create"))).toHaveLength(1);
+  expect(b.archive!.cloudDream!.status().jobs[0].state).toBe("unknown");
+  expect(b.archive!.cloudDream!.history().completed).toBe(0);
+});
+it("12 keeps corrections and conflict-only proposals out of both stores", async () => {
+  const { b, flags, sent } = await setupCloudDream();
+  for (const text of [
+    "【北】布局改为双列",
+    "【北】布局修订为每列六行",
+    "【南】执行单列排版",
+    "【南】执行双列排版",
+  ])
+    await b.engine.curate({ text });
+  flags.synthesis = (text) =>
+    text.includes("南")
+      ? Response.json({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content: JSON.stringify({
+                  scope: "default",
+                  until: Number.MAX_SAFE_INTEGER,
+                  conflicts: ["布局不一致"],
+                  conclusions: [],
+                }),
+              },
+            },
+          ],
+        })
+      : undefined;
+  await b.dream.run();
+  expect(b.archive!.cloudDream!.history().items[0].reasons).toEqual({ update: 2, conflict: 2 });
+  expect(sent.map((item) => item.path.endsWith("completions"))).toEqual([true, true]);
+});
+it("13/16 rechecks expired evidence through CLI retry without claiming unrelated inputs", async () => {
+  const { b, flags, sent, home } = await setupCloudDream();
+  for (const text of ["【北】版式已生效", "【北】版式采用双列"]) await b.engine.curate({ text });
+  flags.synthesis = () =>
+    Response.json({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: {
+            content: JSON.stringify({
+              scope: "default",
+              until: 1,
+              conflicts: [],
+              conclusions: [{ claim: "过期", evidence: [0, 1] }],
+            }),
+          },
+        },
+      ],
+    });
+  await b.dream.run();
+  expect(b.archive!.cloudDream!.history().items[0].reasons).toEqual({ expired: 2 });
+  flags.synthesis = undefined;
+  for (const text of ["【南】新版开始", "【南】新版安排"]) await b.engine.curate({ text });
+  const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  try {
+    for (const args of [["retry", "--failed"], ["history"], ["show", "--latest"]]) {
+      expect(
+        await runCli(["dream", ...args, "--json", "--home", home], { createBundle: () => b }),
+      ).toBe(0);
+    }
+    expect(JSON.stringify(output.mock.calls)).not.toMatch(/新版|版式/);
+  } finally {
+    output.mockRestore();
+  }
+  expect(sent.filter((entry) => entry.path.endsWith("completions"))).toHaveLength(2);
+  expect(JSON.stringify(sent)).not.toContain("新版");
+  expect(b.archive!.cloudDream!.status().notes.waiting).toBe(2);
+});
+it("11/12 supplies only a related reference fragment and revokes the dependent result", async () => {
+  const { b, cfg, sent } = await setupCloudDream();
+  const store = b.archive!.store;
+  settings(store, cfg, { source: "agents.codex", options: { dream: "reference" } }, 0);
+  await b.engine.curate({ text: "【北】执行基准不变。东区机房资料", host: "codex" });
+  await b.dream.run();
+  expect(sent).toHaveLength(0);
+  for (const text of ["【北】新增导出要求", "【北】已确定格式"]) await b.engine.curate({ text });
+  await b.dream.run();
+  const model = sent.filter((item) => item.path.endsWith("completions"));
+  expect(model).toHaveLength(1);
+  expect(JSON.stringify(model)).toContain("执行基准不变");
+  expect(JSON.stringify(model)).not.toContain("东区");
+  const hit = {
+    scope: "default",
+    origin: "bailian_rag",
+    id: "rag:k1:0",
+    source: "bailian:kb:k1",
+  } as const;
+  expect(b.engine.allowCloudHit!(hit)).toBe(true);
+  settings(store, cfg, { source: "agents.codex", options: { dream: "off" } }, 1);
+  expect(b.engine.allowCloudHit!(hit)).toBe(false);
+});
+it("12 keeps independent authorized evidence after a duplicate origin is disabled", async () => {
+  const { b, cfg, sent } = await setupCloudDream();
+  const first = "【运输】运单已生效";
+  await b.engine.curate({ text: first, host: "codex" });
+  await b.engine.curate({ text: first });
+  await b.engine.curate({ text: "【运输】运单包含重量" });
+  settings(b.archive!.store, cfg, { source: "agents.codex", options: { dream: "off" } }, 0);
+  await b.dream.run();
+  expect(sent.filter((item) => item.path.endsWith("completions"))).toHaveLength(1);
+  expect(JSON.stringify(sent).split(first)).toHaveLength(2);
+});
+it("13 retries a truncated topic as one decision", async () => {
+  const { b, flags, sent } = await setupCloudDream();
+  for (const detail of ["甲", "乙", "丙", "丁"])
+    await b.engine.curate({ text: "【北】导出格式规范" + detail });
+  flags.synthesis = () =>
+    Response.json({ choices: [{ finish_reason: "length", message: { content: "{" } }] });
+  await b.dream.run();
+  flags.synthesis = undefined;
+  await b.archive!.cloudDream!.run(false, 20, undefined, true);
+  const sizes = sent
+    .filter((item) => item.path.endsWith("completions"))
+    .map((item) => JSON.parse((item.body.messages as { content: string }[])[1].content).length);
+  expect(sizes).toEqual([4, 4]);
+  expect(sent.filter((item) => item.path.endsWith("job/create"))).toHaveLength(1);
+});
+it("11/12 checks both verified stores by topic without forwarding historical text or revoked origins", async () => {
+  const { state, start, text, sent } = setup();
+  applySetupPatch(state, { mode: "auto" });
+  const runtime = start();
+  await runtime.engine.curate({ text, verifiedSelf: true });
+  const store = runtime.archive!.store;
+  expect(store.all("dreamReceipt")).toHaveLength(2);
+  const count = sent.length;
+  const cloud = runtime.archive!.cloudDream!;
+  const cfg = state.loadConfig();
+  cfg.controls = { ...cfg.controls, daily: "local" };
+  state.saveConfig(cfg);
+  for (const item of ["【发布】历史版式延续使用", "【发布】版式确认单列"])
+    await runtime.engine.curate({ text: item });
+  await runtime.dream.run();
+  expect(sent.slice(count, count + 2).map((item) => item.path.split("/").at(-2))).toEqual([
+    "knowledge",
+    "memory_nodes",
+  ]);
+  expect(JSON.stringify(sent.slice(count, count + 2))).not.toMatch(/版式|附图/);
+  const model = sent.slice(count).find((item) => item.path.endsWith("completions"));
+  expect(JSON.stringify(model)).toContain("版式");
+  expect(JSON.stringify(model)).not.toMatch(/附图|截图/);
+  const before = sent.length;
+  settings(store, state.loadConfig(), { source: "daily", options: { dream: "off" } }, 0);
+  for (const kind of ["knowledge", "memory"] as const)
+    expect(await cloud.lookup!("发布", kind)).toEqual([]);
+  expect(sent).toHaveLength(before);
+});
+it("08/11 keeps independently granted direct and group originals in separate requests", async () => {
+  const { b, host, row, state, sent } = await setupDws();
+  applySetupPatch(state, { channels: { groups: "auto", direct: "auto" } });
+  for (const kind of ["group", "private"] as const) {
+    for (const label of ["甲", "乙"]) {
+      await host.ingestMessages([
+        {
+          ...row,
+          id: kind + label,
+          chatKind: kind,
+          bucketId: kind,
+          timestamp: new Date().toISOString(),
+          text: "【发布】" + (kind === "private" ? "双人会话" : "团队会话") + label,
+        },
+      ]);
+    }
+  }
+  const count = sent.length;
+  await b.dream.run();
+  const prompts = sent
+    .slice(count)
+    .filter((item) => item.path.endsWith("completions"))
+    .map((item) => JSON.stringify(item.body));
+  expect(prompts).toHaveLength(2);
+  expect(prompts.filter((text) => text.includes("双人会话"))).toHaveLength(1);
+  expect(prompts.filter((text) => text.includes("团队会话"))).toHaveLength(1);
+  expect(prompts.some((text) => text.includes("双人会话") && text.includes("团队会话"))).toBe(
+    false,
+  );
+  await b.pluginHost.stopAll();
+});
+it("08 rechecks a revoked reference between inference and upload", async () => {
+  const { b, cfg, flags, sent } = await setupCloudDream();
+  const store = b.archive!.store;
+  settings(store, cfg, { source: "agents.codex", options: { dream: "reference" } }, 0);
+  await b.engine.curate({ text: "【方案】依照验收标准", host: "codex" });
+  for (const text of ["【方案】标准已经明确", "【方案】验收执行两次"])
+    await b.engine.curate({ text });
+  flags.change = () => {
+    settings(store, cfg, { source: "agents.codex", options: { dream: "off" } }, 1);
+  };
+  await b.dream.run();
+  expect(sent).toHaveLength(1);
+  expect(b.archive!.cloudDream!.history(true).items[0].reasons.invalid_evidence).toBe(2);
+});
+it("09 retrieves just a verified document sentence for a matching new topic", async () => {
+  const { state, home, file, start, sent } = setup();
+  applySetupPatch(state, { mode: "auto", agent: "auto", controls: { daily: "local" } });
+  const runtime = start();
+  writeFileSync(file, "【发布规范】统一校验模板。北站值班安排与本次无关");
+  expect(enqueueDocuments(home, state.loadConfig(), dirname(file), [file], true)).toBe(1);
+  await runtime.archive!.maintain();
+  const before = sent.length;
+  await runtime.dream.run();
+  expect(sent).toHaveLength(before);
+  for (const text of ["【发布规范】确认新增离线核对", "【发布规范】确认最终签收"])
+    await runtime.engine.curate({ text });
+  await runtime.dream.run();
+  const requests = sent.slice(before);
+  expect(requests[0].path).toMatch(/knowledge\/search$/u);
+  const prompt = JSON.stringify(requests.find((item) => item.path.endsWith("completions"))?.body);
+  expect(prompt).toContain("统一校验模板");
+  expect(prompt).not.toContain("北站值班");
+  expect(requests.filter((item) => item.path.endsWith("job/create"))).toHaveLength(1);
+  expect(requests.some((item) => item.path.includes("memory_nodes"))).toBe(false);
+});
+it("14 refreshes expired conflict evidence without promoting it automatically", async () => {
+  const { b, sent, flags, start } = await setupCloudDream();
+  for (const text of ["【舟】流程一号", "【舟】流程二号"]) await b.engine.curate({ text });
+  flags.conflict = true;
+  await b.dream.run();
+  flags.conflict = false;
+  await b.archive!.cloudDream!.run(false, 20, undefined, true);
+  expect(sent).toHaveLength(1);
+  const next = start();
+  vi.spyOn(next.archive!.store, "now").mockReturnValue(Date.now() + 901000);
+  await next.archive!.cloudDream!.run(false, 20, undefined, true);
+  expect(sent.map((request) => request.path.endsWith("completions"))).toEqual([true, true]);
+  expect(next.archive!.cloudDream!.history(true).items[0].reasons.update).toBe(2);
+});
+it("11 approves a conflict against its evidence and retires only a verified prior version", async () => {
+  const { b, flags, sent, start } = await setupCloudDream();
+  const store = b.archive!.store;
+  for (const text of ["【文档】发布格式统一", "【文档】导出格式一致"])
+    await b.engine.curate({ text });
+  await b.dream.run();
+  const old = store.all<import("../src/v3/gateway.ts").Reference>("ref")[0];
+  expect(b.archive!.gateway!.visible(old)).toBe(true);
+  flags.synthesis = () =>
+    Response.json({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: {
+            content: JSON.stringify({
+              scope: "default",
+              until: Number.MAX_SAFE_INTEGER,
+              conflicts: ["旧版为单栏"],
+              conclusions: [{ claim: "手册改为双栏排版", evidence: [0, 1] }],
+            }),
+          },
+        },
+      ],
+    });
+  for (const text of ["【文档】手册改为双栏", "【文档】双栏排版通过验收"])
+    await b.engine.curate({ text });
+  await b.dream.run();
+  const next = start(),
+    cloud = next.archive!.cloudDream!;
+  const row = cloud.reviews()[0];
+  expect(row).toMatchObject({
+    kind: "conflict",
+    after: "手册改为双栏排版",
+    before: "团队统一使用标准格式导出材料",
+  });
+  expect(sent.filter((item) => item.path.endsWith("job/create"))).toHaveLength(1);
+  await expect(cloud.decide(row.id, "approve", row.expires - 1)).rejects.toThrow();
+  expect(b.archive!.gateway!.visible(old)).toBe(true);
+  expect(await cloud.decide(row.id, "approve", row.expires)).toBe("done");
+  expect(b.archive!.gateway!.visible(old)).toBe(false);
+  await expect(cloud.decide(row.id, "approve", row.expires)).rejects.toThrow();
+  expect(sent.filter((item) => item.path.endsWith("job/create"))).toHaveLength(2);
+});
+it("16 local self projections require approval, recheck evidence, and hide scopes from unauthenticated readers", async () => {
+  const fake = fetch;
+  vi.unstubAllGlobals();
+  const localFetch = fetch;
+  vi.stubGlobal("fetch", fake);
+  const { b, start, sent, cfg } = await setupCloudDream();
+  for (const text of [
+    "兴趣：摄影",
+    "关注事项：周三复核",
+    "画像：语言：中文",
+    "技能：审阅：先读目录",
+  ])
+    await b.engine.curate({ text, verifiedSelf: true });
+  await b.engine.curate({ text: "画像：禁止越权归因", host: "codex" });
+  const service = await startDaemonServer({
+    engine: b.engine,
+    port: 0,
+    version: "synthetic",
+    authToken: "mock",
+    watchFiles: false,
+    extensions: { archive: b.archive },
+  });
+  try {
+    const call = (path: string, data?: unknown) =>
+      localFetch(service.url + "/v1/" + path, {
+        headers: { "x-pctx-token": "mock", "content-type": "application/json" },
+        method: data ? "POST" : "GET",
+        body: data ? JSON.stringify(data) : undefined,
+      });
+    for (const path of ["privacy/scopes", "dream/history", "dream/reviews"])
+      expect((await localFetch(service.url + "/v1/" + path)).status).toBe(401);
+    const list = (await (await call("dream/reviews")).json()) as {
+      items: { id: string; kind: string; state: string; expires: number }[];
+    };
+    expect(list.items).toHaveLength(4);
+    expect(JSON.stringify(list)).not.toContain("禁止越权归因");
+    const initial = await b.engine.profile();
+    expect(initial.active).toContain("周三复核");
+    expect(initial.interests).toContain("摄影");
+    expect(initial.profile).not.toContain("语言：中文");
+    for (const item of list.items.filter((item) => item.state === "pending")) {
+      const data = { action: "approve", id: item.id, expires: item.expires };
+      expect((await call("dream/reviews", data)).status).toBe(200);
+      expect((await call("dream/reviews", data)).status).toBe(403);
+    }
+    const next = start(),
+      updated = await next.engine.profile();
+    expect(updated.profile).toContain("语言：中文");
+    const skill = updated.catalog.skills.find((item) => item.name === "审阅")!;
+    expect((await next.engine.skillUse(skill.id)).content).toContain("先读目录");
+    const scopes = (await (await call("privacy/scopes")).json()) as { id: string }[];
+    expect(scopes.length).toBeGreaterThan(0);
+    const profile = next.engine.localContext!.rows().find((row) => row.kind === "profile")!;
+    settings(next.archive!.store, cfg, { rule: { id: profile.record, scope: "private" } }, 0);
+    const changed = await b.engine.profile();
+    expect(changed.profile).not.toContain("语言：中文");
+    expect(changed.interests).toContain("摄影");
+    settings(next.archive!.store, cfg, { rule: { id: profile.record, scope: "inherit" } }, 1);
+    expect((await b.engine.profile()).profile).not.toContain("语言：中文");
+    expect(sent).toHaveLength(0);
+  } finally {
+    await service.stop();
+  }
+});
+it("06 inspects Office metadata and rejects unknown embedded bytes before upload", async () => {
+  const generate = (kind: string) =>
+    spawnSync("/usr/bin/python3", [
+      "-I",
+      "-c",
+      `import zipfile,sys,io
+data=io.BytesIO()
+with zipfile.ZipFile(data,'w') as pack:
+ pack.writestr('[Content_Types].xml','<types/>')
+ pack.writestr('word/document.xml','<doc><t>approved fixture</t></doc>')
+ if sys.argv[1]=='metadata':pack.writestr('docProps/custom.xml','<key>password: synthetic-only</key>')
+ if sys.argv[1]=='embedded':pack.writestr('word/media/image.png',b'not inspected')
+sys.stdout.buffer.write(data.getvalue())`,
+      kind,
+    ]).stdout;
+  if (process.platform !== "darwin") {
+    await expect(inspectOriginal("test.pdf", Buffer.from("%PDF-"))).rejects.toThrow();
+    return;
+  }
+  expect((await inspectOriginal("test.docx", generate("plain"))).body).toBe("approved fixture");
+  for (const kind of ["metadata", "embedded"])
+    await expect(inspectOriginal("test.docx", generate(kind))).rejects.toThrow();
+  await expect(
+    inspectOriginal("test.pdf", Buffer.from("%PDF-1.7 /EmbeddedFile %%EOF")),
+  ).rejects.toThrow();
+});
+it("17 upgrades without broadening a journal grant and does not replay after a scope reset or configuration rollback", async () => {
+  const { b, state, host, row, sent, start } = await setupDws();
+  const original = state.loadConfig();
+  delete original.dream.chatSince;
+  state.saveConfig(original);
+  const store = b.archive!.store;
+  const oldGrant = structuredClone(original.dream.autoKnowledge);
+  expect(readPolicy(store).privacy).toMatchObject({ semantic: false, syncPrivate: false });
+  for (const id of ["before-one", "before-two"])
+    await host.ingestMessages([
+      { ...row, id, text: "【旧材料】归档规范" + id, timestamp: new Date().toISOString() },
+    ]);
+  expect(store.all("dreamNote")).toHaveLength(0);
+  applySetupPatch(state, { channels: { groups: "auto", direct: "local" } });
+  const cfg = state.loadConfig();
+  applySetupPatch(state, { channels: { groups: "auto", direct: "local" } });
+  expect(state.loadConfig().dingtalkArchive).toEqual(cfg.dingtalkArchive);
+  expect(state.loadConfig().dream.autoKnowledge).toEqual(oldGrant);
+  const authorization = { source: "dingtalk.group", options: { dream: "active" } };
+  const group = (view: ReturnType<typeof settings>) =>
+    view.effective.find((item) => item.source === "dingtalk.group")!;
+  expect(group(settings(store, cfg))).toMatchObject({
+    dream: "off",
+    needsGrant: true,
+    reason: expect.stringContaining("尚未授权"),
+  });
+  const preview = settings(store, cfg, authorization, 0, true);
+  expect(group(preview)).toMatchObject({ dream: "active", needsGrant: false });
+  expect(preview.nightSince["dingtalk.group"]).toBeTruthy();
+  expect(readPolicy(store).nightSince).toEqual({});
+  const saved = settings(store, cfg, authorization, 0);
+  expect(saved.nightSince["dingtalk.direct"]).toBeUndefined();
+  expect(settings(store, cfg, authorization, 1).nightSince).toEqual(saved.nightSince);
+  for (const id of ["first", "second"])
+    await host.ingestMessages([
+      { ...row, id, text: "【新材料】归档规范" + id, timestamp: new Date().toISOString() },
+    ]);
+  expect(store.all("dreamNote")).toHaveLength(2);
+  const count = sent.length;
+  const scopes = policyCommand(store, cfg, "privacy", ["scopes"], {}) as {
+    kind: string;
+    id: string;
+  }[];
+  const parent = scopes.find((scope) => scope.kind === "会话")!;
+  const patch = { rule: { id: parent.id, scope: "local" } };
+  settings(store, cfg, patch, 1);
+  settings(store, cfg, patch, 2);
+  expect(readPolicy(store).version).toBe(2);
+  settings(store, cfg, { rule: { id: parent.id, scope: "inherit" } }, 2);
+  state.saveConfig(original);
+  await start().dream.run();
+  state.saveConfig(cfg);
+  await start().dream.run();
+  expect(sent).toHaveLength(count);
+  expect(store.all<{ state: string }>("dreamNote").every((item) => item.state === "excluded")).toBe(
+    true,
+  );
+  expect(readPolicy(store).privacy).toMatchObject({ semantic: false, syncPrivate: false });
+  await b.pluginHost.stopAll();
+});
+it("16 rechecks local approvals after expiration, rejects stale tickets and retains independent support", async () => {
+  const { state, start, sent } = setup();
+  applySetupPatch(state, { mode: "auto" });
+  const b = start(),
+    context = b.engine.localContext!;
+  for (const text of ["画像：语言：中文", "兴趣：开源", "兴趣：开源", "技能：检查：先核对摘要"])
+    await b.engine.curate({ text, verifiedSelf: true });
+  expect(b.archive!.store.all("dreamNote")).toHaveLength(0);
+  const item = context.list().find((row) => row.kind === "profile")!;
+  vi.spyOn(b.archive!.store, "now").mockReturnValue(item.expires + 50);
+  expect(() => context.decide(item.id, "approve", item.expires)).toThrow();
+  context.decide(item.id, "renew", item.expires);
+  expect(() => context.decide(item.id, "approve", item.expires)).toThrow();
+  const fresh = context.list().find((row) => row.kind === "profile")!;
+  expect(context.decide(fresh.id, "approve", fresh.expires)).toBe("active");
+  const interests = context.list().filter((row) => row.kind === "interest");
+  expect(interests).toHaveLength(2);
+  context.decide(interests[0].id, "reject", interests[0].expires);
+  expect((await b.engine.profile()).interests).toContain("开源");
+  context.configure("interest", false);
+  expect((await b.engine.profile()).interests).not.toContain("开源");
+  expect(sent).toHaveLength(0);
+});
+it("02/07 resolves authorized names by stable account and chat, preserving rules across renames", async () => {
+  const { b, state, host, row } = await setupDws();
+  const cfg = state.loadConfig(),
+    store = b.archive!.store;
+  const send = (id: string, bucketId: string, bucketName: string, chatKind: "private" | "group") =>
+    host.ingestMessages([
+      {
+        ...row,
+        id,
+        bucketId,
+        bucketName,
+        chatKind,
+        text: "同等素材已确认",
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+  await send("first", "stable", "同名对象", "private");
+  await send("second", "other", "同名对象", "private");
+  await send("third", "group-id", "同名对象", "group");
+  const scopes = () =>
+    policyCommand(store, cfg, "privacy", ["scopes"], {}) as {
+      id: string;
+      label: string;
+      rule: string;
+    }[];
+  const labels = scopes().filter((row) => row.label === "同名对象");
+  expect(new Set(labels.map((item) => item.id)).size).toBe(3);
+  const records = policyCommand(store, cfg, "privacy", ["records"], {}) as {
+    source: string;
+    result: string;
+  }[];
+  expect(
+    records
+      .filter((row) => row.result === "ordinary")
+      .map((row) => row.source)
+      .sort(),
+  ).toEqual(["dingtalk.direct", "dingtalk.direct", "dingtalk.group"]);
+  const id = scopeId(store, "dingtalk.direct", "org:owner", "stable");
+  settings(store, cfg, { rule: { id, scope: "private" } }, 0);
+  await send("next", "stable", "已改名", "private");
+  expect(scopes().find((item) => item.id === id)).toMatchObject({
+    label: "已改名",
+    rule: "private",
+  });
+  expect(
+    scopes()
+      .filter((item) => item.label === "同名对象")
+      .every((item) => item.rule === "inherit"),
+  ).toBe(true);
+  await b.pluginHost.stopAll();
+});
+it("11 keeps the verified rule visible if replacement probe mismatches, and fences repeat approval", async () => {
+  const { b, flags, sent } = await setupCloudDream();
+  const store = b.archive!.store,
+    cloud = b.archive!.cloudDream!;
+  for (const text of ["【明细】使用表格规则", "【明细】统一表格"]) await b.engine.curate({ text });
+  await b.dream.run();
+  const prior = store.all<import("../src/v3/gateway.ts").Reference>("ref")[0];
+  flags.synthesis = () =>
+    Response.json({
+      choices: [
+        {
+          finish_reason: "stop",
+          message: {
+            content: JSON.stringify({
+              scope: "default",
+              until: Number.MAX_SAFE_INTEGER,
+              conflicts: [],
+              conclusions: [{ claim: "明细改为三列展示", evidence: [0, 1] }],
+            }),
+          },
+        },
+      ],
+    });
+  for (const text of ["【明细】样式改为三列", "【明细】三列已经核定"])
+    await b.engine.curate({ text });
+  await b.dream.run();
+  const row = cloud.reviews()[0];
+  flags.wrongDoc = true;
+  const calls = await Promise.allSettled([
+    cloud.decide(row.id, "approve", row.expires),
+    cloud.decide(row.id, "approve", row.expires),
+  ]);
+  expect(calls.filter((call) => call.status === "fulfilled")).toHaveLength(1);
+  expect(b.archive!.gateway!.visible(prior)).toBe(true);
+  expect(sent.filter((item) => item.path.endsWith("job/create"))).toHaveLength(2);
+  expect(store.get("dreamSuperseded", prior.key)).toBeUndefined();
 });

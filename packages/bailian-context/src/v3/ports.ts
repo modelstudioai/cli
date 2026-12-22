@@ -47,11 +47,19 @@ export function createModelSender(transport: BailianTransport, workspace: string
     const answer = response.parse(raw);
     const usage = answer.usage;
     const candidate = answer.choices?.[0];
+    const reason = candidate?.finish_reason;
+    const finish =
+      reason === "stop" || reason === "length" || reason === "content_filter"
+        ? reason
+        : reason === undefined
+          ? "missing"
+          : "other";
     return {
+      finish: route ? undefined : finish,
       resolved: answer.model,
       result: route
         ? answer.answers?.route
-        : candidate?.finish_reason === "length"
+        : finish !== "missing" && finish !== "stop"
           ? undefined
           : candidate?.message.content,
       tokens: {
@@ -127,6 +135,7 @@ export function instrumentRemote(remote: Remote, ledger: UsageLedger, staged = f
   };
 }
 import { AsyncLocalStorage } from "node:async_hooks";
+export const synthesisSend = new AsyncLocalStorage<() => void>();
 const outbound = new AsyncLocalStorage<{ event: UsageEvent; now: () => number }>();
 export function withOutbound<Result>(
   event: UsageEvent,
@@ -142,6 +151,7 @@ export async function observeSend<Result>(
   const scope = outbound.getStore();
   if (!scope) return send();
   const { event: parent, now } = scope;
+  if (parent.purpose === "synthesis") synthesisSend.getStore()?.();
   const attempt: Attempt = { ...flags, id: id(), sentAt: now(), status: "failed" };
   if (["event.get", "job.status", "parse", "parsex.status"].includes(parent.operation))
     attempt.pollFor = parent.traceId;

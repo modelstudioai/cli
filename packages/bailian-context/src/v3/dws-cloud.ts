@@ -12,6 +12,8 @@ export type GroupReference = {
   time: string;
 };
 export interface DwsInput {
+  sourceName?: import("./source-policy.ts").SourceName;
+  parents?: string[];
   kind: "message" | "document" | "minutes";
   object: string;
   original: Evidence;
@@ -22,6 +24,7 @@ export interface DwsInput {
 }
 export interface DwsBinding {
   original: string;
+  version?: number;
   policy: string;
 }
 export const dwsGuard = new AsyncLocalStorage<() => boolean>();
@@ -32,7 +35,14 @@ export function dwsPolicyKey(cfg: PctxConfig) {
 // collector configuration and exact message revision, including linked artifacts.
 export function validDws(archive: Archive, cfg: PctxConfig, row: Source) {
   const link = archive.store.get<DwsBinding>("dwsLink", row.source);
-  if (!link || !dwsAuto(cfg) || link.policy !== dwsPolicyKey(cfg)) return false;
+  if (
+    !link ||
+    (link.version ?? 0) !==
+      (archive.store.get<{ version: number }>("settings", "privacy-v1")?.version ?? 0) ||
+    !dwsAuto(cfg) ||
+    link.policy !== dwsPolicyKey(cfg)
+  )
+    return false;
   try {
     const evidence = archive.store.require<Evidence>("evidence", link.original);
     const parent = archive.store.require<Source>("source", evidence.source);

@@ -1,11 +1,38 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Script } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import { startDaemonServer, type RunningDaemon } from "../src/daemon/index.ts";
 import { createRuntimeBundle } from "../src/runtime-bundle.ts";
 import { applySetupPatch, inspectSetupStatus } from "../src/adapters/bailian/cloud-init.ts";
 import { renderLocalWebUi } from "../src/web-ui/index.ts";
+
+it("labels saved archive modes and historical events without rewriting user content", () => {
+  const html = renderLocalWebUi("2.18.2");
+  expect(html).not.toMatch(/V3 处理|启用 V3|V3 任务|V3 不外发|选择 V3|百炼已连接/u);
+  expect(html).toContain('["全部", "Dream", "归档处理", "同步"');
+  expect(html).toContain("私密内容不会外发");
+  const script = html.slice(
+    html.indexOf("function recordTitle("),
+    html.indexOf("async function timeline("),
+  );
+  const labels = new Script(script + "\n({archiveModeLabel, recordTitle})").runInNewContext({
+    types: ["文档", "Dream", "归档处理", "同步"],
+    operationName: (title: string) => title,
+  });
+  for (const [mode, title] of Object.entries({
+    local: "仅本地",
+    search: "云端检索",
+    manual: "手动批准",
+    auto: "自动归档",
+  }))
+    expect(labels.archiveModeLabel({ v3: true, mode })).toBe(title);
+  for (const policy of [{}, { v3: false, mode: "auto" }, { v3: true, mode: "legacy" }])
+    expect(labels.archiveModeLabel(policy)).toBe("请选择归档方式");
+  expect(labels.recordTitle({ type: 2, title: "v3.archive" })).toBe("归档处理");
+  expect(labels.recordTitle({ type: 3, docId: "example", title: "V3.设计" })).toBe("V3.设计");
+});
 
 describe("Phase 3 Local Web UI & Governance HTTP endpoints", () => {
   const dirs: string[] = [];
@@ -80,7 +107,9 @@ describe("Phase 3 Local Web UI & Governance HTTP endpoints", () => {
     await post({ mode: "auto", defaultScope: "default" });
 
     // 2. Inbox list & approve via HTTP (with x-pctx-token)
-    const inboxData = (await (await fetch(`${daemon.url}/v1/inbox`)).json()) as {
+    expect((await fetch(daemon.url + "/v1/inbox")).status).toBe(401);
+    expect((await fetch(daemon.url + "/v1/traces")).status).toBe(401);
+    const inboxData = (await (await fetch(`${daemon.url}/v1/inbox`, { headers })).json()) as {
       items: Array<{ id: string; status: string }>;
     };
     expect(inboxData.items[0]?.id).toBe("inbox_ui_1");

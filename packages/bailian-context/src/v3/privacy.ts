@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { PctxConfig } from "../shared/index.ts";
 const fold = (value: string) =>
   value
@@ -33,9 +34,8 @@ export function credentialRisk(raw: string) {
   );
 }
 
-// Never ask a remote classifier if a fragment is safe to send.
 export function unsafeText(raw: string, cfg?: PctxConfig) {
-  if (matchesSensitive(raw, cfg)) return true;
+  if (credentialRisk(raw) || matchesSensitive(raw, cfg)) return true;
   const text = raw.normalize("NFKC").replace(/\p{Cf}/gu, "");
   return (
     /保密|机密|禁止外发|不得外发|禁止分享|无权转发|请勿外发|不可外发|仅供内部|仅限内部|禁止外传|不得上传|禁止转发|不外传|勿外传|请勿上传|不可外传|不得分享|无权外发|未经授权|严禁外发|仅本地|敏感资料|内部专用|\b(?:confidential|do not (?:share|upload)|internal use only|local[- ]only)\b|["']?private["']?\s*[:=]\s*true|(?:^|\n)\s*(?:#{1,6}\s*)?private\b/iu.test(
@@ -61,6 +61,8 @@ export function unsafeText(raw: string, cfg?: PctxConfig) {
   );
 }
 
+// A scoped decision may relax content classification, never an explicit sharing ban.
+export const classified = new AsyncLocalStorage<{ original: string; valid: () => boolean }>();
 export function hardRestriction(raw: string) {
   const text = fold(raw);
   return (
@@ -72,20 +74,42 @@ export function hardRestriction(raw: string) {
     )
   );
 }
-export function archiveRestriction(text: string) {
-  return (
-    hardRestriction(text) ||
-    /pctx-ref-|pctx-v3:|(?:^|\n)\s*(?:#{1,6}\s*)?(?:Dream 知识归纳|召回结果|检索结果|临时待办|草稿|draft\b)|(?:derived|generated|temporary)\s*[:=]\s*true|仅本次|仅供本次|此次临时|临时(?:要求|任务|安排)|未定稿|第三方资料|无权分享|转发自|客户提供|外部提供|转发消息|引用消息|待确认提案|未经核实|来源不明|禁止转载|无权转载|仅供参考不得转发/imu.test(
-      text,
-    )
-  );
+export function restrictedFact(text: string) {
+  const context = classified.getStore();
+  if (!context || !context.valid() || !context.original.includes(text)) return unsafeText(text);
+  return hardRestriction(text);
+}
+export function localLogic(text: string, cfg: PctxConfig): "private" | "ordinary" | "pending" {
+  if (matchesSensitive(text, cfg)) return "private";
+  const normalized = fold(text);
+  if (
+    /(?:示例|测试数据|占位符|虚构|example|dummy)/iu.test(normalized) &&
+    /(?:手机号|身份证|银行卡|病历|工资|薪资|家庭住址)/u.test(normalized) &&
+    !/\d{3}|@/u.test(normalized) &&
+    !/机密|私密|保密/u.test(normalized)
+  )
+    return "ordinary";
+  const identity = normalized.match(/(?<!\d)\d{17}[\dx](?!\d)/u)?.[0];
+  if (identity) {
+    const weights = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
+    const checksum = weights.reduce(
+      (total, weight, index) => total + Number(identity[index]) * weight,
+      0,
+    );
+    return "10x98765432"[checksum % 11] === identity[17] ? "private" : "pending";
+  }
+  if (unsafeText(text, cfg)) return "private";
+  return "ordinary";
 }
 
 // Automatic ingestion excludes secondary outputs and ephemeral material. A user
 // can still search for words such as "草稿" without storing the search.
 export function excludedFromArchive(text: string, cfg?: PctxConfig) {
+  return unsafeText(text, cfg) || archiveRestriction(text);
+}
+export function archiveRestriction(text: string) {
   return (
-    unsafeText(text, cfg) ||
+    hardRestriction(text) ||
     /pctx-ref-|pctx-v3:|(?:^|\n)\s*(?:#{1,6}\s*)?(?:Dream 知识归纳|召回结果|检索结果|临时待办|草稿|draft\b)|(?:derived|generated|temporary)\s*[:=]\s*true|仅本次|仅供本次|此次临时|临时(?:要求|任务|安排)|未定稿|第三方资料|无权分享|转发自|客户提供|外部提供|转发消息|引用消息|待确认提案|未经核实|来源不明|禁止转载|无权转载|仅供参考不得转发/imu.test(
       text,
     )

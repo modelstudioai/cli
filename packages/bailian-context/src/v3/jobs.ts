@@ -10,6 +10,7 @@ export type Action =
   | "route"
   | "synthesis";
 export interface Job extends Task {
+  privacyVersion?: number;
   traceId: string;
   operationId: string;
   action: Action;
@@ -43,6 +44,19 @@ export class Jobs {
   ) {}
   get store() {
     return this.registry.store;
+  }
+  clearReconcile(job: Job & { receipt?: Receipt }) {
+    if (!["knowledge", "messages", "custom"].includes(job.action)) return;
+    if (job.state !== "done" && job.state !== "empty") return;
+    const receipt = job.receipt;
+    if (receipt?.state !== job.state || !receipt.ids?.length) return;
+    if (job.action === "knowledge") {
+      if (job.state !== "done" || !receipt.file || receipt.ids.length !== 1) return;
+    } else if ((job.state === "done") !== Boolean(receipt.nodes?.length)) return;
+    const review = this.store.get<{ reason: string; source: string }>("review", job.key);
+    if (review?.reason === "reconcile" && review.source === job.source)
+      this.store.drop("review", job.key);
+    this.store.drop("nextPoll", job.key);
   }
   approve(
     action: Action,
@@ -97,6 +111,7 @@ export class Jobs {
         traceId,
       });
       const job: Job = {
+        privacyVersion: this.store.get<{ version: number }>("settings", "privacy-v1")?.version ?? 0,
         operationId: id(),
         key,
         action,
@@ -122,6 +137,11 @@ export class Jobs {
   }
   check(job: Job) {
     if (this.store.get("mode", "writer") === "readonly") throw Error("readonly");
+    if (
+      (job.privacyVersion ?? 0) !==
+      (this.store.get<{ version: number }>("settings", "privacy-v1")?.version ?? 0)
+    )
+      throw Error("privacy_changed");
     if (job.deadline <= this.store.now()) throw Error("expired");
     if (job.dependency) {
       const parent = this.store.require<Job>("job", job.dependency);
@@ -241,11 +261,27 @@ export class Jobs {
             due: this.store.now() + 86400000,
           });
         }
+        const replacement = this.store.get<{ slot: string; previous?: string }>(
+          "dreamReplacement",
+          job.key,
+        );
+        if (replacement) {
+          const { slot, previous } = replacement;
+          if (
+            this.store.get("dreamReplacing", slot) !== job.key ||
+            this.store.get("dreamHead", slot) !== previous
+          )
+            return false;
+          if (previous) this.store.put("dreamSuperseded", previous, job.key);
+          this.store.put("dreamHead", slot, job.key);
+          this.store.drop("dreamReplacing", slot);
+        }
         this.store.put("source", job.source, { ...source, active: job.version });
       }
       if (this.store.get("pause", job.domain) === job.key && ["done", "empty"].includes(state))
         this.store.drop("pause", job.domain);
-      this.store.put("job", job.key, { ...job, state, receipt });
+      const updated = this.store.put("job", job.key, { ...job, state, receipt });
+      this.clearReconcile(updated);
       return true;
     });
   }

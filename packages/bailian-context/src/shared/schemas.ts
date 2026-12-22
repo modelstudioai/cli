@@ -231,6 +231,8 @@ export const ConfigSchema = z.object({
       cron: z.string().default("0 23 * * *"),
       scanDays: z.number().int().min(1).max(30).default(2),
       synthesisEnabled: z.boolean().optional(),
+      // Only newly initialized homes opt into using existing channel rights for Dream.
+      chatSince: z.number().int().positive().optional(),
       autoKnowledge: z
         .object({ since: z.number().int().positive(), target: z.string().regex(/^[0-9a-f]{64}$/) })
         .strict()
@@ -463,6 +465,7 @@ export type LogRecord = z.infer<typeof LogRecordSchema>;
 export function createDefaultConfig(): PctxConfig {
   // Only new homes receive these defaults. Parsing an existing profile must never grant new access.
   return ConfigSchema.parse({
+    dream: { chatSince: Date.now() },
     documents: { agent: "auto", attachments: "auto", since: Date.now() },
     dingtalkArchive: {
       mode: "auto",

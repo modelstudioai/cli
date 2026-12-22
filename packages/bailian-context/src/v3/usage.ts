@@ -77,6 +77,7 @@ const attemptSchema = z
     pollFor: tag.optional(),
     ms: counter.optional(),
     tokens: tokens.optional(),
+    finish: z.enum(["stop", "length", "content_filter", "other", "missing"]).optional(),
   })
   .strict();
 const eventSchema = z
@@ -267,13 +268,23 @@ export class UsageLedger {
       this.gaps++;
     }
   }
+  *history(): Generator<UsageEvent> {
+    if (!this.access().detail) return;
+    for (const row of this.store.db
+      .prepare(`SELECT body FROM pctx_usage AS current
+ WHERE NOT EXISTS(SELECT 1 FROM pctx_usage AS newer WHERE newer.span=current.span AND newer.rev>current.rev)
+ AND NOT EXISTS(SELECT 1 FROM records WHERE kind='hiddenTrace' AND id=json_extract(current.body,'$.traceId'))`)
+      .iterate()) {
+      yield eventSchema.parse(JSON.parse(String(row.body)));
+    }
+  }
   query(mode: "summary" | "list" | "show", input: URLSearchParams, span?: string) {
     const auth = this.access();
     if (!auth.aggregate || (mode !== "summary" && !auth.detail)) return bad(403);
     let params: Record<string, string> = {};
     for (const [key, value] of input) {
       if (
-        !"from to tz snapshot cursor kind source status operation command model purpose view limit"
+        !"from to tz snapshot cursor kind source status operation command model purpose view limit activity trace"
           .split(" ")
           .includes(key) ||
         Object.hasOwn(params, key) ||
@@ -306,10 +317,10 @@ export class UsageLedger {
       (kind !== "model" && (params.model !== undefined || params.purpose !== undefined)) ||
       (kind === "model" &&
         params.operation &&
-        !["split", "synthesis", "route", "other"].includes(params.operation)) ||
+        !["split", "synthesis", "route", "privacy", "other"].includes(params.operation)) ||
       (kind === "model" && view === "command") ||
       (view === "decision" && !["all", "decision"].includes(kind)) ||
-      (params.purpose && !["split", "route", "synthesis"].includes(params.purpose)) ||
+      (params.purpose && !["split", "route", "synthesis", "privacy"].includes(params.purpose)) ||
       (params.command && kind !== "knowledge" && view !== "command") ||
       (params.operation &&
         ((kind === "memory" && !memoryOps.includes(params.operation)) ||
@@ -387,6 +398,7 @@ export class UsageLedger {
       (row) =>
         (kind === "all" || row.kind === kind) &&
         (view === "decision" ? row.kind === "decision" : row.kind !== "decision") &&
+        (!params.trace || row.traceId === params.trace) &&
         (!params.model || modelName(row) === params.model) &&
         (!params.purpose || row.purpose === params.purpose) &&
         (!params.operation || row.operation === params.operation) &&
@@ -421,6 +433,16 @@ export class UsageLedger {
       items = [...grouped.values()];
     }
     if (params.status) items = items.filter((row) => row.status === params.status);
+    if (params.activity) {
+      if (!["retry", "poll", "cache", "failed"].includes(params.activity)) return bad();
+      items = items.filter((row) => {
+        if (params.activity === "cache") return row.cache;
+        if (params.activity === "failed") return failed(row.status);
+        return row.attempts.some((attempt) =>
+          params.activity === "retry" ? attempt.retryOf : attempt.pollFor,
+        );
+      });
+    }
     if (mode === "show") {
       const match = items.find((row) => row.id === span);
       if (!match) return bad(404);

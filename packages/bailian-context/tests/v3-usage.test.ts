@@ -115,7 +115,12 @@ it("16 only the pctx executor records its own command", () => {
   const { list, ledger, store } = sample();
   expect(list("kind=knowledge&view=command").summary).toMatchObject({ calls: 1, attempts: 6 });
   expect(list("kind=knowledge&view=command&command=pctx.kb.sync").summary.attempts).toBe(6);
+  expect(list("trace=T1").matched).toBe(3);
   expect(list("view=attempt").matched).toBe(16);
+  expect(list("view=attempt&activity=retry").matched).toBe(1);
+  expect(list("view=attempt&activity=poll").matched).toBe(3);
+  expect(list("activity=cache").matched).toBe(1);
+  expect(list("view=attempt&activity=failed").matched).toBe(2);
   expect(list().gaps).toBe(0);
   expect(
     store.db

@@ -38,7 +38,7 @@ function setup() {
       expect(body.model).toBe(purpose === "route" ? "decision-model" : "qwen-plus");
       if (purpose === "synthesis")
         return {
-          scope: "team",
+          scope: "default",
           until: env.grant.until,
           conclusions: [{ claim: "合并", evidence: [0, 1] }],
           conflicts: [],

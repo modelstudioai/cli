@@ -1,5 +1,9 @@
+import { records, scopesForReview, settings as sourceSettings } from "../v3/source-policy.ts";
+import { preferences } from "./preferences.ts";
+import { historyReader } from "./history.ts";
 import { z } from "zod";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { reviewAction } from "../v3/reviews.ts";
 import { usageForHome } from "../v3/runtime.ts";
 import { pctxEntry } from "../v3/meter.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -16,13 +20,47 @@ import { computeHomeHash } from "./lifecycle.ts";
 import { handleMcpJsonRpc, type JsonRpcRequest } from "./mcp.ts";
 import { startLocalMarkdownWatcher, type LocalWatcherHandle } from "./watcher.ts";
 
+const automatic = z.enum(["auto", "local"]).optional();
+const nonempty = (value: object) => Object.keys(value).length > 0;
+const permissionPatch = z
+  .strictObject({
+    mode: z.enum(["local", "search", "manual", "auto"]).optional(),
+    defaultScope: z.enum(["default", "private"]).optional(),
+    dingtalk: automatic,
+    agent: automatic,
+    attachments: automatic,
+    channels: z
+      .strictObject({
+        groups: automatic,
+        direct: automatic,
+        documents: automatic,
+        minutes: automatic,
+      })
+      .refine(nonempty)
+      .optional(),
+    controls: z
+      .strictObject({
+        wiki: automatic,
+        daily: automatic,
+        facts: z.enum(["auto", "manual"]).optional(),
+        skillReview: z.enum(["auto", "manual"]).optional(),
+        backfill: z.enum(["off", "manual"]).optional(),
+        sensitiveTerms: z.array(z.string().trim().min(1).max(128)).max(128).optional(),
+      })
+      .refine(nonempty)
+      .optional(),
+  })
+  .refine(nonempty);
 export interface DaemonExtensions {
+  archive?: import("../v3/runtime.ts").Archive;
+  canBindDream?: () => boolean;
   hostPolicy?: (
     host: string,
     flags: Record<string, unknown>,
     revision?: string,
     preview?: boolean,
   ) => unknown;
+  recentJobs?: () => unknown;
   dream?: (options: { dryRun?: boolean; ifDue?: boolean }) => Promise<unknown>;
   inboxList?: () => Promise<unknown>;
   inboxApprove?: (id: string) => Promise<unknown>;
@@ -52,6 +90,8 @@ export interface DaemonExtensions {
     prefix?: string;
     dryRun?: boolean;
   }) => Promise<unknown>;
+  cloudProfile?: () => Promise<unknown>;
+  directory?: import("../v3/catalog-read.ts").DirectoryRead;
   renderWebUi?: (authToken?: string) => string;
   onStop?: () => Promise<void>;
 }
@@ -76,6 +116,7 @@ export interface RunningDaemon {
 }
 
 function sendJson(res: ServerResponse, status: number, data: unknown): void {
+  res.setHeader("Cache-Control", "no-store");
   const body = JSON.stringify(data);
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
@@ -178,9 +219,19 @@ function verifyRequestSecurity(
     const requiresToken =
       (pathname.startsWith("/v1/") && method !== "GET") ||
       pathname === "/v1/setup" ||
+      pathname === "/v1/profile" ||
+      pathname.startsWith("/v1/dream/") ||
+      pathname === "/v1/privacy" ||
+      pathname === "/v1/sources" ||
+      pathname.startsWith("/v1/privacy/") ||
+      pathname === "/v1/preferences" ||
       pathname === "/v1/permissions" ||
       pathname.startsWith("/v1/usage/") ||
       pathname === "/v1/logs" ||
+      pathname === "/v1/inbox" ||
+      pathname === "/v1/traces" ||
+      pathname === "/v1/history" ||
+      pathname === "/v1/history/jobs" ||
       pathname === "/v1/memories";
     if (requiresToken) {
       const headerToken =
@@ -225,6 +276,8 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
   const cfg = engine.getConfig();
   const host = options.host ?? cfg.daemon.host;
   const requestedPort = options.port ?? cfg.daemon.port;
+  const settings = preferences(engine.stateStore, () => !!extensions?.canBindDream?.());
+  const history = historyReader(engine, extensions?.archive);
   const startedAt = Date.now();
   const homeHash = computeHomeHash(engine.stateStore.paths.home);
   let actualPort = requestedPort;
@@ -293,13 +346,208 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
     }
 
     if (method === "GET" && pathname === "/") {
+      res.setHeader("Cache-Control", "no-store");
+      const nonce = randomBytes(18).toString("base64");
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-" +
+          nonce +
+          "'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      );
       const html =
         extensions?.renderWebUi?.(authToken) ??
         `<!doctype html><html><body><h1>bailian-context (pctx) v${version}</h1><p>Daemon running.</p></body></html>`;
-      sendHtml(res, html);
+      sendHtml(res, html.replace("<script>", '<script nonce="' + nonce + '">'));
       return;
     }
 
+    if (method === "POST" && pathname === "/v1/cloud/directory") {
+      res.setHeader("Cache-Control", "no-store");
+      const { kind, page } = await readJsonBody(req);
+      if (
+        !authToken ||
+        !extensions?.directory ||
+        !(kind === "knowledge" || kind === "memory" || kind === "skill") ||
+        typeof page !== "number" ||
+        !Number.isSafeInteger(page) ||
+        page < 1
+      )
+        throw new ContextError("SCOPE_DENIED", "无法访问目录", 403);
+      try {
+        sendJson(res, 200, await extensions.directory(kind, page));
+      } catch {
+        throw new ContextError("SCOPE_DENIED", "读取失败，请检查身份、资源绑定与管理权限", 403);
+      }
+      return;
+    }
+    if (method === "POST" && pathname === "/v1/cloud/profile") {
+      res.setHeader("Cache-Control", "no-store");
+      if (!authToken || !extensions?.cloudProfile)
+        throw new ContextError("SCOPE_DENIED", "未授权云画像", 403);
+      try {
+        sendJson(res, 200, { fields: await extensions.cloudProfile() });
+      } catch {
+        throw new ContextError("SCOPE_DENIED", "无法核验云画像，请检查当前身份与授权", 403);
+      }
+      return;
+    }
+    if (method === "POST" && pathname === "/v1/local-search") {
+      const body = await readJsonBody(req);
+      if (!authToken || typeof body.query !== "string" || body.query.length > 256)
+        throw new ContextError("INVALID_INPUT", "无效本机查询", 400);
+      const term = body.query.trim().toLowerCase();
+      const direct = engine.index
+        .listAll()
+        .filter(
+          (doc) =>
+            !doc.frontmatter.valid_until &&
+            [doc.title, doc.relPath, doc.summary, doc.frontmatter.tags]
+              .join(" ")
+              .toLowerCase()
+              .includes(term),
+        )
+        .sort((left, right) => right.mtimeMs - left.mtimeMs);
+      const hits = term
+        ? engine.index
+            .search(term, { allowedScopes: ["default", "private"], topK: 50 })
+            .map((hit) => hit.doc)
+        : [];
+      const docs = [...new Map([...direct, ...hits].map((doc) => [doc.id, doc])).values()];
+      sendJson(res, 200, {
+        documents: docs.slice(0, 50).map((doc) => ({
+          id: doc.id,
+          title: doc.title || doc.relPath,
+          scope: doc.scope,
+          kind: doc.kind,
+        })),
+        profile: !!term && engine.mdStore.readProfile().toLowerCase().includes(term),
+        active: !!term && engine.mdStore.readActive().toLowerCase().includes(term),
+      });
+      return;
+    }
+    if (["/v1/dream/history", "/v1/dream/reviews", "/v1/dream/retry"].includes(pathname)) {
+      const archive = extensions?.archive;
+      if (!authToken || !archive?.registry.scopeValid() || !archive.options.access?.().detail)
+        throw new ContextError("SCOPE_DENIED", "Access denied / 无明细权限", 403);
+      const cloud = archive.cloudDream;
+      res.setHeader("Cache-Control", "no-store");
+      if (pathname === "/v1/dream/history" && method === "GET") {
+        sendJson(res, 200, cloud?.enabled() ? cloud.history() : { items: [], disabled: true });
+        return;
+      }
+      if (pathname === "/v1/dream/reviews" && (method === "GET" || method === "POST")) {
+        sendJson(
+          res,
+          200,
+          await reviewAction(
+            engine,
+            archive,
+            method === "GET" ? { action: "list" } : await readJsonBody(req),
+          ),
+        );
+        return;
+      }
+      if (
+        pathname === "/v1/dream/retry" &&
+        method === "POST" &&
+        cloud?.enabled() &&
+        (await readJsonBody(req)).failed === true
+      ) {
+        sendJson(
+          res,
+          200,
+          await cloud.run(false, engine.getConfig().dream.maxUnits, undefined, true),
+        );
+        return;
+      }
+      throw new ContextError("INVALID_INPUT", "Invalid Dream action / 归纳操作无效", 400);
+    }
+    if (pathname === "/v1/privacy/scopes" && method === "GET") {
+      const archive = extensions?.archive;
+      if (!authToken || !archive?.registry.scopeValid() || !archive.options.access?.().detail)
+        throw new ContextError("SCOPE_DENIED", "Access denied / 无范围权限", 403);
+      res.setHeader("Cache-Control", "no-store");
+      sendJson(res, 200, scopesForReview(archive.store, engine.getConfig()));
+      return;
+    }
+    if (
+      ["/v1/privacy", "/v1/sources", "/v1/privacy/records"].includes(pathname) &&
+      (method === "GET" || method === "POST")
+    ) {
+      const archive = extensions?.archive;
+      if (!authToken || !archive?.registry.scopeValid())
+        throw new ContextError("SCOPE_DENIED", "未认证或身份已变化", 403);
+      if (pathname === "/v1/privacy/records") {
+        if (!archive.options.access?.().detail || method !== "GET")
+          throw new ContextError("SCOPE_DENIED", "无明细权限", 403);
+        sendJson(res, 200, records(archive.store, engine.getConfig()));
+      } else {
+        const body = method === "POST" ? await readJsonBody(req) : {};
+        if (
+          body.patch &&
+          typeof body.patch === "object" &&
+          "rule" in body.patch &&
+          !archive.options.access?.().detail
+        )
+          throw new ContextError("SCOPE_DENIED", "无明细权限", 403);
+        if (body.patch && typeof body.patch === "object" && "rule" in body.patch) {
+          const rule = body.patch.rule;
+          if (
+            !rule ||
+            typeof rule !== "object" ||
+            !("id" in rule) ||
+            !scopesForReview(archive.store, engine.getConfig()).some((row) => row.id === rule.id)
+          )
+            throw new ContextError("SCOPE_DENIED", "Scope unavailable / 无权操作此范围", 403);
+        }
+        sendJson(
+          res,
+          200,
+          sourceSettings(
+            archive.store,
+            engine.getConfig(),
+            body.patch,
+            body.version,
+            body.preview === true,
+          ),
+        );
+      }
+      return;
+    }
+    if (
+      pathname === "/v1/preferences" &&
+      extensions?.permissions &&
+      (method === "GET" || method === "POST")
+    ) {
+      if (!authToken) throw new ContextError("SCOPE_DENIED", "未认证", 403);
+
+      if (method === "POST") {
+        const body = await readJsonBody(req);
+        const patch = body.patch === undefined ? {} : permissionPatch.safeParse(body.patch);
+        if ("success" in patch && !patch.success)
+          throw new ContextError("INVALID_INPUT", "无效设置", 400);
+        if (
+          "data" in patch &&
+          (patch.data as SetupPatch | undefined)?.controls?.sensitiveTerms &&
+          (!extensions.archive?.registry.scopeValid() ||
+            !extensions.archive.options.access?.().detail)
+        )
+          throw new ContextError("SCOPE_DENIED", "无词表修改权限", 403);
+        settings.save(body.revision, "data" in patch ? patch.data! : {}, body.extra);
+      }
+      const view = settings.view();
+      const prefs = await extensions.permissions();
+      if (view.revision !== settings.view().revision)
+        throw new ContextError("INVALID_INPUT", "配置已变化，请刷新", 409);
+      sendJson(res, 200, {
+        ...(prefs as object),
+        ...view,
+        pluginMode:
+          engine.getConfig().plugins["dingtalk-dws"]?.config.mode === "poll" ? "poll" : "live",
+        hosts: !!extensions.hostPolicy,
+      });
+      return;
+    }
     if (method === "POST" && pathname === "/v1/hosts") {
       const body = z
         .strictObject({
@@ -333,17 +581,58 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       sendJson(res, 200, result);
       return;
     }
-    if (pathname === "/v1/permissions" && extensions?.permissions) {
-      if (method === "POST" && extensions.setupUpdate) {
-        const body = await readJsonBody(req);
+    if (method === "POST" && pathname === "/v1/skill-review") {
+      const body = await readJsonBody(req);
+      const service = extensions?.archive?.native;
+      if (
+        !service ||
+        !authToken ||
+        !extensions?.cloudProfile ||
+        !extensions.archive?.options.access?.().detail
+      )
+        throw new ContextError("SCOPE_DENIED", "技能审核未授权", 403);
+      try {
+        const status = service.status();
+        if (!status || !("results" in status)) throw Error();
+        const choices = status.results.flatMap((item) =>
+          item.nodes.map((node) => ({ job: item.job, node })),
+        );
+        if (body.action === "list") {
+          sendJson(res, 200, { choices });
+          return;
+        }
         if (
-          !Object.keys(body).length ||
-          Object.keys(body).some(
-            (k) => !["mode", "defaultScope", "dingtalk", "agent", "attachments"].includes(k),
-          )
+          typeof body.job !== "string" ||
+          typeof body.node !== "string" ||
+          !choices.some((choice) => choice.job === body.job && choice.node === body.node)
         )
+          throw Error();
+        if (body.action === "review")
+          sendJson(res, 200, await service.skill(body.job, body.node, "review"));
+        else if (body.action === "approve" && typeof body.version === "string")
+          sendJson(res, 200, await service.skill(body.job, body.node, "approve", body.version));
+        else throw Error();
+      } catch {
+        throw new ContextError("SCOPE_DENIED", "技能权限或版本已变化，请重新审核", 403);
+      }
+      return;
+    }
+    if (pathname === "/v1/permissions" && extensions?.permissions) {
+      if (method === "POST") {
+        const identity = engine.getConfig().v3;
+        if (
+          !extensions.setupUpdate ||
+          !authToken ||
+          (identity &&
+            (identity.tenant !== "local" ||
+              identity.principal !== "local" ||
+              identity.mode !== "shadow"))
+        )
+          throw new ContextError("SCOPE_DENIED", "本机配置不可写", 403);
+        const patch = permissionPatch.safeParse(await readJsonBody(req));
+        if (!patch.success)
           throw new ContextError("INVALID_INPUT", "Invalid permission options", 400);
-        await extensions.setupUpdate(body as SetupPatch);
+        await extensions.setupUpdate(patch.data);
       }
       if (method === "GET" || method === "POST") {
         sendJson(res, 200, await extensions.permissions());
@@ -497,8 +786,20 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
       return;
     }
 
+    if (method === "GET" && pathname === "/v1/history") {
+      if (!authToken) throw new ContextError("SCOPE_DENIED", "需要本机身份", 403);
+      sendJson(res, 200, history(parsedUrl.searchParams));
+      return;
+    }
+    if (method === "GET" && pathname === "/v1/history/jobs") {
+      if (!authToken) throw new ContextError("SCOPE_DENIED", "需要本机身份", 403);
+      sendJson(res, 200, { jobs: extensions?.recentJobs?.() ?? [] });
+      return;
+    }
     if (method === "GET" && pathname === "/v1/traces") {
       const date = parsedUrl.searchParams.get("date") ?? undefined;
+      if (date !== undefined && !/^\d{4}-\d{2}-\d{2}$/u.test(date))
+        throw new ContextError("INVALID_INPUT", "Invalid date", 400);
       const limit = Number(parsedUrl.searchParams.get("limit") ?? "100");
       sendJson(res, 200, {
         traces: engine.getTraces({ date, limit }),
@@ -568,11 +869,16 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
           mtimeMs: d.mtimeMs,
         }));
 
+      const local = engine.localContext?.active() ?? [];
+      const values = (kind: string) =>
+        local.filter((row) => row.kind === kind).map((row) => row.value);
       sendJson(res, 200, {
         home: engine.stateStore.paths.home,
-        profile: engine.mdStore.readProfile(),
-        active: engine.mdStore.readActive(),
-        interests: engine.mdStore.readInterests(),
+        profile: [engine.mdStore.readProfile(), ...values("profile")].filter(Boolean).join("\n"),
+        active: [engine.mdStore.readActive(), ...values("focus")].filter(Boolean).join("\n"),
+        interests: {
+          topics: [...new Set([...engine.mdStore.readInterests().topics, ...values("interest")])],
+        },
         dreamCheckpoint: state.dreamCheckpoint,
         kbDocsCount: Object.keys(state.kbDocs).length,
         statusSummary: {
@@ -593,6 +899,8 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
 
     if (method === "GET" && pathname === "/v1/logs") {
       const date = parsedUrl.searchParams.get("date") ?? undefined;
+      if (date !== undefined && !/^\d{4}-\d{2}-\d{2}$/u.test(date))
+        throw new ContextError("INVALID_INPUT", "Invalid date", 400);
       const rawLevel = parsedUrl.searchParams.get("level") ?? undefined;
       let level: LogLevel | undefined;
       if (rawLevel) {

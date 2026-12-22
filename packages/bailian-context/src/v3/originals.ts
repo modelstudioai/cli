@@ -1,4 +1,5 @@
-import { access, pathScopes, readPolicy, rememberObject } from "./source-policy.ts";
+import { referenceIndex } from "./dream-ledger.ts";
+import { access, classify, pathScopes, readPolicy, rememberObject } from "./source-policy.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve, parse, basename, dirname } from "node:path";
@@ -26,7 +27,6 @@ type Pending = {
   due: number;
   policy: string;
 };
-type Binding = { kind: "agent" | "attachments"; policy: string; object: string };
 function hostAllowed(store: Catalog, cfg: PctxConfig, row: Pending) {
   if ((row.version ?? 0) !== readPolicy(store).version || !access(store, "agents.documents").sync)
     return false;
@@ -36,8 +36,16 @@ function hostAllowed(store: Catalog, cfg: PctxConfig, row: Pending) {
     (!row.binding || store.get<{ token: string }>("hostInstall", row.host)?.token === row.binding)
   );
 }
+type Binding = {
+  version?: number;
+  parents?: string[];
+  kind: "agent" | "attachments";
+  policy: string;
+  object: string;
+};
 export type AttachmentInput = {
   name: string;
+  parents?: string[];
   original: Evidence;
   object: string;
   sent: number;
@@ -66,6 +74,35 @@ function manifest(root: string, home: string, store: Catalog): Manifest {
       until: Number.MAX_SAFE_INTEGER,
     },
   };
+}
+/** MCP may finalize the exact version already inspected by a hook, never a supplied path. */
+export function finalizePending(
+  store: Catalog,
+  cfg: PctxConfig,
+  home: string,
+  root: string,
+  alias: string,
+  final: boolean,
+  caller?: string,
+) {
+  const key = keyOf(realpathSync(root), alias);
+  return store.atomic(() => {
+    const row = store.get<Pending>("agentPending", key);
+    if (
+      !row ||
+      row.alias !== alias ||
+      (caller !== undefined && caller !== row.host) ||
+      !hostAllowed(store, cfg, row) ||
+      row.policy !== documentPolicy(cfg, "agent") ||
+      !documentAuto(cfg, "agent")
+    )
+      throw Error("Not authorized / 未登记");
+    const snapshot = inspect(manifest(row.root, home, store), row.alias, true);
+    if (snapshot.stamp !== row.stamp || digest(snapshot.bytes!) !== row.hash)
+      throw Error("Changed / 版本已变化");
+    if (final) store.put("agentPending", key, { ...row, due: Math.min(row.due, store.now()) });
+    return { state: "review", version: row.hash };
+  });
 }
 export function recordDocument(
   store: Catalog,
@@ -159,6 +196,9 @@ export class Originals {
     const cfg = this.config();
     return (
       !!link &&
+      (link.version ?? 0) === readPolicy(this.store).version &&
+      access(this.store, link.kind === "agent" ? "agents.documents" : "dingtalk.attachments")
+        .sync &&
       row.target === this.target &&
       documentAuto(cfg, link.kind) &&
       link.policy === documentPolicy(cfg, link.kind) &&
@@ -196,11 +236,14 @@ export class Originals {
       )
     )
       return;
+    const version = readPolicy(this.store).version;
     const policy = documentPolicy(cfg, "attachments");
     const check = () => {
       const live = this.config();
       if (
         !input.valid() ||
+        version !== readPolicy(this.store).version ||
+        !access(this.store, "dingtalk.attachments", input.parents, input.sent).sync ||
         !documentAuto(live, "attachments") ||
         policy !== documentPolicy(live, "attachments")
       )
@@ -212,7 +255,7 @@ export class Originals {
     const bytes = await input.read();
     return dwsGuard.run(check, () =>
       this.publish(
-        { kind: "attachments", policy, object: input.object },
+        { kind: "attachments", policy, object: input.object, parents: input.parents, version },
         input.name,
         bytes,
         check,
@@ -278,7 +321,13 @@ export class Originals {
           return snapshot.bytes!;
         };
         await this.publish(
-          { kind: "agent", policy: row.policy, object: row.key },
+          {
+            kind: "agent",
+            policy: row.policy,
+            object: row.key,
+            version: row.version,
+            parents: pathScopes(this.store, "agents.documents", resolve(row.root, row.alias)),
+          },
           row.alias,
           check(),
           check,
@@ -306,7 +355,22 @@ export class Originals {
   ) {
     const { registry, jobs, gateway } = this.archive;
     if (!gateway) throw Error("unbound");
-    const { extension, feature } = await inspectOriginal(name, bytes, this.config());
+    const { extension, feature, body } = await inspectOriginal(name, bytes, this.config());
+    const decision = await classify(
+      this.archive,
+      this.config(),
+      {
+        source: link.kind === "agent" ? "agents.documents" : "dingtalk.attachments",
+        object: link.object,
+        parents: link.parents,
+      },
+      body,
+      () => {
+        check();
+        return true;
+      },
+    );
+    if (!decision.allow) throw Error("document_restricted");
     const hash = digest(bytes);
     if (
       [".md", ".txt"].includes(extension) &&
@@ -329,6 +393,7 @@ export class Originals {
       if (parent)
         this.store.put("dwsLink", source, {
           original: parent.key,
+          version: readPolicy(this.store).version,
           policy: dwsPolicyKey(this.config()),
         });
       this.store.put("originalBinding", source, link);
@@ -363,5 +428,16 @@ export class Originals {
       }),
     );
     if (this.store.require<Job>("job", job.key).state === "pending") await gateway.poll(job.key);
+    const source = link.kind === "agent" ? "agents.documents" : "dingtalk.attachments";
+    const limits = access(this.store, source, link.parents);
+    if (decision.row.result === "ordinary" && decision.valid() && limits.dream !== "off")
+      referenceIndex(
+        this.store,
+        this.store.require<Job>("job", job.key),
+        body,
+        source,
+        limits.generation,
+        link.kind === "agent" ? "default" : keyOf(link.parents),
+      );
   }
 }

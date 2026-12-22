@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { BudgetDenied } from "./budget.ts";
 import type { Evidence } from "./registry.ts";
-import { unsafeText, personalSignal } from "./privacy.ts";
+import { restrictedFact, personalSignal } from "./privacy.ts";
 import { Jobs } from "./jobs.ts";
 import { digest, keyOf } from "./store.ts";
 
@@ -23,7 +23,7 @@ export const routeBody = {
     },
   },
 };
-export type Purpose = "split" | "route" | "synthesis";
+export type Purpose = "split" | "route" | "synthesis" | "privacy";
 export interface Models {
   invoke(purpose: Purpose, body: Record<string, unknown>): Promise<unknown>;
 }
@@ -107,7 +107,11 @@ export class Router {
   constructor(
     readonly jobs: Jobs,
     readonly models: Models,
-    readonly enabled: Record<Purpose, boolean> = { split: true, route: true, synthesis: true },
+    readonly enabled: Partial<Record<Purpose, boolean>> = {
+      split: true,
+      route: true,
+      synthesis: true,
+    },
   ) {}
   async evaluate(input: Evidence, text: string, rule: Rule = "infer"): Promise<Decision[]> {
     const { registry, store } = this.jobs;
@@ -136,7 +140,7 @@ export class Router {
       return [decide(input, "review", "invalid_authorization")];
     }
     if (digest(text) !== input.hash) return [decide(input, "review", "changed")];
-    if (unsafeText(text)) return [decide(input, "review", "restricted")];
+    if (restrictedFact(text)) return [decide(input, "review", "restricted")];
     if (prior) {
       try {
         for (const part of prior) registry.verify(store.require("evidence", part.evidence));
@@ -201,7 +205,7 @@ export class Router {
           ordinal,
           evidence: item.key,
         });
-        if (unsafeText(part.state)) throw Error("restricted");
+        if (restrictedFact(part.state)) throw Error("restricted");
         if (!this.enabled.route) throw Error("disabled");
         if (/(?:同事|朋友|他人).*(?:喜欢|偏爱|要|偏好)|尚未决定|待议|临时/u.test(part.state)) {
           decisions.push(decide(item, "skip", "rule", "D"));

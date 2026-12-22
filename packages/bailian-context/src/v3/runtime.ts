@@ -17,6 +17,7 @@ import { stageKnowledge, type Stages } from "./staged.ts";
 import { pctxWriter, UsageLedger, type UsageEvent, type Attempt } from "./usage.ts";
 
 export interface InferenceReply {
+  finish?: Attempt["finish"];
   result: unknown;
   resolved?: string;
   tokens?: Attempt["tokens"];
@@ -38,7 +39,7 @@ export interface ArchiveOptions {
   dws?: DwsPolicy;
   manifest?: Manifest;
   keys?: KeyStore;
-  enabled?: Record<Purpose, boolean>;
+  enabled?: Partial<Record<Purpose, boolean>>;
   dream?: boolean;
   verifyOnline?: (row: Source) => boolean;
   scopeValid?: () => boolean;
@@ -54,6 +55,45 @@ export class Archive {
   readonly journal: Journal;
   cloudDream?: CloudDream;
   native?: import("./native-memory.ts").NativeMemory;
+  directory?: import("./catalog-read.ts").DirectoryRead;
+  /** Reuse the approval timestamp, never the mutable next retry time. No live checks on local reads. */
+  recentJobs() {
+    if (!this.options.access?.().detail || !this.registry.scopeValid()) return [];
+    const offline = new Registry(this.store, () => false, this.options.scopeValid);
+    const rows = this.store.db
+      .prepare(
+        "SELECT id FROM records WHERE kind='approval' ORDER BY json_extract(value,'$.due') DESC",
+      )
+      .all();
+    return rows.flatMap((row) => {
+      try {
+        const key = String(row.id);
+        const approval = this.store.require<Job>("approval", key);
+        const job = this.store.require<Job>("job", key);
+        if (
+          !job.evidence.length ||
+          job.deadline <= this.store.now() ||
+          this.store.get("hiddenTrace", job.traceId)
+        )
+          return [];
+        const source = offline.check(job.source, ["read"], job.epoch);
+        for (const evidence of job.evidence)
+          offline.verify(this.store.require("evidence", evidence));
+        return [
+          {
+            time: approval.due,
+            source: source.origin,
+            action: job.action,
+            state: job.state,
+            attempts: job.attempts,
+            trace: job.traceId,
+          },
+        ];
+      } catch {
+        return [];
+      }
+    });
+  }
   originals?: import("./originals.ts").Originals;
   readonly gateway?: Gateway;
   readonly dws?: DwsIngress;
@@ -76,16 +116,18 @@ export class Archive {
         const ctx = this.context.getStore();
         if (
           options.manualTarget &&
-          (purpose === "synthesis"
-            ? ctx?.source !== "dream"
-            : ctx?.source !== "manual" && !(ctx?.source === "dws" && dwsGuard.getStore()?.()))
+          (purpose === "privacy"
+            ? !dwsGuard.getStore()?.()
+            : purpose === "synthesis"
+              ? ctx?.source !== "dream"
+              : ctx?.source !== "manual" && !(ctx?.source === "dws" && dwsGuard.getStore()?.()))
         )
           throw Error("manual_only");
         const event: UsageEvent = {
           id: id(),
           traceId: ctx?.traceId ?? id(),
           parent: ctx?.parent,
-          source: ctx?.source ?? "dream",
+          source: ctx?.source ?? (purpose === "privacy" ? "privacy" : "dream"),
           operation: purpose,
           purpose,
           requested: purpose === "route" ? "decision-model" : "qwen-plus",
@@ -99,10 +141,23 @@ export class Archive {
         };
         try {
           const response = await withOutbound(event, () => sender(purpose, body), this.store.now);
-          event.status = "success";
+          event.status =
+            response.result === undefined ||
+            (purpose === "privacy" &&
+              response.result !== "private" &&
+              response.result !== "ordinary")
+              ? "failed"
+              : "success";
           const attempt = event.attempts.at(-1);
-          if (attempt) attempt.tokens = response.tokens;
+          if (attempt) {
+            attempt.tokens = response.tokens;
+            if (response.finish) attempt.finish = response.finish;
+          }
           event.model = response.resolved;
+          if (purpose === "synthesis" && response.finish === "length")
+            throw new ContextError("LLM_ERROR", "Model output truncated / 模型输出截断", 422, {
+              finish: "length",
+            });
           return response.result;
         } finally {
           if (event.attempts.length) this.usage.record(event, pctxWriter);
@@ -140,9 +195,14 @@ export class Archive {
       this.vault.sweep();
     }
   }
-  synthesize(inputs: { evidence: Evidence; text: string }[], traceId: string) {
+  synthesize(
+    inputs: { evidence: Evidence; text: string }[],
+    traceId: string,
+    references: { evidence: Evidence; text: string }[] = [],
+    onAttempt?: (indices: number[]) => void,
+  ) {
     return this.context.run({ source: "dream", traceId, parent: id() }, () =>
-      this.journal.combine(inputs),
+      this.journal.combine(inputs, references, onAttempt),
     );
   }
   declareDocument(object: string, final: boolean, taskEnded: boolean) {
@@ -193,14 +253,34 @@ export class Archive {
     }
   }
   /** Independent of Dream. Never replay a sent/unknown job to recover its receipt. */
+  drainHost?: () => Promise<void>;
+  private checkedReconcile = false;
   async maintain() {
     this.vault?.sweep();
     if (this.store.get("mode", "writer") === "readonly" || this.options.scopeValid?.() === false)
       return;
     this.delivery?.rescan();
     await this.originals?.drain();
+    await this.drainHost?.();
     const gateway = this.gateway;
     if (!gateway) return;
+    // Earlier versions left a review behind even after a successful retry.
+    if (!this.checkedReconcile) {
+      this.store.atomic(() => {
+        const rows = this.store.db
+          .prepare(
+            "SELECT id FROM records WHERE kind='review' AND json_extract(value,'$.reason')='reconcile'",
+          )
+          .all();
+        for (const row of rows) {
+          const job = this.store.get<Job>("job", String(row.id));
+          if (!job || (this.options.manualTarget && job.target !== this.options.manualTarget))
+            continue;
+          this.jobs.clearReconcile(job);
+        }
+      });
+      this.checkedReconcile = true;
+    }
     for (const job of this.store.all<Job>("job")) {
       if (this.options.scopeValid?.() === false) return;
       if (!["messages", "knowledge", "custom"].includes(job.action)) continue;
@@ -214,7 +294,8 @@ export class Archive {
               const active = this.store.require<Job>("job", job.key);
               if (active.state !== "pending") return;
               this.store.put("job", job.key, { ...active, state: "unknown" });
-              this.store.put("review", job.key, { source: job.source, reason: "reconcile" });
+              if (!this.store.get("review", job.key))
+                this.store.put("review", job.key, { source: job.source, reason: "reconcile" });
             });
           } else if ((this.store.get<number>("nextPoll", job.key) ?? 0) <= this.store.now()) {
             this.store.put("nextPoll", job.key, this.store.now() + 60000);
@@ -230,7 +311,12 @@ export class Archive {
             await gateway.send(job.key, () => this.options.reloadPayload!(job));
         }
       } catch {
-        this.store.put("review", job.key, { source: job.source, reason: "reconcile" });
+        this.store.atomic(() => {
+          const current = this.store.require<Job>("job", job.key);
+          if (current.state === "done" || current.state === "empty") return;
+          if (!this.store.get("review", job.key))
+            this.store.put("review", job.key, { source: job.source, reason: "reconcile" });
+        });
       }
     }
     await gateway.cleanup();

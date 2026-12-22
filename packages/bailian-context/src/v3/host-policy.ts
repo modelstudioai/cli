@@ -5,6 +5,9 @@ import { Catalog, keyOf, digest } from "./store.ts";
 import { automation, parseMode, documentAuto, targetOf, resources } from "./permissions.ts";
 import type { PctxConfig } from "../shared/index.ts";
 import { archiveRestriction, externalChatReference } from "./privacy.ts";
+import type { Archive } from "./runtime.ts";
+import type { ManualArchive } from "./manual.ts";
+import type { Evidence } from "./registry.ts";
 type Policy = { mode?: string; chat?: string; documents?: string };
 
 export function policy(
@@ -102,4 +105,41 @@ export function hostGrant(
     cfg.v3?.epoch,
     night ? undefined : cfg.controls,
   );
+}
+type Ticket = { object: string; grant: string };
+export async function drainHost(archive: Archive, manual: ManualArchive, live: () => PctxConfig) {
+  const store = archive.store;
+  for (const ticket of store.all<Ticket>("hostQueue").slice(0, 8)) {
+    const { object, grant } = ticket;
+    const row = store.get<{ host: string; text: string; evidence: string; parents?: string[] }>(
+      "hostMessage",
+      object,
+    );
+    if (!row) continue;
+    const valid = () => {
+      if (hostGrant(store, live(), row.host, row.text) !== grant) return false;
+      const proof = store.require<Evidence>("evidence", row.evidence);
+      archive.registry.verify(proof, ["read", "retain", "publish"]);
+      return proof.hash === digest(row.text);
+    };
+    // Claim before invoking a model. Interrupted or ambiguous sends remain review-only.
+    const claimed = store.atomic(() => {
+      if (store.get<Ticket>("hostQueue", object)?.grant !== grant) return false;
+      store.drop("hostQueue", object);
+      store.put("hostReview", object, ticket);
+      return true;
+    });
+    if (!claimed) continue;
+    try {
+      if (!valid()) continue;
+      await manual.autoDaily(row.text, false, valid, {
+        source: agentSource(row.host),
+        object,
+        parents: row.parents,
+      });
+      store.drop("hostReview", object);
+    } catch {
+      continue;
+    }
+  }
 }

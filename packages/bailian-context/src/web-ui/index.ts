@@ -1,6 +1,6 @@
-import { workspace } from "./workspace.ts";
+import { style, workspace } from "./workspace.ts";
 export function renderLocalWebUi(version: string, authToken = ""): string {
-  const safeTokenJson = JSON.stringify(authToken);
+  const safeTokenJson = JSON.stringify(authToken).replaceAll("<", "\\u003c");
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -66,26 +66,25 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
   .mem-item { border: 1px solid var(--border); background: var(--card); border-radius: 8px; padding: 10px 12px; cursor: pointer; text-align: left; }
   .mem-item:hover { border-color: var(--accent); }
   .mem-item.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-</style>
+${style}</style>
 </head>
 <body>
-<header>
-  <h1>bailian-context (<code>pctx</code>) Local Governance Console</h1>
-  <div id="health-status" class="badge">v${version} · loading...</div>
-</header>
-<nav>
-  <button class="active" data-tab="inbox">Inbox 审批台</button>
-  <button data-tab="memories">记忆浏览 &amp; Dream</button>
-  <button data-tab="traces">Context Trace &amp; 检索调试</button>
-  <button data-tab="plugins">可插拔插件 (Plugins)</button>
-  <button data-tab="logs">系统日志 (Logs)</button>
-  <button data-tab="usage">用量 Usage</button>
-  <button data-tab="permissions">初始化与权限</button>
-</nav>
-<main>
-  <section id="tab-inbox" class="panel active"><div id="inbox-list">Loading...</div></section>
-  <section id="tab-memories" class="panel">
-    <div class="card">
+<nav aria-label="工作空间"><b id="brand"></b><small>本机工作空间<a href="#heading" id="policy" data-go="4,1">归档策略</a><span id="health-status">连接中…</span></small></nav>
+<header><button id="search">搜索记忆、知识、日记和记录<kbd>⌘ K</kbd></button><select id="theme" aria-label="外观"><option value="">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></header>
+<dialog id="dialog"><div class="row"><strong>本机搜索</strong><form method="dialog"><button>关闭</button></form></div><input id="term" maxlength="256" type="search" autocomplete="off" placeholder="标题、正文、标签或近期记录名称"><div id="matches"></div></dialog>
+<main><h1 id="heading"></h1><div id="sub"></div><div id="extra"></div>
+<section class="panel" id="tab-home">
+<div class="hero"><div class="orb" id="orb" aria-hidden="true"></div><div class="eyebrow">PCTX　 /　个人上下文</div><h2>查找你的上下文</h2><div id="search-slot"></div><div class="row"><small id="index-size"></small><small>仅搜索本机</small></div></div>
+<div class="columns"><div class="card"><div class="row"><h2>最近变化</h2><button class="link" data-go="2,0">全部记录 ↗</button></div><div id="recent"></div></div>
+<div><div class="card" id="attention"></div>
+<div class="card"><div class="row"><h2>今日用量</h2><button class="link" data-go="3,0">查看明细 ↗</button></div><div id="today"></div></div></div></div></section>
+<section class="panel" id="tab-history"><div class="card">
+<div class="filters"><input id="keyword" placeholder="搜索动作、描述或编号" type="search"><select id="source" aria-label="来源"><option value="">全部来源</option><option value="cli">命令行</option><option value="web">本机 Web</option><option value="engine">本地引擎</option><option value="daemon">后台服务</option><option value="dream">Dream</option><option value="dws">钉钉</option><option value="agent">智能体</option><option value="mcp">MCP</option></select><select id="state" aria-label="状态"><option value="">全部状态</option><option value="pending">待审批</option><option value="polling">等待回执</option><option value="done">完成</option><option value="partial">部分完成</option><option value="review">待审核</option><option value="success">成功</option><option value="failed">失败</option><option value="warn">警告</option><option value="error">错误</option><option value="unknown">待核验</option><option value="approved">已批准</option><option value="rejected">已拒绝</option></select>
+<input id="from" type="date" aria-label="起始日期"><input id="to" type="date" aria-label="结束日期"><button id="refreshHistory">刷新</button></div>
+<details class="scope"><summary>查看记录范围</summary>按本机日期查询，含结束当天。日志与检索按磁盘实际留存，归档任务仅展示授权和原始证据仍有效的批准记录，调用依照账本权限。每页 12 条，五分钟后刷新快照。文档使用修改时间，云关联不代表同步时间。未留存的事件无法恢复。</details><div id="events"></div><div class="row"><button id="prev">上一页</button><small id="count"></small><button id="next">下一页</button></div></div></section>
+  <section aria-label="Inbox 审批台" id="tab-inbox" class="panel"><div id="inbox-list">加载中…</div></section>
+  <section id="tab-memories" class="panel" aria-label="记忆浏览 &amp; Dream">
+    <div id="dream-tools" class="card">
       <div class="row">
         <div id="mem-status-bar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <span class="badge">加载状态中...</span>
@@ -115,14 +114,14 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
             <select id="mem-scope">
               <option value="">全部</option>
               <option value="default">default</option>
-              <option value="private">private</option>
+              <option value="private">私密</option>
             </select>
           </label>
           <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
             <input type="checkbox" id="mem-superseded" /> 显示已失效历史
           </label>
         </div>
-        <button class="btn" id="refresh-memories">刷新记忆</button>
+        <button class="btn" id="refresh-memories">刷新本机索引</button>
       </div>
     </div>
     <div class="mem-grid">
@@ -136,28 +135,28 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
     <div class="card">
       <div class="row">
         <input id="q-input" type="text" placeholder="输入测试查询，观察 Tier 0/1/2 命中与裁剪..." />
-        <button class="btn primary" id="q-run">运行检索</button>
+        <select id="query-mode" aria-label="检索策略"><option value="local">本机索引</option><option value="memories">记忆 · 可能联网</option><option value="chunks">知识 · 可能联网</option><option value="hybrid">混合 · 可能联网</option></select><button class="btn primary" id="q-run">调试检索</button>
       </div>
       <pre id="q-result" style="display:none;margin-top:10px;"></pre>
     </div>
-    <div class="card">
-      <table><thead><tr><th>时间</th><th>类型</th><th>Tier</th><th>Query</th><th>命中</th><th>来源</th><th>耗时</th><th>~Tokens</th></tr></thead>
-      <tbody id="trace-rows"></tbody></table>
-    </div>
+
   </section>
   <section id="tab-plugins" class="panel">
     <div class="row" style="margin-bottom:10px;">
-      <span style="color:var(--muted)">核心零办公依赖；按需热插拔外部 Source Plugins</span>
-      <button class="btn" id="reload-plugins">热重载插件</button>
+      <span>启用或重载来源可能开始采集</span>
+      <button class="btn" id="plugin-mode"></button><button class="btn" id="reload-plugins">重新加载插件</button>
     </div>
     <div id="plugin-list">Loading...</div>
   </section>
-  <section id="tab-usage" class="panel">
+  <section id="tab-usage" aria-label="用量与调用明细" class="panel">
     <div class="card">
-      <h2>用量与调用明细</h2>
-      <p>仅统计 pctx 发起的调用，含后台任务。查询本页不计入用量。未知 token 不按零计算。</p>
-      <form id="usage-form">
+      <h2>服务分布</h2>
+      <p>仅统计 pctx 发起的操作，包含后台任务。</p>
+      <div id="chart"></div><details><summary>筛选时间、模型与用途</summary><form id="usage-form">
         <label>类别 <select name="kind"><option value="all">全部</option><option value="model">模型</option><option value="memory">记忆</option><option value="knowledge">知识库</option><option value="decision">规则</option></select></label>
+        <label>活动 <select name="activity"><option value="">全部</option><option value="retry">重试</option><option value="poll">轮询</option><option value="cache">缓存</option><option value="failed">失败</option></select></label>
+        <label>追踪编号 <input name="trace" autocomplete="off"></label>
+        <label>来源 <input name="source" placeholder="web / cli / mcp"></label>
         <label>起始 <input name="from" type="date"></label>
         <label>截止（不含） <input name="to" type="date"></label>
         <label>时区 <input name="tz" value="Asia/Shanghai"></label>
@@ -165,41 +164,44 @@ export function renderLocalWebUi(version: string, authToken = ""): string {
         <label>视图 <select name="view"><option value="">默认</option><option value="command">命令</option><option value="attempt">单次发送</option></select></label>
         <label>操作 <input name="operation" placeholder="search"></label>
         <label>命令 <input name="command" placeholder="pctx.kb.sync"></label>
-        <label>用途 <select name="purpose"><option value="">全部</option><option>split</option><option>route</option><option>synthesis</option></select></label>
+        <label>用途 <select name="purpose"><option value="">全部</option><option>split</option><option>route</option><option>synthesis</option><option>privacy</option></select></label>
         <button class="btn primary">查询</button>
-      </form>
+      </form></details>
       <p id="usage-stats" role="status"></p>
-      <div style="overflow:auto"><table><thead><tr><th>时间</th><th>操作</th><th>模型</th><th>状态</th><th>发送</th><th>已知 token</th><th>详情</th></tr></thead><tbody id="usage-rows"></tbody></table></div>
-      <button id="usage-next" class="btn" disabled>下一页</button>
+      <div style="overflow:auto"><table><thead><tr><th>时间</th><th>操作</th><th>来源</th><th>模型</th><th>状态</th><th>发送</th><th>已知 token</th><th>详情</th></tr></thead><tbody id="usage-rows"></tbody></table></div>
+      <button class="btn" disabled id="usage-prev">上一页</button> <button id="usage-next" class="btn" disabled>下一页</button>
       <pre id="usage-detail" style="white-space:pre-wrap"></pre>
     </div>
   </section>
   <section id="tab-permissions" class="panel">
-    <form id="perm-form" class="card">
-      <h2>选择归档方式</h2>
+    <output id="perm-feedback" role="status"></output>
+    <form aria-label="初始化与权限" id="perm-form" class="card">
+      <div id="policyForm">
       <p id="perm-current">正在读取本机配置…</p>
       <div id="perm-options">
         <label><input type="radio" name="mode" value="local"> 仅本地<small>本地记录、检索和日记治理，关闭百炼。</small></label>
         <label><input type="radio" name="mode" value="search"> 云端检索<small>允许发送普通检索词，不自动提交日记。</small></label>
         <label><input type="radio" name="mode" value="manual"> 手动批准<small>按次授权模型处理文件，确认候选后写库。</small></label>
-        <label><input type="radio" name="mode" value="auto"> 自动归档 · 新用户默认<small>新普通日记可发给模型并按结果写库，可能产生费用。个人记忆需确认本人身份。</small></label>
+        <label><input type="radio" name="mode" value="auto"> 自动归档<small>新普通日记可发给模型并按结果写库。个人记忆需确认本人身份。</small></label>
       </div>
-      <label>钉钉归档 <select name="dingtalk"><option value="auto">跟随自动归档</option><option value="local">仅本地</option></select></label>
-      <p>开启插件并使用自动模式时，新群消息及关联文档和纪要的合格正文可发送给百炼，可能产生费用。私聊和历史记录不自动上传。</p>
-      <div class="row"><label>默认记录范围 <select name="defaultScope"><option value="default">普通</option><option value="private">私密</option></select></label><button id="perm-save" class="btn primary" disabled>保存权限</button></div>
-      <p>V3 将 private 内容留在本机。未标记的私人话题可能被当作普通内容。默认私密时，无权访问私密范围的宿主需明确指定普通范围。</p>
+      <div id="perm-extra"></div></div>
+<div id="privacy" hidden><div id="scope-option"></div><p>默认范围用于未标记的记录。仅本地和凭据保护始终有效。</p></div>
+<div id="schedule" hidden></div><div id="retrieval" hidden></div>
+<details id="simulate"><summary>外发影响预演</summary><label>场景 <select id="scenario"></select></label><pre id="impact"></pre></details>
+<div id="preview" role="status"></div>
+<div class="row" id="prefs-actions"><strong id="draft-count"></strong><button type="button" id="discard" disabled>放弃草稿</button><button id="perm-save" class="btn primary" disabled>保存设置</button></div>
     </form>
     <div class="card">
       <h2>关联百炼资源</h2>
       <p id="perm-resources"></p>
       <p>使用当前配置的凭据与业务空间，创建或复用 Memory 和知识库。已有资源可用 pctx setup 绑定。只看本页不会调用云服务。</p>
       <button id="perm-init" type="button" class="btn" disabled>初始化云资源</button>
-      <div id="hosts"></div>
     </div>
-    <div class="card"><h2>钉钉与 Dream</h2><p id="perm-sources"></p><p>在插件页管理钉钉采集。钉钉私聊属于会话类型，当前私聊内容仅保存在本地。用 pctx dream status 查看归纳状态。</p></div>
-    <output id="perm-feedback" role="status"></output>
+    <div class="card"><h2>钉钉与 Dream</h2><p id="perm-sources"></p><p>在插件页管理钉钉采集。钉钉私聊属于会话类型，外发受私聊分项授权限制。用 pctx dream status 查看归纳状态。</p></div>
+
   </section>
-  <section id="tab-logs" class="panel">
+  <section id="tab-logs" class="panel" aria-label="系统日志 (Logs)">
+    <details class="scope"><summary>关于 pctx</summary><p id="about-version">正在读取版本…</p></details>
     <div class="card">
       <div class="row">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -249,7 +251,8 @@ function esc(s){return String(s??"").replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&l
 async function refreshHealth(){
   const h = await apiFetch("/health").then(r=>r.json());
   const el = document.getElementById("health-status");
-  el.textContent = "v"+h.version+" · pid="+h.pid+" · docs="+h.docCount+" · queue="+h.queuePending;
+  el.textContent = "服务在线";
+  document.getElementById("about-version").textContent = h.version ? "pctx v"+h.version : "版本信息暂不可用";
   el.className = "badge ok";
 }
 async function refreshInbox(){
@@ -262,8 +265,8 @@ async function refreshInbox(){
       <div class="row">
         <div><strong>\${esc(i.title)}</strong> <span class="badge">\${esc(i.kind)} / \${esc(i.scope)} / \${esc(i.trust)}</span></div>
         <div>
-          <button class="btn primary" onclick="decideInbox('\${esc(i.id)}','approve')">批准</button>
-          <button class="btn danger" onclick="decideInbox('\${esc(i.id)}','reject')">拒绝</button>
+          <button class="btn primary" data-id="\${esc(i.id)}" data-decision="approve">批准</button>
+          <button class="btn danger" data-id="\${esc(i.id)}" data-decision="reject">拒绝</button>
         </div>
       </div>
       <p style="color:var(--muted);margin:6px 0;">\${esc(i.reason)}</p>
@@ -271,24 +274,12 @@ async function refreshInbox(){
     </div>\`).join("");
 }
 window.decideInbox = async (id, action) => {
-  await apiFetch("/v1/inbox/"+encodeURIComponent(id)+"/"+action, { method: "POST" });
+  const response=await apiFetch("/v1/inbox/"+encodeURIComponent(id)+"/"+action, { method: "POST" });
+  if(!response.ok)return alert("操作失败，请核对权限");
   await refreshInbox();
+  if(page===2)refreshHistory();
   await refreshHealth();
 };
-async function refreshTraces(){
-  const data = await apiFetch("/v1/traces?limit=40").then(r=>r.json());
-  const tbody = document.getElementById("trace-rows");
-  tbody.innerHTML = (data.traces||[]).map(t=>\`<tr>
-    <td>\${esc((t.timestamp||"").slice(11,19))}</td>
-    <td>\${esc(t.kind)}</td>
-    <td><span class="badge">\${esc(t.tier)}</span></td>
-    <td>\${esc(t.query||t.note||"-")}</td>
-    <td>\${esc(t.hitCount)}</td>
-    <td>\${esc((t.sources||[]).join(", "))}</td>
-    <td>\${esc(t.latencyMs)}ms</td>
-    <td>\${esc(t.approxTokens)}</td>
-  </tr>\`).join("");
-}
 async function refreshPlugins(){
   const data = await apiFetch("/v1/plugins").then(r=>r.json());
   const root = document.getElementById("plugin-list");
@@ -296,41 +287,48 @@ async function refreshPlugins(){
     <div class="card">
       <div class="row">
         <div>
-          <strong>\${esc(p.id)}</strong>
+          <strong>\${esc(p.id==="dingtalk-dws"?"钉钉":p.id)}</strong>
           <span class="badge \${p.status==='running'?'ok':p.status==='degraded'?'warn':''}">\${esc(p.status)}</span>
           <span class="badge">scope: \${esc(p.scope)}</span>
           <span class="badge">\${esc(p.source)}</span>
         </div>
         <div>
           \${p.enabled
-            ? '<button class="btn danger" onclick="togglePlugin(\\''+esc(p.id)+'\\',false)">停用 (拔出)</button>'
-            : '<button class="btn primary" onclick="togglePlugin(\\''+esc(p.id)+'\\',true)">启用 (插入)</button>'}
+            ? '<button class="btn danger" data-plugin="'+esc(p.id)+'" data-enable="false">停用</button>'
+            : '<button class="btn primary" data-plugin="'+esc(p.id)+'" data-enable="true">启用</button>'}
         </div>
       </div>
       <div style="margin-top:6px;color:var(--muted);font-size:12px;">
-        Schemes: \${esc((p.schemes||[]).join(", ")||"(none)")} · Dirty buckets: \${esc((p.dirtyBuckets||[]).join(", ")||"(none)")}
-        \${p.reason ? ' · Note: '+esc(p.reason) : ''}
+        支持来源　\${esc((p.schemes||[]).join(", ")||"暂无")}
+        \${p.reason ? ' · '+esc(p.reason) : ''}
       </div>
     </div>\`).join("");
 }
 window.togglePlugin = async (id, enable) => {
   const res = await apiFetch("/v1/plugins/"+encodeURIComponent(id)+"/"+(enable?"enable":"disable"), { method: "POST" });
-  if(!res.ok){ const e = await res.json(); alert(e.error?.message||"Operation failed"); }
+  if(!res.ok)return alert("操作失败，请检查授权");
+  await permissions();
   await refreshPlugins();
   await refreshHealth();
 };
 document.getElementById("reload-plugins").onclick = async () => {
-  await apiFetch("/v1/plugins/reload", { method: "POST" });
+  if(!byId("discard").disabled)return alert("请先保存或放弃草稿");
+  if(!confirm("重载可能触发来源采集，继续？"))return;
+  if(!(await apiFetch("/v1/plugins/reload", { method: "POST" })).ok)return alert("重载失败");
   await refreshPlugins();
 };
 document.getElementById("q-run").onclick = async () => {
   const q = document.getElementById("q-input").value.trim();
-  if(!q) return;
-  const res = await apiFetch("/v1/query", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({query:q, mode:"hybrid"}) }).then(r=>r.json());
-  const pre = document.getElementById("q-result");
-  pre.style.display = "block";
-  pre.textContent = JSON.stringify(res, null, 2);
-  await refreshTraces();
+  if(!q)return;
+  const mode=byId("query-mode").value;
+  if(mode!=="local"&&!confirm("检索可能将查询词发送到百炼，继续？"))return;
+  const box=byId("q-result");box.style.display="block";
+  try{
+    const result=mode==="local"?await postLocal("local-search",{query:q}):await postLocal("query",{query:q,mode});
+    box.textContent=mode==="local"?result.documents.map(item=>kindName(item.kind)+" · "+item.title).join("\\n")||"未找到本机文档":JSON.stringify(result,null,2);
+    if(mode!=="local")refreshHistory();
+  }catch{box.textContent="检索失败，请核对参数和权限。"}
+
 };
 function fmtBytes(b){
   const n = Number(b || 0);
@@ -385,7 +383,9 @@ document.getElementById("log-level").onchange = refreshLogs;
 document.getElementById("log-module").onchange = refreshLogs;
 let cachedMemoriesOverview = null;
 let selectedMemKey = "__profile__";
+let memoryRequest=0;
 async function refreshMemories(){
+  const request=++memoryRequest;
   const kindVal = document.getElementById("mem-kind").value;
   const scopeVal = document.getElementById("mem-scope").value;
   const incSup = document.getElementById("mem-superseded").checked;
@@ -394,13 +394,14 @@ async function refreshMemories(){
   if (scopeVal) qs.set("scope", scopeVal);
   if (incSup) qs.set("includeSuperseded", "true");
   const data = await apiFetch("/v1/memories" + (qs.toString() ? "?" + qs.toString() : "")).then(r=>r.json());
+  if(request!==memoryRequest)return;
   cachedMemoriesOverview = data;
 
   const st = data.statusSummary || {};
   const cloudBadge = st.cloudEnabled
-    ? \`<span class="badge ok">百炼云端已启用 (Memory:\${st.memoryConfigured?"✓":"-"} / KB:\${st.knowledgeConfigured?"✓":"-"} · KB文档:\${esc(data.kbDocsCount||0)})</span>\`
-    : '<span class="badge">纯本地模式 (Local-Only)</span>';
-  const privBadge = \`<span class="badge \${st.syncPrivate||st.dreamIncludePrivate?"warn":""}">private: \${st.syncPrivate?"上云同步":"仅本地"} / Dream:\${st.dreamIncludePrivate?"含private":"剥离private"}</span>\`;
+    ? \`<span class="badge ok">百炼已开启 (Memory:\${st.memoryConfigured?"✓":"-"} / KB:\${st.knowledgeConfigured?"✓":"-"} · 本机同步记录:\${esc(data.kbDocsCount||0)})</span>\`
+    : '<span class="badge">百炼已关闭</span>';
+  const privBadge = \`<span class="badge \${st.syncPrivate||st.dreamIncludePrivate?"warn":""}">私密内容：\${st.syncPrivate?"上云同步":"仅本地"} / Dream:\${st.dreamIncludePrivate?"包含私密内容":"排除私密内容"}</span>\`;
   const cpText = data.dreamCheckpoint ? data.dreamCheckpoint.slice(0,19).replace("T"," ") : "尚未执行";
   const topics = (data.interests?.topics || []).slice(0, 6);
   document.getElementById("mem-status-bar").innerHTML =
@@ -409,6 +410,8 @@ async function refreshMemories(){
     (topics.length ? \`<span class="badge">关注主题: \${esc(topics.join(", "))}</span>\` : "");
 
   const listEl = document.getElementById("mem-list");
+  listEl.hidden=kindVal==="__hot__"&&part<2;
+  listEl.parentElement.classList.toggle('reading',listEl.hidden);
   const hotCards = (!kindVal || kindVal === "__hot__") ? [
     { key: "__profile__", title: "profile.md (长期画像)", badge: "hot / profile", summary: (data.profile || "").slice(0, 80) },
     { key: "__active__", title: "active.md (近期活跃信号)", badge: "hot / active", summary: (data.active || "").slice(0, 80) },
@@ -416,12 +419,12 @@ async function refreshMemories(){
   const docCards = kindVal === "__hot__" ? [] : (data.documents || []).map(d => ({
     key: d.id,
     title: d.title || d.relPath,
-    badge: \`\${d.kind} / \${d.scope}\${d.cloudSynced ? " · ☁️" : ""}\${d.valid_until ? " · 已失效" : ""}\`,
+    badge:kindName(d.kind)+" · "+(d.scope==="private"?"私密":"本机")+(d.valid_until?" · 已失效":""),
     summary: d.summary || d.relPath,
     relPath: d.relPath,
     hits: d.hits || 0,
   }));
-  const allCards = [...hotCards, ...docCards];
+  const allCards = kindVal==="__hot__"&&page===1&&part<2?[hotCards[part]]:[...hotCards, ...docCards];
   if (!allCards.length) {
     listEl.innerHTML = '<div class="card">暂无匹配的记忆卡片。</div>';
     document.getElementById("mem-detail").innerHTML = '<span style="color:var(--muted)">暂无内容。</span>';
@@ -431,33 +434,31 @@ async function refreshMemories(){
     selectedMemKey = allCards[0].key;
   }
   listEl.innerHTML = allCards.map(c => \`
-    <div class="mem-item \${c.key === selectedMemKey ? "active" : ""}" onclick="selectMemoryCard('\${esc(c.key)}')">
+    <button class="mem-item \${c.key === selectedMemKey ? "active" : ""}" data-memory="\${esc(c.key)}">
       <div class="row">
         <strong style="font-size:13px">\${esc(c.title)}</strong>
         <span class="badge">\${esc(c.badge)}</span>
       </div>
       <div style="color:var(--muted);font-size:12px;margin-top:4px;">\${esc(c.summary || "-")}</div>
-      \${c.relPath ? \`<div style="color:var(--muted);font-size:11px;margin-top:3px;"><code>\${esc(c.relPath)}</code> · 命中 \${esc(c.hits)} 次</div>\` : ""}
-    </div>\`).join("");
+
+    </button>\`).join("");
   await renderSelectedMemory(selectedMemKey);
 }
 window.selectMemoryCard = async (key) => {
   selectedMemKey = key;
   document.querySelectorAll(".mem-item").forEach(el => el.classList.remove("active"));
   await refreshMemories();
+  if(innerWidth<760)byId("mem-detail").scrollIntoView({block:"start"});
 };
 async function renderSelectedMemory(key){
   const box = document.getElementById("mem-detail");
   if (!cachedMemoriesOverview) return;
-  if (key === "__profile__") {
-    box.innerHTML = \`<div class="row"><strong>profile.md</strong><span class="badge">~/.bailian-context/profile.md</span></div><pre style="margin-top:10px;white-space:pre-wrap">\${esc(cachedMemoriesOverview.profile || "(empty)")}</pre>\`;
-    return;
-  }
-  if (key === "__active__") {
-    box.innerHTML = \`<div class="row"><strong>active.md</strong><span class="badge">~/.bailian-context/active.md</span></div><pre style="margin-top:10px;white-space:pre-wrap">\${esc(cachedMemoriesOverview.active || "(empty)")}</pre>\`;
-    return;
+  if(key==="__profile__"||key==="__active__"){
+    const raw=key==="__profile__"?cachedMemoriesOverview.profile:cachedMemoriesOverview.active;
+    box.innerHTML=prose(raw)+original(raw);return;
   }
   const resp = await apiFetch("/v1/memories?id=" + encodeURIComponent(key)).then(r=>r.json());
+  if(selectedMemKey!==key)return;
   const doc = resp.document;
   if (!doc) {
     box.innerHTML = '<span style="color:var(--muted)">未找到该记忆文档。</span>';
@@ -469,18 +470,11 @@ async function renderSelectedMemory(key){
     \${doc.frontmatter?.cloud_node_id ? " · 云端节点: <code>" + esc(doc.frontmatter.cloud_node_id) + "</code>" : ""}
     <br/>出链 (Outlinks): \${esc((doc.outlinks||[]).join(", ") || "(无)")} · 入链 (Backlinks): \${esc((doc.inlinks||[]).join(", ") || "(无)")}
   </div>\`;
-  box.innerHTML = \`
-    <div class="row">
-      <strong>\${esc(doc.title)}</strong>
-      <div>
-        <span class="badge">\${esc(doc.kind)} / \${esc(doc.scope)}</span>
-        \${doc.frontmatter?.valid_until ? '<span class="badge warn">已失效: '+esc(doc.frontmatter.valid_until.slice(0,10))+'</span>' : '<span class="badge ok">生效中</span>'}
-      </div>
-    </div>
-    \${linksHtml}
-    <pre style="margin-top:10px;white-space:pre-wrap">\${esc(doc.body || "(empty)")}</pre>\`;
+  box.innerHTML='<h2>'+esc(doc.title)+'</h2><small>'+esc(kindName(doc.kind))+' · '+esc(sourceName(doc.frontmatter?.source||"本机"))+' · '+esc(stamp(doc.mtimeMs))+'</small>'+prose(doc.body,doc.title)+original(doc.body,linksHtml);
 }
 async function triggerDreamFromUi(dryRun){
+  if(!byId("discard").disabled)return alert("请先保存或放弃策略草稿");
+  if(!confirm("Dream 可能访问云服务，继续？"))return;
   const out = document.getElementById("dream-output");
   out.style.display = "block";
   out.textContent = dryRun ? "正在执行 Auto Dream 预览 (不改磁盘)..." : "正在执行 Auto Dream 蒸馏...";
@@ -490,7 +484,7 @@ async function triggerDreamFromUi(dryRun){
     body: JSON.stringify({ dryRun }),
   }).then(r=>r.json());
   out.textContent = JSON.stringify(res, null, 2);
-  await Promise.all([refreshMemories(), refreshInbox(), refreshHealth(), refreshTraces()]);
+  await Promise.all([refreshMemories(), refreshInbox(), refreshHealth()]);
 }
 document.getElementById("dream-dry-btn").onclick = () => triggerDreamFromUi(true);
 document.getElementById("dream-run-btn").onclick = () => triggerDreamFromUi(false);
@@ -499,7 +493,7 @@ document.getElementById("mem-kind").onchange = refreshMemories;
 document.getElementById("mem-scope").onchange = refreshMemories;
 document.getElementById("mem-superseded").onchange = refreshMemories;
 const usageForm=document.getElementById("usage-form"),usageNext=document.getElementById("usage-next");
-let usageGeneration=0;
+let usageGeneration=0,usageStack=[];
 usageForm.elements.kind.onchange=()=>{
  usageForm.elements.operation.value="";usageForm.elements.command.value="";usageForm.elements.view.value="";
  if(usageForm.elements.kind.value!=="model"){
@@ -507,11 +501,15 @@ usageForm.elements.kind.onchange=()=>{
   usageForm.elements.purpose.value="";
  }
 };
-usageForm.oninput=()=>{usageGeneration++;usageNext.disabled=true;document.getElementById("usage-detail").textContent="";document.getElementById("usage-rows").replaceChildren();};
-async function usageRefresh(cursor){
+usageForm.oninput=()=>{usageGeneration++;usageNext.disabled=true;byId("usage-prev").disabled=true;byId("chart").replaceChildren();byId("usage-stats").textContent="筛选条件已修改，请查询";document.getElementById("usage-detail").textContent="";document.getElementById("usage-rows").replaceChildren();};
+async function usageRefresh(cursor,back=false){
+ if(!cursor&&!back)usageStack=[];
+ const previous=byId('usage-prev');
+ previous.disabled=true;
  const generation=++usageGeneration;
+ if(!cursor)byId('chart').replaceChildren();
  const params=new URLSearchParams();
- if(cursor)params.set("cursor",cursor);
+ if(cursor?.first){for(const [key,value] of new URLSearchParams(cursor.params))params.set(key,value)}else if(cursor)params.set("cursor",cursor);
  else {
   if(usageForm.elements.model.value||usageForm.elements.purpose.value)usageForm.elements.kind.value="model";
   for(const [name,value] of new FormData(usageForm))if(value)params.set(name,value);
@@ -525,9 +523,10 @@ async function usageRefresh(cursor){
    if(!initial.ok)throw Error();
    const overview=await initial.json();
    if(generation!==usageGeneration)return;
+   byId("chart").innerHTML=activity(overview);
    if(!overview.detail){
      status.textContent="pctx · 汇总权限 · "+overview.matched+" 项 · "+overview.summary.attempts+" 次发送";
-     detail.textContent=JSON.stringify({summary:overview.summary,groups:overview.groups},null,2);
+     detail.textContent="当前身份仅可查看汇总。";
      return;
    }
    params.set("snapshot",overview.snapshot);
@@ -538,81 +537,63 @@ async function usageRefresh(cursor){
   const data=await response.json();
   if(generation!==usageGeneration)return;
   const stats=data.summary;
-  status.textContent="pctx · "+data.window.tz+" · "+data.matched+" 项 · "+stats.attempts+" 次发送 · 已知输入 / 输出 / 总量 "+["input","output","total"].map(field=>stats.known[field].sum??"未知").join(" / ")+" · 缺总量 "+stats.known.total.missing;
+  if(!data.items.length){const empty=rows.insertRow().insertCell();empty.colSpan=8;empty.textContent="暂无调用，请调整日期";}
+  status.textContent=data.matched+" 条 · "+data.window.tz+" · "+(data.view==="attempt"?"逐次发送":"逻辑操作");
   for(const item of data.items){
    const row=rows.insertRow();
    const stamp=new Date(item.startedAt).toLocaleString("zh-CN",{timeZone:data.window.tz,hour12:false});
    const totals=item.attempts.map(attempt=>attempt.tokens?.total).filter(total=>total!=null);
    const known=totals.length?totals.reduce((sum,total)=>sum+total,0):item.kind==="model"?"未知":"—";
-   for(const value of [stamp,item.command&&data.view==="command"?item.command:item.operation,item.model||item.requested||"—",item.status,item.attempts.length,known])row.insertCell().textContent=value;
+   for(const value of [stamp,item.command&&data.view==="command"?item.command:operationName(item.operation),sourceName(item.source),item.model||item.requested||"—",humanStatus(item.status),item.attempts.length,known])row.insertCell().textContent=value;
    const button=document.createElement("button");button.textContent="展开";row.insertCell().append(button);
    button.onclick=async()=>{
     const query=new URLSearchParams({snapshot:data.snapshot,kind:item.kind,view:data.view});
     const result=await apiFetch("/v1/usage/events/"+encodeURIComponent(item.id)+"?"+query);
     const payload=await result.json();
-    if(generation===usageGeneration)detail.textContent=result.ok?JSON.stringify({item:payload.items[0],trace:payload.trace},null,2):"读取权限或快照已失效";
+    if(generation===usageGeneration){detail.textContent=result.ok?usageDetail(payload):"读取权限或快照已失效";detail.scrollIntoView({block:"nearest"})}
    };
   }
-  usageNext.disabled=!data.nextCursor;usageNext.onclick=()=>usageRefresh(data.nextCursor);
+  previous.disabled=!usageStack.length;
+  previous.onclick=()=>usageRefresh(usageStack.pop(),true);
+  usageNext.disabled=!data.nextCursor;
+  usageNext.onclick=()=>{usageStack.push(cursor||{first:true,params:params.toString()});usageRefresh(data.nextCursor)};
  }catch{if(generation===usageGeneration)status.textContent="查询失败，请检查权限、日期和时区";}
 }
 const perm=id=>document.getElementById("perm-"+id);
 let permState,permBusy=false;
-${workspace}
-async function permissions(path="/v1/permissions",payload){
+async function permissions(path="/v1/preferences",payload){
   if(permBusy)return;
   permBusy=true;
+  perm("form").inert=true;
   perm("init").disabled=perm("save").disabled=true;
   perm("feedback").textContent=payload?"正在保存…":"";
   try {
     if(payload){
       const response=await apiFetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      if(response.status===409){perm("feedback").textContent="其他入口已修改配置。请放弃草稿并重新载入后核对。";return;}
       if(!response.ok)throw Error();
       perm("feedback").textContent="已保存。请重启 pctx 后台加载新设置。";
     }
-    const result=await apiFetch("/v1/permissions");
+    const result=await apiFetch("/v1/preferences");
     if(!result.ok)throw Error();
     const v=permState=await result.json();
-    hostPanel();
     const state=flag=>flag?"已配置":"待配置";
-    perm("current").textContent=(v.v3?"V3":"旧版 · 选择模式后启用 V3")+" · 百炼"+(v.bailian?"已开启":"已关闭")+" · 云检索"+(v.retrieval?"已配置":"待配置");
+    perm("current").textContent=archiveModeLabel(v)+" · 百炼"+(v.bailian?"已开启":"已关闭")+" · 云检索"+(v.retrieval?"已配置":"待配置");
     perm("resources").textContent="凭据及空间"+state(v.credentialsConfigured)+" · Memory "+state(v.memoryConfigured)+" · 知识库"+state(v.knowledgeConfigured);
-    perm("sources").textContent="钉钉"+({disabled:"未启用",local:"仅本地",auto:"自动归档",legacy:"沿用旧版策略"}[v.dingtalk])+" · Dream "+({disabled:"已关闭",local:"仅本地",knowledge:"自动归纳并写入知识库"}[v.dream]);
-    for(const field of perm("form").querySelectorAll("input"))field.checked=field.value===v.mode;
-    perm("form").elements.defaultScope.value=v.defaultScope;
-    perm("form").elements.dingtalk.value=v.dingtalkPreference;
-    perm("save").disabled=false;
+    perm("sources").textContent="钉钉"+({disabled:"未启用",local:"仅本地",auto:"自动归档",legacy:"沿用原有策略"}[v.dingtalk])+" · Dream "+({disabled:"已关闭",local:"仅本地",knowledge:"自动归纳并写入知识库"}[v.dream]);
+    fillSettings();
     perm("init").disabled=!v.v3||!v.bailian||!v.credentialsConfigured||v.mode==="local";
   }catch{
     perm("feedback").textContent="操作未能确认，请用 pctx permissions 核对本机配置。";
     perm("save").disabled=!permState;
-  }finally{permBusy=false;}
+  }finally{permBusy=false;perm("form").inert=false;}
 }
-perm("form").onsubmit=event=>{
-  event.preventDefault();
-  const body=Object.fromEntries(new FormData(event.currentTarget));
-  if(!body.mode){perm("feedback").textContent="请先选择归档方式。";return;}
-  if(body.mode===permState.mode)delete body.mode;
-  if(body.dingtalk===permState.dingtalkPreference)delete body.dingtalk;
-  permissions("/v1/permissions",body);
-};
 perm("init").onclick=()=>{
-  if(confirm("使用已保存的模式和当前百炼空间，创建或复用记忆库、知识库并配置检索服务？可能产生费用。"))permissions("/v1/cloud/init",{type:"all"});
+  if(!byId("discard").disabled)return alert("请先保存或放弃草稿");
+  if(confirm("使用已保存的模式和当前百炼空间，创建或复用记忆库、知识库并配置检索服务？将访问云服务。"))permissions("/v1/cloud/init",{type:"all"});
 };
 usageForm.onsubmit=event=>{event.preventDefault();usageRefresh();};
-document.querySelectorAll("nav button").forEach(btn=>{
-  btn.onclick = () => {
-    document.querySelectorAll("nav button").forEach(b=>b.classList.remove("active"));
-    document.querySelectorAll(".panel").forEach(p=>p.classList.remove("active"));
-    btn.classList.add("active");
-    document.getElementById("tab-"+btn.dataset.tab).classList.add("active");
-    if (btn.dataset.tab === "logs") refreshLogs();
-    if (btn.dataset.tab === "usage") usageRefresh();
-    if (btn.dataset.tab === "permissions") permissions();
-    if (btn.dataset.tab === "memories") refreshMemories();
-  };
-});
-Promise.all([refreshHealth(), refreshInbox(), refreshMemories(), refreshTraces(), refreshPlugins(), refreshLogs()]);
+${workspace}
 </script>
 </body>
 </html>`;

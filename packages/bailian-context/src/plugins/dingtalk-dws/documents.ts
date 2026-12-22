@@ -232,6 +232,18 @@ export class DwsDocuments {
   }
 
   private async collect({ link, sources }: Pending) {
+    const check = () => {
+      this.host.localDws?.check();
+      if (
+        this.host.localDws?.canCollect?.("documents") === false ||
+        (this.host.localDws &&
+          !sources.some((source) =>
+            this.host.acceptsChat?.(source.conversationId, source.chatKind ?? "group"),
+          ))
+      )
+        throw new Denied();
+    };
+    check();
     let target = link.url;
     let title: string | undefined;
     let blocked = false;
@@ -253,6 +265,7 @@ export class DwsDocuments {
       target = id;
       title = firstText(node.name, node.title);
     }
+    check();
     const { fetched, payload, fields, body } = await this.fetchBody(target);
     const summary = summarize(body);
     const canonical = object(fetched.target).canonicalId;
@@ -273,7 +286,7 @@ export class DwsDocuments {
       summary,
       sources: [...refs.values()],
     };
-    this.host.localDws?.check();
+    check();
     writeJsonAtomic(path, archive, { mode: 0o600 });
     await this.host.offerKnowledge?.(
       `dingtalk://poll-doc/${sha256Text(this.profile)}/${id}`,
@@ -291,6 +304,7 @@ export class DwsDocuments {
   }
 
   async sync(isCurrent: () => boolean) {
+    if (this.host.localDws?.canCollect?.("documents") === false) return;
     const now = Date.now();
     const counts = { stored: 0, denied: 0, skipped: 0, deferred: 0, failed: 0 };
     let pruned = false;
