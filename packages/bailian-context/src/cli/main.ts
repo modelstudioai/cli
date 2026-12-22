@@ -1619,6 +1619,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
                   return {
                     ...result,
                     status: info.status,
+                    diagnostics: info.diagnostics,
                     connected,
                     revision: version(),
                   };

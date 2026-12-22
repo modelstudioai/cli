@@ -19,6 +19,15 @@ import { targetOf } from "../v3/permissions.ts";
 import { documentEvent } from "./document-hook.ts";
 import type { Install } from "./agents.ts";
 
+import {
+  extendedRollout,
+  verifyThread,
+  verifyHeader,
+  excludedBlock,
+  injected,
+  recordHealth,
+} from "./codex-transcript.ts";
+
 type Data = Record<string, unknown>;
 type Session = {
   proposal?: { object: string; grant: string; at: number };
@@ -39,6 +48,21 @@ type Session = {
   prompt?: string;
   recoveryEnd?: number;
   verifiedLog?: boolean;
+  logTurn?: string;
+  logUser?: string;
+  logFinal?: boolean;
+  logGeneration?: number;
+  unmatched?: { role: string; hash: string; item?: string };
+  completion?: { role: string; hash: string; turn: string; item: string };
+  delayed?: boolean;
+  issue?: string;
+  parsed?: boolean;
+  header?: boolean;
+  hookState?: string;
+  logState?: string;
+  invalidHeader?: boolean;
+  headerBytes?: number;
+  headerDigest?: string;
 };
 function citedBlock(block: Data) {
   const origin = block.source ?? block.origin;
@@ -62,7 +86,14 @@ function tail(
   id: string,
   file: string,
   enabled: boolean,
-  save: (role: string, text: unknown, key: string) => void,
+  save: (
+    role: string,
+    text: unknown,
+    key: string,
+    stream?: string,
+    turn?: string,
+    messageId?: string,
+  ) => void,
   knownCopy: (text: string) => boolean,
 ) {
   const folder = host === "codex" ? "sessions" : "projects";
@@ -78,6 +109,17 @@ function tail(
     throw Error("outside transcript root");
   const path = realpathSync(file);
   const alias = relative(root, path);
+  const codex = host === "codex";
+  const extended = codex && extendedRollout(path, id);
+  if (
+    codex &&
+    !extended &&
+    basename(path).startsWith("rollout-") &&
+    basename(path).includes("_") &&
+    !id.includes("_")
+  )
+    throw Error("outside transcript root");
+  const moved = !!session.file && session.file !== path;
   if (
     alias !== lexical ||
     (host === "qoder" && !install.transcriptRoot && alias.split(sep).at(-2) !== "transcript") ||
@@ -85,15 +127,18 @@ function tail(
     alias.startsWith("..") ||
     isAbsolute(alias) ||
     alias.split(sep).some((piece) => piece.startsWith(".")) ||
-    (session.file && session.file !== path) ||
+    (moved && !codex) ||
     !path.endsWith(".jsonl") ||
     !(
+      extended ||
       basename(path) === id + ".jsonl" ||
       (host === "codex" && basename(path).endsWith("-" + id + ".jsonl"))
     )
   )
     throw Error("outside transcript root");
+  if (extended || moved) verifyThread(install, id, path);
   const info = lstatSync(path);
+  if (codex && process.getuid && info.uid !== process.getuid()) throw Error("invalid transcript");
   if (!info.isFile() || info.nlink !== 1) throw Error("invalid transcript");
   const handle = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
@@ -109,17 +154,68 @@ function tail(
     }
     const anchor = (end: number) => digest(bytes(Math.max(0, end - 128), end));
     let offset = session.offset ?? 0;
-    if (!enabled || !session.enabled) {
+    const replaced = !!session.file && (moved || session.identity !== identity);
+    const continuous = offset <= stat.size && session.anchor === anchor(offset);
+    if (
+      codex &&
+      session.headerBytes &&
+      session.headerDigest &&
+      (stat.size < session.headerBytes ||
+        digest(bytes(0, session.headerBytes)) !== session.headerDigest)
+    )
+      throw Error("session_metadata");
+    if (
+      codex &&
+      (replaced ||
+        !session.file ||
+        session.header === undefined ||
+        (!offset && stat.size > 0) ||
+        !continuous ||
+        session.invalidHeader)
+    ) {
+      const header = bytes(0, Math.min(stat.size, 2097152));
+      const end = header.indexOf(10);
+      if (end < 0 && (extended || moved || session.header)) throw Error("session_metadata");
+      session.header = verifyHeader(
+        header.subarray(0, Math.max(0, end)).toString(),
+        id,
+        session.cwd,
+        extended || moved || !!session.header || !!session.invalidHeader,
+      );
+      if (moved && (!continuous || !offset)) throw Error("continuity");
+      if (session.header) {
+        session.headerBytes = end + 1;
+        session.headerDigest = digest(header.subarray(0, end + 1));
+      }
+      delete session.invalidHeader;
+    }
+    const delayed = codex && !session.file && session.delayed && session.header && enabled;
+    if ((!enabled || !session.enabled) && !delayed) {
       offset = stat.size;
       session.skip = offset > 0 && bytes(offset - 1, offset)[0] !== 10;
+      if (codex && session.skip && !session.header && offset < 2097152)
+        session.invalidHeader = true;
     } else {
-      const rotated =
-        session.identity !== identity || offset > stat.size || anchor(offset) !== session.anchor;
-      if (rotated) {
-        offset = 0;
-        session.recoveryEnd = stat.size;
-        session.skip = false;
-        session.gap = "转录轮转或截断，仅恢复可验证时间的记录 / rotation gap";
+      if (delayed) session.recoveryEnd = stat.size;
+      if (!delayed && (replaced || !continuous)) {
+        if (codex) {
+          if (!continuous) {
+            delete session.recoveryEnd;
+            delete session.unmatched;
+            delete session.completion;
+            offset = stat.size;
+            session.skip = offset > 0 && bytes(offset - 1, offset)[0] !== 10;
+            session.issue = "continuity";
+            delete session.logTurn;
+            delete session.logUser;
+            delete session.verifiedLog;
+          }
+        } else {
+          offset = 0;
+          session.recoveryEnd = stat.size;
+          session.skip = false;
+          session.gap = "转录轮转或截断，仅恢复可验证时间的记录 / rotation gap";
+        }
       }
       const chunk = bytes(offset, Math.min(stat.size, offset + 2097152));
       let start = 0;
@@ -132,6 +228,16 @@ function tail(
         }
         try {
           const row = JSON.parse(line) as Data;
+          // A filtered final must not re-enter through a less specific task_complete.
+          if (codex) {
+            const candidate = row.payload as Data;
+            if (
+              candidate?.phase === "final_answer" &&
+              ((row.type === "response_item" && candidate.role === "assistant") ||
+                (row.type === "event_msg" && candidate.type === "agent_message"))
+            )
+              session.logFinal = true;
+          }
           if (
             row.isMeta ||
             row.isSidechain ||
@@ -152,20 +258,196 @@ function tail(
           )
             continue;
           if (row.sessionId !== undefined && row.sessionId !== id) continue;
-          if (host === "codex" && row.type === "event_msg") {
+          if (codex) {
             const payload = row.payload as Data;
-            if (
-              payload.type === "user_message" ||
-              (payload.type === "agent_message" && payload.phase === "final_answer")
-            ) {
-              if (citedBlock(payload) || citedBlock(row)) continue;
-              session.verifiedLog = typeof payload.message === "string";
-              save(
-                payload.type === "user_message" ? "user" : "assistant",
-                payload.message,
-                keyOf(line),
-              );
+            if (!payload || typeof payload !== "object") continue;
+            if (row.type === "session_meta") {
+              try {
+                session.header = verifyHeader(line, id, session.cwd, true);
+              } catch {
+                session.invalidHeader = true;
+                throw Error("session_metadata");
+              }
+              continue;
             }
+            if (
+              excludedBlock(row) ||
+              excludedBlock(payload) ||
+              citedBlock(row) ||
+              citedBlock(payload) ||
+              [row.session_id, payload.session_id, payload.sessionId, payload.thread_id].some(
+                (value) => value !== undefined && value !== id,
+              ) ||
+              (payload.cwd !== undefined && payload.cwd !== session.cwd)
+            )
+              continue;
+            const event = row.type === "event_msg";
+            if (!session.header && !event) {
+              if (row.type === "response_item") session.issue = "session_metadata";
+              continue;
+            }
+            const explicit = payload.turn_id ?? row.turn_id;
+            if (row.type === "turn_context" || (event && payload.type === "task_started")) {
+              if (session.unmatched) session.issue = "unpaired";
+              delete session.unmatched;
+              delete session.completion;
+              if (typeof explicit !== "string" || !explicit) {
+                delete session.logTurn;
+                continue;
+              }
+              if (session.logTurn !== explicit) {
+                delete session.logUser;
+                delete session.logFinal;
+              }
+              session.logTurn = explicit;
+              continue;
+            }
+            if (event && payload.type === "turn_aborted") {
+              delete session.unmatched;
+              delete session.completion;
+              delete session.logTurn;
+              delete session.logUser;
+              continue;
+            }
+            if (event && payload.type === "task_complete") {
+              delete session.completion;
+              if (session.unmatched) session.issue = "unpaired";
+              delete session.unmatched;
+            }
+            let turn = explicit ?? session.logTurn;
+            let role: string;
+            let body: unknown;
+            let itemId = typeof payload.id === "string" ? payload.id : undefined;
+            // The initial cursor can land after turn_context. A completion is only
+            // a witness for a separately validated message, never a new source.
+            const witness = event && payload.type === "item_completed";
+            if (witness) {
+              const item = payload.item as Data;
+              if (
+                !session.header ||
+                session.logTurn ||
+                payload.thread_id !== id ||
+                typeof explicit !== "string" ||
+                !explicit ||
+                !item ||
+                excludedBlock(item) ||
+                citedBlock(item) ||
+                typeof item.id !== "string" ||
+                !item.id
+              )
+                continue;
+              if (item.type === "UserMessage") role = "user";
+              else if (item.type === "AgentMessage" && item.phase === "final_answer")
+                role = "assistant";
+              else continue;
+              const parts = item.content;
+              if (
+                !Array.isArray(parts) ||
+                !parts.length ||
+                !parts.every(
+                  (part) =>
+                    part &&
+                    part.type === (role === "user" ? "text" : "Text") &&
+                    typeof part.text === "string" &&
+                    !excludedBlock(part) &&
+                    !citedBlock(part),
+                )
+              )
+                continue;
+              body = parts.map((part) => part.text).join("");
+              itemId = item.id;
+            } else if (
+              event &&
+              (payload.type === "user_message" ||
+                (payload.type === "agent_message" && payload.phase === "final_answer"))
+            ) {
+              role = payload.type === "user_message" ? "user" : "assistant";
+              body = payload.message;
+            } else if (
+              row.type === "response_item" &&
+              payload.type === "message" &&
+              (payload.role === "user" ||
+                (payload.role === "assistant" && payload.phase === "final_answer"))
+            ) {
+              role = payload.role;
+              const content = payload.content;
+              if (
+                !Array.isArray(content) ||
+                !content.length ||
+                !content.every(
+                  (part) =>
+                    part &&
+                    part.type === (role === "user" ? "input_text" : "output_text") &&
+                    typeof part.text === "string" &&
+                    !excludedBlock(part) &&
+                    !citedBlock(part),
+                )
+              )
+                continue;
+              const fragments = content.map((part) => part.text);
+              if (fragments.length > 1 && injected(fragments.join("\n"))) continue;
+              body = fragments.join("");
+            } else if (
+              event &&
+              payload.type === "task_complete" &&
+              !session.logFinal &&
+              explicit &&
+              explicit === session.logTurn &&
+              session.logUser === explicit
+            ) {
+              role = "assistant";
+              body = payload.last_agent_message;
+            } else continue;
+            if (
+              typeof body !== "string" ||
+              injected(body) ||
+              hardRestriction(body) ||
+              externalChatReference(body) ||
+              knownCopy(body)
+            )
+              continue;
+            if (witness) {
+              const hash = digest(body);
+              if (session.unmatched?.role !== role || session.unmatched.hash !== hash) {
+                session.completion = { role, hash, turn: explicit as string, item: itemId! };
+                continue;
+              }
+              itemId = session.unmatched.item ?? itemId;
+              delete session.unmatched;
+              delete session.completion;
+            } else if (!turn && !event) {
+              const hash = digest(body);
+              if (session.completion?.role !== role || session.completion.hash !== hash) {
+                if (session.unmatched) session.issue = "unpaired";
+                session.unmatched = { role, hash, item: itemId };
+                continue;
+              }
+              turn = session.completion.turn;
+              itemId ??= session.completion.item;
+              delete session.completion;
+            }
+            if (typeof turn !== "string" || !turn) {
+              if (event && payload.type !== "task_complete") {
+                session.issue = "unpaired";
+                save(role, body, keyOf(line));
+              } else {
+                session.issue = "unpaired";
+                continue;
+              }
+            } else {
+              if (explicit && session.logTurn && explicit !== session.logTurn) {
+                session.issue = "unpaired";
+                continue;
+              }
+              if (role === "user") {
+                if (session.logTurn !== turn) delete session.logFinal;
+                session.logUser = turn;
+                session.logTurn = turn;
+              } else session.logFinal = true;
+              save(role, body, keyOf(turn, body), "log", turn, itemId);
+            }
+            session.verifiedLog = true;
+            session.parsed = true;
           } else if (
             (host === "claude" || host === "qoder") &&
             row.sessionId === id &&
@@ -201,6 +483,7 @@ function tail(
             }
           }
         } catch {
+          if (session.invalidHeader) throw Error("session_metadata");
           session.gap = "转录记录无效 / invalid record";
         }
       }
@@ -211,6 +494,7 @@ function tail(
       }
       offset += start;
     }
+    if (codex && session.unmatched) session.issue ??= "unpaired";
     session.pending = offset < stat.size;
     Object.assign(session, { file: path, offset, identity, anchor: anchor(offset), enabled });
   } finally {
@@ -297,8 +581,36 @@ export function receive(
     ];
     const limits = access(store, sourceName, parents);
     const permissions = policy(store, host, cfg);
-    const accessHost = { ...permissions, chat: permissions.chat && limits.collect };
-    function save(role: string, text: unknown, version: string, stream = "log") {
+    const accessHost = {
+      ...permissions,
+      chat: permissions.chat && limits.collect && !(host === "codex" && limits.private),
+    };
+    const codex = host === "codex";
+    if (codex) {
+      if (prior && session.logGeneration !== limits.generation) {
+        session.enabled = false;
+        session.since = store.now();
+        delete session.delayed;
+        delete session.recoveryEnd;
+        delete session.unmatched;
+        delete session.completion;
+        delete session.logFinal;
+        delete session.logTurn;
+        delete session.logUser;
+        delete session.verifiedLog;
+      }
+      session.logGeneration = limits.generation;
+      delete session.issue;
+      delete session.parsed;
+    }
+    function save(
+      role: string,
+      text: unknown,
+      version: string,
+      stream = "log",
+      turnId?: string,
+      messageId?: string,
+    ) {
       if (
         !accessHost.chat ||
         typeof text !== "string" ||
@@ -309,6 +621,24 @@ export function receive(
         )
       )
         return;
+      const scopedTurn = codex && turnId ? keyOf(key, role, turnId) : undefined;
+      if (scopedTurn) {
+        const priorVersion = store.get<string>("codexTurn", scopedTurn);
+        if (priorVersion && priorVersion !== version) {
+          session.issue = "turn_conflict";
+          return;
+        }
+        if (messageId) {
+          const item = keyOf(key, role, messageId);
+          const seen = store.get<string>("codexItem", item);
+          if (seen && seen !== version) {
+            session.issue = "turn_conflict";
+            return;
+          }
+          store.put("codexItem", item, version);
+        }
+        store.put("codexTurn", scopedTurn, version);
+      }
       const eventKey = keyOf(key, role, stream, version);
       if (store.get("hostSeen", eventKey)) return;
       store.put("hostSeen", eventKey, true);
@@ -317,7 +647,13 @@ export function receive(
       const count = (store.get<number>("hostCount", counter) ?? 0) + 1;
       store.put("hostCount", counter, count);
       const object = keyOf("hostMessage", host, id, role, version);
-      const pair = keyOf(match, count);
+      const ordinalPair = keyOf(match, count);
+      const pair = scopedTurn ?? ordinalPair;
+      if (codex && scopedTurn) {
+        const duplicate = store.get<string>("hostPair", ordinalPair);
+        if (duplicate && store.get("codexUnscoped", duplicate)) return;
+        if (!duplicate) store.put("hostPair", ordinalPair, object);
+      } else if (codex) store.put("codexUnscoped", object, true);
       if (store.get("hostPair", pair)) return;
       store.put("hostPair", pair, object);
       if (store.get("hostMessage", object)) return;
@@ -343,7 +679,7 @@ export function receive(
         text,
         version,
         evidence: proof.key,
-        turn: session.turn,
+        turn: codex && turnId ? keyOf(key, "turn", turnId) : session.turn,
       });
       rememberObject(store, cfg, sourceName, parents.at(-2)!, "项目", basename(cwd), proof.key);
       rememberObject(store, cfg, sourceName, parents.at(-1)!, "会话", undefined, proof.key);
@@ -379,6 +715,14 @@ export function receive(
     let status = "未验证，缺少可信转录 / limited";
     if (!accessHost.chat) {
       session.enabled = false;
+      if (codex) {
+        delete session.delayed;
+        delete session.unmatched;
+        delete session.completion;
+        delete session.logTurn;
+        delete session.logUser;
+        delete session.verifiedLog;
+      }
       status = "对话关闭 / disabled";
     } else {
       const cursor = host === "cursor",
@@ -399,6 +743,12 @@ export function receive(
           ? input.last_assistant_message
           : undefined;
       const turn = input.generation_id ?? input.turn_id ?? input.prompt_id;
+      const waitingForPrompt =
+        codex &&
+        !session.turn &&
+        typeof turn === "string" &&
+        typeof reply === "string" &&
+        !input.error;
       if (typeof prompt === "string" && !citedBlock(input)) {
         const marker = keyOf(turn, prompt);
         if (marker !== session.prompt) {
@@ -406,18 +756,27 @@ export function receive(
           session.generation = typeof turn === "string" ? turn : undefined;
           session.answered = false;
           session.prompt = marker;
-          save("user", prompt, marker, "event");
+          save("user", prompt, marker, "event", session.generation);
           delete session.proposal;
         }
       }
       if (
         typeof reply === "string" &&
         !input.error &&
-        session.turn &&
+        (session.turn ||
+          (codex &&
+            typeof turn === "string" &&
+            !!store.get("codexTurn", keyOf(key, "user", turn)))) &&
         (!cursor || session.generation === turn)
       ) {
         delete session.proposal;
-        save("assistant", reply, keyOf(turn ?? session.turn, reply), "event");
+        save(
+          "assistant",
+          reply,
+          keyOf(turn ?? session.turn, reply),
+          "event",
+          typeof turn === "string" ? turn : undefined,
+        );
         session.answered = true;
       }
       if (agy) status = "仅用户输入，原生协议未提供可验证回复 / missing assistant";
@@ -425,25 +784,95 @@ export function receive(
         status = session.answered
           ? "正常，已配对可见事件 / paired"
           : "未收到可见回复 / awaiting reply";
+      if (codex) {
+        if (!prior && !file) session.delayed = true;
+        if (event === "UserPromptSubmit" && typeof prompt === "string")
+          session.hookState = "prompt";
+        else if (event === "Stop" && typeof reply === "string" && !input.error)
+          session.hookState = "reply";
+        else if (event === "SessionStart") session.hookState = "started";
+        session.logState = "no_path";
+      }
       if (typeof file === "string" && ["codex", "claude", "qoder"].includes(host)) {
         try {
+          const priorGap = session.gap;
           tail(session, install, host, id, file, accessHost.chat, save, (text) =>
             store.hasDwsRevision(digest(text.trim())),
           );
+          if (codex) {
+            delete session.delayed;
+            if (waitingForPrompt && store.get("codexTurn", keyOf(key, "user", turn))) {
+              save("assistant", reply, keyOf(turn, reply), "event", turn);
+              session.answered = true;
+            }
+            if (waitingForPrompt && !store.get("codexTurn", keyOf(key, "user", turn))) {
+              // The prompt may predate the cursor. Only accept a Stop matching the
+              // already verified final for this exact session and turn.
+              if (store.get("codexTurn", keyOf(key, "assistant", turn)) === keyOf(turn, reply))
+                session.answered = true;
+              else session.issue ??= "unpaired";
+            }
+            if (session.issue) delete session.verifiedLog;
+            if (session.parsed && !session.issue && !session.pending && session.gap === priorGap)
+              delete session.gap;
+            session.logState =
+              session.issue ??
+              (session.gap
+                ? "invalid"
+                : session.pending
+                  ? "pending"
+                  : session.verifiedLog
+                    ? "active"
+                    : "unverified");
+            if (session.gap) session.issue = "invalid";
+          }
           status =
             session.gap ??
             (session.pending
               ? "转录尚有未完成记录 / pending"
-              : session.verifiedLog
+              : session.verifiedLog && !session.issue
                 ? "正常 / active"
                 : session.answered
                   ? status
                   : "转录格式待验证 / unverified");
-        } catch {
+        } catch (error) {
+          if (codex) {
+            const reason = error instanceof Error ? error.message : "";
+            const code = (error as NodeJS.ErrnoException)?.code;
+            session.issue =
+              code === "ENOENT"
+                ? "missing"
+                : code === "EACCES" || code === "EPERM"
+                  ? "unreadable"
+                  : ["session_metadata", "thread_mapping", "continuity"].includes(reason)
+                    ? reason
+                    : reason === "outside transcript root"
+                      ? "path_rejected"
+                      : reason === "invalid transcript"
+                        ? "invalid_file"
+                        : "read_error";
+            session.logState = "unavailable";
+            if (
+              !session.file &&
+              !prior &&
+              ["missing", "session_metadata", "thread_mapping"].includes(session.issue)
+            )
+              session.delayed = true;
+            delete session.verifiedLog;
+          }
           status = "异常，转录不可用，仅保留可信事件 / unavailable";
         }
       }
     }
+    if (codex)
+      recordHealth(
+        store,
+        binding,
+        key,
+        accessHost.chat ? (session.hookState ?? "received") : "disabled",
+        accessHost.chat ? (session.logState ?? "unverified") : "disabled",
+        session.issue,
+      );
     if (accessHost.documents) {
       const files =
         host === "cursor" &&

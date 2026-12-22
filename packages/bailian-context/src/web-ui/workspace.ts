@@ -42,6 +42,13 @@ function hostPanel() {
       if(serialNow!==serial)return;
       target.innerHTML="<p><strong>"+esc(select.selectedOptions[0].text)+"</strong> · "+esc(data.status.split(" / ")[0])+" · "+(host==="antigravity"?"仅用户输入":host==="cursor"?"提示词与回复事件":host==="qoder"?"事件与用户转录":"事件与对话转录")+"</p>";
       if(!data.connected){target.innerHTML+="<p>未接入 · 暂无生效权限</p>";return;}
+      if(host==="codex"&&data.diagnostics){
+        const diag=data.diagnostics;
+        const labels={started:"会话已开始",prompt:"已收到输入事件",reply:"已收到回复事件",received:"已收到事件",disabled:"已关闭",no_path:"未提供路径",unverified:"可读，尚未解析新消息",active:"已解析消息",pending:"等待读取完整记录",invalid:"记录异常",unavailable:"转录不可用",missing:"文件未就绪",unreadable:"无读取权限",session_metadata:"会话头不匹配",thread_mapping:"线程映射未验证",continuity:"文件连续性未验证",path_rejected:"路径未通过校验",invalid_file:"文件类型或链接异常",read_error:"读取失败",unpaired:"缺少轮次",turn_conflict:"轮次或消息标识冲突"};
+        const label=value=>esc(labels[value]||value);
+        const when=value=>esc(new Date(value).toLocaleString());
+        target.innerHTML+="<details id='codex-diagnostics'"+(diag.unresolved?" open":"")+"><summary>逐会话诊断 · "+diag.sessions.length+" 个会话 · "+diag.unresolved+" 项未恢复</summary><p>按最近事件更新，非实时探测。升级前事件无逐会话详情。</p>"+diag.sessions.map(row=>"<p>"+esc(row.session)+" · "+when(row.updatedAt)+" · Hook："+label(row.hook)+" · 转录："+label(row.transcript)+(row.failure?" · "+label(row.failure)+" "+when(row.failedAt)+(row.recoveredAt?" · 已恢复 "+when(row.recoveredAt):" · 待验证"):"")+"</p>").join("")+"</details>";
+      }
       target.innerHTML+="<p>"+(Object.keys(data.override).length?"自定义":"继承全局")+" · 生效上限 "+summary(data)+"</p>";
       const patch={};
       const actions=document.createElement("div");

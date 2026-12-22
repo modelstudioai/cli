@@ -16,6 +16,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Catalog, digest } from "../v3/store.ts";
 export { policy } from "../v3/host-policy.ts";
 import { PCTX_SKILL_MD } from "./connectors.ts";
+import { diagnostics } from "./codex-transcript.ts";
 
 export const hosts = ["codex", "claude", "cursor", "qoder", "antigravity"];
 export function canonical(raw: string) {
@@ -274,7 +275,12 @@ export function manage(
           if (changed) store.drop("hostHealth", host);
         }
         const health = store.get<string>("hostHealth", host);
+        const details =
+          host === "codex" && ["doctor", "list"].includes(action)
+            ? diagnostics(store, install.token)
+            : undefined;
         return {
+          diagnostics: details,
           host,
           detected,
           status: remove
@@ -283,7 +289,9 @@ export function manage(
               ? ["doctor", "list"].includes(action)
                 ? "异常 / drift"
                 : "已配置，待重启 / restart"
-              : (health ?? "已配置，未验证 / unverified"),
+              : details?.unresolved && !health?.includes("unavailable")
+                ? "存在未恢复的转录异常 / unresolved transcript"
+                : (health ?? "已配置，未验证 / unverified"),
         };
       });
       if (["connect", "disconnect", "repair"].includes(action)) plan.apply(undo);
