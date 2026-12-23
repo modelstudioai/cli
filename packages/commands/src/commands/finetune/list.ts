@@ -30,21 +30,39 @@ const LIST_FLAGS = {
       "zh-CN": "按基础模型 ID 筛选（服务端筛选）",
     },
   },
+  workspaceId: {
+    type: "string",
+    valueHint: "<id>",
+    description: {
+      "en-US":
+        "Workspace sent as X-DashScope-WorkSpace; omit when the API key is workspace-bound. Needed when the key can access several workspaces so the list stays scoped.",
+      "zh-CN":
+        "以 X-DashScope-WorkSpace 头发送的业务空间 ID；API Key 已绑定空间时可省略。Key 可访问多个空间时用于限定列表范围。",
+    },
+  },
 } satisfies FlagsDef;
 
 export default defineCommand({
   defaultOutput: "json",
   description: { "en-US": "List fine-tune jobs", "zh-CN": "列出微调任务" },
   auth: "apiKey",
-  usageArgs: "[--page <n>] [--page-size <n>] [--status <s>] [--base-model <model>]",
+  usageArgs:
+    "[--page <n>] [--page-size <n>] [--status <s>] [--base-model <model>] [--workspace-id <id>]",
   flags: LIST_FLAGS,
-  exampleArgs: ["", "--status RUNNING", "--base-model qwen3-8b", "--page-size 20"],
+  exampleArgs: [
+    "",
+    "--status RUNNING",
+    "--base-model qwen3-8b",
+    "--page-size 20",
+    "--base-model qwen3.5-27b --page-size 20 --workspace-id ws-xxx",
+  ],
   async run(ctx) {
     const { settings, flags } = ctx;
     const pageNo = flags.page;
     const pageSize = flags.pageSize;
     const status = flags.status || undefined;
     const model = flags.baseModel || undefined;
+    const workspaceId = flags.workspaceId ?? settings.workspaceId;
 
     if (settings.dryRun) {
       const resultData1 = {
@@ -53,6 +71,7 @@ export default defineCommand({
         page_size: pageSize,
         status,
         model,
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
       };
       ctx.output.result(
         resultData1,
@@ -61,7 +80,13 @@ export default defineCommand({
       return;
     }
 
-    const response = await listFineTunes(ctx.client, { pageNo, pageSize, status, model });
+    const response = await listFineTunes(ctx.client, {
+      pageNo,
+      pageSize,
+      status,
+      model,
+      workspaceId,
+    });
     const payload = response.output ?? response.data;
     const jobs = payload?.jobs ?? [];
     const total = payload?.total;

@@ -19,6 +19,7 @@ import {
   parseHpOverrides,
   parseJsonObjectFile,
   runBl,
+  usageError,
 } from "./lib.mjs";
 
 const flags = parseFlags(process.argv.slice(2), {
@@ -32,12 +33,21 @@ const flags = parseFlags(process.argv.slice(2), {
   "mtu-spec": {},
   "mtu-count": {},
   "charge-type": {},
+  "training-type": {},
   "workspace-id": {},
   "caller-name": {},
   "skip-authorize": { switch: true },
 });
 
 const callerName = flags["caller-name"] ?? "unknown";
+// Training type is forwarded verbatim to both parameter queries and the run
+// preview so they describe the same request. The CLI validates the value; the
+// script only guards the obviously wrong ones before spawning.
+const TRAINING_TYPES = { "pg-opd": "pg_opd", "pg-opd-lora": "pg_opd_lora" };
+const trainingType = TRAINING_TYPES[flags["training-type"] ?? "pg-opd"];
+if (trainingType === undefined) {
+  usageError(`--training-type must be one of: ${Object.keys(TRAINING_TYPES).join(", ")}`);
+}
 const stages = [];
 const warnings = [];
 const recommendations = [];
@@ -67,6 +77,7 @@ for (const entry of flags.hp ?? []) runArgs.push("--hp", entry);
 if (flags["mtu-spec"]) runArgs.push("--mtu-spec", flags["mtu-spec"]);
 if (flags["mtu-count"]) runArgs.push("--mtu-count", flags["mtu-count"]);
 if (flags["charge-type"]) runArgs.push("--charge-type", flags["charge-type"]);
+if (flags["training-type"]) runArgs.push("--training-type", flags["training-type"]);
 if (flags["workspace-id"]) runArgs.push("--workspace-id", flags["workspace-id"]);
 
 // Stage 1: local inputs.
@@ -221,6 +232,7 @@ const paramsBase = [
   "json",
 ];
 if (flags["workspace-id"]) paramsBase.push("--workspace-id", flags["workspace-id"]);
+if (flags["training-type"]) paramsBase.push("--training-type", flags["training-type"]);
 // The resource schema query requires an MTU spec (empty array without one).
 const effectiveMtuSpec = flags["mtu-spec"] ?? resourceConfig.mtu_spec_code;
 let paramsBlocked = false;
@@ -241,7 +253,7 @@ for (const paramType of ["hyper", "resource"]) {
     paramsDetails.push(
       paramType === "resource" && effectiveMtuSpec === undefined
         ? "resource: empty schema — no MTU spec available (set --mtu-spec or resource_config.mtu_spec_code)"
-        : `${paramType}: empty schema — student "${flags["base-model"]}" is not registered for pg_opd`,
+        : `${paramType}: empty schema — student "${flags["base-model"]}" is not registered for ${trainingType}`,
     );
   } else {
     paramsDetails.push(`${paramType}: ${rows.length} parameter rows`);
@@ -252,7 +264,7 @@ addStage(
   paramsBlocked ? "blocked" : "pass",
   paramsDetails.join(" | "),
   paramsBlocked
-    ? "Verify the student model supports pg_opd and the workspace matches the API key (400/403 = mismatch). Never copy recommend_value into requests — it is not the teacher's effective default."
+    ? `Verify the student model supports ${trainingType} and the workspace matches the API key (400/403 = mismatch). Never copy recommend_value into requests — it is not the teacher's effective default.`
     : undefined,
 );
 

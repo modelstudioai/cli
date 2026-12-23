@@ -71,7 +71,8 @@ export interface CreateFineTuneRequest {
    */
   training_file_ids?: string[];
   /**
-   * Server-supported values: `cpt | sft | efficient_sft | dpo_full | dpo_lora | pg_opd`.
+   * Server-supported values: `cpt | sft | efficient_sft | dpo_full | dpo_lora | pg_opd | pg_opd_lora`
+   * (the two `pg_opd*` values are set by `finetune opd run`, not by text create).
    *
    * NOTE — current bailian-cli scope: `sft` (default) and `efficient_sft`.
    * Other values are rejected by the CLI at parse time so users get an

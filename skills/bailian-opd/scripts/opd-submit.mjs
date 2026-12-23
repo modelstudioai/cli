@@ -22,6 +22,7 @@ const flags = parseFlags(process.argv.slice(2), {
   "mtu-spec": {},
   "mtu-count": {},
   "charge-type": {},
+  "training-type": {},
   "job-name": {},
   "workspace-id": {},
   "caller-name": {},
@@ -60,6 +61,10 @@ for (const entry of flags.hp ?? []) runArgs.push("--hp", entry);
 if (flags["mtu-spec"]) runArgs.push("--mtu-spec", flags["mtu-spec"]);
 if (flags["mtu-count"]) runArgs.push("--mtu-count", flags["mtu-count"]);
 if (flags["charge-type"]) runArgs.push("--charge-type", flags["charge-type"]);
+// Forward the user's choice verbatim. If the installed CLI is older and rejects
+// the option, the run fails with a usage error: STOP and ask the user to upgrade
+// — never drop the option and retry, that would silently create a full-parameter job.
+if (flags["training-type"]) runArgs.push("--training-type", flags["training-type"]);
 if (flags["job-name"]) runArgs.push("--job-name", flags["job-name"]);
 if (flags["workspace-id"]) runArgs.push("--workspace-id", flags["workspace-id"]);
 
@@ -103,11 +108,16 @@ const failureMessage =
   created.error?.message ??
   (created.timedOut ? "Create request timed out." : created.stderr.trim() || "Create failed.");
 const duplicateCheck = { performed: false, candidates: [], conclusion: "unknown" };
-const list = runBl(["finetune", "list", "--page-size", "20", "--output", "json"], { callerName });
+const listArgs = ["finetune", "list", "--page-size", "20", "--output", "json"];
+if (flags["workspace-id"]) listArgs.push("--workspace-id", flags["workspace-id"]);
+const list = runBl(listArgs, { callerName });
+// The server-side type of this submission; the dedup must only consider the same type.
+const submittedTrainingType = flags["training-type"] === "pg-opd-lora" ? "pg_opd_lora" : "pg_opd";
 if (list.exitCode === EXIT.ok && Array.isArray(list.json?.items)) {
   duplicateCheck.performed = true;
   const recent = list.json.items.filter(
-    (item) => item.training_type === "pg_opd" && item.base_model === flags["base-model"],
+    (item) =>
+      item.training_type === submittedTrainingType && item.base_model === flags["base-model"],
   );
   for (const item of recent) {
     const detail = runBl(
@@ -130,6 +140,7 @@ if (list.exitCode === EXIT.ok && Array.isArray(list.json?.items)) {
         status: item.status,
         created_at: item.created_at,
         teacher_model: teacher,
+        training_type: submittedTrainingType,
       });
     }
   }
