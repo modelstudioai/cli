@@ -1472,7 +1472,7 @@ function releaseScenario(policy = "automatic", version = "2.0.1") {
     head_branch: "main",
     head_sha: base,
     conclusion: "success",
-    actor: { type: "User", login: "reviewer", id: 19 },
+    actor: { type: "User", login: "writer", id: 20 },
     display_title:
       policy === "major" ? "准备大版本发布 PR（需开源审批）" : "准备正式版发布 PR（自动）",
   };
@@ -1511,7 +1511,7 @@ function releaseScenario(policy = "automatic", version = "2.0.1") {
 }
 
 test.each(["2.0.1", "2.1.0"])(
-  "authorized stable Start merges %s once with CI and no reviews",
+  "a writer outside the approval list releases %s once with CI and no reviews",
   async (version) => {
     const { open, gate, state, settings, api, dispatchedRuns, calls } = releaseScenario(
       "automatic",
@@ -1582,6 +1582,8 @@ test("major needs explicit, current, version-specific open source clearance, inc
     { body: "开源审批已通过 v3.0.0" },
     { commit_id: editedHead },
     { user: { ...confirmation.user, id: 21 } },
+    { user: { ...confirmation.user, login: "writer" } },
+    { user: { type: "User", login: "writer", id: 20 } },
     { state: "DISMISSED" },
   ]) {
     reviews.set(1, [{ ...confirmation, ...change }]);
@@ -1614,10 +1616,18 @@ test("untrusted original actor, wrong workflow and missing App issuance fail clo
   await open();
   start.triggering_actor = { id: 21 };
   await expect(gate(settings)).rejects.toThrow();
-  start.triggering_actor = start.actor;
-  start.actor.id = 20;
-  await expect(gate(settings)).rejects.toThrow();
-  start.actor.id = 19;
+  start.triggering_actor = undefined;
+  const writer = start.actor;
+  for (const actor of [
+    { ...writer, type: "Bot" },
+    { ...writer, id: undefined },
+    { ...writer, id: 0 },
+    { ...writer, id: "20" },
+  ]) {
+    start.actor = actor;
+    await expect(gate(settings)).rejects.toThrow();
+  }
+  start.actor = writer;
   start.workflow_id = 33;
   await expect(gate(settings)).rejects.toThrow();
   start.workflow_id = 289580512;
@@ -1686,7 +1696,7 @@ test.each([
     const receipt = await authorizeAgentRun(api, env, event);
     expect(receipt.authorization).toMatchObject({
       policy,
-      initiator: 19,
+      initiator: 20,
       candidate: initialHead,
       previous: "2.0.0",
       startId: 100,
@@ -1712,8 +1722,13 @@ test.each([
     expect(summary).toContain("modelstudioai/cli/pull/1");
     expect(summary).toContain("modelstudioai/cli/releases/tag/v" + version);
     expect(authorize(bytes, bundle, squashHead, [19], 1000).version).toEqual(version);
-    expect(() => authorize(bytes, bundle, squashHead, [22], 1000)).toThrow();
+    if (policy === "major")
+      expect(() => authorize(bytes, bundle, squashHead, [20], 1000)).toThrow();
+    else expect(authorize(bytes, bundle, squashHead, [22], 1000).version).toEqual(version);
     for (const change of [
+      { initiator: undefined },
+      { initiator: 0 },
+      { initiator: "20" },
       { policy: policy === "automatic" ? "major" : "automatic" },
       { previous: version },
       { published: undefined },
@@ -1741,7 +1756,7 @@ test.each([
     await expect(recover()).rejects.toThrow();
     owner.approval.authorization.startId = 100;
     if (policy === "major") decision.body = "开源审批已通过 v3.0.0 REF-124";
-    else start.actor.id = 21;
+    else start.actor.id = 19;
     await expect(recover()).rejects.toThrow();
   },
 );
