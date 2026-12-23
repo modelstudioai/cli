@@ -49,7 +49,7 @@ stdout 与 stderr 分别解析：stdout 是一个 JSON 文档；stderr 的每个
 | 入口                                                                   | 保留的行为                                                                                           | JSON 约束                                                                                                                           |
 | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | text chat / app call / text omni / knowledge chat / Managed Agent 会话 | text 回答流可逐段写 stdout；最终仍提交一次 result；过程提示受 quiet 控制                             | 收集并提交一次完整结果，不写文本 token；会话原有事件脱敏投影保留                                                                    |
-| speech synthesize                                                      | text 且没有 `--out` 时允许原始音频 stdout                                                            | 流式 JSON 要求 `--out`，副作用前校验；dry-run 保留预览                                                                              |
+| speech synthesize                                                      | text 且没有 `--out` 时允许原始音频 stdout                                                            | 流式 JSON 要求 `--out` 或 `--out-dir`，副作用前校验；dry-run 保留预览                                                               |
 | pipeline run `--events jsonl`                                          | 显式 `--output text` 保留既有生命周期 JSONL 流                                                       | 与有效 JSON 格式冲突时，在读取/执行工作流前报用法错误                                                                               |
 | 浏览器登录 / 终端问答 / 本地 UI / Workbench                            | text 原生交互；登录 URL、问题和 Workbench 子进程使用其原生通道；Workbench ready/reuse URL 是最终结果 | 无法满足普通结果契约的原生模式在浏览器、服务器、子进程或远程副作用前拒绝，提示 text 或既有非交互方式；dry-run 保留结构预览          |
 | 阿里云 OAuth 登录（浏览器回调及手动粘贴）                              | 登录链接及交互提示写原生 stderr，不受 quiet 影响                                                     | 登录链接和提示通过 reporter 以 JSONL warning 写 stderr；授权码、PKCE verifier 和令牌不输出；dry-run 不启动登录                      |
@@ -72,7 +72,7 @@ stdout 与 stderr 分别解析：stdout 是一个 JSON 文档；stderr 的每个
 | `omni chat --audio-out`                                     | P1；**不返回 `artifacts[]`**：文本 `content` 始终返回，音频默认不覆盖（`--force` 才替换），保存失败不吞文本                                                                                                                             |
 | `speech voice design --out`                                 | P1；预览路径在创建音色前预检，已存在需 `--force`；用 `publishFile` 写盘，**不返回 `artifacts[]`**，保存失败时报告 `voice_id`                                                                                                            |
 | `image translate` / `omni translate`                        | P1；等待模式走总预算 + no-clobber + `--force` + `artifacts[]`；`--async` 只返回 task ID，仍忽略 `--out` / `--out-dir` / `--force`，但与 `--no-download` 同用报 USAGE；`omni translate` 仍要求 `output.Success=true`                     |
-| `task download`                                             | P1；`--task-id` 重查原任务或 `--url` 直下；`--index` 只取一项；查询失败 / 未完成 / 无 URL / 序号越界先报告失败 `artifacts[]`                                                                                                            |
+| `task download`                                             | P1；`--task-id` 重查原任务或 `--url` 直下；`--index` 按任务原始序号只取一项，过滤失败译文后仍用原序号；选中失败译文返回业务失败；查询失败 / 未完成 / 无 URL / 序号越界先报告失败 `artifacts[]`                                          |
 
 **仍走旧 `downloadFile`（默认可覆盖，W9b）：** `billing export-task`、`eval` 报告、`app workflow export`。迁移时须单独评估兼容性，并补 `--force` 说明。
 
@@ -86,16 +86,16 @@ stdout 与 stderr 分别解析：stdout 是一个 JSON 文档；stderr 的每个
 
 **下载重试：** URL 传输仅在 NETWORK 类失败时最多尝试 3 次（间隔 250ms / 500ms），HTTP 4xx/5xx、不完整、发布失败不重试；重试同样受 `AbortSignal` 约束。
 
-| 字段                              | 说明                                                                     |
-| --------------------------------- | ------------------------------------------------------------------------ |
-| `index`                           | 按输入顺序编号；多 URL 结果逐个列出                                      |
-| `status`                          | `saved` / `failed` / `interrupted`                                       |
-| `path`                            | 仅 `saved`；为发布后的 realpath（旧字段 `saved` 仍是用户请求路径）       |
-| `url` / `format` / `size`         | 远端地址、格式、字节数（有则给）                                         |
-| `task_id` / `base_url` / `config` | 异步任务恢复所需上下文                                                   |
-| `stage`                           | 失败阶段：`generate` / `poll` / `download` / `publish`                   |
-| `error`                           | `{ message, code }`，服务端 message 原样透传                             |
-| `recovery`                        | `{ kind: "task_get" \| "url" \| "none", hint? }`，告诉调用方怎么补拿产物 |
+| 字段                              | 说明                                                                                              |
+| --------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `index`                           | 按输入顺序编号；多 URL 结果逐个列出                                                               |
+| `status`                          | `saved` / `failed` / `interrupted`                                                                |
+| `path`                            | 仅 `saved`；为发布后的 realpath（旧字段 `saved` 仍是用户请求路径）                                |
+| `url` / `format` / `size`         | 远端地址、格式、字节数（有则给）                                                                  |
+| `task_id` / `base_url` / `config` | 异步任务恢复所需上下文                                                                            |
+| `stage`                           | 失败阶段：`generate` / `poll` / `download` / `publish`                                            |
+| `error`                           | `{ message, code, api_code?, request_id?, hint? }`，服务端 message 原样透传；`code` 是 CLI 退出码 |
+| `recovery`                        | `{ kind: "task_get" \| "url" \| "none", hint? }`，告诉调用方怎么补拿产物                          |
 
 - [ ] 先 result 再抛摘要错误；退出码优先级 USAGE 2 > AUTH 3 > QUOTA 4 > TIMEOUT 5 > NETWORK 6 > 1，Ctrl-C 固定 130
 - [ ] 只有任务/请求已创建才输出 `artifacts[]`；一个都没创建时原样抛出首个错误，stdout 为空
@@ -134,7 +134,7 @@ OpenAgentPack SDK 没有 logger 注入接口：仅在 SDK 调用上下文内，�
 - [ ] core 通过可选 debug 回调上报传输诊断，无回调时保持安静；runtime 注入 ctx.output.debug。请求体、认证头和查询参数值不直接打印
 - [ ] 错误 cause 中的结构化对象复用安全序列化；服务端 message、api_code、request_id 不改写
 - [ ] JSON 诊断每条一行；stdout 为单个业务 JSON 文档，stderr 单独解析
-- [ ] speech synthesize 的原始音频仅在 text 流式模式下直接写 stdout；JSON 流式需 --out 文件并返回元数据，未指定文件时在请求和文件操作前报用法错误；dry-run 仍允许 JSON 预览。--list-voices 的 JSON 返回音色条目与已有文档链接，内置列表未知时 voices/total 为 null
+- [ ] speech synthesize 的原始音频仅在 text 流式模式下直接写 stdout；JSON 流式需 `--out` 或 `--out-dir` 并返回元数据，两者都未指定时在请求和文件操作前报用法错误；dry-run 仍允许 JSON 预览。--list-voices 的 JSON 返回音色条目与已有文档链接，内置列表未知时 voices/total 为 null
 - [ ] speech recognize 的同步 JSON 返回完整服务响应；异步完成后返回原始任务响应并附加 transcriptions 数组，保留失败子任务和 request_id。text 保留转写、说话人和批量分隔；--out 仍保存原有转写文件结构，已存在需 --force，下载及写盘失败不提前输出最终结果；部分子任务失败不改变原有退出码
 - [ ] usage freetier 的启用 JSON 保留原始响应数组（含零模型时的 `[]`）；停用 JSON 返回 `{ processed: [{ model, result }], skipped: [model] }`（含空对象），跳过项仍不发起停用请求。按模型串行修改：业务失败 / 超时 / 未在 successModels（或 successCount）确认成功时 fail-fast，不再请求后续模型；HTTP/网络异常先输出已确认进度并用 warning 记录进度，再原样抛出原始错误（不二次包装，保留 cause.code / ERROR_STACK）。失败与超时先用 warning 提示并保留业务结果，再抛摘要：仅轮询超时 → `TIMEOUT(5)`（文案用「超时未确认」）；服务端拒绝 / 未确认成功 → `GENERAL(1)`；成功文案（Enabled / Disabled）仅在该模型操作成功时输出
 - [ ] Token Plan 创建密钥的完整响应和一次性明文仍属于业务结果，quiet 不裁剪；不得通过 warning/debug 泄露明文。

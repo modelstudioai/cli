@@ -1,5 +1,6 @@
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -67,10 +68,16 @@ async function invoke(
     verbose: boolean;
     dryRun?: boolean;
     failedTask?: boolean;
+    canceledTask?: boolean;
+    collidingTaskIds?: boolean;
     multipleUrls?: boolean;
     queryError?: boolean;
     /** Fail the Nth async submit (1-based) with QUOTA. */
     asyncFailAt?: number;
+    /** Hang the Nth async submit until the delivery budget aborts. */
+    asyncStallAt?: number;
+    /** Hang local-media upload until the delivery budget aborts. */
+    stallUpload?: boolean;
   },
 ) {
   let stdout = "";
@@ -100,13 +107,35 @@ async function invoke(
   const reporter = createOutputReporter({ settings, localize });
   let submissions = 0;
   const requestJson = vi.fn(
-    async (request: { async?: boolean; path: string; method?: string; body?: unknown }) => {
+    async (request: {
+      async?: boolean;
+      path: string;
+      method?: string;
+      body?: unknown;
+      signal?: AbortSignal;
+    }) => {
       if (request.async) {
         const submission = ++submissions;
         if (display.asyncFailAt === submission) {
           throw new BailianError("second failed", ExitCode.QUOTA);
         }
-        return { output: { task_id: `task-${submission}` } };
+        if (display.asyncStallAt === submission) {
+          await new Promise<never>((_resolve, reject) => {
+            const signal = request.signal;
+            if (!signal) return;
+            if (signal.aborted) {
+              reject(signal.reason);
+              return;
+            }
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+        }
+        const taskId = display.collidingTaskIds
+          ? submission === 1
+            ? "../clip"
+            : "clip"
+          : `task-${submission}`;
+        return { output: { task_id: taskId } };
       }
       if (display.queryError) throw new BailianError("Original query failure", ExitCode.AUTH);
       const taskId = new URL(request.path, "https://api.invalid").pathname.split("/").at(-1);
@@ -114,7 +143,11 @@ async function invoke(
         request_id: "request-test",
         output: {
           task_id: taskId,
-          task_status: display.failedTask ? "FAILED" : "SUCCEEDED",
+          task_status: display.failedTask
+            ? "FAILED"
+            : display.canceledTask
+              ? "CANCELED"
+              : "SUCCEEDED",
           video_url: `https://video.invalid/${taskId}.mp4`,
           ...(display.multipleUrls
             ? { results: [{ url: `https://video.invalid/${taskId}-extra.mp4` }] }
@@ -155,8 +188,34 @@ async function invoke(
         return this;
       },
       url: (path: string) => new URL(path, "https://api.invalid").href,
-      uploadFile: async (url: string) => url,
-      resolveImageInput: async (url: string) => url,
+      uploadFile: async (url: string, _model?: string, opts?: { signal?: AbortSignal }) => {
+        if (display.stallUpload) {
+          await new Promise<never>((_resolve, reject) => {
+            const signal = opts?.signal;
+            if (!signal) return;
+            if (signal.aborted) {
+              reject(signal.reason);
+              return;
+            }
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+        }
+        return url;
+      },
+      resolveImageInput: async (url: string, _model?: string, opts?: { signal?: AbortSignal }) => {
+        if (display.stallUpload) {
+          await new Promise<never>((_resolve, reject) => {
+            const signal = opts?.signal;
+            if (!signal) return;
+            if (signal.aborted) {
+              reject(signal.reason);
+              return;
+            }
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+        }
+        return url;
+      },
     },
   } as unknown as Parameters<AnyCommand["run"]>[0];
   let exitCode = 0;
@@ -441,6 +500,36 @@ test.each([
   },
 );
 
+test("edit upload is cancelled by the delivery budget before submit", async () => {
+  const result = await invoke(
+    edit,
+    {
+      prompt: "Change the background",
+      video: "https://example.invalid/source.mp4",
+      async: true,
+    },
+    { format: "json", quiet: true, verbose: false, stallUpload: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.TIMEOUT);
+  expect(result.requests).toEqual([]);
+  expect(result.downloads).toBe(0);
+});
+
+test("generate saves a finished video while a peer submit is still hanging", async () => {
+  const result = await invoke(
+    generate,
+    { prompt: "A quiet lake", concurrent: 2, pollInterval: 0 },
+    { format: "json", quiet: true, verbose: false, asyncStallAt: 2 },
+  );
+  expect(result.exitCode).toBeGreaterThan(0);
+  expect(result.downloads).toBeGreaterThan(0);
+  const saved = (
+    result.data as { artifacts?: Array<{ status: string; path?: string }> }
+  ).artifacts?.find((artifact) => artifact.status === "saved");
+  expect(saved?.path).toBeTruthy();
+  expect(existsSync(saved!.path!)).toBe(true);
+});
+
 test("generate polling failure reports every task before one summary error", async () => {
   const result = await invoke(
     generate,
@@ -456,7 +545,13 @@ test("generate polling failure reports every task before one summary error", asy
       base_url: "https://api.invalid",
       config: "default",
       stage: "poll",
-      error: { message: "Task failed: Original service failure", code: 1 },
+      error: {
+        message: "Original service failure",
+        code: 1,
+        api_code: "ServerFailure",
+        request_id: "request-test",
+        hint: `Inspect with task_id task-${number}.`,
+      },
       recovery: expect.objectContaining({ kind: "task_get" }),
     })),
   });
@@ -483,7 +578,7 @@ test("download reports a non-SUCCEEDED task as a failed poll artifact (C1b)", as
         config: "default",
         stage: "poll",
         error: {
-          message: "Task is not complete (status: FAILED): Original service failure",
+          message: "Original service failure",
           code: 1,
         },
         recovery: { kind: "none" },
@@ -582,6 +677,21 @@ test("generate --out-dir saves auto-named videos and avoids existing names", asy
   expect(readFileSync(join(outDir, "task-1.mp4"), "utf8")).toBe("payload");
 });
 
+test("generate --force without --out still refuses to replace an auto-named video", async () => {
+  const outDir = join(directory, "forced-auto");
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(outDir, "task-1.mp4"), "keep-me");
+  const result = await invoke(
+    generate,
+    { prompt: "A quiet lake", pollInterval: 0, outDir, force: true },
+    { format: "json", quiet: true, verbose: false },
+  );
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.data.saved).toBe(join(outDir, "task-1_1.mp4"));
+  expect(readFileSync(join(outDir, "task-1.mp4"), "utf8")).toBe("keep-me");
+  expect(readFileSync(join(outDir, "task-1_1.mp4"), "utf8")).toBe("payload");
+});
+
 test("generate with --out publishes nothing when one task returns several URLs (F1b)", async () => {
   const destination = join(directory, "single.mp4");
   const result = await invoke(
@@ -607,6 +717,45 @@ test("generate with --out publishes nothing when one task returns several URLs (
     }),
   ]);
 });
+
+test.each(generators)(
+  "$name concurrent sanitized task IDs reserve distinct auto paths",
+  async ({ command, flags }) => {
+    const result = await invoke(
+      command,
+      { ...flags, concurrent: 2, pollInterval: 0 },
+      {
+        format: "json",
+        quiet: true,
+        verbose: false,
+        collidingTaskIds: true,
+      },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    const saved = (result.data.videos as Array<{ saved?: string }>).map((row) => row.saved);
+    expect(saved).toHaveLength(2);
+    expect(new Set(saved).size).toBe(2);
+    expect(saved.every((path) => path && existsSync(path))).toBe(true);
+  },
+);
+
+test.each(generators)(
+  "$name CANCELED wait fails without polling until timeout",
+  async ({ command, flags }) => {
+    const started = Date.now();
+    const result = await invoke(command, flags, {
+      format: "json",
+      quiet: true,
+      verbose: false,
+      canceledTask: true,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(result.data.artifacts?.[0]).toMatchObject({ status: "failed", stage: "poll" });
+    expect(JSON.stringify(result.data.artifacts?.[0]?.error)).toMatch(/CANCELED/);
+    expect(result.downloads).toBe(0);
+  },
+);
 
 test.each([
   ...generators,

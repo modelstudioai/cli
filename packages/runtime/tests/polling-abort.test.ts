@@ -1,6 +1,30 @@
 import { expect, test, vi } from "vite-plus/test";
 import { BailianError, ExitCode } from "bailian-cli-core";
-import { poll } from "../src/utils/polling.ts";
+import { abortable, poll } from "../src/utils/polling.ts";
+
+test("already-aborted abortable handles a later rejection of the original promise", async () => {
+  const controller = new AbortController();
+  controller.abort(new BailianError("Interrupted.", ExitCode.INTERRUPTED));
+  let rejectOriginal: ((error: Error) => void) | undefined;
+  const original = new Promise<never>((_resolve, reject) => {
+    rejectOriginal = reject;
+  });
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    await expect(abortable(original, controller.signal)).rejects.toMatchObject({
+      exitCode: ExitCode.INTERRUPTED,
+    });
+    rejectOriginal?.(new Error("late failure"));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
 
 test("poll rejects promptly when aborted during sleep", async () => {
   const controller = new AbortController();

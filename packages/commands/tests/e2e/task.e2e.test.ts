@@ -1,7 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import * as delivery from "../../src/commands/shared/delivery.ts";
 import {
   makeE2eOutputDir,
   parseStdoutJson,
@@ -215,11 +216,235 @@ describe("e2e: task get / task download", () => {
       "json",
     ]);
     expect(exitCode, stderr).toBe(0);
-    const body = parseStdoutJson<{ saved?: string; url?: string }>(stdout);
+    const body = parseStdoutJson<{
+      saved?: string;
+      url?: string;
+      artifacts?: Array<{ index?: number; url?: string }>;
+    }>(stdout);
     expect(body.saved).toBe(dest);
     expect(body.url).toBe(`${origin}/two.png`);
+    expect(body.artifacts?.[0]?.index).toBe(1);
+    expect(body.artifacts?.[0]?.url).toBe(`${origin}/two.png`);
     expect(readFileSync(dest).equals(second)).toBe(true);
     expect(existsSync(join(outDir, "one.png"))).toBe(false);
+  });
+
+  test("task download --index keeps original numbers after a failed translation", async () => {
+    const videoBytes = Buffer.from("keep-video");
+    const imageBytes = Buffer.from("keep-image");
+    const choiceBytes = Buffer.from("keep-choice");
+    const hits: string[] = [];
+    const { origin } = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/api/v1/tasks/task-mixed-fail") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: {
+              task_id: "task-mixed-fail",
+              task_status: "SUCCEEDED",
+              Success: false,
+              Code: 500,
+              Message: "biz translation failed",
+              video_url: `${origin}/clip.mp4`,
+              image_url: `${origin}/poster.jpg`,
+              Data: { TranslatedFileUrl: `${origin}/translated.pdf` },
+              choices: [
+                {
+                  finish_reason: "stop",
+                  message: {
+                    role: "assistant",
+                    content: [{ image: `${origin}/choice.png`, type: "image" }],
+                  },
+                },
+              ],
+            },
+            request_id: "req-mixed-fail",
+          }),
+        );
+        return;
+      }
+      hits.push(url.pathname);
+      if (url.pathname === "/clip.mp4") {
+        response.writeHead(200, { "content-type": "video/mp4" });
+        response.end(videoBytes);
+        return;
+      }
+      if (url.pathname === "/poster.jpg") {
+        response.writeHead(200, { "content-type": "image/jpeg" });
+        response.end(imageBytes);
+        return;
+      }
+      if (url.pathname === "/choice.png") {
+        response.writeHead(200, { "content-type": "image/png" });
+        response.end(choiceBytes);
+        return;
+      }
+      if (url.pathname === "/translated.pdf") {
+        response.writeHead(200, { "content-type": "application/pdf" });
+        response.end(Buffer.from("should-not-download"));
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+
+    const outDir = makeE2eOutputDir("task-download-index-original");
+    tempDirs.push(outDir);
+    const selected = await runCommandInProcess(TASK_ROUTES, [
+      "task",
+      "download",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--task-id",
+      "task-mixed-fail",
+      "--index",
+      "3",
+      "--out-dir",
+      outDir,
+      "--output",
+      "json",
+    ]);
+    expect(selected.exitCode, selected.stderr).toBe(0);
+    const selectedBody = parseStdoutJson<{
+      artifacts?: Array<{ index?: number; url?: string; status?: string }>;
+    }>(selected.stdout);
+    expect(selectedBody.artifacts).toEqual([
+      expect.objectContaining({
+        index: 3,
+        url: `${origin}/choice.png`,
+        status: "saved",
+      }),
+    ]);
+    expect(hits).toEqual(["/choice.png"]);
+
+    hits.length = 0;
+    const failedTranslation = await runCommandInProcess(TASK_ROUTES, [
+      "task",
+      "download",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--task-id",
+      "task-mixed-fail",
+      "--index",
+      "2",
+      "--out-dir",
+      outDir,
+      "--output",
+      "json",
+    ]);
+    expect(failedTranslation.exitCode).toBe(1);
+    const failedBody = parseStdoutJson<{
+      artifacts?: Array<{
+        index?: number;
+        status?: string;
+        error?: { message?: string; api_code?: string; request_id?: string };
+      }>;
+    }>(failedTranslation.stdout);
+    expect(failedBody.artifacts?.[0]?.index).toBe(2);
+    expect(failedBody.artifacts?.[0]?.status).toBe("failed");
+    expect(failedBody.artifacts?.[0]?.error?.message).toBe("biz translation failed");
+    expect(failedBody.artifacts?.[0]?.error?.api_code).toBe("500");
+    expect(failedBody.artifacts?.[0]?.error?.request_id).toBe("req-mixed-fail");
+    expect(hits).toEqual([]);
+  });
+
+  test("task download --index of a failed translation does not pick the next URL", async () => {
+    const extraBytes = Buffer.from("keep-extra");
+    const hits: string[] = [];
+    const { origin } = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/api/v1/tasks/task-translate-fail") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: {
+              task_id: "task-translate-fail",
+              task_status: "SUCCEEDED",
+              Success: false,
+              Message: "biz translation failed",
+              Data: { TranslatedFileUrl: `${origin}/translated.pdf` },
+              results: [{ url: `${origin}/extra.png` }],
+            },
+            request_id: "req-translate-fail",
+          }),
+        );
+        return;
+      }
+      hits.push(url.pathname);
+      if (url.pathname === "/extra.png") {
+        response.writeHead(200, { "content-type": "image/png" });
+        response.end(extraBytes);
+        return;
+      }
+      if (url.pathname === "/translated.pdf") {
+        response.writeHead(200, { "content-type": "application/pdf" });
+        response.end(Buffer.from("should-not-download"));
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+
+    const outDir = makeE2eOutputDir("task-download-index-failed-translation");
+    tempDirs.push(outDir);
+    const failedTranslation = await runCommandInProcess(TASK_ROUTES, [
+      "task",
+      "download",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--task-id",
+      "task-translate-fail",
+      "--index",
+      "0",
+      "--out-dir",
+      outDir,
+      "--output",
+      "json",
+    ]);
+    expect(failedTranslation.exitCode).toBe(1);
+    const failedBody = parseStdoutJson<{
+      artifacts?: Array<{ index?: number; status?: string; error?: { message?: string } }>;
+    }>(failedTranslation.stdout);
+    expect(failedBody.artifacts?.[0]?.index).toBe(0);
+    expect(failedBody.artifacts?.[0]?.status).toBe("failed");
+    expect(failedBody.artifacts?.[0]?.error?.message).toBe("biz translation failed");
+    expect(hits).toEqual([]);
+
+    const selected = await runCommandInProcess(TASK_ROUTES, [
+      "task",
+      "download",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--task-id",
+      "task-translate-fail",
+      "--index",
+      "1",
+      "--out-dir",
+      outDir,
+      "--output",
+      "json",
+    ]);
+    expect(selected.exitCode, selected.stderr).toBe(0);
+    const selectedBody = parseStdoutJson<{
+      artifacts?: Array<{ index?: number; url?: string; status?: string }>;
+    }>(selected.stdout);
+    expect(selectedBody.artifacts).toEqual([
+      expect.objectContaining({
+        index: 1,
+        url: `${origin}/extra.png`,
+        status: "saved",
+      }),
+    ]);
+    expect(hits).toEqual(["/extra.png"]);
   });
 
   test("task download --url saves a still-valid artifact", async () => {
@@ -258,6 +483,66 @@ describe("e2e: task get / task download", () => {
     expect(readFileSync(dest).equals(bytes)).toBe(true);
   });
 
+  test("task download keeps queried URLs when destination planning fails", async () => {
+    const { origin } = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/api/v1/tasks/task-plan") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: {
+              task_id: "task-plan",
+              task_status: "SUCCEEDED",
+              video_url: `${origin}/clip.mp4`,
+            },
+            request_id: "req-plan",
+          }),
+        );
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    const allocate = vi.spyOn(delivery, "allocateDestPaths").mockImplementation(() => {
+      throw new Error("ENOTDIR: not a directory");
+    });
+    try {
+      const { stdout, exitCode } = await runCommandInProcess(TASK_ROUTES, [
+        "task",
+        "download",
+        "--base-url",
+        origin,
+        "--api-key",
+        "sk-test",
+        "--task-id",
+        "task-plan",
+        "--output",
+        "json",
+      ]);
+      expect(exitCode).toBe(1);
+      const body = parseStdoutJson<{
+        artifacts?: Array<{
+          status?: string;
+          url?: string;
+          task_id?: string;
+          recovery?: { kind?: string };
+          error?: { message?: string };
+        }>;
+      }>(stdout);
+      expect(body.artifacts).toEqual([
+        expect.objectContaining({
+          status: "failed",
+          url: `${origin}/clip.mp4`,
+          task_id: "task-plan",
+          recovery: expect.objectContaining({ kind: "task_get" }),
+          error: expect.objectContaining({ message: "ENOTDIR: not a directory" }),
+        }),
+      ]);
+    } finally {
+      allocate.mockRestore();
+    }
+  });
+
   test("task download reports a failed artifact when the task is not SUCCEEDED", async () => {
     const { origin } = await startServer((_request, response) => {
       response.writeHead(200, { "content-type": "application/json" });
@@ -269,7 +554,7 @@ describe("e2e: task get / task download", () => {
       );
     });
 
-    const { stdout, exitCode } = await runCommandInProcess(TASK_ROUTES, [
+    const { stdout, stderr, exitCode } = await runCommandInProcess(TASK_ROUTES, [
       "task",
       "download",
       "--base-url",
@@ -294,6 +579,8 @@ describe("e2e: task get / task download", () => {
     expect(body.artifacts?.[0]?.task_id).toBe("task-running");
     expect(body.artifacts?.[0]?.error?.message).toBe("Task is not complete (status: RUNNING).");
     expect(body.artifacts?.[0]?.recovery?.kind).toBe("task_get");
+    expect(stderr).not.toContain("A final result has already been written");
+    expect(JSON.parse(stderr.trim()).error.message).toMatch(/failed to save|保存失败/);
   });
 
   test("task download passes through the server message when a task FAILED", async () => {
@@ -312,7 +599,7 @@ describe("e2e: task get / task download", () => {
       );
     });
 
-    const { stdout, exitCode } = await runCommandInProcess(TASK_ROUTES, [
+    const { stdout, stderr, exitCode } = await runCommandInProcess(TASK_ROUTES, [
       "task",
       "download",
       "--base-url",
@@ -325,6 +612,7 @@ describe("e2e: task get / task download", () => {
       "json",
     ]);
     expect(exitCode).toBe(1);
+    expect(stderr).not.toContain("A final result has already been written");
     const body = parseStdoutJson<{
       artifacts?: Array<{
         status?: string;
@@ -339,7 +627,10 @@ describe("e2e: task get / task download", () => {
     expect(body.artifacts?.[0]?.recovery?.kind).toBe("none");
   });
 
-  test("task download rejects omni SUCCEEDED tasks when Success is not true", async () => {
+  test.each([
+    { label: "false", success: false },
+    { label: "missing", success: undefined },
+  ])("task download rejects omni SUCCEEDED tasks when Success is $label", async ({ success }) => {
     let downloaded = false;
     const { origin } = await startServer((request, response) => {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -350,7 +641,7 @@ describe("e2e: task get / task download", () => {
             output: {
               task_id: "task-omni-fail",
               task_status: "SUCCEEDED",
-              Success: false,
+              ...(success === undefined ? {} : { Success: success }),
               Code: 500,
               Message: "biz translation failed",
               Data: { TranslatedFileUrl: `${origin}/translated.pdf` },
@@ -370,7 +661,7 @@ describe("e2e: task get / task download", () => {
       response.end();
     });
 
-    const { stdout, exitCode } = await runCommandInProcess(TASK_ROUTES, [
+    const { stdout, stderr, exitCode } = await runCommandInProcess(TASK_ROUTES, [
       "task",
       "download",
       "--base-url",
@@ -384,19 +675,134 @@ describe("e2e: task get / task download", () => {
     ]);
     expect(exitCode).toBe(1);
     expect(downloaded).toBe(false);
+    expect(stderr).not.toContain("A final result has already been written");
     const body = parseStdoutJson<{
       artifacts?: Array<{
         status?: string;
         task_id?: string;
-        error?: { message?: string; code?: string | number };
+        error?: {
+          message?: string;
+          code?: string | number;
+          api_code?: string;
+          request_id?: string;
+        };
         recovery?: { kind?: string };
       }>;
     }>(stdout);
     expect(body.artifacts?.[0]?.status).toBe("failed");
     expect(body.artifacts?.[0]?.task_id).toBe("task-omni-fail");
     expect(body.artifacts?.[0]?.error?.message).toBe("biz translation failed");
-    expect(body.artifacts?.[0]?.error?.code).toBe(500);
+    expect(body.artifacts?.[0]?.error?.code).toBe(1);
+    expect(body.artifacts?.[0]?.error?.api_code).toBe("500");
+    expect(body.artifacts?.[0]?.error?.request_id).toBe("req-omni-fail");
     expect(body.artifacts?.[0]?.recovery?.kind).toBe("none");
+  });
+
+  test("omni business Code 3 does not collide with AUTH exit priority", async () => {
+    const { origin } = await startServer((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({
+          output: {
+            task_id: "task-omni-code-3",
+            task_status: "SUCCEEDED",
+            Success: false,
+            Code: 3,
+            Message: "biz auth-looking code",
+          },
+          request_id: "req-omni-code-3",
+        }),
+      );
+    });
+
+    const { stdout, exitCode } = await runCommandInProcess(TASK_ROUTES, [
+      "task",
+      "download",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--task-id",
+      "task-omni-code-3",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode).toBe(1);
+    const body = parseStdoutJson<{
+      artifacts?: Array<{ error?: { code?: string | number; api_code?: string } }>;
+    }>(stdout);
+    expect(body.artifacts?.[0]?.error?.code).toBe(1);
+    expect(body.artifacts?.[0]?.error?.api_code).toBe("3");
+  });
+
+  test("mixed task without Success downloads video and image but not translation", async () => {
+    const videoBytes = Buffer.from("mixed-video");
+    const imageBytes = Buffer.from("mixed-image");
+    const downloadedPaths: string[] = [];
+    const { origin } = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/api/v1/tasks/task-mixed") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: {
+              task_id: "task-mixed",
+              task_status: "SUCCEEDED",
+              video_url: `${origin}/clip.mp4`,
+              image_url: `${origin}/poster.jpg`,
+              Data: { TranslatedFileUrl: `${origin}/translated.pdf` },
+            },
+            request_id: "req-mixed",
+          }),
+        );
+        return;
+      }
+      downloadedPaths.push(url.pathname);
+      if (url.pathname === "/clip.mp4") {
+        response.writeHead(200, { "content-type": "video/mp4" });
+        response.end(videoBytes);
+        return;
+      }
+      if (url.pathname === "/poster.jpg") {
+        response.writeHead(200, { "content-type": "image/jpeg" });
+        response.end(imageBytes);
+        return;
+      }
+      if (url.pathname === "/translated.pdf") {
+        response.writeHead(200, { "content-type": "application/pdf" });
+        response.end(Buffer.from("translated"));
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+
+    const outDir = makeE2eOutputDir("task-download-mixed");
+    tempDirs.push(outDir);
+    const { stdout, stderr, exitCode } = await runCommandInProcess(TASK_ROUTES, [
+      "task",
+      "download",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--task-id",
+      "task-mixed",
+      "--out-dir",
+      outDir,
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const body = parseStdoutJson<{
+      artifacts?: Array<{ status?: string; url?: string }>;
+    }>(stdout);
+    expect(body.artifacts?.map((artifact) => artifact.status)).toEqual(["saved", "saved"]);
+    expect(body.artifacts?.map((artifact) => artifact.url)).toEqual([
+      `${origin}/clip.mp4`,
+      `${origin}/poster.jpg`,
+    ]);
+    expect(downloadedPaths.sort()).toEqual(["/clip.mp4", "/poster.jpg"]);
   });
 
   test("task download includes base_url when the task query fails", async () => {

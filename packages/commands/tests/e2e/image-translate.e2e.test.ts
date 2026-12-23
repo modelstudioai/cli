@@ -1,5 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import {
   isBailianE2EMediaEnabled,
@@ -543,9 +545,15 @@ describe("e2e: image translate", () => {
     ]);
     expect(exitCode).toBe(1);
     const body = parseStdoutJson<{
-      artifacts?: Array<{ error?: { message?: string }; task_id?: string }>;
+      artifacts?: Array<{
+        error?: { message?: string; api_code?: string; request_id?: string; hint?: string };
+        task_id?: string;
+      }>;
     }>(stdout);
     expect(body.artifacts?.[0]?.error?.message).toMatch(/image too large/);
+    expect(body.artifacts?.[0]?.error?.api_code).toBe("InvalidParameter");
+    expect(body.artifacts?.[0]?.error?.request_id).toBe("req-fail");
+    expect(body.artifacts?.[0]?.error?.hint).toMatch(/task-fail/);
     expect(body.artifacts?.[0]?.task_id).toBe("task-fail");
   });
 
@@ -591,6 +599,38 @@ describe("e2e: image translate", () => {
     const body = parseStdoutJson<{ artifacts?: Array<{ task_id?: string }> }>(stdout);
     expect(body.artifacts?.[0]?.task_id).toBe("task-hang-img");
     expect(stderr).toMatch(/timed out|超时/i);
+  });
+
+  test("hung local upload is cancelled by --timeout before submit", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "bl-image-translate-upload-"));
+    tempDirs.push(directory);
+    const imagePath = join(directory, "poster.png");
+    writeFileSync(imagePath, "png");
+    const { origin, requests } = await startServer(() => {
+      // Leave the upload-policy request hanging until the client aborts.
+    });
+
+    const started = Date.now();
+    const { stderr, exitCode } = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
+      "image",
+      "translate",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--image",
+      imagePath,
+      "--target-lang",
+      "en",
+      "--timeout",
+      "0.4",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode).toBe(5);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(requests.every((request) => request.path.startsWith("/api/v1/uploads"))).toBe(true);
+    expect(stderr).toMatch(/timed out|超时|aborted|AbortError|Delivery timed out/i);
   });
 
   test("CANCELED and UNKNOWN fail without waiting for timeout", async () => {

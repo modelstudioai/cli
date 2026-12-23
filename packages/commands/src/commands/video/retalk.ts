@@ -168,12 +168,12 @@ export default defineCommand({
     await runSpecializedVideoLifecycle(ctx, {
       endpointPath: image2videoPath(),
       previewRequest,
-      resolveLiveRequest: async () => {
-        const videoUrl = await resolveMediaUrl(ctx.client, flags.video, MODEL);
-        const audioUrl = await resolveMediaUrl(ctx.client, flags.audio, MODEL);
+      resolveLiveRequest: async (signal) => {
+        const videoUrl = await resolveMediaUrl(ctx.client, flags.video, MODEL, { signal });
+        const audioUrl = await resolveMediaUrl(ctx.client, flags.audio, MODEL, { signal });
         const refImageUrl =
           flags.refImage !== undefined
-            ? await resolveMediaUrl(ctx.client, flags.refImage, MODEL)
+            ? await resolveMediaUrl(ctx.client, flags.refImage, MODEL, { signal })
             : undefined;
         return buildRequest({ videoUrl, audioUrl, refImageUrl });
       },

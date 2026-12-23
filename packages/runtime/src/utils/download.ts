@@ -2,18 +2,21 @@ import { BailianError, ExitCode, httpTransport } from "bailian-cli-core";
 import { randomUUID } from "node:crypto";
 import {
   accessSync,
-  chmodSync,
   closeSync,
   constants as fsConstants,
   createWriteStream,
+  fchmodSync,
+  fstatSync,
   linkSync,
   lstatSync,
   mkdirSync,
   openSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   statSync,
   unlinkSync,
+  type Stats,
 } from "fs";
 import { basename, dirname, isAbsolute, join, parse } from "path";
 import { Readable } from "node:stream";
@@ -33,6 +36,16 @@ export type PublishSource =
 
 export type PublishFailureStage = "download" | "publish";
 
+/** Destination identity captured at preflight and rechecked at publish. */
+export interface PublishDestIdentity {
+  path: string;
+  parentReal: string;
+  existed: boolean;
+  /** Present when the destination existed at capture time. */
+  dev?: number;
+  ino?: number;
+}
+
 export interface PublishFileOptions {
   destPath: string;
   source: PublishSource;
@@ -45,6 +58,8 @@ export interface PublishFileOptions {
    * Default true.
    */
   requireComplete?: boolean;
+  /** Preflight identity; publish refuses to follow a destination swapped since then. */
+  expectedDest?: PublishDestIdentity;
 }
 
 /** Local publish/download failure with a delivery stage for artifact reports. */
@@ -74,6 +89,73 @@ interface ResolvedPublishTarget {
   parentReal: string;
   mode?: number;
   existed: boolean;
+  dev?: number;
+  ino?: number;
+}
+
+/** Last preflight identity per destination path, consumed by the matching publish. */
+const pinnedDestinations = new Map<string, PublishDestIdentity>();
+
+function destPinKeys(destPath: string): string[] {
+  const keys = new Set<string>([destPath]);
+  try {
+    keys.add(assertSafeDestPath(destPath));
+  } catch {
+    // Unsafe paths fail later in resolve; keep the original key only.
+  }
+  return [...keys];
+}
+
+function pinDestIdentity(destPath: string, identity: PublishDestIdentity): void {
+  for (const key of destPinKeys(destPath)) pinnedDestinations.set(key, identity);
+}
+
+function lookupPinnedDest(destPath: string): PublishDestIdentity | undefined {
+  for (const key of destPinKeys(destPath)) {
+    const pinned = pinnedDestinations.get(key);
+    if (pinned) return pinned;
+  }
+  return undefined;
+}
+
+function clearPinnedDest(destPath: string): void {
+  for (const key of destPinKeys(destPath)) pinnedDestinations.delete(key);
+}
+
+function toDestIdentity(target: ResolvedPublishTarget): PublishDestIdentity {
+  return {
+    path: target.path,
+    parentReal: target.parentReal,
+    existed: target.existed,
+    ...(target.existed ? { dev: target.dev, ino: target.ino } : {}),
+  };
+}
+
+function destIdentityChanged(
+  current: Pick<PublishDestIdentity, "path" | "parentReal" | "existed" | "dev" | "ino">,
+  expected: Pick<PublishDestIdentity, "path" | "parentReal" | "existed" | "dev" | "ino">,
+): boolean {
+  if (current.parentReal !== expected.parentReal || current.path !== expected.path) return true;
+  if (current.existed !== expected.existed) return true;
+  return expected.existed && (current.dev !== expected.dev || current.ino !== expected.ino);
+}
+
+function throwDestChanged(destPath: string): never {
+  throw new PublishFileError(
+    `Download destination changed during transfer / 传输期间目标路径发生变化: ${destPath}`,
+    ExitCode.GENERAL,
+    "publish",
+  );
+}
+
+function assertDestIdentity(
+  current: ResolvedPublishTarget,
+  expected: PublishDestIdentity,
+  destPath: string,
+  clobber: boolean,
+): void {
+  if (!clobber && current.existed) throw alreadyExistsError(current.path, ExitCode.GENERAL);
+  if (destIdentityChanged(current, expected)) throwDestChanged(destPath);
 }
 
 function endsWithPathSeparator(destPath: string): boolean {
@@ -178,8 +260,19 @@ function assertSafeDestPath(destPath: string): string {
   }
 
   let { cursor, parts } = walkParts(lexicalAbsolute(destPath));
-  for (const part of parts) {
-    if (part === ".") continue;
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index]!;
+    if (part === ".") {
+      // A trailing "." names a directory entry; skipping it would retarget a regular file.
+      if (index === parts.length - 1) {
+        throw new PublishFileError(
+          `Download destination must not end with a "." segment / 目标路径不能以 "." 段结尾: ${destPath}`,
+          ExitCode.USAGE,
+          "publish",
+        );
+      }
+      continue;
+    }
     if (part === "..") {
       cursor = dirname(directoryForTraversal(cursor, destPath));
       continue;
@@ -229,6 +322,8 @@ function resolvePublishTarget(destPath: string): ResolvedPublishTarget {
     parentReal: realpathSync.native(dirname(targetPath)),
     mode: stats.mode & 0o777,
     existed: true,
+    dev: stats.dev,
+    ino: stats.ino,
   };
 }
 
@@ -245,9 +340,24 @@ function nearestExistingAncestor(path: string): string | undefined {
   let cursor = path;
   for (;;) {
     try {
-      statSync(cursor);
+      const entry = lstatSync(cursor);
+      if (entry.isSymbolicLink()) {
+        try {
+          statSync(cursor);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+            throw new PublishFileError(
+              `Download destination parent is a dangling symbolic link / 目标父路径是失效的符号链接: ${cursor}`,
+              ExitCode.USAGE,
+              "publish",
+            );
+          }
+          throw error;
+        }
+      }
       return cursor;
     } catch (error) {
+      if (error instanceof PublishFileError) throw error;
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     const parent = dirname(cursor);
@@ -270,7 +380,10 @@ function isWritableDirectory(path: string): boolean {
  * Request-time destination check (no writes): path safety, regular-file target,
  * existing file without clobber, and a writable nearest existing parent. Throws USAGE.
  */
-export function preflightPublishDest(destPath: string, options: { clobber?: boolean } = {}): void {
+export function preflightPublishDest(
+  destPath: string,
+  options: { clobber?: boolean } = {},
+): PublishDestIdentity {
   let target: ResolvedPublishTarget;
   try {
     target = resolvePublishTarget(destPath);
@@ -295,6 +408,9 @@ export function preflightPublishDest(destPath: string, options: { clobber?: bool
       "publish",
     );
   }
+  const identity = toDestIdentity(target);
+  pinDestIdentity(destPath, identity);
+  return identity;
 }
 
 /**
@@ -306,17 +422,11 @@ function reverifyPublishTarget(
   clobber: boolean,
 ): ResolvedPublishTarget {
   const current = resolvePublishTarget(destPath);
-  if (current.parentReal !== original.parentReal || current.path !== original.path) {
-    throw new PublishFileError(
-      `Download destination changed during transfer / 传输期间目标路径发生变化: ${destPath}`,
-      ExitCode.GENERAL,
-      "publish",
-    );
-  }
   if (!clobber && current.existed) {
     // Publish-time race: delivery item failure (exit 1), not pre-check USAGE(2).
     throw alreadyExistsError(current.path, ExitCode.GENERAL);
   }
+  if (destIdentityChanged(current, original)) throwDestChanged(destPath);
   return {
     path: original.path,
     parentReal: original.parentReal,
@@ -368,17 +478,23 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
 
-function isFetchFailed(error: unknown): boolean {
-  return error instanceof TypeError && error.message === "fetch failed";
-}
-
 function isLocalFsError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException).code;
   return typeof code === "string" && LOCAL_FS_ERRNOS.has(code);
 }
 
+/** Transient undici transport codes. Deterministic UND_ERR_* stay GENERAL. */
+const UNDICI_NETWORK_CODES = new Set([
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+  "UND_ERR_DESTROYED",
+]);
+
 function isNetworkCode(code: string): boolean {
-  return NETWORK_ERRNOS.has(code) || code.startsWith("UND_ERR_");
+  return NETWORK_ERRNOS.has(code) || UNDICI_NETWORK_CODES.has(code);
 }
 
 function networkErrno(error: unknown): string | undefined {
@@ -392,10 +508,15 @@ function networkErrno(error: unknown): string | undefined {
 }
 
 function isNetworkError(error: unknown): boolean {
-  if (isFetchFailed(error)) return true;
   if (networkErrno(error) !== undefined) return true;
-  // Body stream often surfaces as TypeError("terminated") with a network cause.
-  return error instanceof TypeError && error.message === "terminated" && error.cause != null;
+  // Wrappers such as "fetch failed" / "terminated" are NETWORK only when the cause is retryable.
+  if (
+    error instanceof TypeError &&
+    (error.message === "fetch failed" || error.message === "terminated")
+  ) {
+    return error.cause != null && isNetworkError(error.cause);
+  }
+  return false;
 }
 
 function networkErrorMessage(error: unknown): string {
@@ -457,6 +578,65 @@ function wrapPipelineError(error: unknown, sourceKind: PublishSource["kind"]): n
   }
   if (sourceKind !== "url") throw error;
   throwAsPublishDownloadError(error);
+}
+
+/** Confirm the temp path still names the inode created for this transfer. */
+function assertTempFileIdentity(tempPath: string, created: Stats): void {
+  let current: Stats;
+  try {
+    current = lstatSync(tempPath);
+  } catch (error) {
+    throw new PublishFileError(
+      `Download temporary file changed during transfer / 传输期间临时文件发生变化: ${tempPath}`,
+      ExitCode.GENERAL,
+      "publish",
+      undefined,
+      { cause: error },
+    );
+  }
+  if (
+    !current.isFile() ||
+    current.isSymbolicLink() ||
+    current.ino !== created.ino ||
+    current.dev !== created.dev
+  ) {
+    throw new PublishFileError(
+      `Download temporary file changed during transfer / 传输期间临时文件发生变化: ${tempPath}`,
+      ExitCode.GENERAL,
+      "publish",
+    );
+  }
+}
+
+function chmodTempFile(tempPath: string, created: Stats, mode: number): void {
+  const noFollow = "O_NOFOLLOW" in fsConstants ? fsConstants.O_NOFOLLOW : 0;
+  const descriptor = openSync(tempPath, fsConstants.O_RDONLY | noFollow);
+  try {
+    const opened = fstatSync(descriptor);
+    if (opened.ino !== created.ino || opened.dev !== created.dev) {
+      throw new PublishFileError(
+        `Download temporary file changed during transfer / 传输期间临时文件发生变化: ${tempPath}`,
+        ExitCode.GENERAL,
+        "publish",
+      );
+    }
+    fchmodSync(descriptor, mode);
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function cleanupTempArtifacts(tempPath: string, tempDir: string): void {
+  try {
+    unlinkSync(tempPath);
+  } catch {
+    // Best-effort cleanup of the temporary file.
+  }
+  try {
+    rmdirSync(tempDir);
+  } catch {
+    // Best-effort cleanup of the private temporary directory.
+  }
 }
 
 function publishTempToDest(tempPath: string, targetPath: string, clobber: boolean): void {
@@ -534,7 +714,9 @@ async function readUrlStream(
   const contentLength = hasLength ? Number(response.headers.get("content-length") || 0) : undefined;
   const progressLength =
     contentLength !== undefined && contentLength > 0 ? contentLength : undefined;
-  const expectedLength = opts.requireComplete ? progressLength : undefined;
+  // Include Content-Length 0 so an empty advertised body is still length-checked.
+  const expectedLength =
+    opts.requireComplete && contentLength !== undefined ? contentLength : undefined;
 
   return { stream: body, progressLength, expectedLength };
 }
@@ -571,7 +753,13 @@ async function resolveByteSource(
         }
       } finally {
         opts.signal?.removeEventListener("abort", cancel);
-        reader.releaseLock();
+        // Write failures stop consumption while a body read may still be pending.
+        await reader.cancel(opts.signal?.reason).catch(() => {});
+        try {
+          reader.releaseLock();
+        } catch {
+          // The pending read may still hold the lock until cancel settles.
+        }
       }
     })();
     return {
@@ -610,9 +798,20 @@ async function publishFileOnce(
 ): Promise<{ size: number; path: string }> {
   const clobber = options.clobber === true;
   const requireComplete = options.requireComplete !== false;
-  const tempPath = join(target.parentReal, `.download-${randomUUID()}.part`);
+  // Keep the temp file in a 0700 directory so a shared parent cannot swap it by path.
+  const tempDir = join(target.parentReal, `.download-${randomUUID()}.d`);
+  mkdirSync(tempDir, { mode: 0o700 });
+  const tempPath = join(tempDir, "payload.part");
   const createMode = target.mode ?? 0o666;
-  const descriptor = openSync(tempPath, "wx", createMode);
+  let descriptor: number;
+  let createdStat: Stats;
+  try {
+    descriptor = openSync(tempPath, "wx", createMode);
+    createdStat = fstatSync(descriptor);
+  } catch (error) {
+    cleanupTempArtifacts(tempPath, tempDir);
+    throw error;
+  }
   let fdHandedOff = false;
   let received = 0;
   let publishTarget = target;
@@ -660,11 +859,17 @@ async function publishFileOnce(
         "download",
       );
     }
-    if (publishTarget.mode !== undefined) chmodSync(tempPath, publishTarget.mode);
+    if (requireComplete && received === 0) {
+      throw new PublishFileError("Empty download / 下载内容为空", ExitCode.GENERAL, "download");
+    }
+    assertTempFileIdentity(tempPath, createdStat);
+    if (publishTarget.mode !== undefined) chmodTempFile(tempPath, createdStat, publishTarget.mode);
 
     options.signal?.throwIfAborted();
     publishTarget = reverifyPublishTarget(publishTarget, options.destPath, clobber);
+    assertTempFileIdentity(tempPath, createdStat);
     publishTempToDest(tempPath, publishTarget.path, clobber);
+    cleanupTempArtifacts(tempPath, tempDir);
   } catch (error) {
     if (!fdHandedOff) {
       try {
@@ -673,11 +878,7 @@ async function publishFileOnce(
         // Best-effort close before unlinking the temp file.
       }
     }
-    try {
-      unlinkSync(tempPath);
-    } catch {
-      // Best-effort cleanup of the temporary file.
-    }
+    cleanupTempArtifacts(tempPath, tempDir);
     throw error;
   }
 
@@ -694,40 +895,46 @@ export async function publishFile(
   const clobber = options.clobber === true;
   options.signal?.throwIfAborted();
 
-  let target = resolvePublishTarget(options.destPath);
-  if (!clobber && target.existed) {
-    // Publish-time conflict (incl. race after preflight) is delivery failure exit 1, not USAGE(2).
-    throw alreadyExistsError(target.path, ExitCode.GENERAL);
-  }
-
-  mkdirSync(dirname(target.path), { recursive: true });
-  // Canonicalize under the real parent so link/rename never follows a retargetable parent symlink.
-  const parentReal = realpathSync.native(dirname(target.path));
-  target = {
-    ...target,
-    parentReal,
-    path: join(parentReal, basename(target.path)),
-  };
-
-  if (options.source.kind !== "url") {
-    return publishFileOnce(options, target);
-  }
-
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= URL_DOWNLOAD_MAX_ATTEMPTS; attempt += 1) {
-    options.signal?.throwIfAborted();
-    try {
-      return await publishFileOnce(options, target);
-    } catch (error) {
-      lastError = error;
-      if (!isRetryableNetworkDownloadError(error) || attempt >= URL_DOWNLOAD_MAX_ATTEMPTS) {
-        throw error;
-      }
-      const delayMs = URL_DOWNLOAD_RETRY_DELAYS_MS[attempt - 1] ?? 500;
-      await abortableSleep(delayMs, options.signal);
+  try {
+    let target = resolvePublishTarget(options.destPath);
+    const expectedDest = options.expectedDest ?? lookupPinnedDest(options.destPath);
+    if (expectedDest) assertDestIdentity(target, expectedDest, options.destPath, clobber);
+    if (!clobber && target.existed) {
+      // Publish-time conflict (incl. race after preflight) is delivery failure exit 1, not USAGE(2).
+      throw alreadyExistsError(target.path, ExitCode.GENERAL);
     }
+
+    mkdirSync(dirname(target.path), { recursive: true });
+    // Canonicalize under the real parent so link/rename never follows a retargetable parent symlink.
+    const parentReal = realpathSync.native(dirname(target.path));
+    target = {
+      ...target,
+      parentReal,
+      path: join(parentReal, basename(target.path)),
+    };
+
+    if (options.source.kind !== "url") {
+      return await publishFileOnce(options, target);
+    }
+
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= URL_DOWNLOAD_MAX_ATTEMPTS; attempt += 1) {
+      options.signal?.throwIfAborted();
+      try {
+        return await publishFileOnce(options, target);
+      } catch (error) {
+        lastError = error;
+        if (!isRetryableNetworkDownloadError(error) || attempt >= URL_DOWNLOAD_MAX_ATTEMPTS) {
+          throw error;
+        }
+        const delayMs = URL_DOWNLOAD_RETRY_DELAYS_MS[attempt - 1] ?? 500;
+        await abortableSleep(delayMs, options.signal);
+      }
+    }
+    throw lastError;
+  } finally {
+    clearPinnedDest(options.destPath);
   }
-  throw lastError;
 }
 
 /**

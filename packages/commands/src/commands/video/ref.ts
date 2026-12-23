@@ -1,10 +1,8 @@
 import {
   defineCommand,
   videoGeneratePath,
-  taskPath,
   type DashScopeVideoRefRequest,
   type DashScopeAsyncResponse,
-  type DashScopeTaskResponse,
   BailianError,
   ExitCode,
   resolveBooleanFlag,
@@ -13,7 +11,7 @@ import {
   CONCURRENT_FLAG,
   redactDataUri,
 } from "bailian-cli-core";
-import { poll, getConcurrency } from "bailian-cli-runtime";
+import { getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
 import {
   FORCE_FLAG,
@@ -22,12 +20,15 @@ import {
   preflightDeliveryDirectory,
   preflightDestPaths,
   resolveExplicitFilePath,
+  startPipelinedSubmits,
   submitSettled,
   throwIfInterrupted,
   throwIfNoneSubmitted,
+  throwPartialSubmitFailure,
   validateDeliveryFlags,
   withDeliveryBudget,
 } from "../shared/delivery.ts";
+import { pollDashScopeTask } from "../shared/dashscope-task.ts";
 import { deliverVideosPipelined, type VideoTaskOutcome } from "./deliver-shared.ts";
 import {
   HAPPYWAN_ENDPOINT_NOTE,
@@ -397,37 +398,41 @@ export default defineCommand({
       }
     }
 
-    const media = await resolveMedia(
-      (source) => client.resolveImageInput(source, model),
-      (source) => client.uploadFile(source, model),
-    );
+    const pollInterval = flags.pollInterval ?? 15;
+    const timeoutSec = flags.async
+      ? settings.timeout
+      : Math.max(settings.timeout, SPECIALIZED_VIDEO_TIMEOUT_FLOOR_SEC);
+    const budget = withDeliveryBudget({ timeoutSec, localize: ctx.localize });
+    try {
+      const media = await resolveMedia(
+        (source) => client.resolveImageInput(source, model, { signal: budget.signal }),
+        (source) => client.uploadFile(source, model, { signal: budget.signal }),
+      );
 
-    const body: DashScopeVideoRefRequest = {
-      model,
-      input: {
-        prompt: prompt,
-        media,
-      },
-      parameters: {
-        ...(happyWan ? { reference_task_type: "reference" as const } : {}),
-        resolution: flags.resolution || undefined,
-        ratio: flags.ratio || undefined,
-        duration: happyWan ? flags.duration : flags.duration || undefined,
-        prompt_extend: promptExtend,
-        watermark,
-        seed: flags.seed,
-      },
-    };
+      const body: DashScopeVideoRefRequest = {
+        model,
+        input: {
+          prompt: prompt,
+          media,
+        },
+        parameters: {
+          ...(happyWan ? { reference_task_type: "reference" as const } : {}),
+          resolution: flags.resolution || undefined,
+          ratio: flags.ratio || undefined,
+          duration: happyWan ? flags.duration : flags.duration || undefined,
+          prompt_extend: promptExtend,
+          watermark,
+          seed: flags.seed,
+        },
+      };
 
-    ctx.output.info({ "en-US": `[Model: ${model}]`, "zh-CN": `[模型：${model}]` });
-    ctx.output.info({
-      "en-US": "Note: Reference-to-video typically takes 5-10 minutes. Please be patient.",
-      "zh-CN": "提示：参考生视频通常需要 5–10 分钟，请耐心等待。",
-    });
+      ctx.output.info({ "en-US": `[Model: ${model}]`, "zh-CN": `[模型：${model}]` });
+      ctx.output.info({
+        "en-US": "Note: Reference-to-video typically takes 5-10 minutes. Please be patient.",
+        "zh-CN": "提示：参考生视频通常需要 5–10 分钟，请耐心等待。",
+      });
 
-    if (flags.async) {
-      const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize: ctx.localize });
-      try {
+      if (flags.async) {
         const submissions = await submitSettled(
           concurrent,
           ctx.output,
@@ -449,19 +454,11 @@ export default defineCommand({
         }
         throwIfInterrupted(budget);
         throwIfNoneSubmitted(submissions);
-        const firstFailure = submissions.find((entry) => !entry.ok);
-        if (firstFailure && !firstFailure.ok) throw firstFailure.error;
-      } finally {
-        budget.release();
+        throwPartialSubmitFailure(submissions);
+        return;
       }
-      return;
-    }
 
-    const pollInterval = flags.pollInterval ?? 15;
-    const timeoutSec = Math.max(settings.timeout, SPECIALIZED_VIDEO_TIMEOUT_FLOOR_SEC);
-    const budget = withDeliveryBudget({ timeoutSec, localize: ctx.localize });
-    try {
-      const submissions = await submitSettled(
+      const pipeline = startPipelinedSubmits(
         concurrent,
         ctx.output,
         () =>
@@ -472,49 +469,41 @@ export default defineCommand({
             async: true,
             signal: budget.signal,
           }),
-        "tasks",
-      );
-      throwIfNoneSubmitted(submissions, budget);
-
-      await deliverVideosPipelined(
-        submissions.map(async (submission): Promise<VideoTaskOutcome> => {
-          if (!submission.ok) {
-            return { kind: "failed", stage: "generate", error: submission.error };
-          }
-          const taskId = submission.value.output.task_id;
+        async (response): Promise<VideoTaskOutcome> => {
+          const taskId = response.output.task_id;
           try {
-            const result = await poll<DashScopeTaskResponse>(client, {
-              output: ctx.output,
-              url: client.url(taskPath(taskId)),
-              intervalSec: pollInterval,
-              timeoutSec: budget.remainingSec(),
-              signal: budget.signal,
-              isComplete: (data) =>
-                (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
-              isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
-              getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
-              getErrorMessage: (data) => {
-                const output = (data as DashScopeTaskResponse).output;
-                return output.message || output.code || undefined;
+            const result = await pollDashScopeTask(
+              {
+                client,
+                output: ctx.output,
+                localize: ctx.localize,
+                settings: { timeout: budget.remainingSec() },
               },
-            });
+              taskId,
+              { pollInterval, signal: budget.signal },
+            );
             return { kind: "videos", taskId, urls: taskVideoUrls(result.output) };
           } catch (error) {
             return { kind: "failed", stage: "poll", taskId, error };
           }
-        }),
-        {
-          explicitOut,
-          outDir: flags.outDir,
-          force,
-          settings,
-          output: ctx.output,
-          budget,
-          localize: ctx.localize,
-          ...(happyWan ? { baseUrl: client.baseUrl, config: client.modelConfigName } : {}),
-          noDownload: flags.noDownload === true,
         },
+        (error): VideoTaskOutcome => ({ kind: "failed", stage: "generate", error }),
+        "tasks",
       );
+      await deliverVideosPipelined(pipeline.outcomes, {
+        explicitOut,
+        outDir: flags.outDir,
+        force,
+        settings,
+        output: ctx.output,
+        budget,
+        localize: ctx.localize,
+        ...(happyWan ? { baseUrl: client.baseUrl, config: client.modelConfigName } : {}),
+        noDownload: flags.noDownload === true,
+        beforeReport: async () => {
+          throwIfNoneSubmitted(await pipeline.submissions, budget);
+        },
+      });
     } finally {
       budget.release();
     }

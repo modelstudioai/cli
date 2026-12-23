@@ -632,6 +632,27 @@ describe("e2e: speech generate dry-run / mock HTTP", () => {
       );
       expect(failed.stderr).not.toMatch(/url=http:\/\//);
       expect(failed.stderr).toMatch(/do not regenerate|勿重新生成/i);
+
+      const textFailed = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
+        "speech",
+        "generate",
+        "--text-prompt",
+        "短播客",
+        "--base-url",
+        `http://127.0.0.1:${address.port}`,
+        "--api-key",
+        "sk-e2e",
+        "--out-dir",
+        outDir,
+        "--out-prefix",
+        "sample-text",
+        "--output",
+        "text",
+        "--quiet",
+      ]);
+      expect(textFailed.exitCode).not.toBe(0);
+      expect(textFailed.stdout).toMatch(/model:/);
+      expect(textFailed.stdout).not.toMatch(/saved:/);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

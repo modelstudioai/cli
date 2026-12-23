@@ -12,6 +12,8 @@ import {
   type UrlOnlyItem,
 } from "../shared/delivery.ts";
 import {
+  artifactErrorFromUnknown,
+  defaultRecovery,
   saveArtifacts,
   type ArtifactRecovery,
   type ArtifactRecord,
@@ -34,10 +36,14 @@ export interface DeliverVideosOptions {
   config?: string;
   /** Bound concurrent publishFile calls across pipelined tasks (default 4). */
   downloadConcurrency?: number;
+  /** Shared auto-name reservations for one pipelined run. */
+  reservedPaths?: Set<string>;
   /** Explicit recovery per item (MCP task IDs are not verified for task get). */
   recoveryFor?: (url: string | undefined) => ArtifactRecovery;
   /** Wait and return URLs without writing files. */
   noDownload?: boolean;
+  /** Runs after every outcome is ready and before any result is written (O3a). */
+  beforeReport?: () => void | Promise<void>;
 }
 
 type VideoSavedRow = { index: number; taskId: string; url: string; destPath: string };
@@ -101,6 +107,7 @@ export function planVideoItems(
         settings: options.settings,
         subDir: "videos",
         nameForIndex: (index) => planned[index]!.name,
+        taken: options.reservedPaths,
       });
   const routeFields = {
     ...(options.baseUrl ? { base_url: options.baseUrl } : {}),
@@ -149,7 +156,7 @@ export function planVideoItems(
         index: items.length,
         destPath,
         url,
-        force: options.force,
+        force: options.force && Boolean(options.explicitOut),
         format: "mp4",
         taskId: outcome.taskId,
         baseUrl: options.baseUrl,
@@ -191,6 +198,7 @@ function urlOnlyVideoItems(
         ...(options.recoveryFor ? { recovery: options.recoveryFor(undefined) } : {}),
         priorFailure: prior.priorFailure,
         priorInterrupted: prior.priorInterrupted,
+        interruptedStage: prior.interruptedStage,
       });
       continue;
     }
@@ -199,6 +207,7 @@ function urlOnlyVideoItems(
         index: items.length,
         task_id: outcome.taskId,
         ...routeFields,
+        ...(options.recoveryFor ? { recovery: options.recoveryFor(undefined) } : {}),
         priorFailure: {
           stage: "poll",
           error: {
@@ -233,6 +242,7 @@ export async function deliverVideosPipelined(
 ): Promise<void> {
   if (options.noDownload) {
     const outcomes = await Promise.all(outcomePromises);
+    await options.beforeReport?.();
     const planned = urlOnlyVideoItems(outcomes, options);
     reportUrlOnlyResult({
       items: planned.items,
@@ -247,10 +257,67 @@ export async function deliverVideosPipelined(
   }
   const quiet = options.settings.quiet || options.settings.output === "json";
   const limit = createAsyncLimiter(Math.max(1, options.downloadConcurrency ?? 4));
+  const reservedPaths = options.reservedPaths ?? new Set<string>();
+  const pipelineOptions = { ...options, reservedPaths };
+  let planGate = Promise.resolve();
+  const planLocked = async (outcome: VideoTaskOutcome) => {
+    const previous = planGate;
+    let releasePlan: () => void = () => {};
+    planGate = new Promise<void>((resolve) => {
+      releasePlan = resolve;
+    });
+    await previous;
+    try {
+      return planVideoItems([outcome], pipelineOptions);
+    } finally {
+      releasePlan();
+    }
+  };
   const parts = await Promise.all(
     outcomePromises.map(async (pending) => {
       const outcome = await pending;
-      const planned = planVideoItems([outcome], options);
+      let planned: { items: ArtifactSpec[]; savedRows: VideoSavedRow[] };
+      try {
+        planned = await planLocked(outcome);
+      } catch (error) {
+        const routeFields = {
+          ...(options.baseUrl ? { base_url: options.baseUrl } : {}),
+          ...(options.config ? { config: options.config } : {}),
+        };
+        const planError = artifactErrorFromUnknown(error, ExitCode.GENERAL);
+        // Keep generated URLs so a planning failure can still be recovered.
+        if (outcome.kind === "videos" && outcome.urls.length > 0) {
+          return {
+            artifacts: outcome.urls.map((url, urlIndex) => ({
+              index: urlIndex,
+              status: "failed" as const,
+              stage: "publish" as const,
+              url,
+              format: "mp4",
+              task_id: outcome.taskId,
+              ...routeFields,
+              error: planError,
+              recovery:
+                options.recoveryFor?.(url) ?? defaultRecovery({ url, task_id: outcome.taskId }),
+            })),
+            savedRows: [] as VideoSavedRow[],
+          };
+        }
+        return {
+          artifacts: [
+            {
+              index: 0,
+              status: "failed" as const,
+              stage: "publish" as const,
+              ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
+              ...routeFields,
+              error: planError,
+              recovery: options.recoveryFor?.(undefined) ?? { kind: "none" as const },
+            },
+          ],
+          savedRows: [] as VideoSavedRow[],
+        };
+      }
       if (planned.items.length === 0) {
         return { artifacts: [] as ArtifactRecord[], savedRows: planned.savedRows };
       }
@@ -282,6 +349,7 @@ export async function deliverVideosPipelined(
     }
   }
 
+  await options.beforeReport?.();
   const explicitOut = options.explicitOut;
   reportDeliveryResult({
     artifacts,

@@ -935,6 +935,57 @@ describe("e2e: speech voice mock HTTP", () => {
     }
   });
 
+  test("preview text output omits saved when the download fails", async () => {
+    const server = createServer((incoming, outgoing) => {
+      if ((incoming.url ?? "").startsWith("/ref.wav")) {
+        outgoing.writeHead(503, { "Content-Type": "text/plain" });
+        outgoing.end("unavailable");
+        return;
+      }
+      const address = server.address() as AddressInfo;
+      outgoing.writeHead(200, { "Content-Type": "application/json" });
+      outgoing.end(
+        JSON.stringify({
+          output: {
+            voice_id: "voice-preview-1",
+            status: "OK",
+            resource_link: `http://127.0.0.1:${address.port}/ref.wav`,
+          },
+          request_id: "req-preview-fail",
+        }),
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address() as AddressInfo;
+    const outDir = makeE2eOutputDir("speech-voice-preview-text-fail");
+    const previewPath = join(outDir, "reference.wav");
+
+    try {
+      const failed = await runCommandInProcess(SPEECH_VOICE_ROUTES, [
+        "speech",
+        "voice",
+        "preview",
+        "--id",
+        "voice-preview-1",
+        "--out",
+        previewPath,
+        "--api-key",
+        "sk-e2e",
+        "--base-url",
+        `http://127.0.0.1:${address.port}`,
+        "--output",
+        "text",
+        "--quiet",
+      ]);
+      expect(failed.exitCode).not.toBe(0);
+      expect(failed.stdout).toMatch(/voice_id: voice-preview-1/);
+      expect(failed.stdout).not.toMatch(/saved:/);
+      expect(existsSync(previewPath)).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   test("preview --out query failure reports artifacts; missing resource_link still throws", async () => {
     const queryFailServer = createServer((_incoming, outgoing) => {
       outgoing.writeHead(403, { "Content-Type": "application/json" });

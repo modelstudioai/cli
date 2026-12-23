@@ -24,6 +24,8 @@ import {
   OUT_DIR_FLAG,
   allocateDestPaths,
   deliverArtifacts,
+  planFailureSpecs,
+  multipleArtifactsForSingleOut,
   preflightDeliveryDirectory,
   preflightDestPaths,
   priorOutcomeFromError,
@@ -239,9 +241,10 @@ export async function resolveMediaUrl(
   client: Client,
   value: string,
   model: string,
+  opts: { signal?: AbortSignal } = {},
 ): Promise<string> {
   if (isHttpUrl(value) || isOssUrl(value)) return value;
-  return client.uploadFile(value, model);
+  return client.uploadFile(value, model, opts);
 }
 
 /** Reject known non-Beijing official DashScope hosts before submitting. */
@@ -273,21 +276,32 @@ export function assertBeijingDashScopeEndpoint(
   throw new BailianError(localize(BEIJING_ONLY_MESSAGE), ExitCode.USAGE);
 }
 
-export type SpecializedVideoUrlExtractor = (task: DashScopeTaskResponse) => string | undefined;
+export type SpecializedVideoUrlExtractor = (task: DashScopeTaskResponse) => string[];
 
-export function extractVideoUrlField(task: DashScopeTaskResponse): string | undefined {
-  return task.output.video_url || task.output.results?.[0]?.url;
+function pushUniqueUrl(urls: string[], url: string | undefined): void {
+  if (typeof url !== "string" || url.length === 0) return;
+  if (!urls.includes(url)) urls.push(url);
 }
 
-export function extractStyleOutputVideoUrl(task: DashScopeTaskResponse): string | undefined {
-  return task.output.output_video_url || extractVideoUrlField(task);
+export function extractVideoUrlField(task: DashScopeTaskResponse): string[] {
+  const urls: string[] = [];
+  pushUniqueUrl(urls, task.output.video_url);
+  for (const result of task.output.results ?? []) pushUniqueUrl(urls, result.url);
+  return urls;
+}
+
+export function extractStyleOutputVideoUrl(task: DashScopeTaskResponse): string[] {
+  const urls: string[] = [];
+  pushUniqueUrl(urls, task.output.output_video_url);
+  for (const url of extractVideoUrlField(task)) pushUniqueUrl(urls, url);
+  return urls;
 }
 
 type SpecializedLifecycleOptions = {
   endpointPath: string;
   previewRequest: unknown;
   /** Build the live body after any uploads; skipped on dry-run. */
-  resolveLiveRequest: () => Promise<unknown>;
+  resolveLiveRequest: (signal?: AbortSignal) => Promise<unknown>;
   extractVideoUrl: SpecializedVideoUrlExtractor;
   pollInterval?: number;
   out?: string;
@@ -327,9 +341,9 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
   assertBeijingDashScopeEndpoint(endpoint, localize);
 
   if (options.async) {
-    const liveRequest = await options.resolveLiveRequest();
     const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
     try {
+      const liveRequest = await options.resolveLiveRequest(budget.signal);
       const submitted = await ctx.client.requestJson<DashScopeAsyncResponse>({
         path: options.endpointPath,
         method: "POST",
@@ -363,7 +377,7 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
   const timeoutSec = Math.max(settings.timeout, SPECIALIZED_VIDEO_TIMEOUT_FLOOR_SEC);
   const budget = withDeliveryBudget({ timeoutSec, localize });
   try {
-    const liveRequest = await options.resolveLiveRequest();
+    const liveRequest = await options.resolveLiveRequest(budget.signal);
     const submitted = await ctx.client.requestJson<DashScopeAsyncResponse>({
       path: options.endpointPath,
       method: "POST",
@@ -411,9 +425,16 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
       return;
     }
 
-    const videoUrl = options.extractVideoUrl(taskResponse);
+    const videoUrls = options.extractVideoUrl(taskResponse);
+    const recovery = {
+      kind: "task_get" as const,
+      hint: localize({
+        "en-US": `Query or re-download with task_id ${taskId}; do not resubmit.`,
+        "zh-CN": `请用 task_id ${taskId} 查询或重新下载，勿重新提交。`,
+      }),
+    };
     if (options.noDownload) {
-      if (!videoUrl) {
+      if (videoUrls.length === 0) {
         reportUrlOnlyResult({
           items: [
             {
@@ -437,28 +458,46 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
         return;
       }
       reportUrlOnlyResult({
-        items: [{ index: 0, url: videoUrl, format: "mp4", task_id: taskId }],
+        items: videoUrls.map((url, index) => ({
+          index,
+          url,
+          format: "mp4",
+          task_id: taskId,
+          recovery,
+        })),
         output: ctx.output,
         budget,
-        legacy: () => ({
-          ...taskResponse,
-          task_id: taskId,
-          video_url: videoUrl,
-        }),
+        legacy: () =>
+          videoUrls.length === 1
+            ? {
+                ...taskResponse,
+                task_id: taskId,
+                video_url: videoUrls[0],
+              }
+            : {
+                ...taskResponse,
+                task_id: taskId,
+                videos: videoUrls.map((url) => ({ task_id: taskId, video_url: url })),
+                total: videoUrls.length,
+              },
       });
       return;
     }
 
-    const [destPath] = allocateDestPaths({
-      count: 1,
-      explicitOut,
-      outDir: options.outDir,
-      settings,
-      subDir: "videos",
-      nameForIndex: () => `${taskId}.mp4`,
-    });
-
-    if (!videoUrl) {
+    if (videoUrls.length === 0) {
+      let destPath = "";
+      try {
+        destPath = allocateDestPaths({
+          count: 1,
+          explicitOut,
+          outDir: options.outDir,
+          settings,
+          subDir: "videos",
+          nameForIndex: () => `${taskId}.mp4`,
+        })[0]!;
+      } catch {
+        destPath = "";
+      }
       await deliverArtifacts({
         items: [
           {
@@ -484,34 +523,92 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
       return;
     }
 
+    if (explicitOut && videoUrls.length > 1) {
+      const failure = multipleArtifactsForSingleOut(videoUrls.length, localize);
+      await deliverArtifacts({
+        items: videoUrls.map((url, index) => ({
+          ...urlArtifactSpec({
+            index,
+            destPath: explicitOut,
+            url,
+            force,
+            format: "mp4",
+            taskId,
+            recovery,
+          }),
+          ...failure,
+        })),
+        output: ctx.output,
+        quiet: settings.quiet || settings.output === "json",
+        budget,
+      });
+      return;
+    }
+
+    let destPaths: string[];
+    try {
+      destPaths = allocateDestPaths({
+        count: videoUrls.length,
+        explicitOut,
+        outDir: options.outDir,
+        settings,
+        subDir: "videos",
+        nameForIndex: (index) =>
+          videoUrls.length > 1 ? `${taskId}_${index}.mp4` : `${taskId}.mp4`,
+      });
+    } catch (error) {
+      await deliverArtifacts({
+        items: planFailureSpecs(
+          videoUrls.map((url, index) => ({
+            index,
+            url,
+            format: "mp4",
+            taskId,
+            recovery,
+          })),
+          error,
+        ),
+        output: ctx.output,
+        quiet: settings.quiet || settings.output === "json",
+        budget,
+      });
+      return;
+    }
+
     await deliverArtifacts({
-      items: [
+      items: videoUrls.map((url, index) =>
         urlArtifactSpec({
-          index: 0,
-          destPath,
-          url: videoUrl,
-          force,
+          index,
+          destPath: destPaths[index]!,
+          url,
+          force: force && Boolean(explicitOut),
           format: "mp4",
           taskId,
-          recovery: {
-            kind: "task_get",
-            hint: localize({
-              "en-US": `Query or re-download with task_id ${taskId}; do not resubmit.`,
-              "zh-CN": `请用 task_id ${taskId} 查询或重新下载，勿重新提交。`,
-            }),
-          },
+          recovery,
         }),
-      ],
+      ),
       output: ctx.output,
       quiet: settings.quiet || settings.output === "json",
       budget,
-      legacy: (artifacts) => ({
-        ...taskResponse,
-        task_id: taskId,
-        video_url: videoUrl,
-        saved: destPath,
-        size: artifacts[0]?.size,
-      }),
+      legacy: (artifacts) =>
+        videoUrls.length === 1
+          ? {
+              ...taskResponse,
+              task_id: taskId,
+              video_url: videoUrls[0],
+              saved: destPaths[0],
+              size: artifacts[0]?.size,
+            }
+          : {
+              ...taskResponse,
+              task_id: taskId,
+              videos: videoUrls.map((url, index) => ({
+                task_id: taskId,
+                video_url: url,
+                saved: destPaths[index],
+              })),
+              total: videoUrls.length,
+            },
     });
   } finally {
     budget.release();

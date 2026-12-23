@@ -8,14 +8,31 @@ import { buildSettings, Client, type AnyCommand, type LocalizedText } from "bail
 import { createOutputReporter } from "bailian-cli-runtime";
 import generate from "../../src/commands/image/generate.ts";
 import edit from "../../src/commands/image/edit.ts";
+import * as delivery from "../../src/commands/shared/delivery.ts";
 
 let directory: string;
 let server: Server;
 let origin: string;
-let scenario: "success" | "submit-error" | "task-failed" | "empty" | "download-error";
+let scenario:
+  | "success"
+  | "submit-error"
+  | "partial-submit"
+  | "task-failed"
+  | "task-canceled"
+  | "empty"
+  | "download-error"
+  | "slow-peer"
+  | "hung-submit";
 let requests: Array<{ method: string; path: string; body: unknown; async: boolean }>;
 let legacyResults: boolean;
-let asyncImageShape: "default" | "results" | "mixed" | "both" | "partial-empty" | "all-empty";
+let asyncImageShape:
+  | "default"
+  | "results"
+  | "mixed"
+  | "both"
+  | "partial-empty"
+  | "all-empty"
+  | "multi-first";
 let submissions: number;
 let downloads: number;
 
@@ -61,6 +78,22 @@ beforeEach(async () => {
     }
     if (request.method === "POST") {
       const submission = ++submissions;
+      if (scenario === "hung-submit" && submission === 2) {
+        await new Promise<void>((resolve) => {
+          request.on("close", () => resolve());
+        });
+        return;
+      }
+      if (scenario === "partial-submit" && submission === 1) {
+        response.writeHead(429).end(
+          JSON.stringify({
+            code: "ServiceLimit",
+            message: "Original service failure",
+            request_id: "request-test",
+          }),
+        );
+        return;
+      }
       response.end(
         JSON.stringify({
           output: asynchronous
@@ -87,10 +120,19 @@ beforeEach(async () => {
       JSON.stringify({
         output: {
           task_id: taskId,
-          task_status: scenario === "task-failed" ? "FAILED" : "SUCCEEDED",
+          task_status:
+            scenario === "task-failed"
+              ? "FAILED"
+              : scenario === "task-canceled"
+                ? "CANCELED"
+                : scenario === "slow-peer" && taskNumber === "2"
+                  ? "RUNNING"
+                  : "SUCCEEDED",
           ...(scenario === "task-failed"
             ? { code: "TaskFailure", message: "Original task failure" }
-            : images),
+            : scenario === "slow-peer" && taskNumber === "2"
+              ? {}
+              : images),
         },
       }),
     );
@@ -117,6 +159,11 @@ function taskImages(
   ignoredImage: { url: string },
   useResults: boolean,
 ) {
+  if (asyncImageShape === "multi-first") {
+    return taskNumber === "1"
+      ? { results: [resultImage, { url: `${origin}/files/${taskNumber}-extra.png` }] }
+      : { results: [resultImage] };
+  }
   if (asyncImageShape === "all-empty") return { results: [] };
   if (asyncImageShape === "partial-empty") {
     return taskNumber === "2" ? { results: [] } : { results: [resultImage] };
@@ -310,7 +357,12 @@ for (const entry of commands) {
               !quiet && display.tty && mode !== "async",
             );
           }
-          runs.push({ stdout: result.stdout, requests: [...requests] });
+          runs.push({
+            stdout: result.stdout,
+            requests: [...requests].sort((left, right) =>
+              `${left.method} ${left.path}`.localeCompare(`${right.method} ${right.path}`),
+            ),
+          });
         }
         expect(runs[1]).toEqual(runs[0]);
       },
@@ -493,6 +545,38 @@ for (const entry of commands) {
     expect(downloads).toBe(2);
   });
 
+  test(`${entry.name} extra task images do not reuse the next request slot`, async () => {
+    asyncImageShape = "multi-first";
+    const result = await invoke(entry.command, flagsFor(entry.name, "wait", 2), {
+      format: "json",
+      quiet: true,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const { artifacts, legacy } = splitArtifacts(JSON.parse(result.stdout));
+    expect(artifacts).toHaveLength(3);
+    const saved = (legacy as { saved: string[] }).saved;
+    expect(new Set(saved).size).toBe(3);
+    expect(saved[0]).toMatch(/fixed_001\.png$/);
+    expect(saved[2]).toMatch(/fixed_002\.png$/);
+    expect(saved[1]).not.toBe(saved[2]);
+    for (const path of saved) expect(readFileSync(path, "utf8")).toBe("payload");
+    expect(downloads).toBe(3);
+  });
+
+  test(`${entry.name} concurrent submit failure keeps empty stdout`, async () => {
+    scenario = "submit-error";
+    const result = await invoke(entry.command, flagsFor(entry.name, "sync", 2), {
+      format: "json",
+      quiet: true,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(JSON.parse(result.stderr).error).toMatchObject({
+      message: "Original service failure",
+      api_code: "ServiceLimit",
+    });
+  });
+
   test(`${entry.name} async task with both fields keeps choices only`, async () => {
     asyncImageShape = "both";
     const result = await invoke(entry.command, flagsFor(entry.name, "wait", 2), {
@@ -530,8 +614,11 @@ for (const entry of commands) {
     });
     expect(JSON.stringify(artifacts[1]!.error)).toContain("task-2");
     expect(downloads).toBe(2);
-    expect(readFileSync(savedPaths(2)[0]!, "utf8")).toBe("payload");
-    expect(readFileSync(join(directory, "explicit", "fixed_002.png"), "utf8")).toBe("payload");
+    expect(artifacts[0]?.path).toMatch(/fixed_001\.png$/);
+    expect(artifacts[2]?.path).toMatch(/fixed_003\.png$/);
+    expect(readFileSync(join(directory, "explicit", "fixed_001.png"), "utf8")).toBe("payload");
+    expect(existsSync(join(directory, "explicit", "fixed_002.png"))).toBe(false);
+    expect(readFileSync(join(directory, "explicit", "fixed_003.png"), "utf8")).toBe("payload");
   });
 
   test(`${entry.name} async empty results still fails without images`, async () => {
@@ -637,5 +724,118 @@ for (const entry of commands) {
     expect(result.exitCode).toBe(1);
     const { artifacts } = splitArtifacts(JSON.parse(result.stdout));
     expect(artifacts.map((artifact) => artifact.status)).toEqual(["failed", "failed"]);
+  });
+
+  test(`${entry.name} --force --out-prefix keeps original slots after a partial failure`, async () => {
+    scenario = "partial-submit";
+    mkdirSync(join(directory, "explicit"), { recursive: true });
+    const decoy = join(directory, "explicit", "fixed.png");
+    writeFileSync(decoy, "keep-me");
+    const result = await invoke(entry.command, flagsFor(entry.name, "sync", 2), {
+      format: "json",
+      quiet: true,
+    });
+    expect(result.exitCode).toBe(1);
+    const { artifacts, legacy } = splitArtifacts(JSON.parse(result.stdout));
+    expect(legacy).toEqual({});
+    expect(artifacts).toHaveLength(2);
+    expect(artifacts.filter((artifact) => artifact.status === "failed")).toHaveLength(1);
+    const saved = artifacts.find((artifact) => artifact.status === "saved");
+    expect(saved?.path).toMatch(/fixed_00[12]\.png$/);
+    expect(saved?.path).not.toBe(decoy);
+    expect(readFileSync(decoy, "utf8")).toBe("keep-me");
+    expect(readFileSync(String(saved!.path), "utf8")).toBe("payload");
+  });
+
+  test(`${entry.name} saves a finished image while a peer submit is still hanging`, async () => {
+    scenario = "hung-submit";
+    const waitResult = await invoke(entry.command, flagsFor(entry.name, "wait", 2), {
+      format: "json",
+      quiet: true,
+    });
+    expect(waitResult.exitCode).toBeGreaterThan(0);
+    const waitSaved =
+      existsSync(join(directory, "explicit", "fixed_001.png")) ||
+      existsSync(join(directory, "explicit", "fixed_002.png"));
+    expect(waitSaved).toBe(true);
+    expect(downloads).toBeGreaterThan(0);
+
+    submissions = 0;
+    downloads = 0;
+    rmSync(join(directory, "explicit"), { recursive: true, force: true });
+    mkdirSync(join(directory, "explicit"), { recursive: true });
+    const syncResult = await invoke(entry.command, flagsFor(entry.name, "sync", 2), {
+      format: "json",
+      quiet: true,
+    });
+    expect(syncResult.exitCode).toBeGreaterThan(0);
+    const syncSaved =
+      existsSync(join(directory, "explicit", "fixed_001.png")) ||
+      existsSync(join(directory, "explicit", "fixed_002.png"));
+    expect(syncSaved).toBe(true);
+    expect(downloads).toBeGreaterThan(0);
+  }, 15_000);
+
+  test(`${entry.name} saves a finished image while a peer task is still polling`, async () => {
+    scenario = "slow-peer";
+    const result = await invoke(entry.command, flagsFor(entry.name, "wait", 2), {
+      format: "json",
+      quiet: true,
+    });
+    expect(result.exitCode).toBeGreaterThan(0);
+    const savedEarly =
+      existsSync(join(directory, "explicit", "fixed_001.png")) ||
+      existsSync(join(directory, "explicit", "fixed_002.png"));
+    expect(savedEarly).toBe(true);
+    expect(downloads).toBeGreaterThan(0);
+  });
+
+  test(`${entry.name} path allocation errors become per-item publish failures`, async () => {
+    vi.spyOn(delivery, "allocateDestPaths").mockImplementation(() => {
+      throw new Error("ENOTDIR: not a directory");
+    });
+    const result = await invoke(
+      entry.command,
+      {
+        prompt: "A quiet lake",
+        image: [`${origin}/source.png`],
+        model: "wan2.6-t2i",
+        concurrent: 2,
+        pollInterval: 0,
+        ...(entry.name === "generate" ? { seed: 42, watermark: false } : {}),
+      },
+      { format: "json", quiet: true },
+    );
+    expect(result.exitCode).toBe(1);
+    const { artifacts } = splitArtifacts(JSON.parse(result.stdout));
+    expect(artifacts).toHaveLength(2);
+    expect(artifacts.every((artifact) => artifact.status === "failed")).toBe(true);
+    expect(artifacts.map((artifact) => artifact.stage)).toEqual(["publish", "publish"]);
+    expect(artifacts.map((artifact) => artifact.url)).toEqual(fileUrls([1, 2]));
+    expect(artifacts.map((artifact) => artifact.recovery)).toEqual([
+      { kind: "task_get", hint: expect.any(String) },
+      { kind: "task_get", hint: expect.any(String) },
+    ]);
+    expect(
+      artifacts.every((artifact) =>
+        /ENOTDIR/.test(String((artifact.error as { message?: string } | undefined)?.message ?? "")),
+      ),
+    ).toBe(true);
+    expect(downloads).toBe(0);
+  });
+
+  test(`${entry.name} CANCELED wait fails without polling until timeout`, async () => {
+    scenario = "task-canceled";
+    const started = Date.now();
+    const result = await invoke(entry.command, flagsFor(entry.name, "wait", 1), {
+      format: "json",
+      quiet: true,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(Date.now() - started).toBeLessThan(1500);
+    const { artifacts } = splitArtifacts(JSON.parse(result.stdout));
+    expect(artifacts[0]).toMatchObject({ status: "failed", stage: "poll" });
+    expect(JSON.stringify(artifacts[0]?.error)).toMatch(/CANCELED/);
+    expect(downloads).toBe(0);
   });
 }

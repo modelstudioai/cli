@@ -654,7 +654,7 @@ export default defineCommand({
             index: 0,
             destPath,
             url: audioUrl,
-            force,
+            force: force && explicitPrefix,
             format,
             recovery: {
               kind: "url",
@@ -672,12 +672,13 @@ export default defineCommand({
       });
 
       const failed = saved.artifacts.find((artifact) => artifact.status === "failed");
+      const savedOk = saved.artifacts.every((artifact) => artifact.status === "saved");
       let text: string | undefined;
       if (settings.output === "text") {
         const duration = response.output?.audio?.duration;
         const lines = [
           `model: ${model}`,
-          `saved: ${destPath}`,
+          savedOk ? `saved: ${destPath}` : undefined,
           `format: ${format}`,
           flags.sampleRate !== undefined ? `sample_rate: ${flags.sampleRate}` : undefined,
           flags.channels !== undefined ? `channels: ${flags.channels}` : undefined,

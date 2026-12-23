@@ -50,8 +50,9 @@ import {
   preflightDeliveryDirectory,
   preflightDestPaths,
   priorOutcomeFromError,
+  reportDeliveryResult,
   reportUrlOnlyResult,
-  submitSettled,
+  startPipelinedSubmits,
   throwIfNoneSubmitted,
   urlArtifactSpec,
   validateDeliveryFlags,
@@ -60,10 +61,22 @@ import {
   type DeliveryFlagInput,
   type Settled,
 } from "../shared/delivery.ts";
-import type { ArtifactSpec } from "../shared/save-artifacts.ts";
+import {
+  artifactErrorFromUnknown,
+  saveArtifacts,
+  type ArtifactRecord,
+  type ArtifactSpec,
+} from "../shared/save-artifacts.ts";
 
 const COSYVOICE_CLONE_DESIGN_DOC = `${DOCS_HOSTS.cn}/cosyvoice-clone-design-api`;
 const QWEN_AUDIO_TTS_VOICE_DOC = `${DOCS_HOSTS.cn}/qwen-audio-tts-voice-list`;
+
+/** Timeout hint for sync / MCP TTS, which have no task_id to fetch later. */
+const SYNTHESIZE_NO_TASK_TIMEOUT_HINT: LocalizedText = {
+  "en-US":
+    "Increase --timeout. The request may still complete on the server and be billed; the result cannot be fetched later.",
+  "zh-CN": "请加大 --timeout。服务端可能仍会完成请求并计费，且结果无法稍后获取。",
+};
 
 interface VoiceEntry {
   voice: string;
@@ -435,8 +448,10 @@ const SYNTHESIZE_FLAGS = {
   stream: {
     type: "switch",
     description: {
-      "en-US": "Stream raw PCM audio to stdout (pipe to player); JSON output requires --out",
-      "zh-CN": "将原始 PCM 音频流式输出到 stdout（可通过管道传给播放器）；JSON 输出需要 --out",
+      "en-US":
+        "Stream raw PCM audio to stdout (pipe to player); JSON output requires --out or --out-dir",
+      "zh-CN":
+        "将原始 PCM 音频流式输出到 stdout（可通过管道传给播放器）；JSON 输出需要 --out 或 --out-dir",
     },
   },
   ...CONCURRENT_FLAG,
@@ -754,44 +769,54 @@ async function handleAutoMcpMode(
   });
 
   const concurrent = getConcurrency(flags);
-  const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
+  const budget = withDeliveryBudget({
+    timeoutSec: settings.timeout,
+    localize,
+    timeoutHint: SYNTHESIZE_NO_TASK_TIMEOUT_HINT,
+  });
   try {
     // One shared MCP session; --concurrent fans out parallel tools/call on it.
-    const submissions = await withAigcMcpSession(
+    await withAigcMcpSession(
       client,
       AIGC_MCP_SERVER.speech,
       localize,
       async (callTool) => {
-        const settled = await submitSettled(concurrent, commandOutput, async () => {
-          const inner = await abortable(callTool(AIGC_MCP_TOOL.tts, args), budget.signal);
-          return { url: parseAigcTtsResult(inner).audioUrl };
+        const pipeline = startPipelinedSubmits(
+          concurrent,
+          commandOutput,
+          async (): Promise<SpeechAudio> => {
+            const inner = await abortable(callTool(AIGC_MCP_TOOL.tts, args), budget.signal);
+            return { url: parseAigcTtsResult(inner).audioUrl };
+          },
+          async (audio): Promise<Settled<SpeechAudio>> => ({ ok: true, value: audio }),
+          (error): Settled<SpeechAudio> => ({ ok: false, error }),
+        );
+        // auto output intentionally omits `model` (there is no specific REST model).
+        await deliverSpeech({
+          delivery: { client, output: commandOutput, settings, flags, localize },
+          submissions: pipeline.outcomes,
+          format: "wav",
+          budget,
+          beforeReport: async () => {
+            throwIfNoneSubmitted(await pipeline.submissions, budget);
+          },
+          legacy: (rows) =>
+            rows.length === 1
+              ? {
+                  ...(flags.noDownload ? {} : { saved: rows[0]!.destPath }),
+                  audio_url: rows[0]!.url,
+                  voice,
+                }
+              : {
+                  ...(flags.noDownload ? {} : { saved: rows.map((row) => row.destPath) }),
+                  audio_urls: rows.map((row) => row.url),
+                  total: rows.length,
+                  voice,
+                },
         });
-        throwIfNoneSubmitted(settled, budget);
-        return settled;
       },
       { signal: budget.signal },
     );
-
-    // auto output intentionally omits `model` (there is no specific REST model).
-    await deliverSpeech({
-      delivery: { client, output: commandOutput, settings, flags, localize },
-      submissions,
-      format: "wav",
-      budget,
-      legacy: (rows) =>
-        rows.length === 1
-          ? {
-              ...(flags.noDownload ? {} : { saved: rows[0]!.destPath }),
-              audio_url: rows[0]!.url,
-              voice,
-            }
-          : {
-              ...(flags.noDownload ? {} : { saved: rows.map((row) => row.destPath) }),
-              audio_urls: rows.map((row) => row.url),
-              total: rows.length,
-              voice,
-            },
-    });
   } finally {
     budget.release();
   }
@@ -802,6 +827,37 @@ interface SpeechAudio {
   expiresAt?: string;
 }
 
+/** Bound concurrent speech downloads across pipelined submissions. */
+function createAsyncLimiter(maxConcurrent: number) {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  const acquire = (): Promise<void> =>
+    new Promise((resolve) => {
+      if (active < maxConcurrent) {
+        active += 1;
+        resolve();
+        return;
+      }
+      waiting.push(() => {
+        active += 1;
+        resolve();
+      });
+    });
+  const release = (): void => {
+    active -= 1;
+    const next = waiting.shift();
+    if (next) next();
+  };
+  return async <Value>(run: () => Promise<Value>): Promise<Value> => {
+    await acquire();
+    try {
+      return await run();
+    } finally {
+      release();
+    }
+  };
+}
+
 interface SpeechRow {
   index: number;
   destPath: string;
@@ -809,21 +865,45 @@ interface SpeechRow {
   expiresAt?: string;
 }
 
+function missingSpeechUrl(localize: Localize) {
+  return {
+    stage: "generate" as const,
+    error: {
+      message: localize({
+        "en-US": "API returned no audio URL.",
+        "zh-CN": "接口未返回音频 URL。",
+      }),
+      code: ExitCode.GENERAL,
+    },
+    recovery: { kind: "none" as const },
+  };
+}
+
+function speechDestName(
+  timestamp: number,
+  format: string,
+  submissionIndex: number,
+  submissionCount: number,
+): string {
+  const suffix = submissionCount > 1 ? `_${String(submissionIndex + 1).padStart(3, "0")}` : "";
+  return `tts_${timestamp}${suffix}.${format}`;
+}
+
 /** Save every synthesized audio URL through saveArtifacts and report (O3 / O4). */
 async function deliverSpeech(options: {
   delivery: SpeechDeliveryContext;
-  submissions: Settled<SpeechAudio>[];
+  submissions: Promise<Settled<SpeechAudio>>[];
   format: string;
   budget: DeliveryBudget;
+  beforeReport?: () => void | Promise<void>;
   legacy: (rows: SpeechRow[]) => Record<string, unknown>;
 }): Promise<void> {
-  const { delivery, submissions, budget } = options;
+  const { delivery, budget } = options;
   const { flags, settings, localize } = delivery;
   const timestamp = Date.now();
-  const withUrl = submissions.flatMap((submission, submissionIndex) =>
-    submission.ok && submission.value.url ? [{ submissionIndex, audio: submission.value }] : [],
-  );
   if (flags.noDownload) {
+    const submissions = await Promise.all(options.submissions);
+    await options.beforeReport?.();
     const items = submissions.map((submission, index) => {
       if (!submission.ok) {
         const prior = priorOutcomeFromError(submission.error, "generate", budget.signal);
@@ -831,24 +911,12 @@ async function deliverSpeech(options: {
           index,
           priorFailure: prior.priorFailure,
           priorInterrupted: prior.priorInterrupted,
+          interruptedStage: prior.interruptedStage,
         };
       }
       const url = submission.value.url;
       if (!url) {
-        return {
-          index,
-          priorFailure: {
-            stage: "generate" as const,
-            error: {
-              message: localize({
-                "en-US": "API returned no audio URL.",
-                "zh-CN": "接口未返回音频 URL。",
-              }),
-              code: ExitCode.GENERAL,
-            },
-            recovery: { kind: "none" as const },
-          },
-        };
+        return { index, priorFailure: missingSpeechUrl(localize) };
       }
       return { index, url, format: options.format };
     });
@@ -873,70 +941,91 @@ async function deliverSpeech(options: {
     return;
   }
 
-  const destPaths = allocateDestPaths({
-    count: withUrl.length,
-    explicitOut: flags.out || undefined,
-    outDir: flags.outDir,
-    settings,
-    subDir: "speech",
-    nameForIndex: (index) => {
-      const suffix =
-        submissions.length > 1
-          ? `_${String(withUrl[index]!.submissionIndex + 1).padStart(3, "0")}`
-          : "";
-      return `tts_${timestamp}${suffix}.${options.format}`;
-    },
-  });
+  const limit = createAsyncLimiter(4);
+  const parts = await Promise.all(
+    options.submissions.map(async (pending, index) => {
+      const submission = await pending;
+      const items: ArtifactSpec[] = [];
+      const rows: SpeechRow[] = [];
+      if (!submission.ok) {
+        items.push({
+          index: 0,
+          destPath: "",
+          ...priorOutcomeFromError(submission.error, "generate", budget.signal),
+        });
+      } else if (!submission.value.url) {
+        items.push({
+          index: 0,
+          destPath: "",
+          priorFailure: missingSpeechUrl(localize),
+        });
+      } else {
+        const url = submission.value.url;
+        let destPath: string;
+        try {
+          destPath = allocateDestPaths({
+            count: 1,
+            explicitOut: flags.out || undefined,
+            outDir: flags.outDir,
+            settings,
+            subDir: "speech",
+            nameForIndex: () =>
+              speechDestName(timestamp, options.format, index, options.submissions.length),
+          })[0]!;
+        } catch (error) {
+          // Keep the sibling submissions' report instead of aborting Promise.all.
+          return {
+            artifacts: [
+              {
+                index: 0,
+                status: "failed" as const,
+                stage: "publish" as const,
+                url,
+                format: options.format,
+                error: artifactErrorFromUnknown(error, ExitCode.GENERAL),
+                recovery: { kind: "url" as const },
+              },
+            ],
+            rows: [] as SpeechRow[],
+          };
+        }
+        items.push(
+          urlArtifactSpec({
+            index: 0,
+            destPath,
+            url,
+            force: Boolean(flags.out) && flags.force === true,
+            format: options.format,
+          }),
+        );
+        rows.push({ index, destPath, url, expiresAt: submission.value.expiresAt });
+      }
+      const saved = await limit(() =>
+        saveArtifacts({
+          items,
+          quiet: quietDownloads(settings),
+          signal: budget.signal,
+          concurrency: 1,
+        }),
+      );
+      return { artifacts: saved.artifacts, rows };
+    }),
+  );
 
-  const items: ArtifactSpec[] = [];
+  await options.beforeReport?.();
+  const artifacts: ArtifactRecord[] = [];
   const rows: SpeechRow[] = [];
-  let urlCursor = 0;
-  for (const [index, submission] of submissions.entries()) {
-    if (!submission.ok) {
-      items.push({
-        index,
-        destPath: "",
-        ...priorOutcomeFromError(submission.error, "generate", budget.signal),
-      });
-      continue;
+  let nextIndex = 0;
+  for (const part of parts) {
+    for (const artifact of part.artifacts) {
+      artifacts.push({ ...artifact, index: nextIndex });
+      nextIndex += 1;
     }
-    const url = submission.value.url;
-    if (!url) {
-      items.push({
-        index,
-        destPath: "",
-        priorFailure: {
-          stage: "generate",
-          error: {
-            message: localize({
-              "en-US": "API returned no audio URL.",
-              "zh-CN": "接口未返回音频 URL。",
-            }),
-            code: ExitCode.GENERAL,
-          },
-          recovery: { kind: "none" },
-        },
-      });
-      continue;
-    }
-    const destPath = destPaths[urlCursor]!;
-    urlCursor += 1;
-    items.push(
-      urlArtifactSpec({
-        index,
-        destPath,
-        url,
-        force: flags.force === true,
-        format: options.format,
-      }),
-    );
-    rows.push({ index, destPath, url, expiresAt: submission.value.expiresAt });
+    rows.push(...part.rows);
   }
-
-  await deliverArtifacts({
-    items,
+  reportDeliveryResult({
+    artifacts,
     output: delivery.output,
-    quiet: quietDownloads(settings),
     budget,
     legacy: () => options.legacy(rows),
   });
@@ -947,9 +1036,13 @@ async function handleNonStreamMode(
   body: DashScopeTTSRequest,
 ): Promise<void> {
   const { client, output, settings, flags, localize } = delivery;
-  const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
+  const budget = withDeliveryBudget({
+    timeoutSec: settings.timeout,
+    localize,
+    timeoutHint: SYNTHESIZE_NO_TASK_TIMEOUT_HINT,
+  });
   try {
-    const submissions = await submitSettled(
+    const pipeline = startPipelinedSubmits(
       getConcurrency(flags),
       output,
       async (): Promise<SpeechAudio> => {
@@ -961,14 +1054,17 @@ async function handleNonStreamMode(
         });
         return { url: response.output?.audio?.url, expiresAt: response.output?.audio?.expires_at };
       },
+      async (audio): Promise<Settled<SpeechAudio>> => ({ ok: true, value: audio }),
+      (error): Settled<SpeechAudio> => ({ ok: false, error }),
     );
-    throwIfNoneSubmitted(submissions, budget);
-
     await deliverSpeech({
       delivery,
-      submissions,
+      submissions: pipeline.outcomes,
       format: body.input.format ?? "mp3",
       budget,
+      beforeReport: async () => {
+        throwIfNoneSubmitted(await pipeline.submissions, budget);
+      },
       legacy: (rows) => {
         if (rows.length === 1) {
           const row = rows[0]!;
@@ -1005,8 +1101,14 @@ async function* streamAudioChunks(
     let chunk: DashScopeTTSStreamChunk;
     try {
       chunk = JSON.parse(event.data) as DashScopeTTSStreamChunk;
-    } catch {
-      continue;
+    } catch (error) {
+      throw new PublishFileError(
+        "Audio stream contained a malformed data frame. / 音频流包含损坏的数据帧。",
+        ExitCode.GENERAL,
+        "download",
+        undefined,
+        { cause: error },
+      );
     }
 
     const audioData = chunk.output?.audio?.data;
@@ -1062,7 +1164,11 @@ async function handleStreamMode(
   const { client, output: commandOutput, settings, flags, localize } = delivery;
   const format = body.input.format ?? "pcm";
   const outPath = streamDestination(delivery, format);
-  const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
+  const budget = withDeliveryBudget({
+    timeoutSec: settings.timeout,
+    localize,
+    timeoutHint: SYNTHESIZE_NO_TASK_TIMEOUT_HINT,
+  });
   try {
     const res = await client.request({
       path: speechSynthesizePath(),
@@ -1082,7 +1188,7 @@ async function handleStreamMode(
     const artifact: ArtifactSpec = {
       index: 0,
       destPath: outPath ?? "",
-      clobber: flags.force === true,
+      clobber: Boolean(flags.out) && flags.force === true,
       format,
     };
     const chunks = streamAudioChunks(res, (audioUrl) => {

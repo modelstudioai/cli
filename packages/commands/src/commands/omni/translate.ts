@@ -20,6 +20,7 @@ import {
   OUT_DIR_FLAG,
   allocateDestPaths,
   deliverArtifacts,
+  planFailureSpecs,
   preflightDeliveryDirectory,
   preflightDestPaths,
   priorOutcomeFromError,
@@ -480,14 +481,15 @@ export default defineCommand({
       }
     }
 
-    const fileUrl = inputInfo.local ? await ctx.client.uploadFile(file, model) : file;
-    const liveRequest: QwenMtUniRequest = {
-      ...request,
-      input: { ...request.input, fileUrl },
-    };
-
     const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
     try {
+      const fileUrl = inputInfo.local
+        ? await ctx.client.uploadFile(file, model, { signal: budget.signal })
+        : file;
+      const liveRequest: QwenMtUniRequest = {
+        ...request,
+        input: { ...request.input, fileUrl },
+      };
       const submitted = await ctx.client.requestJson<DashScopeAsyncResponse>({
         path: endpointPath,
         method: "POST",
@@ -590,22 +592,36 @@ export default defineCommand({
       }
 
       // Safe local basename only — never trust remote URL path segments.
-      const destPath =
-        flags.out ??
-        allocateDestPaths({
-          count: 1,
-          outDir: flags.outDir,
-          settings,
-          subDir: "translations",
-          nameForIndex: () => `omni-translate-${randomBytes(6).toString("hex")}.${extension}`,
-        })[0]!;
+      let destPath: string;
+      try {
+        destPath =
+          flags.out ??
+          allocateDestPaths({
+            count: 1,
+            outDir: flags.outDir,
+            settings,
+            subDir: "translations",
+            nameForIndex: () => `omni-translate-${randomBytes(6).toString("hex")}.${extension}`,
+          })[0]!;
+      } catch (error) {
+        await deliverArtifacts({
+          items: planFailureSpecs(
+            [{ index: 0, url: translatedUrl, format: extension, taskId }],
+            error,
+          ),
+          output: ctx.output,
+          quiet: settings.quiet || settings.output === "json",
+          budget,
+        });
+        return;
+      }
       await deliverArtifacts({
         items: [
           urlArtifactSpec({
             index: 0,
             destPath,
             url: translatedUrl,
-            force,
+            force: force && Boolean(flags.out),
             format: extension,
             taskId,
           }),

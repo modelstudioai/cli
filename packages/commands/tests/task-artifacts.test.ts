@@ -44,8 +44,24 @@ test("collectTaskArtifactUrls dedupes repeated URLs and skips empty values", () 
   ).toEqual([{ url: "https://cdn.example/same.mp4", format: "mp4" }]);
 });
 
+test("collectTaskArtifactUrls skips results that have no URL", () => {
+  expect(
+    collectTaskArtifactUrls({
+      task_id: "task-3",
+      task_status: "SUCCEEDED",
+      video_url: "https://cdn.example/keep.mp4",
+      results: [{}, { url: undefined }, { url: "https://cdn.example/ok.png" }],
+    } as never),
+  ).toEqual([
+    { url: "https://cdn.example/keep.mp4", format: "mp4" },
+    { url: "https://cdn.example/ok.png", format: "png" },
+  ]);
+});
+
 test("artifactFormatFromUrl reads the path extension and ignores query strings", () => {
   expect(artifactFormatFromUrl("https://cdn.example/a/b.PNG?token=1")).toBe("png");
   expect(artifactFormatFromUrl("https://cdn.example/no-ext")).toBe("bin");
   expect(artifactFormatFromUrl("https://cdn.example/no-ext", "jpg")).toBe("jpg");
+  expect(artifactFormatFromUrl("https://cdn.example.com")).toBe("bin");
+  expect(artifactFormatFromUrl("https://cdn.example.com/")).toBe("bin");
 });

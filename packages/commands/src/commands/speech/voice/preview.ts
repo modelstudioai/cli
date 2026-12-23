@@ -168,13 +168,18 @@ export default defineCommand({
           }),
         ],
         output: {
-          result: (data) =>
+          result: (data) => {
+            const artifacts = (data as { artifacts?: Array<{ status?: string }> }).artifacts;
+            const savedOk = artifacts?.every((artifact) => artifact.status === "saved") === true;
             ctx.output.result(data, {
               text:
                 settings.output === "text"
-                  ? `voice_id: ${resolvedVoiceId}\nsaved: ${savedPath}`
+                  ? savedOk
+                    ? `voice_id: ${resolvedVoiceId}\nsaved: ${savedPath}`
+                    : `voice_id: ${resolvedVoiceId}`
                   : undefined,
-            }),
+            });
+          },
         },
         quiet: settings.quiet || settings.output === "json",
         budget,

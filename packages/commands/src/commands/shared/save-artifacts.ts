@@ -9,6 +9,14 @@ export interface ArtifactRecovery {
   hint?: string;
 }
 
+export interface ArtifactError {
+  message: string;
+  code?: string | number;
+  api_code?: string;
+  request_id?: string;
+  hint?: string;
+}
+
 export interface ArtifactRecord {
   index: number;
   status: ArtifactStatus;
@@ -20,7 +28,7 @@ export interface ArtifactRecord {
   base_url?: string;
   config?: string;
   stage?: ArtifactStage;
-  error?: { message: string; code?: string | number };
+  error?: ArtifactError;
   recovery?: ArtifactRecovery;
 }
 
@@ -48,7 +56,7 @@ export interface ArtifactSpec {
   /** Failure that happened before save (generate/poll). */
   priorFailure?: {
     stage: ArtifactStage;
-    error: { message: string; code?: string | number };
+    error: ArtifactError;
     recovery?: ArtifactRecovery;
   };
   /** Marked interrupted before save (e.g. queued when Ctrl-C arrived). */
@@ -116,6 +124,17 @@ function isTimeoutReason(reason: unknown): boolean {
   return reason instanceof Error && reason.name === "TimeoutError";
 }
 
+function isCancelCausedSaveError(error: unknown, signal: AbortSignal): boolean {
+  if (error === signal.reason) return true;
+  if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
+    return true;
+  }
+  if (error instanceof PublishFileError && error.cause !== undefined) {
+    return isCancelCausedSaveError(error.cause, signal);
+  }
+  return false;
+}
+
 function abortRecord(spec: ArtifactSpec, signal: AbortSignal): ArtifactRecord {
   const reason = signal.reason;
   if (reason instanceof BailianError && reason.exitCode === ExitCode.INTERRUPTED) {
@@ -158,15 +177,32 @@ function abortRecord(spec: ArtifactSpec, signal: AbortSignal): ArtifactRecord {
   };
 }
 
-function errorMessage(error: unknown): { message: string; code?: string | number } {
+/** Keep structured diagnostics from BailianError on artifact reports. */
+export function artifactErrorFromUnknown(error: unknown, fallbackCode?: ExitCode): ArtifactError {
   if (error instanceof BailianError) {
-    return { message: error.message, code: error.exitCode };
+    return {
+      message: error.message,
+      code: error.exitCode,
+      ...(error.api?.apiCode ? { api_code: error.api.apiCode } : {}),
+      ...(error.api?.requestId ? { request_id: error.api.requestId } : {}),
+      ...(error.hint ? { hint: error.hint } : {}),
+    };
   }
-  if (error instanceof Error && error.name === "TimeoutError") {
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
     return { message: error.message, code: ExitCode.TIMEOUT };
   }
-  if (error instanceof Error) return { message: error.message };
-  return { message: String(error) };
+  if (error instanceof Error) {
+    return fallbackCode === undefined
+      ? { message: error.message }
+      : { message: error.message, code: fallbackCode };
+  }
+  return fallbackCode === undefined
+    ? { message: String(error) }
+    : { message: String(error), code: fallbackCode };
+}
+
+function errorMessage(error: unknown): ArtifactError {
+  return artifactErrorFromUnknown(error);
 }
 
 function failureStage(error: unknown): ArtifactStage {
@@ -238,7 +274,7 @@ export async function saveArtifacts(options: SaveArtifactsOptions): Promise<Save
         size: published.size,
       };
     } catch (error) {
-      if (options.signal?.aborted) {
+      if (options.signal?.aborted && isCancelCausedSaveError(error, options.signal)) {
         return abortRecord(spec, options.signal);
       }
       return {

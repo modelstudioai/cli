@@ -87,6 +87,7 @@ export {
   publishFile,
   PublishFileError,
   throwAsPublishDownloadError,
+  type PublishDestIdentity,
   type PublishFailureStage,
   type PublishFileOptions,
   type PublishSource,

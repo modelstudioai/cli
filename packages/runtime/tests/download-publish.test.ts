@@ -17,7 +17,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { BailianError, ExitCode, httpTransport } from "bailian-cli-core";
-import { downloadFile, publishFile, PublishFileError } from "../src/utils/download.ts";
+import {
+  downloadFile,
+  preflightPublishDest,
+  publishFile,
+  PublishFileError,
+} from "../src/utils/download.ts";
 
 // Keep NETWORK retry tests fast; abort-during-backoff uses the real sleep.
 const sleepMock = vi.hoisted(() => ({
@@ -194,6 +199,17 @@ test("rejects a chain of dangling symlinks without creating a target", async () 
   expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
   expect(lstatSync(midPath).isSymbolicLink()).toBe(true);
   expect(readdirSync(directory).sort()).toEqual(["mid.wav", "out.wav", "take.wav"]);
+});
+
+test("preflight rejects a dangling parent symlink instead of skipping to an ancestor", () => {
+  const danglingParent = join(directory, "missing-parent");
+  symlinkSync(join(directory, "no-such-dir"), danglingParent);
+  expect(() => preflightPublishDest(join(danglingParent, "out.wav"))).toThrow(
+    expect.objectContaining({
+      exitCode: ExitCode.USAGE,
+      message: expect.stringMatching(/dangling symbolic link|失效的符号链接/),
+    }),
+  );
 });
 
 test("creates a new file in an ordinary output directory", async () => {
@@ -375,6 +391,24 @@ test("rejects destinations that end with a path separator", async () => {
   expect(readdirSync(directory)).toEqual(["take.wav"]);
 });
 
+test("rejects destinations that end with a trailing dot segment", async () => {
+  const trailingDot = `${destination}/.`;
+  await expect(
+    publishFile({
+      destPath: trailingDot,
+      source: { kind: "bytes", data: Buffer.from("overwrite") },
+      clobber: true,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.USAGE);
+    expect((error as PublishFileError).message).toMatch(/"\." segment/);
+    return true;
+  });
+  expect(readFileSync(destination, "utf-8")).toBe("original-audio");
+});
+
 test("keeps backslash as a filename character on POSIX", async () => {
   if (process.platform === "win32") return;
 
@@ -411,6 +445,63 @@ test("HTTP download failures are tagged as download stage", async () => {
     return true;
   });
   expect(readdirSync(directory)).toEqual(["take.wav"]);
+});
+
+test("empty media is refused and does not replace an existing file", async () => {
+  vi.spyOn(httpTransport, "fetch").mockResolvedValue(
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.close();
+        },
+      }),
+    ),
+  );
+
+  await expect(
+    publishFile({
+      destPath: destination,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: true,
+      quiet: true,
+      requireComplete: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("download");
+    expect((error as PublishFileError).message).toMatch(/Empty download/);
+    return true;
+  });
+  expect(readFileSync(destination, "utf-8")).toBe("original-audio");
+});
+
+test("zero Content-Length is treated as incomplete when the body is nonempty", async () => {
+  vi.spyOn(httpTransport, "fetch").mockResolvedValue(
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("hi"));
+          controller.close();
+        },
+      }),
+      { headers: { "content-length": "0" } },
+    ),
+  );
+
+  await expect(
+    publishFile({
+      destPath: destination,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: true,
+      quiet: true,
+      requireComplete: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).message).toMatch(/Incomplete download/);
+    return true;
+  });
+  expect(readFileSync(destination, "utf-8")).toBe("original-audio");
 });
 
 test("incomplete Content-Length is tagged as download stage", async () => {
@@ -464,6 +555,39 @@ test("disk write failures during URL transfer are tagged as publish stage", asyn
   });
 });
 
+test("a write failure cancels the pending URL body reader", async () => {
+  const targetPath = join(directory, "cancel-on-write.wav");
+  let cancelled = false;
+  vi.spyOn(httpTransport, "fetch").mockResolvedValue(
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("partial"));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      { headers: { "content-length": "100" } },
+    ),
+  );
+  injection.writeErrorCode = "ENOSPC";
+
+  await expect(
+    publishFile({
+      destPath: targetPath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("publish");
+    return true;
+  });
+  expect(cancelled).toBe(true);
+});
+
 test("fetch failed maps to NETWORK; other TypeErrors stay GENERAL", async () => {
   const networkPath = join(directory, "net.wav");
   const networkFetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(
@@ -508,6 +632,69 @@ test("fetch failed maps to NETWORK; other TypeErrors stay GENERAL", async () => 
   });
   // GENERAL is not retried.
   expect(badFetch).toHaveBeenCalledTimes(1);
+
+  badFetch.mockRestore();
+  const certPath = join(directory, "cert.wav");
+  const certFetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(
+    new TypeError("fetch failed", {
+      cause: Object.assign(new Error("unable to verify the first certificate"), {
+        code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+      }),
+    }),
+  );
+  await expect(
+    publishFile({
+      destPath: certPath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    return true;
+  });
+  expect(certFetch).toHaveBeenCalledTimes(1);
+
+  certFetch.mockRestore();
+  const invalidArgPath = join(directory, "invalid-arg.wav");
+  const invalidArgFetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(
+    new TypeError("fetch failed", {
+      cause: Object.assign(new Error("invalid"), { code: "UND_ERR_INVALID_ARG" }),
+    }),
+  );
+  await expect(
+    publishFile({
+      destPath: invalidArgPath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    return true;
+  });
+  expect(invalidArgFetch).toHaveBeenCalledTimes(1);
+
+  invalidArgFetch.mockRestore();
+  const barePath = join(directory, "bare-fetch.wav");
+  const bareFetch = vi
+    .spyOn(httpTransport, "fetch")
+    .mockRejectedValue(new TypeError("fetch failed"));
+  await expect(
+    publishFile({
+      destPath: barePath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    return true;
+  });
+  expect(bareFetch).toHaveBeenCalledTimes(1);
 });
 
 test("throwAsPublishDownloadError classifies terminated body as NETWORK", async () => {
@@ -710,6 +897,146 @@ test("force publish refuses a retargeted symlink destination", async () => {
   expect(readFileSync(secondPath, "utf-8")).toBe("bbb");
 });
 
+test("force publish refuses a same-path regular file replaced after preflight", async () => {
+  const destPath = join(directory, "forced-replace.bin");
+  writeFileSync(destPath, "original-dest");
+  preflightPublishDest(destPath, { clobber: true });
+
+  unlinkSync(destPath);
+  writeFileSync(destPath, "replaced-dest");
+
+  await expect(
+    publishFile({
+      destPath,
+      source: { kind: "bytes", data: Buffer.from("new-payload") },
+      clobber: true,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).message).toMatch(/changed during transfer/);
+    return true;
+  });
+
+  expect(readFileSync(destPath, "utf-8")).toBe("replaced-dest");
+});
+
+test("force publish refuses a destination created after preflight found it missing", async () => {
+  const destPath = join(directory, "forced-created.bin");
+  preflightPublishDest(destPath, { clobber: true });
+  writeFileSync(destPath, "appeared-later");
+
+  await expect(
+    publishFile({
+      destPath,
+      source: { kind: "bytes", data: Buffer.from("new-payload") },
+      clobber: true,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).message).toMatch(/changed during transfer/);
+    return true;
+  });
+
+  expect(readFileSync(destPath, "utf-8")).toBe("appeared-later");
+});
+
+test("no-clobber publish reports a destination created after preflight as already existing", async () => {
+  const destPath = join(directory, "no-clobber-preflight-race.bin");
+  preflightPublishDest(destPath, { clobber: false });
+  writeFileSync(destPath, "appeared-later");
+
+  await expect(
+    publishFile({
+      destPath,
+      source: { kind: "bytes", data: Buffer.from("new-payload") },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    expect((error as PublishFileError).message).toMatch(/already exists/);
+    return true;
+  });
+
+  expect(readFileSync(destPath, "utf-8")).toBe("appeared-later");
+});
+
+test("no-clobber publish reports a destination created during transfer as already existing", async () => {
+  const destPath = join(directory, "no-clobber-created.bin");
+  preflightPublishDest(destPath, { clobber: false });
+
+  let created = false;
+  const stream = new Readable({
+    read() {
+      if (!created) {
+        created = true;
+        writeFileSync(destPath, "appeared-later");
+      }
+      this.push(Buffer.from("new-payload"));
+      this.push(null);
+    },
+  });
+
+  await expect(
+    publishFile({
+      destPath,
+      source: { kind: "stream", stream },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    expect((error as PublishFileError).message).toMatch(/already exists/);
+    return true;
+  });
+
+  expect(readFileSync(destPath, "utf-8")).toBe("appeared-later");
+});
+
+test("force publish refuses a destination swapped to a symlink after preflight", async () => {
+  const destPath = join(directory, "forced.bin");
+  const victimPath = join(directory, "victim.bin");
+  writeFileSync(destPath, "original-dest");
+  writeFileSync(victimPath, "victim-bytes");
+  preflightPublishDest(destPath, { clobber: true });
+
+  unlinkSync(destPath);
+  symlinkSync(victimPath, destPath);
+
+  await expect(
+    publishFile({
+      destPath,
+      source: { kind: "bytes", data: Buffer.from("new-payload") },
+      clobber: true,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).message).toMatch(/changed during transfer/);
+    return true;
+  });
+
+  expect(readFileSync(victimPath, "utf-8")).toBe("victim-bytes");
+  expect(lstatSync(destPath).isSymbolicLink()).toBe(true);
+});
+
+test("publish keeps temporary files inside a private directory and cleans it up", async () => {
+  const targetPath = join(directory, "private-temp.wav");
+  const published = await publishFile({
+    destPath: targetPath,
+    source: { kind: "bytes", data: Buffer.from("payload") },
+    clobber: false,
+    quiet: true,
+  });
+  expect(published.size).toBe(7);
+  expect(readFileSync(targetPath, "utf-8")).toBe("payload");
+  expect(readdirSync(directory).some((name) => name.startsWith(".download-"))).toBe(false);
+});
+
 test("unsupported hard links fail closed without rename fallback", async () => {
   const targetPath = join(directory, "fresh.wav");
   injection.linkErrorCode = "ENOTSUP";
@@ -840,4 +1167,29 @@ test("UND_ERR_ socket codes map to NETWORK", async () => {
     return true;
   });
   expect(fetchSpy).toHaveBeenCalledTimes(3);
+});
+
+test("undici content-length mismatch stays GENERAL and is not retried", async () => {
+  const targetPath = join(directory, "undici-length.wav");
+  const fetchSpy = vi.spyOn(httpTransport, "fetch").mockRejectedValue(
+    new TypeError("terminated", {
+      cause: Object.assign(new Error("Response content length mismatch"), {
+        code: "UND_ERR_RES_CONTENT_LENGTH_MISMATCH",
+      }),
+    }),
+  );
+
+  await expect(
+    publishFile({
+      destPath: targetPath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    return true;
+  });
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
 });

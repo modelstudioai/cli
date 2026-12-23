@@ -19,6 +19,7 @@ import {
   OUT_DIR_FLAG,
   allocateDestPaths,
   deliverArtifacts,
+  planFailureSpecs,
   preflightDeliveryDirectory,
   preflightDestPaths,
   priorOutcomeFromError,
@@ -343,14 +344,15 @@ export default defineCommand({
       }
     }
 
-    const imageUrl = localInput ? await ctx.client.uploadFile(image, model) : image;
-    const liveRequest: ImageTranslationRequest = {
-      ...request,
-      input: { ...request.input, image_url: imageUrl },
-    };
-
     const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
     try {
+      const imageUrl = localInput
+        ? await ctx.client.uploadFile(image, model, { signal: budget.signal })
+        : image;
+      const liveRequest: ImageTranslationRequest = {
+        ...request,
+        input: { ...request.input, image_url: imageUrl },
+      };
       const submitted = await ctx.client.requestJson<DashScopeAsyncResponse>({
         path: endpointPath,
         method: "POST",
@@ -437,22 +439,36 @@ export default defineCommand({
         return;
       }
 
-      const destPath =
-        flags.out ??
-        allocateDestPaths({
-          count: 1,
-          outDir: flags.outDir,
-          settings,
-          subDir: "images",
-          nameForIndex: () => `image-translate-${randomBytes(6).toString("hex")}.jpg`,
-        })[0]!;
+      let destPath: string;
+      try {
+        destPath =
+          flags.out ??
+          allocateDestPaths({
+            count: 1,
+            outDir: flags.outDir,
+            settings,
+            subDir: "images",
+            nameForIndex: () => `image-translate-${randomBytes(6).toString("hex")}.jpg`,
+          })[0]!;
+      } catch (error) {
+        await deliverArtifacts({
+          items: planFailureSpecs(
+            [{ index: 0, url: imageResultUrl, format: "jpg", taskId }],
+            error,
+          ),
+          output: ctx.output,
+          quiet: settings.quiet || settings.output === "json",
+          budget,
+        });
+        return;
+      }
       await deliverArtifacts({
         items: [
           urlArtifactSpec({
             index: 0,
             destPath,
             url: imageResultUrl,
-            force,
+            force: force && Boolean(flags.out),
             format: "jpg",
             taskId,
           }),

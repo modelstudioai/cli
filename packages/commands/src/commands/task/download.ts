@@ -11,6 +11,7 @@ import {
   OUT_DIR_FLAG,
   allocateDestPaths,
   deliverArtifacts,
+  planFailureSpecs,
   multipleArtifactsForSingleOut,
   preflightDeliveryDirectory,
   preflightDestPaths,
@@ -27,6 +28,8 @@ import {
 } from "../shared/task-artifacts.ts";
 import type { ArtifactSpec } from "../shared/save-artifacts.ts";
 import { VIDEO_TASK_ENDPOINT_NOTE } from "../video/model-defaults.ts";
+
+type IndexedTaskArtifact = TaskArtifactUrl & { index: number };
 
 const DOWNLOAD_FLAGS = {
   taskId: {
@@ -148,11 +151,23 @@ export default defineCommand({
 
     const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
     try {
-      let artifacts: TaskArtifactUrl[];
+      let artifacts: IndexedTaskArtifact[];
       let taskId: string | undefined = flags.taskId;
+      const routeFields = {
+        ...(ctx.client.baseUrl ? { base_url: ctx.client.baseUrl } : {}),
+        ...(ctx.client.modelConfigName ? { config: ctx.client.modelConfigName } : {}),
+      };
       if (flags.url) {
-        artifacts = [{ url: flags.url, format: artifactFormatFromUrl(flags.url) }];
+        artifacts = [{ url: flags.url, format: artifactFormatFromUrl(flags.url), index: 0 }];
       } else {
+        let failureItem:
+          | {
+              priorFailure?: ArtifactSpec["priorFailure"];
+              priorInterrupted?: boolean;
+              interruptedStage?: ArtifactSpec["interruptedStage"];
+            }
+          | undefined;
+        let queried: IndexedTaskArtifact[] | undefined;
         try {
           const taskInfo = await abortable(
             ctx.client.requestJson<DashScopeTaskResponse>({
@@ -163,34 +178,23 @@ export default defineCommand({
           );
           const specs = taskDownloadSpecs(taskInfo, flags.index, localize);
           if (specs.failure) {
-            await deliverArtifacts({
-              items: [
-                {
-                  index: 0,
-                  destPath: flags.out ?? "",
-                  task_id: flags.taskId,
-                  ...(ctx.client.baseUrl ? { base_url: ctx.client.baseUrl } : {}),
-                  ...(ctx.client.modelConfigName ? { config: ctx.client.modelConfigName } : {}),
-                  priorFailure: specs.failure,
-                },
-              ],
-              output: ctx.output,
-              quiet: settings.quiet || settings.output === "json",
-              budget,
-            });
-            return;
+            failureItem = { priorFailure: specs.failure };
+          } else {
+            queried = specs.artifacts;
           }
-          artifacts = specs.artifacts;
         } catch (error) {
+          failureItem = priorOutcomeFromError(error, "poll", budget.signal);
+        }
+        // Deliver outside the query catch so the summary throw is not reported twice.
+        if (failureItem) {
           await deliverArtifacts({
             items: [
               {
-                index: 0,
+                index: flags.index ?? 0,
                 destPath: flags.out ?? "",
                 task_id: flags.taskId,
-                ...(ctx.client.baseUrl ? { base_url: ctx.client.baseUrl } : {}),
-                ...(ctx.client.modelConfigName ? { config: ctx.client.modelConfigName } : {}),
-                ...priorOutcomeFromError(error, "poll", budget.signal),
+                ...routeFields,
+                ...failureItem,
               },
             ],
             output: ctx.output,
@@ -199,14 +203,15 @@ export default defineCommand({
           });
           return;
         }
+        artifacts = queried ?? [];
       }
 
       if (flags.out && artifacts.length > 1) {
         const failure = multipleArtifactsForSingleOut(artifacts.length, localize);
         await deliverArtifacts({
-          items: artifacts.map((artifact, index) => ({
+          items: artifacts.map((artifact) => ({
             ...urlArtifactSpec({
-              index,
+              index: artifact.index,
               destPath: flags.out!,
               url: artifact.url,
               force,
@@ -229,26 +234,60 @@ export default defineCommand({
         preflightDeliveryDirectory(settings, { subDir, localize });
       }
 
-      const destPaths = allocateDestPaths({
-        count: artifacts.length,
-        explicitOut: flags.out,
-        outDir: flags.outDir,
-        settings,
-        subDir,
-        nameForIndex: (index) => {
-          const artifact = artifacts[index]!;
-          const format = artifact.format ?? "bin";
-          const prefix = taskId ? `${taskId}` : "artifact";
-          return artifacts.length > 1 ? `${prefix}_${index}.${format}` : `${prefix}.${format}`;
-        },
-      });
+      let destPaths: string[];
+      try {
+        destPaths = allocateDestPaths({
+          count: artifacts.length,
+          explicitOut: flags.out,
+          outDir: flags.outDir,
+          settings,
+          subDir,
+          nameForIndex: (destIndex) => {
+            const artifact = artifacts[destIndex]!;
+            const format = artifact.format ?? "bin";
+            const prefix = taskId ? `${taskId}` : "artifact";
+            return artifacts.length > 1
+              ? `${prefix}_${artifact.index}.${format}`
+              : `${prefix}.${format}`;
+          },
+        });
+      } catch (error) {
+        await deliverArtifacts({
+          items: planFailureSpecs(
+            artifacts.map((artifact) => ({
+              index: artifact.index,
+              url: artifact.url,
+              format: artifact.format,
+              taskId,
+              baseUrl: ctx.client.baseUrl,
+              config: ctx.client.modelConfigName,
+              ...(!taskId
+                ? {
+                    recovery: {
+                      kind: "url" as const,
+                      hint: localize({
+                        "en-US": "Re-download from url while the link is still valid.",
+                        "zh-CN": "链接仍有效时可从 url 重新下载。",
+                      }),
+                    },
+                  }
+                : {}),
+            })),
+            error,
+          ),
+          output: ctx.output,
+          quiet: settings.quiet || settings.output === "json",
+          budget,
+        });
+        return;
+      }
 
-      const items: ArtifactSpec[] = artifacts.map((artifact, index) =>
+      const items: ArtifactSpec[] = artifacts.map((artifact, destIndex) =>
         urlArtifactSpec({
-          index,
-          destPath: destPaths[index]!,
+          index: artifact.index,
+          destPath: destPaths[destIndex]!,
           url: artifact.url,
-          force,
+          force: force && Boolean(flags.out),
           format: artifact.format,
           taskId,
           baseUrl: ctx.client.baseUrl,
@@ -298,7 +337,7 @@ function taskDownloadSpecs(
   index: number | undefined,
   localize: Localize,
 ): {
-  artifacts: TaskArtifactUrl[];
+  artifacts: IndexedTaskArtifact[];
   failure?: ArtifactSpec["priorFailure"];
 } {
   const status = taskInfo.output.task_status;
@@ -329,27 +368,23 @@ function taskDownloadSpecs(
   }
 
   // qwen-mt-uni can report SUCCEEDED while the business call failed.
+  // Validate translation by artifact type so mixed video/image URLs stay recoverable.
+  const originalArtifacts: IndexedTaskArtifact[] = collectTaskArtifactUrls(taskInfo.output).map(
+    (artifact, artifactIndex) => ({ ...artifact, index: artifactIndex }),
+  );
+  let artifacts = originalArtifacts;
+  let droppedTranslatedIndex: number | undefined;
   if (isOmniBusinessFailure(taskInfo.output)) {
-    const message =
-      serverOutputMessage(taskInfo.output) ??
-      localize({
-        "en-US": "Translation business call failed.",
-        "zh-CN": "翻译业务调用失败。",
-      });
-    return {
-      artifacts: [],
-      failure: {
-        stage: "poll",
-        error: {
-          message,
-          code: taskInfo.output.Code ?? ExitCode.GENERAL,
-        },
-        recovery: { kind: "none" },
-      },
-    };
+    const translatedUrl = taskInfo.output.Data?.TranslatedFileUrl;
+    droppedTranslatedIndex = artifacts.find((artifact) => artifact.url === translatedUrl)?.index;
+    artifacts = artifacts.filter((artifact) => artifact.url !== translatedUrl);
+    if (artifacts.length === 0) {
+      return {
+        artifacts: [],
+        failure: omniTranslationFailure(taskInfo, localize),
+      };
+    }
   }
-
-  const artifacts = collectTaskArtifactUrls(taskInfo.output);
   if (artifacts.length === 0) {
     return {
       artifacts: [],
@@ -367,7 +402,14 @@ function taskDownloadSpecs(
     };
   }
   if (index !== undefined) {
-    const selected = artifacts[index];
+    // Keep --index on the original task numbering after a failed translation is dropped.
+    if (droppedTranslatedIndex === index) {
+      return {
+        artifacts: [],
+        failure: omniTranslationFailure(taskInfo, localize),
+      };
+    }
+    const selected = artifacts.find((artifact) => artifact.index === index);
     if (!selected) {
       return {
         artifacts: [],
@@ -375,8 +417,8 @@ function taskDownloadSpecs(
           stage: "poll",
           error: {
             message: localize({
-              "en-US": `--index ${index} is out of range; this task has ${artifacts.length} artifact(s).`,
-              "zh-CN": `--index ${index} 超出范围；该任务共有 ${artifacts.length} 个产物。`,
+              "en-US": `--index ${index} is out of range; this task has ${originalArtifacts.length} artifact(s).`,
+              "zh-CN": `--index ${index} 超出范围；该任务共有 ${originalArtifacts.length} 个产物。`,
             }),
             code: ExitCode.USAGE,
           },
@@ -395,8 +437,30 @@ function serverOutputMessage(output: DashScopeTaskResponse["output"]): string | 
   return String(text);
 }
 
+function omniTranslationFailure(
+  taskInfo: DashScopeTaskResponse,
+  localize: Localize,
+): ArtifactSpec["priorFailure"] {
+  const message =
+    serverOutputMessage(taskInfo.output) ??
+    localize({
+      "en-US": "Translation business call failed.",
+      "zh-CN": "翻译业务调用失败。",
+    });
+  return {
+    stage: "poll",
+    error: {
+      message,
+      code: ExitCode.GENERAL,
+      ...(taskInfo.output.Code !== undefined ? { api_code: String(taskInfo.output.Code) } : {}),
+      ...(taskInfo.request_id ? { request_id: taskInfo.request_id } : {}),
+    },
+    recovery: { kind: "none" },
+  };
+}
+
 /** Omni tasks expose Success / Data.TranslatedFileUrl; other async tasks omit both. */
 function isOmniBusinessFailure(output: DashScopeTaskResponse["output"]): boolean {
-  if (output.Success === undefined && !output.Data?.TranslatedFileUrl) return false;
+  if (output.Success === undefined) return Boolean(output.Data?.TranslatedFileUrl);
   return output.Success !== true;
 }

@@ -2,10 +2,8 @@ import {
   defineCommand,
   videoGeneratePath,
   image2videoPath,
-  taskPath,
   type DashScopeVideoRequest,
   type DashScopeAsyncResponse,
-  type DashScopeTaskResponse,
   type CommandOutput,
   BailianError,
   ExitCode,
@@ -23,7 +21,7 @@ import {
   parseAigcVideoTaskId,
   parseAigcVideoTaskResult,
 } from "bailian-cli-core";
-import { abortable, abortableSleep, poll } from "bailian-cli-runtime";
+import { abortable, abortableSleep } from "bailian-cli-runtime";
 import { getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
 import { PRIME_FLAGS, resolvePrimeEndpoint, validatePrimeFlags } from "../shared/prime.ts";
@@ -35,14 +33,17 @@ import {
   preflightDeliveryDirectory,
   preflightDestPaths,
   resolveExplicitFilePath,
+  startPipelinedSubmits,
   submitSettled,
   throwIfInterrupted,
   throwIfNoneSubmitted,
+  throwPartialSubmitFailure,
   validateDeliveryFlags,
   withDeliveryBudget,
   type DeliveryBudget,
   type DeliveryFlagInput,
 } from "../shared/delivery.ts";
+import { pollDashScopeTask } from "../shared/dashscope-task.ts";
 import { deliverVideosPipelined, type VideoTaskOutcome } from "./deliver-shared.ts";
 import {
   isAutoModel,
@@ -370,22 +371,14 @@ export default defineCommand({
           AIGC_MCP_SERVER.video,
           ctx.localize,
           async (callTool) => {
-            const submissions = await submitSettled(
+            const pipeline = startPipelinedSubmits(
               concurrent,
               ctx.output,
               async () =>
                 parseAigcVideoTaskId(
                   await abortable(callTool(submitTool, submitArgs), budget.signal),
                 ),
-              "tasks",
-            );
-            throwIfNoneSubmitted(submissions, budget);
-            await deliverVideosPipelined(
-              submissions.map(async (submission): Promise<VideoTaskOutcome> => {
-                if (!submission.ok) {
-                  return { kind: "failed", stage: "generate", error: submission.error };
-                }
-                const taskId = submission.value;
+              async (taskId): Promise<VideoTaskOutcome> => {
                 try {
                   const videoUrl = await pollMcpVideoTask(callTool, taskId, {
                     output: ctx.output,
@@ -397,19 +390,24 @@ export default defineCommand({
                 } catch (error) {
                   return { kind: "failed", stage: "poll", taskId, error };
                 }
-              }),
-              {
-                explicitOut,
-                outDir: flags.outDir,
-                force,
-                settings,
-                output: ctx.output,
-                budget,
-                localize: ctx.localize,
-                recoveryFor: (url) => (url ? { kind: "url" } : { kind: "none" }),
-                noDownload: flags.noDownload === true,
               },
+              (error): VideoTaskOutcome => ({ kind: "failed", stage: "generate", error }),
+              "tasks",
             );
+            await deliverVideosPipelined(pipeline.outcomes, {
+              explicitOut,
+              outDir: flags.outDir,
+              force,
+              settings,
+              output: ctx.output,
+              budget,
+              localize: ctx.localize,
+              recoveryFor: (url) => (url ? { kind: "url" } : { kind: "none" }),
+              noDownload: flags.noDownload === true,
+              beforeReport: async () => {
+                throwIfNoneSubmitted(await pipeline.submissions, budget);
+              },
+            });
           },
           { signal: budget.signal },
         );
@@ -576,41 +574,45 @@ export default defineCommand({
       }
     }
 
-    let resolvedImageUrl: string | undefined;
-    if (imageUrl) {
-      resolvedImageUrl = await client.resolveImageInput(imageUrl, model);
-    }
-    let resolvedLastFrameUrl: string | undefined;
-    if (lastFrameUrl) {
-      resolvedLastFrameUrl = await client.resolveImageInput(lastFrameUrl, model);
-    }
-    let resolvedFileUrl: string | undefined;
-    if (fileUrl) {
-      resolvedFileUrl = await client.uploadFile(fileUrl, model);
-    }
-
-    const { requestPath, body } = buildGenerateBody(
-      resolvedImageUrl,
-      resolvedLastFrameUrl,
-      resolvedFileUrl,
-    );
-
-    // Submit async task(s) — supports --concurrent for parallel generation
     const concurrent = getConcurrency(flags);
-    const submitTask = (signal?: AbortSignal) =>
-      client.requestJson<DashScopeAsyncResponse>({
-        path: requestPath,
-        method: "POST",
-        body,
-        async: true,
-        ...(signal ? { signal } : {}),
-      });
+    const pollInterval = flags.pollInterval ?? 5;
+    const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize: ctx.localize });
+    try {
+      let resolvedImageUrl: string | undefined;
+      if (imageUrl) {
+        resolvedImageUrl = await client.resolveImageInput(imageUrl, model, {
+          signal: budget.signal,
+        });
+      }
+      let resolvedLastFrameUrl: string | undefined;
+      if (lastFrameUrl) {
+        resolvedLastFrameUrl = await client.resolveImageInput(lastFrameUrl, model, {
+          signal: budget.signal,
+        });
+      }
+      let resolvedFileUrl: string | undefined;
+      if (fileUrl) {
+        resolvedFileUrl = await client.uploadFile(fileUrl, model, { signal: budget.signal });
+      }
 
-    // --async: return task ID(s) immediately (still under --timeout / Ctrl-C).
-    // Use settle semantics so a partial submit still reports billed task_ids (O3a).
-    if (flags.async) {
-      const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize: ctx.localize });
-      try {
+      const { requestPath, body } = buildGenerateBody(
+        resolvedImageUrl,
+        resolvedLastFrameUrl,
+        resolvedFileUrl,
+      );
+
+      const submitTask = (signal?: AbortSignal) =>
+        client.requestJson<DashScopeAsyncResponse>({
+          path: requestPath,
+          method: "POST",
+          body,
+          async: true,
+          ...(signal ? { signal } : {}),
+        });
+
+      // --async: return task ID(s) immediately (still under --timeout / Ctrl-C).
+      // Use settle semantics so a partial submit still reports billed task_ids (O3a).
+      if (flags.async) {
         const submissions = await submitSettled(
           concurrent,
           ctx.output,
@@ -627,67 +629,51 @@ export default defineCommand({
         // Interrupt wins over QUOTA/AUTH settle failures (W10).
         throwIfInterrupted(budget);
         throwIfNoneSubmitted(submissions);
-        const firstFailure = submissions.find((entry) => !entry.ok);
-        if (firstFailure && !firstFailure.ok) throw firstFailure.error;
-      } finally {
-        budget.release();
+        throwPartialSubmitFailure(submissions);
+        return;
       }
-      return;
-    }
-
-    const pollInterval = flags.pollInterval ?? 5;
-    const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize: ctx.localize });
-    try {
-      const submissions = await submitSettled(
-        concurrent,
-        ctx.output,
-        async () => (await submitTask(budget.signal)).output.task_id,
-        "tasks",
-      );
-      throwIfNoneSubmitted(submissions, budget);
 
       ctx.output.info({ "en-US": `[Model: ${model}]`, "zh-CN": `[模型：${model}]` });
 
-      // Poll and save each task as it finishes so early completions do not wait on the slowest peer.
-      await deliverVideosPipelined(
-        submissions.map(async (submission): Promise<VideoTaskOutcome> => {
-          if (!submission.ok) {
-            return { kind: "failed", stage: "generate", error: submission.error };
-          }
-          const taskId = submission.value;
+      // Submit, then poll and save each task as soon as that submit finishes.
+      const pipeline = startPipelinedSubmits(
+        concurrent,
+        ctx.output,
+        async () => (await submitTask(budget.signal)).output.task_id,
+        async (taskId): Promise<VideoTaskOutcome> => {
           try {
-            const result = await poll<DashScopeTaskResponse>(client, {
-              output: ctx.output,
-              url: client.url(taskPath(taskId)),
-              intervalSec: pollInterval,
-              timeoutSec: budget.remainingSec(),
-              signal: budget.signal,
-              isComplete: (data) =>
-                (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
-              isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
-              getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
-              getErrorMessage: (data) => {
-                const output = (data as DashScopeTaskResponse).output;
-                return output.message || output.code || undefined;
+            const result = await pollDashScopeTask(
+              {
+                client,
+                output: ctx.output,
+                localize: ctx.localize,
+                settings: { timeout: budget.remainingSec() },
               },
-            });
+              taskId,
+              { pollInterval, signal: budget.signal },
+            );
             return { kind: "videos", taskId, urls: taskVideoUrls(result.output) };
           } catch (error) {
             return { kind: "failed", stage: "poll", taskId, error };
           }
-        }),
-        {
-          explicitOut,
-          outDir: flags.outDir,
-          force,
-          settings,
-          output: ctx.output,
-          budget,
-          localize: ctx.localize,
-          ...(includesEndpoint ? { baseUrl: client.baseUrl, config: client.modelConfigName } : {}),
-          noDownload: flags.noDownload === true,
         },
+        (error): VideoTaskOutcome => ({ kind: "failed", stage: "generate", error }),
+        "tasks",
       );
+      await deliverVideosPipelined(pipeline.outcomes, {
+        explicitOut,
+        outDir: flags.outDir,
+        force,
+        settings,
+        output: ctx.output,
+        budget,
+        localize: ctx.localize,
+        ...(includesEndpoint ? { baseUrl: client.baseUrl, config: client.modelConfigName } : {}),
+        noDownload: flags.noDownload === true,
+        beforeReport: async () => {
+          throwIfNoneSubmitted(await pipeline.submissions, budget);
+        },
+      });
     } finally {
       budget.release();
     }
@@ -761,7 +747,11 @@ async function pollMcpVideoTask(
       return result.videoUrl || undefined;
     }
 
-    if (result.taskStatus === "FAILED") {
+    if (
+      result.taskStatus === "FAILED" ||
+      result.taskStatus === "CANCELED" ||
+      result.taskStatus === "UNKNOWN"
+    ) {
       commandOutput.progress({ "en-US": "Failed.", "zh-CN": "任务失败。" });
       // Pass the server's failure reason through verbatim (AGENTS.md §3);
       // the task id stays as supplementary context in the hint.
@@ -769,7 +759,16 @@ async function pollMcpVideoTask(
       if (serverReason) {
         throw new BailianError(serverReason, ExitCode.GENERAL, videoTaskIdHint(localize, taskId));
       }
-      throw new BailianError(`Video task failed: ${taskId}`, ExitCode.GENERAL);
+      throw new BailianError(
+        result.taskStatus === "FAILED"
+          ? `Video task failed: ${taskId}`
+          : localize({
+              "en-US": `Task ended with status ${result.taskStatus}.`,
+              "zh-CN": `任务以状态 ${result.taskStatus} 结束。`,
+            }),
+        ExitCode.GENERAL,
+        videoTaskIdHint(localize, taskId),
+      );
     }
 
     const remainingMs = deadline - Date.now();

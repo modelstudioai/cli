@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { spawn } from "child_process";
 import { fileURLToPath } from "node:url";
 import { createServer, type Server } from "node:http";
@@ -20,6 +20,8 @@ let syncResponse: Record<string, unknown>;
 let taskOutput: Record<string, unknown>;
 let documents: Record<string, Record<string, unknown>>;
 let failure: "none" | "submit" | "download";
+let occupyOutAfterPreflight: string | undefined;
+let makeOutputDirReadOnly = false;
 const audioUrl = "https://example.com/audio.wav";
 const flags = { url: [audioUrl], model: "fun-asr" };
 const displays = (["text", "json"] as const).flatMap((format) =>
@@ -33,6 +35,8 @@ beforeEach(async () => {
   polls = 0;
   pendingFirst = false;
   failure = "none";
+  occupyOutAfterPreflight = undefined;
+  makeOutputDirReadOnly = false;
   syncResponse = {
     output: { text: "Hello\n" },
     request_id: "sync-request",
@@ -67,6 +71,8 @@ beforeEach(async () => {
       async: request.headers["x-dashscope-async"] === "enable",
       sse: request.headers["x-dashscope-sse"] as string | undefined,
     });
+    if (occupyOutAfterPreflight) writeFileSync(occupyOutAfterPreflight, "occupied\n");
+    if (makeOutputDirReadOnly) chmodSync(directory, 0o555);
     if (failure === "submit") {
       response.writeHead(429).end(
         JSON.stringify({
@@ -111,6 +117,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
+  chmodSync(directory, 0o755);
   rmSync(directory, { recursive: true, force: true });
 });
 
@@ -576,6 +583,35 @@ test("existing --out without --force fails before the request", async () => {
   expect(result.stdout).toBe("");
   expect(JSON.parse(result.stderr).error).toBeDefined();
   expect(requests).toEqual([]);
+});
+
+test("a destination occupied after preflight is not clobbered", async () => {
+  const destination = join(directory, "raced.json");
+  occupyOutAfterPreflight = destination;
+  const result = await invoke(
+    { ...flags, model: "fun-asr-flash", out: destination },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(1);
+  expect(readFileSync(destination, "utf8")).toBe("occupied\n");
+  expect(requests).toHaveLength(1);
+});
+
+test("a write failure after a successful recognize request does not report saved", async () => {
+  const destination = join(directory, "blocked.json");
+  makeOutputDirReadOnly = true;
+  try {
+    const result = await invoke(
+      { ...flags, model: "fun-asr-flash", out: destination },
+      { format: "text", quiet: true },
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).not.toContain("Full result saved to:");
+    expect(existsSync(destination)).toBe(false);
+    expect(requests).toHaveLength(1);
+  } finally {
+    chmodSync(directory, 0o755);
+  }
 });
 
 test("sync existing --out without --force emits no result", async () => {

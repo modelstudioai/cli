@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vite-plus/test";
@@ -14,13 +15,40 @@ import {
 } from "./helpers.ts";
 import { OMNI_ROUTES } from "./topic-routes.ts";
 
+const servers: Server[] = [];
 const tempDirs: string[] = [];
 
-afterEach(() => {
+afterEach(async () => {
+  await Promise.all(
+    servers.splice(0).map(
+      (server) =>
+        new Promise<void>((resolve, reject) => {
+          server.close((error) => (error ? reject(error) : resolve()));
+        }),
+    ),
+  );
   for (const directory of tempDirs.splice(0)) {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+async function startOmniServer(
+  handler: (request: IncomingMessage, response: ServerResponse) => void,
+): Promise<{ origin: string }> {
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => handler(request, response));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  servers.push(server);
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP address");
+  return { origin: `http://127.0.0.1:${address.port}` };
+}
 
 function writeOmniProfile(defaultOmniModel: string): string {
   const directory = mkdtempSync(join(tmpdir(), "bl-omni-cfg-"));
@@ -35,6 +63,51 @@ function writeOmniProfile(defaultOmniModel: string): string {
 const CLONED_VOICE = "qwen-omni-vc-demo-voice-1-abcd";
 
 describe("e2e: omni", () => {
+  test("independently padded audio chunks are decoded before concatenation", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "bl-omni-audio-"));
+    tempDirs.push(directory);
+    const audioOut = join(directory, "padded-chunks.wav");
+    const { origin } = await startOmniServer((_request, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(
+        [
+          `data: ${JSON.stringify({
+            choices: [{ delta: { content: "ok", audio: { data: "AQ==" } } }],
+          })}`,
+          "",
+          `data: ${JSON.stringify({
+            choices: [{ delta: { audio: { data: "AgM=" } } }],
+          })}`,
+          "",
+          "data: [DONE]",
+          "",
+        ].join("\n"),
+      );
+    });
+
+    const { stdout, stderr, exitCode } = await runCommandInProcess(OMNI_ROUTES, [
+      "omni",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--model",
+      "qwen3.5-omni-plus",
+      "--message",
+      "hi",
+      "--audio-out",
+      audioOut,
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const body = parseStdoutJson<{ content?: string; audio_saved?: string }>(stdout);
+    expect(body.content).toBe("ok");
+    expect(body.audio_saved).toBe(audioOut);
+    const wav = readFileSync(audioOut);
+    expect([...wav.subarray(44)]).toEqual([1, 2, 3]);
+  });
+
   test("omni --help 正常退出", async () => {
     const { stderr, exitCode } = await runCommandHelp(OMNI_ROUTES, ["omni", "--help"]);
     expect(exitCode, stderr).toBe(0);

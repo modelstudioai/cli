@@ -112,16 +112,14 @@ function downloadSpecs(
 ): ArtifactSpec[] {
   const status = taskInfo.output.task_status;
   if (status !== "SUCCEEDED") {
-    const detail = taskInfo.output.message || taskInfo.output.code;
-    const message = detail
-      ? localize({
-          "en-US": `Task is not complete (status: ${status}): ${detail}`,
-          "zh-CN": `任务尚未完成（状态：${status}）：${detail}`,
-        })
-      : localize({
-          "en-US": `Task is not complete (status: ${status}).`,
-          "zh-CN": `任务尚未完成（状态：${status}）。`,
-        });
+    const serverMessage = taskInfo.output.Message || taskInfo.output.message;
+    const message =
+      serverMessage === undefined || serverMessage === ""
+        ? localize({
+            "en-US": `Task is not complete (status: ${status}).`,
+            "zh-CN": `任务尚未完成（状态：${status}）。`,
+          })
+        : String(serverMessage);
     return [
       {
         ...baseSpec,

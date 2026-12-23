@@ -37,17 +37,20 @@ import {
 import {
   FORCE_FLAG,
   NO_DOWNLOAD_FLAG,
+  startPipelinedSubmits,
   submitSettled,
   throwIfInterrupted,
   throwIfNoneSubmitted,
+  throwPartialSubmitFailure,
   validateDeliveryFlags,
   withDeliveryBudget,
+  type DeliveryBudget,
 } from "../shared/delivery.ts";
 import {
   IMAGE_NO_TASK_TIMEOUT_HINT,
   defaultImagePrefix,
-  deliverImages,
-  pollImageTasks,
+  deliverImagesPipelined,
+  pollImageTask,
   prepareImageDelivery,
   syncImageUrls,
   type ImageDeliveryPlan,
@@ -247,6 +250,7 @@ export default defineCommand({
         localize: ctx.localize,
         defaultPrefix: defaultImagePrefix("edited", prompt),
         knownItemCount: (flags.n ?? 1) * getConcurrency(flags),
+        imagesPerRequest: flags.n ?? 1,
       });
     // Validate destination before any upload or generation request (dry-run writes nothing).
     const earlyPlan = flags.async || settings.dryRun ? undefined : planDelivery();
@@ -267,149 +271,166 @@ export default defineCommand({
     const model = resolvedModel || "qwen-image-3.0";
     const route = resolveImageEditApi(model);
 
-    // Auto-upload local files (resolve all images in parallel)
-    const resolvedImages = await Promise.all(
-      rawImages.map((image) => ctx.client.resolveImageInput(image, model)),
-    );
-    const n = flags.n ?? 1;
-
-    const promptExtend = resolveBooleanFlag(
-      flags.promptExtend,
-      route.promptExtendDefault,
-      "prompt-extend",
-    );
-
-    const watermark = resolveWatermark(flags.watermark, settings.watermark);
-
-    const parameters: NonNullable<DashScopeImageRequest["parameters"]> = {
-      size: resolveImageSize(flags.size, route.sizeProfile),
-      n,
-      seed: flags.seed,
-      prompt_extend: promptExtend,
-      watermark,
-    };
-
-    let body: DashScopeImageRequest;
-    if (route.inputStyle === "function-base-image") {
-      const baseImageUrl = resolvedImages[0];
-      if (!baseImageUrl) {
-        throw new BailianError(
-          "wanx*-imageedit requires at least one --image as base_image_url.",
-          ExitCode.USAGE,
-        );
-      }
-      body = {
-        model,
-        input: {
-          function: flags.function || "description_edit",
-          prompt,
-          base_image_url: baseImageUrl,
-        },
-        parameters,
-      };
-    } else if (route.inputStyle === "prompt-images") {
-      body = {
-        model,
-        input: {
-          prompt,
-          images: resolvedImages,
-          negative_prompt: flags.negativePrompt || undefined,
-        },
-        parameters,
-      };
-    } else {
-      const contentItems: Array<{ image?: string; text?: string }> = resolvedImages.map(
-        (imageUrl: string) => ({ image: imageUrl }),
+    // Start the run budget before local uploads so --timeout covers upload too.
+    const budget = settings.dryRun
+      ? undefined
+      : withDeliveryBudget({
+          timeoutSec: settings.timeout,
+          localize: ctx.localize,
+          ...(route.useSync ? { timeoutHint: IMAGE_NO_TASK_TIMEOUT_HINT } : {}),
+        });
+    try {
+      // Auto-upload local files (resolve all images in parallel)
+      const resolvedImages = await Promise.all(
+        rawImages.map((image) =>
+          ctx.client.resolveImageInput(image, model, budget ? { signal: budget.signal } : {}),
+        ),
       );
-      contentItems.push({ text: prompt });
-      body = {
-        model,
-        input: {
-          messages: [
-            {
-              role: "user",
-              content: contentItems,
-            },
-          ],
-        },
-        parameters: {
-          ...parameters,
-          negative_prompt: flags.negativePrompt || undefined,
-        },
+      const n = flags.n ?? 1;
+
+      const promptExtend = resolveBooleanFlag(
+        flags.promptExtend,
+        route.promptExtendDefault,
+        "prompt-extend",
+      );
+
+      const watermark = resolveWatermark(flags.watermark, settings.watermark);
+
+      const parameters: NonNullable<DashScopeImageRequest["parameters"]> = {
+        size: resolveImageSize(flags.size, route.sizeProfile),
+        n,
+        seed: flags.seed,
+        prompt_extend: promptExtend,
+        watermark,
       };
-    }
 
-    // Remove undefined parameters
-    stripUndefined(body.parameters as Record<string, unknown>);
-
-    if (settings.dryRun) {
-      let previewBody: DashScopeImageRequest = body;
-      if ("messages" in body.input) {
-        previewBody = {
-          ...body,
+      let body: DashScopeImageRequest;
+      if (route.inputStyle === "function-base-image") {
+        const baseImageUrl = resolvedImages[0];
+        if (!baseImageUrl) {
+          throw new BailianError(
+            "wanx*-imageedit requires at least one --image as base_image_url.",
+            ExitCode.USAGE,
+          );
+        }
+        body = {
+          model,
           input: {
-            messages: body.input.messages.map((message) => ({
-              ...message,
-              content: message.content.map((item) =>
-                item.image ? { ...item, image: redactDataUri(item.image) } : item,
-              ),
-            })),
+            function: flags.function || "description_edit",
+            prompt,
+            base_image_url: baseImageUrl,
           },
+          parameters,
         };
-      } else if ("images" in body.input) {
-        previewBody = {
-          ...body,
+      } else if (route.inputStyle === "prompt-images") {
+        body = {
+          model,
           input: {
-            ...body.input,
-            images: body.input.images?.map((imageUrl) => redactDataUri(imageUrl)),
+            prompt,
+            images: resolvedImages,
+            negative_prompt: flags.negativePrompt || undefined,
           },
+          parameters,
         };
-      } else if ("base_image_url" in body.input) {
-        previewBody = {
-          ...body,
+      } else {
+        const contentItems: Array<{ image?: string; text?: string }> = resolvedImages.map(
+          (imageUrl: string) => ({ image: imageUrl }),
+        );
+        contentItems.push({ text: prompt });
+        body = {
+          model,
           input: {
-            ...body.input,
-            base_image_url: redactDataUri(body.input.base_image_url),
-            mask_image_url: body.input.mask_image_url
-              ? redactDataUri(body.input.mask_image_url)
-              : undefined,
+            messages: [
+              {
+                role: "user",
+                content: contentItems,
+              },
+            ],
+          },
+          parameters: {
+            ...parameters,
+            negative_prompt: flags.negativePrompt || undefined,
           },
         };
       }
-      ctx.output.result({
-        request: previewBody,
-        mode: route.useSync ? "sync" : "async",
-        path: route.path,
-      });
-      return;
-    }
 
-    const concurrent = getConcurrency(flags);
-    const modeInfo = {
-      "en-US": `[Model: ${model}] [Mode: ${route.useSync ? "sync" : "async"}] [Images: ${resolvedImages.length}]`,
-      "zh-CN": `[模型：${model}] [模式：${route.useSync ? "同步" : "异步"}] [图片：${resolvedImages.length}]`,
-    };
-    ctx.output.info(modeInfo);
+      // Remove undefined parameters
+      stripUndefined(body.parameters as Record<string, unknown>);
 
-    if (!route.useSync && flags.async) {
-      await handleAsyncSubmit(ctx.client, ctx.output, settings, ctx.localize, route.path, body, {
-        concurrent,
-      });
-      return;
-    }
+      if (settings.dryRun) {
+        let previewBody: DashScopeImageRequest = body;
+        if ("messages" in body.input) {
+          previewBody = {
+            ...body,
+            input: {
+              messages: body.input.messages.map((message) => ({
+                ...message,
+                content: message.content.map((item) =>
+                  item.image ? { ...item, image: redactDataUri(item.image) } : item,
+                ),
+              })),
+            },
+          };
+        } else if ("images" in body.input) {
+          previewBody = {
+            ...body,
+            input: {
+              ...body.input,
+              images: body.input.images?.map((imageUrl) => redactDataUri(imageUrl)),
+            },
+          };
+        } else if ("base_image_url" in body.input) {
+          previewBody = {
+            ...body,
+            input: {
+              ...body.input,
+              base_image_url: redactDataUri(body.input.base_image_url),
+              mask_image_url: body.input.mask_image_url
+                ? redactDataUri(body.input.mask_image_url)
+                : undefined,
+            },
+          };
+        }
+        ctx.output.result({
+          request: previewBody,
+          mode: route.useSync ? "sync" : "async",
+          path: route.path,
+        });
+        return;
+      }
 
-    const plan = earlyPlan ?? planDelivery();
-    if (route.useSync) {
-      await handleSyncMode(ctx.client, ctx.output, settings, ctx.localize, route.path, body, {
-        concurrent,
-        plan,
-      });
-    } else {
-      await handleAsyncWait(ctx.client, ctx.output, settings, ctx.localize, route.path, body, {
-        concurrent,
-        plan,
-        pollInterval: flags.pollInterval ?? 3,
-      });
+      const concurrent = getConcurrency(flags);
+      const modeInfo = {
+        "en-US": `[Model: ${model}] [Mode: ${route.useSync ? "sync" : "async"}] [Images: ${resolvedImages.length}]`,
+        "zh-CN": `[模型：${model}] [模式：${route.useSync ? "同步" : "异步"}] [图片：${resolvedImages.length}]`,
+      };
+      ctx.output.info(modeInfo);
+
+      if (!route.useSync && flags.async) {
+        await handleAsyncSubmit(ctx.client, ctx.output, settings, ctx.localize, route.path, body, {
+          concurrent,
+          budget: budget!,
+        });
+        return;
+      }
+
+      const plan = earlyPlan ?? planDelivery();
+      if (route.useSync) {
+        await handleSyncMode(ctx.client, ctx.output, settings, ctx.localize, route.path, body, {
+          concurrent,
+          plan,
+          budget: budget!,
+        });
+      } else {
+        await handleAsyncWait(ctx.client, ctx.output, settings, ctx.localize, route.path, body, {
+          concurrent,
+          plan,
+          pollInterval: flags.pollInterval ?? 3,
+          budget: budget!,
+        });
+      }
+    } finally {
+      budget?.release();
     }
   },
 });
@@ -475,32 +496,31 @@ async function handleAutoMcpMode(
   });
   try {
     // One shared MCP session; --concurrent fans out parallel tools/call on it.
-    const outcomes = await withAigcMcpSession(
+    await withAigcMcpSession(
       client,
       AIGC_MCP_SERVER.image,
       localize,
       async (callTool) => {
-        const settled = await submitSettled(concurrent, commandOutput, async () =>
-          parseAigcImageResults(await callTool(AIGC_MCP_TOOL.imageEdit, args)),
+        const pipeline = startPipelinedSubmits(
+          concurrent,
+          commandOutput,
+          async () => parseAigcImageResults(await callTool(AIGC_MCP_TOOL.imageEdit, args)),
+          async (urls): Promise<ImageOutcome> => ({ kind: "images", urls }),
+          (error): ImageOutcome => ({ kind: "failed", stage: "generate", error }),
         );
-        throwIfNoneSubmitted(settled, budget);
-        return settled.map((entry): ImageOutcome =>
-          entry.ok
-            ? { kind: "images", urls: entry.value }
-            : { kind: "failed", stage: "generate", error: entry.error },
-        );
+        await deliverImagesPipelined(pipeline.outcomes, {
+          plan,
+          settings,
+          output: commandOutput,
+          budget,
+          localize,
+          beforeReport: async () => {
+            throwIfNoneSubmitted(await pipeline.submissions, budget);
+          },
+        });
       },
       { signal: budget.signal },
     );
-
-    await deliverImages({
-      outcomes,
-      plan,
-      settings,
-      output: commandOutput,
-      budget,
-      localize,
-    });
   } finally {
     budget.release();
   }
@@ -513,39 +533,35 @@ async function handleSyncMode(
   localize: Localize,
   path: string,
   body: DashScopeImageRequest,
-  options: { concurrent: number; plan: ImageDeliveryPlan },
+  options: { concurrent: number; plan: ImageDeliveryPlan; budget: DeliveryBudget },
 ): Promise<void> {
-  const budget = withDeliveryBudget({
-    timeoutSec: settings.timeout,
-    localize,
-    timeoutHint: IMAGE_NO_TASK_TIMEOUT_HINT,
-  });
-  try {
-    const settled = await submitSettled(options.concurrent, commandOutput, () =>
+  const { budget } = options;
+  const pipeline = startPipelinedSubmits(
+    options.concurrent,
+    commandOutput,
+    () =>
       client.requestJson<DashScopeImageSyncResponse>({
         path,
         method: "POST",
         body,
         signal: budget.signal,
       }),
-    );
-    throwIfNoneSubmitted(settled, budget);
-
-    await deliverImages({
-      outcomes: settled.map((entry): ImageOutcome =>
-        entry.ok
-          ? { kind: "images", urls: syncImageUrls(entry.value) }
-          : { kind: "failed", stage: "generate", error: entry.error },
-      ),
-      plan: options.plan,
-      settings,
-      output: commandOutput,
-      budget,
-      localize,
-    });
-  } finally {
-    budget.release();
-  }
+    async (response): Promise<ImageOutcome> => ({
+      kind: "images",
+      urls: syncImageUrls(response),
+    }),
+    (error): ImageOutcome => ({ kind: "failed", stage: "generate", error }),
+  );
+  await deliverImagesPipelined(pipeline.outcomes, {
+    plan: options.plan,
+    settings,
+    output: commandOutput,
+    budget,
+    localize,
+    beforeReport: async () => {
+      throwIfNoneSubmitted(await pipeline.submissions, budget);
+    },
+  });
 }
 
 /** --async: submit task(s) and return their IDs; partial submits still report billed IDs. */
@@ -556,35 +572,30 @@ async function handleAsyncSubmit(
   localize: Localize,
   path: string,
   body: DashScopeImageRequest,
-  options: { concurrent: number },
+  options: { concurrent: number; budget: DeliveryBudget },
 ): Promise<void> {
-  const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
-  try {
-    const submissions = await submitSettled(
-      options.concurrent,
-      commandOutput,
-      () =>
-        client.requestJson<DashScopeAsyncResponse>({
-          path,
-          method: "POST",
-          body,
-          async: true,
-          signal: budget.signal,
-        }),
-      "tasks",
-    );
-    const taskIds = submissions
-      .filter((entry) => entry.ok)
-      .map((entry) => entry.value.output.task_id);
-    if (taskIds.length > 0) commandOutput.result({ task_ids: taskIds });
-    // Interrupt wins over settle failures.
-    throwIfInterrupted(budget);
-    throwIfNoneSubmitted(submissions);
-    const firstFailure = submissions.find((entry) => !entry.ok);
-    if (firstFailure && !firstFailure.ok) throw firstFailure.error;
-  } finally {
-    budget.release();
-  }
+  const { budget } = options;
+  const submissions = await submitSettled(
+    options.concurrent,
+    commandOutput,
+    () =>
+      client.requestJson<DashScopeAsyncResponse>({
+        path,
+        method: "POST",
+        body,
+        async: true,
+        signal: budget.signal,
+      }),
+    "tasks",
+  );
+  const taskIds = submissions
+    .filter((entry) => entry.ok)
+    .map((entry) => entry.value.output.task_id);
+  if (taskIds.length > 0) commandOutput.result({ task_ids: taskIds });
+  // Interrupt wins over settle failures.
+  throwIfInterrupted(budget);
+  throwIfNoneSubmitted(submissions);
+  throwPartialSubmitFailure(submissions);
 }
 
 /** Submit task(s), poll them under one budget, then deliver every finished image. */
@@ -595,52 +606,45 @@ async function handleAsyncWait(
   localize: Localize,
   path: string,
   body: DashScopeImageRequest,
-  options: { concurrent: number; plan: ImageDeliveryPlan; pollInterval: number },
+  options: {
+    concurrent: number;
+    plan: ImageDeliveryPlan;
+    pollInterval: number;
+    budget: DeliveryBudget;
+  },
 ): Promise<void> {
-  const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
-  try {
-    const submissions = await submitSettled(
-      options.concurrent,
-      commandOutput,
-      () =>
-        client.requestJson<DashScopeAsyncResponse>({
-          path,
-          method: "POST",
-          body,
-          async: true,
-          signal: budget.signal,
-        }),
-      "tasks",
-    );
-    throwIfNoneSubmitted(submissions, budget);
-
-    const taskIds = submissions.flatMap((entry) => (entry.ok ? [entry.value.output.task_id] : []));
-    const polled = await pollImageTasks({
-      client,
-      output: commandOutput,
-      taskIds,
-      pollInterval: options.pollInterval,
-      budget,
-    });
-
-    // Keep submission order; failed submissions have no task_id to poll.
-    let polledCursor = 0;
-    const outcomes = submissions.map((entry): ImageOutcome => {
-      if (!entry.ok) return { kind: "failed", stage: "generate", error: entry.error };
-      const outcome = polled[polledCursor]!;
-      polledCursor += 1;
-      return outcome;
-    });
-
-    await deliverImages({
-      outcomes,
-      plan: options.plan,
-      settings,
-      output: commandOutput,
-      budget,
-      localize,
-    });
-  } finally {
-    budget.release();
-  }
+  const { budget } = options;
+  const pipeline = startPipelinedSubmits(
+    options.concurrent,
+    commandOutput,
+    () =>
+      client.requestJson<DashScopeAsyncResponse>({
+        path,
+        method: "POST",
+        body,
+        async: true,
+        signal: budget.signal,
+      }),
+    (response) =>
+      pollImageTask({
+        client,
+        output: commandOutput,
+        localize,
+        taskId: response.output.task_id,
+        pollInterval: options.pollInterval,
+        budget,
+      }),
+    (error): ImageOutcome => ({ kind: "failed", stage: "generate", error }),
+    "tasks",
+  );
+  await deliverImagesPipelined(pipeline.outcomes, {
+    plan: options.plan,
+    settings,
+    output: commandOutput,
+    budget,
+    localize,
+    beforeReport: async () => {
+      throwIfNoneSubmitted(await pipeline.submissions, budget);
+    },
+  });
 }

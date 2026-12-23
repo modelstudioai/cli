@@ -250,6 +250,37 @@ test("stream source publishes without buffering", async () => {
   expect(readFileSync(destPath, "utf-8")).toBe("streamed");
 });
 
+test("abort racing a disk error keeps the original publish failure", async () => {
+  const controller = new AbortController();
+  const diskError = Object.assign(new Error("ENOSPC: no space left on device"), {
+    code: "ENOSPC",
+  });
+  const result = await saveArtifacts({
+    quiet: true,
+    signal: controller.signal,
+    items: [
+      {
+        index: 0,
+        destPath: join(directory, "a.bin"),
+        source: {
+          kind: "stream",
+          stream: new Readable({
+            read() {
+              controller.abort(new BailianError("Interrupted.", ExitCode.INTERRUPTED));
+              this.destroy(diskError);
+            },
+          }),
+        },
+      },
+    ],
+  });
+
+  expect(result.artifacts[0]?.status).toBe("failed");
+  expect(result.artifacts[0]?.stage).toBe("publish");
+  expect(result.artifacts[0]?.error?.message).toMatch(/ENOSPC/);
+  expect(result.hasInterrupted).toBe(false);
+});
+
 test("explicit recovery overrides task_id inference", async () => {
   writeFileSync(join(directory, "occupied.bin"), "x");
   const result = await saveArtifacts({

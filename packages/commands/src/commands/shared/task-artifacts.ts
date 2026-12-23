@@ -12,11 +12,19 @@ function pushUnique(items: TaskArtifactUrl[], url: string | undefined, format?: 
   items.push(format ? { url, format } : { url });
 }
 
-function formatFromUrl(url: string): string | undefined {
-  const pathPart = url.split("?")[0]?.split("#")[0] ?? url;
-  const dot = pathPart.lastIndexOf(".");
-  if (dot < 0 || dot === pathPart.length - 1) return undefined;
-  const ext = pathPart.slice(dot + 1).toLowerCase();
+function formatFromUrl(url: string | undefined): string | undefined {
+  if (typeof url !== "string" || url.length === 0) return undefined;
+  let pathPart = url.split("?")[0]?.split("#")[0] ?? url;
+  try {
+    pathPart = new URL(url).pathname;
+  } catch {
+    // Relative or non-URL values keep the stripped path.
+  }
+  const slash = pathPart.lastIndexOf("/");
+  const base = slash >= 0 ? pathPart.slice(slash + 1) : pathPart;
+  const dot = base.lastIndexOf(".");
+  if (dot < 0 || dot === base.length - 1) return undefined;
+  const ext = base.slice(dot + 1).toLowerCase();
   return /^[a-z0-9]{1,8}$/.test(ext) ? ext : undefined;
 }
 

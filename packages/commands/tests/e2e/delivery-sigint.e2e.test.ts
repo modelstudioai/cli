@@ -36,7 +36,7 @@ afterEach(async () => {
 });
 
 /** Local mock: submit returns a task id, the task stays RUNNING forever (long poll). */
-async function startLongPollServer(): Promise<PollFixture> {
+async function startLongPollServer(options: { hangPoll?: boolean } = {}): Promise<PollFixture> {
   const requests: string[] = [];
   let notifyFirstPoll!: () => void;
   const firstPoll = new Promise<void>((resolve) => {
@@ -56,13 +56,14 @@ async function startLongPollServer(): Promise<PollFixture> {
       );
       return;
     }
+    notifyFirstPoll();
+    if (options.hangPoll) return;
     response.end(
       JSON.stringify({
         request_id: "req-poll",
         output: { task_id: TASK_ID, task_status: "RUNNING" },
       }),
     );
-    notifyFirstPoll();
   });
   await new Promise<void>((resolve, reject) => {
     server!.once("error", reject);
@@ -73,7 +74,7 @@ async function startLongPollServer(): Promise<PollFixture> {
   return { origin: `http://127.0.0.1:${address.port}`, firstPoll, requests };
 }
 
-function spawnVideoGenerate(origin: string, extraArgs: string[]) {
+function spawnVideoGenerate(origin: string, extraArgs: string[], extraEnv: NodeJS.ProcessEnv = {}) {
   return spawnCommandE2e(
     VIDEO_ROUTES,
     [
@@ -106,6 +107,7 @@ function spawnVideoGenerate(origin: string, extraArgs: string[]) {
       https_proxy: "",
       NO_PROXY: "127.0.0.1",
       no_proxy: "127.0.0.1",
+      ...extraEnv,
     },
   );
 }
@@ -155,16 +157,22 @@ describe("e2e: delivery SIGINT (local mock long poll, subprocess)", () => {
     }
   }, 60_000);
 
-  test("second Ctrl-C right after the first still ends with 130", async () => {
-    const fixture = await startLongPollServer();
-    const spawned = spawnVideoGenerate(fixture.origin, ["--timeout", "120"]);
+  test("second Ctrl-C exits immediately while the first interrupt is held", async () => {
+    // Hold the first interrupt so a lone Ctrl-C cannot finish cleanup by itself.
+    const fixture = await startLongPollServer({ hangPoll: true });
+    const spawned = spawnVideoGenerate(fixture.origin, ["--timeout", "120"], {
+      BAILIAN_E2E_HOLD_INTERRUPT_MS: "8000",
+    });
     try {
       await withDeadline(fixture.firstPoll, POLL_START_TIMEOUT_MS, "first poll");
-      // Back-to-back signals: the repeat lands while the first interrupt is still being handled.
       spawned.child.kill("SIGINT");
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(spawned.child.exitCode).toBeNull();
+      const interruptedAt = Date.now();
       spawned.child.kill("SIGINT");
-      const result = await withDeadline(spawned.result, EXIT_TIMEOUT_MS, "exit after 2x SIGINT");
+      const result = await withDeadline(spawned.result, 3_000, "exit after held 2x SIGINT");
       expect(result.exitCode, result.stderr).toBe(130);
+      expect(Date.now() - interruptedAt).toBeLessThan(3_000);
     } finally {
       spawned.child.kill("SIGKILL");
       await spawned.result;

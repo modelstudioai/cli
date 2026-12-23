@@ -34,9 +34,11 @@ const {
   reportUrlOnlyResult,
   resolveExplicitFilePath,
   safeArtifactFileName,
+  startPipelinedSubmits,
   submitSettled,
   throwIfInterrupted,
   throwIfNoneSubmitted,
+  throwPartialSubmitFailure,
   urlArtifactSpec,
   validateDeliveryFlags,
   withDeliveryBudget,
@@ -130,6 +132,9 @@ test("safeArtifactFileName blocks path escape via task_id-like names", () => {
   expect(safeArtifactFileName("a..b.mp4")).toBe("artifact.mp4");
   expect(safeArtifactFileName(`${"x".repeat(200)}.mp4`).endsWith(".mp4")).toBe(true);
   expect(safeArtifactFileName(`${"x".repeat(200)}.mp4`).length).toBeLessThanOrEqual(180);
+  const cjkName = safeArtifactFileName(`${"图".repeat(100)}.png`);
+  expect(cjkName.endsWith(".png")).toBe(true);
+  expect(Buffer.byteLength(cjkName, "utf8")).toBeLessThanOrEqual(180);
   const settings = { outputDir: directory } as Settings;
   const [path] = allocateDestPaths({
     count: 1,
@@ -162,6 +167,12 @@ test("remapInterruptedArtifacts rewrites only timeout rows; keeps real failures"
         stage: "generate",
         error: { message: "No quota", code: ExitCode.QUOTA },
       },
+      {
+        index: 4,
+        status: "failed",
+        stage: "publish",
+        error: { message: "ENOSPC: no space left on device", code: ExitCode.GENERAL },
+      },
     ]),
   ).toEqual([
     { index: 0, status: "saved", path: "/tmp/a.mp4" },
@@ -182,6 +193,12 @@ test("remapInterruptedArtifacts rewrites only timeout rows; keeps real failures"
       status: "failed",
       stage: "generate",
       error: { message: "No quota", code: ExitCode.QUOTA },
+    },
+    {
+      index: 4,
+      status: "failed",
+      stage: "publish",
+      error: { message: "ENOSPC: no space left on device", code: ExitCode.GENERAL },
     },
   ]);
 });
@@ -225,6 +242,28 @@ test("deliverArtifacts remaps timeout rows to interrupted when Ctrl-C wins", asy
       }),
     ],
   });
+});
+
+test("allocateDestPaths reuses a shared reservation set across calls", () => {
+  const settings = { outputDir: directory } as Settings;
+  const taken = new Set<string>();
+  const first = allocateDestPaths({
+    count: 1,
+    settings,
+    subDir: "videos",
+    nameForIndex: () => "clip.mp4",
+    taken,
+  });
+  const second = allocateDestPaths({
+    count: 1,
+    settings,
+    subDir: "videos",
+    nameForIndex: () => "clip.mp4",
+    taken,
+  });
+  expect(first[0]).toMatch(/clip\.mp4$/);
+  expect(second[0]).toMatch(/clip_1\.mp4$/);
+  expect(first[0]).not.toBe(second[0]);
 });
 
 test("allocateDestPaths keeps an explicit path for exactly one artifact", () => {
@@ -275,8 +314,56 @@ test("priorOutcomeFromError maps abort reasons and plain failures", () => {
   expect(priorOutcomeFromError(new BailianError("No quota", ExitCode.QUOTA), "generate")).toEqual({
     priorFailure: { stage: "generate", error: { message: "No quota", code: ExitCode.QUOTA } },
   });
+  expect(
+    priorOutcomeFromError(
+      new BailianError("No quota", ExitCode.QUOTA),
+      "generate",
+      interrupt.signal,
+    ),
+  ).toEqual({
+    priorFailure: { stage: "generate", error: { message: "No quota", code: ExitCode.QUOTA } },
+  });
+  expect(
+    priorOutcomeFromError(new BailianError("Bad key", ExitCode.AUTH), "poll", interrupt.signal),
+  ).toEqual({
+    priorFailure: { stage: "poll", error: { message: "Bad key", code: ExitCode.AUTH } },
+  });
   expect(priorOutcomeFromError("boom", "poll")).toEqual({
     priorFailure: { stage: "poll", error: { message: "boom", code: ExitCode.GENERAL } },
+  });
+  const requestTimeout = Object.assign(new Error("The operation was aborted"), {
+    name: "AbortError",
+  });
+  expect(priorOutcomeFromError(requestTimeout, "poll")).toEqual({
+    priorFailure: {
+      stage: "poll",
+      error: { message: "The operation was aborted", code: ExitCode.TIMEOUT },
+    },
+  });
+  const live = new AbortController();
+  expect(priorOutcomeFromError(requestTimeout, "generate", live.signal)).toEqual({
+    priorFailure: {
+      stage: "generate",
+      error: { message: "The operation was aborted", code: ExitCode.TIMEOUT },
+    },
+  });
+});
+
+test("priorOutcomeFromError keeps api_code, request_id, and hint", () => {
+  const error = new BailianError("image too large", ExitCode.GENERAL, "Inspect with task_id t1.", {
+    api: { apiCode: "InvalidParameter", requestId: "req-fail" },
+  });
+  expect(priorOutcomeFromError(error, "poll")).toEqual({
+    priorFailure: {
+      stage: "poll",
+      error: {
+        message: "image too large",
+        code: ExitCode.GENERAL,
+        api_code: "InvalidParameter",
+        request_id: "req-fail",
+        hint: "Inspect with task_id t1.",
+      },
+    },
   });
 });
 
@@ -287,6 +374,32 @@ test("multipleArtifactsForSingleOut fails at the publish stage", () => {
       error: { message: expect.stringContaining("2 outputs"), code: ExitCode.GENERAL },
     },
   });
+});
+
+test("startPipelinedSubmits continues a finished submit before a peer submit settles", async () => {
+  const output = { info: vi.fn() };
+  let releaseSlow: (() => void) | undefined;
+  const slow = new Promise<string>((resolve) => {
+    releaseSlow = () => resolve("slow");
+  });
+  const continued: string[] = [];
+  const pipeline = startPipelinedSubmits(
+    2,
+    output,
+    async (index) => (index === 0 ? "fast" : slow),
+    async (value) => {
+      continued.push(value);
+      return value;
+    },
+    (error) => String(error),
+  );
+  await vi.waitFor(() => expect(continued).toEqual(["fast"]));
+  releaseSlow?.();
+  await expect(pipeline.outcomes[1]).resolves.toBe("slow");
+  await expect(pipeline.submissions).resolves.toEqual([
+    { ok: true, value: "fast" },
+    { ok: true, value: "slow" },
+  ]);
 });
 
 test("submitSettled keeps every outcome and throwIfNoneSubmitted rethrows the first error", async () => {
@@ -306,6 +419,19 @@ test("submitSettled keeps every outcome and throwIfNoneSubmitted rethrows the fi
     throw original;
   });
   expect(() => throwIfNoneSubmitted(failed)).toThrow(original);
+});
+
+test("throwPartialSubmitFailure uses exit-code priority instead of the first failure", () => {
+  const quota = new BailianError("No quota", ExitCode.QUOTA);
+  const auth = new BailianError("Bad key", ExitCode.AUTH);
+  expect(() =>
+    throwPartialSubmitFailure([
+      { ok: true, value: "task-1" },
+      { ok: false, error: quota },
+      { ok: false, error: auth },
+    ]),
+  ).toThrow(auth);
+  expect(() => throwPartialSubmitFailure([{ ok: true, value: "task-1" }])).not.toThrow();
 });
 
 test("throwIfNoneSubmitted prefers interrupt over settle failures when nothing succeeded", () => {
@@ -493,6 +619,56 @@ test("reportUrlOnlyResult fills default recovery for failed and interrupted item
   expect(results[1]?.artifacts[0]?.recovery?.kind).toBe("url");
   expect(results[2]?.artifacts[0]?.recovery?.kind).toBe("task_get");
   expect(results[3]?.artifacts[0]?.recovery?.kind).toBe("none");
+});
+
+test("reportUrlOnlyResult keeps interrupted stage and route fields", () => {
+  const budget = withDeliveryBudget({ timeoutSec: 60, localize });
+  const results: Array<{
+    artifacts: Array<{
+      status?: string;
+      stage?: string;
+      task_id?: string;
+      base_url?: string;
+      config?: string;
+      recovery?: { kind?: string };
+      error?: { code?: number };
+    }>;
+  }> = [];
+  const output = {
+    result: (value: (typeof results)[number]) => {
+      results.push(value);
+    },
+  };
+  try {
+    expect(() =>
+      reportUrlOnlyResult({
+        items: [
+          {
+            index: 0,
+            task_id: "task-stop",
+            base_url: "https://dashscope.example",
+            config: "cn-beijing",
+            recovery: { kind: "none" },
+            priorInterrupted: true,
+            interruptedStage: "poll",
+          },
+        ],
+        output,
+        budget,
+      }),
+    ).toThrow(expect.objectContaining({ exitCode: ExitCode.INTERRUPTED }));
+  } finally {
+    budget.release();
+  }
+  expect(results[0]?.artifacts[0]).toMatchObject({
+    status: "interrupted",
+    stage: "poll",
+    task_id: "task-stop",
+    base_url: "https://dashscope.example",
+    config: "cn-beijing",
+    recovery: { kind: "none" },
+    error: { code: ExitCode.INTERRUPTED },
+  });
 });
 
 test("reportUrlOnlyResult fills default recovery for saved URL-only items", () => {

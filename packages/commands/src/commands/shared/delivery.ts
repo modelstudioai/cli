@@ -16,6 +16,7 @@ import {
   runConcurrent,
 } from "bailian-cli-runtime";
 import {
+  artifactErrorFromUnknown,
   defaultRecovery,
   deliverySummaryError,
   saveArtifacts,
@@ -150,17 +151,36 @@ function pathExists(path: string): boolean {
 
 const SAFE_ARTIFACT_NAME_MAX = 180;
 
-/** Truncate a file name to maxLength while keeping a real extension when possible. */
-function clipArtifactFileName(name: string, maxLength: number): string {
-  if (name.length <= maxLength) return name;
-  const extension = extname(name);
-  if (!extension || extension === "." || extension.length >= maxLength) {
-    return name.slice(0, maxLength);
+function utf8ByteLength(value: string): number {
+  return Buffer.byteLength(value, "utf8");
+}
+
+/** Clip a string to maxBytes without splitting a UTF-8 code point. */
+function clipUtf8Bytes(value: string, maxBytes: number): string {
+  if (utf8ByteLength(value) <= maxBytes) return value;
+  let endIndex = value.length;
+  while (endIndex > 0 && utf8ByteLength(value.slice(0, endIndex)) > maxBytes) {
+    endIndex -= 1;
   }
-  const stemBudget = maxLength - extension.length;
+  if (endIndex > 0) {
+    const lastCode = value.charCodeAt(endIndex - 1);
+    if (lastCode >= 0xd800 && lastCode <= 0xdbff) endIndex -= 1;
+  }
+  return value.slice(0, endIndex);
+}
+
+/** Truncate a file name to maxBytes while keeping a real extension when possible. */
+function clipArtifactFileName(name: string, maxBytes: number): string {
+  if (utf8ByteLength(name) <= maxBytes) return name;
+  const extension = extname(name);
+  const extensionBytes = utf8ByteLength(extension);
+  if (!extension || extension === "." || extensionBytes >= maxBytes) {
+    return clipUtf8Bytes(name, maxBytes);
+  }
+  const stemBudget = maxBytes - extensionBytes;
   const stem = name.slice(0, name.length - extension.length);
-  const clippedStem = (stem.slice(0, stemBudget) || "artifact").slice(0, stemBudget);
-  return `${clippedStem}${extension}`;
+  const clippedStem = clipUtf8Bytes(stem, stemBudget) || "artifact";
+  return `${clipUtf8Bytes(clippedStem, stemBudget)}${extension}`;
 }
 
 /**
@@ -227,6 +247,43 @@ export interface AllocateDestPathsOptions {
   /** Sub-directory under the default output directory (ignored with outDir). */
   subDir: string;
   nameForIndex: (index: number) => string;
+  /** Paths already reserved in this run; unique auto names skip these. */
+  taken?: Set<string>;
+}
+
+/** Per-URL publish failures when destination planning throws after remote work finished. */
+export function planFailureSpecs(
+  rows: Array<{
+    index: number;
+    url: string;
+    format?: string;
+    taskId?: string;
+    baseUrl?: string;
+    config?: string;
+    recovery?: ArtifactRecovery;
+  }>,
+  error: unknown,
+): ArtifactSpec[] {
+  const planError = artifactErrorFromUnknown(error, ExitCode.GENERAL);
+  return rows.map((row) => ({
+    index: row.index,
+    destPath: "",
+    url: row.url,
+    ...(row.format ? { format: row.format } : {}),
+    ...(row.taskId ? { task_id: row.taskId } : {}),
+    ...(row.baseUrl ? { base_url: row.baseUrl } : {}),
+    ...(row.config ? { config: row.config } : {}),
+    priorFailure: {
+      stage: "publish",
+      error: planError,
+      recovery:
+        row.recovery ??
+        defaultRecovery({
+          url: row.url,
+          task_id: row.taskId,
+        }),
+    },
+  }));
 }
 
 /** Destination per artifact: explicit path for a single item, else unique auto names (F5). */
@@ -245,7 +302,7 @@ export function allocateDestPaths(options: AllocateDestPathsOptions): string[] {
     options.settings,
     options.outDir ? { flagDir: options.outDir } : { subDir: options.subDir },
   );
-  const taken = new Set<string>();
+  const taken = options.taken ?? new Set<string>();
   return Array.from({ length: options.count }, (_entry, index) => {
     const path = uniquePath(directory, options.nameForIndex(index), taken);
     taken.add(path);
@@ -370,10 +427,18 @@ export function withDeliveryBudget(options: {
     );
 
   const timer = setTimeout(() => controller.abort(timeoutError()), options.timeoutSec * 1000);
+  // Test-only hold so e2e can prove a second Ctrl-C exits before the first cleanup finishes.
+  const holdInterruptMs = Number(process.env.BAILIAN_E2E_HOLD_INTERRUPT_MS ?? "");
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
   const releaseInterrupt = registerInterruptHandler(
     () => {
       interrupted = true;
-      controller.abort(interruptError());
+      const abortInterrupted = () => controller.abort(interruptError());
+      if (Number.isFinite(holdInterruptMs) && holdInterruptMs > 0) {
+        holdTimer = setTimeout(abortInterrupted, Math.min(holdInterruptMs, 30_000));
+        return;
+      }
+      abortInterrupted();
     },
     { exitOnRepeat: true },
   );
@@ -388,6 +453,7 @@ export function withDeliveryBudget(options: {
     interruptError,
     release: () => {
       clearTimeout(timer);
+      if (holdTimer !== undefined) clearTimeout(holdTimer);
       releaseInterrupt();
     },
   };
@@ -401,13 +467,8 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
 
-function describeError(error: unknown): { message: string; code: string | number } {
-  if (error instanceof BailianError) return { message: error.message, code: error.exitCode };
-  if (error instanceof Error && error.name === "TimeoutError") {
-    return { message: error.message, code: ExitCode.TIMEOUT };
-  }
-  if (error instanceof Error) return { message: error.message, code: ExitCode.GENERAL };
-  return { message: String(error), code: ExitCode.GENERAL };
+function describeError(error: unknown): ReturnType<typeof artifactErrorFromUnknown> {
+  return artifactErrorFromUnknown(error, ExitCode.GENERAL);
 }
 
 /** Map a generate/poll failure to a pre-save artifact outcome. */
@@ -417,7 +478,11 @@ export function priorOutcomeFromError(
   signal?: AbortSignal,
 ): Pick<ArtifactSpec, "priorFailure" | "priorInterrupted" | "interruptedStage"> {
   const reason = signal?.aborted ? signal.reason : undefined;
-  if (isInterruptReason(reason) || isInterruptReason(error)) {
+  // Only cancel-caused errors become interrupted; a prior AUTH/QUOTA failure stays itself.
+  if (
+    isInterruptReason(error) ||
+    (isInterruptReason(reason) && (error === reason || isAbortError(error)))
+  ) {
     return { priorInterrupted: true, interruptedStage: stage };
   }
   const source = reason !== undefined && (error === reason || isAbortError(error)) ? reason : error;
@@ -467,6 +532,42 @@ export async function submitSettled<Value>(
 }
 
 /**
+ * Start every submit immediately and chain poll/save per item without waiting
+ * for sibling submissions. Callers still apply O3a after `submissions` settle.
+ */
+export function startPipelinedSubmits<Value, Outcome>(
+  count: number,
+  output: Pick<CommandOutput, "info">,
+  submit: (index: number) => Promise<Value>,
+  continueAfter: (value: Value, index: number) => Promise<Outcome>,
+  failed: (error: unknown, index: number) => Outcome,
+  label: "requests" | "tasks" = "requests",
+): { submissions: Promise<Settled<Value>[]>; outcomes: Promise<Outcome>[] } {
+  if (count > 1) {
+    output.info({
+      "en-US": `[Concurrent: ${count} ${label}]`,
+      "zh-CN": `[并发：${count} ${label === "tasks" ? "个任务" : "个请求"}]`,
+    });
+  }
+  const submissions: Promise<Settled<Value>>[] = [];
+  const outcomes: Promise<Outcome>[] = [];
+  const total = Math.max(1, count);
+  for (let index = 0; index < total; index += 1) {
+    const settled = submit(index).then(
+      (value): Settled<Value> => ({ ok: true, value }),
+      (error: unknown): Settled<Value> => ({ ok: false, error }),
+    );
+    submissions.push(settled);
+    outcomes.push(
+      settled.then((entry) =>
+        entry.ok ? continueAfter(entry.value, index) : failed(entry.error, index),
+      ),
+    );
+  }
+  return { submissions: Promise.all(submissions), outcomes };
+}
+
+/**
  * O3a: nothing was created, so rethrow the first original error without a report.
  * When every submit failed and Ctrl-C already won, prefer exit 130 (W10).
  */
@@ -478,6 +579,44 @@ export function throwIfNoneSubmitted<Value>(
   if (budget?.interrupted) throw budget.interruptError();
   const first = settled[0];
   if (first && !first.ok) throw first.error;
+}
+
+const SUBMIT_EXIT_PRIORITY: ExitCode[] = [
+  ExitCode.INTERRUPTED,
+  ExitCode.USAGE,
+  ExitCode.AUTH,
+  ExitCode.QUOTA,
+  ExitCode.TIMEOUT,
+  ExitCode.NETWORK,
+  ExitCode.GENERAL,
+];
+
+function submitFailureExitCode(error: unknown): ExitCode {
+  if (error instanceof BailianError) return error.exitCode;
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+    return ExitCode.TIMEOUT;
+  }
+  return ExitCode.GENERAL;
+}
+
+function submitFailureRank(error: unknown): number {
+  const rank = SUBMIT_EXIT_PRIORITY.indexOf(submitFailureExitCode(error));
+  return rank < 0 ? SUBMIT_EXIT_PRIORITY.length : rank;
+}
+
+/** After a partial --async report, throw the highest-priority remaining submit failure. */
+export function throwPartialSubmitFailure<Value>(settled: readonly Settled<Value>[]): void {
+  const failures = settled.filter(
+    (entry): entry is Extract<Settled<Value>, { ok: false }> => !entry.ok,
+  );
+  if (failures.length === 0) return;
+  let chosen = failures[0]!;
+  for (const failure of failures.slice(1)) {
+    if (submitFailureRank(failure.error) < submitFailureRank(chosen.error)) {
+      chosen = failure;
+    }
+  }
+  throw chosen.error;
 }
 
 /** Prefer Ctrl-C (130) over a settled peer failure after a partial report (W10). */
@@ -559,6 +698,8 @@ export interface UrlOnlyItem {
   recovery?: ArtifactRecovery;
   priorFailure?: ArtifactSpec["priorFailure"];
   priorInterrupted?: boolean;
+  /** Stage reported for priorInterrupted items. Default "download". */
+  interruptedStage?: ArtifactStage;
 }
 
 /** Report remote URLs without writing files (`--no-download`). */
@@ -587,9 +728,17 @@ export function reportUrlOnlyResult(options: {
       return {
         index: item.index,
         status: "interrupted",
+        stage: item.interruptedStage ?? "download",
+        error: {
+          message: "Delivery interrupted. / 交付已中断。",
+          code: ExitCode.INTERRUPTED,
+        },
         ...(item.url ? { url: item.url } : {}),
+        ...(item.format ? { format: item.format } : {}),
         ...(item.task_id ? { task_id: item.task_id } : {}),
-        recovery: defaultRecovery(item),
+        ...(item.base_url ? { base_url: item.base_url } : {}),
+        ...(item.config ? { config: item.config } : {}),
+        recovery: item.recovery ?? defaultRecovery(item),
       };
     }
     return {

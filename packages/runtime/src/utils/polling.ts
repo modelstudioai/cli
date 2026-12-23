@@ -38,7 +38,11 @@ export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> 
 /** Reject as soon as signal aborts, even if the underlying promise ignores the signal. */
 export function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason);
+  if (signal.aborted) {
+    // The caller typically starts the request before wrapping it; attach a sink.
+    promise.catch(() => undefined);
+    return Promise.reject(signal.reason);
+  }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => {
       reject(signal.reason);

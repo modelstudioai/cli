@@ -32,17 +32,19 @@ import {
 import {
   FORCE_FLAG,
   NO_DOWNLOAD_FLAG,
+  startPipelinedSubmits,
   submitSettled,
   throwIfInterrupted,
   throwIfNoneSubmitted,
+  throwPartialSubmitFailure,
   validateDeliveryFlags,
   withDeliveryBudget,
 } from "../shared/delivery.ts";
 import {
   IMAGE_NO_TASK_TIMEOUT_HINT,
   defaultImagePrefix,
-  deliverImages,
-  pollImageTasks,
+  deliverImagesPipelined,
+  pollImageTask,
   prepareImageDelivery,
   syncImageUrls,
   type ImageDeliveryPlan,
@@ -290,6 +292,7 @@ export default defineCommand({
         localize: ctx.localize,
         defaultPrefix: defaultImagePrefix("image", prompt),
         knownItemCount: n * concurrent,
+        imagesPerRequest: n,
       });
 
     if (!route.useSync && flags.async) {
@@ -363,6 +366,7 @@ async function handleAutoMcpMode(
     localize,
     defaultPrefix: defaultImagePrefix("image", flags.prompt),
     knownItemCount: (flags.n ?? 1) * concurrent,
+    imagesPerRequest: flags.n ?? 1,
   });
 
   commandOutput.info({ "en-US": "[Model: auto] [Mode: mcp]", "zh-CN": "[模型：auto] [模式：mcp]" });
@@ -374,32 +378,31 @@ async function handleAutoMcpMode(
   });
   try {
     // One shared MCP session; --concurrent fans out parallel tools/call on it.
-    const outcomes = await withAigcMcpSession(
+    await withAigcMcpSession(
       client,
       AIGC_MCP_SERVER.image,
       localize,
       async (callTool) => {
-        const settled = await submitSettled(concurrent, commandOutput, async () =>
-          parseAigcImageResults(await callTool(AIGC_MCP_TOOL.imageGen, args)),
+        const pipeline = startPipelinedSubmits(
+          concurrent,
+          commandOutput,
+          async () => parseAigcImageResults(await callTool(AIGC_MCP_TOOL.imageGen, args)),
+          async (urls): Promise<ImageOutcome> => ({ kind: "images", urls }),
+          (error): ImageOutcome => ({ kind: "failed", stage: "generate", error }),
         );
-        throwIfNoneSubmitted(settled, budget);
-        return settled.map((entry): ImageOutcome =>
-          entry.ok
-            ? { kind: "images", urls: entry.value }
-            : { kind: "failed", stage: "generate", error: entry.error },
-        );
+        await deliverImagesPipelined(pipeline.outcomes, {
+          plan,
+          settings,
+          output: commandOutput,
+          budget,
+          localize,
+          beforeReport: async () => {
+            throwIfNoneSubmitted(await pipeline.submissions, budget);
+          },
+        });
       },
       { signal: budget.signal },
     );
-
-    await deliverImages({
-      outcomes,
-      plan,
-      settings,
-      output: commandOutput,
-      budget,
-      localize,
-    });
   } finally {
     budget.release();
   }
@@ -422,27 +425,31 @@ async function handleSyncMode(
     timeoutHint: IMAGE_NO_TASK_TIMEOUT_HINT,
   });
   try {
-    const settled = await submitSettled(options.concurrent, commandOutput, () =>
-      client.requestJson<DashScopeImageSyncResponse>({
-        path,
-        method: "POST",
-        body,
-        signal: budget.signal,
+    const pipeline = startPipelinedSubmits(
+      options.concurrent,
+      commandOutput,
+      () =>
+        client.requestJson<DashScopeImageSyncResponse>({
+          path,
+          method: "POST",
+          body,
+          signal: budget.signal,
+        }),
+      async (response): Promise<ImageOutcome> => ({
+        kind: "images",
+        urls: syncImageUrls(response),
       }),
+      (error): ImageOutcome => ({ kind: "failed", stage: "generate", error }),
     );
-    throwIfNoneSubmitted(settled, budget);
-
-    await deliverImages({
-      outcomes: settled.map((entry): ImageOutcome =>
-        entry.ok
-          ? { kind: "images", urls: syncImageUrls(entry.value) }
-          : { kind: "failed", stage: "generate", error: entry.error },
-      ),
+    await deliverImagesPipelined(pipeline.outcomes, {
       plan: options.plan,
       settings,
       output: commandOutput,
       budget,
       localize,
+      beforeReport: async () => {
+        throwIfNoneSubmitted(await pipeline.submissions, budget);
+      },
     });
   } finally {
     budget.release();
@@ -483,8 +490,7 @@ async function handleAsyncSubmit(
     // Interrupt wins over settle failures.
     throwIfInterrupted(budget);
     throwIfNoneSubmitted(submissions);
-    const firstFailure = submissions.find((entry) => !entry.ok);
-    if (firstFailure && !firstFailure.ok) throw firstFailure.error;
+    throwPartialSubmitFailure(submissions);
   } finally {
     budget.release();
   }
@@ -502,7 +508,7 @@ async function handleAsyncWait(
 ): Promise<void> {
   const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize });
   try {
-    const submissions = await submitSettled(
+    const pipeline = startPipelinedSubmits(
       options.concurrent,
       commandOutput,
       () =>
@@ -513,36 +519,33 @@ async function handleAsyncWait(
           async: true,
           signal: budget.signal,
         }),
+      (response) =>
+        pollImageTask({
+          client,
+          output: commandOutput,
+          localize,
+          taskId: response.output.task_id,
+          pollInterval: options.pollInterval,
+          budget,
+        }),
+      (error): ImageOutcome => ({ kind: "failed", stage: "generate", error }),
       "tasks",
     );
-    throwIfNoneSubmitted(submissions, budget);
-
-    const taskIds = submissions.flatMap((entry) => (entry.ok ? [entry.value.output.task_id] : []));
-    const polled = await pollImageTasks({
-      client,
-      output: commandOutput,
-      taskIds,
-      pollInterval: options.pollInterval,
-      budget,
-    });
-
-    // Keep submission order; failed submissions have no task_id to poll.
-    let polledCursor = 0;
-    const outcomes = submissions.map((entry): ImageOutcome => {
-      if (!entry.ok) return { kind: "failed", stage: "generate", error: entry.error };
-      const outcome = polled[polledCursor]!;
-      polledCursor += 1;
-      return outcome;
-    });
-
-    await deliverImages({
-      outcomes,
+    const taskIds: string[] = [];
+    await deliverImagesPipelined(pipeline.outcomes, {
       plan: options.plan,
       settings,
       output: commandOutput,
       budget,
       localize,
       taskIds,
+      beforeReport: async () => {
+        const submissions = await pipeline.submissions;
+        throwIfNoneSubmitted(submissions, budget);
+        taskIds.push(
+          ...submissions.flatMap((entry) => (entry.ok ? [entry.value.output.task_id] : [])),
+        );
+      },
     });
   } finally {
     budget.release();

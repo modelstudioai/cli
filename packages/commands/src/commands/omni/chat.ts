@@ -428,127 +428,137 @@ export default defineCommand({
 
     const needsResolve =
       rawImageUrls.length > 0 || rawAudioUrls.length > 0 || rawVideoUrls.length > 0;
-    if (needsResolve) {
-      for (const u of rawImageUrls) {
-        const resolved = await ctx.client.uploadFile(u, model);
-        imageUrls.push(resolved);
-      }
-      for (const u of rawAudioUrls) {
-        const resolved = await ctx.client.uploadFile(u, model);
-        audioInputs.push({ source: u, data: resolved });
-      }
-      for (const u of rawVideoUrls) {
-        // Detect: comma-separated = frame list, otherwise single video URL/file
-        if (u.includes(",")) {
-          // Legacy frame list mode
-          const frames = u
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean);
-          // Resolve each frame URL
-          for (const f of frames) {
-            const resolved = await ctx.client.uploadFile(f, model);
-            videoUrls.push(`frame:${resolved}`);
-          }
-        } else {
-          const resolved = await ctx.client.uploadFile(u, model);
-          videoUrls.push(resolved);
-        }
-      }
-    }
-
-    if (imageUrls.length > 0 || audioInputs.length > 0 || videoUrls.length > 0) {
-      // Find last user message and convert to multimodal content array
-      for (let i = allMessages.length - 1; i >= 0; i--) {
-        if (allMessages[i].role === "user") {
-          const existingContent = allMessages[i].content;
-          const contentArray: ChatMessageContent[] = [];
-
-          // Keep existing text
-          if (typeof existingContent === "string") {
-            contentArray.push({ type: "text", text: existingContent });
-          } else if (Array.isArray(existingContent)) {
-            contentArray.push(...existingContent);
-          }
-
-          // Add image URLs
-          for (const url of imageUrls) {
-            contentArray.push({ type: "image_url", image_url: { url } });
-          }
-
-          for (const { source, data } of audioInputs) {
-            contentArray.push({
-              type: "input_audio",
-              input_audio: { data, format: inferInputAudioFormat(source) },
-            });
-          }
-
-          // Add video URLs: frame:xxx are frame list items, others are direct video URLs
-          const frameItems = videoUrls.filter((v) => v.startsWith("frame:")).map((v) => v.slice(6));
-          const directVideoUrls = videoUrls.filter((v) => !v.startsWith("frame:"));
-
-          if (frameItems.length > 0) {
-            contentArray.push({ type: "video", video: frameItems });
-          }
-          for (const url of directVideoUrls) {
-            contentArray.push({ type: "video_url", video_url: { url } });
-          }
-
-          allMessages[i] = { role: "user", content: contentArray };
-          break;
-        }
-      }
-    }
-
-    // --- Build request body ---
-    const body: ChatRequest = {
-      model,
-      messages: allMessages,
-      stream: true,
-      stream_options: { include_usage: true },
-    };
-
-    if (!textOnly) {
-      body.modalities = ["text", "audio"];
-      body.audio = { voice, format: audioFormat };
-    }
-
-    if (flags.maxTokens !== undefined) body.max_tokens = flags.maxTokens;
-    if (flags.temperature !== undefined) body.temperature = flags.temperature;
-
-    if (settings.dryRun) {
-      ctx.output.result({ request: body });
-      return;
-    }
-
-    // Check the audio destination before the billed request. The default name is only known
-    // after the stream, so only its directory is checked up front.
-    if (!textOnly) {
-      if (flags.audioOut) {
-        preflightDestPaths([flags.audioOut], {
-          force: flags.force === true,
+    const budget = settings.dryRun
+      ? undefined
+      : withDeliveryBudget({
+          timeoutSec: settings.timeout,
           localize: ctx.localize,
+          timeoutHint: OMNI_TIMEOUT_HINT,
         });
-      } else {
-        preflightDeliveryDirectory(settings, {
-          subDir: OMNI_AUDIO_SUB_DIR,
-          localize: ctx.localize,
-        });
-      }
-    }
-
-    const modeLabel = textOnly ? "text-only" : `text+audio, voice: ${voice}`;
-    ctx.output.info({
-      "en-US": `[Model: ${model}] [${modeLabel}]`,
-      "zh-CN": `[模型: ${model}] [${textOnly ? "仅文本" : `文本及音频，音色: ${voice}`}]`,
-    });
-
-    const budget = withDeliveryBudget({
-      timeoutSec: settings.timeout,
-      localize: ctx.localize,
-      timeoutHint: OMNI_TIMEOUT_HINT,
-    });
     try {
+      if (needsResolve) {
+        for (const imageUrl of rawImageUrls) {
+          const resolved = await ctx.client.uploadFile(imageUrl, model, { signal: budget?.signal });
+          imageUrls.push(resolved);
+        }
+        for (const audioUrl of rawAudioUrls) {
+          const resolved = await ctx.client.uploadFile(audioUrl, model, { signal: budget?.signal });
+          audioInputs.push({ source: audioUrl, data: resolved });
+        }
+        for (const videoUrl of rawVideoUrls) {
+          // Detect: comma-separated = frame list, otherwise single video URL/file
+          if (videoUrl.includes(",")) {
+            // Legacy frame list mode
+            const frames = videoUrl
+              .split(",")
+              .map((frame) => frame.trim())
+              .filter(Boolean);
+            // Resolve each frame URL
+            for (const frame of frames) {
+              const resolved = await ctx.client.uploadFile(frame, model, {
+                signal: budget?.signal,
+              });
+              videoUrls.push(`frame:${resolved}`);
+            }
+          } else {
+            const resolved = await ctx.client.uploadFile(videoUrl, model, {
+              signal: budget?.signal,
+            });
+            videoUrls.push(resolved);
+          }
+        }
+      }
+
+      if (imageUrls.length > 0 || audioInputs.length > 0 || videoUrls.length > 0) {
+        // Find last user message and convert to multimodal content array
+        for (let i = allMessages.length - 1; i >= 0; i--) {
+          if (allMessages[i].role === "user") {
+            const existingContent = allMessages[i].content;
+            const contentArray: ChatMessageContent[] = [];
+
+            // Keep existing text
+            if (typeof existingContent === "string") {
+              contentArray.push({ type: "text", text: existingContent });
+            } else if (Array.isArray(existingContent)) {
+              contentArray.push(...existingContent);
+            }
+
+            // Add image URLs
+            for (const url of imageUrls) {
+              contentArray.push({ type: "image_url", image_url: { url } });
+            }
+
+            for (const { source, data } of audioInputs) {
+              contentArray.push({
+                type: "input_audio",
+                input_audio: { data, format: inferInputAudioFormat(source) },
+              });
+            }
+
+            // Add video URLs: frame:xxx are frame list items, others are direct video URLs
+            const frameItems = videoUrls
+              .filter((v) => v.startsWith("frame:"))
+              .map((v) => v.slice(6));
+            const directVideoUrls = videoUrls.filter((v) => !v.startsWith("frame:"));
+
+            if (frameItems.length > 0) {
+              contentArray.push({ type: "video", video: frameItems });
+            }
+            for (const url of directVideoUrls) {
+              contentArray.push({ type: "video_url", video_url: { url } });
+            }
+
+            allMessages[i] = { role: "user", content: contentArray };
+            break;
+          }
+        }
+      }
+
+      // --- Build request body ---
+      const body: ChatRequest = {
+        model,
+        messages: allMessages,
+        stream: true,
+        stream_options: { include_usage: true },
+      };
+
+      if (!textOnly) {
+        body.modalities = ["text", "audio"];
+        body.audio = { voice, format: audioFormat };
+      }
+
+      if (flags.maxTokens !== undefined) body.max_tokens = flags.maxTokens;
+      if (flags.temperature !== undefined) body.temperature = flags.temperature;
+
+      if (settings.dryRun) {
+        ctx.output.result({ request: body });
+        return;
+      }
+
+      // Check the audio destination before the billed request. The default name is only known
+      // after the stream, so only its directory is checked up front.
+      if (!textOnly) {
+        if (flags.audioOut) {
+          preflightDestPaths([flags.audioOut], {
+            force: flags.force === true,
+            localize: ctx.localize,
+          });
+        } else {
+          preflightDeliveryDirectory(settings, {
+            subDir: OMNI_AUDIO_SUB_DIR,
+            localize: ctx.localize,
+          });
+        }
+      }
+
+      const modeLabel = textOnly ? "text-only" : `text+audio, voice: ${voice}`;
+      ctx.output.info({
+        "en-US": `[Model: ${model}] [${modeLabel}]`,
+        "zh-CN": `[模型: ${model}] [${textOnly ? "仅文本" : `文本及音频，音色: ${voice}`}]`,
+      });
+
+      if (!budget) return;
+
       // --- Stream request ---
       const res = await ctx.client.request({
         path: chatPath(),
@@ -559,7 +569,7 @@ export default defineCommand({
       });
 
       let textContent = "";
-      let audioBase64 = "";
+      const audioChunks: Buffer[] = [];
       const streamText = format === "text" && !!process.stdout.isTTY;
       const resultOut = process.stdout;
 
@@ -579,9 +589,9 @@ export default defineCommand({
             }
           }
 
-          // Collect audio data
+          // Decode each independently padded chunk before concatenating bytes
           if (delta.audio?.data) {
-            audioBase64 += delta.audio.data;
+            audioChunks.push(Buffer.from(delta.audio.data, "base64"));
           }
         }
       }
@@ -590,8 +600,8 @@ export default defineCommand({
       let audioSaved: string | undefined;
       let saveError: BailianError | undefined;
       let deliveryAbort: unknown;
-      if (audioBase64 && !textOnly) {
-        const pcmBuffer = Buffer.from(audioBase64, "base64");
+      if (audioChunks.length > 0 && !textOnly) {
+        const pcmBuffer = Buffer.concat(audioChunks);
         const wavBuffer = Buffer.concat([buildWavHeader(pcmBuffer.length), pcmBuffer]);
         try {
           budget.signal.throwIfAborted();
@@ -636,7 +646,7 @@ export default defineCommand({
       }
       if (saveError) throw saveError;
     } finally {
-      budget.release();
+      budget?.release();
     }
   },
 });
