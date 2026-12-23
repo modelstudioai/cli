@@ -75,6 +75,8 @@ export interface RunContext {
   readonly command: AnyCommand;
   /** 只含本命令声明的 flag(分流后);全局 flag 在 sources/settings。 */
   flags: ParsedFlags<FlagsDef>;
+  /** Opt-in positional values keyed by PositionalDef.name (empty when none). */
+  positionals?: Record<string, string>;
   /** Whether the runtime-owned --yes flag was explicitly supplied. */
   readonly confirmed: boolean;
   /** Locale selector for runtime-owned command metadata and messages. */
@@ -230,7 +232,7 @@ export function authExchangeReporter(output: CommandOutput): AuthExchangeReporte
 function selectApiKeyTarget(ctx: RunContext) {
   const { command, sources, settings } = ctx;
   if (command.auth !== "apiKey") return;
-  let apiKeyRequirement = command.requiresApiKey?.(ctx.flags) ?? true;
+  let apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
   if (!apiKeyRequirement) return;
   const capability = command.authCapability?.(ctx.flags) ?? ctx.path.join(".");
   const selection = selectApiKeyResolutionSources(sources, capability);
@@ -257,7 +259,7 @@ function selectApiKeyTarget(ctx: RunContext) {
   });
   if (target?.flags) {
     ctx.flags = target.flags;
-    apiKeyRequirement = command.requiresApiKey?.(ctx.flags) ?? true;
+    apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
     if (!apiKeyRequirement) return;
   }
   return { capability, selection, apiKeyRequirement, resolveBaseUrl: target?.resolveBaseUrl };

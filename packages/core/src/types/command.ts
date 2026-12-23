@@ -72,6 +72,20 @@ export type ParsedFlags<F extends FlagsDef> = {
 
 export type AuthRequirement = "apiKey" | "console" | "openapi" | "none";
 
+/**
+ * Opt-in positional argument accepted after the command path (e.g.
+ * `doctor error <code>`). Commands without `positionals` keep the strict
+ * no-positional behavior: trailing bare tokens remain a usage error.
+ */
+export interface PositionalDef {
+  /** Key under {@link CommandContext.positionals}; must not collide with any visible flag. */
+  name: string;
+  /** Placeholder shown in usage errors, e.g. "<code>". */
+  valueHint: string;
+  /** Defaults to true. Optional positionals must come after required ones. */
+  required?: boolean;
+}
+
 // ── Flag 分组:全局(所有命令) + 凭证域(按命令的 auth 可见) ────────────────────
 /** 所有命令都可用的全局 flag。 */
 export const GLOBAL_FLAGS = {
@@ -312,6 +326,8 @@ export interface CommandContext<F extends FlagsDef = FlagsDef, Prepared = undefi
   settings: Settings;
   /** 只含本命令声明的 flag;全局 flag 经 settings 读。 */
   flags: ParsedFlags<F>;
+  /** Parsed opt-in positional arguments keyed by {@link PositionalDef.name}. */
+  positionals?: Record<string, string>;
   /** Network surface; the credential for the command's `auth` is pre-injected. */
   client: Client;
   /** Separate control-plane client for model commands that also query OpenAPI. */
@@ -412,7 +428,10 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
    * Return false for supplied data to use existing model credentials without control-plane lookups. */
   requiresOpenApi?: (flags: ParsedFlags<F>) => boolean;
   /** A public source can optionally use an available key to resolve authenticated dependencies. */
-  requiresApiKey?: (flags: ParsedFlags<F>) => boolean | "optional";
+  requiresApiKey?: (
+    flags: ParsedFlags<F>,
+    positionals?: Record<string, string>,
+  ) => boolean | "optional";
   /**
    * Best-effort secondary console credential for `auth: "apiKey"` or
    * `auth: "openapi"` commands. When true, the runtime additionally resolves
@@ -437,6 +456,11 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   /** Additional help paragraphs rendered below flags. */
   notes?: LocalizedText[];
   flags?: F;
+  /**
+   * Opt-in positional arguments after the command path. The runtime accepts up
+   * to this many trailing bare tokens and exposes them via `ctx.positionals`.
+   */
+  positionals?: readonly PositionalDef[];
   /**
    * Cross-flag validation, after parsing and before run. Return an error message
    * → UsageError; undefined to pass. Single-flag `required` is enforced by the

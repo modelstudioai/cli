@@ -75,6 +75,11 @@ export function refundConsolePage(instanceId: string): string {
   return `https://billing-cost.console.aliyun.com/refund/refund?instanceId=${encodeURIComponent(instanceId)}`;
 }
 
+/** Aliyun support ticket entry — doctor handoff for unresolved server issues. */
+export const SUPPORT_TICKET_URL = "https://smartservice.console.aliyun.com/service/create-ticket";
+
+/** Model Studio error-code reference — doctor handoff for error explanation. */
+export const ERROR_CODE_DOC_URL = "https://help.aliyun.com/zh/model-studio/error-code";
 /**
  * Whitelisted reference docs for `monitor summary` recommendations and todos.
  * The rule engine only emits doc keys; these are the only URLs it may cite.

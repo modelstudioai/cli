@@ -66,12 +66,48 @@ describe("e2e: config", () => {
       DASHSCOPE_BASE_URL?: string;
       timeout?: number;
       watermark?: boolean;
+      skill_fanout?: boolean;
     }>(stdout);
     expect(data.config_file).toBeDefined();
     // 生效 base_url 可能来自文件/默认（base_url）或 env（DASHSCOPE_BASE_URL）
     expect(data.base_url ?? data.DASHSCOPE_BASE_URL).toBeDefined();
     expect(data.timeout).toBeDefined();
     expect(data.watermark).toBe(true);
+    expect(data.skill_fanout).toBe(true);
+  });
+
+  test("config set 将 skill_fanout 作为 boolean 写入并由 config show 读回", async () => {
+    const configDir = mkdtempSync(join(tmpdir(), "bl-config-skill-fanout-"));
+    try {
+      const env = { BAILIAN_CONFIG_DIR: configDir };
+      const setResult = await runCommandE2e(
+        CONFIG_ROUTES,
+        ["config", "set", "--key", "skill_fanout", "--value", "false", "--output", "json"],
+        env,
+      );
+      expect(setResult.exitCode, setResult.stderr).toBe(0);
+      expect(parseStdoutJson<{ skill_fanout?: boolean }>(setResult.stdout).skill_fanout).toBe(
+        false,
+      );
+
+      const persisted = JSON.parse(readFileSync(join(configDir, "config.json"), "utf8")) as Record<
+        string,
+        unknown
+      >;
+      expect(persisted.skill_fanout).toBe(false);
+
+      const showResult = await runCommandE2e(
+        CONFIG_ROUTES,
+        ["config", "show", "--output", "json"],
+        env,
+      );
+      expect(showResult.exitCode, showResult.stderr).toBe(0);
+      expect(parseStdoutJson<{ skill_fanout?: boolean }>(showResult.stdout).skill_fanout).toBe(
+        false,
+      );
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+    }
   });
 
   test("config set 将 watermark 作为 boolean 写入并由 config show 读回", async () => {
