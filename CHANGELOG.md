@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.26.0] - 2026-12-23
+
+### Usage & billing
+
+- [Added] **AI usage and billing analysis**: `bl usage analyze` / `bl billing analyze` compare the last 1–31 days (default 7, UTC+8) with the previous period in one paid Chat call; the default model is `qwen4-max`, independent of the default text model, override with `--analysis-model`.
+- [Added] **Reports and offline reuse**: `--report file.html|pdf` writes a visual report (PDF needs local Chrome/Chromium; Edge on Windows) and never overwrites existing files; live reads need OpenAPI credentials, `--input` reuses query JSON offline.
+
+### Monitoring
+
+- [Added] **Stability review**: `bl monitor summary` summarizes the last 30 days (max 31) of model calls read-only: totals, failing models, cause classification, evidence and prioritized todos; `--depth quick|standard|deep` controls depth, missing data is unknown, times use the machine timezone.
+- [Added] **Script gating and archiving**: `--fail-on warning|alert` exits non-zero after printing the report; `--out` archives the JSON report without overwriting existing files; `--sample` without `--depth` runs deep.
+
+### MCP
+
+- [Changed] **Region routing and fail-fast checks**: On international sites, MCP management and `bl mcp tool` commands fail before any request with guidance to use a Beijing workspace; `bl mcp tools`/`bl mcp call` require an explicit trusted `--url` (it receives your API key). Beijing defaults and explicit `--base-url` are unchanged.
+
+### Skills
+
+- [Added] **Public catalog without credentials**: `bl skill search --source oss` searches the public OSS registry without a workspace or API key; international sites default to OSS. `bl skill list` merges store and OSS by default, with separate rows per source and `local` for untracked directories.
+- [Changed] **Updates cover both catalogs by default (Breaking change)**: `bl skill update` and `--all` now update store and OSS installs together and need an API key when store installs exist; use `--source oss` or `--name all` for OSS only, `--source store` for store only. International sites remain OSS-only.
+- [Changed] **Source value renamed cloud to store (Breaking change)**: JSON `source` in `skill list`/`skill get` is now `store`; `skill update` rows gain `source` (`store`/`oss`); combined `skill list` adds `registries.store/oss`. `--source cloud` still works. Scripts must match `store`.
+- [Fixed] **SkillLocation type export**: `bailian-cli-core` now exports the `SkillLocation` type used by skill catalog declarations.
+
 ## [2.25.0] - 2026-12-17
 
 ### Usage & billing
