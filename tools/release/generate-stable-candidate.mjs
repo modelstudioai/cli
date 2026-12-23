@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const {
   RELEASE_BASE: target,
@@ -133,4 +134,20 @@ if (
   !/^RELEASE_DECISION: (patch|minor|major)\r?\n/.test(readFileSync(body, "utf8"))
 ) {
   throw new Error("Agent 未确认版本类型，已停止创建候选。若涉及大版本，请走开源审批。");
+}
+
+if (capabilityEnabled) {
+  const changedAssets = capabilityAssets.filter(
+    (path) => existsSync(path) && git("diff", "--name-only", "HEAD", "--", path) === path,
+  );
+  if (changedAssets.length) {
+    const formatter = fileURLToPath(
+      new URL("../../node_modules/vite-plus/bin/vp", import.meta.url),
+    );
+    if (!existsSync(formatter))
+      throw new Error("vp is required to format capability assets; run pnpm install");
+    execFileSync(process.execPath, [formatter, "fmt", "--write", ...changedAssets], {
+      stdio: "inherit",
+    });
+  }
 }

@@ -31,7 +31,7 @@ description: 按固定 Git 范围核对并更新百炼 CLI 能力清单与 relat
 
 - 保持 `Capability rows` 只有一张六列表，列顺序固定为 `id`、`name (zh)`、`能力域`、`purpose (zh)`、`entry`、`changelog`。
 - `id` 使用稳定的小写连字符标识。既有能力不随意改名或删除；确需删除时，在最终消息说明替代入口和迁移依据。
-- `能力域` 使用从该文件出发指向领域 `SKILL.md` 的相对链接，并与 `GROUP_OWNER_SKILL` 一致；目标 skill 须在发布名单 `SKILL_MANIFESTS` 中。新增或变更能力域时同步 `Full-pull section titles` 的固定展示名映射。
+- `能力域` 使用从该文件出发指向领域 `SKILL.md` 的相对链接，并与 `entry` 命令所在的 `skills/<skill>/references/commands/` 归属一致；仅 `bl search *` → `bailian-web-search`、`bl finetune opd *` → `bailian-opd` 两个路由例外。目标 skill 须在发布名单 `SKILL_MANIFESTS` 中。新增或变更能力域时同步 `Full-pull section titles` 的固定展示名映射。
 - `purpose (zh)` 一句说明用户能完成什么，不写内部实现。
 - `entry` 必须是经源码核实的**单条** `bl` 命令路径：仅命令段、位置参数占位、`--flag`、`<占位>`、`[可选]` 与简单枚举值；占位符内不要空格，不写 `…`，不用 `;` / `&` / `|` / `` ` `` / `$()` 等控制符。高风险创建入口按现有约定使用 `--dry-run` 预览。机器只做数据契约核对（命令路径、域/prefer、计数），不做 Markdown 对抗解析。**必填 flag 与参数组合由本 Skill 自查。**
 - `changelog` 保留历史注记。追加本次版本前先读该行已有注记：同版本号或同义内容已在则不要重复追加，只补缺失信息。不要为每个 flag 或修复新建一行，也不要把 T1 安装提示复制进清单。
@@ -47,7 +47,8 @@ description: 按固定 Git 范围核对并更新百炼 CLI 能力清单与 relat
 
 ## 4. 交稿前自查
 
-- 清单数据行 id 唯一，六列完整，能力域链接与领域 skill / `SKILL_MANIFESTS` 一致。
+- 清单数据行 id 唯一，六列完整，能力域链接与 `entry` 命令的手册归属一致（联网搜索、OPD 两个路由例外除外），且在 `SKILL_MANIFESTS` 中。
+- 改动过的 `capability-list.md` 与 `related-domains.md` 已用 `vp fmt` 对齐表格列。
 - 每个 `entry` 的命令路径必须以生成 reference 收录为准（prepare 只对照 `references/commands/`，源码有注册但手册未收录仍会被拒）；必填参数已按源码保留，无 `…`、无猜测参数。
 - `related-domains.md` 的所有 prefer `id` 均存在于最终清单。
 - 没有修改 `reach.md`、业务 `SKILL.md`、安装提示或其他发布文件；契约和路由变化应随功能提前合入。

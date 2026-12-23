@@ -276,23 +276,47 @@ export function validateCapabilityAssetRegions(beforeList, afterList, beforeRela
   );
 }
 
-function addCapabilityCommandsFromReference(text, commands) {
-  for (const match of text.matchAll(/^### `bl ([^`]+)`/gm)) commands.add("bl " + match[1].trim());
-  for (const match of text.matchAll(/^## bl ([^\n]+)$/gm)) commands.add("bl " + match[1].trim());
-  for (const match of text.matchAll(/^\| `bl ([^`]+)` \|/gm)) commands.add("bl " + match[1].trim());
+// Routing exceptions: the command reference lives elsewhere, but the capability domain is fixed.
+const CAPABILITY_DOMAIN_ROUTES = [
+  { command: "bl search", domain: "bailian-web-search" },
+  { command: "bl finetune opd", domain: "bailian-opd" },
+];
+
+function addCapabilityCommandsFromReference(text, commands, skill) {
+  const record = (path) => {
+    const command = "bl " + path.trim();
+    if (!commands.has(command)) commands.set(command, new Set());
+    commands.get(command).add(skill);
+  };
+  for (const match of text.matchAll(/^### `bl ([^`]+)`/gm)) record(match[1]);
+  for (const match of text.matchAll(/^## bl ([^\n]+)$/gm)) record(match[1]);
+  for (const match of text.matchAll(/^\| `bl ([^`]+)` \|/gm)) record(match[1]);
 }
 
+// Maps each referenced `bl` command to the skills whose command references list it.
 export function loadCapabilityCommandIndex(root = ".") {
-  const commands = new Set();
+  const commands = new Map();
   for (const skill of CAPABILITY_DOMAIN_SKILLS) {
     const directory = join(root, "skills", skill, "references", "commands");
     if (!existsSync(directory)) continue;
     for (const file of readdirSync(directory)) {
       if (!file.endsWith(".md")) continue;
-      addCapabilityCommandsFromReference(readFileSync(join(directory, file), "utf8"), commands);
+      addCapabilityCommandsFromReference(
+        readFileSync(join(directory, file), "utf8"),
+        commands,
+        skill,
+      );
     }
   }
   return commands;
+}
+
+function capabilityDomainOwners(command, commands) {
+  const route = CAPABILITY_DOMAIN_ROUTES.find(
+    ({ command: prefix }) => command === prefix || command.startsWith(prefix + " "),
+  );
+  if (route) return new Set([route.domain]);
+  return commands.get(command);
 }
 
 function isEntryPlaceholder(token) {
@@ -404,11 +428,27 @@ export function validateCapabilityAssets(capabilityList, relatedDomains, options
     );
     const command = capabilityEntryCommand(entry);
     requireThat(command, "Invalid capability entry: " + id);
-    if (commands)
+    if (commands) {
       requireThat(
         commands.has(command),
         "Unknown capability entry command: " + id + " (" + command + ")",
       );
+      if (commands instanceof Map) {
+        const owners = capabilityDomainOwners(command, commands);
+        requireThat(
+          owners?.has(domainMatch[1]),
+          "Capability domain does not own entry command: " +
+            id +
+            " (" +
+            command +
+            " belongs to " +
+            [...(owners ?? [])].join(", ") +
+            ", got " +
+            domainMatch[1] +
+            ")",
+        );
+      }
+    }
     ids.add(id);
     rowDomains.add(domainMatch[1]);
   }

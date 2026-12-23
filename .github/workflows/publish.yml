@@ -140,8 +140,11 @@ jobs:
           ref: ${{ needs.plan.outputs.base }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
+      - name: 安装格式化工具依赖
+        run: pnpm install --frozen-lockfile
       - name: 安装 Codex CLI
         run: npm install --global @openai/codex@0.162.1
       - name: 用发版 Skill 生成版本、更新日志并核对能力清单

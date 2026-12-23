@@ -280,6 +280,7 @@ test("stable generator enables capability reconciliation when both assets exist"
       mkdirSync(join(dir, pkg), { recursive: true });
       writeFileSync(join(dir, pkg, "package.json"), JSON.stringify({ version }));
     }
+    writeFileSync(join(dir, "package.json"), "{}\n");
     for (const name of ["CHANGELOG.md", "CHANGELOG.zh.md"]) writeFileSync(join(dir, name), old);
     git("add", ".");
     git("commit", "-qm", "published");
@@ -293,7 +294,14 @@ test("stable generator enables capability reconciliation when both assets exist"
     const fakeBin = join(dir, ".git", "bin");
     mkdirSync(fakeBin);
     const prompt = join(dir, ".git", "agent-prompt");
-    writeFileSync(join(fakeBin, "codex"), '#!/bin/sh\ncat > "$FIXTURE_PROMPT"\n', { mode: 0o755 });
+    writeFileSync(
+      join(fakeBin, "codex"),
+      '#!/bin/sh\ncat > "$FIXTURE_PROMPT"\n' +
+        "printf '# Capability list\\n\\n| id | name |\\n| --- | --- |\\n| doctor | 诊断 |\\n' > " +
+        capabilityDir +
+        "/capability-list.md\n",
+      { mode: 0o755 },
+    );
     const generate = spawnSync(
       process.execPath,
       [fileURLToPath(new URL("./generate-stable-candidate.mjs", import.meta.url))],
@@ -320,6 +328,12 @@ test("stable generator enables capability reconciliation when both assets exist"
     expect(input).toContain("再按 bailian-release-capability-list");
     expect(input).toContain(
       "只修改七个 package.json、两份 changelog、capability-list.md 和 related-domains.md",
+    );
+    expect(readFileSync(join(dir, capabilityDir, "capability-list.md"), "utf8")).toBe(
+      "# Capability list\n\n| id     | name |\n| ------ | ---- |\n| doctor | 诊断 |\n",
+    );
+    expect(readFileSync(join(dir, capabilityDir, "related-domains.md"), "utf8")).toBe(
+      "# Related capability domains\n",
     );
   } finally {
     rmSync(dir, { force: true, recursive: true });

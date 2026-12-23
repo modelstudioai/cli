@@ -1467,6 +1467,55 @@ Capability list (1 entries).
       { commands },
     ),
   ).toThrow(/Unknown capability entry command/);
+  const domainLink = (skill) => "[" + skill + "](../../../" + skill + "/SKILL.md)";
+  const withDomain = (list, skill) =>
+    list
+      .replace("| bailian-cli | 平台与通用能力 |", "| " + skill + " | 平台与通用能力 |")
+      .replace(domainLink("bailian-cli"), domainLink(skill));
+  expect(() =>
+    validateCapabilityAssets(
+      withDomain(
+        capabilityList.replace(
+          "bl text chat --message <你的问题>",
+          "bl doctor ask --message <问题>",
+        ),
+        "bailian-gen",
+      ),
+      relatedDomains,
+      { commands },
+    ),
+  ).toThrow(/Capability domain does not own entry command: text-chat/);
+  expect(() =>
+    validateCapabilityAssets(
+      capabilityList.replace("bl text chat --message <你的问题>", "bl doctor ask --message <问题>"),
+      relatedDomains,
+      { commands },
+    ),
+  ).not.toThrow();
+  for (const [skill, entry] of [
+    ["bailian-web-search", "bl search web --query <搜索词>"],
+    ["bailian-opd", "bl finetune opd run --help"],
+  ]) {
+    expect(() =>
+      validateCapabilityAssets(
+        withDomain(capabilityList.replace("bl text chat --message <你的问题>", entry), skill),
+        relatedDomains,
+        { commands },
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateCapabilityAssets(
+        capabilityList.replace("bl text chat --message <你的问题>", entry),
+        relatedDomains,
+        { commands },
+      ),
+    ).toThrow(/Capability domain does not own entry command/);
+  }
+  expect(() =>
+    validateCapabilityAssets(withDomain(capabilityList, "bailian-web-search"), relatedDomains, {
+      commands,
+    }),
+  ).toThrow(/Capability domain does not own entry command/);
   expect(() =>
     validateCapabilityAssets(
       capabilityList,
