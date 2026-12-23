@@ -292,11 +292,19 @@ export class CommandRegistry {
     }
 
     if (matched.length > 0 && node.children.size > 0) {
+      const subcommands = Array.from(node.children.entries())
+        .map(([name, child]) => {
+          if (child.command)
+            return `  ${matched.join(" ")} ${name}    ${this.localize(child.command.description)}`;
+          const subs = Array.from(child.children.keys()).join(", ");
+          return `  ${matched.join(" ")} ${name} [${subs}]`;
+        })
+        .join("\n");
       return {
         kind: "unknown",
         error: new UsageError(
-          `Unknown command: ${this.cliName} ${commandPath.join(" ")}`,
-          this.unknownCommandHint(matched, node),
+          `Unknown command: ${this.cliName} ${commandPath.join(" ")}\n\nAvailable commands:\n${subcommands}`,
+          `${this.cliName} ${matched.join(" ")} --help`,
         ),
       };
     }
@@ -310,7 +318,7 @@ export class CommandRegistry {
     };
   }
 
-  /** Keep the discovery list on hint so JSON `message` stays a single line. */
+  /** Hybrid leaf+group: keep the discovery list on hint so JSON `message` stays a single line. */
   private unknownCommandHint(matched: string[], node: CommandNode): string {
     const help = `${this.cliName} ${matched.join(" ")} --help`;
     const available = this.describeAvailableChildren(node, matched);
@@ -318,9 +326,8 @@ export class CommandRegistry {
   }
 
   /**
-   * "Available commands:" block for a node that owns children, capped so a wide
-   * group still fits one screen. Shared by both unknown-path branches so the
-   * wording cannot drift between them.
+   * "Available commands:" block for a hybrid leaf+group node, capped so a wide
+   * group still fits one screen.
    */
   private describeAvailableChildren(node: CommandNode, matched: string[]): string {
     if (node.children.size === 0) return "";
