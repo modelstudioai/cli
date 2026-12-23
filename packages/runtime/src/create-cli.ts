@@ -391,7 +391,13 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             settings.consoleSite =
               (globalFlags.consoleSite as Settings["consoleSite"]) || undefined;
             settings.consoleSwitchAgent = globalFlags.consoleSwitchAgent || undefined;
-            if (res.command.optionalConsole) {
+            if (res.command.requiresOpenApi?.(ownFlags)) {
+              controlSources = buildSources(
+                globalFlags,
+                (warning) => reporter.output.warning(warning),
+                preControlPlane,
+              );
+            } else if (res.command.optionalConsole) {
               try {
                 const selected = buildSources(
                   globalFlags,
@@ -423,6 +429,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             provisionModelKey:
               opts.modelKeyProvisioning === true && commands[res.path.join(" ")] === res.command,
             flags: ownFlags,
+            positionals: res.positionals,
             confirmed: parsedFlags.yes === true,
             localize,
             settings,

@@ -14,6 +14,8 @@ export interface AcsSignConfig {
   method?: string;
   /** ACS3 canonical query string (sorted, encoded, no leading `?`). */
   queryString?: string;
+  /** Defaults to `application/json`; pass `application/x-www-form-urlencoded` for form bodies. */
+  contentType?: string;
 }
 
 /** Build ACS3 canonical query string from OpenAPI query parameters. */
@@ -50,7 +52,7 @@ export function signAcsRequest(cfg: AcsSignConfig): Record<string, string> {
     "x-acs-date": dateISO,
     "x-acs-signature-nonce": nonce,
     "x-acs-content-sha256": hashedBody,
-    "content-type": "application/json",
+    "content-type": cfg.contentType ?? "application/json",
   };
   if (cfg.securityToken) headers["x-acs-security-token"] = cfg.securityToken;
 

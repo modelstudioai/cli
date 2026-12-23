@@ -3,7 +3,9 @@
 export const AUTO_TITLE = "准备正式版发布 PR（自动）";
 export const MAJOR_TITLE = "准备大版本发布 PR（需开源审批）";
 
-export function startPolicy(run, config) {
+// GitHub checks write access for workflow_dispatch. Bind the original user to
+// the Gate record and reruns independently of the major approval list.
+export function startPolicy(run) {
   const policy =
     run.display_title === AUTO_TITLE
       ? "automatic"
@@ -14,11 +16,11 @@ export function startPolicy(run, config) {
   if (
     run.workflow_id !== 289580512 ||
     run.actor?.type !== "User" ||
-    !config.reviewers.has(run.actor.login.toLowerCase()) ||
-    !config.reviewerIds.includes(run.actor.id) ||
+    !Number.isSafeInteger(run.actor.id) ||
+    run.actor.id <= 0 ||
     (run.triggering_actor && run.triggering_actor.id !== run.actor.id)
   )
-    throw new Error("正式版和大版本必须由授权发布人从 main 发起");
+    throw new Error("请由本人从 main 手动发起 Publish，仅原发起人可以重跑。");
   return { policy, initiator: run.actor.id, startId: run.id };
 }
 

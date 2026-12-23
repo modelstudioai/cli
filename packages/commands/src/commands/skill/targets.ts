@@ -4,11 +4,14 @@ import {
   BailianError,
   computeDirContentHash,
   detectInstalledAgents,
+  formatCommand,
   getSkillsDir,
   installationRoots,
   isSafeSkillName,
   parseSkillNames,
   readSkillLock,
+  type AgentTarget,
+  type CommandContext,
   type SkillLockEntry,
   type SkillLockFile,
   type SkillsIndex,
@@ -198,7 +201,24 @@ export function selectedEntries(flags: Selection, lock = readSkillLock()) {
   });
 }
 export type Target = { root: string; agent: string | null; scope: "user" | "project" };
-export function installTargets(flags: Selection): Target[] {
+type FanoutContext = Pick<CommandContext, "output" | "settings" | "identity">;
+/**
+ * Agents that may receive a link to a canonical install. With `skill_fanout` disabled
+ * this is empty: skills stay under ~/.bailian/skills and no agent directory is touched.
+ */
+export function fanoutAgents(ctx: FanoutContext): AgentTarget[] {
+  if (ctx.settings.skillFanout !== false) return detectInstalledAgents();
+  ctx.output.warning({
+    code: "SKILL_FANOUT_DISABLED",
+    message: {
+      "en-US": `skill_fanout is off: skills are installed under ${getSkillsDir()} only and are not linked into any agent. Re-enable with ${formatCommand(ctx.identity, "config set --key skill_fanout --value true")}.`,
+      "zh-CN": `skill_fanout 已关闭：Skill 只安装到 ${getSkillsDir()}，不会链接到任何 Agent。可运行 ${formatCommand(ctx.identity, "config set --key skill_fanout --value true")} 重新开启。`,
+    },
+    details: { config_key: "skill_fanout" },
+  });
+  return [];
+}
+export function installTargets(flags: Selection, settings: CommandContext["settings"]): Target[] {
   const scope = flags.scope ?? "user";
   const agents = new Set(detectInstalledAgents().map((target) => target.id));
   const targets: Target[] = [];
@@ -207,7 +227,8 @@ export function installTargets(flags: Selection): Target[] {
     const selected =
       flags.agent && flags.agent !== "all"
         ? target.agent === flags.agent
-        : agents.has(target.agent) || (scope === "project" && existsSync(dirname(root)));
+        : (scope === "project" && existsSync(dirname(root))) ||
+          (settings.skillFanout !== false && agents.has(target.agent));
     if (selected) targets.push({ root, ...target });
   }
   if (targets.length === 0 && (!flags.agent || flags.agent === "all")) {

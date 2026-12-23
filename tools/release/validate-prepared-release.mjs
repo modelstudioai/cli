@@ -112,6 +112,7 @@ const dates = ["CHANGELOG.md", "CHANGELOG.zh.md"].map((file) =>
     now(file),
     version,
     previous,
+    policy,
   ),
 );
 if (dates[0] !== dates[1]) throw new Error("Changelog dates disagree");

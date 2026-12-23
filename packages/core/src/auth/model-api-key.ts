@@ -180,7 +180,7 @@ export function hasPinnedModelOrigin(file: ConfigFile, workspaceId?: string): bo
 /** A cached origin belongs to one Profile Key and workspace. Never write an injected Key. */
 export async function resolveModelWorkspaceOrigin(
   sources: ResolutionSources,
-  options: ModelAccessOptions,
+  options: ModelAccessOptions & { cachedOnly?: boolean },
 ): Promise<string | undefined> {
   const { file, configName } = sources;
   const apiKey = file.api_key;
@@ -197,6 +197,7 @@ export async function resolveModelWorkspaceOrigin(
   const saved = file._model_key_origin;
   if (hasPinnedModelOrigin(file, workspaceId)) return undefined;
   if (saved?.workspaceId === workspaceId && saved.workspaceOrigin) return saved.workspaceOrigin;
+  if (options.cachedOnly) return undefined;
   const connection = await lookupModelWorkspace(sources, options);
   if (!connection) return undefined;
   await mutateConfigFile(

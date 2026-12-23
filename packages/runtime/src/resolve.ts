@@ -31,6 +31,8 @@ export type Resolution =
       command: AnyCommand;
       rest: string[];
       parsedFlags: Record<string, unknown>;
+      /** Opt-in positional values keyed by PositionalDef.name (empty when none). */
+      positionals: Record<string, string>;
     }
   | { kind: "usageError"; error: UsageError; command?: AnyCommand };
 
@@ -89,6 +91,34 @@ export function resolve(
       if (timeoutError) throw new UsageError(localize(timeoutError));
     }
 
+    // Opt-in positionals: a bare invocation still shows help; flags without the
+    // required positional are a usage error (same policy as required flags).
+    const positionals: Record<string, string> = {};
+    if (target.kind === "leaf") {
+      const positionalDefs = target.command.positionals ?? [];
+      const positionalValues = target.positionalValues ?? [];
+      positionalDefs.forEach((positional, index) => {
+        const value = positionalValues[index];
+        if (value !== undefined) positionals[positional.name] = value;
+      });
+      if (!showHelp && !hasHelpFlag && !hasVersionFlag && !hasIntrospectFlag) {
+        const requiredCount = positionalDefs.filter(
+          (positional) => positional.required !== false,
+        ).length;
+        if (positionalValues.length < requiredCount) {
+          const missing = positionalDefs[positionalValues.length]!;
+          if (rest.length === 0) showHelp = true;
+          else
+            throw new UsageError(
+              localize({
+                "en-US": `Missing required argument ${missing.valueHint}`,
+                "zh-CN": `缺少必填参数 ${missing.valueHint}`,
+              }),
+            );
+        }
+      }
+    }
+
     if (hasVersionFlag) return { kind: "version" };
     if (hasIntrospectFlag && target.kind !== "unknown") {
       return { kind: "introspect", path: target.matched };
@@ -98,7 +128,14 @@ export function resolve(
       case "leaf":
         return showHelp
           ? { kind: "help", path: target.matched, parsedFlags }
-          : { kind: "run", path: target.matched, command: target.command, rest, parsedFlags };
+          : {
+              kind: "run",
+              path: target.matched,
+              command: target.command,
+              rest,
+              parsedFlags,
+              positionals,
+            };
       case "group":
         return { kind: "help", path: target.matched, parsedFlags };
       case "unknown":

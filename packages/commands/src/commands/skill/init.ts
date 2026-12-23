@@ -4,7 +4,6 @@ import {
   formatCommand,
   BailianError,
   ExitCode,
-  detectInstalledAgents,
   fetchSkillsIndex,
   installSkillWithFanout,
   readSkillLock,
@@ -14,6 +13,7 @@ import {
 import { join } from "node:path";
 import { canonicalSkillPath, planFanoutLinks, summarizeAgents } from "./dry-run-plan.ts";
 import { withSkillMutation } from "./lifecycle.ts";
+import { fanoutAgents } from "./targets.ts";
 
 /** Prefix used to identify first-party Bailian skills in the registry. */
 const BAILIAN_PREFIX = "bailian-";
@@ -61,7 +61,7 @@ export default defineSkillCommand({
 
       // Discover all bailian-* skills from the live registry index
       const names = Object.keys(index.skills).filter((name) => name.startsWith(BAILIAN_PREFIX));
-      const agents = detectInstalledAgents();
+      const agents = fanoutAgents(ctx);
 
       if (ctx.settings.dryRun) {
         ctx.output.result({

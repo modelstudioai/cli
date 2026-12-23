@@ -1,7 +1,7 @@
 ---
 name: bailian-web-search
 metadata:
-  version: "2.25.0"
+  version: "2.27.0"
   requires:
     bins: ["bl"]
 description: >-

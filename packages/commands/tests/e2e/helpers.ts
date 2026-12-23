@@ -28,6 +28,8 @@ export {
 };
 export type { RunCliResult };
 
+export { hasOpenApiSeedCredential } from "e2e/isolation";
+
 export {
   isBailianE2EEnabled,
   isBailianE2EMediaEnabled,
@@ -126,6 +128,15 @@ export async function runCommandE2e(
 
 /** Console live: isolate and seed host access_token. */
 export async function runConsoleCommandE2e(
+  routes: E2eRouteExports,
+  args: string[],
+  envOverrides: NodeJS.ProcessEnv = {},
+): Promise<RunCliResult> {
+  return runCommandE2e(routes, args, envOverrides, { seedCredentials: true });
+}
+
+/** OpenAPI live: isolate and seed the host OAuth STS credential (never the refresh token). */
+export async function runOpenApiCommandE2e(
   routes: E2eRouteExports,
   args: string[],
   envOverrides: NodeJS.ProcessEnv = {},

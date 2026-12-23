@@ -164,7 +164,7 @@ bl log audit enable --output json
 
 | Flag                           | Type   | Required | Description                                              |
 | ------------------------------ | ------ | -------- | -------------------------------------------------------- |
-| `--hours <hours>`              | number | no       | Hours to look back (default: 1)                          |
+| `--hours <hours>`              | number | no       | Hours to look back (default window: 15 days)             |
 | `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch); overrides --days     |
 | `--end-time <time>`            | string | no       | Range end (ISO date or ms epoch); default: now           |
 | `--request-id <id>`            | string | yes      | Model request ID (from `log audit list`)                 |
@@ -401,7 +401,7 @@ bl log inference enable --output json
 
 | Flag                           | Type   | Required | Description                                              |
 | ------------------------------ | ------ | -------- | -------------------------------------------------------- |
-| `--hours <hours>`              | number | no       | Hours to look back (default: 1)                          |
+| `--hours <hours>`              | number | no       | Hours to look back (default window: 15 days)             |
 | `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch); overrides --days     |
 | `--end-time <time>`            | string | no       | Range end (ISO date or ms epoch); default: now           |
 | `--request-id <id>`            | string | yes      | Model request ID (from `log inference list`)             |

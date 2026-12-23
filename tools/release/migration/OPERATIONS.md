@@ -1,6 +1,12 @@
 # Publish operations
 
-Start releases from **Publish** with `repair` empty. See the [workflow diagram](../../../docs/agents/publish.md). Choosing `beta 版` (channel) keeps the selected branch, npm tag, GitHub prerelease, OSS mirror and shared sync-release.json. Use an up-to-date branch. For minor/patch choose `main` and `正式版`. The allowlisted initiator authorizes the release. The App records the generated commit, and the Gate checks it against CI and the published baseline. For a major choose `大版本（需开源审批）`. After external clearance an authorized human must submit an approving review on the current head with exactly `开源审批已通过 v3.0.0 OSS-123` (replace version and public reference). Never post internal links or documents. A replacement inherits its original policy and requires new clearance for a major. Historical test receipts cannot authorize a live release.
+Start releases from **Publish** with `repair` empty. See the [workflow diagram](../../../docs/agents/publish.md). Choosing `beta 版` (channel) keeps the selected branch, npm tag, GitHub prerelease, OSS mirror and shared sync-release.json. Use an up-to-date branch. Anyone with repository write access can start a stable or major release on `main`. Only the original initiator can rerun the request. For minor/patch choose `正式版`. The App records the generated commit, and the Gate checks it against CI and the published baseline. For a major choose `大版本（需开源审批）`. After external clearance a reviewer listed by login in `RELEASE_APPROVERS` and numeric ID in `RELEASE_REVIEWER_IDS` must submit an approving review on the current head with exactly `开源审批已通过 v3.0.0 OSS-123` (replace version and public reference). Never post internal links or documents. A replacement inherits its original policy and requires new clearance for a major. Historical test receipts cannot authorize a live release.
+
+## Build failure before upload
+
+Keep the failed run. Merge the build fix into main and start **Publish** on the new main under the original policy, with both channel and repair empty. The new plan must identify a single failed first attempt, successful authorization, a failure in the build step, skipped artifact upload and reservation, no other writes, and zero artifacts. It verifies the earlier completed ledger and checks the published baseline against GitHub releases and tags, npm and both CDN pointers. Its summary identifies the failed PR, run and replacement source.
+
+The replacement goes through candidate generation, CI, Gate and any required major clearance again. A missing or ambiguous record, a failed upload, an expired artifact or a failed admission does not qualify. Never rerun the producer or mark a failed run as delivered.
 
 ## Recovery from an admitted stable release
 
@@ -25,7 +31,7 @@ For `reconcile-oss`, use an independent, allowlisted review of a same-repository
 - Publish the approved tarballs in dependency order using `npm publish --tag latest`. Each successful package becomes the default immediately. No separate dist-tag permission is required. An error or timeout stops the job immediately. The workflow never retries a write or polls npm to reinterpret the result. The CDN step requires a successful seven-package job from the same run and attempt.
 - Keep the pre-write checks for rollback and ownership. For a separate repair, skip existing packages only if their SHA-512 matches the approved archive and latest points to the same version. If only one matches, stop. Investigate ambiguous writes before resuming. The registry may take time to show changes. Package and CDN writes are separate requests, so a partial cutover remains possible.
 - FC acknowledgement checks sizes, not server-side content hashes. An ambiguous OSS write requires read-back and investigation.
-- Before the first reservation, investigate a failed build or admission separately. Repair cannot create a new generation. If a prior failed release has no trustworthy approved artifact, do not substitute a rebuild or edit controls to skip it.
+- Before the first reservation, only the verified pre-upload failure described above permits a fresh candidate. Repair cannot create a new generation. For any other failure, investigate separately. Do not substitute a rebuild or edit controls to skip it.
 
 ## Ledger installation
 

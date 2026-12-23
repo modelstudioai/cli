@@ -75,6 +75,8 @@ export interface RunContext {
   readonly command: AnyCommand;
   /** 只含本命令声明的 flag(分流后);全局 flag 在 sources/settings。 */
   flags: ParsedFlags<FlagsDef>;
+  /** Opt-in positional values keyed by PositionalDef.name (empty when none). */
+  positionals?: Record<string, string>;
   /** Whether the runtime-owned --yes flag was explicitly supplied. */
   readonly confirmed: boolean;
   /** Locale selector for runtime-owned command metadata and messages. */
@@ -94,6 +96,7 @@ export interface RunContext {
   commandPacks: CommandPackManager;
   /** Network surface with the credential baked in — set by {@link authStage}. */
   client: Client;
+  openApiClient?: Client;
   /** Rewrite the profile pinned in runtime recovery hints (API Key fallback). */
   setRecoveryConfigName?: (name: string | undefined) => void;
 }
@@ -229,7 +232,7 @@ export function authExchangeReporter(output: CommandOutput): AuthExchangeReporte
 function selectApiKeyTarget(ctx: RunContext) {
   const { command, sources, settings } = ctx;
   if (command.auth !== "apiKey") return;
-  let apiKeyRequirement = command.requiresApiKey?.(ctx.flags) ?? true;
+  let apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
   if (!apiKeyRequirement) return;
   const capability = command.authCapability?.(ctx.flags) ?? ctx.path.join(".");
   const selection = selectApiKeyResolutionSources(sources, capability);
@@ -256,7 +259,7 @@ function selectApiKeyTarget(ctx: RunContext) {
   });
   if (target?.flags) {
     ctx.flags = target.flags;
-    apiKeyRequirement = command.requiresApiKey?.(ctx.flags) ?? true;
+    apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
     if (!apiKeyRequirement) return;
   }
   return { capability, selection, apiKeyRequirement, resolveBaseUrl: target?.resolveBaseUrl };
@@ -374,6 +377,17 @@ export const authStage: Middleware = async (ctx, next) => {
   const apiTarget = selectApiKeyTarget(ctx);
   if (apiTarget) {
     const { capability, selection, apiKeyRequirement } = apiTarget;
+    const needsOpenApi = command.requiresOpenApi?.(ctx.flags);
+    if (needsOpenApi && !settings.dryRun) {
+      const control = ctx.controlSources ?? sources;
+      const provider = createProvider(control);
+      provider.assertAvailable();
+      ctx.openApiClient = new Client({
+        ...base,
+        openApiProvider: bindOpenApiConsoleCredentials(provider),
+        openApiAccountSources: control,
+      });
+    }
     const route = resolveApiKeyRoute(
       capability,
       ctx.flags,
@@ -381,7 +395,9 @@ export const authStage: Middleware = async (ctx, next) => {
     );
     // A command-owned --workspace-id is not part of the global credential flags.
     let apiSources =
-      (ctx.provisionModelKey || settings.dryRun) && typeof ctx.flags?.workspaceId === "string"
+      !command.requiresOpenApi &&
+      (ctx.provisionModelKey || settings.dryRun) &&
+      typeof ctx.flags?.workspaceId === "string"
         ? {
             ...selection.sources,
             flags: { ...selection.sources.flags, workspaceId: ctx.flags.workspaceId },
@@ -416,7 +432,13 @@ export const authStage: Middleware = async (ctx, next) => {
       cred = resolveApiKey(apiSources);
     } catch (err) {
       const missing = err instanceof CredentialError && err.reason === "missing-api-key";
-      if (missing && apiKeyRequirement === true && ctx.provisionModelKey && route !== "external") {
+      if (
+        missing &&
+        apiKeyRequirement === true &&
+        ctx.provisionModelKey &&
+        needsOpenApi !== false &&
+        route !== "external"
+      ) {
         missingKey = err;
       } else if (requireCredential && !(missing && apiKeyRequirement === "optional")) {
         throw err;
@@ -438,7 +460,10 @@ export const authStage: Middleware = async (ctx, next) => {
     const modelEndpoint = resolveModelBaseUrlState(apiSources);
     const workspaceId = resolveWorkspaceId(apiSources);
     if (!workspaceOrigin && ctx.provisionModelKey && cred && route === "inference") {
-      workspaceOrigin = await resolveModelWorkspaceOrigin(apiSources, modelOptions);
+      workspaceOrigin = await resolveModelWorkspaceOrigin(apiSources, {
+        ...modelOptions,
+        cachedOnly: needsOpenApi === false,
+      });
     }
     if (
       !workspaceOrigin &&

@@ -197,6 +197,28 @@ Choose one scope (`--model` or `--all`) and one direction (`--on` or `--off`). R
 
 The deprecated commands `usage stats`, `usage summary`, `usage free` and `usage freetier` remain available. Use `usage overview` for totals, `usage models` for model rows and `benefit free-tier` for quota queries and settings. Query usage and quota separately for a combined summary.
 
+## Stability review
+
+Console login is required (`bl auth login --oauth` or `bl auth login --console`). `monitor summary` runs the whole read-only stability review in one command: totals, failing models, per-model cause classification, evidence and prioritized todos.
+
+```sh
+bl monitor summary --days 30
+bl monitor summary --days 7 --depth quick
+bl monitor summary --days 30 --depth deep --top 8
+bl monitor summary --days 7 --fail-on alert --output json
+bl monitor summary --days 30 --out ./stability-report.json
+```
+
+`--depth quick` stops after the first layer; `standard` (default) adds the per-model error mix, peak day/hour and cross checks (alert coverage, log/delivery switches, instantaneous rate limits); `deep` adds failure-log samples and request bodies where the platform kept them. `--model`, `--api-key-id`, `--channel` and `--source` narrow every read. Defaults: 30 days (max 31), top 5 failing models, `+08:00` peak alignment, 4 parallel reads.
+
+Giving `--sample` without `--depth` promotes the run to `deep` (a warning says so, and `analysis.depthPromoted` records it); combining `--sample` with an explicit `quick`/`standard` is a usage error. `--sample 0` keeps the extra deep evidence but skips log sampling.
+
+Times use the machine's local timezone, the same convention as the other `monitor`/`log` commands: naive `--start-time`/`--end-time` values are local, and the period plus peak day/hour carry that same local offset, so they line up with the call times printed in logs. Pass an explicit offset (or `Z`) to pin an absolute window. `--start-time` overrides `--days` and says so with a warning. `--api-key-id` narrows monitor reads and both log samplers; `--channel`/`--source` narrow monitor and audit reads (the inference-log API has no such fields, which the report lists as an evidence gap). `--concurrent` bounds every parallel stage; log sampling stays serialized to avoid gateway flow control.
+
+The command never writes: quota increases, alert rules and log/delivery switches only appear as recommendations. Missing data is reported as `unknown` with a reason code, never as zero. Audit logs reach back at most 168 hours; hourly 429 series locate the relative peak and may be undersampled; rate-limit pressure is an instantaneous 5-minute value. Use `--fail-on warning|alert` to exit non-zero after the report is printed, for scheduled checks.
+
+`--out` archives the same JSON document (also in text mode) and never overwrites an existing file. Request/response bodies are included only when the platform retained them; review the file before sharing.
+
 ## ParseX
 
 Parse documents or audio/video and extract structured fields through the workspace-scoped ParseX API:
@@ -320,6 +342,8 @@ On any site, browse OSS with `bl skill list --source oss` or `bl skill search --
 Skill commands check unpinned installations from the selected sources and report available updates on stderr. The check reuses catalog reads and caches revisions for 24 hours. Removal uses the cache offline. By default, `bl skill update` prints a text table with each agent’s status, reason and installation path. Check `REASON` and `INSTALLED_PATH` to locate link conflicts. For structured results in scripts, pass `--output json`.
 
 In China, Skill installation activates inactive MCP dependencies by default, which may incur charges. Use `--dry-run` to preview the activation plan. On international sites, `bl skill add --name <name>` and `bl skill add --all` install OSS skills but skip MCP setup with a warning. Pass `--with-mcp false` to skip setup without this warning.
+
+By default, `bl skill init`, `bl skill add` and `bl skill update` install each skill under `~/.bailian/skills` and link it into every coding agent they detect. To keep skills in `~/.bailian/skills` only, run `bl config set --key skill_fanout --value false`; an explicit `--agent <id>` still installs into that agent.
 
 **MCP routing.** With an official international model URL, or an international Profile and no configured model URL, the CLI rejects MCP management and `bl mcp tool` commands before sending a request. In these cases, direct MCP sessions (`bl mcp tools` and `bl mcp call`) require `--url <endpoint>`. Use only a trusted endpoint because it receives your API key. In Beijing, both commands default to the model base URL.
 

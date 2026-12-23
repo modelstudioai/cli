@@ -165,6 +165,26 @@ export {
   type CreateUserReqDTO,
 } from "./bailian-control.ts";
 export {
+  callWorkorderApi,
+  planWorkorderRequest,
+  workorderHost,
+  WORKORDER_API_VERSION,
+  type WorkorderActionResponse,
+  type WorkorderCall,
+  type WorkorderCategory,
+  type WorkorderEnumValue,
+  type WorkorderListResponse,
+  type WorkorderNote,
+  type WorkorderProduct,
+  type WorkorderProductDirectory,
+  type WorkorderRequestPlan,
+  type WorkorderResponse,
+  type WorkorderTicket,
+  type WorkorderTicketListResponse,
+  type WorkorderTicketResponse,
+  type WorkorderTicketSummary,
+} from "./workorder.ts";
+export {
   buildAcsCanonicalQuery,
   signAcsRequest,
   type AcsQueryParams,

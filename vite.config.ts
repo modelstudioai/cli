@@ -120,6 +120,15 @@ export default defineConfig({
         },
       },
       {
+        // doctor 的进程内工具调用需要把父命令已解析的凭证委托给捕获型 dispatch，
+        // 且其规划/合成 LLM client 与 advisor 同属自带 OpenAI 兼容客户端（不经过
+        // core 的 request/requestJson 通道）的受控例外；仅限 shared.ts 装配层。
+        files: ["packages/commands/src/commands/doctor/shared.ts"],
+        rules: {
+          "no-restricted-properties": restrictCommandCapabilities("exportApiCredential"),
+        },
+      },
+      {
         // RL/OPD 沙箱执行器把 API 凭证委托给隔离沙箱内嵌的 dashscope SDK（不经过
         // core 的 request/requestJson 通道），与 managed-agent/_engine、advisor 的
         // 嵌入式 SDK 委托同属受控例外；仅限执行器本身，不波及整个 finetune 命令族。
