@@ -80,7 +80,7 @@ describe("e2e: video generate (t2v)", () => {
     expect(stderr).toMatch(/--workspace-id.*--prime/i);
   });
 
-  test("Prime dry-run 输出 workspace Endpoint 和请求体", async () => {
+  test("Prime dry-run 输出待解析的 workspace Endpoint 和请求体", async () => {
     const { stdout, stderr, exitCode } = await runIsolatedVideoGenerate(
       [
         "video",
@@ -101,7 +101,7 @@ describe("e2e: video generate (t2v)", () => {
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<{ endpoint?: string; request?: { model?: string } }>(stdout);
     expect(data.endpoint).toBe(
-      "https://ws_test.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
+      "https://workspace-pending.invalid/api/v1/services/aigc/video-generation/video-synthesis",
     );
     expect(data.request?.model).toBe("wan3.0-video-prime");
   });
@@ -331,6 +331,165 @@ test("Token Plan accepts explicit standard HappyWan", async () => {
   });
 });
 
+test("Token Plan HappyWan Profile default with --seed keeps wan3.0-video without --model", async () => {
+  const configDir = makeE2eOutputDir("video-t2v-token-plan-happywan-seed");
+  writeFileSync(
+    join(configDir, "config.json"),
+    JSON.stringify({
+      "token-plan": {
+        api_key: "sk-sp-e2e-placeholder",
+        base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+        default_video_model: "happywan",
+        default_image_to_video_model: "happywan",
+        default_reference_to_video_model: "happywan",
+      },
+    }),
+  );
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "generate",
+      "--config",
+      "token-plan",
+      "--prompt",
+      "Synthetic fixture",
+      "--seed",
+      "42",
+      "--dry-run",
+      "--output",
+      "json",
+    ],
+    {
+      ...EMPTY_MODEL_ENV,
+      BAILIAN_CONFIG_DIR: configDir,
+    },
+  );
+  expect(exitCode, stderr).toBe(0);
+  const data = parseStdoutJson<{
+    request?: { model?: string; parameters?: { seed?: number } };
+  }>(stdout);
+  expect(data.request?.model).toBe("wan3.0-video");
+  expect(data.request?.parameters?.seed).toBe(42);
+});
+
+test("Token Plan HappyWan Profile default without legacy flags keeps happywan", async () => {
+  const configDir = makeE2eOutputDir("video-t2v-token-plan-happywan-preset");
+  writeFileSync(
+    join(configDir, "config.json"),
+    JSON.stringify({
+      "token-plan": {
+        api_key: "sk-sp-e2e-placeholder",
+        base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+        default_video_model: "happywan",
+      },
+    }),
+  );
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "generate",
+      "--config",
+      "token-plan",
+      "--prompt",
+      "Synthetic fixture",
+      "--dry-run",
+      "--output",
+      "json",
+    ],
+    {
+      ...EMPTY_MODEL_ENV,
+      BAILIAN_CONFIG_DIR: configDir,
+    },
+  );
+  expect(exitCode, stderr).toBe(0);
+  expect(parseStdoutJson(stdout)).toMatchObject({
+    request: { model: "happywan" },
+  });
+});
+
+test("Token Plan custom Profile default with --seed keeps the configured model", async () => {
+  const configDir = makeE2eOutputDir("video-t2v-token-plan-custom-seed");
+  writeFileSync(
+    join(configDir, "config.json"),
+    JSON.stringify({
+      "token-plan": {
+        api_key: "sk-sp-e2e-placeholder",
+        base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+        default_video_model: "happyhorse-1.1-t2v",
+      },
+    }),
+  );
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "generate",
+      "--config",
+      "token-plan",
+      "--prompt",
+      "Synthetic fixture",
+      "--seed",
+      "42",
+      "--dry-run",
+      "--output",
+      "json",
+    ],
+    {
+      ...EMPTY_MODEL_ENV,
+      BAILIAN_CONFIG_DIR: configDir,
+    },
+  );
+  expect(exitCode, stderr).toBe(0);
+  const data = parseStdoutJson<{
+    request?: { model?: string; parameters?: { seed?: number } };
+  }>(stdout);
+  expect(data.request?.model).toBe("happyhorse-1.1-t2v");
+  expect(data.request?.parameters?.seed).toBe(42);
+});
+
+test("Token Plan Profile auto with --seed falls back to wan3.0-video without MCP", async () => {
+  const configDir = makeE2eOutputDir("video-t2v-token-plan-auto-seed");
+  writeFileSync(
+    join(configDir, "config.json"),
+    JSON.stringify({
+      "token-plan": {
+        api_key: "sk-sp-e2e-placeholder",
+        base_url: "https://token-plan.cn-beijing.maas.aliyuncs.com",
+        default_video_model: "auto",
+      },
+    }),
+  );
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
+    VIDEO_ROUTES,
+    [
+      "video",
+      "generate",
+      "--config",
+      "token-plan",
+      "--prompt",
+      "Synthetic fixture",
+      "--seed",
+      "42",
+      "--dry-run",
+      "--output",
+      "json",
+    ],
+    {
+      ...EMPTY_MODEL_ENV,
+      BAILIAN_CONFIG_DIR: configDir,
+    },
+  );
+  expect(exitCode, stderr).toBe(0);
+  const data = parseStdoutJson<{
+    request?: { model?: string; parameters?: { seed?: number }; mode?: string };
+  }>(stdout);
+  expect(data.request?.model).toBe("wan3.0-video");
+  expect(data.request?.parameters?.seed).toBe(42);
+  expect(data.request?.mode).not.toBe("mcp");
+});
+
 test("Token Plan rejects HappyWan Prime", async () => {
   const configDir = makeE2eOutputDir("video-t2v-token-plan-happywan-prime");
   writeFileSync(
@@ -435,8 +594,8 @@ test("HappyWan dry-run with a local image does not upload", async () => {
   expect(data.request?.input?.media?.[0]?.url).toBe(`<local-file:${image};pending-upload>`);
 });
 
-test("happywan-prime-us rejects BAILIAN_WORKSPACE_ID-only Beijing resolution", async () => {
-  const { stderr, exitCode } = await runCommandInProcess(
+test("happywan-prime-us preview does not infer a region from BAILIAN_WORKSPACE_ID", async () => {
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
     VIDEO_ROUTES,
     [
       "video",
@@ -451,9 +610,8 @@ test("happywan-prime-us rejects BAILIAN_WORKSPACE_ID-only Beijing resolution", a
     ],
     { ...EMPTY_MODEL_ENV, BAILIAN_WORKSPACE_ID: "ws_test", DASHSCOPE_API_KEY: "test-key" },
   );
-  expect(exitCode).toBe(2);
-  expect(stderr).toMatch(/happywan-prime-us.*us-east-1/i);
-  expect(stderr).toMatch(/BAILIAN_WORKSPACE_ID.*cn-beijing|--base-url.*us-east-1/i);
+  expect(exitCode, stderr).toBe(0);
+  expect(stdout).toContain("https://workspace-pending.invalid/");
 });
 
 test("happywan-prime-us accepts an explicit us-east-1 workspace base URL", async () => {

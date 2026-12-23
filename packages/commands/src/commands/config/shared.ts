@@ -11,8 +11,23 @@ import { HAPPYWAN_VIDEO_MODEL } from "../video/model-defaults.ts";
 
 export function visibleConfig({
   _telemetry_account: _account,
+  _telemetry_openapi: _openapiAccount,
+  _console_token_signer: _consoleSigner,
+  _model_key_request: _keyRequest,
+  _rejected_console_tokens: _rejectedConsoleTokens,
+  _auth_exchange_cooldowns: _authExchangeCooldowns,
+  _model_key_origin: _keyOrigin,
   ...file
-}: ConfigFile): Omit<ConfigFile, "_telemetry_account"> {
+}: ConfigFile): Omit<
+  ConfigFile,
+  | "_telemetry_account"
+  | "_telemetry_openapi"
+  | "_console_token_signer"
+  | "_model_key_request"
+  | "_rejected_console_tokens"
+  | "_auth_exchange_cooldowns"
+  | "_model_key_origin"
+> {
   return file;
 }
 
@@ -39,6 +54,7 @@ export const VALID_KEYS = [
   "default_omni_model",
   "api_key_capabilities",
   "workspace_id",
+  "skill_fanout",
 ] as const;
 
 // Keys whose values are secrets. `config set` / `config show` mask these; the
@@ -73,7 +89,7 @@ export const UI_ENUM_KEYS: Record<string, string[]> = {
 };
 
 // Keys the UI renders as a true/false dropdown and stores as a boolean.
-export const UI_BOOLEAN_KEYS = new Set<string>(["telemetry", "watermark"]);
+export const UI_BOOLEAN_KEYS = new Set<string>(["telemetry", "watermark", "skill_fanout"]);
 
 // Default model each `default_*_model` key falls back to when left unset. These
 // mirror the inline `|| "<model>"` fallbacks in the generation commands
@@ -82,7 +98,7 @@ export const UI_BOOLEAN_KEYS = new Set<string>(["telemetry", "watermark"]);
 // are surfaced as input placeholders so users can see the effective default
 // without persisting a value that would pin the model.
 export const UI_MODEL_DEFAULTS: Record<string, string> = {
-  default_text_model: "qwen3.8-max",
+  default_text_model: "qwen4-max",
   default_image_model: "qwen-image-3.0",
   default_video_model: HAPPYWAN_VIDEO_MODEL,
   default_image_to_video_model: HAPPYWAN_VIDEO_MODEL,
@@ -105,7 +121,8 @@ export interface ModelOption {
 // Only names present in the codebase are listed here — no invented models.
 export const UI_MODEL_CATALOG: Record<string, ModelOption[]> = {
   default_text_model: [
-    { id: "qwen3.8-max", role: "text/chat default" },
+    { id: "qwen4-max", role: "text/chat default" },
+    { id: "qwen3.8-max", role: "text/chat · previous default" },
     { id: "qwen3-coder-plus", role: "coding-oriented (agent config)" },
     { id: "qwen-flash", role: "fast · advisor ranking" },
     { id: "qwen3.6-flash", role: "fast · advisor intent" },
@@ -168,6 +185,7 @@ export const KEY_ALIASES: Record<string, string> = {
   "default-omni-model": "default_omni_model",
   "api-key-capabilities": "api_key_capabilities",
   "workspace-id": "workspace_id",
+  "skill-fanout": "skill_fanout",
 };
 
 /** Resolve a hyphen alias to its underscore config key. */
@@ -220,6 +238,7 @@ export function validateAndCoerce(
   if (resolvedKey === "base_url") return normalizeModelBaseUrl(value);
 
   if (resolvedKey === "watermark") return parseBooleanValue(value, "watermark");
+  if (resolvedKey === "skill_fanout") return parseBooleanValue(value, "skill_fanout");
 
   if (resolvedKey === "api_key_capabilities") {
     let rawCapabilities: unknown;

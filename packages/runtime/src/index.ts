@@ -54,12 +54,16 @@ export {
   OPD_TRAINING_DOC,
   OPD_MODEL_MATRIX_DOC,
   refundConsolePage,
+  SUPPORT_TICKET_URL,
+  ERROR_CODE_DOC_URL,
+  MONITOR_SUMMARY_DOCS,
 } from "./urls.ts";
 
 // Output facilities consumed by commands
 export { formatTable } from "./output/table.ts";
 export {
   renderBoxTable,
+  renderTableHeader,
   renderGauge,
   type BoxTableOptions,
   type BarColumn,
@@ -87,6 +91,7 @@ export {
   checkForUpdate,
   clearPinnedVersion,
   compareVersion,
+  fetchBinaryLatestStableVersion,
   fetchLatestStableVersion,
   fetchLatestVersion,
   getPendingUpdateNotification,
@@ -133,3 +138,14 @@ export type { PipelineDefinition, PipelineLifecycleEvent } from "./pipeline/type
 
 export { createOutputReporter } from "./output/reporter.ts";
 export type { OutputReporter, OutputReporterOptions, OutputWriter } from "./output/reporter.ts";
+
+// Diagnostic (doctor) support: in-process invocation + manifest tool host
+export {
+  invokeCommandInProcess,
+  serializeToolArgs,
+  createDoctorToolHost,
+  type InvokeCommandOptions,
+  type InvokedCommandResult,
+  type InvokedCommandError,
+  type DoctorToolHostOptions,
+} from "./doctor/index.ts";

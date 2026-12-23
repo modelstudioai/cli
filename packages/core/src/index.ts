@@ -1,3 +1,4 @@
+export type { AuthExchangeReporter } from "./auth/exchange.ts";
 export { BailianError, UsageError } from "./errors/base.ts";
 export { openApiTimestampHint } from "./errors/openapi.ts";
 export { CredentialError, type CredentialFailure } from "./errors/credential.ts";
@@ -25,7 +26,8 @@ export * from "./speech/index.ts";
 export * from "./types/index.ts";
 export * from "./utils/index.ts";
 export * from "./telemetry/index.ts";
+export * from "./monitor-summary/index.ts";
 export * from "./advisor/index.ts";
+export * from "./doctor/index.ts";
 export * from "./install/index.ts";
 export * from "./skills/index.ts";
-export * from "./doctor/index.ts";

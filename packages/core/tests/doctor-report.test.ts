@@ -111,11 +111,12 @@ describe("doctor report contract", () => {
       mode: "online",
       checks: [check("account.team_plan", DoctorStatus.Pass)],
     });
-    expect(report.schema_version).toBe(1);
-    expect(report.command).toBe("doctor account");
+    expect(report.schemaVersion).toBe(1);
+    expect(report.command).toBe("doctor.account");
     expect(report.mode).toBe("online");
     expect(report.target).toBeUndefined();
-    expect(report.checks.map((item) => item.id)).toEqual(["account.team_plan"]);
-    expect(Date.parse(report.generated_at)).not.toBeNaN();
+    expect(report.findings.map((item) => item.id)).toEqual(["account.team_plan"]);
+    expect(report.summary.counts.pass).toBe(1);
+    expect(Date.parse(report.generatedAt)).not.toBeNaN();
   });
 });

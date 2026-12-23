@@ -30,6 +30,8 @@ export interface ValueFlag {
    * survive inference: `choices: ["mp3", "wav"] as const`.
    */
   choices?: readonly string[];
+  /** Accept legacy values without advertising them in help or widening the parsed type. */
+  choiceAliases?: Readonly<Record<string, string>>;
   /** Match choices without regard to case and return the declared spelling. */
   caseInsensitiveChoices?: boolean;
 }
@@ -69,6 +71,20 @@ export type ParsedFlags<F extends FlagsDef> = {
 };
 
 export type AuthRequirement = "apiKey" | "console" | "openapi" | "none";
+
+/**
+ * Opt-in positional argument accepted after the command path (e.g.
+ * `doctor error <code>`). Commands without `positionals` keep the strict
+ * no-positional behavior: trailing bare tokens remain a usage error.
+ */
+export interface PositionalDef {
+  /** Key under {@link CommandContext.positionals}; must not collide with any visible flag. */
+  name: string;
+  /** Placeholder shown in usage errors, e.g. "<code>". */
+  valueHint: string;
+  /** Defaults to true. Optional positionals must come after required ones. */
+  required?: boolean;
+}
 
 // ── Flag 分组:全局(所有命令) + 凭证域(按命令的 auth 可见) ────────────────────
 /** 所有命令都可用的全局 flag。 */
@@ -174,7 +190,7 @@ export const MODEL_AUTH_FLAGS = {
 } satisfies FlagsDef;
 
 /** Console 域目标/作用域 flag,`auth: "console"` 命令可见。 */
-export const CONSOLE_AUTH_FLAGS = {
+const ACCOUNT_CONSOLE_FLAGS = {
   consoleRegion: {
     type: "string",
     valueHint: "<region>",
@@ -199,6 +215,10 @@ export const CONSOLE_AUTH_FLAGS = {
       "zh-CN": "切换代理访问的 UID",
     },
   },
+} satisfies FlagsDef;
+
+export const CONSOLE_AUTH_FLAGS = {
+  ...ACCOUNT_CONSOLE_FLAGS,
   workspaceId: {
     type: "string",
     valueHint: "<id>",
@@ -248,19 +268,38 @@ export type SourceFlags = ParsedFlags<
 /** 该命令可见的凭证域 flag 定义。 */
 export function credentialFlagDefs(cmd: {
   auth: AuthRequirement;
+  /** Account-wide Console operations do not accept a workspace filter. */
+  consoleScope?: "account";
   optionalConsole?: boolean;
   optionalOpenApi?: boolean;
+  requiresOpenApi?: AnyCommand["requiresOpenApi"];
 }): FlagsDef {
   if (cmd.auth === "apiKey") {
+    if (cmd.requiresOpenApi) return { ...MODEL_AUTH_FLAGS, ...OPENAPI_AUTH_FLAGS };
     return {
       ...MODEL_AUTH_FLAGS,
       ...(cmd.optionalConsole ? CONSOLE_AUTH_FLAGS : {}),
       ...(cmd.optionalOpenApi ? OPENAPI_AUTH_FLAGS : {}),
     };
   }
-  if (cmd.auth === "console") return CONSOLE_AUTH_FLAGS;
-  if (cmd.auth === "openapi") return OPENAPI_AUTH_FLAGS;
+  if (cmd.auth === "console")
+    return cmd.consoleScope === "account" ? ACCOUNT_CONSOLE_FLAGS : CONSOLE_AUTH_FLAGS;
+  if (cmd.auth === "openapi") {
+    return cmd.optionalConsole
+      ? { ...OPENAPI_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS }
+      : OPENAPI_AUTH_FLAGS;
+  }
   return {};
+}
+
+/** Global flags minus the ones this command opts out of via `hiddenGlobalFlags`. */
+export function visibleGlobalFlags(cmd?: {
+  hiddenGlobalFlags?: readonly (keyof typeof GLOBAL_FLAGS)[];
+}): FlagsDef {
+  const hidden = new Set<string>(cmd?.hiddenGlobalFlags ?? []);
+  return Object.fromEntries(
+    Object.entries(GLOBAL_FLAGS).filter(([key]) => !hidden.has(key)),
+  ) as FlagsDef;
 }
 
 /**
@@ -292,8 +331,12 @@ export interface CommandContext<F extends FlagsDef = FlagsDef, Prepared = undefi
   settings: Settings;
   /** 只含本命令声明的 flag;全局 flag 经 settings 读。 */
   flags: ParsedFlags<F>;
+  /** Parsed opt-in positional arguments keyed by {@link PositionalDef.name}. */
+  positionals?: Record<string, string>;
   /** Network surface; the credential for the command's `auth` is pre-injected. */
   client: Client;
+  /** Separate control-plane client for model commands that also query OpenAPI. */
+  openApiClient?: Client;
   /** 配置持久化能力；lint 限定 commands/config/** 使用。 */
   configStore: ConfigStore;
   /** 鉴权持久化能力；lint 限定 commands/auth/** 使用。 */
@@ -340,6 +383,11 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   defaultInteractiveOutput?: Settings["output"];
   /** Existing command switches that explicitly request diagnostic output (for example --trace). */
   verboseFlags?: readonly (keyof F & string)[];
+  /**
+   * Global flags this command opts out of: hidden from its help / introspect /
+   * reference and rejected by the parser. Other commands keep them.
+   */
+  hiddenGlobalFlags?: readonly (keyof typeof GLOBAL_FLAGS)[];
   /** Apply defaultOutput over a Profile preference; flag/env still take precedence. */
   defaultOutputOverridesProfile?: boolean;
   description: LocalizedText;
@@ -347,8 +395,25 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   defaultApiBaseUrl?: (
     ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize">,
   ) => string | undefined;
+  /**
+   * Select a service or public catalog using the effective Profile, before
+   * requesting credentials. Validate the origin before creating a missing key.
+   */
+  resolveApiTarget?: (
+    ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize" | "output"> & {
+      baseUrl: string;
+      baseUrlIsDefault: boolean;
+      workspaceId?: string;
+      consoleRegion?: string;
+      consoleSite?: Settings["consoleSite"];
+    },
+  ) => { flags?: ParsedFlags<F>; resolveBaseUrl?: () => string | undefined } | undefined;
   /** Credential this command requires. See {@link AuthRequirement}. */
   auth: AuthRequirement;
+  /** Commands with their own credentials must never inherit the Profile account. */
+  telemetryAccountSource?: "console";
+  /** Account-wide Console operations do not accept a workspace filter. */
+  consoleScope?: "account";
   /**
    * Declares the command performs no implicit side effects: no background
    * update-check / auto-update, and no telemetry emission (its own explicit
@@ -366,14 +431,26 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
    * `--mode mcp` keeps the MCP-only `search.web` capability.
    */
   authCapability?: (flags: ParsedFlags<F>) => string;
+  /** Routes such as Batch choose their own host independently of the workspace. */
+  usesFixedModelEndpoint?: (flags: ParsedFlags<F>) => boolean;
+  /** Prevent provisioning a key when this model route cannot run without a workspace. */
+  requiresModelWorkspace?: (
+    ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize">,
+  ) => boolean;
+  /** Opt in to a separate OpenAPI client for live reads. Workspace filters belong to that query.
+   * Return false for supplied data to use existing model credentials without control-plane lookups. */
+  requiresOpenApi?: (flags: ParsedFlags<F>) => boolean;
   /** A public source can optionally use an available key to resolve authenticated dependencies. */
-  requiresApiKey?: (flags: ParsedFlags<F>) => boolean | "optional";
+  requiresApiKey?: (
+    flags: ParsedFlags<F>,
+    positionals?: Record<string, string>,
+  ) => boolean | "optional";
   /**
-   * Best-effort secondary console credential for `auth: "apiKey"` commands.
-   * When true, the runtime additionally resolves the console credential and
-   * injects it when available; a missing/expired console session never blocks
-   * the command. Console-domain flags become visible so the precheck target can
-   * be selected explicitly.
+   * Best-effort secondary console credential for `auth: "apiKey"` or
+   * `auth: "openapi"` commands. When true, the runtime additionally resolves
+   * the console credential and injects it when available; a missing/expired
+   * console session never blocks the command. Console-domain flags become
+   * visible so the precheck target can be selected explicitly.
    */
   optionalConsole?: boolean;
   /** Inject a lazy signing provider from the selected control profile, without requiring a login. */
@@ -394,6 +471,11 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   /** Additional help paragraphs rendered below flags. */
   notes?: LocalizedText[];
   flags?: F;
+  /**
+   * Opt-in positional arguments after the command path. The runtime accepts up
+   * to this many trailing bare tokens and exposes them via `ctx.positionals`.
+   */
+  positionals?: readonly PositionalDef[];
   /**
    * Cross-flag validation, after parsing and before run. Return an error message
    * → UsageError; undefined to pass. Single-flag `required` is enforced by the

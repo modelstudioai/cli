@@ -5,6 +5,7 @@
  * across cli source. Currently pinned to cn-beijing — expand to a region map
  * if/when overseas console support is added.
  */
+import { DOCS_HOSTS, type DocLinkKey } from "bailian-cli-core";
 
 /** Root entry — generic console landing, region picker. */
 export const BAILIAN_CONSOLE_ROOT = "https://bailian.console.aliyun.com";
@@ -73,3 +74,22 @@ export const OPD_MODEL_MATRIX_DOC =
 export function refundConsolePage(instanceId: string): string {
   return `https://billing-cost.console.aliyun.com/refund/refund?instanceId=${encodeURIComponent(instanceId)}`;
 }
+
+/** Aliyun support ticket entry — doctor handoff for unresolved server issues. */
+export const SUPPORT_TICKET_URL = "https://smartservice.console.aliyun.com/service/create-ticket";
+
+/** Model Studio error-code reference — doctor handoff for error explanation. */
+export const ERROR_CODE_DOC_URL = "https://help.aliyun.com/zh/model-studio/error-code";
+/**
+ * Whitelisted reference docs for `monitor summary` recommendations and todos.
+ * The rule engine only emits doc keys; these are the only URLs it may cite.
+ */
+export const MONITOR_SUMMARY_DOCS: Readonly<Record<DocLinkKey, string>> = {
+  rate_limit: `${DOCS_HOSTS.cn}/rate-limit`,
+  error_code: `${DOCS_HOSTS.cn}/error-code`,
+  model_telemetry: `${DOCS_HOSTS.cn}/model-telemetry`,
+  model_monitoring: `${DOCS_HOSTS.cn}/model-monitoring`,
+  model_deployment: `${DOCS_HOSTS.cn}/model-deployment-introduction`,
+  cloud_monitor:
+    "https://help.aliyun.com/zh/cms/cloudmonitor-2-0/integrate-the-model-studio-metrics-and-logs-with-cloud-monitor",
+};

@@ -1,216 +1,377 @@
 /**
- * Unified doctor report contract (bl doctor family).
- *
- * This is pure data + pure helpers: no process I/O, no CLI coupling, no
- * command names embedded in hints. The command layer fills the fields; the
- * runtime/CLI layer renders text and JSON from the *same* structure, so the
- * JSON is authoritative for scripts/Agents and never derived from terminal
- * prose. Keep every top-level `id` stable across locales and outcomes — a
- * consumer must be able to switch on `id`, not on translated text.
- *
- * Design invariants (from the doctor plan §2):
- * - A status is a verdict; a *reason* explains a missing verdict. Never encode
- *   "couldn't run" as `pass` or as a fabricated zero.
- * - "Not run because offline-by-design" must NOT drag completion down; that is
- *   modelled with {@link DoctorReason.NotApplicable}.
- * - "Not run because a credential is missing" IS a gap and DOES lower
- *   completion; that uses {@link DoctorReason.NotRun}.
+ * Report assembly: the fixed outer envelope (schemaVersion 1), the summary
+ * roll-up, a bilingual text rendering and the redacted export package.
+ * Tool payloads never reshape the envelope — they stay inside evidence.raw.
  */
+import type { Degradation } from "../advisor/engine/types.ts";
+import { collectEvidenceStrings } from "./evidence.ts";
+import { labelName, isDoctorLabel } from "./label-vocab.ts";
+import { findToolManifestEntry } from "./tool-manifest.ts";
+import type {
+  Citation,
+  CredentialState,
+  DeclarationSet,
+  DoctorCommandPath,
+  DoctorLocale,
+  DoctorReport,
+  DoctorTrajectoryEvent,
+  Evidence,
+  ExportPackage,
+  Finding,
+  FindingStatus,
+  HandoffInfo,
+  IdentityView,
+  InputMode,
+  NextStep,
+  Plan,
+  DoctorReasonCode,
+  ReportSummary,
+  ResolvedWindow,
+} from "./types.ts";
 
-/** Verdict for one check. */
-export const DoctorStatus = {
-  Pass: "pass",
-  Warn: "warn",
-  Fail: "fail",
-  /** No verdict was produced; read {@link DoctorCheckResult.reason} for why. */
-  Unknown: "unknown",
-} as const;
-export type DoctorStatus = (typeof DoctorStatus)[keyof typeof DoctorStatus];
+const STATUS_ORDER: readonly FindingStatus[] = ["fail", "warn", "unknown", "pass"];
 
-/** Why a check has no verdict, or why it is out of scope. */
-export const DoctorReason = {
-  /** In scope, but skipped because a required credential/target is absent. Counts as a gap. */
-  NotRun: "not_run",
-  /** Out of scope for this invocation (e.g. an offline command's server-side verify). Does NOT count as a gap. */
-  NotApplicable: "not_applicable",
-  /** In scope, queried, but the platform denied access. Counts as attempted-but-inconclusive. */
-  NoPermission: "no_permission",
-  /** In scope, queried, but timed out. */
-  Timeout: "timeout",
-  /** In scope, queried successfully, but there was no data. Never a fabricated zero. */
-  NoData: "no_data",
-  /** In scope, queried, but the result cannot be interpreted with current knowledge. */
-  Inconclusive: "inconclusive",
-} as const;
-export type DoctorReason = (typeof DoctorReason)[keyof typeof DoctorReason];
-
-/**
- * How much of the *intended* diagnosis actually produced verdicts. Orthogonal to
- * health: a report can be `complete` yet full of warnings, or `none` (nothing
- * judgeable) even though the command exited 0.
- */
-export const DoctorCompletion = {
-  /** Every in-scope check produced a verdict. */
-  Complete: "complete",
-  /** Some in-scope checks produced verdicts, others did not. */
-  Partial: "partial",
-  /** No in-scope check produced a verdict (e.g. no usable credentials). */
-  None: "none",
-} as const;
-export type DoctorCompletion = (typeof DoctorCompletion)[keyof typeof DoctorCompletion];
-
-/**
- * Fixed grouping used by the terminal renderer so checks read as logical blocks
- * (like `codex doctor`). Machine consumers can ignore it; ids stay flat.
- */
-export const DoctorSection = {
-  Install: "install",
-  Environment: "environment",
-  Credentials: "credentials",
-  Access: "access",
-  Account: "account",
-  Resource: "resource",
-} as const;
-export type DoctorSection = (typeof DoctorSection)[keyof typeof DoctorSection];
-
-/** A finer-grained observation attached to a top-level check. Never a completion input. */
-export interface DoctorSubcheck {
-  /** Stable, human-authored sub-key such as `claude-code.skill_link`. */
-  name: string;
-  status: DoctorStatus;
-  reason?: DoctorReason | null;
-  detail?: string;
-}
-
-export interface DoctorCheckResult {
-  /** Stable machine id (e.g. `identity`, `account.team_plan`). */
-  id: string;
-  /** Localized, human description of what this check covers. */
-  scope: string;
-  status: DoctorStatus;
-  /** Required (non-null) when {@link status} is `unknown`; otherwise usually null. */
-  reason?: DoctorReason | null;
-  /**
-   * Optional grouping key for the terminal renderer. Falls back to an ungrouped
-   * section when omitted. Never changes the flat `id` contract.
-   */
-  section?: DoctorSection;
-  /**
-   * One-line human digest shown in the terminal report. When absent the renderer
-   * joins `evidence`. `evidence` stays the authoritative machine list; a long
-   * detail belongs there or in `subchecks`, not in the one-line headline.
-   */
-  headline?: string;
-  /** Redacted, human-readable observed facts. Empty/omitted when nothing observed. */
-  evidence?: string[];
-  /** Machine-readable evidence (numbers, source ids, time windows). Already redacted. */
-  structured?: Record<string, unknown>;
-  /** Localized next step; omit when there is nothing to do. */
-  suggestion?: string;
-  subchecks?: DoctorSubcheck[];
-}
-
-export interface DoctorSummary {
-  pass: number;
-  warn: number;
-  fail: number;
-  unknown: number;
-  /**
-   * In-scope observations that produced no verdict, counted across subchecks as
-   * well as top-level checks (`not_applicable` excluded, because that is a
-   * deliberate scope decision, not an open question).
-   *
-   * `completion` only ever looks at the top level, so a report can legitimately
-   * be `complete` while the credential or MCP questions stay open. A consumer
-   * that reads only `summary` must use this field to see that, instead of
-   * mistaking "not verified" for "verified and fine".
-   */
-  unverified: number;
-}
-
-export interface DoctorReport {
-  schema_version: 1;
-  /** Command path, e.g. `doctor` or `doctor account`. No bin prefix. */
-  command: string;
-  /** Whether this run was allowed to touch the network. */
-  mode: "offline" | "online";
-  generated_at: string;
-  /** Redacted target context (masked account id, workspace id, site/region, time window). */
-  target?: Record<string, unknown>;
-  completion: DoctorCompletion;
-  summary: DoctorSummary;
-  checks: DoctorCheckResult[];
-}
-
-/** True when a check produced an actual verdict (pass/warn/fail). */
-function isJudged(check: DoctorCheckResult): boolean {
-  return check.status !== DoctorStatus.Unknown;
-}
-
-/** True when a check was explicitly out of scope for this invocation. */
-function isOutOfScope(check: DoctorCheckResult): boolean {
-  return check.status === DoctorStatus.Unknown && check.reason === DoctorReason.NotApplicable;
+export function computeSummary(
+  findings: readonly Finding[],
+  synthesisDegraded: boolean,
+): ReportSummary {
+  const counts: Record<FindingStatus, number> = { pass: 0, warn: 0, fail: 0, unknown: 0 };
+  for (const finding of findings) counts[finding.status] += 1;
+  const overallStatus =
+    findings.length === 0
+      ? "unknown"
+      : (STATUS_ORDER.find((status) => counts[status] > 0) ?? "unknown");
+  return {
+    overallStatus,
+    counts,
+    unknown: counts.unknown,
+    unverified: synthesisDegraded
+      ? findings.length
+      : findings.filter((finding) => finding.reasonCode === "unverified").length,
+  };
 }
 
 /**
- * Completion over TOP-LEVEL checks only (subchecks never move it). Out-of-scope
- * checks (not_applicable) are excluded from the denominator; everything else —
- * verdicts and in-scope-but-inconclusive — counts.
+ * Aggregate finding next steps into one user-facing list: steps replaying an
+ * already-successful collection sink below fresh actions, same-command steps
+ * collapse to the first, and exact duplicates drop. No cap here — the JSON
+ * keeps the full list; the concise text rendering shows the top few.
  */
-export function computeDoctorCompletion(checks: DoctorCheckResult[]): DoctorCompletion {
-  const considered = checks.filter((check) => !isOutOfScope(check));
-  if (considered.length === 0) return DoctorCompletion.None;
-  const judged = considered.filter(isJudged).length;
-  if (judged === considered.length) return DoctorCompletion.Complete;
-  if (judged === 0) return DoctorCompletion.None;
-  return DoctorCompletion.Partial;
+export function aggregateNextSteps(
+  findings: readonly Finding[],
+  collectedCommands?: ReadonlySet<string>,
+): NextStep[] {
+  const all: NextStep[] = [];
+  for (const finding of findings) all.push(...finding.nextSteps);
+  const isReplay = (step: NextStep): boolean =>
+    step.command !== undefined && (collectedCommands?.has(step.command) ?? false);
+  const ordered = [...all.filter((step) => !isReplay(step)), ...all.filter(isReplay)];
+  const seen = new Set<string>();
+  const steps: NextStep[] = [];
+  for (const step of ordered) {
+    const key = step.command ?? `${step.url ?? ""}|${step.action["en-US"]}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    steps.push(step);
+  }
+  return steps;
 }
 
-export function summarizeDoctorChecks(checks: DoctorCheckResult[]): DoctorSummary {
-  const summary: DoctorSummary = { pass: 0, warn: 0, fail: 0, unknown: 0, unverified: 0 };
-  for (const check of checks) {
-    if (check.status === DoctorStatus.Pass) summary.pass += 1;
-    else if (check.status === DoctorStatus.Warn) summary.warn += 1;
-    else if (check.status === DoctorStatus.Fail) summary.fail += 1;
-    else summary.unknown += 1;
-    if (check.status === DoctorStatus.Unknown && check.reason !== DoctorReason.NotApplicable) {
-      summary.unverified += 1;
+export interface ReportInput {
+  command: DoctorCommandPath;
+  mode: InputMode;
+  question?: string;
+  identity: IdentityView;
+  credentials: CredentialState;
+  window: ResolvedWindow;
+  declarations: DeclarationSet;
+  plan: Plan;
+  findings: Finding[];
+  /** Overall verdict across findings; concise text shows only this. */
+  conclusion?: { "en-US": string; "zh-CN": string };
+  evidence: Evidence[];
+  citations: Citation[];
+  trajectory: DoctorTrajectoryEvent[];
+  degradations: Degradation[];
+  /** True when findings came from the deterministic (no-LLM) fallback. */
+  synthesisDegraded: boolean;
+  handoff: HandoffInfo;
+  generatedAt?: string;
+}
+
+export function buildReport(input: ReportInput): DoctorReport {
+  // Commands whose collection succeeded: replaying them as a "next step"
+  // would just echo work the diagnosis already did.
+  const collectedCommands = new Set<string>();
+  for (const event of input.trajectory) {
+    if (event.kind === "tool_result" && event.status === "ok") {
+      collectedCommands.add(findToolManifestEntry(event.tool)?.commandPath.join(" ") ?? event.tool);
     }
-    for (const sub of check.subchecks ?? []) {
-      if (sub.status === DoctorStatus.Unknown && sub.reason !== DoctorReason.NotApplicable) {
-        summary.unverified += 1;
+  }
+  return {
+    schemaVersion: 1,
+    command: input.command,
+    generatedAt: input.generatedAt ?? new Date().toISOString(),
+    mode: input.mode,
+    ...(input.question ? { question: input.question } : {}),
+    identity: input.identity,
+    credentials: input.credentials,
+    window: input.window,
+    declarations: input.declarations,
+    plan: input.plan,
+    replans: [],
+    findings: input.findings,
+    ...(input.conclusion ? { conclusion: input.conclusion } : {}),
+    evidence: input.evidence,
+    citations: input.citations,
+    nextSteps: aggregateNextSteps(input.findings, collectedCommands),
+    trajectory: input.trajectory,
+    summary: computeSummary(input.findings, input.synthesisDegraded),
+    handoff: input.handoff,
+    degradations: input.degradations,
+  };
+}
+
+/** Business-readable status words; protocol tags stay in the JSON document. */
+const STATUS_WORD: Record<FindingStatus, { "en-US": string; "zh-CN": string }> = {
+  pass: { "en-US": "ok", "zh-CN": "正常" },
+  warn: { "en-US": "attention", "zh-CN": "需关注" },
+  fail: { "en-US": "problem", "zh-CN": "异常" },
+  unknown: { "en-US": "unconfirmed", "zh-CN": "待确认" },
+};
+
+/** Human wording for "cannot conclude" reason codes — no protocol jargon. */
+const REASON_TEXT: Record<Exclude<DoctorReasonCode, null>, { "en-US": string; "zh-CN": string }> = {
+  not_run: { "en-US": "not run — missing credential", "zh-CN": "未执行——缺少凭证" },
+  not_applicable: { "en-US": "not applicable", "zh-CN": "不适用" },
+  no_permission: { "en-US": "permission denied", "zh-CN": "无权限" },
+  timeout: { "en-US": "timed out", "zh-CN": "超时" },
+  no_data: { "en-US": "no data in the requested window", "zh-CN": "请求时间窗内无数据" },
+  unverified: { "en-US": "collected but not verified", "zh-CN": "已采集但未验证" },
+  inconclusive: { "en-US": "inconclusive", "zh-CN": "证据不足" },
+};
+
+const STAGE_NAME: Record<string, { "en-US": string; "zh-CN": string }> = {
+  plan: { "en-US": "planning", "zh-CN": "规划" },
+  execute: { "en-US": "execution", "zh-CN": "执行" },
+  knowledge: { "en-US": "knowledge lookup", "zh-CN": "知识检索" },
+  synthesize: { "en-US": "synthesis", "zh-CN": "结论合成" },
+  grounding: { "en-US": "grounding", "zh-CN": "证据校验" },
+};
+
+/** Command paths actually executed, in order, deduplicated. */
+function checksPerformed(trajectory: readonly DoctorTrajectoryEvent[]): string[] {
+  const checks: string[] = [];
+  for (const event of trajectory) {
+    const name =
+      event.kind === "tool_result"
+        ? (findToolManifestEntry(event.tool)?.commandPath.join(" ") ?? event.tool)
+        : event.kind === "knowledge"
+          ? event.scope === "wiki-search"
+            ? "docs wiki search"
+            : event.scope === "web-search"
+              ? "web search"
+              : "error-code wiki"
+          : undefined;
+    if (name && !checks.includes(name)) checks.push(name);
+  }
+  return checks;
+}
+
+export interface RenderReportOptions {
+  /** Show the full envelope: header, checks, status tags, references, evidence. */
+  verbose?: boolean;
+}
+
+/** Concise text shows at most this many next steps; the rest stay in verbose/JSON. */
+const NEXT_STEPS_TEXT_LIMIT = 3;
+
+/**
+ * Drop ordinal prefixes ("第一步——", "Step 2:", "3.") from a next-step action:
+ * steps from every finding are merged into one globally numbered list, so an
+ * inner ordinal would misleadingly point at a different outer item.
+ */
+function stripStepOrdinal(text: string): string {
+  return text
+    .replace(/^(?:第[一二三四五六七八九十百\d]+步|Step\s*\d+|\d+[.、)])[\s：:.\-—]*/i, "")
+    .trim();
+}
+
+/** Concise text shows at most this many official reference URLs. */
+const REFERENCE_URL_LIMIT = 5;
+
+/**
+ * Official help.aliyun.com URLs to show: prefer citations the findings actually
+ * reference, fall back to all citations; deduplicated, capped.
+ */
+function officialDocUrls(report: DoctorReport): string[] {
+  const citedIds = new Set(report.findings.flatMap((finding) => finding.citationRefs));
+  const pool =
+    citedIds.size > 0
+      ? report.citations.filter((citation) => citedIds.has(citation.id))
+      : report.citations;
+  const urls = pool.map((citation) => citation.url).filter((url): url is string => Boolean(url));
+  return [...new Set(urls)].slice(0, REFERENCE_URL_LIMIT);
+}
+
+/**
+ * Plain-text rendering for non-JSON output. By default only the readable
+ * conclusions and actionable next steps are shown; verbose adds the report
+ * metadata, executed checks, references and evidence count. Internal ids and
+ * protocol fields always stay in the JSON document; locale selects language.
+ */
+export function renderReport(
+  report: DoctorReport,
+  locale: DoctorLocale,
+  options: RenderReportOptions = {},
+): string {
+  const verbose = options.verbose ?? false;
+  const zh = locale === "zh-CN";
+  const lines: string[] = [];
+  if (verbose) {
+    lines.push(
+      `${zh ? "百炼诊断报告" : "Bailian diagnosis report"} — ${report.command} (${report.mode})`,
+    );
+    if (report.question) {
+      lines.push(zh ? `问题：${report.question}` : `Question: ${report.question}`);
+    }
+    const credentialText = (state: string) =>
+      state === "resolved" ? (zh ? "就绪" : "ready") : zh ? "缺失" : "missing";
+    lines.push(
+      zh
+        ? `凭证：API Key ${credentialText(report.credentials.apiKey)} · 控制台 ${credentialText(report.credentials.console)}`
+        : `Credentials: API key ${credentialText(report.credentials.apiKey)} · console ${credentialText(report.credentials.console)}`,
+    );
+    const summary = report.summary;
+    const overall = STATUS_WORD[summary.overallStatus][locale];
+    lines.push(
+      zh
+        ? `总体：[${overall}] ${summary.counts.fail} 异常 · ${summary.counts.warn} 需关注 · ${summary.counts.unknown} 待确认 · ${summary.counts.pass} 正常`
+        : `Overall: [${overall}] ${summary.counts.fail} problem · ${summary.counts.warn} attention · ${summary.counts.unknown} unconfirmed · ${summary.counts.pass} ok`,
+    );
+    const checks = checksPerformed(report.trajectory);
+    if (checks.length > 0) {
+      lines.push(
+        zh ? `已执行检查：${checks.join("、")}` : `Checks performed: ${checks.join(", ")}`,
+      );
+    }
+    lines.push("");
+  }
+  if (!verbose && report.conclusion) {
+    // One overall verdict for the whole diagnosis — no per-finding blocks.
+    lines.push(report.conclusion[locale]);
+  } else {
+    for (const finding of report.findings) {
+      if (verbose) {
+        const name = isDoctorLabel(finding.label)
+          ? labelName(finding.label, locale)
+          : finding.label;
+        const reason =
+          finding.status === "unknown" && finding.reasonCode
+            ? ` (${REASON_TEXT[finding.reasonCode][locale]})`
+            : "";
+        lines.push(`[${STATUS_WORD[finding.status][locale]}] ${name}${reason}`);
+        lines.push(`  ${finding.conclusion[locale]}`);
+      } else {
+        if (lines.length > 0) lines.push("");
+        lines.push(finding.conclusion[locale]);
       }
     }
   }
-  return summary;
+  if (report.findings.length === 0) {
+    const empty = verbose
+      ? {
+          "en-US": "(No findings produced; see plan and trajectory.)",
+          "zh-CN": "（本次未产生结论，见 plan 与 trajectory）",
+        }
+      : { "en-US": "No findings produced.", "zh-CN": "本次未产生结论。" };
+    lines.push(empty[locale]);
+  }
+  if (report.nextSteps.length > 0) {
+    if (lines.length > 0) lines.push("");
+    lines.push(zh ? "后续步骤：" : "Next steps:");
+    const visible = verbose ? report.nextSteps : report.nextSteps.slice(0, NEXT_STEPS_TEXT_LIMIT);
+    for (const [index, step] of visible.entries()) {
+      const suffix = step.command ? ` → ${step.command}` : step.url ? ` → ${step.url}` : "";
+      lines.push(`  ${index + 1}. ${stripStepOrdinal(step.action[locale])}${suffix}`);
+    }
+    const remaining = report.nextSteps.length - visible.length;
+    if (remaining > 0) {
+      lines.push(
+        zh
+          ? `  …其余 ${remaining} 条见 --verbose 或 JSON 输出`
+          : `  … ${remaining} more in --verbose or JSON output`,
+      );
+    }
+  }
+  const referenceUrls = officialDocUrls(report);
+  if (referenceUrls.length > 0) {
+    if (lines.length > 0) lines.push("");
+    lines.push(zh ? "参考文档（官方）：" : "References (official docs):");
+    for (const url of referenceUrls) lines.push(`  - ${url}`);
+  }
+  if (verbose) {
+    const docSources = [
+      ...new Set(
+        report.citations
+          .filter((citation) => citation.kind === "wiki")
+          .map((citation) => citation.sourcePointer.replace(/^wiki:/, "").replace(/#L\d+$/, "")),
+      ),
+    ];
+    if (docSources.length > 0) {
+      lines.push("");
+      lines.push(
+        zh ? "参考文档（bailian-docs-llm-wiki）：" : "References (bailian-docs-llm-wiki):",
+      );
+      for (const source of docSources) lines.push(`  - ${source}`);
+    }
+    if (report.degradations.length > 0) {
+      lines.push("");
+      lines.push(zh ? "说明：" : "Notes:");
+      for (const degradation of report.degradations) {
+        const stage = STAGE_NAME[degradation.stage]?.[locale] ?? degradation.stage;
+        lines.push(`  - ${stage}: ${degradation.message}`);
+      }
+    }
+    lines.push("");
+    const exportHint = report.handoff.exportCommand
+      ? zh
+        ? ` 分享脱敏支持包：${report.handoff.exportCommand}`
+        : ` Share a redacted support package: ${report.handoff.exportCommand}`
+      : "";
+    lines.push(
+      zh
+        ? `证据：共采集 ${report.evidence.length} 条记录（原始数据见 JSON 输出）。${exportHint}`
+        : `Evidence: ${report.evidence.length} record(s) collected (raw data in JSON output).${exportHint}`,
+    );
+  }
+  if (report.handoff.ticketCommand) {
+    if (lines.length > 0) lines.push("");
+    lines.push(
+      zh
+        ? "对当前回复不满意？可提交工单人工跟进（已按本轮问题预填参数，执行时会先请你确认）："
+        : "Not satisfied with this answer? File a support ticket (parameters pre-filled from your question; you will be asked to confirm before submission):",
+    );
+    lines.push(`  ${report.handoff.ticketCommand}`);
+  }
+  return lines.join("\n");
 }
 
 /**
- * A report with any top-level `fail` exits 1; warnings / inconclusive results
- * exit 0. Exit code is *health*, not *completion* — callers must read
- * {@link DoctorReport.completion} separately and must never treat exit 0 as
- * "all checks passed".
+ * Redacted support package: only error codes, request ids and the summary.
+ * Request/response bodies and auth headers are excluded by contract.
  */
-export function doctorReportExitCode(report: DoctorReport): number {
-  return report.summary.fail > 0 ? 1 : 0;
-}
-
-/** Assemble the final report from the checks and the command's own metadata. */
-export function buildDoctorReport(input: {
-  command: string;
-  mode: "offline" | "online";
-  checks: DoctorCheckResult[];
-  generatedAt?: string;
-  target?: Record<string, unknown>;
-}): DoctorReport {
+export function buildExportPackage(report: DoctorReport, path: string): ExportPackage {
   return {
-    schema_version: 1,
-    command: input.command,
-    mode: input.mode,
-    ...(input.target ? { target: input.target } : {}),
-    generated_at: input.generatedAt ?? new Date().toISOString(),
-    completion: computeDoctorCompletion(input.checks),
-    summary: summarizeDoctorChecks(input.checks),
-    checks: input.checks,
+    path,
+    contents: {
+      version: "1",
+      generatedAt: report.generatedAt,
+      errorCodes: collectEvidenceStrings(report.evidence, ["code", "errorCode", "error_code"]),
+      requestIds: collectEvidenceStrings(report.evidence, ["requestId", "request_id"]),
+      checkSummary: report.summary,
+    },
+    excludes: ["request-body", "response-body", "auth-headers"],
+    previewable: true,
   };
 }

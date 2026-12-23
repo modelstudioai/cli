@@ -56,22 +56,29 @@ vi.mock("child_process", async (importOriginal) => {
   };
 });
 
-import { buildSettings, httpTransport } from "bailian-cli-core";
+import { buildSettings, DEFAULT_NPM_REGISTRY, httpTransport } from "bailian-cli-core";
 import {
   checkForUpdate,
   getPendingUpdatePlan,
   readPinnedVersion,
   writePinnedVersion,
 } from "bailian-cli-runtime";
+import { enterIsolatedHome, type IsolatedHomeHandle } from "e2e/isolation";
 import { withCommandOutput } from "./output/command-context.ts";
 
 import updateCommand from "../src/commands/update.ts";
 
+function requestUrl(input: string | URL | Request | undefined): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.href : (input?.url ?? "");
+}
+
 let configDir: string;
+let isolation: IsolatedHomeHandle;
 let previousConfigDir: string | undefined;
 let previousInstallMethod: string | undefined;
 
 beforeEach(() => {
+  isolation = enterIsolatedHome();
   configDir = mkdtempSync(join(tmpdir(), "bl-update-binary-"));
   previousConfigDir = process.env.BAILIAN_CONFIG_DIR;
   previousInstallMethod = process.env.BAILIAN_INSTALL_METHOD;
@@ -97,6 +104,7 @@ afterEach(() => {
   if (previousInstallMethod === undefined) delete process.env.BAILIAN_INSTALL_METHOD;
   else process.env.BAILIAN_INSTALL_METHOD = previousInstallMethod;
   rmSync(configDir, { recursive: true, force: true });
+  isolation.restore();
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
@@ -151,10 +159,14 @@ test.each([undefined, "aliyun bl"])(
           "code" in warning &&
           warning.code === "SKILL_UPDATE_SKIPPED",
       );
-    expect(JSON.stringify(skipped)).toContain(
-      `Run manually: ${commandPrefix ?? "bl"} skill update --all`,
-    );
-    expectSkillUpdateNotInit();
+    const recovery = `${commandPrefix ?? "bl"} skill update --source oss`;
+    expect(skipped).toMatchObject({
+      message: {
+        "en-US": expect.stringContaining(`Run manually: ${recovery}`),
+        "zh-CN": expect.stringContaining(`请手动运行：${recovery}`),
+      },
+    });
+    expectOssSkillUpdateOnly();
   },
 );
 
@@ -205,14 +217,11 @@ test("explicit npm update says how to restore the saved files before npm runs", 
   expect(text).toContain("If the command does not start after this");
 });
 
-function expectSkillUpdateNotInit(): void {
-  expect(childProcessMocks.spawnSync).toHaveBeenCalledWith("bl skill update --all --output json", {
-    shell: true,
-    stdio: ["inherit", "pipe", "pipe"],
-  });
-  expect(
-    childProcessMocks.spawnSync.mock.calls.some((call) => String(call[0]).includes("skill init")),
-  ).toBe(false);
+function expectOssSkillUpdateOnly(): void {
+  expect(childProcessMocks.spawnSync).toHaveBeenCalledExactlyOnceWith(
+    "bl skill update --source oss --output json",
+    { shell: true, stdio: ["inherit", "pipe", "pipe"] },
+  );
 }
 
 test("binary bl update refreshes installed skills and does not run skill init", async () => {
@@ -225,7 +234,46 @@ test("binary bl update refreshes installed skills and does not run skill init", 
   );
 
   expect(runtimeMocks.performBinaryUpdate).toHaveBeenCalledWith("1.15.0");
-  expectSkillUpdateNotInit();
+  expectOssSkillUpdateOnly();
+});
+
+test("binary bl update CDN miss falls back to official npm, not the install mirror", async () => {
+  const previousRegistry = process.env.npm_config_registry;
+  process.env.npm_config_registry = "https://mirror.example/";
+  runtimeMocks.performBinaryUpdate.mockResolvedValueOnce("2.12.0");
+  const network = vi.spyOn(httpTransport, "fetch").mockImplementation(async (url) => {
+    const target = requestUrl(url);
+    if (target.startsWith("https://mirror.example/")) {
+      throw new Error(`binary explicit update must not use the install mirror: ${target}`);
+    }
+    if (target.startsWith(`${DEFAULT_NPM_REGISTRY}/`) && target.endsWith("/latest")) {
+      return new Response(JSON.stringify({ version: "2.12.0" }), { status: 200 });
+    }
+    // CDN channel miss
+    return new Response("missing", { status: 404 });
+  });
+  try {
+    await updateCommand.run(
+      withCommandOutput({
+        identity: { ...identity, version: "2.11.0" },
+        flags: {},
+        settings: buildSettings({ flags: {}, file: {}, env: {} }),
+      }) as never,
+    );
+    expect(runtimeMocks.performBinaryUpdate).toHaveBeenCalledWith("2.12.0");
+    expect(
+      network.mock.calls.every(
+        (call) => !requestUrl(call[0]).startsWith("https://mirror.example/"),
+      ),
+    ).toBe(true);
+    expect(
+      network.mock.calls.some((call) => requestUrl(call[0]).startsWith(`${DEFAULT_NPM_REGISTRY}/`)),
+    ).toBe(true);
+  } finally {
+    network.mockRestore();
+    if (previousRegistry === undefined) delete process.env.npm_config_registry;
+    else process.env.npm_config_registry = previousRegistry;
+  }
 });
 
 test("npm bl update refreshes installed skills and does not run skill init", async () => {
@@ -251,7 +299,7 @@ test("npm bl update refreshes installed skills and does not run skill init", asy
   expect(
     childProcessMocks.spawnSync.mock.calls.some((call) => String(call[0]).includes("npm install")),
   ).toBe(false);
-  expectSkillUpdateNotInit();
+  expectOssSkillUpdateOnly();
 });
 
 test("npm scheduled exits non-zero and does not sync skills", async () => {
@@ -711,7 +759,7 @@ test.each([false, true])(
       },
     });
     expect(stderr).toBe("");
-    expectSkillUpdateNotInit();
+    expectOssSkillUpdateOnly();
   },
 );
 test("failed nested skill update preserves its partial report and JSONL warning in quiet", async () => {

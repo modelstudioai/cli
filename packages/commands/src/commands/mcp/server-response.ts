@@ -1,15 +1,13 @@
 import {
   BailianError,
   ExitCode,
-  mcpBaseUrl,
   mcpServersPath,
   type ClientRequestOpts,
   type CommandContext,
 } from "bailian-cli-core";
+import { requireMcpEndpoint } from "./api-target.ts";
 
-export type McpRequestContext = Pick<CommandContext, "client" | "localize" | "settings"> & {
-  flags: { workspaceId?: string };
-};
+export type McpRequestContext = Pick<CommandContext, "client" | "localize" | "settings">;
 
 // The gateway can omit pricing. Project only public, structured billing values.
 function publicBilling(value: unknown) {
@@ -66,25 +64,13 @@ export interface ServerDto {
 }
 
 export async function requestMcpData<Data>(ctx: McpRequestContext, options: ClientRequestOpts) {
-  const path = ctx.client.url(options.path, () => {
-    const workspaceId = ctx.flags.workspaceId ?? ctx.settings.workspaceId;
-    if (workspaceId) return mcpBaseUrl(workspaceId);
-    throw new BailianError(
-      ctx.localize({
-        "en-US":
-          "Set workspace_id or BAILIAN_WORKSPACE_ID, pass --workspace-id, or provide --base-url to access the MCP API.",
-        "zh-CN":
-          "访问 MCP API 需要配置 workspace_id、设置 BAILIAN_WORKSPACE_ID，或传入 --workspace-id、--base-url。",
-      }),
-      ExitCode.USAGE,
-    );
-  });
+  requireMcpEndpoint(ctx);
   const response = await ctx.client.requestJson<{
     success: boolean;
     data?: Data;
     request_id?: string;
     requestId?: string;
-  }>({ ...options, path });
+  }>(options);
   const requestId = response?.request_id ?? response?.requestId;
   if (response?.success !== true || response.data == null) {
     throw new BailianError(

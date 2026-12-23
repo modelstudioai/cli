@@ -50,6 +50,7 @@ export default defineCommand({
       output: settings.output,
       timeout: settings.timeout,
       watermark: settings.watermark,
+      skill_fanout: settings.skillFanout,
       config: settings.configName ?? "default",
       config_file: store.path,
     };

@@ -33,6 +33,12 @@ export default defineCommand({
         "Checkpoints expire ~15 days after creation; `expire_time` shows the deadline. Export or deploy before expiry.",
       "zh-CN": "Checkpoint 创建后约 15 天过期，`expire_time` 显示截止时间。请在过期前导出或部署。",
     },
+    {
+      "en-US":
+        "The Checkpoint API is available in cn-beijing and Singapore (ap-southeast-1); the request follows the profile endpoint's region (Beijing dashscope.aliyuncs.com / Singapore dashscope-intl.aliyuncs.com). Use an API key from the same region.",
+      "zh-CN":
+        "Checkpoint API 在华北2（北京）与新加坡（ap-southeast-1）开放；请求跟随 Profile 端点的地域（北京 dashscope.aliyuncs.com / 新加坡 dashscope-intl.aliyuncs.com）。请使用同地域的 API Key。",
+    },
   ],
   async run(ctx) {
     const { settings, flags } = ctx;

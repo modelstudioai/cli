@@ -4,16 +4,21 @@ import {
   BailianError,
   DEFAULT_INSTALL_PS1_URL,
   DEFAULT_INSTALL_SCRIPT_URL,
+  DEFAULT_NPM_REGISTRY_BASE,
+  npmGlobalInstallCommand,
+  npmRegistryRequestUrl,
+  resolveNpmRegistry,
   getConfigDir,
   getUpdateInstallMethod,
   readCaller,
   type CommandOutput,
+  type InstallMethod,
 } from "bailian-cli-core";
 
 import { join } from "path";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 
-export const NPM_REGISTRY = "https://registry.npmjs.org";
+export { DEFAULT_NPM_REGISTRY as NPM_REGISTRY } from "bailian-cli-core";
 /** Default npm package; products override per-call via the `npmPackage` argument. */
 export const NPM_PACKAGE = "bailian-cli";
 
@@ -168,12 +173,31 @@ export function shouldAutoUpdate(latest: string, current: string): boolean {
 
 export type UpdatePlan =
   | { action: "install"; version: string; reason: UpdateInstallReason }
-  | { action: "notify"; version: string; reason?: UpdateInstallReason }
+  | {
+      action: "notify";
+      version: string;
+      reason?: UpdateInstallReason;
+      /** True when the candidate was not confirmed for install (e.g. official unreachable). */
+      unconfirmed?: boolean;
+    }
   | { action: "none" };
 
 interface PackageUpdateState {
   lastChecked: number;
   latestVersion: string;
+  /** npm 版本缓存所属的源；旧记录视为来自官方源。 */
+  npmRegistry?: string;
+  /**
+   * Channel that wrote this cache. Legacy records omit it and are treated as
+   * `npm` so a binary install cannot reuse an npm mirror candidate.
+   */
+  installMethod?: InstallMethod;
+  /**
+   * Whether `latestVersion` / `unpublishedReplacement` may silent-install or
+   * drive explicit update. Legacy records omit it and are treated as untrusted
+   * for install plans so a second process cannot bypass confirmation.
+   */
+  installTrusted?: boolean;
   pinnedVersion?: string;
   autoInstallBlockedUntil?: number;
   autoInstallBlockedTarget?: string;
@@ -402,13 +426,16 @@ export function clearPinnedVersion(npmPackage: string = NPM_PACKAGE): boolean {
 export async function fetchLatestVersion(
   timeoutMs: number = FETCH_TIMEOUT_MS,
   npmPackage: string = NPM_PACKAGE,
+  registryBase: string = resolveNpmRegistry(),
 ): Promise<string | null> {
   try {
-    const encoded = npmPackage.replace("/", "%2f");
-    const res = await httpTransport.fetch(`${NPM_REGISTRY}/${encoded}/latest`, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const res = await httpTransport.fetch(
+      npmRegistryRequestUrl(npmPackage, "latest", registryBase),
+      {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as { version?: string };
     return data.version ?? null;
@@ -480,23 +507,50 @@ function publicationIsFresh(
 }
 
 function publishCachedPlan(state: PackageUpdateState, currentVersion: string, now: number): void {
-  if (
+  const plan =
     state.unpublishedReplacement &&
     state.releaseVersion === currentVersion &&
     state.unpublishedReplacement !== currentVersion
-  ) {
-    publishPlan(planForMissingRelease(state.unpublishedReplacement, state, now));
+      ? planForMissingRelease(state.unpublishedReplacement, state, now)
+      : planFor(state.latestVersion, currentVersion, state, now);
+  // Hot cache must not silent-install without a confirmed trust bit (legacy
+  // records omit it). Explicit `installTrusted: false` also marks notifies.
+  if (plan.action === "install" && state.installTrusted !== true) {
+    publishPlan({
+      action: "notify",
+      version: plan.version,
+      reason: plan.reason,
+      unconfirmed: true,
+    });
     return;
   }
-  publishPlan(planFor(state.latestVersion, currentVersion, state, now));
+  if (plan.action === "notify" && state.installTrusted === false) {
+    publishPlan({ ...plan, unconfirmed: true });
+    return;
+  }
+  publishPlan(plan);
 }
 
 /** Keep silent installs away from this target for 24 hours. An explicit update still runs. */
 export function blockAutoInstall(target: string, npmPackage: string = NPM_PACKAGE): void {
+  const state = readPackageState(npmPackage);
+  const registry = resolveNpmRegistry();
+  const registryMatches = (state?.npmRegistry ?? DEFAULT_NPM_REGISTRY_BASE) === registry;
   mergePackageState(npmPackage, {
     autoInstallBlockedUntil: Date.now() + CHECK_INTERVAL_MS,
     autoInstallBlockedTarget: target,
-    latestVersion: readPackageState(npmPackage)?.latestVersion || target,
+    npmRegistry: registry,
+    latestVersion: (registryMatches && state?.latestVersion) || target,
+    ...(!registryMatches
+      ? {
+          // 切源后旧缓存不能再用。把 lastChecked 置 0，让下一次检查重新打当前源。
+          lastChecked: 0,
+          releaseVersion: undefined,
+          releaseCheckedAt: undefined,
+          unpublishedReplacement: null,
+          installTrusted: false,
+        }
+      : {}),
   });
 }
 
@@ -531,93 +585,314 @@ export async function resolveStableInstallTarget(
   const latest = await fetchLatestVersion(timeoutMs, npmPackage);
   if (!latest) return { status: "unknown" };
   let stable = latest;
+  let activeVersions: string[] | null = null;
   if (isPrerelease(latest)) {
-    const versions = await fetchPublishedVersions(timeoutMs, npmPackage);
-    if (!versions) return { status: "unavailable" };
-    const selected = selectLatestStable(versions);
+    activeVersions = await fetchPublishedVersions(timeoutMs, npmPackage);
+    if (!activeVersions) return { status: "unavailable" };
+    const selected = selectLatestStable(activeVersions);
     if (!selected) return { status: "none" };
     stable = selected;
   }
-  if (!currentVersion) return { status: "stable", version: stable };
-  const resolved = await resolveMissingRelease(currentVersion, stable, npmPackage, timeoutMs);
+  if (!currentVersion) {
+    if (resolveNpmRegistry() === DEFAULT_NPM_REGISTRY_BASE) {
+      return { status: "stable", version: stable };
+    }
+    const officialVersions = await fetchUsableOfficialVersions(timeoutMs, npmPackage);
+    if (!officialVersions) return { status: "unavailable" };
+    // Install still runs against the active registry — never pick an official-only version.
+    if (officialVersions.includes(stable)) return { status: "stable", version: stable };
+    activeVersions ??= await fetchPublishedVersions(timeoutMs, npmPackage);
+    if (!activeVersions) return { status: "unavailable" };
+    const shared = highestSharedStable(activeVersions, officialVersions);
+    return shared ? { status: "stable", version: shared } : { status: "none" };
+  }
+  const resolved = await resolveMissingRelease(currentVersion, stable, npmPackage, timeoutMs, {
+    awaitOfficialConfirm: true,
+  });
   if (resolved.replacement) {
     return { status: "stable", version: resolved.replacement, unpublished: true };
   }
+  // Explicit update refuses an unconfirmed mirror target when official is unreachable.
+  if (!resolved.installTrusted) return { status: "unknown" };
   return { status: "stable", version: resolved.latest };
 }
 
 export function recordInstalledVersion(version: string, npmPackage: string = NPM_PACKAGE): void {
+  const method = getUpdateInstallMethod({ clientName: npmPackage, npmPackage });
   mergePackageState(npmPackage, {
     lastChecked: Date.now(),
     latestVersion: version,
+    installMethod: method,
+    installTrusted: true,
+    npmRegistry: method === "npm" ? resolveNpmRegistry() : undefined,
     releaseCheckedAt: Date.now(),
     releaseVersion: version,
     unpublishedReplacement: null,
   });
 }
 
+/** Packument `versions` must be an object. Missing or non-object values are unreadable. */
+function readPublishedVersionKeys(payload: unknown): string[] | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const versions = (payload as { versions?: unknown }).versions;
+  if (!versions || typeof versions !== "object" || Array.isArray(versions)) return null;
+  return Object.keys(versions);
+}
+
+/** Highest stable version published on both the active registry and the official list. */
+function highestSharedStable(
+  activeVersions: readonly string[],
+  officialVersions: readonly string[],
+): string | null {
+  const officialPublished = new Set(officialVersions);
+  return selectLatestStable(activeVersions.filter((version) => officialPublished.has(version)));
+}
+
+/**
+ * Prefer the packument stable version when it is ahead of a stale `latest` tag.
+ * The active registry must list the target. When the official table is readable,
+ * drop any install target that it no longer lists.
+ */
+function constrainInstallableLatest(
+  latest: string,
+  stable: string,
+  currentVersion: string,
+  activeVersions: readonly string[],
+  officialVersions: string[] | null,
+): string {
+  let installableLatest =
+    stable === currentVersion || compareVersion(stable, latest) > 0 ? stable : latest;
+  // `/latest` can drift ahead of a lagging packument — stay on versions the install source lists.
+  if (!activeVersions.includes(installableLatest)) installableLatest = stable;
+  if (!officialVersions || officialVersions.includes(installableLatest)) return installableLatest;
+  return highestSharedStable(activeVersions, officialVersions) ?? currentVersion;
+}
+
 /** Version keys from the packument. `null` means the list could not be read. */
 async function fetchPublishedVersions(
   timeoutMs: number,
   npmPackage: string,
+  registryBase: string = resolveNpmRegistry(),
 ): Promise<string[] | null> {
   try {
-    const encoded = npmPackage.replace("/", "%2f");
-    const res = await httpTransport.fetch(`${NPM_REGISTRY}/${encoded}`, {
-      headers: { Accept: "application/vnd.npm.install-v1+json" },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const res = await httpTransport.fetch(
+      npmRegistryRequestUrl(npmPackage, "packument", registryBase),
+      {
+        headers: { Accept: "application/vnd.npm.install-v1+json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+    );
     if (!res.ok) return null;
-    const data = (await res.json()) as { versions?: Record<string, unknown> };
-    return Object.keys(data.versions ?? {});
+    return readPublishedVersionKeys(await res.json());
   } catch {
     return null;
   }
 }
 
 /**
+ * A usable official table needs a readable `versions` object and at least one
+ * stable release. Empty or malformed official packuments fail closed.
+ */
+async function fetchUsableOfficialVersions(
+  timeoutMs: number,
+  npmPackage: string,
+): Promise<string[] | null> {
+  const versions = await fetchPublishedVersions(timeoutMs, npmPackage, DEFAULT_NPM_REGISTRY_BASE);
+  return versions && selectLatestStable(versions) ? versions : null;
+}
+
+type MissingReleaseResolution = {
+  latest: string;
+  replacement: string | null;
+  checked: boolean;
+  /**
+   * When false, callers must not silent-install or treat the target as a
+   * confirmed `bl update` install. Background checks may still notify when
+   * `latest` is ahead of the running version.
+   */
+  installTrusted: boolean;
+};
+
+/**
  * When the running stable version is gone, replace it with the highest
  * remaining stable version. A newer install that is still published stays.
- * A pre-release build is left to the normal upgrade rules.
+ * A local pre-release is never treated as yanked, but its upgrade target still
+ * goes through the same packument / official confirmation as a stable build.
+ * The active registry discovers installable versions. A yank is confirmed
+ * only from a usable official version table; the replacement and any
+ * install target must still be published on both the active install source
+ * and official. Background checks may skip official when the mirror already
+ * shows the install is current; explicit update still confirms against official.
  */
 async function resolveMissingRelease(
   currentVersion: string,
   latest: string,
   npmPackage: string,
   timeoutMs: number = FETCH_TIMEOUT_MS,
-): Promise<{ latest: string; replacement: string | null; checked: boolean }> {
-  if (isPrerelease(currentVersion)) {
-    return { latest, replacement: null, checked: compareVersion(currentVersion, latest) >= 0 };
-  }
+  options: { awaitOfficialConfirm?: boolean } = {},
+): Promise<MissingReleaseResolution> {
+  const awaitOfficialConfirm = options.awaitOfficialConfirm !== false;
+  const currentIsPrerelease = isPrerelease(currentVersion);
+  const usingOfficialRegistry = resolveNpmRegistry() === DEFAULT_NPM_REGISTRY_BASE;
   const versions = await fetchPublishedVersions(timeoutMs, npmPackage);
-  if (!versions) return { latest, replacement: null, checked: true };
-  const stable = selectLatestStable(versions);
-  if (!stable) return { latest, replacement: null, checked: true };
-  if (!versions.includes(currentVersion)) {
-    return { latest: stable, replacement: stable, checked: true };
+  const stable = versions ? selectLatestStable(versions) : null;
+
+  // Mirror `/latest` alone is not enough. Official `/latest` may still drive
+  // notify/install on the same registry; yank detection needs a packument.
+  // Without an active packument we cannot prove a version is installable from
+  // the configured registry, so never fall back to an official-only target.
+  if (!versions || !stable) {
+    if (usingOfficialRegistry) {
+      return { latest, replacement: null, checked: true, installTrusted: true };
+    }
+    // Active packument required to prove the install source can fetch the target.
+    return {
+      latest: currentVersion,
+      replacement: null,
+      checked: true,
+      installTrusted: false,
+    };
   }
-  if (stable === currentVersion || compareVersion(stable, latest) > 0) {
-    return { latest: stable, replacement: null, checked: true };
+
+  if (usingOfficialRegistry) {
+    if (!currentIsPrerelease && !versions.includes(currentVersion)) {
+      return { latest: stable, replacement: stable, checked: true, installTrusted: true };
+    }
+    return {
+      latest: constrainInstallableLatest(latest, stable, currentVersion, versions, null),
+      replacement: null,
+      checked: true,
+      installTrusted: true,
+    };
   }
-  return { latest, replacement: null, checked: true };
+
+  const mirrorLatest = constrainInstallableLatest(latest, stable, currentVersion, versions, null);
+  const currentMissingOnActive = !currentIsPrerelease && !versions.includes(currentVersion);
+  const needsOfficial = currentMissingOnActive || mirrorLatest !== currentVersion;
+
+  // Background checks: mirror already current → skip official. Explicit update
+  // still confirms the running version was not yanked from the official table.
+  if (!needsOfficial && !awaitOfficialConfirm) {
+    return {
+      latest: currentVersion,
+      replacement: null,
+      checked: true,
+      installTrusted: true,
+    };
+  }
+
+  if (!awaitOfficialConfirm) {
+    if (currentMissingOnActive) {
+      return { latest: currentVersion, replacement: null, checked: true, installTrusted: false };
+    }
+    return {
+      latest: mirrorLatest,
+      replacement: null,
+      checked: true,
+      installTrusted: false,
+    };
+  }
+
+  const officialVersions = await fetchUsableOfficialVersions(timeoutMs, npmPackage);
+  if (!officialVersions) {
+    // Official confirmation was required but unavailable — do not install from mirror alone.
+    if (!needsOfficial) {
+      return {
+        latest: currentVersion,
+        replacement: null,
+        checked: true,
+        installTrusted: true,
+      };
+    }
+    if (currentMissingOnActive) {
+      return { latest: currentVersion, replacement: null, checked: true, installTrusted: false };
+    }
+    return {
+      latest: mirrorLatest,
+      replacement: null,
+      checked: true,
+      installTrusted: false,
+    };
+  }
+
+  const currentMissingOnOfficial =
+    !currentIsPrerelease && !officialVersions.includes(currentVersion);
+  if (currentMissingOnActive || currentMissingOnOfficial) {
+    if (officialVersions.includes(currentVersion)) {
+      return {
+        latest: constrainInstallableLatest(
+          latest,
+          stable,
+          currentVersion,
+          versions,
+          officialVersions,
+        ),
+        replacement: null,
+        checked: true,
+        installTrusted: true,
+      };
+    }
+    const replacement = highestSharedStable(versions, officialVersions);
+    if (!replacement || replacement === currentVersion) {
+      return {
+        latest: replacement ?? currentVersion,
+        replacement: null,
+        checked: true,
+        installTrusted: true,
+      };
+    }
+    return { latest: replacement, replacement, checked: true, installTrusted: true };
+  }
+
+  return {
+    latest: constrainInstallableLatest(latest, stable, currentVersion, versions, officialVersions),
+    replacement: null,
+    checked: true,
+    installTrusted: true,
+  };
+}
+
+/**
+ * Binary channel first. On miss or pre-release, fall back to the official npm
+ * registry only — never the configured install mirror. Shared by background
+ * checks and explicit `bl update` so both paths pick the same source.
+ */
+export async function fetchBinaryLatestStableVersion(
+  timeoutMs: number = FETCH_TIMEOUT_MS,
+  npmPackage: string = NPM_PACKAGE,
+): Promise<string | null> {
+  let latest: string | null = null;
+  try {
+    const { fetchBinaryChannelVersion } = await import("./binary-update.ts");
+    latest = await fetchBinaryChannelVersion("latest", timeoutMs);
+  } catch {
+    latest = null;
+  }
+  if (!latest || isPrerelease(latest)) {
+    latest = await fetchLatestStableVersion(timeoutMs, npmPackage, DEFAULT_NPM_REGISTRY_BASE);
+  }
+  return latest;
 }
 
 export async function fetchLatestStableVersion(
   timeoutMs: number = FETCH_TIMEOUT_MS,
   npmPackage: string = NPM_PACKAGE,
+  registryBase: string = resolveNpmRegistry(),
 ): Promise<string | null> {
-  const latest = await fetchLatestVersion(timeoutMs, npmPackage);
+  const latest = await fetchLatestVersion(timeoutMs, npmPackage, registryBase);
   if (!latest) return null;
   if (!isPrerelease(latest)) return latest;
   try {
-    const encoded = npmPackage.replace("/", "%2f");
-    const res = await httpTransport.fetch(`${NPM_REGISTRY}/${encoded}`, {
-      headers: { Accept: "application/vnd.npm.install-v1+json" },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const res = await httpTransport.fetch(
+      npmRegistryRequestUrl(npmPackage, "packument", registryBase),
+      {
+        headers: { Accept: "application/vnd.npm.install-v1+json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+    );
     if (!res.ok) return null;
-    const data = (await res.json()) as { versions?: Record<string, unknown> };
-    return selectLatestStable(Object.keys(data.versions ?? {}));
+    const versions = readPublishedVersionKeys(await res.json());
+    return versions ? selectLatestStable(versions) : null;
   } catch {
     return null;
   }
@@ -661,17 +936,18 @@ function diagnosticTail(value: string | undefined): string {
 type UpdateOutput = Pick<CommandOutput, "info" | "warning"> & Partial<Pick<CommandOutput, "debug">>;
 
 async function syncAgentSkillsAfterUpdate(output: UpdateOutput, invocation: string): Promise<void> {
+  const skillUpdateArgs = "skill update --source oss";
   try {
     output.info({ "en-US": "Syncing agent skills...", "zh-CN": "正在同步 Agent 技能……" });
     const { execSync } = await import("child_process");
-    execSync("bl skill update --all", { stdio: "pipe", timeout: 30_000 });
+    execSync(`bl ${skillUpdateArgs}`, { stdio: "pipe", timeout: 30_000 });
     output.info({ "en-US": "Agent skills updated.", "zh-CN": "Agent 技能已更新。" });
   } catch (error) {
     output.warning({
       code: "SKILL_SYNC_FAILED",
       message: {
-        "en-US": `Agent skill sync failed: ${errorMessage(error)}. Run ${formatCommand(invocation, "skill update --all")} manually.`,
-        "zh-CN": `Agent 技能同步失败：${errorMessage(error)}。请手动运行 ${formatCommand(invocation, "skill update --all")}。`,
+        "en-US": `Agent skill sync failed: ${errorMessage(error)}. Run ${formatCommand(invocation, skillUpdateArgs)} manually.`,
+        "zh-CN": `Agent 技能同步失败：${errorMessage(error)}。请手动运行 ${formatCommand(invocation, skillUpdateArgs)}。`,
       },
     });
   }
@@ -721,7 +997,7 @@ export async function performAutoUpdate(
       ? process.platform === "win32"
         ? `irm ${DEFAULT_INSTALL_PS1_URL} | iex`
         : `curl -fsSL ${DEFAULT_INSTALL_SCRIPT_URL} | bash`
-      : `npm install -g ${npmPackage}@${latestVersion} --registry=${NPM_REGISTRY}`;
+      : npmGlobalInstallCommand(npmPackage, latestVersion);
   try {
     let installedVersion: string | null = null;
     if (method === "binary") {
@@ -793,7 +1069,7 @@ export async function performAutoUpdate(
         blockAutoInstall(latestVersion, npmPackage);
         const previous = outcome.version ?? currentVersion;
         const onDisk = outcome.diskVersion ?? latestVersion;
-        const recover = `npm install -g ${npmPackage}@${previous} --registry=${NPM_REGISTRY}`;
+        const recover = npmGlobalInstallCommand(npmPackage, previous);
         const detail = diagnosticTail(outcome.diagnostics);
         const savedZh = outcome.localRestore ? `可先运行：${outcome.localRestore}。` : "";
         const savedEn = outcome.localRestore
@@ -886,6 +1162,7 @@ export async function checkForUpdate(
   currentVersion: string,
   npmPackage: string = NPM_PACKAGE,
   clientName: string = NPM_PACKAGE,
+  options: { awaitOfficialConfirm?: boolean } = {},
 ): Promise<void> {
   const state = readPackageState(npmPackage);
   const now = Date.now();
@@ -895,7 +1172,19 @@ export async function checkForUpdate(
   }
 
   const method = getUpdateInstallMethod({ clientName, npmPackage });
-  if (state?.latestVersion && now - state.lastChecked < CHECK_INTERVAL_MS) {
+  const registry = resolveNpmRegistry();
+  // Legacy records omit installMethod. Reuse them for npm/brew/winget, but never
+  // for binary — that was the cross-channel cache bug.
+  const methodMatches =
+    state?.installMethod === undefined ? method !== "binary" : state.installMethod === method;
+  const registryMatches =
+    method !== "npm" || (state?.npmRegistry ?? DEFAULT_NPM_REGISTRY_BASE) === registry;
+  if (
+    methodMatches &&
+    registryMatches &&
+    state?.latestVersion &&
+    now - state.lastChecked < CHECK_INTERVAL_MS
+  ) {
     const cachedIsNewer = compareVersion(state.latestVersion, currentVersion) > 0;
     if (method !== "npm" || cachedIsNewer || publicationIsFresh(state, currentVersion, now)) {
       publishCachedPlan(state, currentVersion, now);
@@ -905,15 +1194,7 @@ export async function checkForUpdate(
 
   let latest: string | null = null;
   if (method === "binary") {
-    try {
-      const { fetchBinaryChannelVersion } = await import("./binary-update.ts");
-      latest = await fetchBinaryChannelVersion("latest", FETCH_TIMEOUT_MS);
-    } catch {
-      latest = null;
-    }
-    if (!latest || isPrerelease(latest)) {
-      latest = await fetchLatestStableVersion(FETCH_TIMEOUT_MS, npmPackage);
-    }
+    latest = await fetchBinaryLatestStableVersion(FETCH_TIMEOUT_MS, npmPackage);
   } else {
     latest = await fetchLatestStableVersion(FETCH_TIMEOUT_MS, npmPackage);
   }
@@ -924,23 +1205,46 @@ export async function checkForUpdate(
 
   const resolved =
     method === "npm"
-      ? await resolveMissingRelease(currentVersion, latest, npmPackage)
-      : { latest, replacement: null, checked: false };
+      ? await resolveMissingRelease(currentVersion, latest, npmPackage, FETCH_TIMEOUT_MS, {
+          awaitOfficialConfirm: options.awaitOfficialConfirm !== false,
+        })
+      : { latest, replacement: null, checked: false, installTrusted: true };
   mergePackageState(npmPackage, {
     lastChecked: now,
     latestVersion: resolved.latest,
+    installMethod: method,
+    installTrusted: resolved.installTrusted,
+    npmRegistry: method === "npm" ? registry : undefined,
     ...(resolved.checked
       ? {
           releaseCheckedAt: now,
           releaseVersion: currentVersion,
-          unpublishedReplacement: resolved.replacement,
+          unpublishedReplacement: resolved.installTrusted ? resolved.replacement : null,
         }
       : { unpublishedReplacement: null }),
   });
   const saved = readPackageState(npmPackage);
   if (resolved.replacement) {
+    if (!resolved.installTrusted) {
+      publishPlan({ action: "none" });
+      return;
+    }
     publishPlan(planForMissingRelease(resolved.replacement, saved, now));
     return;
   }
-  publishPlan(planFor(resolved.latest, currentVersion, saved, now));
+  const plan = planFor(resolved.latest, currentVersion, saved, now);
+  if (!resolved.installTrusted) {
+    if (plan.action === "none") {
+      publishPlan({ action: "none" });
+      return;
+    }
+    publishPlan({
+      action: "notify",
+      version: plan.version,
+      reason: plan.reason,
+      unconfirmed: true,
+    });
+    return;
+  }
+  publishPlan(plan);
 }

@@ -23,6 +23,16 @@ export {
 } from "./cdn.ts";
 export { extractZipEntryToFile } from "./unzip-asset.ts";
 export {
+  DEFAULT_NPM_REGISTRY,
+  DEFAULT_NPM_REGISTRY_BASE,
+  encodeNpmPackageName,
+  npmGlobalInstallCommand,
+  npmRegistryRequestUrl,
+  resolveNpmRegistry,
+  type NpmRegistryOptions,
+  type NpmRegistryResource,
+} from "./npm-registry.ts";
+export {
   INSTALL_RECORD_FILE,
   installAttributionFromUnknown,
   readInstallAttribution,

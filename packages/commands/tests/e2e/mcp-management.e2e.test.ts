@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -10,7 +11,7 @@ import {
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { httpTransport } from "bailian-cli-core";
+import { httpTransport, REGIONS } from "bailian-cli-core";
 import {
   afterAll,
   afterEach,
@@ -117,13 +118,19 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
-function run(args: string[], overrides: NodeJS.ProcessEnv = {}) {
+function run(
+  args: string[],
+  overrides: NodeJS.ProcessEnv = {},
+  options: { modelKeyProvisioning?: boolean } = {},
+) {
   return runCommandInProcess(
     MCP_ROUTES,
     ["mcp", ...args, "--output", "json"],
     {
       DASHSCOPE_API_KEY: "offline-key",
       DASHSCOPE_BASE_URL: origin,
+      DASHSCOPE_VERBOSE: "",
+      BAILIAN_PRE: "0",
       BAILIAN_WORKSPACE_ID: "",
       NODE_OPTIONS: "",
       HTTP_PROXY: "",
@@ -137,7 +144,7 @@ function run(args: string[], overrides: NodeJS.ProcessEnv = {}) {
       NODE_USE_ENV_PROXY: "",
       ...overrides,
     },
-    { cwd: directory },
+    { cwd: directory, ...options },
   );
 }
 function reply(data: unknown, status = 200) {
@@ -166,46 +173,163 @@ function expectRequests(...expected: [string, string, unknown?][]) {
   });
 }
 
-test("MCP OpenAPI selects the production workspace origin and honors explicit base URLs", async ({
+test("MCP OpenAPI prefers the selected Beijing workspace and preserves custom proxies", async ({
   onTestFinished,
 }) => {
   const urls: string[] = [];
   const fetch = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
     const request = new Request(input, init);
     urls.push(request.url);
+    expect(request.method).toBe("GET");
+    expect(request.body).toBeNull();
     expect(request.headers.get("Authorization")).toBe("Bearer offline-key");
     return Response.json({ success: true, data: [] });
   });
   onTestFinished(() => fetch.mockRestore());
-  writeFileSync(join(directory, "config.json"), JSON.stringify({ workspace_id: "ws-config" }));
+  const path = join(directory, "config.json");
   const env = { BAILIAN_CONFIG_DIR: directory, DASHSCOPE_BASE_URL: "" };
   const args = ["tool", "list", ...target];
-  for (const [extra, overrides] of [
-    [[], {}],
-    [[], { BAILIAN_WORKSPACE_ID: "ws-env" }],
-    [["--workspace-id", "ws-flag"], { BAILIAN_WORKSPACE_ID: "ws-env" }],
-    [["--base-url", origin], {}],
-  ] as const) {
+  async function list(base: string, extra: string[] = [], overrides: NodeJS.ProcessEnv = {}) {
     const result = await run([...args, ...extra], { ...env, ...overrides });
     expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual([]);
+    expect(urls.splice(0)).toEqual([base + item + "/tools"]);
   }
-  expect(urls).toEqual(
-    [
-      "https://ws-config.cn-beijing.maas.aliyuncs.com",
-      "https://ws-env.cn-beijing.maas.aliyuncs.com",
-      "https://ws-flag.cn-beijing.maas.aliyuncs.com",
-      origin,
-    ].map((base) => base + item + "/tools"),
+  const configured = "https://ws-config.cn-beijing.maas.aliyuncs.com";
+  const fromEnv = "https://ws-env.cn-beijing.maas.aliyuncs.com";
+  const fromFlag = "https://ws-flag.cn-beijing.maas.aliyuncs.com";
+  const saved = "https://ws_saved.cn-beijing.maas.aliyuncs.com";
+  const workspaceEnv = { BAILIAN_WORKSPACE_ID: "ws-env" };
+  const workspaceFlag = ["--workspace-id", "ws-flag"];
+  writeFileSync(path, JSON.stringify({ workspace_id: "ws-config" }));
+  await list(configured);
+  await list(fromEnv, [], workspaceEnv);
+  await list(fromFlag, workspaceFlag, workspaceEnv);
+  await list(origin, ["--base-url", origin], workspaceEnv);
+
+  // A capability-restricted active Profile falls back to the default API Key and workspace.
+  writeFileSync(
+    path,
+    JSON.stringify({
+      api_key: "offline-key",
+      workspace_id: "ws-config",
+      base_url: REGIONS.cn,
+      active_config: "plan",
+      plan: { api_key_capabilities: ["text.chat"], workspace_id: "ws-plan" },
+    }),
   );
-  writeFileSync(join(directory, "config.json"), "{}");
+  await list(configured, [], { DASHSCOPE_API_KEY: "" });
+  await list(fromEnv, [], { DASHSCOPE_API_KEY: "", ...workspaceEnv });
+  await list(fromFlag, workspaceFlag, { DASHSCOPE_API_KEY: "", ...workspaceEnv });
+  await list(fromFlag, ["--base-url", REGIONS.cn, ...workspaceFlag], workspaceEnv);
+  await list(fromFlag, ["--base-url", saved, ...workspaceFlag]);
+  await list(fromEnv, [], { DASHSCOPE_BASE_URL: REGIONS.cn, ...workspaceEnv });
+  writeFileSync(path, JSON.stringify({ base_url: saved }));
+  await list(saved);
+
+  writeFileSync(path, "{}");
   const missing = await run(args, env);
   expect(missing.exitCode, missing.stderr).toBe(2);
   expect(missing.stderr).toContain("--workspace-id");
+  const publicHost = await run([...args, "--base-url", REGIONS.cn], env);
+  expect(publicHost.exitCode, publicHost.stderr).toBe(2);
+  expect(publicHost.stderr).toContain("--workspace-id");
+  const remotePreview = await run(["get", ...target, "--base-url", REGIONS.cn, "--dry-run"], env);
+  expect(remotePreview.exitCode, remotePreview.stderr).toBe(2);
+  expect(remotePreview.stderr).toContain("--workspace-id");
   const invalid = await run([...args, "--workspace-id", "other.example/path"], env);
   expect(invalid.exitCode, invalid.stderr).toBe(2);
   const preview = await run([...args, "--dry-run"], env);
   expect(preview.exitCode, preview.stderr).toBe(0);
-  expect(urls).toHaveLength(4);
+  expect(urls).toEqual([]);
+});
+
+test("MCP OpenAPI rejects international targets before requesting a key or contacting a server", async ({
+  onTestFinished,
+}) => {
+  const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("Unexpected request"));
+  onTestFinished(() => fetch.mockRestore());
+  const env = {
+    BAILIAN_CONFIG_DIR: directory,
+    DASHSCOPE_API_KEY: "",
+    DASHSCOPE_BASE_URL: "",
+    BAILIAN_ACCESS_KEY_ID: "",
+    BAILIAN_ACCESS_KEY_SECRET: "",
+    ALIBABA_CLOUD_ACCESS_KEY_ID: "",
+    ALIBABA_CLOUD_ACCESS_KEY_SECRET: "",
+  };
+  const path = join(directory, "config.json");
+  for (const [args, profile] of [
+    [
+      ["tool", "list", ...target],
+      { api_key: "offline-key", base_url: "https://ws_sg.ap-southeast-1.maas.aliyuncs.com" },
+    ],
+    [["tool", "search", "--query", "weather", "--base-url", REGIONS.intl], {}],
+    [["tool", "call", ...target, "--tool", "forecast"], { console_site: "international" }],
+    [["list"], { console_region: "ap-southeast-1", access_token: "offline-console-token" }],
+    [["update", ...target, "--name", "renamed"], { base_url: REGIONS.intl }],
+    [["delete", ...target, "--yes"], { base_url: REGIONS.intl }],
+    [["activate", ...target, "--no-browser"], { base_url: REGIONS.intl }],
+    [["deactivate", ...target], { base_url: REGIONS.intl }],
+    [
+      ["get", ...target],
+      {
+        api_key: "offline-key",
+        _model_key_origin: {
+          binding: createHash("sha256").update("offline-key").digest("hex"),
+          origin: REGIONS.intl,
+          workspaceId: "ws-sg",
+          workspaceOrigin: "https://ws-sg.ap-southeast-1.maas.aliyuncs.com",
+        },
+      },
+    ],
+    [
+      createArgs,
+      {
+        base_url: REGIONS.us,
+        active_config: "plan",
+        plan: { api_key_capabilities: ["text.chat"] },
+      },
+    ],
+  ] as const) {
+    const config = JSON.stringify(profile);
+    writeFileSync(path, config);
+    const result = await run([...args, "--workspace-id", "ws-flag"], env, {
+      modelKeyProvisioning: true,
+    });
+    expect(result.exitCode, `mcp ${args[0]} ${result.stderr}`).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(JSON.parse(result.stderr).error.message).toContain("MCP");
+    expect(fetch).not.toHaveBeenCalled();
+    expect(readFileSync(path, "utf8")).toBe(config);
+  }
+});
+
+test("native MCP sessions require a trusted URL on international sites and keep domestic defaults", async () => {
+  const url = `${origin}/protocol`;
+  const env = { BAILIAN_CONFIG_DIR: directory, DASHSCOPE_BASE_URL: REGIONS.intl };
+  for (const args of [
+    ["tools", ...target],
+    ["call", "--target", `${code}.forecast`],
+  ]) {
+    const blocked = await run(args, { ...env, DASHSCOPE_API_KEY: "" });
+    expect(blocked.exitCode, blocked.stderr).toBe(2);
+    expect(JSON.parse(blocked.stderr).error.message).toContain("--url");
+    const explicit = await run([...args, "--url", url, "--dry-run"], env);
+    expect(explicit.exitCode, explicit.stderr).toBe(0);
+    expect(JSON.parse(explicit.stdout).url).toBe(url);
+    for (const base of [REGIONS.cn, origin]) {
+      const preview = await run([...args, "--dry-run"], { ...env, DASHSCOPE_BASE_URL: base });
+      expect(preview.exitCode, preview.stderr).toBe(0);
+      expect(JSON.parse(preview.stdout).url).toBe(`${base}/api/v1/mcps/${code}/mcp`);
+    }
+  }
+  expect(requests).toEqual([]);
+  replies.push(initialize, { status: 200, body: { tools: [] } });
+  const connected = await run(["tools", ...target, "--url", url], env);
+  expect(connected.exitCode, connected.stderr).toBe(0);
+  expect(JSON.parse(connected.stdout)).toEqual({ server: code, url, tools: [] });
+  expect(requests[0]).toMatchObject({ path: "/protocol", auth: "Bearer offline-key" });
 });
 
 describe("MCP tool discovery", () => {
@@ -921,9 +1045,18 @@ describe("native Agent registration", () => {
       ]),
     );
     expect(manifest).not.toContain("offline-key");
-    const offline = { ...local, DASHSCOPE_API_KEY: "", DASHSCOPE_BASE_URL: "http://127.0.0.1:1" };
     const args = ["disconnect", ...target, ...project];
     const original = readFileSync(projectPath, "utf8");
+    const international = { ...local, DASHSCOPE_BASE_URL: REGIONS.intl };
+    const blocked = await run([...connect, ...project], {
+      ...international,
+      DASHSCOPE_API_KEY: "",
+    });
+    expect(blocked.exitCode, blocked.stderr).toBe(2);
+    expect(JSON.parse(blocked.stderr).error.message).toContain("MCP");
+    expect(readFileSync(projectPath, "utf8")).toBe(original);
+    expect(readFileSync(manifestPath, "utf8")).toBe(manifest);
+    const offline = { ...local, DASHSCOPE_API_KEY: "", DASHSCOPE_BASE_URL: "http://127.0.0.1:1" };
     writeFileSync(projectPath, original.replace("offline-key", "manual-change"));
     for (const extra of [["--dry-run"], []]) {
       const result = await run([...args, ...extra], offline);
@@ -937,7 +1070,7 @@ describe("native Agent registration", () => {
       expect(readFileSync(projectPath, "utf8")).toContain("manual-change");
     }
     writeFileSync(projectPath, original);
-    expect((await run(args, offline)).exitCode).toBe(0);
+    expect((await run(args, { ...international, DASHSCOPE_API_KEY: "" })).exitCode).toBe(0);
     const again = await run(args, offline);
     expect(JSON.parse(again.stdout).results[0]).toMatchObject({
       status: "noop",

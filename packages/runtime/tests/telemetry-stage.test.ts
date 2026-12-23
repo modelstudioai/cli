@@ -164,16 +164,15 @@ test.each([false, true])(
     const isolated = enterIsolatedHome();
     const transport = vi.spyOn(httpTransport, "fetch");
     try {
-      await makeAuthStore({ flags: {}, file: {}, env: {} }).login({
-        access_token: "fixture-console-token",
-        accountUid,
-      });
       if (temporary) {
-        transport
-          .mockResolvedValueOnce(
-            Response.json({ data: { success: false, errorCode: "NotLogined" } }),
-          )
-          .mockResolvedValueOnce(Response.json({ cliAccessToken: "fixture-temporary-token" }));
+        transport.mockResolvedValueOnce(
+          Response.json({ cliAccessToken: "fixture-temporary-token" }),
+        );
+      } else {
+        await makeAuthStore({ flags: {}, file: {}, env: {} }).login({
+          access_token: "fixture-console-token",
+          accountUid,
+        });
       }
       transport.mockResolvedValueOnce(Response.json({ data: { success: true } }));
       const sources: ResolutionSources = {
@@ -192,7 +191,7 @@ test.each([false, true])(
       });
       await telemetryStage(ctx, () =>
         authStage(ctx, async () => {
-          await ctx.client.withConsoleSwitchAgent(123).console("fixture.console", {});
+          await ctx.client.console("fixture.console", {});
         }),
       );
       const tracking = trackerMocks.trackCommandExecution.mock.calls[0]?.[0] as Parameters<
@@ -202,12 +201,91 @@ test.each([false, true])(
       expect(await tracking.resolveAccountUid!(site, true)).toBe(
         temporary ? undefined : accountUid,
       );
-      expect(transport).toHaveBeenCalledTimes(temporary ? 3 : 1);
+      expect(transport).toHaveBeenCalledTimes(temporary ? 2 : 1);
       const sent = new Headers(transport.mock.calls.at(-1)?.[1]?.headers);
       expect(sent.get("authorization")).toBe(
         temporary ? "Bearer fixture-temporary-token" : "Bearer fixture-console-token",
       );
-      expect(readConfigFile().access_token).toBe("fixture-console-token");
+      expect(readConfigFile().access_token).toBe(temporary ? undefined : "fixture-console-token");
+    } finally {
+      transport.mockRestore();
+      isolated.restore();
+    }
+  },
+);
+
+test("a Console command keeps its UID when routing the second request to another workspace", async () => {
+  const isolated = enterIsolatedHome();
+  const transport = vi
+    .spyOn(httpTransport, "fetch")
+    .mockImplementation(async () => Response.json({ data: { success: true } }));
+  try {
+    await makeAuthStore({ flags: {}, file: {}, env: {} }).login({
+      access_token: "fixture-console-token",
+      accountUid,
+    });
+    const sources: ResolutionSources = { flags: {}, file: readConfigFile(), env: {} };
+    const ctx = makeContext({
+      command: { auth: "console" },
+      sources,
+      settings: buildSettings(sources),
+      output: { debug: () => {} },
+      localize: () => "fixture hint",
+    });
+    await telemetryStage(ctx, () =>
+      authStage(ctx, async () => {
+        await ctx.client.console("fixture.workspaces", {});
+        await ctx.client.withConsoleSwitchAgent(77).console("fixture.overview", {});
+      }),
+    );
+    const tracking = trackerMocks.trackCommandExecution.mock.calls[0]?.[0] as Parameters<
+      typeof trackCommandExecution
+    >[0];
+    expect(await tracking.resolveAccountUid!(tracking.resolveSite!(), true)).toBe(accountUid);
+    expect(transport).toHaveBeenCalledTimes(2);
+    const body = transport.mock.calls[1]?.[1]?.body;
+    if (typeof body !== "string") throw new Error("Expected a form-encoded gateway request");
+    expect(
+      JSON.parse(new URLSearchParams(body).get("params")!).Data.cornerstoneParam.switchAgent,
+    ).toBe(77);
+    expect(readConfigFile().console_switch_agent).toBeUndefined();
+  } finally {
+    transport.mockRestore();
+    isolated.restore();
+  }
+});
+
+test.each(["sk-console-key", "sk-sp-token-plan", "sk-ws-fixture"])(
+  "API Key commands leave UID empty even with a saved Console UID (%s)",
+  async (apiKey) => {
+    const isolated = enterIsolatedHome();
+    const transport = vi.spyOn(httpTransport, "fetch");
+    try {
+      const profile = { flags: { config: "work" }, configName: "work", env: {} };
+      await makeAuthStore({ ...profile, file: {} }).login({
+        access_token: "fixture-console-token",
+        api_key: apiKey,
+        api_key_capabilities: ["text.chat"],
+        accountUid,
+      });
+      const sources: ResolutionSources = { ...profile, file: readConfigFile("work") };
+      const ctx = makeContext({
+        path: ["text", "chat"],
+        command: { auth: "apiKey" },
+        sources,
+        settings: buildSettings(sources),
+        output: { debug: () => {} },
+      });
+      await telemetryStage(ctx, () =>
+        authStage(ctx, async () => {
+          expect(ctx.client.exportApiCredential()?.token).toBe(apiKey);
+        }),
+      );
+      const tracking = trackerMocks.trackCommandExecution.mock.calls[0]?.[0] as Parameters<
+        typeof trackCommandExecution
+      >[0];
+      expect(await tracking.resolveAccountUid!(tracking.resolveSite!(), true)).toBeUndefined();
+      expect(transport).not.toHaveBeenCalled();
     } finally {
       transport.mockRestore();
       isolated.restore();
@@ -377,4 +455,94 @@ test("wires script caller env without skill fields", async () => {
     callerName: "cursor",
   });
   expect(next).toHaveBeenCalledOnce();
+});
+
+test.each(["223456789012345678", undefined])(
+  "command-owned Console attribution never inherits the Profile account (actual=%s)",
+  async (actual) => {
+    const isolated = enterIsolatedHome();
+    try {
+      await makeAuthStore({ flags: {}, file: {}, env: {} }).login({
+        access_token: "fixture-starting-token",
+        accountUid,
+      });
+      const sources = { flags: {}, file: readConfigFile(), env: {} };
+      const ctx = makeContext({
+        command: { auth: "none", telemetryAccountSource: "console" },
+        client: { accountUid: (plane: string) => (plane === "console" ? actual : undefined) },
+        sources,
+        settings: buildSettings(sources),
+      });
+      await telemetryStage(ctx, async () => {});
+      const tracking = trackerMocks.trackCommandExecution.mock.calls[0]?.[0] as Parameters<
+        typeof trackCommandExecution
+      >[0];
+      expect(
+        await tracking.resolveAccountUid!(
+          { site: "domestic", siteReason: "default-fallback" },
+          true,
+        ),
+      ).toBe(actual);
+      expect(
+        await tracking.resolveAccountUid!(
+          { site: "international", siteReason: "positive-international" },
+          true,
+        ),
+      ).toBe(actual);
+    } finally {
+      isolated.restore();
+    }
+  },
+);
+
+test("static signer attribution across sites", async () => {
+  const isolated = enterIsolatedHome();
+  const hosts: string[] = [];
+  const transport = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    hosts.push(url.hostname);
+    return Response.json({ Success: true, AccountId: "123456" });
+  });
+  try {
+    await writeConfigFile({
+      access_key_id: "fixture-ak",
+      access_key_secret: "fixture-sk",
+      console_site: "domestic",
+      base_url: "https://dashscope-intl.aliyuncs.com",
+    });
+    const sources = { env: {}, flags: {}, file: readConfigFile() };
+    const ctx = makeContext({
+      path: ["token-plan", "list-seats"],
+      command: { auth: "openapi" },
+      sources,
+      localize: (x: Record<string, string>) => x["en-US"],
+      settings: { ...buildSettings(sources), telemetry: true },
+      output: { debug() {} },
+    });
+    await telemetryStage(ctx, () =>
+      authStage(ctx, async () => {
+        await ctx.client.openApiQueryJson({
+          host: "modelstudio.ap-southeast-1.aliyuncs.com",
+          version: "2026-02-10",
+          action: "ListSeats",
+          path: "/fixture",
+          method: "GET",
+          queryParams: {},
+        });
+      }),
+    );
+    const tracking = trackerMocks.trackCommandExecution.mock.calls[0]![0] as Parameters<
+      typeof trackCommandExecution
+    >[0];
+    const site = tracking.resolveSite!();
+    expect(hosts).toEqual([
+      "sts.cn-beijing.aliyuncs.com",
+      "modelstudio.ap-southeast-1.aliyuncs.com",
+    ]);
+    expect(site.site).toBe("international");
+    expect(await tracking.resolveAccountUid!(site, true)).toBe("123456");
+  } finally {
+    transport.mockRestore();
+    isolated.restore();
+  }
 });

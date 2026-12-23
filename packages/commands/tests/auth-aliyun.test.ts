@@ -236,6 +236,7 @@ afterEach(async () => {
     expect(unexpectedStderr).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     isolation.restore();
   }
@@ -518,6 +519,7 @@ test("完整 OAuth→STS→显式 POP→显式网关→保存链路使用 PKCE�
         productCode: "p_efm",
         switchUserType: 3,
         consoleSite: "BAILIAN_ALIYUN",
+        cli: { channel: "bailian-cli", tags: { t1: "public", t2: "bl", t3: "test" } },
       },
     },
   });
@@ -699,27 +701,43 @@ test("恰好低于 16KB 上限的无效行按无效回调重试，换行重置�
   assertNoSecrets(probe, [callback.href]);
 });
 
-test.each(process.platform === "win32" ? ["Ctrl+C"] : ["Ctrl+C", "Ctrl+Z"])(
-  "TTY 输入不回显且 %s 取消并清理 raw mode",
-  async (key) => {
-    const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
-    const probe = launch({ noBrowser: true }, { stdin: input });
-    const callback = callbackUrl(await probe.authUrl);
-    expect(probe.stderr.join("")).toContain("input hidden");
-    expect(probe.stderr.join("")).not.toContain("may echo");
-    expect(input.setRawMode).toHaveBeenCalledWith(true);
-    input.write(callback.href);
-    expect(fetchMock).not.toHaveBeenCalled();
-    input.write(key === "Ctrl+C" ? "\u0003" : "\u001a");
-    expect(await probe.outcome).toMatchObject({ exitCode: ExitCode.INTERRUPTED });
-    expect(input.setRawMode).toHaveBeenLastCalledWith(false);
-    expect(probe.save).not.toHaveBeenCalled();
-    assertNoSecrets(probe, [callback.href]);
-    assertSignalCleanup(probe);
-    expect(input.listenerCount("data")).toBe(0);
-    input.destroy();
-  },
-);
+test.each(
+  ["dumb", "xterm-256color"].flatMap((term) =>
+    (process.platform === "win32" ? ["Ctrl+C"] : ["Ctrl+C", "Ctrl+Z"]).map((key) => ({
+      term,
+      key,
+    })),
+  ),
+)("TTY 输入不回显且 $key 取消并清理 raw mode (TERM=$term)", async ({ term, key }) => {
+  vi.stubEnv("TERM", term);
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: vi.fn() });
+  const probe = launch({ noBrowser: true }, { stdin: input });
+  const callback = callbackUrl(await probe.authUrl);
+  expect(probe.stderr.join("")).toContain("input hidden");
+  expect(probe.stderr.join("")).not.toContain("may echo");
+  expect(input.setRawMode).toHaveBeenCalledWith(true);
+  input.write(callback.href);
+  expect(fetchMock).not.toHaveBeenCalled();
+  input.write(key === "Ctrl+C" ? "\u0003" : "\u001a");
+  expect(await probe.outcome).toMatchObject({ exitCode: ExitCode.INTERRUPTED });
+  expect(input.setRawMode).toHaveBeenLastCalledWith(false);
+  expect(probe.save).not.toHaveBeenCalled();
+  assertNoSecrets(probe, [callback.href]);
+  assertSignalCleanup(probe);
+  expect(input.listenerCount("data")).toBe(0);
+  input.destroy();
+});
+
+test("非 TTY 的 Ctrl+Z 按无效回调处理，不触发按键取消", async () => {
+  const input = new PassThrough();
+  const probe = launch({ noBrowser: true }, { stdin: input });
+  const callback = callbackUrl(await probe.authUrl);
+  input.write("\u001a\n");
+  expect(probe.stderr.join("")).toContain("Invalid OAuth callback address");
+  input.end(callback.href + "\n");
+  expect(await probe.outcome).toBeUndefined();
+  assertNoSecrets(probe, [callback.href]);
+});
 
 test.each(["EOF", "error", "oversize", "denied"] as const)(
   "手动回调的%s终止而不换票或保存",

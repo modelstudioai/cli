@@ -7,6 +7,7 @@ import {
   readConfigFile,
   resolveModelConnectionProvenance,
   type AuthState,
+  type CredentialState,
   type Identity,
   type InstallMethod,
   type ModelConnectionProvenance,
@@ -44,6 +45,18 @@ export interface DoctorLocalContextOptions {
 }
 
 /** Detect config JSON parse failure without depending on warning callbacks. */
+/** Credential presence for the shared DoctorReport envelope. */
+export function doctorCredentialState(context: DoctorLocalContext): CredentialState {
+  const { apiKey, console: consoleCred, openapi, aliyunOAuth } = context.auth;
+  const consoleReady = Boolean(
+    consoleCred || openapi || aliyunOAuth?.console_enabled || aliyunOAuth?.openapi_enabled,
+  );
+  return {
+    apiKey: apiKey ? "resolved" : "missing",
+    console: consoleReady ? "resolved" : "missing",
+  };
+}
+
 export function inspectConfigFileState(path: string): DoctorLocalContext["configFileState"] {
   try {
     JSON.parse(readFileSync(path, "utf-8"));

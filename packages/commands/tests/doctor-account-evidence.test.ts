@@ -41,7 +41,10 @@ async function report(args: string[], file: ConfigFile = {}, env: NodeJS.Process
     result = JSON.parse(run.stdout) as DoctorReport;
   });
   return Object.fromEntries(
-    result.checks.map((check) => [check.id.slice("account.".length), check]),
+    result.findings.map((check) => [
+      (check.id ?? check.label).slice("account.".length),
+      { ...check, reason: check.reasonCode },
+    ]),
   );
 }
 

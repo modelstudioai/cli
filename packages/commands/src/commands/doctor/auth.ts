@@ -3,7 +3,6 @@ import {
   DoctorSection,
   DoctorStatus,
   buildDoctorReport,
-  callConsoleGateway,
   defineCommand,
   formatCommand,
   maskToken,
@@ -13,7 +12,6 @@ import {
   type DoctorCheckResult,
   type Identity,
   type LocalizedText,
-  type Settings,
 } from "bailian-cli-core";
 import { LIST_MY_WORKSPACES_API, workspaceListRequest } from "../shared/workspace.ts";
 import type { Localize } from "./checks.ts";
@@ -25,7 +23,11 @@ import {
   type ProbeFailureKind,
   type SingleProbeOutcome,
 } from "./probe.ts";
-import { buildDoctorLocalContext, type DoctorLocalContext } from "./local-context.ts";
+import {
+  buildDoctorLocalContext,
+  doctorCredentialState,
+  type DoctorLocalContext,
+} from "./local-context.ts";
 import { doctorRuntimeSources } from "./runtime-sources.ts";
 
 type ProbeSurface = Pick<CommandContext, "client" | "identity" | "localize" | "settings">;
@@ -259,29 +261,19 @@ async function checkApiKeyOnline(
 }
 
 /**
- * Probe the stored Console token only. Never goes through Client.console, which
- * would refresh/persist on NotLogined and violate the doctor contract.
+ * Probe the stored Console token only. The read-only client never refreshes or
+ * persists a session, which keeps the doctor contract intact.
  */
 async function probeStoredConsoleToken(
+  client: CommandContext["client"],
   credential: ConsoleCredential,
-  settings: Settings,
 ): Promise<SingleProbeOutcome> {
   const secrets = [credential.token];
+  const readOnly = client.withReadOnlyConsole(credential);
   return probeOnce(
     "console",
     async () => {
-      const raw = await callConsoleGateway(
-        {
-          token: credential.token,
-          region: credential.region,
-          site: credential.site,
-          ...(credential.switchAgent !== undefined ? { switchAgent: credential.switchAgent } : {}),
-          ...(credential.gateway !== undefined ? { gateway: credential.gateway } : {}),
-        },
-        settings.timeout,
-        { api: LIST_MY_WORKSPACES_API, data: workspaceListRequest(1) },
-        { preControlPlane: settings.preControlPlane },
-      );
+      const raw = await readOnly.console(LIST_MY_WORKSPACES_API, workspaceListRequest(1));
       unwrapConsoleResponse(raw);
     },
     secrets,
@@ -409,7 +401,7 @@ async function checkConsoleOnline(
 
   if (ctx.settings.dryRun) return dryRunSkip(base, localize);
 
-  const probed = await probeStoredConsoleToken(credential, ctx.settings);
+  const probed = await probeStoredConsoleToken(ctx.client, credential);
   if (probed.ok) {
     return {
       ...base,
@@ -658,6 +650,7 @@ export default defineCommand({
         // label when the verdict itself is fine.
         scope: wanted.map((type) => localize(TYPE_LABEL[type] ?? TYPE_LABEL["api-key"])),
       },
+      credentials: doctorCredentialState(context),
     });
     emitDoctorReport(ctx, report, "doctor auth");
   },

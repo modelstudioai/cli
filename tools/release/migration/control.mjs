@@ -1,17 +1,26 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, readFileSync, openSync, closeSync, createReadStream } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  openSync,
+  closeSync,
+  createReadStream,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { releaseSummary } from "../release-policy.mjs";
+import { requireDeliveryWorkflow } from "../release-automation.mjs";
 import { currentAgentReceipt, recordedAgentReceipt } from "./agent-authorization.mjs";
 import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mjs";
 import { approvalBinding, readPublicObject, reconcileOss } from "./oss-reconciliation.mjs";
+import { publishCdn, checkPointers, previousPointers } from "./stable-pointers.mjs";
 import { claimRelease } from "./ownership.mjs";
-import { deliverGithubAsset } from "./github-delivery.mjs";
-import { deliverNpmArchive } from "./npm-delivery.mjs";
-import { ALL_PACKAGES } from "../lib/packages.mjs";
-import { promoteNpm } from "./promotion.mjs";
+import { deliverGithubAsset, verifyStableRelease } from "./github-delivery.mjs";
+import { publishNpm } from "./promotion.mjs";
 import { deliverLegacyOss } from "./legacy-oss.mjs";
 import {
   repositoryLedger,
@@ -21,8 +30,10 @@ import {
   reserveOss,
   requireOssExecution,
   grantsFor,
+  requireNpmGrants,
+  recordNpmSuccess,
 } from "./repository-ledger.mjs";
-import { validateSelection, requireDistTagOidc } from "./dispatch-policy.mjs";
+import { validateSelection } from "./dispatch-policy.mjs";
 import { matrixAssetNames } from "../lib/binary-build.mjs";
 
 const repo = "modelstudioai/cli";
@@ -34,11 +45,13 @@ assert.ok(
     "claim",
     "github",
     "github-pointer",
+    "github-public",
+    "cdn",
+    "complete",
     "oss-reserve",
     "oss-once",
     "oss-confirm",
     "oss-reconcile",
-    "npm",
     "npm-plan",
     "npm-write",
     "npm-confirm",
@@ -54,12 +67,10 @@ assert.ok(
     reviewers.every((n) => Number.isSafeInteger(n) && n > 0),
 );
 const automatic = process.env.GITHUB_EVENT_NAME === "repository_dispatch";
-const recovery = process.env.APPROVAL_SOURCE === "agent";
-const agentBundle = automatic || recovery;
-if (process.env.RELEASE_WINDOW === "manual") {
-  assert.ok(agentBundle, "Only Agent delivery or repair can coexist with Publish");
-  assert.equal(process.env.AGENT_RELEASE_LIVE_ENABLED, "true");
-}
+const recovery = process.env.GITHUB_EVENT_NAME === "workflow_dispatch";
+assert.ok(automatic || recovery);
+const target = process.env.RELEASE_DESTINATION;
+if (automatic) assert.equal(target, "all");
 // Only the ledger client may pass the App token to a child process.
 const ledger = repositoryLedger(repo, process.env.LEDGER_TOKEN);
 delete process.env.LEDGER_TOKEN;
@@ -76,20 +87,43 @@ if (automatic) {
     artifactDigest: process.env.AGENT_ARTIFACT_DIGEST,
   };
   assert.match(receipt.digest, /^sha256:[0-9a-f]{64}$/);
-} else if (recovery) {
-  assert.ok(
-    ["oss-reconcile", "claim", "github", "npm", "npm-plan", "npm-write", "npm-confirm"].includes(
-      phase,
-    ),
-  );
-  if (phase === "claim")
-    assert.ok(
-      ["github", "npm", "promote"].includes(process.env.RELEASE_DESTINATION),
-      "Agent repair is selective",
-    );
-  receipt = await readOriginal();
 } else {
-  receipt = authenticatedReceipt(repo, Number(process.env.RECEIPT_PR), reviewers);
+  const permitted = {
+    github: ["claim", "github"],
+    "resume-before-oss": [
+      "claim",
+      "github",
+      "github-pointer",
+      "oss-reserve",
+      "oss-once",
+      "oss-confirm",
+      "github-public",
+      "npm-plan",
+      "npm-write",
+      "npm-confirm",
+      "cdn",
+      "complete",
+    ],
+    "reconcile-oss": ["oss-reconcile"],
+    npm: ["claim", "npm-plan", "npm-write"],
+    "finish-npm": [
+      "claim",
+      "github-public",
+      "npm-plan",
+      "npm-write",
+      "npm-confirm",
+      "cdn",
+      "complete",
+    ],
+    promote: ["claim", "npm-plan", "npm-write", "npm-confirm", "cdn", "complete"],
+    "confirm-cdn": ["claim", "complete"],
+  };
+  assert.ok(
+    Object.hasOwn(permitted, target) && permitted[target].includes(phase),
+    "Recovery cannot start a new release or retry an OSS upload",
+  );
+  if (!["github", "npm"].includes(target)) assert.equal(process.env.ITEM, "all");
+  receipt = await readOriginal();
 }
 const { runId, attempt, artifactId, artifactDigest, source } = receipt;
 for (const n of [runId, attempt, artifactId]) assert.ok(Number.isSafeInteger(n) && n > 0);
@@ -97,9 +131,8 @@ assert.match(artifactDigest, /^sha256:[0-9a-f]{64}$/);
 const run = api("actions/runs/" + runId + "/attempts/" + attempt);
 assert.equal(run.repository.full_name, repo);
 assert.equal(run.head_branch, "main");
-assert.equal(run.event, agentBundle ? "repository_dispatch" : "workflow_dispatch");
-assert.equal(run.path, ".github/workflows/prepare-release.yml");
-if (!agentBundle) assert.equal(run.conclusion, "success");
+assert.equal(run.event, "repository_dispatch");
+requireDeliveryWorkflow(run, recovery);
 assert.equal(run.head_sha, source);
 assert.equal(run.run_attempt, attempt);
 const art = api("actions/artifacts/" + artifactId);
@@ -110,7 +143,7 @@ assert.equal(art.name, "prepared-" + runId + "-" + attempt);
 
 const dir = mkdtempSync(join(tmpdir(), "release-control-"));
 try {
-  if (agentBundle) {
+  {
     const zip = join(dir, "artifact.zip");
     const fd = openSync(zip, "wx", 0o600);
     try {
@@ -125,21 +158,21 @@ try {
     assert.equal("sha256:" + hash.digest("hex"), artifactDigest, "Artifact archive digest changed");
     execFileSync("unzip", ["-q", zip, "-d", dir]);
     rmSync(zip);
-  } else {
-    gh("run", "download", String(runId), "--repo", repo, "--name", art.name, "--dir", dir);
   }
   const plan = verifyApprovedBundle(dir, receipt, source, reviewers);
-  if (agentBundle) {
-    assert.equal(plan.mode, "stable");
-    assert.equal(plan.version, receipt.version);
-  }
-  const destination = phase === "claim" ? process.env.RELEASE_DESTINATION : phase;
-  if (["claim", "github", "npm"].includes(phase))
+  assert.equal(plan.mode, "stable");
+  assert.equal(plan.distTag, "latest");
+  assert.equal(plan.prerelease, false);
+  assert.equal(plan.version, receipt.version);
+  const destination =
+    phase === "claim"
+      ? ["resume-before-oss", "finish-npm", "confirm-cdn"].includes(target)
+        ? "all"
+        : target
+      : phase;
+  if (["claim", "github"].includes(phase))
     validateSelection(destination, phase === "claim" ? process.env.ITEM : selector, plan.version);
   else assert.equal(selector, "all");
-  if (phase === "npm-write" || (phase === "claim" && ["all", "promote"].includes(destination))) {
-    requireDistTagOidc(execFileSync("npm", ["--version"], { encoding: "utf8" }));
-  }
   const digest = receipt.digest.slice(7);
   const id = {
     generation: run.run_number,
@@ -164,11 +197,6 @@ try {
   if (phase === "claim" && tip === source && !recovery) {
     const reserve = () => {
       assert.equal(currentTip(), source, "Fresh admission requires current main");
-      if (destination !== "all") {
-        const state = requireOwner(ledger.read(), id);
-        assert.deepEqual(state.approval, binding);
-        return;
-      }
       ledger.change((previous) => {
         const state = begin(previous, id);
         if (state === previous) assert.deepEqual(state.approval, binding);
@@ -192,16 +220,51 @@ try {
     const execution = process.env.GITHUB_RUN_ID + "/" + process.env.GITHUB_RUN_ATTEMPT;
     assert.match(execution, /^[1-9]\d*\/[1-9]\d*$/);
     const change = (fn) => ledger.change((state) => fn(requireOwner(state, id)), source);
+    const state = requireOwner(ledger.read(), id);
+    assert.equal(state.done, false);
     if (phase === "claim") {
-      // Recovery already verified the existing ownership tag; no create or push.
+      if (target === "resume-before-oss")
+        assert.equal(state.oss, null, "OSS attempt cannot be replayed");
+      if (["npm", "finish-npm", "promote", "confirm-cdn"].includes(target))
+        assert.ok(state.oss?.complete);
+      if (target !== "confirm-cdn") assert.ok(!state.cdnExecution, "Only CDN confirmation remains");
+    } else if (phase === "github-public") {
+      assert.ok(state.oss?.complete);
+      verifyStableRelease(plan, repo, true);
+    } else if (phase === "cdn" || phase === "complete") {
+      assert.ok(state.oss?.complete && state.cdnExecution);
+      verifyStableRelease(plan, repo);
+      requireNpmGrants(state);
+      currentTip();
+      if (phase === "cdn") {
+        assert.equal(state.cdnExecution, execution, "Do not retry an ambiguous CDN write");
+        await publishCdn(dir, plan, state.oss);
+      } else {
+        await checkPointers(plan.files["native/latest.json"]);
+        currentTip();
+        change((current) => {
+          assert.deepEqual(current, state);
+          return { ...current, done: true };
+        });
+        if (process.env.GITHUB_STEP_SUMMARY) {
+          try {
+            appendFileSync(
+              process.env.GITHUB_STEP_SUMMARY,
+              releaseSummary(receipt, Number(process.env.RECEIPT_PR)),
+            );
+          } catch {
+            console.warn("::warning::发布已完成，写入运行摘要失败");
+          }
+        }
+      }
     } else if (phase === "github-pointer") {
-      // Retired: the GitHub rolling prerelease cannot coexist with immutable
-      // releases. The OSS sync-release.json (oss phases) is the sole rolling
-      // channel pointer; this phase only records completion.
+      assert.equal(state.oss, null);
       change((state) => ({ ...state, github: true }));
     } else if (phase === "oss-reserve") {
+      const predecessor = await previousPointers(plan);
       change((state) => {
         reserveOss(state, id, execution);
+        state.oss.predecessor = predecessor;
         state.oss.workflowSha = tip;
         state.oss.approval = approvalBinding(Number(process.env.RECEIPT_PR), receipt);
         return state;
@@ -214,10 +277,7 @@ try {
       const approval = approvalBinding(Number(process.env.RECEIPT_PR), receipt);
       const validate = async () => {
         assert.deepEqual(getReview(), evidence);
-        assert.deepEqual(
-          recovery ? await readOriginal() : authenticatedReceipt(repo, approval.pr, reviewers),
-          receipt,
-        );
+        assert.deepEqual(await readOriginal(), receipt);
         assert.equal(currentTip(), tip);
         if (tip !== source) checkRecovery();
         assert.equal(api("actions/artifacts/" + artifactId).expired, false);
@@ -229,14 +289,13 @@ try {
         assert.equal(stopped.repository.full_name, repo);
         assert.equal(stopped.id, Number(runId));
         assert.equal(stopped.run_attempt, Number(attempt));
-        if (recovery) assert.equal(execution, receipt.runId + "/" + receipt.attempt);
+        requireDeliveryWorkflow(stopped, true);
         assert.equal(
-          stopped.path,
-          recovery
-            ? ".github/workflows/prepare-release.yml"
-            : ".github/workflows/deliver-prepared.yml",
+          stopped.event,
+          execution === receipt.runId + "/" + receipt.attempt
+            ? "repository_dispatch"
+            : "workflow_dispatch",
         );
-        assert.equal(stopped.event, recovery ? "repository_dispatch" : "workflow_dispatch");
         assert.equal(stopped.head_branch, "main");
         assert.equal(stopped.head_sha, requireOwner(ledger.read(), id).oss.workflowSha);
         assert.equal(stopped.status, "completed");
@@ -260,22 +319,30 @@ try {
       });
     } else if (phase === "oss-once" || phase === "oss-confirm") {
       requireOssExecution(ledger.read(), id, execution);
-      if (phase === "oss-once") await deliverLegacyOss(dir, plan);
-      else change((state) => ({ ...state, oss: { ...state.oss, complete: true } }));
+      if (phase === "oss-once") {
+        await deliverLegacyOss(dir, plan);
+      } else {
+        change((state) => {
+          requireOssExecution(state, id, execution);
+          return { ...state, oss: { ...state.oss, complete: true } };
+        });
+      }
     } else if (phase.startsWith("npm-")) {
-      assert.ok(requireOwner(ledger.read(), id).oss?.complete);
-      await promoteNpm(
-        grantsFor(ledger, id, phase, execution),
-        id,
-        plan,
-        dir,
-        phase === "npm-plan",
-      );
-      if (phase === "npm-confirm") change((state) => ({ ...state, done: true }));
+      assert.ok(state.oss?.complete && !state.cdnExecution);
+      verifyStableRelease(plan, repo);
+      if (phase === "npm-confirm") {
+        change((current) => recordNpmSuccess(current, execution, process.env.NPM_WRITE_EXECUTION));
+      } else {
+        await publishNpm(grantsFor(ledger, id, phase, execution), id, plan, dir, {
+          planOnly: phase === "npm-plan",
+          recovery,
+          selector: target === "npm" ? process.env.ITEM : "all",
+          verifyOnly: target === "promote",
+        });
+      }
     } else {
-      if (phase === "npm")
-        assert.ok(requireOwner(ledger.read(), id).oss?.complete, "OSS outcome unresolved");
       if (phase === "github") {
+        assert.equal(state.oss, null, "GitHub assets already sealed");
         // A tag creation race is resolved by observing the authoritative ref.
         const releaseTag = "refs/tags/" + plan.tag;
         const matches = gh("api", "repos/" + repo + "/git/matching-refs/tags/" + plan.tag);
@@ -306,17 +373,13 @@ try {
             "--repo",
             repo,
             "--json",
-            "tagName,isPrerelease",
+            "tagName,isPrerelease,isDraft",
           );
         } catch {
           const notes = readFileSync(join(dir, "CHANGELOG.md"), "utf8")
             .split(/^## /m)
             .find((s) => s.startsWith("[" + plan.version + "]"));
-          const body = plan.prerelease
-            ? "Beta build (npm dist-tag `" +
-              plan.distTag +
-              "`). CDN rolling pointer: sync-release.json."
-            : notes?.split("\n").slice(1).join("\n").trim();
+          const body = notes?.split("\n").slice(1).join("\n").trim();
           assert.ok(body);
           try {
             gh(
@@ -326,11 +389,11 @@ try {
               "--repo",
               repo,
               "--verify-tag",
+              "--draft",
               "--title",
               plan.tag,
               "--notes",
               body,
-              ...(plan.prerelease ? ["--prerelease"] : []),
             );
           } catch {}
           release = gh(
@@ -340,22 +403,20 @@ try {
             "--repo",
             repo,
             "--json",
-            "tagName,isPrerelease",
+            "tagName,isPrerelease,isDraft",
           );
         }
-        assert.deepEqual(JSON.parse(release), { tagName: plan.tag, isPrerelease: plan.prerelease });
+        assert.deepEqual(JSON.parse(release), {
+          tagName: plan.tag,
+          isPrerelease: plan.prerelease,
+          isDraft: true,
+        });
       }
-      const names =
-        phase === "npm"
-          ? ALL_PACKAGES.map((p) => p.name)
-          : [...matrixAssetNames(plan.version), "SHA256SUMS"];
+      const names = [...matrixAssetNames(plan.version), "SHA256SUMS"];
       const selected = selector === "all" ? names : [selector];
       assert.ok(selected.every((x) => names.includes(x)));
       for (const item of selected) {
-        const status =
-          phase === "npm"
-            ? await deliverNpmArchive(dir, plan, item)
-            : await deliverGithubAsset(dir, plan, item, repo);
+        const status = await deliverGithubAsset(dir, plan, item, repo);
         console.log(JSON.stringify({ phase, item, status, digest, source, artifactId }));
       }
     }

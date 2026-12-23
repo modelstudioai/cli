@@ -3,7 +3,6 @@ import { existsSync, lstatSync, readlinkSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
   BailianError,
-  detectInstalledAgents,
   fanOutSkillToAgents,
   fetchSkillsIndex,
   getAgentTargets,
@@ -16,6 +15,7 @@ import {
   type AgentTarget,
   type CommandContext,
   type SkillLockEntry,
+  type SkillsIndex,
   type LinkResult,
 } from "bailian-cli-core";
 import { commitTargets } from "./managed-files.ts";
@@ -25,6 +25,7 @@ import { formatTable } from "bailian-cli-runtime";
 import { canonicalSkillPath, planFanoutLinks, summarizeAgents } from "./dry-run-plan.ts";
 import {
   checkContent,
+  fanoutAgents,
   otherSourcePaths,
   present,
   selectedEntries,
@@ -46,7 +47,9 @@ function checkRegistryTargets(
   if (reservedPaths.has(resolve(canonical)))
     throw new BailianError(`SOURCE_CONFLICT: ${canonical}`);
   checkContent(canonical, entry);
-  const allowed = new Set(getAgentTargets().map((agent) => resolve(agent.skillsDir, name)));
+  const allowed = new Map(
+    getAgentTargets().map((agent) => [resolve(agent.skillsDir, name), agent.id]),
+  );
   const recorded = new Set((entry?.links ?? []).map((path) => resolve(path)));
   const paths = new Set([
     ...recorded,
@@ -55,7 +58,8 @@ function checkRegistryTargets(
   ]);
   for (const path of paths) {
     if (reservedPaths.has(resolve(path))) throw new BailianError(`SOURCE_CONFLICT: ${path}`);
-    if (!allowed.has(path)) throw new BailianError(`INVALID_TARGET: ${path}`);
+    const agent = allowed.get(path);
+    if (!agent) throw new BailianError(`INVALID_TARGET: ${path}`);
     if (!present(path)) continue;
     const stat = lstatSync(path);
     if (stat.isSymbolicLink() && resolve(dirname(path), readlinkSync(path)) === resolve(canonical))
@@ -68,7 +72,12 @@ function checkRegistryTargets(
       !/^sha256:[0-9a-f]{64}$/.test(entry?.contentHash ?? "")
     )
       continue;
-    checkContent(path, recorded.has(path) ? entry : undefined);
+    try {
+      checkContent(path, recorded.has(path) ? entry : undefined);
+    } catch (error) {
+      if (!(error instanceof BailianError)) throw error;
+      return { agent, path, error };
+    }
   }
 }
 
@@ -86,29 +95,40 @@ function agentResult(link: { agent: string; path: string }, reason: string, outc
 
 export async function runRegistryLifecycle(
   action: "add" | "update" | "remove",
-  ctx: Pick<CommandContext, "output" | "settings" | "localize" | "client">,
+  ctx: Pick<CommandContext, "output" | "settings" | "localize" | "client" | "identity">,
   flags: Selection,
   staged?: SkillAddPackages,
 ) {
   const lock = readSkillLock();
   const reservedPaths = otherSourcePaths("oss", lock);
-  const index =
-    action === "remove"
-      ? undefined
-      : observeRegistry(ctx, await (staged?.ossIndex() ?? fetchSkillsIndex()));
-  const agents = action === "remove" ? [] : detectInstalledAgents();
+  // A canonical install must not fan out over an independent copy of the same name.
+  if (flags.ossBatch) {
+    for (const entry of Object.values(lock.skills)) {
+      if (entry.installedPath) reservedPaths.add(resolve(entry.installedPath));
+    }
+  }
+  // Updates share one lazy lookup. Empty selections stay offline and a failed
+  // index request is reported alongside any completed store updates.
+  let pending: Promise<SkillsIndex> | undefined;
+  const loadIndex = () =>
+    (pending ??= (flags.ossBatch?.index() ?? staged?.ossIndex() ?? fetchSkillsIndex()).then(
+      (index) => observeRegistry(ctx, index),
+    ));
+  const addIndex = action === "add" ? await loadIndex() : undefined;
+  const agents = action === "remove" ? [] : fanoutAgents(ctx);
   const requested = selectedNames(flags);
   const installed = new Map(selectedEntries(flags, lock));
   const names =
     requested === "all"
       ? action === "add"
-        ? Object.keys(index!.skills)
+        ? Object.keys(addIndex!.skills)
         : [...installed.keys()]
       : requested;
   const preview = ctx.settings.dryRun;
   let firstError: Error | undefined;
   const tasks = names.map((name) => async () => {
     try {
+      const index = action === "update" ? await loadIndex() : addIndex;
       const locked = installed.get(name);
       if (action === "add" && !locked && Object.hasOwn(lock.skills, name))
         throw new BailianError(`SOURCE_CONFLICT: ${name}`);
@@ -120,7 +140,6 @@ export async function runRegistryLifecycle(
           }),
         );
       const canonical = canonicalSkillPath(name);
-      const remote = index && Object.hasOwn(index.skills, name) ? index.skills[name] : undefined;
       if (
         action !== "remove" &&
         locked?.sourceLocation &&
@@ -129,6 +148,7 @@ export async function runRegistryLifecycle(
         throw new BailianError(
           "SOURCE_MISMATCH: Select the original registry / 请切换至原 OSS Registry",
         );
+      const remote = index && Object.hasOwn(index.skills, name) ? index.skills[name] : undefined;
       if (action === "update" && !remote && requested === "all")
         return { name, status: "skipped", reason: "DELISTED" };
       if (action !== "remove" && !remote)
@@ -139,7 +159,28 @@ export async function runRegistryLifecycle(
           }),
         );
       const targets = agents.filter((agent) => !reservedPaths.has(resolve(agent.skillsDir, name)));
-      checkRegistryTargets(name, locked, targets, reservedPaths, preview);
+      const conflict = checkRegistryTargets(name, locked, targets, reservedPaths, preview);
+      if (conflict) {
+        if (action !== "update") throw conflict.error;
+        // Preflight stops before fan-out. Only the blocked destination has a result.
+        firstError ??= conflict.error;
+        const message = conflict.error.message;
+        return {
+          name,
+          status: "failed",
+          reason: message,
+          agent_results: [
+            {
+              agent: conflict.agent,
+              scope: "user",
+              installed_path: conflict.path,
+              status: "failed",
+              reason: message.split(":")[0]!,
+              message,
+            },
+          ],
+        };
+      }
       if (action === "remove") {
         const links = planUnlinkSkillFromAgents(name, locked!.links);
         if (preview) return { name, status: "remove", canonical, links };

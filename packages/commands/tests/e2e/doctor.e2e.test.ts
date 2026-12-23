@@ -7,15 +7,18 @@ import { parseStdoutJson, runCommandHelp, runCommandInProcess } from "./helpers.
 import { DOCTOR_ROUTES } from "./topic-routes.ts";
 
 interface DoctorJson {
-  schema_version: number;
+  schemaVersion: number;
   command: string;
   mode: string;
   completion: string;
-  summary: { pass: number; warn: number; fail: number; unknown: number };
-  checks: {
+  summary: {
+    counts: { pass: number; warn: number; fail: number; unknown: number };
+    unverified: number;
+  };
+  findings: {
     id: string;
     status: string;
-    reason?: string | null;
+    reasonCode?: string | null;
     section?: string;
     headline?: string;
     suggestion?: string;
@@ -48,12 +51,12 @@ const UNREACHABLE_ENV = {
  * and makes `completion` and `summary` meaningless.
  */
 function expectVerdictReasonConsistency(report: DoctorJson): void {
-  for (const check of report.checks) {
+  for (const check of report.findings) {
     if (check.status === "unknown") {
-      expect(check.reason, `${check.id}: unknown without a reason`).not.toBeNull();
-      expect(check.reason, `${check.id}: unknown without a reason`).toBeDefined();
+      expect(check.reasonCode, `${check.id}: unknown without a reason`).not.toBeNull();
+      expect(check.reasonCode, `${check.id}: unknown without a reason`).toBeDefined();
     } else {
-      expect(check.reason, `${check.id}: ${check.status} must not carry a reason`).toBeNull();
+      expect(check.reasonCode, `${check.id}: ${check.status} must not carry a reason`).toBeNull();
     }
   }
 }
@@ -153,18 +156,19 @@ describe("e2e: doctor", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     const report = parseStdoutJson<DoctorJson>(stdout);
-    expect(report.schema_version).toBe(1);
+    expect(report.schemaVersion).toBe(1);
     expect(report.command).toBe("doctor");
     expect(report.mode).toBe("offline");
-    expect(report.checks.map((check) => check.id)).toEqual(OFFLINE_IDS);
+    expect(report.findings.map((check) => check.id)).toEqual(OFFLINE_IDS);
     expect(["complete", "partial", "none"]).toContain(report.completion);
-    const counted = report.checks.reduce(
+    const counted = report.findings.reduce(
       (total, check) => {
         if (check.status === "pass") total.pass += 1;
         else if (check.status === "warn") total.warn += 1;
         else if (check.status === "fail") total.fail += 1;
         else total.unknown += 1;
-        if (check.status === "unknown" && check.reason !== "not_applicable") total.unverified += 1;
+        if (check.status === "unknown" && check.reasonCode !== "not_applicable")
+          total.unverified += 1;
         for (const sub of (check as { subchecks?: { status: string; reason?: string }[] })
           .subchecks ?? []) {
           if (sub.status === "unknown" && sub.reason !== "not_applicable") total.unverified += 1;
@@ -173,7 +177,7 @@ describe("e2e: doctor", () => {
       },
       { pass: 0, warn: 0, fail: 0, unknown: 0, unverified: 0 },
     );
-    expect(report.summary).toEqual(counted);
+    expect({ ...report.summary.counts, unverified: report.summary.unverified }).toEqual(counted);
     expectVerdictReasonConsistency(report);
   });
 
@@ -189,9 +193,9 @@ describe("e2e: doctor", () => {
     );
     expect(exitCode, stderr).toBe(0);
     const report = parseStdoutJson<DoctorJson>(stdout);
-    expect(report.checks.map((check) => check.id)).toEqual(OFFLINE_IDS);
+    expect(report.findings.map((check) => check.id)).toEqual(OFFLINE_IDS);
     // 服务端核验在离线模式必须是未运行，而不是被伪造或触发网络错误
-    const identity = report.checks.find((check) => check.id === "identity");
+    const identity = report.findings.find((check) => check.id === "identity");
     expect(identity?.status).not.toBe("fail");
   });
 
@@ -226,18 +230,18 @@ describe("e2e: doctor", () => {
     );
     expect(exitCode, stderr).toBe(0);
     const report = parseStdoutJson<DoctorJson>(stdout);
-    expect(report.command).toBe("doctor auth");
+    expect(report.command).toBe("doctor.auth");
     expect(report.mode).toBe("online");
-    expect(report.checks.map((check) => check.id)).toEqual([
+    expect(report.findings.map((check) => check.id)).toEqual([
       "auth.api_key",
       "auth.console",
       "auth.openapi",
     ]);
-    expect(report.summary.fail).toBe(0);
+    expect(report.summary.counts.fail).toBe(0);
     expect(report.completion).toBe("none");
-    for (const check of report.checks) {
+    for (const check of report.findings) {
       expect(check.status).toBe("unknown");
-      expect(check.reason).toBe("not_run");
+      expect(check.reasonCode).toBe("not_run");
     }
     expectVerdictReasonConsistency(report);
   });
@@ -250,8 +254,8 @@ describe("e2e: doctor", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     const report = parseStdoutJson<DoctorJson>(stdout);
-    const agent = report.checks.find((check) => check.id === "agent")!;
-    const mcp = report.checks.find((check) => check.id === "agent.mcp")!;
+    const agent = report.findings.find((check) => check.id === "agent")!;
+    const mcp = report.findings.find((check) => check.id === "agent.mcp")!;
     const agentSubs =
       (agent as { subchecks?: { name: string; reason?: string }[] }).subchecks ?? [];
     expect(agentSubs.every((sub) => !sub.name.startsWith("mcp_"))).toBe(true);
@@ -275,14 +279,14 @@ describe("e2e: doctor", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     const report = parseStdoutJson<DoctorJson>(stdout);
-    expect(report.command).toBe("doctor agent");
+    expect(report.command).toBe("doctor.agent");
     expect(report.mode).toBe("offline");
-    expect(report.checks.map((check) => check.id)).toEqual(["agent.links", "agent.mcp"]);
-    const links = report.checks[0]!;
+    expect(report.findings.map((check) => check.id)).toEqual(["agent.links", "agent.mcp"]);
+    const links = report.findings[0]!;
     expect(links.suggestion ?? "").toMatch(/skill init|^$/);
     expect(JSON.stringify(links)).not.toMatch(/mcp connect/);
     const mcpSubs =
-      (report.checks[1] as { subchecks?: { name: string; detail?: string }[] }).subchecks ?? [];
+      (report.findings[1] as { subchecks?: { name: string; detail?: string }[] }).subchecks ?? [];
     expect(mcpSubs.some((sub) => sub.name === "mcp_connectivity")).toBe(true);
     expect(mcpSubs.find((sub) => sub.name === "mcp_connectivity")?.detail).toMatch(
       /mcp tools|mcp list/i,
@@ -330,7 +334,7 @@ describe("e2e: doctor", () => {
     }
     expect(exitCode, stderr).toBe(0);
     const report = parseStdoutJson<DoctorJson>(stdout);
-    expect(report.checks.map((check) => check.id)).toEqual([
+    expect(report.findings.map((check) => check.id)).toEqual([
       "account.identity",
       "account.workspace",
       "account.free_tier",
@@ -343,9 +347,9 @@ describe("e2e: doctor", () => {
       "account.monitor_delivery",
     ]);
     // 未接入的字段必须是 unknown + not_run，不能被当成健康
-    for (const check of report.checks) {
+    for (const check of report.findings) {
       expect(check.status).toBe("unknown");
-      expect(check.reason).toBe("not_run");
+      expect(check.reasonCode).toBe("not_run");
     }
     expect(report.completion).toBe("none");
 
@@ -395,7 +399,7 @@ describe("e2e: doctor", () => {
       );
       expect(exitCode, stderr).toBe(0);
       const report = parseStdoutJson<DoctorJson>(stdout);
-      const byId = new Map(report.checks.map((check) => [check.id, check]));
+      const byId = new Map(report.findings.map((check) => [check.id, check]));
       // model_limits rides on the stored key; identity/workspace/… ride console.
       const attemptedIds = [
         "account.identity",
@@ -411,15 +415,15 @@ describe("e2e: doctor", () => {
       for (const id of attemptedIds) {
         const row = byId.get(id)!;
         expect(row, `${id} missing`).toBeDefined();
-        expect(row.reason, `${id} never attempted the query`).not.toBe("not_run");
+        expect(row.reasonCode, `${id} never attempted the query`).not.toBe("not_run");
       }
       // The seat list signs as OpenAPI; a console token alone cannot open it, and
       // the row must say which credential is missing.
       const seats = byId.get("account.team_plan")!;
-      expect(seats.reason).toBe("not_run");
+      expect(seats.reasonCode).toBe("not_run");
       expect(JSON.stringify(seats)).toMatch(/OpenAPI/);
       // A transport black hole is not an account fault.
-      expect(report.summary.fail).toBe(0);
+      expect(report.summary.counts.fail).toBe(0);
       // Billing fields are not part of this report.
       for (const id of ["account.funds", "account.repayment"]) {
         expect(byId.has(id), id).toBe(false);
@@ -438,10 +442,10 @@ describe("e2e: doctor", () => {
     );
     expect(exitCode, stderr).toBe(0);
     const report = parseStdoutJson<DoctorJson>(stdout);
-    const apiKey = report.checks.find((check) => check.id === "auth.api_key")!;
+    const apiKey = report.findings.find((check) => check.id === "auth.api_key")!;
     expect(apiKey.status).toBe("unknown");
-    expect(["inconclusive", "timeout"]).toContain(apiKey.reason ?? "");
-    expect(report.summary.fail).toBe(0);
+    expect(["inconclusive", "timeout"]).toContain(apiKey.reasonCode ?? "");
+    expect(report.summary.counts.fail).toBe(0);
     expect(JSON.stringify(report)).not.toMatch(/rejected by|明确拒绝/);
     // The suggestion must not re-attribute the failure to the credential.
     const asText = JSON.stringify(apiKey);
@@ -454,10 +458,10 @@ describe("e2e: doctor", () => {
     const deep = await runCommandInProcess(DOCTOR_ROUTES, ["doctor", "agent", "--output", "json"]);
     expect(bare.exitCode, bare.stderr).toBe(0);
     expect(deep.exitCode, deep.stderr).toBe(0);
-    const bareAgent = parseStdoutJson<DoctorJson>(bare.stdout).checks.find(
+    const bareAgent = parseStdoutJson<DoctorJson>(bare.stdout).findings.find(
       (c) => c.id === "agent",
     )!;
-    const deepLinks = parseStdoutJson<DoctorJson>(deep.stdout).checks.find(
+    const deepLinks = parseStdoutJson<DoctorJson>(deep.stdout).findings.find(
       (c) => c.id === "agent.links",
     )!;
     expect(deepLinks.status).toBe(bareAgent.status);
@@ -490,11 +494,11 @@ describe("e2e: doctor", () => {
       // fault, and a diagnostic that exits 1 here teaches people to ignore it.
       expect(exitCode, stderr).toBe(0);
       const report = parseStdoutJson<DoctorJson>(stdout);
-      const consoleRow = report.checks.find((check) => check.id === "auth.console")!;
+      const consoleRow = report.findings.find((check) => check.id === "auth.console")!;
       expect(consoleRow.status).toBe("unknown");
-      expect(consoleRow.reason).toBe("not_run");
+      expect(consoleRow.reasonCode).toBe("not_run");
       expect(consoleRow.status).not.toBe("pass");
-      expect(report.summary.fail).toBe(0);
+      expect(report.summary.counts.fail).toBe(0);
       const asText = JSON.stringify(report);
       expect(asText).not.toMatch(
         /accepted the OAuth session|gateway accepted|console session valid|控制台会话有效/,
@@ -531,11 +535,11 @@ describe("e2e: doctor", () => {
       );
       expect(exitCode, stderr).toBe(0);
       const report = parseStdoutJson<DoctorJson>(stdout);
-      const consoleRow = report.checks.find((check) => check.id === "auth.console")!;
+      const consoleRow = report.findings.find((check) => check.id === "auth.console")!;
       expect(consoleRow.status).not.toBe("pass");
-      expect(consoleRow.reason).not.toBe("not_applicable");
+      expect(consoleRow.reasonCode).not.toBe("not_applicable");
       // A real probe was attempted against the cached token.
-      expect(consoleRow.reason).not.toBe("not_run");
+      expect(consoleRow.reasonCode).not.toBe("not_run");
       const asText = JSON.stringify(report);
       expect(asText).toMatch(/oauth-cache/);
       expect(asText).not.toMatch(/cache miss/);
@@ -553,7 +557,7 @@ describe("e2e: doctor", () => {
     // A case variant of a valid value must not crash, and must not silently
     // select nothing.
     expect(upper.exitCode, upper.stderr).toBe(0);
-    expect(parseStdoutJson<DoctorJson>(upper.stdout).checks.map((check) => check.id)).toEqual([
+    expect(parseStdoutJson<DoctorJson>(upper.stdout).findings.map((check) => check.id)).toEqual([
       "auth.api_key",
     ]);
   });

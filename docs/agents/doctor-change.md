@@ -3,11 +3,11 @@
 ## 触发条件
 
 - 新增 / 修改 / 删除 `bl doctor` 或其子命令的检查项
-- 改报告字段（`id` / `status` / `reason` / `headline` / `evidence` / `structured` / `subchecks`）
+- 改报告字段（`findings[].id` / `status` / `reasonCode` / `headline` / `evidence` / `structured` / `subchecks`）
 - 改文本渲染、退出码或 completion / unverified 口径
 - 给账号探针换证据源或收紧「不能据此推断」边界
 
-用户面命令与参数以 [skills/bailian-cli/reference/doctor.md](../../skills/bailian-cli/reference/doctor.md) 为准，不要在本清单里复述 flag 表。
+用户面命令与参数以 [skills/bailian-cli/references/commands/doctor.md](../../skills/bailian-cli/references/commands/doctor.md) 为准，不要在本清单里复述 flag 表。
 
 ## 入口边界（改前先对齐）
 
@@ -17,6 +17,10 @@
 | `bl doctor auth`    | 按需在线核验 api-key / console；openapi 本地状态                  | 不用模型成功推断控制台/OpenAPI；不为探针 mint STS |
 | `bl doctor agent`   | 离线分列：`agent.links` 技能软链、`agent.mcp` 托管 MCP 注册       | 不启动宿主、不 `skill init`、不打开 MCP 会话      |
 | `bl doctor account` | 按字段只读查账号证据                                              | 不修复、不开通；一项失败不遮蔽其它字段            |
+| `bl doctor ask`     | 按问题做诊断                                                      | 不改成裸 `bl doctor` 的默认行为                   |
+| `bl doctor export`  | 导出诊断报告                                                      | —                                                 |
+
+裸 `bl doctor` 直接执行离线本机体检；子命令列表通过 `bl doctor --help` 展示。
 
 未交付入口（`doctor error` / `model` / `endpoint`）不要注册占位路由，也不要在文案里引导用户去跑。
 
@@ -26,8 +30,9 @@
 
 ### A. 报告契约
 
-- [ ] 稳定 `id`（如 `account.team_plan`、`agent.mcp`）；脚本只认 `id` / `status` / `reason` / `structured`，不解析图标或译文
-- [ ] `pass` / `warn` / `fail` 的 `reason` 为 `null`；`unknown` 必须带 `reason`（`not_run` / `not_applicable` / `no_permission` / `timeout` / `no_data` / `inconclusive`）
+- [ ] 所有 doctor 命令共用 `packages/core/src/doctor/types.ts` 的 `DoctorReport`（`schemaVersion` / `command` / `findings` / `summary.counts`）；体检探针内部仍产出 `DoctorCheckResult`，经 `buildDoctorReport` 写入同一信封
+- [ ] 稳定 `findings[].id`（如 `account.team_plan`、`agent.mcp`）；脚本只认 `id` / `status` / `reasonCode` / `structured`，不解析图标或译文
+- [ ] `pass` / `warn` / `fail` 的 `reasonCode` 为 `null`；`unknown` 必须带 `reasonCode`（`not_run` / `not_applicable` / `no_permission` / `timeout` / `no_data` / `unverified` / `inconclusive`）；`subchecks` 仍用 `reason`
 - [ ] 缺数不补零；传输失败不推断凭证无效；服务端错误原文透传（见 [error-hint-change.md](error-hint-change.md)）
 - [ ] 有顶层 `fail` 才退出 `1`，否则 `0`；`exit 0` ≠ 全部通过
 - [ ] 用户可见文案同时提供 `en-US` / `zh-CN`；证据与测试不得带凭证、签名、会话内容

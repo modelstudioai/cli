@@ -53,6 +53,8 @@ import { serverCountLabel } from "./counting.ts";
 import type { Localize } from "./checks.ts";
 import { emitDoctorReport } from "./emit.ts";
 import { classifyProbeError, errorText } from "./probe.ts";
+import { buildDoctorLocalContext, doctorCredentialState } from "./local-context.ts";
+import { doctorRuntimeSources } from "./runtime-sources.ts";
 
 type ProbeSurface = Pick<CommandContext, "client" | "identity" | "localize" | "settings">;
 
@@ -1158,6 +1160,9 @@ export default defineCommand({
         ...(model ? { model } : {}),
         ...(settings.workspaceId ? { workspace: settings.workspaceId } : {}),
       },
+      credentials: doctorCredentialState(
+        buildDoctorLocalContext(identity, settings, doctorRuntimeSources(ctx)),
+      ),
     });
     emitDoctorReport(ctx, report, "doctor account");
   },

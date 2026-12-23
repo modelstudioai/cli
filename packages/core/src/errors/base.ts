@@ -5,6 +5,7 @@ export interface ApiErrorContext {
   /** Internal provenance for recovery hints; not part of the serialized error contract. */
   source?: "openapi";
   httpStatus?: number;
+  retryAfterMs?: number;
   apiCode?: string;
   requestId?: string;
 }

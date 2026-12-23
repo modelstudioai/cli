@@ -177,8 +177,10 @@ async function putWithRetry({ putUrl, contentType, body }, maxRetries = MAX_RETR
     try {
       // Only Content-Type was signed by FC; sending extra canonical headers
       // (e.g. Content-MD5) would break the OSS signature.
-      const res = await fetch(putUrl, {
+      // Change only the scheme. Re-serializing the URL can corrupt signed bytes.
+      const res = await fetch(putUrl.replace(/^http:\/\//i, "https://"), {
         method: "PUT",
+        ...(maxRetries === 0 ? { redirect: "error" } : {}),
         headers: { "Content-Type": contentType },
         body,
         signal: AbortSignal.timeout(ATTEMPT_TIMEOUT_MS),
@@ -203,6 +205,56 @@ async function putWithRetry({ putUrl, contentType, body }, maxRetries = MAX_RETR
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
+}
+
+// Validate the complete response before the first PUT. Never log presigned URLs.
+// The signed URL and Content-Type pass through unchanged to the shared PUT client.
+export function normalizeTickets(prefix, pending, tickets) {
+  function reject(field) {
+    throw new Error("FC release-prepare: invalid " + field);
+  }
+  if (!Array.isArray(tickets) || tickets.length !== pending.length) reject("count");
+  const byKey = new Map();
+  for (const item of tickets) {
+    if (typeof item?.key !== "string" || byKey.has(item.key)) reject("duplicate or missing key");
+    byKey.set(item.key, item);
+  }
+  const normalizeType = (v) =>
+    typeof v === "string"
+      ? v
+          .toLowerCase()
+          .replace(/\s*;\s*/g, ";")
+          .replace(/\s*=\s*/g, "=")
+      : "";
+  const result = pending.map(({ job }, index) => {
+    const key = [prefix, job.tag, job.name].filter(Boolean).join("/");
+    const item = byKey.get(key);
+    if (!item) reject("object key");
+    byKey.delete(key);
+    const type = contentTypeFor(job.name);
+    if (normalizeType(item.contentType) !== normalizeType(type)) reject("content type");
+    if (
+      typeof item.putUrl !== "string" ||
+      !/^https?:\/\//i.test(item.putUrl) ||
+      !URL.canParse(item.putUrl)
+    )
+      reject("URL");
+    const url = new URL(item.putUrl);
+    if (
+      !["https:", "http:"].includes(url.protocol) ||
+      url.host !== "bailian-wiki.oss-cn-hangzhou.aliyuncs.com" ||
+      url.username ||
+      url.password ||
+      url.hash
+    )
+      reject("OSS origin");
+    if (url.pathname !== "/" + key) reject("signed object path");
+    if (item.key !== tickets[index].key)
+      console.log("FC release-prepare: matched by key instead of slot");
+    if (item.contentType !== type) console.log("FC release-prepare: equivalent signed media type");
+    return item;
+  });
+  return result;
 }
 
 /**
@@ -243,32 +295,14 @@ async function uploadViaFc({ ctx, prefix, jobs, label, maxRetries }) {
       },
       maxRetries,
     );
-    const tickets = prepare.uploads ?? [];
+    let tickets = prepare.uploads ?? [];
     if (tickets.length !== pending.length) {
       throw new Error(
         `FC release-prepare returned ${tickets.length} URL(s) for ${pending.length} file(s)`,
       );
     }
 
-    if (maxRetries === 0) {
-      const keys = new Set();
-      const urls = new Set();
-      for (const [slot, item] of tickets.entries()) {
-        const { job } = pending[slot];
-        const suffix = [job.tag, job.name].filter(Boolean).join("/");
-        if (
-          typeof item?.key !== "string" ||
-          !(item.key === suffix || item.key.endsWith("/" + suffix)) ||
-          item.contentType !== contentTypeFor(job.name) ||
-          new URL(item.putUrl).protocol !== "https:" ||
-          keys.has(item.key) ||
-          urls.has(item.putUrl)
-        )
-          throw new Error("Ambiguous release-prepare tickets");
-        keys.add(item.key);
-        urls.add(item.putUrl);
-      }
-    }
+    if (maxRetries === 0) tickets = normalizeTickets(prefix, pending, tickets);
 
     const results = await runWithConcurrency(
       pending.map(({ job, index }, slot) => async () => {
@@ -301,7 +335,7 @@ async function uploadViaFc({ ctx, prefix, jobs, label, maxRetries }) {
         uploads[result.index] = { key: result.key };
         continue;
       }
-      if (!result.error.presignExpired) {
+      if (maxRetries === 0 || !result.error.presignExpired) {
         throw new Error(`OSS upload failed for ${result.key}: ${result.error.message}`);
       }
       expired.push(pending.find((entry) => entry.index === result.index));

@@ -18,7 +18,8 @@ import {
   runCommandE2e,
   runCommandInProcess,
 } from "./helpers.ts";
-import { AUTH_ROUTES } from "./topic-routes.ts";
+import { AUTH_ROUTES, TEXT_CHAT_ROUTES } from "./topic-routes.ts";
+import { E2E_HARNESS_IDENTITY } from "./harness/identity.ts";
 
 /** Auth E2E：本地参数/持久化契约默认执行；真实鉴权请求按对应 readiness gate 执行。 */
 
@@ -574,6 +575,10 @@ describe("e2e: auth", () => {
           expect(new Headers(init?.headers).get("authorization")).toBe("Bearer new-token");
           const payload = JSON.parse(new URLSearchParams(init?.body as string).get("params")!);
           expect(payload.Data.cornerstoneParam.switchAgent).toBe(123);
+          expect(payload.Data.cornerstoneParam.cli).toEqual({
+            channel: "bailian-cli",
+            tags: { t1: "public", t2: "bl", t3: E2E_HARNESS_IDENTITY.version },
+          });
           if (outcome === "network") throw new TypeError("fetch failed");
           if (outcome === "NotLogined") {
             return new Response(
@@ -758,6 +763,11 @@ describe("e2e: auth", () => {
           expect(new Headers(init?.headers).get("authorization")).toBe(
             "Bearer pasted-console-token",
           );
+          const payload = JSON.parse(new URLSearchParams(init?.body as string).get("params")!);
+          expect(payload.Data.cornerstoneParam.cli).toEqual({
+            channel: "bailian-cli",
+            tags: { t1: "public", t2: "bl", t3: E2E_HARNESS_IDENTITY.version },
+          });
           expect(readConfigFile("imported")).toEqual(previous);
           expect(readConfigProfiles().active).toBe("default");
           validations++;
@@ -896,6 +906,76 @@ describe("e2e: auth", () => {
     expect(config.base_url).toBe(modelsOrigin);
   });
 
+  test.each([
+    [false, undefined],
+    [true, undefined],
+    [true, "https://dashscope.aliyuncs.com"],
+  ] as const)(
+    "manual Key login uses server workspace host only with Console and no explicit address (console=%s, saved default=%s)",
+    async (hasConsole, base_url) => {
+      await withIsolatedHome(async (home, configDir) => {
+        const workspaceId = "ws_example";
+        const endpoint = "z-next-01.cn-beijing.maas.aliyuncs.com";
+        await writeConfigFile({
+          workspace_id: workspaceId,
+          access_token: hasConsole ? "fixture-console" : undefined,
+          base_url,
+        });
+        const requests: string[] = [];
+        const original = httpTransport.fetch;
+        httpTransport.fetch = async (input, init) => {
+          const url = new URL(input instanceof Request ? input.url : input);
+          const api = url.searchParams.get("api");
+          requests.push(api ?? url.hostname);
+          if (api) {
+            expect(api).toMatch(/\.listMyWorkSpaces$/);
+            expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-console");
+            return Response.json({
+              data: {
+                success: true,
+                data: { list: [{ workspaceId, tenantId: 17, endpoint }], total: 1 },
+              },
+            });
+          }
+          expect(new Headers(init?.headers).get("authorization")).toBe("Bearer sk-ws-manual");
+          return Response.json({ data: [] });
+        };
+        try {
+          const result = await runCommandInProcess(
+            AUTH_ROUTES,
+            ["auth", "login", "--api-key", "sk-ws-manual"],
+            {
+              HOME: home,
+              BAILIAN_CONFIG_DIR: configDir,
+              DO_NOT_TRACK: "1",
+              DASHSCOPE_API_KEY: "",
+              DASHSCOPE_BASE_URL: "",
+            },
+          );
+          expect(result.exitCode, result.stderr).toBe(0);
+          const selectWorkspace = hasConsole && !base_url;
+          expect(requests.filter((name) => name.includes("maas.aliyuncs.com"))).toEqual(
+            selectWorkspace ? [endpoint] : [],
+          );
+          expect(requests.filter((name) => name.includes(".space."))).toHaveLength(
+            selectWorkspace ? 1 : 0,
+          );
+          const saved = readConfigFile();
+          expect(saved.api_key).toBe("sk-ws-manual");
+          if (selectWorkspace) {
+            expect(saved._model_key_origin).toMatchObject({
+              workspaceId,
+              workspaceOrigin: "https://" + endpoint,
+            });
+            expect(saved.base_url).toBeUndefined();
+          } else expect(saved.base_url).toBe("https://dashscope.aliyuncs.com");
+        } finally {
+          httpTransport.fetch = original;
+        }
+      });
+    },
+  );
+
   test("auth login sk-ws Key 使用显式 Workspace MaaS Compatible /models", async () => {
     await withIsolatedHome(async (home, configDir) => {
       const workspaceOrigin = "https://ws-explicit.ap-southeast-1.maas.aliyuncs.com";
@@ -1031,10 +1111,10 @@ describe("e2e: auth", () => {
     expect(config["token-plan"]).toMatchObject({
       api_key: "sk-sp-e2e-placeholder",
       base_url: modelsOrigin,
-      default_text_model: "qwen3.8-max",
-      default_video_model: "happyhorse-1.1-t2v",
-      default_image_to_video_model: "happyhorse-1.1-i2v",
-      default_reference_to_video_model: "happyhorse-1.1-r2v",
+      default_text_model: "qwen4-max",
+      default_video_model: "happywan",
+      default_image_to_video_model: "happywan",
+      default_reference_to_video_model: "happywan",
       default_image_model: "wan2.7-image",
       default_speech_model: "qwen-audio-3.0-tts-plus",
       default_speech_recognition_model: "qwen-audio-3.0-asr-flash",
@@ -1102,10 +1182,10 @@ describe("e2e: auth", () => {
     expect(config["token-plan"]).toMatchObject({
       api_key: "sk-sp-e2e-placeholder",
       base_url: modelsOrigin,
-      default_text_model: "qwen3.8-max",
-      default_video_model: "happyhorse-1.1-t2v",
-      default_image_to_video_model: "happyhorse-1.1-i2v",
-      default_reference_to_video_model: "happyhorse-1.1-r2v",
+      default_text_model: "qwen4-max",
+      default_video_model: "happywan",
+      default_image_to_video_model: "happywan",
+      default_reference_to_video_model: "happywan",
       default_image_model: "wan2.7-image",
       default_speech_model: "qwen-audio-3.0-tts-plus",
       default_speech_recognition_model: "qwen-audio-3.0-asr-flash",
@@ -1166,7 +1246,7 @@ describe("e2e: auth", () => {
     expect(config["token-plan"]).toMatchObject({
       api_key: "sk-sp-e2e-inferred",
       base_url: modelsOrigin,
-      default_text_model: "qwen3.8-max",
+      default_text_model: "qwen4-max",
       api_key_capabilities: [
         "text.chat",
         "vision.describe",
@@ -1212,7 +1292,7 @@ describe("e2e: auth", () => {
     expect(config["custom-plan"]).toMatchObject({
       api_key: "sk-sp-e2e-explicit",
       base_url: modelsOrigin,
-      default_text_model: "qwen3.8-max",
+      default_text_model: "qwen4-max",
       api_key_capabilities: [
         "text.chat",
         "vision.describe",
@@ -1764,4 +1844,132 @@ test("auth browser login JSON fails once before starting an interactive session"
   expect(JSON.parse(result.stderr)).toMatchObject({
     error: { code: 2, message: expect.stringContaining("Browser login requires text output") },
   });
+});
+
+describe("model address from login through inference", () => {
+  test.each(["explicit", "public-only", "plan-to-default", "batch", "preview"] as const)(
+    "%s",
+    async (mode) => {
+      await withIsolatedHome(async (home, configDir) => {
+        const endpoint = "z-assigned.cn-beijing.maas.aliyuncs.com";
+        const otherEndpoint = "z-other.cn-beijing.maas.aliyuncs.com";
+        const shared = "dashscope.aliyuncs.com";
+        const ws = "ws_abc";
+        const file = {
+          workspace_id: ws,
+          access_token: "fixture-console",
+          api_key: "sk-before",
+          ...(mode === "plan-to-default"
+            ? { active_config: "token-plan", "token-plan": { api_key: "sk-sp-existing" } }
+            : {}),
+        };
+        writeFileSync(join(configDir, "config.json"), JSON.stringify(file));
+        const env = {
+          HOME: home,
+          BAILIAN_CONFIG_DIR: configDir,
+          DO_NOT_TRACK: "1",
+          DASHSCOPE_API_KEY: "",
+          DASHSCOPE_BASE_URL: "",
+          BAILIAN_WORKSPACE_ID: "",
+        };
+        const calls: string[] = [];
+        const transport = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+          const url = new URL(input instanceof Request ? input.url : input);
+          calls.push(url.hostname);
+          if (url.searchParams.get("api")?.endsWith(".listMyWorkSpaces"))
+            return Response.json({
+              data: {
+                success: true,
+                data: {
+                  list: [
+                    { workspaceId: ws, tenantId: 17, endpoint },
+                    { workspaceId: "ws_other", tenantId: 18, endpoint: otherEndpoint },
+                  ],
+                  total: 2,
+                },
+              },
+            });
+          if (url.pathname.endsWith("/models")) {
+            const valid =
+              mode === "plan-to-default" ? url.hostname === endpoint : url.hostname === shared;
+            return valid
+              ? Response.json({ data: [] })
+              : Response.json({ message: "wrong scope" }, { status: 401 });
+          }
+          return Response.json({
+            choices: [
+              { index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
+            ],
+          });
+        });
+        try {
+          if (mode !== "batch" && mode !== "preview") {
+            const result = await runCommandInProcess(
+              AUTH_ROUTES,
+              [
+                "auth",
+                "login",
+                "--api-key",
+                "sk-fixture",
+                ...(mode === "explicit" ? ["--base-url", "https://" + shared] : []),
+              ],
+              env,
+            );
+            expect(result.exitCode, result.stderr).toBe(0);
+            expect(readConfigFile().api_key).toBe("sk-fixture");
+            calls.length = 0;
+          }
+          const params =
+            mode === "batch"
+              ? ["--batch", "--timeout", "60"]
+              : mode === "preview"
+                ? ["--prime", "--dry-run"]
+                : [];
+          const spaces =
+            mode === "public-only" || mode === "explicit"
+              ? [ws, ws, "ws_other", "ws_other", ws]
+              : [ws, ws];
+          for (const workspace of spaces) {
+            const chat = await runCommandInProcess(
+              TEXT_CHAT_ROUTES,
+              [
+                "text",
+                "chat",
+                "--model",
+                "qwen-plus",
+                "--message",
+                "hello",
+                "--output",
+                "json",
+                "--no-stream",
+                ...params,
+              ],
+              { ...env, BAILIAN_WORKSPACE_ID: workspace },
+              { modelKeyProvisioning: true },
+            );
+            expect(chat.exitCode, chat.stderr).toBe(0);
+            if (mode === "preview") expect(chat.stdout).toContain("workspace-pending.invalid");
+          }
+          const host =
+            mode === "batch"
+              ? "batch.dashscope.aliyuncs.com"
+              : mode === "plan-to-default"
+                ? endpoint
+                : shared;
+          if (mode === "public-only") {
+            expect(calls).toEqual([
+              shared,
+              shared,
+              "bailian-cs.console.aliyun.com",
+              otherEndpoint,
+              otherEndpoint,
+              shared,
+            ]);
+          } else expect(calls).toEqual(mode === "preview" ? [] : spaces.map(() => host));
+        } finally {
+          transport.mockRestore();
+        }
+      });
+    },
+  );
 });

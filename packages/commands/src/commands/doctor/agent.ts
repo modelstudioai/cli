@@ -12,7 +12,7 @@ import {
 } from "bailian-cli-core";
 import type { Localize } from "./checks.ts";
 import { emitDoctorReport } from "./emit.ts";
-import { buildDoctorLocalContext } from "./local-context.ts";
+import { buildDoctorLocalContext, doctorCredentialState } from "./local-context.ts";
 import { doctorRuntimeSources } from "./runtime-sources.ts";
 import {
   aggregateStatus,
@@ -180,6 +180,7 @@ export default defineCommand({
           mode: "offline",
           checks: [missing, mcpCheck],
           target: { profile: context.profileName, host: flags.host },
+          credentials: doctorCredentialState(context),
         });
         emitDoctorReport(ctx, missingReport, "doctor agent");
         return;
@@ -211,6 +212,7 @@ export default defineCommand({
         mode: "offline",
         checks: [check, mcpCheck],
         target: { profile: context.profileName, host: target.id },
+        credentials: doctorCredentialState(context),
       });
       emitDoctorReport(ctx, report, "doctor agent");
       return;
@@ -263,6 +265,7 @@ export default defineCommand({
       mode: "offline",
       checks: [linksCheck, mcpCheck],
       target: { profile: context.profileName, hosts: scans.map((scan) => scan.target.id) },
+      credentials: doctorCredentialState(context),
     });
     emitDoctorReport(ctx, report, "doctor agent");
   },

@@ -37,7 +37,10 @@ export interface AliyunOAuthSession extends AliyunOAuthTokens {
 }
 
 export interface OpenApiCredentialProvider {
+  /** A Console token obtained for an OpenAPI signer must not replace a separate login. */
+  readonly preserveConsoleLogin?: boolean;
   getCredential(purpose?: "openapi" | "console"): Promise<OpenApiCredential>;
+  getStaticConsoleSigner?(): OpenApiCredential | undefined;
   assertAvailable(purpose?: "openapi" | "console"): void;
   resolveHost(
     host: string,
@@ -47,9 +50,11 @@ export interface OpenApiCredentialProvider {
   resolveConsoleTarget(
     target: Omit<ConsoleCredential, "token" | "source">,
     purpose?: "openapi" | "console",
+    signer?: OpenApiCredential,
   ): Omit<ConsoleCredential, "token" | "source">;
   getConsoleCredential(
     target: Omit<ConsoleCredential, "token" | "source">,
+    options?: { includeExpired?: boolean; reload?: boolean },
   ): Promise<ConsoleCredential | undefined>;
   /**
    * Cache-only Console token read. Must never call getCredential / refresh /
@@ -59,5 +64,8 @@ export interface OpenApiCredentialProvider {
   peekConsoleCredential(
     target: Omit<ConsoleCredential, "token" | "source">,
   ): Promise<ConsoleCredential | undefined>;
-  saveConsoleCredential(credential: ConsoleCredential): Promise<void>;
+  saveConsoleCredential(
+    credential: ConsoleCredential,
+    purpose?: "openapi" | "console",
+  ): Promise<void>;
 }

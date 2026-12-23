@@ -5,26 +5,51 @@
 - 准备发布 channel（mcp/plugin 等）或正式版到 npm **与** GitHub Releases 二进制
 - 准备打 git tag（仅 stable）
 
+## Skill 发布前检查
+
+新增、删除或重命名根目录下的 Skill 时，同步 `tools/release/release-automation.mjs` 的 `SKILL_MANIFESTS`。稳定版候选校验会逐项检查，Skill 入口仅允许改动版本号。目录迁移和指南修改应先随功能变更合入。命令手册检查覆盖新增、修改和删除的文件。channel 构建跳过入口版本同步。
+
 ## 发布方式：GitHub Actions 总入口
 
 发版**必须**通过 CI 完成，不要本地手动 `pnpm publish`。
 
-入口：GitHub Actions → **Publish** workflow（`.github/workflows/publish.yml`）→ Run workflow。只选择 `mode` 和 channel 模式下的 `channel`；统一发布 bailian-cli、knowledge-studio-cli 及两个 dsh 插件，没有 package 选择或单独补发入口。
+在 GitHub Actions → **Publish** → Run workflow 的「发布方式」中选择版本。正常发布时「故障补发」（`repair`）留空。
 
-**编排关系（重要）：**
+- **beta 版**（默认）选来源分支，在 `channel` 填 npm 标签，如 `mcp`、`plugin`。`beta` 是保留标签，不能直接填写。旧分支先同步新版 Publish。
+- **正式版**选 `main`，留空 `channel`。仅发下一 minor 或 patch。Bot 创建 Release PR，通过 CI 和发布校验后自动合并并交付，无须人工 Review。
+- **大版本（需开源审批）**同样选 `main`，留空 `channel`。只准备下一个主版本 `X.0.0`。完成开源流程并在该 Release PR 确认后才可合并。
 
-```text
-publish-stable.mjs / publish-channel.mjs   ← 唯一发版入口
-        ├─ binary 先走（lib/binary-release
-        │     → 复用已发布资产 OR binary-build → gh-release 草稿
-        │     → oss-direct-upload → FC release 通道 → 草稿公开）
-        ├─ OSS 成功后再 npm（core/runtime/commands/cli/kscli/kb 插件/memo 插件）
-        └─ 滚动 CDN 指针最后（finalizeRollingPointers）
+通过 GitHub CLI 或 API 触发新版工作流时，`mode` 要传 `beta 版`、`正式版` 或 `大版本（需开源审批）`。发布脚本内部仍使用 `channel` 和 `stable`。
+
+```mermaid
+flowchart TD
+    P[Actions · Publish] --> M{发布方式}
+    M -->|正式版 · main| A[Agent 生成七包版本与双语日志]
+    M -->|大版本 · main| A
+    A --> B[Bot 创建或复用同策略 Release PR]
+    B --> C{当前提交通过 CI 和发布校验}
+    C -->|未通过| Stop[等待或停止]
+    C -->|普通正式版通过| D{main 仍是候选基线}
+    C -->|大版本通过| Review[授权负责人确认该版本及提交已通过开源审批]
+    Review --> D
+    D -->|已变化| R[关闭旧 PR，按新基线重新生成]
+    R --> A
+    D -->|是| E[自动合并并核对实际 SHA 与候选源码树]
+    E --> F[一次构建并保存原始产物]
+    F --> G[GitHub Release 草稿与 OSS 版本文件]
+    G --> H[验证资产并公开 GitHub Release]
+    H --> I[按依赖顺序逐包直接发布到 latest]
+    I -->|七包全部成功| J[记录本次发布结果]
+    J --> K[更新并核实两个稳定 CDN 指针]
+    M -->|beta 版 · 指定分支和标签| L[临时 beta 版本与二进制]
+    L --> N[GitHub 预发布草稿与 OSS 镜像]
+    N --> O[公开预发布并发布七包到指定 npm 标签]
+    O --> Q[更新 sync-release.json]
 ```
 
-bailian-cli 的二进制（GitHub Release + OSS）在 npm 之前。OSS 上传受网络波动可能失败；若 npm 先成功，会出现 latest 已发出但 CDN 没有对应二进制。GitHub Release 采用 **draft-first**：资产先传到草稿，OSS 镜像成功后才公开；滚动 CDN 指针在 npm 成功后由 `finalizeRollingPointers` 移动。stable 仍要先推 `v<version>` tag，因为 GitHub Release 首次创建带 `--verify-tag`。kscli 随 CLI 发布，没有独立二进制；底层 `--skip-binary` 仍可跳过 bl 二进制。
+Stable 使用通过校验的产物执行 `npm publish --tag latest`。先发 core、runtime、commands，再发 bailian-cli、knowledge-studio-cli 和两个 dsh 插件。每包成功即更新自己的 `latest`，不再创建临时 npm 标签或单独切换标签。发包前检查版本，防止降级。以命令退出状态为准，不在写入后回查或自动重试。
 
-`tools/release/lib/binary-release.mjs` 等是实现，一般不要单独当发版入口（调试可用）。
+中途失败会保留已发布的包，后续包和默认 CDN 指针暂停。先核对原运行，再用 `PR号:finish-npm` 补缺。独立恢复只跳过 SHA-512 与原包相符且 `latest` 已就位的版本。内容冲突、标签不符或状态不明时先停下核实。详见[交付与恢复](../../tools/release/migration/OPERATIONS.md)。
 
 ### OSS 通道：FC 预签名上传（仓库不持有任何 OSS 凭据）
 
@@ -33,17 +58,17 @@ bailian-cli 的二进制（GitHub Release + OSS）在 npm 之前。OSS 上传受
 
 1. CI 用本 job 的 GitHub OIDC token（`id-token: write`）调 `release-prepare`；FC 验签
    （白名单仓库 + ref）后返回 OSS 预签名 PUT URL（30 分钟过期）
-2. runner 拿 URL 直传 OSS（文件体不经过 FC）；预签名 URL 过期（30 分钟）时自动对剩余文件重新调 `release-prepare` 换新签名续传（最多 3 轮），而不是原地重试已失效的 URL
+2. runner 直接 PUT 到 OSS。若预签名 URL 以 `http://` 开头，仅替换为 `https://`，保留路径、签名查询串和 Content-Type。Channel 仍可为过期签名重新申请剩余文件的上传地址。Stable 上传结果不明时暂停并核对原产物。
 3. CI 调 `release-finalize`：FC 用函数角色 STS 凭证做 HEAD 字节数对账；stable 额外
    维护 `manifest.json` / `latest.json`（newer-version 守卫在 FC 侧）
 
 配置面：
 
-| 位置             | 变量                                                                                                                        | 说明                                                                                             |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| GitHub Variables | 触发 URL 复用共享的 `FC_TRIGGER_URL`（publish-skills 同源，同一 FC 函数按 URL 路径路由 action）；另需 `FC_RELEASE_AUDIENCE` | 未设 URL 则跳过 OSS 通道（不阻塞 npm 发布）；复用意味着 FC 部署完成前不要合入 release 工具链改动 |
-| FC 函数 env      | `RELEASE_OIDC_AUD` / `RELEASE_ALLOWED_REPOS` / `RELEASE_ALLOWED_REFS`                                                       | 鉴权策略；audience 需与 CI 侧一致                                                                |
-| FC 函数 env      | `OSS_BUCKET` / `OSS_REGION` / `OSS_RELEASE_PREFIX` / `OSS_STATIC_PREFIX`                                                    | bucket 与 key 前缀（原七组 OSS secrets 收敛至此）                                                |
+| 位置             | 变量                                                                                                                        | 说明                                              |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| GitHub Variables | 触发 URL 复用共享的 `FC_TRIGGER_URL`（publish-skills 同源，同一 FC 函数按 URL 路径路由 action）；另需 `FC_RELEASE_AUDIENCE` | Stable 必须配置，Channel 保留原有跳过逻辑         |
+| FC 函数 env      | `RELEASE_OIDC_AUD` / `RELEASE_ALLOWED_REPOS` / `RELEASE_ALLOWED_REFS`                                                       | 鉴权策略；audience 需与 CI 侧一致                 |
+| FC 函数 env      | `OSS_BUCKET` / `OSS_REGION` / `OSS_RELEASE_PREFIX` / `OSS_STATIC_PREFIX`                                                    | bucket 与 key 前缀（原七组 OSS secrets 收敛至此） |
 
 改动 FC 侧逻辑（验签策略 / 对账 / manifest 守卫）去 bailian-docs-llm-wiki-crawl 仓库；
 本仓库只维护 client（`tools/release/lib/oss-direct-upload.mjs`）。
@@ -54,33 +79,27 @@ bailian-cli 的二进制（GitHub Release + OSS）在 npm 之前。OSS 上传受
 
 两种模式：
 
-| 模式    | 用途                                                                                    | 触发方式                                     |
-| ------- | --------------------------------------------------------------------------------------- | -------------------------------------------- |
-| channel | npm dist-tag +（仅 bailian-cli）二进制 + CDN **一律**覆盖 `sync-release.json`           | mode=channel，channel 填 **npm dist-tag** 名 |
-| stable  | npm latest + GitHub Release `v<ver>` + CDN **`manifest.json`**（及 `latest.json` 别名） | mode=stable，需 production environment 审批  |
+| 模式    | 用途                                                                                    | 触发方式                             |
+| ------- | --------------------------------------------------------------------------------------- | ------------------------------------ |
+| beta 版 | npm dist-tag +（仅 bailian-cli）二进制 + CDN **一律**覆盖 `sync-release.json`           | 在 `channel` 填写 npm 标签           |
+| 正式版  | npm latest + GitHub Release `v<ver>` + CDN **`manifest.json`**（及 `latest.json` 别名） | 在 `main` 发起，仅大版本需要开源审批 |
 
-可选 flag：`--skip-binary`（仅发 npm，紧急逃生）。
+正式发布固定覆盖全部七包和二进制。
 
 ### CDN 滚动指针（bailian-cli）
 
 | 发布模式 | CDN 指针                           | 本机安装 / 更新                                                   |
 | -------- | ---------------------------------- | ----------------------------------------------------------------- |
-| channel  | 始终覆盖 `sync-release.json`       | `BAILIAN_CHANNEL=sync-release` / `install --channel sync-release` |
-| stable   | `manifest.json`（+ `latest.json`） | 默认安装 / `bl update`（无 channel）                              |
+| beta 版  | 始终覆盖 `sync-release.json`       | `BAILIAN_CHANNEL=sync-release` / `install --channel sync-release` |
+| 正式版   | `manifest.json`（+ `latest.json`） | 默认安装 / `bl update`（无 channel）                              |
 
-workflow 的 `channel` 输入**只决定 npm dist-tag**（如 `mcp` / `plugin` / `sync-release`），**不再**生成 `release-test.json` 这类旁路文件。
+所有 beta 版共用一个 CDN 下载入口（`sync-release.json`）。例如，先发布 `mcp`，再发布 `plugin`，通过该入口下载的是后一次发布的版本。两个 npm 标签各自指向对应版本，正式版下载不受影响。
 
 GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases 禁止修改已发布 Release）；滚动指针的唯一表面是 CDN `sync-release.json`。GitHub 上现存的 `channel-sync-release` Release 冻结在最后状态，不再更新。
 
-### Agent 发布入口
+### beta 版发布
 
-在 Actions → **Agent Release Start** 选择 main 和 test 或 live。test 在审批及 CI 通过后会把版本和变更日志合入 main，并记录测试回执。旧的只读发布预演定义归档在 tools/release/fixtures/release-rehearsal.yml。
-
-Gate 与测试回执现在是 Start 的后台 jobs。Release Review Signal 保留独立的无权限 PR 审核事件；Start 从默认分支接收 workflow_run 后重新验证。Prepare release bundle 与 Deliver prepared release objects 保留独立的运行身份，用于校验原始构建、交付及人工修复。
-
-### channel 发布
-
-1. 在 GitHub 触发 Publish workflow，mode 选 `channel`，channel 填 npm dist-tag 名：
+1. 在 **Publish** 选择「beta 版」，在 `channel` 填写 npm 标签。
    - **`bailian-cli`**：npm 发到该 tag；二进制同时刷新 CDN `sync-release.json`（与 tag 名无关）。本机验证：`BAILIAN_CHANNEL=sync-release`。
    - **`knowledge-studio-cli` 和两个 dsh 插件**：随上述流程发布 npm，七包使用同一个临时 beta 版本。
 2. CI 自动：生成 `0.0.0-beta-<sha7>-<YYYYMMDDHHMM>`（UTC 到分钟；同 commit 同分钟重跑复用同号 Release 的已发布字节）→ 临时 bump → 自检 →（bailian-cli）**Bun 编二进制 + GH prerelease 草稿 + OSS 镜像** → 草稿公开 → **npm 发到 dist-tag** → 覆盖 CDN `sync-release.json` → 还原 package.json
@@ -90,27 +109,23 @@ Gate 与测试回执现在是 Start 的后台 jobs。Release Review Signal 保�
 
 生成和 Gate 使用同一份已发布版本及其 tag 提交。GitHub 正式 Release、二进制资产、七个 npm 包的 latest 和两个稳定 CDN 指针必须一致；较新版本已被占用、账本未完成或无法核实时，先处理原发布。候选的父提交仍固定为当时的 main。线上基准在生成或审核期间改变时，需要重新生成候选。
 
-例如线上为 2.22.0，main 上一次 test 已合入 2.23.0 且回执完成，下一次仍可更新 2.23.0 的未发布中英文条目。没有实质差异时，Start 在运行摘要中说明原因并结束。正式交付需要有实质变更的新 live 候选和该 head 的独立审批。
+例如线上为 2.22.0，main 上一次 test 已合入 2.23.0 且回执完成，下一次仍可更新 2.23.0 的未发布中英文条目。没有实质差异时，Publish 在运行摘要中说明原因并结束。正式交付需要有实质变更的新 live 候选。
 
-### stable 发布
+### 正式版发布
 
-1. 确保当前 release tooling 覆盖的包(`tools/release/lib/packages.mjs`)已升到目标版本且一致;CLI 发布集合固定为 `packages/core` / `packages/runtime` / `packages/commands` / `packages/cli` / `packages/kscli` / `packages/bailian-kb-dsh` / `packages/bailian-memo-dsh`
-2. 在 GitHub 触发 Publish workflow，mode 选 `stable`
-3. 需要 production environment 审批人批准
-4. CI 自动：自检 → **推送 git tag `v<ver>`** → **Bun 编二进制并创建 GitHub Release 草稿**（每平台 `.zip`，darwin/linux 额外 `.tar.gz`）→ OSS 镜像 → **草稿公开** → **npm 发到 latest** →（bailian-cli）维护 CDN **`manifest.json`**（unix 资产含 `tar` / `tarSha256`，`file` 仍为 zip）→ 完成
-5. 如果所选发布集合的当前版本已全部存在于 npm，stable 发布会失败并提示先升级版本号；如果只有部分包已发布，CI 会继续补发缺失包
-6. 对应脚本：`tools/release/publish-stable.mjs`
+1. 有仓库写权限的用户可在 **Publish** 选 `main` 发起正式版或大版本，无需加入审批人名单。系统记录发起人的 GitHub 数字 ID，仅原发起人可以重跑原请求。Agent 生成版本和双语日志，发布 App 将校验过的候选提交与 PR 绑定。同一基线且策略一致才复用，已有其他策略的候选要先处理。无新变更时不建空 PR。
+2. 普通「正式版」自动继续。例如线上 `2.25.0` 只允许 `2.25.1` 或 `2.26.0`。重大调整或版本判断不明确时应停止，不能把大版本改小放行。常规不兼容调整仍按 minor 处理，写清迁移。只有「大版本（需开源审批）」才能准备 `3.0.0`。大版本开源审批确认人的 GitHub 登录名和数字 ID 必须分别在 `RELEASE_APPROVERS` 和 `RELEASE_REVIEWER_IDS` 中。开源流程通过后，确认人在该 PR 最新提交上选择 **Approve**，评审正文只填一行，例如 `开源审批已通过 v3.0.0 OSS-123`。替换成实际版本和可公开的确认编号（1–64 位英数字、下划线或短横线，首位英数字）。不要粘贴内部链接或审批材料。系统核对确认人、版本、评审和提交，不直接访问外部审批系统。普通 Approve 不解锁大版本。
+3. Gate 自动合并并将实际合并 SHA 交给另一次 **Publish** 运行（「发布正式版 · PR #…」）。核对交付运行中的 **Confirm automatic delivery** 成功后再确认完成。仅 Release PR 合并或 GitHub Release 公开都不足以证明全量成功。
+
+「检查发布条件」由候选 CI 或评审触发。大版本的评审通知不代替当前提交的 CI。基线过期后按原策略重建，大版本重新确认。不要手改候选分支，提交与 App 记录不符时停止。旧请求沿用原审批要求。「定时检查发布进度」每半小时兜底检查一次。`publish-stable.mjs` 仅支持本地 `--dry-run`。
 
 ## 重跑与不可变发布（immutable releases）
 
-**契约：任何版本一旦公开，其字节永不改变；重跑只补缺失渠道，绝不重建、绝不覆盖。**（issue #382）
-
-- **复用闸门**：编译前 `binary-release` 先查目标 Release。已发布且资产齐全 → 下载现有资产，按 SHA256SUMS + GitHub sha256 digest 双重校验，原字节用于后续 OSS / npm，不重编、不重传。已发布但资产不全 → 立即报错（不可变发布无法原地修复，核实现场后发新版本）。
-- **draft-first**：新构建上传到草稿 Release，OSS 镜像成功后才公开；草稿不完整则删除重建（公开面永远不会出现半套资产），git tag 不受影响。
-- **指针后置**：`manifest.json` / `latest.json` / `sync-release.json` 只在 npm 成功后由 `finalizeRollingPointers` 移动。
-- **OSS 签名自愈**：预签名 URL 过期自动对剩余文件重签续传（最多 3 轮）；其它网络错误仍走指数退避重试。
-- **重跑是安全的**：任何一步失败后直接 Re-run Publish job 即可，已公开字节不会变化；npm 侧天然跳过已发布包。
-- **immutable releases 开关**：本契约落地后在 repo Settings 开启 immutable releases（开启后已发布 Release 的资产不可增删改、tag 不可移动；草稿不受影响；已锁定的 Release 即使之后关闭开关也保持锁定）。开启前确认 manual 与 prepared 两条路径都不再依赖覆盖已发布资产：prepared stable 本就是 create-only + digest 对账（`github-delivery.mjs`），滚动 GH prerelease 已从两条路径退役。
+- 普通 PR 和 main CI 在安装依赖前检查根目录和 `packages/cli/` 下的 `README.md`、`README.zh.md`。两份语言版本各自逐字节一致，发布构建保留相同检查。
+- 仅当原交付在构建发布包这一步失败、尚未上传或占用版本时，先合入修复，再由有仓库写权限的用户在更新后的 main 按原发布方式发起新请求，留空 `channel` 和 `repair`。流程核对唯一运行、任务和产物记录、台账与已发布基线后重新生成候选，照常执行 CI 和审批。证据不全时停止。保留原失败记录，不要重跑原构建。
+- 已登记的正式版交付失败后保留原始运行和产物。在 **Publish** 选当前 main 和「正式版」，留空 `channel`，仅这时填写 `repair`，按[恢复手册](../../tools/release/migration/OPERATIONS.md)补缺，不要重新运行构建、切换到 beta 版 或覆盖已发布资产。
+- beta 版沿用原流程。同版本已公开且资产齐全时按 SHA256SUMS 和 GitHub 摘要校验并复用。已公开但资产缺失时停止，草稿才能重建。新运行的 UTC 时间可能产生不同的 beta 版本。
+- `latest` 或 CDN 状态不确定时先核对所有目标，不凭返回码重试写入。
 
 ## 自检（`tools/release/check.mjs`）
 
@@ -123,7 +138,7 @@ Gate 与测试回执现在是 Start 的后台 jobs。Release Review Signal 保�
 | 版本号一致                       | `tools/release/lib/packages.mjs` 中待发布包集合 version 相同                                                                                                                  |
 | `workspace:*` 替换               | 发布包间 workspace 依赖解析为真实版本号                                                                                                                                       |
 | 构建                             | 统一构建 core/runtime/commands 依赖、cli、kscli 和两个 dsh 插件                                                                                                               |
-| 生成资产                         | 重建各 `skills/<skill>/reference/`;非 channel 模式还同步各 `skills/*/SKILL.md` version（含 `bailian-protocol`）                                                               |
+| 生成资产                         | 重建各 `skills/<skill>/references/commands/`;非 channel 模式还同步各 `skills/*/SKILL.md` version（含 `bailian-protocol`）                                                     |
 | pnpm pack                        | 打 tarball                                                                                                                                                                    |
 | publint                          | 包元数据校验                                                                                                                                                                  |
 | gitleaks                         | 敏感信息扫描                                                                                                                                                                  |
@@ -136,27 +151,28 @@ node tools/release/publish-channel.mjs --channel test --dry-run
 
 ## CI 基础设施
 
-若部分重跑后，必需检查 `lint + typecheck + test` 提示分片报告缺失，请在同一提交的 **CI** 运行中选择 **Re-run all jobs**，重新生成全部四份报告。分片报告保留 3 天。此操作仅针对 CI。Publish 的重跑语义见上文「重跑与不可变发布」：重跑复用已发布字节，只补缺失渠道。
+若部分重跑后，必需检查 `lint + typecheck + test` 提示分片报告缺失，请在同一提交的 **CI** 运行中选择 **Re-run all jobs**，重新生成全部四份报告。分片报告保留 3 天。此操作仅针对 CI。Stable 请按上文恢复手册处理。
 
 ### 批量清理 npm dist-tags
 
 独立入口：GitHub Actions → **Clean npm tags**（`.github/workflows/cleanup-npm-tags.yml`）。
 
-- 发布包复选框按该workflow实际选项选择；`tags` 输入待删除的标签，支持空格、逗号或换行分隔。
+- 勾选目标包。`bailian-memo-dsh` 默认不勾选，实际删除前先确认目标包已授权清理工作流。`tags` 支持空格、逗号或换行分隔。
 - `dry_run` 默认开启，只查询并预览。实际删除前先检查预览，再取消勾选；首次试跑只选 `bailian-cli`，标签填 `release-test`。
-- 先校验全部输入并读取所有所选包的标签，拒绝空选择、非法标签和 `latest`；标签不存在则跳过。
-- 实际删除串行调用 `npm dist-tag rm`，每次删除前检查标签是否仍指向预览版本，删除后最多查询 5 次确认（间隔 1、2、4、8 秒），容忍 registry 短暂返回旧数据，删除命令只执行一次；发生错误立即停止，已删除的标签不会自动恢复。日志及 Actions Summary 保留每条完成结果，可按同样输入重跑剩余项。
+- 清理历史版本别名时，可在 `RELEASE_ENTRY=manual` 下从最新 `main` 运行，标签例如 `prepared-2.23.0 prepared-2.24.0`。即使只选一个包，也会检查七个包的 `latest` 对应同一正式版本。别名必须指向名称中的版本，且不高于 `latest`。任何一个包不符合就中止。
+- 普通渠道标签（包括和历史版本别名混选）仍需 `RELEASE_ENTRY=maintenance`。实际删除前先检查发布任务，进入共享队列后复核主分支和发布记录。若有未完成的发布，先恢复发布。禁止删除 `latest`，标签不存在则跳过。
+- 实际删除串行调用 `npm dist-tag rm`，每次删除前检查标签是否仍指向本次执行开始时读取的版本，删除后最多查询 5 次确认（间隔 1、2、4、8 秒），容忍 registry 短暂返回旧数据，删除命令只执行一次；发生错误立即停止，已删除的标签不会自动恢复。日志及 Actions Summary 保留每条完成结果，可按同样输入重跑剩余项。
 - 此入口不发布版本、不构建二进制、不修改 CDN、不删除 npm 历史版本。
 - 所有目标包需要新增指向 `modelstudioai/cli` / `cleanup-npm-tags.yml` 的 Trusted Publisher，开启 **Allow npm dist-tag**；保留原 `publish.yml` 配置。清理入口使用 npm 11.21.0、`id-token: write` 和 GitHub 托管 runner，不使用长效 npm token。
 - 新增手动 workflow 需先进入默认分支才能触发。新 Trusted Publisher 有 48 小时首次验证期限；2026-10-15 首次试跑仅删除 `bailian-cli` 的 `release-test`，npm 页面确认该清理连接已变为 `Valid`，没有发布新版本。其他连接仍需查看各包页面确认，不能由清理成功推断 `Valid`。不要为验证自动发布 beta。
 
-- **认证**：npm OIDC Trusted Publishing（无 token），需要 `id-token: write` 权限；OSS 通道复用同一 OIDC token 向 FC 证明身份（见上文「OSS 通道」）
+- **认证**：npm OIDC Trusted Publishing（无 token），需要 `id-token: write` 权限；OSS 作业单独使用 OIDC 向 FC 证明身份（见上文「OSS 通道」）
 - **GitHub Release**：`contents: write` + `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}`（stable / channel 均需）
 - **Node 版本**：24（npm 11.5+ 才支持 OIDC token 交换）
 - **Bun**：`oven-sh/setup-bun`，版本钉死在 workflow 中。目标以 `tools/release/lib/binary-build.mjs` 的 `BINARY_TARGETS` 为准，含 glibc 的 `bun-linux-arm64`（x64 runner 交叉编译）
 - **darwin 签名**：编完后 `binary-codesign.mjs` 对 darwin Mach-O 做 ad-hoc 重签，并按 Apple 的方式重算每一页 SHA-256（末页不补零）。对不上就中止发布。macOS runner 额外跑 `codesign --verify --strict`。Linux runner 用 `rcodesign 0.29.0 sign`；不要用 `rcodesign verify`（会拒绝 Apple 已通过的 ad-hoc 签名）。漏签时 Apple Silicon 会在启动时 SIGKILL
 - **Actions 版本**：checkout/setup-node/pnpm-action 均为 v6（Node 24 兼容）
-- **npm 配置**：七个发布包(`bailian-cli-core` / `bailian-cli-runtime` / `bailian-cli-commands` / `bailian-cli` / `knowledge-studio-cli` / `bailian-kb-dsh` / `bailian-memo-dsh`)的 Trusted Publisher 指向 `modelstudioai/cli` 的 `publish.yml`;新增发布包时同步 npm Trusted Publisher
+- **npm 配置**：七个发布包(`bailian-cli-core` / `bailian-cli-runtime` / `bailian-cli-commands` / `bailian-cli` / `knowledge-studio-cli` / `bailian-kb-dsh` / `bailian-memo-dsh`)的 Channel 保留现有 `publish.yml` 授权。切换前逐包核实 Stable 的 `publish.yml` 在 `release-npm-publish` 环境可执行 `npm publish`（无需 `npm dist-tag` 权限），并检查 FC 的 OIDC 策略。不要为迁移放宽 Channel 授权。历史 `prepare-release.yml` 仍可作为原交付记录。
 
 ## `check.mjs` 不覆盖的（手动确认）
 
@@ -164,7 +180,7 @@ node tools/release/publish-channel.mjs --channel test --dry-run
 
 - [ ] `tools/release/lib/packages.mjs` 覆盖的目标包集合已升到目标版本且一致
 - [ ] 源码包 `packages/core/package.json`、`packages/runtime/package.json`、`packages/commands/package.json`、`packages/cli/package.json`、`packages/kscli/package.json`、`packages/bailian-kb-dsh/package.json`、`packages/bailian-memo-dsh/package.json` 已一起升版，七包版本一致
-- [ ] `tools/release/lib/packages.mjs` 的 `PACKAGES` 覆盖基础发布包;`ALL_PACKAGES` 是 stable/channel 固定发布集合;如果新增发布包,同步 `publish-stable.mjs` / `publish-channel.mjs` 的 bump、publish、idempotency 逻辑和 `.github/workflows/publish.yml` 的发布步骤
+- [ ] `tools/release/lib/packages.mjs` 的 `PACKAGES` 覆盖基础发布包;`ALL_PACKAGES` 是 stable/channel 固定发布集合;如果新增发布包,同步 Stable 交付与 `publish-channel.mjs` 的 bump、publish、idempotency 逻辑和 `.github/workflows/publish.yml` 的发布步骤
 - [ ] pre-release 格式正确（`1.0.0-beta.0` / `1.0.0-rc.1`，**不要直接用 `1.0.0` 当 beta**）
 
 ### CHANGELOG（仅 stable）
@@ -204,13 +220,3 @@ node tools/release/publish-channel.mjs --channel test --dry-run
 | darwin 二进制编完后没有 ad-hoc 重签                                 | Apple Silicon / macOS 27 对失效的 linker 签名直接 SIGKILL（`Killed: 9`）                   |
 | npm 先于二进制 / OSS 成功                                           | latest 已发出，CDN 上没有对应 zip/tar.gz；OSS 网络失败时无法回滚 npm                       |
 | stable 未先推 tag 就建 Release                                      | `--verify-tag` 失败                                                                        |
-
-### Agent 自动发布试跑（稳定版）
-
-#381 合入后，在 Actions 的 **Agent Release Start** 选择 main，将 mode 设为 test，点击 Run workflow。已有候选会返回原 PR。没有候选时，Codex 读取固定 main 与上个稳定标签之间的提交和源码，在单独的只读权限作业生成七个包的版本及两份 changelog。独立 GitHub App 校验变更并开 Release PR。审批人核对 diff，在该 PR 点击 Approve。新提交需要重新通过 CI 和审批。
-
-Gate 发现 main 已前进会保留旧 PR 历史，关闭并重建候选。main 未变时，Gate 使用通过审查的 head SHA 请求 squash merge，再交给 Agent Release Test Receipt 核验合并提交的父提交、文件树及版本。最后在 Actions summary 查看版本、实际合并 SHA 和双语 changelog 的 SHA-256。测试会真实更新 main 上的版本文件与 changelog；只允许这九个文件进入测试 PR，以免触发 skills 同步。成功路径只需一次 Start 和一次 PR 审批。
-
-启用前需配置 RELEASE_AUTOMATION_ENABLED、RELEASE_BOT_LOGIN、RELEASE_APPROVERS、RELEASE_APP_ID、RELEASE_APP_PRIVATE_KEY 以及 RELEASE_CODEX_BASE_URL、RELEASE_CODEX_MODEL、RELEASE_CODEX_API_KEY。须允许 squash merge，给 main 配置严格的最新分支必需 CI 检查及独立审批，禁止 Gate 身份绕过。release-automation 环境的保护配置须与单次 PR 审批流程兼容。模型端点需支持 Responses API；GitHub App 需能创建候选分支、PR、请求评审和记录检查。test 始终只生成回执。正式模式须在发起时显式选 live，启用 AGENT_RELEASE_LIVE_ENABLED=true。共存时设置 RELEASE_ENTRY=manual 和 AGENT_RELEASE_WITH_PUBLISH=true，旧 Publish 的 stable 与 channel 均保留，Agent 正式交付和对应的补发共用同一把写锁。仅允许新入口时设置 RELEASE_ENTRY=prepared。正式候选还包含现有同步工具生成的十份 Skill 版本字段；Bot 和 Gate 将这些文件逐字与基线比较，只允许版本字段更新。一次 Release PR 审批后，Gate 自动把实际合并 SHA 交给 Prepare release bundle；该作业验证最初的 Start 和审批身份，构建一次，再调用已有的 GitHub Release → OSS → npm 交付作业。每个交付作业按原始 artifact ID 下载并校验 ZIP 和文件清单，不需要另开审批收据 PR。渠道发布和手动 prepared 的审批保持原流程。
-
-启用前还需核准生产环境、可信发布身份、七个包的 dist-tag 权限、FC 与受保护账本。生产环境如设有人工审核，会保留平台审核。若 main 在构建入场前前进、工件过期、来源不一致或 OSS 结果不明，流水线停止。部分交付后保留原 run、attempt、artifact ID、摘要和账本；禁止通过新建一次 Start 覆盖现场。自动运行已认领且以失败、取消或超时结束后，使用 main 上的修复入口，approval_source 选 agent、receipt_pr 填原 Agent Release PR 号。工件、版本和尝试次数由受保护账本指定。OSS 状态不明时，人工按原工件补齐对象，再从 Deliver prepared release objects (destination: reconcile-oss) 指定经独立审批的 reconciliation_pr。核对通过后，在 Deliver prepared release objects 依次选择 npm（缺失的包或 all）和 promote（all），最后核实七个标签与完成记录。agent 修复拒绝全量交付和再次写 OSS。无已认领账本、来源已分叉、当前代已被替换或工件过期时，先停并核实现场；不能借修复入口补建或覆盖历史认领。手动 prepared 的收据仍选择 manual。

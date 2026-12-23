@@ -5,6 +5,7 @@ export type CredentialFailure =
   | "missing-api-key"
   | "missing-console-token"
   | "expired-console-session"
+  | "unverified-console-renewal"
   | "missing-openapi-pair"
   | "incomplete-openapi-flag"
   | "incomplete-openapi-env"

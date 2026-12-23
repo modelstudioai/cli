@@ -10,7 +10,7 @@ import {
   resolveTimeRange,
 } from "../shared/telemetry.ts";
 
-const STATISTIC_API = "zeldaEasy.bailian-telemetry.platform-model.getModelStatistic";
+export const STATISTIC_API = "zeldaEasy.bailian-telemetry.platform-model.getModelStatistic";
 
 interface UsageItemWithUnit {
   key: string;

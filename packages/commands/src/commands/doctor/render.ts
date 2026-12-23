@@ -1,6 +1,7 @@
 import {
   DoctorReason,
   DoctorStatus,
+  doctorChecks,
   formatCommand,
   type DoctorCheckResult,
   type DoctorReport,
@@ -66,6 +67,7 @@ const REASON_WORD: Record<DoctorReasonType, LocalizedText> = {
   [DoctorReason.Timeout]: { "en-US": "timeout", "zh-CN": "超时" },
   [DoctorReason.NoData]: { "en-US": "no data", "zh-CN": "无数据" },
   [DoctorReason.Inconclusive]: { "en-US": "inconclusive", "zh-CN": "证据不足" },
+  [DoctorReason.Unverified]: { "en-US": "unverified", "zh-CN": "未验证" },
 };
 
 const SECTION_WORD: Record<string, LocalizedText> = {
@@ -347,7 +349,7 @@ function unjudgedEntries(
 ): UnjudgedEntry[] {
   const skipTop = options.skipTopLevelIds ?? new Set<string>();
   const entries: UnjudgedEntry[] = [];
-  for (const check of report.checks) {
+  for (const check of doctorChecks(report)) {
     if (
       check.status === DoctorStatus.Unknown &&
       check.reason !== DoctorReason.NotApplicable &&
@@ -414,9 +416,10 @@ function footerSummaryLine(
  */
 export function renderDoctorText(report: DoctorReport, options: RenderOptions): string {
   const { colorize, localize, meta } = options;
+  const checks = doctorChecks(report);
   const width = Math.max(options.width && options.width > 0 ? options.width : 80, 48);
   const nameWidth = Math.min(
-    Math.max(...report.checks.map((check) => displayWidth(check.id)), MIN_NAME_WIDTH),
+    Math.max(...checks.map((check) => displayWidth(check.id)), MIN_NAME_WIDTH),
     MAX_NAME_WIDTH,
   );
   const headlineBudget = width - CHECK_INDENT - TAG_WIDTH - 2 - nameWidth;
@@ -435,18 +438,18 @@ export function renderDoctorText(report: DoctorReport, options: RenderOptions): 
   );
   rows.push("");
 
-  for (const section of sectionOrder(report.checks)) {
+  for (const section of sectionOrder(checks)) {
     rows.push(colorize(sectionTitle(section, localize), "bold"));
-    for (const check of report.checks.filter((item) => (item.section ?? "") === section)) {
+    for (const check of checks.filter((item) => (item.section ?? "") === section)) {
       rows.push(checkRow(check, nameWidth, headlineBudget, options));
       rows.push(...detailRows(check, options, detailBudget));
     }
     rows.push("");
   }
 
-  const problems = report.checks.filter(isProblem);
+  const problems = checks.filter(isProblem);
   rows.push(colorize(rule, "dim"));
-  const { pass, warn, fail, unknown } = report.summary;
+  const { pass, warn, fail, unknown } = report.summary.counts;
   const counts = [
     colorize(`${pass} ${localize(STATUS_WORD[DoctorStatus.Pass])}`, "green"),
     colorize(`${warn} ${localize(STATUS_WORD[DoctorStatus.Warn])}`, warn > 0 ? "yellow" : "dim"),
@@ -459,7 +462,7 @@ export function renderDoctorText(report: DoctorReport, options: RenderOptions): 
   // Top-level unknowns already appear in the uniform list; footer keeps
   // subcheck-only gaps (e.g. identity.server_side_verify).
   const shownTopLevelUnknown = new Set(
-    report.checks
+    checks
       .filter(
         (check) =>
           check.status === DoctorStatus.Unknown && check.reason !== DoctorReason.NotApplicable,

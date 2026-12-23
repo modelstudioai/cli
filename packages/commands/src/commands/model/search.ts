@@ -1,5 +1,4 @@
 import {
-  anonymousConsoleCall,
   defineCommand,
   fetchModelGroupsAll,
   type LocalizedText,
@@ -268,9 +267,7 @@ export default defineCommand({
     const format = settings.output;
     const limit = flags.limit ?? DEFAULT_LIMIT;
     const params = modelFilterParams(flags);
-    const call = anonymousConsoleCall(settings, {
-      debug: (diagnostic) => ctx.output.debug(diagnostic),
-    });
+    const call = ctx.client.consoleAnonymous;
 
     if (settings.dryRun) {
       ctx.output.result({

@@ -756,40 +756,63 @@ describe("OAuth STS lifecycle, durable rotation and single-flight", () => {
     expect(instance.store.write).toHaveBeenCalledTimes(3);
   });
 
-  test("rotated RT survives a dependent STS business failure and provider recreation never replays old RT", async () => {
-    const instance = await setup({ oauthSession: session({ accessTokenExpiresAt: NOW }) });
-    transport.mockImplementation(async (endpoint) => {
-      if (endpointUrl(endpoint).endsWith("/v1/token")) return tokenResponse();
-      expect(instance.saved().refreshToken).toBe(ROTATED_REFRESH);
-      return json(
-        {
-          error: "fixture_business_error",
-          error_description: "STS unavailable verbatim",
+  test.each([429, 503])(
+    "rotated RT survives an STS failure with HTTP %d and is never replayed",
+    async (status) => {
+      const instance = await setup({ oauthSession: session({ accessTokenExpiresAt: NOW }) });
+      transport.mockImplementation(async (endpoint) => {
+        if (endpointUrl(endpoint).endsWith("/v1/token")) return tokenResponse();
+        expect(instance.saved().refreshToken).toBe(ROTATED_REFRESH);
+        return json(
+          {
+            error: "fixture_business_error",
+            error_description: "STS unavailable verbatim",
+            requestId: "fixture-sts-request",
+          },
+          status,
+        );
+      });
+      await expect(instance.provider.getCredential()).rejects.toMatchObject({
+        message: "STS unavailable verbatim",
+        api: {
+          httpStatus: status,
+          apiCode: "fixture_business_error",
           requestId: "fixture-sts-request",
         },
-        503,
+      });
+      expect(instance.saved()).toMatchObject({
+        refreshToken: ROTATED_REFRESH,
+        refreshPending: false,
+      });
+      const recreated = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+      });
+      expect(
+        transport.mock.calls.map(([endpoint]) => new URL(endpointUrl(endpoint)).pathname),
+      ).toEqual(["/v1/token", "/v1/exchange", ...(status === 429 ? ["/v1/exchange"] : [])]);
+      transport.mockClear().mockResolvedValue(stsResponse());
+      if (status === 429) {
+        await expect(recreated.getCredential()).rejects.toThrow("Retry in");
+        expect(transport).not.toHaveBeenCalled();
+
+        const now = Date.now();
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now + 5 * 60 * 1000);
+        try {
+          await recreated.getCredential();
+        } finally {
+          clock.mockRestore();
+        }
+      } else {
+        await recreated.getCredential();
+      }
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(endpointUrl(transport.mock.calls[0]![0])).toMatch(/\/v1\/exchange$/);
+      expect(new Headers(transport.mock.calls[0]![1]?.headers).get("authorization")).toBe(
+        `Bearer ${ROTATED_ACCESS}`,
       );
-    });
-    await expect(instance.provider.getCredential()).rejects.toMatchObject({
-      message: "STS unavailable verbatim",
-      api: { httpStatus: 503, apiCode: "fixture_business_error", requestId: "fixture-sts-request" },
-    });
-    expect(instance.saved()).toMatchObject({
-      refreshToken: ROTATED_REFRESH,
-      refreshPending: false,
-    });
-    const recreated = createOpenApiCredentialProvider(instance.sources, deps, {
-      store: instance.store,
-      directory: isolation.configDir,
-    });
-    transport.mockClear().mockResolvedValue(stsResponse());
-    await recreated.getCredential();
-    expect(transport).toHaveBeenCalledTimes(1);
-    expect(endpointUrl(transport.mock.calls[0]![0])).toMatch(/\/v1\/exchange$/);
-    expect(new Headers(transport.mock.calls[0]![1]?.headers).get("authorization")).toBe(
-      `Bearer ${ROTATED_ACCESS}`,
-    );
-  });
+    },
+  );
 
   test("refresh failure leaves a durable pending marker; same and new providers refuse RT replay", async () => {
     const instance = await setup({ oauthSession: session({ accessTokenExpiresAt: NOW }) });
@@ -880,7 +903,7 @@ describe("OAuth STS lifecycle, durable rotation and single-flight", () => {
 });
 
 describe("Console cache and endpoint isolation", () => {
-  test("Console tokens are scoped by switchAgent and gateway and survive provider recreation only in opaque storage", async () => {
+  test("OAuth shares a Console token across workspaces without sharing the request switchAgent", async () => {
     const instance = await setup();
     const target = instance.provider.resolveConsoleTarget(TARGET);
     const credential: ConsoleCredential = {
@@ -898,19 +921,20 @@ describe("Console cache and endpoint isolation", () => {
       token: "fixture-agent-console-token",
       switchAgent: 7,
     });
-    expect(await instance.provider.getConsoleCredential(TARGET)).toEqual(credential);
-    expect(
-      await instance.provider.getConsoleCredential({ ...TARGET, switchAgent: 7 }),
-    ).toMatchObject({ token: "fixture-agent-console-token" });
-    expect(
-      await instance.provider.getConsoleCredential({ ...TARGET, switchAgent: 8 }),
-    ).toBeUndefined();
+    const latest = { ...credential, token: "fixture-agent-console-token" };
+    expect(await instance.provider.getConsoleCredential(TARGET)).toEqual(latest);
+    for (const switchAgent of [0, 7, 8]) {
+      expect(await instance.provider.getConsoleCredential({ ...TARGET, switchAgent })).toEqual({
+        ...latest,
+        switchAgent,
+      });
+    }
     const recreated = createOpenApiCredentialProvider(instance.sources, deps, {
       store: instance.store,
       directory: isolation.configDir,
     });
-    expect(await recreated.getConsoleCredential(TARGET)).toEqual(credential);
-    expect(Object.keys(instance.saved().consoleTokens!)).toHaveLength(2);
+    expect(await recreated.getConsoleCredential(TARGET)).toEqual(latest);
+    expect(Object.keys(instance.saved().consoleTokens!)).toHaveLength(1);
     expect(transport).not.toHaveBeenCalled();
     expectNoPlaintextConfig(await configText());
   });
@@ -979,16 +1003,48 @@ describe("Console cache and endpoint isolation", () => {
     ).rejects.toBeInstanceOf(CredentialError);
   });
 
-  test("cache keys distinguish gateway, region, site and switchAgent including zero", () => {
+  test("reuses the legacy default cache across workspaces and replaces conflicting legacy tokens on exchange", async () => {
+    const oldKey = (agent: number | null) =>
+      JSON.stringify([TARGET.region, TARGET.site, agent, profile().console_gateway]);
+    const legacy = { [oldKey(null)]: { token: "default-token" } };
+    const single = await setup({ oauthSession: session({ consoleTokens: legacy }) });
+    await expect(
+      single.provider.getConsoleCredential({ ...TARGET, switchAgent: 77 }),
+    ).resolves.toMatchObject({
+      token: "default-token",
+      switchAgent: 77,
+    });
+    const mixed = await setup({
+      oauthSession: session({
+        consoleTokens: {
+          ...legacy,
+          [oldKey(77)]: { token: "legacy-agent-token" },
+        },
+      }),
+    });
+    expect(await mixed.provider.getConsoleCredential(TARGET)).toBeUndefined();
+    await mixed.provider.saveConsoleCredential({
+      ...TARGET,
+      switchAgent: 77,
+      token: "new-token",
+      method: "aliyun-oauth",
+      sessionRef: REFERENCE,
+      configurationFingerprint: oauthConfigurationFingerprint(profile()),
+      source: "config",
+    });
+    expect(mixed.saved().consoleTokens).toEqual({ [oldKey(null)]: { token: "new-token" } });
+  });
+
+  test("cache keys distinguish gateway, region and site but ignore workspace selection", () => {
     const targets = [
       TARGET,
       { ...TARGET, gateway: profile().console_gateway },
       { ...TARGET, region: "cn-shanghai" },
       { ...TARGET, site: "international" as const },
-      { ...TARGET, switchAgent: 0 },
-      { ...TARGET, switchAgent: 1 },
     ];
     expect(new Set(targets.map(consoleCredentialKey)).size).toBe(targets.length);
+    for (const switchAgent of [0, 1])
+      expect(consoleCredentialKey({ ...TARGET, switchAgent })).toBe(consoleCredentialKey(TARGET));
   });
 
   test("changing explicit gateway on the same session cannot reuse tokens from the old gateway", async () => {
@@ -1051,7 +1107,7 @@ describe("Console cache and endpoint isolation", () => {
     expectNoPlaintextConfig(await configText());
   });
 
-  test("separate providers merge Console cache writes under the real session lock", async () => {
+  test("separate providers write a single Console token under the real session lock", async () => {
     const instance = await setup();
     const second = createOpenApiCredentialProvider(instance.sources, deps, {
       store: instance.store,
@@ -1076,7 +1132,7 @@ describe("Console cache and endpoint isolation", () => {
         source: "config",
       }),
     ]);
-    expect(Object.keys(instance.saved().consoleTokens!)).toHaveLength(2);
+    expect(Object.keys(instance.saved().consoleTokens!)).toHaveLength(1);
   });
 
   test("temporary static credentials and their derived Console token never persist into OAuth storage", async () => {
@@ -1174,6 +1230,90 @@ describe("Console cache and endpoint isolation", () => {
   );
 });
 
+function openApiConsoleClient(instance: Awaited<ReturnType<typeof setup>>) {
+  const provider = bindOpenApiConsoleCredentials(instance.provider);
+  return new Client({
+    identity: deps.identity,
+    settings: buildSettings(instance.sources),
+    baseUrl: "https://dashscope.aliyuncs.com",
+    openApiProvider: provider,
+    resolveConsoleOpenApiCredential: () => provider.getCredential(),
+  });
+}
+
+test("OpenAPI exchange restores a missing Console login for the next command", async () => {
+  const instance = await setup({
+    file: { aliyun_oauth: profile({ console_enabled: false }) },
+    oauthSession: session({ sts: sts() }),
+  });
+  transport.mockResolvedValueOnce(json({ cliAccessToken: "restored-console" }));
+  const client = openApiConsoleClient(instance);
+  expect((await client.prepareConsoleCredential()).token).toBe("restored-console");
+  const file = readConfigFile();
+  expect(file.aliyun_oauth).toMatchObject({ console_enabled: true, openapi_enabled: true });
+  expect(await configText()).not.toContain("restored-console");
+  const next = createOpenApiCredentialProvider({ ...instance.sources, file }, deps, {
+    store: instance.store,
+    directory: isolation.configDir,
+  });
+  expect((await next.getConsoleCredential(TARGET))?.token).toBe("restored-console");
+  expect(transport).toHaveBeenCalledTimes(1);
+});
+
+test("restoring Console never switches sites to match an OpenAPI login", async () => {
+  const instance = await setup({
+    file: {
+      console_site: "domestic",
+      console_region: "cn-beijing",
+      aliyun_oauth: profile({
+        console_site: "international",
+        console_region: "ap-southeast-1",
+        console_enabled: false,
+      }),
+    },
+    oauthSession: session({ sts: sts() }),
+  });
+  await expect(openApiConsoleClient(instance).prepareConsoleCredential()).rejects.toThrow(
+    "separate profile",
+  );
+  expect(transport).not.toHaveBeenCalled();
+  expect(instance.store.write).not.toHaveBeenCalled();
+  expect(readConfigFile().aliyun_oauth?.console_enabled).toBe(false);
+});
+
+test("failed OAuth storage leaves Console signed out", async () => {
+  const instance = await setup({
+    file: { aliyun_oauth: profile({ console_enabled: false }) },
+    oauthSession: session({ sts: sts() }),
+  });
+  instance.store.write.mockRejectedValueOnce(new Error("storage unavailable"));
+  transport.mockResolvedValueOnce(json({ cliAccessToken: "not-saved" }));
+  await expect(openApiConsoleClient(instance).prepareConsoleCredential()).rejects.toThrow(
+    "storage unavailable",
+  );
+  expect(readConfigFile().aliyun_oauth?.console_enabled).toBe(false);
+});
+
+test.each([true, false])(
+  "OpenAPI-bound OAuth keeps a separate Console login (Console enabled: %s)",
+  async (enabled) => {
+    const instance = await setup({
+      file: { aliyun_oauth: profile({ console_enabled: enabled }), access_token: "separate-login" },
+      oauthSession: session({ sts: sts() }),
+    });
+    transport.mockResolvedValueOnce(json({ cliAccessToken: "oauth-console" }));
+    const client = openApiConsoleClient(instance);
+    expect((await client.prepareConsoleCredential()).token).toBe("oauth-console");
+    expect((await client.prepareConsoleCredential()).token).toBe("oauth-console");
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(readConfigFile().access_token).toBe("separate-login");
+    expect(readConfigFile().aliyun_oauth?.console_enabled).toBe(enabled);
+    expect(Object.values(instance.saved().consoleTokens ?? {})).toEqual(
+      enabled ? [{ token: "oauth-console" }] : [],
+    );
+  },
+);
+
 describe("Console retry identity pinning", () => {
   const expired = () =>
     json({ data: { success: false, errorCode: "BailianGateway.Login.NotLogined" } });
@@ -1188,15 +1328,106 @@ describe("Console retry identity pinning", () => {
         consoleTokens: { [key]: { token: "fixture-console-token" } },
       }),
     });
-    const client = new Client({
-      identity: deps.identity,
-      settings: buildSettings(instance.sources),
-      baseUrl: "https://dashscope.aliyuncs.com",
-      openApiProvider: instance.provider,
-      resolveConsoleOpenApiCredential: () => instance.provider.getCredential("console"),
-    });
-    return { ...instance, client, key };
+    const createClient = () =>
+      new Client({
+        identity: deps.identity,
+        settings: buildSettings(instance.sources),
+        baseUrl: "https://dashscope.aliyuncs.com",
+        openApiProvider: instance.provider,
+        resolveConsoleOpenApiCredential: () => instance.provider.getCredential("console"),
+      });
+    return { ...instance, client: createClient(), createClient, key };
   }
+
+  test("OAuth shares rejection and renewal across workspaces without replaying the failed command", async () => {
+    const instance = await setupConsoleRetry();
+    await instance.client.prepareConsoleCredential();
+    transport
+      .mockResolvedValueOnce(json(success))
+      .mockResolvedValueOnce(expired())
+      .mockResolvedValueOnce(json({ cliAccessToken: "renewed" }))
+      .mockResolvedValueOnce(json(success))
+      .mockResolvedValueOnce(json(success))
+      .mockResolvedValueOnce(json(success));
+    await instance.client.console("fixture.read", {});
+    await expect(
+      instance.client.withConsoleSwitchAgent(77).console("fixture.read", {}),
+    ).rejects.toMatchObject({
+      reason: "expired-console-session",
+    });
+    await expect(instance.client.console("fixture.read", {})).rejects.toMatchObject({
+      reason: "expired-console-session",
+    });
+    await instance.createClient().withConsoleSwitchAgent(88).console("fixture.read", {});
+    await instance.createClient().withConsoleSwitchAgent(77).console("fixture.read", {});
+    await instance.client.console("fixture.read", {});
+    expect(transport).toHaveBeenCalledTimes(6);
+    const gateway = transport.mock.calls.filter(([input]) =>
+      endpointUrl(input).includes("/cli/api.json"),
+    );
+    expect(gateway.map(([, init]) => new Headers(init?.headers).get("authorization"))).toEqual([
+      "Bearer fixture-console-token",
+      "Bearer fixture-console-token",
+      "Bearer renewed",
+      "Bearer renewed",
+      "Bearer renewed",
+    ]);
+    expect(
+      gateway.map(
+        ([, init]) => JSON.parse(formBody(init).get("params")!).Data.cornerstoneParam.switchAgent,
+      ),
+    ).toEqual([undefined, 77, 88, 77, undefined]);
+    expect(Object.keys(instance.saved().consoleTokens!)).toHaveLength(1);
+  });
+
+  test("changing workspace does not bypass an OAuth Console exchange cooldown", async () => {
+    const instance = await setup({ oauthSession: session({ sts: sts() }) });
+    const createClient = () =>
+      new Client({
+        identity: deps.identity,
+        settings: buildSettings(instance.sources),
+        baseUrl: "https://dashscope.aliyuncs.com",
+        openApiProvider: instance.provider,
+        resolveConsoleOpenApiCredential: () => instance.provider.getCredential("console"),
+      });
+    transport.mockResolvedValue(
+      new Response("limited", { status: 429, headers: { "Retry-After": "3600" } }),
+    );
+    await expect(
+      createClient().withConsoleSwitchAgent(77).prepareConsoleCredential(),
+    ).rejects.toThrow();
+    expect(transport).toHaveBeenCalledTimes(1);
+    await expect(createClient().prepareConsoleCredential()).rejects.toThrow(/Retry in/);
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  test("concurrent OAuth providers in different workspaces issue a single token", async () => {
+    const instance = await setup({ oauthSession: session({ sts: sts() }) });
+    const clients = [
+      instance.provider,
+      createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+      }),
+    ].map(
+      (provider) =>
+        new Client({
+          identity: deps.identity,
+          settings: buildSettings(instance.sources),
+          baseUrl: "https://dashscope.aliyuncs.com",
+          openApiProvider: provider,
+          resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
+        }),
+    );
+    transport.mockImplementation(async () => json({ cliAccessToken: "shared" }));
+    const credentials = await Promise.all([
+      clients[0]!.prepareConsoleCredential(),
+      clients[1]!.withConsoleSwitchAgent(77).prepareConsoleCredential(),
+    ]);
+    expect(credentials.map(({ switchAgent }) => switchAgent)).toEqual([undefined, 77]);
+    expect(credentials.map(({ token }) => token)).toEqual(["shared", "shared"]);
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
 
   test.each(["new OAuth session", "static credentials"] as const)(
     "does not exchange or replay under %s after the original token expires",
@@ -1226,7 +1457,7 @@ describe("Console retry identity pinning", () => {
     },
   );
 
-  test("checks the fingerprint again before replay when OAuth endpoints change during issuance", async () => {
+  test("checks the fingerprint before the next business call when OAuth endpoints change during issuance", async () => {
     const instance = await setupConsoleRetry();
     transport.mockResolvedValueOnce(expired()).mockImplementationOnce(async () => {
       await writeConfigFile({
@@ -1235,6 +1466,9 @@ describe("Console retry identity pinning", () => {
       return json({ cliAccessToken: "fixture-unused-token" });
     });
     await expect(instance.client.console("fixture.readOnly", {})).rejects.toBeInstanceOf(
+      CredentialError,
+    );
+    await expect(instance.createClient().console("fixture.nextRead", {})).rejects.toBeInstanceOf(
       CredentialError,
     );
     expect(transport).toHaveBeenCalledTimes(2);
@@ -1257,7 +1491,7 @@ describe("Console retry identity pinning", () => {
       )
       .mockResolvedValueOnce(json(success));
     const pending = expect(instance.client.console("fixture.firstRead", {})).rejects.toMatchObject({
-      reason: "changed-openapi-identity",
+      reason: "expired-console-session",
     });
     await firstStarted.promise;
     try {
@@ -1268,21 +1502,30 @@ describe("Console retry identity pinning", () => {
           consoleTokens: { [instance.key]: { token: "fixture-replacement-console" } },
         }),
       );
-      await expect(instance.client.console("fixture.nextRead", {})).resolves.toEqual(success);
+      await expect(instance.client.console("fixture.nextRead", {})).rejects.toMatchObject({
+        reason: "changed-openapi-identity",
+      });
     } finally {
       firstResponse.resolve(expired());
       await pending;
     }
-    expect(transport).toHaveBeenCalledTimes(3);
+    expect(transport).toHaveBeenCalledTimes(2);
   });
 
-  test("exchanges once and replays normally within the same OAuth session", async () => {
+  test("the next call exchanges before sending under the same OAuth session", async () => {
     const instance = await setupConsoleRetry();
     transport
       .mockResolvedValueOnce(expired())
       .mockResolvedValueOnce(json({ cliAccessToken: "fixture-refreshed-console" }))
       .mockResolvedValueOnce(json(success));
-    await expect(instance.client.console("fixture.readOnly", {})).resolves.toEqual(success);
+    await expect(instance.client.console("fixture.readOnly", {})).rejects.toMatchObject({
+      reason: "expired-console-session",
+    });
+    await expect(instance.client.console("fixture.sameCommand", {})).rejects.toMatchObject({
+      reason: "expired-console-session",
+    });
+    expect(transport).toHaveBeenCalledTimes(1);
+    await expect(instance.createClient().console("fixture.readOnly", {})).resolves.toEqual(success);
     expect(transport).toHaveBeenCalledTimes(3);
     expect(transport.mock.calls[2]?.[0]).toBe(transport.mock.calls[0]?.[0]);
     expect(instance.saved().consoleTokens?.[instance.key]?.token).toBe("fixture-refreshed-console");
@@ -1639,8 +1882,42 @@ describe("Profile references, login and domain-specific logout", () => {
     },
   );
 
+  test.each(["console", "oauth"] as const)(
+    "independent credentials survive %s login first",
+    async (first) => {
+      const instance = await setup({ file: { api_key: MODEL_KEY } });
+      const consoleLogin = () =>
+        instance.auth.login({
+          access_token: "fixture-independent",
+          console_switch_agent: 123,
+          accountUid: "11111",
+        });
+      const oauthLogin = () =>
+        instance.auth.loginAliyun(profile(), session({ sts: sts() }), "22222");
+      if (first === "console") {
+        await consoleLogin();
+        await oauthLogin();
+        expect(instance.auth.lastLogin).toMatchObject({ kind: "console", uid: "22222" });
+      } else {
+        await oauthLogin();
+        await consoleLogin();
+      }
+      expect(readConfigFile()).toMatchObject({
+        access_token: "fixture-independent",
+        console_switch_agent: 123,
+        _telemetry_account: { uid: "11111" },
+        api_key: MODEL_KEY,
+      });
+      expect(instance.auth.describe()).toMatchObject({
+        console: { token: "fixture-independent" },
+        aliyunOAuth: { console_enabled: true, openapi_enabled: true },
+      });
+      expect((await instance.provider.getCredential()).method).toBe("aliyun-oauth");
+    },
+  );
+
   test.each(["console", "openapi"] as const)(
-    "static %s login disables only the replaced OAuth domain",
+    "static %s login preserves OAuth as a Console fallback",
     async (domain) => {
       const instance = await setup({ oauthSession: session({ sts: sts() }) });
       await instance.auth.login(
@@ -1649,7 +1926,7 @@ describe("Profile references, login and domain-specific logout", () => {
           : { access_key_id: "fixture-static-id", access_key_secret: "fixture-static-secret" },
       );
       expect(readConfigFile().aliyun_oauth).toMatchObject({
-        console_enabled: domain !== "console",
+        console_enabled: true,
         openapi_enabled: domain !== "openapi",
         session_ref: REFERENCE,
       });
@@ -1855,7 +2132,9 @@ describe("OAuth credential binding regressions", () => {
     );
     const nextReference = readConfigFile().aliyun_oauth!.session_ref;
     const before = instance.values.get(nextReference);
-    await instance.provider.saveConsoleCredential(oldCredential);
+    await expect(instance.provider.saveConsoleCredential(oldCredential)).rejects.toMatchObject({
+      reason: "changed-openapi-identity",
+    });
     expect(instance.values.get(nextReference)).toBe(before);
     expect((await instance.provider.getConsoleCredential(TARGET))?.token).toBe("new-console");
     expect(transport).toHaveBeenCalledTimes(1);
@@ -1996,4 +2275,54 @@ describe("cross-process OAuth session serialization", () => {
       }
     }
   });
+});
+
+test.each(["before", "after"])(
+  "logout %s OAuth token persistence aborts the command without a success notice",
+  async (when) => {
+    const instance = await setup({ oauthSession: session({ sts: sts() }) });
+    const notices = vi.fn();
+    const client = new Client({
+      identity: deps.identity,
+      settings: { ...buildSettings(instance.sources), telemetry: false },
+      baseUrl: "https://dashscope.aliyuncs.com",
+      openApiProvider: instance.provider,
+      consoleAccountSources: instance.sources,
+      onAuthExchange: notices,
+      resolveConsoleOpenApiCredential: () => instance.provider.getCredential("console"),
+    });
+    const orig = instance.provider.saveConsoleCredential.bind(instance.provider);
+    const hook = vi
+      .spyOn(instance.provider, "saveConsoleCredential")
+      .mockImplementation(async (cred) => {
+        if (when === "after") await orig(cred);
+        await instance.auth.logout("console");
+        if (when === "before") await orig(cred);
+      });
+    transport
+      .mockResolvedValueOnce(json({ cliAccessToken: "fixture-new" }))
+      .mockResolvedValueOnce(json({ data: { success: true } }));
+    await expect(client.console("fixture.read", {})).rejects.toMatchObject({
+      reason: "changed-openapi-identity",
+    });
+    expect(hook).toHaveBeenCalledOnce();
+    expect(readConfigFile().aliyun_oauth?.console_enabled).toBe(false);
+    expect(instance.saved().consoleTokens).toEqual({});
+    expect(notices).not.toHaveBeenCalled();
+    expect(transport).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("only the current command shares an OpenAPI credential preparation failure", async () => {
+  const { provider } = await setup({ oauthSession: session({ sts: sts() }) });
+  const denial = new Error("exchange denied");
+  const issue = vi.spyOn(provider, "getCredential").mockRejectedValueOnce(denial);
+  const bound = bindOpenApiConsoleCredentials(provider);
+  await expect(bound.getCredential()).rejects.toBe(denial);
+  await expect(bound.getCredential()).rejects.toBe(denial);
+  expect(issue).toHaveBeenCalledTimes(1);
+  await expect(bindOpenApiConsoleCredentials(provider).getCredential()).resolves.toMatchObject({
+    method: "aliyun-oauth",
+  });
+  expect(issue).toHaveBeenCalledTimes(2);
 });

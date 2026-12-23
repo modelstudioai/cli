@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Use the OIDC dist-tag capable CLI without configuring a registry credential.
+# Pin the OIDC publishing CLI without configuring a registry credential.
 set -euo pipefail
 dir=$(mktemp -d "${RUNNER_TEMP:?}/release-npm.XXXXXXXX")
 curl --proto '=https' --fail --silent --show-error --location \

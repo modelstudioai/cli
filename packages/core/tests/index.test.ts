@@ -1,6 +1,6 @@
 import { httpTransport } from "../src/client/transport.ts";
-import { expect, test } from "vite-plus/test";
-import type { Identity, Settings } from "../src/index.ts";
+import { expect, expectTypeOf, test } from "vite-plus/test";
+import type { BailianControlAuth, Identity, Settings } from "../src/index.ts";
 import {
   BailianError,
   Client,
@@ -9,6 +9,7 @@ import {
   anonymousConsoleCall,
   mapApiError,
   request,
+  sourceConfig,
   sandboxEndpoint,
   sandboxInstanceActionPath,
   sandboxInstancePath,
@@ -16,6 +17,7 @@ import {
   sandboxTemplatePath,
 } from "../src/index.ts";
 import { parseConfigFile } from "../src/config/schema.ts";
+import { enterIsolatedHome } from "./helpers/isolation.ts";
 import {
   parseBooleanValue,
   resolveBooleanFlag,
@@ -46,6 +48,14 @@ function testDeps(identity: Partial<Identity> = {}): {
     },
   };
 }
+
+test("BailianControlAuth keeps the SDK connection fields required", () => {
+  expectTypeOf<BailianControlAuth>().toExtend<{
+    identity: Identity;
+    settings: Settings;
+    baseUrl: string;
+  }>();
+});
 
 test("BailianError carries exitCode and hint", () => {
   const err = new BailianError("nope", ExitCode.AUTH, "do this");
@@ -218,6 +228,56 @@ test("toJSON splits service-error metadata into structured fields", () => {
       request_id: "c55e1acc",
     },
   });
+});
+
+test.each(["bl", "kscli"])("Console sends the Dash source object for %s", async (binName) => {
+  const isolated = enterIsolatedHome();
+  const { identity, settings } = testDeps({ binName, version: "2.4.1-beta.3" });
+  const originalFetch = httpTransport.fetch;
+  const requests: RequestInit[] = [];
+  httpTransport.fetch = async (_url, init) => {
+    requests.push(init!);
+    return Response.json({ data: { success: true } });
+  };
+  try {
+    const client = new Client({
+      identity,
+      settings,
+      baseUrl: "https://dashscope-intl.aliyuncs.com",
+      consoleCred: {
+        token: "private",
+        source: "flag",
+        region: "cn-beijing",
+        site: "domestic",
+        switchAgent: 123,
+      },
+    });
+    const authenticated = client.console;
+    await authenticated("test.api", { cornerstoneParam: { custom: "value", cli: "stale" } });
+    const catalog = client.consoleAnonymous;
+    await catalog("test.catalog", {});
+    await catalog("test.train", {}, { followModelRegion: true });
+  } finally {
+    httpTransport.fetch = originalFetch;
+    isolated.restore();
+  }
+  expect(requests).toHaveLength(3);
+  expect(new Headers(requests[0]!.headers).get("authorization")).toBe("Bearer private");
+  expect(
+    requests.slice(1).map((req) => new URLSearchParams(req.body as string).get("region")),
+  ).toEqual(["cn-beijing", "ap-southeast-1"]);
+  for (const request of requests.slice(1)) {
+    expect(new Headers(request.headers).has("authorization")).toBe(false);
+  }
+  const parameters = requests.map((request) => {
+    expect(new Headers(request.headers).has("x-dashscope-source-config")).toBe(false);
+    return JSON.parse(new URLSearchParams(request.body as string).get("params")!).Data
+      .cornerstoneParam;
+  });
+  expect(parameters[0]).toMatchObject({ switchAgent: 123, custom: "value" });
+  for (const param of parameters) {
+    expect(param.cli).toEqual(JSON.parse(sourceConfig(identity)));
+  }
 });
 
 test("callConsoleGateway emits injected diagnostics without printing request payload", async () => {

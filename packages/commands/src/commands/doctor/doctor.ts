@@ -5,7 +5,7 @@ import {
   type DoctorCheckResult,
 } from "bailian-cli-core";
 import { emitDoctorReport } from "./emit.ts";
-import { buildDoctorLocalContext } from "./local-context.ts";
+import { buildDoctorLocalContext, doctorCredentialState } from "./local-context.ts";
 import { doctorRuntimeSources } from "./runtime-sources.ts";
 import {
   checkAgent,
@@ -59,6 +59,7 @@ export default defineCommand({
       mode: "offline",
       checks,
       target: { profile: context.profileName, install: context.installMethod },
+      credentials: doctorCredentialState(context),
     });
     // Point the reader at the entries that can close what this offline run
     // deliberately left unjudged, so "not verified" never reads as "fine".

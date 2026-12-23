@@ -1,3 +1,4 @@
+export { activeConsoleOAuth } from "./console-token.ts";
 export {
   resolveApiKey,
   resolveApiKeySource,
@@ -14,6 +15,7 @@ export { makeAuthStore, type AuthStore, type AuthPersistPatch } from "./store.ts
 export {
   createOpenApiCredentialProvider,
   consoleCredentialKey,
+  cachedOAuthConsoleToken,
   bindOpenApiConsoleCredentials,
   oauthConfigurationFingerprint,
 } from "./openapi-provider.ts";
@@ -60,5 +62,12 @@ export {
   refreshAccessToken,
   resolveCLIAccessTokenTarget,
   resolveModelStudioHost,
+  identifyConsoleAccount,
   validateConsoleAccessToken,
 } from "./refresh-token.ts";
+
+export {
+  ensureModelApiKey,
+  hasPinnedModelOrigin,
+  resolveModelWorkspaceOrigin,
+} from "./model-api-key.ts";

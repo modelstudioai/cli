@@ -123,7 +123,7 @@ test("status markers stay one display column in both locales", () => {
 
 test("every check is listed uniformly with a shared headline column", () => {
   const report = sampleReport();
-  const ids = report.checks.map((check) => check.id);
+  const ids = report.findings.map((check) => check.id ?? check.label);
   for (const language of ["en-US", "zh-CN"] as const) {
     const lines = render(language);
     const starts: number[] = [];
@@ -258,7 +258,7 @@ test("wrapping a suggestion keeps the sentence intact and invents no spaces", ()
     if (!line.startsWith(" ".repeat(12))) break;
     joined += line.trim();
   }
-  const original = sampleReport().checks[0]!.suggestion!;
+  const original = sampleReport().findings[0]!.suggestion!;
   expect(joined.replace(/\s/g, "")).toBe(original.replace(/\s/g, ""));
   expect(joined).not.toBe(first.trim());
 });
@@ -291,6 +291,12 @@ test("unknown reason wording stays product-facing", () => {
 
 test("exit code follows fail only", () => {
   const report = sampleReport();
-  expect(report.summary).toEqual({ pass: 2, warn: 1, fail: 1, unknown: 1, unverified: 2 });
+  expect({ ...report.summary.counts, unverified: report.summary.unverified }).toEqual({
+    pass: 2,
+    warn: 1,
+    fail: 1,
+    unknown: 1,
+    unverified: 2,
+  });
   expect(reportExitCode(report)).toBe(1);
 });

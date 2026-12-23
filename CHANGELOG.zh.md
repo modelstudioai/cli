@@ -6,12 +6,131 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
-## [2.23.0] - 2026-12-14
+## [2.27.0] - 2026-12-23
 
-### 新增
+### 诊断
 
-- `bl finetune audio create` 支持 `qwen-audio-3.0-tts-flash` 全参数 sft 训练。数据集支持 `oss://bucket/key` 挂载路径或文件 ID，`--validations` 对应可选的 `evaluation_datasets` 字段，`--lm-epoch`（5–15）是唯一暴露的超参数。`--dry-run` 会按 TTS 计费公式（`(lm_epoch + 50) × 25 × 音频总秒数`，0.1 元/千 token）估算训练 token 量。
-- `bl dataset validate` 新增 `tts` 与 `tts-eval` 校验。它们检查 `wav_fn` 是否引用 `.wav` 文件、从 WAV 头估算每条音频时长、对短于 1 秒的片段给出提示，并在单个说话人超过 30 分钟训练上限时阻断上传。
+- [新增] **一条消息诊断**：`bl doctor ask "问题"`（或 `--message`）完成咨询与报错诊断；配置 API Key 时由 qwen4-max 规划取证（付费调用），回溯窗口 1–30 天自动选定，结论带文档引用。
+- [新增] **离线错误码路由**：未配置 API Key 且消息含错误码或 HTTP 状态码时，基于已安装的 bailian-docs-llm-wiki 完全离线路由，零网络；未命中不臆测解释。
+- [新增] **脱敏支持包**：`bl doctor export` 从最近一次或 `--report` 指定的诊断导出支持包，仅含错误码、请求 ID 与检查摘要，不含请求/响应体与鉴权头。
+
+### 工单
+
+- [新增] **工单管理**：新增 `bl ticket` 命令族，查询、创建、回复、重开、关闭与评价阿里云工单；需 OpenAPI 凭证，`auth login --oauth` 即可使用。
+- [新增] **提交确认与站点隔离**：创建/回复/重开/关闭/评价为高风险操作，脚本需 `--yes`，可 `--dry-run` 预览；端点跟随 `--console-site`，国内站与国际站工单不互通。
+- [新增] **诊断转工单**：每条 `doctor ask` 回答末尾附按问题预填好的工单命令，仅在对回答不满意时执行。
+
+### 日志
+
+- [变更] **单请求查询默认窗口**：`bl log audit get` / `bl log inference get` 未传时间参数时默认回看由 24 小时扩至 15 天；显式 `--hours`/`--start-time` 行为不变。
+
+### Skills
+
+- [新增] **skill_fanout 开关**：`bl config set --key skill_fanout --value false` 后，`skill init/add/update` 只安装到 `~/.bailian/skills`，不链接 Agent；显式 `--agent` 不受影响。
+- [变更] **wiki 自动同步不再链接 Agent**：advisor 的文档 wiki 静默同步只更新 `~/.bailian/skills` 副本；需要链接到 Agent 时显式运行 `bl skill add --name bailian-docs-llm-wiki`。
+- [修复] **Skill 描述超长被拒**：bailian-cli 与 bailian-finetune 的 SKILL.md 描述超过 Agent Skills 1024 字符上限被校验器拒绝，现已裁剪并加回归校验。
+
+## [2.26.0] - 2026-12-23
+
+### 用量与账单
+
+- [新增] **AI 用量与费用分析**：`bl usage analyze` / `bl billing analyze` 调用一次付费 Chat，对比近 1–31 天（默认 7 天，UTC+8）与上期；默认模型 qwen4-max，独立于默认文本模型，`--analysis-model` 可换。
+- [新增] **分析报告与离线复用**：`--report file.html|pdf` 生成图文报告，PDF 需本机 Chrome/Chromium（Windows 支持 Edge），不覆盖已有文件；实时查询需 OpenAPI 凭证，`--input` 可离线复用查询 JSON。
+
+### 监控
+
+- [新增] **稳定性研判**：`bl monitor summary` 只读汇总近 30 天（上限 31）模型调用：总量、失败模型、根因定性、证据与分级待办；`--depth quick|standard|deep` 控制深度，缺数标 unknown，时间按本机时区。
+- [新增] **脚本判定与归档**：`--fail-on warning|alert` 输出报告后以非零码退出；`--out` 归档 JSON 报告，不覆盖已有文件；`--sample` 未配 `--depth` 时自动按 deep 执行。
+
+### MCP
+
+- [变更] **按区域路由与前置校验**：国际站下 MCP 管理与 `bl mcp tool` 命令直接报错并提示改用北京工作空间，不再发起请求；`bl mcp tools`/`bl mcp call` 国际站需显式可信 `--url`（端点会收到 API Key）。北京默认路由与显式 `--base-url` 不变。
+
+### Skills
+
+- [新增] **公开目录免凭证检索**：`bl skill search --source oss` 无需工作空间或 API Key 搜索公开 OSS 目录；国际站默认改用 OSS。`bl skill list` 默认合并 store 与 OSS，同名分行，未跟踪目录标 `local`。
+- [变更] **更新默认覆盖双目录（不兼容变更）**：`bl skill update` 默认与 `--all` 现同时更新 store 与 OSS 安装，存在 store 安装时需 API Key；仅 OSS 用 `--source oss` 或 `--name all`，仅 store 用 `--source store`。国际站仍仅 OSS。
+- [变更] **来源值 cloud 更名 store（不兼容变更）**：`skill list/get` JSON 的 `source` 值由 `cloud` 改为 `store`，`skill update` 结果行新增 `source`（store/oss），`skill list` 合并时新增 `registries.store/oss`；`--source cloud` 仍可用。脚本判断来源需改用 `store`。
+- [修复] **SkillLocation 类型导出**：`bailian-cli-core` 现导出 `SkillLocation` 类型，修复 Skill 目录声明的类型引用。
+
+## [2.25.0] - 2026-12-17
+
+### 用量与账单
+
+- [新增] **用量与费用查询**：`bl usage overview/models/trend/breakdown/dimensions` 查用量，`bl billing overview/trend/details/breakdown/dimensions` 查费用；支持筛选、分组与分页，使用 OpenAPI 凭证（AK/SK 或阿里云 OAuth）。
+- [新增] **账单明细导出**：`bl billing export` 默认等待并下载，`--async` 仅提交；`bl billing export get --task-id <id>` 续查或下载，`bl billing export list` 查看记录。
+- [弃用] **旧 usage 命令**：`usage free/freetier/stats/summary` 仍可用并提示迁移到 `benefit free-tier`、`benefit free-tier free-quota-only` 与 `usage overview`/`usage models`；保留原空间范围请显式传 `--workspace-id`。
+
+### 免费额度
+
+- [新增] **账号级查询与开关**：`bl benefit free-tier` 查询全账号余额、到期与用完即停状态，支持筛选分页；`bl benefit free-tier free-quota-only` 修改开关，须显式 `--on`/`--off` 并加 `--yes`。
+- [修复] **大账号查询**：免费额度与开关状态按每批最多 100 个模型查询，超限自动拆分，不再整批失败。
+
+### 训练与部署
+
+- [新增] **新加坡地域**：`bl cmodel import` 支持新加坡（ap-southeast-1），主机跟随 Profile 端点；训练能力预检在未显式设置控制台地域时同样跟随端点地域。
+- [变更] **RL 地域校验**：`bl finetune rl` 命令在非北京官方端点上直接报错，提示改用北京 Profile，不再提交后才失败。
+
+### 工作空间
+
+- [变更] **初始化确认与凭证（不兼容变更）**：`bl workspace init` 现为高风险操作，脚本需加 `--yes`（否则退出码 7）；默认用已保存 OpenAPI 凭证（AK/SK 或阿里云 OAuth），仍可显式传 AK/SK，`--dry-run` 预览。
+
+### 语音合成
+
+- [修复] **超时覆盖下载**：`bl speech synthesize` 非流式模式的超时现在同样约束音频下载，超时中止全部并发请求与下载并按超时退出，不再无限等待。
+
+### Skills
+
+- [新增] **用量与账单 Skill**：`bl skill init` 现在安装 `bailian-usage-and-billing`；共享协议新增能力触达（T1/T2/T3）与相关能力推荐规则。
+
+## [2.24.0] - 2026-12-16
+
+### 模型默认值
+
+- [变更] **默认文本模型（不兼容变更）**：未指定模型时，`bl text chat`、`bl search web`、`bl dataset generate`、pipeline 文本步骤与 `bl managed-agent init` 模板改用 `qwen4-max`（原 `qwen3.8-max`）。沿用旧模型请显式指定 `qwen3.8-max`。
+- [变更] **Token Plan 登录预设（不兼容变更）**：用 Token Plan Key 重新登录会把预设重写为 `qwen4-max` 与 `happywan` 视频默认（原 `happyhorse-1.1` 系列）。已保存 Profile 不重新登录则不变；沿用旧模型请登录后显式设置。
+
+### 视频生成
+
+- [修复] **旧参数选模**：未显式传 `--model` 时，`--file`、`--negative-prompt`、`--prompt-extend`、`--seed` 在 Profile 默认为 HappyWan 或 auto 时不再报错，改用 `wan3.0-video`；其他 Profile 默认仍优先。
+- [修复] **空白 Profile 默认**：视频默认模型为空白时按未设置处理，回落默认选模，不再把空白值当模型 ID 提交。
+
+### CLI 更新
+
+- [变更] **更新源跟随 npm 配置**：版本检查与手动恢复命令改用 npm 配置的 registry（`npm_config_registry`、用户/全局 npmrc，未配置用官方源）。二进制发现仍走 CDN，未命中回退官方 npm。
+- [变更] **撤回确认**：撤回仅由官方 npm 版本表确认，镜像同步滞后不再触发降级；安装目标须同时在镜像与官方发布。
+- [变更] **官方不可达时的更新**：镜像发现新版但官方 npm 不可达时只提示、不自动安装，提示 details 带 `official_confirm_required: true`；`bl update` 不安装未确认目标（`status: unchanged`）。
+
+### CLI 运行
+
+- [修复] **Windows 退出崩溃**：部分 Windows Node 版本（23–26；24.20 / 26.7 起已修复）在联网请求后退出可能触发 libuv 断言崩溃。现在退出前先收尾网络句柄。
+
+## [2.23.0] - 2026-12-15
+
+### CLI 更新
+
+- [变更] **`--to` 版本固定（不兼容变更）**：`bl update --to <version>` 现在会持续固定所选版本，直到下次不带 `--to` 的更新，而非仅生效一次。要恢复自动更新，运行不带 `--to` 的 `bl update`。
+- [变更] **CI 和脚本中的自动更新（不兼容变更）**：普通命令在非交互运行（CI、管道、agent）中不再静默升级，保留已安装版本并仅提示。需要升级时显式运行 `bl update`。
+- [变更] **更新结果校验**：`bl update` 成功退出也可能已回滚。检查 JSON `status`：`restored` 表示已恢复旧版（读 `version`），`unchanged` 表示未更新（原因见 `reason`）。
+- [变更] **撤回版本与降级**：不带 `--to` 时，`bl update` 会把已撤回的版本替换为仍在发布的最新正式版，但保留仍在发布的更新安装（`status: unchanged`，`reason: ahead`）。
+- [变更] **npm 安装来源**：npm 更新现在使用你配置的 npm registry，不再强制官方 registry。
+- [修复] **Windows 更新**：PowerShell（`.ps1`）shim 现在通过 PowerShell 启动，失败的更新会恢复全部已发布的二进制。
+
+### 微调
+
+- [新增] **Qwen-Audio-TTS 训练**：`bl finetune audio create` 支持 `qwen-audio-3.0-tts-flash` 全参数 sft。数据集用 `oss://bucket/key` 挂载或文件 ID；`--validations`（仅 OSS 挂载、最多 100 条）下发为 `evaluation_datasets`；`--lm-epoch`（5–15）是唯一超参数。`--dry-run` 会估算训练费用。
+- [新增] **TTS 数据集校验**：`bl dataset validate` 新增 `tts-eval` schema，并增强 `tts`：从 WAV 头估算时长、检查说话人一致性、对短于 1 秒的片段提示，以及每说话人 30 分钟最低时长门槛（qwen-audio-tts 报错，其余警告）。
+
+### 鉴权
+
+- [新增] **模型 Key 与业务空间地址自动获取**：保存控制台登录后，`bl` 首次调用模型会自动创建普通 API Key 存入 Profile，并为 HappyWan/Prime 等模型解析业务空间地址。显式 `--api-key`/`--base-url`/env 覆盖时不触发。
+- [变更] **控制台登录创建 Key 的时机**：`bl auth login --console` 不再在登录时创建 API Key，改为首次调用模型时创建。需要立即拿到 Key 的脚本，请先运行一次模型命令，或用 `bl auth login --api-key` 导入。
+- [修复] **控制台会话续期**：续期绑定已确认的 Profile，切换 Profile 或登出后延迟的续期不再把凭证写回错误 Profile，并保留地域路由。
+- [修复] **V4 API Key 脱敏**：调试日志与个人记忆插件不再完整泄露 V4 格式 API Key，现在整段脱敏。
+
+### Batch Chat
+
+- [修复] **`--batch` 地址优先级**：`bl text chat --batch` 现在优先于 `DASHSCOPE_BASE_URL` 和 Profile 中的地址，路由到 Batch 主机。显式 `--base-url` 仍优先；国际站、Token Plan 与实时地址仍被拒绝。
 
 ## [2.22.0] - 2026-12-11
 

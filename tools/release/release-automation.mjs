@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { ALL_PACKAGES } from "./lib/packages.mjs";
-
+import { compareVersions, policyDecision, startPolicy } from "./release-policy.mjs";
 import { publishedStable } from "./lib/published-stable.mjs";
 
 const ACTIONS_BOT = "github-actions[bot]";
@@ -11,6 +12,9 @@ const BRANCH = /^release\/agent-test(-preview)?\/([0-9a-f]{40})-([sr])([1-9][0-9
 const SHA = /^[0-9a-f]{40}$/;
 const NUMBER = /^[1-9][0-9]*$/;
 const VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+// Repository-wide run history identifies the retired Start by its immutable ID.
+const OLD_START = "449307191";
+const LEGACY_TITLE = "准备正式版发布 PR";
 const RESTART_MARKER = "<!-- stable-release:restart -->";
 const MANIFESTS = ALL_PACKAGES.map(({ dir }) => dir + "/package.json");
 const CHANGELOGS = ["CHANGELOG.md", "CHANGELOG.zh.md"];
@@ -126,6 +130,7 @@ export const SKILL_MANIFESTS = [
   "skills/bailian-opd/SKILL.md",
   "skills/bailian-protocol/SKILL.md",
   "skills/bailian-sandbox/SKILL.md",
+  "skills/bailian-usage-and-billing/SKILL.md",
   "skills/bailian-web-search/SKILL.md",
 ];
 
@@ -152,20 +157,7 @@ export function validatePaths(files, live = false) {
   }
 }
 
-export function compareVersions(previous, version) {
-  const previousMatch = VERSION.exec(previous);
-  const versionMatch = VERSION.exec(version);
-  requireThat(previousMatch && versionMatch, "Stable versions must be major.minor.patch");
-  const [major, minor, patch] = previousMatch.slice(1).map(BigInt);
-  const allowed = [
-    [major, minor + 1n, 0n],
-    [major, minor, patch + 1n],
-  ].map((parts) => parts.join("."));
-  requireThat(
-    allowed.includes(version),
-    "Automatic releases support the next minor or patch version",
-  );
-}
+export { compareVersions, validateReleaseDecision } from "./release-policy.mjs";
 
 export function validateManifest(before, after, version) {
   const { version: _beforeVersion, ...previous } = before;
@@ -205,11 +197,18 @@ export function substantiveChangelog(before, after) {
   return normalized(before) !== normalized(after);
 }
 
-export function candidateChangelog(published, before, after, version, publishedVersion) {
+export function candidateChangelog(
+  published,
+  before,
+  after,
+  version,
+  publishedVersion,
+  policy = "legacy",
+) {
   const top = (text) => /^## \[([^\]]+)\] - /m.exec(text)?.[1];
   requireThat(top(published) === publishedVersion, "Published changelog/tag disagree");
   if (before !== published) {
-    compareVersions(publishedVersion, top(before));
+    compareVersions(publishedVersion, top(before), top(before) === version ? policy : "legacy");
     validateChangelog(published, before, top(before));
   }
   return validateChangelog(published, after, version);
@@ -253,16 +252,34 @@ async function activePull(api, config) {
   return open[0];
 }
 
-function publishTitle(number, sha) {
-  return "Agent release test PR #" + number + " at " + sha;
+// Both recovery and duplicate suppression must recognize the same exact PR and merge SHA.
+export function matchesDeliveryTitle(title, number, sha) {
+  return (
+    title === "发布正式版 · PR #" + number + " · " + sha ||
+    title === "Agent release live PR #" + number + " at " + sha
+  );
 }
 
-async function workflowRuns(api, file, title, event = "workflow_dispatch") {
-  const runs = await api.list(
-    "/actions/workflows/" + file + "/runs?event=" + event + "&branch=main",
-    "workflow_runs",
+async function workflowRuns(api, file, title, event = "workflow_dispatch", since) {
+  // A deleted workflow's own runs endpoint can return 404. Do not treat that as
+  // an empty history: match retired runs by ID in the repository-wide listing.
+  const titles = Array.isArray(title) ? title : [title];
+  const retired = NUMBER.test(file);
+  const path = retired ? "/actions/runs" : "/actions/workflows/" + file + "/runs";
+  const query = new URLSearchParams({ event, branch: "main" });
+  if (since) query.set("created", ">=" + since);
+  const runs = await api.list(path + "?" + query, "workflow_runs");
+  if (retired)
+    requireThat(
+      runs.length < 1000 && runs.every((run) => Number.isSafeInteger(run.workflow_id)),
+      "Incomplete historical workflow listing",
+    );
+  return runs.filter(
+    (run) =>
+      (!retired || run.workflow_id === Number(file)) &&
+      titles.includes(run.display_title) &&
+      run.head_branch === "main",
   );
-  return runs.filter((run) => run.display_title === title && run.head_branch === "main");
 }
 
 async function restartRequested(api, pr) {
@@ -281,7 +298,7 @@ async function requestRestart(api, config, pr, previousBase, nextBase) {
         previousBase +
         " 更新到 " +
         nextBase +
-        "。此候选已过期，Bot 将重新执行 Start。",
+        "。此候选已过期，Bot 将基于最新 main 重新创建发布 PR。",
     });
   }
   await api.write("/pulls/" + pr.number, "PATCH", { state: "closed" });
@@ -295,20 +312,29 @@ async function requestRestart(api, config, pr, previousBase, nextBase) {
 
 async function restart(api, config, pr, manualRetry = false) {
   if (await previousRequest(api, config, "r", String(pr.number))) return "restart-already-replaced";
-  const [runs, legacyRuns] = await Promise.all([
+  const [runs, oldRestarts, legacyRuns] = await Promise.all([
     workflowRuns(
       api,
-      "agent-release-start.yml",
+      "publish.yml",
       "重建稳定版发布 PR（替代 #" + pr.number + "）",
       "repository_dispatch",
     ),
     workflowRuns(
       api,
-      "agent-release-start.yml",
+      OLD_START,
+      "重建稳定版发布 PR（替代 #" + pr.number + "）",
+      "repository_dispatch",
+      pr.created_at,
+    ),
+    workflowRuns(
+      api,
+      OLD_START,
       "Prepare stable release [replace #" + pr.number + "]",
+      "workflow_dispatch",
+      pr.created_at,
     ),
   ]);
-  const restarts = runs.filter((run) => run.actor?.login === ACTIONS_BOT);
+  const restarts = [...runs, ...oldRestarts].filter((run) => run.actor?.login === ACTIONS_BOT);
   const receipts = [...restarts, ...legacyRuns];
   if (receipts.some((run) => !run.conclusion)) return "restart-already-dispatched";
   if (receipts.length) {
@@ -399,14 +425,47 @@ async function passingCI(api, config, pr, head) {
 
 const GATE_CHECK_NAME = "Stable release Gate";
 
-function gateRecordId(number, base) {
-  return "stable-release:" + validNumber(number) + ":" + validSha(base);
+const CANDIDATE_CHECK = "Stable release candidate";
+
+function gateRecordId(number, base, decision) {
+  const id = "stable-release:" + validNumber(number) + ":" + validSha(base);
+  // Keep legacy IDs unchanged. New ones bind the initiator and, for majors,
+  // the exact review and clearance reference used at merge time.
+  return decision
+    ? id + ":" + createHash("sha256").update(JSON.stringify(decision)).digest("hex")
+    : id;
 }
 
-function isGateRecord(check, config, head, externalId) {
+function candidateId(pr, base, policy, version) {
+  return ["stable-candidate", validNumber(pr.number), validSha(base), policy, version].join(":");
+}
+
+async function releaseDecision(api, config, pr, start, version) {
+  const reviews = await api.list("/pulls/" + pr.number + "/reviews");
+  if (start?.policy) return policyDecision(start, config, pr, version, reviews);
+  return approved(reviews, config.reviewers, pr.head.sha) ? undefined : null;
+}
+
+async function requireIssuedHead(api, config, pr, start, version) {
+  if (!start?.policy) return;
+  const metadata = candidate(pr, config);
+  requireThat(
+    metadata &&
+      (await hasGateRecord(
+        api,
+        config,
+        pr.head.sha,
+        candidateId(pr, metadata.base, start.policy, version),
+        CANDIDATE_CHECK,
+      )),
+    "Release candidate changed or was not issued by the release App",
+  );
+}
+
+function isGateRecord(check, config, head, externalId, name = GATE_CHECK_NAME) {
   return (
     check.app?.slug === config.bot.toLowerCase().replace(/\[bot\]$/, "") &&
-    check.name === GATE_CHECK_NAME &&
+    check.name === name &&
     check.head_sha === head &&
     check.external_id === externalId &&
     check.status === "completed" &&
@@ -414,13 +473,17 @@ function isGateRecord(check, config, head, externalId) {
   );
 }
 
-async function hasGateRecord(api, config, head, externalId) {
-  const query = new URLSearchParams({ check_name: GATE_CHECK_NAME, filter: "all" });
+async function hasGateRecord(api, config, head, externalId, name = GATE_CHECK_NAME) {
+  const query = new URLSearchParams({ check_name: name, filter: "all" });
   const checks = await api.list("/commits/" + head + "/check-runs?" + query, "check_runs");
-  return checks.some((check) => isGateRecord(check, config, head, externalId));
+  return checks.some((check) => isGateRecord(check, config, head, externalId, name));
 }
 
 export async function verifyMerge(api, config, number, sha, expectedVersion) {
+  return (await verifyRelease(api, config, number, sha, expectedVersion)).version;
+}
+
+export async function verifyRelease(api, config, number, sha, expectedVersion) {
   const pr = await readPull(api, number);
   const metadata = candidate(pr, config);
   requireThat(
@@ -447,15 +510,23 @@ export async function verifyMerge(api, config, number, sha, expectedVersion) {
     "Merged tree differs from the reviewed release head",
   );
   requireThat(await passingCI(api, config, pr, head), "Release head has no passing CI");
+  const version = await releaseVersion(api, sha);
+  const start = await config.resolveStart?.(pr.number);
+  await requireIssuedHead(api, config, pr, start, version);
+  const decision = await releaseDecision(api, config, pr, start, version);
+  requireThat(decision !== null, "Release head lacks current approval");
+  if (decision) {
+    const trailer = reviewedCommit.message?.trimEnd().split("\n").at(-1);
+    const match = /^Published-stable: (\d+\.\d+\.\d+) ([a-f0-9]{40})$/.exec(trailer ?? "");
+    requireThat(match, "Missing published baseline on issued release commit");
+    compareVersions(match[1], version, start.policy);
+    decision.previous = match[1];
+    decision.published = match[2];
+  }
   requireThat(
-    approved(await api.list("/pulls/" + pr.number + "/reviews"), config.reviewers, head),
-    "Release head lacks current approval",
-  );
-  requireThat(
-    await hasGateRecord(api, config, head, gateRecordId(pr.number, metadata.base)),
+    await hasGateRecord(api, config, head, gateRecordId(pr.number, metadata.base, decision)),
     "Release head lacks the release App Gate record",
   );
-  const version = await releaseVersion(api, sha);
   requireThat(
     !expectedVersion || expectedVersion === version,
     "Publish version does not match the merge commit",
@@ -473,7 +544,7 @@ export async function verifyMerge(api, config, number, sha, expectedVersion) {
       "Release tag belongs to a different commit",
     );
   }
-  return version;
+  return { version, decision };
 }
 
 export async function originalStart(api, config, number) {
@@ -496,12 +567,23 @@ export async function originalStart(api, config, number) {
     requireThat(
       run.id === Number(meta.key) &&
         run.repository?.full_name === config.repository &&
-        run.path === ".github/workflows/agent-release-start.yml" &&
+        (run.path === ".github/workflows/agent-release-start.yml" ||
+          run.path === ".github/workflows/publish.yml") &&
         run.head_branch === "main" &&
         run.event === "workflow_dispatch" &&
         run.conclusion === "success",
       "Untrusted original Start",
     );
+    if (run.path === ".github/workflows/publish.yml") {
+      const policy = startPolicy(run);
+      if (policy) return { id: run.id, mode: "live", ...policy };
+      // Only historical lookups accept the former title. New starts must match the current workflow.
+      requireThat(
+        run.display_title === LEGACY_TITLE || run.display_title === "Publish stable (Agent)",
+        "Not a stable Publish request",
+      );
+      return { id: run.id, mode: "live" };
+    }
     for (const mode of ["test", "live"])
       if (run.display_title === "Agent release " + mode + " (stable)") return { id: run.id, mode };
     throw new Error("Unknown original Start mode");
@@ -514,7 +596,7 @@ export async function originalTestStart(api, config, number) {
   requireThat(start.mode === "test", "Original Start did not select test");
   return start.id;
 }
-// An operator repair completes a separate workflow; the original producer
+// An operator repair completes a separate run; the original producer
 // remains failed. Only a final protected ledger record for its exact attempt counts.
 export function repairedCompletion(state, number, source, runs) {
   if (
@@ -537,25 +619,52 @@ export function repairedCompletion(state, number, source, runs) {
   );
 }
 
+// The filename is part of the trusted identity. Retired runs are evidence only.
+export function requireDeliveryWorkflow(run, historical = false) {
+  const current = run.workflow_id === 289580512 && run.path === ".github/workflows/publish.yml";
+  const retired =
+    run.workflow_id === 449307196 && run.path === ".github/workflows/prepare-release.yml";
+  requireThat(current || (historical && retired), "Unexpected stable delivery workflow");
+}
+
 async function stablePublishRuns(api, number, sha, mode = "test") {
-  if (mode === "live")
-    return (
-      await workflowRuns(
-        api,
-        "prepare-release.yml",
-        "Agent release live PR #" + number + " at " + sha,
-        "repository_dispatch",
-      )
-    ).filter((run) => run.actor?.login === ACTIONS_BOT);
-  const title = publishTitle(number, sha);
+  if (mode === "live") {
+    // Retired workflow endpoints may disappear. A dispatch can land after main
+    // advances, so match its intended SHA in the title before checking the actual SHA.
+    validSha(sha);
+    const pr = await readPull(api, number);
+    const query = new URLSearchParams({ event: "repository_dispatch", branch: "main" });
+    if (pr.created_at) query.set("created", ">=" + pr.created_at);
+    const runs = await api.list("/actions/runs?" + query, "workflow_runs");
+    requireThat(runs.length < 1000, "Incomplete delivery history");
+    const matches = runs.filter(
+      (run) =>
+        matchesDeliveryTitle(run.display_title, number, sha) && run.actor?.login === ACTIONS_BOT,
+    );
+    for (const run of matches) {
+      requireDeliveryWorkflow(run, true);
+      requireThat(
+        run.event === "repository_dispatch" && run.head_branch === "main" && run.head_sha === sha,
+        "Unexpected delivery source",
+      );
+    }
+    return matches;
+  }
+  const title = "Agent release test PR #" + number + " at " + sha;
   // Keep looking up pre-consolidation receipts by their immutable GitHub workflow ID.
-  const [current, prior, legacyRuns] = await Promise.all([
-    workflowRuns(api, "agent-release-start.yml", title, "repository_dispatch"),
+  const [current, oldStart, prior, legacyRuns] = await Promise.all([
+    workflowRuns(
+      api,
+      "publish.yml",
+      ["记录试跑结果 · PR #" + number + " · " + sha, title],
+      "repository_dispatch",
+    ),
+    workflowRuns(api, OLD_START, title, "repository_dispatch"),
     workflowRuns(api, "449307194", title, "repository_dispatch"),
     workflowRuns(api, "449307194", title),
   ]);
   return [
-    ...[...current, ...prior].filter((run) => run.actor?.login === ACTIONS_BOT),
+    ...[...current, ...oldStart, ...prior].filter((run) => run.actor?.login === ACTIONS_BOT),
     ...legacyRuns,
   ];
 }
@@ -569,7 +678,7 @@ async function publish(api, config, number, sha) {
     if (
       runs.some((run) => !run.conclusion) ||
       (await finishedStablePublish(api, runs)) ||
-      (mode === "live" && config.repaired?.(number, sha, runs))
+      (mode === "live" && repairedCompletion(config.readLedger?.(), number, sha, runs))
     )
       return "publish-already-dispatched";
     throw new Error(
@@ -657,13 +766,120 @@ export async function refreshCandidate(api, config, number, mode, manualRetry = 
   return requestRestart(api, config, pr, meta.base, main);
 }
 
-export async function prepare(api, config, { runId, supersedes = "", mode }) {
+// Only a new authorized Start may supersede a build that never reached upload.
+// This is not a completion receipt: Gate, replay and repair still reject that run.
+async function verifyUnadmittedBuild(api, config, previous, runs, ledger, base, policy) {
+  const [run] = runs;
+  const source = previous.merge_commit_sha;
+  requireThat(
+    runs.length === 1 &&
+      run.repository?.full_name === config.repository &&
+      run.actor?.type === "Bot" &&
+      run.status === "completed" &&
+      run.conclusion === "failure" &&
+      run.run_attempt === 1 &&
+      Number.isSafeInteger(run.run_number) &&
+      ledger?.done === true &&
+      ledger.id.generation < run.run_number &&
+      ledger.id.source !== source &&
+      ledger.approval?.pr !== previous.number &&
+      ledger.approval?.runId !== run.id,
+    "Cannot prove that the previous build failed before release reservation",
+  );
+  requireDeliveryWorkflow(run);
+  const start = await config.resolveStart(previous.number);
+  requireThat(
+    start.mode === "live" && start.policy === policy && ["automatic", "major"].includes(policy),
+    "A replacement must use the original release policy",
+  );
+  const relation = await api.get("/compare/" + source + "..." + base);
+  requireThat(
+    relation.status === "ahead" && relation.merge_base_commit?.sha === source,
+    "Merge the build fix into main before starting a new candidate",
+  );
+  const path = "/actions/runs/" + validNumber(run.id);
+  const jobs = await api.list(path + "/attempts/1/jobs", "jobs");
+  const expected = new Map([
+    ["核对发布或补发请求", "success"],
+    ["构建并保存正式版产物", "failure"],
+    ["确认本次交付范围", "failure"],
+    ["锁定本次发布及原始产物", "skipped"],
+    ["上传 GitHub 发布文件", "skipped"],
+    ["记录 GitHub 文件上传结果", "skipped"],
+    ["登记 OSS 上传任务", "skipped"],
+    ["上传 OSS 文件", "skipped"],
+    ["记录 OSS 上传结果", "skipped"],
+    ["公开 GitHub Release", "skipped"],
+    ["确认待发布的 npm 包", "skipped"],
+    ["按依赖顺序发布 npm 包", "skipped"],
+    ["记录 npm 发布结果", "skipped"],
+    ["更新 CDN 默认下载版本", "skipped"],
+    ["确认正式版发布完成", "skipped"],
+    ["核实人工补齐的 OSS 文件", "skipped"],
+  ]);
+  requireThat(new Set(jobs.map((job) => job.name)).size === jobs.length, "Duplicate delivery job");
+  for (const job of jobs) {
+    requireThat(
+      job.run_id === run.id &&
+        job.run_attempt === 1 &&
+        job.head_sha === source &&
+        job.status === "completed" &&
+        job.conclusion === (expected.get(job.name) ?? "skipped"),
+      "Unexpected job or possible release write in previous delivery",
+    );
+    expected.delete(job.name);
+  }
+  const steps = jobs.find((job) => job.name === "构建并保存正式版产物")?.steps;
+  const uploads = steps?.filter((step) => step.name.startsWith("Run actions/upload-artifact@"));
+  requireThat(
+    expected.size === 0 &&
+      steps?.some(
+        (step) => step.name === "构建固定版本的发布产物" && step.conclusion === "failure",
+      ) &&
+      uploads?.length === 1 &&
+      uploads[0].conclusion === "skipped",
+    "No evidence of a failed build before artifact upload",
+  );
+  const artifacts = await api.get(path + "/artifacts");
+  requireThat(
+    artifacts.total_count === 0 &&
+      Array.isArray(artifacts.artifacts) &&
+      artifacts.artifacts.length === 0,
+    "Previous delivery may have produced an artifact",
+  );
+  // This verifies the protected ledger, all tags/claims and releases, seven npm
+  // packages and both CDN pointers. The issued head pins the original baseline.
+  const baseline = await config.publication(api, base);
+  const head = await api.get("/git/commits/" + validSha(previous.head.sha));
+  requireThat(
+    head.message?.trimEnd().split("\n").at(-1) ===
+      "Published-stable: " + baseline.version + " " + baseline.sha,
+    "Published baseline changed after the failed build",
+  );
+  log(
+    "上次发布 PR #" +
+      previous.number +
+      " 的构建 " +
+      run.id +
+      " 在上传前失败，未产生发布占用。保留失败记录，从 " +
+      base +
+      " 重新生成候选。",
+  );
+}
+
+export async function prepare(api, config, { runId, supersedes = "", mode, policy }) {
   validNumber(runId);
   const kind = supersedes ? "r" : "s";
   const key = validNumber(supersedes || runId);
   const previous = await previousRequest(api, config, kind, key);
   const open = await activePull(api, config);
+  const matchesPolicy = async (number) =>
+    !policy || ((await config.resolveStart(number)).policy ?? "legacy") === policy;
   if (mode && open) {
+    requireThat(
+      await matchesPolicy(open.number),
+      "Active candidate belongs to another release policy",
+    );
     requireThat(
       !open.draft && (await config.resolveMode(open.number)) === mode,
       "Active candidate is draft or belongs to another mode",
@@ -682,7 +898,8 @@ export async function prepare(api, config, { runId, supersedes = "", mode }) {
         !(await previousRequest(api, config, "r", String(closed.number)))
       ) {
         requireThat(
-          (await config.resolveMode(closed.number)) === mode,
+          (await config.resolveMode(closed.number)) === mode &&
+            (await matchesPolicy(closed.number)),
           "Pending restart belongs to another mode",
         );
         return { refresh: validNumber(closed.number) };
@@ -702,22 +919,24 @@ export async function prepare(api, config, { runId, supersedes = "", mode }) {
     );
   }
   const previousMerge = config.preview ? null : await latestGateMerge(api, config);
-  if (previousMerge) {
-    const mode = config.resolveMode ? await config.resolveMode(previousMerge.number) : "test";
-    const published = await stablePublishRuns(
-      api,
-      previousMerge.number,
-      previousMerge.merge_commit_sha,
-      mode,
-    );
-    requireThat(
-      (await finishedStablePublish(api, published)) ||
-        (mode === "live" &&
-          config.repaired?.(previousMerge.number, previousMerge.merge_commit_sha, published)),
-      "The previous stable release still needs to finish publishing",
-    );
-  }
   const base = await currentMain(api);
+  if (previousMerge) {
+    const previousMode = config.resolveMode
+      ? await config.resolveMode(previousMerge.number)
+      : "test";
+    const source = previousMerge.merge_commit_sha;
+    const runs = await stablePublishRuns(api, previousMerge.number, source, previousMode);
+    if (!(await finishedStablePublish(api, runs))) {
+      const ledger = previousMode === "live" ? config.readLedger?.() : null;
+      if (!repairedCompletion(ledger, previousMerge.number, source, runs)) {
+        requireThat(
+          previousMode === "live" && mode === "live" && config.allowLive && ledger,
+          "The previous stable release still needs to finish publishing",
+        );
+        await verifyUnadmittedBuild(api, config, previousMerge, runs, ledger, base, policy);
+      }
+    }
+  }
   return {
     base,
     branch:
@@ -729,8 +948,8 @@ export async function prepare(api, config, { runId, supersedes = "", mode }) {
   };
 }
 
-async function recordGate(proofApi, api, config, number, base, sha) {
-  const externalId = gateRecordId(number, base);
+async function recordGate(proofApi, api, config, number, base, sha, decision) {
+  const externalId = gateRecordId(number, base, decision);
   if (!(await hasGateRecord(api, config, sha, externalId))) {
     const record = await proofApi.write("/check-runs", "POST", {
       name: GATE_CHECK_NAME,
@@ -758,7 +977,10 @@ export async function runGate(api, config, proofApi) {
     return "no-release";
   }
   if (open.draft) return "draft";
-  const live = config.resolveMode && (await config.resolveMode(open.number)) === "live";
+  const start = await config.resolveStart?.(open.number);
+  const live = start
+    ? start.mode === "live"
+    : config.resolveMode && (await config.resolveMode(open.number)) === "live";
   if (live) requireThat(config.allowLive, "Automatic delivery is disabled");
 
   const metadata = candidate(open, config);
@@ -770,8 +992,11 @@ export async function runGate(api, config, proofApi) {
 
   const sha = validSha(open.head.sha);
   if (!(await passingCI(api, config, open, sha))) return "waiting-for-ci";
-  if (!approved(await api.list("/pulls/" + open.number + "/reviews"), config.reviewers, sha))
-    return "waiting-for-approval";
+  const version = await releaseVersion(api, sha);
+  await requireIssuedHead(api, config, open, start, version);
+  const decision = await releaseDecision(api, config, open, start, version);
+  if (decision === null)
+    return start?.policy === "major" ? "waiting-for-open-source-approval" : "waiting-for-approval";
 
   const { status, files, commits } = await api.get("/compare/" + main + "..." + sha);
   requireThat(
@@ -779,7 +1004,6 @@ export async function runGate(api, config, proofApi) {
     "Release head must descend from its recorded base",
   );
   validatePaths(files, live);
-  const version = await releaseVersion(api, sha);
   const baseline = await config.publication(api, main);
   const baselineLine = "Published-stable: " + baseline.version + " " + baseline.sha;
   requireThat(
@@ -788,7 +1012,7 @@ export async function runGate(api, config, proofApi) {
       commits[0].commit.message.trimEnd().split("\n").at(-1) === baselineLine,
     "Published baseline changed or missing; create a fresh candidate",
   );
-  compareVersions(baseline.version, version);
+  compareVersions(baseline.version, version, start?.policy);
   let substantive = (await releaseVersion(api, main)) !== version;
   if (live)
     for (const path of SKILL_MANIFESTS) {
@@ -808,6 +1032,7 @@ export async function runGate(api, config, proofApi) {
         after,
         version,
         baseline.version,
+        start?.policy,
       );
     }),
   );
@@ -826,7 +1051,8 @@ export async function runGate(api, config, proofApi) {
     fresh.draft ||
     fresh.head.sha !== sha ||
     !candidate(fresh, config) ||
-    !approved(await api.list("/pulls/" + open.number + "/reviews"), config.reviewers, sha)
+    fresh.head.ref !== open.head.ref ||
+    !isDeepStrictEqual(decision, await releaseDecision(api, config, fresh, start, version))
   ) {
     return "candidate-changed";
   }
@@ -835,7 +1061,7 @@ export async function runGate(api, config, proofApi) {
     await requestRestart(api, config, fresh, main, finalMain);
     return "stale-restarted";
   }
-  if (config.resolveMode && (await config.resolveMode(open.number)) === "live") {
+  if (live && !start?.policy) {
     const reviews = await api.list("/pulls/" + open.number + "/reviews");
     const qualified = reviews.some(
       (review) =>
@@ -858,8 +1084,13 @@ export async function runGate(api, config, proofApi) {
     ),
     "Enable the required CI check with the up-to-date branch policy before automatic merging",
   );
-  await recordGate(proofApi, api, config, open.number, main, sha);
-  if (!approved(await api.list("/pulls/" + open.number + "/reviews"), config.reviewers, sha))
+  const boundDecision = decision && {
+    ...decision,
+    previous: baseline.version,
+    published: baseline.sha,
+  };
+  await recordGate(proofApi, api, config, open.number, main, sha, boundDecision);
+  if (!isDeepStrictEqual(decision, await releaseDecision(api, config, fresh, start, version)))
     return "candidate-changed";
   const mergeBase = await currentMain(api);
   if (mergeBase !== main) {
@@ -881,7 +1112,7 @@ export async function runGate(api, config, proofApi) {
 export async function openPreparedRelease(
   api,
   config,
-  { branch, base, version, supersedes, body },
+  { branch, base, version, supersedes, body, head },
 ) {
   const metadata = parseReleaseBranch(branch);
   requireThat(
@@ -894,26 +1125,71 @@ export async function openPreparedRelease(
     "Invalid prepared release metadata",
   );
   const previous = await previousRequest(api, config, metadata.kind, metadata.key);
-  if (previous) return previous.html_url;
+  const issue = async (pr) => {
+    if (!["automatic", "major"].includes(config.policy)) return pr.html_url;
+    requireThat(
+      candidate(pr, config) &&
+        pr.state === "open" &&
+        pr.head.ref === branch &&
+        pr.head.sha === validSha(head),
+      "Release candidate is not the exact generated commit",
+    );
+    const externalId = candidateId(pr, base, config.policy, version);
+    if (!(await hasGateRecord(api, config, head, externalId, CANDIDATE_CHECK))) {
+      const check = await api.write("/check-runs", "POST", {
+        name: CANDIDATE_CHECK,
+        head_sha: head,
+        external_id: externalId,
+        status: "completed",
+        conclusion: "success",
+      });
+      requireThat(
+        isGateRecord(check, config, head, externalId, CANDIDATE_CHECK),
+        "Invalid release App candidate record",
+      );
+    }
+    return pr.html_url;
+  };
+  if (previous) return issue(previous);
   const existing = await activePull(api, config);
   if (existing) return existing.html_url;
   requireThat(
     (await currentMain(api)) === base,
     "main advanced during generation; restart from its latest commit",
   );
+  const notice =
+    config.policy === "major"
+      ? "> **大版本，等待开源审批**。完成开源流程后，由授权负责人在当前提交上选择 Approve，正文只填一行 `开源审批已通过 v" +
+        version +
+        " <公开确认编号>`，替换尖括号及其中内容。不要填写内部链接或敏感信息。提交变化后需重新确认。\n\n"
+      : config.policy === "automatic"
+        ? "> **自动发布**。同一提交通过 CI 和发布校验后自动合并并交付，无需人工审批。\n\n"
+        : "";
   const pr = await api.write("/pulls", "POST", {
-    title: (config.liveStart ? "[Agent 正式发布] " : "[Agent 发布测试] ") + "Release v" + version,
+    title:
+      (config.policy === "major"
+        ? "[大版本 · 需开源审批] "
+        : config.policy === "automatic"
+          ? "[自动发布] "
+          : config.liveStart
+            ? "[Agent 正式发布] "
+            : "[Agent 发布测试] ") +
+      "Release v" +
+      version,
     head: branch,
     base: "main",
     body:
+      notice +
       (config.preview
         ? "> 此 PR 用于发布预演，请勿手动合并。通过 CI 和审批后，流程会生成只读发布计划。\n\n"
         : "") +
       (supersedes ? "替代已关闭的 Release PR #" + validNumber(supersedes) + "。\n\n" : "") +
-      body,
+      (config.policy === "major" || config.policy === "automatic"
+        ? body.replace(/^RELEASE_DECISION: (major|minor|patch)\r?\n/, "").trimStart()
+        : body),
   });
   requireThat(candidate(pr, config), "Release PR was not created by the configured GitHub App");
-  return pr.html_url;
+  return issue(pr);
 }
 
 export async function requestReleaseReview(api, config, { runId, supersedes = "" }) {
@@ -1007,11 +1283,11 @@ async function main() {
     token: env.GH_TOKEN,
     apiUrl: env.GITHUB_API_URL,
   });
-  config.resolveMode = async (number) => (await originalStart(api, config, number)).mode;
+  config.resolveStart = (number) => originalStart(api, config, number);
+  config.resolveMode = async (number) => (await config.resolveStart(number)).mode;
   if (["plan", "gate", "recover-publish"].includes(action)) {
     const { repositoryLedger } = await import("./migration/repository-ledger.mjs");
-    config.repaired = (number, source, runs) =>
-      repairedCompletion(repositoryLedger(config.repository).read(), number, source, runs);
+    config.readLedger = () => repositoryLedger(config.repository).read();
   }
   config.reviewerIds = [];
   if (env.AGENT_RELEASE_LIVE_ENABLED === "true" && env.RELEASE_ENTRY === "prepared") {
@@ -1031,32 +1307,42 @@ async function main() {
     const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
     out("eligible", String(await authorizeSignal(api, config, event.workflow_run)));
   } else if (action === "plan") {
+    let policy;
     if (!env.RELEASE_SUPERSEDES) {
       const run = await api.get("/actions/runs/" + validNumber(env.GITHUB_RUN_ID));
-      const expected =
-        env.AGENT_START_MODE === "live" && config.allowLive
-          ? "Agent release live (stable)"
-          : "Agent release test (stable)";
+      policy = startPolicy(run)?.policy;
       requireThat(
-        run.event === "workflow_dispatch" && run.display_title === expected,
-        "Release mode changed since this request was created. Start a new release.",
+        env.AGENT_START_MODE === "live" &&
+          config.allowLive &&
+          run.path === ".github/workflows/publish.yml" &&
+          run.head_branch === "main" &&
+          run.event === "workflow_dispatch" &&
+          run.repository?.full_name === config.repository &&
+          run.id === Number(env.GITHUB_RUN_ID) &&
+          policy &&
+          policy === env.START_POLICY,
+        "Start stable through Publish on main with live delivery enabled.",
       );
     }
-    const mode = env.RELEASE_SUPERSEDES
-      ? await config.resolveMode(env.RELEASE_SUPERSEDES)
-      : env.AGENT_START_MODE;
+    const original = env.RELEASE_SUPERSEDES
+      ? await config.resolveStart(env.RELEASE_SUPERSEDES)
+      : null;
+    const mode = original?.mode ?? env.AGENT_START_MODE;
+    policy = original ? (original.policy ?? "legacy") : policy;
+    out("policy", policy);
     requireThat(mode === "test" || (mode === "live" && config.allowLive), "Release mode disabled");
     out("mode", mode);
     const plan = await prepare(api, config, {
       runId: env.GITHUB_RUN_ID,
       supersedes: env.RELEASE_SUPERSEDES,
       mode,
+      policy,
     });
     if (plan.refresh) {
       out("refresh", plan.refresh);
       log("候选 #" + plan.refresh + " 的 main 基线已过期；本次运行由 Gate 接续重建。");
     } else if (plan.finished) log("此请求的候选已经结束：" + plan.finished);
-    else if (plan.existing) log("已有待审 Release PR " + plan.existing);
+    else if (plan.existing) log("已有同策略 Release PR " + plan.existing);
     else {
       const baseline = await config.publication(api, plan.base);
       if (baseline.sha === plan.base)
@@ -1077,14 +1363,15 @@ async function main() {
       "Published baseline changed during generation",
     );
   } else if (action === "open") {
-    config.liveStart = env.RELEASE_SUPERSEDES
-      ? (await config.resolveMode(env.RELEASE_SUPERSEDES)) === "live"
-      : env.AGENT_START_MODE === "live";
+    config.liveStart = env.CANDIDATE_MODE === "live";
+    config.policy = env.RELEASE_POLICY;
+    requireThat(["automatic", "major", "legacy"].includes(config.policy), "Missing release policy");
     log(
       await openPreparedRelease(api, config, {
         branch: env.RELEASE_BRANCH,
         base: env.RELEASE_BASE,
         version: env.RELEASE_VERSION,
+        head: env.RELEASE_HEAD,
         supersedes: env.RELEASE_SUPERSEDES,
         body: readFileSync(env.RELEASE_BODY_FILE, "utf8"),
       }),

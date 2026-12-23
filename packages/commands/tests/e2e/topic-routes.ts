@@ -384,6 +384,7 @@ export const MONITOR_ROUTES: E2eRouteExports = {
   "monitor models": "monitorModels",
   "monitor metrics": "monitorMetrics",
   "monitor errors": "monitorErrors",
+  "monitor summary": "monitorSummary",
   "monitor delivery status": "monitorDeliveryStatus",
   "monitor delivery enable": "monitorDeliveryEnable",
   "monitor delivery disable": "monitorDeliveryDisable",
@@ -431,8 +432,26 @@ export const USAGE_ROUTES: E2eRouteExports = {
   "usage free": "usageFree",
   "usage freetier": "usageFreetier",
   "usage stats": "usageStats",
+  "usage summary": "usageSummary",
+  "usage trend": "usageTrend",
+  "usage dimensions": "usageDimensions",
+  "usage overview": "usageOverview",
+  "usage analyze": "usageAnalyze",
+  "usage models": "usageModels",
+  "usage breakdown": "usageBreakdown",
+  "benefit free-tier": "benefitFreeTier",
+  "benefit free-tier free-quota-only": "benefitFreeQuotaOnly",
   "usage token-plan": "usageTokenPlan",
   "usage coding-plan": "usageCodingPlan",
+  "billing overview": "billingOverview",
+  "billing analyze": "billingAnalyze",
+  "billing trend": "billingTrend",
+  "billing details": "billingDetails",
+  "billing export": "billingExport",
+  "billing export get": "billingExportGet",
+  "billing export list": "billingExportList",
+  "billing breakdown": "billingBreakdown",
+  "billing dimensions": "billingDimensions",
 };
 
 export const DEPLOY_ROUTES: E2eRouteExports = {
@@ -550,6 +569,19 @@ export const TOKEN_PLAN_ROUTES: E2eRouteExports = {
   "token-plan assign-seats": "tokenPlanAssignSeats",
   "token-plan add-member": "tokenPlanAddMember",
   "token-plan harness-quota": "tokenPlanHarnessQuota",
+};
+
+export const TICKET_ROUTES: E2eRouteExports = {
+  "ticket list": "ticketList",
+  "ticket get": "ticketGet",
+  "ticket notes": "ticketNotes",
+  "ticket product": "ticketProduct",
+  "ticket category": "ticketCategory",
+  "ticket create": "ticketCreate",
+  "ticket reply": "ticketReply",
+  "ticket reopen": "ticketReopen",
+  "ticket close": "ticketClose",
+  "ticket evaluate": "ticketEvaluate",
 };
 
 export const SKILL_ROUTES: E2eRouteExports = {
@@ -875,4 +907,6 @@ export const DOCTOR_ROUTES: E2eRouteExports = {
   "doctor account": "doctorAccount",
   "doctor agent": "doctorAgent",
   "doctor auth": "doctorAuth",
+  "doctor ask": "doctorAsk",
+  "doctor export": "doctorExport",
 };
