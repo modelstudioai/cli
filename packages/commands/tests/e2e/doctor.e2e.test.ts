@@ -306,7 +306,7 @@ describe("e2e: doctor", () => {
     expect(stderr).toContain("clock");
   });
 
-  test("doctor account 输出 12 组固定字段 ID 与顺序", async () => {
+  test("doctor account 输出 10 组固定字段 ID 与顺序", async () => {
     // No credential of any kind, and no reachable config: every account row has
     // to say "not run" instead of inventing a verdict. The isolated config dir
     // also keeps this case from reading the developer's own sign-in state.
@@ -333,8 +333,6 @@ describe("e2e: doctor", () => {
     expect(report.checks.map((check) => check.id)).toEqual([
       "account.identity",
       "account.workspace",
-      "account.funds",
-      "account.repayment",
       "account.free_tier",
       "account.personal_usage",
       "account.personal_subscription",
@@ -422,10 +420,9 @@ describe("e2e: doctor", () => {
       expect(JSON.stringify(seats)).toMatch(/OpenAPI/);
       // A transport black hole is not an account fault.
       expect(report.summary.fail).toBe(0);
-      // BSS balance / outstanding rows need OpenAPI signing; console alone is not enough.
+      // Billing fields are not part of this report.
       for (const id of ["account.funds", "account.repayment"]) {
-        expect(byId.get(id)!.reason, id).toBe("not_run");
-        expect(JSON.stringify(byId.get(id))).toMatch(/OpenAPI/);
+        expect(byId.has(id), id).toBe(false);
       }
       expectVerdictReasonConsistency(report);
     } finally {

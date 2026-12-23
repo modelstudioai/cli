@@ -20,6 +20,8 @@
 
 未交付入口（`doctor error` / `model` / `endpoint`）不要注册占位路由，也不要在文案里引导用户去跑。
 
+暂缓字段：`doctor account` 当前不输出余额（`account.funds`）与欠费（`account.repayment`），也不调用 BSS `QueryAccountBalance` / `QueryBillOverview`。RAM 侧暂不能使用 `bss:DescribeAcccount` / `bss:DescribeBillList`；重新接入前不要恢复这两行或占位行。
+
 ## 必查清单
 
 ### A. 报告契约

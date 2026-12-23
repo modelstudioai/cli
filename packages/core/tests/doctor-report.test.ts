@@ -109,13 +109,13 @@ describe("doctor report contract", () => {
     const report = buildDoctorReport({
       command: "doctor account",
       mode: "online",
-      checks: [check("account.funds", DoctorStatus.Pass)],
+      checks: [check("account.team_plan", DoctorStatus.Pass)],
     });
     expect(report.schema_version).toBe(1);
     expect(report.command).toBe("doctor account");
     expect(report.mode).toBe("online");
     expect(report.target).toBeUndefined();
-    expect(report.checks.map((item) => item.id)).toEqual(["account.funds"]);
+    expect(report.checks.map((item) => item.id)).toEqual(["account.team_plan"]);
     expect(Date.parse(report.generated_at)).not.toBeNaN();
   });
 });

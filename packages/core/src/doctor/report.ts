@@ -83,7 +83,7 @@ export interface DoctorSubcheck {
 }
 
 export interface DoctorCheckResult {
-  /** Stable machine id (e.g. `identity`, `account.funds`). */
+  /** Stable machine id (e.g. `identity`, `account.team_plan`). */
   id: string;
   /** Localized, human description of what this check covers. */
   scope: string;

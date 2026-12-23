@@ -15,7 +15,6 @@ import {
   type LocalizedText,
 } from "bailian-cli-core";
 import { buildQuery } from "../shared/params.ts";
-import { checkAccountFunds, checkAccountRepayment } from "./account-billing.ts";
 import { readAccountIdentity } from "./account-identity.ts";
 import { readAccountWorkspace } from "./account-workspace.ts";
 import { readModelLimits, readModelSamples } from "./account-model.ts";
@@ -85,17 +84,6 @@ const ACCOUNT_FIELDS: AccountField[] = [
     scope: {
       "en-US": "Workspaces this identity can enter",
       "zh-CN": "该身份可进入的工作空间列表",
-    },
-  },
-  {
-    id: "account.funds",
-    scope: { "en-US": "Account balance", "zh-CN": "账户余额" },
-  },
-  {
-    id: "account.repayment",
-    scope: {
-      "en-US": "Outstanding amount and repayment status",
-      "zh-CN": "欠费金额与还款状态",
     },
   },
   {
@@ -938,8 +926,7 @@ async function checkMonitorDelivery(
  * `bl doctor account` — account-side fields, each answered by the cheapest
  * read-only query that exists in this CLI.
  *
- * Balance and outstanding use BSS OpenAPI (QueryAccountBalance /
- * QueryBillOverview) and need OpenAPI credentials. Account id uses Console
+ * Balance and outstanding amount are not reported. Account id uses Console
  * loginInfo (not STS).
  */
 export default defineCommand({
@@ -970,9 +957,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Without a target workspace only the first page is read. Seat and shared-package details are page-scoped. Account id comes from Console loginInfo. Balance uses BSS QueryAccountBalance; outstanding uses QueryBillOverview for the current and previous Asia/Shanghai billing cycles.",
+        "Without a target workspace only the first page is read. Seat and shared-package details are page-scoped. Account id comes from Console loginInfo.",
       "zh-CN":
-        "未指定目标空间时仅读取空间首页。席位和共享包明细为本页口径。账号 ID 来自控制台 loginInfo。余额走 BSS QueryAccountBalance；欠费走 QueryBillOverview（亚洲/上海时区当月与上月账期总览）。",
+        "未指定目标空间时仅读取空间首页。席位和共享包明细为本页口径。账号 ID 来自控制台 loginInfo。",
     },
     {
       "en-US":
@@ -1053,38 +1040,6 @@ export default defineCommand({
           : skippedConsole(fieldOf("account.identity"), localize, identity, {
               openApiConfigured: canOpenApi,
             }),
-      "account.funds": async () =>
-        canOpenApi
-          ? fieldResult(
-              fieldOf("account.funds"),
-              localize,
-              identity,
-              () => checkAccountFunds(ctx, localize),
-              {
-                localMeaning: {
-                  "en-US": "no OpenAPI credential (AK/SK or OAuth STS) was injected for this run",
-                  "zh-CN": "本次运行未注入 OpenAPI 凭证（AK/SK 或 OAuth STS）",
-                },
-                ...withSecrets,
-              },
-            )
-          : skippedOpenApi(fieldOf("account.funds"), localize, identity),
-      "account.repayment": async () =>
-        canOpenApi
-          ? fieldResult(
-              fieldOf("account.repayment"),
-              localize,
-              identity,
-              () => checkAccountRepayment(ctx, localize),
-              {
-                localMeaning: {
-                  "en-US": "no OpenAPI credential (AK/SK or OAuth STS) was injected for this run",
-                  "zh-CN": "本次运行未注入 OpenAPI 凭证（AK/SK 或 OAuth STS）",
-                },
-                ...withSecrets,
-              },
-            )
-          : skippedOpenApi(fieldOf("account.repayment"), localize, identity),
       "account.model_limits": async () =>
         fieldResult(
           fieldOf("account.model_limits"),
@@ -1170,7 +1125,7 @@ export default defineCommand({
         telemetry("account.monitor_delivery", checkMonitorDelivery),
     };
 
-    // Independent reads, run together: the wall clock is one query, not twelve.
+    // Independent reads, run together: the wall clock is one query, not ten.
     const byId = new Map<string, DoctorCheckResult>();
     await Promise.all(
       Object.entries(runners).map(async ([id, run]) => {

@@ -12,35 +12,6 @@ function requestUrl(input: Parameters<typeof httpTransport.fetch>[0]): URL {
   return new URL(input instanceof Request ? input.url : input);
 }
 
-function bssFixtureResponse(action: string | null): Response | undefined {
-  if (action === "QueryAccountBalance") {
-    return Response.json({
-      Success: true,
-      Code: "200",
-      Data: {
-        AvailableAmount: "12.50",
-        AvailableCashAmount: "10.00",
-        CreditAmount: "2.50",
-        Currency: "CNY",
-        MybankCreditAmount: "0.00",
-      },
-    });
-  }
-  if (action === "QueryBillOverview") {
-    return Response.json({
-      Success: true,
-      Code: "Success",
-      Data: {
-        BillingCycle: "2026-12",
-        Items: {
-          Item: [{ OutstandingAmount: 0, ProductCode: "sfm", ProductName: "Model Studio" }],
-        },
-      },
-    });
-  }
-  return undefined;
-}
-
 async function report(args: string[], file: ConfigFile = {}, env: NodeJS.ProcessEnv = {}) {
   let result!: DoctorReport;
   await withIsolatedHome(async (home, configDir) => {
@@ -74,10 +45,10 @@ async function report(args: string[], file: ConfigFile = {}, env: NodeJS.Process
   );
 }
 
-test("dry run with configured credentials keeps 12 rows without network calls", async () => {
+test("dry run with configured credentials keeps 10 rows without network calls", async () => {
   const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("unexpected query"));
   const rows = await report(["--dry-run", "--model", "fixture"], { access_token: "fixture" });
-  expect(Object.values(rows)).toHaveLength(12);
+  expect(Object.values(rows)).toHaveLength(10);
   expect(rows.identity.reason).toBe("not_run");
   expect(Object.values(rows).every((check) => check.reason === "not_run")).toBe(true);
   expect(fetch).not.toHaveBeenCalled();
@@ -194,8 +165,6 @@ test("standalone AK/SK signs both team reads; a denied shared package does not h
     expect(headers.get("authorization")).toContain("ACS3");
     const action = headers.get("x-acs-action")!;
     actions.push(action);
-    const bss = bssFixtureResponse(action);
-    if (bss) return bss;
     if (action === "GetSubscriptionSeatDetails") seatUrls.push(requestUrl(input).href);
     if (action === "ListSubscriptionSharedPackages")
       return Response.json(
@@ -238,14 +207,14 @@ test("standalone AK/SK signs both team reads; a denied shared package does not h
       ALIBABA_CLOUD_ACCESS_KEY_SECRET: "fixture-secret",
     },
   );
+  // Billing (BSS) fields are not part of this report, so no BSS action is signed.
   expect(actions.sort()).toEqual([
     "GetSubscriptionSeatDetails",
     "ListModelLimits",
     "ListSubscriptionSharedPackages",
-    "QueryAccountBalance",
-    "QueryBillOverview",
-    "QueryBillOverview",
   ]);
+  expect(rows.funds).toBeUndefined();
+  expect(rows.repayment).toBeUndefined();
   expect(seatUrls.some((url) => url.includes("StatusList.1=NORMAL"))).toBe(true);
   expect(rows.team_plan).toMatchObject({
     status: "unknown",
@@ -263,19 +232,12 @@ test("standalone AK/SK signs both team reads; a denied shared package does not h
   expect(rows.model_limits.structured?.limits).toEqual([
     expect.objectContaining({ scope: "workspace", requests: 7, request_period_seconds: 60 }),
   ]);
-  expect(rows.funds).toMatchObject({
-    status: "pass",
-    structured: { available_amount: 12.5, currency: "CNY" },
-  });
-  expect(rows.repayment).toMatchObject({ status: "pass", structured: { outstanding_amount: 0 } });
 });
 
 test("team seat probe requests NORMAL only so RELEASE rows do not force inconclusive", async () => {
   const seatUrls: string[] = [];
   vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
     const action = new Headers(init?.headers).get("x-acs-action");
-    const bss = bssFixtureResponse(action);
-    if (bss) return bss;
     if (action === "GetSubscriptionSeatDetails") {
       seatUrls.push(requestUrl(input).href);
       return Response.json({
@@ -328,10 +290,7 @@ test("team seat probe requests NORMAL only so RELEASE rows do not force inconclu
 });
 
 test("shared package remains readable when the seat query fails, without pooling distinct equities", async () => {
-  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
-    const action = new Headers(init?.headers).get("x-acs-action");
-    const bss = bssFixtureResponse(action);
-    if (bss) return bss;
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
     if (requestUrl(input).pathname.endsWith("/seat-detail"))
       return Response.json(
         { Success: false, Code: "Forbidden", Message: "seat denied" },
@@ -603,100 +562,4 @@ test("without --model, free_tier queries only the first catalog page", async () 
     sampled: true,
   });
   expect(rows.free_tier.headline).toMatch(/sample|抽样|at least|至少/i);
-});
-
-test("BSS QueryAccountBalance fills account.funds; negative available warns without claiming arrears", async () => {
-  const bssHosts: string[] = [];
-  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
-    const action = new Headers(init?.headers).get("x-acs-action");
-    if (action === "QueryAccountBalance" || action === "QueryBillOverview")
-      bssHosts.push(requestUrl(input).host);
-    if (action === "QueryAccountBalance") {
-      return Response.json({
-        Success: true,
-        Data: {
-          AvailableAmount: "-3.20",
-          AvailableCashAmount: "0.00",
-          CreditAmount: "0.00",
-          Currency: "CNY",
-        },
-      });
-    }
-    if (action === "QueryBillOverview") {
-      return Response.json({
-        Success: true,
-        Data: { BillingCycle: "2026-12", Items: { Item: [] } },
-      });
-    }
-    if (action === "GetSubscriptionSeatDetails" || action === "ListSubscriptionSharedPackages")
-      return Response.json({ Success: true, Data: { Total: 0, Items: [] } });
-    throw new Error(`unexpected action: ${action}`);
-  });
-  const rows = await report(
-    [],
-    { console_site: "domestic" },
-    {
-      ALIBABA_CLOUD_ACCESS_KEY_ID: "fixture-id",
-      ALIBABA_CLOUD_ACCESS_KEY_SECRET: "fixture-secret",
-    },
-  );
-  expect(bssHosts.length).toBeGreaterThan(0);
-  expect(bssHosts.every((host) => host === "business.aliyuncs.com")).toBe(true);
-  expect(rows.funds).toMatchObject({
-    status: "warn",
-    reason: null,
-    structured: { available_amount: -3.2, currency: "CNY", action: "QueryAccountBalance" },
-  });
-  expect(rows.funds.headline).toMatch(/negative|为负/);
-  expect(JSON.stringify(rows.funds)).not.toMatch(/repay|欠费|top up|充值/);
-});
-
-test("BSS QueryBillOverview outstanding warns; international site uses SE host", async () => {
-  const bssHosts: string[] = [];
-  const cycles: string[] = [];
-  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
-    const action = new Headers(init?.headers).get("x-acs-action");
-    if (action === "QueryAccountBalance" || action === "QueryBillOverview")
-      bssHosts.push(requestUrl(input).host);
-    if (action === "QueryAccountBalance") {
-      return Response.json({
-        Success: true,
-        Data: { AvailableAmount: "1.00", AvailableCashAmount: "1.00", Currency: "USD" },
-      });
-    }
-    if (action === "QueryBillOverview") {
-      const billingCycle = requestUrl(input).searchParams.get("BillingCycle") ?? "";
-      cycles.push(billingCycle);
-      return Response.json({
-        Success: true,
-        Data: {
-          BillingCycle: billingCycle,
-          Items: {
-            Item: [{ OutstandingAmount: 4.25, ProductCode: "sfm" }],
-          },
-        },
-      });
-    }
-    if (action === "GetSubscriptionSeatDetails" || action === "ListSubscriptionSharedPackages")
-      return Response.json({ Success: true, Data: { Total: 0, Items: [] } });
-    throw new Error(`unexpected action: ${action}`);
-  });
-  const rows = await report(
-    [],
-    { console_site: "international" },
-    {
-      ALIBABA_CLOUD_ACCESS_KEY_ID: "fixture-id",
-      ALIBABA_CLOUD_ACCESS_KEY_SECRET: "fixture-secret",
-    },
-  );
-  expect(bssHosts.length).toBeGreaterThan(0);
-  expect(bssHosts.every((host) => host === "business.ap-southeast-1.aliyuncs.com")).toBe(true);
-  expect(cycles).toHaveLength(2);
-  expect(rows.repayment).toMatchObject({
-    status: "warn",
-    reason: null,
-    structured: { outstanding_amount: 8.5, action: "QueryBillOverview" },
-  });
-  expect(rows.repayment.suggestion ?? "").toMatch(/billing console|费用与成本/);
-  expect(rows.repayment.suggestion ?? "").not.toMatch(/auth login|top-up|充值/);
 });
