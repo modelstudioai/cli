@@ -564,6 +564,25 @@ export function throwAsPublishDownloadError(error: unknown): never {
   );
 }
 
+function isAbortLikeError(error: unknown): boolean {
+  if (isAbortError(error) || isTimeoutError(error)) return true;
+  if (
+    error instanceof BailianError &&
+    (error.exitCode === ExitCode.INTERRUPTED || error.exitCode === ExitCode.TIMEOUT)
+  ) {
+    return true;
+  }
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "ABORT_ERR";
+}
+
+/** Prefer an independent transfer failure when abort hides it on Node 22 and Bun. */
+function preferIndependentPipelineError(error: unknown, independent: unknown): unknown {
+  if (!isAbortLikeError(error)) return error;
+  if (independent == null || isAbortLikeError(independent)) return error;
+  return independent;
+}
+
 function wrapPipelineError(error: unknown, sourceKind: PublishSource["kind"]): never {
   if (error instanceof PublishFileError) throw error;
   // Disk write failures during transfer are publish-stage, even for URL sources.
@@ -832,23 +851,56 @@ async function publishFileOnce(
 
     const output = createWriteStream(tempPath, { fd: descriptor });
     fdHandedOff = true;
+    let independentFailure: unknown;
+    const rememberIndependent = (error: unknown) => {
+      if (independentFailure === undefined && error != null && !isAbortLikeError(error)) {
+        independentFailure = error;
+      }
+    };
+    // pipeline can replace a failed write with AbortError; capture the callback error first.
+    const write = output._write.bind(output);
+    output._write = (chunk, encoding, callback) => {
+      write(chunk, encoding, (error) => {
+        rememberIndependent(error);
+        callback(error);
+      });
+    };
+    const writev = output._writev?.bind(output);
+    if (writev) {
+      output._writev = (chunks, callback) => {
+        writev(chunks, (error) => {
+          rememberIndependent(error);
+          callback(error);
+        });
+      };
+    }
+    output.on("error", rememberIndependent);
 
     try {
       await pipeline(
         async function* ({ signal }: { signal?: AbortSignal } = {}) {
-          for await (const chunk of resolved.byteSource) {
-            signal?.throwIfAborted();
-            received += chunk.byteLength;
-            progress?.update(received);
-            yield chunk;
+          try {
+            for await (const chunk of resolved.byteSource) {
+              signal?.throwIfAborted();
+              received += chunk.byteLength;
+              progress?.update(received);
+              yield chunk;
+            }
+          } catch (error) {
+            rememberIndependent(error);
+            throw error;
           }
         },
         output,
         { signal: options.signal },
       );
     } catch (error) {
-      wrapPipelineError(error, options.source.kind);
+      wrapPipelineError(
+        preferIndependentPipelineError(error, independentFailure),
+        options.source.kind,
+      );
     } finally {
+      output.off("error", rememberIndependent);
       progress?.finish();
     }
 

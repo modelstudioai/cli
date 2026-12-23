@@ -45,6 +45,8 @@ vi.mock("../src/utils/polling.ts", async (importOriginal) => {
 const injection = vi.hoisted(() => ({
   publishErrorCode: undefined as string | undefined,
   writeErrorCode: undefined as string | undefined,
+  writeCallbackErrorCode: undefined as string | undefined,
+  onWriteError: undefined as (() => void) | undefined,
   linkErrorCode: undefined as string | undefined,
 }));
 
@@ -79,6 +81,20 @@ vi.mock("fs", async (importOriginal) => {
           stream.destroy(Object.assign(new Error(`injected write ${code}`), { code }));
         });
       }
+      if (injection.writeCallbackErrorCode !== undefined) {
+        const code = injection.writeCallbackErrorCode;
+        const write = stream._write.bind(stream);
+        stream._write = (chunk, encoding, callback) => {
+          write(chunk, encoding, (error) => {
+            if (error) {
+              callback(error);
+              return;
+            }
+            injection.onWriteError?.();
+            callback(Object.assign(new Error(`injected write ${code}`), { code }));
+          });
+        };
+      }
       return stream;
     }) as typeof actual.createWriteStream,
   };
@@ -104,6 +120,8 @@ let destination = "";
 beforeEach(() => {
   injection.publishErrorCode = undefined;
   injection.writeErrorCode = undefined;
+  injection.writeCallbackErrorCode = undefined;
+  injection.onWriteError = undefined;
   injection.linkErrorCode = undefined;
   sleepMock.enabled = true;
   sleepMock.impl = async (_ms?: number, signal?: AbortSignal) => {
@@ -359,6 +377,55 @@ test("publishFile refuses to start when the signal is already aborted", async ()
   });
   expect(readdirSync(directory).every((name) => !name.endsWith(".part"))).toBe(true);
   expect(readdirSync(directory)).not.toContain("aborted.wav");
+});
+
+test("abort racing a premature close keeps the transfer failure", async () => {
+  const targetPath = join(directory, "premature-close.bin");
+  const controller = new AbortController();
+  const streamError = Object.assign(new Error("premature close"), {
+    code: "ERR_STREAM_PREMATURE_CLOSE",
+  });
+  const stream = new Readable({
+    read() {
+      controller.abort(new BailianError("Interrupted.", ExitCode.INTERRUPTED));
+      this.destroy(streamError);
+    },
+  });
+
+  await expect(
+    publishFile({
+      destPath: targetPath,
+      source: { kind: "stream", stream },
+      quiet: true,
+      signal: controller.signal,
+    }),
+  ).rejects.toMatchObject({ code: "ERR_STREAM_PREMATURE_CLOSE" });
+  expect(readdirSync(directory)).not.toContain("premature-close.bin");
+});
+
+test("abort racing a write error keeps the publish failure", async () => {
+  const targetPath = join(directory, "write-abort.bin");
+  const controller = new AbortController();
+  injection.writeCallbackErrorCode = "ENOSPC";
+  injection.onWriteError = () => {
+    controller.abort(new BailianError("Interrupted.", ExitCode.INTERRUPTED));
+  };
+
+  await expect(
+    publishFile({
+      destPath: targetPath,
+      source: { kind: "bytes", data: Buffer.from("payload") },
+      quiet: true,
+      signal: controller.signal,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("publish");
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    expect((error as PublishFileError).message).toMatch(/ENOSPC|injected write/);
+    return true;
+  });
+  expect(readdirSync(directory)).not.toContain("write-abort.bin");
 });
 
 test("publishFile bytes source writes without HTTP", async () => {
