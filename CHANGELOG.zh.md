@@ -6,6 +6,30 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.27.0] - 2026-12-23
+
+### 诊断
+
+- [新增] **一条消息诊断**：`bl doctor ask "问题"`（或 `--message`）完成咨询与报错诊断；配置 API Key 时由 qwen4-max 规划取证（付费调用），回溯窗口 1–30 天自动选定，结论带文档引用。
+- [新增] **离线错误码路由**：未配置 API Key 且消息含错误码或 HTTP 状态码时，基于已安装的 bailian-docs-llm-wiki 完全离线路由，零网络；未命中不臆测解释。
+- [新增] **脱敏支持包**：`bl doctor export` 从最近一次或 `--report` 指定的诊断导出支持包，仅含错误码、请求 ID 与检查摘要，不含请求/响应体与鉴权头。
+
+### 工单
+
+- [新增] **工单管理**：新增 `bl ticket` 命令族，查询、创建、回复、重开、关闭与评价阿里云工单；需 OpenAPI 凭证，`auth login --oauth` 即可使用。
+- [新增] **提交确认与站点隔离**：创建/回复/重开/关闭/评价为高风险操作，脚本需 `--yes`，可 `--dry-run` 预览；端点跟随 `--console-site`，国内站与国际站工单不互通。
+- [新增] **诊断转工单**：每条 `doctor ask` 回答末尾附按问题预填好的工单命令，仅在对回答不满意时执行。
+
+### 日志
+
+- [变更] **单请求查询默认窗口**：`bl log audit get` / `bl log inference get` 未传时间参数时默认回看由 24 小时扩至 15 天；显式 `--hours`/`--start-time` 行为不变。
+
+### Skills
+
+- [新增] **skill_fanout 开关**：`bl config set --key skill_fanout --value false` 后，`skill init/add/update` 只安装到 `~/.bailian/skills`，不链接 Agent；显式 `--agent` 不受影响。
+- [变更] **wiki 自动同步不再链接 Agent**：advisor 的文档 wiki 静默同步只更新 `~/.bailian/skills` 副本；需要链接到 Agent 时显式运行 `bl skill add --name bailian-docs-llm-wiki`。
+- [修复] **Skill 描述超长被拒**：bailian-cli 与 bailian-finetune 的 SKILL.md 描述超过 Agent Skills 1024 字符上限被校验器拒绝，现已裁剪并加回归校验。
+
 ## [2.26.0] - 2026-12-23
 
 ### 用量与账单

@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.27.0] - 2026-12-23
+
+### Diagnosis
+
+- [Added] **One-message diagnosis**: `bl doctor ask "question"` (or `--message`) answers questions and diagnoses errors; with an API key, qwen4-max plans evidence collection (paid calls), picks a 1–30-day look-back window, and cites documentation.
+- [Added] **Offline error-code routing**: Without an API key, messages containing an error code or HTTP status route fully offline against the installed bailian-docs-llm-wiki (zero network); unmatched codes are never interpreted.
+- [Added] **Redacted support package**: `bl doctor export` builds a support package from the last (or `--report`) diagnosis with only error codes, request ids and the check summary; request/response bodies and auth headers are excluded.
+
+### Tickets
+
+- [Added] **Ticket management**: The new `bl ticket` family lists, creates, replies to, reopens, closes and rates Alibaba Cloud tickets; needs OpenAPI credentials — `auth login --oauth` suffices.
+- [Added] **Submission confirmation and site isolation**: create/reply/reopen/close/evaluate are high-risk: scripts need `--yes`, `--dry-run` previews; endpoints follow `--console-site`, and tickets are not shared between the China and international sites.
+- [Added] **Diagnosis-to-ticket handoff**: Every `doctor ask` answer ends with a ticket command pre-filled from the question; run it only if the answer is unsatisfying.
+
+### Logs
+
+- [Changed] **Single-request default window**: `bl log audit get` / `bl log inference get` now look back 15 days instead of 24 hours when no time flags are given; explicit `--hours`/`--start-time` behavior is unchanged.
+
+### Skills
+
+- [Added] **skill_fanout switch**: After `bl config set --key skill_fanout --value false`, `skill init/add/update` install only under `~/.bailian/skills` without linking agents; explicit `--agent` still installs into that agent.
+- [Changed] **Wiki auto-sync no longer links agents**: The advisor's silent docs-wiki sync only refreshes the copy under `~/.bailian/skills`; run `bl skill add --name bailian-docs-llm-wiki` to link it into agents.
+- [Fixed] **Over-length skill descriptions**: bailian-cli and bailian-finetune SKILL.md descriptions exceeded the 1024-character Agent Skills limit and were rejected by validators; trimmed, with a regression guard test.
+
 ## [2.26.0] - 2026-12-23
 
 ### Usage & billing
