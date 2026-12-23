@@ -68,6 +68,8 @@ export interface ValidationIssue {
   line?: number;
   /** Optional path inside the offending row, e.g. "messages[2].role". */
   path?: string;
+  /** Logical file inside a multi-file (ZIP) dataset the issue belongs to, e.g. "data.jsonl". */
+  file?: string;
 }
 
 export interface ValidationStats {
