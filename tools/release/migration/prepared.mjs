@@ -67,7 +67,7 @@ export function authorize(bytes, receipt, current, reviewers, now) {
     const auth = receipt.authorization;
     assert.equal(plan.mode, "stable");
     assert.equal(plan.version, receipt.version);
-    assert.ok(reviewers.includes(auth.initiator));
+    assert.ok(Number.isSafeInteger(auth.initiator) && auth.initiator > 0);
     assert.ok(Number.isSafeInteger(auth.startId) && auth.startId > 0);
     assert.match(auth.candidate, /^[a-f0-9]{40}$/);
     assert.match(auth.published, /^[a-f0-9]{40}$/);

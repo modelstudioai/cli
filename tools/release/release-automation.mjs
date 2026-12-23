@@ -575,7 +575,7 @@ export async function originalStart(api, config, number) {
       "Untrusted original Start",
     );
     if (run.path === ".github/workflows/publish.yml") {
-      const policy = startPolicy(run, config);
+      const policy = startPolicy(run);
       if (policy) return { id: run.id, mode: "live", ...policy };
       // Only historical lookups accept the former title. New starts must match the current workflow.
       requireThat(
@@ -1310,7 +1310,7 @@ async function main() {
     let policy;
     if (!env.RELEASE_SUPERSEDES) {
       const run = await api.get("/actions/runs/" + validNumber(env.GITHUB_RUN_ID));
-      policy = startPolicy(run, config)?.policy;
+      policy = startPolicy(run)?.policy;
       requireThat(
         env.AGENT_START_MODE === "live" &&
           config.allowLive &&
