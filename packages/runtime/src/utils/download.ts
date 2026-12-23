@@ -44,6 +44,9 @@ export interface PublishDestIdentity {
   /** Present when the destination existed at capture time. */
   dev?: number;
   ino?: number;
+  ctimeMs?: number;
+  mtimeMs?: number;
+  birthtimeMs?: number;
 }
 
 export interface PublishFileOptions {
@@ -91,6 +94,9 @@ interface ResolvedPublishTarget {
   existed: boolean;
   dev?: number;
   ino?: number;
+  ctimeMs?: number;
+  mtimeMs?: number;
+  birthtimeMs?: number;
 }
 
 /** Last preflight identity per destination path, consumed by the matching publish. */
@@ -127,17 +133,38 @@ function toDestIdentity(target: ResolvedPublishTarget): PublishDestIdentity {
     path: target.path,
     parentReal: target.parentReal,
     existed: target.existed,
-    ...(target.existed ? { dev: target.dev, ino: target.ino } : {}),
+    ...(target.existed
+      ? {
+          dev: target.dev,
+          ino: target.ino,
+          ctimeMs: target.ctimeMs,
+          mtimeMs: target.mtimeMs,
+          birthtimeMs: target.birthtimeMs,
+        }
+      : {}),
   };
 }
 
 function destIdentityChanged(
-  current: Pick<PublishDestIdentity, "path" | "parentReal" | "existed" | "dev" | "ino">,
-  expected: Pick<PublishDestIdentity, "path" | "parentReal" | "existed" | "dev" | "ino">,
+  current: Pick<
+    PublishDestIdentity,
+    "path" | "parentReal" | "existed" | "dev" | "ino" | "ctimeMs" | "mtimeMs" | "birthtimeMs"
+  >,
+  expected: Pick<
+    PublishDestIdentity,
+    "path" | "parentReal" | "existed" | "dev" | "ino" | "ctimeMs" | "mtimeMs" | "birthtimeMs"
+  >,
 ): boolean {
   if (current.parentReal !== expected.parentReal || current.path !== expected.path) return true;
   if (current.existed !== expected.existed) return true;
-  return expected.existed && (current.dev !== expected.dev || current.ino !== expected.ino);
+  return (
+    expected.existed &&
+    (current.dev !== expected.dev ||
+      current.ino !== expected.ino ||
+      current.ctimeMs !== expected.ctimeMs ||
+      current.mtimeMs !== expected.mtimeMs ||
+      current.birthtimeMs !== expected.birthtimeMs)
+  );
 }
 
 function throwDestChanged(destPath: string): never {
@@ -324,6 +351,9 @@ function resolvePublishTarget(destPath: string): ResolvedPublishTarget {
     existed: true,
     dev: stats.dev,
     ino: stats.ino,
+    ctimeMs: stats.ctimeMs,
+    mtimeMs: stats.mtimeMs,
+    birthtimeMs: stats.birthtimeMs,
   };
 }
 

@@ -988,6 +988,36 @@ test("force publish refuses a same-path regular file replaced after preflight", 
   expect(readFileSync(destPath, "utf-8")).toBe("replaced-dest");
 });
 
+test("force publish refuses a replaced file when the inode identity is reused", async () => {
+  const destPath = join(directory, "forced-inode-reuse.bin");
+  writeFileSync(destPath, "original-dest");
+  const expectedDest = preflightPublishDest(destPath, { clobber: true });
+
+  unlinkSync(destPath);
+  writeFileSync(destPath, "replaced-dest");
+  const replacementStats = lstatSync(destPath);
+
+  await expect(
+    publishFile({
+      destPath,
+      expectedDest: {
+        ...expectedDest,
+        dev: replacementStats.dev,
+        ino: replacementStats.ino,
+      },
+      source: { kind: "bytes", data: Buffer.from("new-payload") },
+      clobber: true,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).message).toMatch(/changed during transfer/);
+    return true;
+  });
+
+  expect(readFileSync(destPath, "utf-8")).toBe("replaced-dest");
+});
+
 test("force publish refuses a destination created after preflight found it missing", async () => {
   const destPath = join(directory, "forced-created.bin");
   preflightPublishDest(destPath, { clobber: true });
