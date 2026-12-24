@@ -46,7 +46,7 @@ Index: [index.md](index.md)
 
 #### Notes
 
-- Audio is written without overwriting an existing file unless --force is passed, and --force replaces only a file that already existed at preflight (default names are unique). Without --text-only, missing, incomplete, or undecodable audio still returns the text and then fails without saving audio. This command does not return artifacts[].
+- Audio is written without overwriting an existing file unless --force is passed, and --force replaces only a file that already existed at preflight (default names are unique). Without --text-only, missing, incomplete, or undecodable audio still returns the text and then fails without saving audio. This command does not return artifacts[]. --dry-run does not upload local image, audio, or video files and keeps the original local paths in the preview. Remote URL dry-run still constructs input_audio.
 - For file translation (documents / images / audio), use `omni translate` instead of this multimodal chat entry.
 - Cloned voices (qwen-omni-vc-*) are bound to the enrollment model. Omitting --model is rejected only when the resolved model is still qwen3.8-omni-flash, because audio output would auto-switch to qwen3.5-omni-plus. A Profile default_omni_model other than qwen3.8-omni-flash is used as-is.
 
@@ -124,7 +124,7 @@ bl omni --message "Read this passage aloud" --audio-out greeting.wav
 
 #### Notes
 
-- Always submits asynchronously. Use --async to return the task ID immediately, or --no-download to wait and return the URL. Task SUCCEEDED still requires output.Success=true before download. An existing --out file is not overwritten unless --force is passed. Query or re-download with `task get` / `task download --task-id`. Supported: pdf/docx/pptx/xlsx/txt/html/md/png/jpg/mp3/wav. Video and legacy doc/ppt are rejected. --image-segment only affects image inputs.
+- Always submits asynchronously. Use --async to return the task ID immediately, or --no-download to wait and return the URL. Task SUCCEEDED still requires output.Success=true before download. An existing --out file is not overwritten unless --force is passed. Query or re-download with `task get` / `task download --task-id`. Supported: pdf/docx/pptx/xlsx/txt/html/md/png/jpg/mp3/wav. Video and legacy doc/ppt are rejected. --image-segment only affects image inputs. Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none. Task download without a URL extension uses Data.FileType, then bin.
 
 #### Examples
 

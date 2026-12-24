@@ -86,9 +86,15 @@ stdout 与 stderr 分别解析：stdout 是一个 JSON 文档；stderr 的每个
 
 **`--force` 边界：** `--force` 只允许替换预检时已经存在的那个文件。预检时不存在的目标，最终仍用防覆盖发布。调用方不允许覆盖时，预检后出现或传输中出现的目标报告 `already exists`，可以提示 `--force`。调用方允许覆盖，但显式预检时目标不存在，或预检后目标身份变化时，报告目标已变化，不提示 `--force`。额外图片不沿用 `--force --out-prefix`，分配未占用的唯一名称并禁止覆盖。
 
-**任务终态：** `FAILED`、`CANCELED`、`UNKNOWN` 不可恢复。这三种终态优先透传服务端 `Message` 或 `message`，并保留 `api_code` 和 `request_id`；服务端没有消息时才使用本地兜底文案。轮询对 `CANCELED` 和 `UNKNOWN` 同样优先透传服务端消息。HTTP 查询失败、网络错误、超时和中断不转换成任务终态。
+**N1：** `reverifyPublishTarget()` 与最终 `rename` / `link` 之间的窗口仍是已接受残留。本轮不承诺抵御发布瞬间插入的竞争者，也不把条件替换或 `renameat2` 作为交付契约。
 
-**视频序号：** 同一任务同时含有不同的 `output_video_url` 和 `video_url` 时，`output_video_url` 排在 `video_url` 之前。`task get` 的 `artifacts[]`、`task download` 和视频下载使用同一顺序。`task get` 的 `artifacts[]` 只包含不重复的公开 `url` 和 `format`，不输出内部来源字段。
+**`--dry-run`：** `image edit` 与 `omni chat` 的 dry-run 不上传本地素材、不把本地文件转成 data URI、不发远端请求。预览里本地路径保持原样；远程 URL 仍原样展示。远程 URL 的 Omni dry-run 仍构造 `input_audio`。本地参数校验继续执行。
+
+**任务终态：** `FAILED`、`CANCELED`、`UNKNOWN` 不可恢复。这三种终态优先透传服务端 `Message` 或 `message`，并保留 `api_code` 和 `request_id`；服务端没有消息时才使用本地兜底文案。轮询对 `CANCELED` 和 `UNKNOWN` 同样优先透传服务端消息。HTTP 查询失败、网络错误、超时和中断不转换成任务终态。等待模式遇到这三种终态时，失败项 `recovery.kind` 固定为 `none`，不因带有 `task_id` 回落到 `task_get`。`PENDING` / `RUNNING` 上的超时或中断仍可按 `task_id` 恢复。
+
+**视频序号：** 公开原始序号以混合收集顺序为准：视频字段、图片、译文、choices、`results`。同一任务同时含有不同的 `output_video_url` 和 `video_url` 时，`output_video_url` 排在 `video_url` 之前。`task get` 的 `artifacts[]` 顺序就是这个原始序号；`task get` 的 `artifacts[]` 只包含不重复的公开 `url` 和 `format`，不输出内部来源字段。`task download --index` 使用同一单任务原始序号。`video download` 和单任务视频等待交付仍只处理视频 URL，但每项 `index` 是该 URL 在混合列表中的原始序号，因此混合任务里可能不再是从 0 开始的紧凑序号。并发提交多个视频任务时，交付报告仍把 `index` 重排成批次内唯一序号；跨命令补取以 `task get` / `task download --index` 的单任务原始序号为准。
+
+**任务下载默认目录与译文格式：** 未指定 `--out` / `--out-dir` 时，混合任务按每项格式分别写入 `videos` / `images` / `speech` / `translations`，文件名继续带原始序号。有 `--out` 或 `--out-dir` 时仍全部写入用户指定位置。译文格式优先取 URL 扩展名；没有扩展名时再用 `Data.FileType` 的安全映射；最后才是 `bin`。任务下载不伪造输入扩展名，也不假装有 `--format-hint`。
 
 **下载重试：** URL 传输仅在 NETWORK 类失败时最多尝试 3 次（间隔 250ms / 500ms），HTTP 4xx/5xx、不完整、发布失败不重试；重试同样受 `AbortSignal` 约束。
 
@@ -114,7 +120,10 @@ stdout 与 stderr 分别解析：stdout 是一个 JSON 文档；stderr 的每个
 - [ ] `--async`：video 系命令与交付 flag 同用报 USAGE；同步图片模型拒绝 `--async`；异步 image 系命令忽略交付路径 flag；`--async --no-download` 一律 USAGE；`omni chat` 不输出 `artifacts[]`
 - [ ] `--force` 只替换预检时已存在的文件；预检时不存在的目标最终防覆盖；旧 `downloadFile` 无显式预检身份时保持默认覆盖
 - [ ] 非 `--text-only` 的 Omni 音频缺失、未完成或解码失败时仍输出文本并失败，不保存音频
-- [ ] 任务终态优先透传服务端消息；视频字段顺序为 `output_video_url` 在 `video_url` 之前
+- [ ] 任务终态优先透传服务端消息；等待模式终态失败的 `recovery.kind` 为 `none`；视频字段顺序为 `output_video_url` 在 `video_url` 之前
+- [ ] 混合任务公开序号以单任务混合收集顺序为准；单任务视频项使用该原始序号；并发批次报告可重排为批次内唯一序号
+- [ ] 未指定输出路径的混合任务按格式分目录；无扩展名译文在 URL 之后回退 `Data.FileType`
+- [ ] `image edit` / `omni chat` 的 `--dry-run` 不上传本地素材
 - [ ] `--no-download` 等待完成后只返回 URL：成功项 `status: "saved"` 且无 `path`；不得落盘
 - [ ] SIGINT 行为由真实子进程回归守护：`packages/commands/tests/e2e/delivery-sigint.e2e.test.ts`（长轮询 mock、Ctrl-C→130、连续 Ctrl-C→130、纯超时→5）；「先超时再 Ctrl-C」需可控 fixture，暂列 P2，目前仅有 `remapInterruptedArtifacts` 单测
 

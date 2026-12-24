@@ -30,7 +30,12 @@ import {
   validateDeliveryFlags,
   withDeliveryBudget,
 } from "../shared/delivery.ts";
-import { hasNonAscii, isHttpUrl, parseTermPairs } from "../shared/translation.ts";
+import {
+  hasNonAscii,
+  isHttpUrl,
+  parseTermPairs,
+  resolveOutputExtension,
+} from "../shared/translation.ts";
 
 const DEFAULT_MODEL = "qwen-mt-uni";
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
@@ -57,49 +62,6 @@ const SUPPORTED_EXTENSIONS = new Set([
 ]);
 
 const REJECTED_EXTENSIONS = new Set(["doc", "ppt", "mp4", "mov", "avi", "mkv", "webm"]);
-
-const OUTPUT_EXTENSION_BY_INPUT: Record<string, string> = {
-  pdf: "pdf",
-  docx: "docx",
-  pptx: "pptx",
-  xlsx: "xlsx",
-  txt: "txt",
-  html: "html",
-  htm: "html",
-  md: "md",
-  markdown: "md",
-  mdown: "md",
-  mkd: "md",
-  png: "jpg",
-  jpg: "jpg",
-  jpeg: "jpg",
-  mp3: "mp3",
-  wav: "mp3",
-};
-
-/** Concrete FileType / format_hint values (defensive; API usually returns modality). */
-const OUTPUT_EXTENSION_BY_FILE_TYPE: Record<string, string> = {
-  pdf: "pdf",
-  docx: "docx",
-  pptx: "pptx",
-  xlsx: "xlsx",
-  txt: "txt",
-  html: "html",
-  md: "md",
-  markdown: "md",
-  jpg: "jpg",
-  jpeg: "jpg",
-  png: "jpg",
-  mp3: "mp3",
-  wav: "mp3",
-};
-
-/** Official Data.FileType modality buckets — last-resort only. */
-const OUTPUT_EXTENSION_BY_MODALITY: Record<string, string> = {
-  document: "docx",
-  image: "jpg",
-  audio: "mp3",
-};
 
 const TRANSLATE_FLAGS = {
   file: {
@@ -314,32 +276,6 @@ function assertFileInput(
   return { local: true, extension: extension || undefined };
 }
 
-function resolveOutputExtension(
-  fileType: string | undefined,
-  inputExtension: string | undefined,
-  formatHint: string | undefined,
-): string {
-  // Prefer input format: API FileType is a modality (document/image/audio), not a suffix.
-  if (inputExtension) {
-    const mapped = OUTPUT_EXTENSION_BY_INPUT[inputExtension];
-    if (mapped) return mapped;
-  }
-  if (formatHint) {
-    const hint = formatHint.toLowerCase();
-    const mapped =
-      OUTPUT_EXTENSION_BY_INPUT[hint] ||
-      OUTPUT_EXTENSION_BY_FILE_TYPE[hint] ||
-      OUTPUT_EXTENSION_BY_MODALITY[hint];
-    if (mapped) return mapped;
-  }
-  if (fileType) {
-    const key = fileType.toLowerCase();
-    const mapped = OUTPUT_EXTENSION_BY_FILE_TYPE[key] || OUTPUT_EXTENSION_BY_MODALITY[key];
-    if (mapped) return mapped;
-  }
-  return "bin";
-}
-
 export default defineCommand({
   description: {
     "en-US": "Translate a document, image or audio file (Qwen-MT-Uni)",
@@ -369,9 +305,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Always submits asynchronously. Use --async to return the task ID immediately, or --no-download to wait and return the URL. Task SUCCEEDED still requires output.Success=true before download. An existing --out file is not overwritten unless --force is passed. Query or re-download with `task get` / `task download --task-id`. Supported: pdf/docx/pptx/xlsx/txt/html/md/png/jpg/mp3/wav. Video and legacy doc/ppt are rejected. --image-segment only affects image inputs.",
+        "Always submits asynchronously. Use --async to return the task ID immediately, or --no-download to wait and return the URL. Task SUCCEEDED still requires output.Success=true before download. An existing --out file is not overwritten unless --force is passed. Query or re-download with `task get` / `task download --task-id`. Supported: pdf/docx/pptx/xlsx/txt/html/md/png/jpg/mp3/wav. Video and legacy doc/ppt are rejected. --image-segment only affects image inputs. Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none. Task download without a URL extension uses Data.FileType, then bin.",
       "zh-CN":
-        "始终异步提交。使用 --async 立即返回任务 ID，或使用 --no-download 等待并返回 URL。任务 SUCCEEDED 仍需 output.Success=true 才会下载。已存在的 --out 文件除非加 --force 否则不会覆盖。可用 `task get` / `task download --task-id` 查询或补下载。支持：pdf/docx/pptx/xlsx/txt/html/md/png/jpg/mp3/wav。拒绝视频与旧版 doc/ppt。--image-segment 仅对图像输入生效。",
+        "始终异步提交。使用 --async 立即返回任务 ID，或使用 --no-download 等待并返回 URL。任务 SUCCEEDED 仍需 output.Success=true 才会下载。已存在的 --out 文件除非加 --force 否则不会覆盖。可用 `task get` / `task download --task-id` 查询或补下载。支持：pdf/docx/pptx/xlsx/txt/html/md/png/jpg/mp3/wav。拒绝视频与旧版 doc/ppt。--image-segment 仅对图像输入生效。等待模式的 FAILED、CANCELED 和 UNKNOWN 项 recovery 为 none。任务下载在 URL 无扩展名时使用 Data.FileType，否则用 bin。",
     },
   ],
   validate: (flags) => {

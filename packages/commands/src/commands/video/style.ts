@@ -102,9 +102,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "An existing --out/--download file is no longer overwritten silently; --force replaces only a file that already existed at preflight. output_video_url is ordered before video_url. --async cannot be combined with --out/--download/--out-dir.",
+        "An existing --out/--download file is no longer overwritten silently; --force replaces only a file that already existed at preflight. A single wait-mode task uses each video URL's mixed original index; later retry uses task get / task download --index. --async cannot be combined with --out/--download/--out-dir. Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none.",
       "zh-CN":
-        "--out/--download 指向的已存在文件不再静默覆盖；--force 只会替换预检时已经存在的文件。output_video_url 排在 video_url 之前。--async 不能与 --out/--download/--out-dir 同时使用。",
+        "--out/--download 指向的已存在文件不再静默覆盖；--force 只会替换预检时已经存在的文件。单任务等待模式使用每个视频 URL 的混合原始序号；稍后补取以 task get / task download --index 为准。--async 不能与 --out/--download/--out-dir 同时使用。等待模式的 FAILED、CANCELED 和 UNKNOWN 项 recovery 为 none。",
     },
   ],
   validate: (flags) => {

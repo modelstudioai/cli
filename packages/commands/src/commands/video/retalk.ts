@@ -96,9 +96,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "An existing --out/--download file is no longer overwritten silently; pass --force to replace. --async cannot be combined with --out/--download/--out-dir.",
+        "An existing --out/--download file is no longer overwritten silently; pass --force to replace. A single wait-mode task uses each video URL's mixed original index; later retry uses task get / task download --index. --async cannot be combined with --out/--download/--out-dir. Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none.",
       "zh-CN":
-        "--out/--download 指向的已存在文件不再静默覆盖，需加 --force。--async 不能与 --out/--download/--out-dir 同时使用。",
+        "--out/--download 指向的已存在文件不再静默覆盖，需加 --force。单任务等待模式使用每个视频 URL 的混合原始序号；稍后补取以 task get / task download --index 为准。--async 不能与 --out/--download/--out-dir 同时使用。等待模式的 FAILED、CANCELED 和 UNKNOWN 项 recovery 为 none。",
     },
   ],
   validate: (flags) => {

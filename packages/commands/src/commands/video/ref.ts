@@ -30,6 +30,7 @@ import {
   withDeliveryBudget,
 } from "../shared/delivery.ts";
 import { pollDashScopeTask } from "../shared/dashscope-task.ts";
+import { taskArtifactIndexForUrl } from "../shared/task-artifacts.ts";
 import { deliverVideosPipelined, type VideoTaskOutcome } from "./deliver-shared.ts";
 import {
   HAPPYWAN_ENDPOINT_NOTE,
@@ -253,9 +254,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Wait-mode uses at least 600s (--timeout lower values are raised). An existing --out/--download file is not overwritten silently; pass --force. --async cannot be combined with --out/--download/--out-dir.",
+        "Wait-mode uses at least 600s (--timeout lower values are raised). An existing --out/--download file is not overwritten silently; pass --force. --async cannot be combined with --out/--download/--out-dir. A single wait-mode task uses each video URL's mixed original index; later retry uses task get / task download --index. Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none.",
       "zh-CN":
-        "等待模式至少 600 秒（更小的 --timeout 会被抬高）。--out/--download 已存在文件不再静默覆盖，需加 --force。--async 不能与 --out/--download/--out-dir 同时使用。",
+        "等待模式至少 600 秒（更小的 --timeout 会被抬高）。--out/--download 已存在文件不再静默覆盖，需加 --force。--async 不能与 --out/--download/--out-dir 同时使用。单任务等待模式使用每个视频 URL 的混合原始序号；稍后补取以 task get / task download --index 为准。等待模式的 FAILED、CANCELED 和 UNKNOWN 项 recovery 为 none。",
     },
     HAPPYWAN_ENDPOINT_NOTE,
     VIDEO_TASK_ENDPOINT_NOTE,
@@ -486,7 +487,13 @@ export default defineCommand({
               taskId,
               { pollInterval, signal: budget.signal },
             );
-            return { kind: "videos", taskId, urls: taskVideoUrls(result.output) };
+            const urls = taskVideoUrls(result.output);
+            return {
+              kind: "videos",
+              taskId,
+              urls,
+              indexes: urls.map((url) => taskArtifactIndexForUrl(result.output, url) ?? 0),
+            };
           } catch (error) {
             return { kind: "failed", stage: "poll", taskId, error };
           }

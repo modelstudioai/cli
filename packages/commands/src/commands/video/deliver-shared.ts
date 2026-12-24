@@ -22,8 +22,18 @@ import {
 } from "../shared/save-artifacts.ts";
 
 export type VideoTaskOutcome =
-  | { kind: "videos"; taskId: string; urls: string[] }
+  | { kind: "videos"; taskId: string; urls: string[]; indexes?: number[] }
   | { kind: "failed"; stage: "generate" | "poll"; taskId?: string; error: unknown };
+
+function videoItemIndex(
+  outcome: Extract<VideoTaskOutcome, { kind: "videos" }>,
+  ordinal: number,
+  fallback: number,
+  useOriginal: boolean,
+): number {
+  if (!useOriginal) return fallback;
+  return outcome.indexes?.[ordinal] ?? fallback;
+}
 
 export interface DeliverVideosOptions {
   explicitOut: string | undefined;
@@ -57,11 +67,13 @@ export function planVideoItems(
   options: DeliverVideosOptions,
 ): { items: ArtifactSpec[]; savedRows: VideoSavedRow[] } {
   const { explicitOut, budget, localize } = options;
+  const useOriginalIndexes = outcomes.length === 1;
   const planned = outcomes.flatMap((outcome) =>
     outcome.kind === "videos"
       ? outcome.urls.map((url, ordinal) => ({
           taskId: outcome.taskId,
           url,
+          index: videoItemIndex(outcome, ordinal, ordinal, useOriginalIndexes),
           name:
             outcome.urls.length > 1
               ? `${outcome.taskId}_${ordinal + 1}.mp4`
@@ -122,10 +134,11 @@ export function planVideoItems(
       continue;
     }
     for (const url of outcome.urls) {
+      const plannedItem = planned[plannedCursor]!;
       const destPath = destPaths[plannedCursor]!;
       plannedCursor += 1;
       const spec = urlArtifactSpec({
-        index: items.length,
+        index: plannedItem.index,
         destPath,
         url,
         force: options.force && Boolean(options.explicitOut),
@@ -160,6 +173,7 @@ function urlOnlyVideoItems(
     ...(options.baseUrl ? { base_url: options.baseUrl } : {}),
     ...(options.config ? { config: options.config } : {}),
   };
+  const useOriginalIndexes = outcomes.length === 1;
   for (const outcome of outcomes) {
     if (outcome.kind === "failed") {
       const prior = priorOutcomeFromError(outcome.error, outcome.stage, options.budget.signal);
@@ -193,9 +207,9 @@ function urlOnlyVideoItems(
       });
       continue;
     }
-    for (const url of outcome.urls) {
+    for (const [ordinal, url] of outcome.urls.entries()) {
       items.push({
-        index: items.length,
+        index: videoItemIndex(outcome, ordinal, items.length, useOriginalIndexes),
         url,
         format: "mp4",
         task_id: outcome.taskId,
@@ -273,7 +287,7 @@ export async function deliverVideosPipelined(
         if (outcome.kind === "videos" && outcome.urls.length > 0) {
           return {
             artifacts: outcome.urls.map((url, urlIndex) => ({
-              index: urlIndex,
+              index: videoItemIndex(outcome, urlIndex, urlIndex, true),
               status: "failed" as const,
               stage: "publish" as const,
               url,
@@ -318,11 +332,12 @@ export async function deliverVideosPipelined(
 
   const artifacts: ArtifactRecord[] = [];
   const savedRows: VideoSavedRow[] = [];
+  const remapBatchIndexes = parts.length > 1;
   let nextIndex = 0;
   for (const part of parts) {
     const indexMap = new Map<number, number>();
     for (const artifact of part.artifacts) {
-      const mapped = nextIndex;
+      const mapped = remapBatchIndexes ? nextIndex : artifact.index;
       indexMap.set(artifact.index, mapped);
       artifacts.push({ ...artifact, index: mapped });
       nextIndex += 1;
@@ -350,12 +365,13 @@ export async function deliverVideosPipelined(
             ExitCode.GENERAL,
           );
         }
+        const saved = rows.find((item) => item.index === row.index) ?? rows[0];
         return {
           task_id: row.taskId,
           video_url: row.url,
           status: "SUCCEEDED",
           saved: explicitOut,
-          size: formatBytes(rows[row.index]?.size ?? 0),
+          size: formatBytes(saved?.size ?? 0),
         };
       }
       const videos = savedRows.map((row) => ({

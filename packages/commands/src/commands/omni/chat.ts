@@ -141,25 +141,42 @@ function buildWavHeader(dataLength: number): Buffer {
   return header;
 }
 
+/** True when publish refused a destination that already exists. */
+function isExistingDestinationError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /already exists|目标文件已存在/.test(message);
+}
+
 /** Wrap a local audio save failure; the audio bytes are not recoverable after the stream ends. */
 function toAudioSaveError(
   error: unknown,
   localize: (message: LocalizedText) => string,
+  canOverwrite: boolean,
 ): BailianError {
   const message = error instanceof Error ? error.message : String(error);
   const exitCode = error instanceof BailianError ? error.exitCode : ExitCode.GENERAL;
+  const existingHint = error instanceof BailianError ? error.hint : undefined;
+  const hint =
+    existingHint ??
+    (isExistingDestinationError(error) && !canOverwrite
+      ? localize({
+          "en-US":
+            "The text content was still returned. Fix the output path (or pass --force to replace an existing file) and run again; the generated audio was not kept.",
+          "zh-CN":
+            "文本内容已返回。请修正输出路径（或加 --force 覆盖已存在的文件）后重新运行；已生成的音频未保留。",
+        })
+      : localize({
+          "en-US":
+            "The text content was still returned. Fix the output path and run again; the generated audio was not kept.",
+          "zh-CN": "文本内容已返回。请修正输出路径后重新运行；已生成的音频未保留。",
+        }));
   return new BailianError(
     localize({
       "en-US": `Failed to save audio: ${message}`,
       "zh-CN": `保存音频失败：${message}`,
     }),
     exitCode,
-    localize({
-      "en-US":
-        "The text content was still returned. Fix the output path (or pass --force to replace an existing file) and run again; the generated audio was not kept.",
-      "zh-CN":
-        "文本内容已返回。请修正输出路径（或加 --force 覆盖已存在的文件）后重新运行；已生成的音频未保留。",
-    }),
+    hint,
     { cause: error },
   );
 }
@@ -316,9 +333,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Audio is written without overwriting an existing file unless --force is passed, and --force replaces only a file that already existed at preflight (default names are unique). Without --text-only, missing, incomplete, or undecodable audio still returns the text and then fails without saving audio. This command does not return artifacts[].",
+        "Audio is written without overwriting an existing file unless --force is passed, and --force replaces only a file that already existed at preflight (default names are unique). Without --text-only, missing, incomplete, or undecodable audio still returns the text and then fails without saving audio. This command does not return artifacts[]. --dry-run does not upload local image, audio, or video files and keeps the original local paths in the preview. Remote URL dry-run still constructs input_audio.",
       "zh-CN":
-        "保存音频时不会覆盖已存在的文件，除非加 --force，且 --force 只会替换预检时已经存在的文件（默认文件名唯一）。未使用 --text-only 时，音频缺失、未完成或无法解码仍会返回文本，随后失败且不保存音频。本命令不返回 artifacts[]。",
+        "保存音频时不会覆盖已存在的文件，除非加 --force，且 --force 只会替换预检时已经存在的文件（默认文件名唯一）。未使用 --text-only 时，音频缺失、未完成或无法解码仍会返回文本，随后失败且不保存音频。本命令不返回 artifacts[]。--dry-run 不上传本地图片、音频或视频，预览保留原始本地路径。远程 URL 的 dry-run 仍构造 input_audio。",
     },
     {
       "en-US":
@@ -490,11 +507,15 @@ export default defineCommand({
 
       if (needsResolve) {
         for (const imageUrl of rawImageUrls) {
-          const resolved = await ctx.client.uploadFile(imageUrl, model, { signal: budget?.signal });
+          const resolved = settings.dryRun
+            ? imageUrl
+            : await ctx.client.uploadFile(imageUrl, model, { signal: budget?.signal });
           imageUrls.push(resolved);
         }
         for (const audioUrl of rawAudioUrls) {
-          const resolved = await ctx.client.uploadFile(audioUrl, model, { signal: budget?.signal });
+          const resolved = settings.dryRun
+            ? audioUrl
+            : await ctx.client.uploadFile(audioUrl, model, { signal: budget?.signal });
           audioInputs.push({ source: audioUrl, data: resolved });
         }
         for (const videoUrl of rawVideoUrls) {
@@ -507,15 +528,19 @@ export default defineCommand({
               .filter(Boolean);
             // Resolve each frame URL
             for (const frame of frames) {
-              const resolved = await ctx.client.uploadFile(frame, model, {
-                signal: budget?.signal,
-              });
+              const resolved = settings.dryRun
+                ? frame
+                : await ctx.client.uploadFile(frame, model, {
+                    signal: budget?.signal,
+                  });
               videoUrls.push(`frame:${resolved}`);
             }
           } else {
-            const resolved = await ctx.client.uploadFile(videoUrl, model, {
-              signal: budget?.signal,
-            });
+            const resolved = settings.dryRun
+              ? videoUrl
+              : await ctx.client.uploadFile(videoUrl, model, {
+                  signal: budget?.signal,
+                });
             videoUrls.push(resolved);
           }
         }
@@ -692,9 +717,9 @@ export default defineCommand({
       let saveError: BailianError | undefined;
       let deliveryAbort: unknown;
       if (audioChunks.length > 0 && !textOnly && !audioFailure) {
-        const pcmBuffer = Buffer.concat(audioChunks);
-        const wavBuffer = Buffer.concat([buildWavHeader(pcmBuffer.length), pcmBuffer]);
         try {
+          const pcmBuffer = Buffer.concat(audioChunks);
+          const wavBuffer = Buffer.concat([buildWavHeader(pcmBuffer.length), pcmBuffer]);
           budget.signal.throwIfAborted();
           const destPath =
             flags.audioOut ??
@@ -720,7 +745,12 @@ export default defineCommand({
           });
         } catch (error) {
           if (isDeliveryAbortError(error, budget.signal)) deliveryAbort = error;
-          else saveError = toAudioSaveError(error, ctx.localize);
+          else
+            saveError = toAudioSaveError(
+              error,
+              ctx.localize,
+              Boolean(flags.audioOut) && flags.force === true,
+            );
         }
       }
 

@@ -40,6 +40,7 @@ import {
   type ArtifactStage,
   type SaveArtifactsResult,
 } from "./save-artifacts.ts";
+import { isTerminalTaskFailure } from "./dashscope-task.ts";
 
 export type Localize = (text: LocalizedText) => string;
 
@@ -511,7 +512,13 @@ export function priorOutcomeFromError(
     return { priorInterrupted: true, interruptedStage: stage };
   }
   const source = reason !== undefined && (error === reason || isAbortError(error)) ? reason : error;
-  return { priorFailure: { stage, error: describeError(source) } };
+  return {
+    priorFailure: {
+      stage,
+      error: describeError(source),
+      ...(isTerminalTaskFailure(source) ? { recovery: { kind: "none" as const } } : {}),
+    },
+  };
 }
 
 /** F1b: an explicit single-file path received more than one artifact; publish nothing. */

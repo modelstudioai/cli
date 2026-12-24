@@ -51,6 +51,7 @@ const injection = vi.hoisted(() => ({
   linkErrorCode: undefined as string | undefined,
   unlinkErrorCode: undefined as string | undefined,
   fstatErrorCode: undefined as string | undefined,
+  plantExistingTemp: false,
   openDescriptors: 0,
   tempDescriptors: new Set<number>(),
   descriptorsAtPublish: undefined as number[] | undefined,
@@ -113,6 +114,14 @@ vi.mock("fs", async (importOriginal) => {
       return actual.fstatSync(descriptor, options as never);
     }) as typeof actual.fstatSync,
     openSync: ((...args: Parameters<typeof actual.openSync>) => {
+      if (
+        injection.plantExistingTemp &&
+        String(args[0]).endsWith("payload.part") &&
+        args[1] === "wx"
+      ) {
+        actual.writeFileSync(String(args[0]), "foreign-temp");
+        injection.plantExistingTemp = false;
+      }
       const descriptor = actual.openSync(...args);
       if (String(args[0]).endsWith("payload.part")) {
         injection.openDescriptors += 1;
@@ -183,6 +192,7 @@ beforeEach(() => {
   injection.linkErrorCode = undefined;
   injection.unlinkErrorCode = undefined;
   injection.fstatErrorCode = undefined;
+  injection.plantExistingTemp = false;
   injection.openDescriptors = 0;
   injection.tempDescriptors = new Set<number>();
   injection.descriptorsAtPublish = undefined;
@@ -1642,6 +1652,103 @@ test("repeated publish failures do not leak file descriptors", async () => {
   }
   injection.publishErrorCode = undefined;
   expect(countFds()).toBeLessThanOrEqual(before + 2);
+});
+
+test("wx open failure does not adopt or delete a pre-existing payload.part", async () => {
+  const destPath = join(directory, "wx-preexist.bin");
+  injection.plantExistingTemp = true;
+  await expect(
+    publishFile({
+      destPath,
+      source: { kind: "bytes", data: Buffer.from("new") },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    return true;
+  });
+  const leftover = readdirSync(directory).filter((name) => name.startsWith(".download-"));
+  expect(leftover).toHaveLength(1);
+  expect(readFileSync(join(directory, leftover[0]!, "payload.part"), "utf-8")).toBe("foreign-temp");
+  expect(readdirSync(directory).includes("wx-preexist.bin")).toBe(false);
+});
+
+test("HTTP failure settles while body cancel stays pending", async () => {
+  const destPath = join(directory, "http-cancel.bin");
+  let cancelled = false;
+  vi.spyOn(httpTransport, "fetch").mockResolvedValue(
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("nope"));
+        },
+        cancel() {
+          cancelled = true;
+          return new Promise(() => {});
+        },
+      }),
+      { status: 503 },
+    ),
+  );
+  await expect(
+    withTimeout(
+      publishFile({
+        destPath,
+        source: { kind: "url", url: "https://example.invalid/file" },
+        clobber: false,
+        quiet: true,
+      }),
+      2000,
+    ),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("download");
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    expect((error as PublishFileError).message).toMatch(/HTTP 503/);
+    return true;
+  });
+  expect(cancelled).toBe(true);
+  expect(readdirSync(directory).some((name) => name.startsWith(".download-"))).toBe(false);
+});
+
+test("incomplete response settles while body cancel stays pending", async () => {
+  const destPath = join(directory, "incomplete-cancel.bin");
+  let cancelled = false;
+  vi.spyOn(httpTransport, "fetch").mockResolvedValue(
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("partial"));
+        },
+        cancel() {
+          cancelled = true;
+          return new Promise(() => {});
+        },
+      }),
+      { status: 206, headers: { "content-range": "bytes 0-6/20" } },
+    ),
+  );
+  await expect(
+    withTimeout(
+      publishFile({
+        destPath,
+        source: { kind: "url", url: "https://example.invalid/file" },
+        clobber: false,
+        quiet: true,
+      }),
+      2000,
+    ),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("download");
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    expect((error as PublishFileError).message).toMatch(/Incomplete download|下载的文件不完整/);
+    return true;
+  });
+  expect(cancelled).toBe(true);
+  expect(readdirSync(directory).some((name) => name.startsWith(".download-"))).toBe(false);
 });
 
 test("publish closes the temp descriptor when reading its status fails", async () => {

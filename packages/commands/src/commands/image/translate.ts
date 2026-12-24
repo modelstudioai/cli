@@ -248,9 +248,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Always submits asynchronously. Use --async to return the task ID immediately, --no-download to wait and return the URL, or wait and download the translated JPG. An existing --out file is not overwritten unless --force is passed. Query or re-download with `task get` / `task download --task-id`. Local files upload to temporary OSS (requires OssResourceResolve).",
+        "Always submits asynchronously. Use --async to return the task ID immediately, --no-download to wait and return the URL, or wait and download the translated JPG. An existing --out file is not overwritten unless --force is passed. Query or re-download with `task get` / `task download --task-id`. Local files upload to temporary OSS (requires OssResourceResolve). Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none.",
       "zh-CN":
-        "始终异步提交。使用 --async 立即返回任务 ID，使用 --no-download 等待并返回 URL，或等待完成后下载译后 JPG。已存在的 --out 文件除非加 --force 否则不会覆盖。可用 `task get` / `task download --task-id` 查询或补下载。本地文件会上传临时 OSS（需 OssResourceResolve）。",
+        "始终异步提交。使用 --async 立即返回任务 ID，使用 --no-download 等待并返回 URL，或等待完成后下载译后 JPG。已存在的 --out 文件除非加 --force 否则不会覆盖。可用 `task get` / `task download --task-id` 查询或补下载。本地文件会上传临时 OSS（需 OssResourceResolve）。等待模式的 FAILED、CANCELED 和 UNKNOWN 项 recovery 为 none。",
     },
   ],
   validate: (flags) => {

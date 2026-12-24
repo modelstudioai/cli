@@ -805,6 +805,195 @@ describe("e2e: task get / task download", () => {
     expect(downloadedPaths.sort()).toEqual(["/clip.mp4", "/poster.jpg"]);
   });
 
+  test("task download --index uses the same mixed-task URL as task get", async () => {
+    const imageBytes = Buffer.from("poster");
+    const videoBytes = Buffer.from("clip");
+    const { origin } = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/api/v1/tasks/task-mixed-index") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: {
+              task_id: "task-mixed-index",
+              task_status: "SUCCEEDED",
+              image_url: `${origin}/poster.jpg`,
+              results: [{ url: `${origin}/clip.mp4` }],
+            },
+            request_id: "req-mixed-index",
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/poster.jpg") {
+        response.writeHead(200, { "content-type": "image/jpeg" });
+        response.end(imageBytes);
+        return;
+      }
+      if (url.pathname === "/clip.mp4") {
+        response.writeHead(200, { "content-type": "video/mp4" });
+        response.end(videoBytes);
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+
+    const listed = await runCommandInProcess(TASK_ROUTES, [
+      "task",
+      "get",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--task-id",
+      "task-mixed-index",
+      "--output",
+      "json",
+    ]);
+    expect(listed.exitCode, listed.stderr).toBe(0);
+    const listedBody = parseStdoutJson<{ artifacts?: Array<{ url?: string }> }>(listed.stdout);
+    expect(listedBody.artifacts?.[1]?.url).toBe(`${origin}/clip.mp4`);
+
+    const outDir = makeE2eOutputDir("task-download-mixed-index");
+    tempDirs.push(outDir);
+    const dest = join(outDir, "picked.mp4");
+    const downloaded = await runCommandInProcess(TASK_ROUTES, [
+      "task",
+      "download",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--task-id",
+      "task-mixed-index",
+      "--index",
+      "1",
+      "--out",
+      dest,
+      "--output",
+      "json",
+    ]);
+    expect(downloaded.exitCode, downloaded.stderr).toBe(0);
+    const downloadedBody = parseStdoutJson<{
+      url?: string;
+      artifacts?: Array<{ index?: number; url?: string }>;
+    }>(downloaded.stdout);
+    expect(downloadedBody.url).toBe(listedBody.artifacts?.[1]?.url);
+    expect(downloadedBody.artifacts?.[0]?.index).toBe(1);
+    expect(readFileSync(dest).equals(videoBytes)).toBe(true);
+  });
+
+  test("task download saves an extensionless translation with FileType pdf", async () => {
+    const pdfBytes = Buffer.from("%PDF");
+    const { origin } = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/api/v1/tasks/task-filetype") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: {
+              task_id: "task-filetype",
+              task_status: "SUCCEEDED",
+              Success: true,
+              Data: { TranslatedFileUrl: `${origin}/translated`, FileType: "pdf" },
+            },
+            request_id: "req-filetype",
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/translated") {
+        response.writeHead(200, { "content-type": "application/pdf" });
+        response.end(pdfBytes);
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+
+    const outDir = makeE2eOutputDir("task-download-filetype");
+    tempDirs.push(outDir);
+    const { stdout, stderr, exitCode } = await runCommandInProcess(TASK_ROUTES, [
+      "task",
+      "download",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--task-id",
+      "task-filetype",
+      "--out-dir",
+      outDir,
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const body = parseStdoutJson<{
+      saved?: string;
+      artifacts?: Array<{ path?: string; format?: string }>;
+    }>(stdout);
+    expect(body.artifacts?.[0]?.format).toBe("pdf");
+    expect(body.saved).toMatch(/\.pdf$/);
+    expect(readFileSync(body.saved!).equals(pdfBytes)).toBe(true);
+  });
+
+  test("task download writes mixed artifacts into per-format default directories", async () => {
+    const videoBytes = Buffer.from("clip");
+    const imageBytes = Buffer.from("poster");
+    const { origin } = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/api/v1/tasks/task-mixed-dirs") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: {
+              task_id: "task-mixed-dirs",
+              task_status: "SUCCEEDED",
+              video_url: `${origin}/clip.mp4`,
+              image_url: `${origin}/poster.jpg`,
+            },
+            request_id: "req-mixed-dirs",
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/clip.mp4") {
+        response.writeHead(200, { "content-type": "video/mp4" });
+        response.end(videoBytes);
+        return;
+      }
+      if (url.pathname === "/poster.jpg") {
+        response.writeHead(200, { "content-type": "image/jpeg" });
+        response.end(imageBytes);
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+
+    const { stdout, stderr, exitCode } = await runCommandInProcess(TASK_ROUTES, [
+      "task",
+      "download",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--task-id",
+      "task-mixed-dirs",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const body = parseStdoutJson<{
+      saved?: string[];
+      artifacts?: Array<{ path?: string; format?: string }>;
+    }>(stdout);
+    const paths = body.artifacts?.map((artifact) => artifact.path) ?? body.saved ?? [];
+    expect(paths.some((path) => path?.includes("/videos/"))).toBe(true);
+    expect(paths.some((path) => path?.includes("/images/"))).toBe(true);
+  });
+
   test("task download includes base_url when the task query fails", async () => {
     const { origin } = await startServer((_request, response) => {
       response.writeHead(500, { "content-type": "application/json" });

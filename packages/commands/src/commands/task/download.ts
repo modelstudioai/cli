@@ -96,9 +96,9 @@ export default defineCommand({
     VIDEO_TASK_ENDPOINT_NOTE,
     {
       "en-US":
-        "Pass exactly one of --task-id or --url. --task-id re-queries the original task and saves every returned artifact (video, image, or translation). Use --index to fetch one item; output_video_url is ordered before video_url. --force replaces only a file that already existed at preflight. FAILED, CANCELED, and UNKNOWN tasks are unrecoverable and keep the server message.",
+        "Pass exactly one of --task-id or --url. --task-id re-queries the original task and saves every returned artifact (video, image, or translation). Use --index to fetch one item by the mixed original task order; output_video_url is ordered before video_url. Without --out or --out-dir, mixed items are saved under videos, images, speech, or translations by format, and filenames keep the original index. A translation URL with no extension uses Data.FileType, then bin. --force replaces only a file that already existed at preflight. FAILED, CANCELED, and UNKNOWN tasks are unrecoverable, keep the server message, and use recovery none.",
       "zh-CN":
-        "必须且只能提供 --task-id 或 --url 之一。--task-id 会按原任务重新查询并保存全部产物（视频、图片或翻译）。可用 --index 只取其中一项；output_video_url 排在 video_url 之前。--force 只会替换预检时已经存在的文件。FAILED、CANCELED 和 UNKNOWN 任务不可恢复，并保留服务端消息。",
+        "必须且只能提供 --task-id 或 --url 之一。--task-id 会按原任务重新查询并保存全部产物（视频、图片或翻译）。可用 --index 按混合原始序号只取其中一项；output_video_url 排在 video_url 之前。未指定 --out 或 --out-dir 时，混合产物按格式分别保存到 videos、images、speech 或 translations，文件名保留原始序号。无扩展名的译文 URL 先用 Data.FileType，否则用 bin。--force 只会替换预检时已经存在的文件。FAILED、CANCELED 和 UNKNOWN 任务不可恢复，保留服务端消息，且 recovery 为 none。",
     },
   ],
   validate: (flags) => {
@@ -235,27 +235,46 @@ export default defineCommand({
         return;
       }
 
-      const subDir = inferSubDir(artifacts[0]?.format);
       let destPaths: string[];
       try {
         if (!flags.out && !flags.outDir) {
-          preflightDeliveryDirectory(settings, { subDir, localize, ledger });
-        }
-        destPaths = allocateDestPaths({
-          count: artifacts.length,
-          explicitOut: flags.out,
-          outDir: flags.outDir,
-          settings,
-          subDir,
-          nameForIndex: (destIndex) => {
-            const artifact = artifacts[destIndex]!;
+          const seenSubDirs = new Set<string>();
+          for (const artifact of artifacts) {
+            const subDir = inferSubDir(artifact.format);
+            if (seenSubDirs.has(subDir)) continue;
+            seenSubDirs.add(subDir);
+            preflightDeliveryDirectory(settings, { subDir, localize, ledger });
+          }
+          destPaths = artifacts.map((artifact) => {
             const format = artifact.format ?? "bin";
             const prefix = taskId ? `${taskId}` : "artifact";
-            return artifacts.length > 1
-              ? `${prefix}_${artifact.index}.${format}`
-              : `${prefix}.${format}`;
-          },
-        });
+            return allocateDestPaths({
+              count: 1,
+              settings,
+              subDir: inferSubDir(artifact.format),
+              nameForIndex: () =>
+                artifacts.length > 1
+                  ? `${prefix}_${artifact.index}.${format}`
+                  : `${prefix}.${format}`,
+            })[0]!;
+          });
+        } else {
+          destPaths = allocateDestPaths({
+            count: artifacts.length,
+            explicitOut: flags.out,
+            outDir: flags.outDir,
+            settings,
+            subDir: inferSubDir(artifacts[0]?.format),
+            nameForIndex: (destIndex) => {
+              const artifact = artifacts[destIndex]!;
+              const format = artifact.format ?? "bin";
+              const prefix = taskId ? `${taskId}` : "artifact";
+              return artifacts.length > 1
+                ? `${prefix}_${artifact.index}.${format}`
+                : `${prefix}.${format}`;
+            },
+          });
+        }
       } catch (error) {
         await deliverArtifacts({
           ledger,

@@ -35,7 +35,9 @@ let failure:
   | "combined-budget"
   | "concurrent-peer"
   | "hung-submit-peer"
-  | "malformed-frame";
+  | "malformed-frame"
+  | "corrupt-final-frame"
+  | "stream-hold";
 let failPeer: ServerResponse | undefined;
 let stalledPeer: ServerResponse | undefined;
 let stalledPeerWatchdogFired: boolean;
@@ -43,6 +45,9 @@ let downloadResponseClosed: boolean;
 let downloadWatchdogFired: boolean;
 let submitResponseClosed: boolean;
 let submitWatchdogFired: boolean;
+let streamHoldDest: string | undefined;
+let streamResponseClosed: boolean;
+let streamWatchdogFired: boolean;
 const audio = Buffer.from([0, 255, 13, 10, 1, 2, 3]);
 beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), "bl-synthesize-output-"));
@@ -55,6 +60,9 @@ beforeEach(async () => {
   downloadWatchdogFired = false;
   submitResponseClosed = false;
   submitWatchdogFired = false;
+  streamHoldDest = undefined;
+  streamResponseClosed = false;
+  streamWatchdogFired = false;
   server = createServer(async (request, response) => {
     if (request.url?.startsWith("/audio/")) {
       downloads++;
@@ -139,9 +147,34 @@ beforeEach(async () => {
       return;
     }
     if (stream) {
+      if (failure === "stream-hold") {
+        if (streamHoldDest) writeFileSync(streamHoldDest, "racer");
+        response.on("close", () => {
+          streamResponseClosed = true;
+        });
+        const watchdog = setTimeout(() => {
+          streamWatchdogFired = true;
+          response.destroy();
+        }, 1_500);
+        response.on("close", () => clearTimeout(watchdog));
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        response.write(
+          `data: ${JSON.stringify({ output: { audio: { data: audio.subarray(0, 3).toString("base64") } } })}\n\n`,
+        );
+        return;
+      }
       response.writeHead(200, { "content-type": "text/event-stream" });
       if (failure === "malformed-frame") {
         response.write("data: malformed\n\n");
+      }
+      if (failure === "corrupt-final-frame") {
+        response.write(
+          `data: ${JSON.stringify({ output: { audio: { data: audio.subarray(0, 3).toString("base64") } } })}\n\n`,
+        );
+        response.end(
+          `data: ${JSON.stringify({ output: { audio: { data: "AQ!D", url: `${origin}/audio/full.mp3` }, finish_reason: "stop" } })}\n\n`,
+        );
+        return;
       }
       response.write(
         `data: ${JSON.stringify({ output: { audio: { data: audio.subarray(0, 3).toString("base64") } } })}\n\n`,
@@ -187,11 +220,17 @@ async function invoke(
     dryRun?: boolean;
     chinese?: boolean;
     timeout?: number;
+    stdoutFailAfterWrite?: number;
   },
 ) {
   const chunks: Buffer[] = [];
   let stderr = "";
+  let stdoutWrites = 0;
   const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    stdoutWrites += 1;
+    if (display.stdoutFailAfterWrite !== undefined && stdoutWrites > display.stdoutFailAfterWrite) {
+      throw new Error("stdout write failed");
+    }
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
     return true;
   });
@@ -363,6 +402,52 @@ test.each(displays)(
     verifyDiagnostics(result, display.format, display.verbose);
   },
 );
+test("stream publish failure before reading cancels the unread response", async () => {
+  failure = "stream-hold";
+  const destination = join(directory, "stream-hold.pcm");
+  streamHoldDest = destination;
+  const started = Date.now();
+  const result = await invoke(
+    { ...flags, stream: true, out: destination },
+    { format: "json", quiet: true },
+  );
+  expect(Date.now() - started).toBeLessThan(1_000);
+  expect(result.exitCode, result.stderr).toBe(ExitCode.GENERAL);
+  expect(readFileSync(destination, "utf8")).toBe("racer");
+  expect(`${result.stdout}\n${result.stderr}`).toMatch(/already exists|已存在/);
+  await vi.waitFor(() => expect(streamResponseClosed).toBe(true), { timeout: 600 });
+  expect(streamWatchdogFired).toBe(false);
+});
+test("stdout stream write failure cancels the unread response", async () => {
+  failure = "stream-hold";
+  const started = Date.now();
+  const result = await invoke(
+    { ...flags, stream: true },
+    { format: "text", quiet: true, stdoutFailAfterWrite: 0 },
+  );
+  expect(Date.now() - started).toBeLessThan(1_000);
+  expect(result.exitCode).toBeGreaterThan(0);
+  expect(`${result.stdout}\n${result.stderr}`).toMatch(/stdout write failed/);
+  await vi.waitFor(() => expect(streamResponseClosed).toBe(true), { timeout: 600 });
+  expect(streamWatchdogFired).toBe(false);
+});
+test("a corrupt final frame keeps the full audio URL and does not save", async () => {
+  failure = "corrupt-final-frame";
+  const destination = join(directory, "corrupt-final.pcm");
+  const result = await invoke(
+    { ...flags, stream: true, out: destination },
+    { format: "json", quiet: true },
+  );
+  expect(result.exitCode).toBe(ExitCode.GENERAL);
+  expect(existsSync(destination)).toBe(false);
+  const data = JSON.parse(result.stdout);
+  expect(data.artifacts[0]).toMatchObject({
+    status: "failed",
+    url: `${origin}/audio/full.mp3`,
+  });
+  expect(`${result.stdout}\n${result.stderr}`).toContain(`${origin}/audio/full.mp3`);
+});
+
 test("a malformed stream frame fails download and leaves no published file", async () => {
   failure = "malformed-frame";
   const destination = join(directory, "malformed.pcm");

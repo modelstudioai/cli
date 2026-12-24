@@ -1101,12 +1101,10 @@ async function* streamAudioChunks(
     }
 
     const audioData = chunk.output?.audio?.data;
+    const stoppedNow = chunk.output?.finish_reason === "stop";
+    if (stoppedNow) onStop(chunk.output?.audio?.url);
     if (audioData) yield decodeStrictBase64(audioData);
-
-    if (chunk.output?.finish_reason === "stop") {
-      onStop(chunk.output?.audio?.url);
-      return;
-    }
+    if (stoppedNow) return;
   }
 }
 
@@ -1174,6 +1172,7 @@ async function handleStreamMode(
     let stopped = false;
     let lastAudioUrl: string | undefined;
     let received = 0;
+    let bodyConsumed = false;
     const artifact: ArtifactSpec = {
       index: 0,
       destPath: outPath ?? "",
@@ -1193,53 +1192,60 @@ async function handleStreamMode(
       }
     });
 
-    if (!outPath) {
-      // Bytes already written cannot be withdrawn (W5); incomplete / empty still fails.
-      try {
-        for await (const buffer of chunks) {
-          received += buffer.byteLength;
-          process.stdout.write(buffer);
+    try {
+      if (!outPath) {
+        // Bytes already written cannot be withdrawn (W5); incomplete / empty still fails.
+        try {
+          for await (const buffer of chunks) {
+            received += buffer.byteLength;
+            process.stdout.write(buffer);
+          }
+        } catch (error) {
+          if (budget.signal.aborted) throw budget.signal.reason;
+          throwAsPublishDownloadError(error);
         }
-      } catch (error) {
-        if (budget.signal.aborted) throw budget.signal.reason;
-        throwAsPublishDownloadError(error);
+        if (!stopped || received === 0) {
+          throw new BailianError(
+            localize({
+              "en-US": "Audio stream ended before completion.",
+              "zh-CN": "音频流在完成前结束。",
+            }),
+            ExitCode.GENERAL,
+            lastAudioUrl
+              ? localize({
+                  "en-US": `Full audio URL: ${lastAudioUrl}`,
+                  "zh-CN": `完整音频 URL：${lastAudioUrl}`,
+                })
+              : undefined,
+          );
+        }
+        bodyConsumed = true;
+        return;
       }
-      if (!stopped || received === 0) {
-        throw new BailianError(
-          localize({
-            "en-US": "Audio stream ended before completion.",
-            "zh-CN": "音频流在完成前结束。",
-          }),
-          ExitCode.GENERAL,
-          lastAudioUrl
-            ? localize({
-                "en-US": `Full audio URL: ${lastAudioUrl}`,
-                "zh-CN": `完整音频 URL：${lastAudioUrl}`,
-              })
-            : undefined,
-        );
-      }
-      return;
-    }
 
-    artifact.source = {
-      kind: "stream",
-      stream: Readable.from(completeAudioStream(chunks, () => stopped)),
-    };
-    await deliverArtifacts({
-      items: [artifact],
-      ledger: delivery.ledger,
-      output: commandOutput,
-      quiet: quietDownloads(settings),
-      budget,
-      legacy: () => ({
-        saved: outPath,
-        ...(lastAudioUrl ? { audio_url: lastAudioUrl } : {}),
-        model: body.model,
-        voice: body.input.voice,
-      }),
-    });
-    commandOutput.info({ "en-US": `Saved: ${outPath}`, "zh-CN": `已保存：${outPath}` });
+      artifact.source = {
+        kind: "stream",
+        stream: Readable.from(completeAudioStream(chunks, () => stopped)),
+      };
+      await deliverArtifacts({
+        items: [artifact],
+        ledger: delivery.ledger,
+        output: commandOutput,
+        quiet: quietDownloads(settings),
+        budget,
+        legacy: () => ({
+          saved: outPath,
+          ...(lastAudioUrl ? { audio_url: lastAudioUrl } : {}),
+          model: body.model,
+          voice: body.input.voice,
+        }),
+      });
+      bodyConsumed = true;
+      commandOutput.info({ "en-US": `Saved: ${outPath}`, "zh-CN": `已保存：${outPath}` });
+    } finally {
+      // Cancel unread body without waiting; cancel errors must not replace the original failure.
+      if (!bodyConsumed) void res.body?.cancel().catch(() => {});
+    }
   } finally {
     budget.release();
   }

@@ -39,6 +39,7 @@ import {
   withDeliveryBudget,
 } from "../shared/delivery.ts";
 import { isHttpUrl } from "../shared/translation.ts";
+import { taskArtifactIndexForUrl } from "../shared/task-artifacts.ts";
 
 /** Floor aligned with video edit/ref long-running tasks. */
 export const SPECIALIZED_VIDEO_TIMEOUT_FLOOR_SEC = 600;
@@ -428,6 +429,9 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
     }
 
     const videoUrls = options.extractVideoUrl(taskResponse);
+    const mixedIndexes = videoUrls.map(
+      (url, ordinal) => taskArtifactIndexForUrl(taskResponse.output, url) ?? ordinal,
+    );
     const recovery = {
       kind: "task_get" as const,
       hint: localize({
@@ -460,8 +464,8 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
         return;
       }
       reportUrlOnlyResult({
-        items: videoUrls.map((url, index) => ({
-          index,
+        items: videoUrls.map((url, ordinal) => ({
+          index: mixedIndexes[ordinal]!,
           url,
           format: "mp4",
           task_id: taskId,
@@ -530,9 +534,9 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
       const failure = multipleArtifactsForSingleOut(videoUrls.length, localize);
       await deliverArtifacts({
         ledger,
-        items: videoUrls.map((url, index) => ({
+        items: videoUrls.map((url, ordinal) => ({
           ...urlArtifactSpec({
-            index,
+            index: mixedIndexes[ordinal]!,
             destPath: explicitOut,
             url,
             force,
@@ -564,8 +568,8 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
       await deliverArtifacts({
         ledger,
         items: planFailureSpecs(
-          videoUrls.map((url, index) => ({
-            index,
+          videoUrls.map((url, ordinal) => ({
+            index: mixedIndexes[ordinal]!,
             url,
             format: "mp4",
             taskId,
@@ -582,10 +586,10 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
 
     await deliverArtifacts({
       ledger,
-      items: videoUrls.map((url, index) =>
+      items: videoUrls.map((url, ordinal) =>
         urlArtifactSpec({
-          index,
-          destPath: destPaths[index]!,
+          index: mixedIndexes[ordinal]!,
+          destPath: destPaths[ordinal]!,
           url,
           force: force && Boolean(explicitOut),
           format: "mp4",

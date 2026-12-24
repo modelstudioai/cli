@@ -878,6 +878,78 @@ describe("omni audio integrity", () => {
     expect(readFileSync(audioOut, "utf8")).toBe("previous-audio");
   });
 
+  test("omni --force identity change keeps text and does not hint --force", async () => {
+    const audioOut = join(directory, "voice.wav");
+    writeFileSync(audioOut, "previous-audio");
+    handler = (_request, response) => {
+      replaceFile(audioOut);
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(
+        sse([
+          {
+            choices: [
+              { delta: { content: "hello", audio: { data: "AQID" } }, finish_reason: "stop" },
+            ],
+          },
+        ]),
+      );
+    };
+    const result = await run(["omni", "--message", "hi", "--audio-out", audioOut, "--force"]);
+    const body = parseStdoutJson<{ content?: string; audio_saved?: string; artifacts?: unknown }>(
+      result.stdout,
+    );
+    expect(body.content, `${result.stdout}\n${result.stderr}`).toBe("hello");
+    expect(body.artifacts).toBeUndefined();
+    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).not.toBe(0);
+    expect(readFileSync(audioOut, "utf8")).toBe("replacement");
+    const error = parseStdoutJson<{ error?: { hint?: string; message?: string } }>(result.stderr);
+    expect(`${error.error?.hint ?? ""}\n${error.error?.message ?? ""}`).not.toMatch(/--force/);
+  });
+
+  test("omni audio construction failure still returns text", async () => {
+    const audioOut = join(directory, "voice.wav");
+    writeFileSync(audioOut, "previous-audio");
+    handler = (_request, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(
+        sse([
+          {
+            choices: [
+              { delta: { content: "hello", audio: { data: "AQID" } }, finish_reason: "stop" },
+            ],
+          },
+        ]),
+      );
+    };
+    const originalConcat = Buffer.concat.bind(Buffer);
+    Buffer.concat = ((list: readonly Uint8Array[], totalLength?: number) => {
+      const first = list[0];
+      if (
+        list.length === 2 &&
+        first instanceof Buffer &&
+        first.length === 44 &&
+        first.toString("ascii", 0, 4) === "RIFF"
+      ) {
+        throw new Error("wav construct failed");
+      }
+      return originalConcat(list as Buffer[], totalLength);
+    }) as typeof Buffer.concat;
+    try {
+      const result = await run(["omni", "--message", "hi", "--audio-out", audioOut, "--force"]);
+      const body = parseStdoutJson<{ content?: string; audio_saved?: string; artifacts?: unknown }>(
+        result.stdout,
+      );
+      expect(body.content, `${result.stdout}\n${result.stderr}`).toBe("hello");
+      expect(body.artifacts).toBeUndefined();
+      expect(result.exitCode, `${result.stdout}\n${result.stderr}`).not.toBe(0);
+      expect(body.audio_saved).toBeUndefined();
+      expect(readFileSync(audioOut, "utf8")).toBe("previous-audio");
+      expect(`${result.stdout}\n${result.stderr}`).toMatch(/wav construct failed/);
+    } finally {
+      Buffer.concat = originalConcat;
+    }
+  });
+
   test("text-only omni accepts a normal EOF without a finish reason", async () => {
     const { result } = await omni(
       (response) => {
@@ -922,7 +994,83 @@ describe("omni audio integrity", () => {
       "--dry-run",
     ]);
     expect(`${preview.stdout}\n${preview.stderr}`).not.toMatch(/already exists|已存在/);
-    expect(requests.some((request) => request.includes("/api/v1/uploads"))).toBe(true);
+    expect(requests).toEqual([]);
+    const previewBody = parseStdoutJson<{
+      request?: { messages?: Array<{ content?: Array<{ image_url?: { url?: string } }> }> };
+    }>(preview.stdout);
+    const previewImage = previewBody.request?.messages
+      ?.flatMap((message) => (Array.isArray(message.content) ? message.content : []))
+      .find((part) => part.image_url?.url);
+    expect(previewImage?.image_url?.url).toBe(image);
+  });
+
+  test("image edit --dry-run with a local file makes no remote request", async () => {
+    const local = join(directory, "source.png");
+    writeFileSync(local, "png");
+    handler = (_request, response) => {
+      response.writeHead(500).end();
+    };
+    const result = await run([
+      "image",
+      "edit",
+      "--model",
+      "qwen-image-3.0",
+      "--prompt",
+      "lake",
+      "--image",
+      local,
+      "--dry-run",
+    ]);
+    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(requests).toEqual([]);
+    const body = parseStdoutJson<{
+      request?: { input?: { messages?: Array<{ content?: Array<{ image?: string }> }> } };
+    }>(result.stdout);
+    expect(body.request?.input?.messages?.[0]?.content?.[0]?.image).toBe(local);
+  });
+
+  test("omni --dry-run with local image audio and video makes no remote request", async () => {
+    const image = join(directory, "source.png");
+    const audio = join(directory, "source.wav");
+    const video = join(directory, "source.mp4");
+    writeFileSync(image, "png");
+    writeFileSync(audio, "wav");
+    writeFileSync(video, "mp4");
+    handler = (_request, response) => {
+      response.writeHead(500).end();
+    };
+    const result = await run([
+      "omni",
+      "--message",
+      "hi",
+      "--image",
+      image,
+      "--audio",
+      audio,
+      "--video",
+      video,
+      "--dry-run",
+      "--text-only",
+    ]);
+    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(requests).toEqual([]);
+    const body = parseStdoutJson<{
+      request?: {
+        messages?: Array<{
+          content?: Array<{
+            image_url?: { url?: string };
+            input_audio?: { data?: string };
+            video_url?: { url?: string };
+          }>;
+        }>;
+      };
+    }>(result.stdout);
+    const parts = body.request?.messages?.flatMap((message) =>
+      Array.isArray(message.content) ? message.content : [],
+    );
+    expect(parts?.some((part) => part.image_url?.url === image)).toBe(true);
+    expect(parts?.some((part) => part.input_audio?.data === audio)).toBe(true);
+    expect(parts?.some((part) => part.video_url?.url === video)).toBe(true);
   });
 });
 
@@ -1176,6 +1324,300 @@ describe("task recovery contracts", () => {
     };
     expect(artifact?.error?.message, `${result.stdout}\n${result.stderr}`).toMatch(/query failed/);
     expect(artifact?.recovery?.kind).not.toBe("none");
+  });
+
+  test.each(["FAILED", "CANCELED", "UNKNOWN"] as const)(
+    "wait-mode terminal %s reports recovery none",
+    async (status) => {
+      const cases = [
+        {
+          name: "image generate",
+          args: [
+            "image",
+            "generate",
+            "--model",
+            "wan2.6-t2i",
+            "--prompt",
+            "lake",
+            "--poll-interval",
+            "0.01",
+            "--out-dir",
+            join(directory, "images"),
+          ],
+        },
+        {
+          name: "video generate",
+          args: [
+            "video",
+            "generate",
+            "--prompt",
+            "lake",
+            "--poll-interval",
+            "0.01",
+            "--out-dir",
+            join(directory, "videos"),
+          ],
+        },
+        {
+          name: "image translate",
+          args: [
+            "image",
+            "translate",
+            "--image",
+            "https://example.com/poster.png",
+            "--target-lang",
+            "en",
+            "--poll-interval",
+            "0.01",
+            "--out-dir",
+            join(directory, "translated"),
+          ],
+        },
+        {
+          name: "omni translate",
+          args: [
+            "omni",
+            "translate",
+            "--file",
+            "https://example.com/a.pdf",
+            "--target-lang",
+            "en",
+            "--poll-interval",
+            "0.01",
+            "--out-dir",
+            join(directory, "docs"),
+          ],
+        },
+        {
+          name: "video retalk",
+          args: [
+            "video",
+            "retalk",
+            "--video",
+            "https://example.com/v.mp4",
+            "--audio",
+            "https://example.com/a.wav",
+            "--poll-interval",
+            "0.01",
+            "--out-dir",
+            join(directory, "retalk"),
+          ],
+        },
+      ];
+      for (const entry of cases) {
+        handler = (request, response) => {
+          if (request.method === "POST") {
+            json(response, {
+              output: { task_id: "task-1", task_status: "PENDING" },
+              request_id: "req-submit",
+            });
+            return;
+          }
+          json(response, {
+            output: {
+              task_id: "task-1",
+              task_status: status,
+              code: "ServerCode",
+              message: `server says ${status}`,
+            },
+            request_id: "req-terminal",
+          });
+        };
+        const result = await run(entry.args);
+        expect(result.exitCode, `${entry.name}\n${result.stdout}\n${result.stderr}`).not.toBe(0);
+        const artifact = artifactsOf(result.stdout)[0] as {
+          error?: { message?: string; api_code?: string; request_id?: string };
+          recovery?: { kind?: string };
+          task_id?: string;
+        };
+        expect(artifact?.error?.message, `${entry.name}\n${result.stdout}\n${result.stderr}`).toBe(
+          `server says ${status}`,
+        );
+        expect(artifact?.error?.api_code, entry.name).toBe("ServerCode");
+        expect(artifact?.error?.request_id, entry.name).toBe("req-terminal");
+        expect(artifact?.task_id, entry.name).toBe("task-1");
+        expect(artifact?.recovery?.kind, entry.name).toBe("none");
+      }
+    },
+  );
+
+  test("video download reports the mixed-task original index and does not save images", async () => {
+    handler = (request, response) => {
+      if (request.url?.startsWith("/files/")) {
+        bytes(response, "clip");
+        return;
+      }
+      json(response, {
+        output: {
+          task_id: "task-1",
+          task_status: "SUCCEEDED",
+          image_url: `${origin}/files/poster.jpg`,
+          results: [{ url: `${origin}/files/clip.mp4` }],
+        },
+        request_id: "req-1",
+      });
+    };
+    const destination = join(directory, "clip.mp4");
+    const result = await run(["video", "download", "--task-id", "task-1", "--out", destination]);
+    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+    const artifact = artifactsOf(result.stdout)[0] as {
+      index?: number;
+      url?: string;
+      path?: string;
+    };
+    expect(artifact?.index).toBe(1);
+    expect(artifact?.url).toBe(`${origin}/files/clip.mp4`);
+    expect(readFileSync(destination, "utf8")).toBe("clip");
+    expect(requests.some((entry) => entry.includes("poster.jpg"))).toBe(false);
+  });
+
+  test.each([
+    {
+      name: "video generate",
+      args: ["video", "generate", "--prompt", "lake", "--poll-interval", "0.01"],
+    },
+    {
+      name: "video retalk",
+      args: [
+        "video",
+        "retalk",
+        "--video",
+        "https://example.com/source.mp4",
+        "--audio",
+        "https://example.com/source.wav",
+        "--poll-interval",
+        "0.01",
+      ],
+    },
+    {
+      name: "video style",
+      args: [
+        "video",
+        "style",
+        "--video",
+        "https://example.com/source.mp4",
+        "--poll-interval",
+        "0.01",
+      ],
+    },
+  ])("$name wait delivery reports the mixed-task original index", async ({ args }) => {
+    handler = (request, response) => {
+      if (request.url?.startsWith("/files/")) {
+        bytes(response, "clip");
+        return;
+      }
+      if (request.method === "POST") {
+        json(response, {
+          output: { task_id: "task-1", task_status: "PENDING" },
+          request_id: "req-submit",
+        });
+        return;
+      }
+      json(response, {
+        output: {
+          task_id: "task-1",
+          task_status: "SUCCEEDED",
+          image_url: `${origin}/files/poster.jpg`,
+          results: [{ url: `${origin}/files/clip.mp4` }],
+        },
+        request_id: "req-1",
+      });
+    };
+    const destination = join(directory, "clip.mp4");
+    const result = await run([...args, "--out", destination]);
+    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+    const artifact = artifactsOf(result.stdout)[0] as { index?: number; url?: string };
+    expect(artifact?.index).toBe(1);
+    expect(artifact?.url).toBe(`${origin}/files/clip.mp4`);
+    expect(readFileSync(destination, "utf8")).toBe("clip");
+    expect(requests.some((entry) => entry.includes("poster.jpg"))).toBe(false);
+  });
+
+  test("single-task --out reports saved size when the mixed original index is not 0", async () => {
+    handler = (request, response) => {
+      if (request.url?.startsWith("/files/")) {
+        bytes(response, "clip");
+        return;
+      }
+      if (request.method === "POST") {
+        json(response, {
+          output: { task_id: "task-1", task_status: "PENDING" },
+          request_id: "req-submit",
+        });
+        return;
+      }
+      json(response, {
+        output: {
+          task_id: "task-1",
+          task_status: "SUCCEEDED",
+          image_url: `${origin}/files/poster.jpg`,
+          results: [{ url: `${origin}/files/clip.mp4` }],
+        },
+        request_id: "req-1",
+      });
+    };
+    const destination = join(directory, "clip.mp4");
+    const result = await runCommandInProcess(
+      ROUTES,
+      [
+        "video",
+        "generate",
+        "--prompt",
+        "lake",
+        "--poll-interval",
+        "0.01",
+        "--out",
+        destination,
+        "--api-key",
+        "sk-test",
+        "--base-url",
+        origin,
+        "--quiet",
+      ],
+      ENV,
+      { cwd: directory },
+    );
+    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(result.stdout).toContain("4 B");
+    expect(result.stdout).not.toContain("0 B");
+    expect(readFileSync(destination, "utf8")).toBe("clip");
+  });
+
+  test("wait-mode timeout while RUNNING stays recoverable by task_id", async () => {
+    handler = (request, response) => {
+      if (request.method === "POST") {
+        json(response, {
+          output: { task_id: "task-1", task_status: "PENDING" },
+          request_id: "req-submit",
+        });
+        return;
+      }
+      json(response, {
+        output: { task_id: "task-1", task_status: "RUNNING" },
+        request_id: "req-running",
+      });
+    };
+    const result = await run([
+      "image",
+      "generate",
+      "--model",
+      "wan2.6-t2i",
+      "--prompt",
+      "lake",
+      "--poll-interval",
+      "0.01",
+      "--timeout",
+      "0.3",
+      "--out-dir",
+      join(directory, "images"),
+    ]);
+    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).not.toBe(0);
+    const artifact = artifactsOf(result.stdout)[0] as {
+      recovery?: { kind?: string };
+      task_id?: string;
+    };
+    expect(artifact?.task_id).toBe("task-1");
+    expect(artifact?.recovery?.kind).toBe("task_get");
   });
 });
 

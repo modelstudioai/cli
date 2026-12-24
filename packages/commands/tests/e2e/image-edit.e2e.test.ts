@@ -114,7 +114,7 @@ describe("e2e: image edit", () => {
     expect(data.mode).toBe("sync");
     expect(data.request?.model).toBe("wan2.7-image");
     expect(data.request?.input?.messages?.[0]?.content?.[0]?.image).toBe(
-      "data:image/png;base64,<omitted>",
+      join(e2eFixturesDir, ".smoke-32.png"),
     );
   });
 

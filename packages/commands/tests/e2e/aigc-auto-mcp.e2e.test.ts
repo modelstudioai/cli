@@ -82,7 +82,7 @@ describe("e2e: aigc auto → mcp", () => {
     expect(data.arguments?.image_url).toBe("https://example.com/a.png");
   });
 
-  test("image edit auto 本地图片内联为脱敏 data URI", async () => {
+  test("image edit auto 本地图片 dry-run 保留原始路径", async () => {
     const configDir = makeE2eOutputDir("aigc-auto-image-edit-local");
     const imagePath = join(configDir, "input.png");
     writeFileSync(imagePath, Buffer.from([1, 2, 3]));
@@ -102,7 +102,7 @@ describe("e2e: aigc auto → mcp", () => {
     ]);
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<McpPreview>(stdout);
-    expect(data.arguments?.image_url).toBe("data:image/png;base64,<omitted>");
+    expect(data.arguments?.image_url).toBe(imagePath);
   });
 
   test("image edit auto 多图输入被拒 (USAGE 2)", async () => {

@@ -552,7 +552,7 @@ test("generate polling failure reports every task before one summary error", asy
         request_id: "request-test",
         hint: `Inspect with task_id task-${number}.`,
       },
-      recovery: expect.objectContaining({ kind: "task_get" }),
+      recovery: { kind: "none" },
     })),
   });
   expect(result.diagnostics).toHaveLength(1);

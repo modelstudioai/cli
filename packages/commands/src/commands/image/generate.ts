@@ -201,9 +201,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "--timeout is the total budget for submit, polling and download. An existing file is never overwritten silently: auto names get a numeric suffix, and --force with an explicit --out-prefix replaces only a file that already existed at preflight. Extra images beyond the reserved slots get unused names and are never overwritten. --async is rejected for synchronous image models; asynchronous models ignore --out-dir/--out-prefix/--force and only return task IDs. Results add artifacts[] next to the existing fields; failed items are reported before the command exits non-zero.",
+        "--timeout is the total budget for submit, polling and download. An existing file is never overwritten silently: auto names get a numeric suffix, and --force with an explicit --out-prefix replaces only a file that already existed at preflight. Extra images beyond the reserved slots get unused names and are never overwritten. --async is rejected for synchronous image models; asynchronous models ignore --out-dir/--out-prefix/--force and only return task IDs. Results add artifacts[] next to the existing fields; failed items are reported before the command exits non-zero. Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none.",
       "zh-CN":
-        "--timeout 是提交、轮询与下载的总预算。已存在的文件不会被静默覆盖：自动命名会追加数字后缀，显式 --out-prefix 配合 --force 只会替换预检时已经存在的文件。超出预留槽位的额外图片使用未占用的名称，不会覆盖已有文件。同步图片模型会拒绝 --async；异步模型会忽略 --out-dir/--out-prefix/--force，仅返回任务 ID。结果在原有字段之外新增 artifacts[]；失败项会先报告，再以非零退出。",
+        "--timeout 是提交、轮询与下载的总预算。已存在的文件不会被静默覆盖：自动命名会追加数字后缀，显式 --out-prefix 配合 --force 只会替换预检时已经存在的文件。超出预留槽位的额外图片使用未占用的名称，不会覆盖已有文件。同步图片模型会拒绝 --async；异步模型会忽略 --out-dir/--out-prefix/--force，仅返回任务 ID。结果在原有字段之外新增 artifacts[]；失败项会先报告，再以非零退出。等待模式的 FAILED、CANCELED 和 UNKNOWN 项 recovery 为 none。",
     },
   ],
   validate: (flags) => {

@@ -25,6 +25,20 @@ function serverTaskMessage(output: DashScopeTaskResponse["output"]): string | un
   return String(text);
 }
 
+const terminalTaskFailures = new WeakSet<BailianError>();
+
+/** True when the error (or its cause chain) is a parsed FAILED/CANCELED/UNKNOWN task. */
+export function isTerminalTaskFailure(error: unknown): boolean {
+  let current: unknown = error;
+  const seen = new Set<unknown>();
+  while (current instanceof Error && !seen.has(current)) {
+    seen.add(current);
+    if (current instanceof BailianError && terminalTaskFailures.has(current)) return true;
+    current = current.cause;
+  }
+  return false;
+}
+
 /** Convert a parsed terminal task snapshot into an unrecoverable task failure. */
 export function terminalTaskFailure(
   data: DashScopeTaskResponse,
@@ -42,12 +56,14 @@ export function terminalTaskFailure(
             "zh-CN": `任务以状态 ${status} 结束。`,
           },
     );
-  return new BailianError(message, ExitCode.GENERAL, undefined, {
+  const error = new BailianError(message, ExitCode.GENERAL, undefined, {
     api: {
       apiCode: taskApiCode(data.output),
       requestId: taskRequestId(data),
     },
   });
+  terminalTaskFailures.add(error);
+  return error;
 }
 
 /**

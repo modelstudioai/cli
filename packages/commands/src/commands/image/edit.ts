@@ -218,9 +218,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "--timeout is the total budget for submit, polling and download. An existing file is never overwritten silently: auto names get a numeric suffix, and --force with an explicit --out-prefix replaces only a file that already existed at preflight. Extra images beyond the reserved slots get unused names and are never overwritten. --async is rejected for synchronous image models; asynchronous models ignore --out-dir/--out-prefix/--force and only return task IDs. Results add artifacts[] next to the existing fields; failed items are reported before the command exits non-zero.",
+        "--timeout is the total budget for submit, polling and download. An existing file is never overwritten silently: auto names get a numeric suffix, and --force with an explicit --out-prefix replaces only a file that already existed at preflight. Extra images beyond the reserved slots get unused names and are never overwritten. --async is rejected for synchronous image models; asynchronous models ignore --out-dir/--out-prefix/--force and only return task IDs. Results add artifacts[] next to the existing fields; failed items are reported before the command exits non-zero. --dry-run does not upload local images and keeps the original local paths in the preview. Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none.",
       "zh-CN":
-        "--timeout 是提交、轮询与下载的总预算。已存在的文件不会被静默覆盖：自动命名会追加数字后缀，显式 --out-prefix 配合 --force 只会替换预检时已经存在的文件。超出预留槽位的额外图片使用未占用的名称，不会覆盖已有文件。同步图片模型会拒绝 --async；异步模型会忽略 --out-dir/--out-prefix/--force，仅返回任务 ID。结果在原有字段之外新增 artifacts[]；失败项会先报告，再以非零退出。",
+        "--timeout 是提交、轮询与下载的总预算。已存在的文件不会被静默覆盖：自动命名会追加数字后缀，显式 --out-prefix 配合 --force 只会替换预检时已经存在的文件。超出预留槽位的额外图片使用未占用的名称，不会覆盖已有文件。同步图片模型会拒绝 --async；异步模型会忽略 --out-dir/--out-prefix/--force，仅返回任务 ID。结果在原有字段之外新增 artifacts[]；失败项会先报告，再以非零退出。--dry-run 不上传本地图片，预览保留原始本地路径。等待模式的 FAILED、CANCELED 和 UNKNOWN 项 recovery 为 none。",
     },
   ],
   validate: (flags) => {
@@ -242,18 +242,6 @@ export default defineCommand({
   async run(ctx) {
     const { settings, flags } = ctx;
     const prompt = flags.prompt;
-    // --async only returns task IDs and ignores delivery flags.
-    const planDelivery = (): ImageDeliveryPlan =>
-      prepareImageDelivery({
-        flags,
-        settings,
-        localize: ctx.localize,
-        defaultPrefix: defaultImagePrefix("edited", prompt),
-        knownItemCount: (flags.n ?? 1) * getConcurrency(flags),
-        imagesPerRequest: flags.n ?? 1,
-      });
-    // Validate destination before any upload or generation request (dry-run writes nothing).
-    const earlyPlan = flags.async || settings.dryRun ? undefined : planDelivery();
     // Normalize --image to string array (supports both single and repeated flags)
     let rawImages: string[] = [];
     if (Array.isArray(flags.image)) {
@@ -267,6 +255,19 @@ export default defineCommand({
       await handleAutoMcpMode(ctx.client, ctx.output, ctx.localize, settings, flags, rawImages);
       return;
     }
+
+    // --async only returns task IDs and ignores delivery flags.
+    const planDelivery = (): ImageDeliveryPlan =>
+      prepareImageDelivery({
+        flags,
+        settings,
+        localize: ctx.localize,
+        defaultPrefix: defaultImagePrefix("edited", prompt),
+        knownItemCount: (flags.n ?? 1) * getConcurrency(flags),
+        imagesPerRequest: flags.n ?? 1,
+      });
+    // Validate destination before any upload or generation request (dry-run writes nothing).
+    const earlyPlan = flags.async || settings.dryRun ? undefined : planDelivery();
 
     const model = resolvedModel || "qwen-image-3.0";
     const route = resolveImageEditApi(model);
@@ -293,35 +294,40 @@ export default defineCommand({
           ...(route.useSync ? { timeoutHint: IMAGE_NO_TASK_TIMEOUT_HINT } : {}),
         });
     try {
-      // Auto-upload local files in parallel and cancel siblings after the first failure.
-      const uploadAbort = new AbortController();
-      const onBudgetAbort = () => uploadAbort.abort(budget?.signal.reason);
-      if (budget?.signal.aborted) onBudgetAbort();
-      else budget?.signal.addEventListener("abort", onBudgetAbort, { once: true });
-      let uploadFailure: unknown;
-      let uploadFailed = false;
-      const uploads = rawImages.map((image) =>
-        ctx.client
-          .resolveImageInput(image, model, { signal: uploadAbort.signal })
-          .catch((error: unknown) => {
-            if (!uploadFailed) {
-              uploadFailed = true;
-              uploadFailure = error;
-              uploadAbort.abort(error);
-            }
-            throw error;
-          }),
-      );
       let resolvedImages: string[];
-      try {
-        const settled = await Promise.allSettled(uploads);
-        if (uploadFailed) throw uploadFailure;
-        resolvedImages = settled.map((entry) => {
-          if (entry.status === "rejected") throw entry.reason;
-          return entry.value;
-        });
-      } finally {
-        budget?.signal.removeEventListener("abort", onBudgetAbort);
+      if (settings.dryRun) {
+        // Preview original local paths; do not upload or convert files.
+        resolvedImages = rawImages;
+      } else {
+        // Auto-upload local files in parallel and cancel siblings after the first failure.
+        const uploadAbort = new AbortController();
+        const onBudgetAbort = () => uploadAbort.abort(budget?.signal.reason);
+        if (budget?.signal.aborted) onBudgetAbort();
+        else budget?.signal.addEventListener("abort", onBudgetAbort, { once: true });
+        let uploadFailure: unknown;
+        let uploadFailed = false;
+        const uploads = rawImages.map((image) =>
+          ctx.client
+            .resolveImageInput(image, model, { signal: uploadAbort.signal })
+            .catch((error: unknown) => {
+              if (!uploadFailed) {
+                uploadFailed = true;
+                uploadFailure = error;
+                uploadAbort.abort(error);
+              }
+              throw error;
+            }),
+        );
+        try {
+          const settled = await Promise.allSettled(uploads);
+          if (uploadFailed) throw uploadFailure;
+          resolvedImages = settled.map((entry) => {
+            if (entry.status === "rejected") throw entry.reason;
+            return entry.value;
+          });
+        } finally {
+          budget?.signal.removeEventListener("abort", onBudgetAbort);
+        }
       }
       const n = flags.n ?? 1;
 
@@ -493,25 +499,30 @@ async function handleAutoMcpMode(
     throw new BailianError("Provide one --image to edit.", ExitCode.USAGE);
   }
 
-  const imageUrl = resolveAutoImageInput(source);
   const concurrent = getConcurrency(flags);
-  const args = buildImageEditArgs({
-    imageUrl,
-    prompt: flags.prompt,
-    negativePrompt: flags.negativePrompt || undefined,
-  });
-
   if (settings.dryRun) {
+    const previewArgs = buildImageEditArgs({
+      imageUrl: source,
+      prompt: flags.prompt,
+      negativePrompt: flags.negativePrompt || undefined,
+    });
     commandOutput.result({
       server: AIGC_MCP_SERVER.image,
       url: client.url(bailianMcpPath(AIGC_MCP_SERVER.image)),
       tool: AIGC_MCP_TOOL.imageEdit,
-      arguments: { ...args, image_url: redactDataUri(imageUrl) },
+      arguments: { ...previewArgs, image_url: redactDataUri(source) },
       mode: "mcp",
       concurrent,
     });
     return;
   }
+
+  const imageUrl = resolveAutoImageInput(source);
+  const args = buildImageEditArgs({
+    imageUrl,
+    prompt: flags.prompt,
+    negativePrompt: flags.negativePrompt || undefined,
+  });
 
   const plan = prepareImageDelivery({
     flags,

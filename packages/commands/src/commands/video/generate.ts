@@ -45,6 +45,7 @@ import {
   type DeliveryFlagInput,
 } from "../shared/delivery.ts";
 import { pollDashScopeTask } from "../shared/dashscope-task.ts";
+import { taskArtifactIndexForUrl } from "../shared/task-artifacts.ts";
 import { deliverVideosPipelined, type VideoTaskOutcome } from "./deliver-shared.ts";
 import {
   isAutoModel,
@@ -284,9 +285,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Results add artifacts[] (index, status, path/url, task_id, stage, error, recovery) next to the existing fields; failed items are reported before the command exits non-zero.",
+        "Results add artifacts[] (index, status, path/url, task_id, stage, error, recovery) next to the existing fields; failed items are reported before the command exits non-zero. A single wait-mode task uses each video URL's mixed original index. Concurrent tasks remap report indexes to unique batch numbers; later retry uses task get / task download --index. Wait-mode FAILED, CANCELED, and UNKNOWN items use recovery none.",
       "zh-CN":
-        "结果在原有字段之外新增 artifacts[]（index、status、path/url、task_id、stage、error、recovery）；失败项会先报告，再以非零退出。",
+        "结果在原有字段之外新增 artifacts[]（index、status、path/url、task_id、stage、error、recovery）；失败项会先报告，再以非零退出。单任务等待模式使用每个视频 URL 的混合原始序号。并发任务会把报告序号重排为批次内唯一值；稍后补取以 task get / task download --index 为准。等待模式的 FAILED、CANCELED 和 UNKNOWN 项 recovery 为 none。",
     },
   ],
   validate: (flags) =>
@@ -658,7 +659,13 @@ export default defineCommand({
               taskId,
               { pollInterval, signal: budget.signal },
             );
-            return { kind: "videos", taskId, urls: taskVideoUrls(result.output) };
+            const urls = taskVideoUrls(result.output);
+            return {
+              kind: "videos",
+              taskId,
+              urls,
+              indexes: urls.map((url) => taskArtifactIndexForUrl(result.output, url) ?? 0),
+            };
           } catch (error) {
             return { kind: "failed", stage: "poll", taskId, error };
           }

@@ -39,7 +39,7 @@ Index: [index.md](index.md)
 #### Notes
 
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
-- Pass exactly one of --task-id or --url. --task-id re-queries the original task and saves every returned artifact (video, image, or translation). Use --index to fetch one item; output_video_url is ordered before video_url. --force replaces only a file that already existed at preflight. FAILED, CANCELED, and UNKNOWN tasks are unrecoverable and keep the server message.
+- Pass exactly one of --task-id or --url. --task-id re-queries the original task and saves every returned artifact (video, image, or translation). Use --index to fetch one item by the mixed original task order; output_video_url is ordered before video_url. Without --out or --out-dir, mixed items are saved under videos, images, speech, or translations by format, and filenames keep the original index. A translation URL with no extension uses Data.FileType, then bin. --force replaces only a file that already existed at preflight. FAILED, CANCELED, and UNKNOWN tasks are unrecoverable, keep the server message, and use recovery none.
 
 #### Examples
 
@@ -75,7 +75,7 @@ bl task download --url https://example.com/result.png --out image.png
 #### Notes
 
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
-- Works for video, image, and translation async tasks. The result includes choices, image_url, Data, and collected artifact URLs when the server returns them. artifacts[] lists distinct URLs, with output_video_url before video_url.
+- Works for video, image, and translation async tasks. The result includes choices, image_url, Data, and collected artifact URLs when the server returns them. artifacts[] lists distinct URLs in mixed original order, with output_video_url before video_url. The array order is the index used by task download --index.
 
 #### Examples
 

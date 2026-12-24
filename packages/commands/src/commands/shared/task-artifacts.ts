@@ -1,5 +1,6 @@
 import type { DashScopeTaskResponse } from "bailian-cli-core";
 import { orderedVideoFields } from "../video/model-defaults.ts";
+import { mapTranslationFileType } from "./translation.ts";
 
 export type TaskArtifactSource =
   | "output_video_url"
@@ -60,7 +61,9 @@ export function collectTaskArtifactUrls(
     items,
     output.Data?.TranslatedFileUrl,
     "translated_file_url",
-    formatFromUrl(output.Data?.TranslatedFileUrl ?? ""),
+    formatFromUrl(output.Data?.TranslatedFileUrl ?? "") ??
+      mapTranslationFileType(output.Data?.FileType) ??
+      "bin",
   );
   for (const choice of output.choices ?? []) {
     for (const item of choice.message?.content ?? []) {
@@ -122,4 +125,15 @@ export function publicTaskArtifactUrls(
 /** Infer a file format from a URL path, falling back to `fallback`. */
 export function artifactFormatFromUrl(url: string, fallback = "bin"): string {
   return formatFromUrl(url) ?? fallback;
+}
+
+/** Original mixed-list index for a URL, using the shared grouping order. */
+export function taskArtifactIndexForUrl(
+  output: DashScopeTaskResponse["output"],
+  url: string,
+  translationFailed = false,
+): number | undefined {
+  return groupTaskArtifactUrls(output, translationFailed).find(
+    (group) => group.artifact.url === url,
+  )?.index;
 }

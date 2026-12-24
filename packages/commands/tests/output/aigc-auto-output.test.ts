@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -16,6 +24,7 @@ import imageEdit from "../../src/commands/image/edit.ts";
 import synthesize from "../../src/commands/speech/synthesize.ts";
 import recognize from "../../src/commands/speech/recognize.ts";
 import videoGenerate from "../../src/commands/video/generate.ts";
+import * as imageDeliverShared from "../../src/commands/image/deliver-shared.ts";
 
 let directory: string;
 beforeEach(() => {
@@ -296,3 +305,74 @@ test.each([
     expect(result.closes).toBe(1);
   },
 );
+
+test("image edit auto --force plans once and keeps a destination replaced after preflight", async () => {
+  const destination = join(directory, "fixture.png");
+  writeFileSync(destination, "original");
+  const planSpy = vi.spyOn(imageDeliverShared, "prepareImageDelivery");
+  const settings = buildSettings({
+    flags: { output: "json", quiet: true },
+    env: {},
+    file: { output_dir: directory, timeout: 5 },
+    configPath: join(directory, "config.json"),
+  });
+  let stdout = "";
+  let stderr = "";
+  const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    stdout += String(chunk);
+    return true;
+  });
+  const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+    stderr += String(chunk);
+    return true;
+  });
+  const localize = (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]);
+  const reporter = createOutputReporter({ settings, localize });
+  const close = vi.fn();
+  const callTool = vi.fn(async () => ({
+    content: [
+      { type: "text", text: JSON.stringify({ results: ["https://fixture.invalid/image.png"] }) },
+    ],
+  }));
+  const connect = vi.fn(async () => {
+    renameSync(destination, `${destination}.original`);
+    writeFileSync(destination, "replacement");
+    return {
+      client: { callTool, close },
+      url: "https://fixture.invalid/mcp",
+    };
+  });
+  vi.spyOn(httpTransport, "fetch").mockResolvedValue(
+    new Response("payload", { headers: { "content-length": "7" } }),
+  );
+  let exitCode = 0;
+  try {
+    await imageEdit.run({
+      flags: {
+        prompt: "Blue",
+        image: ["https://fixture.invalid/source.png"],
+        model: "auto",
+        outDir: directory,
+        outPrefix: "fixture",
+        force: true,
+      },
+      settings,
+      output: reporter.output,
+      localize,
+      client: {
+        usesTokenPlanConnection: () => false,
+        usesTokenPlanEndpoint: () => false,
+        url: (path: string) => `https://fixture.invalid${path}`,
+        connectBailianMcp: connect,
+      },
+    } as unknown as Parameters<typeof imageEdit.run>[0]);
+  } catch (error) {
+    exitCode = reporter.error(error);
+  } finally {
+    stdoutSpy.mockRestore();
+    stderrSpy.mockRestore();
+  }
+  expect(planSpy).toHaveBeenCalledTimes(1);
+  expect(exitCode, `${stdout}\n${stderr}`).not.toBe(0);
+  expect(readFileSync(destination, "utf8")).toBe("replacement");
+});

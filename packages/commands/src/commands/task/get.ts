@@ -27,9 +27,9 @@ export default defineCommand({
     VIDEO_TASK_ENDPOINT_NOTE,
     {
       "en-US":
-        "Works for video, image, and translation async tasks. The result includes choices, image_url, Data, and collected artifact URLs when the server returns them. artifacts[] lists distinct URLs, with output_video_url before video_url.",
+        "Works for video, image, and translation async tasks. The result includes choices, image_url, Data, and collected artifact URLs when the server returns them. artifacts[] lists distinct URLs in mixed original order, with output_video_url before video_url. The array order is the index used by task download --index.",
       "zh-CN":
-        "可用于视频、图片和翻译异步任务。服务端返回时，结果会包含 choices、image_url、Data 以及汇总后的产物 URL。artifacts[] 只列出不重复的 URL，且 output_video_url 排在 video_url 之前。",
+        "可用于视频、图片和翻译异步任务。服务端返回时，结果会包含 choices、image_url、Data 以及汇总后的产物 URL。artifacts[] 按混合原始顺序列出不重复的 URL，且 output_video_url 排在 video_url 之前。数组顺序就是 task download --index 使用的序号。",
     },
   ],
   async run(ctx) {

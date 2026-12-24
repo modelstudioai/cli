@@ -2,7 +2,10 @@ import { expect, test } from "vite-plus/test";
 import {
   artifactFormatFromUrl,
   collectTaskArtifactUrls,
+  groupTaskArtifactUrls,
+  publicTaskArtifactUrls,
 } from "../src/commands/shared/task-artifacts.ts";
+import { taskVideoUrls } from "../src/commands/video/model-defaults.ts";
 
 test("collectTaskArtifactUrls gathers video, image, translation, choices and results", () => {
   const artifacts = collectTaskArtifactUrls({
@@ -59,6 +62,53 @@ test("collectTaskArtifactUrls skips results that have no URL", () => {
     { url: "https://cdn.example/keep.mp4", format: "mp4", source: "video_url" },
     { url: "https://cdn.example/ok.png", format: "png", source: "result" },
   ]);
+});
+
+test("mixed task public indexes match grouped URLs and video URL mapping", () => {
+  const output = {
+    task_id: "task-mixed-index",
+    task_status: "SUCCEEDED" as const,
+    image_url: "https://cdn.example/poster.jpg",
+    results: [{ url: "https://cdn.example/clip.mp4" }],
+  };
+  const groups = groupTaskArtifactUrls(output, false);
+  expect(groups.map((group) => ({ index: group.index, url: group.artifact.url }))).toEqual([
+    { index: 0, url: "https://cdn.example/poster.jpg" },
+    { index: 1, url: "https://cdn.example/clip.mp4" },
+  ]);
+  expect(publicTaskArtifactUrls(output).map((item) => item.url)).toEqual([
+    "https://cdn.example/poster.jpg",
+    "https://cdn.example/clip.mp4",
+  ]);
+  expect(taskVideoUrls(output)).toEqual(["https://cdn.example/clip.mp4"]);
+  const videoIndex = groups.find(
+    (group) => group.artifact.url === "https://cdn.example/clip.mp4",
+  )?.index;
+  expect(videoIndex).toBe(1);
+});
+
+test("translation format prefers URL extension, then FileType, then bin", () => {
+  expect(
+    collectTaskArtifactUrls({
+      task_id: "task-pdf-url",
+      task_status: "SUCCEEDED",
+      Data: { TranslatedFileUrl: "https://cdn.example/translated.pdf", FileType: "docx" },
+    })[0]?.format,
+  ).toBe("pdf");
+  expect(
+    collectTaskArtifactUrls({
+      task_id: "task-pdf-type",
+      task_status: "SUCCEEDED",
+      Data: { TranslatedFileUrl: "https://cdn.example/translated", FileType: "pdf" },
+    })[0]?.format,
+  ).toBe("pdf");
+  expect(
+    collectTaskArtifactUrls({
+      task_id: "task-bin",
+      task_status: "SUCCEEDED",
+      Data: { TranslatedFileUrl: "https://cdn.example/translated" },
+    })[0]?.format,
+  ).toBe("bin");
 });
 
 test("artifactFormatFromUrl reads the path extension and ignores query strings", () => {

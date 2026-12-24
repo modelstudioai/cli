@@ -995,7 +995,7 @@ async function readUrlStream(
   }
 
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+    void response.body?.cancel().catch(() => {});
     throw new PublishFileError(
       `Download failed: HTTP ${response.status}`,
       ExitCode.GENERAL,
@@ -1003,7 +1003,7 @@ async function readUrlStream(
     );
   }
   if (opts.requireComplete && (response.status !== 200 || response.headers.has("content-range"))) {
-    await response.body?.cancel().catch(() => {});
+    void response.body?.cancel().catch(() => {});
     throw new PublishFileError(
       "Incomplete download / 下载的文件不完整",
       ExitCode.GENERAL,
@@ -1253,7 +1253,8 @@ async function publishFileOnce(
       );
     }
   } catch (error) {
-    if (!temp.fileStat) {
+    // Only adopt payload.part when this run opened it and fstat failed.
+    if (!temp.fileStat && descriptorOpen) {
       try {
         const created = lstatSync(tempPath);
         if (created.isFile() && !created.isSymbolicLink()) temp.fileStat = created;

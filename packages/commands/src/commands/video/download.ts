@@ -12,6 +12,7 @@ import {
 import type { ArtifactSpec } from "../shared/save-artifacts.ts";
 import { terminalTaskFailure } from "../shared/dashscope-task.ts";
 import { taskVideoUrls, VIDEO_TASK_ENDPOINT_NOTE } from "./model-defaults.ts";
+import { taskArtifactIndexForUrl } from "../shared/task-artifacts.ts";
 
 export default defineCommand({
   description: {
@@ -44,9 +45,9 @@ export default defineCommand({
     VIDEO_TASK_ENDPOINT_NOTE,
     {
       "en-US":
-        "An existing --out file is no longer overwritten silently: the command exits with a usage error before downloading. --force replaces only a file that already existed at preflight. output_video_url is ordered before video_url. FAILED, CANCELED, and UNKNOWN tasks are unrecoverable and keep the server message.",
+        "An existing --out file is no longer overwritten silently: the command exits with a usage error before downloading. --force replaces only a file that already existed at preflight. This command saves video URLs only. Each video item index is that URL's mixed original task index, which may not start at 0 when the task also has images or translations. Cross-command retry uses task get / task download --index. FAILED, CANCELED, and UNKNOWN tasks are unrecoverable, keep the server message, and use recovery none.",
       "zh-CN":
-        "--out 指向的文件已存在时不再静默覆盖：命令会在下载前以用法错误退出。--force 只会替换预检时已经存在的文件。output_video_url 排在 video_url 之前。FAILED、CANCELED 和 UNKNOWN 任务不可恢复，并保留服务端消息。",
+        "--out 指向的文件已存在时不再静默覆盖：命令会在下载前以用法错误退出。--force 只会替换预检时已经存在的文件。本命令只保存视频 URL。每项视频 index 是该 URL 在混合任务中的原始序号；任务同时含图片或译文时，序号可能不从 0 开始。跨命令补取以 task get / task download --index 为准。FAILED、CANCELED 和 UNKNOWN 任务不可恢复，保留服务端消息，且 recovery 为 none。",
     },
     {
       "en-US":
@@ -179,12 +180,18 @@ function downloadSpecs(
   }
   if (urls.length > 1) {
     const failure = multipleArtifactsForSingleOut(urls.length, localize);
-    return urls.map((url, index) => ({
+    return urls.map((url) => ({
       ...baseSpec,
-      index,
+      index: taskArtifactIndexForUrl(taskInfo.output, url) ?? 0,
       source: { kind: "url", url },
       ...failure,
     }));
   }
-  return [{ ...baseSpec, source: { kind: "url", url: urls[0]! } }];
+  return [
+    {
+      ...baseSpec,
+      index: taskArtifactIndexForUrl(taskInfo.output, urls[0]!) ?? 0,
+      source: { kind: "url", url: urls[0]! },
+    },
+  ];
 }
