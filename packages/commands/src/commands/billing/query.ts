@@ -75,6 +75,13 @@ const SUPPORTED_MAAS_TYPES = new Set<string>(DETAIL_MAAS_TYPES);
 const BILLING_USAGE_QUERY_FLAGS = {
   ...USAGE_COMMON_QUERY_FLAGS,
   ...USAGE_WORKSPACE_FLAG,
+  start: {
+    ...USAGE_COMMON_QUERY_FLAGS.start,
+    description: {
+      "en-US": "Inclusive start, formatted for --granularity",
+      "zh-CN": "起点（含），格式与 --granularity 一致",
+    },
+  },
   inferenceType: {
     ...USAGE_COMMON_QUERY_FLAGS.inferenceType,
     description: {
