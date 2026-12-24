@@ -116,7 +116,7 @@ export default defineCommand({
       return;
     }
 
-    const result = await ctx.client.console(CODING_PLAN_USAGE_API, requestData);
+    const result = await ctx.client.console(CODING_PLAN_USAGE_API, requestData, { readOnly: true });
     const usage = readUsage(result);
 
     ctx.output.result(

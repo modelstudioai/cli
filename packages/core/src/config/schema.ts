@@ -66,6 +66,9 @@ export interface ConfigFile {
   console_region?: string;
   console_switch_agent?: number;
   telemetry?: boolean;
+  /** When false, `bl skill init/add/update` only installs into ~/.bailian/skills and never
+   * links skills into detected agents. Default true. */
+  skill_fanout?: boolean;
   /** Internal, session-bound telemetry identity. */
   _telemetry_account?: TelemetryAccount;
   _telemetry_openapi?: TelemetryAccount;
@@ -113,6 +116,7 @@ export const CONFIG_FILE_KEYS = [
   "console_region",
   "console_switch_agent",
   "telemetry",
+  "skill_fanout",
   "_telemetry_account",
   "_telemetry_openapi",
   "_console_token_signer",
@@ -254,6 +258,7 @@ export function parseConfigFile(
   if (typeof obj.console_switch_agent === "number" && obj.console_switch_agent > 0)
     out.console_switch_agent = obj.console_switch_agent;
   if (typeof obj.telemetry === "boolean") out.telemetry = obj.telemetry;
+  if (typeof obj.skill_fanout === "boolean") out.skill_fanout = obj.skill_fanout;
   if (
     out.access_token &&
     typeof obj._console_token_signer === "string" &&
@@ -393,6 +398,11 @@ export interface Settings {
   quiet: boolean;
   dryRun: boolean;
   telemetry: boolean;
+  /**
+   * Whether `bl skill init/add/update` may link skills into detected agents (file `skill_fanout`).
+   * Absent means enabled.
+   */
+  skillFanout?: boolean;
   /** Per-invocation business source label (--biz-from) for usage analytics; not persisted. */
   bizFrom?: string;
 }

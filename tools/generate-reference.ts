@@ -99,6 +99,7 @@ const AUTH_LABELS = {
 } satisfies Record<AuthRequirement, string>;
 
 function authLabel(command: AnyCommand): string {
+  if (command.requiresOpenApi) return "API Key + OpenAPI for live queries";
   return command.requiresApiKey ? "API Key when required by source" : AUTH_LABELS[command.auth];
 }
 
@@ -208,6 +209,17 @@ function commandSection(path: string, cmd: AnyCommand): string {
     }),
   );
 
+  if (cmd.hiddenGlobalFlags?.length) {
+    lines.push(
+      "",
+      `Not accepted by this command (global flags it opts out of): ${cmd.hiddenGlobalFlags
+        .map(
+          (key) => `\`--${key.replace(/[A-Z]/g, (character) => `-${character.toLowerCase()}`)}\``,
+        )
+        .join(", ")}.`,
+    );
+  }
+
   if (cmd.notes?.length) {
     lines.push("#### Notes", "");
     lines.push(formatNotes(cmd.notes));
@@ -314,6 +326,8 @@ function buildIndex(
     "Available on every command (in addition to command-specific flags):",
     "",
     formatFlagsTable(GLOBAL_FLAGS),
+    "",
+    "A few commands opt out of specific global flags; the command's own reference lists them under its flags table.",
     "",
     "## Model auth flags",
     "",

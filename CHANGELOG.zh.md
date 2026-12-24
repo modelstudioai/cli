@@ -6,6 +6,95 @@
 
 [English](CHANGELOG.md) · [README](README.zh.md) · [参与贡献](CONTRIBUTING.zh.md)
 
+## [2.27.1] - 2026-12-24
+
+### 用量与账单
+
+- [修复] **分析保留已核验结果**：个别解读未过核验时，`bl usage analyze`／`bl billing analyze` 不再整份失败，仅省略未核验语句，数据与图表保留。脚本检查 JSON `status`：`partial` 表示有省略，原因见 `issues`。
+- [修复] **用量查询日期与分段提示**：早于 2026-09-01 的区间，重试建议现按粒度给出可执行的 `--start`/`--end`；超限改提示按原粒度分段（首尾均含，上限不变）；跨夏令时的时/分区间不再误算。
+
+### 鉴权
+
+- [修复] **OAuth 会话中断恢复**：OAuth 刷新被中断后不再一律要求重新登录：下次命令重读会话，优先采用其他进程已续期的凭证，仅剩旧令牌时再试一次；仅当服务端拒绝令牌时才需重登。
+- [修复] **控制台只读查询重试**：控制台 Token 在请求中被拒时，只读查询（工作空间列表、免费额度、模型列表、套餐用量）用同一 OAuth 身份续期并重试一次；写操作不自动重试。
+
+## [2.27.0] - 2026-12-23
+
+### 诊断
+
+- [新增] **一条消息诊断**：`bl doctor ask "问题"`（或 `--message`）完成咨询与报错诊断；配置 API Key 时由 qwen4-max 规划取证（付费调用），回溯窗口 1–30 天自动选定，结论带文档引用。
+- [新增] **离线错误码路由**：未配置 API Key 且消息含错误码或 HTTP 状态码时，基于已安装的 bailian-docs-llm-wiki 完全离线路由，零网络；未命中不臆测解释。
+- [新增] **脱敏支持包**：`bl doctor export` 从最近一次或 `--report` 指定的诊断导出支持包，仅含错误码、请求 ID 与检查摘要，不含请求/响应体与鉴权头。
+
+### 工单
+
+- [新增] **工单管理**：新增 `bl ticket` 命令族，查询、创建、回复、重开、关闭与评价阿里云工单；需 OpenAPI 凭证，`auth login --oauth` 即可使用。
+- [新增] **提交确认与站点隔离**：创建/回复/重开/关闭/评价为高风险操作，脚本需 `--yes`，可 `--dry-run` 预览；端点跟随 `--console-site`，国内站与国际站工单不互通。
+- [新增] **诊断转工单**：每条 `doctor ask` 回答末尾附按问题预填好的工单命令，仅在对回答不满意时执行。
+
+### 日志
+
+- [变更] **单请求查询默认窗口**：`bl log audit get` / `bl log inference get` 未传时间参数时默认回看由 24 小时扩至 15 天；显式 `--hours`/`--start-time` 行为不变。
+
+### Skills
+
+- [新增] **skill_fanout 开关**：`bl config set --key skill_fanout --value false` 后，`skill init/add/update` 只安装到 `~/.bailian/skills`，不链接 Agent；显式 `--agent` 不受影响。
+- [变更] **wiki 自动同步不再链接 Agent**：advisor 的文档 wiki 静默同步只更新 `~/.bailian/skills` 副本；需要链接到 Agent 时显式运行 `bl skill add --name bailian-docs-llm-wiki`。
+- [修复] **Skill 描述超长被拒**：bailian-cli 与 bailian-finetune 的 SKILL.md 描述超过 Agent Skills 1024 字符上限被校验器拒绝，现已裁剪并加回归校验。
+
+## [2.26.0] - 2026-12-23
+
+### 用量与账单
+
+- [新增] **AI 用量与费用分析**：`bl usage analyze` / `bl billing analyze` 调用一次付费 Chat，对比近 1–31 天（默认 7 天，UTC+8）与上期；默认模型 qwen4-max，独立于默认文本模型，`--analysis-model` 可换。
+- [新增] **分析报告与离线复用**：`--report file.html|pdf` 生成图文报告，PDF 需本机 Chrome/Chromium（Windows 支持 Edge），不覆盖已有文件；实时查询需 OpenAPI 凭证，`--input` 可离线复用查询 JSON。
+
+### 监控
+
+- [新增] **稳定性研判**：`bl monitor summary` 只读汇总近 30 天（上限 31）模型调用：总量、失败模型、根因定性、证据与分级待办；`--depth quick|standard|deep` 控制深度，缺数标 unknown，时间按本机时区。
+- [新增] **脚本判定与归档**：`--fail-on warning|alert` 输出报告后以非零码退出；`--out` 归档 JSON 报告，不覆盖已有文件；`--sample` 未配 `--depth` 时自动按 deep 执行。
+
+### MCP
+
+- [变更] **按区域路由与前置校验**：国际站下 MCP 管理与 `bl mcp tool` 命令直接报错并提示改用北京工作空间，不再发起请求；`bl mcp tools`/`bl mcp call` 国际站需显式可信 `--url`（端点会收到 API Key）。北京默认路由与显式 `--base-url` 不变。
+
+### Skills
+
+- [新增] **公开目录免凭证检索**：`bl skill search --source oss` 无需工作空间或 API Key 搜索公开 OSS 目录；国际站默认改用 OSS。`bl skill list` 默认合并 store 与 OSS，同名分行，未跟踪目录标 `local`。
+- [变更] **更新默认覆盖双目录（不兼容变更）**：`bl skill update` 默认与 `--all` 现同时更新 store 与 OSS 安装，存在 store 安装时需 API Key；仅 OSS 用 `--source oss` 或 `--name all`，仅 store 用 `--source store`。国际站仍仅 OSS。
+- [变更] **来源值 cloud 更名 store（不兼容变更）**：`skill list/get` JSON 的 `source` 值由 `cloud` 改为 `store`，`skill update` 结果行新增 `source`（store/oss），`skill list` 合并时新增 `registries.store/oss`；`--source cloud` 仍可用。脚本判断来源需改用 `store`。
+- [修复] **SkillLocation 类型导出**：`bailian-cli-core` 现导出 `SkillLocation` 类型，修复 Skill 目录声明的类型引用。
+
+## [2.25.0] - 2026-12-17
+
+### 用量与账单
+
+- [新增] **用量与费用查询**：`bl usage overview/models/trend/breakdown/dimensions` 查用量，`bl billing overview/trend/details/breakdown/dimensions` 查费用；支持筛选、分组与分页，使用 OpenAPI 凭证（AK/SK 或阿里云 OAuth）。
+- [新增] **账单明细导出**：`bl billing export` 默认等待并下载，`--async` 仅提交；`bl billing export get --task-id <id>` 续查或下载，`bl billing export list` 查看记录。
+- [弃用] **旧 usage 命令**：`usage free/freetier/stats/summary` 仍可用并提示迁移到 `benefit free-tier`、`benefit free-tier free-quota-only` 与 `usage overview`/`usage models`；保留原空间范围请显式传 `--workspace-id`。
+
+### 免费额度
+
+- [新增] **账号级查询与开关**：`bl benefit free-tier` 查询全账号余额、到期与用完即停状态，支持筛选分页；`bl benefit free-tier free-quota-only` 修改开关，须显式 `--on`/`--off` 并加 `--yes`。
+- [修复] **大账号查询**：免费额度与开关状态按每批最多 100 个模型查询，超限自动拆分，不再整批失败。
+
+### 训练与部署
+
+- [新增] **新加坡地域**：`bl cmodel import` 支持新加坡（ap-southeast-1），主机跟随 Profile 端点；训练能力预检在未显式设置控制台地域时同样跟随端点地域。
+- [变更] **RL 地域校验**：`bl finetune rl` 命令在非北京官方端点上直接报错，提示改用北京 Profile，不再提交后才失败。
+
+### 工作空间
+
+- [变更] **初始化确认与凭证（不兼容变更）**：`bl workspace init` 现为高风险操作，脚本需加 `--yes`（否则退出码 7）；默认用已保存 OpenAPI 凭证（AK/SK 或阿里云 OAuth），仍可显式传 AK/SK，`--dry-run` 预览。
+
+### 语音合成
+
+- [修复] **超时覆盖下载**：`bl speech synthesize` 非流式模式的超时现在同样约束音频下载，超时中止全部并发请求与下载并按超时退出，不再无限等待。
+
+### Skills
+
+- [新增] **用量与账单 Skill**：`bl skill init` 现在安装 `bailian-usage-and-billing`；共享协议新增能力触达（T1/T2/T3）与相关能力推荐规则。
+
 ## [2.24.0] - 2026-12-16
 
 ### 模型默认值

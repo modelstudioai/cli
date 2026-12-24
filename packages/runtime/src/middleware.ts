@@ -30,6 +30,7 @@ import {
   resolveModelWorkspaceOrigin,
   isModelConnectionSourceMismatch,
   resolveApiKey,
+  resolveApiKeySource,
   resolveConsole,
   createOpenApiCredentialProvider,
   bindOpenApiConsoleCredentials,
@@ -64,6 +65,9 @@ import { runPreparedCommand } from "./preparation.ts";
  */
 export interface RunContext {
   hasCommand?: (path: string) => boolean;
+  withRefreshSignal?: <Result>(
+    refresh: (signal: AbortSignal) => Promise<Result>,
+  ) => Promise<Result>;
   commandPath?: (command: AnyCommand) => string[] | undefined;
   prepared?: unknown;
   /** 静态产品身份(binName/version/npmPackage/clientName)。 */
@@ -74,6 +78,8 @@ export interface RunContext {
   readonly command: AnyCommand;
   /** 只含本命令声明的 flag(分流后);全局 flag 在 sources/settings。 */
   flags: ParsedFlags<FlagsDef>;
+  /** Opt-in positional values keyed by PositionalDef.name (empty when none). */
+  positionals?: Record<string, string>;
   /** Whether the runtime-owned --yes flag was explicitly supplied. */
   readonly confirmed: boolean;
   /** Locale selector for runtime-owned command metadata and messages. */
@@ -93,6 +99,7 @@ export interface RunContext {
   commandPacks: CommandPackManager;
   /** Network surface with the credential baked in — set by {@link authStage}. */
   client: Client;
+  openApiClient?: Client;
   /** Rewrite the profile pinned in runtime recovery hints (API Key fallback). */
   setRecoveryConfigName?: (name: string | undefined) => void;
 }
@@ -224,6 +231,43 @@ export function authExchangeReporter(output: CommandOutput): AuthExchangeReporte
   };
 }
 
+/** Choose the effective Profile first. A regional default can switch the command to anonymous access. */
+function selectApiKeyTarget(ctx: RunContext) {
+  const { command, sources, settings } = ctx;
+  if (command.auth !== "apiKey") return;
+  let apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
+  if (!apiKeyRequirement) return;
+  const capability = command.authCapability?.(ctx.flags) ?? ctx.path.join(".");
+  const selection = selectApiKeyResolutionSources(sources, capability);
+  if (!command.resolveApiTarget) return { capability, selection, apiKeyRequirement };
+
+  const effective = selection.sources;
+  const oauth = activeConsoleOAuth(effective.file);
+  const endpoint = resolveModelBaseUrlState(effective);
+  // A validated Profile key can carry a regional origin even without base_url.
+  const bound =
+    endpoint.baseUrlIsDefault && resolveApiKeySource(effective) === "config"
+      ? effective.file._model_key_origin
+      : undefined;
+  const target = command.resolveApiTarget({
+    flags: ctx.flags,
+    settings,
+    localize: ctx.localize,
+    output: ctx.output,
+    baseUrl: bound?.workspaceOrigin ?? endpoint.baseUrl,
+    baseUrlIsDefault: endpoint.baseUrlIsDefault && !bound,
+    workspaceId: resolveWorkspaceId(effective),
+    consoleRegion: oauth?.console_region ?? effective.file.console_region,
+    consoleSite: oauth ? (oauth.console_site ?? "domestic") : effective.file.console_site,
+  });
+  if (target?.flags) {
+    ctx.flags = target.flags;
+    apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
+    if (!apiKeyRequirement) return;
+  }
+  return { capability, selection, apiKeyRequirement, resolveBaseUrl: target?.resolveBaseUrl };
+}
+
 /**
  * Bake the credential for the command's declared `auth` into `ctx.client`, and
  * gate: no credential → throw before the command runs. dry-run 例外:凭证解析失败
@@ -247,11 +291,12 @@ export const authStage: Middleware = async (ctx, next) => {
   const createProvider = (controlSources: ResolutionSources) =>
     createOpenApiCredentialProvider(controlSources, {
       identity: ctx.identity,
+      withRefreshSignal: ctx.withRefreshSignal,
       timeout: settings.timeout,
       debug,
       onAuthExchange,
       dryRun: settings.dryRun,
-      recoveryHint: ctx.hasCommand?.("auth")
+      recoveryHint: ctx.hasCommand?.("auth login")
         ? aliyunRecoveryHint(
             formatCommand(ctx.identity),
             controlRecoveryConfigName(controlSources),
@@ -267,7 +312,7 @@ export const authStage: Middleware = async (ctx, next) => {
     consoleRecoveryHint(
       formatCommand(ctx.identity),
       controlRecoveryConfigName(controlSources),
-      Boolean(controlSources.file.aliyun_oauth?.console_enabled && ctx.hasCommand?.("auth")),
+      Boolean(controlSources.file.aliyun_oauth?.console_enabled && ctx.hasCommand?.("auth login")),
       ctx.localize,
     );
   const base = {
@@ -333,22 +378,30 @@ export const authStage: Middleware = async (ctx, next) => {
       resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
     };
   };
-  const apiKeyRequirement = command.requiresApiKey?.(ctx.flags) ?? true;
-  if (command.auth === "apiKey" && apiKeyRequirement) {
-    // Commands whose network target switches with a flag declare authCapability
-    // so Profile selection follows the actual connection; others key off path.
-    const capability = command.authCapability
-      ? command.authCapability(ctx.flags)
-      : ctx.path.join(".");
+  const apiTarget = selectApiKeyTarget(ctx);
+  if (apiTarget) {
+    const { capability, selection, apiKeyRequirement } = apiTarget;
+    const needsOpenApi = command.requiresOpenApi?.(ctx.flags);
+    if (needsOpenApi && !settings.dryRun) {
+      const control = ctx.controlSources ?? sources;
+      const provider = createProvider(control);
+      provider.assertAvailable();
+      ctx.openApiClient = new Client({
+        ...base,
+        openApiProvider: bindOpenApiConsoleCredentials(provider),
+        openApiAccountSources: control,
+      });
+    }
     const route = resolveApiKeyRoute(
       capability,
       ctx.flags,
       command.usesFixedModelEndpoint?.(ctx.flags),
     );
-    const selection = selectApiKeyResolutionSources(sources, capability);
     // A command-owned --workspace-id is not part of the global credential flags.
     let apiSources =
-      (ctx.provisionModelKey || settings.dryRun) && typeof ctx.flags?.workspaceId === "string"
+      !command.requiresOpenApi &&
+      (ctx.provisionModelKey || settings.dryRun) &&
+      typeof ctx.flags?.workspaceId === "string"
         ? {
             ...selection.sources,
             flags: { ...selection.sources.flags, workspaceId: ctx.flags.workspaceId },
@@ -371,40 +424,52 @@ export const authStage: Middleware = async (ctx, next) => {
     const modelOptions = {
       localize: ctx.localize,
       identity: ctx.identity,
+      createProvider,
       settings,
       onAuthExchange,
       consoleRecoveryHint: controlRecoveryHint(apiSources),
       consoleRetryHint,
     };
     let cred: ApiKeyCredential | undefined;
+    let missingKey: CredentialError | undefined;
+    const requireCredential = !settings.dryRun || Boolean(command.prepare);
     try {
       cred = resolveApiKey(apiSources);
     } catch (err) {
       const missing = err instanceof CredentialError && err.reason === "missing-api-key";
-      if (missing && apiKeyRequirement === true && ctx.provisionModelKey && route !== "external") {
-        const provisioned = await ensureModelApiKey(apiSources, {
-          ...modelOptions,
-          useWorkspaceEndpoint: route === "inference",
-          requiresWorkspace: () => command.requiresModelWorkspace?.(ctx) ?? false,
-        });
-        if (provisioned) {
-          apiSources = { ...apiSources, file: provisioned };
-          cred = resolveApiKey(apiSources);
-        }
-      }
       if (
-        !cred &&
-        !(missing && apiKeyRequirement === "optional") &&
-        (!settings.dryRun || command.prepare)
-      )
+        missing &&
+        apiKeyRequirement === true &&
+        ctx.provisionModelKey &&
+        needsOpenApi !== false &&
+        route !== "external"
+      ) {
+        missingKey = err;
+      } else if (requireCredential && !(missing && apiKeyRequirement === "optional")) {
         throw err;
+      }
+    }
+    // Validate the service endpoint before any automatic account write.
+    let workspaceOrigin = apiTarget.resolveBaseUrl?.();
+    if (missingKey) {
+      const provisioned = await ensureModelApiKey(apiSources, {
+        ...modelOptions,
+        useWorkspaceEndpoint: route === "inference",
+        requiresWorkspace: () => command.requiresModelWorkspace?.(ctx) ?? false,
+      });
+      if (provisioned) {
+        apiSources = { ...apiSources, file: provisioned };
+        cred = resolveApiKey(apiSources);
+      } else if (requireCredential) throw missingKey;
     }
     const modelEndpoint = resolveModelBaseUrlState(apiSources);
     const workspaceId = resolveWorkspaceId(apiSources);
-    let workspaceOrigin =
-      ctx.provisionModelKey && cred && route === "inference"
-        ? await resolveModelWorkspaceOrigin(apiSources, modelOptions)
-        : undefined;
+    if (!workspaceOrigin && ctx.provisionModelKey && cred && route === "inference") {
+      workspaceOrigin = await resolveModelWorkspaceOrigin(apiSources, {
+        ...modelOptions,
+        cachedOnly: needsOpenApi === false,
+      });
+    }
     if (
       !workspaceOrigin &&
       KNOWN_MODEL_BASE_URLS.ordinary.includes(modelEndpoint.baseUrl) &&

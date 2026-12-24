@@ -1041,6 +1041,28 @@ describe("e2e: log", () => {
     expect(stderr).toContain("--request-id must be 32-36 characters");
   });
 
+  test("log audit get --dry-run 默认回看 15 天", async () => {
+    const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
+      "log",
+      "audit",
+      "get",
+      "--request-id",
+      "6f6b2f1e-0000-0000-0000-000000000000",
+      "--dry-run",
+      "--output",
+      "json",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const data = parseStdoutJson<{
+      api?: string;
+      data?: { reqDTO?: { startTime?: number; endTime?: number } };
+    }>(stdout);
+    expect(data.api).toBe("zeldaEasy.bailian-telemetry.platform-model.listModelLogs");
+    // 不传时间参数时默认回看 15 天，与 inference get 一致
+    const reqDTO = data.data?.reqDTO;
+    expect(Number(reqDTO?.endTime) - Number(reqDTO?.startTime)).toBe(15 * 86_400_000);
+  });
+
   test("log audit count --dry-run 输出审计列表总数查询", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(LOG_ROUTES, [
       "log",
@@ -1148,9 +1170,15 @@ describe("e2e: log", () => {
       "json",
     ]);
     expect(exitCode, stderr).toBe(0);
-    const data = parseStdoutJson<{ apis?: string[] }>(stdout);
+    const data = parseStdoutJson<{
+      apis?: string[];
+      data?: { reqDTO?: { startTime?: string; endTime?: string } };
+    }>(stdout);
     expect(data.apis).toContain("zeldaEasy.bailian-telemetry.model.listModelLogs");
     expect(data.apis).toContain("zeldaEasy.bailian-telemetry.model.getModelOriginLog");
+    // 不传时间参数时默认回看 15 天
+    const reqDTO = data.data?.reqDTO;
+    expect(Number(reqDTO?.endTime) - Number(reqDTO?.startTime)).toBe(15 * 86_400_000);
   });
 
   test("log inference count --dry-run 输出推理列表总数查询", async () => {

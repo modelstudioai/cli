@@ -15,6 +15,7 @@ import {
   MODEL_AUTH_FLAGS,
   OPENAPI_AUTH_FLAGS,
   credentialFlagDefs,
+  visibleGlobalFlags,
 } from "bailian-cli-core";
 
 import { camelToKebab } from "./args.ts";
@@ -40,13 +41,18 @@ interface CommandNode {
 
 const AUTH_LABELS = {
   apiKey: { "en-US": "API Key", "zh-CN": "API Key" },
+  modelWithOpenApi: {
+    "en-US": "API Key + OpenAPI for live queries",
+    "zh-CN": "API Key，实时查询还需 OpenAPI",
+  },
   conditionalApiKey: { "en-US": "API Key when required by source", "zh-CN": "按来源使用 API Key" },
   console: { "en-US": "Console", "zh-CN": "Console" },
   openapi: { "en-US": "AK/SK", "zh-CN": "AK/SK" },
   none: { "en-US": "No Auth", "zh-CN": "无需鉴权" },
-} satisfies Record<AuthRequirement | "conditionalApiKey", LocalizedText>;
+} satisfies Record<AuthRequirement | "conditionalApiKey" | "modelWithOpenApi", LocalizedText>;
 
 function helpAuth(command: AnyCommand): keyof typeof AUTH_LABELS {
+  if (command.requiresOpenApi) return "modelWithOpenApi";
   return command.requiresApiKey ? "conditionalApiKey" : command.auth;
 }
 
@@ -97,7 +103,14 @@ const HELP_TEXT = {
  *             tokens (no positionals); `error` carries the message + hint.
  */
 export type LocateResult =
-  | { kind: "leaf"; command: AnyCommand; matched: string[]; hasChildren: boolean }
+  | {
+      kind: "leaf";
+      command: AnyCommand;
+      matched: string[];
+      hasChildren: boolean;
+      /** Trailing bare tokens accepted by the command's opt-in `positionals`. */
+      positionalValues?: string[];
+    }
   | { kind: "group"; matched: string[] }
   | { kind: "unknown"; error: UsageError };
 
@@ -134,6 +147,23 @@ export class CommandRegistry {
       if (key in reserved) {
         throw new Error(`Command "${path}" redeclares reserved flag "${key}".`);
       }
+    }
+    const positionalNames = new Set<string>();
+    let seenOptionalPositional = false;
+    for (const positional of command.positionals ?? []) {
+      if (positional.name in reserved || positional.name in (command.flags ?? {})) {
+        throw new Error(
+          `Command "${path}" positional "${positional.name}" collides with a flag name.`,
+        );
+      }
+      if (positionalNames.has(positional.name)) {
+        throw new Error(`Command "${path}" redeclares positional "${positional.name}".`);
+      }
+      if (positional.required === false) seenOptionalPositional = true;
+      else if (seenOptionalPositional) {
+        throw new Error(`Command "${path}" declares a required positional after an optional one.`);
+      }
+      positionalNames.add(positional.name);
     }
     const parts = path.split(" ");
     let node = this.root;
@@ -222,6 +252,18 @@ export class CommandRegistry {
           command: node.command,
           matched,
           hasChildren: node.children.size > 0,
+        };
+      }
+      // Opt-in positionals: only commands that declare them accept trailing
+      // bare tokens; every other command keeps the strict usage error.
+      const positionalDefs = node.command.positionals ?? [];
+      if (positionalDefs.length > 0 && leftover.length <= positionalDefs.length) {
+        return {
+          kind: "leaf",
+          command: node.command,
+          matched,
+          hasChildren: node.children.size > 0,
+          positionalValues: leftover,
         };
       }
       return {
@@ -517,7 +559,7 @@ ${authFlagSections ? `${authFlagSections}\n\n` : ""}${b(this.localize(HELP_TEXT.
       }
     }
     out.write(`\n${b(this.localize(HELP_TEXT.globalFlags))}\n`);
-    out.write(this.buildFlagLines(GLOBAL_FLAGS, a, d) + "\n");
+    out.write(this.buildFlagLines(visibleGlobalFlags(cmd), a, d) + "\n");
     if (cmd.notes && cmd.notes.length > 0) {
       out.write(`\n${b(this.localize(HELP_TEXT.notes))}\n`);
       for (const note of cmd.notes) {

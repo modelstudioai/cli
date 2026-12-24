@@ -1,7 +1,7 @@
 import { BailianError, defineCommand, bailianMcpPath, type McpTool } from "bailian-cli-core";
 import { rethrowWithMcpActivateHint } from "./activate-hint.ts";
 import { validateServer } from "./server-management.ts";
-import { endpointFlag, validateEndpoint } from "./protocol-endpoint.ts";
+import { endpointFlag, resolveMcpProtocolTarget, validateEndpoint } from "./protocol-endpoint.ts";
 
 export default defineCommand({
   description: {
@@ -9,6 +9,7 @@ export default defineCommand({
     "zh-CN": "建立 MCP 会话并列出服务提供的工具（tools/list）",
   },
   auth: "apiKey",
+  resolveApiTarget: resolveMcpProtocolTarget,
   usageArgs: "--server <code> [--url <url>]",
   flags: {
     server: {

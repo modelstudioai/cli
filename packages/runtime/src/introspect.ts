@@ -2,11 +2,11 @@ import {
   formatCommand,
   buildCommandInvocation,
   renderCommandText,
-  GLOBAL_FLAGS,
   MODEL_AUTH_FLAGS,
   credentialFlagDefs,
   OPENAPI_AUTH_FLAGS,
   ExitCode,
+  visibleGlobalFlags,
   type AuthRequirement,
   type CommandRisk,
   type FlagDef,
@@ -23,6 +23,7 @@ export interface CommandSchemaNode {
   path: readonly string[];
   description: LocalizedText;
   auth: AuthRequirement;
+  conditionalAuth?: AuthRequirement[];
   consoleScope?: "account";
   usage: string;
   flags: Record<string, FlagDef>;
@@ -100,13 +101,18 @@ export function buildCommandSchema(
   const entries = registry.entries(path);
   const accountOnly =
     entries.length > 0 && entries.every(({ command }) => command.consoleScope === "account");
+  // A leaf scope exposes only the global flags that command accepts.
+  const leafCommand =
+    entries.length === 1 && entries[0]!.path.join(" ") === path.join(" ")
+      ? entries[0]!.command
+      : undefined;
   return {
     schema_version: 1,
     bin: invocation.bin,
     version: identity.version,
     scope: invocation.path,
     exitCodes: ExitCode,
-    globalFlags: flagsSchema(GLOBAL_FLAGS, identity),
+    globalFlags: flagsSchema(visibleGlobalFlags(leafCommand), identity),
     credentialFlags: {
       apiKey: flagsSchema(MODEL_AUTH_FLAGS, identity),
       console: flagsSchema(
@@ -123,6 +129,7 @@ export function buildCommandSchema(
           path: buildCommandInvocation(identity, commandPath).path,
           description: localizedCommandText(command.description, identity),
           auth: command.auth,
+          ...(command.requiresOpenApi ? { conditionalAuth: ["openapi" as const] } : {}),
           ...(command.consoleScope ? { consoleScope: command.consoleScope } : {}),
           usage: `${prefix}${command.usageArgs ? ` ${command.usageArgs}` : ""}`,
           flags: flagsSchema({ ...command.flags, ...confirmationFlagDefs(command) }, identity),

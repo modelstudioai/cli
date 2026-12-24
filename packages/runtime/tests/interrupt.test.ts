@@ -1,7 +1,88 @@
 import { expect, test, vi } from "vite-plus/test";
+import { httpTransport, makeAuthStore } from "bailian-cli-core";
 import { createCli, registerInterruptHandler } from "../src/index.ts";
 import { buildIsolatedCliEnv } from "e2e/isolation";
 import { runInProcess } from "e2e/in-process";
+
+test.each(["openapi", "console", "apiKey"] as const)(
+  "Ctrl-C reaches the active %s OAuth refresh and releases its handler before the next run",
+  async (auth) => {
+    const isolated = buildIsolatedCliEnv({
+      overrides: { DO_NOT_TRACK: "1", NO_UPDATE_NOTIFIER: "1" },
+    });
+    const listeners = process.rawListeners("SIGINT");
+    let cancelled = false;
+    const transport = vi.spyOn(httpTransport, "fetch").mockImplementation(async (_url, options) => {
+      // Deliver the interrupt at the token exchange, before any business call.
+      process.emit("SIGINT");
+      cancelled = options?.signal?.aborted === true;
+      throw options?.signal?.reason ?? new Error("missing interrupt");
+    });
+    try {
+      const result = await runInProcess(
+        async () => {
+          await makeAuthStore({ flags: {}, file: {}, env: {} }).loginAliyun(
+            {
+              client_id: "fixture",
+              scope: "openid",
+              authorization_url: "https://authorize.example.test/authorize",
+              oauth_base_url: "https://oauth.example.test",
+              modelstudio_host: "modelstudio.example.test",
+              console_gateway: "https://console.example.test",
+              console_region: "cn-beijing",
+              openapi_enabled: true,
+              console_enabled: true,
+            },
+            {
+              accessToken: "fixture-at",
+              refreshToken: "fixture-rt",
+              accessTokenExpiresAt: Date.now() - 1000,
+            },
+          );
+          const cli = createCli(
+            {
+              fixture: {
+                auth,
+                description: "fixture",
+                async run(ctx) {
+                  if (auth === "console") {
+                    await ctx.client.console("fixture.read", {}, { readOnly: true });
+                    return;
+                  }
+                  await ctx.client.openApiQueryJson({
+                    host: "modelstudio.example.test",
+                    path: "/",
+                    method: "GET",
+                    action: "Read",
+                    version: "test",
+                    queryParams: {},
+                  });
+                },
+              },
+            },
+            {
+              binName: "fixture",
+              version: "0.0.0-test",
+              clientName: "fixture",
+              npmPackage: "fixture",
+              modelKeyProvisioning: true,
+            },
+          );
+          await cli.run(["fixture", "--output", "json"]);
+        },
+        [],
+        { env: isolated.env },
+      );
+      expect(cancelled, result.stderr).toBe(true);
+      expect(result.exitCode, result.stderr).toBe(130);
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(process.rawListeners("SIGINT")).toEqual(listeners);
+    } finally {
+      transport.mockRestore();
+      isolated.dispose();
+    }
+  },
+);
 
 // 通过公开运行时接口验证接管/释放，不访问内部注册表。
 test("临时 Ctrl-C 处理释放后恢复默认退出 130，释放可重复调用", async () => {

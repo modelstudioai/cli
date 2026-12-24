@@ -7,15 +7,16 @@ Index: [index.md](index.md)
 
 ## Commands in this group
 
-| Command                       | Authentication | Description                                                                                     |
-| ----------------------------- | -------------- | ----------------------------------------------------------------------------------------------- |
-| `bl monitor delivery disable` | Console        | Disable monitor delivery for all models in the workspace                                        |
-| `bl monitor delivery enable`  | Console        | Activate monitoring delivery: CMS SLR check, CMS service, and the dedicated Prometheus instance |
-| `bl monitor delivery status`  | Console        | Show monitoring delivery (Prometheus instance) status                                           |
-| `bl monitor errors`           | Console        | Show failure breakdown by HTTP status code and error code                                       |
-| `bl monitor metrics`          | Console        | Query time-series monitor metrics (RPM/TPM, latency percentiles, token usage)                   |
-| `bl monitor models`           | Console        | List per-model / per-API-key call statistics with server-side sort and paging                   |
-| `bl monitor overview`         | Console        | Show aggregated model call statistics (calls, failures, latency, token usage)                   |
+| Command                       | Authentication | Description                                                                                                |
+| ----------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------- |
+| `bl monitor delivery disable` | Console        | Disable monitor delivery for all models in the workspace                                                   |
+| `bl monitor delivery enable`  | Console        | Activate monitoring delivery: CMS SLR check, CMS service, and the dedicated Prometheus instance            |
+| `bl monitor delivery status`  | Console        | Show monitoring delivery (Prometheus instance) status                                                      |
+| `bl monitor errors`           | Console        | Show failure breakdown by HTTP status code and error code                                                  |
+| `bl monitor metrics`          | Console        | Query time-series monitor metrics (RPM/TPM, latency percentiles, token usage)                              |
+| `bl monitor models`           | Console        | List per-model / per-API-key call statistics with server-side sort and paging                              |
+| `bl monitor overview`         | Console        | Show aggregated model call statistics (calls, failures, latency, token usage)                              |
+| `bl monitor summary`          | Console        | Summarize recent model calls: totals, failing models, cause classification, evidence and prioritized todos |
 
 ## Command details
 
@@ -336,4 +337,72 @@ bl monitor overview --model qwen3.6-plus --api-key-id 12345 --days 7
 
 ```bash
 bl monitor overview --output json
+```
+
+### `bl monitor summary`
+
+| Field              | Value                                                                                                      |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| **Name**           | `monitor summary`                                                                                          |
+| **Description**    | Summarize recent model calls: totals, failing models, cause classification, evidence and prioritized todos |
+| **Authentication** | Console                                                                                                    |
+| **Usage**          | `bl monitor summary [--days <days>] [--depth <quick\|standard\|deep>] [flags]`                             |
+
+#### Flags
+
+| Flag                               | Type   | Required | Description                                                                                                                              |
+| ---------------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `--days <days>`                    | number | no       | Number of days to look back (default: 30, max: 31)                                                                                       |
+| `--start-time <time>`              | string | no       | Range start (ISO date or ms epoch); overrides --days                                                                                     |
+| `--end-time <time>`                | string | no       | Range end (ISO date or ms epoch); default: now                                                                                           |
+| `--model <model>`                  | string | no       | Model name(s), comma-separated                                                                                                           |
+| `--api-key-id <id>`                | string | no       | API key ID(s), comma-separated                                                                                                           |
+| `--channel <channel>`              | string | no       | Call channel(s), comma-separated                                                                                                         |
+| `--source <source>`                | string | no       | Call source(s), comma-separated                                                                                                          |
+| `--depth <quick\|standard\|deep>`  | string | no       | quick: first layer only; standard: + per-model cause, peaks and cross checks; deep: + log samples and request bodies (default: standard) |
+| `--top <n>`                        | number | no       | Failing models to drill into, 1-20 (default: 5)                                                                                          |
+| `--sample <n>`                     | number | no       | Failure log samples per model, 0-10 (default: 3). Without --depth this promotes the run to deep; an explicit quick/standard is rejected. |
+| `--concurrent <n>`                 | number | no       | Parallel read requests, 1-8 (default: 4)                                                                                                 |
+| `--fail-on <none\|warning\|alert>` | string | no       | Exit non-zero after printing the report when a model reaches this level (default: none)                                                  |
+| `--out <path>`                     | string | no       | Archive the JSON report to this file; existing files are never overwritten                                                               |
+| `--console-region <region>`        | string | no       | Console gateway region (e.g. cn-beijing, ap-southeast-1)                                                                                 |
+| `--console-site <site>`            | string | no       | Console site: domestic, international                                                                                                    |
+| `--console-switch-agent <uid>`     | number | no       | Switch agent UID for delegated access                                                                                                    |
+| `--workspace-id <id>`              | string | no       | Workspace ID (env: BAILIAN_WORKSPACE_ID)                                                                                                 |
+
+Not accepted by this command (global flags it opts out of): `--timeout`.
+
+#### Notes
+
+- Read-only: quota increases, alert rules and log/delivery switches are only written into recommendations, never executed.
+- Only real-time (online) inference calls are counted. Audit logs reach back at most 168 hours; missing data is reported as unknown, never as zero.
+- Classification uses each model's most frequent error code only. Hourly 429 peaks locate the relative peak and may be undersampled; quota pressure is an instantaneous 5-minute value.
+- --out archives the same JSON document (also in text mode). Request/response bodies are included only when the platform retained them; review the file before sharing.
+- Long read-only flow: with --output text each step is announced on stderr as it runs. The flow is not time-capped and does not accept --timeout; control cost with --depth / --top / --sample / --concurrent.
+- --workspace-id binds the whole run: the workspace identity is resolved once and passed to every monitor, log, alert and rate-limit read that accepts it.
+- Platform buckets are stamped with the interval end; peak day/hour are reported as the interval start, and the daily peak probe queries whole calendar days.
+- Times use the machine's local timezone, like the other monitor/log commands: naive --start-time/--end-time values are local, and periods and peak day/hour carry the same local offset so they line up with the call times shown in logs. Pass an explicit offset (or Z) to pin an absolute window.
+- Defaults to JSON, including when the Profile default is text. Use --output text or DASHSCOPE_OUTPUT=text to select text explicitly.
+- When a workspace is selected, its tenantId is resolved as switchAgent before any business request, overriding --console-switch-agent for this invocation only. Preflight, polling and follow-up requests share this identity; saved configuration is unchanged.
+
+#### Examples
+
+```bash
+bl monitor summary
+```
+
+```bash
+bl monitor summary --days 7
+```
+
+```bash
+bl monitor summary --days 30 --depth deep --top 8
+```
+
+```bash
+bl monitor summary --model qwen3.6-plus --depth quick
+```
+
+```bash
+bl monitor summary --days 7 --fail-on alert --output json
 ```

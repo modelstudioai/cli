@@ -1,25 +1,24 @@
 ---
 name: bailian-finetune
 metadata:
-  version: "2.24.0"
+  version: "2.27.1"
   requires:
     bins: ["bl"]
 description: >-
   阿里云百炼模型精调训练入口：用户要精调、微调、训练自己的模型（fine-tune，支持 SFT / SFT-LoRA / DPO / DPO-LoRA / CPT，
   覆盖文本、语音、图像、决策模型）、校验或上传训练数据集、看训练进度和日志、挑 checkpoint、导出精调产物、
-  把专属模型部署成服务时使用 `bl dataset` / `bl finetune` / `bl deploy`。链路是 validate 校验数据 →
-  upload 拿 file-id → finetune create 建任务 → watch 看进度 → export 导出 → 可选 compress 量化压缩 → deploy 上线，需要 API key；
+  把专属模型部署成服务时使用 `bl dataset` / `bl finetune` / `bl deploy`。链路 validate → upload → finetune create →
+  watch → export → 可选 compress 量化压缩 → deploy，需要 API key；
   Console 版本状态与独立部署服务查询使用 Console 鉴权。
-  评测集（eval-* 格式）的创建、发布与版本跟踪也走 `bl dataset create` / `publish` / `version --follow`（Console 鉴权）；
-  评测维度与评测任务本身归 bailian-cli（`bl eval`），本 skill 只负责把评测集准备到已发布状态。
-  决策模型微调（choice/noul/score 决策数据，state+questions+label）走 `bl finetune decision create`，固定 efficient_sft。
-  百炼模型智能路由（智能选模、smart routing / model routing）的路由版本查询、服务创建、配置更新与服务删除也由本 skill 承接，不要求先精调。
-  百炼吞吐预留（PTU）、ModelCode 容量购买、扩缩容、续费、释放、退订与溢出策略也由本 skill 承接，不要求先精调。
-  强化学习（RL）训练走 `bl finetune rl`，在隔离沙箱内执行，需先 `bl finetune runtime prepare` 准备运行时（沙箱仅支持 macOS / Linux）；
-  OPD 蒸馏训练走 `bl finetune opd`，宿主直连 fine-tunes OpenAPI，无需沙箱运行时；
-  授权检查与开通走 `bl finetune rl authorize` / `bl finetune opd authorize`（Console 鉴权）。
-  写操作先用 `--dry-run` 预览。反触发：用户点名火山方舟/ark 的精调不走本 skill；只是要选哪个模型走
-  bailian-model-recommend；用现成模型生图生视频走 bailian-gen；百炼其他资源管理走 bailian-cli。
+  评测集（eval-* 格式）的创建、发布与版本跟踪走 `bl dataset create` / `publish` / `version --follow`（Console 鉴权）；
+  评测维度与评测任务本身归 bailian-cli（`bl eval`）。
+  决策模型微调（choice/noul/score 决策数据）走 `bl finetune decision create`，固定 efficient_sft。
+  百炼模型智能路由（智能选模、smart routing / model routing）的版本查询、服务创建、配置更新与删除，
+  以及吞吐预留（PTU）、ModelCode 容量购买、扩缩容、续费、释放、退订与溢出策略，也由本 skill 承接，不要求先精调。
+  强化学习（RL）训练走 `bl finetune rl`（隔离沙箱，需先 `bl finetune runtime prepare`，仅支持 macOS / Linux）；
+  OPD 蒸馏训练走 `bl finetune opd`（直连 fine-tunes OpenAPI，无需沙箱）；授权检查与开通走 `bl finetune rl|opd authorize`（Console 鉴权）。
+  反触发：用户点名火山方舟/ark 的精调不走本 skill；只是要选哪个模型走
+  bailian-model-recommend；百炼其他资源管理走 bailian-cli。
   官方安装：`bl skill init`（与共享协议 bailian-protocol 同装）。
 ---
 

@@ -101,6 +101,12 @@ export interface ClientOpenApiJsonOpts {
   method: "GET" | "POST";
   /** JSON request body; omit for query-only calls (signed as an empty body). */
   body?: unknown;
+  /**
+   * `application/x-www-form-urlencoded` body built from OpenAPI params. RPC
+   * gateways that declare `formData` parameters ignore a JSON body, so send
+   * them this way. Mutually exclusive with `body`.
+   */
+  formBody?: AcsQueryParams;
   queryParams?: AcsQueryParams;
   signal?: AbortSignal;
 }
@@ -443,7 +449,7 @@ export class Client {
     return anonymousConsoleCall(target, this.consoleOptions)(api, data);
   };
 
-  /** The constructor binds this callback. Keep the method signature for existing SDK callers. */
+  /** Only pass readOnly for operations safe to repeat after same-session OAuth renewal. */
   console<T>(this: void, ...args: ConsoleArgs): Promise<T>;
   console<T>(...args: ConsoleArgs): Promise<T>;
   console<T>(...args: ConsoleArgs): Promise<T> {
@@ -489,7 +495,8 @@ export class Client {
         "The OpenAPI endpoint changed before signing. / 签名前 OpenAPI 端点已变更。",
       );
     const uid = await this.identifyOpenApiSigner(cred);
-    const bodyStr = opts.body === undefined ? "" : JSON.stringify(opts.body);
+    const formBody = opts.formBody ? buildAcsCanonicalQuery(opts.formBody) : undefined;
+    const bodyStr = formBody ?? (opts.body === undefined ? "" : JSON.stringify(opts.body));
     const queryString = opts.queryParams ? buildAcsCanonicalQuery(opts.queryParams) : "";
     const endpoint = `https://${host}${opts.path}${queryString ? `?${queryString}` : ""}`;
     const headers = signAcsRequest({
@@ -503,6 +510,7 @@ export class Client {
       pathname: opts.path,
       method: opts.method,
       queryString,
+      ...(formBody !== undefined ? { contentType: "application/x-www-form-urlencoded" } : {}),
     });
 
     this.recordRequest(endpoint);

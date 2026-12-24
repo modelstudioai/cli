@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, readFileSync, openSync, closeSync, createReadStream } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  openSync,
+  closeSync,
+  createReadStream,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { releaseSummary } from "../release-policy.mjs";
 import { requireDeliveryWorkflow } from "../release-automation.mjs";
 import { currentAgentReceipt, recordedAgentReceipt } from "./agent-authorization.mjs";
 import { authenticatedReceipt, verifyApprovedBundle } from "./approved-bundle.mjs";
@@ -237,6 +246,16 @@ try {
           assert.deepEqual(current, state);
           return { ...current, done: true };
         });
+        if (process.env.GITHUB_STEP_SUMMARY) {
+          try {
+            appendFileSync(
+              process.env.GITHUB_STEP_SUMMARY,
+              releaseSummary(receipt, Number(process.env.RECEIPT_PR)),
+            );
+          } catch {
+            console.warn("::warning::发布已完成，写入运行摘要失败");
+          }
+        }
       }
     } else if (phase === "github-pointer") {
       assert.equal(state.oss, null);

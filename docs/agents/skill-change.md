@@ -35,9 +35,9 @@
 2. **`bailian-protocol` 是共享协议 skill**，业务 skill 执行前应 Read 它
 3. **不要**在 frontmatter 写 `companions`，也不要对外说「companions = 安装器硬依赖」
 4. 子集安装：`bl skill add --name bailian-protocol,<skill>`；漏装 protocol 会导致相对路径 Read 失败
-5. **OSS 批量安装与更新**：首次安装百炼整包用 `bl skill init`。`bl skill add --all` 安装公开 Registry 全量 Skill（含 `spark-video` 等非百炼 Skill）。升级后自动同步及 `bl update` 使用 `bl skill update --all` 更新已安装的 OSS Skill。
+5. **批量安装 OSS Skill** 用 `bl skill add --all`，会安装公开 Registry 中的全部 Skill（含 `spark-video` 等非百炼 Skill）。CLI 自动升级和 `bl update` 使用 `bl skill update --source oss`，仅同步已安装的 OSS Skill。`bl skill update` 和 `bl skill update --all` 在国内站还会更新云端 Skill，来源和鉴权规则见[鉴权扩展](auth-change.md#鉴权链路)。
 
-迁移文档目录时，整包升级已安装的 Skill 用 `bl skill update --all`。单独更新共享协议会使旧版入口找不到原来的安装指南。缺少新 Skill 时用 `bl skill init` 补齐。
+迁移文档目录时，用 `bl skill update --source oss` 一起更新已安装的 OSS Skill。单独更新共享协议会使旧版入口找不到原来的安装指南。缺少新 Skill 时用 `bl skill init` 补齐。
 
 ## 职责划分
 
@@ -50,7 +50,7 @@
 
 ### A. 分层边界
 
-- [ ] **整包装齐**：安装 / 缺 skill 文案主推 `bl skill init`；升级同步用 `bl skill update --all`（只更新已安装，不装新 skill）；业务 skill **不**声明 `companions`
+- [ ] 首次**整包安装**或缺少 Skill 时主推 `bl skill init`。升级同步用 `bl skill update --source oss`，只更新已安装的 OSS Skill。业务 Skill **不**声明 `companions`。
 - [ ] **协议读取**：CRITICAL / references 可链 `../bailian-protocol/…`；若读不到 → 停止执行 `bl`，提示 `bl skill init`
 - [ ] **调用归因**：协议 `SKILL.md` 放 bash + PowerShell 的 agent / script 模板与协议样例；每个业务 skill **只留一条**填好的 agent 样例并链回协议；其余示例 / `references/guides/` / `references/commands/` 保持裸 `bl …`。Agent 当面 inline 套 agent 四变量；**抄进可复用脚本时改用 protocol `script` 模板**，并写明「样例仅当面 inline」。禁止为冒充 agent 而设变量，也禁止写入 shell profile / direnv / CI 全局环境
 - [ ] **高风险确认**：统一由 `bailian-protocol` 定义；reference / leaf help 以 `risk: high` 明示风险，业务 skill 不得引导 Agent 自动补 `--yes`。遇到 exit code 7 / `requires_confirmation` 时停止执行并请求确认；目标或范围变化后重新确认
@@ -66,7 +66,7 @@
 - [ ] 首次新建并上传目录须串起 init、目录同步与真实资料召回；检索前从原文件制定多问题预期，逐题核对来源和必要事实，报告跳过/失败/pending 范围。样例命中或单题命中不能替代整组验收；同步完成时间与召回验证时间分别记录。
 
 - [ ] 领域 skill（gen / finetune / managed-agent）路由或命令表后有指向 `references/commands/` 的句；文末 `## references`（protocol + reference）与家族对齐
-- [ ] description 含 WHAT + WHEN + 反触发；安装说明指向 `bl skill init`，不写 companions 必装
+- [ ] description 含 WHAT + WHEN + 反触发；≤ 1024 字符（Agent Skills 规范，`packages/cli/tests/skill-description-length.test.ts` 守护），超长时优先删与兄弟 skill 重复的路由枚举和正文已有的细节；安装说明指向 `bl skill init`，不写 companions 必装
 - [ ] Quick examples 只演示本 skill 职责（hub 不示范 `bl image` / `bl video` 等）
 - [ ] 若改了安装方式：同步 `README.md` / `README.zh.md` / `INSTALL.md` / `skills/*/README*` / `skills/bailian-protocol/references/guides/setup.md` 中的 `bl skill init` / `bl skill add …` 示例（改 `INSTALL.md` 时按 [install-doc-change.md](install-doc-change.md) 同步静态页）
 
@@ -74,6 +74,7 @@
 
 - [ ] 新一级命令组归属领域时：改 `tools/generate-reference.ts` 的 `GROUP_OWNER_SKILL`，并更新**拥有方** skill 的路由表；hub 最多加一行 hand-off
 - [ ] 增删或重命名 Skill 时，同步总入口、共享协议的路由，以及 `tools/release/release-automation.mjs` 的 `SKILL_MANIFESTS`。稳定版候选只接受这份名单内的版本字段变更。
+- [ ] 发布自动化 Skill 放 `tools/release/skills/`，由 `generate-stable-candidate.mjs` 从固定提交读取；新增发布阶段时同步候选文件白名单、校验和测试
 - [ ] 核对 `ownerSkillForCommand` 的例外规则。命令组归属变化时，同时更新旧入口和新入口的直达链接。
 - [ ] `pnpm run sync:skill-assets` 先重建命令手册，再同步入口版本。生成器检查文件头，遇到无法识别的 Markdown 时停止并报告路径。先保留内容，手写说明移入 `references/guides/` 后重试。
 - [ ] 格式化脚本、提交钩子和发布检查按 `skills/bailian-*/references/commands/` 匹配。钩子自动暂存命令手册和入口，手写指南、模板和脚本须自行暂存。迁移或删除时也要提交旧路径的删除。

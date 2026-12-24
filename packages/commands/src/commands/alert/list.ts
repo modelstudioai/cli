@@ -4,7 +4,7 @@ import { defineTelemetryCommand, telemetryGatewayPreview } from "../shared/telem
 import { ansi, renderBoxTable } from "bailian-cli-runtime";
 import { ensureAlertReady, extractAlertPage, ALERT_LEVELS } from "./shared.ts";
 
-const LIST_RULES_API = "zeldaEasy.bailian-telemetry.alertRule.listAlertRules";
+export const LIST_RULES_API = "zeldaEasy.bailian-telemetry.alertRule.listAlertRules";
 
 interface AlertRuleItem {
   ruleId: string;

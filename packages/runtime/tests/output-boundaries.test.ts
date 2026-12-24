@@ -25,6 +25,7 @@ const nativeWrites = {
   "commands/app/call.ts": 1,
   "commands/auth/aliyun.ts": 1,
   "commands/auth/login-console.ts": 1,
+  "commands/doctor/shared.ts": 1,
   "commands/knowledge/chat.ts": 3,
   "commands/managed-agent/_engine/playground-launcher.ts": 1,
   "commands/managed-agent/_engine/session-render.ts": 1,

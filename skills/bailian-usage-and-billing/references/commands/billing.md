@@ -7,18 +7,80 @@ Index: [index.md](index.md)
 
 ## Commands in this group
 
-| Command                  | Authentication | Description                                                                  |
-| ------------------------ | -------------- | ---------------------------------------------------------------------------- |
-| `bl billing breakdown`   | AK/SK          | Query fee composition for a single model (origin → discounts → payable)      |
-| `bl billing details`     | AK/SK          | Query paginated billing detail rows                                          |
-| `bl billing dimensions`  | AK/SK          | List billing filter dimension candidate values                               |
-| `bl billing export`      | AK/SK          | Export all matching billing details to a file, or submit with --async        |
-| `bl billing export get`  | AK/SK          | Check an existing billing export, or wait and download it with --output-file |
-| `bl billing export list` | AK/SK          | List recent billing detail exports                                           |
-| `bl billing overview`    | AK/SK          | Query billing overview totals and grouped amounts                            |
-| `bl billing trend`       | AK/SK          | Query billing amount trends over time                                        |
+| Command                  | Authentication                     | Description                                                                  |
+| ------------------------ | ---------------------------------- | ---------------------------------------------------------------------------- |
+| `bl billing analyze`     | API Key + OpenAPI for live queries | Analyze postpaid bills with online usage using one paid Chat request         |
+| `bl billing breakdown`   | AK/SK                              | Query fee composition for a single model (origin → discounts → payable)      |
+| `bl billing details`     | AK/SK                              | Query paginated billing detail rows                                          |
+| `bl billing dimensions`  | AK/SK                              | List billing filter dimension candidate values                               |
+| `bl billing export`      | AK/SK                              | Export all matching billing details to a file, or submit with --async        |
+| `bl billing export get`  | AK/SK                              | Check an existing billing export, or wait and download it with --output-file |
+| `bl billing export list` | AK/SK                              | List recent billing detail exports                                           |
+| `bl billing overview`    | AK/SK                              | Query billing overview totals and grouped amounts                            |
+| `bl billing trend`       | AK/SK                              | Query billing amount trends over time                                        |
 
 ## Command details
+
+### `bl billing analyze`
+
+| Field              | Value                                                                                                                                                                 |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `billing analyze`                                                                                                                                                     |
+| **Description**    | Analyze postpaid bills with online usage using one paid Chat request                                                                                                  |
+| **Authentication** | API Key + OpenAPI for live queries                                                                                                                                    |
+| **Usage**          | `bl billing analyze [--days <n> \| --start <date> --end <date> \| --input <file\|->] [--question <text>] [--analysis-model <model>] [--report <file.html\|file.pdf>]` |
+
+#### Flags
+
+| Flag                                                  | Type   | Required | Description                                                                                                                                                 |
+| ----------------------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--report <file.html\|file.pdf>`                      | string | no       | Save a visual report to a new file. Local Chrome or Chromium is required for PDF.                                                                           |
+| `--days <n>`                                          | string | no       | Last 1–31 complete days (UTC+8, default 7), compared with the preceding period                                                                              |
+| `--start <YYYY-MM-DD>`                                | string | no       | First day, inclusive                                                                                                                                        |
+| `--end <YYYY-MM-DD>`                                  | string | no       | Last day, inclusive                                                                                                                                         |
+| `--model <code,...>`                                  | string | no       | Filter queried models, comma-separated                                                                                                                      |
+| `--workspace-id <id>`                                 | string | no       | Explicit workspace filter. Omit to query all visible workspaces                                                                                             |
+| `--api-key-id <id,...>`                               | string | no       | API Key ID filter (comma-separated). Discover via: usage dimensions --dimension api-key-id                                                                  |
+| `--region-id <cn-beijing\|ap-southeast-1\|us-east-1>` | string | no       | ModelStudio OpenAPI region (env: BAILIAN_MODELSTUDIO_REGION). Must match the OAuth profile region. For pre-release set BAILIAN_PRE=1 instead of cn-hangzhou |
+| `--group-by <workspace\|api-key-id>`                  | string | no       | Break down the trend by anonymized workspace or API key                                                                                                     |
+| `--analysis-model <model>`                            | string | no       | Chat model for analysis (default: qwen4-max, independent of the text model)                                                                                 |
+| `--question <text>`                                   | string | no       | Question sent to Chat. Do not include secrets.                                                                                                              |
+| `--input <file\|->`                                   | string | no       | Reuse query JSON (file or stdin) without OpenAPI reads                                                                                                      |
+| `--budget <amount>`                                   | number | no       | Budget in the bill currency for this period                                                                                                                 |
+| `--api-key <key>`                                     | string | no       | API key                                                                                                                                                     |
+| `--base-url <url>`                                    | string | no       | API base URL                                                                                                                                                |
+| `--access-key-id <key>`                               | string | no       | Alibaba Cloud Access Key ID (env: ALIBABA_CLOUD_ACCESS_KEY_ID)                                                                                              |
+| `--access-key-secret <key>`                           | string | no       | Alibaba Cloud Access Key Secret (env: ALIBABA_CLOUD_ACCESS_KEY_SECRET)                                                                                      |
+| `--security-token <token>`                            | string | no       | Alibaba Cloud STS Security Token (env: ALIBABA_CLOUD_SECURITY_TOKEN)                                                                                        |
+
+#### Notes
+
+- One Chat request will send aggregated statistics with masked labels and your question to the configured model endpoint. Inference charges may apply.
+- With --report, qwen4-max uses thinking. Output is a file receipt and local model alias key. Review model claims against the query.
+- The analysis default is independent of default_text_model. JSON findings cite evidence. Suggested checks are not executed.
+- Live reads require OpenAPI. --input accepts daily billing overview/trend JSON or a bundle with usage, billing, previousUsage and previousBilling. Use complete model lists.
+
+#### Examples
+
+```bash
+bl billing analyze --days 7 --dry-run
+```
+
+```bash
+bl billing analyze --days 7 --question "What changed the most?"
+```
+
+```bash
+bl billing analyze --input - --output json
+```
+
+```bash
+bl billing analyze --days 7 --report analysis.html
+```
+
+```bash
+bl billing analyze --days 7 --report analysis.pdf
+```
 
 ### `bl billing breakdown`
 
@@ -34,9 +96,9 @@ Index: [index.md](index.md)
 | Flag                                                  | Type   | Required | Description                                                                                                                                                 |
 | ----------------------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--days <n>`                                          | string | no       | Calendar days including today (minute: 1, hour/day: 7). Excludes --start/--end and monthly granularity                                                      |
-| `--start <time>`                                      | string | no       | Range start (format matches --granularity)                                                                                                                  |
-| `--end <time>`                                        | string | no       | Range end (format matches --granularity)                                                                                                                    |
-| `--granularity <minute\|hour\|day\|month>`            | string | no       | Time granularity (default: day)                                                                                                                             |
+| `--start <time>`                                      | string | no       | Inclusive start, formatted for --granularity                                                                                                                |
+| `--end <time>`                                        | string | no       | Inclusive end. Start the next range one unit later. Both bounds use YYYY-MM, YYYY-MM-DD, "YYYY-MM-DD HH" or "YYYY-MM-DD HH:mm"                              |
+| `--granularity <minute\|hour\|day\|month>`            | string | no       | Time granularity (default: day). Max per query: 1440 minutes, 168 hours, 31 days or 12 months                                                               |
 | `--api-key-id <id,...>`                               | string | no       | API Key ID filter (comma-separated). Discover via: billing dimensions --dimension api-key-id                                                                |
 | `--inference-type <online\|batch>`                    | string | no       | Filter by online or batch (offline file inference). The default includes all types.                                                                         |
 | `--business-region <code,...>`                        | string | no       | Business region filter. Discover via: billing dimensions --dimension business-region                                                                        |
@@ -81,9 +143,9 @@ bl billing breakdown --model '<model-code>' --days 7 --output json
 | `--sort <period:asc\|period:desc>`                                  | string | no       | Sort order (default: period:desc)                                                                                                                           |
 | `--zero-filter <true\|false>`                                       | string | no       | Filter zero-amount rows (default: false)                                                                                                                    |
 | `--days <n>`                                                        | string | no       | Calendar days including today (minute: 1, hour/day: 7). Excludes --start/--end and monthly granularity                                                      |
-| `--start <time>`                                                    | string | no       | Range start (format matches --granularity)                                                                                                                  |
-| `--end <time>`                                                      | string | no       | Range end (format matches --granularity)                                                                                                                    |
-| `--granularity <minute\|hour\|day\|month>`                          | string | no       | Time granularity (default: day)                                                                                                                             |
+| `--start <time>`                                                    | string | no       | Inclusive start, formatted for --granularity                                                                                                                |
+| `--end <time>`                                                      | string | no       | Inclusive end. Start the next range one unit later. Both bounds use YYYY-MM, YYYY-MM-DD, "YYYY-MM-DD HH" or "YYYY-MM-DD HH:mm"                              |
+| `--granularity <minute\|hour\|day\|month>`                          | string | no       | Time granularity (default: day). Max per query: 1440 minutes, 168 hours, 31 days or 12 months                                                               |
 | `--api-key-id <id,...>`                                             | string | no       | API Key ID filter (comma-separated). Discover via: billing dimensions --dimension api-key-id                                                                |
 | `--inference-type <online\|batch>`                                  | string | no       | Filter by online or batch (offline file inference). The default includes all types.                                                                         |
 | `--business-region <code,...>`                                      | string | no       | Business region filter. Discover via: billing dimensions --dimension business-region                                                                        |
@@ -131,9 +193,9 @@ bl billing details --workspace-id '<workspace-id>' --days 7 --page 2 --page-size
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--dimension <maas-type\|base-model\|model-name\|api-key-id\|workspace\|business-region\|service-site\|amount-type\|inference-type\|model-category\|fee-type\|charge-type\|call-source\|article-code\|res-code\|line-item-category\|line-item-type\|subscription-type>` | string | yes      | Billing dimension to list candidate values for                                                                                                              |
 | `--days <n>`                                                                                                                                                                                                                                                            | string | no       | Calendar days including today (minute: 1, hour/day: 7). Excludes --start/--end and monthly granularity                                                      |
-| `--start <time>`                                                                                                                                                                                                                                                        | string | no       | Range start (format matches --granularity)                                                                                                                  |
-| `--end <time>`                                                                                                                                                                                                                                                          | string | no       | Range end (format matches --granularity)                                                                                                                    |
-| `--granularity <minute\|hour\|day\|month>`                                                                                                                                                                                                                              | string | no       | Time granularity (default: day)                                                                                                                             |
+| `--start <time>`                                                                                                                                                                                                                                                        | string | no       | Inclusive start, formatted for --granularity                                                                                                                |
+| `--end <time>`                                                                                                                                                                                                                                                          | string | no       | Inclusive end. Start the next range one unit later. Both bounds use YYYY-MM, YYYY-MM-DD, "YYYY-MM-DD HH" or "YYYY-MM-DD HH:mm"                              |
+| `--granularity <minute\|hour\|day\|month>`                                                                                                                                                                                                                              | string | no       | Time granularity (default: day). Max per query: 1440 minutes, 168 hours, 31 days or 12 months                                                               |
 | `--api-key-id <id,...>`                                                                                                                                                                                                                                                 | string | no       | API Key ID filter (comma-separated). Discover via: billing dimensions --dimension api-key-id                                                                |
 | `--inference-type <online\|batch>`                                                                                                                                                                                                                                      | string | no       | Filter by online or batch (offline file inference). The default includes all types.                                                                         |
 | `--business-region <code,...>`                                                                                                                                                                                                                                          | string | no       | Business region filter. Discover via: billing dimensions --dimension business-region                                                                        |
@@ -180,9 +242,9 @@ bl billing dimensions --dimension fee-type --days 30
 | `--sort <period:asc\|period:desc>`                                  | string | no       | Sort order (default: period:desc)                                                                                                                           |
 | `--zero-filter <true\|false>`                                       | string | no       | Filter zero-amount rows (default: false)                                                                                                                    |
 | `--days <n>`                                                        | string | no       | Calendar days including today (minute: 1, hour/day: 7). Excludes --start/--end and monthly granularity                                                      |
-| `--start <time>`                                                    | string | no       | Range start (format matches --granularity)                                                                                                                  |
-| `--end <time>`                                                      | string | no       | Range end (format matches --granularity)                                                                                                                    |
-| `--granularity <minute\|hour\|day\|month>`                          | string | no       | Time granularity (default: day)                                                                                                                             |
+| `--start <time>`                                                    | string | no       | Inclusive start, formatted for --granularity                                                                                                                |
+| `--end <time>`                                                      | string | no       | Inclusive end. Start the next range one unit later. Both bounds use YYYY-MM, YYYY-MM-DD, "YYYY-MM-DD HH" or "YYYY-MM-DD HH:mm"                              |
+| `--granularity <minute\|hour\|day\|month>`                          | string | no       | Time granularity (default: day). Max per query: 1440 minutes, 168 hours, 31 days or 12 months                                                               |
 | `--api-key-id <id,...>`                                             | string | no       | API Key ID filter (comma-separated). Discover via: billing dimensions --dimension api-key-id                                                                |
 | `--inference-type <online\|batch>`                                  | string | no       | Filter by online or batch (offline file inference). The default includes all types.                                                                         |
 | `--business-region <code,...>`                                      | string | no       | Business region filter. Discover via: billing dimensions --dimension business-region                                                                        |
@@ -294,9 +356,9 @@ bl billing export list --max-results 10 --output json
 | `--zero-filter <true\|false>`                                                                                      | string | no       | Exclude zero-amount groups (default: false)                                                                                                                 |
 | `--bill-month <YYYY-MM>`                                                                                           | string | no       | Billing month mode (YYYY-MM). Excludes --start, --end, --days and --granularity                                                                             |
 | `--days <n>`                                                                                                       | string | no       | Calendar days including today (minute: 1, hour/day: 7). Excludes --start/--end and monthly granularity                                                      |
-| `--start <time>`                                                                                                   | string | no       | Range start (format matches --granularity)                                                                                                                  |
-| `--end <time>`                                                                                                     | string | no       | Range end (format matches --granularity)                                                                                                                    |
-| `--granularity <minute\|hour\|day\|month>`                                                                         | string | no       | Time granularity (default: day)                                                                                                                             |
+| `--start <time>`                                                                                                   | string | no       | Inclusive start, formatted for --granularity                                                                                                                |
+| `--end <time>`                                                                                                     | string | no       | Inclusive end. Start the next range one unit later. Both bounds use YYYY-MM, YYYY-MM-DD, "YYYY-MM-DD HH" or "YYYY-MM-DD HH:mm"                              |
+| `--granularity <minute\|hour\|day\|month>`                                                                         | string | no       | Time granularity (default: day). Max per query: 1440 minutes, 168 hours, 31 days or 12 months                                                               |
 | `--api-key-id <id,...>`                                                                                            | string | no       | API Key ID filter (comma-separated). Discover via: billing dimensions --dimension api-key-id                                                                |
 | `--inference-type <online\|batch>`                                                                                 | string | no       | Filter by online or batch (offline file inference). The default includes all types.                                                                         |
 | `--business-region <code,...>`                                                                                     | string | no       | Business region filter. Discover via: billing dimensions --dimension business-region                                                                        |
@@ -345,9 +407,9 @@ bl billing overview --bill-month 2026-09 --group-by maas-type
 | `--zero-filter <true\|false>`                                                                                      | string | no       | Exclude zero-amount groups (default: true)                                                                                                                  |
 | `--no-history`                                                                                                     | switch | no       | Disable previous equal-length history period                                                                                                                |
 | `--days <n>`                                                                                                       | string | no       | Calendar days including today (minute: 1, hour/day: 7). Excludes --start/--end and monthly granularity                                                      |
-| `--start <time>`                                                                                                   | string | no       | Range start (format matches --granularity)                                                                                                                  |
-| `--end <time>`                                                                                                     | string | no       | Range end (format matches --granularity)                                                                                                                    |
-| `--granularity <minute\|hour\|day\|month>`                                                                         | string | no       | Time granularity (default: day)                                                                                                                             |
+| `--start <time>`                                                                                                   | string | no       | Inclusive start, formatted for --granularity                                                                                                                |
+| `--end <time>`                                                                                                     | string | no       | Inclusive end. Start the next range one unit later. Both bounds use YYYY-MM, YYYY-MM-DD, "YYYY-MM-DD HH" or "YYYY-MM-DD HH:mm"                              |
+| `--granularity <minute\|hour\|day\|month>`                                                                         | string | no       | Time granularity (default: day). Max per query: 1440 minutes, 168 hours, 31 days or 12 months                                                               |
 | `--api-key-id <id,...>`                                                                                            | string | no       | API Key ID filter (comma-separated). Discover via: billing dimensions --dimension api-key-id                                                                |
 | `--inference-type <online\|batch>`                                                                                 | string | no       | Filter by online or batch (offline file inference). The default includes all types.                                                                         |
 | `--business-region <code,...>`                                                                                     | string | no       | Business region filter. Discover via: billing dimensions --dimension business-region                                                                        |

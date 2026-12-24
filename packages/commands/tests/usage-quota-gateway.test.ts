@@ -1,6 +1,46 @@
 import { expect, test, vi } from "vite-plus/test";
 import { callConsoleGateway, httpTransport, type Client } from "bailian-cli-core";
 import { queryModelQuotas, type QuotaReadFailure } from "../src/commands/usage/quota-batches.ts";
+import {
+  fetchAllModels,
+  pollFreeTierBatch,
+  queryFreeTierQuotaAsyn,
+} from "../src/commands/usage/shared.ts";
+
+test.each(["category", "model", "mutation"])(
+  "quota %s propagates read-only retry eligibility to both submission and polling",
+  async (kind) => {
+    vi.useFakeTimers();
+    try {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({ taskId: "task" })
+        .mockResolvedValueOnce({ freeTierQuotas: [] });
+      const client = { console: request } as unknown as Client;
+      const result =
+        kind === "mutation"
+          ? pollFreeTierBatch(client, "fixture.write", "update", ["fixture-model"])
+          : kind === "model"
+            ? queryModelQuotas(client, ["fixture-model"], "async")
+            : queryFreeTierQuotaAsyn(client, { modelType: "Text", localize: () => "" });
+      await vi.runAllTimersAsync();
+      await result;
+      expect(request).toHaveBeenCalledTimes(2);
+      for (const call of request.mock.calls) {
+        expect(call[2]).toEqual(kind === "mutation" ? undefined : { readOnly: true });
+      }
+      expect(JSON.stringify(request.mock.calls[1]![1])).toContain('"taskId":"task"');
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("free-tier catalog lookup opts in to same-session renewal", async () => {
+  const request = vi.fn().mockResolvedValue({ list: [], total: 0 });
+  await fetchAllModels({ console: request } as unknown as Client);
+  expect(request.mock.calls[0]![2]).toEqual({ readOnly: true });
+});
 
 test.each([401, 403, 429])("real gateway HTTP %i stops pending quota batches", async (status) => {
   const fetchMock = vi

@@ -187,6 +187,33 @@ export function registerInterruptHandler(
   };
 }
 
+/** Give an OAuth refresh time to finish its session write before exiting on Ctrl-C. */
+async function withRefreshSignal<Result>(
+  refresh: (signal: AbortSignal) => Promise<Result>,
+  localize: (text: LocalizedText) => string,
+): Promise<Result> {
+  const controller = new AbortController();
+  const release = registerInterruptHandler(() => {
+    release();
+    controller.abort(
+      new BailianError(
+        localize({ "en-US": "Interrupted. Exiting.", "zh-CN": "操作已中断，正在退出。" }),
+        ExitCode.INTERRUPTED,
+      ),
+    );
+  });
+  try {
+    const result = await refresh(controller.signal);
+    controller.signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    controller.signal.throwIfAborted();
+    throw error;
+  } finally {
+    release();
+  }
+}
+
 /** One process event produces one error, using the first still-active invocation. */
 function handleInterrupt(): void {
   if (managedInterruptHandlers.size > 0) return;
@@ -405,7 +432,13 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             settings.consoleSite =
               (globalFlags.consoleSite as Settings["consoleSite"]) || undefined;
             settings.consoleSwitchAgent = globalFlags.consoleSwitchAgent || undefined;
-            if (res.command.optionalConsole) {
+            if (res.command.requiresOpenApi?.(ownFlags)) {
+              controlSources = buildSources(
+                globalFlags,
+                (warning) => reporter.output.warning(warning),
+                preControlPlane,
+              );
+            } else if (res.command.optionalConsole) {
               try {
                 const selected = buildSources(
                   globalFlags,
@@ -429,6 +462,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
           }
           const ctx: RunContext = {
             hasCommand,
+            withRefreshSignal: (refresh) => withRefreshSignal(refresh, localize),
             commandPath: (command) => registry.commandPath(command),
             identity,
             output: reporter.output,
@@ -437,6 +471,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             provisionModelKey:
               opts.modelKeyProvisioning === true && commands[res.path.join(" ")] === res.command,
             flags: ownFlags,
+            positionals: res.positionals,
             confirmed: parsedFlags.yes === true,
             localize,
             settings,

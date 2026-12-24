@@ -7,24 +7,24 @@
  *   3. Same version → only refresh lastChecked
  *   4. Different version → delegate to the shared skill install pipeline
  *      (installSkill: download + extract + SKILL.md validate + atomic swap;
- *       linkSkillToAgents: fan-out symlinks to detected agents;
- *       upsertSkillLockEntry: write lock WITH links so bl skill remove can reclaim correctly)
+ *       upsertSkillLockEntry: write lock so bl skill remove / update can manage it)
  *
  * Protocol: unified skill publishing protocol (FC publish-skills, all skills are isomorphic), entry point is
  * skills/index.json, one content-addressed object per skill (sha256-<hex>.tar.br, brotli q6;
  * legacy fallback skill.tar.br).
  *
  * Complements postinstall.js (layer 1, unconditional overwrite on npm install). Install, extraction,
- * validation, fan-out and lock writing all reuse the skills/ module (same as bl skill add), symmetric
- * with publisher tar.pack().
+ * validation and lock writing all reuse the skills/ module (same as bl skill add), symmetric
+ * with publisher tar.pack(). This channel only maintains the canonical copy that
+ * `bl advisor recommend` reads; it never writes into agent directories. Links recorded by an
+ * explicit `bl skill add` are preserved so remove can still reclaim them.
  *
  * Failure strategy: any step failure silently returns without updating lastChecked; next recommend retries immediately.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getConfigDir } from "../config/paths.ts";
-import { detectInstalledAgents, fanOutSkillToAgents } from "../skills/agents.ts";
-import { buildSkillLockEntry, installSkillWithFanout } from "../skills/installer.ts";
+import { buildSkillLockEntry, installSkill } from "../skills/installer.ts";
 import { readSkillLock, upsertSkillLockEntry } from "../skills/lock.ts";
 import { fetchSkillsIndex } from "../skills/registry.ts";
 import type { SkillIndexEntry, SkillLockEntry } from "../skills/types.ts";
@@ -82,7 +82,6 @@ function writeState(state: SyncState): void {
 /**
  * Record this sync in skill-lock.json so the wiki skill shares the same ledger as bl skill
  * (list shows installed instead of untracked; update/remove can manage it correctly).
- * Includes fan-out links so bl skill remove can reclaim agent symlinks.
  * Bookkeeping in the silent channel must be best-effort: failure does not affect sync results.
  */
 function recordWikiInLock(lockEntry: SkillLockEntry): void {
@@ -93,17 +92,12 @@ function recordWikiInLock(lockEntry: SkillLockEntry): void {
   }
 }
 
-/**
- * Whether the lock still needs a wiki backfill: content fingerprint mismatch, or the
- * record carries no fan-out links (postinstall writes contentHash only and never fans
- * out, so agents would otherwise never see the wiki skill until content changes).
- */
-function wikiLockNeedsBackfill(contentHash: string): boolean {
+/** Links recorded by an explicit `bl skill add`; preserved across syncs so remove can reclaim them. */
+function recordedWikiLinks(): string[] {
   try {
-    const locked = readSkillLock().skills[WIKI_SKILL_NAME];
-    return locked?.contentHash !== contentHash || !Array.isArray(locked.links);
+    return readSkillLock().skills[WIKI_SKILL_NAME]?.links ?? [];
   } catch {
-    return true;
+    return [];
   }
 }
 
@@ -144,27 +138,14 @@ export async function maybeSyncWikiData(): Promise<boolean> {
   const dataOk = catalogDataExists();
   if (dataOk && (!state || state.contentHash === entry.contentHash)) {
     writeState({ lastChecked: now, contentHash: entry.contentHash });
-    // Lock record missing/stale (e.g. postinstall wrote canonical only, without fan-out) → backfill
-    if (wikiLockNeedsBackfill(entry.contentHash)) {
-      const previousLinks = readSkillLock().skills[WIKI_SKILL_NAME]?.links ?? [];
-      const fanout = fanOutSkillToAgents(WIKI_SKILL_NAME, detectInstalledAgents(), previousLinks);
-      recordWikiInLock(buildSkillLockEntry(entry, fanout.links));
-    }
     return false;
   }
 
   // 4. Different content or missing data: delegate to the shared skill install pipeline
-  //    (download → extract → SKILL.md validate → atomic swap → fan-out → lock with links)
+  //    (download → extract → SKILL.md validate → atomic swap → lock with preserved links)
   try {
-    const previousLinks = readSkillLock().skills[WIKI_SKILL_NAME]?.links ?? [];
-    const record = await installSkillWithFanout(
-      WIKI_SKILL_NAME,
-      entry,
-      detectInstalledAgents(),
-      previousLinks,
-      FETCH_ATTEMPTS,
-    );
-    recordWikiInLock(record.lockEntry);
+    await installSkill(WIKI_SKILL_NAME, entry, FETCH_ATTEMPTS);
+    recordWikiInLock(buildSkillLockEntry(entry, recordedWikiLinks()));
   } catch {
     // Install failed → clean exit, leave existing data untouched, do not write state; next recommend retries
     return false;
