@@ -82,10 +82,6 @@ export interface ConfigFile {
     binding: string;
     workspaceId?: string;
     workspaceOrigin?: string;
-    /** Only a public URL selected by login may yield to workspace discovery. */
-    autoDetectedBaseUrl?: true;
-    /** Keep the workspace where login validated the public host across other lookups. */
-    publicWorkspaceId?: string;
   };
 }
 
@@ -307,13 +303,6 @@ export function parseConfigFile(
     out._model_key_origin = {
       origin: keyOrigin.origin,
       binding: keyOrigin.binding,
-      ...(keyOrigin.autoDetectedBaseUrl === true && out.base_url === keyOrigin.origin
-        ? { autoDetectedBaseUrl: true }
-        : {}),
-      ...(typeof keyOrigin.publicWorkspaceId === "string" &&
-      /^[a-zA-Z0-9_-]+$/.test(keyOrigin.publicWorkspaceId)
-        ? { publicWorkspaceId: keyOrigin.publicWorkspaceId }
-        : {}),
       ...(typeof keyOrigin.workspaceId === "string" &&
       /^[a-zA-Z0-9_-]+$/.test(keyOrigin.workspaceId)
         ? {

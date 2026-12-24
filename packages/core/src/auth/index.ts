@@ -8,6 +8,7 @@ export {
   resolveModelBaseUrl,
   resolveModelBaseUrlSource,
   resolveModelBaseUrlState,
+  optionalModelBaseUrlState,
   resolveModelConnectionProvenance,
   isModelConnectionSourceMismatch,
 } from "./resolver.ts";
@@ -65,8 +66,4 @@ export {
   validateConsoleAccessToken,
 } from "./refresh-token.ts";
 
-export {
-  ensureModelApiKey,
-  hasPinnedModelOrigin,
-  resolveModelWorkspaceOrigin,
-} from "./model-api-key.ts";
+export { ensureModelApiKey, resolveModelWorkspaceOrigin } from "./model-api-key.ts";

@@ -5,7 +5,7 @@ import {
   formatOutput,
   maskToken,
   normalizeModelBaseUrl,
-  REGIONS,
+  optionalModelBaseUrlState,
   resolveModelConnectionProvenance,
   type CredentialSource,
   type ResolutionSources,
@@ -67,8 +67,8 @@ export default defineCommand({
     if (typeof file.base_url === "string") {
       result.base_url = file.base_url;
     } else {
-      // Always show the built-in default when the file omits base_url.
-      result.base_url = REGIONS.cn;
+      const { baseUrl } = optionalModelBaseUrlState({ flags: {}, env: {}, file });
+      if (baseUrl) result.base_url = baseUrl;
     }
 
     if (envBaseUrl) {

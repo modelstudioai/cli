@@ -256,7 +256,7 @@ describe("e2e: config", () => {
         DASHSCOPE_BASE_URL?: string;
         active?: { api_key?: string; base_url?: string };
       }>(stdout);
-      expect(data.base_url).toBe("https://dashscope.aliyuncs.com");
+      expect(data.base_url).toBe("https://trial.cn-beijing.maas.aliyuncs.com");
       expect(data.DASHSCOPE_BASE_URL).toBe("https://env.example.com");
       expect(data.active).toEqual({ api_key: "config", base_url: "env" });
     } finally {

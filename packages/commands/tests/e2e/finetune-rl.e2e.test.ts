@@ -701,6 +701,8 @@ describe("e2e: finetune rl/opd offline contracts", () => {
       "n_epochs=1",
       "--yes",
       ...DUMMY_KEY,
+      "--base-url",
+      "https://ws-test.cn-beijing.maas.aliyuncs.com",
       "--output",
       "json",
     ]);

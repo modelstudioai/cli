@@ -48,6 +48,8 @@ function run(kind: string, ...options: string[]) {
     "json",
     "--api-key",
     "fake-model-key",
+    "--base-url",
+    "https://ws-test.cn-beijing.maas.aliyuncs.com",
     ...options,
   ]);
 }
@@ -547,6 +549,8 @@ test("live scope is shown locally with masked filters and resolved region", asyn
     "alpha",
     "--api-key",
     "fake-key",
+    "--base-url",
+    "https://ws-test.cn-beijing.maas.aliyuncs.com",
     "--access-key-id",
     "fake-access",
     "--access-key-secret",

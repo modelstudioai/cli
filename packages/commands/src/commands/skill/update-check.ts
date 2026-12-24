@@ -9,10 +9,8 @@ import {
   formatCommand,
   getConfigDir,
   getSkillRegistryBaseUrl,
-  mcpBaseUrl,
   readSkillLock,
   runWithConcurrency,
-  skillBaseUrl,
   skillsPath,
   type Command,
   type CommandContext,
@@ -178,7 +176,7 @@ export function defineSkillCommand<F extends FlagsDef, Prepared = undefined>({
   return defineCommand({
     ...command,
     resolveApiTarget(target) {
-      const { flags, settings, localize, output, baseUrl, workspaceId } = target;
+      const { flags, settings, localize, output, baseUrl } = target;
       const selection: Selection = flags as Selection;
       const combined = updateCheck === "update" && combinesSources(selection);
       const source = combined ? "store" : skillSource(selection);
@@ -234,10 +232,8 @@ export function defineSkillCommand<F extends FlagsDef, Prepared = undefined>({
       }
       if (localDryRun && settings.dryRun) return;
       return {
-        resolveBaseUrl() {
-          const id = selection.workspaceId ?? workspaceId;
-          if (id !== undefined) return source === "oss" ? mcpBaseUrl(id) : skillBaseUrl(id);
-          if (isBeijingWorkspaceEndpoint(baseUrl)) return baseUrl;
+        validateEndpoint() {
+          if (isBeijingWorkspaceEndpoint(baseUrl)) return;
           // An OSS package without MCP dependencies needs no workspace.
           if (source === "oss") return;
           throw new BailianError(
@@ -265,12 +261,7 @@ export function defineSkillCommand<F extends FlagsDef, Prepared = undefined>({
           }
           const source = updateCheck === "oss" ? "oss" : skillSource(ctx.flags as Selection);
           const offline = updateCheck === "offline";
-          const workspaceId = ctx.settings.workspaceId;
-          const client =
-            offline && source === "store" && workspaceId
-              ? ctx.client.withDefaultBaseUrl(() => skillBaseUrl(workspaceId))
-              : ctx.client;
-          await checkInstalled({ ...ctx, client }, source, offline);
+          await checkInstalled(ctx, source, offline);
           // A combined list also observed the public index, even if the cloud catalog was empty.
           if (source === "store" && ossReads.has(ctx.client))
             await checkInstalled(ctx, "oss", offline);

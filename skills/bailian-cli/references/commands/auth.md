@@ -45,19 +45,19 @@ bl auth generate-access-token --access-key-id LTAIxxxxx --access-key-secret xxxx
 
 ### `bl auth login`
 
-| Field              | Value                                                                                                                                                                                                                                                                                         |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Name**           | `auth login`                                                                                                                                                                                                                                                                                  |
-| **Description**    | Authenticate with Aliyun OAuth (recommended), API key, console browser login (compatible), or OpenAPI AK/SK (credentials can coexist)                                                                                                                                                         |
-| **Authentication** | No Auth                                                                                                                                                                                                                                                                                       |
-| **Usage**          | `bl auth login --oauth [--console-site <site>] [--console-region <region>] [--no-browser] \| --api-key <key> \| --console [--no-browser \| --token-stdin --console-region <region>] \| --open-api [--no-browser] [--console-site <site>] [--access-key-id <id> --access-key-secret <secret>]` |
+| Field              | Value                                                                                                                                                                                                                                                                                                                                   |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Name**           | `auth login`                                                                                                                                                                                                                                                                                                                            |
+| **Description**    | Authenticate with Aliyun OAuth (recommended), API key, console browser login (compatible), or OpenAPI AK/SK (credentials can coexist)                                                                                                                                                                                                   |
+| **Authentication** | No Auth                                                                                                                                                                                                                                                                                                                                 |
+| **Usage**          | `bl auth login --oauth [--console-site <site>] [--console-region <region>] [--no-browser] \| --api-key <key> --base-url <url> \| --api-key <sk-sp-...> \| --console [--no-browser \| --token-stdin --console-region <region>] \| --open-api [--no-browser] [--console-site <site>] [--access-key-id <id> --access-key-secret <secret>]` |
 
 #### Flags
 
 | Flag                                            | Type   | Required | Description                                                                                                                                                                                                                                         |
 | ----------------------------------------------- | ------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--api-key <key>`                               | string | no       | Model API key to validate and store                                                                                                                                                                                                                 |
-| `--base-url <url>`                              | string | no       | Model API base URL to validate and store with --api-key                                                                                                                                                                                             |
+| `--base-url <url>`                              | string | no       | Model API base URL, required for ordinary API keys and optional for Token Plan (sk-sp-)                                                                                                                                                             |
 | `--console`                                     | switch | no       | Compatible: sign in via console browser callback (China by default; use --console-site international for the international site). Outside pre-release, the first model command can create an ordinary API key; subscription plans require --api-key |
 | `--no-browser`                                  | switch | no       | With --console or --open-api (setup guide), print the URL without opening a browser; with --oauth, authorize on another device and paste the full callback URL (no local listener)                                                                  |
 | `--token-stdin`                                 | switch | no       | With --console, read one raw access token from piped stdin and validate before saving; requires --console-region, no browser or local server                                                                                                        |
@@ -79,7 +79,7 @@ bl auth generate-access-token --access-key-id LTAIxxxxx --access-key-secret xxxx
 
 - Pick a login mode for your scenario. These are alternatives, not ordered setup steps.
 - Interactive Console or OpenAPI: prefer --oauth. It gives a console session plus temporary STS for OpenAPI — no permanent AccessKey required.
-- Model API Key: the first model command can create an ordinary key when the Profile lacks one. Use --api-key to import an existing key. Token Plan subscription keys are for calling models, not for seat/member management.
+- Model API Key: the first model command can create an ordinary key when the Profile lacks one. Import an ordinary key with --api-key and --base-url. Token Plan keys (sk-sp-) can omit --base-url. Token Plan subscription keys are for calling models, not for seat/member management.
 - Already have AK/SK, or prefer that path: use --open-api (or env/flags). No need to switch to OAuth.
 - --console is a compatible browser login when the user asks for it or OAuth is unavailable.
 - Auth labels on commands mean which credential the command needs at runtime, not how you log in. Having credentials does not mean full permissions.
@@ -104,7 +104,11 @@ bl auth login --oauth --no-browser
 ```
 
 ```bash
-bl auth login --api-key sk-xxxxx
+bl auth login --api-key sk-xxxxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com
+```
+
+```bash
+bl auth login --api-key sk-sp-xxxxx
 ```
 
 ```bash

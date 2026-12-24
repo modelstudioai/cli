@@ -122,7 +122,9 @@ test.each(["bl", "aliyun bl"])(
       return JSON.parse(stderr).error.hint as string;
     });
     expect(hints).toHaveLength(5);
-    expect(hints[0]).toContain(`or run \`${commandPrefix} auth login --api-key <your-key>\`.`);
+    expect(hints[0]).toContain(
+      `or run \`${commandPrefix} auth login --api-key <your-key> --base-url <url>\`.`,
+    );
     expect(hints[0]).not.toContain("auth login --oauth");
     expect(hints[0]).toContain(`${commandPrefix} auth status`);
     expect(hints[0]).toContain("Get API Key:");

@@ -775,7 +775,7 @@ test("cloud installs share packages, respect pins, preview and apply updates, th
   expect(existsSync(lock)).toBe(false);
   state.expire = true;
   const installed = await run([...add, ...cursor, "--workspace-id", "ws-install"], {
-    DASHSCOPE_BASE_URL: core.REGIONS.cn,
+    DASHSCOPE_BASE_URL: "",
     BAILIAN_WORKSPACE_ID: "ws-other",
   });
   expect(installed.exitCode, installed.stderr).toBe(0);
@@ -1049,11 +1049,11 @@ test("international OSS installs skip MCP dependencies with or without a key", a
   expect(state.active.has("market-finance")).toBe(false);
 });
 
-test("OSS dependency activation honors the command workspace over a public model endpoint", async () => {
+test("OSS dependency activation honors the command workspace over the environment workspace", async () => {
   const { run, requests, state } = fixture("ws-install");
   state.manifest = JSON.stringify({ finance: { serverCode: "market-finance" } });
   const result = await run(["add", "--name", "reader", "--workspace-id", "ws-install"], {
-    DASHSCOPE_BASE_URL: core.REGIONS.cn,
+    DASHSCOPE_BASE_URL: "",
     BAILIAN_WORKSPACE_ID: "ws-other",
   });
   expect(result.exitCode, result.stderr).toBe(0);

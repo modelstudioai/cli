@@ -54,6 +54,8 @@ const period = { start: "2026-12-10", end: "2026-12-16" };
 const credentials = [
   "--api-key",
   "fake-model-key",
+  "--base-url",
+  "https://ws-test.cn-beijing.maas.aliyuncs.com",
   "--access-key-id",
   "fake-access-key",
   "--access-key-secret",
@@ -123,6 +125,8 @@ test("one Chat request for a combined input, with no OpenAPI credentials, no raw
       ...args,
       "--api-key",
       "fake-model-key",
+      "--base-url",
+      "https://ws-test.cn-beijing.maas.aliyuncs.com",
     ]);
     expect(result.exitCode, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({

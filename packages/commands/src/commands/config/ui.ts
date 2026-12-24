@@ -13,7 +13,7 @@ import {
   mutateConfigFile,
   deleteConfigProfile,
   DEFAULT_LANGUAGE,
-  REGIONS,
+  resolveGatewayOrigin,
   type ConfigStore,
   type FlagsDef,
   type Language,
@@ -250,7 +250,7 @@ export function createConfigUiServer(
           booleanKeys: [...UI_BOOLEAN_KEYS],
           fieldDefaults: {
             ...UI_MODEL_DEFAULTS,
-            base_url: REGIONS.cn,
+            base_url: resolveGatewayOrigin({}),
             output_dir: defaultOutputBase(),
             timeout: "300",
           },

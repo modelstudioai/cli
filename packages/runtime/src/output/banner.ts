@@ -36,7 +36,7 @@ export function printWelcomeBanner(cliName: string, translator?: Translator): vo
     `  ${localize(translator, WELCOME_TEXT.international)} ${cliName} auth login --oauth --console-site international\n\n`,
   );
   process.stderr.write(`  ${localize(translator, WELCOME_TEXT.apiKeyLogin)}\n`);
-  process.stderr.write(`  ${cliName} auth login --api-key <your-key>\n\n`);
+  process.stderr.write(`  ${cliName} auth login --api-key <your-key> --base-url <url>\n\n`);
   process.stderr.write(`  ${localize(translator, WELCOME_TEXT.consoleLogin)}\n`);
   process.stderr.write(`  ${cliName} auth login --console\n\n`);
 }

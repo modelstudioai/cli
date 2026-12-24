@@ -5,7 +5,7 @@ export type CredentialSource = "flag" | "env" | "config";
 
 /**
  * Winning sources for the model-domain connection pair.
- * Missing `baseUrlSource` means the built-in REGIONS.cn default.
+ * Missing `baseUrlSource` means a derived workspace or regional default.
  */
 export interface ModelConnectionProvenance {
   apiKeySource?: CredentialSource;

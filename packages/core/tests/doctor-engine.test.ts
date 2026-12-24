@@ -282,6 +282,7 @@ describe("doctor credential bridge", () => {
     await withIsolatedHome(async () => {
       await withCleanCredentialEnv(async () => {
         process.env.DASHSCOPE_API_KEY = "sk-doctor-test-key";
+        process.env.DASHSCOPE_BASE_URL = "https://ws-test.cn-beijing.maas.aliyuncs.com";
         const state = resolveCredentialState(buildSources({}));
         expect(state.apiKey).toBe("resolved");
         expect(state.console).toBe("missing");

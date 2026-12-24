@@ -136,9 +136,9 @@ export default defineSkillCommand({
     },
     {
       "en-US":
-        "In Beijing, --workspace-id selects the Skill API workspace even when a public DashScope URL is configured. International sites default to the public OSS registry.",
+        "Use a Beijing workspace endpoint for the Skill API. When no URL is configured, --workspace-id selects the workspace. International sites default to the public OSS registry.",
       "zh-CN":
-        "北京站优先使用 --workspace-id 指定的工作空间，即使已配置 DashScope 公共地址。国际站默认查询公开 OSS Registry。",
+        "北京站使用工作空间专属地址。未配置地址时可用 --workspace-id 指定空间。国际站默认查询公开 OSS Registry。",
     },
     {
       "en-US":

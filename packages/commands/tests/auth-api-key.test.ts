@@ -54,78 +54,29 @@ test("sk-sp Key 只探测国内与国际 Token Plan /models", () => {
   ]);
 });
 
-test("普通 sk / sk-ws Key 探测公共地域，且不会探测 Token Plan", () => {
-  const expectedUrls = [
-    "https://dashscope.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
-    "https://dashscope-intl.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
-    "https://dashscope-us.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
-    "https://cn-hongkong.dashscope.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
-  ];
-  expect(candidateUrls("sk-placeholder")).toEqual(expectedUrls);
-  expect(candidateUrls("sk-ws-placeholder")).toEqual(expectedUrls);
-});
-
-test("普通 Key 校验只使用已保存地址与公共站点，不按空间 ID 枚举地域", () => {
-  expect(
-    candidateUrls("sk-placeholder", {
-      storedBaseUrl: "https://stored.example.com/api/v1",
-    }),
-  ).toEqual([
-    "https://stored.example.com/api/v1/models?page_no=1&page_size=1",
-    "https://dashscope.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
-    "https://dashscope-intl.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
-    "https://dashscope-us.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
-    "https://cn-hongkong.dashscope.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
-  ]);
-});
-
-test("已保存的 Workspace MaaS 地址使用 Compatible /models", () => {
-  expect(
-    candidateUrls("sk-ws-placeholder", {
-      storedBaseUrl: "https://ws-stored.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
-    }),
-  ).toEqual([
-    "https://ws-stored.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/models",
-    "https://dashscope.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
-    "https://dashscope-intl.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
-    "https://dashscope-us.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
-    "https://cn-hongkong.dashscope.aliyuncs.com/api/v1/models?page_no=1&page_size=1",
-  ]);
-});
-
-test("接口返回的工作空间地址优先于公共站点", async () => {
-  const originalFetch = httpTransport.fetch;
-  const workspaceOrigin = "https://server-assigned.ap-southeast-1.maas.aliyuncs.com";
+test.each(["sk-placeholder", "sk-ws-placeholder", "custom-key-placeholder"])(
+  "login requires an explicit endpoint for %s",
+  (key) => {
+    expect(() => candidateUrls(key)).toThrow(/--base-url/);
+  },
+);
+test("ordinary login cannot probe another gateway after a refusal", async () => {
+  const original = httpTransport.fetch;
+  const urls: string[] = [];
   httpTransport.fetch = async (input) => {
-    const url = requestUrl(input);
-    if (url === `${workspaceOrigin}/compatible-mode/v1/models`) {
-      return jsonResponse({ object: "list", data: [{ id: "workspace-model" }] });
-    }
-    if (url.startsWith("https://dashscope-intl.aliyuncs.com/")) {
-      return jsonResponse({ data: [{ id: "public-model" }] });
-    }
-    const status = url.includes(".maas.aliyuncs.com/") ? 404 : 401;
-    return jsonResponse({ code: "Rejected", message: "candidate rejected" }, status);
+    urls.push(requestUrl(input));
+    return jsonResponse({ code: "InvalidApiKey", message: "rejected" }, 401);
   };
-
   try {
     await expect(
-      validateApiKey({ identity, settings }, "sk-ws-placeholder", {
-        workspaceOrigin,
+      validateApiKey({ identity, settings }, "sk-ordinary", {
+        explicitBaseUrl: "https://trial.cn-beijing.maas.aliyuncs.com",
       }),
-    ).resolves.toEqual({
-      baseUrl: workspaceOrigin,
-      kind: "ordinary",
-    });
+    ).rejects.toThrow("rejected");
+    expect(urls).toEqual(["https://trial.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/models"]);
   } finally {
-    httpTransport.fetch = originalFetch;
+    httpTransport.fetch = original;
   }
-});
-
-test("其他格式 Key 不限制端点类型", () => {
-  expect(
-    apiKeyValidationCandidates("custom-key-placeholder", {}).map((candidate) => candidate.kind),
-  ).toEqual(["ordinary", "ordinary", "ordinary", "ordinary", "token-plan", "token-plan"]);
 });
 
 test("未知格式 Key 指向 Token Plan host 时保留 Token Plan kind", () => {
@@ -254,7 +205,7 @@ test.each([
   const originalFetch = httpTransport.fetch;
   httpTransport.fetch = async (input) => {
     const url = requestUrl(input);
-    if (url.startsWith("https://dashscope-intl.aliyuncs.com/")) {
+    if (url.startsWith("https://token-plan.ap-southeast-1.maas.aliyuncs.com/")) {
       return jsonResponse(
         { code: "TemporaryFailure", message, request_id: `req-${status}` },
         status,
@@ -264,7 +215,7 @@ test.each([
   };
 
   try {
-    const error = await captureValidationError("sk-placeholder");
+    const error = await captureValidationError("sk-sp-placeholder");
     expect(error.exitCode).toBe(ExitCode.GENERAL);
     expect(error.message).toBe(message);
     expect(error.api).toEqual({
@@ -283,14 +234,14 @@ test("后续候选出现网络错误时优先透传该错误", async () => {
     cause: Object.assign(new Error("connection reset"), { code: "ECONNRESET" }),
   });
   httpTransport.fetch = async (input) => {
-    if (requestUrl(input).startsWith("https://dashscope-intl.aliyuncs.com/")) {
+    if (requestUrl(input).startsWith("https://token-plan.ap-southeast-1.maas.aliyuncs.com/")) {
       throw networkError;
     }
     return jsonResponse({ code: "InvalidApiKey", message: "invalid key" }, 401);
   };
 
   try {
-    const error = await validateApiKey({ identity, settings }, "sk-placeholder", {}).catch(
+    const error = await validateApiKey({ identity, settings }, "sk-sp-placeholder", {}).catch(
       (caught) => caught,
     );
     expect(error).toBe(networkError);
@@ -303,7 +254,7 @@ test("同一优先级的 HTTP 错误保持候选顺序", async () => {
   const originalFetch = httpTransport.fetch;
   httpTransport.fetch = async (input) => {
     const url = requestUrl(input);
-    if (url.startsWith("https://dashscope.aliyuncs.com/")) {
+    if (url.startsWith("https://token-plan.cn-beijing.maas.aliyuncs.com/")) {
       return jsonResponse(
         { code: "FirstRejected", message: "first candidate rejected", request_id: "req-first" },
         401,
@@ -316,7 +267,7 @@ test("同一优先级的 HTTP 错误保持候选顺序", async () => {
   };
 
   try {
-    const error = await captureValidationError("sk-placeholder");
+    const error = await captureValidationError("sk-sp-placeholder");
     expect(error.message).toBe("first candidate rejected");
     expect(error.api).toEqual({
       httpStatus: 401,

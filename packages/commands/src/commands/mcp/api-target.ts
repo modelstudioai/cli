@@ -3,7 +3,6 @@ import {
   ExitCode,
   classifyModelHost,
   isBeijingWorkspaceEndpoint,
-  mcpBaseUrl,
   type CommandContext,
   type ModelHostClass,
 } from "bailian-cli-core";
@@ -39,10 +38,8 @@ export function resolveMcpApiTarget(target: WorkspaceApiTarget) {
   if (site === "unknown") return;
   checkMcpSite(site, target.localize);
   return {
-    resolveBaseUrl() {
-      const id = target.flags.workspaceId ?? target.workspaceId;
-      if (id !== undefined) return mcpBaseUrl(id);
-      if (isBeijingWorkspaceEndpoint(target.baseUrl)) return target.baseUrl;
+    validateEndpoint() {
+      if (isBeijingWorkspaceEndpoint(target.baseUrl)) return;
       if (!target.settings.dryRun) throw workspaceRequired(target.localize);
     },
   };

@@ -157,7 +157,7 @@ test("local-input model commands skip OpenAPI and Console workspace discovery wi
       .mockRejectedValue(new Error("unexpected remote lookup"));
     await authStage(ctx, async () => {
       expect(ctx.openApiClient).toBeUndefined();
-      expect(ctx.client.baseUrl).toBe("https://dashscope.aliyuncs.com");
+      expect(ctx.client.baseUrl).toBe("https://ws-test.cn-beijing.maas.aliyuncs.com");
     });
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -203,7 +203,9 @@ test("missing pre-release Console routing never reuses an online token or interr
       expect.objectContaining({ code: "PRE_CONSOLE_UNAVAILABLE" }),
     );
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls[0]?.[0]).toBe("https://pre-dashscope.aliyuncs.com/fixture/model");
+    expect(fetch.mock.calls[0]?.[0]).toBe(
+      "https://trial.cn-beijing.pre-maas.aliyuncs.com/fixture/model",
+    );
     expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(
       "Bearer fixture-model-key",
     );
@@ -1428,9 +1430,7 @@ test.each(
           },
         });
       }
-      expect(url.origin).toBe(
-        scoped ? "https://ws-test.cn-beijing.maas.aliyuncs.com" : "https://dashscope.aliyuncs.com",
-      );
+      expect(url.origin).toBe("https://ws-test.cn-beijing.maas.aliyuncs.com");
       expect(url.pathname).toBe("/api/v1/fixture");
       expect(headers.get("authorization")).toBe("Bearer sk-fixture-ordinary");
       calls.push("dash");

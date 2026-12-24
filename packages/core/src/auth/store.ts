@@ -1,4 +1,4 @@
-import { REGIONS, type ConfigFile } from "../config/schema.ts";
+import type { ConfigFile } from "../config/schema.ts";
 import type { ResolutionSources } from "../config/loader.ts";
 import { readConfigFile, mutateConfigFile } from "../config/loader.ts";
 import { dirname } from "node:path";
@@ -17,14 +17,8 @@ import type { AliyunOAuthProfile, AliyunOAuthSession } from "./aliyun-types.ts";
 import { CredentialError } from "../errors/credential.ts";
 import { getConfigPath } from "../config/paths.ts";
 import { validatePreAliyunProfile } from "../config/control-plane.ts";
-import { modelKeyOriginBinding, normalizeModelBaseUrl } from "../config/model-base-url.ts";
-import { getApiKeyLoginKind, resolveApiKeyLoginConfigName } from "../config/profile-presets.ts";
-import {
-  hasPinnedModelOrigin,
-  lookupModelWorkspace,
-  type ModelAccessOptions,
-  type WorkspaceConnection,
-} from "./model-api-key.ts";
+import { normalizeModelBaseUrl } from "../config/model-base-url.ts";
+import { resolveApiKeyLoginConfigName } from "../config/profile-presets.ts";
 import type { AuthExchangeReporter } from "./exchange.ts";
 import type { AuthState } from "./types.ts";
 import { describeAuthState, resolveModelBaseUrl } from "./resolver.ts";
@@ -77,8 +71,6 @@ export type AuthPersistPatch = Pick<
   | "default_speech_recognition_model"
   | "api_key_capabilities"
 > & {
-  workspaceConnection?: WorkspaceConnection;
-  validatedPublic?: { workspaceId?: string };
   accountUid?: string;
   accountScope?: Pick<ConsoleGatewayTarget, "region" | "site" | "switchAgent">;
 };
@@ -108,11 +100,6 @@ export interface AuthStore {
   };
   /** model 域 baseUrl 链(flag > env > config file > fallback)。 */
   resolveBaseUrl(fallback?: string): string;
-  resolveApiKeyLogin(
-    key: string,
-    options: ModelAccessOptions,
-    explicitBaseUrl?: string,
-  ): Promise<{ storedBaseUrl?: string; workspace?: WorkspaceConnection; autoAddress: boolean }>;
   /** 登录落盘:合并写入,undefined 键忽略；显式 --config 成功后同时激活目标 Profile。 */
   login(patch: AuthPersistPatch): Promise<void>;
   loginAliyun(
@@ -180,20 +167,7 @@ export function makeAuthStore(
       };
     },
     resolveBaseUrl: (fallback) => resolveModelBaseUrl(sources, fallback),
-    async resolveApiKeyLogin(key, options, explicitBaseUrl) {
-      const target = keyProfile(key);
-      const file = readConfigFile(target, configurationPath, { tolerateInvalidOAuth: true });
-      const autoAddress =
-        !explicitBaseUrl && getApiKeyLoginKind(key) === "ordinary" && !hasPinnedModelOrigin(file);
-      const workspace = autoAddress
-        ? await lookupModelWorkspace(
-            { ...sources, configName: target, file },
-            { ...options, onAuthExchange: oauthDeps?.onAuthExchange },
-          )
-        : undefined;
-      return { storedBaseUrl: workspace ? undefined : file.base_url, workspace, autoAddress };
-    },
-    async login({ accountUid, accountScope, workspaceConnection, validatedPublic, ...patch }) {
+    async login({ accountUid, accountScope, ...patch }) {
       const targetConfigName = patch.api_key ? keyProfile(patch.api_key) : configName;
       const shouldActivate = activateAfterLogin || targetConfigName !== configName;
       let result: AuthLoginResult | undefined;
@@ -220,23 +194,7 @@ export function makeAuthStore(
           const next = existing as ConfigFile;
           if (patch.api_key) {
             delete next._model_key_request;
-            if (workspaceConnection) {
-              next._model_key_origin = {
-                ...workspaceConnection,
-                binding: modelKeyOriginBinding(patch.api_key),
-              };
-              delete next.base_url;
-            } else if (
-              validatedPublic &&
-              (next.base_url === REGIONS.cn || next.base_url === REGIONS.intl)
-            ) {
-              next._model_key_origin = {
-                autoDetectedBaseUrl: true,
-                publicWorkspaceId: validatedPublic.workspaceId,
-                origin: next.base_url,
-                binding: modelKeyOriginBinding(patch.api_key),
-              };
-            } else delete next._model_key_origin;
+            delete next._model_key_origin;
           }
           if (patch.access_key_id && patch.access_key_secret) {
             delete next._telemetry_openapi;
@@ -256,7 +214,7 @@ export function makeAuthStore(
             result = {
               kind: "apiKey",
               configName: profileName,
-              baseUrl: workspaceConnection?.workspaceOrigin ?? next.base_url,
+              baseUrl: next.base_url,
             };
           }
           return next;

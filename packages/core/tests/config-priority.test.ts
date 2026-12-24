@@ -8,6 +8,7 @@ import {
   resolveModelBaseUrl,
   resolveModelBaseUrlSource,
   resolveModelBaseUrlState,
+  optionalModelBaseUrlState,
   resolveModelConnectionProvenance,
   resolveOpenApi,
 } from "../src/auth/resolver.ts";
@@ -113,7 +114,7 @@ test("baseUrl:flag > env > file > 默认，所有来源统一归一化", () => {
   expect(resolveModelBaseUrl(src({ flags, env, file }))).toBe("https://flag.example.com");
   expect(resolveModelBaseUrl(src({ env, file }))).toBe("https://env.example.com");
   expect(resolveModelBaseUrl(src({ file }))).toBe("https://file.example.com");
-  expect(resolveModelBaseUrl(src({}))).toBe("https://dashscope.aliyuncs.com");
+  expect(resolveModelBaseUrl(src({}))).toBe("https://trial.cn-beijing.maas.aliyuncs.com");
 });
 
 test("base_url 来源:flag > env > file；均无则为 undefined（内置默认）", () => {
@@ -188,7 +189,7 @@ test("baseUrl:非法 flag/env 在 resolver 边界报 usage error", () => {
 });
 
 test("baseUrl state distinguishes an implicit default from an explicitly configured default origin", () => {
-  const defaultOrigin = "https://dashscope.aliyuncs.com";
+  const defaultOrigin = "https://trial.cn-beijing.maas.aliyuncs.com";
   expect(resolveModelBaseUrlState(src({}))).toEqual({
     baseUrl: defaultOrigin,
     baseUrlIsDefault: true,
@@ -361,18 +362,67 @@ test("telemetry:DO_NOT_TRACK=1 一票否决 > file > 默认 true", () => {
 
 test("apiKey 凭证:flag > env > file,source 字段随之;无 key 抛 AUTH", () => {
   const all = src({
-    flags: { apiKey: "sk-flag" },
-    env: { DASHSCOPE_API_KEY: "sk-env" },
+    flags: { apiKey: "sk-flag", baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com" },
+    env: {
+      DASHSCOPE_API_KEY: "sk-env",
+      DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+    },
     file: { api_key: "sk-file" },
   });
   expect(resolveApiKey(all)).toMatchObject({ token: "sk-flag", source: "flag" });
-  const envFile = src({ env: { DASHSCOPE_API_KEY: "sk-env" }, file: { api_key: "sk-file" } });
+  const envFile = src({
+    env: {
+      DASHSCOPE_API_KEY: "sk-env",
+      DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+    },
+    file: { api_key: "sk-file" },
+  });
   expect(resolveApiKey(envFile)).toMatchObject({ token: "sk-env", source: "env" });
   const fileOnly = src({ file: { api_key: "sk-file" } });
   expect(resolveApiKey(fileOnly)).toMatchObject({ token: "sk-file", source: "config" });
   expect(() => resolveApiKey(src({}))).toThrow(/No API key/);
 });
 
+test.each(["cn-beijing", "ap-southeast-1", "cn-hongkong"])(
+  "legacy keys only use trial in their own region (%s)",
+  (region) => {
+    const sources = src({ file: { api_key: "sk-saved", console_region: region } });
+    expect(resolveApiKey(sources).baseUrl).toBe("https://trial." + region + ".maas.aliyuncs.com");
+  },
+);
+
+test("a region without trial does not block control credentials or pick a different region", () => {
+  const sources = src({
+    file: { api_key: "sk-saved", access_token: "console-token", console_region: "us-east-1" },
+  });
+  expect(optionalModelBaseUrlState(sources).baseUrl).toBe("");
+  expect(resolveConsole(sources).region).toBe("us-east-1");
+  expect(() => resolveApiKey(sources)).toThrow(/--base-url/);
+  sources.file.workspace_id = "ws-us";
+  expect(resolveApiKey(sources).baseUrl).toBe("https://ws-us.us-east-1.maas.aliyuncs.com");
+});
+
+test("a model key and URL remain independent of the Console workspace", () => {
+  const sources = src({
+    file: {
+      api_key: "sk-saved",
+      base_url: "https://ws-model.ap-southeast-1.maas.aliyuncs.com",
+      workspace_id: "ws-console",
+      console_region: "cn-beijing",
+      access_token: "console-token",
+    },
+  });
+  expect(resolveApiKey(sources).baseUrl).toBe(sources.file.base_url);
+  expect(resolveConsole(sources).region).toBe("cn-beijing");
+  expect(buildSettings(sources).workspaceId).toBe("ws-console");
+});
+
+test("an injected key alone never sends a request to trial", () => {
+  expect(() => resolveApiKey(src({ flags: { apiKey: "sk-xxx" } }))).toThrow(/--base-url/);
+  expect(() => resolveApiKey(src({ env: { DASHSCOPE_API_KEY: "sk-xxx" } }))).toThrow(
+    /DASHSCOPE_BASE_URL/,
+  );
+});
 test("console 凭证:token 仅 file 源;目标 flag > file > 默认;无 token 抛 AUTH", () => {
   const cred = resolveConsole(
     src({
@@ -641,4 +691,27 @@ test.each([
 
 test("explicit --quiet overrides DASHSCOPE_QUIET=0", () => {
   expect(resolve({ flags: { quiet: true }, env: { DASHSCOPE_QUIET: "0" } }).quiet).toBe(true);
+});
+
+test("workspace routing respects the selected region, binding, and saved explicit host", () => {
+  const file: ConfigFile = {
+    api_key: "sk-test",
+    workspace_id: "ws-one",
+    console_region: "ap-southeast-1",
+  };
+  expect(resolveModelBaseUrl(src({ file }))).toBe(
+    "https://ws-one.ap-southeast-1.maas.aliyuncs.com",
+  );
+  file._model_key_origin = {
+    binding: "fixture",
+    origin: "https://dashscope-intl.aliyuncs.com",
+    workspaceId: "ws-one",
+    workspaceOrigin: "https://registered.ap-southeast-1.maas.aliyuncs.com",
+  };
+  expect(resolveModelBaseUrl(src({ file }))).toBe(file._model_key_origin.workspaceOrigin);
+  expect(resolveModelBaseUrl(src({ file, flags: { workspaceId: "ws-two" } }))).toBe(
+    "https://ws-two.ap-southeast-1.maas.aliyuncs.com",
+  );
+  file.base_url = "https://dashscope.aliyuncs.com";
+  expect(resolveModelBaseUrl(src({ file }))).toBe(file.base_url);
 });

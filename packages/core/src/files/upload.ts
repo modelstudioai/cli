@@ -12,7 +12,7 @@ import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import { trackingHeaders, type TrackingIdentity } from "../client/headers.ts";
 import { getApiKeyLoginKind } from "../config/profile-presets.ts";
-import { REGIONS } from "../config/schema.ts";
+import { modelGateway, resolveGatewayOrigin } from "../config/model-gateway.ts";
 import { normalizeModelBaseUrl } from "../config/model-base-url.ts";
 
 const SUPPORTED_UPLOAD_REGIONS = ["cn-beijing", "ap-southeast-1"] as const;
@@ -35,29 +35,14 @@ function rejectOfficialTokenPlanKey(apiKey: string): void {
 /** Keep supported official origins; reject known unsupported official regions. Custom proxies skip key-prefix checks. */
 function resolveUploadBaseUrl(baseUrl: string, apiKey: string): string {
   const normalizedBaseUrl = normalizeModelBaseUrl(baseUrl);
-  const hostname = new URL(normalizedBaseUrl).hostname.toLowerCase();
-
-  if (/^token-plan\.[a-z0-9-]+\.maas\.aliyuncs\.com$/.test(hostname)) {
-    throw unsupportedTemporaryUpload("Token Plan");
-  }
-
-  if (hostname === new URL(REGIONS.cn).hostname || hostname === new URL(REGIONS.intl).hostname) {
-    rejectOfficialTokenPlanKey(apiKey);
-    return normalizedBaseUrl;
-  }
-  if (hostname === new URL(REGIONS.us).hostname) {
-    throw unsupportedTemporaryUpload(hostname);
-  }
-
-  const maasMatch = /^[^.]+\.([a-z0-9-]+)\.maas\.aliyuncs\.com$/.exec(hostname);
-  const cloudRegion = maasMatch?.[1];
-  if (cloudRegion === "cn-beijing" || cloudRegion === "ap-southeast-1") {
-    rejectOfficialTokenPlanKey(apiKey);
-    return normalizedBaseUrl;
-  }
-  if (cloudRegion) throw unsupportedTemporaryUpload(cloudRegion);
-
-  // Explicit custom proxies decide temporary-upload support themselves; do not gate on key prefix.
+  const { kind, region } = modelGateway(normalizedBaseUrl);
+  if (kind === "custom") return normalizedBaseUrl;
+  if (kind === "token-plan") throw unsupportedTemporaryUpload("Token Plan");
+  if (!SUPPORTED_UPLOAD_REGIONS.some((supported) => supported === region))
+    throw unsupportedTemporaryUpload(
+      kind === "legacy" ? new URL(normalizedBaseUrl).hostname : (region ?? normalizedBaseUrl),
+    );
+  rejectOfficialTokenPlanKey(apiKey);
   return normalizedBaseUrl;
 }
 
@@ -292,7 +277,15 @@ export function audioMimeForPath(filePath: string): string | undefined {
  * The URL is valid for 48 hours.
  */
 export async function uploadFile(opts: UploadOptions): Promise<string> {
-  const { apiKey, baseUrl = REGIONS.cn, model, filePath, identity, signal, timeout } = opts;
+  const {
+    apiKey,
+    baseUrl = resolveGatewayOrigin({}),
+    model,
+    filePath,
+    identity,
+    signal,
+    timeout,
+  } = opts;
 
   if (!existsSync(filePath)) {
     throw new BailianError(`File not found: ${filePath}`, ExitCode.USAGE);

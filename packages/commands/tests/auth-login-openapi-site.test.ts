@@ -57,7 +57,6 @@ async function runPersist(
 
   const store = {
     path: "/tmp/unused/config.json",
-    resolveBaseUrl: () => "https://dashscope.aliyuncs.com/compatible-mode/v1",
     stored: () => ({}),
     async login(patch: Record<string, unknown>) {
       Object.assign(savedPatch, patch);
@@ -80,6 +79,7 @@ async function runPersist(
     settings,
     flags,
     authStore: store,
+    client: { baseUrl: "https://ws-model.ap-southeast-1.maas.aliyuncs.com" },
     localize: (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]),
     output: {
       info: () => undefined,

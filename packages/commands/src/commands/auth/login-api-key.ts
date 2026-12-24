@@ -1,5 +1,6 @@
 import {
   BailianError,
+  UsageError,
   getApiKeyLoginKind,
   KNOWN_MODEL_BASE_URLS,
   normalizeModelBaseUrl,
@@ -43,8 +44,6 @@ interface ApiKeyValidationCandidate {
 
 export interface ApiKeyValidationOptions {
   explicitBaseUrl?: string;
-  storedBaseUrl?: string;
-  workspaceOrigin?: string;
 }
 
 export interface ApiKeyValidationResult {
@@ -67,70 +66,29 @@ function modelsUrl(baseUrl: string, kind: ApiKeyEndpointKind): string {
   return url.toString();
 }
 
-function validationKinds(apiKeyKind: ApiKeyLoginKind): ApiKeyEndpointKind[] {
-  if (apiKeyKind === "unknown") return ["ordinary", "token-plan"];
-  return [apiKeyKind];
-}
-
-function isTokenPlanBaseUrl(baseUrl: string): boolean {
-  return new URL(normalizeModelBaseUrl(baseUrl)).hostname.startsWith("token-plan.");
-}
-
-function kindsForBaseUrl(
-  kinds: readonly ApiKeyEndpointKind[],
-  baseUrl: string,
-): ApiKeyEndpointKind[] {
-  if (!isTokenPlanBaseUrl(baseUrl) || !kinds.includes("token-plan")) return [...kinds];
-  return ["token-plan", ...kinds.filter((kind) => kind !== "token-plan")];
-}
-
-function addCandidate(
-  candidates: ApiKeyValidationCandidate[],
-  seenUrls: Set<string>,
-  baseUrl: string,
-  kind: ApiKeyEndpointKind,
-): void {
-  const normalizedBaseUrl = normalizeModelBaseUrl(baseUrl);
-  const url = modelsUrl(normalizedBaseUrl, kind);
-  if (seenUrls.has(url)) return;
-  seenUrls.add(url);
-  candidates.push({ baseUrl: normalizedBaseUrl, kind, modelsUrl: url });
-}
+export const MISSING_MODEL_URL =
+  "Provide --base-url with --api-key for an ordinary API key. / 普通 API Key 必须同时提供 --api-key 和 --base-url。";
 
 export function apiKeyValidationCandidates(
   key: string,
   options: ApiKeyValidationOptions,
 ): ApiKeyValidationCandidate[] {
-  const apiKeyKind = getApiKeyLoginKind(key);
-  const kinds = validationKinds(apiKeyKind);
-  const candidates: ApiKeyValidationCandidate[] = [];
-  const seenUrls = new Set<string>();
-
+  const keyKind = getApiKeyLoginKind(key);
   if (options.explicitBaseUrl) {
-    for (const kind of kindsForBaseUrl(kinds, options.explicitBaseUrl)) {
-      addCandidate(candidates, seenUrls, options.explicitBaseUrl, kind);
-    }
-    return candidates;
+    const baseUrl = normalizeModelBaseUrl(options.explicitBaseUrl);
+    const kind =
+      keyKind === "token-plan" ||
+      (keyKind === "unknown" && new URL(baseUrl).hostname.startsWith("token-plan."))
+        ? "token-plan"
+        : "ordinary";
+    return [{ baseUrl, kind, modelsUrl: modelsUrl(baseUrl, kind) }];
   }
-
-  if (options.storedBaseUrl) {
-    const storedIsTokenPlan = isTokenPlanBaseUrl(options.storedBaseUrl);
-    for (const kind of kindsForBaseUrl(kinds, options.storedBaseUrl)) {
-      if (apiKeyKind === "unknown" || storedIsTokenPlan === (kind === "token-plan")) {
-        addCandidate(candidates, seenUrls, options.storedBaseUrl, kind);
-      }
-    }
-  }
-
-  if (options.workspaceOrigin && kinds.includes("ordinary"))
-    addCandidate(candidates, seenUrls, options.workspaceOrigin, "ordinary");
-
-  for (const kind of kinds) {
-    for (const baseUrl of KNOWN_MODEL_BASE_URLS[kind]) {
-      addCandidate(candidates, seenUrls, baseUrl, kind);
-    }
-  }
-  return candidates;
+  if (keyKind !== "token-plan") throw new UsageError(MISSING_MODEL_URL);
+  return KNOWN_MODEL_BASE_URLS["token-plan"].map((baseUrl) => ({
+    baseUrl,
+    kind: "token-plan",
+    modelsUrl: modelsUrl(baseUrl, "token-plan"),
+  }));
 }
 
 function validationFailurePriority(error: unknown): number {

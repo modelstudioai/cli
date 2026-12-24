@@ -101,7 +101,7 @@ test.each([
   expect(result.stderr).not.toContain("--console-region");
 });
 
-test("cloud skills prefer the selected workspace over official model hosts and preserve custom proxies", async ({
+test("cloud skills use the resolved workspace or proxy without rewriting configured origins", async ({
   onTestFinished,
 }) => {
   const config = mkdtempSync(join(tmpdir(), "bl-skill-workspace-"));
@@ -133,11 +133,15 @@ test("cloud skills prefer the selected workspace over official model hosts and p
     path,
     JSON.stringify({ workspace_id: "ws-config", base_url: "https://dashscope.aliyuncs.com" }),
   );
-  await search(["--workspace-id", "ws-flag"]);
-  await search([], { DASHSCOPE_BASE_URL: REGIONS.cn });
   const savedHost = "https://ws_saved.cn-beijing.maas.aliyuncs.com";
-  await search(["--base-url", savedHost, "--workspace-id", "ws-override"]);
-  await search(["--base-url", REGIONS.cn], { BAILIAN_WORKSPACE_ID: "ws-env" });
+  for (const flags of [
+    ["--workspace-id", "ws-flag"],
+    ["--base-url", savedHost, "--workspace-id", "ws-override"],
+    ["--base-url", REGIONS.cn],
+  ]) {
+    const result = await run(["search", ...flags], env);
+    expect(result.exitCode, result.stderr).toBe(2);
+  }
   await search([], { DASHSCOPE_BASE_URL: origin });
   await search(["--base-url", "https://override.example.test"], { DASHSCOPE_BASE_URL: origin });
   writeFileSync(path, JSON.stringify({ base_url: savedHost }));
@@ -158,32 +162,31 @@ test("cloud skills prefer the selected workspace over official model hosts and p
     }),
   );
   await search([], { DASHSCOPE_API_KEY: "" });
-  await search(["--workspace-id", "ws-flag"], { DASHSCOPE_API_KEY: "" });
+  const conflict = await run(["search", "--workspace-id", "ws-flag"], {
+    ...env,
+    DASHSCOPE_API_KEY: "",
+  });
+  expect(conflict.exitCode, conflict.stderr).toBe(2);
   expect(requests).toEqual([
     "https://ws-config.cn-beijing.maas.aliyuncs.com",
     "https://ws-env.cn-beijing.maas.aliyuncs.com",
     "https://ws-flag.cn-beijing.maas.aliyuncs.com",
-    "https://ws-flag.cn-beijing.maas.aliyuncs.com",
-    "https://ws-config.cn-beijing.maas.aliyuncs.com",
-    "https://ws-override.cn-beijing.maas.aliyuncs.com",
-    "https://ws-env.cn-beijing.maas.aliyuncs.com",
     origin,
     "https://override.example.test",
     savedHost,
     boundHost,
-    "https://ws-flag.cn-beijing.maas.aliyuncs.com",
   ]);
 
   writeFileSync(path, "{}");
   const missing = await run(["search"], env);
-  expect(missing.exitCode, missing.stderr).toBe(2);
-  expect(missing.stderr).toContain("--workspace-id");
+  expect(missing.exitCode, missing.stderr).toBe(3);
+  expect(missing.stderr).toContain("DASHSCOPE_BASE_URL");
   const invalid = await run(["search", "--workspace-id", "other.example/path"], env);
   expect(invalid.exitCode, invalid.stderr).toBe(2);
   const publicHost = await run(["list"], { ...env, DASHSCOPE_BASE_URL: REGIONS.cn });
   expect(publicHost.exitCode, publicHost.stderr).toBe(2);
   expect(publicHost.stderr).toContain("--workspace-id");
-  expect(requests).toHaveLength(12);
+  expect(requests).toHaveLength(7);
 });
 
 test("international search uses only the public index, including preview, filtering and pagination", async () => {

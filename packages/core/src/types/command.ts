@@ -386,10 +386,6 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   /** Apply defaultOutput over a Profile preference; flag/env still take precedence. */
   defaultOutputOverridesProfile?: boolean;
   description: LocalizedText;
-  /** Service origin when flags, environment and the active API profile supply no base URL. */
-  defaultApiBaseUrl?: (
-    ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize">,
-  ) => string | undefined;
   /**
    * Select a service or public catalog using the effective Profile, before
    * requesting credentials. Validate the origin before creating a missing key.
@@ -402,7 +398,7 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
       consoleRegion?: string;
       consoleSite?: Settings["consoleSite"];
     },
-  ) => { flags?: ParsedFlags<F>; resolveBaseUrl?: () => string | undefined } | undefined;
+  ) => { flags?: ParsedFlags<F>; validateEndpoint?: () => void } | undefined;
   /** Credential this command requires. See {@link AuthRequirement}. */
   auth: AuthRequirement;
   /** Commands with their own credentials must never inherit the Profile account. */
@@ -420,6 +416,8 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   authCapability?: (flags: ParsedFlags<F>) => string;
   /** Routes such as Batch choose their own host independently of the workspace. */
   usesFixedModelEndpoint?: (flags: ParsedFlags<F>) => boolean;
+  /** Service-specific region for deriving an unconfigured model endpoint. */
+  modelRegion?: (flags: ParsedFlags<F>) => string | undefined;
   /** Prevent provisioning a key when this model route cannot run without a workspace. */
   requiresModelWorkspace?: (
     ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize">,

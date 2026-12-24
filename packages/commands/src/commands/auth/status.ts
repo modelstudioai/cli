@@ -91,7 +91,7 @@ export default defineCommand({
       ? localize({ "en-US": "Control plane: pre-release", "zh-CN": "控制面：预发" })
       : undefined;
     const oauthLogin = formatCommand(identity, "auth login --oauth");
-    const apiKeyLogin = formatCommand(identity, "auth login --api-key <key>");
+    const apiKeyLogin = formatCommand(identity, "auth login --api-key <key> --base-url <url>");
     const consoleLogin = formatCommand(identity, "auth login --console");
     const openApiGuide = formatCommand(identity, "auth login --open-api");
     const openApiLogin = `${openApiGuide} --access-key-id <id> --access-key-secret <secret>`;

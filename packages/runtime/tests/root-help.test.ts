@@ -80,7 +80,7 @@ for (const language of ["en-US", "zh-CN"] as const) {
         overrides: {
           BAILIAN_CONFIG_DIR: directory,
           DASHSCOPE_API_KEY: scenario.envKey ?? "",
-          DASHSCOPE_BASE_URL: "",
+          DASHSCOPE_BASE_URL: scenario.envKey ? "https://ws-test.cn-beijing.maas.aliyuncs.com" : "",
           DASHSCOPE_OUTPUT: undefined,
           DASHSCOPE_QUIET: "0",
           DASHSCOPE_VERBOSE: "0",

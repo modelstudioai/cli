@@ -95,6 +95,35 @@ async function runAuth(context: RunContext): Promise<void> {
   await authStage(context, async () => {});
 }
 
+test.each([undefined, "https://dashscope.aliyuncs.com"])(
+  "a rejected request never switches gateway (saved URL %s)",
+  async (base_url) => {
+    useTempConfigDir();
+    await writeConfigFile({ api_key: "sk-stored", base_url }, "company-plan");
+    const requests = vi
+      .spyOn(httpTransport, "fetch")
+      .mockImplementation(async () =>
+        Response.json({ code: "Unsupported", message: "fixture refused" }, { status: 400 }),
+      );
+    const ctx = makeContext(["text", "chat"]);
+    ctx.provisionModelKey = true;
+    await runAuth(ctx);
+    await expect(
+      ctx.client.requestJson({
+        path: "/compatible-mode/v1/chat/completions",
+        method: "POST",
+        body: {},
+      }),
+    ).rejects.toThrow(/fixture refused/);
+    expect(requests).toHaveBeenCalledTimes(1);
+    const input = requests.mock.calls[0]![0];
+    expect(new URL(input instanceof Request ? input.url : input).href).toBe(
+      (base_url ?? "https://trial.cn-beijing.maas.aliyuncs.com") +
+        "/compatible-mode/v1/chat/completions",
+    );
+  },
+);
+
 test.each([undefined, "https://default.example.com", "https://dashscope.aliyuncs.com"])(
   "service defaults follow the effective profile base URL after capability fallback: %s",
   async (defaultBaseUrl) => {
@@ -465,7 +494,7 @@ test("authStage 同源或仅 key 时不发出跨源告警", async () => {
   const keyOnlyFresh = makeContext([], {}, { DASHSCOPE_API_KEY: "sk-env-only" });
   keyOnlyFresh.settings.quiet = false;
   const onlyKey = await captureStderr(() => runAuth(keyOnlyFresh));
-  expect(onlyKey.error).toBeUndefined();
+  expect(onlyKey.error).toMatchObject({ reason: "missing-model-url" });
   expect(onlyKey.output).not.toContain("different sources");
   expect(onlyKey.output).not.toContain("不同配置源");
 });
@@ -559,7 +588,7 @@ test("missing ordinary key is created through Zelda once for concurrent model ca
 
 const workspaceHost = "server-assigned-02.cn-beijing.maas.aliyuncs.com";
 test.each(["", workspaceHost])(
-  "built-in services can provision a Key without adopting an inference endpoint (%s)",
+  "built-in services use the same registered or derived workspace origin (%s)",
   async (endpoint) => {
     useTempConfigDir();
     await writeConfigFile(
@@ -573,7 +602,7 @@ test.each(["", workspaceHost])(
       await runAuth(ctx);
       expect(ctx.client.exportApiCredential()?.token).toBe("sk-test.part-2.fixture");
       expect(ctx.client.url("/api", () => "https://service.example.test")).toBe(
-        "https://service.example.test/api",
+        "https://" + (endpoint || "ws_wfixture.cn-beijing.maas.aliyuncs.com") + "/api",
       );
     }
     expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4"]);
@@ -641,7 +670,7 @@ test("service routing runs before provisioning and shares the selected flags wit
     resolveApiTarget({ flags, workspaceId }) {
       if (workspaceId === "public") return { flags: { ...flags, anonymous: true } };
       return {
-        resolveBaseUrl() {
+        validateEndpoint() {
           throw new Error("Missing workspace");
         },
       };
@@ -909,13 +938,13 @@ test("the saved workspace endpoint does not override another Key, workspace or c
   };
   expect((await invoke({}))?.baseUrl).toBe("https://" + workspaceHost);
   expect((await invoke({ apiKey: "sk-replacement" }))?.baseUrl).toBe(
-    "https://dashscope.aliyuncs.com",
+    "https://ws_wfixture.cn-beijing.maas.aliyuncs.com",
   );
-  await expect(invoke({ workspaceId: "ws-other" })).rejects.toThrow(/uniquely resolve/);
+  await expect(invoke({ workspaceId: "ws-other" })).rejects.toThrow(/conflicts/);
   expect((await invoke({ baseUrl: "https://proxy.example.test" }))?.baseUrl).toBe(
     "https://proxy.example.test",
   );
-  expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4", "listMyWorkSpaces"]);
+  expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4"]);
 });
 
 test.each(["custom-url", "dry-run", "pre-release"])(
@@ -942,7 +971,7 @@ test.each(["custom-url", "dry-run", "pre-release"])(
 );
 
 test.each([undefined, "https://dashscope.aliyuncs.com"])(
-  "manual Key with Console uses the returned workspace endpoint and caches without creating a Key (saved default=%s)",
+  "manual Key respects a saved host and only discovers a missing origin (saved default=%s)",
   async (base_url) => {
     useTempConfigDir();
     await writeConfigFile(
@@ -956,7 +985,6 @@ test.each([undefined, "https://dashscope.aliyuncs.com"])(
     await login.authStore.login({
       api_key: "sk-existing",
       base_url,
-      validatedPublic: base_url ? {} : undefined,
     });
     const calls = mockWorkspaceCreation({ endpoint: "https://" + workspaceHost + "/" });
     for (let i = 0; i < 2; i++) {
@@ -965,15 +993,15 @@ test.each([undefined, "https://dashscope.aliyuncs.com"])(
       await runAuth(ctx);
       expect(ctx.client.exportApiCredential()).toMatchObject({
         token: "sk-existing",
-        baseUrl: "https://" + workspaceHost,
+        baseUrl: base_url ?? "https://" + workspaceHost,
       });
     }
-    expect(calls).toEqual(["listMyWorkSpaces"]);
+    expect(calls).toEqual(base_url ? [] : ["listMyWorkSpaces"]);
   },
 );
 
 test.each([false, true])(
-  "API Key alone never probes Console or guesses workspace hosts (required=%s)",
+  "Key with a workspace ID resolves locally without probing Console (required=%s)",
   async (required) => {
     useTempConfigDir();
     await writeConfigFile({ api_key: "sk-existing", workspace_id: "ws_wfixture" }, "company-plan");
@@ -990,11 +1018,10 @@ test.each([false, true])(
       }),
     );
     ctx.provisionModelKey = true;
-    if (required) await expect(runAuth(ctx)).rejects.toThrow(/--base-url/);
-    else {
-      await runAuth(ctx);
-      expect(ctx.client.exportApiCredential()?.baseUrl).toBe("https://dashscope.aliyuncs.com");
-    }
+    await runAuth(ctx);
+    expect(ctx.client.exportApiCredential()?.baseUrl).toBe(
+      "https://ws_wfixture.cn-beijing.maas.aliyuncs.com",
+    );
     expect(calls).toEqual([]);
   },
 );

@@ -654,6 +654,8 @@ describe("e2e: rerank", () => {
         join(isolatedDirectory, "missing.json"),
         "--api-key",
         "sk-e2e",
+        "--base-url",
+        "https://ws-test.cn-beijing.maas.aliyuncs.com",
         "--quiet",
       ],
       isolatedEnv(),

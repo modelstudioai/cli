@@ -96,14 +96,14 @@ describe("regional temporary file uploads", () => {
     expectSuccessfulUpload(uploadOrigin);
   });
 
-  test("keeps the CN default for existing direct uploadFile callers", async () => {
+  test("uses the Beijing trial endpoint for direct uploads without a supplied origin", async () => {
     await uploadFile({
       apiKey: "sk-synthetic-profile-key",
       model: "wan3.0-video",
       filePath: fixturePath,
       identity,
     });
-    expectSuccessfulUpload(REGIONS.cn);
+    expectSuccessfulUpload("https://trial.cn-beijing.maas.aliyuncs.com");
   });
 
   test("normalizes a supported model base URL before resolving its upload region", async () => {

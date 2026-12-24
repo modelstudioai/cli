@@ -218,7 +218,7 @@ test("GET /api/config 返回全部 profile、明文密钥与持久化激活项",
     expect(res.json.fieldDefaults.default_text_model).toBe("qwen4-max");
     expect(res.json.fieldDefaults.output_dir).toContain("bailian-output");
     expect(res.json.fieldDefaults.timeout).toBe("300");
-    expect(res.json.fieldDefaults.base_url).toBe("https://dashscope.aliyuncs.com");
+    expect(res.json.fieldDefaults.base_url).toBe("https://trial.cn-beijing.maas.aliyuncs.com");
     // Per-category model catalog (click-to-fill suggestions) is exposed too.
     expect(res.json.modelCatalog.default_image_model[0]).toMatchObject({ id: "qwen-image-3.0" });
     expect(res.json.modelCatalog.default_video_model[0]).toMatchObject({ id: "happywan" });

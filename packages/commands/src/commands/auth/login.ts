@@ -7,13 +7,14 @@ import {
   resolveCLIAccessTokenTarget,
   validateConsoleAccessToken,
   getModelProfilePreset,
+  getApiKeyLoginKind,
   normalizeModelBaseUrl,
   preOpenApiHostsForSite,
   requirePreConsoleGateway,
   requirePreConsoleOrigin,
   type Settings,
 } from "bailian-cli-core";
-import { persistApiKey, validateApiKey } from "./login-api-key.ts";
+import { persistApiKey, validateApiKey, MISSING_MODEL_URL } from "./login-api-key.ts";
 import { runAliyunOAuthLogin } from "./aliyun.ts";
 import { ALIYUN_OAUTH_LOGIN_FLAGS } from "./aliyun-flags.ts";
 import {
@@ -74,7 +75,7 @@ export default defineCommand({
   },
   auth: "none",
   usageArgs:
-    "--oauth [--console-site <site>] [--console-region <region>] [--no-browser] | --api-key <key> | --console [--no-browser | --token-stdin --console-region <region>] | --open-api [--no-browser] [--console-site <site>] [--access-key-id <id> --access-key-secret <secret>]",
+    "--oauth [--console-site <site>] [--console-region <region>] [--no-browser] | --api-key <key> --base-url <url> | --api-key <sk-sp-...> | --console [--no-browser | --token-stdin --console-region <region>] | --open-api [--no-browser] [--console-site <site>] [--access-key-id <id> --access-key-secret <secret>]",
   flags: {
     apiKey: {
       type: "string",
@@ -88,8 +89,9 @@ export default defineCommand({
       type: "string",
       valueHint: "<url>",
       description: {
-        "en-US": "Model API base URL to validate and store with --api-key",
-        "zh-CN": "与 --api-key 一并校验并保存的模型 API Base URL",
+        "en-US":
+          "Model API base URL, required for ordinary API keys and optional for Token Plan (sk-sp-)",
+        "zh-CN": "模型 API 地址，普通 Key 必填，Token Plan（sk-sp-）可省略",
       },
     },
     console: {
@@ -172,7 +174,8 @@ export default defineCommand({
     "--oauth",
     "--oauth --console-site international",
     "--oauth --no-browser",
-    "--api-key sk-xxxxx",
+    "--api-key sk-xxxxx --base-url https://ws-example.cn-beijing.maas.aliyuncs.com",
+    "--api-key sk-sp-xxxxx",
     "--console",
     "--console --no-browser --console-site international",
     "--console --token-stdin --console-site international --console-region ap-southeast-1",
@@ -195,9 +198,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Model API Key: the first model command can create an ordinary key when the Profile lacks one. Use --api-key to import an existing key. Token Plan subscription keys are for calling models, not for seat/member management.",
+        "Model API Key: the first model command can create an ordinary key when the Profile lacks one. Import an ordinary key with --api-key and --base-url. Token Plan keys (sk-sp-) can omit --base-url. Token Plan subscription keys are for calling models, not for seat/member management.",
       "zh-CN":
-        "模型 API Key：Profile 缺少 Key 时，首次调用模型可创建普通 Key。可用 --api-key 导入已有 Key。Token Plan 订阅 Key 只用于调模型，不用于席位/成员管理。",
+        "模型 API Key：Profile 缺少 Key 时，首次调用模型可创建普通 Key。导入普通 Key 须同时传入 --api-key 和 --base-url。Token Plan（sk-sp-）可省略地址。Token Plan 订阅 Key 只用于调模型，不用于席位/成员管理。",
     },
     {
       "en-US":
@@ -309,6 +312,8 @@ export default defineCommand({
     // as `--console --api-key` are rejected instead of partly applying one path.
     const modeCount = [apiKeyMode, consoleMode, openApiMode, oauthMode].filter(Boolean).length;
     if (modeCount !== 1) return LOGIN_MODE_HINT;
+    if (flags.apiKey && getApiKeyLoginKind(flags.apiKey) !== "token-plan" && !flags.baseUrl?.trim())
+      return MISSING_MODEL_URL;
 
     // AK/SK are a credential pair. Persist only what the user typed; guide when neither half is set.
     if (openApiMode && openApiHasId !== openApiHasSecret) {
@@ -553,8 +558,7 @@ export default defineCommand({
         );
         return;
       }
-      const resolvedBaseUrl = store.resolveBaseUrl();
-      const target = resolveCLIAccessTokenTarget(effectiveSettings, resolvedBaseUrl);
+      const target = resolveCLIAccessTokenTarget(effectiveSettings);
       const gateway = pre ? requirePreConsoleGateway(pre, target) : undefined;
       ctx.output.progress({
         "en-US": "Generating CLI access token...",
@@ -564,7 +568,7 @@ export default defineCommand({
         identity,
         settings: effectiveSettings,
         debug: deps.debug,
-        baseUrl: resolvedBaseUrl,
+        baseUrl: ctx.client.baseUrl,
         accessKeyId: flags.accessKeyId!,
         accessKeySecret: flags.accessKeySecret!,
       });
@@ -608,27 +612,12 @@ export default defineCommand({
       );
       return;
     }
-    const { storedBaseUrl, workspace, autoAddress } = await store.resolveApiKeyLogin(
-      key,
-      deps,
-      baseUrl,
-    );
-    const validation = await validateApiKey(deps, key, {
-      explicitBaseUrl: baseUrl,
-      storedBaseUrl,
-      workspaceOrigin: workspace?.workspaceOrigin,
-    });
+    const validation = await validateApiKey(deps, key, { explicitBaseUrl: baseUrl });
     const profilePreset = getModelProfilePreset(
       validation.kind === "token-plan" ? "token-plan" : undefined,
     );
     await persistApiKey(deps, key, {
       persistBaseUrl: validation.baseUrl,
-      persistPatch:
-        workspace?.workspaceOrigin === validation.baseUrl
-          ? { workspaceConnection: workspace }
-          : autoAddress
-            ? { validatedPublic: { workspaceId: workspace?.workspaceId } }
-            : undefined,
       defaultTextModel: profilePreset?.defaultTextModel,
       defaultVideoModel: profilePreset?.defaultVideoModel,
       defaultImageToVideoModel: profilePreset?.defaultImageToVideoModel,

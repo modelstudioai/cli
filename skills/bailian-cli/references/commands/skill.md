@@ -143,7 +143,7 @@ bl skill init
 #### Notes
 
 - In Beijing, list combines store and oss results by default. Same-name skills keep separate rows and installation states. Untracked paths appear once as local. Use --source store or --code for OpenAPI only, or --source oss or --name for OSS only.
-- In Beijing, --workspace-id selects the Skill API workspace even when a public DashScope URL is configured. International sites default to the public OSS registry.
+- Use a Beijing workspace endpoint for the Skill API. When no URL is configured, --workspace-id selects the workspace. International sites default to the public OSS registry.
 - States: installed, outdated, not-installed, missing (tracked path absent), untracked (local files without a lock record).
 
 #### Examples

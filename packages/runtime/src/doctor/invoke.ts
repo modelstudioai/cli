@@ -17,7 +17,7 @@ import {
   formatCommand,
   makeAuthStore,
   makeConfigStore,
-  resolveModelBaseUrlState,
+  optionalModelBaseUrlState,
   type AnyCommand,
   type FlagsDef,
   type Identity,
@@ -228,7 +228,7 @@ export async function invokeCommandInProcess(
       identity,
       settings,
       debug: (diagnostic) => reporter.output.debug(diagnostic),
-      ...resolveModelBaseUrlState(sources),
+      ...optionalModelBaseUrlState(sources),
       requestSignals: createRequestSignals(),
     }),
   };

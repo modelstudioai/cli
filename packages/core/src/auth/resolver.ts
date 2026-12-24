@@ -1,7 +1,7 @@
+import { getApiKeyLoginKind, getModelProfilePreset } from "../config/profile-presets.ts";
 import { activeConsoleOAuth } from "./console-token.ts";
 import { rewriteUrlForPre } from "../config/control-plane.ts";
-import { REGIONS } from "../config/schema.ts";
-import { normalizeModelBaseUrl } from "../config/model-base-url.ts";
+import { modelGateway, resolveGatewayOrigin } from "../config/model-gateway.ts";
 import type { ResolutionSources } from "../config/loader.ts";
 import type {
   ApiKeyCredential,
@@ -11,6 +11,7 @@ import type {
   OpenApiCredential,
   AuthState,
 } from "./types.ts";
+import { UsageError } from "../errors/base.ts";
 import { CredentialError } from "../errors/credential.ts";
 
 // Resolve the credential for a command's declared domain (model = api-key,
@@ -26,7 +27,7 @@ export function resolveApiKeySource(sources: ResolutionSources): CredentialSourc
 
 /**
  * Winning explicit base_url source (flag > env > file).
- * Undefined means the built-in REGIONS.cn default will be used.
+ * Undefined means the gateway comes from a workspace or regional default.
  */
 export function resolveModelBaseUrlSource(
   sources: ResolutionSources,
@@ -63,30 +64,68 @@ export function isModelConnectionSourceMismatch(provenance: ModelConnectionProve
  */
 export function resolveModelBaseUrlState(
   sources: ResolutionSources,
-  fallback: string = REGIONS.cn,
+  fallback?: string,
 ): { baseUrl: string; baseUrlIsDefault: boolean } {
+  const { flags, env, file } = sources;
   const configuredBaseUrl =
-    sources.flags.baseUrl || sources.env.DASHSCOPE_BASE_URL || sources.file.base_url;
-  const explicitKey = sources.flags.apiKey || sources.env.DASHSCOPE_API_KEY?.trim();
-  const provisionedOrigin = explicitKey ? undefined : sources.file._model_key_origin?.origin;
-  const baseUrl = normalizeModelBaseUrl(configuredBaseUrl || provisionedOrigin || fallback);
+    flags.baseUrl?.trim() || env.DASHSCOPE_BASE_URL?.trim() || file.base_url;
+  const bound = flags.apiKey || env.DASHSCOPE_API_KEY?.trim() ? undefined : file._model_key_origin;
+  const key = flags.apiKey || env.DASHSCOPE_API_KEY?.trim() || file.api_key;
+  const plan =
+    key && getApiKeyLoginKind(key) === "token-plan"
+      ? getModelProfilePreset("token-plan")
+      : undefined;
+  const workspaceId =
+    flags.workspaceId || env.BAILIAN_WORKSPACE_ID || bound?.workspaceId || file.workspace_id;
+  const registered = bound?.workspaceId === workspaceId ? bound?.workspaceOrigin : undefined;
+  const oauth = activeConsoleOAuth(file, sources.preControlPlane?.consoleGateway);
+  const region =
+    (bound && modelGateway(bound.origin).region) ||
+    sources.modelRegion ||
+    oauth?.console_region ||
+    file.console_region ||
+    ((oauth?.console_site ?? file.console_site) === "international" ? "ap-southeast-1" : undefined);
+  const baseUrl = resolveGatewayOrigin({
+    configured: configuredBaseUrl || plan?.baseUrl || registered || fallback,
+    workspaceId,
+    region,
+  });
   return {
     baseUrl: sources.preControlPlane ? rewriteUrlForPre(baseUrl) : baseUrl,
-    baseUrlIsDefault: !configuredBaseUrl,
+    baseUrlIsDefault: !configuredBaseUrl && !registered && !workspaceId && !plan,
   };
 }
 
+/** Control-plane and offline commands can run without a usable model gateway.
+ * An empty origin cannot send requests. Model commands always resolve strictly. */
+export function optionalModelBaseUrlState(sources: ResolutionSources) {
+  try {
+    return resolveModelBaseUrlState(sources);
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    return { baseUrl: "", baseUrlIsDefault: true };
+  }
+}
+
 /** Model-domain baseUrl(flag > env > config file > fallback);无需 key 也可解析。 */
-export function resolveModelBaseUrl(s: ResolutionSources, fallback: string = REGIONS.cn): string {
+export function resolveModelBaseUrl(s: ResolutionSources, fallback?: string): string {
   return resolveModelBaseUrlState(s, fallback).baseUrl;
 }
 
 /**
  * Model-domain credential from sources. Priority: `--api-key` flag >
- * `DASHSCOPE_API_KEY` env > config.json `api_key`. baseUrl: flag > env > file > cn.
+ * `DASHSCOPE_API_KEY` env > config.json `api_key`. baseUrl: configured origin, registered workspace, or regional default.
  */
-export function resolveApiKey(s: ResolutionSources): ApiKeyCredential {
-  const baseUrl = resolveModelBaseUrl(s);
+export function resolveApiKey(s: ResolutionSources, fixedTarget = false): ApiKeyCredential {
+  const { baseUrl, baseUrlIsDefault } = resolveModelBaseUrlState(s);
+  if (!fixedTarget && baseUrlIsDefault && (s.flags.apiKey || s.env.DASHSCOPE_API_KEY?.trim())) {
+    throw new CredentialError(
+      "missing-model-url",
+      s.flags.apiKey
+        ? "Missing --base-url for --api-key. / 请同时提供 --api-key 和 --base-url。"
+        : "Missing DASHSCOPE_BASE_URL for DASHSCOPE_API_KEY. / 请同时设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL。",
+    );
+  }
   if (s.flags.apiKey) return { token: s.flags.apiKey, baseUrl, source: "flag" };
   const envKey = s.env.DASHSCOPE_API_KEY?.trim();
   if (envKey) return { token: envKey, baseUrl, source: "env" };

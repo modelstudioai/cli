@@ -858,6 +858,8 @@ describe("e2e: auth", () => {
       "--dry-run",
       "--api-key",
       "sk-e2e-dry-run-placeholder",
+      "--base-url",
+      "https://api.example.org",
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(stdout).toContain("Would validate and save API key.");
@@ -911,11 +913,10 @@ describe("e2e: auth", () => {
     [true, undefined],
     [true, "https://dashscope.aliyuncs.com"],
   ] as const)(
-    "manual Key login uses server workspace host only with Console and no explicit address (console=%s, saved default=%s)",
+    "manual Key login rejects a missing --base-url before contacting Console or the gateway (console=%s, saved default=%s)",
     async (hasConsole, base_url) => {
       await withIsolatedHome(async (home, configDir) => {
         const workspaceId = "ws_example";
-        const endpoint = "z-next-01.cn-beijing.maas.aliyuncs.com";
         await writeConfigFile({
           workspace_id: workspaceId,
           access_token: hasConsole ? "fixture-console" : undefined,
@@ -923,22 +924,10 @@ describe("e2e: auth", () => {
         });
         const requests: string[] = [];
         const original = httpTransport.fetch;
-        httpTransport.fetch = async (input, init) => {
-          const url = new URL(input instanceof Request ? input.url : input);
-          const api = url.searchParams.get("api");
-          requests.push(api ?? url.hostname);
-          if (api) {
-            expect(api).toMatch(/\.listMyWorkSpaces$/);
-            expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-console");
-            return Response.json({
-              data: {
-                success: true,
-                data: { list: [{ workspaceId, tenantId: 17, endpoint }], total: 1 },
-              },
-            });
-          }
-          expect(new Headers(init?.headers).get("authorization")).toBe("Bearer sk-ws-manual");
-          return Response.json({ data: [] });
+        const before = readConfigFile();
+        httpTransport.fetch = async (input) => {
+          requests.push(input instanceof Request ? input.url : input.toString());
+          throw new Error("unexpected request");
         };
         try {
           const result = await runCommandInProcess(
@@ -952,23 +941,10 @@ describe("e2e: auth", () => {
               DASHSCOPE_BASE_URL: "",
             },
           );
-          expect(result.exitCode, result.stderr).toBe(0);
-          const selectWorkspace = hasConsole && !base_url;
-          expect(requests.filter((name) => name.includes("maas.aliyuncs.com"))).toEqual(
-            selectWorkspace ? [endpoint] : [],
-          );
-          expect(requests.filter((name) => name.includes(".space."))).toHaveLength(
-            selectWorkspace ? 1 : 0,
-          );
-          const saved = readConfigFile();
-          expect(saved.api_key).toBe("sk-ws-manual");
-          if (selectWorkspace) {
-            expect(saved._model_key_origin).toMatchObject({
-              workspaceId,
-              workspaceOrigin: "https://" + endpoint,
-            });
-            expect(saved.base_url).toBeUndefined();
-          } else expect(saved.base_url).toBe("https://dashscope.aliyuncs.com");
+          expect(result.exitCode, result.stderr).toBe(2);
+          expect(result.stderr).toContain("--base-url");
+          expect(requests).toEqual([]);
+          expect(readConfigFile()).toEqual(before);
         } finally {
           httpTransport.fetch = original;
         }
@@ -1056,7 +1032,7 @@ describe("e2e: auth", () => {
       try {
         const login = await runCommandInProcess(
           AUTH_ROUTES,
-          ["auth", "login", "--api-key", "sk-ws-stored-placeholder"],
+          ["auth", "login", "--api-key", "sk-ws-stored-placeholder", "--base-url", workspaceOrigin],
           {
             HOME: home,
             BAILIAN_CONFIG_DIR: configDir,
@@ -1386,7 +1362,7 @@ describe("e2e: auth", () => {
     };
     const activeLogin = await runCommandE2e(
       AUTH_ROUTES,
-      ["auth", "login", "--api-key", "sk-active-placeholder"],
+      ["auth", "login", "--api-key", "sk-active-placeholder", "--base-url", storedBaseUrl],
       env,
     );
     expect(activeLogin.exitCode, activeLogin.stderr).toBe(0);
@@ -1495,6 +1471,8 @@ describe("e2e: auth", () => {
       "--dry-run",
       "--api-key",
       "sk-e2e-dry-run-placeholder",
+      "--base-url",
+      "https://api.example.org",
       "--output",
       "json",
       "--timeout",
@@ -1911,7 +1889,8 @@ describe("model address from login through inference", () => {
                 "login",
                 "--api-key",
                 "sk-fixture",
-                ...(mode === "explicit" ? ["--base-url", "https://" + shared] : []),
+                "--base-url",
+                "https://" + (mode === "plan-to-default" ? endpoint : shared),
               ],
               env,
             );
@@ -1948,7 +1927,8 @@ describe("model address from login through inference", () => {
               { modelKeyProvisioning: true },
             );
             expect(chat.exitCode, chat.stderr).toBe(0);
-            if (mode === "preview") expect(chat.stdout).toContain("workspace-pending.invalid");
+            if (mode === "preview")
+              expect(chat.stdout).toContain(ws + ".cn-beijing.maas.aliyuncs.com");
           }
           const host =
             mode === "batch"
@@ -1956,16 +1936,7 @@ describe("model address from login through inference", () => {
               : mode === "plan-to-default"
                 ? endpoint
                 : shared;
-          if (mode === "public-only") {
-            expect(calls).toEqual([
-              shared,
-              shared,
-              "bailian-cs.console.aliyun.com",
-              otherEndpoint,
-              otherEndpoint,
-              shared,
-            ]);
-          } else expect(calls).toEqual(mode === "preview" ? [] : spaces.map(() => host));
+          expect(calls).toEqual(mode === "preview" ? [] : spaces.map(() => host));
         } finally {
           transport.mockRestore();
         }

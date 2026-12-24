@@ -213,7 +213,6 @@ test("MCP OpenAPI prefers the selected Beijing workspace and preserves custom pr
     JSON.stringify({
       api_key: "offline-key",
       workspace_id: "ws-config",
-      base_url: REGIONS.cn,
       active_config: "plan",
       plan: { api_key_capabilities: ["text.chat"], workspace_id: "ws-plan" },
     }),
@@ -221,16 +220,20 @@ test("MCP OpenAPI prefers the selected Beijing workspace and preserves custom pr
   await list(configured, [], { DASHSCOPE_API_KEY: "" });
   await list(fromEnv, [], { DASHSCOPE_API_KEY: "", ...workspaceEnv });
   await list(fromFlag, workspaceFlag, { DASHSCOPE_API_KEY: "", ...workspaceEnv });
-  await list(fromFlag, ["--base-url", REGIONS.cn, ...workspaceFlag], workspaceEnv);
-  await list(fromFlag, ["--base-url", saved, ...workspaceFlag]);
-  await list(fromEnv, [], { DASHSCOPE_BASE_URL: REGIONS.cn, ...workspaceEnv });
+  for (const baseUrl of [REGIONS.cn, saved]) {
+    const conflict = await run([...args, "--base-url", baseUrl, ...workspaceFlag], env);
+    expect(conflict.exitCode, conflict.stderr).toBe(2);
+    expect(urls).toEqual([]);
+  }
+  const legacy = await run(args, { ...env, DASHSCOPE_BASE_URL: REGIONS.cn, ...workspaceEnv });
+  expect(legacy.exitCode, legacy.stderr).toBe(2);
   writeFileSync(path, JSON.stringify({ base_url: saved }));
   await list(saved);
 
   writeFileSync(path, "{}");
   const missing = await run(args, env);
-  expect(missing.exitCode, missing.stderr).toBe(2);
-  expect(missing.stderr).toContain("--workspace-id");
+  expect(missing.exitCode, missing.stderr).toBe(3);
+  expect(missing.stderr).toContain("DASHSCOPE_BASE_URL");
   const publicHost = await run([...args, "--base-url", REGIONS.cn], env);
   expect(publicHost.exitCode, publicHost.stderr).toBe(2);
   expect(publicHost.stderr).toContain("--workspace-id");
@@ -239,7 +242,7 @@ test("MCP OpenAPI prefers the selected Beijing workspace and preserves custom pr
   expect(remotePreview.stderr).toContain("--workspace-id");
   const invalid = await run([...args, "--workspace-id", "other.example/path"], env);
   expect(invalid.exitCode, invalid.stderr).toBe(2);
-  const preview = await run([...args, "--dry-run"], env);
+  const preview = await run([...args, "--dry-run"], { ...env, ...workspaceEnv });
   expect(preview.exitCode, preview.stderr).toBe(0);
   expect(urls).toEqual([]);
 });

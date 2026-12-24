@@ -167,16 +167,6 @@ export async function lookupModelWorkspace(
   return { workspaceId, workspaceOrigin, origin: selected.origin };
 }
 
-/** An explicit URL stays pinned even when it equals the public default.
- * A login fallback is specific to the key and the workspace that rejected it. */
-export function hasPinnedModelOrigin(file: ConfigFile, workspaceId?: string): boolean {
-  const saved = file._model_key_origin;
-  return Boolean(
-    (file.base_url && (!saved?.autoDetectedBaseUrl || file.base_url !== saved.origin)) ||
-    (workspaceId && saved?.publicWorkspaceId === workspaceId),
-  );
-}
-
 /** A cached origin belongs to one Profile Key and workspace. Never write an injected Key. */
 export async function resolveModelWorkspaceOrigin(
   sources: ResolutionSources,
@@ -195,7 +185,7 @@ export async function resolveModelWorkspaceOrigin(
   )
     return undefined;
   const saved = file._model_key_origin;
-  if (hasPinnedModelOrigin(file, workspaceId)) return undefined;
+  if (file.base_url) return undefined;
   if (saved?.workspaceId === workspaceId && saved.workspaceOrigin) return saved.workspaceOrigin;
   if (options.cachedOnly) return undefined;
   const connection = await lookupModelWorkspace(sources, options);
@@ -216,8 +206,6 @@ export async function resolveModelWorkspaceOrigin(
         ...current,
         _model_key_origin: {
           ...connection,
-          autoDetectedBaseUrl: current._model_key_origin?.autoDetectedBaseUrl,
-          publicWorkspaceId: current._model_key_origin?.publicWorkspaceId,
           binding: modelKeyOriginBinding(apiKey),
         },
       };
@@ -367,7 +355,9 @@ export async function ensureModelApiKey(
             _model_key_origin: {
               origin,
               binding: modelKeyOriginBinding(apiKey),
-              workspaceId,
+              workspaceId:
+                workspaceId ??
+                (typeof result?.workspace_id === "string" ? result.workspace_id : undefined),
               workspaceOrigin,
             },
           };

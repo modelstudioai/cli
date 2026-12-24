@@ -125,7 +125,9 @@ test("resolveModelBaseUrlState 在 preControlPlane 下改写默认与配置的 D
     file: {},
     preControlPlane: {},
   };
-  expect(resolveModelBaseUrlState(empty).baseUrl).toBe(`https://${PRE_DASHSCOPE_HOST}`);
+  expect(resolveModelBaseUrlState(empty).baseUrl).toBe(
+    "https://trial.cn-beijing.pre-maas.aliyuncs.com",
+  );
   expect(resolveModelBaseUrlState(empty).baseUrlIsDefault).toBe(true);
   expect(
     resolveModelBaseUrlState({
@@ -143,8 +145,8 @@ test("endpoint builders stay on online hosts; Client rewrites under preControlPl
     "https://ws-a.cn-beijing.maas.aliyuncs.com/api/v1/indices/rag/index/list",
   );
   expect(batchChatBaseUrl()).toBe("https://batch.dashscope.aliyuncs.com");
-  expect(customModelImportEndpoint()).toBe(
-    "https://dashscope.aliyuncs.com/api/v1/custom_models/import",
+  expect(customModelImportEndpoint("https://ws-test.cn-beijing.maas.aliyuncs.com")).toBe(
+    "https://ws-test.cn-beijing.maas.aliyuncs.com/api/v1/custom-models/import",
   );
 
   const identity = {
@@ -202,11 +204,16 @@ test("endpoint builders stay on online hosts; Client rewrites under preControlPl
     path: ragEndpoint("ws-a", "/api/v1/indices/rag/index/list"),
     method: "GET",
   });
-  await pre.requestJson({ path: customModelImportEndpoint(), method: "GET" });
+  await pre.requestJson({
+    path: customModelImportEndpoint("https://ws-test.cn-beijing.maas.aliyuncs.com"),
+    method: "GET",
+  });
   expect(seen[0]).toBe(
     "https://ws-a.cn-beijing.pre-maas.aliyuncs.com/api/v1/indices/rag/index/list",
   );
-  expect(seen[1]).toBe(`https://${PRE_DASHSCOPE_HOST}/api/v1/custom_models/import`);
+  expect(seen[1]).toBe(
+    "https://ws-test.cn-beijing.pre-maas.aliyuncs.com/api/v1/custom-models/import",
+  );
   vi.restoreAllMocks();
 });
 

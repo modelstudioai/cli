@@ -47,13 +47,6 @@ export const KNOWN_MODEL_BASE_URLS: Readonly<Record<ApiKeyEndpointKind, readonly
 const DOMESTIC_REGION_SET = new Set<string>(DOMESTIC_WORKSPACE_REGIONS);
 const INTERNATIONAL_REGION_SET = new Set<string>(INTERNATIONAL_WORKSPACE_REGIONS);
 
-const DOMESTIC_HOSTS = new Set(["dashscope.aliyuncs.com"]);
-const INTERNATIONAL_HOSTS = new Set([
-  "dashscope-intl.aliyuncs.com",
-  "dashscope-us.aliyuncs.com",
-  "cn-hongkong.dashscope.aliyuncs.com",
-]);
-
 /** Extract a hostname from a URL or bare host string. */
 export function hostnameOf(input: string | undefined): string | undefined {
   if (input === undefined) return undefined;
@@ -76,6 +69,32 @@ export type ModelHostClass = "domestic" | "international" | "unknown";
 // Accept the same workspace labels as workspaceMaaSBaseUrl.
 const workspaceHost = /^([a-z0-9_-]+)\.([a-z0-9-]+)\.(?:pre-)?maas\.aliyuncs\.com$/i;
 
+const legacyRegions = new Map([
+  ["dashscope.aliyuncs.com", "cn-beijing"],
+  ["dashscope-intl.aliyuncs.com", "ap-southeast-1"],
+  ["dashscope-us.aliyuncs.com", "us-east-1"],
+  ["cn-hongkong.dashscope.aliyuncs.com", "cn-hongkong"],
+  [PRE_DASHSCOPE_HOST, "cn-beijing"],
+]);
+
+export interface ModelGateway {
+  kind: "legacy" | "workspace" | "trial" | "token-plan" | "custom";
+  region?: string;
+  workspaceId?: string;
+}
+
+/** Classify the actual request origin. A proxy cannot be assigned a region by guessing. */
+export function modelGateway(baseUrl: string): ModelGateway {
+  const host = hostnameOf(baseUrl) ?? "";
+  const legacy = legacyRegions.get(host);
+  if (legacy) return { kind: "legacy", region: legacy };
+  const match = workspaceHost.exec(host);
+  if (!match) return { kind: "custom" };
+  const [, label, region] = match;
+  if (label === "trial" || label === "token-plan") return { kind: label, region };
+  return { kind: "workspace", workspaceId: label, region };
+}
+
 /**
  * Classify a model-domain host: mainland whitelist → domestic;
  * known official international (incl. Hong Kong) → international;
@@ -85,16 +104,12 @@ export function classifyModelHost(hostOrUrl: string | undefined): ModelHostClass
   const hostname = hostnameOf(hostOrUrl);
   if (!hostname) return "unknown";
 
-  if (DOMESTIC_HOSTS.has(hostname) || hostname === PRE_DASHSCOPE_HOST) return "domestic";
-  if (INTERNATIONAL_HOSTS.has(hostname)) return "international";
   if (hostname === ONLINE_BATCH_DASHSCOPE_HOST || hostname === PRE_BATCH_DASHSCOPE_HOST) {
     return "domestic";
   }
 
-  const workspaceMaasMatch = hostname.match(workspaceHost);
-  if (workspaceMaasMatch) {
-    return classifyWorkspaceRegion(workspaceMaasMatch[2]!);
-  }
+  const { region } = modelGateway(hostname);
+  if (region) return classifyWorkspaceRegion(region);
 
   const regionalDashscopeMatch = hostname.match(/^([a-z0-9-]+)\.dashscope\.aliyuncs\.com$/i);
   if (regionalDashscopeMatch) {
@@ -117,8 +132,8 @@ export function isNonBeijingDashScopeEndpoint(endpointUrl: string): boolean {
 
 /** A public model gateway, trial host or Token Plan host cannot identify a workspace. */
 export function isBeijingWorkspaceEndpoint(baseUrl: string): boolean {
-  const match = hostnameOf(baseUrl)?.match(workspaceHost);
-  return match?.[2] === "cn-beijing" && match[1] !== "trial" && match[1] !== "token-plan";
+  const gateway = modelGateway(baseUrl);
+  return gateway.kind === "workspace" && gateway.region === "cn-beijing";
 }
 
 /**
@@ -131,9 +146,7 @@ export function isBeijingWorkspaceEndpoint(baseUrl: string): boolean {
 export function isSingaporeModelEndpoint(hostOrUrl: string | undefined): boolean {
   const hostname = hostnameOf(hostOrUrl);
   if (!hostname) return false;
-  if (hostname === "dashscope-intl.aliyuncs.com") return true;
-  const workspaceMaas = hostname.match(/^[a-z0-9-]+\.([a-z0-9-]+)\.(?:pre-)?maas\.aliyuncs\.com$/i);
-  if (workspaceMaas?.[1] === "ap-southeast-1") return true;
+  if (modelGateway(hostname).region === "ap-southeast-1") return true;
   const regionalDashscope = hostname.match(/^([a-z0-9-]+)\.dashscope\.aliyuncs\.com$/i);
   return regionalDashscope?.[1] === "ap-southeast-1";
 }

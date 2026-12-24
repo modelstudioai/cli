@@ -752,8 +752,8 @@ async function waitForConsoleLogin(
   if (needApiKey && savedSessionWithoutApiKey) {
     deps.output.warning({
       message: {
-        "en-US": `Saved the Console session. The first model command can create an ordinary API key, or import one with ${formatCommand(deps.identity, "auth login --api-key <key>")}`,
-        "zh-CN": `已保存控制台会话。首次调用模型时可创建普通 API Key，也可以手动导入：${formatCommand(deps.identity, "auth login --api-key <key>")}`,
+        "en-US": `Saved the Console session. The first model command can create an ordinary API key, or import one with ${formatCommand(deps.identity, "auth login --api-key <key> --base-url <url>")}`,
+        "zh-CN": `已保存控制台会话。首次调用模型时可创建普通 API Key，也可以手动导入：${formatCommand(deps.identity, "auth login --api-key <key> --base-url <url>")}`,
       },
       code: "MODEL_API_KEY_MISSING",
     });

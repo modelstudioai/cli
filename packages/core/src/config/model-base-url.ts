@@ -48,6 +48,7 @@ export function workspaceEndpointOrigin(endpoint: unknown, region: string): stri
   const match = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.([a-z0-9-]+)\.maas\.aliyuncs\.com$/.exec(
     host,
   );
-  if (!match || match[1] === "token-plan" || match[2] !== region) return undefined;
+  if (!match || match[1] === "trial" || match[1] === "token-plan" || match[2] !== region)
+    return undefined;
   return "https://" + host;
 }

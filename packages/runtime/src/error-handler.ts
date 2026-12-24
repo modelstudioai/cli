@@ -156,10 +156,15 @@ export function errorHint(
               "en-US": "Use the CLI that manages this profile to sign in to Aliyun again.",
               "zh-CN": "请使用管理此配置的 CLI 重新登录阿里云。",
             });
+      case "missing-model-url":
+        return localize({
+          "en-US": "Provide the workspace endpoint via --base-url or DASHSCOPE_BASE_URL.",
+          "zh-CN": "请通过 --base-url 或 DASHSCOPE_BASE_URL 指定工作空间专属地址。",
+        });
       case "missing-api-key":
         // OAuth does not provision inference keys; prefer explicit API key setup.
         return [
-          `Set DASHSCOPE_API_KEY, pass --api-key, or run \`${recoveryCommand(commandPrefix, "auth login --api-key <your-key>", configName)}\`.`,
+          `Set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL, pass --api-key and --base-url, or run \`${recoveryCommand(commandPrefix, "auth login --api-key <your-key> --base-url <url>", configName)}\`.`,
           recoveryCommand(commandPrefix, "auth status", configName),
           localize({
             "en-US": `Get API Key: ${API_KEY_PAGE}`,
@@ -206,7 +211,11 @@ export function errorHint(
     error.api?.apiCode &&
     /^(?:InvalidApiKey|invalid_api_key)(?:\.|$)/iu.test(error.api.apiCode)
   ) {
-    const login = recoveryCommand(commandPrefix, "auth login --api-key <your-key>", configName);
+    const login = recoveryCommand(
+      commandPrefix,
+      "auth login --api-key <your-key> --base-url <url>",
+      configName,
+    );
     return localize({
       "en-US": `Configure a valid Dash API Key with \`${login}\`, DASHSCOPE_API_KEY, or --api-key.`,
       "zh-CN": `请通过 \`${login}\`、DASHSCOPE_API_KEY 或 --api-key 配置有效的 Dash API Key。`,
@@ -239,7 +248,7 @@ export function errorHint(
     return hint;
   return [
     hint,
-    `${recoveryCommand(commandPrefix, "auth login --api-key <your-key>", configName)}`,
+    `${recoveryCommand(commandPrefix, "auth login --api-key <your-key> --base-url <url>", configName)}`,
     `${recoveryCommand(commandPrefix, "auth status", configName)}`,
     localize({ "en-US": `Get API Key: ${API_KEY_PAGE}`, "zh-CN": `获取 API Key：${API_KEY_PAGE}` }),
   ]

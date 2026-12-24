@@ -36,7 +36,7 @@ import {
   buildOutputSettings,
   resolveRecoveryConfigName,
   describeAuthState,
-  resolveModelBaseUrlState,
+  optionalModelBaseUrlState,
   makeConfigStore,
   makeAuthStore,
   flushTelemetry,
@@ -449,7 +449,7 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
               identity,
               settings,
               debug: (diagnostic) => reporter.output.debug(diagnostic),
-              ...resolveModelBaseUrlState(sources),
+              ...optionalModelBaseUrlState(sources),
               // `auth: "none"` commands keep this Client, so it needs its own
               // per-run record; the other auth domains get a fresh one from
               // authStage.

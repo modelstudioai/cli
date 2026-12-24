@@ -3,6 +3,7 @@ import { ExitCode } from "./codes.ts";
 
 export type CredentialFailure =
   | "missing-api-key"
+  | "missing-model-url"
   | "missing-console-token"
   | "expired-console-session"
   | "unverified-console-renewal"

@@ -20,23 +20,23 @@ import {
   CredentialError,
   UsageError,
   activeConsoleOAuth,
-  KNOWN_MODEL_BASE_URLS,
+  modelGateway,
   formatCommand,
   Client,
   createRequestSignals,
   DEFAULT_LANGUAGE,
+  defaultConsoleRegion,
   ensureModelApiKey,
-  hasPinnedModelOrigin,
   resolveModelWorkspaceOrigin,
   isModelConnectionSourceMismatch,
   resolveApiKey,
-  resolveApiKeySource,
   resolveConsole,
   createOpenApiCredentialProvider,
   bindOpenApiConsoleCredentials,
   readCaller,
   requirePreConsoleGateway,
   resolveModelBaseUrlState,
+  optionalModelBaseUrlState,
   resolveModelConnectionProvenance,
   resolveRecoveryConfigName,
   resolveTelemetryAccountUid,
@@ -236,23 +236,25 @@ function selectApiKeyTarget(ctx: RunContext) {
   if (!apiKeyRequirement) return;
   const capability = command.authCapability?.(ctx.flags) ?? ctx.path.join(".");
   const selection = selectApiKeyResolutionSources(sources, capability);
+  if (!command.requiresOpenApi && typeof ctx.flags?.workspaceId === "string") {
+    selection.sources = {
+      ...selection.sources,
+      flags: { ...selection.sources.flags, workspaceId: ctx.flags.workspaceId },
+    };
+  }
+  if (command.modelRegion)
+    selection.sources = { ...selection.sources, modelRegion: command.modelRegion(ctx.flags) };
   if (!command.resolveApiTarget) return { capability, selection, apiKeyRequirement };
 
   const effective = selection.sources;
   const oauth = activeConsoleOAuth(effective.file);
   const endpoint = resolveModelBaseUrlState(effective);
-  // A validated Profile key can carry a regional origin even without base_url.
-  const bound =
-    endpoint.baseUrlIsDefault && resolveApiKeySource(effective) === "config"
-      ? effective.file._model_key_origin
-      : undefined;
   const target = command.resolveApiTarget({
     flags: ctx.flags,
     settings,
     localize: ctx.localize,
     output: ctx.output,
-    baseUrl: bound?.workspaceOrigin ?? endpoint.baseUrl,
-    baseUrlIsDefault: endpoint.baseUrlIsDefault && !bound,
+    ...endpoint,
     workspaceId: resolveWorkspaceId(effective),
     consoleRegion: oauth?.console_region ?? effective.file.console_region,
     consoleSite: oauth ? (oauth.console_site ?? "domestic") : effective.file.console_site,
@@ -262,7 +264,7 @@ function selectApiKeyTarget(ctx: RunContext) {
     apiKeyRequirement = command.requiresApiKey?.(ctx.flags, ctx.positionals) ?? true;
     if (!apiKeyRequirement) return;
   }
-  return { capability, selection, apiKeyRequirement, resolveBaseUrl: target?.resolveBaseUrl };
+  return { capability, selection, apiKeyRequirement, validateEndpoint: target?.validateEndpoint };
 }
 
 /**
@@ -322,7 +324,7 @@ export const authStage: Middleware = async (ctx, next) => {
         ? undefined
         : controlRecoveryHint(sources),
     debug,
-    ...resolveModelBaseUrlState(sources),
+    ...optionalModelBaseUrlState(sources),
   };
   // Required and optional Console calls use the same target and provider.
   // The model credential and its Profile remain independent of this selection.
@@ -393,16 +395,7 @@ export const authStage: Middleware = async (ctx, next) => {
       ctx.flags,
       command.usesFixedModelEndpoint?.(ctx.flags),
     );
-    // A command-owned --workspace-id is not part of the global credential flags.
-    let apiSources =
-      !command.requiresOpenApi &&
-      (ctx.provisionModelKey || settings.dryRun) &&
-      typeof ctx.flags?.workspaceId === "string"
-        ? {
-            ...selection.sources,
-            flags: { ...selection.sources.flags, workspaceId: ctx.flags.workspaceId },
-          }
-        : selection.sources;
+    let apiSources = selection.sources;
     if (selection.fallbackFrom) {
       writeApiKeyFallbackNotice(ctx, selection.fallbackFrom);
       // API Key now comes from default; recovery commands must pin default, not
@@ -429,7 +422,10 @@ export const authStage: Middleware = async (ctx, next) => {
     let missingKey: CredentialError | undefined;
     const requireCredential = !settings.dryRun || Boolean(command.prepare);
     try {
-      cred = resolveApiKey(apiSources);
+      cred = resolveApiKey(
+        apiSources,
+        route === "external" || Boolean(command.usesFixedModelEndpoint?.(ctx.flags)),
+      );
     } catch (err) {
       const missing = err instanceof CredentialError && err.reason === "missing-api-key";
       if (
@@ -444,8 +440,7 @@ export const authStage: Middleware = async (ctx, next) => {
         throw err;
       }
     }
-    // Validate the service endpoint before any automatic account write.
-    let workspaceOrigin = apiTarget.resolveBaseUrl?.();
+    apiTarget.validateEndpoint?.();
     if (missingKey) {
       const provisioned = await ensureModelApiKey(apiSources, {
         ...modelOptions,
@@ -454,38 +449,51 @@ export const authStage: Middleware = async (ctx, next) => {
       });
       if (provisioned) {
         apiSources = { ...apiSources, file: provisioned };
-        cred = resolveApiKey(apiSources);
+        cred = resolveApiKey(
+          apiSources,
+          route === "external" || Boolean(command.usesFixedModelEndpoint?.(ctx.flags)),
+        );
       } else if (requireCredential) throw missingKey;
     }
     const modelEndpoint = resolveModelBaseUrlState(apiSources);
-    const workspaceId = resolveWorkspaceId(apiSources);
-    if (!workspaceOrigin && ctx.provisionModelKey && cred && route === "inference") {
-      workspaceOrigin = await resolveModelWorkspaceOrigin(apiSources, {
-        ...modelOptions,
-        cachedOnly: needsOpenApi === false,
-      });
-    }
+    const gateway = modelGateway(modelEndpoint.baseUrl);
+    const binding =
+      cred?.source === "config" && !provenance.baseUrlSource
+        ? apiSources.file._model_key_origin
+        : undefined;
+    const requestedWorkspace = command.requiresOpenApi ? undefined : apiSources.flags.workspaceId;
+    const boundWorkspace = binding?.workspaceId || gateway.workspaceId;
     if (
-      !workspaceOrigin &&
-      KNOWN_MODEL_BASE_URLS.ordinary.includes(modelEndpoint.baseUrl) &&
+      boundWorkspace &&
+      requestedWorkspace &&
+      boundWorkspace.toLowerCase() !== requestedWorkspace.toLowerCase()
+    ) {
+      throw new UsageError(
+        "The workspace ID conflicts with the model endpoint. Select a matching --config. / 工作空间 ID 和模型地址不一致，请用 --config 选择匹配的配置。",
+      );
+    }
+    const workspaceId = boundWorkspace || resolveWorkspaceId(apiSources);
+    const workspaceOrigin =
+      !binding && ctx.provisionModelKey && cred && route === "inference"
+        ? await resolveModelWorkspaceOrigin(apiSources, {
+            ...modelOptions,
+            cachedOnly: needsOpenApi === false,
+          })
+        : undefined;
+    if (
+      ctx.provisionModelKey &&
+      cred &&
+      gateway.kind === "legacy" &&
       command.requiresModelWorkspace?.(ctx)
     ) {
-      const pending =
-        modelEndpoint.baseUrlIsDefault ||
-        (provenance.baseUrlSource === "config" &&
-          !hasPinnedModelOrigin(apiSources.file, workspaceId));
-      if (settings.dryRun && pending && workspaceId && /^[a-zA-Z0-9_-]+$/.test(workspaceId)) {
-        workspaceOrigin = "https://workspace-pending.invalid";
-      } else if (ctx.provisionModelKey && cred && (!settings.dryRun || !pending)) {
-        throw new UsageError(
-          ctx.localize({
-            "en-US":
-              "This model needs a workspace endpoint. Set --base-url to the workspace API Host or sign in to Console and specify a workspace ID.",
-            "zh-CN":
-              "该模型需要业务空间专属地址。请用 --base-url 指定业务空间的 API Host，或登录控制台并指定业务空间 ID。",
-          }),
-        );
-      }
+      throw new UsageError(
+        ctx.localize({
+          "en-US":
+            "This model needs a workspace endpoint. Set --base-url to the workspace API Host or sign in to Console and specify a workspace ID.",
+          "zh-CN":
+            "该模型需要业务空间专属地址。请用 --base-url 指定业务空间的 API Host，或登录控制台并指定业务空间 ID。",
+        }),
+      );
     }
     const apiClientDeps = {
       ...base,
@@ -553,7 +561,8 @@ export const authStage: Middleware = async (ctx, next) => {
       ...base,
       settings: {
         ...settings,
-        consoleRegion: settings.consoleRegion ?? "cn-beijing",
+        consoleRegion:
+          settings.consoleRegion ?? defaultConsoleRegion(settings.consoleSite ?? "domestic"),
         consoleSite: settings.consoleSite ?? "domestic",
       },
       ...(consoleCred ? { consoleCred } : {}),
@@ -562,8 +571,6 @@ export const authStage: Middleware = async (ctx, next) => {
       resolveConsoleOpenApiCredential: () => boundProvider.getCredential(),
     });
   }
-  const defaultOrigin = command.defaultApiBaseUrl;
-  if (defaultOrigin) ctx.client = ctx.client.withDefaultBaseUrl(() => defaultOrigin(ctx));
   await next();
 };
 

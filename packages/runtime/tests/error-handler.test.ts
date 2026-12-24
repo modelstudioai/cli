@@ -237,7 +237,7 @@ test("recovery hints append --config when a named profile is active", async () =
       configName: "prod",
     }),
   ).error.hint as string;
-  expect(authHint).toContain("bl auth login --api-key <your-key> --config prod");
+  expect(authHint).toContain("bl auth login --api-key <your-key> --base-url <url> --config prod");
   expect(authHint).toContain("bl auth status --config prod");
 
   const timeoutHint = JSON.parse(
@@ -273,7 +273,7 @@ test("recovery hints keep explicit --config default when active profile is named
       configName: "default",
     }),
   ).error.hint as string;
-  expect(hint).toContain("bl auth login --api-key <your-key> --config default");
+  expect(hint).toContain("bl auth login --api-key <your-key> --base-url <url> --config default");
   expect(hint).toContain("bl auth status --config default");
 });
 
@@ -300,7 +300,9 @@ test("setRecoveryConfigName retargets free-tier and missing-api-key hints to def
       (reporter) => reporter.setRecoveryConfigName("default"),
     ),
   ).error.hint as string;
-  expect(authHint).toContain("bl auth login --api-key <your-key> --config default");
+  expect(authHint).toContain(
+    "bl auth login --api-key <your-key> --base-url <url> --config default",
+  );
   expect(authHint).toContain("bl auth status --config default");
   expect(authHint).not.toContain("--config prod");
 });
@@ -313,6 +315,8 @@ test("Dash key rejection preserves the service error and suggests configuring a 
   expect(payload.error).toMatchObject({
     code: ExitCode.GENERAL,
     message: "Rejected by Dash",
-    hint: expect.stringContaining("bl auth login --api-key <your-key> --config selected"),
+    hint: expect.stringContaining(
+      "bl auth login --api-key <your-key> --base-url <url> --config selected",
+    ),
   });
 });
