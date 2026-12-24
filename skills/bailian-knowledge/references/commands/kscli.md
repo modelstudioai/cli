@@ -580,7 +580,7 @@ kscli config set --key watermark --value false
 ```
 
 ```sh
-kscli config set --key base_url --value https://dashscope.aliyuncs.com
+kscli config set --key base_url --value https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```sh

@@ -64,8 +64,8 @@ export function makeAuthUiBridge(ctx: {
     if (kind === "oauth") {
       output.warning({
         message: {
-          "en-US": `OAuth login failed: ${message}. Try console browser login (compatible) or auth login --api-key.`,
-          "zh-CN": `OAuth 登录失败：${message}。可改用控制台浏览器登录（兼容）或 auth login --api-key。`,
+          "en-US": `OAuth login failed: ${message}. Try console browser login (compatible) or auth login --api-key <key> --base-url <url>.`,
+          "zh-CN": `OAuth 登录失败：${message}。可改用控制台浏览器登录（兼容）或 auth login --api-key <key> --base-url <url>。`,
         },
         code: "OAUTH_LOGIN_FAILED",
       });

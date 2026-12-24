@@ -16,7 +16,7 @@ function buildTemplate(options: { agentName: string; invocation: string }): stri
 
 providers:
   bailian:
-    # ${formatCommand(options.invocation, "auth login --api-key <key>")} sets DASHSCOPE_API_KEY; --base-url <url> sets BAILIAN_BASE_URL
+    # ${formatCommand(options.invocation, "auth login --api-key <key> --base-url <url>")} sets DASHSCOPE_API_KEY; --base-url <url> sets BAILIAN_BASE_URL
     api_key: \${DASHSCOPE_API_KEY}
     base_url: \${BAILIAN_BASE_URL}
 

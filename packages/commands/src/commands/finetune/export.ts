@@ -43,9 +43,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Checkpoint export is available in cn-beijing and Singapore (ap-southeast-1); the request follows the profile endpoint's region (Beijing dashscope.aliyuncs.com / Singapore dashscope-intl.aliyuncs.com). Use an API key from the same region.",
+        "Checkpoint export is available in cn-beijing and Singapore (ap-southeast-1); the request follows the profile endpoint's region (Beijing ws-example.cn-beijing.maas.aliyuncs.com / Singapore ws-example.ap-southeast-1.maas.aliyuncs.com). Use an API key from the same region.",
       "zh-CN":
-        "Checkpoint 导出在华北2（北京）与新加坡（ap-southeast-1）开放；请求跟随 Profile 端点的地域（北京 dashscope.aliyuncs.com / 新加坡 dashscope-intl.aliyuncs.com）。请使用同地域的 API Key。",
+        "Checkpoint 导出在华北2（北京）与新加坡（ap-southeast-1）开放；请求跟随 Profile 端点的地域（北京 ws-example.cn-beijing.maas.aliyuncs.com / 新加坡 ws-example.ap-southeast-1.maas.aliyuncs.com）。请使用同地域的 API Key。",
     },
   ],
   async run(ctx) {

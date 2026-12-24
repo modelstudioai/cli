@@ -43,15 +43,15 @@ Index: [index.md](index.md)
 #### Examples
 
 ```bash
-bl config agent --agent claude-code --base-url https://dashscope.aliyuncs.com/apps/anthropic --api-key sk-xxxxx --model qwen3-max
+bl config agent --agent claude-code --base-url https://ws-example.cn-beijing.maas.aliyuncs.com/apps/anthropic --api-key sk-xxxxx --model qwen3-max
 ```
 
 ```bash
-bl config agent --agent qwen-code --base-url https://dashscope.aliyuncs.com/compatible-mode/v1 --api-key sk-xxxxx --model qwen3-coder-plus
+bl config agent --agent qwen-code --base-url https://ws-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1 --api-key sk-xxxxx --model qwen3-coder-plus
 ```
 
 ```bash
-bl config agent --agent codex --base-url https://dashscope.aliyuncs.com/compatible-mode/v1 --api-key sk-xxxxx --model qwen3-coder-plus
+bl config agent --agent codex --base-url https://ws-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1 --api-key sk-xxxxx --model qwen3-coder-plus
 ```
 
 ### `bl config list`
@@ -112,7 +112,7 @@ bl config set --key watermark --value false
 ```
 
 ```bash
-bl config set --key base_url --value https://dashscope.aliyuncs.com
+bl config set --key base_url --value https://ws-example.cn-beijing.maas.aliyuncs.com
 ```
 
 ```bash

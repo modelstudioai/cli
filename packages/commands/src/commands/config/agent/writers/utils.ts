@@ -210,7 +210,7 @@ export function resolveClaudeCodeBaseUrl(baseUrl: string): {
   throw new BailianError(
     `Claude Code requires an Anthropic-compatible base URL, got "${baseUrl}".`,
     ExitCode.USAGE,
-    "Use a URL ending in /apps/anthropic (not /compatible-mode/v1). Example: https://dashscope.aliyuncs.com/apps/anthropic",
+    "Use a URL ending in /apps/anthropic (not /compatible-mode/v1). Example: https://ws-example.cn-beijing.maas.aliyuncs.com/apps/anthropic",
   );
 }
 

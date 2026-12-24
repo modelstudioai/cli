@@ -65,7 +65,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-o
 ## Prerequisites
 
 - `bl` installed and up to date (protocol version pre-flight); `node` >= 18 on PATH.
-- **Two logins**: API key (`bl auth login --api-key`) for data/params/create, and
+- **Two logins**: API key (`bl auth login --api-key <key> --base-url <url>`) for data/params/create, and
   Console (`bl auth login --console`) for the OPD feature authorize probe.
 - OPD is invite-only (邀测): the account whitelist must be enabled. Published
   student/teacher pairs and sizing: the official OPD docs "模型与训练单元"
@@ -208,7 +208,7 @@ Prefer (ids): `finetune-sft` → `finetune-rl` → `deploy` → `deploy-router` 
 | Signal                                                                                   | Meaning                                                                                                                             | Action                                                                                                                  |
 | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | exit 2                                                                                   | usage / local guard (missing MTU fields, bad charge_type, TP ≠ GPUs/node, 0 training steps, mini-batch too large, schema violation) | fix inputs; nothing was uploaded or created                                                                             |
-| exit 3                                                                                   | auth missing                                                                                                                        | `bl auth login --api-key` / `--console`                                                                                 |
+| exit 3                                                                                   | auth missing                                                                                                                        | `bl auth login --api-key <key> --base-url <url>` / `--console`                                                          |
 | exit 5                                                                                   | poll timeout                                                                                                                        | job still alive; resume waiting                                                                                         |
 | exit 6                                                                                   | network                                                                                                                             | retry the read-only step; never blind-retry create                                                                      |
 | exit 7                                                                                   | `requires_confirmation`                                                                                                             | normal control flow — obtain consent, then `--yes`/`--confirmed`                                                        |

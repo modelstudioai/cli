@@ -199,7 +199,7 @@ export default defineCommand({
       throw new BailianError(
         "A Bailian API key is required. / 必须提供百炼 API Key。",
         ExitCode.AUTH,
-        "Pass --api-key, set DASHSCOPE_API_KEY, or log in with auth login --api-key <key>. / 请传入 --api-key、设置 DASHSCOPE_API_KEY，或使用 auth login --api-key <key> 登录。",
+        "Pass --api-key with --base-url, set DASHSCOPE_API_KEY and DASHSCOPE_BASE_URL, or log in with auth login --api-key <key> --base-url <url>. / 请同时传入 --api-key 和 --base-url，设置 DASHSCOPE_API_KEY 和 DASHSCOPE_BASE_URL，或使用 auth login --api-key <key> --base-url <url> 登录。",
       );
     }
 

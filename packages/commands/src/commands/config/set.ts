@@ -29,7 +29,7 @@ export default defineCommand({
     "--key output --value json",
     "--key timeout --value 600",
     "--key watermark --value false",
-    "--key base_url --value https://dashscope.aliyuncs.com",
+    "--key base_url --value https://ws-example.cn-beijing.maas.aliyuncs.com",
     "--config company-plan --key api-key-capabilities --value text.chat,image.generate",
   ],
   async run(ctx) {

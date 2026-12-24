@@ -132,9 +132,9 @@ const CREATE_NOTES = [
   },
   {
     "en-US":
-      "Region availability: `lora` (Token-billed) and `ptu` (throughput reservation) are offered in cn-beijing and Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com); `mu` (model-unit) is cn-beijing-only. Audio TTS deployment defaults to `mu` and is therefore cn-beijing-only. The request follows the profile endpoint's region.",
+      "Region availability: `lora` (Token-billed) and `ptu` (throughput reservation) are offered in cn-beijing and Singapore (ap-southeast-1, ws-example.ap-southeast-1.maas.aliyuncs.com); `mu` (model-unit) is cn-beijing-only. Audio TTS deployment defaults to `mu` and is therefore cn-beijing-only. The request follows the profile endpoint's region.",
     "zh-CN":
-      "地域可用性：`lora`（按 Token 计费）与 `ptu`（吞吐预留）在华北2（北京）和新加坡（ap-southeast-1，dashscope-intl.aliyuncs.com）开放；`mu`（模型单元）仅支持华北2（北京）。音频 TTS 部署默认 `mu`，因此仅限北京。请求会跟随 Profile 端点的地域。",
+      "地域可用性：`lora`（按 Token 计费）与 `ptu`（吞吐预留）在华北2（北京）和新加坡（ap-southeast-1，ws-example.ap-southeast-1.maas.aliyuncs.com）开放；`mu`（模型单元）仅支持华北2（北京）。音频 TTS 部署默认 `mu`，因此仅限北京。请求会跟随 Profile 端点的地域。",
   },
   {
     "en-US":

@@ -2715,7 +2715,7 @@ const PAGE_HTML = `<!doctype html>
       if (loginMethod === 'oauth') {
         notify(
           'OAuth login failed',
-          (errMsg ? errMsg + ' ' : '') + 'Try Console login (compatible) or configure an API key with auth login --api-key.'
+          (errMsg ? errMsg + ' ' : '') + 'Try Console login (compatible) or configure an API key with auth login --api-key <key> --base-url <url>.'
         );
       } else if (errMsg) {
         notify('Console login failed', errMsg);
@@ -2723,7 +2723,7 @@ const PAGE_HTML = `<!doctype html>
     }).catch(function () {
       setLoginUi(false, 'Log in');
       if (loginMethod === 'oauth') {
-        notify('OAuth login failed', 'Try Console login (compatible) or configure an API key with auth login --api-key.');
+        notify('OAuth login failed', 'Try Console login (compatible) or configure an API key with auth login --api-key <key> --base-url <url>.');
       }
     });
   }

@@ -97,9 +97,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Local/API upload follows the profile endpoint's region and is supported in both cn-beijing and Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com). Importing from OSS and OSS dataset mounting (finetune create --datasets oss://...) are cn-beijing-only.",
+        "Local/API upload follows the profile endpoint's region and is supported in both cn-beijing and Singapore (ap-southeast-1, ws-example.ap-southeast-1.maas.aliyuncs.com). Importing from OSS and OSS dataset mounting (finetune create --datasets oss://...) are cn-beijing-only.",
       "zh-CN":
-        "本地/API 上传跟随 Profile 端点的地域，华北2（北京）与新加坡（ap-southeast-1，dashscope-intl.aliyuncs.com）均支持。从 OSS 导入与 OSS 数据集挂载（finetune create --datasets oss://...）仅支持华北2（北京）。",
+        "本地/API 上传跟随 Profile 端点的地域，华北2（北京）与新加坡（ap-southeast-1，ws-example.ap-southeast-1.maas.aliyuncs.com）均支持。从 OSS 导入与 OSS 数据集挂载（finetune create --datasets oss://...）仅支持华北2（北京）。",
     },
   ],
   async run(ctx) {

@@ -321,7 +321,7 @@ Built-in commands use an existing API key first. If a required ordinary API key 
 
 For automatic creation, the CLI checks `--workspace-id` (where supported), then `BAILIAN_WORKSPACE_ID`, then the Profile’s `workspace_id`. It creates the key in the selected workspace. For real-time inference, an explicitly configured `base_url` takes precedence over the workspace endpoint, including on the first request. Creation stops if the workspace cannot be resolved. Without a workspace ID, the CLI uses the current Console workspace unless the command requires a dedicated endpoint, in which case it prompts for a workspace first. A dry run never creates a key.
 
-**China (Beijing).** Cloud Skill commands, MCP server management (including `bl mcp connect`) and all `bl mcp tool` subcommands use a Beijing workspace endpoint. The CLI checks `--workspace-id`, then `BAILIAN_WORKSPACE_ID`, then the effective Profile’s `workspace_id`. Set it once with `bl config set workspace_id <id>`. The selected ID takes precedence over official China model URLs. Without an ID, configure a dedicated Beijing workspace URL. A public DashScope URL alone is insufficient. Custom proxy URLs are preserved.
+**China (Beijing).** Cloud Skills, MCP management (including `bl mcp connect`) and `bl mcp tool` require a Beijing workspace endpoint. Supply it at login or let the CLI derive it from the selected workspace when no URL is configured. Replace any saved public gateway URL with the workspace endpoint. Custom proxies stay in effect.
 
 Search the cloud Skill catalog with a Bailian API key, for example `bl skill search --keyword pdf --type official`. Pass a returned `skill_code` to `bl skill get --code <skill_code>` to see the latest version and local installation paths. Omit `--type` to include private skills in your workspace. `skill get` also reads MCP server codes from the latest package’s `mcp-config.json` by default. Use `--with-mcp false` to skip the package download.
 
@@ -357,11 +357,14 @@ Use `bl mcp activate --server <code,...>` or `bl mcp deactivate --server <code,.
 
 Use `bl mcp connect --server <code> --transport streamable-http --agent cursor` to register the workspace endpoint. Connecting activates an inactive service by default. Use `--and-activate=false` to connect only to active services. Add `--scope project` from the project root for project-level registration. Agent config files and backups can contain your API key. `bl mcp disconnect --server <code> --agent cursor` removes the matching local registration offline. Use the same scope for both commands.
 
-To use an existing ordinary API key or a Token Plan subscription key, run the same command:
+For an ordinary API key, copy the key and API Host from the same workspace in the Bailian Console. A Token Plan key (`sk-sp-`) can select its subscription endpoint automatically.
 
 ```bash
-bl auth login --api-key <API_KEY>
+bl auth login --api-key "$DASHSCOPE_API_KEY" --base-url "https://<workspace_id>.<region>.maas.aliyuncs.com"
+bl auth login --api-key "sk-sp-..."
 ```
+
+For scripts, set both `DASHSCOPE_API_KEY` and `DASHSCOPE_BASE_URL`. The CLI checks `--base-url`, `DASHSCOPE_BASE_URL`, then the Profile’s `base_url`. Saved URLs remain in effect. A legacy Profile with only a key and no workspace uses the regional trial endpoint where available. Requests never retry on another gateway. Use separate `--config` profiles for different accounts. Console and AK/SK share a control region and workspace within a Profile. Imported model URLs are stored separately.
 
 Managed Agent usage queries use a workspace API key and an AgentStudio endpoint. Run `bl managed-agent usage summary --workspace-id <workspace-id> --dimension session --session-id <id>` to see a Session's lifetime totals. You can also set `BAILIAN_WORKSPACE_ID` or the Profile's `workspace_id`. Use `--base-url` to select an AgentStudio endpoint in another region or a custom gateway. A workspace hostname and the selected workspace ID must match. Use `bl managed-agent usage trend --help` for workspace and Agent trends.
 

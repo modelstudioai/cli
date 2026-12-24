@@ -10,7 +10,7 @@ import {
 
 /**
  * AgentStudio API path the SDK's BailianClient serves resources under. bl's
- * `base_url` is the bare model-service origin (e.g. https://dashscope.aliyuncs.com);
+ * `base_url` is the bare model-service origin (e.g. https://ws-example.cn-beijing.maas.aliyuncs.com);
  * the SDK appends resource paths onto the bailian provider's `base_url` verbatim,
  * so the agent path must carry this suffix. See OpenAgentPack BailianClient.
  */

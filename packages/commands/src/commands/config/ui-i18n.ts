@@ -17,8 +17,8 @@ const ZH_CN_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
     "登录未能及时完成。请重试，或改用控制台浏览器登录（兼容）。",
   ],
   [
-    "Try Console login (compatible) or configure an API key with auth login --api-key.",
-    "可改用控制台浏览器登录（兼容），或使用 auth login --api-key 配置 API Key。",
+    "Try Console login (compatible) or configure an API key with auth login --api-key <key> --base-url <url>.",
+    "可改用控制台浏览器登录（兼容），或使用 auth login --api-key <key> --base-url <url> 配置 API Key。",
   ],
   [
     "No connected agent can accept tasks yet. Install and connect qwen-code (or another supported agent) first, and make sure its CLI is on your PATH.",

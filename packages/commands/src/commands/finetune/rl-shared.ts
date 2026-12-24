@@ -81,8 +81,8 @@ export async function executeRl<F extends FlagsDef>(
       "RL training is available only in the cn-beijing region. / RL 训练仅支持华北2（北京）地域。",
       ExitCode.USAGE,
       ctx.localize({
-        "en-US": `The current profile targets a non-Beijing endpoint (${ctx.client.baseUrl}). Run RL with a cn-beijing profile (dashscope.aliyuncs.com). See ${RL_TRAINING_DOC}.`,
-        "zh-CN": `当前 Profile 指向非北京端点（${ctx.client.baseUrl}）。请使用华北2（北京）Profile（dashscope.aliyuncs.com）运行 RL。参见 ${RL_TRAINING_DOC}。`,
+        "en-US": `The current profile targets a non-Beijing endpoint (${ctx.client.baseUrl}). Run RL with a cn-beijing profile (ws-example.cn-beijing.maas.aliyuncs.com). See ${RL_TRAINING_DOC}.`,
+        "zh-CN": `当前 Profile 指向非北京端点（${ctx.client.baseUrl}）。请使用华北2（北京）Profile（ws-example.cn-beijing.maas.aliyuncs.com）运行 RL。参见 ${RL_TRAINING_DOC}。`,
       }),
     );
   }

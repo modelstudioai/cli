@@ -804,9 +804,9 @@ const COMMON_NOTES = [
   },
   {
     "en-US":
-      "Training availability varies by region. Singapore (ap-southeast-1, dashscope-intl.aliyuncs.com) supports SFT-LoRA (efficient training) for selected text/image/video models; full-parameter SFT, DPO, CPT, RL, OPD and OSS dataset mounting are cn-beijing-only. The pre-submit capability check follows the endpoint region; query `finetune capability` for the models and training types your endpoint supports.",
+      "Training availability varies by region. Singapore (ap-southeast-1, ws-example.ap-southeast-1.maas.aliyuncs.com) supports SFT-LoRA (efficient training) for selected text/image/video models; full-parameter SFT, DPO, CPT, RL, OPD and OSS dataset mounting are cn-beijing-only. The pre-submit capability check follows the endpoint region; query `finetune capability` for the models and training types your endpoint supports.",
     "zh-CN":
-      "训练能力因地域而异。新加坡（ap-southeast-1，dashscope-intl.aliyuncs.com）支持部分文本/图像/视频模型的 SFT-LoRA（高效训练）；全参 SFT、DPO、CPT、RL、OPD 与 OSS 数据集挂载仅支持华北2（北京）。提交前的能力预检会跟随端点地域；可用 `finetune capability` 查询当前端点支持的模型与训练类型。",
+      "训练能力因地域而异。新加坡（ap-southeast-1，ws-example.ap-southeast-1.maas.aliyuncs.com）支持部分文本/图像/视频模型的 SFT-LoRA（高效训练）；全参 SFT、DPO、CPT、RL、OPD 与 OSS 数据集挂载仅支持华北2（北京）。提交前的能力预检会跟随端点地域；可用 `finetune capability` 查询当前端点支持的模型与训练类型。",
   },
 ];
 
@@ -864,9 +864,9 @@ const AUDIO_NOTES = [
   ...COMMON_NOTES,
   {
     "en-US":
-      "Audio TTS fine-tuning (CosyVoice and qwen-audio-tts) is available only in the cn-beijing region; use a cn-beijing API key and endpoint (dashscope.aliyuncs.com).",
+      "Audio TTS fine-tuning (CosyVoice and qwen-audio-tts) is available only in the cn-beijing region; use a cn-beijing API key and endpoint (ws-example.cn-beijing.maas.aliyuncs.com).",
     "zh-CN":
-      "音频 TTS 微调（CosyVoice 与 qwen-audio-tts）仅支持华北2（北京）地域；请使用北京地域的 API Key 与端点（dashscope.aliyuncs.com）。",
+      "音频 TTS 微调（CosyVoice 与 qwen-audio-tts）仅支持华北2（北京）地域；请使用北京地域的 API Key 与端点（ws-example.cn-beijing.maas.aliyuncs.com）。",
   },
   {
     "en-US":

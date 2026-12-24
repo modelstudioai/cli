@@ -27,9 +27,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "RL training is available only in the cn-beijing region. On an international (or other non-Beijing) endpoint the command fails fast; use a cn-beijing profile (dashscope.aliyuncs.com).",
+        "RL training is available only in the cn-beijing region. On an international (or other non-Beijing) endpoint the command fails fast; use a cn-beijing profile (ws-example.cn-beijing.maas.aliyuncs.com).",
       "zh-CN":
-        "RL 训练仅支持华北2（北京）地域。在国际站（或其他非北京）端点上会直接报错；请使用北京 Profile（dashscope.aliyuncs.com）。",
+        "RL 训练仅支持华北2（北京）地域。在国际站（或其他非北京）端点上会直接报错；请使用北京 Profile（ws-example.cn-beijing.maas.aliyuncs.com）。",
     },
     {
       "en-US":

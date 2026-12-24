@@ -173,7 +173,7 @@ Install, Aliyun OAuth / API key / console login, endpoint override, and config k
 
 **Aliyun OAuth (recommended):** Prefer `bl auth login --oauth` for China; add `--console-site international` for the international site. For first interactive Console or OpenAPI use, prefer OAuth: it obtains a Console session with automatic renewal and derives temporary STS credentials for OpenAPI signing, so a long-lived AccessKey is not required upfront. Credentials do not imply full business permissions.
 
-**API Key login:** Token Plan and other subscription plans cannot use `--console` / OAuth for model consumption. For them, or when the user already has an ordinary API Key, run `bl auth login --api-key <key>`. API Key auth is separate from OAuth; Token Plan management commands (seats/members/keys) use OpenAPI/OAuth, not the subscription API Key.
+**API Key login** — Pair an ordinary key with its workspace API Host using `bl auth login --api-key <key> --base-url <url>`. For scripts set `DASHSCOPE_API_KEY` and `DASHSCOPE_BASE_URL` together. Token Plan keys (`sk-sp-`) support `bl auth login --api-key <sk-sp-key>`. Subscription model calls require a subscription key. Manage seats, members and keys via OpenAPI or OAuth.
 
 **Console login (compatible):** Browser callback path. It may create an ordinary API Key. Prefer OAuth above; keep `--console` only when the user asks for console browser login or OAuth is unavailable.
 

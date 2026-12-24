@@ -320,7 +320,7 @@ bl auth login --console --token-stdin --console-site international --console-reg
 
 自动创建时，CLI 依次读取命令支持的 `--workspace-id`、环境变量 `BAILIAN_WORKSPACE_ID` 和 Profile 的 `workspace_id`。指定空间后，CLI 在该空间创建 Key。实时推理从首次请求起就优先使用显式配置的 `base_url`，未指定时使用该空间的官方推理地址。无法确定目标空间时停止创建。未指定空间时使用当前 Console 空间，要求专属端点的命令会先提示配置空间。`--dry-run` 不会建 Key。
 
-**国内站（北京）** 的云端 Skill 命令、MCP 服务管理命令（含 `bl mcp connect`）和 `bl mcp tool` 的所有子命令使用北京工作空间专属地址。CLI 依次读取 `--workspace-id`、环境变量 `BAILIAN_WORKSPACE_ID` 和生效 Profile 的 `workspace_id`。可用 `bl config set workspace_id <id>` 配置一次。工作空间 ID 优先于国内站官方模型地址。未指定 ID 时，可用已配置的北京工作空间专属地址。若只配置了 DashScope 公共地址，还需提供工作空间 ID。自定义代理地址保持不变。
+**国内站（北京）** 的云端 Skill、MCP 服务管理（含 `bl mcp connect`）和 `bl mcp tool` 子命令需要北京工作空间专属地址。可在登录时直接传入地址。未配置地址时，CLI 用所选空间生成地址。已保存旧公共地址的用户需改填专属地址。自定义代理保持不变。
 
 使用百炼 API Key 查询云端 Skill，例如 `bl skill search --keyword pdf --type official`。用结果中的 `skill_code` 执行 `bl skill get --code <skill_code>`，可查看最新版本及本地安装路径。省略 `--type` 会同时检索官方 Skill 和当前工作空间的私有 Skill。`skill get` 默认读取最新版本包中 `mcp-config.json` 声明的 MCP 服务编码。只需元数据时，加 `--with-mcp false` 可跳过下载。
 
@@ -356,11 +356,14 @@ bl auth login --console --token-stdin --console-site international --console-reg
 
 用 `bl mcp connect --server <code> --transport streamable-http --agent cursor` 注册工作空间端点。接入时默认开通尚未启用的服务。用 `--and-activate=false` 可仅接入已启用的服务。项目级注册需在项目根目录加 `--scope project`。Agent 配置和备份可能含有 API Key。用 `bl mcp disconnect --server <code> --agent cursor` 可离线移除相同作用域的本地托管注册。
 
-使用已有的普通 API Key 或 Token Plan 订阅 Key，都执行同一条命令：
+普通 API Key 登录时，从百炼控制台复制同一工作空间的 Key 和 API Host。Token Plan 订阅 Key（`sk-sp-`）可自动选择专属地址。
 
 ```bash
-bl auth login --api-key <API_KEY>
+bl auth login --api-key "$DASHSCOPE_API_KEY" --base-url "https://<workspace_id>.<region>.maas.aliyuncs.com"
+bl auth login --api-key "sk-sp-..."
 ```
+
+脚本中同时设置 `DASHSCOPE_API_KEY` 和 `DASHSCOPE_BASE_URL`。地址优先级为 `--base-url`、`DASHSCOPE_BASE_URL`、Profile 的 `base_url`。旧配置保留原地址。只有 Key、没有地址和空间信息的旧 Profile 使用所在地域的 trial 入口。请求失败后直接报错。不同账号请使用不同的 `--config`。同一 Profile 内，Console 和 AK/SK 共用控制台地域和空间，手动导入的模型地址独立保存。
 
 托管 Agent 用量查询使用工作空间 API Key 和 AgentStudio 端点。运行 `bl managed-agent usage summary --workspace-id <workspace-id> --dimension session --session-id <id>` 查询单个 Session 的累计用量。也可以通过 `BAILIAN_WORKSPACE_ID` 或 Profile 的 `workspace_id` 指定工作空间。其他地域的 AgentStudio 端点或自定义网关可通过 `--base-url` 指定，工作空间域名须与所选工作空间 ID 一致。`bl managed-agent usage trend --help` 可查看工作空间和 Agent 的趋势查询参数。
 
