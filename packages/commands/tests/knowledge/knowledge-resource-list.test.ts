@@ -75,10 +75,13 @@ test("each resource endpoint uses its actual pagination and total fields", async
     .mockResolvedValueOnce({
       data: { rows: [{ doc_id: "doc-1", tags: ["owned"] }], total_count: 1 },
     });
-  const client = { requestJson } as unknown as Client;
-  expect(await listKnowledgeIndexes(client, "ws-test", localize)).toHaveLength(1);
-  expect(await listKnowledgeServices(client, "ws-test", localize)).toHaveLength(1);
-  expect(await listKnowledgeDocuments(client, "ws-test", "index-1", localize)).toEqual([
+  const client = {
+    baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+    requestJson,
+  } as unknown as Client;
+  expect(await listKnowledgeIndexes(client, localize)).toHaveLength(1);
+  expect(await listKnowledgeServices(client, localize)).toHaveLength(1);
+  expect(await listKnowledgeDocuments(client, "index-1", localize)).toEqual([
     { doc_id: "doc-1", tags: ["owned"] },
   ]);
   const requests = requestJson.mock.calls.map(([request]) => request);

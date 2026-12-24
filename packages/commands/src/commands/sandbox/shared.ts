@@ -3,7 +3,7 @@ import {
   BailianError,
   ExitCode,
   sandboxApiPath,
-  sandboxBaseUrl,
+  requireWorkspaceGateway,
   type Client,
   type FlagsDef,
   type LocalizedText,
@@ -95,26 +95,15 @@ export const SANDBOX_NOTES: LocalizedText[] = [
 
 export type JsonObject = Record<string, unknown>;
 
-interface SandboxEndpointContext {
-  flags: { workspaceId?: string };
-  settings: { workspaceId?: string };
-  client: Pick<Client, "url">;
+export function resolveSandboxEndpoint(
+  ctx: { client: Pick<Client, "baseUrl"> },
+  path: string,
+): string {
+  return sandboxOrigin(ctx.client.baseUrl) + sandboxApiPath(path);
 }
 
-export function resolveSandboxEndpoint(ctx: SandboxEndpointContext, path: string): string {
-  return ctx.client.url(sandboxApiPath(path), () => sandboxBaseUrl(resolveWorkspaceId(ctx)));
-}
-
-export function resolveWorkspaceId(ctx: Omit<SandboxEndpointContext, "client">): string {
-  const workspaceId = ctx.flags.workspaceId || ctx.settings.workspaceId;
-  if (!workspaceId) {
-    throw new BailianError(
-      "Workspace ID is required when no base URL is configured. / 未配置 Base URL 时必须提供 Workspace ID。",
-      ExitCode.USAGE,
-      "Pass --workspace-id, set BAILIAN_WORKSPACE_ID, configure workspace_id, or set --base-url. / 请传入 --workspace-id、设置 BAILIAN_WORKSPACE_ID 或 workspace_id 配置，或通过 --base-url 指定地址。",
-    );
-  }
-  return workspaceId;
+export function sandboxOrigin(baseUrl: string): string {
+  return requireWorkspaceGateway(baseUrl, "cn-beijing", { allowLegacy: true });
 }
 
 function asJsonObject(value: unknown, source: string): JsonObject {

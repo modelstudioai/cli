@@ -7,7 +7,7 @@ import {
   type FlagsDef,
   type RagMonitorResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const KB_STATS_FLAGS = {
   indexId: {
@@ -85,7 +85,7 @@ export default defineCommand({
   ],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     const nowSeconds = Math.floor(Date.now() / 1000);
@@ -109,7 +109,7 @@ export default defineCommand({
     }
 
     const body = { indexId: flags.indexId, startTimestamp, endTimestamp };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.indexMonitor);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.indexMonitor);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

@@ -7,7 +7,7 @@ import {
   type FlagsDef,
   type RagOssImportResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 import { PARSER_FLAGS, readParserOptions } from "./parser-config.ts";
 
@@ -109,7 +109,7 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     const parserOptions = readParserOptions(flags, ctx.localize);
@@ -126,7 +126,7 @@ export default defineCommand({
       ...(flags.tag?.length ? { tags: flags.tag } : {}),
       ...(flags.overwrite ? { overWriteFileByOssKey: true } : {}),
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.addFilesFromAuthorizedOss);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.addFilesFromAuthorizedOss);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

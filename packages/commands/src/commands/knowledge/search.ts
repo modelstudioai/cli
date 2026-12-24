@@ -9,7 +9,7 @@ import {
   type FlagsDef,
   type KnowledgeSearchRequest,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const SEARCH_FLAGS = {
   kbSearchConfigsFile: {
@@ -116,8 +116,6 @@ export default defineCommand({
   async run(ctx) {
     const { settings, flags } = ctx;
 
-    const workspaceId = resolveWorkspaceId(ctx);
-
     const format = settings.output;
 
     const body: KnowledgeSearchRequest = {
@@ -176,14 +174,14 @@ export default defineCommand({
       body.kb_search_configs = configs as NonNullable<KnowledgeSearchRequest["kb_search_configs"]>;
     }
 
-    const url = knowledgeSearchEndpoint(workspaceId);
+    const url = knowledgeSearchEndpoint(ctx.client);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint: url, request: body });
       return;
     }
 
-    const response = await searchKnowledge(ctx.client, workspaceId, body);
+    const response = await searchKnowledge(ctx.client, body);
 
     let text: string | undefined;
     if (format === "text") {

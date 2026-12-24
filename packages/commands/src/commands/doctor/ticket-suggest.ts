@@ -10,7 +10,6 @@
  * internals leak into its title or description.
  */
 import {
-  DEFAULT_DECISION_REGION,
   formatCommand,
   type DecisionResponse,
   type DoctorRequest,
@@ -52,13 +51,7 @@ export interface TicketPrefill {
 /** Never rejects: any failure resolves to the general consulting category. */
 async function decideCategory(ctx: DoctorContext, message: string): Promise<number> {
   try {
-    const endpoint = resolveDecisionEndpoint({
-      workspaceId: ctx.settings.workspaceId,
-      region: DEFAULT_DECISION_REGION,
-      commandPrefix: formatCommand(ctx.identity),
-      client: ctx.client,
-      localize: ctx.localize,
-    });
+    const endpoint = resolveDecisionEndpoint(ctx.client);
     const response = await ctx.client.requestJson<DecisionResponse>({
       path: endpoint,
       method: "POST",

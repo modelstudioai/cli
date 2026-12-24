@@ -42,11 +42,10 @@ export interface UpdateServiceRequest {
 
 export function createKnowledgeService(
   client: Client,
-  workspaceId: string,
   body: CreateServiceRequest,
 ): Promise<RagAgentMutationResponse> {
   return client.requestJson({
-    path: ragEndpoint(workspaceId, RAG_PATHS.agentCreate),
+    path: ragEndpoint(client, RAG_PATHS.agentCreate),
     method: "POST",
     body,
   });
@@ -54,12 +53,11 @@ export function createKnowledgeService(
 
 export async function getKnowledgeService(
   client: Client,
-  workspaceId: string,
   agentId: string,
   agentVersion?: string,
 ): Promise<RagAgentGetResponse> {
   const response = await client.requestJson<RagAgentGetResponse>({
-    path: ragEndpoint(workspaceId, RAG_PATHS.agentGet),
+    path: ragEndpoint(client, RAG_PATHS.agentGet),
     method: "POST",
     body: { agent_id: agentId, ...(agentVersion ? { agent_version: agentVersion } : {}) },
   });
@@ -71,11 +69,10 @@ export async function getKnowledgeService(
 
 export function updateKnowledgeService(
   client: Client,
-  workspaceId: string,
   body: UpdateServiceRequest,
 ): Promise<RagAgentMutationResponse> {
   return client.requestJson({
-    path: ragEndpoint(workspaceId, RAG_PATHS.agentUpdate),
+    path: ragEndpoint(client, RAG_PATHS.agentUpdate),
     method: "POST",
     body,
   });

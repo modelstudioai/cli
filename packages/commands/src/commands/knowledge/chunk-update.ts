@@ -9,7 +9,7 @@ import {
   type RagChunkListResponse,
   type RagMutationResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 import { readUtf8TextFile } from "./upload-support.ts";
 
 const CHUNK_UPDATE_FLAGS = {
@@ -81,7 +81,6 @@ const CHUNK_UPDATE_FLAGS = {
 /** When only toggling include/exclude, read back the current content first (the API requires content — hide that quirk from users) */
 async function fetchChunkContent(
   client: Client,
-  workspaceId: string,
   indexId: string,
   chunkId: string,
   docId: string,
@@ -89,7 +88,7 @@ async function fetchChunkContent(
   const maxPages = 10;
   for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
     const response = await client.requestJson<RagChunkListResponse>({
-      path: ragEndpoint(workspaceId, RAG_PATHS.chunkList),
+      path: ragEndpoint(client, RAG_PATHS.chunkList),
       method: "POST",
       body: { indexId, docId, pageNum, pageSize: 100 },
     });
@@ -159,7 +158,7 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     // dry-run also reads the file and validates (rehearsal semantics); the read-back
@@ -176,13 +175,7 @@ export default defineCommand({
       if (settings.dryRun) {
         content = "<current-content (fetched at run time)>";
       } else {
-        content = await fetchChunkContent(
-          ctx.client,
-          workspaceId,
-          flags.indexId,
-          flags.chunkId,
-          flags.docId,
-        );
+        content = await fetchChunkContent(ctx.client, flags.indexId, flags.chunkId, flags.docId);
       }
     }
 
@@ -195,7 +188,7 @@ export default defineCommand({
       isDisplayedChunkContent: !flags.exclude,
       ...(flags.title !== undefined ? { title: flags.title } : {}),
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.chunkUpdate);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.chunkUpdate);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

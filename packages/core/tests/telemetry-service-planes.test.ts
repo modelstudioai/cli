@@ -145,11 +145,19 @@ test("overridable planes carry no product verdict", () => {
 });
 
 test("custom model import is region-aware (follows the host)", () => {
-  expect(classifyServicePlane(customModelImportEndpoint())?.key).toBe("custom-model-import");
-  expect(classifyServicePlane(customModelImportEndpoint())?.site).toBe("follow");
-  expect(classifyServicePlane(customModelImportJobEndpoint("job-one"))?.key).toBe(
-    "custom-model-import",
-  );
+  expect(
+    classifyServicePlane(customModelImportEndpoint("https://ws-test.cn-beijing.maas.aliyuncs.com"))
+      ?.key,
+  ).toBe("custom-model-import");
+  expect(
+    classifyServicePlane(customModelImportEndpoint("https://ws-test.cn-beijing.maas.aliyuncs.com"))
+      ?.site,
+  ).toBe("follow");
+  expect(
+    classifyServicePlane(
+      customModelImportJobEndpoint("job-one", "https://ws-test.cn-beijing.maas.aliyuncs.com"),
+    )?.key,
+  ).toBe("custom-model-import");
   expect(
     classifyServicePlane(customModelImportEndpoint("https://dashscope-intl.aliyuncs.com"))?.key,
   ).toBe("custom-model-import");

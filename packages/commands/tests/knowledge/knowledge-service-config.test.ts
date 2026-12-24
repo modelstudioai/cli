@@ -37,7 +37,7 @@ test.each(["chat", "search"])(
       output: createOutputReporter({ settings: { output: "json", quiet: false, verbose: false } })
         .output,
       localize: (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]),
-      client: { requestJson },
+      client: { baseUrl: "https://ws_test.cn-beijing.maas.aliyuncs.com", requestJson },
     } as unknown as Parameters<typeof update.run>[0]);
     expect(requestJson.mock.calls[1]![0].body.agent_config).toEqual({
       ...config,
@@ -63,7 +63,7 @@ test("get returns boolean switches for current and legacy versions", async () =>
     flags: { agentId: "agent-test", workspaceId: "ws_test" },
     settings: { output: "json" },
     output: { result },
-    client: { requestJson },
+    client: { baseUrl: "https://ws_test.cn-beijing.maas.aliyuncs.com", requestJson },
   } as unknown as Parameters<typeof get.run>[0]);
   expect(result.mock.calls[0]![0].data.agent_details).toEqual([
     { agent_version: "beta", agent_config: { enable_kb_router: true } },
@@ -86,7 +86,7 @@ test("service text surfaces per-index and hybrid rerank config", async () => {
     output: createOutputReporter({ settings: { output: "text", quiet: false, verbose: false } })
       .output,
     localize: (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]),
-    client: { requestJson },
+    client: { baseUrl: "https://ws_test.cn-beijing.maas.aliyuncs.com", requestJson },
   } as unknown as Parameters<typeof get.run>[0]);
   expect(writes.join("")).toContain("qwen3-vl-rerank");
   expect(writes.join("")).toContain("hybrid_rerank");

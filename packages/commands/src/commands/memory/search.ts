@@ -18,7 +18,6 @@ import {
   WORKSPACE_FLAG,
   checkMemoryScopeLengths,
   parseJsonArrayFlag,
-  resolveWorkspaceId,
 } from "./shared.ts";
 
 const SEARCH_FLAGS = {
@@ -199,7 +198,7 @@ export default defineCommand({
     if (flags.libraryId) body.memory_library_id = flags.libraryId;
 
     const format = settings.output;
-    const url = memoryEndpoint(resolveWorkspaceId(ctx), memorySearchPath());
+    const url = memoryEndpoint(ctx.client, memorySearchPath());
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint: url, method: "POST", request: body });

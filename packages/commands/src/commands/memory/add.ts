@@ -25,7 +25,6 @@ import {
   checkSkillMetadataFlags,
   parseJsonArrayFlag,
   parseJsonObjectFlag,
-  resolveWorkspaceId,
 } from "./shared.ts";
 import { isMemoryEventSuccess, pollMemoryEvents } from "./poll-event.ts";
 
@@ -298,8 +297,8 @@ export default defineCommand({
     if (flags.libraryId) body.memory_library_id = flags.libraryId;
 
     const format = settings.output;
-    const workspaceId = resolveWorkspaceId(ctx);
-    const url = memoryEndpoint(workspaceId, memoryAddAsyncPath());
+
+    const url = memoryEndpoint(ctx.client, memoryAddAsyncPath());
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint: url, method: "POST", request: body });
@@ -345,7 +344,6 @@ export default defineCommand({
 
     const poll = await pollMemoryEvents({
       client: ctx.client,
-      workspaceId,
       eventId,
       timeoutMs: waitSeconds * 1000,
       intervalMs: POLL_INTERVAL_MS,

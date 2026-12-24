@@ -18,7 +18,6 @@ import {
   checkMemoryScopeLengths,
   checkProfileSchemaTextLengths,
   parseJsonArrayFlag,
-  resolveWorkspaceId,
 } from "./shared.ts";
 
 const PROFILE_UPDATE_FLAGS = {
@@ -144,7 +143,7 @@ export default defineCommand({
     if (flags.libraryId) body.memory_library_id = flags.libraryId;
 
     const format = settings.output;
-    const url = memoryEndpoint(resolveWorkspaceId(ctx), profileSchemaItemPath(flags.schemaId));
+    const url = memoryEndpoint(ctx.client, profileSchemaItemPath(flags.schemaId));
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint: url, method: "PATCH", request: body });

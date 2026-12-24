@@ -1,6 +1,7 @@
 import {
   defineCommand,
   videoGeneratePath,
+  requireModelEndpoint,
   image2videoPath,
   taskPath,
   type DashScopeVideoRequest,
@@ -29,7 +30,7 @@ import { poll } from "bailian-cli-runtime";
 import { downloadFile, formatBytes } from "bailian-cli-runtime";
 import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
-import { PRIME_FLAGS, resolvePrimeEndpoint, validatePrimeFlags } from "../shared/prime.ts";
+import { PRIME_FLAGS, validatePrimeFlags } from "../shared/prime.ts";
 import {
   isAutoModel,
   assertAutoMcpAvailable,
@@ -351,14 +352,8 @@ export default defineCommand({
       );
     }
 
-    const workspaceId = flags.workspaceId || ctx.client.modelWorkspaceId;
-    const client = happyWan
-      ? happyWanClient(ctx.client, ctx.localize, { model, workspaceId })
-      : flags.prime
-        ? ctx.client.withDefaultBaseUrl(() =>
-            resolvePrimeEndpoint({ ...ctx, settings: { workspaceId } }, ""),
-          )
-        : ctx.client;
+    if (flags.prime) requireModelEndpoint(ctx.client);
+    const client = happyWan ? happyWanClient(ctx.client, ctx.localize, { model }) : ctx.client;
 
     // Wan 3.x and HappyWan use media[] for keyframes; legacy kf2v uses flat fields.
     const isWan30 = /^wan3\./i.test(model);

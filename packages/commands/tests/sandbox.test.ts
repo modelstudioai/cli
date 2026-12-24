@@ -50,20 +50,7 @@ interface RecordedRequest {
   timeout?: number;
 }
 
-function createUrlResolver(baseUrl?: string): Client["url"] {
-  const client = new Client({
-    identity: {
-      binName: "bl",
-      version: "test",
-      npmPackage: "bailian-cli",
-      clientName: "bailian-cli",
-    },
-    settings: SETTINGS,
-    baseUrl: baseUrl ?? "https://dashscope.aliyuncs.com",
-    baseUrlIsDefault: baseUrl === undefined,
-  });
-  return client.url.bind(client);
-}
+const workspaceEndpoint = "https://ws-test.cn-beijing.maas.aliyuncs.com";
 
 async function runCommand(
   command: AnyCommand,
@@ -87,7 +74,7 @@ async function runCommand(
       },
       settings: SETTINGS,
       flags,
-      client: { requestJson, request, url: createUrlResolver(baseUrl) },
+      client: { requestJson, request, baseUrl: baseUrl ?? workspaceEndpoint },
     }) as never,
   );
 
@@ -389,7 +376,7 @@ describe("Sandbox command transport", () => {
           showCredentials: testCase.showCredentials,
         },
         client: {
-          url: createUrlResolver(),
+          baseUrl: workspaceEndpoint,
           requestJson: async () => ({
             sandboxID: "sandbox-test",
             envdAccessToken: "envd-secret",
@@ -500,7 +487,7 @@ describe("Sandbox template build polling", () => {
             memoryMb: 2048,
             async: false,
           },
-          client: { requestJson, url: createUrlResolver() },
+          client: { requestJson, baseUrl: workspaceEndpoint },
         }) as never,
       );
       await expect(operation).rejects.toMatchObject({
@@ -549,7 +536,7 @@ describe("Sandbox template build polling", () => {
               memoryMb: 2048,
               async: false,
             },
-            client: { requestJson, url: createUrlResolver() },
+            client: { requestJson, baseUrl: workspaceEndpoint },
           }) as never,
         ),
       ).rejects.toBe(failure);
@@ -588,7 +575,7 @@ describe("Sandbox template build polling", () => {
           memoryMb: 2048,
           async: true,
         },
-        client: { requestJson, url: createUrlResolver() },
+        client: { requestJson, baseUrl: workspaceEndpoint },
       }) as never,
     );
     expect(requestJson).toHaveBeenCalledTimes(1);
@@ -631,7 +618,7 @@ describe("Sandbox template build polling", () => {
             async: false,
             pollInterval: 1,
           },
-          client: { requestJson, url: createUrlResolver(baseUrl) },
+          client: { requestJson, baseUrl: baseUrl ?? workspaceEndpoint },
         }) as never,
       );
 

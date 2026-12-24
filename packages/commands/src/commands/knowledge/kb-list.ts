@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type RagIndexListResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, truncateLine, PAGE_FLAGS, WORKSPACE_FLAG } from "./shared.ts";
+import { truncateLine, PAGE_FLAGS, WORKSPACE_FLAG } from "./shared.ts";
 
 const KB_LIST_FLAGS = {
   name: {
@@ -55,11 +55,11 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     // Pagination and filter parameters must go in the query string — the server ignores them in the body
-    const url = new URL(ragEndpoint(workspaceId, RAG_PATHS.indexList));
+    const url = new URL(ragEndpoint(ctx.client, RAG_PATHS.indexList));
     if (flags.name) url.searchParams.set("pipeline_name", flags.name);
     url.searchParams.set("page_number", String(flags.pageNumber ?? 1));
     url.searchParams.set("page_size", String(flags.pageSize ?? 20));

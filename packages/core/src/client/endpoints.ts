@@ -1,25 +1,17 @@
+import { modelGateway, requireWorkspaceGateway } from "../config/model-gateway.ts";
 import { ONLINE_BATCH_DASHSCOPE_ORIGIN, workspaceMaaSOrigin } from "../config/control-plane.ts";
-import { isSingaporeModelEndpoint } from "../config/model-endpoints.ts";
 import { UsageError } from "../errors/base.ts";
 
-// API path builders — return the path only; the Client prepends the
-// credential's baseUrl. Commands never see baseUrl.
-//
-// Exception: workspace-scoped APIs (RAG admin plane, knowledge search/chat,
-// memory) live on a per-workspace host, so their builders return an absolute
-// URL — see `workspaceEndpoint`.
-//
-// Absolute online hosts are rewritten to pre-release forms by Client /
-// resolveModelBaseUrlState when settings.preControlPlane is set — builders
-// always emit the online spelling so unit tests stay env-independent.
-
-/**
- * Workspace-scoped API host. Everything reached through the workspace gateway
- * (RAG admin plane, knowledge search/chat, memory) shares this host shape, so
- * it is spelled out exactly once here.
- */
-function workspaceEndpoint(workspaceId: string, path: string): string {
-  return `${workspaceMaaSBaseUrl(workspaceId)}${path}`;
+// Most builders return a path. Workspace APIs also expose absolute URLs for previews.
+// A CLI client already has the selected origin, including explicit proxies.
+// Keep the string form for existing callers of the standalone SDK builders.
+type WorkspaceTarget = string | { readonly baseUrl: string };
+function workspaceEndpoint(target: WorkspaceTarget, path: string): string {
+  const origin =
+    typeof target === "string"
+      ? workspaceMaaSBaseUrl(target)
+      : requireWorkspaceGateway(target.baseUrl);
+  return origin + path;
 }
 
 // ---- ParseX (workspace-scoped document/media parsing and extraction) ----
@@ -167,8 +159,8 @@ export function appCompletionPath(appId: string): string {
 // The path builders below return the path portion only; wrap them in
 // `memoryEndpoint` to get the URL the memory API is actually served on.
 
-export function memoryEndpoint(workspaceId: string, path: string): string {
-  return workspaceEndpoint(workspaceId, path);
+export function memoryEndpoint(target: WorkspaceTarget, path: string): string {
+  return workspaceEndpoint(target, path);
 }
 
 export function memoryLibraryPath(id?: string): string {
@@ -266,14 +258,14 @@ export function workspaceMaaSBaseUrl(workspaceId: string, region = "cn-beijing")
 
 // ---- Knowledge Search (新版 RAG 检索, workspace-based host) ----
 
-export function knowledgeSearchEndpoint(workspaceId: string): string {
-  return workspaceEndpoint(workspaceId, "/api/v1/indices/knowledge/search");
+export function knowledgeSearchEndpoint(target: WorkspaceTarget): string {
+  return workspaceEndpoint(target, "/api/v1/indices/knowledge/search");
 }
 
 // ---- Knowledge Chat (新版 RAG 问答, workspace-based host) ----
 
-export function knowledgeChatEndpoint(workspaceId: string): string {
-  return workspaceEndpoint(workspaceId, "/api/v2/apps/knowledge/chat");
+export function knowledgeChatEndpoint(target: WorkspaceTarget): string {
+  return workspaceEndpoint(target, "/api/v2/apps/knowledge/chat");
 }
 
 // ---- Agent Security Center (AgentStudio, workspace-based host) ----
@@ -398,38 +390,17 @@ export function finetuneCheckpointsPath(jobId: string): string {
   return `/api/v1/fine-tunes/${encodeURIComponent(jobId)}/checkpoints`;
 }
 
-// ---- Custom Model Import (public DashScope host, region-aware host) ----
-
-/**
- * OSS custom-model import jobs are served by the PUBLIC DashScope host with the
- * underscore path `/api/v1/custom_models/import` in BOTH regions; only the host
- * differs by region:
- *
- * - cn-beijing: `https://dashscope.aliyuncs.com`
- * - Singapore:  `https://dashscope-intl.aliyuncs.com`
- *
- * Live probing (2026-12) confirmed the underscore path exists on the public intl
- * host (HTTP 401 with a dummy key), while the hyphen spelling
- * `/api/v1/custom-models/import` — the form documented for the per-workspace MaaS
- * host — answers HTTP 404 on both the public intl host and the workspace host
- * (`https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com`). The CLI therefore
- * uses the public host + underscore path. The public host accepts workspace API
- * keys, so no workspace ID is needed. `modelBaseUrl` only selects the host; the
- * request credential is unchanged. Under BAILIAN_PRE, Client rewrites both public
- * hosts to pre-dashscope.
- */
-const CUSTOM_MODEL_IMPORT_PATH = "/api/v1/custom_models/import";
-
-/** Create (POST) and list (GET) endpoint; the host follows the model baseUrl region. */
-export function customModelImportEndpoint(modelBaseUrl?: string): string {
-  const host = isSingaporeModelEndpoint(modelBaseUrl)
-    ? "https://dashscope-intl.aliyuncs.com"
-    : "https://dashscope.aliyuncs.com";
-  return `${host}${CUSTOM_MODEL_IMPORT_PATH}`;
+// The legacy host uses underscores. Never change hosts to service an import.
+export function customModelImportEndpoint(modelBaseUrl: string): string {
+  const path =
+    modelGateway(modelBaseUrl).kind === "legacy"
+      ? "/api/v1/custom_models/import"
+      : "/api/v1/custom-models/import";
+  return modelBaseUrl + path;
 }
 
 /** Single-import-job get (GET) / delete (DELETE) endpoint, region-aware. */
-export function customModelImportJobEndpoint(jobId: string, modelBaseUrl?: string): string {
+export function customModelImportJobEndpoint(jobId: string, modelBaseUrl: string): string {
   return `${customModelImportEndpoint(modelBaseUrl)}/${encodeURIComponent(jobId)}`;
 }
 
@@ -580,8 +551,8 @@ export function modelRoutingVersionsPath(): string {
 // All admin endpoints go through this factory; path constants are centralized in
 // RAG_PATHS to avoid per-endpoint boilerplate.
 
-export function ragEndpoint(workspaceId: string, path: string): string {
-  return workspaceEndpoint(workspaceId, path);
+export function ragEndpoint(target: WorkspaceTarget, path: string): string {
+  return workspaceEndpoint(target, path);
 }
 
 // ---- Sandbox control plane (workspace-based host, cn-beijing only) ----

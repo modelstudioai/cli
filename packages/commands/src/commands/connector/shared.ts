@@ -6,7 +6,7 @@ import {
   type FlagsDef,
   type McpConnectedClient,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "../shared/workspace.ts";
+import { WORKSPACE_FLAG } from "../shared/workspace.ts";
 
 export const selectionFlags = {
   ...WORKSPACE_FLAG,
@@ -82,7 +82,7 @@ export async function runConnector(
   preview: Record<string, unknown>,
   run: (client: McpConnectedClient) => Promise<Record<string, unknown>>,
 ) {
-  const url = ragEndpoint(resolveWorkspaceId(ctx), "/api/v2/connector/mcp");
+  const url = ragEndpoint(ctx.client, "/api/v2/connector/mcp");
   if (ctx.settings.dryRun) {
     ctx.output.result({ url, ...preview });
     return;

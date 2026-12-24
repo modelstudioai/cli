@@ -5,7 +5,6 @@ import {
   MEMORY_WORKSPACE_NOTE,
   WORKSPACE_FLAG,
   checkMemoryScopeLengths,
-  resolveWorkspaceId,
 } from "./shared.ts";
 
 const DELETE_FLAGS = {
@@ -54,7 +53,7 @@ export default defineCommand({
 
     const format = settings.output;
     const url =
-      memoryEndpoint(resolveWorkspaceId(ctx), memoryNodePath(nodeId)) +
+      memoryEndpoint(ctx.client, memoryNodePath(nodeId)) +
       buildQuery({ memory_library_id: flags.libraryId });
 
     if (settings.dryRun) {

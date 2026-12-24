@@ -50,7 +50,6 @@ function defaultSleep(milliseconds: number, signal?: AbortSignal): Promise<void>
 
 export interface PollMemoryEventsOptions {
   client: Client;
-  workspaceId: string;
   eventId: string;
   /** Total polling budget in milliseconds; the loop exits once it is spent. */
   timeoutMs: number;
@@ -85,7 +84,7 @@ export async function pollMemoryEvents(
 ): Promise<PollMemoryEventsResult> {
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? Date.now;
-  const url = memoryEndpoint(options.workspaceId, memoryEventPath(options.eventId));
+  const url = memoryEndpoint(options.client, memoryEventPath(options.eventId));
   const startedAt = now();
   let events: MemoryEvent[] = [];
   let round = 0;

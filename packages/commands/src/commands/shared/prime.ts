@@ -1,11 +1,4 @@
-import {
-  formatCommand,
-  BailianError,
-  ExitCode,
-  workspaceMaaSBaseUrl,
-  type Client,
-  type FlagsDef,
-} from "bailian-cli-core";
+import { requireModelEndpoint, type Client, type FlagsDef } from "bailian-cli-core";
 
 export const PRIME_FLAGS = {
   prime: {
@@ -42,23 +35,8 @@ export function validatePrimeFlags(flags: PrimeFlags): string | undefined {
 }
 
 export function resolvePrimeEndpoint(
-  ctx: {
-    flags: Pick<PrimeFlags, "workspaceId">;
-    settings: { workspaceId?: string };
-    identity: { binName: string };
-    client: Pick<Client, "url">;
-  },
+  ctx: { client: Pick<Client, "baseUrl" | "baseUrlIsDefault"> },
   path: string,
 ): string {
-  return ctx.client.url(path, () => {
-    const workspaceId = ctx.flags.workspaceId || ctx.settings.workspaceId;
-    if (!workspaceId) {
-      throw new BailianError(
-        "Workspace ID is required for the default Prime endpoint.",
-        ExitCode.USAGE,
-        `Pass --workspace-id, set BAILIAN_WORKSPACE_ID env, or configure: ${formatCommand(ctx.identity, "config set workspace_id <id>")}. You can also override the endpoint with --base-url.`,
-      );
-    }
-    return workspaceMaaSBaseUrl(workspaceId);
-  });
+  return requireModelEndpoint(ctx.client) + path;
 }

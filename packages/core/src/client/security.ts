@@ -19,12 +19,7 @@ const DASHSCOPE_GATEWAY_ORIGINS = new Set<string>([
   `https://${PRE_DASHSCOPE_HOST}`,
 ]);
 
-/**
- * Whether an origin is a public DashScope gateway. The security commands derive
- * their per-workspace AgentStudio host by default, so a base URL that is just
- * the DashScope gateway (including the pre-release rewrite) is ignored; any
- * other origin (private / mock / explicit workspace) is treated as an override.
- */
+/** Compatibility helper for callers that recognize saved legacy gateway origins. */
 export function isDashScopeGateway(origin: string): boolean {
   return DASHSCOPE_GATEWAY_ORIGINS.has(origin.replace(/\/+$/, ""));
 }

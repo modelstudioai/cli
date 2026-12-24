@@ -141,40 +141,24 @@ describe("security alerts output (P2-3 + P3)", () => {
   });
 });
 
-describe("resolveSecurityHost treats public DashScope (incl. pre) as gateway", () => {
-  const identity = { binName: "bl" };
-
-  test("online and pre-dashscope gateways require workspace and use AgentStudio", () => {
-    for (const baseUrl of [REGIONS.cn, `https://${PRE_DASHSCOPE_HOST}`]) {
-      expect(
-        resolveSecurityHost({
-          client: { baseUrl },
-          flags: { workspaceId: "ws-sec" },
-          settings: {},
-          identity,
-        }),
-      ).toBe(agentStudioHost("ws-sec"));
-    }
+describe("resolveSecurityHost", () => {
+  test("uses the resolved workspace endpoint", () => {
+    const baseUrl = agentStudioHost("ws-sec");
+    expect(resolveSecurityHost({ client: { baseUrl } })).toBe(baseUrl);
   });
-
-  test("gateway without workspace fails instead of falling back to public DashScope", () => {
-    expect(() =>
-      resolveSecurityHost({
-        client: { baseUrl: `https://${PRE_DASHSCOPE_HOST}` },
-        flags: {},
-        settings: {},
-        identity,
-      }),
-    ).toThrow(/Workspace ID is required/);
+  test.each([
+    REGIONS.cn,
+    "https://" + PRE_DASHSCOPE_HOST,
+    "https://trial.cn-beijing.maas.aliyuncs.com",
+  ])("does not silently replace %s", (baseUrl) => {
+    expect(() => resolveSecurityHost({ client: { baseUrl } })).toThrow(
+      /workspace endpoint is required/i,
+    );
   });
-
   test("non-gateway baseUrl is kept as an explicit host override", () => {
     expect(
       resolveSecurityHost({
         client: { baseUrl: "https://mock.security.test" },
-        flags: {},
-        settings: {},
-        identity,
       }),
     ).toBe("https://mock.security.test");
   });

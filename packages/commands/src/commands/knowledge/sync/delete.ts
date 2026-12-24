@@ -70,7 +70,7 @@ export async function deleteSyncDocument(options: {
   }
   if (await inspect()) return;
   await client.requestJson({
-    path: ragEndpoint(target.workspaceId, RAG_PATHS.indexDeleteFile),
+    path: ragEndpoint(client, RAG_PATHS.indexDeleteFile),
     method: "POST",
     body: { index_id: target.indexId, doc_ids: [old.docId] },
   });

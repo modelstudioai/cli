@@ -9,7 +9,7 @@ import {
   type RagMutationResponse,
 } from "bailian-cli-core";
 import { normalizeError } from "bailian-cli-runtime";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const CHUNK_DELETE_FLAGS = {
   indexId: {
@@ -74,11 +74,11 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     const batches = splitIntoBatches(flags.chunkId);
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.chunkDelete);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.chunkDelete);
 
     if (settings.dryRun) {
       ctx.output.result({

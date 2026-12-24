@@ -3,7 +3,7 @@ import {
   BailianError,
   ExitCode,
   UsageError,
-  parsexBaseUrl,
+  requireWorkspaceGateway,
   parsexEndpoint,
   submitParsexTask,
   type CommandContext,
@@ -236,14 +236,7 @@ function redactUrl(value: string): string {
 export function resolveParsexBaseUrl(
   ctx: Pick<CommandContext, "client" | "settings"> & { flags: { workspaceId?: string } },
 ): string {
-  return ctx.client.url("", () => {
-    const workspaceId = ctx.flags.workspaceId || ctx.settings.workspaceId;
-    if (!workspaceId)
-      throw new UsageError(
-        "ParseX requires --workspace-id, BAILIAN_WORKSPACE_ID or profile workspace_id. / ParseX 需要通过 --workspace-id、BAILIAN_WORKSPACE_ID 或 Profile 的 workspace_id 指定空间。",
-      );
-    return parsexBaseUrl(workspaceId);
-  });
+  return requireWorkspaceGateway(ctx.client.baseUrl);
 }
 
 export async function runSubmit(

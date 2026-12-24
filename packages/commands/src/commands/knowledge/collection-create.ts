@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type RagAddConnectorResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const COLLECTION_CREATE_FLAGS = {
   name: {
@@ -99,7 +99,7 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     const storeType = (flags.storeType ?? "platform").toUpperCase();
@@ -117,7 +117,7 @@ export default defineCommand({
           : {}),
       },
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.addConnector);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.addConnector);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

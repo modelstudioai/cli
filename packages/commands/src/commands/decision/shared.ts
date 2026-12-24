@@ -1,6 +1,5 @@
 import { extname } from "path";
 import {
-  formatCommand,
   BailianError,
   ExitCode,
   decisionPath,
@@ -10,7 +9,7 @@ import {
   readTextFromPathOrStdin,
   stripDecisionTrainingFields,
   unwrapDecisionQuestions,
-  workspaceMaaSBaseUrl,
+  requireWorkspaceGateway,
   type Client,
   type DecisionAnswer,
   type DecisionQuestion,
@@ -174,33 +173,8 @@ export function buildDecisionInput(flags: DecisionInputFlags, localize: Localize
   };
 }
 
-/**
- * 解析请求地址：显式配置的 Base URL（--base-url / DASHSCOPE_BASE_URL / Profile base_url）优先；
- * 否则按 --workspace-id → BAILIAN_WORKSPACE_ID → 配置项 workspace_id 拼 workspace 域名。
- */
-export function resolveDecisionEndpoint(ctx: {
-  workspaceId?: string;
-  region: string;
-  commandPrefix: string;
-  client: Pick<Client, "url">;
-  localize: Localize;
-}): string {
-  return ctx.client.url(decisionPath(), () => {
-    if (!ctx.workspaceId) {
-      throw usageError(
-        ctx.localize,
-        {
-          "en-US": "Workspace ID is required for the decision model endpoint.",
-          "zh-CN": "调用决策模型需要 Workspace ID。",
-        },
-        {
-          "en-US": `Pass --workspace-id, set BAILIAN_WORKSPACE_ID env, or configure: ${formatCommand(ctx.commandPrefix, "config set workspace_id <id>")}. You can also override the endpoint with --base-url.`,
-          "zh-CN": `请传入 --workspace-id、设置环境变量 BAILIAN_WORKSPACE_ID，或执行：${formatCommand(ctx.commandPrefix, "config set workspace_id <id>")}。也可以用 --base-url 覆盖请求地址。`,
-        },
-      );
-    }
-    return workspaceMaaSBaseUrl(ctx.workspaceId, ctx.region);
-  });
+export function resolveDecisionEndpoint(client: Pick<Client, "baseUrl">): string {
+  return requireWorkspaceGateway(client.baseUrl) + decisionPath();
 }
 
 function formatProbability(value: unknown): string {

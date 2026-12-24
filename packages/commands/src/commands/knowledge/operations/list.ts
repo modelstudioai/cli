@@ -64,7 +64,6 @@ export async function collectResourcePages<Row>(
  */
 export async function listKnowledgeFiles(
   client: Client,
-  workspaceId: string,
   categoryId: string,
   localize: Localize,
 ): Promise<RagDataCenterFile[]> {
@@ -74,7 +73,7 @@ export async function listKnowledgeFiles(
   let nextToken: string | undefined;
   for (let page = 0; page < 10000; page++) {
     const response = await client.requestJson<RagListFileResponse>({
-      path: ragEndpoint(workspaceId, RAG_PATHS.listFile),
+      path: ragEndpoint(client, RAG_PATHS.listFile),
       method: "POST",
       body: { categoryId, maxResult: 100, ...(nextToken ? { nextToken } : {}) },
     });
@@ -101,14 +100,10 @@ export async function listKnowledgeFiles(
   throw incompleteInventory(localize);
 }
 
-export function listKnowledgeIndexes(
-  client: Client,
-  workspaceId: string,
-  localize: Localize,
-): Promise<RagIndexRow[]> {
+export function listKnowledgeIndexes(client: Client, localize: Localize): Promise<RagIndexRow[]> {
   return collectResourcePages(
     async (page) => {
-      const url = new URL(ragEndpoint(workspaceId, RAG_PATHS.indexList));
+      const url = new URL(ragEndpoint(client, RAG_PATHS.indexList));
       url.searchParams.set("page_number", String(page));
       url.searchParams.set("page_size", "100");
       const response = await client.requestJson<RagIndexListResponse>({
@@ -122,15 +117,11 @@ export function listKnowledgeIndexes(
   );
 }
 
-export function listKnowledgeServices(
-  client: Client,
-  workspaceId: string,
-  localize: Localize,
-): Promise<RagAgentRow[]> {
+export function listKnowledgeServices(client: Client, localize: Localize): Promise<RagAgentRow[]> {
   return collectResourcePages(
     async (page) => {
       const response = await client.requestJson<RagAgentListResponse>({
-        path: ragEndpoint(workspaceId, RAG_PATHS.agentList),
+        path: ragEndpoint(client, RAG_PATHS.agentList),
         method: "POST",
         body: { agent_scene: "search", page_number: page, page_size: 100 },
       });
@@ -143,14 +134,13 @@ export function listKnowledgeServices(
 
 export function listKnowledgeDocuments(
   client: Client,
-  workspaceId: string,
   indexId: string,
   localize: Localize,
 ): Promise<RagIndexFileDetailRow[]> {
   return collectResourcePages(
     async (page) => {
       const response = await client.requestJson<RagIndexFileDetailsResponse>({
-        path: ragEndpoint(workspaceId, RAG_PATHS.indexFileDetails),
+        path: ragEndpoint(client, RAG_PATHS.indexFileDetails),
         method: "POST",
         body: { indexId, pageNumber: page, pageSize: 10 },
       });

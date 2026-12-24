@@ -9,7 +9,7 @@ import {
   type RagIndexListResponse,
   type RagIndexRow,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const KB_INFO_FLAGS = {
   indexId: {
@@ -21,8 +21,8 @@ const KB_INFO_FLAGS = {
   ...WORKSPACE_FLAG,
 } satisfies FlagsDef;
 
-function indexDetailUrl(workspaceId: string, indexId: string): string {
-  const url = new URL(ragEndpoint(workspaceId, RAG_PATHS.indexList));
+function indexDetailUrl(client: Client, indexId: string): string {
+  const url = new URL(ragEndpoint(client, RAG_PATHS.indexList));
   url.searchParams.set("pipeline_id", indexId);
   url.searchParams.set("page_number", "1");
   url.searchParams.set("page_size", "1");
@@ -34,13 +34,9 @@ function indexDetailUrl(workspaceId: string, indexId: string): string {
  * request suffices instead of paginating. Reused by kb delete for its
  * confirmation summary.
  */
-export async function fetchIndexDetail(
-  client: Client,
-  workspaceId: string,
-  indexId: string,
-): Promise<RagIndexRow> {
+export async function fetchIndexDetail(client: Client, indexId: string): Promise<RagIndexRow> {
   const response = await client.requestJson<RagIndexListResponse>({
-    path: indexDetailUrl(workspaceId, indexId),
+    path: indexDetailUrl(client, indexId),
     method: "GET",
   });
   const row = response.data?.rows?.[0];
@@ -76,18 +72,18 @@ export default defineCommand({
   exampleArgs: ["--index-id idx-xxx --workspace-id ws-xxx"],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     if (settings.dryRun) {
       ctx.output.result({
-        endpoint: indexDetailUrl(workspaceId, flags.indexId),
+        endpoint: indexDetailUrl(ctx.client, flags.indexId),
         request: null,
       });
       return;
     }
 
-    const row = await fetchIndexDetail(ctx.client, workspaceId, flags.indexId);
+    const row = await fetchIndexDetail(ctx.client, flags.indexId);
 
     ctx.output.result(row, format === "text" ? { text: renderText() } : undefined);
     function renderText(): string {

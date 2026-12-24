@@ -22,16 +22,19 @@ const localize = (text: LocalizedText) => (typeof text === "string" ? text : tex
 test("service operations preserve names, beta version and whole configuration", async () => {
   const response = { data: { agent_id: "agent-1" } };
   const requestJson = vi.fn().mockResolvedValue(response);
-  const client = { requestJson } as unknown as Client;
+  const client = {
+    baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+    requestJson,
+  } as unknown as Client;
   const config = {
     kb_search_configs: [{ id: "index-1", enable_reranking: false }],
     custom: "preserved",
   };
   const createBody = { agent_name: "demo", agent_scene: "search", agent_config: config };
-  expect(await createKnowledgeService(client, "ws-test", createBody)).toBe(response);
-  expect(await getKnowledgeService(client, "ws-test", "agent-1", "beta")).toBe(response);
+  expect(await createKnowledgeService(client, createBody)).toBe(response);
+  expect(await getKnowledgeService(client, "agent-1", "beta")).toBe(response);
   const updateBody = { agent_id: "agent-1", agent_version: "beta", agent_config: config };
-  expect(await updateKnowledgeService(client, "ws-test", updateBody)).toBe(response);
+  expect(await updateKnowledgeService(client, updateBody)).toBe(response);
   expect(requestJson.mock.calls.map(([request]) => request)).toEqual([
     { path: ragEndpoint("ws-test", RAG_PATHS.agentCreate), method: "POST", body: createBody },
     {
@@ -52,9 +55,12 @@ test("search returns the raw envelope and forwards beta and online filters", asy
     query: "sample?",
     kb_search_configs: [{ id: "index-1", search_filters: [] }],
   };
-  expect(await searchKnowledge({ requestJson } as unknown as Client, "ws-test", body)).toBe(
-    response,
-  );
+  expect(
+    await searchKnowledge(
+      { baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com", requestJson } as unknown as Client,
+      body,
+    ),
+  ).toBe(response);
   expect(requestJson).toHaveBeenCalledExactlyOnceWith({
     path: knowledgeSearchEndpoint("ws-test"),
     method: "POST",
@@ -65,15 +71,18 @@ test("search returns the raw envelope and forwards beta and online filters", asy
 test("index creation preserves its payload and file import always specifies the narrow source", async () => {
   const response = { data: { pipelineId: "index-1", ingestionId: "job-1" } };
   const requestJson = vi.fn().mockResolvedValue(response);
-  const client = { requestJson } as unknown as Client;
+  const client = {
+    baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+    requestJson,
+  } as unknown as Client;
   const body = {
     name: "demo",
     description: "sample",
     docIds: ["file-1"],
     sourceType: "DATA_CENTER_FILE",
   };
-  expect(await createKnowledgeIndex(client, "ws-test", body)).toBe(response);
-  await importKnowledgeFiles(client, "ws-test", "index-1", ["file-1", "file-2"], localize);
+  expect(await createKnowledgeIndex(client, body)).toBe(response);
+  await importKnowledgeFiles(client, "index-1", ["file-1", "file-2"], localize);
   expect(requestJson.mock.calls.map(([request]) => request)).toEqual([
     { path: ragEndpoint("ws-test", RAG_PATHS.indexCreateV2), method: "POST", body },
     {
@@ -90,8 +99,10 @@ test.each([[], [""], ["  "]].map((fileIds) => ({ fileIds })))(
     const requestJson = vi.fn().mockResolvedValue({});
     await expect(
       importKnowledgeFiles(
-        { requestJson } as unknown as Client,
-        "ws-test",
+        {
+          baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+          requestJson,
+        } as unknown as Client,
         "index-1",
         fileIds,
         localize,
@@ -105,10 +116,13 @@ test("operation failures remain the original server error with no retries", asyn
   const failure = new Error("raw service failure");
   const requestJson = vi.fn().mockRejectedValue(failure);
   await expect(
-    createKnowledgeService({ requestJson } as unknown as Client, "ws-test", {
-      agent_name: "demo",
-      agent_scene: "search",
-    }),
+    createKnowledgeService(
+      { baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com", requestJson } as unknown as Client,
+      {
+        agent_name: "demo",
+        agent_scene: "search",
+      },
+    ),
   ).rejects.toBe(failure);
   expect(requestJson).toHaveBeenCalledTimes(1);
 });

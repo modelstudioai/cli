@@ -1,9 +1,8 @@
 import {
   BailianError,
   ExitCode,
-  hostnameOf,
+  modelGateway,
   stripUndefined,
-  workspaceMaaSBaseUrl,
   type Client,
   type Settings,
   type LocalizedText,
@@ -186,15 +185,9 @@ export function happyWanClient(
   localize: Localize,
   options: { model: string; workspaceId?: string },
 ): Client {
-  const workspaceId = options.workspaceId ?? client.modelWorkspaceId;
-  const resolved = client.withDefaultBaseUrl(() =>
-    workspaceId ? workspaceMaaSBaseUrl(workspaceId) : undefined,
-  );
-  const hostname = hostnameOf(resolved.baseUrl) ?? "";
-  const sharedGateway =
-    /^(?:[a-z0-9-]+\.)?(?:pre-)?dashscope(?:-[a-z0-9-]+)?\.aliyuncs\.com$/i.test(hostname);
+  const gateway = modelGateway(client.baseUrl);
   // Token Plan supports standard happywan; keep blocking shared DashScope and Prime.
-  if (sharedGateway) {
+  if (gateway.kind === "legacy") {
     throw new BailianError(
       localize({
         "en-US": "The old shared DashScope base URL does not support HappyWan.",
@@ -207,7 +200,7 @@ export function happyWanClient(
       }),
     );
   }
-  if (resolved.usesTokenPlanEndpoint() && isHappyWanPrimeModel(options.model)) {
+  if (client.usesTokenPlanEndpoint() && isHappyWanPrimeModel(options.model)) {
     throw new BailianError(
       localize({
         "en-US": "The Token Plan base URL does not support HappyWan Prime.",
@@ -222,8 +215,7 @@ export function happyWanClient(
   }
   const requiredRegion = requiredHappyWanRegion(options.model);
   if (requiredRegion) {
-    const maasMatch = /^[^.]+\.([a-z0-9-]+)\.(?:pre-)?maas\.aliyuncs\.com$/i.exec(hostname);
-    const cloudRegion = maasMatch?.[1]?.toLowerCase();
+    const cloudRegion = gateway.region;
     // Only gate known workspace MaaS hosts; custom proxies stay user-owned.
     if (cloudRegion && cloudRegion !== requiredRegion) {
       throw new BailianError(
@@ -239,7 +231,7 @@ export function happyWanClient(
       );
     }
   }
-  return resolved;
+  return client;
 }
 
 export function videoAsyncResult(taskIds: string[], client?: Client) {

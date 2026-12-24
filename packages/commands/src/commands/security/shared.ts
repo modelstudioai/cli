@@ -5,8 +5,7 @@
 // from there rather than duplicated — keeping the "workspace required" error
 // identical across both command groups.
 import {
-  agentStudioHost,
-  isDashScopeGateway,
+  requireWorkspaceGateway,
   type LocalizedText,
   type SecurityAlert,
   type SecurityOverview,
@@ -16,24 +15,8 @@ import { resolveWorkspaceId, WORKSPACE_FLAG } from "../knowledge/shared.ts";
 
 export { resolveWorkspaceId, WORKSPACE_FLAG };
 
-/**
- * Resolve the AgentStudio host these commands talk to.
- *
- * Default: derive the per-workspace MaaS host from --workspace-id (or
- * BAILIAN_WORKSPACE_ID / config). Public DashScope gateways (online REGIONS and
- * the BAILIAN_PRE rewrite to pre-dashscope) are ignored so security stays on
- * AgentStudio. An explicit non-gateway --base-url / DASHSCOPE_BASE_URL (private
- * or mock) is honored as the host override and skips the workspace requirement.
- */
-export function resolveSecurityHost(ctx: {
-  client: { baseUrl: string };
-  flags: { workspaceId?: string };
-  settings: { workspaceId?: string };
-  identity: { binName: string };
-}): string {
-  const origin = ctx.client.baseUrl.replace(/\/+$/, "");
-  if (origin && !isDashScopeGateway(origin)) return origin;
-  return agentStudioHost(resolveWorkspaceId(ctx));
+export function resolveSecurityHost(ctx: { client: { baseUrl: string } }): string {
+  return requireWorkspaceGateway(ctx.client.baseUrl, "cn-beijing");
 }
 
 /** Locale selector supplied by the command context (`ctx.localize`). */

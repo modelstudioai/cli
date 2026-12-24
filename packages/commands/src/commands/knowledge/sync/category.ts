@@ -12,7 +12,6 @@ import {
 /** Resolve aliases before binding state; never persist the movable default alias. */
 export async function resolveSyncCategory(
   client: Client,
-  workspaceId: string,
   requested: string | undefined,
   localize: (text: LocalizedText) => string,
 ): Promise<string> {
@@ -31,7 +30,7 @@ export async function resolveSyncCategory(
   let nextToken: string | undefined;
   for (let page = 0; page < 10000; page++) {
     const response = await client.requestJson<RagListCategoryResponse>({
-      path: ragEndpoint(workspaceId, RAG_PATHS.listCategory),
+      path: ragEndpoint(client, RAG_PATHS.listCategory),
       method: "POST",
       body: { type: "UNSTRUCTURED", maxResult: 100, ...(nextToken ? { nextToken } : {}) },
     });

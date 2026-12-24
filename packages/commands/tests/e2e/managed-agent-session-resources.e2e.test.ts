@@ -155,7 +155,7 @@ test("Session create and run mount YAML defaults and explicit Memory Library ove
         DO_NOT_TRACK: "1",
         BL_TEST_MEMORY_LIBRARY_ENTITY: library.entity_id,
         DASHSCOPE_API_KEY: "test-memory-library",
-        DASHSCOPE_BASE_URL: "",
+        DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
         BAILIAN_API_KEY: "",
         BAILIAN_BASE_URL: "",
         HTTP_PROXY: "",

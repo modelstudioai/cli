@@ -12,7 +12,6 @@ import {
   PROJECT_ID_FLAG,
   WORKSPACE_FLAG,
   checkMemoryScopeLengths,
-  resolveWorkspaceId,
 } from "./shared.ts";
 
 const LIST_FLAGS = {
@@ -72,7 +71,7 @@ export default defineCommand({
 
     const format = settings.output;
     const url =
-      memoryEndpoint(resolveWorkspaceId(ctx), memoryListPath()) +
+      memoryEndpoint(ctx.client, memoryListPath()) +
       buildQuery({
         user_id: flags.userId,
         page_size: flags.pageSize,

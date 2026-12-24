@@ -61,7 +61,7 @@ test.each([
       output: createOutputReporter({ settings: { output: "json", quiet: false, verbose: false } })
         .output,
       localize: (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]),
-      client: { requestJson },
+      client: { baseUrl: "https://ws_test.cn-beijing.maas.aliyuncs.com", requestJson },
     } as unknown as Parameters<typeof create.run>[0]);
     const body = JSON.parse(writes.join("")).request;
     expect(body).toMatchObject(expected);

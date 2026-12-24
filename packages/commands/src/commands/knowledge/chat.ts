@@ -14,7 +14,7 @@ import {
   type KnowledgeChatRequest,
 } from "bailian-cli-core";
 
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const CHAT_FLAGS = {
   messagesFile: {
@@ -337,8 +337,6 @@ export default defineCommand({
       messages = [{ role: "user", content: "" }];
     }
 
-    const workspaceId = resolveWorkspaceId(ctx);
-
     const format = settings.output;
     // API only supports SSE; streamOutput controls whether to print tokens in real-time
     const streamOutput = !settings.quiet && format === "text" && !!process.stdout.isTTY;
@@ -374,7 +372,7 @@ export default defineCommand({
       stream: true,
     };
 
-    const url = knowledgeChatEndpoint(workspaceId);
+    const url = knowledgeChatEndpoint(ctx.client);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint: url, request: body });

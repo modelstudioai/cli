@@ -48,7 +48,7 @@ function fixture(
     output: createOutputReporter({ settings }).output,
     localize: (text: LocalizedText) =>
       typeof text === "string" ? text : text[options.locale ?? "en-US"],
-    client: { requestJson },
+    client: { baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com", requestJson },
   } as unknown as Parameters<typeof create.run>[0];
   return { context, requestJson, stdout, stderr };
 }

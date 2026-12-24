@@ -139,7 +139,10 @@ async function fixture() {
     throw new Error(`unexpected API: ${path}`);
   });
   const options = {
-    client: { requestJson } as unknown as Client,
+    client: {
+      baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+      requestJson,
+    } as unknown as Client,
     workspaceId: "ws-test",
     name: "demo",
     stateFile,

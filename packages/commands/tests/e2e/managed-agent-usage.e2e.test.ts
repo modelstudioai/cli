@@ -435,7 +435,7 @@ describe("e2e: managed-agent usage", () => {
     const configDir = temporaryDirectory();
     writeFileSync(
       join(configDir, "config.json"),
-      JSON.stringify({ api_key: API_KEY, base_url: REGIONS.cn, workspace_id: "ws-profile" }),
+      JSON.stringify({ api_key: API_KEY, workspace_id: "ws-profile" }),
     );
     const env = { ...OFFLINE_ENV, BAILIAN_CONFIG_DIR: configDir };
     const args = [
@@ -472,8 +472,8 @@ describe("e2e: managed-agent usage", () => {
       pre: "0",
     },
     {
-      label: "pre-release with a public model gateway",
-      baseUrl: REGIONS.cn,
+      label: "pre-release with a derived workspace endpoint",
+      baseUrl: "",
       expectedOrigin: "https://ws-query.cn-beijing.pre-maas.aliyuncs.com",
       pre: "1",
     },
@@ -521,7 +521,7 @@ describe("e2e: managed-agent usage", () => {
       );
       expect(result.exitCode, result.stderr).toBe(2);
       expect(result.stdout).toBe("");
-      expect(JSON.parse(result.stderr).error.message).toContain("does not match the workspace ID");
+      expect(JSON.parse(result.stderr).error.message).toContain("workspace ID conflicts");
       expect(fetchSpy).not.toHaveBeenCalled();
     },
   );
@@ -534,9 +534,7 @@ describe("e2e: managed-agent usage", () => {
     );
     expect(result.exitCode, result.stderr).toBe(2);
     expect(result.stdout).toBe("");
-    expect(JSON.parse(result.stderr).error.message).toContain(
-      "a workspace ID or an AgentStudio Base URL",
-    );
+    expect(JSON.parse(result.stderr).error.message).toContain("workspace endpoint is required");
   });
 
   test.each([

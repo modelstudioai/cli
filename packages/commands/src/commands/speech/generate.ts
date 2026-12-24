@@ -7,12 +7,11 @@ import {
   BailianError,
   defineCommand,
   ExitCode,
-  formatCommand,
   redactDataUri,
-  REGIONS,
+  modelGateway,
+  requireModelEndpoint,
   resolveOutputDir,
   speechSynthesizePath,
-  workspaceMaaSBaseUrl,
   type AudioGenerationReference,
   type AudioGenerationRequest,
   type AudioGenerationResponse,
@@ -41,7 +40,6 @@ const REFERENCE_AUDIO_MIME_SUBTYPES = new Set([
 const REFERENCE_AUDIO_HINT = "Use WAV, MP3, or OGG Opus reference audio.";
 const SUPPORTED_SAMPLE_RATES = new Set([8000, 16000, 24000, 44100, 48000]);
 const SUPPORTED_CHANNELS = new Set([1, 2]);
-const WORKSPACE_HOST_LABEL = /^[a-zA-Z0-9_-]+$/;
 
 const GENERATE_FLAGS = {
   textPrompt: {
@@ -182,34 +180,12 @@ function assertSupportedAudioEndpoint(
   endpoint: string,
   localize: (text: { "en-US": string; "zh-CN": string }) => string,
 ): void {
-  let hostname: string;
-  try {
-    hostname = new URL(endpoint).hostname.toLowerCase();
-  } catch {
+  const { region } = modelGateway(endpoint);
+  if (region && region !== "cn-beijing" && region !== "ap-southeast-1") {
     throw new BailianError(
       localize({
-        "en-US": "Invalid audio generation endpoint.",
-        "zh-CN": "音频生成 Endpoint 无效。",
-      }),
-      ExitCode.USAGE,
-    );
-  }
-
-  if (hostname === new URL(REGIONS.cn).hostname || hostname === new URL(REGIONS.intl).hostname) {
-    return;
-  }
-  if (/^[a-z0-9-]+\.(cn-beijing|ap-southeast-1)\.maas\.aliyuncs\.com$/.test(hostname)) {
-    return;
-  }
-  // Custom proxies are allowed; known unsupported official regions are rejected.
-  if (
-    hostname === new URL(REGIONS.us).hostname ||
-    /^[a-z0-9-]+\.us-east-1\.maas\.aliyuncs\.com$/.test(hostname)
-  ) {
-    throw new BailianError(
-      localize({
-        "en-US": 'Audio generation is not available in region "us" / us-east-1.',
-        "zh-CN": "音频生成在美国地域（us / us-east-1）不可用。",
+        "en-US": `Audio generation is not available in region ${region}.`,
+        "zh-CN": `音频生成在 ${region} 地域不可用。`,
       }),
       ExitCode.USAGE,
       localize({
@@ -223,40 +199,10 @@ function assertSupportedAudioEndpoint(
 }
 
 function resolveGenerateEndpoint(ctx: {
-  flags: Pick<GenerateFlags, "workspaceId">;
-  settings: { workspaceId?: string };
-  identity: { binName: string };
-  client: { url: (path: string, defaultBaseUrl?: () => string) => string };
+  client: { baseUrl: string; baseUrlIsDefault?: boolean };
   localize: (text: { "en-US": string; "zh-CN": string }) => string;
 }): string {
-  const endpoint = ctx.client.url(speechSynthesizePath(), () => {
-    const workspaceId = ctx.flags.workspaceId || ctx.settings.workspaceId;
-    if (!workspaceId) {
-      throw new BailianError(
-        ctx.localize({
-          "en-US": "Workspace ID is required for the default audio generation endpoint.",
-          "zh-CN": "默认音频生成 Endpoint 需要 Workspace ID。",
-        }),
-        ExitCode.USAGE,
-        ctx.localize({
-          "en-US": `Pass --workspace-id, set BAILIAN_WORKSPACE_ID, configure: ${formatCommand(ctx.identity, "config set workspace_id <id>")}, or override with --base-url.`,
-          "zh-CN": `请传 --workspace-id、设置 BAILIAN_WORKSPACE_ID、执行 ${formatCommand(ctx.identity, "config set workspace_id <id>")}，或用 --base-url 覆盖。`,
-        }),
-      );
-    }
-    if (!WORKSPACE_HOST_LABEL.test(workspaceId)) {
-      throw new BailianError(
-        ctx.localize({
-          "en-US":
-            "Workspace ID must contain only letters, digits, hyphens or underscores (no dots, slashes, or ports).",
-          "zh-CN": "Workspace ID 只能包含字母、数字、连字符或下划线（不能含点号、斜杠或端口）。",
-        }),
-        ExitCode.USAGE,
-      );
-    }
-    // Default path only runs when no base URL is configured; always use Beijing MaaS.
-    return workspaceMaaSBaseUrl(workspaceId, "cn-beijing");
-  });
+  const endpoint = requireModelEndpoint(ctx.client) + speechSynthesizePath();
   assertSupportedAudioEndpoint(endpoint, ctx.localize);
   return endpoint;
 }

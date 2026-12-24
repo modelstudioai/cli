@@ -99,8 +99,8 @@ export function importJobFailureMessage(
 }
 
 /** Build the index_job/status query string (both index_id and job_id are required) */
-export function importJobStatusUrl(workspaceId: string, indexId: string, jobId: string): URL {
-  const url = new URL(ragEndpoint(workspaceId, RAG_PATHS.indexJobStatus));
+export function importJobStatusUrl(client: Client, indexId: string, jobId: string): URL {
+  const url = new URL(ragEndpoint(client, RAG_PATHS.indexJobStatus));
   url.searchParams.set("index_id", indexId);
   url.searchParams.set("job_id", jobId);
   return url;

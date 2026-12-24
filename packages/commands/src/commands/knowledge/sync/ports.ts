@@ -40,7 +40,6 @@ export function createSyncExecutionPorts(options: {
       withSyncFileSnapshot(file, localize, async (snapshot) => {
         const result = await uploadKnowledgeFile({
           client,
-          workspaceId: target.workspaceId,
           categoryId: target.categoryId,
           filePath: snapshot.absolutePath,
           sizeBytes: snapshot.size,
@@ -54,13 +53,7 @@ export function createSyncExecutionPorts(options: {
         return result.fileId;
       }),
     async import(fileId) {
-      const response = await importKnowledgeFiles(
-        client,
-        target.workspaceId,
-        target.indexId,
-        [fileId],
-        localize,
-      );
+      const response = await importKnowledgeFiles(client, target.indexId, [fileId], localize);
       const ingestionId = response.data?.ingestionId;
       if (typeof ingestionId !== "string" || !ingestionId.trim()) throw invalid();
       return ingestionId;
@@ -68,7 +61,7 @@ export function createSyncExecutionPorts(options: {
     async waitReady(fileId, ingestionId, tags) {
       const job = await pollImportJob(client, settings, {
         output: options.output,
-        statusUrl: importJobStatusUrl(target.workspaceId, target.indexId, ingestionId).toString(),
+        statusUrl: importJobStatusUrl(client, target.indexId, ingestionId).toString(),
         intervalSec: options.pollInterval,
       });
       const failure = failedImportDocs(job)[0];

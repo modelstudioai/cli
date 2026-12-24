@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type RagAddCategoryResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const CATEGORY_ADD_FLAGS = {
   name: {
@@ -51,7 +51,7 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     // categoryType fixed to UNSTRUCTURED (the only valid value for knowledge-base creation today)
@@ -61,7 +61,7 @@ export default defineCommand({
       ...(flags.parentId ? { parentCategoryId: flags.parentId } : {}),
       ...(flags.collectionId ? { connectorId: flags.collectionId } : {}),
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.addCategory);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.addCategory);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type RagListFileResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, truncateLine, WORKSPACE_FLAG } from "./shared.ts";
+import { truncateLine, WORKSPACE_FLAG } from "./shared.ts";
 
 const FILE_LIST_FLAGS = {
   categoryId: {
@@ -82,7 +82,7 @@ export default defineCommand({
   ],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     const body = {
@@ -92,7 +92,7 @@ export default defineCommand({
       ...(flags.nextToken ? { nextToken: flags.nextToken } : {}),
       ...(flags.maxResult !== undefined ? { maxResult: flags.maxResult } : {}),
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.listFile);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.listFile);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

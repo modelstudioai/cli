@@ -393,7 +393,7 @@ for (const scenario of cases) {
     else expect(result.stdout).toBe(scenario.text);
     expect(requests).toEqual([
       {
-        url: `https://ws-test.cn-beijing.maas.aliyuncs.com${scenario.path}`,
+        url: `https://fixture.invalid${scenario.path}`,
         method: scenario.method,
         ...(scenario.body === undefined ? {} : { body: scenario.body }),
       },
@@ -419,7 +419,7 @@ for (const scenario of cases) {
     const result = await invoke(scenario, { format: "json", quiet: true, dryRun: true });
     expect(result.exitCode, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({
-      endpoint: `https://ws-test.cn-beijing.maas.aliyuncs.com${scenario.path}`,
+      endpoint: `https://fixture.invalid${scenario.path}`,
     });
     expect(requests).toEqual([]);
   });
@@ -503,10 +503,10 @@ test("schema detail supplies the attribute ID for a scoped update", async () => 
   );
   expect(updated.exitCode, updated.stderr).toBe(0);
   expect(requests).toEqual([
-    { method: "GET", url: `https://ws-test.cn-beijing.maas.aliyuncs.com${show.path}` },
+    { method: "GET", url: `https://fixture.invalid${show.path}` },
     {
       method: "PATCH",
-      url: `https://ws-test.cn-beijing.maas.aliyuncs.com${update.path}`,
+      url: `https://fixture.invalid${update.path}`,
       body: {
         memory_library_id: "lib-one",
         attributes_operations: [

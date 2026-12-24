@@ -18,15 +18,6 @@ import {
 
 const localize = (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]);
 
-function createUrlResolver(baseUrl: string, usesDefaultBaseUrl: boolean) {
-  return {
-    url(path: string, defaultBaseUrl?: () => string): string {
-      const resolvedBaseUrl = usesDefaultBaseUrl && defaultBaseUrl ? defaultBaseUrl() : baseUrl;
-      return resolvedBaseUrl + path;
-    },
-  };
-}
-
 function issueCodes(issues: Array<{ code: string }>): string[] {
   return issues.map((issue) => issue.code);
 }
@@ -170,30 +161,16 @@ describe("decision command helpers", () => {
     ).toThrow(/Invalid decision request/);
   });
 
-  test("Endpoint：默认按 workspace + region 拼接，显式 Base URL 优先", () => {
-    const base = { commandPrefix: "bl", localize };
-    expect(
-      resolveDecisionEndpoint({
-        ...base,
-        workspaceId: "ws_test",
-        region: "ap-southeast-1",
-        client: createUrlResolver("https://dashscope.aliyuncs.com", true),
-      }),
-    ).toBe("https://ws_test.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/systemone");
-    expect(
-      resolveDecisionEndpoint({
-        ...base,
-        region: "cn-beijing",
-        client: createUrlResolver("https://example.test", false),
-      }),
-    ).toBe("https://example.test/compatible-mode/v1/systemone");
+  test("Endpoint 复用全局空间地址或代理，拒绝 trial", () => {
+    for (const baseUrl of [
+      "https://ws_test.ap-southeast-1.maas.aliyuncs.com",
+      "https://example.test",
+    ]) {
+      expect(resolveDecisionEndpoint({ baseUrl })).toBe(baseUrl + "/compatible-mode/v1/systemone");
+    }
     expect(() =>
-      resolveDecisionEndpoint({
-        ...base,
-        region: "cn-beijing",
-        client: createUrlResolver("https://dashscope.aliyuncs.com", true),
-      }),
-    ).toThrow(/Workspace ID/);
+      resolveDecisionEndpoint({ baseUrl: "https://trial.cn-beijing.maas.aliyuncs.com" }),
+    ).toThrow(/workspace endpoint/i);
   });
 
   test("文本输出：每题一行，score 显示概率最高的等级", () => {

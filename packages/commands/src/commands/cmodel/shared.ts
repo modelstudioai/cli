@@ -15,12 +15,12 @@ export const IMPORT_JOB_ID_FLAGS = {
 /** Server-documented terminal statuses (including the `SUCCESSED` spelling). */
 export const IMPORT_TERMINAL_STATUSES = new Set(["SUCCESSED", "FAILED"]);
 
-/** The import API uses the public DashScope host, region-aware (not workspace hosts). */
+/** Import paths vary by gateway. Keep the configured origin. */
 export const IMPORT_ENDPOINT_NOTE = {
   "en-US":
-    "The import API uses the public DashScope host with the path /api/v1/custom_models/import in both regions; only the host follows the profile endpoint's region: cn-beijing uses https://dashscope.aliyuncs.com, Singapore uses https://dashscope-intl.aliyuncs.com. It is not deployed on workspace-specific base URLs (https://<workspace>.<region>.maas.aliyuncs.com, HTTP 404), so the profile base URL is used only to pick the host; workspace API keys are accepted and no workspace ID is required.",
+    "Imports use the active endpoint. Workspace endpoints use /api/v1/custom-models/import. Explicit legacy endpoints retain the old path.",
   "zh-CN":
-    "导入 API 在两个地域都使用公共 DashScope 主机的 /api/v1/custom_models/import 路径，仅主机跟随 Profile 端点的地域：华北2（北京）用 https://dashscope.aliyuncs.com，新加坡用 https://dashscope-intl.aliyuncs.com。此 API 未部署在 Workspace 专属 base URL（https://<workspace>.<region>.maas.aliyuncs.com，返回 HTTP 404）上，Profile 的 base URL 仅用于判定主机；Workspace API Key 可正常调用，无需 workspace ID。",
+    "使用当前模型地址。Workspace 走 /api/v1/custom-models/import，已配置的旧公共地址沿用原路径。",
 };
 
 export function buildImportJobOutput(

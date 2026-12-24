@@ -11,7 +11,6 @@ import {
   MEMORY_WORKSPACE_NOTE,
   WORKSPACE_FLAG,
   checkMemoryScopeLengths,
-  resolveWorkspaceId,
 } from "./shared.ts";
 
 const PROFILE_GET_FLAGS = {
@@ -62,7 +61,7 @@ export default defineCommand({
 
     const format = settings.output;
     const url =
-      memoryEndpoint(resolveWorkspaceId(ctx), userProfilePath(flags.schemaId)) +
+      memoryEndpoint(ctx.client, userProfilePath(flags.schemaId)) +
       buildQuery({
         user_id: flags.userId,
         memory_library_id: flags.libraryId,

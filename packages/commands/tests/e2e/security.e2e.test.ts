@@ -23,7 +23,11 @@ describe("e2e: agents security overview", () => {
     const { stderr, exitCode } = await runCommandE2e(
       SECURITY_ROUTES,
       ["agents", "security", "overview", "--api-key", "sk-fake", "--output", "json"],
-      { BAILIAN_WORKSPACE_ID: "", BAILIAN_CONFIG_DIR: "/tmp" },
+      {
+        BAILIAN_WORKSPACE_ID: "",
+        DASHSCOPE_BASE_URL: "https://trial.cn-beijing.maas.aliyuncs.com",
+        BAILIAN_CONFIG_DIR: "/tmp",
+      },
     );
     expect(exitCode).toBe(2);
     expect(stderr).toMatch(/workspace.*required/i);

@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type RagMutationResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const KB_UPDATE_FLAGS = {
   indexId: {
@@ -81,7 +81,7 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     // Gotcha: this endpoint names the knowledge base ID parameter `id` (not index_id/indexId)
@@ -91,7 +91,7 @@ export default defineCommand({
       ...(flags.description !== undefined ? { description: flags.description } : {}),
       ...(flags.rerankMinScore !== undefined ? { rerankMinScore: flags.rerankMinScore } : {}),
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.indexUpdate);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.indexUpdate);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

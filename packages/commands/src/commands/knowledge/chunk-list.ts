@@ -7,7 +7,7 @@ import {
   type FlagsDef,
   type RagChunkListResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, PAGE_FLAGS, WORKSPACE_FLAG } from "./shared.ts";
+import { PAGE_FLAGS, WORKSPACE_FLAG } from "./shared.ts";
 
 const CHUNK_LIST_FLAGS = {
   indexId: {
@@ -63,7 +63,7 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     // Gotcha: this endpoint's pagination keys are pageNum/pageSize (camelCase, in the body)
@@ -73,7 +73,7 @@ export default defineCommand({
       pageSize: flags.pageSize ?? 20,
       ...(flags.docId ? { docId: flags.docId } : {}),
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.chunkList);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.chunkList);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

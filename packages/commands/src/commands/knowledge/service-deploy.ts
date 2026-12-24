@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type RagAgentMutationResponse,
 } from "bailian-cli-core";
-import { agentMutationField, resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { agentMutationField, WORKSPACE_FLAG } from "./shared.ts";
 
 const SERVICE_DEPLOY_FLAGS = {
   agentId: {
@@ -65,14 +65,14 @@ export default defineCommand({
   ],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     const body = {
       agent_id: flags.agentId,
       ...(flags.versionDesc ? { agent_version_desc: flags.versionDesc } : {}),
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.agentDeploy);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.agentDeploy);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

@@ -19,7 +19,7 @@ function context(response: unknown, output: "text" | "json", flags: Record<strin
     identity: { binName: "bl" },
     localize: (text: string | { "en-US": string }) =>
       typeof text === "string" ? text : text["en-US"],
-    client: { requestJson },
+    client: { baseUrl: "https://ws_test.cn-beijing.maas.aliyuncs.com", requestJson },
   } as unknown as CommandContext;
   return { ctx, requestJson, result: () => writes.join("") };
 }

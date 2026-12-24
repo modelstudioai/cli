@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type RagDescribeFileResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const FILE_GET_FLAGS = {
   fileId: {
@@ -28,11 +28,11 @@ export default defineCommand({
   exampleArgs: ["--file-id file-xxx --workspace-id ws-xxx"],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     const body = { fileId: flags.fileId };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.describeFile);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.describeFile);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

@@ -275,7 +275,7 @@ export default defineCommand({
       chunkSize: flags.chunkSize ?? 600,
       ...buildDataSourceFields(flags),
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.indexCreateV2);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.indexCreateV2);
 
     if (settings.dryRun) {
       ctx.output.result({
@@ -287,7 +287,7 @@ export default defineCommand({
     }
 
     writeKnowledgeBillingNotice(ctx);
-    const response = await createKnowledgeIndex(ctx.client, workspaceId, body);
+    const response = await createKnowledgeIndex(ctx.client, body);
     const pipelineId = response.data?.pipelineId;
     const ingestionId = response.data?.ingestionId;
     const resources = pipelineId ? [reportCreatedKnowledgeBase(ctx, workspaceId, pipelineId)] : [];
@@ -296,7 +296,7 @@ export default defineCommand({
     if (flags.wait && pipelineId && ingestionId) {
       const statusResponse = await pollImportJob(ctx.client, settings, {
         output: ctx.output,
-        statusUrl: importJobStatusUrl(workspaceId, pipelineId, ingestionId).toString(),
+        statusUrl: importJobStatusUrl(ctx.client, pipelineId, ingestionId).toString(),
         intervalSec: flags.pollInterval ?? 5,
       });
       finalStatus = importJobStatus(statusResponse);

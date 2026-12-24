@@ -22,7 +22,13 @@ function mockClient(responses: MemoryEventResponse[]): { client: Client; calls: 
       return response;
     },
   };
-  return { client: client as unknown as Client, calls };
+  return {
+    client: {
+      ...client,
+      baseUrl: "https://ws_1.cn-beijing.maas.aliyuncs.com",
+    } as unknown as Client,
+    calls,
+  };
 }
 
 /** Virtual clock: sleep advances `current`, so budgets are deterministic. */
@@ -40,7 +46,6 @@ function fakeClock() {
 }
 
 const BASE_OPTIONS = {
-  workspaceId: "ws_1",
   eventId: "ev_1",
   timeoutMs: 120_000,
   intervalMs: 3_000,
@@ -154,7 +159,10 @@ test("polling budget aborts an in-flight request even if the client ignores canc
   const pending = pollMemoryEvents({
     ...BASE_OPTIONS,
     timeoutMs: 1000,
-    client: { requestJson } as unknown as Client,
+    client: {
+      baseUrl: "https://ws_1.cn-beijing.maas.aliyuncs.com",
+      requestJson,
+    } as unknown as Client,
   });
   await vi.advanceTimersByTimeAsync(1000);
   await expect(pending).resolves.toEqual({ timedOut: true, events: [] });
@@ -169,7 +177,10 @@ test("external cancellation interrupts an in-flight request unchanged", async ()
   const pending = pollMemoryEvents({
     ...BASE_OPTIONS,
     signal: controller.signal,
-    client: { requestJson } as unknown as Client,
+    client: {
+      baseUrl: "https://ws_1.cn-beijing.maas.aliyuncs.com",
+      requestJson,
+    } as unknown as Client,
   });
   const assertion = expect(pending).rejects.toBe(failure);
   controller.abort(failure);
@@ -183,7 +194,10 @@ test("an already cancelled poll never sends a request", async () => {
     pollMemoryEvents({
       ...BASE_OPTIONS,
       signal: AbortSignal.abort(failure),
-      client: { requestJson } as unknown as Client,
+      client: {
+        baseUrl: "https://ws_1.cn-beijing.maas.aliyuncs.com",
+        requestJson,
+      } as unknown as Client,
     }),
   ).rejects.toBe(failure);
   expect(requestJson).not.toHaveBeenCalled();
@@ -221,7 +235,13 @@ test("a service error during polling is propagated unchanged", async () => {
   const failure = new Error("server detail");
   const requestJson = vi.fn().mockRejectedValue(failure);
   await expect(
-    pollMemoryEvents({ ...BASE_OPTIONS, client: { requestJson } as unknown as Client }),
+    pollMemoryEvents({
+      ...BASE_OPTIONS,
+      client: {
+        baseUrl: "https://ws_1.cn-beijing.maas.aliyuncs.com",
+        requestJson,
+      } as unknown as Client,
+    }),
   ).rejects.toBe(failure);
 });
 
@@ -234,7 +254,10 @@ test("large budgets do not overflow the Node timer into an immediate timeout", a
     ...BASE_OPTIONS,
     timeoutMs: 3_000_000_000,
     signal: controller.signal,
-    client: { requestJson } as unknown as Client,
+    client: {
+      baseUrl: "https://ws_1.cn-beijing.maas.aliyuncs.com",
+      requestJson,
+    } as unknown as Client,
   });
   const assertion = expect(pending).rejects.toBe(failure);
   await vi.advanceTimersByTimeAsync(10);

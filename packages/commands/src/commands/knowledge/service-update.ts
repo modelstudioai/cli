@@ -16,7 +16,7 @@ import {
   type FlagsDef,
   type RagAgentConfig,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const BOOL_CHOICES = ["true", "false"];
 
@@ -281,12 +281,8 @@ export function validateConfigValues(
 }
 
 /** read-merge-write: fetch the full beta-draft config and merge scalar changes (the API has whole-replace semantics) */
-async function fetchBetaConfig(
-  client: Client,
-  workspaceId: string,
-  agentId: string,
-): Promise<RagAgentConfig> {
-  const response = await getKnowledgeService(client, workspaceId, agentId, "beta");
+async function fetchBetaConfig(client: Client, agentId: string): Promise<RagAgentConfig> {
+  const response = await getKnowledgeService(client, agentId, "beta");
   const betaDetail = (response.data?.agent_details ?? []).find(
     (detail) => detail.agent_version === "beta",
   );
@@ -397,7 +393,7 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     const scalarConfig = collectScalarConfig(flags);
@@ -414,7 +410,7 @@ export default defineCommand({
       } else {
         // The API has whole-replace semantics — read the full beta config first,
         // then merge (hidden from the user)
-        const currentConfig = await fetchBetaConfig(ctx.client, workspaceId, flags.agentId);
+        const currentConfig = await fetchBetaConfig(ctx.client, flags.agentId);
         agentConfig = { ...currentConfig, ...scalarConfig };
         validateConfigValues(agentConfig, ctx);
       }
@@ -428,7 +424,7 @@ export default defineCommand({
       ...(flags.versionDesc !== undefined ? { agent_version_desc: flags.versionDesc } : {}),
       ...(agentConfig !== undefined ? { agent_config: agentConfig } : {}),
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.agentUpdate);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.agentUpdate);
 
     if (settings.dryRun) {
       ctx.output.result({
@@ -441,7 +437,7 @@ export default defineCommand({
       return;
     }
 
-    const response = await updateKnowledgeService(ctx.client, workspaceId, body);
+    const response = await updateKnowledgeService(ctx.client, body);
 
     ctx.output.result(
       response,

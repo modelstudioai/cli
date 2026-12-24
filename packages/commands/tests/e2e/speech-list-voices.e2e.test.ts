@@ -39,6 +39,8 @@ describe("e2e: speech list-voices", () => {
       "qwen-audio-3.1-tts-flash",
       "--api-key",
       "sk-e2e-placeholder",
+      "--base-url",
+      "https://ws-test.cn-beijing.maas.aliyuncs.com",
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(stdout).toContain("longanlingxin_v3.1");
@@ -54,6 +56,8 @@ describe("e2e: speech list-voices", () => {
       "qwen-audio-3.0-tts-plus",
       "--api-key",
       "sk-e2e-placeholder",
+      "--base-url",
+      "https://ws-test.cn-beijing.maas.aliyuncs.com",
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(stdout).toContain("longanlingxin");
@@ -69,6 +73,8 @@ describe("e2e: speech list-voices", () => {
       "qwen-audio-3.0-tts-flash",
       "--api-key",
       "sk-e2e-placeholder",
+      "--base-url",
+      "https://ws-test.cn-beijing.maas.aliyuncs.com",
     ]);
     expect(exitCode, stderr).toBe(0);
     expect(stdout).toContain("longanfengyue");

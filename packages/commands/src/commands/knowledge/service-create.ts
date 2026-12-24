@@ -2,7 +2,7 @@ import { validateNonemptyFlags } from "./nonempty-flags.ts";
 import { createKnowledgeService } from "./operations/service.ts";
 import { parseConfigFile } from "./service-update.ts";
 import { defineCommand, ragEndpoint, RAG_PATHS, type FlagsDef } from "bailian-cli-core";
-import { agentMutationField, resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { agentMutationField, WORKSPACE_FLAG } from "./shared.ts";
 
 const SERVICE_CREATE_FLAGS = {
   configFile: {
@@ -109,7 +109,7 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     // agent_config is optional — omit to use server defaults; with --index-id build
@@ -125,14 +125,14 @@ export default defineCommand({
           ? { agent_config: { kb_search_configs: [{ id: flags.indexId }] } }
           : {}),
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.agentCreate);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.agentCreate);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });
       return;
     }
 
-    const response = await createKnowledgeService(ctx.client, workspaceId, body);
+    const response = await createKnowledgeService(ctx.client, body);
 
     ctx.output.result(
       response,

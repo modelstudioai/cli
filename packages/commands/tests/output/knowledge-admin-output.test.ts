@@ -297,6 +297,7 @@ async function invoke(
     },
   });
   const client = {
+    baseUrl: "https://" + (display.workspace ?? "ws-test") + ".cn-beijing.maas.aliyuncs.com",
     requestJson: async (options: { path: string; method?: string; body?: unknown }) => {
       requests.push(structuredClone(options));
       if (failed)

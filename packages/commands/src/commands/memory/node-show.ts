@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type MemoryNodeDetailResponse,
 } from "bailian-cli-core";
-import { MEMORY_WORKSPACE_NOTE, WORKSPACE_FLAG, resolveWorkspaceId } from "./shared.ts";
+import { MEMORY_WORKSPACE_NOTE, WORKSPACE_FLAG } from "./shared.ts";
 
 const NODE_SHOW_FLAGS = {
   nodeId: {
@@ -39,7 +39,7 @@ export default defineCommand({
     const { settings, flags } = ctx;
 
     const format = settings.output;
-    const url = memoryEndpoint(resolveWorkspaceId(ctx), memoryNodePath(flags.nodeId));
+    const url = memoryEndpoint(ctx.client, memoryNodePath(flags.nodeId));
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint: url, method: "GET" });

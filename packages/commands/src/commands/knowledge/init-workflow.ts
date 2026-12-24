@@ -39,7 +39,7 @@ export interface InitRunOptions extends InitOptions {
 
 /** Execute only after the runtime has accepted the prepared plan's risk. */
 export async function runKnowledgeInit(options: InitRunOptions) {
-  const { client, workspaceId, localize, settings, prepared, stateFile, report } = options;
+  const { client, localize, settings, prepared, stateFile, report } = options;
   const startedAt = Date.now();
   return withStateLock(stateFile, localize, async () => {
     if (JSON.stringify(await readStateFile(stateFile, localize)) !== prepared.snapshot) {
@@ -90,7 +90,6 @@ export async function runKnowledgeInit(options: InitRunOptions) {
         await begin("upload");
         await uploadKnowledgeFile({
           client,
-          workspaceId,
           filePath,
           sizeBytes: Buffer.byteLength(INIT_SAMPLE.content),
           categoryId: "default",
@@ -115,7 +114,7 @@ export async function runKnowledgeInit(options: InitRunOptions) {
     if (!state.fileId) throw invalidResponse();
     if (!state.indexId) {
       await begin("create-index");
-      const response = await createKnowledgeIndex(client, workspaceId, {
+      const response = await createKnowledgeIndex(client, {
         name: state.name,
         description: prepared.ownership.marker,
         structureType: "unstructured",
@@ -143,7 +142,7 @@ export async function runKnowledgeInit(options: InitRunOptions) {
     if (state.ingestionId && !state.agentId) {
       const response = await pollImportJob(client, settings, {
         output: options.output,
-        statusUrl: importJobStatusUrl(workspaceId, state.indexId, state.ingestionId).toString(),
+        statusUrl: importJobStatusUrl(client, state.indexId, state.ingestionId).toString(),
         intervalSec: options.pollInterval,
       });
       const failures = failedImportDocs(response);
@@ -167,12 +166,7 @@ export async function runKnowledgeInit(options: InitRunOptions) {
       // Recovered resources may not retain the original job ID. Require the
       // exact initial document to reach a verified terminal state instead.
       await waitForSample(async () => {
-        const documents = await listKnowledgeDocuments(
-          client,
-          workspaceId,
-          state.indexId!,
-          localize,
-        );
+        const documents = await listKnowledgeDocuments(client, state.indexId!, localize);
         const sample = documents.find((document) => document.doc_id === state.fileId);
         if (sample?.status?.includes("FAILED"))
           throw new BailianError(
@@ -184,7 +178,7 @@ export async function runKnowledgeInit(options: InitRunOptions) {
     }
     if (!state.agentId) {
       await begin("create-service");
-      const response = await createKnowledgeService(client, workspaceId, {
+      const response = await createKnowledgeService(client, {
         agent_name: prepared.ownership.serviceName,
         agent_scene: "search",
         agent_desc: prepared.ownership.marker,
@@ -198,7 +192,7 @@ export async function runKnowledgeInit(options: InitRunOptions) {
       delete state.pending;
       await checkpoint();
     }
-    const service = (await getKnowledgeService(client, workspaceId, state.agentId, "beta")).data;
+    const service = (await getKnowledgeService(client, state.agentId, "beta")).data;
     const drafts =
       service?.agent_details?.filter((detail) => detail.agent_version === "beta") ?? [];
     if (
@@ -217,13 +211,13 @@ export async function runKnowledgeInit(options: InitRunOptions) {
       localize,
     );
     if (completed.changed)
-      await updateKnowledgeService(client, workspaceId, {
+      await updateKnowledgeService(client, {
         agent_id: state.agentId,
         agent_version: "beta",
         agent_config: completed.config,
       });
     const sampleResponse = await waitForSample(async () => {
-      const response = await searchKnowledge(client, workspaceId, {
+      const response = await searchKnowledge(client, {
         agent_id: state.agentId!,
         agent_version: "beta",
         query: INIT_SAMPLE.query,

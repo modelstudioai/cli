@@ -80,7 +80,7 @@ describe("e2e: video generate (t2v)", () => {
     expect(stderr).toMatch(/--workspace-id.*--prime/i);
   });
 
-  test("Prime dry-run 输出待解析的 workspace Endpoint 和请求体", async () => {
+  test("Prime dry-run 输出生效的 workspace Endpoint 和请求体", async () => {
     const { stdout, stderr, exitCode } = await runIsolatedVideoGenerate(
       [
         "video",
@@ -101,7 +101,7 @@ describe("e2e: video generate (t2v)", () => {
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<{ endpoint?: string; request?: { model?: string } }>(stdout);
     expect(data.endpoint).toBe(
-      "https://workspace-pending.invalid/api/v1/services/aigc/video-generation/video-synthesis",
+      "https://ws_test.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
     );
     expect(data.request?.model).toBe("wan3.0-video-prime");
   });
@@ -594,7 +594,7 @@ test("HappyWan dry-run with a local image does not upload", async () => {
   expect(data.request?.input?.media?.[0]?.url).toBe(`<local-file:${image};pending-upload>`);
 });
 
-test("happywan-prime-us preview does not infer a region from BAILIAN_WORKSPACE_ID", async () => {
+test("happywan-prime-us rejects a derived Beijing workspace before upload", async () => {
   const { stdout, stderr, exitCode } = await runCommandInProcess(
     VIDEO_ROUTES,
     [
@@ -610,8 +610,9 @@ test("happywan-prime-us preview does not infer a region from BAILIAN_WORKSPACE_I
     ],
     { ...EMPTY_MODEL_ENV, BAILIAN_WORKSPACE_ID: "ws_test", DASHSCOPE_API_KEY: "test-key" },
   );
-  expect(exitCode, stderr).toBe(0);
-  expect(stdout).toContain("https://workspace-pending.invalid/");
+  expect(exitCode, stderr).toBe(2);
+  expect(stdout).toBe("");
+  expect(stderr).toContain("us-east-1");
 });
 
 test("happywan-prime-us accepts an explicit us-east-1 workspace base URL", async () => {
@@ -716,7 +717,13 @@ test("Token Plan dry-run still accepts a local image via Data URI", async () => 
 });
 
 test.each([
-  { command: "generate", baseUrl: undefined, flags: [], env: {}, language: "en-US" },
+  {
+    command: "generate",
+    baseUrl: "https://dashscope.aliyuncs.com",
+    flags: [],
+    env: {},
+    language: "en-US",
+  },
   {
     command: "generate",
     baseUrl: undefined,

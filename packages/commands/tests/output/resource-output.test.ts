@@ -410,9 +410,9 @@ async function invoke(
     const originalFetch = httpTransport.fetch;
     const memoryTransport = vi.spyOn(httpTransport, "fetch").mockImplementation((input, init) => {
       const url = new URL(input instanceof Request ? input.url : input);
-      expect(url.hostname).toBe("ws-test.cn-beijing.maas.aliyuncs.com");
+      expect(url.origin).toBe(origin);
       expect(url.pathname).toMatch(/^\/api\/v2\/apps\/memory\//);
-      return originalFetch(new URL(url.pathname + url.search, origin), init);
+      return originalFetch(input, init);
     });
     restoreMemoryTransport = () => memoryTransport.mockRestore();
   }

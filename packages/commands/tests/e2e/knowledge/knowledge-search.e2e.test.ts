@@ -96,7 +96,11 @@ describe("e2e: knowledge search", () => {
         "--output",
         "json",
       ],
-      { BAILIAN_WORKSPACE_ID: "", BAILIAN_CONFIG_DIR: "/tmp" },
+      {
+        BAILIAN_WORKSPACE_ID: "",
+        DASHSCOPE_BASE_URL: "https://trial.cn-beijing.maas.aliyuncs.com",
+        BAILIAN_CONFIG_DIR: "/tmp",
+      },
     );
     expect(exitCode).not.toBe(0);
     expect(stderr).toMatch(/workspace.*required/i);

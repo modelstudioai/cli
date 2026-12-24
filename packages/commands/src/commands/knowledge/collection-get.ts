@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type RagGetConnectorResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const COLLECTION_GET_FLAGS = {
   collectionId: {
@@ -40,7 +40,7 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     // The server contract still uses connector* fields; only the CLI-facing term is collection
@@ -48,7 +48,7 @@ export default defineCommand({
       ...(flags.collectionId ? { connectorId: flags.collectionId } : {}),
       ...(flags.name ? { connectorName: flags.name } : {}),
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.getConnector);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.getConnector);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

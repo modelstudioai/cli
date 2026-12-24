@@ -11,6 +11,7 @@ test("text output uses the observed total_count rather than the current page len
       output: createOutputReporter({ settings: { output: "text", quiet: false, verbose: false } })
         .output,
       client: {
+        baseUrl: "https://ws.cn-beijing.maas.aliyuncs.com",
         requestJson: async () => ({
           data: { rows: [{ id: "index", name: "test" }], total_count: 42 },
         }),

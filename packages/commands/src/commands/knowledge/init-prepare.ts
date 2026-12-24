@@ -59,7 +59,7 @@ export async function prepareKnowledgeInit(options: InitOptions) {
   const { client, workspaceId, name, stateFile, localize } = options;
   const target = {
     workspaceId,
-    endpointOrigin: new URL(ragEndpoint(workspaceId, RAG_PATHS.indexList)).origin,
+    endpointOrigin: new URL(ragEndpoint(client, RAG_PATHS.indexList)).origin,
   };
   const rawState = await readStateFile(stateFile, localize);
   const saved = parseInitState(rawState, target, name, localize);
@@ -93,8 +93,8 @@ export async function prepareKnowledgeInit(options: InitOptions) {
       ExitCode.GENERAL,
     );
   const [indexes, services] = await Promise.all([
-    listKnowledgeIndexes(client, workspaceId, localize),
-    listKnowledgeServices(client, workspaceId, localize),
+    listKnowledgeIndexes(client, localize),
+    listKnowledgeServices(client, localize),
   ]);
   const namedIndexes = indexes.filter((index) => index.name === name);
   if (namedIndexes.length > 1) throw conflict();
@@ -112,7 +112,7 @@ export async function prepareKnowledgeInit(options: InitOptions) {
   if (!index && state.pending?.action === "create-index") throw uncertain();
 
   if (index) {
-    const documents = await listKnowledgeDocuments(client, workspaceId, index.id, localize);
+    const documents = await listKnowledgeDocuments(client, index.id, localize);
     const samples = documents.filter(
       (document) =>
         Array.isArray(document.tags) &&
@@ -131,7 +131,7 @@ export async function prepareKnowledgeInit(options: InitOptions) {
   }
   if (state.fileId) {
     const response = await client.requestJson<RagDescribeFileResponse>({
-      path: ragEndpoint(workspaceId, RAG_PATHS.describeFile),
+      path: ragEndpoint(client, RAG_PATHS.describeFile),
       method: "POST",
       body: { fileId: state.fileId },
     });
@@ -154,7 +154,7 @@ export async function prepareKnowledgeInit(options: InitOptions) {
   if (service) {
     if (!state.indexId || service.agent_name !== ownership.serviceName || !service.agent_id)
       throw conflict();
-    const response = await getKnowledgeService(client, workspaceId, service.agent_id, "beta");
+    const response = await getKnowledgeService(client, service.agent_id, "beta");
     const detail = response.data;
     const drafts = detail?.agent_details?.filter((entry) => entry.agent_version === "beta") ?? [];
     const bindings =

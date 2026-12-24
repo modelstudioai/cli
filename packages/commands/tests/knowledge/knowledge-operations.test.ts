@@ -34,7 +34,10 @@ function fixture() {
     calls,
     requestJson,
     options: {
-      client: { requestJson } as unknown as Client,
+      client: {
+        baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+        requestJson,
+      } as unknown as Client,
       workspaceId: "ws-test",
       filePath,
       sizeBytes: statSync(filePath).size,

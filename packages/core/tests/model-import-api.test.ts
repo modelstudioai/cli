@@ -11,13 +11,16 @@ import {
   type Client,
 } from "../src/index.ts";
 
-function mockClient(response: unknown = {}, baseUrl?: string) {
+function mockClient(
+  response: unknown = {},
+  baseUrl = "https://ws-test.cn-beijing.maas.aliyuncs.com",
+) {
   const requestJson = vi.fn<Client["requestJson"]>().mockResolvedValue(response);
   return { client: { requestJson, baseUrl } as unknown as Client, requestJson };
 }
 
 describe("custom model import API", () => {
-  test("maps create, get, list, and delete onto the cn-beijing public host", async () => {
+  test("maps create, get, list, and delete onto the cn-beijing workspace host", async () => {
     const { client, requestJson } = mockClient();
     await createCustomModelImport(client, {
       model_name: "qwen3-32b",
@@ -34,7 +37,7 @@ describe("custom model import API", () => {
     });
     await deleteCustomModelImport(client, "job /?#");
 
-    const base = "https://dashscope.aliyuncs.com/api/v1/custom_models/import";
+    const base = "https://ws-test.cn-beijing.maas.aliyuncs.com/api/v1/custom-models/import";
     expect(requestJson.mock.calls.map(([options]) => [options.method, options.path])).toEqual([
       ["POST", base],
       ["GET", `${base}/job%20%2F%3F%23`],
@@ -56,7 +59,7 @@ describe("custom model import API", () => {
     const { client, requestJson } = mockClient();
     await listCustomModelImports(client);
     expect(requestJson).toHaveBeenCalledWith({
-      path: "https://dashscope.aliyuncs.com/api/v1/custom_models/import",
+      path: "https://ws-test.cn-beijing.maas.aliyuncs.com/api/v1/custom-models/import",
       method: "GET",
       signal: undefined,
     });
@@ -88,10 +91,12 @@ describe("custom model import API — Singapore region", () => {
     ]);
   });
 
-  test("a Singapore workspace baseUrl still routes to the public intl host (workspace host 404s)", async () => {
+  test("a Singapore workspace stays on its own gateway and uses the workspace path", async () => {
     const { client, requestJson } = mockClient({}, SG_WORKSPACE);
     await getCustomModelImport(client, "job-2");
-    expect(requestJson.mock.calls[0]?.[0].path).toBe(`${base}/job-2`);
+    expect(requestJson.mock.calls[0]?.[0].path).toBe(
+      `${SG_WORKSPACE}/api/v1/custom-models/import/job-2`,
+    );
   });
 
   test("a cn-beijing baseUrl keeps the public cn host and underscore path", async () => {

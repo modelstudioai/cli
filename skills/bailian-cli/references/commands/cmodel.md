@@ -78,7 +78,7 @@ bl cmodel base-models --output json
 
 #### Notes
 
-- The import API uses the public DashScope host with the path /api/v1/custom_models/import in both regions; only the host follows the profile endpoint's region: cn-beijing uses https://dashscope.aliyuncs.com, Singapore uses https://dashscope-intl.aliyuncs.com. It is not deployed on workspace-specific base URLs (https://<workspace>.<region>.maas.aliyuncs.com, HTTP 404), so the profile base URL is used only to pick the host; workspace API keys are accepted and no workspace ID is required.
+- Imports use the active endpoint. Workspace endpoints use /api/v1/custom-models/import. Explicit legacy endpoints retain the old path.
 - Irreversible: the import record and imported model are removed from Bailian and must be imported again to restore. OSS source files are untouched.
 - Only SUCCESSED or FAILED jobs can be deleted; deleting a RUNNING job is rejected by the service (OperationDenied) and the error is surfaced verbatim.
 
@@ -116,7 +116,7 @@ bl cmodel delete --job-id 937b-xxxx --yes
 
 #### Notes
 
-- The import API uses the public DashScope host with the path /api/v1/custom_models/import in both regions; only the host follows the profile endpoint's region: cn-beijing uses https://dashscope.aliyuncs.com, Singapore uses https://dashscope-intl.aliyuncs.com. It is not deployed on workspace-specific base URLs (https://<workspace>.<region>.maas.aliyuncs.com, HTTP 404), so the profile base URL is used only to pick the host; workspace API keys are accepted and no workspace ID is required.
+- Imports use the active endpoint. Workspace endpoints use /api/v1/custom-models/import. Explicit legacy endpoints retain the old path.
 - FAILED jobs include the server-provided error_code verbatim; the CLI does not translate it.
 
 #### Examples
@@ -156,7 +156,7 @@ bl cmodel get --job-id 937b-xxxx --output json
 
 #### Notes
 
-- The import API uses the public DashScope host with the path /api/v1/custom_models/import in both regions; only the host follows the profile endpoint's region: cn-beijing uses https://dashscope.aliyuncs.com, Singapore uses https://dashscope-intl.aliyuncs.com. It is not deployed on workspace-specific base URLs (https://<workspace>.<region>.maas.aliyuncs.com, HTTP 404), so the profile base URL is used only to pick the host; workspace API keys are accepted and no workspace ID is required.
+- Imports use the active endpoint. Workspace endpoints use /api/v1/custom-models/import. Explicit legacy endpoints retain the old path.
 - After submission, follow the job with `cmodel watch --job-id` and inspect it with `cmodel get` / `cmodel list`.
 - The import API is available in cn-beijing and Singapore (ap-southeast-1); the request follows the profile endpoint's region. Other regions are not offered the import API — use the console there.
 - The source is fixed to OSS in this release. The bucket must be tagged bailian-datahub-access=read, must not use archive/cold-archive/deep-archive storage or SSE-KMS, and the directory must contain the model files required by the platform (e.g. adapter_model.safetensors, adapter_config.json, config.json).
@@ -199,7 +199,7 @@ bl cmodel import --base-model qwen3-32b --weight-type lora --bucket my-model-buc
 
 #### Notes
 
-- The import API uses the public DashScope host with the path /api/v1/custom_models/import in both regions; only the host follows the profile endpoint's region: cn-beijing uses https://dashscope.aliyuncs.com, Singapore uses https://dashscope-intl.aliyuncs.com. It is not deployed on workspace-specific base URLs (https://<workspace>.<region>.maas.aliyuncs.com, HTTP 404), so the profile base URL is used only to pick the host; workspace API keys are accepted and no workspace ID is required.
+- Imports use the active endpoint. Workspace endpoints use /api/v1/custom-models/import. Explicit legacy endpoints retain the old path.
 - status and model-name are server-side filters over the whole result set (not local page filters). FAILED entries include the server-provided error_code.
 
 #### Examples
@@ -242,7 +242,7 @@ bl cmodel list --page-size 20
 
 #### Notes
 
-- The import API uses the public DashScope host with the path /api/v1/custom_models/import in both regions; only the host follows the profile endpoint's region: cn-beijing uses https://dashscope.aliyuncs.com, Singapore uses https://dashscope-intl.aliyuncs.com. It is not deployed on workspace-specific base URLs (https://<workspace>.<region>.maas.aliyuncs.com, HTTP 404), so the profile base URL is used only to pick the host; workspace API keys are accepted and no workspace ID is required.
+- Imports use the active endpoint. Workspace endpoints use /api/v1/custom-models/import. Explicit legacy endpoints retain the old path.
 - Default (no --follow) is a NON-BLOCKING single status probe for agents/scripts. Terminal statuses are SUCCESSED and FAILED; an unknown server status is surfaced verbatim and treated as non-terminal.
 - A terminal FAILED status raises a normal CLI error (non-zero exit) with the server error_code preserved; SUCCEEDED and still-running statuses return 0. With --follow, exceeding --poll-timeout raises a timeout error.
 

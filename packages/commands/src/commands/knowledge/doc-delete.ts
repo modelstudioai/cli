@@ -6,7 +6,7 @@ import {
   type FlagsDef,
   type RagDeleteFileResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const DOC_DELETE_FLAGS = {
   indexId: {
@@ -78,12 +78,12 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     // snake_case: body { index_id, doc_ids }
     const body = { index_id: flags.indexId, doc_ids: flags.docId };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.indexDeleteFile);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.indexDeleteFile);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

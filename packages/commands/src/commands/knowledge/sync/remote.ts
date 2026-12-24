@@ -118,12 +118,7 @@ export async function readSyncRemoteInventory(
   },
   localize: Localize,
 ): Promise<SyncRemoteInventory> {
-  const files = await listKnowledgeFiles(client, target.workspaceId, target.categoryId, localize);
-  const documents = await listKnowledgeDocuments(
-    client,
-    target.workspaceId,
-    target.indexId,
-    localize,
-  );
+  const files = await listKnowledgeFiles(client, target.categoryId, localize);
+  const documents = await listKnowledgeDocuments(client, target.indexId, localize);
   return associateSyncInventory({ files, documents, scopeTag: target.scopeTag }, localize);
 }

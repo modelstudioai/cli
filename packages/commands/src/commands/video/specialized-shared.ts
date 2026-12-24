@@ -1,7 +1,7 @@
 import {
   BailianError,
   ExitCode,
-  REGIONS,
+  modelGateway,
   resolveOutputDir,
   ASYNC_FLAG,
   assertTemporaryUploadSupported,
@@ -25,9 +25,9 @@ export const SPECIALIZED_VIDEO_TIMEOUT_FLOOR_SEC = 600;
 
 const BEIJING_ONLY_MESSAGE: LocalizedText = {
   "en-US":
-    "This model is available only in China (Beijing). Use the Beijing base URL (https://dashscope.aliyuncs.com) and a Beijing-region API Key.",
+    "This model is available only in China (Beijing). Use the Beijing base URL (https://ws-example.cn-beijing.maas.aliyuncs.com) and a Beijing-region API Key.",
   "zh-CN":
-    "该模型仅支持华北 2（北京）地域。请使用北京地域 base URL（https://dashscope.aliyuncs.com）和北京地域 API Key。",
+    "该模型仅支持华北 2（北京）地域。请使用北京地域 base URL（https://ws-example.cn-beijing.maas.aliyuncs.com）和北京地域 API Key。",
 };
 
 export const SPECIALIZED_VIDEO_SHARED_FLAGS = {
@@ -217,27 +217,8 @@ export function assertBeijingDashScopeEndpoint(
   endpointUrl: string,
   localize: (text: LocalizedText) => string,
 ): void {
-  let hostname: string;
-  try {
-    hostname = new URL(endpointUrl).hostname;
-  } catch {
-    return;
-  }
-  const beijingHost = new URL(REGIONS.cn).hostname;
-  if (hostname === beijingHost) return;
-  if (hostname.endsWith(".cn-beijing.maas.aliyuncs.com")) return;
-
-  const intlHost = new URL(REGIONS.intl).hostname;
-  const usHost = new URL(REGIONS.us).hostname;
-  const isKnownNonBeijing =
-    hostname === intlHost ||
-    hostname === usHost ||
-    hostname.includes("dashscope-intl") ||
-    hostname.includes("dashscope-us") ||
-    hostname.includes("ap-southeast-1") ||
-    hostname.includes("us-east-1");
-  if (!isKnownNonBeijing) return;
-
+  const { region } = modelGateway(endpointUrl);
+  if (!region || region === "cn-beijing") return;
   throw new BailianError(localize(BEIJING_ONLY_MESSAGE), ExitCode.USAGE);
 }
 

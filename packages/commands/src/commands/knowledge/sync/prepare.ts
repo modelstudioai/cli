@@ -56,7 +56,7 @@ export async function prepareSync(options: SyncPrepareOptions) {
   const directory = resolve(options.directory);
   const stateFile = resolve(options.stateFile ?? defaultSyncStatePath(directory, indexId));
   const scope = {
-    endpointOrigin: new URL(ragEndpoint(workspaceId, RAG_PATHS.indexList)).origin,
+    endpointOrigin: new URL(ragEndpoint(client, RAG_PATHS.indexList)).origin,
     workspaceId,
     indexId,
   };
@@ -72,7 +72,7 @@ export async function prepareSync(options: SyncPrepareOptions) {
     localize,
   );
   const scan = await scanSyncDirectory(directory, stateFile, localize);
-  const indexes = await listKnowledgeIndexes(client, workspaceId, localize);
+  const indexes = await listKnowledgeIndexes(client, localize);
   const index = indexes.find((candidate) => candidate.id === indexId);
   if (!index || (index.knowledgeType != null && index.knowledgeType !== "document"))
     throw new BailianError(
@@ -84,7 +84,6 @@ export async function prepareSync(options: SyncPrepareOptions) {
     );
   const categoryId = await resolveSyncCategory(
     client,
-    workspaceId,
     checkpoint.state?.target.categoryId ?? options.categoryId,
     localize,
   );

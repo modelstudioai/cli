@@ -161,7 +161,7 @@ export function memorySyncForPlatform(_platform: NodeJS.Platform) {
           let submission;
           try {
             submission = await ctx.client.requestJson<MemoryAddAsyncResponse>({
-              path: memoryEndpoint(workspaceId, memoryAddAsyncPath()),
+              path: memoryEndpoint(ctx.client, memoryAddAsyncPath()),
               method: "POST",
               body: item.request,
               signal: controller.signal,
@@ -191,7 +191,6 @@ export function memorySyncForPlatform(_platform: NodeJS.Platform) {
             );
           const polled = await pollMemoryEvents({
             client: ctx.client,
-            workspaceId,
             eventId: submission.event_id,
             timeoutMs: 120000,
             intervalMs: 1500,

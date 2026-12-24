@@ -79,11 +79,9 @@ export const SERVICE_PLANES: readonly ServicePlane[] = [
   },
   {
     key: "custom-model-import",
-    // The import API uses the public DashScope host with the underscore path in
-    // both regions (cn-beijing dashscope / Singapore dashscope-intl). The site
-    // follows the resolved host, not a fixed product verdict.
+    // Both the workspace path and the explicitly configured legacy path follow the active host.
     site: "follow",
-    prefixes: ["/api/v1/custom_models/"],
+    prefixes: ["/api/v1/custom_models/", "/api/v1/custom-models/"],
   },
 ];
 

@@ -12,7 +12,13 @@ const localize = (text: LocalizedText) => (typeof text === "string" ? text : tex
 function fixture(pages: unknown[]) {
   const requestJson = vi.fn();
   for (const page of pages) requestJson.mockResolvedValueOnce(page);
-  return { requestJson, client: { requestJson } as unknown as Client };
+  return {
+    requestJson,
+    client: {
+      baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+      requestJson,
+    } as unknown as Client,
+  };
 }
 test("file inventory follows every cursor in the exact workspace and category", async () => {
   const { client, requestJson } = fixture([
@@ -21,9 +27,7 @@ test("file inventory follows every cursor in the exact workspace and category", 
     { data: { fileList: [{ fileId: "file-3" }], nextToken: "" } },
   ]);
   expect(
-    (await listKnowledgeFiles(client, "ws-test", "category-test", localize)).map(
-      (file) => file.fileId,
-    ),
+    (await listKnowledgeFiles(client, "category-test", localize)).map((file) => file.fileId),
   ).toEqual(["file-1", "file-2", "file-3"]);
   expect(requestJson.mock.calls.map(([request]) => request.body)).toEqual([
     { categoryId: "category-test", maxResult: 100 },
@@ -37,7 +41,7 @@ test.each([undefined, null, ""])(
   "an explicit empty inventory ends with terminal token %j",
   async (nextToken) => {
     const { client, requestJson } = fixture([{ data: { fileList: [], nextToken } }]);
-    expect(await listKnowledgeFiles(client, "ws", "category", localize)).toEqual([]);
+    expect(await listKnowledgeFiles(client, "category", localize)).toEqual([]);
     expect(requestJson).toHaveBeenCalledOnce();
   },
 );
@@ -52,7 +56,7 @@ test.each([
   { data: { fileList: [{ fileId: "file" }], nextToken: 4 } },
 ])("malformed page fails closed: %j", async (page) => {
   const { client } = fixture([page]);
-  await expect(listKnowledgeFiles(client, "ws", "category", localize)).rejects.toMatchObject({
+  await expect(listKnowledgeFiles(client, "category", localize)).rejects.toMatchObject({
     exitCode: 1,
   });
 });
@@ -65,7 +69,7 @@ test("a repeated cursor or duplicate file across pages cannot return a partial i
       { data: { fileList: [{ fileId: "file-1" }], nextToken: "again" } },
       { data: second },
     ]);
-    await expect(listKnowledgeFiles(client, "ws", "category", localize)).rejects.toMatchObject({
+    await expect(listKnowledgeFiles(client, "category", localize)).rejects.toMatchObject({
       exitCode: 1,
     });
     expect(requestJson).toHaveBeenCalledTimes(2);
@@ -77,5 +81,5 @@ test("later service errors preserve the original error without returning the fir
   ]);
   const original = new BailianError("original service failure", ExitCode.GENERAL);
   requestJson.mockRejectedValueOnce(original);
-  await expect(listKnowledgeFiles(client, "ws", "category", localize)).rejects.toBe(original);
+  await expect(listKnowledgeFiles(client, "category", localize)).rejects.toBe(original);
 });

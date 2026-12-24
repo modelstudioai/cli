@@ -6,7 +6,7 @@ import {
   type FlagsDef,
   type RagBatchUpdateTagResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const DOC_TAG_FLAGS = {
   docId: {
@@ -81,14 +81,14 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     const body = {
       fileInfos: flags.docId.map((fileId) => ({ fileId, tags: flags.tag })),
       updateMode: (flags.mode ?? "append").toUpperCase(),
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.batchUpdateFileTag);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.batchUpdateFileTag);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

@@ -11,11 +11,10 @@ import {
 
 export function createKnowledgeIndex(
   client: Client,
-  workspaceId: string,
   body: Record<string, unknown>,
 ): Promise<RagCreateIndexV2Response> {
   return client.requestJson({
-    path: ragEndpoint(workspaceId, RAG_PATHS.indexCreateV2),
+    path: ragEndpoint(client, RAG_PATHS.indexCreateV2),
     method: "POST",
     body,
   });
@@ -23,7 +22,6 @@ export function createKnowledgeIndex(
 
 export async function importKnowledgeFiles(
   client: Client,
-  workspaceId: string,
   indexId: string,
   fileIds: string[],
   localize: (text: LocalizedText) => string,
@@ -38,7 +36,7 @@ export async function importKnowledgeFiles(
     );
   }
   return client.requestJson({
-    path: ragEndpoint(workspaceId, RAG_PATHS.indexJobCreate),
+    path: ragEndpoint(client, RAG_PATHS.indexJobCreate),
     method: "POST",
     body: { indexId, sourceType: "DATA_CENTER_FILE", docIds: fileIds },
   });

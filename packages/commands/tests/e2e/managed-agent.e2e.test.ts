@@ -56,6 +56,7 @@ vaults:
 `;
 const RUNTIME_BINDING_ENV = {
   DASHSCOPE_API_KEY: "sk-e2e-agent-runtime-binding",
+  DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
   BAILIAN_BASE_URL: "http://127.0.0.1:1/api/v1/agentstudio",
 };
 
@@ -534,6 +535,7 @@ describe("e2e: managed-agent", () => {
       ],
       {
         DASHSCOPE_API_KEY: "sk-e2e-apply-diagnostics",
+        DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
         BAILIAN_BASE_URL: "http://127.0.0.1:1",
       },
     );
@@ -584,6 +586,7 @@ agents:
     const baseArgs = ["managed-agent", "apply", "--file", configPath, "--yes"];
     const env = {
       DASHSCOPE_API_KEY: "sk-e2e-apply-error",
+      DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
       BAILIAN_BASE_URL: `http://127.0.0.1:${address.port}`,
     };
 
@@ -856,6 +859,7 @@ defaults:
         ],
         {
           DASHSCOPE_API_KEY: "sk-e2e-agent-official-skill",
+          DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
           BAILIAN_BASE_URL: "http://127.0.0.1:1/api/v1/agentstudio",
         },
       );
@@ -1066,6 +1070,7 @@ defaults:
     ];
     const env = {
       DASHSCOPE_API_KEY: "sk-e2e-agent-skill-zip",
+      DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
       BAILIAN_BASE_URL: `http://127.0.0.1:${address.port}/api/v1/agentstudio`,
     };
 
@@ -1150,7 +1155,10 @@ defaults:
         "--output",
         "json",
       ],
-      { DASHSCOPE_API_KEY: "sk-e2e-agent-create" },
+      {
+        DASHSCOPE_API_KEY: "sk-e2e-agent-create",
+        DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+      },
     );
     expect(exitCode, stderr).toBe(0);
     const data = parseStdoutJson<{
@@ -1203,6 +1211,7 @@ defaults:
     ];
     const env = {
       DASHSCOPE_API_KEY: "sk-e2e-agent-create",
+      DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
       BAILIAN_BASE_URL: `http://127.0.0.1:${address.port}/api/v1/agentstudio`,
     };
     try {
@@ -1257,6 +1266,7 @@ defaults:
     ];
     const env = {
       DASHSCOPE_API_KEY: "sk-e2e-environment-create",
+      DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
       BAILIAN_BASE_URL: `http://127.0.0.1:${address.port}/api/v1/agentstudio`,
     };
     try {
@@ -1314,7 +1324,10 @@ vaults:
           configPath,
           "--yes",
         ],
-        { DASHSCOPE_API_KEY: "sk-e2e-vault-credential" },
+        {
+          DASHSCOPE_API_KEY: "sk-e2e-vault-credential",
+          DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+        },
       );
       expect(exitCode).toBe(2);
       expect(stderr).toMatch(/E2E_SECRET_THAT_MUST_NOT_EXIST.*not set or is empty/i);
@@ -1403,6 +1416,7 @@ vaults:
     ];
     const env = {
       DASHSCOPE_API_KEY: "sk-e2e-vault-credential",
+      DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
       ANTHROPIC_API_KEY: "credential-secret-must-not-leak",
     };
     try {
@@ -1611,7 +1625,10 @@ vaults:
         "agents.e2e-missing.yaml",
         "--quiet",
       ],
-      { DASHSCOPE_API_KEY: "sk-e2e-skill-list" },
+      {
+        DASHSCOPE_API_KEY: "sk-e2e-skill-list",
+        DASHSCOPE_BASE_URL: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+      },
     );
     // all 是合法值：不应报 --source 用法错误，而是走到配置加载后因文件缺失退出
     expect(exitCode).toBe(2);

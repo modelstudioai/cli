@@ -421,9 +421,7 @@ for (const scenario of cases) {
     const preview = await invoke(scenario, { format: "json", quiet: true, dryRun: true });
     expect(preview.exitCode, preview.stderr).toBe(0);
     const data = JSON.parse(preview.stdout);
-    expect(data.endpoint ?? data.steps?.[0]?.endpoint).toContain(
-      "https://ws-test.cn-beijing.maas.aliyuncs.com/",
-    );
+    expect(data.endpoint ?? data.steps?.[0]?.endpoint).toContain("https://fixture.invalid/");
     expect(requests).toEqual([]);
   });
 }

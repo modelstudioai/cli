@@ -8,7 +8,7 @@ import {
   type FlagsDef,
   type RagMutationResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 import { readUtf8TextFile } from "./upload-support.ts";
 
 const CHUNK_ADD_FLAGS = {
@@ -177,7 +177,7 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     // dry-run also reads the file and parses --field (rehearsal semantics)
@@ -204,7 +204,7 @@ export default defineCommand({
       ...(flags.docId ? { dataId: flags.docId } : {}),
       field,
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.chunkCreate);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.chunkCreate);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

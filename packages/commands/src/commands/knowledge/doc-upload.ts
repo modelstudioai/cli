@@ -10,7 +10,6 @@ import {
   type FlagsDef,
 } from "bailian-cli-core";
 import {
-  resolveWorkspaceId,
   WORKSPACE_FLAG,
   failedImportDocs,
   importJobFailureMessage,
@@ -155,7 +154,6 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
     const format = settings.output;
     const parserOptions = { parser: "AUTO_SELECT", ...readParserOptions(flags, ctx.localize) };
 
@@ -201,7 +199,7 @@ export default defineCommand({
       const steps = checkedFiles.flatMap((checkedFile) => [
         {
           step: "applyFileUploadLease",
-          endpoint: ragEndpoint(workspaceId, RAG_PATHS.applyFileUploadLease),
+          endpoint: ragEndpoint(ctx.client, RAG_PATHS.applyFileUploadLease),
           request: {
             category: categoryPlaceholder,
             ...(flags.categoryType ? { categoryType: flags.categoryType } : {}),
@@ -217,7 +215,7 @@ export default defineCommand({
         },
         {
           step: "addFile",
-          endpoint: ragEndpoint(workspaceId, RAG_PATHS.addFile),
+          endpoint: ragEndpoint(ctx.client, RAG_PATHS.addFile),
           request: {
             leaseId: "<leaseId>",
             category: categoryPlaceholder,
@@ -230,7 +228,7 @@ export default defineCommand({
       if (flags.indexId) {
         steps.push({
           step: "createImportJob",
-          endpoint: ragEndpoint(workspaceId, RAG_PATHS.indexJobCreate),
+          endpoint: ragEndpoint(ctx.client, RAG_PATHS.indexJobCreate),
           request: {
             indexId: flags.indexId,
             // Live-verified: the field name is docIds (not documentIds as in the
@@ -255,7 +253,6 @@ export default defineCommand({
       try {
         const { fileId } = await uploadKnowledgeFile({
           client: ctx.client,
-          workspaceId,
           filePath: checkedFile.filePath,
           sizeBytes: checkedFile.sizeBytes,
           categoryId,
@@ -286,7 +283,6 @@ export default defineCommand({
       try {
         const job = await importKnowledgeFiles(
           ctx.client,
-          workspaceId,
           flags.indexId,
           uploaded.map((item) => item.fileId),
           ctx.localize,
@@ -295,7 +291,7 @@ export default defineCommand({
         if (flags.wait && ingestionId) {
           const statusResponse = await pollImportJob(ctx.client, settings, {
             output: ctx.output,
-            statusUrl: importJobStatusUrl(workspaceId, flags.indexId, ingestionId).toString(),
+            statusUrl: importJobStatusUrl(ctx.client, flags.indexId, ingestionId).toString(),
             intervalSec: flags.pollInterval ?? 5,
           });
           finalStatus = importJobStatus(statusResponse);

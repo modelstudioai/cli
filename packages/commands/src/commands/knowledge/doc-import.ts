@@ -9,7 +9,6 @@ import {
 } from "bailian-cli-core";
 import {
   WORKSPACE_FLAG,
-  resolveWorkspaceId,
   importJobStatusUrl,
   pollImportJob,
   failedImportDocs,
@@ -155,8 +154,8 @@ export default defineCommand({
   },
   async run(ctx) {
     const { flags, settings } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.indexJobCreate);
+
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.indexJobCreate);
     const request = {
       indexId: flags.indexId,
       ...(flags.chunkMode !== undefined ? { chunkMode: flags.chunkMode } : {}),
@@ -192,7 +191,7 @@ export default defineCommand({
       try {
         status = await pollImportJob(ctx.client, settings, {
           output: ctx.output,
-          statusUrl: importJobStatusUrl(workspaceId, flags.indexId, ingestionId).toString(),
+          statusUrl: importJobStatusUrl(ctx.client, flags.indexId, ingestionId).toString(),
           intervalSec: flags.pollInterval ?? 5,
         });
         if (failedImportDocs(status).length)

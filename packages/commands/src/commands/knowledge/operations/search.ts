@@ -7,8 +7,7 @@ import {
 
 export function searchKnowledge(
   client: Client,
-  workspaceId: string,
   body: KnowledgeSearchRequest,
 ): Promise<KnowledgeSearchResponse> {
-  return client.requestJson({ path: knowledgeSearchEndpoint(workspaceId), method: "POST", body });
+  return client.requestJson({ path: knowledgeSearchEndpoint(client), method: "POST", body });
 }

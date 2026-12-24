@@ -820,7 +820,7 @@
     "stdout": "最终答案\n",
     "requests": [
       {
-        "url": "https://ws-fixture.cn-beijing.maas.aliyuncs.com/api/v2/apps/knowledge/chat",
+        "url": "https://fixture.invalid/api/v2/apps/knowledge/chat",
         "method": "POST",
         "body": {
           "input": {
@@ -979,7 +979,7 @@
     },
     "requests": [
       {
-        "url": "https://ws-fixture.cn-beijing.maas.aliyuncs.com/api/v2/apps/knowledge/chat",
+        "url": "https://fixture.invalid/api/v2/apps/knowledge/chat",
         "method": "POST",
         "body": {
           "input": {
@@ -1004,7 +1004,7 @@
     "stdout": "[Planning]\n规划内容\n[Tools]\n工具摘要\n[Answer]\n最终答案\nSources:\n{\"doc_id\":\"file-fixture\",\"citation\":1}\nclip: 00:00.000–00:28.000\nclip_description: 画面描述\nvideo_url: https://example.com/video.mp4\nimage_url: https://example.com/frame.png\naudio_segment: {\"start_time\":10760,\"end_time\":75480,\"content\":\"音频转写\",\"speaker\":{\"name\":\"speaker-fixture\"}}\n",
     "requests": [
       {
-        "url": "https://ws-fixture.cn-beijing.maas.aliyuncs.com/api/v2/apps/knowledge/chat",
+        "url": "https://fixture.invalid/api/v2/apps/knowledge/chat",
         "method": "POST",
         "body": {
           "input": {
@@ -1163,7 +1163,7 @@
     },
     "requests": [
       {
-        "url": "https://ws-fixture.cn-beijing.maas.aliyuncs.com/api/v2/apps/knowledge/chat",
+        "url": "https://fixture.invalid/api/v2/apps/knowledge/chat",
         "method": "POST",
         "body": {
           "input": {

@@ -17,7 +17,7 @@ function setup(wait: boolean) {
     settings: { quiet: true, timeout: 1, output: "json" },
     output: createOutputReporter({ settings: { output: "json", quiet: true, verbose: false } })
       .output,
-    client: { requestJson },
+    client: { baseUrl: "https://ws_test.cn-beijing.maas.aliyuncs.com", requestJson },
     localize: (text: string | { "en-US": string }) =>
       typeof text === "string" ? text : text["en-US"],
   } as unknown as Parameters<typeof command.run>[0];

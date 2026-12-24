@@ -24,10 +24,10 @@ const deps = {
     dryRun: false,
     telemetry: false,
   },
-  baseUrl: "https://dashscope.aliyuncs.com",
+  baseUrl: "https://ws_test.cn-beijing.maas.aliyuncs.com",
   apiCred: {
     token: "synthetic-test-key",
-    baseUrl: "https://dashscope.aliyuncs.com",
+    baseUrl: "https://ws_test.cn-beijing.maas.aliyuncs.com",
     source: "flag",
   },
 } satisfies ConstructorParameters<typeof Client>[0];

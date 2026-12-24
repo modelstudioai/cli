@@ -1,5 +1,4 @@
 import {
-  formatCommand,
   defineCommand,
   DECISION_REGIONS,
   DEFAULT_DECISION_MODEL,
@@ -18,6 +17,7 @@ import {
 
 export default defineCommand({
   defaultOutput: "json",
+  modelRegion: (flags) => flags.region,
   description: {
     "en-US": "Run the decision model: typed choice / noul / score answers with probabilities",
     "zh-CN": "调用决策模型：一次返回 choice / noul / score 判定结果及概率分布",
@@ -144,13 +144,7 @@ export default defineCommand({
       state: input.state,
       questions: input.questions,
     };
-    const endpoint = resolveDecisionEndpoint({
-      workspaceId: flags.workspaceId || settings.workspaceId,
-      region: flags.region ?? DEFAULT_DECISION_REGION,
-      commandPrefix: formatCommand(ctx.identity),
-      client: ctx.client,
-      localize: ctx.localize,
-    });
+    const endpoint = resolveDecisionEndpoint(ctx.client);
     const format = settings.output;
 
     if (settings.dryRun) {

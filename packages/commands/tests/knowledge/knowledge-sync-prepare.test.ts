@@ -36,7 +36,10 @@ async function fixture() {
     directory,
     workspaceId: "ws",
     indexId: "index",
-    client: { requestJson } as unknown as Client,
+    client: {
+      baseUrl: "https://ws.cn-beijing.maas.aliyuncs.com",
+      requestJson,
+    } as unknown as Client,
     localize,
     requestJson,
   };

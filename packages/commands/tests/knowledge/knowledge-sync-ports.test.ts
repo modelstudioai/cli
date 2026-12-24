@@ -15,7 +15,10 @@ function fixture() {
   const ports = createSyncExecutionPorts({
     output: createOutputReporter({ settings: { output: "json", quiet: true, verbose: false } })
       .output,
-    client: { requestJson } as unknown as Client,
+    client: {
+      baseUrl: "https://ws.cn-beijing.maas.aliyuncs.com",
+      requestJson,
+    } as unknown as Client,
     target: { workspaceId: "ws", indexId: "index", categoryId: "category", scopeTag: tags[0] },
     settings: { timeout: 1, quiet: true } as Settings,
     pollInterval: 0,

@@ -34,7 +34,10 @@ async function fixture() {
   const prepare = (flags: { workspaceId: string; name?: string; stateFile?: string }) =>
     command.prepare!({
       flags,
-      client: { requestJson },
+      client: {
+        baseUrl: "https://" + flags.workspaceId + ".cn-beijing.maas.aliyuncs.com",
+        requestJson,
+      },
       localize: (text: string | { "en-US": string }) =>
         typeof text === "string" ? text : text["en-US"],
     } as unknown as Parameters<NonNullable<typeof command.prepare>>[0]);

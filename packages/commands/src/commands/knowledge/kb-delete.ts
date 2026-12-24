@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type RagMutationResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const KB_DELETE_FLAGS = {
   indexId: {
@@ -47,12 +47,12 @@ export default defineCommand({
   exampleArgs: ["--index-id idx-xxx --workspace-id ws-xxx", "--index-id idx-xxx --yes"],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     // This endpoint is back to snake_case: body { index_id }
     const body = { index_id: flags.indexId };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.indexDelete);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.indexDelete);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

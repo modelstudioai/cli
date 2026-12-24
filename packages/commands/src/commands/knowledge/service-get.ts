@@ -8,7 +8,7 @@ import {
   type RagAgentDetail,
   type LocalizedText,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const SERVICE_GET_FLAGS = {
   agentId: {
@@ -124,12 +124,12 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     if (settings.dryRun) {
       ctx.output.result({
-        endpoint: ragEndpoint(workspaceId, RAG_PATHS.agentGet),
+        endpoint: ragEndpoint(ctx.client, RAG_PATHS.agentGet),
         request: {
           agent_id: flags.agentId,
           ...(flags.agentVersion ? { agent_version: flags.agentVersion } : {}),
@@ -138,12 +138,7 @@ export default defineCommand({
       return;
     }
 
-    const response = await getKnowledgeService(
-      ctx.client,
-      workspaceId,
-      flags.agentId,
-      flags.agentVersion,
-    );
+    const response = await getKnowledgeService(ctx.client, flags.agentId, flags.agentVersion);
 
     let text: string | undefined;
     if (format === "text") {

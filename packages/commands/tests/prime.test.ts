@@ -15,15 +15,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { resolvePrimeEndpoint, validatePrimeFlags } from "../src/commands/shared/prime.ts";
 import videoGenerate from "../src/commands/video/generate.ts";
 
-function createUrlResolver(baseUrl: string, usesDefaultBaseUrl: boolean) {
-  return {
-    url(path: string, defaultBaseUrl?: () => string): string {
-      const resolvedBaseUrl = usesDefaultBaseUrl && defaultBaseUrl ? defaultBaseUrl() : baseUrl;
-      return resolvedBaseUrl + path;
-    },
-  };
-}
-
 describe("Prime command helpers", () => {
   test("要求显式 model，且 workspace flag 只能与 Prime 一起使用", () => {
     expect(validatePrimeFlags({ prime: true })).toMatch(/--model/);
@@ -36,7 +27,7 @@ describe("Prime command helpers", () => {
       flags: { workspaceId: "ws_test" },
       settings: {},
       identity: { binName: "bl" },
-      client: createUrlResolver("https://dashscope.aliyuncs.com", true),
+      client: { baseUrl: "https://ws_test.cn-beijing.maas.aliyuncs.com", baseUrlIsDefault: false },
     };
 
     expect(
@@ -54,7 +45,7 @@ describe("Prime command helpers", () => {
       flags: {},
       settings: {},
       identity: { binName: "bl" },
-      client: createUrlResolver("https://example.test", false),
+      client: { baseUrl: "https://example.test", baseUrlIsDefault: false },
     };
 
     expect(resolvePrimeEndpoint(ctx, "/compatible-mode/v1/chat/completions")).toBe(
@@ -128,7 +119,11 @@ describe("Prime video upload origins", () => {
       credentialSource?: ApiKeyCredential["source"];
     } = {},
   ) {
-    const baseUrl = options.baseUrl ?? REGIONS.cn;
+    const baseUrl =
+      options.baseUrl ??
+      (flags.workspaceId || options.modelWorkspaceId
+        ? workspaceOrigin
+        : "https://trial.cn-beijing.maas.aliyuncs.com");
     const localize = (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]);
     let stdout = "";
     let stderr = "";
@@ -161,7 +156,7 @@ describe("Prime video upload origins", () => {
         identity,
         settings,
         baseUrl,
-        baseUrlIsDefault: options.baseUrl === undefined,
+        baseUrlIsDefault: baseUrl === "https://trial.cn-beijing.maas.aliyuncs.com",
         modelWorkspaceId: options.modelWorkspaceId,
         modelConfigName: "default",
         apiCred: {
@@ -284,7 +279,7 @@ describe("Prime video upload origins", () => {
 
   test("rejects a missing default workspace before making an upload request", async () => {
     await expect(runVideo({ file: fixturePath })).rejects.toMatchObject({
-      message: "Workspace ID is required for the default Prime endpoint.",
+      message: expect.stringMatching(/workspace endpoint is required/i),
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });

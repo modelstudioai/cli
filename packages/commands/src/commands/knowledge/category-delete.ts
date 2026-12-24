@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type RagConnectorResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { WORKSPACE_FLAG } from "./shared.ts";
 
 const CATEGORY_DELETE_FLAGS = {
   categoryId: {
@@ -39,11 +39,11 @@ export default defineCommand({
   exampleArgs: ["--category-id cate-xxx --workspace-id ws-xxx", "--category-id cate-xxx --yes"],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     const body = { categoryId: flags.categoryId };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.deleteCategory);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.deleteCategory);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

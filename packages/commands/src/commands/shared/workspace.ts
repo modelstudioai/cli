@@ -53,9 +53,11 @@ export function resolveWorkspaceId(ctx: {
   flags: { workspaceId?: string };
   settings: { workspaceId?: string };
   identity: { binName: string };
+  client?: Pick<CommandContext["client"], "modelWorkspaceId">;
   localize?: CommandContext["localize"];
 }): string {
-  const workspaceId = ctx.flags.workspaceId || ctx.settings.workspaceId;
+  const workspaceId =
+    ctx.client?.modelWorkspaceId || ctx.flags.workspaceId || ctx.settings.workspaceId;
   if (!workspaceId) {
     const configCommand = formatCommand(ctx.identity, "config set workspace_id <id>");
     const hint = {

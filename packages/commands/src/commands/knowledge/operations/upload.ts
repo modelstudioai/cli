@@ -20,7 +20,6 @@ export interface UploadCheckpoint {
 
 export interface KnowledgeUploadOptions {
   client: Client;
-  workspaceId: string;
   filePath: string;
   sizeBytes: number;
   categoryId: string;
@@ -38,7 +37,6 @@ export async function uploadKnowledgeFile(
 ): Promise<UploadCheckpoint & { fileId: string }> {
   const {
     client,
-    workspaceId,
     filePath,
     sizeBytes,
     categoryId,
@@ -64,7 +62,7 @@ export async function uploadKnowledgeFile(
   // 1) Apply for an upload lease (gotcha: the category parameter is named
   //    category, not categoryId; sizeBytes must be a string)
   const lease = await client.requestJson<RagUploadLeaseResponse>({
-    path: ragEndpoint(workspaceId, RAG_PATHS.applyFileUploadLease),
+    path: ragEndpoint(client, RAG_PATHS.applyFileUploadLease),
     method: "POST",
     body: {
       category: categoryId,
@@ -148,7 +146,7 @@ export async function uploadKnowledgeFile(
 
   // 3) Register the file
   const added = await client.requestJson<RagAddFileResponse>({
-    path: ragEndpoint(workspaceId, RAG_PATHS.addFile),
+    path: ragEndpoint(client, RAG_PATHS.addFile),
     method: "POST",
     body: {
       leaseId,

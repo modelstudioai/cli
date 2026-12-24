@@ -30,7 +30,10 @@ async function fixture() {
     scan,
     remote,
     requestJson,
-    client: { requestJson } as unknown as Client,
+    client: {
+      baseUrl: "https://ws.cn-beijing.maas.aliyuncs.com",
+      requestJson,
+    } as unknown as Client,
     target: {
       workspaceId: "ws",
       indexId: "index",

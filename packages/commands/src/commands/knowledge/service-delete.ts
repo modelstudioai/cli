@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type RagAgentMutationResponse,
 } from "bailian-cli-core";
-import { agentMutationField, resolveWorkspaceId, WORKSPACE_FLAG } from "./shared.ts";
+import { agentMutationField, WORKSPACE_FLAG } from "./shared.ts";
 
 const SERVICE_DELETE_FLAGS = {
   agentId: {
@@ -51,11 +51,11 @@ export default defineCommand({
   exampleArgs: ["--agent-id aid-xxx --workspace-id ws-xxx", "--agent-id aid-xxx --yes"],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     const body = { agent_id: flags.agentId };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.agentDelete);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.agentDelete);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

@@ -5,14 +5,20 @@ const localize = (text: LocalizedText) => (typeof text === "string" ? text : tex
 function clientFor(pages: unknown[]) {
   const requestJson = vi.fn();
   for (const page of pages) requestJson.mockResolvedValueOnce(page);
-  return { client: { requestJson } as unknown as Client, requestJson };
+  return {
+    client: {
+      baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+      requestJson,
+    } as unknown as Client,
+    requestJson,
+  };
 }
 test("resolves one real default ID across all pages", async () => {
   const { client, requestJson } = clientFor([
     { data: { categoryList: [{ categoryId: "custom" }], nextToken: "next" } },
     { data: { categoryList: [{ categoryId: "real-default", isDefault: true }] } },
   ]);
-  expect(await resolveSyncCategory(client, "ws", undefined, localize)).toBe("real-default");
+  expect(await resolveSyncCategory(client, undefined, localize)).toBe("real-default");
   expect(requestJson.mock.calls[1][0].body).toEqual({
     type: "UNSTRUCTURED",
     maxResult: 100,
@@ -30,7 +36,7 @@ test("explicit category is checked by exact ID, not default or name", async () =
       },
     },
   ]);
-  expect(await resolveSyncCategory(client, "ws", "custom", localize)).toBe("custom");
+  expect(await resolveSyncCategory(client, "custom", localize)).toBe("custom");
 });
 test.each([
   { categoryList: [] },
@@ -47,7 +53,7 @@ test.each([
   {},
 ])("incomplete or ambiguous category listing fails %#", async (data) => {
   const { client } = clientFor([{ data }]);
-  await expect(resolveSyncCategory(client, "ws", undefined, localize)).rejects.toThrow();
+  await expect(resolveSyncCategory(client, undefined, localize)).rejects.toThrow();
 });
 test("later page failure is not hidden by an earlier default", async () => {
   const { client, requestJson } = clientFor([
@@ -55,12 +61,12 @@ test("later page failure is not hidden by an earlier default", async () => {
   ]);
   const failure = new Error("service error");
   requestJson.mockRejectedValueOnce(failure);
-  await expect(resolveSyncCategory(client, "ws", undefined, localize)).rejects.toBe(failure);
+  await expect(resolveSyncCategory(client, undefined, localize)).rejects.toBe(failure);
 });
 test("repeated cursor is rejected", async () => {
   const { client } = clientFor([
     { data: { categoryList: [{ categoryId: "one" }], nextToken: "same" } },
     { data: { categoryList: [{ categoryId: "two" }], nextToken: "same" } },
   ]);
-  await expect(resolveSyncCategory(client, "ws", undefined, localize)).rejects.toThrow();
+  await expect(resolveSyncCategory(client, undefined, localize)).rejects.toThrow();
 });

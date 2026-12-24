@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type MemorySkillExportResponse,
 } from "bailian-cli-core";
-import { MEMORY_WORKSPACE_NOTE, WORKSPACE_FLAG, resolveWorkspaceId } from "./shared.ts";
+import { MEMORY_WORKSPACE_NOTE, WORKSPACE_FLAG } from "./shared.ts";
 
 const SKILL_EXPORT_FLAGS = {
   nodeId: {
@@ -42,7 +42,7 @@ export default defineCommand({
     const { settings, flags } = ctx;
 
     const format = settings.output;
-    const url = memoryEndpoint(resolveWorkspaceId(ctx), memorySkillExportPath(flags.nodeId));
+    const url = memoryEndpoint(ctx.client, memorySkillExportPath(flags.nodeId));
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint: url, method: "GET" });

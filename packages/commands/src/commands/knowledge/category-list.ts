@@ -5,7 +5,7 @@ import {
   type FlagsDef,
   type RagListCategoryResponse,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, truncateLine, WORKSPACE_FLAG } from "./shared.ts";
+import { truncateLine, WORKSPACE_FLAG } from "./shared.ts";
 
 const CATEGORY_LIST_FLAGS = {
   collectionId: {
@@ -63,7 +63,7 @@ export default defineCommand({
   exampleArgs: ["--workspace-id ws-xxx", "--name my-category", "--next-token <token>"],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     // type fixed to UNSTRUCTURED, not exposed as a flag (the only valid value today); note: maxResult is singular
@@ -75,7 +75,7 @@ export default defineCommand({
       ...(flags.nextToken ? { nextToken: flags.nextToken } : {}),
       ...(flags.maxResult !== undefined ? { maxResult: flags.maxResult } : {}),
     };
-    const endpoint = ragEndpoint(workspaceId, RAG_PATHS.listCategory);
+    const endpoint = ragEndpoint(ctx.client, RAG_PATHS.listCategory);
 
     if (settings.dryRun) {
       ctx.output.result({ endpoint, request: body });

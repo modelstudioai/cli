@@ -10,7 +10,6 @@ import {
 } from "bailian-cli-core";
 import { ansi } from "bailian-cli-runtime";
 import {
-  resolveWorkspaceId,
   PAGE_FLAGS,
   WORKSPACE_FLAG,
   failedImportDocs,
@@ -103,12 +102,12 @@ export default defineCommand({
   ],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
+
     const format = settings.output;
 
     // Both required flags are enforced by the parser up front; parameters go in
     // the query string (they are ignored in the body)
-    const url = new URL(ragEndpoint(workspaceId, RAG_PATHS.indexJobStatus));
+    const url = new URL(ragEndpoint(ctx.client, RAG_PATHS.indexJobStatus));
     url.searchParams.set("index_id", flags.indexId);
     url.searchParams.set("job_id", flags.jobId);
     if (flags.pageNumber !== undefined) {
