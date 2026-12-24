@@ -449,8 +449,13 @@ export function createOpenApiCredentialProvider(
                   "missing-aliyun-session",
                   "No OAuth refresh token is available. / 没有可用的 OAuth 刷新令牌。",
                 );
-              session = { ...session, refreshPending: true };
-              await save(profile, session);
+              deps.signal?.throwIfAborted();
+              await save(profile, { ...session, refreshPending: true });
+              if (deps.signal?.aborted) {
+                // Cancellation happened before sending the refresh request.
+                await save(profile, session);
+                deps.signal.throwIfAborted();
+              }
               let tokens;
               try {
                 tokens = await refreshAliyunTokens(profile, session.refreshToken, deps);
@@ -464,7 +469,13 @@ export function createOpenApiCredentialProvider(
               }
               session = { ...session, ...tokens, refreshPending: false, sts: undefined };
               // A rotated RT must be durable before any dependent business request.
-              await save(profile, session);
+              try {
+                await save(profile, session);
+              } catch {
+                // Retry the local commit while holding the session lock, using the same response.
+                assertReference(profile, purpose);
+                await save(profile, session);
+              }
             }
             session = {
               ...session,

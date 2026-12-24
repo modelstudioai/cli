@@ -151,25 +151,32 @@ export function createOAuthSecretStore(configDirectory: string): OAuthSecretStor
   }
 
   async function readFile(reference: string): Promise<string | undefined> {
-    if (!(await checkDirectory(false))) return undefined;
     const path = filePath(reference);
-    try {
-      const original = await lstat(path);
-      if (!original.isFile()) throw failure("file");
-      if (isWindows) await assertPrivateWindowsAcl(path);
-      const handle = await open(path, constants.O_RDONLY | noFollow);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!(await checkDirectory(false))) return undefined;
       try {
-        const status = await handle.stat();
-        if (!isPrivateFile(status) || status.ino !== original.ino || status.dev !== original.dev)
-          throw failure("file");
-        return await handle.readFile("utf8");
-      } finally {
-        await handle.close();
+        const original = await lstat(path);
+        // lstat can observe an inode just unlinked by an atomic replacement.
+        if (original.isFile() && original.nlink === 0) continue;
+        if (!isPrivateFile(original)) throw failure("file");
+        if (isWindows) await assertPrivateWindowsAcl(path);
+        const handle = await open(path, constants.O_RDONLY | noFollow);
+        try {
+          const status = await handle.stat();
+          // An atomic writer can replace the path or unlink this descriptor's inode.
+          if (status.ino !== original.ino || status.dev !== original.dev || status.nlink === 0)
+            continue;
+          if (!isPrivateFile(status)) throw failure("file");
+          return await handle.readFile("utf8");
+        } finally {
+          await handle.close();
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+        throw failure("file");
       }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw failure("file");
     }
+    throw failure("file");
   }
 
   async function syncDirectory(): Promise<void> {

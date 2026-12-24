@@ -287,3 +287,48 @@ test("replaces the target in one step with a complete new session", async () => 
   await store.write(reference, JSON.stringify(UPDATED));
   expect(await readdir(cacheDirectory())).toEqual([`${reference}.json`]);
 });
+
+test.each(unix ? ["before open", "after open"] : ["before open"])(
+  "reopens and validates a session atomically replaced %s",
+  async (timing) => {
+    const reference = randomUUID();
+    const store = createOAuthSecretStore(configDirectory);
+    const replacement = JSON.stringify(UPDATED);
+    await store.write(reference, PAYLOAD);
+    const actualOpen = files.open;
+    let replaced = false;
+    vi.spyOn(files, "open").mockImplementation(async (path, flags, mode) => {
+      if (path !== sessionPath(reference) || replaced) return actualOpen(path, flags, mode);
+      replaced = true;
+      if (timing === "before open") {
+        await store.write(reference, replacement);
+        return actualOpen(path, flags, mode);
+      }
+      const handle = await actualOpen(path, flags, mode);
+      await store.write(reference, replacement);
+      return handle;
+    });
+    syncBuiltinESMExports();
+    await expect(store.read(reference)).resolves.toBe(replacement);
+    expect(replaced).toBe(true);
+  },
+);
+
+test("reopens a session when lstat observes the unlinked inode during replacement", async () => {
+  const reference = randomUUID();
+  const store = createOAuthSecretStore(configDirectory);
+  const replacement = JSON.stringify(UPDATED);
+  await store.write(reference, PAYLOAD);
+  const actualLstat = files.lstat;
+  let replaced = false;
+  vi.spyOn(files, "lstat").mockImplementation((async (...args: Parameters<typeof actualLstat>) => {
+    const status = await actualLstat(...args);
+    if (args[0] !== sessionPath(reference) || replaced) return status;
+    replaced = true;
+    await store.write(reference, replacement);
+    return Object.assign(status, { nlink: 0 });
+  }) as typeof actualLstat);
+  syncBuiltinESMExports();
+  await expect(store.read(reference)).resolves.toBe(replacement);
+  expect(replaced).toBe(true);
+});
