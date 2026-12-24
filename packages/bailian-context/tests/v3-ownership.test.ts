@@ -1,4 +1,4 @@
-import {legacyHome} from "./legacy-home.ts";
+import { legacyHome } from "./legacy-home.ts";
 import { it, expect, vi } from "vitest";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -76,7 +76,9 @@ it("16 CLI proxy and MCP record only the executor, Web and CLI usage queries nev
       ["--cloud", "false"],
       ["--no-cluod"],
     ])
-      await expect(runCli(["query", "synthetic", ...flags, "--home", home], hooks)).rejects.toThrow();
+      await expect(
+        runCli(["query", "synthetic", ...flags, "--home", home], hooks),
+      ).rejects.toThrow();
     expect(sent).not.toHaveBeenCalled();
     await runCli(["query", "synthetic", "--mode", "hybrid", "--home", home, "--json"], hooks);
     expect(sent).toHaveBeenCalledTimes(2);

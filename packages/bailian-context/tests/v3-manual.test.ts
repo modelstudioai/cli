@@ -798,6 +798,29 @@ it("round robins 70 originals across audiences while keeping same-label conversa
     true,
   );
 });
+it("checks daily content and source while ignoring phone-like digits in generated UUIDs", async () => {
+  const { b } = await setupCloudDream();
+  const dream = b.archive!.cloudDream!;
+  const segmentId = "abcdefab-abcd-4abc-8abc-a13800000000";
+  const text = "导出规则采用单栏";
+  const { relPath } = b.engine.mdStore.appendDailyEntry({
+    segmentId,
+    text,
+    source: "cli",
+    scope: "default",
+  });
+  dream.register(relPath, segmentId, text);
+  expect(b.archive!.store.all("dreamNote")).toHaveLength(1);
+  const otherId = "abcdefab-abcd-4abc-8abc-aaaaaaaaaaaa";
+  b.engine.mdStore.appendDailyEntry({
+    segmentId: otherId,
+    text: "联系电话 13800000000",
+    source: "cli",
+    scope: "default",
+  });
+  dream.register(relPath, otherId, "联系电话 13800000000");
+  expect(b.archive!.store.all("dreamNote")).toHaveLength(1);
+});
 it("drains 70 daily originals with the legacy limit", async () => {
   const { b, flags } = await setupCloudDream();
   for (const [source, size] of [

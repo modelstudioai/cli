@@ -59,14 +59,14 @@ pctx connect skill --dir "./我的技能"    # 在目标目录下创建 bailian-
 pctx connect mcp                # 打印可复制的 stdio 配置
 ```
 
-| 宿主与官方协议 | 用户配置与启动 | 新增内容和降级 |
-| --- | --- | --- |
-| [Codex 本机](https://developers.openai.com/codex/hooks) | CODEX_HOME 或 ~/.codex，hooks.json 和 config.toml | SessionStart 建立 sessions 末尾游标，读取用户消息与明确的最终回答，识别成功的 apply_patch |
-| [Claude Code](https://code.claude.com/docs/en/hooks) | CLAUDE_CONFIG_DIR 或 ~/.claude，settings.json，用户 MCP 在 ~/.claude.json | projects 下会话 ID 一致的纯文本消息，Write、Edit、MultiEdit |
-| [Cursor IDE](https://cursor.com/docs/agent/hooks) | ~/.cursor/hooks.json v1，sessionStart | 按 conversation_id 和 generation_id 配对 beforeSubmitPrompt 与 afterAgentResponse，忽略思考事件。afterFileEdit 登记变更，不读取未规定格式的转录 |
-| [Qoder IDE](https://docs.qoder.com/extensions/hooks) | ~/.qoder/settings.json，SessionStart 或首次 UserPromptSubmit | 增量读取 projects 下 transcript 目录中的会话 JSONL，核对 sessionId、消息类型和角色，过滤工具结果、进度和推理。Write、Edit 成功后登记 |
-| [Qoder CLI](https://docs.qoder.com/cli/hooks) | 与 IDE 共用用户配置 | 配对 UserPromptSubmit.prompt 和 Stop.last_assistant_message。仅接受符合已知协议的转录，缺失或格式不符时保留明确的可见消息事件 |
-| [Antigravity IDE 和 CLI](https://antigravity.google/docs/hooks/) | ~/.gemini/config/hooks.json 原生格式 | PreInvocation、Stop 比对 lastUserInput，PostToolUse 检查工具结果。CLI 1.5.22+ 和 App 2.38+ 提供 rootConversationId 时排除子会话。原生协议未说明日志逐行结构，也未在 Stop 提供助手正文，显示 missing assistant。不会读取 brain 或扫描 artifactDirectoryPath，需通过 Skill 主动交付 |
+| 宿主与官方协议                                                   | 用户配置与启动                                                            | 新增内容和降级                                                                                                                                                                                                                                                                    |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Codex 本机](https://developers.openai.com/codex/hooks)          | CODEX_HOME 或 ~/.codex，hooks.json 和 config.toml                         | SessionStart 建立 sessions 末尾游标，读取用户消息与明确的最终回答，识别成功的 apply_patch                                                                                                                                                                                         |
+| [Claude Code](https://code.claude.com/docs/en/hooks)             | CLAUDE_CONFIG_DIR 或 ~/.claude，settings.json，用户 MCP 在 ~/.claude.json | projects 下会话 ID 一致的纯文本消息，Write、Edit、MultiEdit                                                                                                                                                                                                                       |
+| [Cursor IDE](https://cursor.com/docs/agent/hooks)                | ~/.cursor/hooks.json v1，sessionStart                                     | 按 conversation_id 和 generation_id 配对 beforeSubmitPrompt 与 afterAgentResponse，忽略思考事件。afterFileEdit 登记变更，不读取未规定格式的转录                                                                                                                                   |
+| [Qoder IDE](https://docs.qoder.com/extensions/hooks)             | ~/.qoder/settings.json，SessionStart 或首次 UserPromptSubmit              | 增量读取 projects 下 transcript 目录中的会话 JSONL，核对 sessionId、消息类型和角色，过滤工具结果、进度和推理。Write、Edit 成功后登记                                                                                                                                              |
+| [Qoder CLI](https://docs.qoder.com/cli/hooks)                    | 与 IDE 共用用户配置                                                       | 配对 UserPromptSubmit.prompt 和 Stop.last_assistant_message。仅接受符合已知协议的转录，缺失或格式不符时保留明确的可见消息事件                                                                                                                                                     |
+| [Antigravity IDE 和 CLI](https://antigravity.google/docs/hooks/) | ~/.gemini/config/hooks.json 原生格式                                      | PreInvocation、Stop 比对 lastUserInput，PostToolUse 检查工具结果。CLI 1.5.22+ 和 App 2.38+ 提供 rootConversationId 时排除子会话。原生协议未说明日志逐行结构，也未在 Stop 提供助手正文，显示 missing assistant。不会读取 brain 或扫描 artifactDirectoryPath，需通过 Skill 主动交付 |
 
 已配置或待重启只代表配置写入。doctor 发现缺项时报告异常，尚无事件时显示未验证。Codex、Claude Code 和 Qoder 支持 transcript_path 和 transcriptPath。自定义目录须提前用 --transcript-root 绑定，每个会话只接受匹配其 ID 的文件，首次从末尾开始，重启续读。轮转或截断后按可验证的时间恢复接入后的新增记录，报告 rotation gap。未写完的行下次续读，每次最多处理 2 MiB。丢失的旧文件、无时间或无稳定消息 ID 的重复内容、最后一次 Hook 后才写入的尾部可能无法恢复。进程目录与项目不一致时不登记原件。
 
@@ -104,12 +104,12 @@ pctx curate "这条记录只保存在本机" --scope private
 pctx query "仅在本机检索" --scope private
 ```
 
-|模式|允许的操作|
-|---|---|
-|local|仅本地处理，关闭百炼|
-|search|增加普通查询的云端检索|
-|manual|增加手动授权的模型判断与批准后投递|
-|auto|合格的新日记和原创 Wiki 自动分流，符合条件的内容写库，启用的 Dream 按权限归纳新增原始证据|
+| 模式   | 允许的操作                                                                                |
+| ------ | ----------------------------------------------------------------------------------------- |
+| local  | 仅本地处理，关闭百炼                                                                      |
+| search | 增加普通查询的云端检索                                                                    |
+| manual | 增加手动授权的模型判断与批准后投递                                                        |
+| auto   | 合格的新日记和原创 Wiki 自动分流，符合条件的内容写库，启用的 Dream 按权限归纳新增原始证据 |
 
 可在初始化时用 `--mode` 指定模式。自动处理可能产生模型和存储费用。本人陈述用 `pctx curate "…" --self` 确认归属。手动归档文件仍需单独确认。钉钉插件独立启用，默认跟随全局自动归档。
 
@@ -188,15 +188,15 @@ V3 沿用已启用的内置钉钉插件和原轮询断点。忽略名单优先�
 
 `pctx permissions --json` 的 `permissions.controls` 显示偏好和自定义敏感词数量。全局模式、来源权限、私密范围和审核规则仍优先。修改后请重启后台。下表中每项可单独设置，未指定时保留原值。
 
-|参数|默认|行为|
-|---|---|---|
-|`--wiki auto` 或 `local`|auto|控制新增原创 Wiki 的自动分流，合格片段仅入知识库|
-|`--daily auto` 或 `local`|auto|仅控制普通日记即时分流。夜间归纳独立，需同时关闭时另用 `pctx dream disable-cloud`。单条禁止外发用 `--scope private`|
-|`--facts auto` 或 `manual`|auto|关闭后不自动写事实，仍可显式批准。知识、画像和前置模型判断独立|
-|`--skill-review manual` 或 `auto`|manual|仅在全局 auto 下，对 `pctx memory task` 主动提供的已完成、已验证、可复用轨迹自动送百炼抽取。使用前仍须按版本批准。`--review-only` 可单次保留待审，不扫描会话历史|
-|`--sensitive-file ./terms.json` 或 `off`|无附加词|替换或清空附加的禁止外发词。内置规则和 private 限制一直生效|
-|`--backfill off` 或 `manual`|off|只允许预览和逐批确认。开启本身不读取、不投递历史|
-|`--cloud-limit-fen N` 或 `off`|off|统一云请求月度预留上限，单位为分。0 会阻止所有新百炼请求，包括检索、初始化、上传、轮询。`--reserve-fen N` 设置单次预留下限，至少 1 分，默认 1 分|
+| 参数                                     | 默认     | 行为                                                                                                                                                             |
+| ---------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--wiki auto` 或 `local`                 | auto     | 控制新增原创 Wiki 的自动分流，合格片段仅入知识库                                                                                                                 |
+| `--daily auto` 或 `local`                | auto     | 仅控制普通日记即时分流。夜间归纳独立，需同时关闭时另用 `pctx dream disable-cloud`。单条禁止外发用 `--scope private`                                              |
+| `--facts auto` 或 `manual`               | auto     | 关闭后不自动写事实，仍可显式批准。知识、画像和前置模型判断独立                                                                                                   |
+| `--skill-review manual` 或 `auto`        | manual   | 仅在全局 auto 下，对 `pctx memory task` 主动提供的已完成、已验证、可复用轨迹自动送百炼抽取。使用前仍须按版本批准。`--review-only` 可单次保留待审，不扫描会话历史 |
+| `--sensitive-file ./terms.json` 或 `off` | 无附加词 | 替换或清空附加的禁止外发词。内置规则和 private 限制一直生效                                                                                                      |
+| `--backfill off` 或 `manual`             | off      | 只允许预览和逐批确认。开启本身不读取、不投递历史                                                                                                                 |
+| `--cloud-limit-fen N` 或 `off`           | off      | 统一云请求月度预留上限，单位为分。0 会阻止所有新百炼请求，包括检索、初始化、上传、轮询。`--reserve-fen N` 设置单次预留下限，至少 1 分，默认 1 分                 |
 
 敏感词文件用 UTF-8 JSON 字符串数组，例如 `["示例项目代号","未公开方案"]`，最多 64 KiB、128 项，每项最多 128 个字符。按字面子串匹配，统一全半角、大小写并去除格式控制字符。词表保存在本地配置，不应填真实密钥。规则覆盖原始记录、钉钉内容、可提取的文档文字、检索词、任务轨迹和归纳。图片、改写和未识别的敏感信息仍需人为判断。设置不会撤销已发送的内容。
 
@@ -270,6 +270,7 @@ Community plugins can be registered via `pctx plugin add <id> <npm-pkg-or-esm-pa
    云端 Dream 按来源轮转，串行处理本轮开始时的完整主题。旧配置 maxUnits 仍用于本地治理，不限制云端主题。单条等待关联证据，信息不足时等新证据，已结束的无结论记录不自动重跑。长主题先分段提取原句，再整体判断，仍超限则留审。用 `pctx dream history --json` 核对各来源与任务回执，送模条数按原文去重，模型次数包含分段请求。
 
    对于已开启归纳且支持配对回复事件的宿主，在同一会话 30 分钟内紧接着输入「确认上述方案，允许 Dream 引用上一条回复」，可让上一条符合安全检查的短回复作为参考。可在确认前添加【主题】。仍须有两条独立原文支持结论。
+
 5. 云 Dream 复核开启后新增的普通日记、Agent 用户原话及单独授权的群聊和私聊原消息。私密段、钉钉日记副本、手改旧文件、来源不明、疑似凭据及超过 8192 字节的段落不参加。使用 `pctx curate ... --local` 可让本次日记留在本机。同一读者范围内至少两条不同原文支持同一话题才会归纳。可用「【话题名】」开头明确话题。正式文档单独入库，Dream 以已核验版本的片段摘要值检查覆盖，匹配明确话题时可取回校验一致的短句。按需参考内容不算独立证据。
 6. `pctx dream --dry-run` 只做本地预览。待语义确认的输入可能不计入预览。`pctx dream --if-due` 检查错过的窗口，`pctx dream` 手动执行。仅归纳结果和核验标记写入知识库，不自动写 Memory。冲突和修订候选暂停。异步任务以索引和检索验证为准。
 7. `pctx dream history --json` 查看最近 50 次归纳的来源计数、原因和任务状态，`pctx dream show --latest` 查看最近一次。明细需当前身份和权限。`pctx dream retry --failed` 会重新取证并可能再次调用模型，不领取无关新材料。限流按 1、5、15、60 分钟及更晚的服务端要求退避。权限拒绝暂停本次授权域，未知写入不重发。

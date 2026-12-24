@@ -217,28 +217,28 @@
 
 ### 3.1 HTTP REST（默认 `http://127.0.0.1:4321`）
 
-| 方法与路径                   | 说明                                                                                       |
-| :--------------------------- | :----------------------------------------------------------------------------------------- |
-| `GET /health`                | 返回 `{ ok: true, pid, version, homeHash, uptimeMs, indexVersion, plugins }`               |
-| `GET/POST /v1/setup`         | 查看脱敏配置状态或更新鉴权与云端资源 ID（需 `x-pctx-token`）                               |
-| `POST /v1/cloud/init`        | Body: `{ type?: "all" \| "memory" \| "knowledge", prefix?, dryRun? }`（需 `x-pctx-token`） |
-| `GET /v1/profile`            | Query: `scope`, `host` → 返回 L0 + L1 + `interests` + 极薄能力/Skill 目录                  |
-| `POST /v1/query`             | Body: `{ query, cloud?: boolean, mode?, scope?, host?, topK?, asOf? }` → 返回 `{ tier, items, traceId, cloud }`    |
-| `POST /v1/expand`            | Body: `{ ids: string[], host? }` → 返回完整展开内容                                        |
-| `GET /v1/traverse`           | Query: `path`, `depth?` → 返回双链邻域                                                     |
-| `GET /v1/skills/:id`         | 返回整篇 Skill 正文                                                                        |
-| `POST /v1/curate`            | Body: `{ text, scope?, files?, kind?, mode?, detach? }` → 串行入队写入                     |
-| `POST /v1/kb/sync`           | Body: `{ path, scope?, categoryId?, dryRun? }` → 按 `content_hash` 覆盖同步知识库          |
-| `POST /v1/forget`            | Body: `{ query, scope?, dryRun? }` → 预览或执行本地+百炼软失效                             |
-| `POST /v1/dream`             | Body: `{ dryRun?, ifDue? }` → 手动触发或按错过 Cron 窗口补跑增量 Auto Dream                |
-| `GET /v1/inbox`              | 列出审批提案                                                                               |
-| `POST /v1/inbox/:id/approve` | 批准提案并入顺序队列应用                                                                   |
-| `POST /v1/inbox/:id/reject`  | 拒绝提案                                                                                   |
-| `GET /v1/traces`             | Query: `date?`, `limit?` → 返回最近 Context Trace                                          |
-| `GET /v1/plugins`            | 列出插件状态与配置                                                                         |
-| `POST /v1/plugins/reload`    | 热重载插件启停配置                                                                         |
-| `POST /mcp`                  | MCP Streamable HTTP JSON-RPC 2.0 端点                                                      |
-| `GET /`                      | 托管 Local Web UI 静态页面                                                                 |
+| 方法与路径                   | 说明                                                                                                            |
+| :--------------------------- | :-------------------------------------------------------------------------------------------------------------- |
+| `GET /health`                | 返回 `{ ok: true, pid, version, homeHash, uptimeMs, indexVersion, plugins }`                                    |
+| `GET/POST /v1/setup`         | 查看脱敏配置状态或更新鉴权与云端资源 ID（需 `x-pctx-token`）                                                    |
+| `POST /v1/cloud/init`        | Body: `{ type?: "all" \| "memory" \| "knowledge", prefix?, dryRun? }`（需 `x-pctx-token`）                      |
+| `GET /v1/profile`            | Query: `scope`, `host` → 返回 L0 + L1 + `interests` + 极薄能力/Skill 目录                                       |
+| `POST /v1/query`             | Body: `{ query, cloud?: boolean, mode?, scope?, host?, topK?, asOf? }` → 返回 `{ tier, items, traceId, cloud }` |
+| `POST /v1/expand`            | Body: `{ ids: string[], host? }` → 返回完整展开内容                                                             |
+| `GET /v1/traverse`           | Query: `path`, `depth?` → 返回双链邻域                                                                          |
+| `GET /v1/skills/:id`         | 返回整篇 Skill 正文                                                                                             |
+| `POST /v1/curate`            | Body: `{ text, scope?, files?, kind?, mode?, detach? }` → 串行入队写入                                          |
+| `POST /v1/kb/sync`           | Body: `{ path, scope?, categoryId?, dryRun? }` → 按 `content_hash` 覆盖同步知识库                               |
+| `POST /v1/forget`            | Body: `{ query, scope?, dryRun? }` → 预览或执行本地+百炼软失效                                                  |
+| `POST /v1/dream`             | Body: `{ dryRun?, ifDue? }` → 手动触发或按错过 Cron 窗口补跑增量 Auto Dream                                     |
+| `GET /v1/inbox`              | 列出审批提案                                                                                                    |
+| `POST /v1/inbox/:id/approve` | 批准提案并入顺序队列应用                                                                                        |
+| `POST /v1/inbox/:id/reject`  | 拒绝提案                                                                                                        |
+| `GET /v1/traces`             | Query: `date?`, `limit?` → 返回最近 Context Trace                                                               |
+| `GET /v1/plugins`            | 列出插件状态与配置                                                                                              |
+| `POST /v1/plugins/reload`    | 热重载插件启停配置                                                                                              |
+| `POST /mcp`                  | MCP Streamable HTTP JSON-RPC 2.0 端点                                                                           |
+| `GET /`                      | 托管 Local Web UI 静态页面                                                                                      |
 
 ### 3.2 MCP Tool 清单（`/mcp` & `pctx mcp-stdio`）
 

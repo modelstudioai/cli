@@ -467,7 +467,15 @@ export class CloudDream {
         !title ||
         !meta ||
         unsafe(title, this.engine.getConfig()) ||
-        unsafe(meta, this.engine.getConfig()) ||
+        // Only the generated UUID can accidentally resemble a phone number.
+        // Keep source, files and the exact segment binding subject to validation.
+        unsafe(
+          meta.replace(
+            /^(> scope: default \| segmentId: )[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}(?= \| source: )/u,
+            "$1uuid",
+          ),
+          this.engine.getConfig(),
+        ) ||
         unsafe(text, this.engine.getConfig(), capture) ||
         this.store.containsDwsCopy(text) ||
         digest(text) !== note.hash ||
