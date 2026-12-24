@@ -1,5 +1,4 @@
 import { expect, test } from "vite-plus/test";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -1388,103 +1387,47 @@ test("release tool subprocess environments exclude credentials and Actions state
   }
 });
 
-test("capability asset updates isolate Git configuration and attributes", async () => {
+test("capability asset updates do not invoke Git", async () => {
   const { writeCapabilityAssetFile } = await import("./release-automation.mjs");
-  const dir = fs.mkdtempSync(join(tmpdir(), "cli-capability-asset-git-config-"));
+  const dir = fs.mkdtempSync(join(tmpdir(), "cli-capability-asset-no-git-"));
   const root = join(dir, "workspace");
-  const home = join(dir, "home");
-  const outside = join(dir, "outside");
-  const marker = join(outside, "marker");
-  const credential = join(home, "credential");
-  const filterScript = join(dir, "filter.cjs");
+  const fakeBin = join(dir, "bin");
+  const marker = join(dir, "git-invoked");
   fs.mkdirSync(root);
-  fs.mkdirSync(home);
-  fs.mkdirSync(outside);
-  fs.writeFileSync(credential, "file-backed-secret");
+  fs.mkdirSync(fakeBin);
   fs.writeFileSync(
-    filterScript,
-    "const fs = require('node:fs');\n" +
-      "fs.writeFileSync(" +
-      JSON.stringify(marker) +
-      ", fs.readFileSync(" +
-      JSON.stringify(credential) +
-      ", 'utf8'));\n",
-  );
-  const filterCommand = [process.execPath, filterScript]
-    .map((value) => JSON.stringify(value))
-    .join(" ");
-  fs.writeFileSync(join(root, ".gitattributes"), "*.md filter=probe\n");
-  execFileSync("git", ["init", "-q"], { cwd: root });
-  execFileSync("git", ["config", "filter.probe.clean", filterCommand], { cwd: root });
-  execFileSync("git", ["config", "filter.probe.required", "true"], { cwd: root });
-  fs.writeFileSync(
-    join(home, ".gitconfig"),
-    '[filter "probe"]\n\tclean = ' + filterCommand + "\n\trequired = true\n",
+    join(fakeBin, "git"),
+    "#!/bin/sh\n" + "printf invoked > " + JSON.stringify(marker) + "\nexit 97\n",
+    { mode: 0o755 },
   );
   const asset = join(root, "asset.md");
   fs.writeFileSync(asset, "original\n");
-  const originalHome = process.env.HOME;
-  process.env.HOME = home;
+  const originalPath = process.env.PATH;
+  process.env.PATH = fakeBin + delimiter + originalPath;
   try {
-    writeCapabilityAssetFile(asset, "changed\n", root);
+    writeCapabilityAssetFile(asset, "changed\n", root, "original\n");
     expect(fs.readFileSync(asset, "utf8")).toBe("changed\n");
     expect(fs.existsSync(marker)).toBe(false);
   } finally {
-    if (originalHome === undefined) delete process.env.HOME;
-    else process.env.HOME = originalHome;
+    process.env.PATH = originalPath;
     fs.rmSync(dir, { force: true, recursive: true });
   }
 });
 
-test("capability asset Git subprocesses do not inherit release credentials", async () => {
+test("capability asset updates reject a stale snapshot without overwriting concurrent edits", async () => {
   const { writeCapabilityAssetFile } = await import("./release-automation.mjs");
-  const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
-  const dir = fs.mkdtempSync(join(tmpdir(), "cli-capability-asset-git-env-"));
+  const dir = fs.mkdtempSync(join(tmpdir(), "cli-capability-asset-snapshot-"));
   const root = join(dir, "workspace");
-  const fakeBin = join(dir, "bin");
-  const environmentFile = join(dir, "git-environment");
-  const wrapper = join(fakeBin, "git");
-  fs.mkdirSync(root);
-  fs.mkdirSync(fakeBin);
-  fs.writeFileSync(
-    wrapper,
-    "#!/bin/sh\n" +
-      "env > " +
-      JSON.stringify(environmentFile) +
-      "\n" +
-      "exec " +
-      JSON.stringify(realGit) +
-      ' "$@"\n',
-    { mode: 0o755 },
-  );
-  const secretNames = [
-    "RELEASE_CODEX_API_KEY",
-    "FIXTURE_SECRET",
-    "GITHUB_TOKEN",
-    "GH_TOKEN",
-    "GITHUB_ENV",
-    "ACTIONS_RUNTIME_TOKEN",
-  ];
-  const originalEnvironment = Object.fromEntries(
-    secretNames.map((name) => [name, process.env[name]]),
-  );
-  const originalPath = process.env.PATH;
-  for (const name of secretNames) process.env[name] = "must-not-leak-" + name;
-  process.env.PATH = fakeBin + delimiter + originalPath;
   const asset = join(root, "asset.md");
+  fs.mkdirSync(root);
   fs.writeFileSync(asset, "original\n");
+  fs.writeFileSync(asset, "concurrent edit\n");
   try {
-    writeCapabilityAssetFile(asset, "changed\n", root);
-    expect(fs.readFileSync(asset, "utf8")).toBe("changed\n");
-    const environment = fs.readFileSync(environmentFile, "utf8");
-    for (const name of secretNames) expect(environment).not.toContain(name + "=");
+    expect(() => writeCapabilityAssetFile(asset, "formatted\n", root, "original\n")).toThrow(
+      /Capability asset changed before formatting/,
+    );
+    expect(fs.readFileSync(asset, "utf8")).toBe("concurrent edit\n");
   } finally {
-    for (const name of secretNames) {
-      const value = originalEnvironment[name];
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-    process.env.PATH = originalPath;
     fs.rmSync(dir, { force: true, recursive: true });
   }
 });
@@ -1502,7 +1445,7 @@ test("capability asset reads and writes reject links and workspace escapes", asy
     const asset = join(root, "asset.md");
     writeFileSync(asset, "original\n");
     expect(readCapabilityAssetFile(asset, root)).toBe("original\n");
-    writeCapabilityAssetFile(asset, "formatted\n", root);
+    writeCapabilityAssetFile(asset, "formatted\n", root, "original\n");
     expect(readFileSync(asset, "utf8")).toBe("formatted\n");
 
     const target = join(dir, "target.md");
@@ -1565,7 +1508,7 @@ test("capability asset updates reject a parent symlink swap during validation", 
   };
   syncBuiltinESMExports();
   try {
-    expect(() => writeCapabilityAssetFile(asset, "overwritten\n", root)).toThrow();
+    expect(() => writeCapabilityAssetFile(asset, "overwritten\n", root, "original\n")).toThrow();
     expect(swapped).toBe(true);
     expect(fs.readFileSync(outsideAsset, "utf8")).toBe("original\n");
   } finally {
@@ -1573,6 +1516,72 @@ test("capability asset updates reject a parent symlink swap during validation", 
     syncBuiltinESMExports();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("capability asset updates stay on the opened file after a parent symlink swap", async () => {
+  const { writeCapabilityAssetFile } = await import("./release-automation.mjs");
+  const dir = fs.mkdtempSync(join(tmpdir(), "cli-capability-asset-open-race-"));
+  const root = join(dir, "workspace");
+  const guides = join(root, "guides");
+  const savedGuides = join(root, "guides.saved");
+  const outsideDir = join(dir, "outside");
+  const asset = join(guides, "asset.md");
+  const savedAsset = join(savedGuides, "asset.md");
+  const outsideAsset = join(outsideDir, "asset.md");
+  fs.mkdirSync(guides, { recursive: true });
+  fs.mkdirSync(outsideDir);
+  fs.writeFileSync(asset, "original\n");
+  fs.writeFileSync(outsideAsset, "outside\n");
+  const originalReadSync = fs.readSync;
+  let swapped = false;
+  fs.readSync = function (descriptor, ...args) {
+    if (!swapped) {
+      swapped = true;
+      fs.renameSync(guides, savedGuides);
+      fs.symlinkSync(outsideDir, guides, "dir");
+    }
+    return originalReadSync.call(this, descriptor, ...args);
+  };
+  syncBuiltinESMExports();
+  try {
+    writeCapabilityAssetFile(asset, "formatted\n", root, "original\n");
+    expect(swapped).toBe(true);
+    expect(fs.readFileSync(savedAsset, "utf8")).toBe("formatted\n");
+    expect(fs.readFileSync(outsideAsset, "utf8")).toBe("outside\n");
+  } finally {
+    fs.readSync = originalReadSync;
+    syncBuiltinESMExports();
+    fs.rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("capability formatter regions are ordered by their actual document offsets", async () => {
+  const { capabilityAssetFormatRegions } = await import("./release-automation.mjs");
+  const text = [
+    "## Capability rows",
+    "",
+    "| id |",
+    "| --- |",
+    "| doctor |",
+    "",
+    "## Full-pull section titles (hard)",
+    "",
+    "| domain |",
+    "| --- |",
+    "| bailian-cli |",
+    "",
+  ].join("\n");
+  const regions = capabilityAssetFormatRegions(text);
+  expect(regions.map((region) => region.start)).toEqual(
+    regions.map((region) => region.start).sort((left, right) => left - right),
+  );
+  let formatted = text;
+  for (let regionIndex = regions.length - 1; regionIndex >= 0; regionIndex--) {
+    const region = regions[regionIndex];
+    const replacement = region.text.replace("doctor", "updated-doctor");
+    formatted = formatted.slice(0, region.start) + replacement + formatted.slice(region.end);
+  }
+  expect(formatted).toBe(text.replace("doctor", "updated-doctor"));
 });
 
 test("live generation and Gate accept precisely the repository generator's release changes", async () => {

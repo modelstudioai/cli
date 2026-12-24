@@ -164,10 +164,8 @@ if (capabilityEnabled) {
       writeFileSync(config, "{}\n");
       for (const [index, path] of changedAssets.entries()) {
         const assetPath = resolve(path);
-        const regions = capabilityAssetFormatRegions(
-          readCapabilityAssetFile(assetPath),
-          path === capabilityAssets[1],
-        );
+        const assetSnapshot = readCapabilityAssetFile(assetPath);
+        const regions = capabilityAssetFormatRegions(assetSnapshot, path === capabilityAssets[1]);
         const regionPaths = regions.map((region, regionIndex) => {
           const regionPath = join(formatterDir, index + "-" + regionIndex + ".md");
           writeFileSync(regionPath, region.text + "\n");
@@ -178,13 +176,13 @@ if (capabilityEnabled) {
           ["--config", config, "--disable-nested-config", "--write", ...regionPaths],
           { cwd: formatterDir, env: formatterEnv, stdio: "inherit" },
         );
-        let formatted = readCapabilityAssetFile(assetPath);
+        let formatted = assetSnapshot;
         for (let regionIndex = regions.length - 1; regionIndex >= 0; regionIndex--) {
           const region = regions[regionIndex];
           const replacement = readFileSync(regionPaths[regionIndex], "utf8").replace(/\n$/, "");
           formatted = formatted.slice(0, region.start) + replacement + formatted.slice(region.end);
         }
-        writeCapabilityAssetFile(assetPath, formatted);
+        writeCapabilityAssetFile(assetPath, formatted, process.cwd(), assetSnapshot);
       }
     } finally {
       rmSync(formatterDir, { recursive: true, force: true });

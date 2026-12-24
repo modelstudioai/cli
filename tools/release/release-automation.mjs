@@ -1,22 +1,19 @@
 import { createHash } from "node:crypto";
-import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   closeSync,
   constants,
   existsSync,
   fstatSync,
+  ftruncateSync,
   lstatSync,
-  mkdirSync,
-  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -61,22 +58,6 @@ export function releaseToolEnvironment() {
     if (process.env[name]) environment[name] = process.env[name];
   }
   return environment;
-}
-
-function isolatedGitEnvironment(temporaryDir) {
-  const gitDir = join(temporaryDir, "git-dir");
-  const gitConfig = join(temporaryDir, "gitconfig");
-  mkdirSync(gitDir);
-  writeFileSync(gitConfig, "");
-  return {
-    ...releaseToolEnvironment(),
-    HOME: temporaryDir,
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: gitConfig,
-    GIT_ATTR_NOSYSTEM: "1",
-    GIT_DIR: gitDir,
-    GIT_WORK_TREE: temporaryDir,
-  };
 }
 
 function validNumber(number) {
@@ -339,7 +320,7 @@ function capabilityAssetFile(path, root) {
       "Capability asset must be a regular file inside the workspace: " + absolutePath,
     );
   }
-  return { path: absolutePath, relativePath, stats };
+  return { path: absolutePath, stats };
 }
 
 function openCapabilityAssetFile(path, root, flags) {
@@ -359,7 +340,7 @@ function openCapabilityAssetFile(path, root, flags) {
     ) {
       throw new Error("Capability asset changed before formatting: " + asset.path);
     }
-    return { descriptor, relativePath: asset.relativePath.split(sep).join("/") };
+    return { descriptor };
   } catch (error) {
     closeSync(descriptor);
     throw error;
@@ -375,60 +356,41 @@ export function readCapabilityAssetFile(path, root = process.cwd()) {
   }
 }
 
-export function writeCapabilityAssetFile(path, content, root = process.cwd()) {
+function readCapabilityAssetDescriptor(descriptor, size) {
+  const buffer = Buffer.alloc(size);
+  let offset = 0;
+  while (offset < size) {
+    const bytesRead = readSync(descriptor, buffer, offset, size - offset, offset);
+    if (bytesRead === 0) throw new Error("Capability asset changed while reading");
+    offset += bytesRead;
+  }
+  return buffer.toString("utf8");
+}
+
+export function writeCapabilityAssetFile(path, content, root = process.cwd(), expectedBefore) {
   const absolutePath = resolve(path);
-  const before = readCapabilityAssetFile(absolutePath, root);
-  if (before === content) return;
-  const relativePath = relative(resolve(root), absolutePath).split(sep).join("/");
-  const temporaryDir = mkdtempSync(join(tmpdir(), "bailian-capability-asset-"));
+  const { descriptor } = openCapabilityAssetFile(absolutePath, root, constants.O_RDWR);
   try {
-    const gitEnvironment = isolatedGitEnvironment(temporaryDir);
-    const beforePath = join(temporaryDir, "before.md");
-    const afterPath = join(temporaryDir, "after.md");
-    const patchPath = join(temporaryDir, "change.patch");
-    writeFileSync(beforePath, before);
-    writeFileSync(afterPath, content);
-    const diff = spawnSync(
-      "git",
-      ["diff", "--no-ext-diff", "--no-index", "--binary", "--", "before.md", "after.md"],
-      {
-        cwd: temporaryDir,
-        encoding: "utf8",
-        maxBuffer: 32 * 1024 * 1024,
-        env: gitEnvironment,
-      },
-    );
-    if (diff.error) throw diff.error;
-    if (diff.status !== 1)
-      throw new Error("Failed to build capability asset patch: " + diff.stderr);
-    const patch = diff.stdout
-      .replace(
-        /^diff --git a\/before\.md b\/after\.md$/m,
-        "diff --git a/" + relativePath + " b/" + relativePath,
-      )
-      .replace(/^--- a\/before\.md$/m, "--- a/" + relativePath)
-      .replace(/^\+\+\+ b\/after\.md$/m, "+++ b/" + relativePath);
-    writeFileSync(patchPath, patch);
-    // The patch contains one host-validated path; applying outside a repo avoids workspace config.
-    execFileSync(
-      "git",
-      [
-        "apply",
-        "--unsafe-paths",
-        "--directory=" + realpathSync(root),
-        "--whitespace=nowarn",
-        patchPath,
-      ],
-      {
-        cwd: temporaryDir,
-        env: gitEnvironment,
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
-    if (readCapabilityAssetFile(absolutePath, root) !== content)
+    const stats = fstatSync(descriptor);
+    const before = readCapabilityAssetDescriptor(descriptor, stats.size);
+    const currentStats = fstatSync(descriptor);
+    if (
+      currentStats.size !== stats.size ||
+      currentStats.nlink !== 1 ||
+      currentStats.dev !== stats.dev ||
+      currentStats.ino !== stats.ino
+    ) {
+      throw new Error("Capability asset changed before formatting: " + absolutePath);
+    }
+    if (before !== expectedBefore)
+      throw new Error("Capability asset changed before formatting: " + absolutePath);
+    if (before === content) return;
+    ftruncateSync(descriptor, 0);
+    writeFileSync(descriptor, content);
+    if (fstatSync(descriptor).size !== Buffer.byteLength(content))
       throw new Error("Capability asset changed after formatting: " + absolutePath);
   } finally {
-    rmSync(temporaryDir, { recursive: true, force: true });
+    closeSync(descriptor);
   }
 }
 
@@ -436,37 +398,39 @@ export function capabilityAssetFormatRegions(text, relatedDomains = false) {
   const headings = relatedDomains
     ? ["# Related capability domains"]
     : ["## Full-pull section titles (hard)\n", "## Capability rows\n"];
-  return headings.map((heading) => {
-    const start = text.indexOf(heading);
-    requireThat(start >= 0, "Missing capability table: " + heading.trim());
-    requireThat(
-      text.indexOf(heading, start + 1) < 0,
-      "Duplicate capability table: " + heading.trim(),
-    );
-    const bodyStart = start + heading.length;
-    const rest = text.slice(bodyStart);
-    const cut = rest.search(/\n## /);
-    const body = cut < 0 ? rest : rest.slice(0, cut);
-    let tableStart = -1;
-    let tableEnd = -1;
-    let offset = 0;
-    for (const line of body.split("\n")) {
-      if (!line.trim()) {
-        if (tableStart >= 0) break;
-      } else if (isMarkdownTableLine(line)) {
-        if (tableStart < 0) tableStart = bodyStart + offset;
-        tableEnd = bodyStart + offset + line.length;
-      } else if (tableStart >= 0) {
-        break;
+  return headings
+    .map((heading) => {
+      const start = text.indexOf(heading);
+      requireThat(start >= 0, "Missing capability table: " + heading.trim());
+      requireThat(
+        text.indexOf(heading, start + 1) < 0,
+        "Duplicate capability table: " + heading.trim(),
+      );
+      const bodyStart = start + heading.length;
+      const rest = text.slice(bodyStart);
+      const cut = rest.search(/\n## /);
+      const body = cut < 0 ? rest : rest.slice(0, cut);
+      let tableStart = -1;
+      let tableEnd = -1;
+      let offset = 0;
+      for (const line of body.split("\n")) {
+        if (!line.trim()) {
+          if (tableStart >= 0) break;
+        } else if (isMarkdownTableLine(line)) {
+          if (tableStart < 0) tableStart = bodyStart + offset;
+          tableEnd = bodyStart + offset + line.length;
+        } else if (tableStart >= 0) {
+          break;
+        }
+        offset += line.length + 1;
       }
-      offset += line.length + 1;
-    }
-    requireThat(
-      tableStart >= 0 && tableEnd > tableStart,
-      "Missing capability markdown table: " + heading.trim(),
-    );
-    return { start: tableStart, end: tableEnd, text: text.slice(tableStart, tableEnd) };
-  });
+      requireThat(
+        tableStart >= 0 && tableEnd > tableStart,
+        "Missing capability markdown table: " + heading.trim(),
+      );
+      return { start: tableStart, end: tableEnd, text: text.slice(tableStart, tableEnd) };
+    })
+    .sort((left, right) => left.start - right.start);
 }
 
 export function validateCapabilityAssetRegions(beforeList, afterList, beforeRelated, afterRelated) {

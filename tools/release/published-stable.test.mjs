@@ -327,7 +327,7 @@ test("stable workflow installs the formatter only when capability assets exist",
   }
 });
 
-test("stable generator enables capability reconciliation when both assets exist", () => {
+test("stable generator formats capability tables and rejects formatter-time mutations", () => {
   const dir = mkdtempSync(join(tmpdir(), "cli-release-capabilities-"));
   const git = (...args) =>
     execFileSync(
@@ -420,6 +420,7 @@ test("stable generator enables capability reconciliation when both assets exist"
     mkdirSync(fakeBin);
     const prompt = join(dir, ".git", "agent-prompt");
     const fsmonitorMarker = join(dir, ".git", "fsmonitor-marker");
+    const formatterMutationMarker = join(dir, ".git", "formatter-mutation");
     const fsmonitorScript = join(dir, ".git", "fsmonitor.cjs");
     const fsmonitorSource =
       "require('node:fs').writeFileSync(" +
@@ -458,31 +459,39 @@ test("stable generator enables capability reconciliation when both assets exist"
     writeFileSync(
       formatter,
       "#!/usr/bin/env node\n" +
+        "const fs = require('node:fs');\n" +
         "if (process.env.RELEASE_CODEX_API_KEY || process.env.FIXTURE_SECRET) process.exit(97);\n" +
         "void import(" +
         JSON.stringify(pathToFileURL(oxfmtBin).href) +
-        ");\n",
+        ").then(() => {\n" +
+        "  if (fs.existsSync(" +
+        JSON.stringify(formatterMutationMarker) +
+        ")) fs.appendFileSync(" +
+        JSON.stringify(join(dir, capabilityDir, "capability-list.md")) +
+        ", '\\nconcurrent edit\\n');\n" +
+        "});\n",
       { mode: 0o755 },
     );
+    const generateEnvironment = {
+      PATH: fakeBin + ":" + process.env.PATH,
+      RELEASE_BASE: base,
+      RELEASE_PUBLISHED_VERSION: version,
+      RELEASE_PUBLISHED_SHA: published,
+      RELEASE_CODEX_BASE_URL: "https://fixture.invalid/v1",
+      RELEASE_CODEX_MODEL: "fixture",
+      RELEASE_CODEX_API_KEY: "fake-test-input",
+      RELEASE_BODY_FILE: join(dir, ".git", "body"),
+      RELEASE_FORMATTER: formatter,
+      FIXTURE_SECRET: "must-not-reach-formatter",
+      FIXTURE_PROMPT: prompt,
+    };
     const generate = spawnSync(
       process.execPath,
       [fileURLToPath(new URL("./generate-stable-candidate.mjs", import.meta.url))],
       {
         cwd: dir,
         encoding: "utf8",
-        env: {
-          PATH: fakeBin + ":" + process.env.PATH,
-          RELEASE_BASE: base,
-          RELEASE_PUBLISHED_VERSION: version,
-          RELEASE_PUBLISHED_SHA: published,
-          RELEASE_CODEX_BASE_URL: "https://fixture.invalid/v1",
-          RELEASE_CODEX_MODEL: "fixture",
-          RELEASE_CODEX_API_KEY: "fake-test-input",
-          RELEASE_BODY_FILE: join(dir, ".git", "body"),
-          RELEASE_FORMATTER: formatter,
-          FIXTURE_SECRET: "must-not-reach-formatter",
-          FIXTURE_PROMPT: prompt,
-        },
+        env: generateEnvironment,
       },
     );
     expect(generate.status).toBe(0);
@@ -527,6 +536,26 @@ test("stable generator enables capability reconciliation when both assets exist"
         commands: new Map([["bl doctor", new Set(["bailian-cli"])]]),
       }),
     ).not.toThrow();
+
+    writeFileSync(formatterMutationMarker, "mutate after formatting\n");
+    const mutatedGenerate = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL("./generate-stable-candidate.mjs", import.meta.url))],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        env: generateEnvironment,
+      },
+    );
+    expect(mutatedGenerate.status).not.toBe(0);
+    expect(mutatedGenerate.stderr).toMatch(/Capability asset changed before formatting/);
+    const mutatedCapabilityList = readFileSync(
+      join(dir, capabilityDir, "capability-list.md"),
+      "utf8",
+    );
+    expect(mutatedCapabilityList).toContain("concurrent edit");
+    expect(mutatedCapabilityList).toContain("体检与诊断");
+    expect(existsSync(fsmonitorMarker)).toBe(false);
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }
