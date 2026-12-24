@@ -145,12 +145,15 @@ jobs:
       - name: 探测能力清单资产
         id: capability-assets
         run: |
+          set -euo pipefail
           list_path="skills/bailian-protocol/references/guides/capability-list.md"
           related_path="skills/bailian-protocol/references/guides/related-domains.md"
+          list_entries=$(git ls-tree --name-only "$RELEASE_BASE" -- "$list_path")
+          related_entries=$(git ls-tree --name-only "$RELEASE_BASE" -- "$related_path")
           list_present=false
           related_present=false
-          if git cat-file -e "$RELEASE_BASE:$list_path" 2>/dev/null; then list_present=true; fi
-          if git cat-file -e "$RELEASE_BASE:$related_path" 2>/dev/null; then related_present=true; fi
+          if [ "$list_entries" = "$list_path" ]; then list_present=true; fi
+          if [ "$related_entries" = "$related_path" ]; then related_present=true; fi
           if [ "$list_present" != "$related_present" ]; then
             echo "::error::Capability list and related domains must be added together"
             exit 1

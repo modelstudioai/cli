@@ -1,6 +1,6 @@
 import { test, expect } from "vite-plus/test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -306,6 +306,25 @@ test("stable workflow installs the formatter only when capability assets exist",
       rmSync(dir, { force: true, recursive: true });
     }
   }
+  const failureDir = mkdtempSync(join(tmpdir(), "cli-release-formatter-probe-failure-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: failureDir });
+    const output = join(failureDir, "output");
+    const result = spawnSync("bash", ["-euo", "pipefail", "-c", probe.run], {
+      cwd: failureDir,
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        RELEASE_BASE: "not-a-commit",
+        GITHUB_OUTPUT: output,
+      },
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).not.toContain("present=");
+    expect(result.stderr).toContain("not-a-commit");
+  } finally {
+    rmSync(failureDir, { force: true, recursive: true });
+  }
 });
 
 test("stable generator enables capability reconciliation when both assets exist", () => {
@@ -400,10 +419,17 @@ test("stable generator enables capability reconciliation when both assets exist"
     const fakeBin = join(dir, ".git", "bin");
     mkdirSync(fakeBin);
     const prompt = join(dir, ".git", "agent-prompt");
+    const fsmonitorMarker = join(dir, ".git", "fsmonitor-marker");
+    const fsmonitorScript = join(dir, ".git", "fsmonitor.cjs");
+    const fsmonitorSource =
+      "require('node:fs').writeFileSync(" +
+      JSON.stringify(fsmonitorMarker) +
+      ", process.env.RELEASE_CODEX_API_KEY || 'no-secret');\n";
     writeFileSync(
       join(fakeBin, "codex"),
       "#!/usr/bin/env node\n" +
         "const fs = require('node:fs');\n" +
+        "const cp = require('node:child_process');\n" +
         "fs.writeFileSync(process.env.FIXTURE_PROMPT, fs.readFileSync(0, 'utf8'));\n" +
         "fs.writeFileSync(" +
         JSON.stringify(join(capabilityDir, "capability-list.md")) +
@@ -414,7 +440,15 @@ test("stable generator enables capability reconciliation when both assets exist"
         JSON.stringify(join(capabilityDir, "related-domains.md")) +
         ", " +
         JSON.stringify(relatedAfter) +
-        ");\n",
+        ");\n" +
+        "fs.writeFileSync(" +
+        JSON.stringify(fsmonitorScript) +
+        ", " +
+        JSON.stringify(fsmonitorSource) +
+        ");\n" +
+        "cp.execFileSync('git', ['config', 'core.fsmonitor', process.execPath + ' ' + " +
+        JSON.stringify(fsmonitorScript) +
+        "], { cwd: process.cwd() });\n",
       { mode: 0o755 },
     );
     const require = createRequire(import.meta.url);
@@ -452,6 +486,7 @@ test("stable generator enables capability reconciliation when both assets exist"
       },
     );
     expect(generate.status).toBe(0);
+    expect(existsSync(fsmonitorMarker)).toBe(false);
     const input = readFileSync(prompt, "utf8");
     expect(input).toContain("name: bailian-release-capability-list");
     expect(input).toContain("先按 bailian-release-changelog");

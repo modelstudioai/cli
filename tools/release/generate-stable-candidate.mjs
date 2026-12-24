@@ -2,7 +2,12 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { capabilityAssetFormatRegions } from "./release-automation.mjs";
+import {
+  capabilityAssetFormatRegions,
+  readCapabilityAssetFile,
+  releaseToolEnvironment,
+  writeCapabilityAssetFile,
+} from "./release-automation.mjs";
 
 const {
   RELEASE_BASE: target,
@@ -12,8 +17,12 @@ const {
   RELEASE_CODEX_API_KEY: key,
 } = process.env;
 
+function gitOutput(...args) {
+  return execFileSync("git", args, { encoding: "utf8" });
+}
+
 function git(...args) {
-  return execFileSync("git", args, { encoding: "utf8" }).trim();
+  return gitOutput(...args).trim();
 }
 
 function hasPath(path) {
@@ -64,6 +73,10 @@ const capabilityAssetsPresent = capabilityPresence.every(Boolean);
 if (capabilityAssetsPresent && !hasPath(capabilitySkillPath))
   throw new Error("Capability assets require " + capabilitySkillPath);
 const capabilityEnabled = capabilityAssetsPresent;
+// Capture baselines before the Agent so no post-Agent command reads workspace Git configuration or attributes.
+const capabilityAssetBaselines = capabilityEnabled
+  ? capabilityAssets.map((path) => gitOutput("cat-file", "blob", target + ":" + path))
+  : [];
 const capabilitySkill = capabilityEnabled ? git("show", target + ":" + capabilitySkillPath) : "";
 if (capabilityEnabled && !capabilitySkill.trim())
   throw new Error("Capability skill is empty: " + capabilitySkillPath);
@@ -139,35 +152,20 @@ if (
 
 if (capabilityEnabled) {
   const changedAssets = capabilityAssets.filter(
-    (path) => existsSync(path) && git("diff", "--name-only", "HEAD", "--", path) === path,
+    (path, index) =>
+      existsSync(path) && readCapabilityAssetFile(path) !== capabilityAssetBaselines[index],
   );
   if (changedAssets.length) {
     const formatter = process.env.RELEASE_FORMATTER ?? "oxfmt";
     const formatterDir = mkdtempSync(join(tmpdir(), "bailian-release-format-"));
-    const formatterEnv = {};
-    for (const name of [
-      "PATH",
-      "HOME",
-      "TMPDIR",
-      "TMP",
-      "TEMP",
-      "SystemRoot",
-      "WINDIR",
-      "COMSPEC",
-      "PATHEXT",
-      "LANG",
-      "LC_ALL",
-      "LC_CTYPE",
-    ]) {
-      if (process.env[name]) formatterEnv[name] = process.env[name];
-    }
+    const formatterEnv = releaseToolEnvironment();
     try {
       const config = join(formatterDir, ".oxfmtrc.json");
       writeFileSync(config, "{}\n");
       for (const [index, path] of changedAssets.entries()) {
         const assetPath = resolve(path);
         const regions = capabilityAssetFormatRegions(
-          readFileSync(assetPath, "utf8"),
+          readCapabilityAssetFile(assetPath),
           path === capabilityAssets[1],
         );
         const regionPaths = regions.map((region, regionIndex) => {
@@ -180,13 +178,13 @@ if (capabilityEnabled) {
           ["--config", config, "--disable-nested-config", "--write", ...regionPaths],
           { cwd: formatterDir, env: formatterEnv, stdio: "inherit" },
         );
-        let formatted = readFileSync(assetPath, "utf8");
+        let formatted = readCapabilityAssetFile(assetPath);
         for (let regionIndex = regions.length - 1; regionIndex >= 0; regionIndex--) {
           const region = regions[regionIndex];
           const replacement = readFileSync(regionPaths[regionIndex], "utf8").replace(/\n$/, "");
           formatted = formatted.slice(0, region.start) + replacement + formatted.slice(region.end);
         }
-        writeFileSync(assetPath, formatted);
+        writeCapabilityAssetFile(assetPath, formatted);
       }
     } finally {
       rmSync(formatterDir, { recursive: true, force: true });

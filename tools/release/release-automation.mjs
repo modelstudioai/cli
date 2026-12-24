@@ -1,6 +1,23 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  appendFileSync,
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { ALL_PACKAGES } from "./lib/packages.mjs";
@@ -23,6 +40,43 @@ const REVIEW_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"]);
 
 function requireThat(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+export function releaseToolEnvironment() {
+  const environment = {};
+  for (const name of [
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "SystemRoot",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+  ]) {
+    if (process.env[name]) environment[name] = process.env[name];
+  }
+  return environment;
+}
+
+function isolatedGitEnvironment(temporaryDir) {
+  const gitDir = join(temporaryDir, "git-dir");
+  const gitConfig = join(temporaryDir, "gitconfig");
+  mkdirSync(gitDir);
+  writeFileSync(gitConfig, "");
+  return {
+    ...releaseToolEnvironment(),
+    HOME: temporaryDir,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: gitConfig,
+    GIT_ATTR_NOSYSTEM: "1",
+    GIT_DIR: gitDir,
+    GIT_WORK_TREE: temporaryDir,
+  };
 }
 
 function validNumber(number) {
@@ -263,6 +317,119 @@ function capabilityListLockedShell(text) {
 
 function relatedDomainsLockedShell(text) {
   return replaceParsedTable(text, "# Related capability domains", "[[PREFER_TABLE]]");
+}
+
+function capabilityAssetFile(path, root) {
+  const absolutePath = resolve(path);
+  const relativePath = relative(resolve(root), absolutePath);
+  const stats = lstatSync(absolutePath);
+  const assetRelativePath = relative(realpathSync(root), realpathSync(absolutePath));
+  if (
+    !relativePath ||
+    relativePath === ".." ||
+    relativePath.startsWith(".." + sep) ||
+    isAbsolute(relativePath) ||
+    !stats.isFile() ||
+    stats.nlink !== 1 ||
+    assetRelativePath === ".." ||
+    assetRelativePath.startsWith(".." + sep) ||
+    isAbsolute(assetRelativePath)
+  ) {
+    throw new Error(
+      "Capability asset must be a regular file inside the workspace: " + absolutePath,
+    );
+  }
+  return { path: absolutePath, relativePath, stats };
+}
+
+function openCapabilityAssetFile(path, root, flags) {
+  const asset = capabilityAssetFile(path, root);
+  const descriptor = openSync(asset.path, flags | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const stats = fstatSync(descriptor);
+    const assetRelativePath = relative(realpathSync(root), realpathSync(asset.path));
+    if (
+      !stats.isFile() ||
+      stats.nlink !== 1 ||
+      stats.dev !== asset.stats.dev ||
+      stats.ino !== asset.stats.ino ||
+      assetRelativePath === ".." ||
+      assetRelativePath.startsWith(".." + sep) ||
+      isAbsolute(assetRelativePath)
+    ) {
+      throw new Error("Capability asset changed before formatting: " + asset.path);
+    }
+    return { descriptor, relativePath: asset.relativePath.split(sep).join("/") };
+  } catch (error) {
+    closeSync(descriptor);
+    throw error;
+  }
+}
+
+export function readCapabilityAssetFile(path, root = process.cwd()) {
+  const { descriptor } = openCapabilityAssetFile(path, root, constants.O_RDONLY);
+  try {
+    return readFileSync(descriptor, "utf8");
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+export function writeCapabilityAssetFile(path, content, root = process.cwd()) {
+  const absolutePath = resolve(path);
+  const before = readCapabilityAssetFile(absolutePath, root);
+  if (before === content) return;
+  const relativePath = relative(resolve(root), absolutePath).split(sep).join("/");
+  const temporaryDir = mkdtempSync(join(tmpdir(), "bailian-capability-asset-"));
+  try {
+    const gitEnvironment = isolatedGitEnvironment(temporaryDir);
+    const beforePath = join(temporaryDir, "before.md");
+    const afterPath = join(temporaryDir, "after.md");
+    const patchPath = join(temporaryDir, "change.patch");
+    writeFileSync(beforePath, before);
+    writeFileSync(afterPath, content);
+    const diff = spawnSync(
+      "git",
+      ["diff", "--no-ext-diff", "--no-index", "--binary", "--", "before.md", "after.md"],
+      {
+        cwd: temporaryDir,
+        encoding: "utf8",
+        maxBuffer: 32 * 1024 * 1024,
+        env: gitEnvironment,
+      },
+    );
+    if (diff.error) throw diff.error;
+    if (diff.status !== 1)
+      throw new Error("Failed to build capability asset patch: " + diff.stderr);
+    const patch = diff.stdout
+      .replace(
+        /^diff --git a\/before\.md b\/after\.md$/m,
+        "diff --git a/" + relativePath + " b/" + relativePath,
+      )
+      .replace(/^--- a\/before\.md$/m, "--- a/" + relativePath)
+      .replace(/^\+\+\+ b\/after\.md$/m, "+++ b/" + relativePath);
+    writeFileSync(patchPath, patch);
+    // The patch contains one host-validated path; applying outside a repo avoids workspace config.
+    execFileSync(
+      "git",
+      [
+        "apply",
+        "--unsafe-paths",
+        "--directory=" + realpathSync(root),
+        "--whitespace=nowarn",
+        patchPath,
+      ],
+      {
+        cwd: temporaryDir,
+        env: gitEnvironment,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    if (readCapabilityAssetFile(absolutePath, root) !== content)
+      throw new Error("Capability asset changed after formatting: " + absolutePath);
+  } finally {
+    rmSync(temporaryDir, { recursive: true, force: true });
+  }
 }
 
 export function capabilityAssetFormatRegions(text, relatedDomains = false) {

@@ -1,5 +1,10 @@
 import { expect, test } from "vite-plus/test";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { authorizeAgentRun, recoverAgentReceipt } from "./migration/agent-authorization.mjs";
 import { approvalBinding } from "./migration/oss-reconciliation.mjs";
 import { authorize } from "./migration/prepared.mjs";
@@ -15,6 +20,7 @@ import {
   prepare,
   recoverStablePublish,
   refreshCandidate,
+  releaseToolEnvironment,
   requestReleaseReview,
   runGate,
   verifyMerge,
@@ -1351,6 +1357,221 @@ test("automatic authorization binds the original live Start, independent reviewe
     Object.assign(terminal, field);
     await expect(recover()).rejects.toThrow();
     Object.assign(terminal, run, { run_number: 12, status: "completed", conclusion: "failure" });
+  }
+});
+
+test("release tool subprocess environments exclude credentials and Actions state", () => {
+  const originalKey = process.env.RELEASE_CODEX_API_KEY;
+  const originalSecret = process.env.FIXTURE_SECRET;
+  const originalToken = process.env.GITHUB_TOKEN;
+  const originalActions = process.env.GITHUB_ENV;
+  process.env.RELEASE_CODEX_API_KEY = "must-not-leak";
+  process.env.FIXTURE_SECRET = "must-not-leak";
+  process.env.GITHUB_TOKEN = "must-not-leak";
+  process.env.GITHUB_ENV = "/tmp/actions-environment";
+  try {
+    const environment = releaseToolEnvironment();
+    expect(environment.RELEASE_CODEX_API_KEY).toBeUndefined();
+    expect(environment.FIXTURE_SECRET).toBeUndefined();
+    expect(environment.GITHUB_TOKEN).toBeUndefined();
+    expect(environment.GITHUB_ENV).toBeUndefined();
+  } finally {
+    for (const [name, value] of Object.entries({
+      RELEASE_CODEX_API_KEY: originalKey,
+      FIXTURE_SECRET: originalSecret,
+      GITHUB_TOKEN: originalToken,
+      GITHUB_ENV: originalActions,
+    })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test("capability asset updates isolate Git configuration and attributes", async () => {
+  const { writeCapabilityAssetFile } = await import("./release-automation.mjs");
+  const dir = fs.mkdtempSync(join(tmpdir(), "cli-capability-asset-git-config-"));
+  const root = join(dir, "workspace");
+  const home = join(dir, "home");
+  const outside = join(dir, "outside");
+  const marker = join(outside, "marker");
+  const credential = join(home, "credential");
+  const filterScript = join(dir, "filter.cjs");
+  fs.mkdirSync(root);
+  fs.mkdirSync(home);
+  fs.mkdirSync(outside);
+  fs.writeFileSync(credential, "file-backed-secret");
+  fs.writeFileSync(
+    filterScript,
+    "const fs = require('node:fs');\n" +
+      "fs.writeFileSync(" +
+      JSON.stringify(marker) +
+      ", fs.readFileSync(" +
+      JSON.stringify(credential) +
+      ", 'utf8'));\n",
+  );
+  const filterCommand = [process.execPath, filterScript]
+    .map((value) => JSON.stringify(value))
+    .join(" ");
+  fs.writeFileSync(join(root, ".gitattributes"), "*.md filter=probe\n");
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  execFileSync("git", ["config", "filter.probe.clean", filterCommand], { cwd: root });
+  execFileSync("git", ["config", "filter.probe.required", "true"], { cwd: root });
+  fs.writeFileSync(
+    join(home, ".gitconfig"),
+    '[filter "probe"]\n\tclean = ' + filterCommand + "\n\trequired = true\n",
+  );
+  const asset = join(root, "asset.md");
+  fs.writeFileSync(asset, "original\n");
+  const originalHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    writeCapabilityAssetFile(asset, "changed\n", root);
+    expect(fs.readFileSync(asset, "utf8")).toBe("changed\n");
+    expect(fs.existsSync(marker)).toBe(false);
+  } finally {
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    fs.rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("capability asset Git subprocesses do not inherit release credentials", async () => {
+  const { writeCapabilityAssetFile } = await import("./release-automation.mjs");
+  const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  const dir = fs.mkdtempSync(join(tmpdir(), "cli-capability-asset-git-env-"));
+  const root = join(dir, "workspace");
+  const fakeBin = join(dir, "bin");
+  const environmentFile = join(dir, "git-environment");
+  const wrapper = join(fakeBin, "git");
+  fs.mkdirSync(root);
+  fs.mkdirSync(fakeBin);
+  fs.writeFileSync(
+    wrapper,
+    "#!/bin/sh\n" +
+      "env > " +
+      JSON.stringify(environmentFile) +
+      "\n" +
+      "exec " +
+      JSON.stringify(realGit) +
+      ' "$@"\n',
+    { mode: 0o755 },
+  );
+  const secretNames = [
+    "RELEASE_CODEX_API_KEY",
+    "FIXTURE_SECRET",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "GITHUB_ENV",
+    "ACTIONS_RUNTIME_TOKEN",
+  ];
+  const originalEnvironment = Object.fromEntries(
+    secretNames.map((name) => [name, process.env[name]]),
+  );
+  const originalPath = process.env.PATH;
+  for (const name of secretNames) process.env[name] = "must-not-leak-" + name;
+  process.env.PATH = fakeBin + delimiter + originalPath;
+  const asset = join(root, "asset.md");
+  fs.writeFileSync(asset, "original\n");
+  try {
+    writeCapabilityAssetFile(asset, "changed\n", root);
+    expect(fs.readFileSync(asset, "utf8")).toBe("changed\n");
+    const environment = fs.readFileSync(environmentFile, "utf8");
+    for (const name of secretNames) expect(environment).not.toContain(name + "=");
+  } finally {
+    for (const name of secretNames) {
+      const value = originalEnvironment[name];
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    process.env.PATH = originalPath;
+    fs.rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("capability asset reads and writes reject links and workspace escapes", async () => {
+  const { readCapabilityAssetFile, writeCapabilityAssetFile } =
+    await import("./release-automation.mjs");
+  const { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } =
+    await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "cli-capability-asset-links-"));
+  const root = join(dir, "workspace");
+  mkdirSync(root);
+  try {
+    const asset = join(root, "asset.md");
+    writeFileSync(asset, "original\n");
+    expect(readCapabilityAssetFile(asset, root)).toBe("original\n");
+    writeCapabilityAssetFile(asset, "formatted\n", root);
+    expect(readFileSync(asset, "utf8")).toBe("formatted\n");
+
+    const target = join(dir, "target.md");
+    writeFileSync(target, "outside\n");
+    const symlink = join(root, "symlink.md");
+    symlinkSync(target, symlink);
+    expect(() => readCapabilityAssetFile(symlink, root)).toThrow(
+      /regular file inside the workspace/,
+    );
+    expect(() => writeCapabilityAssetFile(symlink, "overwritten\n", root)).toThrow(
+      /regular file inside the workspace/,
+    );
+    expect(readFileSync(target, "utf8")).toBe("outside\n");
+
+    const hardlink = join(root, "hardlink.md");
+    linkSync(target, hardlink);
+    expect(() => writeCapabilityAssetFile(hardlink, "overwritten\n", root)).toThrow(
+      /regular file inside the workspace/,
+    );
+    expect(readFileSync(target, "utf8")).toBe("outside\n");
+
+    const outsideDir = join(dir, "outside-dir");
+    mkdirSync(outsideDir);
+    writeFileSync(join(outsideDir, "asset.md"), "outside\n");
+    const linkedDir = join(root, "linked-dir");
+    symlinkSync(outsideDir, linkedDir, "dir");
+    expect(() =>
+      writeCapabilityAssetFile(join(linkedDir, "asset.md"), "overwritten\n", root),
+    ).toThrow(/regular file inside the workspace/);
+    expect(readFileSync(join(outsideDir, "asset.md"), "utf8")).toBe("outside\n");
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("capability asset updates reject a parent symlink swap during validation", async () => {
+  const { writeCapabilityAssetFile } = await import("./release-automation.mjs");
+  const { tmpdir } = await import("node:os");
+  const dir = fs.mkdtempSync(join(tmpdir(), "cli-capability-asset-race-"));
+  const root = join(dir, "workspace");
+  const guides = join(root, "guides");
+  const savedGuides = join(root, "guides.saved");
+  const outsideDir = join(dir, "outside");
+  const asset = join(guides, "asset.md");
+  const outsideAsset = join(outsideDir, "asset.md");
+  fs.mkdirSync(guides, { recursive: true });
+  fs.mkdirSync(outsideDir);
+  fs.writeFileSync(asset, "original\n");
+  const originalRealpathSync = fs.realpathSync;
+  let swapped = false;
+  fs.realpathSync = function (path, ...args) {
+    const result = originalRealpathSync.call(this, path, ...args);
+    if (!swapped && path === asset) {
+      swapped = true;
+      fs.renameSync(asset, outsideAsset);
+      fs.renameSync(guides, savedGuides);
+      fs.symlinkSync(outsideDir, guides, "dir");
+    }
+    return result;
+  };
+  syncBuiltinESMExports();
+  try {
+    expect(() => writeCapabilityAssetFile(asset, "overwritten\n", root)).toThrow();
+    expect(swapped).toBe(true);
+    expect(fs.readFileSync(outsideAsset, "utf8")).toBe("original\n");
+  } finally {
+    fs.realpathSync = originalRealpathSync;
+    syncBuiltinESMExports();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
