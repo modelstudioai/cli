@@ -1,15 +1,17 @@
 import { homedir } from "os";
 import { join } from "path";
-import { existsSync, readFileSync } from "fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { randomUUID } from "node:crypto";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import { backup, writeJsonAtomic, writeTextAtomic, type AgentDef } from "./utils.ts";
+import { backup, writeTextAtomic, type AgentDef } from "./utils.ts";
 
 const PROVIDER_KEY = "bailian-cli";
 const AUTH_COMMAND_SOURCE = `import { readFileSync } from "node:fs";
 
-const credentialPath = new URL("./bailian-cli-auth.json", import.meta.url);
+const credentialPath = process.argv[2];
 let credential;
 try {
+  if (!credentialPath) throw new Error("Missing credential path");
   credential = JSON.parse(readFileSync(credentialPath, "utf8"));
 } catch {
   process.stderr.write("Bailian Codex provider credential is unavailable. Re-run bl config agent --agent codex.\\n");
@@ -31,22 +33,25 @@ process.stdout.write(credential.api_key);
 
 export default {
   label: "Codex",
-  write({ baseUrl, apiKey, model, wireApi: wireApiParam }) {
+  write({ baseUrl, apiKey, model, wireApi: wireApiParam, localize }) {
     const providerDir = join(homedir(), ".codex");
     const configPath = join(providerDir, "config.toml");
-    const credentialPath = join(providerDir, "bailian-cli-auth.json");
-    const authCommandPath = join(providerDir, "codex-auth.mjs");
+    const authCommandPath = join(providerDir, "bailian-cli-provider-auth.mjs");
     const warnings: string[] = [];
 
     // config.toml — merge into existing config so unrelated settings
     // (mcp_servers, approval_policy, other providers, ...) are preserved.
-    backup(configPath);
     let config: Record<string, unknown> = {};
     if (existsSync(configPath)) {
       try {
         config = parseToml(readFileSync(configPath, "utf-8")) as Record<string, unknown>;
       } catch {
-        config = {};
+        throw new Error(
+          localize?.({
+            "en-US": `Cannot read Codex config at ${configPath}. Fix the file before configuring the provider.`,
+            "zh-CN": `无法读取 Codex 配置 ${configPath}。请修复该文件后重试。`,
+          }) ?? `Cannot read Codex config at ${configPath}. Fix the file before configuring the provider.`,
+        );
       }
     }
 
@@ -60,38 +65,98 @@ export default {
     const wireApi = wireApiParam === "chat" ? "chat" : "responses";
     if (wireApi === "chat") {
       warnings.push(
-        'Current Codex releases refuse to load `wire_api = "chat"`; ' +
-          "only use --wire-api chat with legacy Codex <= 0.80.0 " +
-          "(e.g. `npm install -g @openai/codex@0.80.0`).",
+        localize?.({
+          "en-US": "The chat protocol requires Codex <= 0.80.0. Its provider key is stored in config.toml; keep that file private.",
+          "zh-CN": "chat 协议需要 Codex <= 0.80.0。该 provider 的密钥保存在 config.toml，请妥善保护此文件。",
+        }) ?? "The chat protocol requires Codex <= 0.80.0. Its provider key is stored in config.toml; keep that file private.",
       );
     }
 
-    const providers = (config.model_providers ?? {}) as Record<string, unknown>;
-    const existing = (providers[PROVIDER_KEY] ?? {}) as Record<string, unknown>;
+    const providersValue = config.model_providers ?? {};
+    if (
+      typeof providersValue !== "object" ||
+      providersValue === null ||
+      Array.isArray(providersValue)
+    ) {
+      throw new Error(
+        localize?.({
+          "en-US": "Codex model_providers must be a table.",
+          "zh-CN": "Codex 的 model_providers 必须是表。",
+        }) ?? "Codex model_providers must be a table.",
+      );
+    }
+    const providers = providersValue as Record<string, unknown>;
+    const existingValue = providers[PROVIDER_KEY] ?? {};
+    if (typeof existingValue !== "object" || existingValue === null || Array.isArray(existingValue)) {
+      throw new Error(
+        localize?.({
+          "en-US": "Codex model_providers.bailian-cli must be a table.",
+          "zh-CN": "Codex 的 model_providers.bailian-cli 必须是表。",
+        }) ?? "Codex model_providers.bailian-cli must be a table.",
+      );
+    }
+    const existing = existingValue as Record<string, unknown>;
     const provider: Record<string, unknown> = {
       ...existing,
       name: PROVIDER_KEY,
       base_url: baseUrl,
       wire_api: wireApi,
-      auth: {
-        command: process.execPath,
-        args: [authCommandPath],
-      },
     };
     // Provider auth is separate from Codex's global ChatGPT/API-key login.
     delete provider.env_key;
     delete provider.requires_openai_auth;
+    delete provider.experimental_bearer_token;
+    delete provider.auth;
+
+    const credentialPath = join(providerDir, `bailian-cli-auth-${randomUUID()}.json`);
+    if (wireApi === "chat") {
+      provider.experimental_bearer_token = apiKey;
+    } else {
+      provider.auth = { command: "node", args: [authCommandPath, credentialPath] };
+      warnings.push(
+        localize?.({
+          "en-US": "Provider authentication requires Codex >= 0.118.0 and Node.js on PATH. If authentication fails, check Node.js and rerun bl config agent --agent codex.",
+          "zh-CN": "provider 鉴权需要 Codex >= 0.118.0 且 PATH 中可找到 Node.js。鉴权失败时请检查 Node.js 并重新运行 bl config agent --agent codex。",
+        }) ?? "Provider authentication requires Codex >= 0.118.0 and Node.js on PATH. If authentication fails, check Node.js and rerun bl config agent --agent codex.",
+      );
+    }
     providers[PROVIDER_KEY] = provider;
     config.model_providers = providers;
 
-    // Write provider support files before activating the provider in config.toml.
-    backup(credentialPath);
-    writeJsonAtomic(credentialPath, { api_key: apiKey });
-    writeTextAtomic(authCommandPath, AUTH_COMMAND_SOURCE);
-    writeTextAtomic(configPath, stringifyToml(config) + "\n");
+    // A new immutable credential lets the config rename switch URL and key together.
+    const configText = stringifyToml(config) + "\n";
+    backup(configPath);
+    if (wireApi === "chat") {
+      writeTextAtomic(configPath, configText);
+    } else {
+      mkdirSync(providerDir, { recursive: true });
+      try {
+        writeFileSync(authCommandPath, AUTH_COMMAND_SOURCE, { flag: "wx", mode: 0o600 });
+      } catch (error) {
+        if (
+          (error as NodeJS.ErrnoException).code !== "EEXIST" ||
+          readFileSync(authCommandPath, "utf8") !== AUTH_COMMAND_SOURCE
+        ) {
+          throw error;
+        }
+      }
+
+      const credentialHandle = openSync(credentialPath, "wx", 0o600);
+      try {
+        try {
+          writeFileSync(credentialHandle, JSON.stringify({ api_key: apiKey }, null, 2) + "\n");
+        } finally {
+          closeSync(credentialHandle);
+        }
+        writeTextAtomic(configPath, configText);
+      } catch (error) {
+        rmSync(credentialPath, { force: true });
+        throw error;
+      }
+    }
 
     return {
-      paths: [configPath, credentialPath, authCommandPath],
+      paths: wireApi === "chat" ? [configPath] : [configPath, credentialPath, authCommandPath],
       nextStep: "Run `codex` to start using Codex with DashScope.",
       warnings: warnings.length > 0 ? warnings : undefined,
     };
