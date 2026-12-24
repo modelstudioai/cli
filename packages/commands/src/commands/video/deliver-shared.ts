@@ -1,5 +1,5 @@
 import { BailianError, ExitCode, type CommandOutput, type Settings } from "bailian-cli-core";
-import { formatBytes } from "bailian-cli-runtime";
+import { createAsyncLimiter, formatBytes } from "bailian-cli-runtime";
 import {
   allocateDestPaths,
   multipleArtifactsForSingleOut,
@@ -8,6 +8,7 @@ import {
   reportUrlOnlyResult,
   urlArtifactSpec,
   type DeliveryBudget,
+  type DestinationLedger,
   type Localize,
   type UrlOnlyItem,
 } from "../shared/delivery.ts";
@@ -38,6 +39,8 @@ export interface DeliverVideosOptions {
   downloadConcurrency?: number;
   /** Shared auto-name reservations for one pipelined run. */
   reservedPaths?: Set<string>;
+  /** Preflight identities for this command run. */
+  ledger?: DestinationLedger;
   /** Explicit recovery per item (MCP task IDs are not verified for task get). */
   recoveryFor?: (url: string | undefined) => ArtifactRecovery;
   /** Wait and return URLs without writing files. */
@@ -47,37 +50,6 @@ export interface DeliverVideosOptions {
 }
 
 type VideoSavedRow = { index: number; taskId: string; url: string; destPath: string };
-
-/** Shared concurrency gate so pipelined task saves do not multiply to 4N. */
-function createAsyncLimiter(maxConcurrent: number) {
-  let active = 0;
-  const waiting: Array<() => void> = [];
-  const acquire = (): Promise<void> =>
-    new Promise((resolve) => {
-      if (active < maxConcurrent) {
-        active += 1;
-        resolve();
-        return;
-      }
-      waiting.push(() => {
-        active += 1;
-        resolve();
-      });
-    });
-  const release = (): void => {
-    active -= 1;
-    const next = waiting.shift();
-    if (next) next();
-  };
-  return async <Value>(run: () => Promise<Value>): Promise<Value> => {
-    await acquire();
-    try {
-      return await run();
-    } finally {
-      release();
-    }
-  };
-}
 
 /** Build ArtifactSpec[] for one or more task outcomes (O3 / O7 / F1b). */
 export function planVideoItems(
@@ -241,7 +213,15 @@ export async function deliverVideosPipelined(
   options: DeliverVideosOptions,
 ): Promise<void> {
   if (options.noDownload) {
-    const outcomes = await Promise.all(outcomePromises);
+    const outcomes = await Promise.all(
+      outcomePromises.map((pending) =>
+        pending.catch((error: unknown): VideoTaskOutcome => ({
+          kind: "failed",
+          stage: "generate",
+          error,
+        })),
+      ),
+    );
     await options.beforeReport?.();
     const planned = urlOnlyVideoItems(outcomes, options);
     reportUrlOnlyResult({
@@ -275,7 +255,11 @@ export async function deliverVideosPipelined(
   };
   const parts = await Promise.all(
     outcomePromises.map(async (pending) => {
-      const outcome = await pending;
+      const outcome = await pending.catch((error: unknown): VideoTaskOutcome => ({
+        kind: "failed",
+        stage: "generate",
+        error,
+      }));
       let planned: { items: ArtifactSpec[]; savedRows: VideoSavedRow[] };
       try {
         planned = await planLocked(outcome);
@@ -321,14 +305,13 @@ export async function deliverVideosPipelined(
       if (planned.items.length === 0) {
         return { artifacts: [] as ArtifactRecord[], savedRows: planned.savedRows };
       }
-      const saved = await limit(() =>
-        saveArtifacts({
-          items: planned.items,
-          quiet,
-          signal: options.budget.signal,
-          concurrency: 1,
-        }),
-      );
+      const saved = await saveArtifacts({
+        items: planned.items,
+        ledger: options.ledger,
+        limiter: limit,
+        quiet,
+        signal: options.budget.signal,
+      });
       return { artifacts: saved.artifacts, savedRows: planned.savedRows };
     }),
   );

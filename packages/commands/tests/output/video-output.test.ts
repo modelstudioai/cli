@@ -580,6 +580,8 @@ test("download reports a non-SUCCEEDED task as a failed poll artifact (C1b)", as
         error: {
           message: "Original service failure",
           code: 1,
+          api_code: "ServerFailure",
+          request_id: "request-test",
         },
         recovery: { kind: "none" },
       },

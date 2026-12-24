@@ -27,6 +27,7 @@ import {
 
 import {
   abortable,
+  createAsyncLimiter,
   getConcurrency,
   PublishFileError,
   throwAsPublishDownloadError,
@@ -47,6 +48,7 @@ import {
   allocateDestPaths,
   assertDeliveryFlags,
   deliverArtifacts,
+  createDestinationLedger,
   preflightDeliveryDirectory,
   preflightDestPaths,
   priorOutcomeFromError,
@@ -58,9 +60,11 @@ import {
   validateDeliveryFlags,
   withDeliveryBudget,
   type DeliveryBudget,
+  type DestinationLedger,
   type DeliveryFlagInput,
   type Settled,
 } from "../shared/delivery.ts";
+import { decodeStrictBase64 } from "../shared/strict-base64.ts";
 import {
   artifactErrorFromUnknown,
   saveArtifacts,
@@ -652,14 +656,20 @@ export default defineCommand({
     }
 
     assertDeliveryFlags(speechDeliveryInput(flags), ctx.localize);
+    const ledger = createDestinationLedger();
     if (!flags.noDownload) {
       if (flags.out) {
-        preflightDestPaths([flags.out], { force: flags.force === true, localize: ctx.localize });
+        preflightDestPaths([flags.out], {
+          force: flags.force === true,
+          localize: ctx.localize,
+          ledger,
+        });
       } else if (!useStream || flags.outDir) {
         preflightDeliveryDirectory(settings, {
           outDir: flags.outDir,
           subDir: "speech",
           localize: ctx.localize,
+          ledger,
         });
       }
     }
@@ -675,6 +685,7 @@ export default defineCommand({
       settings,
       flags,
       localize: ctx.localize,
+      ledger,
     };
     if (useStream) {
       await handleStreamMode(delivery, body);
@@ -690,6 +701,7 @@ interface SpeechDeliveryContext {
   settings: Settings;
   flags: SynthesizeFlags;
   localize: Localize;
+  ledger: DestinationLedger;
 }
 
 function speechDeliveryInput(flags: {
@@ -751,14 +763,16 @@ async function handleAutoMcpMode(
   }
 
   assertDeliveryFlags(speechDeliveryInput(flags), localize);
+  const ledger = createDestinationLedger();
   if (!flags.noDownload) {
     if (flags.out) {
-      preflightDestPaths([flags.out], { force: flags.force === true, localize });
+      preflightDestPaths([flags.out], { force: flags.force === true, localize, ledger });
     } else {
       preflightDeliveryDirectory(settings, {
         outDir: flags.outDir,
         subDir: "speech",
         localize,
+        ledger,
       });
     }
   }
@@ -793,7 +807,7 @@ async function handleAutoMcpMode(
         );
         // auto output intentionally omits `model` (there is no specific REST model).
         await deliverSpeech({
-          delivery: { client, output: commandOutput, settings, flags, localize },
+          delivery: { client, output: commandOutput, settings, flags, localize, ledger },
           submissions: pipeline.outcomes,
           format: "wav",
           budget,
@@ -825,37 +839,6 @@ async function handleAutoMcpMode(
 interface SpeechAudio {
   url: string | undefined;
   expiresAt?: string;
-}
-
-/** Bound concurrent speech downloads across pipelined submissions. */
-function createAsyncLimiter(maxConcurrent: number) {
-  let active = 0;
-  const waiting: Array<() => void> = [];
-  const acquire = (): Promise<void> =>
-    new Promise((resolve) => {
-      if (active < maxConcurrent) {
-        active += 1;
-        resolve();
-        return;
-      }
-      waiting.push(() => {
-        active += 1;
-        resolve();
-      });
-    });
-  const release = (): void => {
-    active -= 1;
-    const next = waiting.shift();
-    if (next) next();
-  };
-  return async <Value>(run: () => Promise<Value>): Promise<Value> => {
-    await acquire();
-    try {
-      return await run();
-    } finally {
-      release();
-    }
-  };
 }
 
 interface SpeechRow {
@@ -902,7 +885,11 @@ async function deliverSpeech(options: {
   const { flags, settings, localize } = delivery;
   const timestamp = Date.now();
   if (flags.noDownload) {
-    const submissions = await Promise.all(options.submissions);
+    const submissions = await Promise.all(
+      options.submissions.map((pending) =>
+        pending.catch((error: unknown): Settled<SpeechAudio> => ({ ok: false, error })),
+      ),
+    );
     await options.beforeReport?.();
     const items = submissions.map((submission, index) => {
       if (!submission.ok) {
@@ -944,7 +931,10 @@ async function deliverSpeech(options: {
   const limit = createAsyncLimiter(4);
   const parts = await Promise.all(
     options.submissions.map(async (pending, index) => {
-      const submission = await pending;
+      const submission = await pending.catch((error: unknown): Settled<SpeechAudio> => ({
+        ok: false,
+        error,
+      }));
       const items: ArtifactSpec[] = [];
       const rows: SpeechRow[] = [];
       if (!submission.ok) {
@@ -1000,14 +990,13 @@ async function deliverSpeech(options: {
         );
         rows.push({ index, destPath, url, expiresAt: submission.value.expiresAt });
       }
-      const saved = await limit(() =>
-        saveArtifacts({
-          items,
-          quiet: quietDownloads(settings),
-          signal: budget.signal,
-          concurrency: 1,
-        }),
-      );
+      const saved = await saveArtifacts({
+        items,
+        ledger: delivery.ledger,
+        limiter: limit,
+        quiet: quietDownloads(settings),
+        signal: budget.signal,
+      });
       return { artifacts: saved.artifacts, rows };
     }),
   );
@@ -1112,7 +1101,7 @@ async function* streamAudioChunks(
     }
 
     const audioData = chunk.output?.audio?.data;
-    if (audioData) yield Buffer.from(audioData, "base64");
+    if (audioData) yield decodeStrictBase64(audioData);
 
     if (chunk.output?.finish_reason === "stop") {
       onStop(chunk.output?.audio?.url);
@@ -1239,6 +1228,7 @@ async function handleStreamMode(
     };
     await deliverArtifacts({
       items: [artifact],
+      ledger: delivery.ledger,
       output: commandOutput,
       quiet: quietDownloads(settings),
       budget,

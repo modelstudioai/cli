@@ -18,6 +18,7 @@ import { abortableSleep } from "bailian-cli-runtime";
 import { dirname } from "path";
 import { accessSync, constants, existsSync, lstatSync, statSync } from "fs";
 import { pollDashScopeTask } from "../shared/dashscope-task.ts";
+import { orderedVideoFields } from "./model-defaults.ts";
 import {
   FORCE_FLAG,
   NO_DOWNLOAD_FLAG,
@@ -27,6 +28,7 @@ import {
   planFailureSpecs,
   multipleArtifactsForSingleOut,
   preflightDeliveryDirectory,
+  createDestinationLedger,
   preflightDestPaths,
   priorOutcomeFromError,
   reportUrlOnlyResult,
@@ -285,16 +287,13 @@ function pushUniqueUrl(urls: string[], url: string | undefined): void {
 
 export function extractVideoUrlField(task: DashScopeTaskResponse): string[] {
   const urls: string[] = [];
-  pushUniqueUrl(urls, task.output.video_url);
+  for (const url of orderedVideoFields(task.output)) pushUniqueUrl(urls, url);
   for (const result of task.output.results ?? []) pushUniqueUrl(urls, result.url);
   return urls;
 }
 
 export function extractStyleOutputVideoUrl(task: DashScopeTaskResponse): string[] {
-  const urls: string[] = [];
-  pushUniqueUrl(urls, task.output.output_video_url);
-  for (const url of extractVideoUrlField(task)) pushUniqueUrl(urls, url);
-  return urls;
+  return extractVideoUrlField(task);
 }
 
 type SpecializedLifecycleOptions = {
@@ -362,14 +361,16 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
     return;
   }
 
+  const ledger = createDestinationLedger();
   if (!options.noDownload) {
     if (explicitOut) {
-      preflightDestPaths([explicitOut], { force, localize });
+      preflightDestPaths([explicitOut], { force, localize, ledger });
     } else {
       preflightDeliveryDirectory(settings, {
         outDir: options.outDir,
         subDir: "videos",
         localize,
+        ledger,
       });
     }
   }
@@ -410,6 +411,7 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
       );
     } catch (error) {
       await deliverArtifacts({
+        ledger,
         items: [
           {
             index: 0,
@@ -499,6 +501,7 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
         destPath = "";
       }
       await deliverArtifacts({
+        ledger,
         items: [
           {
             index: 0,
@@ -526,6 +529,7 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
     if (explicitOut && videoUrls.length > 1) {
       const failure = multipleArtifactsForSingleOut(videoUrls.length, localize);
       await deliverArtifacts({
+        ledger,
         items: videoUrls.map((url, index) => ({
           ...urlArtifactSpec({
             index,
@@ -558,6 +562,7 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
       });
     } catch (error) {
       await deliverArtifacts({
+        ledger,
         items: planFailureSpecs(
           videoUrls.map((url, index) => ({
             index,
@@ -576,6 +581,7 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
     }
 
     await deliverArtifacts({
+      ledger,
       items: videoUrls.map((url, index) =>
         urlArtifactSpec({
           index,

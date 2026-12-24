@@ -13,6 +13,7 @@ import {
   deliverArtifacts,
   planFailureSpecs,
   multipleArtifactsForSingleOut,
+  createDestinationLedger,
   preflightDeliveryDirectory,
   preflightDestPaths,
   priorOutcomeFromError,
@@ -23,9 +24,10 @@ import {
 } from "../shared/delivery.ts";
 import {
   artifactFormatFromUrl,
-  collectTaskArtifactUrls,
+  groupTaskArtifactUrls,
   type TaskArtifactUrl,
 } from "../shared/task-artifacts.ts";
+import { terminalTaskFailure } from "../shared/dashscope-task.ts";
 import type { ArtifactSpec } from "../shared/save-artifacts.ts";
 import { VIDEO_TASK_ENDPOINT_NOTE } from "../video/model-defaults.ts";
 
@@ -94,9 +96,9 @@ export default defineCommand({
     VIDEO_TASK_ENDPOINT_NOTE,
     {
       "en-US":
-        "Pass exactly one of --task-id or --url. --task-id re-queries the original task and saves every returned artifact (video, image, or translation). Use --index to fetch one item. An existing --out file is not overwritten unless --force is passed.",
+        "Pass exactly one of --task-id or --url. --task-id re-queries the original task and saves every returned artifact (video, image, or translation). Use --index to fetch one item; output_video_url is ordered before video_url. --force replaces only a file that already existed at preflight. FAILED, CANCELED, and UNKNOWN tasks are unrecoverable and keep the server message.",
       "zh-CN":
-        "必须且只能提供 --task-id 或 --url 之一。--task-id 会按原任务重新查询并保存全部产物（视频、图片或翻译）。可用 --index 只取其中一项。已存在的 --out 文件除非加 --force 否则不会覆盖。",
+        "必须且只能提供 --task-id 或 --url 之一。--task-id 会按原任务重新查询并保存全部产物（视频、图片或翻译）。可用 --index 只取其中一项；output_video_url 排在 video_url 之前。--force 只会替换预检时已经存在的文件。FAILED、CANCELED 和 UNKNOWN 任务不可恢复，并保留服务端消息。",
     },
   ],
   validate: (flags) => {
@@ -139,13 +141,15 @@ export default defineCommand({
       return;
     }
 
+    const ledger = createDestinationLedger();
     if (flags.out) {
-      preflightDestPaths([flags.out], { force, localize });
+      preflightDestPaths([flags.out], { force, localize, ledger });
     } else if (flags.outDir) {
       preflightDeliveryDirectory(settings, {
         outDir: flags.outDir,
         subDir: "translations",
         localize,
+        ledger,
       });
     }
 
@@ -188,6 +192,7 @@ export default defineCommand({
         // Deliver outside the query catch so the summary throw is not reported twice.
         if (failureItem) {
           await deliverArtifacts({
+            ledger,
             items: [
               {
                 index: flags.index ?? 0,
@@ -209,6 +214,7 @@ export default defineCommand({
       if (flags.out && artifacts.length > 1) {
         const failure = multipleArtifactsForSingleOut(artifacts.length, localize);
         await deliverArtifacts({
+          ledger,
           items: artifacts.map((artifact) => ({
             ...urlArtifactSpec({
               index: artifact.index,
@@ -230,12 +236,11 @@ export default defineCommand({
       }
 
       const subDir = inferSubDir(artifacts[0]?.format);
-      if (!flags.out && !flags.outDir) {
-        preflightDeliveryDirectory(settings, { subDir, localize });
-      }
-
       let destPaths: string[];
       try {
+        if (!flags.out && !flags.outDir) {
+          preflightDeliveryDirectory(settings, { subDir, localize, ledger });
+        }
         destPaths = allocateDestPaths({
           count: artifacts.length,
           explicitOut: flags.out,
@@ -253,6 +258,7 @@ export default defineCommand({
         });
       } catch (error) {
         await deliverArtifacts({
+          ledger,
           items: planFailureSpecs(
             artifacts.map((artifact) => ({
               index: artifact.index,
@@ -307,6 +313,7 @@ export default defineCommand({
       );
 
       await deliverArtifacts({
+        ledger,
         items,
         output: ctx.output,
         quiet: settings.quiet || settings.output === "json",
@@ -342,6 +349,22 @@ function taskDownloadSpecs(
 } {
   const status = taskInfo.output.task_status;
   if (status !== "SUCCEEDED") {
+    const terminal = terminalTaskFailure(taskInfo, localize);
+    if (terminal) {
+      return {
+        artifacts: [],
+        failure: {
+          stage: "poll",
+          error: {
+            message: terminal.message,
+            code: ExitCode.GENERAL,
+            ...(terminal.api?.apiCode ? { api_code: terminal.api.apiCode } : {}),
+            ...(terminal.api?.requestId ? { request_id: terminal.api.requestId } : {}),
+          },
+          recovery: { kind: "none" },
+        },
+      };
+    }
     const message =
       serverOutputMessage(taskInfo.output) ??
       localize({
@@ -353,39 +376,35 @@ function taskDownloadSpecs(
       failure: {
         stage: "poll",
         error: { message, code: ExitCode.GENERAL },
-        recovery:
-          status === "FAILED"
-            ? { kind: "none" }
-            : {
-                kind: "task_get",
-                hint: localize({
-                  "en-US": "Wait for the task to complete before downloading.",
-                  "zh-CN": "请等待任务完成后再下载。",
-                }),
-              },
+        recovery: {
+          kind: "task_get",
+          hint: localize({
+            "en-US": "Wait for the task to complete before downloading.",
+            "zh-CN": "请等待任务完成后再下载。",
+          }),
+        },
       },
     };
   }
 
   // qwen-mt-uni can report SUCCEEDED while the business call failed.
-  // Validate translation by artifact type so mixed video/image URLs stay recoverable.
-  const originalArtifacts: IndexedTaskArtifact[] = collectTaskArtifactUrls(taskInfo.output).map(
-    (artifact, artifactIndex) => ({ ...artifact, index: artifactIndex }),
-  );
-  let artifacts = originalArtifacts;
-  let droppedTranslatedIndex: number | undefined;
-  if (isOmniBusinessFailure(taskInfo.output)) {
-    const translatedUrl = taskInfo.output.Data?.TranslatedFileUrl;
-    droppedTranslatedIndex = artifacts.find((artifact) => artifact.url === translatedUrl)?.index;
-    artifacts = artifacts.filter((artifact) => artifact.url !== translatedUrl);
-    if (artifacts.length === 0) {
-      return {
-        artifacts: [],
-        failure: omniTranslationFailure(taskInfo, localize),
-      };
-    }
+  // Validate translation by artifact source so mixed video/image URLs stay recoverable.
+  const translationFailed = isOmniBusinessFailure(taskInfo.output);
+  const groups = groupTaskArtifactUrls(taskInfo.output, translationFailed);
+  const artifacts: IndexedTaskArtifact[] = groups
+    .filter((group) => !group.failedTranslationOnly)
+    .map((group) => ({
+      url: group.artifact.url,
+      ...(group.artifact.format ? { format: group.artifact.format } : {}),
+      index: group.index,
+    }));
+  if (groups.length === 0 && translationFailed) {
+    return {
+      artifacts: [],
+      failure: omniTranslationFailure(taskInfo, localize),
+    };
   }
-  if (artifacts.length === 0) {
+  if (groups.length === 0) {
     return {
       artifacts: [],
       failure: {
@@ -402,30 +421,43 @@ function taskDownloadSpecs(
     };
   }
   if (index !== undefined) {
-    // Keep --index on the original task numbering after a failed translation is dropped.
-    if (droppedTranslatedIndex === index) {
-      return {
-        artifacts: [],
-        failure: omniTranslationFailure(taskInfo, localize),
-      };
-    }
-    const selected = artifacts.find((artifact) => artifact.index === index);
-    if (!selected) {
+    if (index >= groups.length) {
       return {
         artifacts: [],
         failure: {
           stage: "poll",
           error: {
             message: localize({
-              "en-US": `--index ${index} is out of range; this task has ${originalArtifacts.length} artifact(s).`,
-              "zh-CN": `--index ${index} 超出范围；该任务共有 ${originalArtifacts.length} 个产物。`,
+              "en-US": `--index ${index} is out of range; this task has ${groups.length} artifact(s).`,
+              "zh-CN": `--index ${index} 超出范围；该任务共有 ${groups.length} 个产物。`,
             }),
             code: ExitCode.USAGE,
           },
         },
       };
     }
-    return { artifacts: [selected] };
+    const selected = groups[index]!;
+    if (selected.failedTranslationOnly) {
+      return {
+        artifacts: [],
+        failure: omniTranslationFailure(taskInfo, localize),
+      };
+    }
+    return {
+      artifacts: [
+        {
+          url: selected.artifact.url,
+          ...(selected.artifact.format ? { format: selected.artifact.format } : {}),
+          index: selected.index,
+        },
+      ],
+    };
+  }
+  if (artifacts.length === 0) {
+    return {
+      artifacts: [],
+      failure: omniTranslationFailure(taskInfo, localize),
+    };
   }
   return { artifacts };
 }

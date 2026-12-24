@@ -18,6 +18,7 @@ import {
   NO_DOWNLOAD_FLAG,
   OUT_DIR_FLAG,
   preflightDeliveryDirectory,
+  createDestinationLedger,
   preflightDestPaths,
   resolveExplicitFilePath,
   startPipelinedSubmits,
@@ -306,14 +307,17 @@ export default defineCommand({
     const force = flags.force === true;
     const concurrent = getConcurrency(flags);
 
+    const ledger = createDestinationLedger();
+
     if (!flags.async && !flags.noDownload) {
       if (explicitOut) {
-        preflightDestPaths([explicitOut], { force, localize: ctx.localize });
+        preflightDestPaths([explicitOut], { force, localize: ctx.localize, ledger });
       } else {
         preflightDeliveryDirectory(settings, {
           outDir: flags.outDir,
           subDir: "videos",
           localize: ctx.localize,
+          ledger,
         });
       }
     }
@@ -400,6 +404,7 @@ export default defineCommand({
         "tasks",
       );
       await deliverVideosPipelined(pipeline.outcomes, {
+        ledger,
         explicitOut,
         outDir: flags.outDir,
         force,

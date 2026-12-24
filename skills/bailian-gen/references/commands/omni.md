@@ -46,7 +46,7 @@ Index: [index.md](index.md)
 
 #### Notes
 
-- Audio is written without overwriting an existing file unless --force is passed (default names are unique). The text content is always returned even if saving the audio fails; this command does not return artifacts[].
+- Audio is written without overwriting an existing file unless --force is passed, and --force replaces only a file that already existed at preflight (default names are unique). Without --text-only, missing, incomplete, or undecodable audio still returns the text and then fails without saving audio. This command does not return artifacts[].
 - For file translation (documents / images / audio), use `omni translate` instead of this multimodal chat entry.
 - Cloned voices (qwen-omni-vc-*) are bound to the enrollment model. Omitting --model is rejected only when the resolved model is still qwen3.8-omni-flash, because audio output would auto-switch to qwen3.5-omni-plus. A Profile default_omni_model other than qwen3.8-omni-flash is used as-is.
 

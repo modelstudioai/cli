@@ -19,8 +19,35 @@ function taskRequestId(data: DashScopeTaskResponse): string | undefined {
   return data.output.RequestId || data.request_id;
 }
 
-function taskFailureMessage(output: DashScopeTaskResponse["output"]): string {
-  return String(output.Message || output.message || output.code || "Task failed.");
+function serverTaskMessage(output: DashScopeTaskResponse["output"]): string | undefined {
+  const text = output.Message || output.message;
+  if (text === undefined || text === "") return undefined;
+  return String(text);
+}
+
+/** Convert a parsed terminal task snapshot into an unrecoverable task failure. */
+export function terminalTaskFailure(
+  data: DashScopeTaskResponse,
+  localize: (text: LocalizedText) => string,
+): BailianError | undefined {
+  const status = data.output.task_status;
+  if (status !== "FAILED" && status !== "CANCELED" && status !== "UNKNOWN") return undefined;
+  const message =
+    serverTaskMessage(data.output) ??
+    localize(
+      status === "FAILED"
+        ? { "en-US": "Task failed.", "zh-CN": "任务失败。" }
+        : {
+            "en-US": `Task ended with status ${status}.`,
+            "zh-CN": `任务以状态 ${status} 结束。`,
+          },
+    );
+  return new BailianError(message, ExitCode.GENERAL, undefined, {
+    api: {
+      apiCode: taskApiCode(data.output),
+      requestId: taskRequestId(data),
+    },
+  });
 }
 
 /**
@@ -105,30 +132,8 @@ export async function pollDashScopeTask(
         });
         signal?.throwIfAborted();
         const status = data.output.task_status;
-        if (status === "FAILED") {
-          throw new BailianError(taskFailureMessage(data.output), ExitCode.GENERAL, undefined, {
-            api: {
-              apiCode: taskApiCode(data.output),
-              requestId: taskRequestId(data),
-            },
-          });
-        }
-        if (status === "CANCELED" || status === "UNKNOWN") {
-          throw new BailianError(
-            ctx.localize({
-              "en-US": `Task ended with status ${status}.`,
-              "zh-CN": `任务以状态 ${status} 结束。`,
-            }),
-            ExitCode.GENERAL,
-            undefined,
-            {
-              api: {
-                apiCode: taskApiCode(data.output),
-                requestId: taskRequestId(data),
-              },
-            },
-          );
-        }
+        const terminal = terminalTaskFailure(data, ctx.localize);
+        if (terminal) throw terminal;
         if (status === "SUCCEEDED") {
           options.extraCheck?.(data);
         }

@@ -41,7 +41,13 @@ import {
   resolveAutoAsrInput,
   type Localize,
 } from "../shared/aigc-mcp.ts";
-import { FORCE_FLAG, preflightDestPaths } from "../shared/delivery.ts";
+import {
+  FORCE_FLAG,
+  createDestinationLedger,
+  ledgerDestIdentity,
+  preflightDestPaths,
+  type DestinationLedger,
+} from "../shared/delivery.ts";
 
 const RECOGNIZE_FLAGS = {
   url: {
@@ -147,10 +153,13 @@ async function saveRecognizeJson(
   payload: unknown,
   force: boolean,
   settings: Settings,
+  ledger: DestinationLedger,
 ): Promise<void> {
+  const expectedDest = ledgerDestIdentity(ledger, destPath);
   await publishFile({
     destPath,
     clobber: force,
+    ...(expectedDest ? { expectedDest } : {}),
     quiet: settings.quiet || settings.output === "json",
     source: { kind: "bytes", data: Buffer.from(`${JSON.stringify(payload, null, 2)}\n`) },
   });
@@ -249,13 +258,26 @@ export default defineCommand({
       rawUrls = [flags.url];
     }
 
+    const ledger = createDestinationLedger();
     if (flags.out && !settings.dryRun) {
-      preflightDestPaths([flags.out], { force: flags.force === true, localize: ctx.localize });
+      preflightDestPaths([flags.out], {
+        force: flags.force === true,
+        localize: ctx.localize,
+        ledger,
+      });
     }
 
     const resolvedModel = flags.model || settings.defaultSpeechRecognitionModel;
     if (isAutoModel(resolvedModel)) {
-      await handleAutoMcpMode(ctx.client, ctx.output, ctx.localize, settings, flags, rawUrls);
+      await handleAutoMcpMode(
+        ctx.client,
+        ctx.output,
+        ctx.localize,
+        settings,
+        flags,
+        rawUrls,
+        ledger,
+      );
       return;
     }
 
@@ -316,6 +338,7 @@ export default defineCommand({
         route,
         resolvedUrls[0]!,
         vocabulary,
+        ledger,
       );
       return;
     }
@@ -358,7 +381,15 @@ export default defineCommand({
       "zh-CN": `[模型：${model}] [模式：异步] [文件数：${resolvedUrls.length}]`,
     });
 
-    await handleAsyncMode(ctx.client, ctx.output, settings, body, flags, resolvedUrls.length);
+    await handleAsyncMode(
+      ctx.client,
+      ctx.output,
+      settings,
+      body,
+      flags,
+      resolvedUrls.length,
+      ledger,
+    );
   },
 });
 
@@ -369,6 +400,7 @@ async function handleAutoMcpMode(
   settings: Settings,
   flags: RecognizeFlags,
   rawUrls: string[],
+  ledger: DestinationLedger,
 ): Promise<void> {
   assertAutoMcpAvailable(client, localize);
   assertMcpCompatible("asr", flags, localize);
@@ -406,7 +438,7 @@ async function handleAutoMcpMode(
   const texts = parseAigcAsrTexts(result);
 
   if (flags.out) {
-    await saveRecognizeJson(flags.out, texts, flags.force === true, settings);
+    await saveRecognizeJson(flags.out, texts, flags.force === true, settings, ledger);
     commandOutput.info({
       "en-US": `Full result saved to: ${flags.out}`,
       "zh-CN": `完整结果已保存至：${flags.out}`,
@@ -426,6 +458,7 @@ async function handleSyncFlashMode(
   route: AsrApiRoute,
   audioUrl: string,
   vocabulary: Record<string, number> | undefined,
+  ledger: DestinationLedger,
 ): Promise<void> {
   const flashFamily = route.flashFamily as AsrFlashFamily;
   const body = buildAsrFlashRequest({
@@ -456,7 +489,7 @@ async function handleSyncFlashMode(
   });
 
   if (flags.out) {
-    await saveRecognizeJson(flags.out, response, flags.force === true, settings);
+    await saveRecognizeJson(flags.out, response, flags.force === true, settings, ledger);
   }
 
   const text = settings.output === "text" ? extractAsrFlashText(response, flashFamily) : "";
@@ -481,6 +514,7 @@ async function handleAsyncMode(
   body: DashScopeASRRequest,
   flags: RecognizeFlags,
   fileCount: number,
+  ledger: DestinationLedger,
 ): Promise<void> {
   // Submit async task (always required for fun-asr)
   const response = await client.requestJson<DashScopeAsyncResponse>({
@@ -595,7 +629,7 @@ async function handleAsyncMode(
   // Save to --out file
   if (flags.out) {
     const outData = allTransData.length === 1 ? allTransData[0] : allTransData;
-    await saveRecognizeJson(flags.out, outData, flags.force === true, settings);
+    await saveRecognizeJson(flags.out, outData, flags.force === true, settings, ledger);
   }
 
   if (settings.output === "json" || textParts.length > 0) {

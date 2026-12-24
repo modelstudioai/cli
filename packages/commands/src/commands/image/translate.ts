@@ -20,6 +20,7 @@ import {
   allocateDestPaths,
   deliverArtifacts,
   planFailureSpecs,
+  createDestinationLedger,
   preflightDeliveryDirectory,
   preflightDestPaths,
   priorOutcomeFromError,
@@ -332,14 +333,16 @@ export default defineCommand({
 
     const force = flags.force === true;
     const noDownload = flags.noDownload === true;
+    const ledger = createDestinationLedger();
     if (!flags.async && !noDownload) {
       if (flags.out) {
-        preflightDestPaths([flags.out], { force, localize });
+        preflightDestPaths([flags.out], { force, localize, ledger });
       } else {
         preflightDeliveryDirectory(settings, {
           outDir: flags.outDir,
           subDir: "images",
           localize,
+          ledger,
         });
       }
     }
@@ -376,6 +379,7 @@ export default defineCommand({
         );
       } catch (error) {
         await deliverArtifacts({
+          ledger,
           items: [
             {
               index: 0,
@@ -416,6 +420,7 @@ export default defineCommand({
           });
         } else {
           await deliverArtifacts({
+            ledger,
             items: [missing],
             output: ctx.output,
             quiet: settings.quiet || settings.output === "json",
@@ -452,6 +457,7 @@ export default defineCommand({
           })[0]!;
       } catch (error) {
         await deliverArtifacts({
+          ledger,
           items: planFailureSpecs(
             [{ index: 0, url: imageResultUrl, format: "jpg", taskId }],
             error,
@@ -463,6 +469,7 @@ export default defineCommand({
         return;
       }
       await deliverArtifacts({
+        ledger,
         items: [
           urlArtifactSpec({
             index: 0,

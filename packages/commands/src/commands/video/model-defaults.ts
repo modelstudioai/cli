@@ -243,11 +243,17 @@ export function happyWanClient(
   return resolved;
 }
 
-/** All distinct video URLs on a task snapshot, in response order (O7). */
+/** Top-level video fields with output_video_url before video_url. */
+export function orderedVideoFields(
+  output: DashScopeTaskResponse["output"],
+): Array<string | undefined> {
+  return [output.output_video_url, output.video_url];
+}
+
+/** All distinct video URLs on a task snapshot, with output_video_url first (O7). */
 export function taskVideoUrls(output: DashScopeTaskResponse["output"]): string[] {
   const urls = [
-    output.video_url,
-    output.output_video_url,
+    ...orderedVideoFields(output),
     ...(output.results ?? []).map((result) => result.url),
   ].filter((url): url is string => typeof url === "string" && url.length > 0);
   return [...new Set(urls)];

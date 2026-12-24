@@ -24,6 +24,7 @@ import {
   allocateDestPaths,
   FORCE_FLAG,
   NO_DOWNLOAD_FLAG,
+  createDestinationLedger,
   preflightDeliveryDirectory,
   preflightDestPaths,
   reportDeliveryResult,
@@ -533,12 +534,14 @@ export default defineCommand({
     const force = flags.force === true;
     const fileName = `${prefix}.${format}`;
     let destPath = "";
+    const ledger = createDestinationLedger();
     if (!noDownload) {
       // Fail on an unwritable output directory before the billed POST.
       preflightDeliveryDirectory(settings, {
         outDir: flags.outDir,
         subDir: SPEECH_SUB_DIR,
         localize: ctx.localize,
+        ledger,
       });
       // --force with an explicit --out-prefix keeps a deterministic name; otherwise never overwrite.
       destPath =
@@ -558,7 +561,7 @@ export default defineCommand({
               nameForIndex: () => fileName,
             })[0]!;
       if (force && explicitPrefix) {
-        preflightDestPaths([destPath], { force: true, localize: ctx.localize });
+        preflightDestPaths([destPath], { force: true, localize: ctx.localize, ledger });
       }
     }
 
@@ -588,6 +591,7 @@ export default defineCommand({
           "zh-CN": "此模式返回下载 URL（audio.data 为空）。请勿自动重试。",
         });
         const saved = await saveArtifacts({
+          ledger,
           items: [
             {
               index: 0,
@@ -649,6 +653,7 @@ export default defineCommand({
         return;
       }
       const saved = await saveArtifacts({
+        ledger,
         items: [
           urlArtifactSpec({
             index: 0,

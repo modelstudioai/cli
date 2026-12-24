@@ -31,6 +31,7 @@ import {
   OUT_DIR_FLAG,
   assertDeliveryFlags,
   preflightDeliveryDirectory,
+  createDestinationLedger,
   preflightDestPaths,
   resolveExplicitFilePath,
   startPipelinedSubmits,
@@ -345,14 +346,16 @@ export default defineCommand({
       }
 
       assertDeliveryFlags(videoDeliveryInput(flags), ctx.localize);
+      const ledger = createDestinationLedger();
       if (!flags.noDownload) {
         if (explicitOut) {
-          preflightDestPaths([explicitOut], { force, localize: ctx.localize });
+          preflightDestPaths([explicitOut], { force, localize: ctx.localize, ledger });
         } else {
           preflightDeliveryDirectory(settings, {
             outDir: flags.outDir,
             subDir: "videos",
             localize: ctx.localize,
+            ledger,
           });
         }
       }
@@ -395,6 +398,7 @@ export default defineCommand({
               "tasks",
             );
             await deliverVideosPipelined(pipeline.outcomes, {
+              ledger,
               explicitOut,
               outDir: flags.outDir,
               force,
@@ -562,14 +566,16 @@ export default defineCommand({
     }
 
     assertDeliveryFlags(videoDeliveryInput(flags), ctx.localize);
+    const ledger = createDestinationLedger();
     if (!flags.async && !flags.noDownload) {
       if (explicitOut) {
-        preflightDestPaths([explicitOut], { force, localize: ctx.localize });
+        preflightDestPaths([explicitOut], { force, localize: ctx.localize, ledger });
       } else {
         preflightDeliveryDirectory(settings, {
           outDir: flags.outDir,
           subDir: "videos",
           localize: ctx.localize,
+          ledger,
         });
       }
     }
@@ -661,6 +667,7 @@ export default defineCommand({
         "tasks",
       );
       await deliverVideosPipelined(pipeline.outcomes, {
+        ledger,
         explicitOut,
         outDir: flags.outDir,
         force,

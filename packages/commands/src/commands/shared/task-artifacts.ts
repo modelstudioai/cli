@@ -1,15 +1,29 @@
 import type { DashScopeTaskResponse } from "bailian-cli-core";
-import { collectTaskImageUrls } from "./task-images.ts";
+import { orderedVideoFields } from "../video/model-defaults.ts";
+
+export type TaskArtifactSource =
+  | "output_video_url"
+  | "video_url"
+  | "image_url"
+  | "translated_file_url"
+  | "choice_image"
+  | "result";
 
 export interface TaskArtifactUrl {
   url: string;
   format?: string;
+  /** Internal source of this occurrence. Public task output omits it. */
+  source?: TaskArtifactSource;
 }
 
-function pushUnique(items: TaskArtifactUrl[], url: string | undefined, format?: string): void {
+function pushOccurrence(
+  items: TaskArtifactUrl[],
+  url: string | undefined,
+  source: TaskArtifactSource,
+  format?: string,
+): void {
   if (typeof url !== "string" || url.length === 0) return;
-  if (items.some((item) => item.url === url)) return;
-  items.push(format ? { url, format } : { url });
+  items.push(format ? { url, format, source } : { url, source });
 }
 
 function formatFromUrl(url: string | undefined): string | undefined {
@@ -28,26 +42,81 @@ function formatFromUrl(url: string | undefined): string | undefined {
   return /^[a-z0-9]{1,8}$/.test(ext) ? ext : undefined;
 }
 
-/** Collect every recoverable artifact URL from a DashScope task snapshot, in response order. */
+/** Collect every artifact URL occurrence from a DashScope task snapshot, with its source. */
 export function collectTaskArtifactUrls(
   output: DashScopeTaskResponse["output"],
 ): TaskArtifactUrl[] {
   const items: TaskArtifactUrl[] = [];
-  pushUnique(items, output.video_url, "mp4");
-  pushUnique(items, output.output_video_url, "mp4");
-  pushUnique(items, output.image_url, formatFromUrl(output.image_url ?? "") ?? "jpg");
-  pushUnique(
+  const [outputVideoUrl, videoUrl] = orderedVideoFields(output);
+  pushOccurrence(items, outputVideoUrl, "output_video_url", "mp4");
+  pushOccurrence(items, videoUrl, "video_url", "mp4");
+  pushOccurrence(
+    items,
+    output.image_url,
+    "image_url",
+    formatFromUrl(output.image_url ?? "") ?? "jpg",
+  );
+  pushOccurrence(
     items,
     output.Data?.TranslatedFileUrl,
+    "translated_file_url",
     formatFromUrl(output.Data?.TranslatedFileUrl ?? ""),
   );
-  for (const url of collectTaskImageUrls(output)) {
-    pushUnique(items, url, formatFromUrl(url) ?? "png");
+  for (const choice of output.choices ?? []) {
+    for (const item of choice.message?.content ?? []) {
+      pushOccurrence(items, item.image, "choice_image", formatFromUrl(item.image ?? "") ?? "png");
+    }
   }
   for (const result of output.results ?? []) {
-    pushUnique(items, result.url, formatFromUrl(result.url));
+    pushOccurrence(items, result.url, "result", formatFromUrl(result.url));
   }
   return items;
+}
+
+export interface TaskArtifactGroup {
+  index: number;
+  artifact: TaskArtifactUrl;
+  /** True when every occurrence of this URL is a failed translation. */
+  failedTranslationOnly: boolean;
+}
+
+/** Group source occurrences by URL in first-appearance order. */
+export function groupTaskArtifactUrls(
+  output: DashScopeTaskResponse["output"],
+  translationFailed: boolean,
+): TaskArtifactGroup[] {
+  const groups: TaskArtifactUrl[][] = [];
+  const byUrl = new Map<string, TaskArtifactUrl[]>();
+  for (const occurrence of collectTaskArtifactUrls(output)) {
+    const existing = byUrl.get(occurrence.url);
+    if (existing) {
+      existing.push(occurrence);
+      continue;
+    }
+    const group = [occurrence];
+    byUrl.set(occurrence.url, group);
+    groups.push(group);
+  }
+  return groups.map((occurrences, index) => {
+    const representative = translationFailed
+      ? (occurrences.find((occurrence) => occurrence.source !== "translated_file_url") ??
+        occurrences[0]!)
+      : occurrences[0]!;
+    const failedTranslationOnly =
+      translationFailed &&
+      occurrences.every((occurrence) => occurrence.source === "translated_file_url");
+    return { index, artifact: representative, failedTranslationOnly };
+  });
+}
+
+/** Public task artifact list: distinct URLs without internal source metadata. */
+export function publicTaskArtifactUrls(
+  output: DashScopeTaskResponse["output"],
+): Array<{ url: string; format?: string }> {
+  return groupTaskArtifactUrls(output, false).map((group) => {
+    const { url, format } = group.artifact;
+    return format ? { url, format } : { url };
+  });
 }
 
 /** Infer a file format from a URL path, falling back to `fallback`. */

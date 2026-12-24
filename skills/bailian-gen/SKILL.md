@@ -70,6 +70,7 @@ HappyWan endpoint by channel:
   - **Legacy-only flags** (`--seed`, `--file`, `--negative-prompt`, `--prompt-extend`) without an explicit `--model`: fall back to `wan3.0-video` when the Profile default is unset, HappyWan, or `auto`; other configured Profile models keep priority. Explicit `--model happyhorse-1.1-*` remains available.
   - Do **not** switch Token Plan users onto a workspace `--base-url` just to call standard HappyWan. HappyWan Prime still needs a workspace endpoint.
 - **Async follow-up**: for HappyWan or Prime `--async`, pass returned `base_url` / `config` as `--base-url` / `--config` to `bl task get` / `bl task download` (or the video-only `bl video task get` / `bl video download`), with the same API key overrides as submission. Use `--no-download` when the user only needs the remote URL.
+- **Delivery**: `--force` replaces only a file that already existed at preflight. Synchronous image models reject `--async`. `output_video_url` is ordered before `video_url` in `task get` and download. `FAILED`, `CANCELED`, and `UNKNOWN` tasks are unrecoverable and keep the server message. Without `--text-only`, `bl omni` keeps returned text and fails without saving audio when the audio is missing, incomplete, or undecodable.
 
 See the [HappyWan video API reference](https://help.aliyun.com/zh/model-studio/happywan-video-generation-api-reference) for regional endpoints.
 

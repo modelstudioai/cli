@@ -1,5 +1,12 @@
 import { BailianError, ExitCode } from "bailian-cli-core";
-import { PublishFileError, publishFile, type PublishSource } from "bailian-cli-runtime";
+import {
+  PublishFileError,
+  publishFile,
+  type AsyncLimiter,
+  type PublishDestIdentity,
+  type PublishSource,
+} from "bailian-cli-runtime";
+import { ledgerDestIdentity, type DestinationLedger } from "./destination-ledger.ts";
 
 export type ArtifactStatus = "saved" | "failed" | "interrupted";
 export type ArtifactStage = "generate" | "poll" | "download" | "publish";
@@ -37,6 +44,8 @@ export interface ArtifactSpec {
   destPath: string;
   /** Default false (delivery no-clobber). */
   clobber?: boolean;
+  /** Preflight identity captured for this destination. */
+  expectedDest?: PublishDestIdentity;
   /** How to obtain bytes. Report URL is taken from source when kind is url. */
   source?: PublishSource;
   /**
@@ -65,8 +74,15 @@ export interface ArtifactSpec {
   interruptedStage?: ArtifactStage;
 }
 
+/** Per-run gate acquired before each artifact starts saving. */
+export type ArtifactLimiter = AsyncLimiter;
+
 export interface SaveArtifactsOptions {
   items: ArtifactSpec[];
+  /** Per-run preflight identities used when an item has no expectedDest. */
+  ledger?: DestinationLedger;
+  /** Shared per-run limiter acquired before each artifact starts saving. */
+  limiter?: ArtifactLimiter;
   concurrency?: number;
   quiet?: boolean;
   signal?: AbortSignal;
@@ -192,17 +208,13 @@ export function artifactErrorFromUnknown(error: unknown, fallbackCode?: ExitCode
     return { message: error.message, code: ExitCode.TIMEOUT };
   }
   if (error instanceof Error) {
-    return fallbackCode === undefined
-      ? { message: error.message }
-      : { message: error.message, code: fallbackCode };
+    return { message: error.message, code: fallbackCode ?? ExitCode.GENERAL };
   }
-  return fallbackCode === undefined
-    ? { message: String(error) }
-    : { message: String(error), code: fallbackCode };
+  return { message: String(error), code: fallbackCode ?? ExitCode.GENERAL };
 }
 
 function errorMessage(error: unknown): ArtifactError {
-  return artifactErrorFromUnknown(error);
+  return artifactErrorFromUnknown(error, ExitCode.GENERAL);
 }
 
 function failureStage(error: unknown): ArtifactStage {
@@ -258,25 +270,43 @@ export async function saveArtifacts(options: SaveArtifactsOptions): Promise<Save
       };
     }
 
-    try {
-      const published = await publishFile({
-        destPath: spec.destPath,
-        source: spec.source,
-        clobber: spec.clobber === true,
-        quiet: options.quiet,
-        signal: options.signal,
-        requireComplete: true,
-      });
-      return {
-        ...baseFields(spec),
-        status: "saved",
-        path: published.path,
-        size: published.size,
-      };
-    } catch (error) {
-      if (options.signal?.aborted && isCancelCausedSaveError(error, options.signal)) {
-        return abortRecord(spec, options.signal);
+    const publish = async (): Promise<ArtifactRecord> => {
+      try {
+        if (options.signal?.aborted) return abortRecord(spec, options.signal);
+        const expectedDest = spec.expectedDest ?? ledgerDestIdentity(options.ledger, spec.destPath);
+        const published = await publishFile({
+          destPath: spec.destPath,
+          source: spec.source!,
+          clobber: spec.clobber === true,
+          ...(expectedDest ? { expectedDest } : {}),
+          quiet: options.quiet,
+          signal: options.signal,
+          requireComplete: true,
+        });
+        return {
+          ...baseFields(spec),
+          status: "saved",
+          path: published.path,
+          size: published.size,
+        };
+      } catch (error) {
+        if (options.signal?.aborted && isCancelCausedSaveError(error, options.signal)) {
+          return abortRecord(spec, options.signal);
+        }
+        return {
+          ...baseFields(spec),
+          status: "failed",
+          stage: failureStage(error),
+          error: errorMessage(error),
+          recovery: defaultRecovery(spec),
+        };
       }
+    };
+    if (!options.limiter) return publish();
+    try {
+      return await options.limiter(publish, options.signal);
+    } catch (error) {
+      if (options.signal?.aborted) return abortRecord(spec, options.signal);
       return {
         ...baseFields(spec),
         status: "failed",
@@ -298,9 +328,10 @@ export async function saveArtifacts(options: SaveArtifactsOptions): Promise<Save
     }
   }
 
-  const workers = Array.from({ length: Math.min(concurrency, pending.length || 1) }, () =>
-    worker(),
-  );
+  const workerCount = options.limiter
+    ? pending.length || 1
+    : Math.min(concurrency, pending.length || 1);
+  const workers = Array.from({ length: workerCount }, () => worker());
   await Promise.all(workers);
 
   return {

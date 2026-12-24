@@ -12,14 +12,28 @@ import {
 import {
   PublishFileError,
   preflightPublishDest,
+  preflightPublishDirectory,
   registerInterruptHandler,
   runConcurrent,
 } from "bailian-cli-runtime";
+import {
+  createDestinationLedger,
+  rememberLedgerDirectory,
+  rememberLedgerFile,
+  type DestinationLedger,
+} from "./destination-ledger.ts";
+
+export {
+  createDestinationLedger,
+  ledgerDestIdentity,
+  type DestinationLedger,
+} from "./destination-ledger.ts";
 import {
   artifactErrorFromUnknown,
   defaultRecovery,
   deliverySummaryError,
   saveArtifacts,
+  type ArtifactLimiter,
   type ArtifactRecord,
   type ArtifactRecovery,
   type ArtifactSpec,
@@ -156,15 +170,17 @@ function utf8ByteLength(value: string): number {
 }
 
 /** Clip a string to maxBytes without splitting a UTF-8 code point. */
-function clipUtf8Bytes(value: string, maxBytes: number): string {
-  if (utf8ByteLength(value) <= maxBytes) return value;
-  let endIndex = value.length;
-  while (endIndex > 0 && utf8ByteLength(value.slice(0, endIndex)) > maxBytes) {
-    endIndex -= 1;
-  }
-  if (endIndex > 0) {
-    const lastCode = value.charCodeAt(endIndex - 1);
-    if (lastCode >= 0xd800 && lastCode <= 0xdbff) endIndex -= 1;
+export function clipUtf8Bytes(value: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  let bytes = 0;
+  let endIndex = 0;
+  while (endIndex < value.length) {
+    const codePoint = value.codePointAt(endIndex)!;
+    const width = codePoint > 0xffff ? 2 : 1;
+    const size = codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
+    if (bytes + size > maxBytes) break;
+    bytes += size;
+    endIndex += width;
   }
   return value.slice(0, endIndex);
 }
@@ -313,11 +329,13 @@ export function allocateDestPaths(options: AllocateDestPathsOptions): string[] {
 /** Request-time destination checks (F3a). Throws USAGE before any generation starts. */
 export function preflightDestPaths(
   paths: readonly string[],
-  options: { force?: boolean; localize: Localize },
-): void {
+  options: { force?: boolean; localize: Localize; ledger?: DestinationLedger },
+): DestinationLedger {
+  const ledger = options.ledger ?? createDestinationLedger();
   for (const path of paths) {
     try {
-      preflightPublishDest(path, { clobber: options.force === true });
+      const identity = preflightPublishDest(path, { clobber: options.force === true });
+      rememberLedgerFile(ledger, path, identity);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const hint =
@@ -330,6 +348,7 @@ export function preflightDestPaths(
       throw new BailianError(message, ExitCode.USAGE, hint, { cause: error });
     }
   }
+  return ledger;
 }
 
 /**
@@ -338,8 +357,9 @@ export function preflightDestPaths(
  */
 export function preflightDeliveryDirectory(
   settings: Settings,
-  options: { outDir?: string; subDir: string; localize: Localize },
-): void {
+  options: { outDir?: string; subDir: string; localize: Localize; ledger?: DestinationLedger },
+): DestinationLedger {
+  const ledger = options.ledger ?? createDestinationLedger();
   const directory = resolveOutputDir(
     settings,
     options.outDir ? { flagDir: options.outDir } : { subDir: options.subDir },
@@ -348,6 +368,20 @@ export function preflightDeliveryDirectory(
     force: true,
     localize: options.localize,
   });
+  try {
+    rememberLedgerDirectory(ledger, directory, preflightPublishDirectory(directory));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const hint =
+      error instanceof PublishFileError && error.hint
+        ? error.hint
+        : options.localize({
+            "en-US": "Choose another path, or pass --force to replace an existing file.",
+            "zh-CN": "请换一个路径，或加 --force 覆盖已存在的文件。",
+          });
+    throw new BailianError(message, ExitCode.USAGE, hint, { cause: error });
+  }
+  return ledger;
 }
 
 /**
@@ -427,18 +461,10 @@ export function withDeliveryBudget(options: {
     );
 
   const timer = setTimeout(() => controller.abort(timeoutError()), options.timeoutSec * 1000);
-  // Test-only hold so e2e can prove a second Ctrl-C exits before the first cleanup finishes.
-  const holdInterruptMs = Number(process.env.BAILIAN_E2E_HOLD_INTERRUPT_MS ?? "");
-  let holdTimer: ReturnType<typeof setTimeout> | undefined;
   const releaseInterrupt = registerInterruptHandler(
     () => {
       interrupted = true;
-      const abortInterrupted = () => controller.abort(interruptError());
-      if (Number.isFinite(holdInterruptMs) && holdInterruptMs > 0) {
-        holdTimer = setTimeout(abortInterrupted, Math.min(holdInterruptMs, 30_000));
-        return;
-      }
-      abortInterrupted();
+      controller.abort(interruptError());
     },
     { exitOnRepeat: true },
   );
@@ -453,7 +479,6 @@ export function withDeliveryBudget(options: {
     interruptError,
     release: () => {
       clearTimeout(timer);
-      if (holdTimer !== undefined) clearTimeout(holdTimer);
       releaseInterrupt();
     },
   };
@@ -553,15 +578,26 @@ export function startPipelinedSubmits<Value, Outcome>(
   const outcomes: Promise<Outcome>[] = [];
   const total = Math.max(1, count);
   for (let index = 0; index < total; index += 1) {
-    const settled = submit(index).then(
+    let submitted: Promise<Value>;
+    try {
+      submitted = Promise.resolve(submit(index));
+    } catch (error) {
+      submitted = Promise.reject(error);
+    }
+    const settled = submitted.then(
       (value): Settled<Value> => ({ ok: true, value }),
       (error: unknown): Settled<Value> => ({ ok: false, error }),
     );
     submissions.push(settled);
     outcomes.push(
-      settled.then((entry) =>
-        entry.ok ? continueAfter(entry.value, index) : failed(entry.error, index),
-      ),
+      settled.then(async (entry) => {
+        if (!entry.ok) return failed(entry.error, index);
+        try {
+          return await continueAfter(entry.value, index);
+        } catch (error) {
+          return failed(error, index);
+        }
+      }),
     );
   }
   return { submissions: Promise.all(submissions), outcomes };
@@ -655,10 +691,12 @@ export function urlArtifactSpec(input: UrlArtifactInput): ArtifactSpec {
 
 export interface DeliverOptions {
   items: ArtifactSpec[];
+  ledger?: DestinationLedger;
   output: Pick<CommandOutput, "result">;
   quiet: boolean;
   budget: DeliveryBudget;
   concurrency?: number;
+  limiter?: ArtifactLimiter;
   /** Legacy result fields, emitted only when every artifact was saved (O4). */
   legacy?: (artifacts: ArtifactRecord[]) => Record<string, unknown>;
 }
@@ -764,9 +802,11 @@ export function reportUrlOnlyResult(options: {
 export async function deliverArtifacts(options: DeliverOptions): Promise<SaveArtifactsResult> {
   const saved = await saveArtifacts({
     items: options.items,
+    ledger: options.ledger,
     quiet: options.quiet,
     signal: options.budget.signal,
     concurrency: options.concurrency,
+    limiter: options.limiter,
   });
   return reportDeliveryResult({
     artifacts: saved.artifacts,

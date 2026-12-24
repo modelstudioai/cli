@@ -9,6 +9,7 @@ import {
   rmSync,
   statSync,
   realpathSync,
+  renameSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -48,6 +49,11 @@ const injection = vi.hoisted(() => ({
   writeCallbackErrorCode: undefined as string | undefined,
   onWriteError: undefined as (() => void) | undefined,
   linkErrorCode: undefined as string | undefined,
+  unlinkErrorCode: undefined as string | undefined,
+  fstatErrorCode: undefined as string | undefined,
+  openDescriptors: 0,
+  tempDescriptors: new Set<number>(),
+  descriptorsAtPublish: undefined as number[] | undefined,
 }));
 
 vi.mock("fs", async (importOriginal) => {
@@ -55,6 +61,16 @@ vi.mock("fs", async (importOriginal) => {
   return {
     ...actual,
     renameSync: ((from: string, to: string) => {
+      if (String(from).endsWith("payload.part")) {
+        injection.descriptorsAtPublish = [...injection.tempDescriptors].filter((descriptor) => {
+          try {
+            actual.fstatSync(descriptor);
+            return true;
+          } catch {
+            return false;
+          }
+        });
+      }
       if (from.endsWith(".part") && injection.publishErrorCode !== undefined) {
         throw Object.assign(new Error(`injected ${injection.publishErrorCode}`), {
           code: injection.publishErrorCode,
@@ -63,6 +79,16 @@ vi.mock("fs", async (importOriginal) => {
       return actual.renameSync(from, to);
     }) as typeof actual.renameSync,
     linkSync: ((from: string, to: string) => {
+      if (String(from).endsWith("payload.part")) {
+        injection.descriptorsAtPublish = [...injection.tempDescriptors].filter((descriptor) => {
+          try {
+            actual.fstatSync(descriptor);
+            return true;
+          } catch {
+            return false;
+          }
+        });
+      }
       if (injection.linkErrorCode !== undefined) {
         throw Object.assign(new Error(`injected link ${injection.linkErrorCode}`), {
           code: injection.linkErrorCode,
@@ -70,6 +96,38 @@ vi.mock("fs", async (importOriginal) => {
       }
       return actual.linkSync(from, to);
     }) as typeof actual.linkSync,
+    unlinkSync: ((path: string) => {
+      if (injection.unlinkErrorCode !== undefined && String(path).endsWith("payload.part")) {
+        throw Object.assign(new Error(`injected unlink ${injection.unlinkErrorCode}`), {
+          code: injection.unlinkErrorCode,
+        });
+      }
+      return actual.unlinkSync(path);
+    }) as typeof actual.unlinkSync,
+    fstatSync: ((descriptor: number, options?: unknown) => {
+      if (injection.fstatErrorCode !== undefined) {
+        throw Object.assign(new Error(`injected fstat ${injection.fstatErrorCode}`), {
+          code: injection.fstatErrorCode,
+        });
+      }
+      return actual.fstatSync(descriptor, options as never);
+    }) as typeof actual.fstatSync,
+    openSync: ((...args: Parameters<typeof actual.openSync>) => {
+      const descriptor = actual.openSync(...args);
+      if (String(args[0]).endsWith("payload.part")) {
+        injection.openDescriptors += 1;
+        injection.tempDescriptors.add(descriptor);
+      }
+      return descriptor;
+    }) as typeof actual.openSync,
+    closeSync: ((descriptor: number) => {
+      injection.tempDescriptors.delete(descriptor);
+      return actual.closeSync(descriptor);
+    }) as typeof actual.closeSync,
+    close: ((descriptor: number, callback: (error: NodeJS.ErrnoException | null) => void) => {
+      injection.tempDescriptors.delete(descriptor);
+      return actual.close(descriptor, callback);
+    }) as typeof actual.close,
     createWriteStream: ((
       path: string,
       options?: Parameters<typeof actual.createWriteStream>[1],
@@ -123,6 +181,11 @@ beforeEach(() => {
   injection.writeCallbackErrorCode = undefined;
   injection.onWriteError = undefined;
   injection.linkErrorCode = undefined;
+  injection.unlinkErrorCode = undefined;
+  injection.fstatErrorCode = undefined;
+  injection.openDescriptors = 0;
+  injection.tempDescriptors = new Set<number>();
+  injection.descriptorsAtPublish = undefined;
   sleepMock.enabled = true;
   sleepMock.impl = async (_ms?: number, signal?: AbortSignal) => {
     signal?.throwIfAborted();
@@ -967,7 +1030,7 @@ test("force publish refuses a retargeted symlink destination", async () => {
 test("force publish refuses a same-path regular file replaced after preflight", async () => {
   const destPath = join(directory, "forced-replace.bin");
   writeFileSync(destPath, "original-dest");
-  preflightPublishDest(destPath, { clobber: true });
+  const expectedDest = preflightPublishDest(destPath, { clobber: true });
 
   unlinkSync(destPath);
   writeFileSync(destPath, "replaced-dest");
@@ -975,6 +1038,7 @@ test("force publish refuses a same-path regular file replaced after preflight", 
   await expect(
     publishFile({
       destPath,
+      expectedDest,
       source: { kind: "bytes", data: Buffer.from("new-payload") },
       clobber: true,
       quiet: true,
@@ -1004,6 +1068,8 @@ test("force publish refuses a replaced file when the inode identity is reused", 
         ...expectedDest,
         dev: replacementStats.dev,
         ino: replacementStats.ino,
+        mtimeMs: replacementStats.mtimeMs - 1000,
+        ctimeMs: replacementStats.ctimeMs - 1000,
       },
       source: { kind: "bytes", data: Buffer.from("new-payload") },
       clobber: true,
@@ -1020,12 +1086,13 @@ test("force publish refuses a replaced file when the inode identity is reused", 
 
 test("force publish refuses a destination created after preflight found it missing", async () => {
   const destPath = join(directory, "forced-created.bin");
-  preflightPublishDest(destPath, { clobber: true });
+  const expectedDest = preflightPublishDest(destPath, { clobber: true });
   writeFileSync(destPath, "appeared-later");
 
   await expect(
     publishFile({
       destPath,
+      expectedDest,
       source: { kind: "bytes", data: Buffer.from("new-payload") },
       clobber: true,
       quiet: true,
@@ -1041,12 +1108,13 @@ test("force publish refuses a destination created after preflight found it missi
 
 test("no-clobber publish reports a destination created after preflight as already existing", async () => {
   const destPath = join(directory, "no-clobber-preflight-race.bin");
-  preflightPublishDest(destPath, { clobber: false });
+  const expectedDest = preflightPublishDest(destPath, { clobber: false });
   writeFileSync(destPath, "appeared-later");
 
   await expect(
     publishFile({
       destPath,
+      expectedDest,
       source: { kind: "bytes", data: Buffer.from("new-payload") },
       clobber: false,
       quiet: true,
@@ -1063,7 +1131,7 @@ test("no-clobber publish reports a destination created after preflight as alread
 
 test("no-clobber publish reports a destination created during transfer as already existing", async () => {
   const destPath = join(directory, "no-clobber-created.bin");
-  preflightPublishDest(destPath, { clobber: false });
+  const expectedDest = preflightPublishDest(destPath, { clobber: false });
 
   let created = false;
   const stream = new Readable({
@@ -1080,6 +1148,7 @@ test("no-clobber publish reports a destination created during transfer as alread
   await expect(
     publishFile({
       destPath,
+      expectedDest,
       source: { kind: "stream", stream },
       clobber: false,
       quiet: true,
@@ -1099,7 +1168,7 @@ test("force publish refuses a destination swapped to a symlink after preflight",
   const victimPath = join(directory, "victim.bin");
   writeFileSync(destPath, "original-dest");
   writeFileSync(victimPath, "victim-bytes");
-  preflightPublishDest(destPath, { clobber: true });
+  const expectedDest = preflightPublishDest(destPath, { clobber: true });
 
   unlinkSync(destPath);
   symlinkSync(victimPath, destPath);
@@ -1107,6 +1176,7 @@ test("force publish refuses a destination swapped to a symlink after preflight",
   await expect(
     publishFile({
       destPath,
+      expectedDest,
       source: { kind: "bytes", data: Buffer.from("new-payload") },
       clobber: true,
       quiet: true,
@@ -1149,7 +1219,8 @@ test("unsupported hard links fail closed without rename fallback", async () => {
     expect(error).toBeInstanceOf(PublishFileError);
     expect((error as PublishFileError).stage).toBe("publish");
     expect((error as PublishFileError).message).toMatch(/hard links/i);
-    expect((error as PublishFileError).hint).toMatch(/--force/);
+    expect((error as PublishFileError).hint).toMatch(/hard links|硬链接/);
+    expect((error as PublishFileError).hint).not.toMatch(/--force/);
     return true;
   });
 
@@ -1289,4 +1360,326 @@ test("undici content-length mismatch stays GENERAL and is not retried", async ()
     return true;
   });
   expect(fetchSpy).toHaveBeenCalledTimes(1);
+});
+
+function hangingResponse(firstChunk: string, onCancel?: () => Promise<void>): Response {
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(firstChunk));
+      },
+      cancel() {
+        return onCancel ? onCancel() : undefined;
+      },
+    }),
+  );
+}
+
+async function withTimeout<Value>(pending: Promise<Value>, ms: number): Promise<Value> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("publish did not settle")), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+test("preflight identities are independent for the same destination", async () => {
+  const destPath = join(directory, "shared-pin.bin");
+  const first = preflightPublishDest(destPath, { clobber: true });
+  writeFileSync(destPath, "someone-else");
+  const second = preflightPublishDest(destPath, { clobber: true });
+  expect(first.existed).toBe(false);
+  expect(second.existed).toBe(true);
+
+  await expect(
+    publishFile({
+      destPath,
+      expectedDest: first,
+      source: { kind: "bytes", data: Buffer.from("first-caller") },
+      clobber: true,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect((error as PublishFileError).message).toMatch(/changed during transfer/);
+    expect((error as PublishFileError).message).not.toMatch(/--force/);
+    return true;
+  });
+  expect(readFileSync(destPath, "utf-8")).toBe("someone-else");
+});
+
+test("force publish refuses a replaced ancestor when the parent did not exist", async () => {
+  const realA = join(directory, "ancestor-a");
+  const realB = join(directory, "ancestor-b");
+  mkdirSync(realA);
+  mkdirSync(realB);
+  const link = join(directory, "ancestor-link");
+  symlinkSync(realA, link);
+  const destPath = join(link, "missing", "out.bin");
+  const expectedDest = preflightPublishDest(destPath, { clobber: false });
+  unlinkSync(link);
+  symlinkSync(realB, link);
+
+  await expect(
+    publishFile({
+      destPath,
+      expectedDest,
+      source: { kind: "bytes", data: Buffer.from("payload") },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect((error as PublishFileError).message).toMatch(/changed during transfer/);
+    return true;
+  });
+  expect(readdirSync(realB)).toEqual([]);
+});
+
+test("network retry refuses an ancestor replaced during backoff", async () => {
+  const realA = join(directory, "retry-a");
+  const realB = join(directory, "retry-b");
+  mkdirSync(realA);
+  mkdirSync(realB);
+  const link = join(directory, "retry-link");
+  symlinkSync(realA, link);
+  const destPath = join(link, "missing", "out.bin");
+  const expectedDest = preflightPublishDest(destPath, { clobber: false });
+  vi.spyOn(httpTransport, "fetch").mockRejectedValue(
+    new TypeError("fetch failed", {
+      cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }),
+    }),
+  );
+  sleepMock.impl = async () => {
+    unlinkSync(link);
+    symlinkSync(realB, link);
+  };
+
+  await expect(
+    publishFile({
+      destPath,
+      expectedDest,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect((error as PublishFileError).message).toMatch(/changed during transfer/);
+    return true;
+  });
+  expect(readdirSync(realB)).toEqual([]);
+});
+
+test("legacy downloadFile still replaces a destination created during transfer", async () => {
+  const destPath = join(directory, "legacy-late.bin");
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async () => {
+    writeFileSync(destPath, "appeared-later");
+    return new Response("legacy-bytes");
+  });
+  await downloadFile("https://example.invalid/file", destPath, { quiet: true });
+  expect(readFileSync(destPath, "utf-8")).toBe("legacy-bytes");
+});
+
+test("cleanup does not delete a same-named file after the temp directory is replaced", async () => {
+  const parent = join(directory, "temp-parent");
+  const victim = join(directory, "temp-victim");
+  mkdirSync(parent);
+  mkdirSync(victim);
+  writeFileSync(join(victim, "payload.part"), "victim-data");
+  const destPath = join(parent, "out.bin");
+  const stream = new Readable({
+    read() {
+      const tempDir = readdirSync(parent).find((name) => name.startsWith(".download-"));
+      if (tempDir) {
+        renameSync(join(parent, tempDir), join(parent, "moved-temp"));
+        symlinkSync(victim, join(parent, tempDir));
+      }
+      this.push(Buffer.from("abc"));
+      this.destroy(new Error("stop"));
+    },
+  });
+  await expect(
+    publishFile({
+      destPath,
+      source: { kind: "stream", stream },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toThrow();
+  expect(readFileSync(join(victim, "payload.part"), "utf-8")).toBe("victim-data");
+});
+
+test("cleanup failure after a successful publish still reports saved", async () => {
+  const destPath = join(directory, "cleanup-ok.bin");
+  injection.unlinkErrorCode = "EACCES";
+  const published = await publishFile({
+    destPath,
+    source: { kind: "bytes", data: Buffer.from("payload") },
+    clobber: false,
+    quiet: true,
+  });
+  expect(published.size).toBe(7);
+  expect(readFileSync(destPath, "utf-8")).toBe("payload");
+});
+
+test("cleanup failure keeps the original publish error", async () => {
+  const destPath = join(directory, "cleanup-fail.bin");
+  injection.linkErrorCode = "EIO";
+  injection.unlinkErrorCode = "EACCES";
+  await expect(
+    publishFile({
+      destPath,
+      source: { kind: "bytes", data: Buffer.from("payload") },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect((error as PublishFileError).message).toMatch(/injected link EIO/);
+    return true;
+  });
+});
+
+test("write failure settles while the response body and cancel stay pending", async () => {
+  const destPath = join(directory, "hang-write.bin");
+  vi.spyOn(httpTransport, "fetch").mockResolvedValue(
+    hangingResponse("payload", () => new Promise(() => {})),
+  );
+  injection.writeCallbackErrorCode = "ENOSPC";
+  await expect(
+    withTimeout(
+      publishFile({
+        destPath,
+        source: { kind: "url", url: "https://example.invalid/file" },
+        clobber: false,
+        quiet: true,
+      }),
+      2000,
+    ),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("publish");
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    expect((error as PublishFileError).message).toMatch(/ENOSPC|injected write/);
+    return true;
+  });
+  expect(readdirSync(directory).some((name) => name.startsWith(".download-"))).toBe(false);
+});
+
+test("force publish replaces a write-only destination and keeps its mode", async () => {
+  const destPath = join(directory, "write-only.bin");
+  writeFileSync(destPath, "old");
+  chmodSync(destPath, 0o200);
+  try {
+    await publishFile({
+      destPath,
+      source: { kind: "bytes", data: Buffer.from("new") },
+      clobber: true,
+      quiet: true,
+    });
+    expect(statSync(destPath).mode & 0o777).toBe(0o200);
+  } finally {
+    chmodSync(destPath, 0o600);
+  }
+});
+
+test.each([
+  { mode: 0o444, label: "0444" },
+  { mode: 0o400, label: "0400" },
+])("force publish replaces a read-only destination and keeps mode $label", async ({ mode }) => {
+  const destPath = join(directory, `read-only-${mode.toString(8)}.bin`);
+  writeFileSync(destPath, "old");
+  chmodSync(destPath, mode);
+  try {
+    await publishFile({
+      destPath,
+      source: { kind: "bytes", data: Buffer.from("new") },
+      clobber: true,
+      quiet: true,
+    });
+    expect(readFileSync(destPath, "utf-8")).toBe("new");
+    expect(statSync(destPath).mode & 0o777).toBe(mode);
+    expect(readdirSync(directory).some((name) => name.startsWith(".download-"))).toBe(false);
+  } finally {
+    chmodSync(destPath, 0o600);
+  }
+});
+
+test.each([false, true])(
+  "publish closes temp descriptors before link or rename (clobber=%s)",
+  async (clobber) => {
+    const destPath = clobber ? destination : join(directory, "closed-before-publish.bin");
+    await publishFile({
+      destPath,
+      source: { kind: "bytes", data: Buffer.from("payload") },
+      clobber,
+      quiet: true,
+    });
+    expect(injection.openDescriptors).toBe(2);
+    expect(injection.descriptorsAtPublish).toEqual([]);
+  },
+);
+
+test("repeated publish failures do not leak file descriptors", async () => {
+  const destPath = join(directory, "fd-leak.bin");
+  writeFileSync(destPath, "old");
+  chmodSync(destPath, 0o600);
+  const countFds = () => readdirSync("/dev/fd").length;
+  const before = countFds();
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    injection.publishErrorCode = "EIO";
+    await expect(
+      publishFile({
+        destPath,
+        source: { kind: "bytes", data: Buffer.from("new") },
+        clobber: true,
+        quiet: true,
+      }),
+    ).rejects.toThrow();
+  }
+  injection.publishErrorCode = undefined;
+  expect(countFds()).toBeLessThanOrEqual(before + 2);
+});
+
+test("publish closes the temp descriptor when reading its status fails", async () => {
+  const destPath = join(directory, "fstat-fail.bin");
+  const countFds = () => readdirSync("/dev/fd").length;
+  const before = countFds();
+  injection.fstatErrorCode = "EIO";
+  await expect(
+    publishFile({
+      destPath,
+      source: { kind: "bytes", data: Buffer.from("new") },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    return true;
+  });
+  injection.fstatErrorCode = undefined;
+  expect(countFds()).toBeLessThanOrEqual(before + 1);
+  expect(readdirSync(directory).some((name) => name.startsWith(".download-"))).toBe(false);
+  expect(readdirSync(directory)).toEqual(["take.wav"]);
+});
+
+test("raw filesystem failures during publish carry the general exit code", async () => {
+  const blocker = join(directory, "blocked-parent");
+  writeFileSync(blocker, "file");
+  await expect(
+    publishFile({
+      destPath: join(blocker, "out.bin"),
+      source: { kind: "bytes", data: Buffer.from("new") },
+      clobber: true,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    return true;
+  });
 });

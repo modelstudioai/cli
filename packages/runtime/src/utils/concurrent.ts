@@ -62,3 +62,53 @@ export async function downloadParallel(
     items.map(({ url, destPath }) => downloadFn(url, destPath, opts).then(() => destPath)),
   );
 }
+
+/** Per-run gate acquired before each unit of work starts. */
+export type AsyncLimiter = <Value>(
+  run: () => Promise<Value>,
+  signal?: AbortSignal,
+) => Promise<Value>;
+
+/** FIFO concurrency limiter that rejects queued work when its signal aborts. */
+export function createAsyncLimiter(maxConcurrent: number): AsyncLimiter {
+  const limit = Math.max(1, maxConcurrent);
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  const acquire = (signal?: AbortSignal): Promise<void> =>
+    new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(signal.reason);
+        return;
+      }
+      if (active < limit) {
+        active += 1;
+        resolve();
+        return;
+      }
+      const grant = () => {
+        signal?.removeEventListener("abort", onAbort);
+        active += 1;
+        resolve();
+      };
+      const onAbort = () => {
+        const queued = waiting.indexOf(grant);
+        if (queued >= 0) waiting.splice(queued, 1);
+        reject(signal?.reason);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      waiting.push(grant);
+    });
+  const release = (): void => {
+    active -= 1;
+    const next = waiting.shift();
+    if (next) next();
+  };
+  return async <Value>(run: () => Promise<Value>, signal?: AbortSignal): Promise<Value> => {
+    await acquire(signal);
+    try {
+      return await run();
+    } finally {
+      release();
+    }
+  };
+}

@@ -18,11 +18,14 @@ import { publishFile } from "bailian-cli-runtime";
 import {
   allocateDestPaths,
   FORCE_FLAG,
+  createDestinationLedger,
+  ledgerDestIdentity,
   preflightDeliveryDirectory,
   preflightDestPaths,
   throwIfInterrupted,
   withDeliveryBudget,
 } from "../shared/delivery.ts";
+import { decodeStrictBase64 } from "../shared/strict-base64.ts";
 
 const OMNI_AUDIO_SUB_DIR = "omni";
 
@@ -161,6 +164,36 @@ function toAudioSaveError(
   );
 }
 
+/** Keep the original failure class and state that text was returned without audio. */
+function omniAudioFailure(
+  error: unknown,
+  localize: (message: LocalizedText) => string,
+): BailianError {
+  const message = error instanceof Error ? error.message : String(error);
+  const exitCode =
+    error instanceof BailianError
+      ? error.exitCode
+      : error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")
+        ? ExitCode.TIMEOUT
+        : error instanceof TypeError && error.message === "fetch failed"
+          ? ExitCode.NETWORK
+          : ExitCode.GENERAL;
+  return new BailianError(
+    localize({
+      "en-US": `${message} The text content was returned; the audio was not saved.`,
+      "zh-CN": `${message} 文本内容已返回；音频未保存。`,
+    }),
+    exitCode,
+    localize({
+      "en-US": "The inline audio cannot be recovered later. Run the command again to generate it.",
+      "zh-CN": "内联音频无法稍后补取。请重新运行该命令以生成音频。",
+    }),
+    error instanceof BailianError
+      ? { cause: error, api: error.api, rawResponse: error.rawResponse }
+      : { cause: error },
+  );
+}
+
 /** Timeout / Ctrl-C after the stream must keep the budget error, not a --force save hint. */
 function isDeliveryAbortError(error: unknown, signal: AbortSignal): boolean {
   if (signal.aborted) return true;
@@ -283,9 +316,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Audio is written without overwriting an existing file unless --force is passed (default names are unique). The text content is always returned even if saving the audio fails; this command does not return artifacts[].",
+        "Audio is written without overwriting an existing file unless --force is passed, and --force replaces only a file that already existed at preflight (default names are unique). Without --text-only, missing, incomplete, or undecodable audio still returns the text and then fails without saving audio. This command does not return artifacts[].",
       "zh-CN":
-        "保存音频时不会覆盖已存在的文件，除非加 --force（默认文件名唯一）。即使音频保存失败，文本 content 也会返回；本命令不返回 artifacts[]。",
+        "保存音频时不会覆盖已存在的文件，除非加 --force，且 --force 只会替换预检时已经存在的文件（默认文件名唯一）。未使用 --text-only 时，音频缺失、未完成或无法解码仍会返回文本，随后失败且不保存音频。本命令不返回 artifacts[]。",
     },
     {
       "en-US":
@@ -436,6 +469,25 @@ export default defineCommand({
           timeoutHint: OMNI_TIMEOUT_HINT,
         });
     try {
+      // Check the audio destination before local uploads. The default name is only known
+      // after the stream, so only its directory is checked up front.
+      const ledger = createDestinationLedger();
+      if (!textOnly && !settings.dryRun) {
+        if (flags.audioOut) {
+          preflightDestPaths([flags.audioOut], {
+            force: flags.force === true,
+            localize: ctx.localize,
+            ledger,
+          });
+        } else {
+          preflightDeliveryDirectory(settings, {
+            subDir: OMNI_AUDIO_SUB_DIR,
+            localize: ctx.localize,
+            ledger,
+          });
+        }
+      }
+
       if (needsResolve) {
         for (const imageUrl of rawImageUrls) {
           const resolved = await ctx.client.uploadFile(imageUrl, model, { signal: budget?.signal });
@@ -535,22 +587,6 @@ export default defineCommand({
         return;
       }
 
-      // Check the audio destination before the billed request. The default name is only known
-      // after the stream, so only its directory is checked up front.
-      if (!textOnly) {
-        if (flags.audioOut) {
-          preflightDestPaths([flags.audioOut], {
-            force: flags.force === true,
-            localize: ctx.localize,
-          });
-        } else {
-          preflightDeliveryDirectory(settings, {
-            subDir: OMNI_AUDIO_SUB_DIR,
-            localize: ctx.localize,
-          });
-        }
-      }
-
       const modeLabel = textOnly ? "text-only" : `text+audio, voice: ${voice}`;
       ctx.output.info({
         "en-US": `[Model: ${model}] [${modeLabel}]`,
@@ -573,26 +609,81 @@ export default defineCommand({
       const streamText = format === "text" && !!process.stdout.isTTY;
       const resultOut = process.stdout;
 
-      for await (const event of parseSSE(res)) {
-        if (event.data === "[DONE]") break;
-        const parsed = parseModelStreamEvent(event) as unknown as StreamChunk | undefined;
-        if (!parsed) continue;
+      let sawDone = false;
+      let sawStop = false;
+      let sawNonStopFinish = false;
+      let streamEndedNormally = false;
+      let audioFailure: BailianError | undefined;
+      const rememberAudioFailure = (error: unknown) => {
+        if (audioFailure) return;
+        audioFailure = omniAudioFailure(error, ctx.localize);
+      };
+      try {
+        for await (const event of parseSSE(res)) {
+          if (event.data === "[DONE]") {
+            sawDone = true;
+            break;
+          }
+          const parsed = parseModelStreamEvent(event) as unknown as StreamChunk | undefined;
+          if (!parsed) continue;
 
-        for (const choice of parsed.choices ?? []) {
-          const delta = choice.delta;
+          for (const choice of parsed.choices ?? []) {
+            const delta = choice.delta;
+            const finishReason = choice.finish_reason;
+            if (typeof finishReason === "string" && finishReason.length > 0) {
+              if (finishReason === "stop") sawStop = true;
+              else sawNonStopFinish = true;
+            }
 
-          // Collect text content
-          if (delta.content) {
-            textContent += delta.content;
-            if (streamText) {
-              resultOut.write(delta.content);
+            // Collect text content
+            if (delta.content) {
+              textContent += delta.content;
+              if (streamText) {
+                resultOut.write(delta.content);
+              }
+            }
+
+            // Decode each independently padded chunk before concatenating bytes
+            if (delta.audio?.data) {
+              if (textOnly) {
+                audioChunks.push(Buffer.from(delta.audio.data, "base64"));
+              } else {
+                try {
+                  audioChunks.push(decodeStrictBase64(delta.audio.data));
+                } catch (error) {
+                  rememberAudioFailure(error);
+                }
+              }
             }
           }
-
-          // Decode each independently padded chunk before concatenating bytes
-          if (delta.audio?.data) {
-            audioChunks.push(Buffer.from(delta.audio.data, "base64"));
-          }
+        }
+        streamEndedNormally = true;
+      } catch (error) {
+        if (textOnly) throw error;
+        rememberAudioFailure(error);
+      }
+      if (!textOnly && !audioFailure) {
+        const completed = !sawNonStopFinish && (sawDone || (sawStop && streamEndedNormally));
+        if (!completed) {
+          rememberAudioFailure(
+            new BailianError(
+              ctx.localize({
+                "en-US": "The audio stream ended before the response was complete.",
+                "zh-CN": "音频流在响应完成前结束。",
+              }),
+              ExitCode.GENERAL,
+            ),
+          );
+        } else if (audioChunks.length === 0) {
+          rememberAudioFailure(
+            new BailianError(
+              ctx.localize({
+                "en-US": "The response did not include audio.",
+                "zh-CN": "响应中没有音频。",
+              }),
+              ExitCode.GENERAL,
+            ),
+          );
         }
       }
 
@@ -600,7 +691,7 @@ export default defineCommand({
       let audioSaved: string | undefined;
       let saveError: BailianError | undefined;
       let deliveryAbort: unknown;
-      if (audioChunks.length > 0 && !textOnly) {
+      if (audioChunks.length > 0 && !textOnly && !audioFailure) {
         const pcmBuffer = Buffer.concat(audioChunks);
         const wavBuffer = Buffer.concat([buildWavHeader(pcmBuffer.length), pcmBuffer]);
         try {
@@ -613,10 +704,12 @@ export default defineCommand({
               subDir: OMNI_AUDIO_SUB_DIR,
               nameForIndex: () => `omni_${Date.now()}.wav`,
             })[0]!;
+          const expectedDest = ledgerDestIdentity(ledger, destPath);
           await publishFile({
             destPath,
             source: { kind: "bytes", data: wavBuffer },
             clobber: flags.audioOut ? flags.force === true : false,
+            ...(expectedDest ? { expectedDest } : {}),
             quiet: true,
             signal: budget.signal,
           });
@@ -644,6 +737,7 @@ export default defineCommand({
         const reason = budget.signal.aborted ? budget.signal.reason : deliveryAbort;
         throw reason instanceof Error ? reason : deliveryAbort;
       }
+      if (audioFailure) throw audioFailure;
       if (saveError) throw saveError;
     } finally {
       budget?.release();

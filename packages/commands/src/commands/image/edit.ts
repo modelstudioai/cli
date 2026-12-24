@@ -218,9 +218,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "--timeout is the total budget for submit, polling and download. An existing file is never overwritten silently: auto names get a numeric suffix, and --force with an explicit --out-prefix replaces the existing file. --async ignores --out-dir/--out-prefix/--force and only returns task IDs. Results add artifacts[] next to the existing fields; failed items are reported before the command exits non-zero.",
+        "--timeout is the total budget for submit, polling and download. An existing file is never overwritten silently: auto names get a numeric suffix, and --force with an explicit --out-prefix replaces only a file that already existed at preflight. Extra images beyond the reserved slots get unused names and are never overwritten. --async is rejected for synchronous image models; asynchronous models ignore --out-dir/--out-prefix/--force and only return task IDs. Results add artifacts[] next to the existing fields; failed items are reported before the command exits non-zero.",
       "zh-CN":
-        "--timeout 是提交、轮询与下载的总预算。已存在的文件不会被静默覆盖：自动命名会追加数字后缀，显式 --out-prefix 配合 --force 才会替换已有文件。--async 会忽略 --out-dir/--out-prefix/--force，仅返回任务 ID。结果在原有字段之外新增 artifacts[]；失败项会先报告，再以非零退出。",
+        "--timeout 是提交、轮询与下载的总预算。已存在的文件不会被静默覆盖：自动命名会追加数字后缀，显式 --out-prefix 配合 --force 只会替换预检时已经存在的文件。超出预留槽位的额外图片使用未占用的名称，不会覆盖已有文件。同步图片模型会拒绝 --async；异步模型会忽略 --out-dir/--out-prefix/--force，仅返回任务 ID。结果在原有字段之外新增 artifacts[]；失败项会先报告，再以非零退出。",
     },
   ],
   validate: (flags) => {
@@ -270,6 +270,19 @@ export default defineCommand({
 
     const model = resolvedModel || "qwen-image-3.0";
     const route = resolveImageEditApi(model);
+    if (flags.async && route.useSync) {
+      throw new BailianError(
+        ctx.localize({
+          "en-US": `--async is not supported by the synchronous image model ${model}.`,
+          "zh-CN": `同步图片模型 ${model} 不支持 --async。`,
+        }),
+        ExitCode.USAGE,
+        ctx.localize({
+          "en-US": "Remove --async, or choose an asynchronous image model.",
+          "zh-CN": "请去掉 --async，或改用异步图片模型。",
+        }),
+      );
+    }
 
     // Start the run budget before local uploads so --timeout covers upload too.
     const budget = settings.dryRun
@@ -280,12 +293,36 @@ export default defineCommand({
           ...(route.useSync ? { timeoutHint: IMAGE_NO_TASK_TIMEOUT_HINT } : {}),
         });
     try {
-      // Auto-upload local files (resolve all images in parallel)
-      const resolvedImages = await Promise.all(
-        rawImages.map((image) =>
-          ctx.client.resolveImageInput(image, model, budget ? { signal: budget.signal } : {}),
-        ),
+      // Auto-upload local files in parallel and cancel siblings after the first failure.
+      const uploadAbort = new AbortController();
+      const onBudgetAbort = () => uploadAbort.abort(budget?.signal.reason);
+      if (budget?.signal.aborted) onBudgetAbort();
+      else budget?.signal.addEventListener("abort", onBudgetAbort, { once: true });
+      let uploadFailure: unknown;
+      let uploadFailed = false;
+      const uploads = rawImages.map((image) =>
+        ctx.client
+          .resolveImageInput(image, model, { signal: uploadAbort.signal })
+          .catch((error: unknown) => {
+            if (!uploadFailed) {
+              uploadFailed = true;
+              uploadFailure = error;
+              uploadAbort.abort(error);
+            }
+            throw error;
+          }),
       );
+      let resolvedImages: string[];
+      try {
+        const settled = await Promise.allSettled(uploads);
+        if (uploadFailed) throw uploadFailure;
+        resolvedImages = settled.map((entry) => {
+          if (entry.status === "rejected") throw entry.reason;
+          return entry.value;
+        });
+      } finally {
+        budget?.signal.removeEventListener("abort", onBudgetAbort);
+      }
       const n = flags.n ?? 1;
 
       const promptExtend = resolveBooleanFlag(

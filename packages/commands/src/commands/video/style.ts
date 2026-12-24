@@ -102,9 +102,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "An existing --out/--download file is no longer overwritten silently; pass --force to replace. --async cannot be combined with --out/--download/--out-dir.",
+        "An existing --out/--download file is no longer overwritten silently; --force replaces only a file that already existed at preflight. output_video_url is ordered before video_url. --async cannot be combined with --out/--download/--out-dir.",
       "zh-CN":
-        "--out/--download 指向的已存在文件不再静默覆盖，需加 --force。--async 不能与 --out/--download/--out-dir 同时使用。",
+        "--out/--download 指向的已存在文件不再静默覆盖；--force 只会替换预检时已经存在的文件。output_video_url 排在 video_url 之前。--async 不能与 --out/--download/--out-dir 同时使用。",
     },
   ],
   validate: (flags) => {

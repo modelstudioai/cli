@@ -15,9 +15,12 @@ import { publishFile } from "bailian-cli-runtime";
 import {
   allocateDestPaths,
   FORCE_FLAG,
+  createDestinationLedger,
+  ledgerDestIdentity,
   preflightDeliveryDirectory,
   preflightDestPaths,
 } from "../../shared/delivery.ts";
+import { decodeStrictBase64 } from "../../shared/strict-base64.ts";
 import {
   validateLanguageHints,
   validateVoicePrefix,
@@ -210,10 +213,15 @@ export default defineCommand({
 
     // Check the destination before the voice is created so a bad path never leaves an orphan voice.
     const force = flags.force === true;
+    const ledger = createDestinationLedger();
     if (flags.out) {
-      preflightDestPaths([flags.out], { force, localize: ctx.localize });
+      preflightDestPaths([flags.out], { force, localize: ctx.localize, ledger });
     } else {
-      preflightDeliveryDirectory(settings, { subDir: PREVIEW_SUB_DIR, localize: ctx.localize });
+      preflightDeliveryDirectory(settings, {
+        subDir: PREVIEW_SUB_DIR,
+        localize: ctx.localize,
+        ledger,
+      });
     }
 
     const response = await postVoiceRequest<VoiceCreateOutput>(ctx.client, request);
@@ -251,10 +259,12 @@ export default defineCommand({
           subDir: PREVIEW_SUB_DIR,
           nameForIndex: () => `voice-design-${randomBytes(6).toString("hex")}.${extension}`,
         })[0]!;
+      const expectedDest = ledgerDestIdentity(ledger, destPath);
       await publishFile({
         destPath,
-        source: { kind: "bytes", data: Buffer.from(audioData, "base64") },
+        source: { kind: "bytes", data: decodeStrictBase64(audioData) },
         clobber: flags.out ? force : false,
+        ...(expectedDest ? { expectedDest } : {}),
         quiet: true,
       });
     } catch (error) {

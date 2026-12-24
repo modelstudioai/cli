@@ -41,7 +41,7 @@ Index: [index.md](index.md)
 #### Notes
 
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
-- An existing --out file is no longer overwritten silently: the command exits with a usage error before downloading. Scripts that relied on overwriting must add --force.
+- An existing --out file is no longer overwritten silently: the command exits with a usage error before downloading. --force replaces only a file that already existed at preflight. output_video_url is ordered before video_url. FAILED, CANCELED, and UNKNOWN tasks are unrecoverable and keep the server message.
 - The result always includes artifacts[]: a task that is not SUCCEEDED, has no URL, or cannot be queried is reported as a failed item (stage poll) with task_id before the command exits non-zero.
 
 #### Examples
@@ -340,7 +340,7 @@ bl video retalk --video ./face.mp4 --audio ./speech.wav --ref-image ./person.jpg
 #### Notes
 
 - Fixed model video-style-transform (Beijing only). Wait-mode polling uses at least 600s (--timeout lower values are raised).
-- An existing --out/--download file is no longer overwritten silently; pass --force to replace. --async cannot be combined with --out/--download/--out-dir.
+- An existing --out/--download file is no longer overwritten silently; --force replaces only a file that already existed at preflight. output_video_url is ordered before video_url. --async cannot be combined with --out/--download/--out-dir.
 
 #### Examples
 
@@ -372,7 +372,7 @@ bl video style --video https://example.com/clip.mp4 --style 4 --fps 15 --min-len
 #### Notes
 
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
-- Works for video, image, and translation async tasks. The result includes choices, image_url, Data, and collected artifact URLs when the server returns them.
+- Works for video, image, and translation async tasks. The result includes choices, image_url, Data, and collected artifact URLs when the server returns them. artifacts[] lists distinct URLs, with output_video_url before video_url.
 
 #### Examples
 

@@ -9,12 +9,13 @@ import {
   type LocalizedText,
   type Settings,
 } from "bailian-cli-core";
+import { createAsyncLimiter } from "bailian-cli-runtime";
 import { collectTaskImageUrls } from "../shared/task-images.ts";
 import { pollDashScopeTask } from "../shared/dashscope-task.ts";
 import {
   allocateDestPaths,
   assertDeliveryFlags,
-  deliverArtifacts,
+  createDestinationLedger,
   preflightDeliveryDirectory,
   preflightDestPaths,
   priorOutcomeFromError,
@@ -23,6 +24,7 @@ import {
   safeOutPrefix,
   urlArtifactSpec,
   type DeliveryBudget,
+  type DestinationLedger,
   type Localize,
   type UrlOnlyItem,
 } from "../shared/delivery.ts";
@@ -60,6 +62,8 @@ export interface ImageDeliveryPlan {
   slotCount?: number;
   /** Images expected from one request; failed requests keep these slots unused. */
   imagesPerRequest?: number;
+  /** Preflight identities for this command run. */
+  ledger: DestinationLedger;
 }
 
 /**
@@ -85,11 +89,13 @@ export function prepareImageDelivery(options: {
     fallback: options.defaultPrefix,
     localize,
   });
+  const ledger = createDestinationLedger();
   if (!flags.noDownload) {
     preflightDeliveryDirectory(settings, {
       outDir: flags.outDir,
       subDir: IMAGE_SUB_DIR,
       localize,
+      ledger,
     });
   }
   const plan: ImageDeliveryPlan = {
@@ -100,11 +106,13 @@ export function prepareImageDelivery(options: {
     noDownload: flags.noDownload === true,
     slotCount: options.knownItemCount,
     imagesPerRequest: options.imagesPerRequest ?? 1,
+    ledger,
   };
   if (!plan.noDownload && plan.force && plan.explicitPrefix && (options.knownItemCount ?? 0) > 0) {
     preflightDestPaths(imageDestPaths(options.knownItemCount!, plan, settings), {
       force: true,
       localize,
+      ledger,
     });
   }
   return plan;
@@ -141,24 +149,19 @@ function extraImageDestPath(
   plan: ImageDeliveryPlan,
   settings: Settings,
 ): string {
-  if (plan.force && plan.explicitPrefix) {
-    const directory = resolveOutputDir(
-      settings,
-      plan.outDir ? { flagDir: plan.outDir } : { subDir: IMAGE_SUB_DIR },
-    );
-    const nextIndex = destPaths.length;
-    const name =
-      nextIndex === 0
+  const nextIndex = destPaths.length;
+  const preferred =
+    plan.force && plan.explicitPrefix
+      ? nextIndex === 0
         ? `${plan.prefix}.png`
-        : `${plan.prefix}_${String(nextIndex + 1).padStart(3, "0")}.png`;
-    return join(directory, name);
-  }
+        : `${plan.prefix}_${String(nextIndex + 1).padStart(3, "0")}.png`
+      : `${plan.prefix}.png`;
   return allocateDestPaths({
     count: 1,
     outDir: plan.outDir,
     settings,
     subDir: IMAGE_SUB_DIR,
-    nameForIndex: () => `${plan.prefix}.png`,
+    nameForIndex: () => preferred,
     taken: new Set(destPaths),
   })[0]!;
 }
@@ -210,36 +213,6 @@ export async function pollImageTasks(options: {
   return Promise.all(options.taskIds.map((taskId) => pollImageTask({ ...options, taskId })));
 }
 
-function createAsyncLimiter(maxConcurrent: number) {
-  let active = 0;
-  const waiting: Array<() => void> = [];
-  const acquire = (): Promise<void> =>
-    new Promise((resolve) => {
-      if (active < maxConcurrent) {
-        active += 1;
-        resolve();
-        return;
-      }
-      waiting.push(() => {
-        active += 1;
-        resolve();
-      });
-    });
-  const release = (): void => {
-    active -= 1;
-    const next = waiting.shift();
-    if (next) next();
-  };
-  return async <Value>(run: () => Promise<Value>): Promise<Value> => {
-    await acquire();
-    try {
-      return await run();
-    } finally {
-      release();
-    }
-  };
-}
-
 export interface DeliverImagesOptions {
   outcomes: ImageOutcome[];
   plan: ImageDeliveryPlan;
@@ -255,162 +228,25 @@ export interface DeliverImagesOptions {
 
 /** Save every returned image through deliverArtifacts and emit legacy fields + artifacts[]. */
 export async function deliverImages(options: DeliverImagesOptions): Promise<void> {
-  const { outcomes, plan, settings, budget, localize } = options;
-  const planned = outcomes.flatMap((outcome) =>
-    outcome.kind === "images" ? outcome.urls.map((url) => ({ url, taskId: outcome.taskId })) : [],
-  );
+  const { outcomes, budget, localize } = options;
   const taskIds = options.taskIds;
-
-  if (plan.noDownload) {
-    const items: UrlOnlyItem[] = [];
-    const urls: string[] = [];
-    for (const outcome of outcomes) {
-      if (outcome.kind === "failed") {
-        const prior = priorOutcomeFromError(outcome.error, outcome.stage, budget.signal);
-        items.push({
-          index: items.length,
-          ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
-          priorFailure: prior.priorFailure,
-          priorInterrupted: prior.priorInterrupted,
-          interruptedStage: prior.interruptedStage,
-        });
-        continue;
-      }
-      if (outcome.urls.length === 0) {
-        items.push({
-          index: items.length,
-          ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
-          priorFailure: {
-            stage: outcome.taskId ? "poll" : "generate",
-            error: {
-              message: localize(
-                outcome.taskId
-                  ? {
-                      "en-US": `Image task succeeded but returned no URL: ${outcome.taskId}`,
-                      "zh-CN": `图片任务已成功但未返回 URL：${outcome.taskId}`,
-                    }
-                  : {
-                      "en-US": "Image request completed but returned no URL.",
-                      "zh-CN": "图片请求已完成但未返回 URL。",
-                    },
-              ),
-              code: ExitCode.GENERAL,
-            },
-            recovery: outcome.taskId ? undefined : { kind: "none" },
-          },
-        });
-        continue;
-      }
-      for (const url of outcome.urls) {
-        items.push({
-          index: items.length,
-          url,
-          format: "png",
-          ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
-        });
-        urls.push(url);
-      }
-    }
-    reportUrlOnlyResult({
-      items,
-      output: options.output,
-      budget,
-      legacy: () => ({
-        urls,
-        total: urls.length,
-        ...(taskIds && taskIds.length === 1 ? { task_id: taskIds[0] } : {}),
-        ...(taskIds && taskIds.length > 1 ? { task_ids: taskIds } : {}),
-      }),
-    });
-    return;
-  }
-
-  const deterministicSlots = plan.force && plan.explicitPrefix && (plan.slotCount ?? 0) > 0;
-  const destCount = deterministicSlots ? Math.max(plan.slotCount!, planned.length) : planned.length;
-  let destPaths: string[];
-  try {
-    destPaths = imageDestPaths(destCount, plan, settings);
-  } catch (error) {
-    const planError = artifactErrorFromUnknown(error, ExitCode.GENERAL);
-    const items: ArtifactSpec[] = [];
-    for (const outcome of outcomes) {
-      if (outcome.kind === "failed") {
-        items.push({
-          index: items.length,
-          destPath: "",
-          ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
-          ...priorOutcomeFromError(outcome.error, outcome.stage, budget.signal),
-        });
-        continue;
-      }
-      if (outcome.urls.length === 0) {
-        items.push({
-          index: items.length,
-          destPath: "",
-          ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
-          priorFailure: {
-            stage: outcome.taskId ? "poll" : "generate",
-            error: {
-              message: localize(
-                outcome.taskId
-                  ? {
-                      "en-US": `Image task succeeded but returned no URL: ${outcome.taskId}`,
-                      "zh-CN": `图片任务已成功但未返回 URL：${outcome.taskId}`,
-                    }
-                  : {
-                      "en-US": "Image request completed but returned no URL.",
-                      "zh-CN": "图片请求已完成但未返回 URL。",
-                    },
-              ),
-              code: ExitCode.GENERAL,
-            },
-            recovery: outcome.taskId ? undefined : { kind: "none" },
-          },
-        });
-        continue;
-      }
-      for (const url of outcome.urls) {
-        items.push({
-          index: items.length,
-          destPath: "",
-          url,
-          format: "png",
-          ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
-          priorFailure: {
-            stage: "publish",
-            error: planError,
-            recovery: defaultRecovery({ url, task_id: outcome.taskId }),
-          },
-        });
-      }
-    }
-    await deliverArtifacts({
-      items,
-      output: options.output,
-      quiet: settings.quiet || settings.output === "json",
-      budget,
-    });
-    return;
-  }
-  const items: ArtifactSpec[] = [];
-  const rows: Array<{ url: string; destPath: string }> = [];
-  let plannedCursor = 0;
-  const failedSlotSpan = plan.imagesPerRequest ?? 1;
+  const items: UrlOnlyItem[] = [];
+  const urls: string[] = [];
   for (const outcome of outcomes) {
     if (outcome.kind === "failed") {
+      const prior = priorOutcomeFromError(outcome.error, outcome.stage, budget.signal);
       items.push({
         index: items.length,
-        destPath: "",
         ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
-        ...priorOutcomeFromError(outcome.error, outcome.stage, budget.signal),
+        priorFailure: prior.priorFailure,
+        priorInterrupted: prior.priorInterrupted,
+        interruptedStage: prior.interruptedStage,
       });
-      if (deterministicSlots) plannedCursor += failedSlotSpan;
       continue;
     }
     if (outcome.urls.length === 0) {
       items.push({
         index: items.length,
-        destPath: "",
         ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
         priorFailure: {
           stage: outcome.taskId ? "poll" : "generate",
@@ -431,39 +267,30 @@ export async function deliverImages(options: DeliverImagesOptions): Promise<void
           recovery: outcome.taskId ? undefined : { kind: "none" },
         },
       });
-      if (deterministicSlots) plannedCursor += failedSlotSpan;
       continue;
     }
     for (const url of outcome.urls) {
-      const destPath = destPaths[plannedCursor]!;
-      plannedCursor += 1;
-      items.push(
-        urlArtifactSpec({
-          index: items.length,
-          destPath,
-          url,
-          force: plan.force && plan.explicitPrefix,
-          format: "png",
-          taskId: outcome.taskId,
-        }),
-      );
-      rows.push({ url, destPath });
+      items.push({
+        index: items.length,
+        url,
+        format: "png",
+        ...(outcome.taskId ? { task_id: outcome.taskId } : {}),
+      });
+      urls.push(url);
     }
   }
-
-  await deliverArtifacts({
+  reportUrlOnlyResult({
     items,
     output: options.output,
-    quiet: settings.quiet || settings.output === "json",
     budget,
     legacy: () => ({
-      urls: rows.map((row) => row.url),
-      saved: rows.map((row) => row.destPath),
-      total: rows.length,
+      urls,
+      total: urls.length,
       ...(taskIds && taskIds.length === 1 ? { task_id: taskIds[0] } : {}),
       ...(taskIds && taskIds.length > 1 ? { task_ids: taskIds } : {}),
     }),
   });
+  return;
 }
 
 function imageSlotCount(plan: ImageDeliveryPlan, outcomeCount: number): number {
@@ -526,7 +353,7 @@ function planOneImageOutcome(
         index: offset,
         destPath,
         url,
-        force: plan.force && plan.explicitPrefix,
+        force: reservedPath !== undefined && plan.force && plan.explicitPrefix,
         format: "png",
         taskId: outcome.taskId,
       }),
@@ -542,7 +369,15 @@ export async function deliverImagesPipelined(
   options: Omit<DeliverImagesOptions, "outcomes">,
 ): Promise<void> {
   if (options.plan.noDownload) {
-    const outcomes = await Promise.all(outcomePromises);
+    const outcomes = await Promise.all(
+      outcomePromises.map((pending) =>
+        pending.catch((error: unknown): ImageOutcome => ({
+          kind: "failed",
+          stage: "generate",
+          error,
+        })),
+      ),
+    );
     await options.beforeReport?.();
     await deliverImages({ ...options, outcomes });
     return;
@@ -596,7 +431,11 @@ export async function deliverImagesPipelined(
   };
   const parts = await Promise.all(
     outcomePromises.map(async (pending, outcomeIndex) => {
-      const outcome = await pending;
+      const outcome = await pending.catch((error: unknown): ImageOutcome => ({
+        kind: "failed",
+        stage: "generate",
+        error,
+      }));
       if (destPlanError && outcome.kind === "images" && outcome.urls.length > 0) {
         return failedPlanPart(outcome, destPlanError);
       }
@@ -611,14 +450,13 @@ export async function deliverImagesPipelined(
         }
         throw error;
       }
-      const saved = await limit(() =>
-        saveArtifacts({
-          items: planned.items,
-          quiet,
-          signal: options.budget.signal,
-          concurrency: 1,
-        }),
-      );
+      const saved = await saveArtifacts({
+        items: planned.items,
+        ledger: options.plan.ledger,
+        limiter: limit,
+        quiet,
+        signal: options.budget.signal,
+      });
       return { artifacts: saved.artifacts, rows: planned.rows };
     }),
   );

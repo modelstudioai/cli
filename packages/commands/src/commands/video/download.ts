@@ -10,6 +10,7 @@ import {
   type Localize,
 } from "../shared/delivery.ts";
 import type { ArtifactSpec } from "../shared/save-artifacts.ts";
+import { terminalTaskFailure } from "../shared/dashscope-task.ts";
 import { taskVideoUrls, VIDEO_TASK_ENDPOINT_NOTE } from "./model-defaults.ts";
 
 export default defineCommand({
@@ -43,9 +44,9 @@ export default defineCommand({
     VIDEO_TASK_ENDPOINT_NOTE,
     {
       "en-US":
-        "An existing --out file is no longer overwritten silently: the command exits with a usage error before downloading. Scripts that relied on overwriting must add --force.",
+        "An existing --out file is no longer overwritten silently: the command exits with a usage error before downloading. --force replaces only a file that already existed at preflight. output_video_url is ordered before video_url. FAILED, CANCELED, and UNKNOWN tasks are unrecoverable and keep the server message.",
       "zh-CN":
-        "--out 指向的文件已存在时不再静默覆盖：命令会在下载前以用法错误退出。依赖覆盖行为的脚本需加 --force。",
+        "--out 指向的文件已存在时不再静默覆盖：命令会在下载前以用法错误退出。--force 只会替换预检时已经存在的文件。output_video_url 排在 video_url 之前。FAILED、CANCELED 和 UNKNOWN 任务不可恢复，并保留服务端消息。",
     },
     {
       "en-US":
@@ -65,7 +66,7 @@ export default defineCommand({
       return;
     }
 
-    preflightDestPaths([outPath], { force, localize: ctx.localize });
+    const ledger = preflightDestPaths([outPath], { force, localize: ctx.localize });
 
     const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize: ctx.localize });
     try {
@@ -93,6 +94,7 @@ export default defineCommand({
 
       await deliverArtifacts({
         items,
+        ledger,
         output: ctx.output,
         quiet: settings.quiet || settings.output === "json",
         budget,
@@ -112,6 +114,24 @@ function downloadSpecs(
 ): ArtifactSpec[] {
   const status = taskInfo.output.task_status;
   if (status !== "SUCCEEDED") {
+    const terminal = terminalTaskFailure(taskInfo, localize);
+    if (terminal) {
+      return [
+        {
+          ...baseSpec,
+          priorFailure: {
+            stage: "poll",
+            error: {
+              message: terminal.message,
+              code: ExitCode.GENERAL,
+              ...(terminal.api?.apiCode ? { api_code: terminal.api.apiCode } : {}),
+              ...(terminal.api?.requestId ? { request_id: terminal.api.requestId } : {}),
+            },
+            recovery: { kind: "none" },
+          },
+        },
+      ];
+    }
     const serverMessage = taskInfo.output.Message || taskInfo.output.message;
     const message =
       serverMessage === undefined || serverMessage === ""
@@ -126,16 +146,13 @@ function downloadSpecs(
         priorFailure: {
           stage: "poll",
           error: { message, code: ExitCode.GENERAL },
-          recovery:
-            status === "FAILED"
-              ? { kind: "none" }
-              : {
-                  kind: "task_get" as const,
-                  hint: localize({
-                    "en-US": "Wait for the task to complete before downloading.",
-                    "zh-CN": "请等待任务完成后再下载。",
-                  }),
-                },
+          recovery: {
+            kind: "task_get" as const,
+            hint: localize({
+              "en-US": "Wait for the task to complete before downloading.",
+              "zh-CN": "请等待任务完成后再下载。",
+            }),
+          },
         },
       },
     ];

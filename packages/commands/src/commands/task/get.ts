@@ -4,7 +4,7 @@ import {
   stripUndefined,
   type DashScopeTaskResponse,
 } from "bailian-cli-core";
-import { collectTaskArtifactUrls } from "../shared/task-artifacts.ts";
+import { publicTaskArtifactUrls } from "../shared/task-artifacts.ts";
 import { VIDEO_TASK_ENDPOINT_NOTE } from "../video/model-defaults.ts";
 
 export default defineCommand({
@@ -27,9 +27,9 @@ export default defineCommand({
     VIDEO_TASK_ENDPOINT_NOTE,
     {
       "en-US":
-        "Works for video, image, and translation async tasks. The result includes choices, image_url, Data, and collected artifact URLs when the server returns them.",
+        "Works for video, image, and translation async tasks. The result includes choices, image_url, Data, and collected artifact URLs when the server returns them. artifacts[] lists distinct URLs, with output_video_url before video_url.",
       "zh-CN":
-        "可用于视频、图片和翻译异步任务。服务端返回时，结果会包含 choices、image_url、Data 以及汇总后的产物 URL。",
+        "可用于视频、图片和翻译异步任务。服务端返回时，结果会包含 choices、image_url、Data 以及汇总后的产物 URL。artifacts[] 只列出不重复的 URL，且 output_video_url 排在 video_url 之前。",
     },
   ],
   async run(ctx) {
@@ -45,7 +45,7 @@ export default defineCommand({
       path: taskPath(taskId),
     });
 
-    const artifacts = collectTaskArtifactUrls(response.output);
+    const artifacts = publicTaskArtifactUrls(response.output);
     // Pass through server failure fields and translation outputs for image/omni tasks.
     ctx.output.result(
       stripUndefined({

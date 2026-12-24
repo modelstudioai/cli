@@ -125,7 +125,10 @@ export default defineCommand({
     }
 
     // Explicit destination is checked before any request so a bad path fails early.
-    preflightDestPaths([flags.out], { force: flags.force === true, localize: ctx.localize });
+    const ledger = preflightDestPaths([flags.out], {
+      force: flags.force === true,
+      localize: ctx.localize,
+    });
 
     const savedPath = flags.out;
     const budget = withDeliveryBudget({
@@ -139,6 +142,7 @@ export default defineCommand({
         response = await queryVoice(ctx.client, voiceId, budget.signal);
       } catch (error) {
         await deliverArtifacts({
+          ledger,
           items: [
             {
               index: 0,
@@ -159,6 +163,7 @@ export default defineCommand({
 
       const resolvedVoiceId = response.output?.voice_id ?? voiceId;
       await deliverArtifacts({
+        ledger,
         items: [
           urlArtifactSpec({
             index: 0,
