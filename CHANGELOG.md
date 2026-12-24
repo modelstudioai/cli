@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 [中文版](CHANGELOG.zh.md) · [README](README.md) · [Contributing](CONTRIBUTING.md)
 
+## [2.27.1] - 2026-12-24
+
+### Usage & billing
+
+- [Fixed] **Analysis keeps verified results**: When some interpretations fail verification, `bl usage analyze` / `bl billing analyze` no longer fail or discard everything; only unverified statements are omitted and figures are kept. Check JSON `status`: `partial` means omissions, listed in `issues`.
+- [Fixed] **Usage query date and split hints**: For ranges before 2026-09-01, retry suggestions now use granularity-matched `--start`/`--end`; over-limit errors advise splitting at the same granularity (bounds inclusive, limits unchanged); hour/minute spans no longer miscount across daylight-saving transitions.
+
+### Auth
+
+- [Fixed] **OAuth session recovery**: An interrupted OAuth refresh no longer forces re-login: the next command re-reads the session, adopts credentials another process renewed, or retries once if only the old token remains. Re-login is needed only when the server rejects the token.
+- [Fixed] **Console read-only retry**: When a console token is rejected mid-request, read-only queries (workspace list, free-tier quota, model list, plan usage) renew it under the same OAuth identity and retry once in-command; writes are not auto-retried.
+
 ## [2.27.0] - 2026-12-23
 
 ### Diagnosis

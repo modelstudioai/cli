@@ -114,7 +114,7 @@ export class ConsoleSession {
   async request<T>(
     api: string,
     data: Record<string, unknown>,
-    beforeSend?: () => Promise<void>,
+    options?: (() => Promise<void>) | { readOnly: true },
   ): Promise<T> {
     const { settings, consoleCred } = this.deps;
     const pre = settings.preControlPlane;
@@ -124,7 +124,38 @@ export class ConsoleSession {
         site: consoleCred?.site ?? settings.consoleSite,
       });
     }
-    const credential = await this.prepare();
+    let attempted: ConsoleCredential | undefined;
+    try {
+      attempted = await this.prepare();
+      const beforeSend = typeof options === "function" ? options : undefined;
+      return await this.send<T>(attempted, api, data, beforeSend);
+    } catch (error) {
+      const rejected = attempted ?? this.deps.consoleCred;
+      if (
+        typeof options !== "function" &&
+        options?.readOnly &&
+        error instanceof CredentialError &&
+        error.reason === "expired-console-session" &&
+        !settings.dryRun &&
+        this.deps.openApiProvider &&
+        rejected?.source === "config" &&
+        rejected.method === "aliyun-oauth" &&
+        this.rejected.has(rejectedConsoleBinding(rejected))
+      ) {
+        const renewed = await this.exchangeConsoleToken(rejected, true);
+        if (renewed) return this.send<T>(renewed, api, data);
+      }
+      throw error;
+    }
+  }
+
+  private async send<T>(
+    credential: ConsoleCredential,
+    api: string,
+    data: Record<string, unknown>,
+    beforeSend?: () => Promise<void>,
+  ): Promise<T> {
+    const { settings } = this.deps;
     let uid: string | undefined;
     const sources = this.deps.consoleAccountSources;
     if (settings.telemetry && !settings.dryRun && sources) {
@@ -153,7 +184,7 @@ export class ConsoleSession {
           cli: this.deps.cli,
           debug: this.deps.debug,
           recoveryHint: this.deps.consoleRecoveryHint,
-          preControlPlane: pre,
+          preControlPlane: settings.preControlPlane,
         },
       );
       this.deps.requestSignals?.recordAccountUid?.("console", uid);
@@ -244,7 +275,7 @@ export class ConsoleSession {
       "The Console token has expired or was rejected. / 控制台 Token 已过期或被拒绝。",
       this.deps.consoleRecoveryHint,
     );
-    // Recovery is allowed only when a later command starts credential preparation.
+    // Requests with a rejected token need a new credential before any further send.
     if (this.rejected.has(rejectedConsoleBinding(credential)) || credential.source !== "config")
       throw failure;
     return this.renew(failure);
@@ -301,7 +332,10 @@ export class ConsoleSession {
   }
 
   /** First acquisition and renewal use the same current credentials. */
-  private async resolveSigner(file: ConfigFile): Promise<OpenApiCredential | undefined> {
+  private async resolveSigner(
+    file: ConfigFile,
+    requireSameOAuth: boolean,
+  ): Promise<OpenApiCredential | undefined> {
     if (!this.deps.resolveConsoleOpenApiCredential)
       return file.access_key_id && file.access_key_secret
         ? {
@@ -314,7 +348,7 @@ export class ConsoleSession {
     try {
       return await this.deps.resolveConsoleOpenApiCredential();
     } catch (error) {
-      if (!oauthUnavailable(error)) throw error;
+      if (requireSameOAuth || !oauthUnavailable(error)) throw error;
       const fallback = this.deps.openApiProvider?.getStaticConsoleSigner?.();
       if (!fallback) throw error;
       return fallback;
@@ -323,6 +357,7 @@ export class ConsoleSession {
 
   private async exchangeConsoleToken(
     previous?: ConsoleCredential,
+    requireSameOAuth = false,
   ): Promise<ConsoleCredential | null> {
     // Read-only doctor clients must not fall through to config AK/SK minting.
     if (this.deps.consoleReadOnly) return null;
@@ -338,8 +373,9 @@ export class ConsoleSession {
         "changed-openapi-identity",
         "The Profile credentials changed during Console renewal. / 续期期间 Profile 凭据已变更。",
       );
-    const credential = await this.resolveSigner(file);
+    const credential = await this.resolveSigner(file, requireSameOAuth);
     if (!credential) return null;
+    if (requireSameOAuth) assertSameConsoleIdentity(previous, credential);
     // OAuth gateway and session metadata must never follow a fallback to static AK/SK.
     const unresolvedTarget =
       previous && previous.method === credential.method

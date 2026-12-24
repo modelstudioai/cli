@@ -65,6 +65,9 @@ import { runPreparedCommand } from "./preparation.ts";
  */
 export interface RunContext {
   hasCommand?: (path: string) => boolean;
+  withRefreshSignal?: <Result>(
+    refresh: (signal: AbortSignal) => Promise<Result>,
+  ) => Promise<Result>;
   commandPath?: (command: AnyCommand) => string[] | undefined;
   prepared?: unknown;
   /** 静态产品身份(binName/version/npmPackage/clientName)。 */
@@ -290,30 +293,34 @@ export const authStage: Middleware = async (ctx, next) => {
     /** Read-only diagnostics may not mint or refresh anything. */
     options: { cachedOnly?: boolean } = {},
   ) =>
-    createOpenApiCredentialProvider(controlSources, {
-      identity: ctx.identity,
-      timeout: settings.timeout,
-      debug,
-      onAuthExchange,
-      dryRun: settings.dryRun,
-      ...options,
-      recoveryHint: ctx.hasCommand?.("auth")
-        ? aliyunRecoveryHint(
-            formatCommand(ctx.identity),
-            controlRecoveryConfigName(controlSources),
-            ctx.localize,
-          )
-        : ctx.localize({
-            "en-US": "Use the CLI that manages this profile to sign in to Aliyun again.",
-            "zh-CN": "请使用管理此配置的 CLI 重新登录阿里云。",
-          }),
-    });
+    createOpenApiCredentialProvider(
+      controlSources,
+      {
+        identity: ctx.identity,
+        withRefreshSignal: ctx.withRefreshSignal,
+        timeout: settings.timeout,
+        debug,
+        onAuthExchange,
+        dryRun: settings.dryRun,
+        recoveryHint: ctx.hasCommand?.("auth login")
+          ? aliyunRecoveryHint(
+              formatCommand(ctx.identity),
+              controlRecoveryConfigName(controlSources),
+              ctx.localize,
+            )
+          : ctx.localize({
+              "en-US": "Use the CLI that manages this profile to sign in to Aliyun again.",
+              "zh-CN": "请使用管理此配置的 CLI 重新登录阿里云。",
+            }),
+      },
+      options,
+    );
   // Console credentials do not fall back; keep the selected control profile pin.
   const controlRecoveryHint = (controlSources: ResolutionSources) =>
     consoleRecoveryHint(
       formatCommand(ctx.identity),
       controlRecoveryConfigName(controlSources),
-      Boolean(controlSources.file.aliyun_oauth?.console_enabled && ctx.hasCommand?.("auth")),
+      Boolean(controlSources.file.aliyun_oauth?.console_enabled && ctx.hasCommand?.("auth login")),
       ctx.localize,
     );
   const base = {
@@ -433,6 +440,7 @@ export const authStage: Middleware = async (ctx, next) => {
     const modelOptions = {
       localize: ctx.localize,
       identity: ctx.identity,
+      createProvider,
       settings,
       onAuthExchange,
       consoleRecoveryHint: controlRecoveryHint(apiSources),

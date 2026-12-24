@@ -1,4 +1,10 @@
-import { changeDirection, matchesPeriod, validBindings } from "./claims.ts";
+import {
+  bindingIssue,
+  changeDirection,
+  matchesPeriod,
+  totalWords,
+  verifiedProse,
+} from "./claims.ts";
 import { stripVTControlCharacters } from "node:util";
 import type { preparePrompt, Evidence } from "./prompt.ts";
 import { format } from "./report.ts";
@@ -95,7 +101,7 @@ function resolveSentence(
   evidence: Evidence,
   ids: string[],
 ) {
-  if (!validBindings(sentence, evidence)) return "";
+  if (bindingIssue(sentence, evidence)) return "";
   const labels = new Set(sentence.match(/\b(?:M\d+|Group \d+)\b/g) ?? []);
   const hasBillTotal = rows.some((row) => row.kind === "bill" || row.kind === "bill-peak");
   if (!labels.size || (labels.size === 1 && !hasBillTotal))
@@ -104,6 +110,7 @@ function resolveSentence(
   const verified: string[] = [];
   let owner: string | undefined;
   let ambiguous = false;
+  let amountSeen = false;
   for (const piece of pieces) {
     if (!piece) continue;
     const names = new Set(piece.match(/\b(?:M\d+|Group \d+)\b/g) ?? []);
@@ -111,14 +118,10 @@ function resolveSentence(
     // An introductory total has no owner. Subsequent modifiers such as
     // "up by ..." remain bound to the last explicitly named subject.
     if (names.size) {
+      amountSeen = false;
       owner = [...names][0];
       ambiguous = names.size > 1;
-    } else if (
-      hasBillTotal &&
-      /^\s*(?:而|但)?(?:本期|本周)?(?:账单总计|账单总额|总账单|全部模型合计|整体账单|峰值日|(?:当日|单日)(?:金额|账单|费用)|(?:the )?(?:total|overall) bill)/i.test(
-        piece,
-      )
-    ) {
+    } else if (hasBillTotal && amountSeen && totalWords.test(piece)) {
       owner = undefined;
       ambiguous = false;
     }
@@ -132,6 +135,7 @@ function resolveSentence(
         scopedIds,
       );
       if (!verifiedClaim) return "";
+      amountSeen = true;
       verified.push(verifiedClaim);
     } else {
       if (!supported(piece, rows)) return "";
@@ -197,6 +201,7 @@ function resolveClaim(
 export function readAdvice(content: string, prompt: Prompt) {
   const findings: Finding[] = [];
   const checks: string[] = [];
+  let omitted = false;
   const clean = stripVTControlCharacters(content)
     .trim()
     .replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/g, "");
@@ -204,9 +209,9 @@ export function readAdvice(content: string, prompt: Prompt) {
   try {
     data = JSON.parse(clean);
   } catch {
-    return { findings, checks };
+    return { findings, checks, omitted };
   }
-  if (!data || typeof data !== "object") return { findings, checks };
+  if (!data || typeof data !== "object") return { findings, checks, omitted };
   if ("checks" in data && Array.isArray(data.checks))
     for (const code of data.checks)
       if (typeof code === "string" && !checks.includes(code)) checks.push(code);
@@ -217,23 +222,32 @@ export function readAdvice(content: string, prompt: Prompt) {
         typeof item.text !== "string" ||
         !Array.isArray(item.evidence) ||
         !item.evidence.length
-      )
+      ) {
+        omitted = true;
         continue;
+      }
       const ids: string[] = item.evidence;
-      if (!ids.every((id) => typeof id === "string" && Object.hasOwn(prompt.evidence, id)))
+      if (!ids.every((id) => typeof id === "string" && Object.hasOwn(prompt.evidence, id))) {
+        omitted = true;
         continue;
+      }
       const rows = ids.map((id) => prompt.evidence[id]!);
       const text = stripVTControlCharacters(item.text).replaceAll("**", "").trim();
-      if (!text || text.length > 600 || /[\p{Cc}\p{Cf}]/u.test(text)) continue;
-      const resolved = text
-        .split(/(?<=[。！？])|(?<=\.)\s+(?=[A-Z])/)
-        .map((sentence) => resolveSentence(sentence, rows, prompt.evidence, ids))
-        .filter(Boolean)
-        .join(text.includes("。") ? "" : " ");
+      if (!text || text.length > 600 || /[\p{Cc}\p{Cf}]/u.test(text)) {
+        omitted = true;
+        continue;
+      }
+      const resolved = verifiedProse(
+        text,
+        (sentence) => resolveSentence(sentence, rows, prompt.evidence, ids),
+        () => {
+          omitted = true;
+        },
+      );
       if (resolved.trim())
         findings.push({ text: prompt.restore(resolved.trim()), evidence: [...new Set(ids)] });
       if (findings.length === 4) break;
     }
   }
-  return { findings, checks };
+  return { findings, checks, omitted };
 }

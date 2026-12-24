@@ -1,6 +1,20 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import {
+  appendFileSync,
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  ftruncateSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { ALL_PACKAGES } from "./lib/packages.mjs";
@@ -23,6 +37,27 @@ const REVIEW_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"]);
 
 function requireThat(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+export function releaseToolEnvironment() {
+  const environment = {};
+  for (const name of [
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "SystemRoot",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+  ]) {
+    if (process.env[name]) environment[name] = process.env[name];
+  }
+  return environment;
 }
 
 function validNumber(number) {
@@ -134,6 +169,527 @@ export const SKILL_MANIFESTS = [
   "skills/bailian-web-search/SKILL.md",
 ];
 
+export const CAPABILITY_LIST = "skills/bailian-protocol/references/guides/capability-list.md";
+export const RELATED_DOMAINS = "skills/bailian-protocol/references/guides/related-domains.md";
+export const CAPABILITY_ASSETS = [CAPABILITY_LIST, RELATED_DOMAINS];
+const CAPABILITY_DOMAIN_SKILLS = new Set(
+  SKILL_MANIFESTS.map((path) => path.slice("skills/".length, -"/SKILL.md".length)),
+);
+
+// Data-contract helpers for capability assets. Assumes ordinary GFM tables from the
+// release Agent — not a CommonMark security parser.
+const ENTRY_COUNT_LINE = /^(Capability list[^\n]*\()\d+( entries\))/m;
+
+function splitMarkdownTableRow(line) {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  const cells = [];
+  let current = "";
+  for (let index = 0; index < trimmed.length; index++) {
+    if (trimmed[index] === "\\" && trimmed[index + 1] === "|") {
+      current += "|";
+      index += 1;
+      continue;
+    }
+    if (trimmed[index] === "|") {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += trimmed[index];
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+// GFM: 4+ space (or tab) indent is an indented code block, not a table row.
+function isMarkdownTableLine(raw) {
+  if (/^ {4}|^\t/.test(raw)) return false;
+  return raw.trim().includes("|");
+}
+
+function markdownTable(section, heading) {
+  const start = section.indexOf(heading);
+  requireThat(start >= 0, "Missing capability table: " + heading);
+  requireThat(section.indexOf(heading, start + 1) < 0, "Duplicate capability table: " + heading);
+  const body = section.slice(start + heading.length).split(/\n## /, 1)[0];
+  const rows = [];
+  let inTable = false;
+  let tableEnded = false;
+  for (const raw of body.split("\n")) {
+    if (!raw.trim()) {
+      if (inTable) {
+        inTable = false;
+        tableEnded = true;
+      }
+      continue;
+    }
+    if (isMarkdownTableLine(raw)) {
+      requireThat(!tableEnded, "Disconnected capability table rows in " + heading.trim());
+      inTable = true;
+      const line = raw.trim();
+      rows.push(splitMarkdownTableRow(line.startsWith("|") ? line : "|" + line));
+      continue;
+    }
+    if (inTable) requireThat(false, "Unrecognized capability table row: " + raw.trim());
+  }
+  return rows;
+}
+
+function splitHeadingSection(text, heading) {
+  const start = text.indexOf(heading);
+  requireThat(start >= 0, "Missing capability table: " + heading);
+  requireThat(text.indexOf(heading, start + 1) < 0, "Duplicate capability table: " + heading);
+  const bodyStart = start + heading.length;
+  const rest = text.slice(bodyStart);
+  const cut = rest.search(/\n## /);
+  return {
+    head: text.slice(0, bodyStart),
+    body: cut < 0 ? rest : rest.slice(0, cut),
+    tail: cut < 0 ? "" : rest.slice(cut),
+  };
+}
+
+// Mask only the first table under a known heading; later pipe lines stay in the lock shell.
+function replaceParsedTable(text, heading, placeholder) {
+  const { head, body, tail } = splitHeadingSection(text, heading);
+  const lines = body.split("\n");
+  const out = [];
+  let inTable = false;
+  let tableEnded = false;
+  let replaced = false;
+  for (const line of lines) {
+    if (!line.trim()) {
+      if (inTable) {
+        inTable = false;
+        tableEnded = true;
+      }
+      out.push(line);
+      continue;
+    }
+    if (isMarkdownTableLine(line)) {
+      if (tableEnded) {
+        out.push(line);
+        continue;
+      }
+      if (!inTable) {
+        out.push(placeholder);
+        inTable = true;
+        replaced = true;
+      }
+      continue;
+    }
+    if (inTable) {
+      inTable = false;
+      tableEnded = true;
+    }
+    out.push(line);
+  }
+  requireThat(replaced, "Missing capability markdown table: " + heading.trim());
+  return head + out.join("\n") + tail;
+}
+
+function capabilityListLockedShell(text) {
+  requireThat(ENTRY_COUNT_LINE.test(text), "Capability list must declare (N entries)");
+  let shell = text.replace(ENTRY_COUNT_LINE, "$1[[ENTRY_COUNT]]$2");
+  shell = shell.replace(/^Snapshot baseline:.*$/m, "[[SNAPSHOT]]");
+  shell = replaceParsedTable(shell, "## Full-pull section titles (hard)\n", "[[FULL_PULL_TABLE]]");
+  return replaceParsedTable(shell, "## Capability rows\n", "[[TABLE]]");
+}
+
+function relatedDomainsLockedShell(text) {
+  return replaceParsedTable(text, "# Related capability domains", "[[PREFER_TABLE]]");
+}
+
+function capabilityAssetFile(path, root) {
+  const absolutePath = resolve(path);
+  const relativePath = relative(resolve(root), absolutePath);
+  const stats = lstatSync(absolutePath);
+  const assetRelativePath = relative(realpathSync(root), realpathSync(absolutePath));
+  if (
+    !relativePath ||
+    relativePath === ".." ||
+    relativePath.startsWith(".." + sep) ||
+    isAbsolute(relativePath) ||
+    !stats.isFile() ||
+    stats.nlink !== 1 ||
+    assetRelativePath === ".." ||
+    assetRelativePath.startsWith(".." + sep) ||
+    isAbsolute(assetRelativePath)
+  ) {
+    throw new Error(
+      "Capability asset must be a regular file inside the workspace: " + absolutePath,
+    );
+  }
+  return { path: absolutePath, stats };
+}
+
+function openCapabilityAssetFile(path, root, flags) {
+  const asset = capabilityAssetFile(path, root);
+  const descriptor = openSync(asset.path, flags | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const stats = fstatSync(descriptor);
+    const assetRelativePath = relative(realpathSync(root), realpathSync(asset.path));
+    if (
+      !stats.isFile() ||
+      stats.nlink !== 1 ||
+      stats.dev !== asset.stats.dev ||
+      stats.ino !== asset.stats.ino ||
+      assetRelativePath === ".." ||
+      assetRelativePath.startsWith(".." + sep) ||
+      isAbsolute(assetRelativePath)
+    ) {
+      throw new Error("Capability asset changed before formatting: " + asset.path);
+    }
+    return { descriptor };
+  } catch (error) {
+    closeSync(descriptor);
+    throw error;
+  }
+}
+
+export function readCapabilityAssetFile(path, root = process.cwd()) {
+  const { descriptor } = openCapabilityAssetFile(path, root, constants.O_RDONLY);
+  try {
+    return readFileSync(descriptor, "utf8");
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function readCapabilityAssetDescriptor(descriptor, size) {
+  const buffer = Buffer.alloc(size);
+  let offset = 0;
+  while (offset < size) {
+    const bytesRead = readSync(descriptor, buffer, offset, size - offset, offset);
+    if (bytesRead === 0) throw new Error("Capability asset changed while reading");
+    offset += bytesRead;
+  }
+  return buffer.toString("utf8");
+}
+
+function assertCapabilityAssetIdentity(path, root, descriptor) {
+  const absolutePath = resolve(path);
+  let current;
+  try {
+    current = openCapabilityAssetFile(absolutePath, root, constants.O_RDONLY);
+  } catch {
+    throw new Error("Capability asset changed after formatting: " + absolutePath);
+  }
+  try {
+    const stats = fstatSync(descriptor);
+    const currentStats = fstatSync(current.descriptor);
+    if (stats.dev !== currentStats.dev || stats.ino !== currentStats.ino) {
+      throw new Error("Capability asset changed after formatting: " + absolutePath);
+    }
+  } finally {
+    closeSync(current.descriptor);
+  }
+}
+
+export function writeCapabilityAssetFile(path, content, root = process.cwd(), expectedBefore) {
+  const absolutePath = resolve(path);
+  const { descriptor } = openCapabilityAssetFile(absolutePath, root, constants.O_RDWR);
+  try {
+    const stats = fstatSync(descriptor);
+    const before = readCapabilityAssetDescriptor(descriptor, stats.size);
+    const currentStats = fstatSync(descriptor);
+    if (
+      currentStats.size !== stats.size ||
+      currentStats.nlink !== 1 ||
+      currentStats.dev !== stats.dev ||
+      currentStats.ino !== stats.ino
+    ) {
+      throw new Error("Capability asset changed before formatting: " + absolutePath);
+    }
+    if (before !== expectedBefore)
+      throw new Error("Capability asset changed before formatting: " + absolutePath);
+    if (before !== content) {
+      ftruncateSync(descriptor, 0);
+      writeFileSync(descriptor, content);
+      if (fstatSync(descriptor).size !== Buffer.byteLength(content))
+        throw new Error("Capability asset changed after formatting: " + absolutePath);
+    }
+    assertCapabilityAssetIdentity(absolutePath, root, descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+export function capabilityAssetFormatRegions(text, relatedDomains = false) {
+  const headings = relatedDomains
+    ? ["# Related capability domains"]
+    : ["## Full-pull section titles (hard)\n", "## Capability rows\n"];
+  return headings
+    .map((heading) => {
+      const start = text.indexOf(heading);
+      requireThat(start >= 0, "Missing capability table: " + heading.trim());
+      requireThat(
+        text.indexOf(heading, start + 1) < 0,
+        "Duplicate capability table: " + heading.trim(),
+      );
+      const bodyStart = start + heading.length;
+      const rest = text.slice(bodyStart);
+      const cut = rest.search(/\n## /);
+      const body = cut < 0 ? rest : rest.slice(0, cut);
+      let tableStart = -1;
+      let tableEnd = -1;
+      let offset = 0;
+      for (const line of body.split("\n")) {
+        if (!line.trim()) {
+          if (tableStart >= 0) break;
+        } else if (isMarkdownTableLine(line)) {
+          if (tableStart < 0) tableStart = bodyStart + offset;
+          tableEnd = bodyStart + offset + line.length;
+        } else if (tableStart >= 0) {
+          break;
+        }
+        offset += line.length + 1;
+      }
+      requireThat(
+        tableStart >= 0 && tableEnd > tableStart,
+        "Missing capability markdown table: " + heading.trim(),
+      );
+      return { start: tableStart, end: tableEnd, text: text.slice(tableStart, tableEnd) };
+    })
+    .sort((left, right) => left.start - right.start);
+}
+
+export function validateCapabilityAssetRegions(beforeList, afterList, beforeRelated, afterRelated) {
+  requireThat(
+    capabilityListLockedShell(beforeList) === capabilityListLockedShell(afterList),
+    "Capability list may only change entry count, snapshot, or markdown tables",
+  );
+  requireThat(
+    relatedDomainsLockedShell(beforeRelated) === relatedDomainsLockedShell(afterRelated),
+    "Related domains may only change the prefer table",
+  );
+}
+
+// Routing exceptions: the command reference lives elsewhere, but the capability domain is fixed.
+const CAPABILITY_DOMAIN_ROUTES = [
+  { command: "bl search", domain: "bailian-web-search" },
+  { command: "bl finetune opd", domain: "bailian-opd" },
+];
+
+function addCapabilityCommandsFromReference(text, commands, skill) {
+  const record = (path) => {
+    const command = "bl " + path.trim();
+    if (!commands.has(command)) commands.set(command, new Set());
+    commands.get(command).add(skill);
+  };
+  for (const match of text.matchAll(/^### `bl ([^`]+)`/gm)) record(match[1]);
+  for (const match of text.matchAll(/^## bl ([^\n]+)$/gm)) record(match[1]);
+  for (const match of text.matchAll(/^\| `bl ([^`]+)` \|/gm)) record(match[1]);
+}
+
+// Maps each referenced `bl` command to the skills whose command references list it.
+export function loadCapabilityCommandIndex(root = ".") {
+  const commands = new Map();
+  for (const skill of CAPABILITY_DOMAIN_SKILLS) {
+    const directory = join(root, "skills", skill, "references", "commands");
+    if (!existsSync(directory)) continue;
+    for (const file of readdirSync(directory)) {
+      if (!file.endsWith(".md")) continue;
+      addCapabilityCommandsFromReference(
+        readFileSync(join(directory, file), "utf8"),
+        commands,
+        skill,
+      );
+    }
+  }
+  return commands;
+}
+
+function capabilityDomainOwners(command, commands) {
+  const route = CAPABILITY_DOMAIN_ROUTES.find(
+    ({ command: prefix }) => command === prefix || command.startsWith(prefix + " "),
+  );
+  if (route) return new Set([route.domain]);
+  return commands.get(command);
+}
+
+function isEntryPlaceholder(token) {
+  return /^<[^<>\s]+>$/.test(token) || /^\[[^[\]\s]+]$/.test(token);
+}
+
+function isEntryFlagValue(token) {
+  return isEntryPlaceholder(token) || /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(token);
+}
+
+// Extract `bl <path>` from a single-command entry; flags/placeholders are structural only.
+function capabilityEntryCommand(entry) {
+  const trimmed = entry.trim();
+  if (!trimmed.startsWith("bl ") || trimmed.includes("…")) return null;
+  if (/[;；&`$()|\\\n\r]/.test(trimmed)) return null;
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  if (tokens[0] !== "bl") return null;
+  const path = [];
+  let index = 1;
+  for (; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token === "bl") return null;
+    if (token.startsWith("--") || token.startsWith("<") || token.startsWith("[")) break;
+    if (!/^[a-z][a-z0-9-]*$/.test(token)) return null;
+    path.push(token);
+  }
+  if (!path.length) return null;
+  while (index < tokens.length) {
+    const token = tokens[index];
+    if (token === "bl") return null;
+    if (/^--[a-z0-9-]+$/.test(token)) {
+      index += 1;
+      if (index >= tokens.length) break;
+      const value = tokens[index];
+      if (/^--[a-z0-9-]+$/.test(value)) continue;
+      if (!isEntryFlagValue(value)) return null;
+      index += 1;
+      continue;
+    }
+    if (isEntryPlaceholder(token)) {
+      index += 1;
+      continue;
+    }
+    return null;
+  }
+  return "bl " + path.join(" ");
+}
+
+function requireTableHeader(row, expected, label) {
+  requireThat(row.length === expected.length, "Unexpected " + label + " columns");
+  for (let index = 0; index < expected.length; index++)
+    requireThat(row[index] === expected[index], "Unexpected " + label + " columns");
+}
+
+function validateFullPullTitles(capabilityList, rowDomains) {
+  requireThat(
+    capabilityList.includes("## Full-pull section titles (hard)\n"),
+    "Missing full-pull section titles",
+  );
+  const titles = markdownTable(capabilityList, "## Full-pull section titles (hard)\n");
+  requireThat(titles.length >= 3, "Full-pull titles must contain data rows");
+  requireTableHeader(titles[0], ["能力域", "展示名（固定）"], "full-pull title");
+  requireThat(
+    titles[1].length === 2 && titles[1].every((cell) => /^:?-{3,}:?$/.test(cell)),
+    "Invalid full-pull title table separator",
+  );
+  const domains = new Set();
+  for (const cells of titles.slice(2)) {
+    requireThat(cells.length === 2, "Full-pull title rows must have two columns");
+    const [domain, title] = cells;
+    requireThat(/^bailian-[a-z0-9-]+$/.test(domain), "Invalid full-pull domain: " + domain);
+    requireThat(Boolean(title), "Empty full-pull display name: " + domain);
+    requireThat(!domains.has(domain), "Duplicate full-pull domain: " + domain);
+    requireThat(CAPABILITY_DOMAIN_SKILLS.has(domain), "Unknown full-pull domain skill: " + domain);
+    domains.add(domain);
+  }
+  for (const domain of rowDomains)
+    requireThat(domains.has(domain), "Missing full-pull title for " + domain);
+}
+
+export function validateCapabilityAssets(capabilityList, relatedDomains, options = {}) {
+  const commands = options.commands;
+  const rows = markdownTable(capabilityList, "## Capability rows\n");
+  requireThat(rows.length >= 3, "Capability list must contain data rows");
+  requireTableHeader(
+    rows[0],
+    ["id", "name (zh)", "能力域", "purpose (zh)", "entry", "changelog"],
+    "capability list",
+  );
+  requireThat(
+    rows[1].length === 6 && rows[1].every((cell) => /^:?-{3,}:?$/.test(cell)),
+    "Invalid capability list table separator",
+  );
+  const ids = new Set();
+  const rowDomains = new Set();
+  for (const cells of rows.slice(2)) {
+    requireThat(cells.length === 6, "Capability rows must have six columns");
+    const [id, name, domain, purpose, entry, changelog] = cells;
+    requireThat(/^[a-z][a-z0-9-]*$/.test(id), "Invalid capability id: " + id);
+    requireThat(!ids.has(id), "Duplicate capability id: " + id);
+    requireThat(name && purpose && entry && changelog, "Incomplete capability row: " + id);
+    const domainMatch = /^\[(bailian-[a-z0-9-]+)\]\(\.\.\/\.\.\/\.\.\/\1\/SKILL\.md\)$/.exec(
+      domain,
+    );
+    requireThat(domainMatch, "Invalid capability domain link: " + id);
+    requireThat(
+      CAPABILITY_DOMAIN_SKILLS.has(domainMatch[1]),
+      "Unknown capability domain skill: " + id,
+    );
+    const command = capabilityEntryCommand(entry);
+    requireThat(command, "Invalid capability entry: " + id);
+    if (commands) {
+      requireThat(
+        commands.has(command),
+        "Unknown capability entry command: " + id + " (" + command + ")",
+      );
+      if (commands instanceof Map) {
+        const owners = capabilityDomainOwners(command, commands);
+        requireThat(
+          owners?.size === 1,
+          "Ambiguous capability entry command: " +
+            id +
+            " (" +
+            command +
+            " belongs to " +
+            [...(owners ?? [])].join(", ") +
+            ")",
+        );
+        requireThat(
+          owners.has(domainMatch[1]),
+          "Capability domain does not own entry command: " +
+            id +
+            " (" +
+            command +
+            " belongs to " +
+            [...(owners ?? [])].join(", ") +
+            ", got " +
+            domainMatch[1] +
+            ")",
+        );
+      }
+    }
+    ids.add(id);
+    rowDomains.add(domainMatch[1]);
+  }
+  const declaredCount = /^(Capability list[^\n]*\()(\d+)( entries\))/m.exec(capabilityList);
+  requireThat(declaredCount, "Capability list must declare (N entries)");
+  requireThat(Number(declaredCount[2]) === ids.size, "Capability entry count does not match rows");
+  validateFullPullTitles(capabilityList, rowDomains);
+
+  const related = markdownTable(relatedDomains, "# Related capability domains");
+  requireThat(related.length >= 3, "Related domains table must contain data rows");
+  requireTableHeader(
+    related[0],
+    ["domain skill", "prefer (ordered list `id`s)", "notes"],
+    "related domains",
+  );
+  requireThat(
+    related[1].length === 3 && related[1].every((cell) => /^:?-{3,}:?$/.test(cell)),
+    "Invalid related domains table separator",
+  );
+  const domains = new Set();
+  for (const cells of related.slice(2)) {
+    requireThat(cells.length === 3, "Related domain rows must have three columns");
+    const [domain, prefer] = cells;
+    requireThat(/^bailian-[a-z0-9-]+$/.test(domain), "Invalid related domain: " + domain);
+    requireThat(!domains.has(domain), "Duplicate related domain skill: " + domain);
+    requireThat(CAPABILITY_DOMAIN_SKILLS.has(domain), "Unknown related domain skill: " + domain);
+    domains.add(domain);
+    for (const id of prefer.split(",").map((value) => value.trim())) {
+      requireThat(ids.has(id), "Unknown related capability id: " + id);
+    }
+  }
+}
+
+export async function readCapabilityAsset(api, path, ref) {
+  try {
+    return await content(api, path, ref);
+  } catch (error) {
+    if (error?.status === 404) return null;
+    throw error;
+  }
+}
+
 export function validateSkillVersion(before, after, version) {
   const end = before.indexOf("\n---\n", 4);
   requireThat(before.startsWith("---\n") && end > 0, "Invalid skill frontmatter");
@@ -147,7 +703,9 @@ export function validateSkillVersion(before, after, version) {
   );
 }
 export function validatePaths(files, live = false) {
-  const required = live ? [...REQUIRED_FILES, ...SKILL_MANIFESTS] : REQUIRED_FILES;
+  const required = live
+    ? [...REQUIRED_FILES, ...SKILL_MANIFESTS, ...CAPABILITY_ASSETS]
+    : REQUIRED_FILES;
   requireThat(files.length > 0, "Empty release diff");
   for (const { filename, status } of files) {
     requireThat(
@@ -1021,6 +1579,26 @@ export async function runGate(api, config, proofApi) {
       validateSkillVersion(before, after, version);
       if (before !== after) substantive = true;
     }
+  let capabilityAssetsPresent = false;
+  let beforeList = null;
+  let beforeRelated = null;
+  if (live) {
+    beforeList = await readCapabilityAsset(api, CAPABILITY_LIST, main);
+    beforeRelated = await readCapabilityAsset(api, RELATED_DOMAINS, main);
+    if ((beforeList == null) !== (beforeRelated == null))
+      requireThat(false, "Capability list and related domains must be added together");
+    capabilityAssetsPresent = beforeList != null;
+  }
+  if (capabilityAssetsPresent) {
+    const afterList = await content(api, CAPABILITY_LIST, sha);
+    const afterRelated = await content(api, RELATED_DOMAINS, sha);
+    if (beforeList !== afterList || beforeRelated !== afterRelated) {
+      validateCapabilityAssetRegions(beforeList, afterList, beforeRelated, afterRelated);
+      substantive = true;
+    }
+    // Command-path checks stay in prepare (local reference index); Gate rechecks structure always.
+    validateCapabilityAssets(afterList, afterRelated);
+  }
   const expectedDate = await Promise.all(
     CHANGELOGS.map(async (name) => {
       const before = await content(api, name, main),

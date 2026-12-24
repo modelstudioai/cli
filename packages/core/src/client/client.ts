@@ -516,7 +516,7 @@ export class Client {
     return anonymousConsoleCall(target, this.consoleOptions)(api, data);
   };
 
-  /** The constructor binds this callback. Keep the method signature for existing SDK callers. */
+  /** Only pass readOnly for operations safe to repeat after same-session OAuth renewal. */
   console<T>(this: void, ...args: ConsoleArgs): Promise<T>;
   console<T>(...args: ConsoleArgs): Promise<T>;
   console<T>(...args: ConsoleArgs): Promise<T> {

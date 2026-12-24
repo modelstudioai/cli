@@ -9,6 +9,8 @@
 
 新增、删除或重命名根目录下的 Skill 时，同步 `tools/release/release-automation.mjs` 的 `SKILL_MANIFESTS`。稳定版候选校验会逐项检查，Skill 入口仅允许改动版本号。目录迁移和指南修改应先随功能变更合入。命令手册检查覆盖新增、修改和删除的文件。channel 构建跳过入口版本同步。
 
+Stable 候选由 `tools/release/skills/bailian-release-changelog/SKILL.md` 生成。当目标提交同时存在 `skills/bailian-protocol/references/guides/capability-list.md`、`related-domains.md` 与 `tools/release/skills/bailian-release-capability-list/SKILL.md` 时，`generate-stable-candidate.mjs` 还会注入能力清单 Skill，让同一个 Agent 按固定 Git 范围核对并更新能力清单。资产存在但 Skill 缺失时直接失败。两份能力资产已纳入 live 候选白名单；修改它们会计入实质变更，且仅允许改顶部 `Capability list … (N entries)` 计数（必须存在且 `N` 与 Capability rows 数据行数一致）、snapshot、Full-pull 展示名表、Capability rows 与 related prefer 表。校验是**数据契约**（常规 GFM 表 + 行字段），不是 Markdown 对抗解析。资产存在时 prepare / Gate **始终**校验：Agent 生成后，`generate-stable-candidate.mjs` 使用工作区外的固定版本 `oxfmt`，在临时目录、空白配置与白名单环境中仅格式化改动资产允许区域内的表格，按表格实际起始位置逆序拼回，回填前校验资产为工作区内单链接普通文件，读取与写回均使用拒绝跟随链接的文件描述符，写回前比对格式化快照，写后复核候选路径与句柄的 `dev/ino` 身份；格式化结果不再经 `git apply` 回写，避免按路径补丁回写的检查/使用竞态，以及宿主直接跟随符号链接或硬链接写入或加载 Agent 可改的 Git 配置，生成脚本在 Agent 后不再在工作区仓库中执行 Git 命令，表外内容（包括列表标记）逐字节保持不变，不执行工作区工具或配置；固定提交不存在两份能力资产时跳过安装格式化工具，探测命令失败直接报错。prepare 做完整核对（六列表、唯一 `id`、能力域 ∈ `SKILL_MANIFESTS`、单条 entry 命令路径对照生成 reference、能力域须为该命令手册的归属 skill（`bl search *` → `bailian-web-search`、`bl finetune opd *` → `bailian-opd` 例外）、prefer → 清单 `id`）；Gate 复核结构与域/prefer，不再经 API 拉取命令手册。探测资产是否存在时，仅「明确不存在」可降级跳过，读失败不得当作缺失。必填 flag 与参数组合仍由 Agent / 人工对照源码。main 上两份能力资产都不存在时，prepare / Gate 跳过能力相关 substantive 与结构校验，保持原有九文件发布行为；只存在其中一份则失败。channel 仍不允许修改它们。
+
 ## 发布方式：GitHub Actions 总入口
 
 发版**必须**通过 CI 完成，不要本地手动 `pnpm publish`。
@@ -24,7 +26,7 @@
 ```mermaid
 flowchart TD
     P[Actions · Publish] --> M{发布方式}
-    M -->|正式版 · main| A[Agent 生成七包版本与双语日志]
+    M -->|正式版 · main| A[Agent 生成七包版本、双语日志并按需核对能力清单]
     M -->|大版本 · main| A
     A --> B[Bot 创建或复用同策略 Release PR]
     B --> C{当前提交通过 CI 和发布校验}
@@ -102,7 +104,8 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 1. 在 **Publish** 选择「beta 版」，在 `channel` 填写 npm 标签。
    - **`bailian-cli`**：npm 发到该 tag；二进制同时刷新 CDN `sync-release.json`（与 tag 名无关）。本机验证：`BAILIAN_CHANNEL=sync-release`。
    - **`knowledge-studio-cli` 和两个 dsh 插件**：随上述流程发布 npm，七包使用同一个临时 beta 版本。
-2. CI 自动：生成 `0.0.0-beta-<sha7>-<YYYYMMDDHHMM>`（UTC 到分钟；同 commit 同分钟重跑复用同号 Release 的已发布字节）→ 临时 bump → 自检 →（bailian-cli）**Bun 编二进制 + GH prerelease 草稿 + OSS 镜像** → 草稿公开 → **npm 发到 dist-tag** → 覆盖 CDN `sync-release.json` → 还原 package.json
+2. CI 校验所选分支七个包版本一致，生成 `<分支版本>-beta.<GITHUB_RUN_NUMBER>`，例如 `2.27.0-beta.358`。同一个 Publish 工作流中，每次新发起发布都有独立编号，分支和 npm 标签共用该序列。本地 `--dry-run` 缺少编号时用 `1` 预览。
+   - 临时写入七包版本 → 自检 →（bailian-cli）**Bun 编二进制 + GH prerelease 草稿 + OSS 镜像** → 草稿公开 → **npm 发到 dist-tag** → 覆盖 CDN `sync-release.json` → 还原 package.json。
 3. 对应脚本：`tools/release/publish-channel.mjs`
 
 ### Agent 候选的稳定版基准
@@ -113,7 +116,7 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 
 ### 正式版发布
 
-1. 有仓库写权限的用户可在 **Publish** 选 `main` 发起正式版或大版本，无需加入审批人名单。系统记录发起人的 GitHub 数字 ID，仅原发起人可以重跑原请求。Agent 生成版本和双语日志，发布 App 将校验过的候选提交与 PR 绑定。同一基线且策略一致才复用，已有其他策略的候选要先处理。无新变更时不建空 PR。
+1. 有仓库写权限的用户可在 **Publish** 选 `main` 发起正式版或大版本，无需加入审批人名单。系统记录发起人的 GitHub 数字 ID，仅原发起人可以重跑原请求。Agent 生成版本和双语日志，并在能力清单资产存在时核对其增量；发布 App 将校验过的候选提交与 PR 绑定。同一基线且策略一致才复用，已有其他策略的候选要先处理。无新变更时不建空 PR。
 2. 普通「正式版」自动继续。例如线上 `2.25.0` 只允许 `2.25.1` 或 `2.26.0`。重大调整或版本判断不明确时应停止，不能把大版本改小放行。常规不兼容调整仍按 minor 处理，写清迁移。只有「大版本（需开源审批）」才能准备 `3.0.0`。大版本开源审批确认人的 GitHub 登录名和数字 ID 必须分别在 `RELEASE_APPROVERS` 和 `RELEASE_REVIEWER_IDS` 中。开源流程通过后，确认人在该 PR 最新提交上选择 **Approve**，评审正文只填一行，例如 `开源审批已通过 v3.0.0 OSS-123`。替换成实际版本和可公开的确认编号（1–64 位英数字、下划线或短横线，首位英数字）。不要粘贴内部链接或审批材料。系统核对确认人、版本、评审和提交，不直接访问外部审批系统。普通 Approve 不解锁大版本。
 3. Gate 自动合并并将实际合并 SHA 交给另一次 **Publish** 运行（「发布正式版 · PR #…」）。核对交付运行中的 **Confirm automatic delivery** 成功后再确认完成。仅 Release PR 合并或 GitHub Release 公开都不足以证明全量成功。
 
@@ -124,7 +127,7 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 - 普通 PR 和 main CI 在安装依赖前检查根目录和 `packages/cli/` 下的 `README.md`、`README.zh.md`。两份语言版本各自逐字节一致，发布构建保留相同检查。
 - 仅当原交付在构建发布包这一步失败、尚未上传或占用版本时，先合入修复，再由有仓库写权限的用户在更新后的 main 按原发布方式发起新请求，留空 `channel` 和 `repair`。流程核对唯一运行、任务和产物记录、台账与已发布基线后重新生成候选，照常执行 CI 和审批。证据不全时停止。保留原失败记录，不要重跑原构建。
 - 已登记的正式版交付失败后保留原始运行和产物。在 **Publish** 选当前 main 和「正式版」，留空 `channel`，仅这时填写 `repair`，按[恢复手册](../../tools/release/migration/OPERATIONS.md)补缺，不要重新运行构建、切换到 beta 版 或覆盖已发布资产。
-- beta 版沿用原流程。同版本已公开且资产齐全时按 SHA256SUMS 和 GitHub 摘要校验并复用。已公开但资产缺失时停止，草稿才能重建。新运行的 UTC 时间可能产生不同的 beta 版本。
+- beta 版在来源提交仍是分支最新提交时可重跑原任务，版本号保持不变。所有分支共用 CDN 指针，如果已有编号更大的 beta 发布标签，旧任务会停止，请重新发起 Publish。归属记录绑定提交和 `GITHUB_RUN_ID`，若已有 npm 包或 Git 发布标签但归属缺失或不符则停止。已公开且资产齐全时按 SHA256SUMS 和 GitHub 摘要校验并复用，只补发缺失的 npm 包。已公开但资产缺失时停止，草稿才能重建。
 - `latest` 或 CDN 状态不确定时先核对所有目标，不凭返回码重试写入。
 
 ## 自检（`tools/release/check.mjs`）

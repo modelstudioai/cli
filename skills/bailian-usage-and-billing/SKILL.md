@@ -1,7 +1,7 @@
 ---
 name: bailian-usage-and-billing
 metadata:
-  version: "2.27.0"
+  version: "2.27.1"
   requires:
     bins: ["bl"]
 description: >-
@@ -29,7 +29,30 @@ description: >-
 | 查可选的模型、空间、API Key 等筛选值 | `bl usage dimensions`、`bl billing dimensions`                         | 使用对应业务返回的标识，避免猜测名称                                          |
 | 查看免费余额、到期时间或用完即停状态 | `bl benefit free-tier`                                                 | 仅查询。需要修改时先读[免费额度与用完即停](references/guides/free-tier.md)    |
 
-参数和示例以对应的 [usage](references/commands/usage.md)、[billing](references/commands/billing.md)、[benefit](references/commands/benefit.md) 或 `bl <command> --help` 为准，不猜 flag。现行模型用量与账单查询使用 OpenAPI，免费额度使用 Console。交互式登录优先按共享协议使用 OAuth。某一项鉴权失败时说明缺少哪部分数据，避免把查询失败当成零。
+参数和示例以对应的 [usage](references/commands/usage.md)、[billing](references/commands/billing.md)、[benefit](references/commands/benefit.md) 或 `bl <command> --help` 为准，不猜 flag。普通查询先核对日期。模型用量与账单查询使用 OpenAPI，免费额度使用 Console。
+
+## 普通查询的时间范围
+
+仅模型用量从 **2026-09-01** 起可查。跨过起点时先说明缺失时段，只查可用部分并注明实际范围。整段更早时不发用量请求，可引导查账单明细中的计费用量和金额。账单仍按原范围查，不能用计费用量代替完整模型用量。
+
+普通 `usage` 和 `billing` 查询的 `--start`、`--end` 成对使用，**包含首尾**。按用户要求保留粒度。
+
+| `--granularity` | 起止格式             | 单次上限  |
+| --------------- | -------------------- | --------- |
+| `minute`        | `"YYYY-MM-DD HH:mm"` | 1440 分钟 |
+| `hour`          | `"YYYY-MM-DD HH"`    | 168 小时  |
+| `day`（默认）   | `YYYY-MM-DD`         | 31 天     |
+| `month`         | `YYYY-MM`            | 12 个月   |
+
+- `--days` 包含今天，不能与起止参数或月粒度混用。按整月统计可直接用月粒度。账期模式 `billing overview --bill-month` 和 `analyze` 按各自规则处理。
+- 超限时按原粒度和相同筛选拆段，下一段从上一段终点的下一个时间点开始。例如 90 天日趋势可分 31、31、28 天。按时间合并，标明缺失或失败的区间。各段的 Top N 不能直接合成全期排名。遇到越界提示先修正范围，不原样重试。
+
+## 只读查询缺少 OpenAPI 凭证
+
+1. 收到 `No OpenAPI AK/SK credentials found` 时，先核对原配置、站点和地域。未指定 `--region-id` 时，可用原查询的 `--dry-run --output json` 核实实际地域（环境变量和端点也会影响它）。地域或站点不明先问清。不要让用户在聊天里发送密钥。
+2. `us-east-1` 不支持当前 CLI 的 OAuth 登录地域参数。保留原地域，引导用户在本地安全设置[同一来源的 OpenAPI 环境凭证](../bailian-protocol/references/guides/setup.md#aksk-for-openapi-and-console-tokens)，如 `BAILIAN_ACCESS_KEY_ID` 和 `BAILIAN_ACCESS_KEY_SECRET`，临时凭证还要配套 `BAILIAN_SECURITY_TOKEN`。此场景不走浏览器登录或 `auth login --open-api`，等用户确认配置完成后再续查。
+3. 北京、新加坡可引导浏览器授权。先解释并征得同意，例如“模型 API Key 用于调用模型，查账还需要阿里云账号授权。可以打开浏览器授权吗？完成后我会继续查刚才的账单。”如指定了 `--config`，事先说明登录成功会激活该配置。同意后按[共享协议](../bailian-protocol/SKILL.md#setup--auth)执行 `bl auth login --oauth --console-region <原地域>`，沿用原配置，国际站加 `--console-site international`。
+4. 授权成功后自动续查原只读命令一次，保留配置、地域、空间、日期、筛选和分页。拒绝、取消、登录失败或续查仍失败时停止，说明缺少哪些数据，不把失败当成零。不要自动重跑 `analyze`、创建导出任务或修改开关。
 
 ## 可选的模型分析
 

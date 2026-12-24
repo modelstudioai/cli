@@ -1,5 +1,7 @@
 # 能力触达层（protocol skill）
 
+能力清单与相关能力域优先在功能变更时随手维护；stable 发布 Agent 还会按固定 Git 范围执行 `tools/release/skills/bailian-release-capability-list/SKILL.md` 做一次发布前核对。自动核对不替代源码验证，也不应把内部变更扩写成用户能力。
+
 ## 触发条件
 
 - 增删改能力清单条目（能力名、用途、可执行入口、changelog 注记）
@@ -30,6 +32,7 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 ### A. 能力清单
 
 - [ ] 改清单只改 [`skills/bailian-protocol/references/guides/capability-list.md`](../../skills/bailian-protocol/references/guides/capability-list.md)
+- [ ] stable 发布候选允许 Agent 修改清单与 `related-domains.md`；prepare 检查六列表、唯一 `id`、能力域（须在 `SKILL_MANIFESTS`，且须为 entry 命令手册的归属 skill，联网搜索与 OPD 两个路由例外除外）、entry 命令路径（对照生成 reference）和 prefer 引用；生成后由宿主在隔离目录与白名单环境中，仅对改动资产允许区域内的表格运行固定版本 `oxfmt`，按表格实际起始位置逆序拼回，表外内容保持原样且不加载工作区配置；回写使用拒绝跟随链接的文件描述符，写回前比对格式化快照，写后复核候选路径与句柄的 `dev/ino` 身份，不再调用 Git，生成脚本在 Agent 后不再在工作区仓库中执行 Git 命令；能力资产不存在时跳过格式化工具安装；Gate 只做结构与域/prefer 复核；必填 flag 仍人工/Agent 对照源码
 - [ ] 不要把清单全文复制进业务 skill 或 INSTALL tip
 - [ ] **不要**在清单里再标一套与 INSTALL / `quickStartTasks` 冲突的 T1 五条
 - [ ] 条目含稳定 `id`、能力名、**能力域**（指向关联 `bailian-*` skill 的相对链接）、一句用途、可执行入口；changelog 出处可保留

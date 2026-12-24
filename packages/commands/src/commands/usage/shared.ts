@@ -97,7 +97,9 @@ export interface ModelInfo {
 }
 
 export async function fetchAllModels(client: Client): Promise<ModelInfo[]> {
-  const allModels = await fetchModelListAll((api, data) => client.console(api, data));
+  const allModels = await fetchModelListAll((api, data) =>
+    client.console(api, data, { readOnly: true }),
+  );
   return allModels
     .filter((item) => typeof item.model === "string" && item.model)
     .map((item) => ({
@@ -249,6 +251,7 @@ export async function queryFreeTierQuotaAsyn(
     }),
     FREE_TIER_ASYN_MAX_POLLS,
     options.signal,
+    { readOnly: true },
   );
 
   if (!raw) {

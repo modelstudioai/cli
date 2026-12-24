@@ -19,8 +19,6 @@ function setup() {
   write(
     "lib/git.mjs",
     `
-    export const headSha7 = () => 'abcdef0';
-    export const utcDateStamp = () => '202610190900';
     export const currentBranch = () => 'main';
     export const isWorkingTreeClean = () => true;
     export const tagExists = () => false;
@@ -32,7 +30,7 @@ function setup() {
     "lib/npm.mjs",
     `
     import { readFileSync } from "node:fs";
-    export const npmViewExists = () => process.env.TEST_PUBLISHED === 'yes';
+    export const npmViewExists = (name) => process.env.TEST_PUBLISHED === name;
     export const pnpmPublish = (pkg) => {
       const version = JSON.parse(readFileSync(new URL('../../../' + pkg.dir + '/package.json', import.meta.url))).version;
       console.log('NPM_PUBLISH', pkg.name, version);
@@ -82,7 +80,13 @@ function setup() {
   const run = (script, args = [], env = {}) =>
     spawnSync(process.execPath, [join(root, "tools/release", script), ...args], {
       encoding: "utf8",
-      env: { PATH: process.env.PATH, CI: "true", ...env },
+      env: {
+        PATH: process.env.PATH,
+        CI: "true",
+        GITHUB_RUN_NUMBER: "358",
+        GITHUB_RUN_ID: "9001",
+        ...env,
+      },
       cwd: root,
     });
   return { root, run };
@@ -93,7 +97,7 @@ test("channel includes all seven packages with one version and publishes binarie
   const result = fixture.run("publish-channel.mjs", ["--channel", "mcp"]);
   expect(result.status, result.stderr).toBe(0);
   const published = result.stdout.split("\n").filter((line) => line.startsWith("NPM_PUBLISH"));
-  const version = "0.0.0-beta-abcdef0-202610190900";
+  const version = "1.2.0-beta.358";
   expect(published).toEqual(
     [
       "NPM_PUBLISH bailian-cli-core",
@@ -112,6 +116,37 @@ test("channel includes all seven packages with one version and publishes binarie
   );
 });
 
+test("new dispatches get distinct versions, retries resume the original version", () => {
+  const { run } = setup();
+  const publish = (env) => run("publish-channel.mjs", ["--channel", "mcp"], env);
+  const retry = publish({ GITHUB_RUN_ATTEMPT: "2", TEST_PUBLISHED: "bailian-cli-core" });
+  expect(retry.status, retry.stderr).toBe(0);
+  expect(retry.stdout).toContain("bailian-cli-core@1.2.0-beta.358: already published");
+  expect(retry.stdout).not.toContain("NPM_PUBLISH bailian-cli-core");
+  expect(retry.stdout.match(/NPM_PUBLISH .* 1\.2\.0-beta\.358/g)).toHaveLength(6);
+  const next = publish({ GITHUB_RUN_NUMBER: "359", GITHUB_RUN_ID: "9002" });
+  expect(next.status, next.stderr).toBe(0);
+  expect(next.stdout).toContain("version=1.2.0-beta.359");
+});
+
+test("only dry runs can omit the Publish run number", () => {
+  const { run } = setup();
+  for (const runNumber of [undefined, "", "0", "0358", "358.1", "abc"]) {
+    const result = run("publish-channel.mjs", ["--channel", "mcp"], {
+      GITHUB_RUN_NUMBER: runNumber,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("GITHUB_RUN_NUMBER");
+    expect(result.stdout).not.toMatch(/BINARY|NPM_PUBLISH|POINTERS/);
+  }
+  const preview = run("publish-channel.mjs", ["--channel", "test", "--dry-run"], {
+    GITHUB_RUN_NUMBER: undefined,
+    GITHUB_RUN_ID: undefined,
+  });
+  expect(preview.status, preview.stderr).toBe(0);
+  expect(preview.stdout).toContain("version=1.2.0-beta.1");
+});
+
 test("a plugin version mismatch fails before any release writes", () => {
   const fixture = setup();
   const path = join(fixture.root, "packages/bailian-memo-dsh/package.json");
@@ -119,6 +154,10 @@ test("a plugin version mismatch fails before any release writes", () => {
   json.version = "0.1.0";
   writeFileSync(path, JSON.stringify(json));
   const result = fixture.run("publish-stable.mjs", ["--dry-run"]);
+  const beta = fixture.run("publish-channel.mjs", ["--channel", "mcp"]);
+  expect(beta.status).toBe(1);
+  expect(beta.stderr).toContain("all package versions must match");
+  expect(beta.stdout).not.toMatch(/BINARY|NPM_PUBLISH|POINTERS/);
   expect(result.status).toBe(1);
   expect(result.stderr).toContain("all package versions must match");
   expect(result.stdout).not.toMatch(/BINARY|NPM_PUBLISH|CREATE_TAG|PUSH_TAG/);
@@ -166,7 +205,7 @@ else process.exit(1);`,
   );
   writeFileSync(
     join(fixture.root, "tools/release/migration/ownership.mjs"),
-    'export function claimRelease(){console.log("CLAIM_VERSION")}',
+    'export function claimRelease(remote, claim){console.log("CLAIM_VERSION", claim.version, claim.runId, claim.requireExisting)}',
   );
   const env = {
     PATH: fixture.root + ":" + process.env.PATH,
@@ -191,8 +230,10 @@ else process.exit(1);`,
   const branchRun = run(feature);
 
   expect(branchRun.status, branchRun.stderr).toBe(0);
-  expect(branchRun.stdout).toContain("CLAIM_VERSION");
+  expect(branchRun.stdout).toContain("CLAIM_VERSION 1.2.0-beta.358 9001 false");
   expect(branchRun.stdout).toContain("NPM_PUBLISH");
+  const partialRetry = run({ ...feature, TEST_PUBLISHED: "bailian-cli-core" });
+  expect(partialRetry.stdout).toContain("CLAIM_VERSION 1.2.0-beta.358 9001 true");
 
   const stale = run({ ...feature, FEATURE: initial });
   expect(stale.status).toBe(1);

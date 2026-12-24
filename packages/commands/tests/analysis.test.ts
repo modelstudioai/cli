@@ -1,5 +1,5 @@
 import { includeRequestedModels } from "../src/commands/analysis/billing-models.ts";
-import { validBindings } from "../src/commands/analysis/claims.ts";
+import { bindingIssue } from "../src/commands/analysis/claims.ts";
 import { describe, expect, test } from "vite-plus/test";
 import { evidenceLines } from "../src/commands/analysis/report.ts";
 import { readAdvice } from "../src/commands/analysis/advice.ts";
@@ -484,6 +484,7 @@ describe("multiple entities in one cited finding", () => {
     ).findings.map((item) => item.text);
   test.each([
     "M1 花了 200 元。",
+    "M1，本期总费用为 {F1.current} 元。",
     "M1 花了 {F1.current} 元。",
     "M1 花了 {F2.current} 元，增加 {F1.current} 元。",
     "M1 cost 200 CNY.",
@@ -498,6 +499,10 @@ describe("multiple entities in one cited finding", () => {
     expect(read(text)).toEqual([]),
   );
   test("separates a single subject from explicit totals in the same sentence", () => {
+    expect(read("M1 本期费用为 {F2.current} 元，本期总费用为 {F1.current} 元。")).toEqual([
+      "alpha 本期费用为 180 元，本期总费用为 200 元。",
+    ]);
+    expect(read("M1，本期总费用为 {F2.current} 元。")).toEqual(["alpha，本期总费用为 180 元。"]);
     expect(read("M1 花了 180 元，账单总计 {F1.current} 元。")).toEqual([
       "alpha 花了 180 元，账单总计 200 元。",
     ]);
@@ -758,7 +763,7 @@ describe("attribution across modifiers", () => {
     ["本期 {F2.current} 次，均来自 M1。", true],
     ["本期 {F1.current} 次，其中 M1 调用了 {F2.current} 次。", true],
   ])("validates the whole sentence %s", (text, valid) => {
-    expect(validBindings(text, evidence)).toBe(valid);
+    expect(bindingIssue(text, evidence) === undefined).toBe(valid);
     if (!valid) {
       const prompt = preparePrompt(analyzeFacts("usage", models()), undefined, "zh-CN");
       prompt.evidence = evidence;
@@ -906,7 +911,7 @@ describe("explicit direction of signed changes", () => {
     expect(
       readAdvice(JSON.stringify({ findings: [{ text, evidence: ["F1"] }] }), prompt).findings,
     ).toEqual([]);
-    expect(validBindings(text, prompt.evidence)).toBe(false);
+    expect(bindingIssue(text, prompt.evidence)).toBe("direction");
   });
   test.each([
     [80, "费用下降了 {F1.changePercent}%。", "费用下降了 20%。"],

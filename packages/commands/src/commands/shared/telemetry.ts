@@ -63,12 +63,13 @@ export async function pollConsoleUntilDone(
   buildRequest: (taskId: string | undefined) => Record<string, unknown>,
   maxPolls = DEFAULT_MAX_POLLS,
   signal?: AbortSignal,
+  options?: { readOnly: true },
 ): Promise<unknown> {
   let nextTaskId: string | undefined;
 
   for (let attempt = 0; attempt < maxPolls; attempt++) {
     signal?.throwIfAborted();
-    const raw = await client.console(api, buildRequest(nextTaskId));
+    const raw = await client.console(api, buildRequest(nextTaskId), options);
     const resp = unwrapResponse(raw as Record<string, unknown>);
 
     if (resp.taskId && Object.keys(resp).length === 1) {

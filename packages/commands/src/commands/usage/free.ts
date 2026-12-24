@@ -241,7 +241,10 @@ function createQuotaQuery(legacy: boolean) {
           models.map((name) => async () => {
             controller.signal.throwIfAborted();
             try {
-              return await findModelByName((api, data) => ctx.client.console(api, data), name);
+              return await findModelByName(
+                (api, data) => ctx.client.console(api, data, { readOnly: true }),
+                name,
+              );
             } catch (error) {
               controller.abort(error);
               throw error;

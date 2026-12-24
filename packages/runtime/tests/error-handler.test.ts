@@ -1,4 +1,10 @@
-import { BailianError, ExitCode, mapApiError, resolveRecoveryConfigName } from "bailian-cli-core";
+import {
+  BailianError,
+  CredentialError,
+  ExitCode,
+  mapApiError,
+  resolveRecoveryConfigName,
+} from "bailian-cli-core";
 import { expect, test, vi } from "vite-plus/test";
 import { errorHint, handleError, normalizeError } from "../src/error-handler.ts";
 import { createOutputReporter } from "../src/output/reporter.ts";
@@ -149,6 +155,19 @@ test("model-auth guidance uses the invocation binary and does not leak into cons
     "Run kscli auth login --oauth",
   );
   expect(JSON.parse(await render(consoleError))).toEqual(consoleError.toJSON());
+});
+
+test("OAuth recovery checks the login command path and pins the selected profile", async () => {
+  const error = new CredentialError("missing-aliyun-session", "Missing OAuth session");
+  const payload = JSON.parse(
+    await render(error, "json", {
+      commandPrefix: "bl",
+      hasCommand: (path) => path === "auth login",
+      configName: "prod",
+    }),
+  );
+  expect(payload.error.hint).toContain("bl auth login --oauth --config prod");
+  expect(await render(error, "json", { hasCommand: kscliHasCommand })).not.toContain("auth login");
 });
 
 test("free-tier hint appends for AllocationQuota.FreeTierOnly when product supports usage", async () => {

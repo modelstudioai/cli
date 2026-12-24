@@ -171,13 +171,6 @@ test("guided renders the selected chart, KPI references and model-written text i
   expect(JSON.parse(result.stdout).report.mode).toBe("guided");
 });
 test.each([
-  "{F1.previous}",
-  "{F88.delta}",
-  "{F1.__proto__}",
-  "M999",
-  "95%",
-  "5.0 倍",
-  "增幅最大",
   "<script>alert(1)</script>",
   "<div onclick='go()'>test</div>",
   "<style>@import 'x';</style>",
@@ -187,12 +180,75 @@ test.each([
   "<meta http-equiv='refresh' content='0;url=x'>",
   "<a href='file:///'>x</a>",
   "<img src='https://example.org'>",
-])("guided rejects unbound, unsafe or unsupported content %s", async (part) => {
+])("guided rejects unsafe markup %s", async (part) => {
   const chat = answer(fragment.replace("原文", part));
   const result = await run("billing", "--report", path);
   expect(chat).toHaveBeenCalledOnce();
   expect(result.exitCode).not.toBe(0);
   expect(existsSync(path)).toBe(false);
+});
+test.each([
+  ["{F1.previous}", "reference"],
+  ["{F88.delta}", "reference"],
+  ["{F1.__proto__}", "number"],
+  ["M999", "model"],
+  ["95%", "number"],
+  ["5.0 倍", "number"],
+  ["增幅最大", "ranking"],
+])("omits %s without losing adjacent verified prose or the chart", async (part, issue) => {
+  const chat = answer(
+    fragment.replace(
+      "原文 &amp; {F1.current}",
+      "总计 {F1.current}。不可信 " + part + "。核对分布。",
+    ),
+  );
+  const result = await run("billing", "--report", path);
+  expect(chat).toHaveBeenCalledOnce();
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({ status: "partial", issues: [issue] });
+  expect(result.stderr).toContain("ANALYSIS_PARTIAL");
+  const html = readFileSync(path, "utf8");
+  expect(html).toContain("总计 12.50 CNY。核对分布。");
+  expect(html).toContain("<figure>");
+  expect(html).toMatch(/部分解读|Partial report/);
+  expect(html + result.stderr + result.stdout).not.toContain("不可信");
+});
+test("keeps local metrics and charts when all prose is invalid", async () => {
+  const chat = answer(
+    fragment.replace(/<(h1|p|h2|footer)>[^<]+<\/\1>/g, "<$1>unsafe-value {F99.current}</$1>"),
+  );
+  const result = await run("billing", "--report", path, "--question", "费用");
+  expect(chat).toHaveBeenCalledOnce();
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({ status: "partial", issues: ["reference"] });
+  const html = readFileSync(path, "utf8");
+  expect(html).toContain("部分解读");
+  expect(html).toContain("12.50 元");
+  expect(html).toContain("<figure>");
+  expect(html).not.toMatch(/unsafe-value|<footer>|<p><\/p>|\{F99/);
+});
+test("a bad paragraph never hides unsafe markup", async () => {
+  const chat = answer(
+    fragment.replace("原文", "{F99.current}").replace("核对账单。", "<script>bad()</script>"),
+  );
+  const result = await run("billing", "--report", path);
+  expect(chat).toHaveBeenCalledOnce();
+  expect(result.exitCode).not.toBe(0);
+  expect(existsSync(path)).toBe(false);
+});
+test.each(["，", "。"])("keeps totals after a named model with %s", async (punctuation) => {
+  answer(
+    fragment.replace(
+      "原文 &amp; {F1.current}",
+      "M1 本期费用为 {F2.current}" + punctuation + "本期总费用为 {F1.current}。",
+    ),
+  );
+  const result = await run("billing", "--report", path);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).status).toBe("ok");
+  expect(readFileSync(path, "utf8")).toContain(
+    "private-model 本期费用为 12.50 CNY" + punctuation + "本期总费用为 12.50 CNY。",
+  );
 });
 test("guided rejects a chart without an evidence source", async () => {
   const chat = answer(fragment.replace("C1", "C900"));
@@ -269,7 +325,7 @@ test("guided offers daily charts only when all dates reconcile with the period t
     expect(Object.values(charts).some((chart) => chart.type === "series")).toBe(expected);
   }
 });
-test("guided rejects references to a multiplier with zero baseline", async () => {
+test("guided omits references to a multiplier with zero baseline", async () => {
   const { billing } = JSON.parse(readFileSync(input, "utf8"));
   const previousBilling = {
     ...billing,
@@ -281,8 +337,9 @@ test("guided rejects references to a multiplier with zero baseline", async () =>
   const chat = answer(fragment.replace("F1.current", "F1.factor"));
   const result = await run("billing", "--report", path);
   expect(chat).toHaveBeenCalledOnce();
-  expect(result.exitCode).not.toBe(0);
-  expect(existsSync(path)).toBe(false);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).issues).toContain("reference");
+  expect(readFileSync(path, "utf8")).not.toContain("原文");
 });
 
 test("guided exposes the actual call multiplier on a call-count row", async () => {
@@ -313,8 +370,9 @@ test.each(["Group 1", "Group 99"])(
       expect(result.exitCode, result.stderr).toBe(0);
       expect(readFileSync(path, "utf8")).toContain(group);
     } else {
-      expect(result.exitCode).not.toBe(0);
-      expect(existsSync(path)).toBe(false);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout).issues).toContain("model");
+      expect(readFileSync(path, "utf8")).not.toContain(group);
     }
   },
 );
@@ -402,8 +460,11 @@ test.each([
   const chat = answer(fragment.replace("原文 &amp; {F1.current}", summary));
   const result = await run("billing", "--report", path);
   expect(chat).toHaveBeenCalledOnce();
-  expect(result.exitCode === 0, result.stderr).toBe(valid);
-  expect(existsSync(path)).toBe(valid);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).status).toBe(valid ? "ok" : "partial");
+  const html = readFileSync(path, "utf8");
+  expect(html).toContain("<figure>");
+  expect(html.includes("</h1><p>")).toBe(valid);
 });
 test("checks report values for anonymized workspace groups", async () => {
   const { billing } = JSON.parse(readFileSync(input, "utf8"));
@@ -415,14 +476,18 @@ test("checks report values for anonymized workspace groups", async () => {
   writeFileSync(input, JSON.stringify(billing));
   answer(fragment.replaceAll("M1", "Group 2"));
   const result = await run("billing", "--report", path);
-  expect(result.exitCode).not.toBe(0);
-  expect(existsSync(path)).toBe(false);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).issues).toContain("subject");
+  expect(readFileSync(path, "utf8")).not.toContain("Group 2 的本期金额");
 });
 
 test.each([
   ["M1 在 {F4.date} 当天花了 {F2.current}。", false],
   ["M1 本周费用 {F5.amount}。", false],
   ["M1 当日费用 {F2.current}。", false],
+  ["M2 花了 {F3.current}，峰值日 {F4.date} 花了 {F5.amount}。", false],
+  ["M1，本期总费用为 {F1.current}。", false],
+  ["M1，本期总费用为 {F2.current}。", true],
   ["本期费用 {F2.current} 来自 M2。", false],
   ["本期费用 {F2.current}，来自 M2。", false],
   ["{F4.date} 费用为 {F2.current}，来自 M1。", false],
@@ -449,8 +514,11 @@ test.each([
   writeFileSync(input, JSON.stringify(billing));
   answer(fragment.replace("原文 &amp; {F1.current}", text));
   const result = await run("billing", "--report", path);
-  expect(result.exitCode === 0, result.stderr).toBe(valid);
-  expect(existsSync(path)).toBe(valid);
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).status).toBe(valid ? "ok" : "partial");
+  const html = readFileSync(path, "utf8");
+  expect(html).toContain("<figure>");
+  expect(html.includes("</h1><p>")).toBe(valid);
   if (valid) expect(readFileSync(path, "utf8")).toMatch(/输入文件|Input file/);
 });
 
@@ -578,8 +646,9 @@ test.each([" ", "\n"])(
       fragment.replace("原文 &amp; {F1.current}", "费用下降了" + space + "{F1.changePercent}"),
     );
     const result = await run("billing", "--report", path);
-    expect(result.exitCode).not.toBe(0);
-    expect(existsSync(path)).toBe(false);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).issues).toContain("direction");
+    expect(readFileSync(path, "utf8")).not.toContain("费用下降");
   },
 );
 
@@ -603,4 +672,44 @@ test("guided report masks a previous-only model and retains its previous value",
   expect(JSON.stringify(chat.mock.calls[0]![0].body)).not.toMatch(/private-model|prior-only/);
   expect(result.exitCode, result.stderr).toBe(0);
   expect(readFileSync(path, "utf8")).toContain("prior-only 上期费用为 10.00 元");
+});
+
+test("plain analysis marks the kept response partial when one sentence was omitted", async () => {
+  const chat = answer(
+    JSON.stringify({
+      findings: [
+        { text: "本期账单 {F1.current} 元。M1 花费 {F1.current} 元。", evidence: ["F1", "F2"] },
+      ],
+    }),
+  );
+  const result = await run("billing");
+  expect(chat).toHaveBeenCalledOnce();
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    status: "partial",
+    analysis: "本期账单 12.5 元。",
+  });
+  expect(result.stderr).toContain("ANALYSIS_PARTIAL");
+});
+
+test("does not reattribute a share when dropping the sentence introducing its owner", async () => {
+  const { billing } = JSON.parse(readFileSync(input, "utf8"));
+  billing.groups = [
+    { key: "alpha", amount: 10 },
+    { key: "beta", amount: 2.5 },
+  ];
+  writeFileSync(input, JSON.stringify(billing));
+  answer(
+    fragment.replace(
+      "原文 &amp; {F1.current}",
+      "M1 花了 {F2.current}。M2 花了 {F99.current}。它占总额 {F3.sharePercent}。M2 本期费用 {F3.current}。",
+    ),
+  );
+  const result = await run("billing", "--report", path);
+  expect(result.exitCode, result.stderr).toBe(0);
+  const html = readFileSync(path, "utf8");
+  expect(html).toContain("alpha 花了 10.00 CNY。");
+  expect(html).not.toContain("它占总额");
+  expect(html).toContain("beta 本期费用 2.50 CNY。");
+  expect(JSON.parse(result.stdout).status).toBe("partial");
 });
