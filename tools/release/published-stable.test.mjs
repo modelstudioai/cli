@@ -1,10 +1,12 @@
 import { test, expect } from "vite-plus/test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { publishedStable } from "./lib/published-stable.mjs";
+import { validateCapabilityAssetRegions, validateCapabilityAssets } from "./release-automation.mjs";
 import { matrixAssetNames } from "./lib/binary-build.mjs";
 import { ALL_PACKAGES } from "./lib/packages.mjs";
 
@@ -242,6 +244,70 @@ test("validator entry on pinned main permits revising an unpublished bilingual d
   }
 });
 
+test("stable workflow installs the formatter only when capability assets exist", async () => {
+  const { parse } = await import("yaml");
+  const workflow = parse(
+    readFileSync(new URL("../../.github/workflows/publish.yml", import.meta.url), "utf8"),
+  );
+  const steps = workflow.jobs.generate.steps;
+  const probe = steps.find((step) => step.id === "capability-assets");
+  const install = steps.find((step) => step.name === "安装隔离格式化工具");
+  expect(probe).toBeDefined();
+  expect(install.if).toBe("steps.capability-assets.outputs.present == 'true'");
+  expect(install.run).toContain("npm install --global oxfmt@0.68.0");
+  const paths = [
+    "skills/bailian-protocol/references/guides/capability-list.md",
+    "skills/bailian-protocol/references/guides/related-domains.md",
+  ];
+  for (const present of [[], paths, [paths[0]]]) {
+    const dir = mkdtempSync(join(tmpdir(), "cli-release-formatter-probe-"));
+    try {
+      const git = (...args) =>
+        execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], {
+          cwd: dir,
+          encoding: "utf8",
+        }).trim();
+      git("init", "-q");
+      for (const path of present) {
+        mkdirSync(dirname(join(dir, path)), { recursive: true });
+        writeFileSync(join(dir, path), "fixture\n");
+      }
+      git("add", ".");
+      git(
+        "-c",
+        "user.name=fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "fixture",
+      );
+      const output = join(dir, "output");
+      const result = spawnSync("bash", ["-euo", "pipefail", "-c", probe.run], {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          RELEASE_BASE: git("rev-parse", "HEAD"),
+          GITHUB_OUTPUT: output,
+        },
+      });
+      if (present.length === 1) {
+        expect(result.status).not.toBe(0);
+        expect(result.stdout).toContain("must be added together");
+      } else {
+        expect(result.status).toBe(0);
+        expect(readFileSync(output, "utf8")).toBe(
+          "present=" + (present.length === 2 ? "true" : "false") + "\n",
+        );
+      }
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  }
+});
+
 test("stable generator enables capability reconciliation when both assets exist", () => {
   const dir = mkdtempSync(join(tmpdir(), "cli-release-capabilities-"));
   const git = (...args) =>
@@ -262,6 +328,42 @@ test("stable generator enables capability reconciliation when both assets exist"
     ).trim();
   const old = "## [2.22.0] - 2026-12-10\n\n- Released.\n";
   const draft = "## [2.23.0] - 2026-12-11\n\n- Draft.\n\n" + old;
+  const capabilityBefore = [
+    "Capability list (1 entries)",
+    "",
+    "* keep this bullet marker",
+    "",
+    "Snapshot baseline: fixture",
+    "",
+    "## Full-pull section titles (hard)",
+    "",
+    "| 能力域 | 展示名（固定） |",
+    "| --- | --- |",
+    "| bailian-cli | CLI |",
+    "",
+    "## Capability rows",
+    "",
+    "| id | name (zh) | 能力域 | purpose (zh) | entry | changelog |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| doctor | 诊断 | [bailian-cli](../../../bailian-cli/SKILL.md) | 诊断问题 | bl doctor | fixture |",
+    "",
+    "* keep this trailing bullet marker",
+    "",
+  ].join("\n");
+  const relatedBefore = [
+    "# Related capability domains",
+    "",
+    "* keep this related bullet marker",
+    "",
+    "| domain skill | prefer (ordered list `id`s) | notes |",
+    "| --- | --- | --- |",
+    "| bailian-cli | doctor | fixture |",
+    "",
+    "* keep this related trailing bullet marker",
+    "",
+  ].join("\n");
+  const capabilityAfter = capabilityBefore.replace("诊断问题", "体检与诊断");
+  const relatedAfter = relatedBefore.replace("fixture |", "updated fixture |");
   try {
     git("init", "-q");
     for (const skillDir of [
@@ -274,13 +376,17 @@ test("stable generator enables capability reconciliation when both assets exist"
     }
     const capabilityDir = "skills/bailian-protocol/references/guides";
     mkdirSync(join(dir, capabilityDir), { recursive: true });
-    writeFileSync(join(dir, capabilityDir, "capability-list.md"), "# Capability list\n");
-    writeFileSync(join(dir, capabilityDir, "related-domains.md"), "# Related capability domains\n");
+    writeFileSync(join(dir, capabilityDir, "capability-list.md"), capabilityBefore);
+    writeFileSync(join(dir, capabilityDir, "related-domains.md"), relatedBefore);
     for (const { dir: pkg } of ALL_PACKAGES) {
       mkdirSync(join(dir, pkg), { recursive: true });
       writeFileSync(join(dir, pkg, "package.json"), JSON.stringify({ version }));
     }
     writeFileSync(join(dir, "package.json"), "{}\n");
+    writeFileSync(
+      join(dir, "vite.config.ts"),
+      'throw new Error("workspace formatter config must not execute");\n',
+    );
     for (const name of ["CHANGELOG.md", "CHANGELOG.zh.md"]) writeFileSync(join(dir, name), old);
     git("add", ".");
     git("commit", "-qm", "published");
@@ -296,10 +402,32 @@ test("stable generator enables capability reconciliation when both assets exist"
     const prompt = join(dir, ".git", "agent-prompt");
     writeFileSync(
       join(fakeBin, "codex"),
-      '#!/bin/sh\ncat > "$FIXTURE_PROMPT"\n' +
-        "printf '# Capability list\\n\\n| id | name |\\n| --- | --- |\\n| doctor | 诊断 |\\n' > " +
-        capabilityDir +
-        "/capability-list.md\n",
+      "#!/usr/bin/env node\n" +
+        "const fs = require('node:fs');\n" +
+        "fs.writeFileSync(process.env.FIXTURE_PROMPT, fs.readFileSync(0, 'utf8'));\n" +
+        "fs.writeFileSync(" +
+        JSON.stringify(join(capabilityDir, "capability-list.md")) +
+        ", " +
+        JSON.stringify(capabilityAfter) +
+        ");\n" +
+        "fs.writeFileSync(" +
+        JSON.stringify(join(capabilityDir, "related-domains.md")) +
+        ", " +
+        JSON.stringify(relatedAfter) +
+        ");\n",
+      { mode: 0o755 },
+    );
+    const require = createRequire(import.meta.url);
+    const vitePlusRequire = createRequire(require.resolve("vite-plus/package.json"));
+    const oxfmtBin = join(dirname(vitePlusRequire.resolve("oxfmt/package.json")), "bin", "oxfmt");
+    const formatter = join(fakeBin, "oxfmt");
+    writeFileSync(
+      formatter,
+      "#!/usr/bin/env node\n" +
+        "if (process.env.RELEASE_CODEX_API_KEY || process.env.FIXTURE_SECRET) process.exit(97);\n" +
+        "void import(" +
+        JSON.stringify(pathToFileURL(oxfmtBin).href) +
+        ");\n",
       { mode: 0o755 },
     );
     const generate = spawnSync(
@@ -317,6 +445,8 @@ test("stable generator enables capability reconciliation when both assets exist"
           RELEASE_CODEX_MODEL: "fixture",
           RELEASE_CODEX_API_KEY: "fake-test-input",
           RELEASE_BODY_FILE: join(dir, ".git", "body"),
+          RELEASE_FORMATTER: formatter,
+          FIXTURE_SECRET: "must-not-reach-formatter",
           FIXTURE_PROMPT: prompt,
         },
       },
@@ -329,12 +459,39 @@ test("stable generator enables capability reconciliation when both assets exist"
     expect(input).toContain(
       "只修改七个 package.json、两份 changelog、capability-list.md 和 related-domains.md",
     );
-    expect(readFileSync(join(dir, capabilityDir, "capability-list.md"), "utf8")).toBe(
-      "# Capability list\n\n| id     | name |\n| ------ | ---- |\n| doctor | 诊断 |\n",
+    const formattedCapabilityList = readFileSync(
+      join(dir, capabilityDir, "capability-list.md"),
+      "utf8",
     );
-    expect(readFileSync(join(dir, capabilityDir, "related-domains.md"), "utf8")).toBe(
-      "# Related capability domains\n",
+    const formattedRelatedDomains = readFileSync(
+      join(dir, capabilityDir, "related-domains.md"),
+      "utf8",
     );
+    expect(formattedCapabilityList).toContain("* keep this bullet marker");
+    expect(formattedCapabilityList).toContain("* keep this trailing bullet marker");
+    expect(formattedRelatedDomains).toContain("* keep this related bullet marker");
+    expect(formattedRelatedDomains).toContain("* keep this related trailing bullet marker");
+    expect(formattedCapabilityList).not.toContain("- keep this");
+    expect(formattedRelatedDomains).not.toContain("- keep this");
+    expect(formattedCapabilityList).toContain("| doctor |");
+    expect(formattedRelatedDomains).toContain(
+      "| domain skill | prefer (ordered list `id`s) | notes           |\n" +
+        "| ------------ | --------------------------- | --------------- |\n" +
+        "| bailian-cli  | doctor                      | updated fixture |",
+    );
+    expect(() =>
+      validateCapabilityAssetRegions(
+        capabilityBefore,
+        formattedCapabilityList,
+        relatedBefore,
+        formattedRelatedDomains,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateCapabilityAssets(formattedCapabilityList, formattedRelatedDomains, {
+        commands: new Map([["bl doctor", new Set(["bailian-cli"])]]),
+      }),
+    ).not.toThrow();
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }

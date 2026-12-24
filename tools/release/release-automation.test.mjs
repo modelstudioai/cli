@@ -1492,6 +1492,11 @@ Capability list (1 entries).
       { commands },
     ),
   ).not.toThrow();
+  const ambiguousCommands = new Map(commands);
+  ambiguousCommands.set("bl text chat", new Set(["bailian-cli", "bailian-gen"]));
+  expect(() =>
+    validateCapabilityAssets(capabilityList, relatedDomains, { commands: ambiguousCommands }),
+  ).toThrow(/Ambiguous capability entry command: text-chat/);
   for (const [skill, entry] of [
     ["bailian-web-search", "bl search web --query <搜索词>"],
     ["bailian-opd", "bl finetune opd run --help"],

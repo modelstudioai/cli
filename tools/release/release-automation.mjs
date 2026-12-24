@@ -265,6 +265,43 @@ function relatedDomainsLockedShell(text) {
   return replaceParsedTable(text, "# Related capability domains", "[[PREFER_TABLE]]");
 }
 
+export function capabilityAssetFormatRegions(text, relatedDomains = false) {
+  const headings = relatedDomains
+    ? ["# Related capability domains"]
+    : ["## Full-pull section titles (hard)\n", "## Capability rows\n"];
+  return headings.map((heading) => {
+    const start = text.indexOf(heading);
+    requireThat(start >= 0, "Missing capability table: " + heading.trim());
+    requireThat(
+      text.indexOf(heading, start + 1) < 0,
+      "Duplicate capability table: " + heading.trim(),
+    );
+    const bodyStart = start + heading.length;
+    const rest = text.slice(bodyStart);
+    const cut = rest.search(/\n## /);
+    const body = cut < 0 ? rest : rest.slice(0, cut);
+    let tableStart = -1;
+    let tableEnd = -1;
+    let offset = 0;
+    for (const line of body.split("\n")) {
+      if (!line.trim()) {
+        if (tableStart >= 0) break;
+      } else if (isMarkdownTableLine(line)) {
+        if (tableStart < 0) tableStart = bodyStart + offset;
+        tableEnd = bodyStart + offset + line.length;
+      } else if (tableStart >= 0) {
+        break;
+      }
+      offset += line.length + 1;
+    }
+    requireThat(
+      tableStart >= 0 && tableEnd > tableStart,
+      "Missing capability markdown table: " + heading.trim(),
+    );
+    return { start: tableStart, end: tableEnd, text: text.slice(tableStart, tableEnd) };
+  });
+}
+
 export function validateCapabilityAssetRegions(beforeList, afterList, beforeRelated, afterRelated) {
   requireThat(
     capabilityListLockedShell(beforeList) === capabilityListLockedShell(afterList),
@@ -436,7 +473,17 @@ export function validateCapabilityAssets(capabilityList, relatedDomains, options
       if (commands instanceof Map) {
         const owners = capabilityDomainOwners(command, commands);
         requireThat(
-          owners?.has(domainMatch[1]),
+          owners?.size === 1,
+          "Ambiguous capability entry command: " +
+            id +
+            " (" +
+            command +
+            " belongs to " +
+            [...(owners ?? [])].join(", ") +
+            ")",
+        );
+        requireThat(
+          owners.has(domainMatch[1]),
           "Capability domain does not own entry command: " +
             id +
             " (" +

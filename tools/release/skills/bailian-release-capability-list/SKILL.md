@@ -48,7 +48,7 @@ description: 按固定 Git 范围核对并更新百炼 CLI 能力清单与 relat
 ## 4. 交稿前自查
 
 - 清单数据行 id 唯一，六列完整，能力域链接与 `entry` 命令的手册归属一致（联网搜索、OPD 两个路由例外除外），且在 `SKILL_MANIFESTS` 中。
-- 改动过的 `capability-list.md` 与 `related-domains.md` 已用 `vp fmt` 对齐表格列。
+- 改动过的 `capability-list.md` 与 `related-domains.md` 已保留合法 Markdown 表格及表外原文；宿主会在隔离环境中用 `oxfmt` 对齐允许区域内的表格，Agent 无需安装依赖或执行格式化。
 - 每个 `entry` 的命令路径必须以生成 reference 收录为准（prepare 只对照 `references/commands/`，源码有注册但手册未收录仍会被拒）；必填参数已按源码保留，无 `…`、无猜测参数。
 - `related-domains.md` 的所有 prefer `id` 均存在于最终清单。
 - 没有修改 `reach.md`、业务 `SKILL.md`、安装提示或其他发布文件；契约和路由变化应随功能提前合入。

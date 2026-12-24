@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { capabilityAssetFormatRegions } from "./release-automation.mjs";
 
 const {
   RELEASE_BASE: target,
@@ -141,13 +142,54 @@ if (capabilityEnabled) {
     (path) => existsSync(path) && git("diff", "--name-only", "HEAD", "--", path) === path,
   );
   if (changedAssets.length) {
-    const formatter = fileURLToPath(
-      new URL("../../node_modules/vite-plus/bin/vp", import.meta.url),
-    );
-    if (!existsSync(formatter))
-      throw new Error("vp is required to format capability assets; run pnpm install");
-    execFileSync(process.execPath, [formatter, "fmt", "--write", ...changedAssets], {
-      stdio: "inherit",
-    });
+    const formatter = process.env.RELEASE_FORMATTER ?? "oxfmt";
+    const formatterDir = mkdtempSync(join(tmpdir(), "bailian-release-format-"));
+    const formatterEnv = {};
+    for (const name of [
+      "PATH",
+      "HOME",
+      "TMPDIR",
+      "TMP",
+      "TEMP",
+      "SystemRoot",
+      "WINDIR",
+      "COMSPEC",
+      "PATHEXT",
+      "LANG",
+      "LC_ALL",
+      "LC_CTYPE",
+    ]) {
+      if (process.env[name]) formatterEnv[name] = process.env[name];
+    }
+    try {
+      const config = join(formatterDir, ".oxfmtrc.json");
+      writeFileSync(config, "{}\n");
+      for (const [index, path] of changedAssets.entries()) {
+        const assetPath = resolve(path);
+        const regions = capabilityAssetFormatRegions(
+          readFileSync(assetPath, "utf8"),
+          path === capabilityAssets[1],
+        );
+        const regionPaths = regions.map((region, regionIndex) => {
+          const regionPath = join(formatterDir, index + "-" + regionIndex + ".md");
+          writeFileSync(regionPath, region.text + "\n");
+          return regionPath;
+        });
+        execFileSync(
+          formatter,
+          ["--config", config, "--disable-nested-config", "--write", ...regionPaths],
+          { cwd: formatterDir, env: formatterEnv, stdio: "inherit" },
+        );
+        let formatted = readFileSync(assetPath, "utf8");
+        for (let regionIndex = regions.length - 1; regionIndex >= 0; regionIndex--) {
+          const region = regions[regionIndex];
+          const replacement = readFileSync(regionPaths[regionIndex], "utf8").replace(/\n$/, "");
+          formatted = formatted.slice(0, region.start) + replacement + formatted.slice(region.end);
+        }
+        writeFileSync(assetPath, formatted);
+      }
+    } finally {
+      rmSync(formatterDir, { recursive: true, force: true });
+    }
   }
 }

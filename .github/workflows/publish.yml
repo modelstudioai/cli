@@ -140,11 +140,27 @@ jobs:
           ref: ${{ needs.plan.outputs.base }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with: { node-version: "24", package-manager-cache: false }
-      - name: 安装格式化工具依赖
-        run: pnpm install --frozen-lockfile
+      - name: 探测能力清单资产
+        id: capability-assets
+        run: |
+          list_path="skills/bailian-protocol/references/guides/capability-list.md"
+          related_path="skills/bailian-protocol/references/guides/related-domains.md"
+          list_present=false
+          related_present=false
+          if git cat-file -e "$RELEASE_BASE:$list_path" 2>/dev/null; then list_present=true; fi
+          if git cat-file -e "$RELEASE_BASE:$related_path" 2>/dev/null; then related_present=true; fi
+          if [ "$list_present" != "$related_present" ]; then
+            echo "::error::Capability list and related domains must be added together"
+            exit 1
+          fi
+          echo "present=$list_present" >> "$GITHUB_OUTPUT"
+      - name: 安装隔离格式化工具
+        if: steps.capability-assets.outputs.present == 'true'
+        run: |
+          npm install --global oxfmt@0.68.0
+          echo "RELEASE_FORMATTER=$(command -v oxfmt)" >> "$GITHUB_ENV"
       - name: 安装 Codex CLI
         run: npm install --global @openai/codex@0.162.1
       - name: 用发版 Skill 生成版本、更新日志并核对能力清单
