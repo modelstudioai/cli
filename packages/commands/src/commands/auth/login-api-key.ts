@@ -2,6 +2,7 @@ import {
   BailianError,
   getApiKeyLoginKind,
   KNOWN_MODEL_BASE_URLS,
+  modelCatalogPath,
   normalizeModelBaseUrl,
   requestJson,
   type ApiKeyLoginKind,
@@ -52,19 +53,8 @@ export interface ApiKeyValidationResult {
   kind: ApiKeyEndpointKind;
 }
 
-function usesCompatibleModelsApi(baseUrl: string, kind: ApiKeyEndpointKind): boolean {
-  const hostname = new URL(normalizeModelBaseUrl(baseUrl)).hostname;
-  return kind === "token-plan" || hostname.endsWith(".maas.aliyuncs.com");
-}
-
 function modelsUrl(baseUrl: string, kind: ApiKeyEndpointKind): string {
-  const compatible = usesCompatibleModelsApi(baseUrl, kind);
-  const url = new URL(compatible ? "/compatible-mode/v1/models" : "/api/v1/models", `${baseUrl}/`);
-  if (!compatible) {
-    url.searchParams.set("page_no", "1");
-    url.searchParams.set("page_size", "1");
-  }
-  return url.toString();
+  return new URL(modelCatalogPath(baseUrl, kind), `${baseUrl}/`).toString();
 }
 
 function validationKinds(apiKeyKind: ApiKeyLoginKind): ApiKeyEndpointKind[] {

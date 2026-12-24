@@ -162,11 +162,35 @@ function fitLine(text: string, maxWidth: number): string {
 }
 
 /**
+ * Neutralise control characters in text we did not author.
+ *
+ * Headlines, evidence and suggestions carry verbatim server messages (the error
+ * contract forbids rewriting them), file paths from the user's machine, and host
+ * ids. An ESC / BEL / CR in that payload would move the cursor or repaint a line,
+ * letting a remote message forge extra doctor rows or recolour a verdict. The JSON
+ * contract keeps the original string; only the terminal view is sanitised.
+ *
+ * Whitespace that layout depends on stays intact: `\n` is split into rows by the
+ * caller, and `\t` is a normal visible gap. Everything else in the C0 range, the
+ * DEL byte, and the C1 range (which is how ESC sequences reach us as text) become
+ * a single `?`.
+ */
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
+const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu;
+
+export function sanitizeTerminalText(text: string): string {
+  // LF is excluded above because the wrapper needs it. A CR is normalised rather
+  // than dropped: a lone CR would rewind the cursor over a finished row, and a
+  // CRLF must collapse into the one line break its author meant.
+  return text.replace(CONTROL_CHARS, "?").replace(/\r\n|\r/g, "\n");
+}
+
+/**
  * Shorten home-relative paths and middle-elide remaining long path-like atoms so
  * triage lines stay readable without changing the JSON evidence contract.
  */
 function displayText(text: string): string {
-  const withHome = shortenPath(text);
+  const withHome = shortenPath(sanitizeTerminalText(text));
   return withHome.replace(/(~|\/)[^\s，。；：]+/g, (segment) => {
     if (displayWidth(segment) <= MAX_PATH_SEGMENT) return segment;
     return fitLine(segment, MAX_PATH_SEGMENT);
@@ -255,7 +279,9 @@ function wrapText(text: string, maxWidth: number): string[] {
 
 /** Compact display headline for body rows (paths shortened). */
 function bodyHeadline(check: DoctorCheckResult, localize: Localize): string {
-  const headline = check.headline ?? (check.evidence ?? []).join(" \u00b7 ");
+  const headline = check.headlineI18n
+    ? localize(check.headlineI18n)
+    : (check.headline ?? (check.evidence ?? []).join(" \u00b7 "));
   if (
     check.id === "identity" &&
     /服务端核验未运行|server[- ]?side verify not run/i.test(headline)
@@ -308,7 +334,7 @@ function suggestionRows(
   const gutterWidth = suggestionLabelWidth(localize) + 1;
   const painted = colorize(padEnd(label, gutterWidth), "dim");
   const suggestionLines = wrapText(
-    displayText(check.suggestion),
+    displayText(check.suggestionI18n ? localize(check.suggestionI18n) : check.suggestion),
     Math.max(budget - gutterWidth, 12),
   );
   return suggestionLines.map((line, index) => {
@@ -319,11 +345,12 @@ function suggestionRows(
 
 /** Indented evidence under a check. */
 function detailRows(check: DoctorCheckResult, options: RenderOptions, budget: number): string[] {
+  const { localize } = options;
   const indent = " ".repeat(DETAIL_INDENT);
   const rows: string[] = [];
   // Pass rows keep the headline as the only body line; evidence stays in JSON.
   if (check.status !== DoctorStatus.Pass) {
-    const headline = check.headline ?? "";
+    const headline = check.headlineI18n ? localize(check.headlineI18n) : (check.headline ?? "");
     for (const fact of check.evidence ?? []) {
       if (fact === headline) continue;
       for (const line of wrapText(displayText(fact), budget)) rows.push(`${indent}${line}`);
@@ -482,7 +509,7 @@ export function renderDoctorText(report: DoctorReport, options: RenderOptions): 
         continue;
       }
       const gap = width - displayWidth(head) - 3;
-      const chunks = wrapText(entry.detail, Math.max(gap, 12));
+      const chunks = wrapText(displayText(entry.detail), Math.max(gap, 12));
       rows.push(`${head} \u2014 ${chunks[0]}`);
       for (const chunk of chunks.slice(1)) rows.push(`    ${chunk}`);
     }
@@ -492,7 +519,7 @@ export function renderDoctorText(report: DoctorReport, options: RenderOptions): 
 
   if (options.hints && options.hints.length > 0) {
     rows.push("");
-    for (const hint of options.hints) rows.push(colorize(hint, "dim"));
+    for (const hint of options.hints) rows.push(colorize(displayText(hint), "dim"));
   }
   return rows.join("\n");
 }

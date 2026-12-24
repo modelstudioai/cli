@@ -8,7 +8,32 @@ import {
 import { ansi } from "bailian-cli-runtime";
 import { renderDoctorText } from "./render.ts";
 
-type EmitSurface = Pick<CommandContext, "identity" | "settings" | "localize" | "output">;
+type EmitSurface = Pick<CommandContext, "identity" | "settings" | "flags" | "localize" | "output">;
+
+function quoteHintValue(value: unknown): string | undefined {
+  if (typeof value !== "string" && typeof value !== "number") return undefined;
+  const text = String(value);
+  if (!text) return undefined;
+  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(text)) return text;
+  return `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+export function structuredOutputCommand(ctx: EmitSurface, commandPath: string): string {
+  const args = [commandPath, "--output", "json"];
+  const filters: Array<[string, unknown]> = [
+    ["--host", ctx.flags.host],
+    ["--model", ctx.flags.model],
+    ["--type", ctx.flags.type],
+    ["--workspace-id", ctx.settings.workspaceId],
+    ["--console-region", ctx.settings.consoleRegion],
+    ["--console-site", ctx.settings.consoleSite],
+  ];
+  for (const [flag, raw] of filters) {
+    const value = quoteHintValue(raw);
+    if (value) args.push(flag, value);
+  }
+  return formatCommand(ctx.identity, args.join(" "));
+}
 
 /**
  * Single emit path for the whole `doctor` family: one report in, either the
@@ -31,10 +56,11 @@ export function emitDoctorReport(
     return;
   }
   const styles = ansi(process.stdout);
+  const structuredCommand = structuredOutputCommand(ctx, commandPath);
   const hints = [
     ctx.localize({
-      "en-US": `Structured output: ${formatCommand(ctx.identity, `${commandPath} --output json`)}`,
-      "zh-CN": `结构化输出：${formatCommand(ctx.identity, `${commandPath} --output json`)}`,
+      "en-US": `Structured output: ${structuredCommand}`,
+      "zh-CN": `结构化输出：${structuredCommand}`,
     }),
   ];
   hints.push(...extraHints);

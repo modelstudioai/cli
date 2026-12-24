@@ -1,9 +1,10 @@
 import {
   ExitCode,
-  modelsLimitsPath,
+  modelCatalogPath,
   BailianError,
   maskToken,
   openApiTimestampHint,
+  type ApiKeyLoginKind,
   type Client,
   type LocalizedText,
 } from "bailian-cli-core";
@@ -12,6 +13,7 @@ import {
 export interface CatalogProbe {
   path: string;
   label: string;
+  accepts(value: unknown): boolean;
 }
 
 /**
@@ -75,12 +77,47 @@ const TIMEOUT_CODES = new Set([
   "TimeoutError",
 ]);
 
-/** Codes that prove the credential itself was refused. */
-const AUTH_API_CODE =
-  /(invalidapikey|invalid_api_key|nosuchkey|unauthorized|invalidauthentication|signaturedoesnotmatch|authenticationfail|tokenexpired|expiredtoken|invalidacceskey|invalidaccesskey)/i;
+/**
+ * Codes that prove the credential itself was refused.
+ *
+ * Deliberately no bare `unauthorized`: that word names an operation deny
+ * (`UnauthorizedOperation`, `AccessDenied.Unauthorized`) far more often than a
+ * dead credential, and this list is matched before the permission list, so keeping
+ * it turned a pure ACL refusal into `auth` — a red row and exit code 1 on
+ * `doctor auth`. A genuinely unauthenticated call still says so with HTTP 401, and
+ * the word belongs to {@link PERMISSION_API_CODE} instead.
+ */
+const AUTH_API_CODES = new Set([
+  "invalidapikey",
+  "invalid_api_key",
+  "nosuchkey",
+  "invalidauthentication",
+  "signaturedoesnotmatch",
+  "authenticationfail",
+  "tokenexpired",
+  "expiredtoken",
+  "invalidacceskey",
+  "invalidaccesskey",
+  "invalidaccesskeyid",
+]);
 
-/** Codes that mean this read was denied without proving the credential is dead. */
-const PERMISSION_API_CODE = /(forbidden|accessdenied|nopermission|notauthorized)/i;
+/**
+ * Codes that mean this read was denied without proving the credential is dead.
+ *
+ * `unauthorized` lives here on purpose: the Console gateway reports an ACL refusal
+ * as HTTP 200 plus a business code, so without this alternative the `status === 403`
+ * branch never runs and a pure permission denial degrades to a generic server error
+ * instead of the actionable "this read was denied, the credential may be fine".
+ */
+const PERMISSION_API_CODES = new Set([
+  "forbidden",
+  "accessdenied",
+  "nopermission",
+  "notauthorized",
+  "unauthorized",
+  "unauthorizedoperation",
+  "accessdenied.unauthorized",
+]);
 
 function causeCode(error: unknown): string | undefined {
   const chain: unknown[] = [];
@@ -120,12 +157,12 @@ export function classifyProbeError(error: unknown): ProbeFailureKind {
     if (error.exitCode === ExitCode.TIMEOUT) return "timeout";
     if (error.exitCode === ExitCode.NETWORK) return "transport";
     const status = error.api?.httpStatus;
-    const apiCode = error.api?.apiCode ?? "";
+    const apiCode = (error.api?.apiCode ?? "").trim().toLowerCase();
     // A rejected timestamp (even HTTP 403) is not evidence of a bad credential.
     if (openApiTimestampHint(error)) return "server";
     if (status === 401) return "auth";
-    if (AUTH_API_CODE.test(apiCode)) return "auth";
-    if (status === 403 || PERMISSION_API_CODE.test(apiCode)) return "permission";
+    if (AUTH_API_CODES.has(apiCode)) return "auth";
+    if (status === 403 || PERMISSION_API_CODES.has(apiCode)) return "permission";
     // Any other HTTP/business answer is the server's own error: we report that
     // it answered, not what it meant.
     if (typeof status === "number") return "server";
@@ -175,37 +212,93 @@ export function redactSecrets(text: string, secrets: readonly string[] = []): st
     .replace(/\bSignature[=:][^\s,;]+/gi, "Signature=[REDACTED]");
 }
 
+/** Append the machine-readable context unless the verbatim message already carries it. */
+function errorContextSuffix(message: string, parts: string[]): string {
+  const tuple = parts.join("; ");
+  if (!tuple) return "";
+  // Console gateway failures already carry this exact tuple inside the verbatim
+  // message; repeating it would double the line for no extra information.
+  if (message.includes(tuple)) return "";
+  return ` (${tuple})`;
+}
+
 export function errorText(error: unknown, secrets: readonly string[] = []): string {
   let raw: string;
   if (error instanceof BailianError) {
     // Keep the server's own wording, and append the machine-readable context we
-    // already have, so the reader can tell 401 from 500 without guessing.
+    // already have, so the reader can tell 401 from 500 without guessing. The
+    // request id must survive too: it is the only handle support has to find this
+    // call in the server logs, and without it a triaged report cannot be traced.
     const status = error.api?.httpStatus;
     const apiCode = error.api?.apiCode;
-    const suffix =
-      status === undefined
-        ? apiCode
-          ? ` (${apiCode})`
-          : ""
-        : ` (HTTP ${status}${apiCode ? ` ${apiCode}` : ""})`;
-    raw = `${error.message}${suffix}`;
+    const requestId = error.api?.requestId;
+    const parts = [
+      status !== undefined ? `HTTP ${status}` : "",
+      apiCode ? `code=${apiCode}` : "",
+      requestId ? `request_id=${requestId}` : "",
+    ].filter(Boolean);
+    raw = `${error.message}${errorContextSuffix(error.message, parts)}`;
   } else {
-    raw = error instanceof Error && error.message ? error.message : String(error);
+    // A non-BailianError can still carry the fields we already have (a wrapped
+    // fetch failure, an SDK error), and this is the only place a diagnostic keeps
+    // them, so read them defensively instead of dropping the context on the floor.
+    const detail = error as {
+      message?: unknown;
+      httpStatus?: unknown;
+      status?: unknown;
+      code?: unknown;
+      requestId?: unknown;
+      request_id?: unknown;
+    };
+    const status =
+      typeof detail?.httpStatus === "number"
+        ? detail.httpStatus
+        : typeof detail?.status === "number"
+          ? detail.status
+          : undefined;
+    const apiCode = typeof detail?.code === "string" ? detail.code : "";
+    const requestId =
+      typeof detail?.requestId === "string"
+        ? detail.requestId
+        : typeof detail?.request_id === "string"
+          ? detail.request_id
+          : "";
+    const message = error instanceof Error && error.message ? error.message : String(error);
+    const parts = [
+      status !== undefined ? `HTTP ${status}` : "",
+      apiCode ? `code=${apiCode}` : "",
+      requestId ? `request_id=${requestId}` : "",
+    ].filter(Boolean);
+    raw = `${message}${errorContextSuffix(message, parts)}`;
   }
   return redactSecrets(raw, secrets);
 }
 
-/**
- * Two probes, tried in order, because the key kind decides which data plane
- * answers: token-plan / maas hosts serve the OpenAI-compatible model list, the
- * ordinary DashScope host answers the model-limits list. Either success is
- * enough to call the connection alive.
- */
-export function modelCatalogProbes(): CatalogProbe[] {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function acceptsCompatibleModels(value: unknown): boolean {
+  return Array.isArray(value) || (isRecord(value) && Array.isArray(value.data));
+}
+
+function acceptsNativeModels(value: unknown): boolean {
+  return isRecord(value) && isRecord(value.output) && Array.isArray(value.output.models);
+}
+
+/** Select exactly the catalog endpoint used by API-key login validation. */
+export function modelCatalogProbes(
+  baseUrl = "",
+  apiKeyKind: ApiKeyLoginKind = "unknown",
+): CatalogProbe[] {
+  const path = modelCatalogPath(baseUrl, apiKeyKind);
+  const compatible = path === "/compatible-mode/v1/models";
   return [
-    // Labels stay path-free for user-facing failure evidence; paths live in request only.
-    { path: "/compatible-mode/v1/models", label: "compatible models" },
-    { path: `${modelsLimitsPath()}?page_no=1&page_size=1`, label: "model limits" },
+    {
+      path,
+      label: compatible ? "compatible models" : "model catalog",
+      accepts: compatible ? acceptsCompatibleModels : acceptsNativeModels,
+    },
   ];
 }
 
@@ -213,12 +306,19 @@ export function modelCatalogProbes(): CatalogProbe[] {
 export async function probeModelCatalog(
   client: Client,
   secrets: readonly string[] = [],
+  apiKeyKind: ApiKeyLoginKind = "unknown",
 ): Promise<CatalogProbeResult> {
   const startedAt = Date.now();
   const attempts: ProbeAttempt[] = [];
-  for (const probe of modelCatalogProbes()) {
+  for (const probe of modelCatalogProbes(client.baseUrl, apiKeyKind)) {
     try {
-      await client.requestJson<unknown>({ path: probe.path });
+      const response = await client.requestJson<unknown>({ path: probe.path });
+      if (!probe.accepts(response)) {
+        throw new BailianError(
+          "Model catalog response was not interpretable. / 模型目录响应无法解释。",
+          ExitCode.GENERAL,
+        );
+      }
       return { ok: true, probe: probe.label, elapsedMs: Date.now() - startedAt, attempts };
     } catch (error) {
       attempts.push({
@@ -259,11 +359,18 @@ export interface SingleProbeOutcome {
 export async function probeOnce(
   label: string,
   run: () => Promise<unknown>,
+  accept: (value: unknown) => boolean,
   secrets: readonly string[] = [],
 ): Promise<SingleProbeOutcome> {
   const startedAt = Date.now();
   try {
-    await run();
+    const response = await run();
+    if (!accept(response)) {
+      throw new BailianError(
+        "Probe response was not interpretable. / 探针响应无法解释。",
+        ExitCode.GENERAL,
+      );
+    }
     return { ok: true, elapsedMs: Date.now() - startedAt, kind: "unknown" };
   } catch (error) {
     return {

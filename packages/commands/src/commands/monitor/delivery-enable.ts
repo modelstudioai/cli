@@ -1,4 +1,4 @@
-import { formatCommand } from "bailian-cli-core";
+import { BailianError, ExitCode, formatCommand } from "bailian-cli-core";
 import { defineTelemetryCommand, telemetryGatewayPreview } from "../shared/telemetry.ts";
 import {
   buildGroupSwitchReqDTO,
@@ -112,6 +112,17 @@ export default defineTelemetryCommand({
     // Step 1: CMS service-linked role must already be authorized; never auto-create.
     await requireTelemetrySlrAuthorized(ctx.client, "Cms", settings.workspaceId, ctx.localize);
 
+    if (status.openStatus === undefined) {
+      throw new BailianError(
+        ctx.localize({
+          "en-US":
+            "Could not determine whether the CMS service is open; no activation requests were submitted. Retry later.",
+          "zh-CN": "无法判定 CMS 服务是否已开通；未提交开通请求，请稍后重试。",
+        }),
+        ExitCode.GENERAL,
+      );
+    }
+
     // Step 2: open the CMS service (only submits when still closed; poll openStatus).
     if (!status.openStatus) {
       ctx.output.info({ "en-US": "Opening the CMS service...", "zh-CN": "正在开通 CMS 服务……" });
@@ -125,7 +136,7 @@ export default defineTelemetryCommand({
         status = await waitFor(
           ctx.client,
           settings.workspaceId,
-          (candidate) => candidate.openStatus,
+          (candidate) => candidate.openStatus === true,
         );
       }
     }
@@ -160,7 +171,7 @@ export default defineTelemetryCommand({
     const after = await waitFor(
       ctx.client,
       settings.workspaceId,
-      (candidate) => candidate.openStatus && candidate.instanceStatus === "Ready",
+      (candidate) => candidate.openStatus === true && candidate.instanceStatus === "Ready",
     );
 
     // Step 4: flip the monitor delivery switch for every model in the workspace.

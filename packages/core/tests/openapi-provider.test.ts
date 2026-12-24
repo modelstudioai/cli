@@ -649,6 +649,52 @@ describe("OAuth STS lifecycle, durable rotation and single-flight", () => {
     expect(await configText()).toBe(before);
   });
 
+  describe("cachedOnly (read-only diagnostics such as bl doctor)", () => {
+    test("an expired access token is never refreshed, while a stored STS is signed from cache", async () => {
+      // The provider's in-memory map is empty on the first call of a run, so the
+      // cache must be read from the store. Reading a session file is not an
+      // exchange: a probe may use it, and may not touch the network or persist.
+      const instance = await setup({
+        oauthSession: session({ accessTokenExpiresAt: NOW - 1, sts: sts() }),
+      });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+        cachedOnly: true,
+      });
+      const before = await configText();
+      expect(await provider.getCredential()).toMatchObject({ ...sts(), method: "aliyun-oauth" });
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(await configText()).toBe(before);
+    });
+
+    test("a session without usable STS reports a missing session instead of exchanging one", async () => {
+      const instance = await setup({ oauthSession: session({ sts: undefined }) });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+        cachedOnly: true,
+      });
+      await expect(provider.getCredential()).rejects.toThrow(CredentialError);
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+    });
+
+    test("static AK/SK still signs, because no exchange is involved", async () => {
+      const instance = await setup({
+        file: { access_key_id: "fixture-static-id", access_key_secret: "fixture-static-secret" },
+      });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+        cachedOnly: true,
+      });
+      expect(await provider.getCredential()).toMatchObject({ accessKeyId: "fixture-static-id" });
+      expect(transport).not.toHaveBeenCalled();
+    });
+  });
+
   test.each([30_001, 30_000, 29_999])(
     "STS expiry margin %i ms has a strict 30-second boundary",
     async (remaining) => {

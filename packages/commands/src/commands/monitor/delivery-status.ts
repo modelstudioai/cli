@@ -28,7 +28,10 @@ function renderStatus(
 
   const rows: [string, string][] = [
     ["CMS SLR Authorization", cmsSlrAuthorized ? "Authorized" : "Not authorized"],
-    ["Service Open", status.openStatus ? "Yes" : "No"],
+    [
+      "Service Open",
+      status.openStatus === undefined ? "Unknown" : status.openStatus ? "Yes" : "No",
+    ],
     ["Instance Status", status.instanceStatus ?? "-"],
     [
       "Delivery Switch",
@@ -50,7 +53,7 @@ function renderStatus(
     textChunks.push(`${color.bold(padEnd(label, maxLabel + 2))}${value}\n`);
   }
 
-  if (!status.openStatus || deliverySwitch !== true) {
+  if (status.openStatus !== undefined && (!status.openStatus || deliverySwitch !== true)) {
     textChunks.push(
       color.dim(
         `\nRun \`${formatCommand(commandPrefix, "monitor delivery enable")}\` to activate monitoring delivery.`,

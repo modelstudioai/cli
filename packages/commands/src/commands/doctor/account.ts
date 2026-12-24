@@ -1,4 +1,6 @@
 import {
+  localizedHeadline,
+  localizedSuggestion,
   DoctorReason,
   DoctorSection,
   DoctorStatus,
@@ -8,11 +10,14 @@ import {
   formatCommand,
   modelsLimitsPath,
   openApiTimestampHint,
+  resolveDiagnosticWindow,
   unwrapResponse,
   type CommandContext,
+  type BilingualText,
   type DoctorCheckResult,
   type Identity,
   type LocalizedText,
+  type ResolvedWindow,
 } from "bailian-cli-core";
 import { buildQuery } from "../shared/params.ts";
 import { readAccountIdentity } from "./account-identity.ts";
@@ -44,7 +49,7 @@ import {
   describePersonalSubscription,
   describePlanUsage,
   describeDelivery,
-  deliverySuggestion,
+  deliverySuggestionText,
 } from "./account-display.ts";
 import { fetchLogServiceStatus } from "../log/status.ts";
 import { callTokenPlanApi } from "../token-plan/utils.ts";
@@ -63,8 +68,6 @@ interface AccountField {
   id: string;
   scope: LocalizedText;
 }
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Read-only OpenAPI action behind `bl token-plan list-seats`; same constants there. */
 const SEAT_DETAIL_ACTION = "GetSubscriptionSeatDetails";
@@ -150,7 +153,9 @@ interface FieldVerdict {
   status: DoctorCheckResult["status"];
   reason: DoctorCheckResult["reason"];
   headline: string;
+  headlineI18n?: DoctorCheckResult["headlineI18n"];
   suggestion?: string;
+  suggestionI18n?: DoctorCheckResult["suggestionI18n"];
 }
 
 /**
@@ -173,8 +178,11 @@ function queryVerdict(
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.Inconclusive,
-      headline: localize({ "en-US": "Request timestamp rejected", "zh-CN": "请求时间戳被拒绝" }),
-      suggestion: localize(recovery),
+      ...localizedHeadline(localize, {
+        "en-US": "Request timestamp rejected",
+        "zh-CN": "请求时间戳被拒绝",
+      }),
+      ...localizedSuggestion(localize, recovery),
     };
   }
   const kind = classifyProbeError(error);
@@ -182,18 +190,18 @@ function queryVerdict(
     return {
       status: DoctorStatus.Unknown,
       reason: kind === "local" ? DoctorReason.NotRun : DoctorReason.NoPermission,
-      headline:
+      ...localizedHeadline(
+        localize,
         kind === "local"
-          ? localize(
-              options.localMeaning ?? {
-                "en-US": "The local credential could not be used for this query",
-                "zh-CN": "本次查询无法使用本地凭证",
-              },
-            )
-          : localize({
+          ? (options.localMeaning ?? {
+              "en-US": "The local credential could not be used for this query",
+              "zh-CN": "本次查询无法使用本地凭证",
+            })
+          : {
               "en-US": "Access was denied for this query (see doctor auth)",
               "zh-CN": "此查询被拒绝访问（见 doctor auth）",
-            }),
+            },
+      ),
       suggestion: formatCommand(identity, "doctor auth"),
     };
   }
@@ -201,7 +209,7 @@ function queryVerdict(
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.Timeout,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": "not answered: the query timed out",
         "zh-CN": "未取到结果：查询超时",
       }),
@@ -211,7 +219,7 @@ function queryVerdict(
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.Inconclusive,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": "not answered: the platform was unreachable",
         "zh-CN": "未取到结果：无法连接到平台",
       }),
@@ -220,7 +228,7 @@ function queryVerdict(
   return {
     status: DoctorStatus.Unknown,
     reason: DoctorReason.Inconclusive,
-    headline: localize({
+    ...localizedHeadline(localize, {
       "en-US": "not answered: the platform returned an error",
       "zh-CN": "未取到结果：平台返回了错误",
     }),
@@ -239,21 +247,24 @@ function skippedConsole(
     scope: localize(field.scope),
     status: DoctorStatus.Unknown,
     reason: DoctorReason.NotRun,
-    headline: options.openApiConfigured
-      ? localize({
-          "en-US": "AK/SK configured; Console session was not exchanged for this check",
-          "zh-CN": "已配置 AK/SK；本次检查未换取控制台会话",
-        })
-      : localize({
-          "en-US": "needs a console session (not configured)",
-          "zh-CN": "需要控制台会话（当前未配置）",
-        }),
-    suggestion: options.openApiConfigured
-      ? localize({
+    ...localizedHeadline(
+      localize,
+      options.openApiConfigured
+        ? {
+            "en-US": "AK/SK configured; Console session was not exchanged for this check",
+            "zh-CN": "已配置 AK/SK；本次检查未换取控制台会话",
+          }
+        : {
+            "en-US": "needs a console session (not configured)",
+            "zh-CN": "需要控制台会话（当前未配置）",
+          },
+    ),
+    ...(options.openApiConfigured
+      ? localizedSuggestion(localize, {
           "en-US": `Doctor stays read-only and does not mint a Console token. Use ${formatCommand(identity, "auth login --console")} or a Console command when you need a session.`,
           "zh-CN": `doctor 保持只读、不会代为换取控制台令牌。需要会话时请运行 ${formatCommand(identity, "auth login --console")} 或任意控制台命令。`,
         })
-      : formatCommand(identity, "doctor auth --type console"),
+      : { suggestion: formatCommand(identity, "doctor auth --type console") }),
   };
 }
 
@@ -269,7 +280,7 @@ function skippedOpenApi(
     scope: localize(field.scope),
     status: DoctorStatus.Unknown,
     reason: DoctorReason.NotRun,
-    headline: localize({
+    ...localizedHeadline(localize, {
       "en-US": "needs OpenAPI credentials (AK/SK or OAuth STS, not configured)",
       "zh-CN": "需要 OpenAPI 凭证（AK/SK 或 OAuth STS，当前未配置）",
     }),
@@ -289,7 +300,7 @@ function telemetryRegionSkip(
     scope: localize(field.scope),
     status: DoctorStatus.Unknown,
     reason: DoctorReason.NotApplicable,
-    headline: localize({
+    ...localizedHeadline(localize, {
       "en-US": `telemetry is not deployed in ${region}`,
       "zh-CN": `${region} 未部署遥测服务`,
     }),
@@ -325,8 +336,10 @@ async function fieldResult(
       status: verdict.status,
       reason: verdict.reason,
       headline: verdict.headline,
+      ...(verdict.headlineI18n ? { headlineI18n: verdict.headlineI18n } : {}),
       evidence,
       ...(verdict.suggestion ? { suggestion: verdict.suggestion } : {}),
+      ...(verdict.suggestionI18n ? { suggestionI18n: verdict.suggestionI18n } : {}),
     };
   }
 }
@@ -350,7 +363,13 @@ async function checkFreeTier(
   secrets: readonly string[] = [],
 ): Promise<Omit<DoctorCheckResult, "id" | "section" | "scope">> {
   let models: string[];
-  let catalogTotal: number;
+  /**
+   * `null` means the service did not state a catalog size. It must never collapse
+   * into the page length: "we read the whole catalog" and "we do not know how big
+   * it is" are different claims, and the free-tier headline is used to judge how
+   * much of the account is covered.
+   */
+  let catalogTotal: number | null;
   let sampled: boolean;
   if (target) {
     models = [target];
@@ -365,9 +384,14 @@ async function checkFreeTier(
       .map((item) => (typeof item.model === "string" ? item.model.trim() : ""))
       .filter(Boolean)
       .slice(0, FREE_TIER_CATALOG_QUERY_LIMIT);
+    // A short page came back with everything this key can see; a full page means
+    // the cap bit, so coverage is a sample and the size is whatever the service
+    // stated — unknown stays unknown instead of being invented from page one.
+    const statedTotal =
+      Number.isFinite(page.total) && page.total >= models.length ? page.total : null;
     catalogTotal =
-      Number.isFinite(page.total) && page.total >= models.length ? page.total : models.length;
-    sampled = catalogTotal > models.length;
+      page.models.length >= FREE_TIER_CATALOG_QUERY_LIMIT ? statedTotal : models.length;
+    sampled = catalogTotal === null || catalogTotal > models.length;
   }
   const result = await ctx.client.console<Record<string, unknown>>(FREE_TIER_API, {
     queryFreeTierQuotaRequest: { models },
@@ -388,15 +412,37 @@ async function checkFreeTier(
     (quota) => quota.quotaStatus === "VALID" && !expired(quota.quotaValidityPeriod),
   );
   const exhausted = active.filter((quota) => quota.quotaTotal === 0);
+  /**
+   * Sampling wording that never invents a denominator. `catalogTotal` is null when
+   * the service did not state a size, and printing "20/20" there would read as
+   * "the whole catalog" — the exact claim this field exists to withhold.
+   */
+  const sampleEvidence = sampled
+    ? catalogTotal === null
+      ? localize({
+          "en-US": " (catalog sample; total not reported)",
+          "zh-CN": "（目录抽样，总数未披露）",
+        })
+      : localize({
+          "en-US": ` of ${catalogTotal} (catalog sample)`,
+          "zh-CN": ` / ${catalogTotal}（目录抽样）`,
+        })
+    : "";
+  const sampleHeadline = sampled
+    ? catalogTotal === null
+      ? localize({
+          "en-US": ` (sampled ${models.length}, catalog size unknown)`,
+          "zh-CN": `（抽样 ${models.length} 个，目录总数未知）`,
+        })
+      : localize({
+          "en-US": ` (sample ${models.length}/${catalogTotal})`,
+          "zh-CN": `（抽样 ${models.length}/${catalogTotal}）`,
+        })
+    : "";
   const evidence = [
     localize({ "en-US": "models queried", "zh-CN": "查询模型数" }) +
       ` ${models.length}` +
-      (sampled
-        ? localize({
-            "en-US": ` of ${catalogTotal} (catalog sample)`,
-            "zh-CN": ` / ${catalogTotal}（目录抽样）`,
-          })
-        : "") +
+      sampleEvidence +
       `, ` +
       localize({ "en-US": "quota rows", "zh-CN": "额度记录" }) +
       ` ${quotas.length}`,
@@ -405,6 +451,13 @@ async function checkFreeTier(
   const unhealthy = measured.filter(
     (quota) => expired(quota.quotaValidityPeriod) || quota.quotaTotal === 0,
   );
+  /**
+   * Exact expired count, shared by the headline and the machine field. Deriving it
+   * as `unhealthy - exhausted` is wrong in both directions: a row that is *both*
+   * expired and at zero is already inside `exhausted`, and an exhausted row whose
+   * validity status is simply unknown is not expired at all.
+   */
+  const expiredCount = measured.filter((quota) => expired(quota.quotaValidityPeriod)).length;
   const sample = [...measured]
     .sort((left, right) => {
       const leftBad = expired(left.quotaValidityPeriod) || left.quotaTotal === 0 ? 0 : 1;
@@ -417,7 +470,7 @@ async function checkFreeTier(
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.NoData,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": "No measurable free-tier quota returned",
         "zh-CN": "未返回可核验的免费额度",
       }),
@@ -480,15 +533,15 @@ async function checkFreeTier(
       : partial || !active.length
         ? (failure?.reason ?? DoctorReason.Inconclusive)
         : null,
-    headline: localize({
-      "en-US": `${sampled ? "at least " : ""}${active.length} free-tier quota(s) active${exhausted.length > 0 ? `, ${exhausted.length} used up` : ""}${unhealthy.length > exhausted.length ? `, ${unhealthy.length - exhausted.length} expired` : ""}${sampled ? ` (sample ${models.length}/${catalogTotal})` : ""}`,
-      "zh-CN": `${sampled ? "至少 " : ""}生效免费额度 ${active.length} 项${exhausted.length > 0 ? `，已用尽 ${exhausted.length} 项` : ""}${unhealthy.length > exhausted.length ? `，已过期 ${unhealthy.length - exhausted.length} 项` : ""}${sampled ? `（抽样 ${models.length}/${catalogTotal}）` : ""}`,
+    ...localizedHeadline(localize, {
+      "en-US": `${sampled ? "at least " : ""}${active.length} free-tier quota(s) active${exhausted.length > 0 ? `, ${exhausted.length} used up` : ""}${expiredCount > 0 ? `, ${expiredCount} expired` : ""}${sampleHeadline}`,
+      "zh-CN": `${sampled ? "至少 " : ""}生效免费额度 ${active.length} 项${exhausted.length > 0 ? `，已用尽 ${exhausted.length} 项` : ""}${expiredCount > 0 ? `，已过期 ${expiredCount} 项` : ""}${sampleHeadline}`,
     }),
     evidence,
     structured: {
       active: active.length,
       exhausted: exhausted.length,
-      expired: unhealthy.filter((quota) => expired(quota.quotaValidityPeriod)).length,
+      expired: expiredCount,
       catalog: catalogTotal,
       catalog_queried: models.length,
       sampled,
@@ -609,6 +662,15 @@ async function checkTeamPlan(
       })),
     }));
     structured[name] = { total, page_rows: items.length, rows };
+    /**
+     * Whether every row on this page states its assignment. Rows that fall back to
+     * `AccountId` still answer "assigned?", so they do not count as a gap.
+     */
+    const assignmentStated = items.every((item) => {
+      const status =
+        typeof item.AssignedStatus === "string" ? item.AssignedStatus.toUpperCase() : "";
+      return status === "ASSIGNED" || status === "UNASSIGNED" || Boolean(item.AccountId);
+    });
     if (seats) {
       structured.total = total;
       structured.page_rows = items.length;
@@ -618,13 +680,8 @@ async function checkTeamPlan(
         if (status === "ASSIGNED" || status === "UNASSIGNED") return status === "ASSIGNED";
         return Boolean(item.AccountId);
       }).length;
-      const statusKnown = items.every((item) => {
-        const status =
-          typeof item.AssignedStatus === "string" ? item.AssignedStatus.toUpperCase() : "";
-        return status === "ASSIGNED" || status === "UNASSIGNED" || Boolean(item.AccountId);
-      });
       // Page-scoped assignment count only; never treat this as the account residual.
-      structured.assigned = statusKnown ? assignedOnPage : null;
+      structured.assigned = assignmentStated ? assignedOnPage : null;
       structured.assigned_scope = "page";
     }
     evidence.push(
@@ -644,8 +701,12 @@ async function checkTeamPlan(
         }),
       );
     }
+    // The missing-assignment case must move the verdict too: `assigned: null` says
+    // "we could not read this", and a row that reports itself complete while one of
+    // its own fields is unknown contradicts the report contract.
     const incomplete =
       (!items.length && total !== 0) ||
+      (seats && !assignmentStated) ||
       rows.some(
         (row) =>
           (seats && row.expires_at == null) ||
@@ -665,23 +726,26 @@ async function checkTeamPlan(
   return {
     status: missing.length ? DoctorStatus.Unknown : DoctorStatus.Pass,
     reason: missing[0]?.reason ?? null,
-    headline: localize({
+    ...localizedHeadline(localize, {
       "en-US": `Team plan: ${2 - missing.length}/2 detail pages verified`,
       "zh-CN": `团队套餐：已核验 ${2 - missing.length}/2 类明细首页`,
     }),
     evidence,
     structured,
     subchecks,
-    suggestion: recovery
-      ? localize(recovery)
-      : formatCommand(
-          identity,
-          missing.some(
-            (sub) => sub.reason === DoctorReason.NotRun || sub.reason === DoctorReason.NoPermission,
-          )
-            ? "doctor auth --type openapi"
-            : "token-plan list-seats",
-        ),
+    ...(recovery
+      ? localizedSuggestion(localize, recovery)
+      : {
+          suggestion: formatCommand(
+            identity,
+            missing.some(
+              (sub) =>
+                sub.reason === DoctorReason.NotRun || sub.reason === DoctorReason.NoPermission,
+            )
+              ? "doctor auth --type openapi"
+              : "token-plan list-seats",
+          ),
+        }),
   };
 }
 
@@ -696,7 +760,10 @@ async function checkModelLimits(
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.NotRun,
-      headline: localize({ "en-US": "no model API key", "zh-CN": "未配置模型 API Key" }),
+      ...localizedHeadline(localize, {
+        "en-US": "no model API key",
+        "zh-CN": "未配置模型 API Key",
+      }),
       suggestion: formatCommand(identity, "doctor auth --type api-key"),
     };
   }
@@ -710,7 +777,7 @@ async function checkModelLimits(
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.NoData,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": "No model-limit page returned",
         "zh-CN": "未返回模型限额列表",
       }),
@@ -723,7 +790,7 @@ async function checkModelLimits(
   return {
     status: DoctorStatus.Pass,
     reason: null,
-    headline: localize({
+    ...localizedHeadline(localize, {
       "en-US": `${total} limit row(s) visible to this key`,
       "zh-CN": `当前 Key 可见限流记录 ${total} 条`,
     }),
@@ -747,9 +814,10 @@ async function checkRecentUsage(
   ctx: ProbeSurface,
   localize: Localize,
   identity: Identity,
+  window: ResolvedWindow,
 ): Promise<Omit<DoctorCheckResult, "id" | "section" | "scope">> {
-  const endTime = Date.now();
-  const startTime = endTime - 7 * DAY_MS;
+  const endTime = window.end;
+  const startTime = window.start;
   const result = await pollTelemetryApi(ctx.client, OVERVIEW_API, {
     startTime,
     endTime,
@@ -761,7 +829,7 @@ async function checkRecentUsage(
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.Timeout,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": "the usage report is still being generated",
         "zh-CN": "用量报表仍在生成中",
       }),
@@ -776,7 +844,7 @@ async function checkRecentUsage(
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.NoData,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": "the telemetry endpoint returned no overview",
         "zh-CN": "遥测接口未返回汇总数据",
       }),
@@ -789,7 +857,7 @@ async function checkRecentUsage(
   return {
     status: DoctorStatus.Pass,
     reason: null,
-    headline: localize({
+    ...localizedHeadline(localize, {
       "en-US": `${overview.callSuccessCount} successful call(s) across ${overview.modelCount} model(s) in 7 days`,
       "zh-CN": `近 7 天成功调用 ${overview.callSuccessCount} 次，覆盖 ${overview.modelCount} 个模型`,
     }),
@@ -818,31 +886,70 @@ async function checkLogDelivery(
   const inference = describeDelivery(
     status.inference,
     status.inferenceSwitch,
-    status.slrAuthorized,
+    status.slrAuthorized === true,
     localize,
   );
-  const audit = describeDelivery(status.audit, status.auditSwitch, status.slrAuthorized, localize);
-  const authorization = status.slrAuthorized
-    ? localize({ "en-US": "SLS authorized", "zh-CN": "SLS 已授权" })
-    : localize({ "en-US": "SLS not authorized", "zh-CN": "SLS 未授权" });
+  const audit = describeDelivery(
+    status.audit,
+    status.auditSwitch,
+    status.slrAuthorized === true,
+    localize,
+  );
+  const authorizationText: BilingualText =
+    status.slrAuthorized === null
+      ? { "en-US": "SLS authorization unknown", "zh-CN": "SLS 授权状态未知" }
+      : status.slrAuthorized
+        ? { "en-US": "SLS authorized", "zh-CN": "SLS 已授权" }
+        : { "en-US": "SLS not authorized", "zh-CN": "SLS 未授权" };
   // Inference delivery requires audit delivery to stay on (same rule as `log status`).
   const auditReady =
-    status.slrAuthorized &&
+    status.slrAuthorized === true &&
     status.audit.openStatus === true &&
     status.audit.instanceStatus === "Ready" &&
     status.auditSwitch === true;
+  /**
+   * The audit service reported itself open but never named an instance state, so
+   * the prerequisite is unknown rather than refused. Every other not-ready shape —
+   * not activated, no instance, a switch that is off or was never configured — is a
+   * real unmet prerequisite and keeps that wording. Claiming "unmet" for a state the
+   * platform never reported is the kind of over-claim the report contract forbids.
+   */
+  const auditStateKnown =
+    status.slrAuthorized !== null &&
+    typeof status.audit.openStatus === "boolean" &&
+    (status.audit.openStatus === false ||
+      ["Ready", "NotReady", "NotExist"].includes(status.audit.instanceStatus ?? ""));
+  const auditUnverified = !auditReady && !auditStateKnown;
+  const prerequisiteText: LocalizedText = auditReady
+    ? ""
+    : auditUnverified
+      ? {
+          "en-US": " (audit prerequisite unverified)",
+          "zh-CN": "（审计日志前置未核验）",
+        }
+      : {
+          "en-US": " (audit prerequisite unmet)",
+          "zh-CN": "（审计日志前置未满足）",
+        };
   let topStatus = inference.status;
   let topReason = inference.reason;
-  if (inference.status === DoctorStatus.Pass && !auditReady) {
-    topStatus = DoctorStatus.Warn;
-    topReason = null;
+  if (status.slrAuthorized === null) {
+    topStatus = DoctorStatus.Unknown;
+    topReason = DoctorReason.Inconclusive;
+  } else if (inference.status === DoctorStatus.Pass && !auditReady) {
+    topStatus = auditUnverified ? DoctorStatus.Unknown : DoctorStatus.Warn;
+    topReason = auditUnverified ? DoctorReason.Inconclusive : null;
   }
+  const prerequisiteEn =
+    typeof prerequisiteText === "string" ? prerequisiteText : prerequisiteText["en-US"];
+  const prerequisiteZh =
+    typeof prerequisiteText === "string" ? prerequisiteText : prerequisiteText["zh-CN"];
   return {
     status: topStatus,
     reason: topReason,
-    headline: localize({
-      "en-US": `${authorization}; inference log: ${inference.detail}${auditReady ? "" : " (audit prerequisite unmet)"}`,
-      "zh-CN": `${authorization}；推理日志：${inference.detail}${auditReady ? "" : "（审计日志前置未满足）"}`,
+    ...localizedHeadline(localize, {
+      "en-US": `${authorizationText["en-US"]}; inference log: ${inference.detailI18n["en-US"]}${prerequisiteEn}`,
+      "zh-CN": `${authorizationText["zh-CN"]}；推理日志：${inference.detailI18n["zh-CN"]}${prerequisiteZh}`,
     }),
     evidence: [
       localize({ "en-US": `Audit log: ${audit.detail}`, "zh-CN": `审计日志：${audit.detail}` }),
@@ -858,14 +965,17 @@ async function checkLogDelivery(
       inference_switch: status.inferenceSwitch,
       audit_switch: status.auditSwitch,
       inference_instance: status.inference.instanceStatus,
-      audit_prerequisite_met: auditReady,
+      audit_prerequisite_met: status.slrAuthorized === null ? null : auditReady,
+      audit_prerequisite_verified: auditStateKnown,
     },
-    suggestion: deliverySuggestion(
-      status.slrAuthorized,
-      status.inference,
-      status.inferenceSwitch,
-      formatCommand(identity, "log status"),
+    ...localizedSuggestion(
       localize,
+      deliverySuggestionText(
+        status.slrAuthorized,
+        status.inference,
+        status.inferenceSwitch,
+        formatCommand(identity, "log status"),
+      ),
     ),
   };
 }
@@ -892,20 +1002,21 @@ async function checkMonitorDelivery(
     slrAuthorized === true,
     localize,
   );
-  const authorization =
+  const authorizationText: BilingualText =
     slrAuthorized === null
-      ? localize({ "en-US": "CMS authorization unknown", "zh-CN": "CMS 授权状态未知" })
+      ? { "en-US": "CMS authorization unknown", "zh-CN": "CMS 授权状态未知" }
       : slrAuthorized
-        ? localize({ "en-US": "CMS authorized", "zh-CN": "CMS 已授权" })
-        : localize({ "en-US": "CMS not authorized", "zh-CN": "CMS 未授权" });
+        ? { "en-US": "CMS authorized", "zh-CN": "CMS 已授权" }
+        : { "en-US": "CMS not authorized", "zh-CN": "CMS 未授权" };
+  const authorization = localize(authorizationText);
   const status = slrAuthorized === null ? DoctorStatus.Unknown : delivery.status;
   const reason = slrAuthorized === null ? DoctorReason.Inconclusive : delivery.reason;
   return {
     status,
     reason,
-    headline: localize({
-      "en-US": `${authorization}; ${delivery.detail}`,
-      "zh-CN": `${authorization}；${delivery.detail}`,
+    ...localizedHeadline(localize, {
+      "en-US": `${authorizationText["en-US"]}; ${delivery.detailI18n["en-US"]}`,
+      "zh-CN": `${authorizationText["zh-CN"]}；${delivery.detailI18n["zh-CN"]}`,
     }),
     evidence: [authorization, delivery.detail],
     structured: {
@@ -914,12 +1025,14 @@ async function checkMonitorDelivery(
       switch: deliverySwitch,
       instance_status: serviceStatus.instanceStatus,
     },
-    suggestion: deliverySuggestion(
-      slrAuthorized === true,
-      serviceStatus,
-      deliverySwitch,
-      formatCommand(identity, "monitor delivery status"),
+    ...localizedSuggestion(
       localize,
+      deliverySuggestionText(
+        slrAuthorized,
+        serviceStatus,
+        deliverySwitch,
+        formatCommand(identity, "monitor delivery status"),
+      ),
     ),
   };
 }
@@ -940,6 +1053,8 @@ export default defineCommand({
   requiresApiKey: () => "optional",
   optionalConsole: true,
   optionalOpenApi: true,
+  /** Every query here is a probe: static or cached credentials only, never a mint. */
+  readOnlyCredentials: true,
   flags: {
     model: {
       type: "string",
@@ -984,21 +1099,42 @@ export default defineCommand({
     const { identity, settings, localize } = ctx;
     const hasApiKey = ctx.client.hasCredential("apiKey");
     const canOpenApi = ctx.client.hasCredential("openapi");
+    // Same sources authStage resolved, so the reported credential state and the
+    // redaction list describe the credentials this run actually holds.
+    const localContext = buildDoctorLocalContext(identity, settings, doctorRuntimeSources(ctx));
     // Peek only — never treat "can mint via AK/SK" as an available Console session.
     const consoleCredential = await ctx.client.peekCachedConsoleCredential();
     const consoleSurface: ProbeSurface | undefined = consoleCredential
       ? { ...ctx, client: ctx.client.withReadOnlyConsole(consoleCredential) }
       : undefined;
-    // Redact peeked Console token; pattern-based redaction still covers Bearer blobs.
-    const secrets = [consoleCredential?.token].filter(
-      (value): value is string => typeof value === "string" && value.length > 0,
-    );
+    // Redact every secret this run can put on the wire, not only the Console token.
+    // A server message may echo an Authorization header or an AccessKeyId back, and
+    // that text lands in evidence. The explicit list is complete by construction
+    // (flag / env / config all resolve into these same fields) and, unlike a pattern
+    // scan over messages, it cannot mangle a model name or a path.
+    const signing = localContext.auth.openapi;
+    const secrets = [
+      consoleCredential?.token,
+      localContext.auth.apiKey?.token,
+      signing?.accessKeyId,
+      signing?.accessKeySecret,
+      signing?.securityToken,
+    ].filter((value): value is string => typeof value === "string" && value.length > 0);
     const withSecrets = { secrets };
     const model = ctx.flags.model?.trim();
+    const queryWindow = resolveDiagnosticWindow({}, Date.now());
     let workspaceRead: ReturnType<typeof readAccountWorkspace> | undefined;
     const workspace = () => (workspaceRead ??= readAccountWorkspace(consoleSurface!));
     let scopedClient: ProbeSurface["client"] | undefined;
-    const telemetry = (id: string, read: typeof checkLogDelivery) => {
+    const telemetry = (
+      id: string,
+      read: (
+        surface: ProbeSurface,
+        localize: Localize,
+        identity: Identity,
+        window: ResolvedWindow,
+      ) => ReturnType<typeof checkLogDelivery>,
+    ) => {
       const field = fieldOf(id);
       if (!consoleSurface)
         return skippedConsole(field, localize, identity, { openApiConfigured: canOpenApi });
@@ -1010,20 +1146,20 @@ export default defineCommand({
           const { region } = consoleSurface.client.consoleTarget;
           if (!(TELEMETRY_SUPPORTED_REGIONS as readonly string[]).includes(region))
             return telemetryRegionSkip(field, localize, region);
-          if (!settings.workspaceId) return read(consoleSurface, localize, identity);
+          if (!settings.workspaceId) return read(consoleSurface, localize, identity, queryWindow);
           const { switchAgent } = await workspace();
           if (switchAgent === undefined)
             return {
               status: DoctorStatus.Unknown,
               reason: DoctorReason.NotRun,
-              headline: localize({
+              ...localizedHeadline(localize, {
                 "en-US": "Target workspace identity unresolved; no telemetry query sent",
                 "zh-CN": "未确定目标空间查询身份，未发送遥测请求",
               }),
               suggestion: formatCommand(identity, "workspace list"),
             };
           scopedClient ??= consoleSurface.client.withConsoleSwitchAgent(switchAgent);
-          return read({ ...consoleSurface, client: scopedClient }, localize, identity);
+          return read({ ...consoleSurface, client: scopedClient }, localize, identity, queryWindow);
         },
         withSecrets,
       );
@@ -1120,7 +1256,9 @@ export default defineCommand({
       "account.recent_usage": async () =>
         telemetry(
           "account.recent_usage",
-          model ? (surface) => readModelSamples(surface, model) : checkRecentUsage,
+          model
+            ? (surface, localize, identity, window) => readModelSamples(surface, model, window.end)
+            : checkRecentUsage,
         ),
       "account.log_delivery": async () => telemetry("account.log_delivery", checkLogDelivery),
       "account.monitor_delivery": async () =>
@@ -1140,7 +1278,7 @@ export default defineCommand({
                 scope: localize(fieldOf(id).scope),
                 status: DoctorStatus.Unknown,
                 reason: DoctorReason.NotRun,
-                headline: localize({
+                ...localizedHeadline(localize, {
                   "en-US": "Dry run; no query sent",
                   "zh-CN": "预演，未发送查询",
                 }),
@@ -1161,8 +1299,12 @@ export default defineCommand({
         ...(settings.workspaceId ? { workspace: settings.workspaceId } : {}),
       },
       credentials: doctorCredentialState(
-        buildDoctorLocalContext(identity, settings, doctorRuntimeSources(ctx)),
+        localContext,
+        // The envelope must agree with the rows: this run only has a Console session
+        // if the peek found one, because doctor never exchanges a token to make one.
+        { consoleSession: Boolean(consoleCredential) },
       ),
+      window: queryWindow,
     });
     emitDoctorReport(ctx, report, "doctor account");
   },

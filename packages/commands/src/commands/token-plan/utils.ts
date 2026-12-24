@@ -3,6 +3,7 @@ import {
   REGIONS,
   PRE_INTL_MODEL_STUDIO_HOST,
   buildAcsCanonicalQuery,
+  hostnameOf,
   type Client,
   type AcsQueryParams,
   type FlagsDef,
@@ -77,19 +78,17 @@ export function resolveModelStudioRegion(baseUrl: string): Region | undefined {
   }
   // OAuth login persists the ModelStudio host as the base URL; pre-release
   // hosts are not REGIONS presets, so recognize known intl / cn hosts explicitly.
-  const hostname = URL.canParse(baseUrl) ? new URL(baseUrl).hostname : baseUrl;
+  const hostname = hostnameOf(baseUrl);
   if (
     hostname === "modelstudio.ap-southeast-1.aliyuncs.com" ||
     (PRE_INTL_MODEL_STUDIO_HOST !== undefined && hostname === PRE_INTL_MODEL_STUDIO_HOST) ||
-    /\.ap-southeast-1\.(?:pre-)?maas\.aliyuncs\.com$/i.test(hostname) ||
-    /^token-plan\.ap-southeast-1\./i.test(hostname)
+    /^[a-z0-9_-]+\.ap-southeast-1\.(?:pre-)?maas\.aliyuncs\.com$/i.test(hostname ?? "")
   ) {
     return "intl";
   }
   if (
     hostname === "modelstudio.cn-beijing.aliyuncs.com" ||
-    /\.cn-beijing\.(?:pre-)?maas\.aliyuncs\.com$/i.test(hostname) ||
-    /^token-plan\.cn-beijing\./i.test(hostname) ||
+    /^[a-z0-9_-]+\.cn-beijing\.(?:pre-)?maas\.aliyuncs\.com$/i.test(hostname ?? "") ||
     hostname === "dashscope.aliyuncs.com"
   ) {
     return "cn";

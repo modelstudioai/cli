@@ -287,15 +287,29 @@ export function bindOpenApiConsoleCredentials(
         ? cached
         : undefined;
     },
-    // Doctor peeks must not pay the getCredential() tax (refresh / STS).
-    peekConsoleCredential: (target) => provider.peekConsoleCredential(target),
+    // Doctor peeks must not pay the getCredential() tax (refresh / STS). A wrapped
+    // provider without a peek answers "no cached session" rather than crashing.
+    // An async arrow preserves the declared return type: forwarding an optional
+    // method with `?.` alone would hand back `undefined` instead of a Promise.
+    async peekConsoleCredential(target) {
+      return provider.peekConsoleCredential?.(target);
+    },
   };
 }
 
 export function createOpenApiCredentialProvider(
   sources: ResolutionSources,
   deps: AliyunOAuthDeps & { onAuthExchange?: AuthExchangeReporter; dryRun?: boolean },
-  options: { store?: OAuthSecretStore; directory?: string } = {},
+  options: {
+    store?: OAuthSecretStore;
+    directory?: string;
+    /**
+     * Read-only diagnostics (e.g. `bl doctor account`): sign with a static AK/SK or
+     * an already-issued OAuth STS, but never refresh tokens, exchange STS, or write
+     * configuration. A session without a usable STS reports a missing credential.
+     */
+    cachedOnly?: boolean;
+  } = {},
 ): OpenApiCredentialProvider {
   const boundSources: ResolutionSources = {
     ...sources,
@@ -353,6 +367,18 @@ export function createOpenApiCredentialProvider(
   const save = async (profile: AliyunOAuthProfile, session: AliyunOAuthSession) => {
     await getStore().write(profile.session_ref, JSON.stringify(session));
     sessions.set(profile.session_ref, session);
+  };
+  /**
+   * Cache-only session read for read-only diagnostics: a plain store read, never a
+   * file lock, a token exchange or a write. Undefined means "nothing usable cached",
+   * which the caller must report instead of silently minting a session.
+   */
+  const readStoredSession = async (sessionRef: string): Promise<AliyunOAuthSession | undefined> => {
+    try {
+      return parseOAuthSession(await getStore().read(sessionRef));
+    } catch {
+      return undefined;
+    }
   };
   const validateTarget = (profile: AliyunOAuthProfile, target: ConsoleTarget) => {
     const gateway = pre ? requirePreConsoleGateway(pre, target) : profile.console_gateway;
@@ -430,6 +456,28 @@ export function createOpenApiCredentialProvider(
       if (cached) assertOAuthConfiguration(profile, cached);
       if (cached?.sts && cached.sts.expiresAt > now() + 30_000 && !cached.refreshPending)
         return credentialFrom(profile, cached);
+      // A read-only diagnostic must never trigger a token exchange or persist
+      // configuration: only a static AK/SK (the `!profile` branch above) or an
+      // already-issued OAuth STS may sign its probes. The in-memory map is cold on
+      // the first call of a run, so the store must also be consulted — a plain file
+      // read, never a lock, an exchange, or a write.
+      if (options.cachedOnly) {
+        const stored = await readStoredSession(profile.session_ref);
+        if (
+          stored &&
+          !stored.refreshPending &&
+          stored.configurationFingerprint === oauthConfigurationFingerprint(profile) &&
+          stored.sts &&
+          stored.sts.expiresAt > now() + 30_000
+        ) {
+          sessions.set(profile.session_ref, stored);
+          return credentialFrom(profile, stored);
+        }
+        throw new CredentialError(
+          "missing-aliyun-session",
+          "No reusable cached OAuth session is available; this command never refreshes or exchanges credentials. / 没有可复用的缓存 OAuth 会话，且本命令不会刷新或换取凭据。",
+        );
+      }
       const existing = pending.get(profile.session_ref);
       if (existing) return existing;
       const exchange = withFileLock(

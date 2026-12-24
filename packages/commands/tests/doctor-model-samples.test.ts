@@ -1,0 +1,105 @@
+import { describe, expect, test } from "vite-plus/test";
+import type { CommandContext, LocalizedText } from "bailian-cli-core";
+import { readModelSamples } from "../src/commands/doctor/account-model.ts";
+
+const localize = (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]);
+
+/**
+ * `readModelSamples` asks the telemetry gateway for one five-minute window and
+ * turns the points into a verdict. Only the client is needed to drive that, so
+ * these cases exercise the judgement directly instead of re-running the whole
+ * `doctor account` pipeline through a mocked transport.
+ */
+function surfaceWithPoints(
+  points: unknown[],
+): CommandContext["settings"] extends never ? never : Parameters<typeof readModelSamples>[0] {
+  const client = {
+    console: async () => ({
+      data: [{ aggMethod: "sum_pm", metricName: "model_call_count", points }],
+    }),
+  } as unknown as Parameters<typeof readModelSamples>[0]["client"];
+  return { client, settings: {}, localize } as Parameters<typeof readModelSamples>[0];
+}
+
+describe("minute sampling verdict", () => {
+  test("a non-finite value is not a sample", async () => {
+    // `typeof === "number"` admits Infinity and NaN, so an unparseable metric was
+    // counted as a measurement and the row reported a healthy sample count.
+    const finding = await readModelSamples(
+      surfaceWithPoints([
+        { timestamp: Date.now(), value: Number.POSITIVE_INFINITY },
+        { timestamp: Date.now(), value: Number.NaN },
+      ]),
+      "fixture-model",
+    );
+    expect(finding.status).toBe("unknown");
+    expect(finding.reason).toBe("no_data");
+    expect(finding.headline).toContain("no readable minute sample");
+    expect(finding.structured?.samples).toEqual([]);
+    expect(finding.headline).not.toMatch(/2 minute sample/);
+  });
+
+  test("points outside the requested window do not answer for it", async () => {
+    // The query asked for the last five minutes. Points that parse but sit hours
+    // away came from somewhere else, and counting them turned a stale payload into
+    // a confident claim about current traffic.
+    const stale = Date.now() - 3 * 60 * 60_000;
+    const finding = await readModelSamples(
+      surfaceWithPoints([{ timestamp: stale, value: 7 }]),
+      "fixture-model",
+    );
+    expect(finding.status).toBe("unknown");
+    expect(finding.reason).toBe("inconclusive");
+    expect(finding.headline).toContain("none inside the 5-minute window");
+    expect(finding.structured).toMatchObject({
+      samples: [],
+      points_returned: 1,
+      points_outside_window: 1,
+    });
+  });
+
+  test("a point inside the window still passes", async () => {
+    // The filter must not turn a healthy row into a warning.
+    const finding = await readModelSamples(
+      surfaceWithPoints([{ timestamp: Date.now() - 60_000, value: 2 }]),
+      "fixture-model",
+    );
+    expect(finding.status).toBe("pass");
+    expect(finding.reason).toBeNull();
+    expect(finding.headline).toContain("1 minute sample(s) in the last 5 minutes");
+    expect(finding.structured).toMatchObject({
+      points_returned: 1,
+      points_outside_window: 0,
+    });
+  });
+
+  test("a mixed payload keeps only the in-window readings", async () => {
+    const now = Date.now();
+    const finding = await readModelSamples(
+      surfaceWithPoints([
+        { timestamp: now - 30_000, value: 1 },
+        { timestamp: now - 90 * 60_000, value: 4 },
+        { timestamp: now - 10_000, value: 2 },
+      ]),
+      "fixture-model",
+    );
+    expect(finding.status).toBe("pass");
+    expect(finding.structured).toMatchObject({
+      points_returned: 3,
+      points_outside_window: 1,
+    });
+    expect(finding.structured?.samples).toHaveLength(2);
+  });
+
+  test("a future timestamp is outside a window that ended now", async () => {
+    // A clock-skewed or pre-registered point must not count as evidence of traffic
+    // inside a window that has already closed.
+    const finding = await readModelSamples(
+      surfaceWithPoints([{ timestamp: Date.now() + 600_000, value: 5 }]),
+      "fixture-model",
+    );
+    expect(finding.status).toBe("unknown");
+    expect(finding.reason).toBe("inconclusive");
+    expect(finding.structured?.samples).toEqual([]);
+  });
+});

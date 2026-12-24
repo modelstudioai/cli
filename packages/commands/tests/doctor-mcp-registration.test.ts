@@ -1,8 +1,8 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { withIsolatedHome } from "e2e/isolation";
-import { inventoryConnectedMcp } from "../src/commands/mcp/agent-config.ts";
+import { connectMcpAgents, inventoryConnectedMcp } from "../src/commands/mcp/agent-config.ts";
 import { observeMcp } from "../src/commands/doctor/hosts.ts";
 
 test("inventoryConnectedMcp reports empty when there is no manifest", async () => {
@@ -80,5 +80,71 @@ test("inventoryConnectedMcp reports stale when manifest has no matching native e
     );
     expect(observed.registeredStatus).toBe("warn");
     expect(observed.registeredSummary).toMatch(/失效|stale/i);
+  });
+});
+
+test("partial stale registrations stay warnings and can be scoped to one agent", async () => {
+  await withIsolatedHome(async (home, configDir) => {
+    connectMcpAgents({
+      agents: ["cursor", "claude-code"],
+      spec: {
+        name: "atlasmcp",
+        serverCode: "atlasmcp",
+        transport: "streamable-http",
+        endpoint: "https://example.invalid/mcp",
+        headers: {},
+      },
+      cliVersion: "0.0.0",
+      home,
+      configDir,
+    });
+    const cursorPath = join(home, ".cursor", "mcp.json");
+    const cursor = JSON.parse(readFileSync(cursorPath, "utf8")) as {
+      mcpServers: Record<string, { url: string }>;
+    };
+    cursor.mcpServers.atlasmcp!.url = "https://changed.invalid/mcp";
+    writeFileSync(cursorPath, JSON.stringify(cursor));
+
+    const inventory = inventoryConnectedMcp(configDir, home);
+    expect(inventory).toMatchObject({
+      status: "stale",
+      managedCount: 2,
+      matchedCount: 1,
+      matchedRegistrationCount: 1,
+      agents: ["claude-code"],
+    });
+    expect(inventoryConnectedMcp(configDir, home, "claude-code")).toMatchObject({
+      status: "matched",
+      managedCount: 1,
+      matchedRegistrationCount: 1,
+    });
+    expect(inventoryConnectedMcp(configDir, home, "cursor")).toMatchObject({
+      status: "stale",
+      managedCount: 1,
+      matchedRegistrationCount: 0,
+    });
+  });
+});
+
+test("an unreadable native MCP config is not reported as stale", async () => {
+  await withIsolatedHome(async (home, configDir) => {
+    connectMcpAgents({
+      agents: ["cursor"],
+      spec: {
+        name: "atlasmcp",
+        serverCode: "atlasmcp",
+        transport: "streamable-http",
+        endpoint: "https://example.invalid/mcp",
+        headers: {},
+      },
+      cliVersion: "0.0.0",
+      home,
+      configDir,
+    });
+    writeFileSync(join(home, ".cursor", "mcp.json"), "{ invalid json");
+    const inventory = inventoryConnectedMcp(configDir, home);
+    expect(inventory.status).toBe("unreadable");
+    expect(inventory.matchedRegistrationCount).toBe(0);
+    expect(inventory.unreadable).toContain(join(home, ".cursor", "mcp.json"));
   });
 });

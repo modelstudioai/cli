@@ -1,4 +1,12 @@
-import { existsSync, lstatSync, readlinkSync, readdirSync, realpathSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  lstatSync,
+  readlinkSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import {
@@ -9,13 +17,15 @@ import {
   getConfigDir,
   getSkillsDir,
   isUnderCanonicalDir,
+  localizedSuggestion,
   type AgentTarget,
+  type BilingualText,
   type DoctorCheckResult,
   type DoctorSubcheck,
   type Identity,
   type LocalizedText,
 } from "bailian-cli-core";
-import { inventoryConnectedMcp } from "../mcp/agent-config.ts";
+import { inventoryConnectedMcp, type NativeMcpAgent } from "../mcp/agent-config.ts";
 import type { Localize } from "./checks.ts";
 
 const SKILL_PREFIX = "bailian";
@@ -68,12 +78,47 @@ export interface HostScan {
   dirState: SkillsDirState;
 }
 
+/**
+ * Whether a path is there, or `undefined` when the filesystem refused to answer.
+ *
+ * `existsSync` folds EACCES and ENOTDIR-on-an-unsearchable-parent into `false`, so
+ * a skill sitting under a directory this process may not traverse read exactly like
+ * a missing one. Absence is a verdict; being blocked is not, and reporting it as
+ * absence invented a broken link, which fails the row and the exit code, on a
+ * machine where nothing is broken.
+ */
+function existsOrUnknown(path: string): boolean | undefined {
+  try {
+    statSync(path);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return false;
+    if (code === "ENOTDIR") return false;
+    return undefined;
+  }
+}
+
+function readableFileOrUnknown(path: string): boolean | undefined {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, constants.R_OK);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    return undefined;
+  }
+}
+
 export function inspectEntry(path: string, canonicalRoot = getSkillsDir()): EntryState {
   try {
     const stat = lstatSync(path);
     if (stat.isSymbolicLink()) {
       const linkTarget = resolve(dirname(path), readlinkSync(path));
-      if (!existsSync(linkTarget)) return "broken_link";
+      const targetPresent = existsOrUnknown(linkTarget);
+      if (targetPresent === undefined) return "unreadable";
+      if (!targetPresent) return "broken_link";
       let realTarget = linkTarget;
       try {
         realTarget = realpathSync(linkTarget);
@@ -85,11 +130,15 @@ export function inspectEntry(path: string, canonicalRoot = getSkillsDir()): Entr
       // case-insensitive and the separator is not "/".
       if (!isManagedTarget(realTarget, canonicalRoot)) {
         // Still require SKILL.md so an empty foreign directory is not a pass.
-        if (!existsSync(join(path, "SKILL.md"))) return "missing_manifest";
+        const foreignManifest = readableFileOrUnknown(join(path, "SKILL.md"));
+        if (foreignManifest === undefined) return "unreadable";
+        if (!foreignManifest) return "missing_manifest";
         return "foreign_link";
       }
     }
-    if (!existsSync(join(path, "SKILL.md"))) return "missing_manifest";
+    const manifest = readableFileOrUnknown(join(path, "SKILL.md"));
+    if (manifest === undefined) return "unreadable";
+    if (!manifest) return "missing_manifest";
     // A real directory here is a local copy, not the managed fan-out link.
     return stat.isSymbolicLink() ? "installed" : "copy";
   } catch {
@@ -123,6 +172,15 @@ const WARN_STATES: EntryState[] = ["missing_manifest", "unreadable"];
  * here" as a warning worth acting on, while the sweep across all hosts treats
  * it as out of scope — on a machine with 59 agent directories, most of them
  * legitimately never received the family.
+ *
+ * In the sweep an empty result is out of scope whichever way it came about: a
+ * missing directory was never fanned out, and a directory that exists but holds
+ * no `bailian-*` entry was equally never fanned out (the installer only links
+ * into hosts the user asked for). Reporting the second shape as a warning would
+ * blame the user for a host that merely exists, and would contradict
+ * {@link aggregateStatus}, whose own comment says an untouched host is not a
+ * problem. "Nothing is installed anywhere" is still a warning, and that is
+ * `aggregateStatus`'s job — not a per-host one.
  */
 export function hostState(
   scan: HostScan,
@@ -131,9 +189,7 @@ export function hostState(
   if (scan.entries.some((entry) => entry.state === "broken_link")) return DoctorStatus.Fail;
   if (scan.dirState === "unreadable") return DoctorStatus.Warn;
   if (scan.entries.length === 0) {
-    return options.emptyMeansMissing || scan.dirState === "populated"
-      ? DoctorStatus.Warn
-      : DoctorStatus.Unknown;
+    return options.emptyMeansMissing ? DoctorStatus.Warn : DoctorStatus.Unknown;
   }
   if (scan.entries.some((entry) => WARN_STATES.includes(entry.state))) return DoctorStatus.Warn;
   return DoctorStatus.Pass;
@@ -160,7 +216,29 @@ export function aggregateStatus(scans: HostScan[]): DoctorCheckResult["status"] 
   return DoctorStatus.Pass;
 }
 
-const STATE_WORD: Record<EntryState, LocalizedText> = {
+/**
+ * Hosts worth naming in a sweep report, worst first.
+ *
+ * Derived from the same {@link hostState} the aggregate verdict uses, so the
+ * headline count, the machine fields and the top-level status cannot disagree.
+ * A per-host `worstState` reading here would instead flag every directory that
+ * merely exists, and on a machine with dozens of agent dirs the report would
+ * claim a row of problems that {@link aggregateStatus} simultaneously calls fine.
+ */
+export function attentionHosts(scans: HostScan[]): HostScan[] {
+  return scans
+    .filter((scan) => {
+      const status = hostState(scan);
+      return status === DoctorStatus.Fail || status === DoctorStatus.Warn;
+    })
+    .sort((left, right) => {
+      const leftBroken = left.entries.some((entry) => entry.state === "broken_link") ? 0 : 1;
+      const rightBroken = right.entries.some((entry) => entry.state === "broken_link") ? 0 : 1;
+      return leftBroken - rightBroken || left.target.id.localeCompare(right.target.id);
+    });
+}
+
+const STATE_WORD: Record<EntryState, BilingualText> = {
   installed: { "en-US": "linked", "zh-CN": "正常" },
   copy: { "en-US": "local copy", "zh-CN": "本地副本" },
   broken_link: { "en-US": "broken link", "zh-CN": "断链" },
@@ -172,40 +250,72 @@ const STATE_WORD: Record<EntryState, LocalizedText> = {
   unreadable: { "en-US": "unreadable", "zh-CN": "不可读" },
 };
 
-const NO_SKILL_WORD: LocalizedText = {
+const NO_SKILL_WORD: BilingualText = {
   "en-US": "no bailian skill installed here",
   "zh-CN": "该宿主未安装 bailian 技能",
 };
 
-export function summarizeStates(scan: HostScan, localize: Localize): string {
+export function summarizeStatesText(scan: HostScan): BilingualText {
   const counts = new Map<EntryState, number>();
   for (const entry of scan.entries) counts.set(entry.state, (counts.get(entry.state) ?? 0) + 1);
-  const parts = [...counts.entries()].map(
-    ([state, count]) => `${count} ${localize(STATE_WORD[state])}`,
-  );
-  return parts.length > 0 ? parts.join(", ") : localize(NO_SKILL_WORD);
+  const parts = [...counts.entries()].map(([state, count]) => {
+    const word = STATE_WORD[state];
+    return {
+      "en-US": `${count} ${word["en-US"]}`,
+      "zh-CN": `${count} ${word["zh-CN"]}`,
+    };
+  });
+  if (parts.length === 0) return NO_SKILL_WORD;
+  return {
+    "en-US": parts.map((part) => part["en-US"]).join(", "),
+    "zh-CN": parts.map((part) => part["zh-CN"]).join(", "),
+  };
 }
 
-/** Per-host subcheck, keyed `<hostId>.skill_link` as the plan's contract states. */
+export function summarizeStates(scan: HostScan, localize: Localize): string {
+  return localize(summarizeStatesText(scan));
+}
+
+/**
+ * Per-host subcheck, keyed `<hostId>.skill_link` as the plan's contract states.
+ *
+ * A subcheck is a row in a *sweep*, so it follows the sweep rule: a host that
+ * never received the family is out of scope, matching what {@link
+ * aggregateStatus} concluded one line above it. Asking about a specific host is
+ * the `--host` path and keeps its stricter reading, where "no skill here" really
+ * is the answer the user came for.
+ */
 export function hostSubcheck(scan: HostScan, localize: Localize): DoctorSubcheck {
-  if (scan.dirState === "absent") {
+  const name = `${scan.target.id}.skill_link`;
+  // Checked before the empty-list branch: an unreadable directory yields no entries
+  // at all, so ordering these the other way round would report "nothing installed
+  // here, out of scope" for a host the CLI was merely blocked from reading, and
+  // `not_applicable` is excluded from `unverified`, hiding a real open question.
+  if (scan.dirState === "unreadable") {
     return {
-      name: `${scan.target.id}.skill_link`,
+      name,
+      status: DoctorStatus.Warn,
+      reason: null,
+      detail: `${scan.target.displayName}: ${localize({
+        "en-US": "directory unreadable",
+        "zh-CN": "目录不可读",
+      })}`,
+    };
+  }
+  if (scan.dirState === "absent" || scan.entries.length === 0) {
+    return {
+      name,
       status: DoctorStatus.Unknown,
       reason: DoctorReason.NotApplicable,
       detail: `${scan.target.displayName}: ${localize(NO_SKILL_WORD)}`,
     };
   }
-  const status = hostState(scan, { emptyMeansMissing: true });
   return {
-    name: `${scan.target.id}.skill_link`,
-    status,
+    name,
+    status: hostState(scan),
     // Decided statuses (pass/warn/fail) carry a null reason per the report contract.
     reason: null,
-    detail:
-      scan.dirState === "unreadable"
-        ? `${scan.target.displayName}: ${localize({ "en-US": "directory unreadable", "zh-CN": "目录不可读" })}`
-        : `${scan.target.displayName}: ${summarizeStates(scan, localize)}`,
+    detail: `${scan.target.displayName}: ${summarizeStates(scan, localize)}`,
   };
 }
 
@@ -217,10 +327,11 @@ export function hostSubcheck(scan: HostScan, localize: Localize): DoctorSubcheck
 export function observeMcp(
   identity: Identity,
   localize: Localize,
-  options: { configDir?: string; home?: string } = {},
+  options: { configDir?: string; home?: string; agent?: NativeMcpAgent } = {},
 ): {
   subchecks: DoctorSubcheck[];
   registeredSummary: string;
+  registeredSummaryI18n: LocalizedText;
   registeredDetail: string;
   registeredStatus: DoctorCheckResult["status"];
   serverCodes: string[];
@@ -229,6 +340,7 @@ export function observeMcp(
   const inventory = inventoryConnectedMcp(
     options.configDir ?? getConfigDir(),
     options.home ?? homedir(),
+    options.agent,
   );
   const sampleServers = inventory.serverCodes.slice(0, 5);
   const sampleAgents = inventory.agents.slice(0, 5);
@@ -249,25 +361,28 @@ export function observeMcp(
 
   let registered: DoctorSubcheck;
   let registeredSummary: string;
+  let registeredSummaryI18n: LocalizedText;
   if (inventory.status === "unreadable") {
-    registeredSummary = localize({
+    registeredSummaryI18n = {
       "en-US": "MCP registrations unreadable",
       "zh-CN": "MCP 注册不可读",
-    });
+    };
+    registeredSummary = localize(registeredSummaryI18n);
     registered = {
       name: "mcp_registered",
       status: DoctorStatus.Warn,
       reason: null,
       detail: localize({
-        "en-US": `could not read managed MCP registrations (${inventory.manifest})`,
-        "zh-CN": `无法读取托管 MCP 注册记录（${inventory.manifest}）`,
+        "en-US": `could not read all managed MCP registrations or native Agent configs (${inventory.unreadable.join(", ") || inventory.manifest}); ${inventory.matchedRegistrationCount}/${inventory.managedCount} registration(s) matched`,
+        "zh-CN": `无法读取全部托管 MCP 注册或宿主配置（${inventory.unreadable.join(", ") || inventory.manifest}）；${inventory.matchedRegistrationCount}/${inventory.managedCount} 条注册匹配`,
       }),
     };
   } else if (inventory.status === "empty") {
-    registeredSummary = localize({
+    registeredSummaryI18n = {
       "en-US": "no managed MCP registrations",
       "zh-CN": "无托管 MCP 注册",
-    });
+    };
+    registeredSummary = localize(registeredSummaryI18n);
     registered = {
       name: "mcp_registered",
       status: DoctorStatus.Pass,
@@ -278,24 +393,26 @@ export function observeMcp(
       }),
     };
   } else if (inventory.status === "stale") {
-    registeredSummary = localize({
+    registeredSummaryI18n = {
       "en-US": "MCP registrations stale",
       "zh-CN": "MCP 注册已失效",
-    });
+    };
+    registeredSummary = localize(registeredSummaryI18n);
     registered = {
       name: "mcp_registered",
       status: DoctorStatus.Warn,
       reason: null,
       detail: localize({
-        "en-US": `${inventory.managedCount} managed registration(s), but none still match native Agent configs`,
-        "zh-CN": `有 ${inventory.managedCount} 条托管注册，但均已与宿主 MCP 配置不一致`,
+        "en-US": `${inventory.matchedRegistrationCount}/${inventory.managedCount} managed registration(s) match native Agent configs`,
+        "zh-CN": `${inventory.managedCount} 条托管注册中有 ${inventory.matchedRegistrationCount} 条与宿主 MCP 配置一致`,
       }),
     };
   } else {
-    registeredSummary = localize({
+    registeredSummaryI18n = {
       "en-US": `${inventory.matchedCount} server(s) → ${sampleAgents.join(", ")}${moreAgents}`,
       "zh-CN": `${inventory.matchedCount} 个服务 → ${sampleAgents.join(", ")}${moreAgents}`,
-    });
+    };
+    registeredSummary = localize(registeredSummaryI18n);
     registered = {
       name: "mcp_registered",
       status: DoctorStatus.Pass,
@@ -309,6 +426,7 @@ export function observeMcp(
 
   return {
     registeredSummary,
+    registeredSummaryI18n,
     registeredDetail: registered.detail ?? registeredSummary,
     registeredStatus: registered.status,
     serverCodes: inventory.serverCodes,
@@ -329,7 +447,7 @@ export function observeMcp(
 export function buildAgentMcpCheck(
   identity: Identity,
   localize: Localize,
-  options: { configDir?: string; home?: string } = {},
+  options: { configDir?: string; home?: string; agent?: NativeMcpAgent } = {},
 ): DoctorCheckResult {
   const mcp = observeMcp(identity, localize, options);
   const listCommand = formatCommand(identity, "mcp list");
@@ -344,6 +462,9 @@ export function buildAgentMcpCheck(
     status: mcp.registeredStatus,
     reason: null,
     headline: mcp.registeredSummary,
+    ...(typeof mcp.registeredSummaryI18n === "string"
+      ? {}
+      : { headlineI18n: mcp.registeredSummaryI18n }),
     evidence: [mcp.registeredDetail, mcp.subchecks[1]!.detail!],
     subchecks: mcp.subchecks,
     structured: {
@@ -353,10 +474,13 @@ export function buildAgentMcpCheck(
     },
   };
   if (mcp.registeredStatus !== DoctorStatus.Pass) {
-    check.suggestion = localize({
-      "en-US": `Inspect with ${listCommand}, then reconnect with ${connectCommand} if needed.`,
-      "zh-CN": `请用 ${listCommand} 查看，必要时再用 ${connectCommand} 重新连接。`,
-    });
+    Object.assign(
+      check,
+      localizedSuggestion(localize, {
+        "en-US": `Inspect with ${listCommand}, then reconnect with ${connectCommand} if needed.`,
+        "zh-CN": `请用 ${listCommand} 查看，必要时再用 ${connectCommand} 重新连接。`,
+      }),
+    );
   }
   return check;
 }

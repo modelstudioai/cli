@@ -34,6 +34,8 @@ import {
   buildSources,
   buildSettings,
   buildOutputSettings,
+  getConfigPath,
+  ConfigEnvironmentMismatchError,
   resolveRecoveryConfigName,
   describeAuthState,
   resolveModelBaseUrlState,
@@ -132,6 +134,11 @@ function isPresentationOnly(resolution?: Resolution): boolean {
     resolution?.kind === "version" ||
     resolution?.kind === "introspect"
   );
+}
+
+function isConfigReadFailure(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EACCES" || code === "EPERM" || code === "EISDIR";
 }
 
 function usesModelConfig(resolution: Resolution, registry: CommandRegistry): boolean {
@@ -419,6 +426,9 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
                 }
                 controlSources = selected;
               } catch {
+                if (res.command.optionalOpenApi && !globalFlags.workspaceId) {
+                  settings.workspaceId = undefined;
+                }
                 reporter.output.warning({
                   code: "PRE_CONSOLE_CONFIG_UNAVAILABLE",
                   message: {
@@ -547,8 +557,21 @@ export function createCli(commands: Record<string, AnyCommand>, opts: CliOptions
             sources = buildSources(flags, (warning) => warnings.push(warning), sourcePlane);
           } catch (error) {
             // Help/version must remain usable to recover from bad pre-release
-            // configuration. Never read another environment as a fallback.
-            if (!preControlPlane || !isPresentationOnly(resolution)) throw error;
+            // configuration. Doctor also diagnoses unreadable config files, but
+            // no other command may silently continue without its configuration.
+            let recoverable = Boolean(preControlPlane && isPresentationOnly(resolution));
+            if (!recoverable) {
+              registry ??= await getRegistry(translator);
+              resolution ??= resolve(argv, registry, localize);
+              recoverable =
+                resolution.kind === "run" &&
+                resolution.path[0] === "doctor" &&
+                (isConfigReadFailure(error) ||
+                  (preControlPlane !== undefined &&
+                    error instanceof ConfigEnvironmentMismatchError));
+              if (recoverable) sources.configPath = getConfigPath(sourcePlane);
+            }
+            if (!recoverable) throw error;
           }
         }
         const recoveryConfigName = resolveRecoveryConfigName(sources);

@@ -1,10 +1,13 @@
 import {
+  localizedHeadline,
+  localizedSuggestion,
   DoctorReason,
   DoctorSection,
   DoctorStatus,
   buildDoctorReport,
   defineCommand,
   formatCommand,
+  getApiKeyLoginKind,
   maskToken,
   unwrapConsoleResponse,
   type CommandContext,
@@ -43,6 +46,7 @@ interface KindVerdict {
   status: DoctorCheckResult["status"];
   reason: DoctorCheckResult["reason"];
   headline: string;
+  headlineI18n?: DoctorCheckResult["headlineI18n"];
 }
 
 /**
@@ -65,7 +69,7 @@ function verdictForKind(
     return {
       status: DoctorStatus.Fail,
       reason: null,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": `rejected by ${host}`,
         "zh-CN": `${host} 明确拒绝该凭证`,
       }),
@@ -75,7 +79,7 @@ function verdictForKind(
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.NoPermission,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": `not verified: ${host} denied this read-only probe (credential may still be valid)`,
         "zh-CN": `未能核验：${host} 拒绝了本次只读探针（凭证本身未必失效）`,
       }),
@@ -85,7 +89,7 @@ function verdictForKind(
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.Timeout,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": "not verified: the probe timed out",
         "zh-CN": "未能核验：探针超时",
       }),
@@ -95,7 +99,7 @@ function verdictForKind(
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.Inconclusive,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": "not verified: the platform was unreachable",
         "zh-CN": "未能核验：无法连接到平台",
       }),
@@ -106,7 +110,8 @@ function verdictForKind(
       ? {
           status: DoctorStatus.Warn,
           reason: null,
-          headline: localize(
+          ...localizedHeadline(
+            localize,
             options.localMeaning ?? {
               "en-US": "credential is not usable locally (signed out or expired)",
               "zh-CN": "凭证本地不可用（未登录或已过期）",
@@ -116,7 +121,8 @@ function verdictForKind(
       : {
           status: DoctorStatus.Unknown,
           reason: DoctorReason.NotRun,
-          headline: localize(
+          ...localizedHeadline(
+            localize,
             options.localMeaning ?? {
               "en-US": "not verified: no credential was injected for this run",
               "zh-CN": "未能核验：本次运行未注入可用凭证",
@@ -128,7 +134,7 @@ function verdictForKind(
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.Inconclusive,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": `${host} answered with an error; credential validity is undetermined`,
         "zh-CN": `${host} 返回了错误，凭证有效性未判定`,
       }),
@@ -137,18 +143,24 @@ function verdictForKind(
   return {
     status: DoctorStatus.Unknown,
     reason: DoctorReason.Inconclusive,
-    headline: localize({
+    ...localizedHeadline(localize, {
       "en-US": "not verified: the probe result cannot be interpreted",
       "zh-CN": "未能核验：探针结果无法解释",
     }),
   };
 }
 
+/**
+ * Host only, and never the input verbatim: an unparseable or exotic base URL may
+ * still carry userinfo or a query token, and this value is printed in the headline
+ * and stored in the persisted report.
+ */
 function hostOf(url: string): string {
   try {
-    return new URL(url).host;
+    const { host } = new URL(url);
+    return host || "unknown host";
   } catch {
-    return url;
+    return "unparseable base URL";
   }
 }
 
@@ -160,7 +172,7 @@ function dryRunSkip(
     ...base,
     status: DoctorStatus.Unknown,
     reason: DoctorReason.NotRun,
-    headline: localize({
+    ...localizedHeadline(localize, {
       "en-US": "Dry run; no probe sent",
       "zh-CN": "预演，未发送探针",
     }),
@@ -188,7 +200,7 @@ async function checkApiKeyOnline(
       ...base,
       status: DoctorStatus.Unknown,
       reason: DoctorReason.NotRun,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": "no model API key configured",
         "zh-CN": "未配置模型 API Key",
       }),
@@ -207,7 +219,7 @@ async function checkApiKeyOnline(
   const secrets = [credential.token];
   const masked = maskToken(credential.token);
   const host = hostOf(ctx.client.baseUrl || credential.baseUrl);
-  const probed = await probeModelCatalog(ctx.client, secrets);
+  const probed = await probeModelCatalog(ctx.client, secrets, getApiKeyLoginKind(credential.token));
   const keyLine = localize({
     "en-US": `key ${masked} (source ${credential.source})`,
     "zh-CN": `Key ${masked}（来源 ${credential.source}）`,
@@ -218,7 +230,7 @@ async function checkApiKeyOnline(
       ...base,
       status: DoctorStatus.Pass,
       reason: null,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": `model catalog readable · ${probed.elapsedMs}ms`,
         "zh-CN": `模型目录可读 · ${probed.elapsedMs}ms`,
       }),
@@ -240,44 +252,64 @@ async function checkApiKeyOnline(
     status: verdict.status,
     reason: verdict.reason,
     headline: verdict.headline,
+    ...(verdict.headlineI18n ? { headlineI18n: verdict.headlineI18n } : {}),
     evidence: [keyLine, ...probed.attempts.map((attempt) => attempt.message)],
-    suggestion: implicatesCredential(kind)
-      ? localize({
-          "en-US": `Re-select a valid key with ${formatCommand(identity, "auth login --api-key <key>")}, or check the key in the Bailian console.`,
-          "zh-CN": `请用 ${formatCommand(identity, "auth login --api-key <key>")} 重新配置有效 Key，或在百炼控制台确认该 Key 状态。`,
-        })
-      : kind === "permission"
-        ? localize({
-            "en-US":
-              "This probe was unauthorized for the key; try a model call you know works before rotating credentials.",
-            "zh-CN": "本次探针无权执行；请先用已知可用的模型调用核验，再考虑更换凭证。",
-          })
-        : localize({
-            "en-US":
-              "Check proxy, DNS and reachability, then re-run this check before touching the key.",
-            "zh-CN": "请先检查代理、DNS 与可达性，再重跑本检查；此时不要动 Key。",
-          }),
+    ...localizedSuggestion(
+      localize,
+      implicatesCredential(kind)
+        ? {
+            "en-US": `Re-select a valid key with ${formatCommand(identity, "auth login --api-key <key>")}, or check the key in the Bailian console.`,
+            "zh-CN": `请用 ${formatCommand(identity, "auth login --api-key <key>")} 重新配置有效 Key，或在百炼控制台确认该 Key 状态。`,
+          }
+        : kind === "permission"
+          ? {
+              "en-US":
+                "This probe was unauthorized for the key; try a model call you know works before rotating credentials.",
+              "zh-CN": "本次探针无权执行；请先用已知可用的模型调用核验，再考虑更换凭证。",
+            }
+          : {
+              "en-US":
+                "Check proxy, DNS and reachability, then re-run this check before touching the key.",
+              "zh-CN": "请先检查代理、DNS 与可达性，再重跑本检查；此时不要动 Key。",
+            },
+    ),
   };
 }
 
 /**
  * Probe the stored Console token only. The read-only client never refreshes or
  * persists a session, which keeps the doctor contract intact.
+ *
+ * Unwrapping the gateway envelope is not by itself proof of a usable session: a
+ * success-shaped body carrying no workspace page would still be reported as one.
+ * The account-side read already demands `list` to be an array
+ * (`readAccountWorkspace`), so this probe holds the response to the same standard.
+ * An uninterpretable page is classified by `classifyProbeError` as an unverified
+ * result, never as a valid session.
  */
 async function probeStoredConsoleToken(
   client: CommandContext["client"],
   credential: ConsoleCredential,
-): Promise<SingleProbeOutcome> {
+): Promise<SingleProbeOutcome & { workspaceRows?: number }> {
   const secrets = [credential.token];
   const readOnly = client.withReadOnlyConsole(credential);
-  return probeOnce(
+  let workspaceRows: number | undefined;
+  const probed = await probeOnce(
     "console",
-    async () => {
-      const raw = await readOnly.console(LIST_MY_WORKSPACES_API, workspaceListRequest(1));
-      unwrapConsoleResponse(raw);
+    () => readOnly.console(LIST_MY_WORKSPACES_API, workspaceListRequest(1)),
+    (raw) => {
+      const unwrapped = unwrapConsoleResponse(raw);
+      const page =
+        unwrapped !== null && typeof unwrapped === "object" && !Array.isArray(unwrapped)
+          ? (unwrapped as { list?: unknown })
+          : undefined;
+      if (!page || !Array.isArray(page.list)) return false;
+      workspaceRows = page.list.length;
+      return true;
     },
     secrets,
   );
+  return probed.ok ? { ...probed, workspaceRows } : probed;
 }
 
 /** Expiry is judged locally so a doctor run never triggers a token refresh. */
@@ -301,11 +333,14 @@ async function resolveConsoleCredentialForProbe(
   return { via: "none" };
 }
 
+type ConsoleResolution = Awaited<ReturnType<typeof resolveConsoleCredentialForProbe>>;
+
 /** `auth.console` — console gateway session, probed with one read-only page. */
 async function checkConsoleOnline(
   ctx: ProbeSurface,
   context: DoctorLocalContext,
   localize: Localize,
+  consoleResolution: ConsoleResolution,
 ): Promise<DoctorCheckResult> {
   const identity = ctx.identity;
   const scope = localize({
@@ -314,7 +349,7 @@ async function checkConsoleOnline(
   });
   const base = { id: "auth.console", section: DoctorSection.Credentials, scope };
   const oauthManaged = Boolean(context.auth.aliyunOAuth?.console_enabled);
-  const { credential, via } = await resolveConsoleCredentialForProbe(ctx, context);
+  const { credential, via } = consoleResolution;
 
   if (!credential) {
     if (!oauthManaged) {
@@ -323,18 +358,21 @@ async function checkConsoleOnline(
         ...base,
         status: DoctorStatus.Unknown,
         reason: DoctorReason.NotRun,
-        headline: openApiReady
-          ? localize({
-              "en-US": "AK/SK configured; Console session was not exchanged for this check",
-              "zh-CN": "已配置 AK/SK；本次检查未换取控制台会话",
-            })
-          : localize({ "en-US": "no console credential", "zh-CN": "未配置控制台凭证" }),
-        suggestion: openApiReady
-          ? localize({
+        ...localizedHeadline(
+          localize,
+          openApiReady
+            ? {
+                "en-US": "AK/SK configured; Console session was not exchanged for this check",
+                "zh-CN": "已配置 AK/SK；本次检查未换取控制台会话",
+              }
+            : { "en-US": "no console credential", "zh-CN": "未配置控制台凭证" },
+        ),
+        ...(openApiReady
+          ? localizedSuggestion(localize, {
               "en-US": `Doctor stays read-only and does not mint a Console token. Use ${formatCommand(identity, "auth login --console")} or a Console command when you need a session.`,
               "zh-CN": `doctor 保持只读、不会代为换取控制台令牌。需要会话时请运行 ${formatCommand(identity, "auth login --console")} 或任意控制台命令。`,
             })
-          : formatCommand(identity, "auth login --console"),
+          : { suggestion: formatCommand(identity, "auth login --console") }),
       };
     }
     // OAuth is in scope, but there is no cached console token to probe without
@@ -343,7 +381,7 @@ async function checkConsoleOnline(
       ...base,
       status: DoctorStatus.Unknown,
       reason: DoctorReason.NotRun,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": "OAuth-managed · no cached console session to probe",
         "zh-CN": "OAuth 托管 · 无缓存控制台会话可探测",
       }),
@@ -353,7 +391,7 @@ async function checkConsoleOnline(
           "zh-CN": "mode oauth · consoleTokens 缓存未命中（doctor 不会换票）",
         }),
       ],
-      suggestion: localize({
+      ...localizedSuggestion(localize, {
         "en-US": `Run a Console command or ${formatCommand(identity, "auth login --oauth")} to obtain a session, then re-run doctor auth; doctor never refreshes tokens.`,
         "zh-CN": `请先运行控制台命令或 ${formatCommand(identity, "auth login --oauth")} 取得会话，再重跑 doctor auth；doctor 不会刷新令牌。`,
       }),
@@ -368,23 +406,23 @@ async function checkConsoleOnline(
     "en-US": `key ${maskToken(credential.token)} (${sourceLabel}, ${credential.region})`,
     "zh-CN": `令牌 ${maskToken(credential.token)}（来源 ${sourceLabel}，${credential.region}）`,
   });
-  const reauthSuggestion =
+  const reauthSuggestionText: LocalizedText =
     via === "oauth-cache"
-      ? localize({
+      ? {
           "en-US": `Sign in again with ${formatCommand(identity, "auth login --oauth")} (doctor never refreshes tokens for you).`,
           "zh-CN": `请运行 ${formatCommand(identity, "auth login --oauth")} 重新登录（doctor 不会代你刷新令牌）。`,
-        })
-      : localize({
+        }
+      : {
           "en-US": `Refresh it with ${formatCommand(identity, "auth login --console")} (doctor never refreshes tokens for you).`,
           "zh-CN": `请运行 ${formatCommand(identity, "auth login --console")} 续期（doctor 不会代你刷新令牌）。`,
-        });
+        };
 
   if (expiredAt(credential.expiresAt)) {
     return {
       ...base,
       status: DoctorStatus.Warn,
       reason: null,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": "console token expired",
         "zh-CN": "控制台令牌已过期",
       }),
@@ -395,7 +433,7 @@ async function checkConsoleOnline(
           "zh-CN": `过期时间 ${new Date(credential.expiresAt ?? 0).toISOString()}`,
         }),
       ],
-      suggestion: reauthSuggestion,
+      ...localizedSuggestion(localize, reauthSuggestionText),
     };
   }
 
@@ -407,7 +445,7 @@ async function checkConsoleOnline(
       ...base,
       status: DoctorStatus.Pass,
       reason: null,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": `console session valid · ${probed.elapsedMs}ms`,
         "zh-CN": `控制台会话有效 · ${probed.elapsedMs}ms`,
       }),
@@ -418,6 +456,8 @@ async function checkConsoleOnline(
         site: credential.site,
         source: via,
         probe: LIST_MY_WORKSPACES_API,
+        // The pass is proven by a well-formed page, so record what was read.
+        workspace_rows: probed.workspaceRows,
       },
     };
   }
@@ -433,23 +473,28 @@ async function checkConsoleOnline(
     status: verdict.status,
     reason: verdict.reason,
     headline: verdict.headline,
+    ...(verdict.headlineI18n ? { headlineI18n: verdict.headlineI18n } : {}),
     evidence: [where, probed.message ?? ""].filter((line) => line.length > 0),
-    suggestion: probed.recovery
-      ? localize(probed.recovery)
-      : implicatesCredential(probed.kind)
-        ? via === "oauth-cache"
-          ? localize({
-              "en-US": `Sign in again with ${formatCommand(identity, "auth login --oauth")}.`,
-              "zh-CN": `请重新登录：${formatCommand(identity, "auth login --oauth")}。`,
-            })
-          : localize({
-              "en-US": `Sign in again with ${formatCommand(identity, "auth login --console")}.`,
-              "zh-CN": `请重新登录：${formatCommand(identity, "auth login --console")}。`,
-            })
-        : localize({
-            "en-US": "This run could not ask the gateway; retry once, or check proxy and network.",
-            "zh-CN": "本次未能向网关求证；请重试一次，或检查代理与网络。",
-          }),
+    ...localizedSuggestion(
+      localize,
+      probed.recovery
+        ? probed.recovery
+        : implicatesCredential(probed.kind)
+          ? via === "oauth-cache"
+            ? {
+                "en-US": `Sign in again with ${formatCommand(identity, "auth login --oauth")}.`,
+                "zh-CN": `请重新登录：${formatCommand(identity, "auth login --oauth")}。`,
+              }
+            : {
+                "en-US": `Sign in again with ${formatCommand(identity, "auth login --console")}.`,
+                "zh-CN": `请重新登录：${formatCommand(identity, "auth login --console")}。`,
+              }
+          : {
+              "en-US":
+                "This run could not ask the gateway; retry once, or check proxy and network.",
+              "zh-CN": "本次未能向网关求证；请重试一次，或检查代理与网络。",
+            },
+    ),
   };
 }
 
@@ -484,7 +529,7 @@ function checkOpenApiPresence(
         ...base,
         status: DoctorStatus.Unknown,
         reason: DoctorReason.NotApplicable,
-        headline: localize({
+        ...localizedHeadline(localize, {
           "en-US": "OAuth-managed · validity not probed this run",
           "zh-CN": "OAuth 托管 · 本次未做有效性探测",
         }),
@@ -494,7 +539,7 @@ function checkOpenApiPresence(
             "zh-CN": "mode oauth · 本报告未解析到静态 AK/SK",
           }),
         ],
-        suggestion: localize({
+        ...localizedSuggestion(localize, {
           "en-US":
             "OAuth availability locally is not the same as a verified signing session. Use an OpenAPI command when you need a live check.",
           "zh-CN": "本地启用 OAuth 不等于已核验签名会话。需要实时核验时请运行实际的 OpenAPI 命令。",
@@ -505,7 +550,7 @@ function checkOpenApiPresence(
       ...base,
       status: DoctorStatus.Unknown,
       reason: DoctorReason.NotRun,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": "no OpenAPI AccessKey configured",
         "zh-CN": "未配置 OpenAPI AccessKey",
       }),
@@ -518,7 +563,7 @@ function checkOpenApiPresence(
       ...base,
       status: DoctorStatus.Warn,
       reason: null,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": "OpenAPI session expired",
         "zh-CN": "OpenAPI 会话已过期",
       }),
@@ -532,16 +577,18 @@ function checkOpenApiPresence(
           "zh-CN": `过期时间 ${new Date(credential.expiresAt ?? 0).toISOString()}`,
         }),
       ],
-      suggestion:
+      ...localizedSuggestion(
+        localize,
         credential.method === "aliyun-oauth"
-          ? localize({
+          ? {
               "en-US": `Re-authorize with ${formatCommand(identity, "auth login --oauth")}.`,
               "zh-CN": `请通过 ${formatCommand(identity, "auth login --oauth")} 重新授权。`,
-            })
-          : localize({
+            }
+          : {
               "en-US": `Save fresh AccessKey credentials with ${formatCommand(identity, "auth login --open-api")} (static AK/SK does not renew itself).`,
               "zh-CN": `请用 ${formatCommand(identity, "auth login --open-api")} 重新保存 AccessKey（静态 AK/SK 不会自动续期）。`,
-            }),
+            },
+      ),
     };
   }
 
@@ -549,7 +596,7 @@ function checkOpenApiPresence(
     ...base,
     status: DoctorStatus.Unknown,
     reason: DoctorReason.NotRun,
-    headline: localize({
+    ...localizedHeadline(localize, {
       "en-US": "configured; validity not probed",
       "zh-CN": "已配置；有效性未探测",
     }),
@@ -559,7 +606,7 @@ function checkOpenApiPresence(
         "zh-CN": `AccessKeyId ${maskToken(credential.accessKeyId)}（来源 ${credential.source}）`,
       }),
     ],
-    suggestion: localize({
+    ...localizedSuggestion(localize, {
       "en-US":
         "Verify AK/SK through the OpenAPI command you actually need (for example connector or managed-agent calls).",
       "zh-CN":
@@ -590,6 +637,8 @@ export default defineCommand({
   // key is resolved opportunistically and absence becomes a reported gap.
   requiresApiKey: () => "optional",
   optionalConsole: true,
+  /** Probes must not pay for a session: no Console exchange, no OAuth refresh. */
+  readOnlyCredentials: true,
   usageArgs: "[--type <api-key|console|openapi>] [flags]",
   exampleArgs: ["", "--type api-key", "--type console", "--output json"],
   flags: {
@@ -615,9 +664,9 @@ export default defineCommand({
   notes: [
     {
       "en-US":
-        "Touches the network: probes are read-only and non-billable (model list / model limits / one workspace page). It never refreshes tokens or writes configuration.",
+        "Touches the network: probes are read-only and non-billable (model list / one workspace page). It never refreshes tokens or writes configuration.",
       "zh-CN":
-        "会联网：探针均为只读、不计费（模型列表 / 模型限流 / 一页工作空间）。不会刷新令牌，也不会写入配置。",
+        "会联网：探针均为只读、不计费（模型列表 / 一页工作空间）。不会刷新令牌，也不会写入配置。",
     },
     {
       "en-US":
@@ -634,10 +683,15 @@ export default defineCommand({
     const wanted: AuthType[] = flags.type
       ? [normalizeAuthType(flags.type) as AuthType]
       : [...(AUTH_TYPES as readonly AuthType[])];
+    // One peek for the whole run: it answers both the `auth.console` row and the
+    // envelope's `credentials.console`, so the two can never disagree depending on
+    // `--type`. Read-only — doctor never exchanges a session to make one exist.
+    const consoleResolution = await resolveConsoleCredentialForProbe(ctx, context);
 
     const checks: DoctorCheckResult[] = [];
     if (wanted.includes("api-key")) checks.push(await checkApiKeyOnline(ctx, context, localize));
-    if (wanted.includes("console")) checks.push(await checkConsoleOnline(ctx, context, localize));
+    if (wanted.includes("console"))
+      checks.push(await checkConsoleOnline(ctx, context, localize, consoleResolution));
     if (wanted.includes("openapi")) checks.push(checkOpenApiPresence(context, identity, localize));
 
     const report = buildDoctorReport({
@@ -650,7 +704,9 @@ export default defineCommand({
         // label when the verdict itself is fine.
         scope: wanted.map((type) => localize(TYPE_LABEL[type] ?? TYPE_LABEL["api-key"])),
       },
-      credentials: doctorCredentialState(context),
+      credentials: doctorCredentialState(context, {
+        consoleSession: Boolean(consoleResolution.credential),
+      }),
     });
     emitDoctorReport(ctx, report, "doctor auth");
   },

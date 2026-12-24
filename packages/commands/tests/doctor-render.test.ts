@@ -10,6 +10,7 @@ import {
   type LocalizedText,
 } from "bailian-cli-core";
 import { displayWidth } from "bailian-cli-runtime";
+import { structuredOutputCommand } from "../src/commands/doctor/emit.ts";
 import {
   renderDoctorText,
   reportExitCode,
@@ -110,6 +111,57 @@ function render(language: Language): string[] {
 function statusRows(lines: string[]): string[] {
   return lines.filter((line) => /^ {2}[\u2713\u26a0\u2717?]/.test(line));
 }
+
+test("structured-output hints preserve safe filters and shell-quote values", () => {
+  const command = structuredOutputCommand(
+    {
+      identity: { binName: "bl" },
+      flags: { host: "a b'c" },
+      settings: {
+        workspaceId: "ws 1",
+        consoleRegion: "cn-beijing",
+        consoleSite: "domestic",
+      },
+    } as never,
+    "doctor agent",
+  );
+  expect(command).toBe(
+    "bl doctor agent --output json --host 'a b'\\''c' --workspace-id 'ws 1' --console-region cn-beijing --console-site domestic",
+  );
+});
+
+test("rendering follows the requested locale for bilingual report sources", () => {
+  const report = buildDoctorReport({
+    command: "doctor",
+    mode: "offline",
+    checks: [
+      {
+        id: "identity",
+        section: DoctorSection.Credentials,
+        scope: "scope",
+        status: DoctorStatus.Warn,
+        reason: null,
+        headline: "中文结论",
+        headlineI18n: { "en-US": "English conclusion", "zh-CN": "中文结论" },
+        suggestion: "中文建议",
+        suggestionI18n: { "en-US": "English suggestion", "zh-CN": "中文建议" },
+      },
+    ],
+  });
+  const renderFor = (language: Language) =>
+    renderDoctorText(report, {
+      localize: localizeFor(language),
+      meta: META,
+      colorize: plain,
+      width: WIDTH,
+    });
+  expect(renderFor("en-US")).toContain("English conclusion");
+  expect(renderFor("en-US")).toContain("English suggestion");
+  expect(renderFor("en-US")).not.toContain("中文");
+  expect(renderFor("zh-CN")).toContain("中文结论");
+  expect(renderFor("zh-CN")).toContain("中文建议");
+  expect(renderFor("zh-CN")).not.toContain("English");
+});
 
 test("status markers stay one display column in both locales", () => {
   for (const language of ["en-US", "zh-CN"] as const) {
@@ -287,6 +339,43 @@ test("unknown reason wording stays product-facing", () => {
   expect(zh).not.toContain("未运行");
   expect(en).toMatch(/not verified|no data/);
   expect(en).not.toMatch(/\bnot run\b/);
+});
+
+test("terminal sanitises subcheck details and hints without changing JSON evidence", () => {
+  const escape = String.fromCharCode(27);
+  const detail = `remote${escape}[31m detail`;
+  const hint = `follow${escape}[2J up`;
+  const report = buildDoctorReport({
+    command: "doctor",
+    mode: "offline",
+    checks: [
+      {
+        id: "identity",
+        section: DoctorSection.Credentials,
+        scope: "identity",
+        status: DoctorStatus.Pass,
+        reason: null,
+        headline: "local",
+        subchecks: [
+          {
+            name: "server_side_verify",
+            status: DoctorStatus.Unknown,
+            reason: DoctorReason.NotRun,
+            detail,
+          },
+        ],
+      },
+    ],
+  });
+  const rendered = renderDoctorText(report, {
+    localize: localizeFor("en-US"),
+    meta: META,
+    colorize: plain,
+    width: WIDTH,
+    hints: [hint],
+  });
+  expect(rendered).not.toContain(escape);
+  expect(report.findings[0]?.subchecks?.[0]?.detail).toBe(detail);
 });
 
 test("exit code follows fail only", () => {

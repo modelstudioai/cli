@@ -2,6 +2,7 @@ import { buildHandoff } from "./handoff.ts";
 import { defaultStop } from "./planner.ts";
 import { buildReport } from "./report.ts";
 import type {
+  BilingualText,
   CredentialState,
   DoctorCommandPath,
   DoctorReasonCode,
@@ -10,7 +11,9 @@ import type {
   Evidence,
   Finding,
   InputMode,
+  ResolvedWindow,
 } from "./types.ts";
+import type { LocalizedText } from "../types/command.ts";
 import { resolveDiagnosticWindow } from "./window.ts";
 
 /**
@@ -109,12 +112,16 @@ export interface DoctorCheckResult {
    * detail belongs there or in `subchecks`, not in the one-line headline.
    */
   headline?: string;
+  /** Both locale variants when the command layer still has the source text. */
+  headlineI18n?: Finding["headlineI18n"];
   /** Redacted, human-readable observed facts. Empty/omitted when nothing observed. */
   evidence?: string[];
   /** Machine-readable evidence (numbers, source ids, time windows). Already redacted. */
   structured?: Record<string, unknown>;
   /** Localized next step; omit when there is nothing to do. */
   suggestion?: string;
+  /** Both locale variants when the command layer still has the source text. */
+  suggestionI18n?: Finding["suggestionI18n"];
   subchecks?: DoctorSubcheck[];
 }
 
@@ -193,6 +200,31 @@ function bilingual(text: string) {
   return { "en-US": text, "zh-CN": text };
 }
 
+export function localizedHeadline(
+  localize: (text: LocalizedText) => string,
+  text: LocalizedText,
+): { headline: string; headlineI18n?: BilingualText } {
+  const headline = localize(text);
+  return typeof text === "string" ? { headline } : { headline, headlineI18n: text };
+}
+
+export function localizedSuggestion(
+  localize: (text: LocalizedText) => string,
+  text: LocalizedText,
+  transform: (value: string) => string = (value) => value,
+): { suggestion: string; suggestionI18n?: BilingualText } {
+  const suggestion = transform(localize(text));
+  return typeof text === "string"
+    ? { suggestion }
+    : {
+        suggestion,
+        suggestionI18n: {
+          "en-US": transform(text["en-US"]),
+          "zh-CN": transform(text["zh-CN"]),
+        },
+      };
+}
+
 function reasonCodeOf(check: DoctorCheckResult): DoctorReasonCode {
   if (check.status !== DoctorStatus.Unknown) return null;
   return check.reason ?? DoctorReason.Inconclusive;
@@ -204,17 +236,21 @@ function findingOf(check: DoctorCheckResult, evidenceId: string | undefined): Fi
     label: check.id,
     status: check.status,
     reasonCode: reasonCodeOf(check),
-    conclusion: bilingual(headline),
+    conclusion: check.headlineI18n ?? bilingual(headline),
     evidenceRefs: evidenceId ? [evidenceId] : [],
     citationRefs: [],
-    nextSteps: check.suggestion ? [{ action: bilingual(check.suggestion) }] : [],
+    nextSteps: check.suggestion
+      ? [{ action: check.suggestionI18n ?? bilingual(check.suggestion) }]
+      : [],
     id: check.id,
     scope: check.scope,
     ...(check.section ? { section: check.section } : {}),
     ...(check.headline !== undefined ? { headline: check.headline } : {}),
+    ...(check.headlineI18n ? { headlineI18n: check.headlineI18n } : {}),
     ...(check.evidence ? { evidence: check.evidence } : {}),
     ...(check.structured ? { structured: check.structured } : {}),
     ...(check.suggestion !== undefined ? { suggestion: check.suggestion } : {}),
+    ...(check.suggestionI18n ? { suggestionI18n: check.suggestionI18n } : {}),
     ...(check.subchecks ? { subchecks: check.subchecks } : {}),
   };
 }
@@ -228,9 +264,11 @@ export function doctorChecks(report: DoctorReport): DoctorCheckResult[] {
     reason: finding.reasonCode,
     ...(finding.section ? { section: finding.section } : {}),
     ...(finding.headline !== undefined ? { headline: finding.headline } : {}),
+    ...(finding.headlineI18n ? { headlineI18n: finding.headlineI18n } : {}),
     ...(finding.evidence ? { evidence: finding.evidence } : {}),
     ...(finding.structured ? { structured: finding.structured } : {}),
     ...(finding.suggestion !== undefined ? { suggestion: finding.suggestion } : {}),
+    ...(finding.suggestionI18n ? { suggestionI18n: finding.suggestionI18n } : {}),
     ...(finding.subchecks ? { subchecks: finding.subchecks } : {}),
   }));
 }
@@ -247,10 +285,12 @@ export function buildDoctorReport(input: {
   generatedAt?: string;
   target?: Record<string, unknown>;
   credentials?: CredentialState;
+  window?: ResolvedWindow;
 }): DoctorReport {
   const generatedAt = input.generatedAt ?? new Date().toISOString();
   const nowMs = Date.parse(generatedAt);
-  const window = resolveDiagnosticWindow({}, Number.isFinite(nowMs) ? nowMs : Date.now());
+  const window =
+    input.window ?? resolveDiagnosticWindow({}, Number.isFinite(nowMs) ? nowMs : Date.now());
   const evidence: Evidence[] = [];
   const findings = input.checks.map((check) => {
     if (!check.evidence?.length && !check.structured) return findingOf(check, undefined);

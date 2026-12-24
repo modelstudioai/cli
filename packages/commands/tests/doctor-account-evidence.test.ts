@@ -12,7 +12,24 @@ function requestUrl(input: Parameters<typeof httpTransport.fetch>[0]): URL {
   return new URL(input instanceof Request ? input.url : input);
 }
 
-async function report(args: string[], file: ConfigFile = {}, env: NodeJS.ProcessEnv = {}) {
+function requestData(
+  input: Parameters<typeof httpTransport.fetch>[0],
+  init?: Parameters<typeof httpTransport.fetch>[1],
+): Record<string, unknown> {
+  const serialized =
+    typeof init?.body === "string"
+      ? init.body
+      : init?.body instanceof URLSearchParams
+        ? init.body.toString()
+        : (requestUrl(input).searchParams.get("params") ?? "{}");
+  const parsed = JSON.parse(new URLSearchParams(serialized).get("params") ?? serialized) as {
+    Data?: Record<string, unknown> & { reqDTO?: Record<string, unknown> };
+    reqDTO?: Record<string, unknown>;
+  };
+  return parsed.Data?.reqDTO ?? parsed.reqDTO ?? parsed.Data ?? parsed;
+}
+
+async function reportEnvelope(args: string[], file: ConfigFile = {}, env: NodeJS.ProcessEnv = {}) {
   let result!: DoctorReport;
   await withIsolatedHome(async (home, configDir) => {
     writeFileSync(join(configDir, "config.json"), JSON.stringify({ language: "en-US", ...file }));
@@ -40,6 +57,11 @@ async function report(args: string[], file: ConfigFile = {}, env: NodeJS.Process
     expect(run.exitCode, run.stderr).toBe(0);
     result = JSON.parse(run.stdout) as DoctorReport;
   });
+  return result;
+}
+
+async function report(args: string[], file: ConfigFile = {}, env: NodeJS.ProcessEnv = {}) {
+  const result = await reportEnvelope(args, file, env);
   return Object.fromEntries(
     result.findings.map((check) => [
       (check.id ?? check.label).slice("account.".length),
@@ -47,6 +69,118 @@ async function report(args: string[], file: ConfigFile = {}, env: NodeJS.Process
     ]),
   );
 }
+
+test("an unknown audit instance state is not reported as an unmet prerequisite", async () => {
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (url, init) => {
+    const api = requestUrl(url).searchParams.get("api") ?? "";
+    if (api.includes("listMyWorkSpaces"))
+      return Response.json({ list: [{ workspaceId: "target", tenantId: 22 }], total: 1 });
+    if (api.endsWith("getTelemetrySlrStatus")) return Response.json({ data: { result: true } });
+    if (api.endsWith("getTelemetryGroupStatus"))
+      return Response.json({ data: [{ workspaceId: "target", telemetryStatus: "enable" }] });
+    if (api.endsWith("getTelemetryServiceStatus")) {
+      const data = requestData(url, init);
+      return data.serviceType === "ModelAuditLog"
+        ? Response.json({ openStatus: true })
+        : Response.json({ openStatus: true, instanceStatus: "Ready" });
+    }
+    if (api.includes("loginInfo"))
+      return Response.json({ loginStatus: "ALIYUN_LOGINED", aliyun: { uid: "1692010951092723" } });
+    return Response.json({}, { status: 403 });
+  });
+  const rows = await report(["--workspace-id", "target"], {
+    access_token: "fixture-console",
+    language: "en-US",
+  });
+  expect(rows.log_delivery).toMatchObject({
+    status: "unknown",
+    reason: "inconclusive",
+    structured: { audit_prerequisite_met: false, audit_prerequisite_verified: false },
+  });
+  expect(rows.log_delivery.headline).toContain("audit prerequisite unverified");
+});
+
+test.each([
+  ["missing", {}],
+  ["null", { result: null }],
+  ["string", { result: "true" }],
+])(
+  "an unknown SLS authorization (%s) is not reported as unauthorized",
+  async (_label, slrPayload) => {
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (url) => {
+      const api = requestUrl(url).searchParams.get("api") ?? "";
+      if (api.includes("listMyWorkSpaces"))
+        return Response.json({ list: [{ workspaceId: "target", tenantId: 22 }], total: 1 });
+      if (api.endsWith("getTelemetrySlrStatus")) return Response.json({ data: slrPayload });
+      if (api.endsWith("getTelemetryGroupStatus"))
+        return Response.json({ data: [{ workspaceId: "target", telemetryStatus: "enable" }] });
+      if (api.endsWith("getTelemetryServiceStatus"))
+        return Response.json({ openStatus: true, instanceStatus: "Ready" });
+      if (api.includes("loginInfo"))
+        return Response.json({
+          loginStatus: "ALIYUN_LOGINED",
+          aliyun: { uid: "1692010951092723" },
+        });
+      return Response.json({}, { status: 403 });
+    });
+    const rows = await report(["--workspace-id", "target"], {
+      access_token: "fixture-console",
+      language: "en-US",
+    });
+    expect(rows.log_delivery).toMatchObject({
+      status: "unknown",
+      reason: "inconclusive",
+      structured: {
+        slr_authorized: null,
+        audit_prerequisite_met: null,
+        audit_prerequisite_verified: false,
+      },
+    });
+    expect(rows.log_delivery.headline).toContain("SLS authorization unknown");
+    expect(rows.log_delivery.headline).not.toContain("SLS not authorized");
+    expect(rows.log_delivery.suggestion).toContain(
+      "Confirm the service-linked role authorization state first.",
+    );
+    expect(rows.log_delivery.suggestion).not.toContain("Authorize the service-linked role.");
+  },
+);
+
+test("the report window is also the window used by minute sampling", async () => {
+  const now = Date.parse("2026-12-24T10:00:00.000Z");
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const sampleWindows: Array<{ start: number; end: number }> = [];
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (url, init) => {
+    const api = requestUrl(url).searchParams.get("api") ?? "";
+    if (api.includes("listMyWorkSpaces"))
+      return Response.json({ list: [{ workspaceId: "target", tenantId: 22 }], total: 1 });
+    if (api.endsWith("getMonitorData")) {
+      const data = requestData(url, init);
+      sampleWindows.push({
+        start: data.startTime as number,
+        end: data.endTime as number,
+      });
+      return Response.json({
+        data: [
+          {
+            aggMethod: "sum_pm",
+            metricName: "model_call_count",
+            points: [{ timestamp: now - 60_000, value: 1 }],
+          },
+        ],
+      });
+    }
+    return Response.json({}, { status: 403 });
+  });
+  const envelope = await reportEnvelope(["--model", "fixture", "--workspace-id", "target"], {
+    access_token: "fixture-console",
+    language: "en-US",
+  });
+  expect(envelope.window).toMatchObject({ start: now - 7 * 24 * 60 * 60_000, end: now });
+  expect(sampleWindows).toEqual([{ start: now - 5 * 60_000, end: now }]);
+  expect(
+    envelope.findings.find((check) => check.id === "account.recent_usage")?.structured,
+  ).toMatchObject({ window_start: now - 5 * 60_000, window_end: now });
+});
 
 test("dry run with configured credentials keeps 10 rows without network calls", async () => {
   const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("unexpected query"));
@@ -74,22 +208,32 @@ test("loginInfo fills account.identity with masked uid and main-account relation
     // Other console fields are out of scope for this case.
     return Response.json({}, { status: 403 });
   });
-  const rows = await report([], { access_token: "fixture-console", language: "en-US" });
-  expect(rows.identity).toMatchObject({
+  const envelope = await reportEnvelope([], { access_token: "fixture-console", language: "en-US" });
+  const identity = envelope.findings.find((check) => check.id === "account.identity");
+  expect(identity).toMatchObject({
     status: "pass",
-    reason: null,
+    reasonCode: null,
     structured: {
-      uid: "1692010951092723",
-      parent_uid: "1692010951092723",
       is_main_account: true,
       user_type: "ACCOUNT",
       account_frozen: false,
       login_status: "ALIYUN_LOGINED",
     },
   });
-  expect(rows.identity.headline).toContain("1692...2723");
-  expect(rows.identity.headline).toMatch(/main account/);
-  expect(JSON.stringify(rows.identity)).not.toMatch(/sessionCreateTimeStamp|kuv_/);
+  expect(identity?.headline).toContain("1692...2723");
+  expect(identity?.headline).toMatch(/main account/);
+  // The report is persisted and can be attached to a ticket, so only the masked
+  // form may survive into the machine fields.
+  expect(JSON.stringify(identity?.structured)).not.toContain("1692010951092723");
+  expect(identity?.structured).toMatchObject({
+    uid_masked: "1692...2723",
+    parent_uid_masked: "1692...2723",
+  });
+  expect(JSON.stringify(identity)).not.toMatch(/sessionCreateTimeStamp|kuv_/);
+  expect(identity?.conclusion).toEqual({
+    "en-US": expect.stringContaining("main account"),
+    "zh-CN": expect.stringContaining("主账号"),
+  });
   expect(
     fetch.mock.calls.some((call) =>
       requestUrl(call[0]).searchParams.get("api")?.includes("loginInfo"),
@@ -120,11 +264,92 @@ test("loginInfo sub-account names the parent uid without leaking sessionInfo", a
   expect(rows.identity.status).toBe("pass");
   expect(rows.identity.structured).toMatchObject({
     is_main_account: false,
-    uid: "2217656298530123",
-    parent_uid: "1692010951092723",
+    uid_masked: "2217...0123",
+    parent_uid_masked: "1692...2723",
   });
   expect(rows.identity.headline).toContain("子账号");
+  expect(JSON.stringify(rows.identity.structured)).not.toContain("2217656298530123");
   expect(JSON.stringify(rows.identity)).not.toContain("secret-session-blob-must-not-appear");
+});
+
+test("loginInfo without parentUid leaves the relation unverified in English", async () => {
+  // Coercing an absent parentUid to the current uid made `uid === parentUid` true, so
+  // every sub-account whose response omitted the field was labelled a main account in
+  // a report that is persisted and attached to tickets. The same verdict has to hold
+  // in both locales, so this case pins the English wording and the zh-CN case below
+  // pins the Chinese one.
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (url) => {
+    const api = requestUrl(url).searchParams.get("api") ?? "";
+    if (api.includes("loginInfo")) {
+      return Response.json({
+        loginStatus: "ALIYUN_LOGINED",
+        aliyun: { uid: "2217656298530123" },
+      });
+    }
+    return Response.json({}, { status: 403 });
+  });
+  const rows = await report([], { access_token: "fixture-console", language: "en-US" });
+  expect(rows.identity.status).toBe("unknown");
+  expect(rows.identity.reason).toBe("inconclusive");
+  expect(rows.identity.structured).toMatchObject({
+    is_main_account: null,
+    parent_uid_masked: null,
+    uid_masked: "2217...0123",
+  });
+  expect(rows.identity.headline).toContain("main-account relation unverified");
+  expect(rows.identity.headline).not.toMatch(/main account|sub-account/);
+  expect(JSON.stringify(rows.identity.evidence)).toContain("no parentUid");
+});
+
+test("loginInfo 缺少 parentUid 时不推断主账号", async () => {
+  // Coercing an absent parentUid to the current uid makes `uid === parentUid` true,
+  // so every sub-account whose response omits the field was reported as a main
+  // account, and the persisted said so too.
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (url) => {
+    const api = requestUrl(url).searchParams.get("api") ?? "";
+    if (api.includes("loginInfo")) {
+      return Response.json({
+        loginStatus: "ALIYUN_LOGINED",
+        aliyun: { uid: "2217656298530123", sessionInfo: JSON.stringify({ userType: "SUB" }) },
+      });
+    }
+    return Response.json({}, { status: 403 });
+  });
+  const rows = await report([], { access_token: "fixture-console", language: "zh-CN" });
+  expect(rows.identity.status).toBe("unknown");
+  expect(rows.identity.reason).toBe("inconclusive");
+  expect(rows.identity.structured).toMatchObject({
+    is_main_account: null,
+    parent_uid_masked: null,
+    uid_masked: "2217...0123",
+  });
+  expect(rows.identity.headline).toContain("主账号关系未核验");
+  expect(rows.identity.headline).not.toContain("主账号 uid");
+  expect(JSON.stringify(rows.identity.evidence)).toContain("未返回 parentUid");
+});
+
+test("a frozen account without parentUid stays a warning rather than unknown", async () => {
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (url) => {
+    const api = requestUrl(url).searchParams.get("api") ?? "";
+    if (api.includes("loginInfo")) {
+      return Response.json({
+        loginStatus: "ALIYUN_LOGINED",
+        aliyun: {
+          uid: "2217656298530123",
+          sessionInfo: JSON.stringify({ accountFrozen: "1" }),
+        },
+      });
+    }
+    return Response.json({}, { status: 403 });
+  });
+  const rows = await report([], { access_token: "fixture-console", language: "en-US" });
+  expect(rows.identity.status).toBe("warn");
+  expect(rows.identity.reason).toBeNull();
+  expect(rows.identity.structured).toMatchObject({
+    is_main_account: null,
+    parent_uid_masked: null,
+    account_frozen: true,
+  });
 });
 
 test("signed timestamp rejection survives both per-field and team-page aggregation", async () => {
@@ -149,16 +374,91 @@ test("signed timestamp rejection survives both per-field and team-page aggregati
   }
 });
 
-test("explicit model key reaches the model domain; it grants no signing or console access", async () => {
-  const fetch = vi
-    .spyOn(httpTransport, "fetch")
-    .mockResolvedValueOnce(Response.json({ output: { total: 1, quotas: [{ model: "fixture" }] } }));
-  const rows = await report(["--api-key", "fixture-key"]);
-  expect(rows.model_limits.status).toBe("pass");
-  expect(rows.team_plan.reason).toBe("not_run");
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(requestUrl(fetch.mock.calls[0][0]).pathname).toBe("/api/v1/models/limits");
-});
+test.each([undefined, "space-a"])(
+  "explicit model key reaches the model domain; account limits dedupe across workspaces (workspace=%s)",
+  async (workspaceId) => {
+    const fetch = vi.spyOn(httpTransport, "fetch").mockResolvedValueOnce(
+      Response.json({
+        output: {
+          total: 5,
+          quotas: [
+            {
+              model: "fixture",
+              workspaceId: "space-a",
+              modelLimit: { requestLimit: 7, requestLimitPeriod: 60 },
+              workspaceLimit: { requestLimit: 5, requestLimitPeriod: 60 },
+            },
+            {
+              model: "fixture",
+              workspaceId: "space-a",
+              modelLimit: { request_limit: 7, request_limit_period: 60 },
+            },
+            {
+              model: "fixture",
+              workspaceId: "space-b",
+              modelLimit: { requestLimit: 7, requestLimitPeriod: 60 },
+              workspaceLimit: { requestLimit: 5, requestLimitPeriod: 60 },
+            },
+            {
+              model: "fixture",
+              modelLimit: { requestLimit: 7, requestLimitPeriod: 60 },
+            },
+            {
+              model: "fixture",
+              workspaceId: "space-c",
+              modelLimit: { requestLimit: 8, requestLimitPeriod: 60 },
+            },
+          ],
+        },
+      }),
+    );
+    const rows = await report(
+      [
+        "--api-key",
+        "fixture-key",
+        "--model",
+        "fixture",
+        ...(workspaceId ? ["--workspace-id", workspaceId] : []),
+      ],
+      {},
+      { BAILIAN_WORKSPACE_ID: undefined },
+    );
+    expect(rows.model_limits.status).toBe("pass");
+    const workspaceRows = workspaceId ? ["space-a"] : ["space-a", "space-b"];
+    expect(rows.model_limits.structured?.limits).toEqual([
+      {
+        scope: "account",
+        workspace: "space-a",
+        requests: 7,
+        request_period_seconds: 60,
+        usage: null,
+        usage_period_seconds: null,
+        usage_unit: null,
+      },
+      ...workspaceRows.map((workspace) => ({
+        scope: "workspace",
+        workspace,
+        requests: 5,
+        request_period_seconds: 60,
+        usage: null,
+        usage_period_seconds: null,
+        usage_unit: null,
+      })),
+      {
+        scope: "account",
+        workspace: "space-c",
+        requests: 8,
+        request_period_seconds: 60,
+        usage: null,
+        usage_period_seconds: null,
+        usage_unit: null,
+      },
+    ]);
+    expect(rows.team_plan.reason).toBe("not_run");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(requestUrl(fetch.mock.calls[0][0]).pathname).toBe("/api/v1/models/limits");
+  },
+);
 
 test("standalone AK/SK signs both team reads; a denied shared package does not hide seat evidence", async () => {
   const actions: string[] = [];
@@ -342,6 +642,7 @@ test.each(["visible", "partial", "absent", "ambiguous"] as const)(
     const telemetryAgents: unknown[] = [];
     let pages = 0;
     const now = Date.now();
+    const DAY_MS = 86_400_000;
     vi.spyOn(httpTransport, "fetch").mockImplementation(async (url, init) => {
       const api = requestUrl(url).searchParams.get("api")!;
       if (typeof init?.body !== "string") throw new Error("Expected Console gateway form data");
@@ -361,8 +662,10 @@ test.each(["visible", "partial", "absent", "ambiguous"] as const)(
           instanceCode: "sfm_tokenplansolo_public_cn-fixture",
           specCode: "pro",
           remainingDays: 349,
-          startTime: 1785219265000,
-          endTime: 1827417600000,
+          // Relative to the case clock: an absolute end date turns this row red on
+          // the day the fixture expires, which is a calendar bug, not a regression.
+          startTime: now - 30 * DAY_MS,
+          endTime: now + 349 * DAY_MS,
           autoRenewFlag: false,
           status: "VALID",
         });
@@ -565,4 +868,57 @@ test("without --model, free_tier queries only the first catalog page", async () 
     sampled: true,
   });
   expect(rows.free_tier.headline).toMatch(/sample|抽样|at least|至少/i);
+});
+
+test("an unstated catalog total is reported as unknown, not as the page length", async () => {
+  // The service returned a full page but no total. Inventing `20/20` would claim
+  // this key can see the whole catalog, which is exactly the precision the field
+  // withholds.
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (url) => {
+    const api = requestUrl(url).searchParams.get("api") ?? "";
+    if (api.includes("listFoundationModels")) {
+      return Response.json({
+        data: {
+          DataV2: {
+            data: {
+              data: {
+                list: Array.from({ length: 20 }, (_unused, index) => ({
+                  model: `fixture-model-${index + 1}`,
+                })),
+              },
+            },
+          },
+        },
+      });
+    }
+    if (api.endsWith("queryFreeTierQuota")) {
+      return Response.json({
+        data: {
+          data: {
+            freeTierQuotas: [
+              {
+                model: "fixture-model-1",
+                quotaStatus: "VALID",
+                quotaInitTotal: 10,
+                quotaTotal: 4,
+                quotaValidityPeriod: Date.now() + 60_000,
+              },
+            ],
+          },
+        },
+      });
+    }
+    if (api.endsWith("queryFreeTierOnlyStatus")) {
+      return Response.json({ data: { data: { freeTierOnlyStatuses: [] } } });
+    }
+    return Response.json({}, { status: 403 });
+  });
+  const rows = await report([], { access_token: "fixture-console", language: "en-US" });
+  expect(rows.free_tier.structured).toMatchObject({
+    catalog: null,
+    catalog_queried: 20,
+    sampled: true,
+  });
+  expect(rows.free_tier.headline).toMatch(/catalog size unknown|总数未知/);
+  expect(rows.free_tier.headline).not.toMatch(/20\/20/);
 });

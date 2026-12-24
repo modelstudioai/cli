@@ -1,4 +1,5 @@
 import {
+  localizedHeadline,
   DoctorReason,
   DoctorStatus,
   modelsLimitsPath,
@@ -39,13 +40,22 @@ function rowWorkspaceId(row: RecordValue): string | null {
   return typeof value === "string" ? value : null;
 }
 
-/** Keep account-scoped rows even when a workspace filter is set; only filter workspace limits. */
-function rowMatchesWorkspace(row: RecordValue, workspace: string | undefined): boolean {
-  if (!workspace) return row.model !== undefined;
-  const rowWorkspace = rowWorkspaceId(row);
-  // Account-level records often omit workspace_id; keep them as account evidence.
-  if (rowWorkspace === null || rowWorkspace === undefined || rowWorkspace === "") return true;
-  return rowWorkspace === workspace;
+/**
+ * Origin view safe to store in a report: scheme, host and port only.
+ *
+ * A base URL is user-supplied (flag / env / config), so its userinfo, path and
+ * query may carry a token. The evidence line needs enough of the URL to explain
+ * why a host did not map to a site, and an origin is all the routing decision
+ * ever used. An unparseable value is described, never echoed.
+ */
+function safeBaseUrlView(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (!parsed.hostname) return "unparseable base URL";
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return "unparseable base URL";
+  }
 }
 
 /** Never join an account limit to usage for another workspace (or vice versa). */
@@ -62,14 +72,14 @@ export async function readModelLimits(
       return {
         status: DoctorStatus.Unknown,
         reason: DoctorReason.Inconclusive,
-        headline: localize({
+        ...localizedHeadline(localize, {
           "en-US": "ModelStudio site could not be determined from the base URL",
           "zh-CN": "无法从 Base URL 判定 ModelStudio 站点",
         }),
         evidence: [
           localize({
-            "en-US": `base URL host did not map to cn/intl; no ListModelLimits request was sent (${client.baseUrl})`,
-            "zh-CN": `Base URL 未能映射到 cn/intl；未发送 ListModelLimits（${client.baseUrl}）`,
+            "en-US": `base URL host did not map to cn/intl; no ListModelLimits request was sent (${safeBaseUrlView(client.baseUrl)})`,
+            "zh-CN": `Base URL 未能映射到 cn/intl；未发送 ListModelLimits（${safeBaseUrlView(client.baseUrl)}）`,
           }),
         ],
         structured: { model, source: "ListModelLimits", limits: [] },
@@ -90,9 +100,9 @@ export async function readModelLimits(
     });
     result = response.output?.quotas;
   }
-  const rows = (Array.isArray(result) ? result : [])
+  const expandedRows = (Array.isArray(result) ? result : [])
     .map(record)
-    .filter((row) => row.model === model && rowMatchesWorkspace(row, workspace))
+    .filter((row) => row.model === model)
     .flatMap((row) => {
       const workspaceId = rowWorkspaceId(row);
       return (
@@ -108,6 +118,21 @@ export async function readModelLimits(
         return [{ scope, workspace: workspaceId, ...spec }];
       });
     });
+  const rowsByKey = new Map<string, (typeof expandedRows)[number]>();
+  for (const row of expandedRows) {
+    const key = JSON.stringify([
+      row.scope,
+      // Account limits repeat on workspace rows; their identity is the limit itself.
+      row.scope === "account" ? null : row.workspace,
+      row.requests,
+      row.request_period_seconds,
+      row.usage,
+      row.usage_period_seconds,
+      row.usage_unit,
+    ]);
+    if (!rowsByKey.has(key)) rowsByKey.set(key, row);
+  }
+  const rows = [...rowsByKey.values()];
   const verified =
     rows.length > 0 &&
     rows.every(
@@ -118,7 +143,7 @@ export async function readModelLimits(
   return {
     status: verified ? DoctorStatus.Pass : DoctorStatus.Unknown,
     reason: verified ? null : rows.length ? DoctorReason.Inconclusive : DoctorReason.NoData,
-    headline: localize({
+    ...localizedHeadline(localize, {
       "en-US": `${model}: ${rows.length} scoped rate limits on this page`,
       "zh-CN": `${model}：本页 ${rows.length} 项分范围限额`,
     }),
@@ -135,8 +160,8 @@ export async function readModelLimits(
 export async function readModelSamples(
   { client, localize, settings }: Surface,
   model: string,
+  end = Date.now(),
 ): Promise<Finding> {
-  const end = Date.now();
   const start = end - 5 * 60_000;
   const result = await pollTelemetryApi(
     client,
@@ -157,7 +182,7 @@ export async function readModelSamples(
     return {
       status: DoctorStatus.Unknown,
       reason: DoctorReason.Timeout,
-      headline: localize({
+      ...localizedHeadline(localize, {
         "en-US": `${model}: monitor samples timed out`,
         "zh-CN": `${model}：分钟采样超时`,
       }),
@@ -170,25 +195,58 @@ export async function readModelSamples(
     (row) => row.metricName === "model_call_count" && row.aggMethod === "sum_pm",
   );
   const points = Array.isArray(callMetric?.points) ? callMetric.points.map(record) : [];
-  const samples = points
+  // `typeof === "number"` admits NaN and Infinity, and a NaN point is not a
+  // measurement: the row used to read "1 minute sample(s)" off a payload whose only
+  // value was unparseable. `finite` is the same guard the limit rows use.
+  const readable = points
     .map((point) => ({
-      timestamp: typeof point.timestamp === "number" ? point.timestamp : null,
-      value: typeof point.value === "number" ? point.value : null,
+      timestamp: finite(point.timestamp),
+      value: finite(point.value),
     }))
-    .filter((point) => point.timestamp !== null && point.value !== null);
+    .filter((point): point is { timestamp: number; value: number } =>
+      Boolean(point.timestamp !== null && point.value !== null),
+    );
+  // The request asked for one specific five-minute window, so only points inside it
+  // answer that question. A payload that parses but sits entirely outside the window
+  // is a mismatch between what was asked and what came back, not a healthy sample.
+  const samples = readable.filter((point) => point.timestamp >= start && point.timestamp <= end);
+  const outsideWindow = readable.length - samples.length;
   return {
+    // Either shape of "no sample in the window" is unverified, not unhealthy: this
+    // row answers "is the model being called", and an empty five-minute window is a
+    // legitimate answer. Only the reason differs — data that landed elsewhere was
+    // read, data that never arrived was not.
     status: samples.length ? DoctorStatus.Pass : DoctorStatus.Unknown,
-    reason: samples.length ? null : DoctorReason.NoData,
-    headline: localize({
-      "en-US": `${model}: ${samples.length} minute sample(s) in the last 5 minutes`,
-      "zh-CN": `${model}：近 5 分钟 ${samples.length} 个分钟采样点`,
-    }),
+    reason: samples.length
+      ? null
+      : readable.length
+        ? DoctorReason.Inconclusive
+        : DoctorReason.NoData,
+    ...localizedHeadline(
+      localize,
+      samples.length
+        ? {
+            "en-US": `${model}: ${samples.length} minute sample(s) in the last 5 minutes`,
+            "zh-CN": `${model}：近 5 分钟 ${samples.length} 个分钟采样点`,
+          }
+        : readable.length
+          ? {
+              "en-US": `${model}: ${readable.length} sample(s) returned, none inside the 5-minute window`,
+              "zh-CN": `${model}：返回 ${readable.length} 个采样点，均不在 5 分钟窗口内`,
+            }
+          : {
+              "en-US": `${model}: no readable minute sample in the last 5 minutes`,
+              "zh-CN": `${model}：近 5 分钟无可读的分钟采样`,
+            },
+    ),
     structured: {
       model,
       window_start: start,
       window_end: end,
       pressure_percent: null,
       samples,
+      points_returned: points.length,
+      points_outside_window: outsideWindow,
     },
     evidence: [
       localize({

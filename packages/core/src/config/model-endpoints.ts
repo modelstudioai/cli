@@ -121,6 +121,17 @@ export function isBeijingWorkspaceEndpoint(baseUrl: string): boolean {
   return match?.[2] === "cn-beijing" && match[1] !== "trial" && match[1] !== "token-plan";
 }
 
+/** Select the same non-billable catalog endpoint used by API-key login validation. */
+export function modelCatalogPath(
+  baseUrl: string,
+  kind: "ordinary" | "token-plan" | "unknown",
+): string {
+  const hostname = hostnameOf(baseUrl);
+  const compatible = kind === "token-plan" || hostname?.endsWith(".maas.aliyuncs.com") === true;
+  if (compatible) return "/compatible-mode/v1/models";
+  return "/api/v1/models?page_no=1&page_size=1";
+}
+
 /**
  * True for Singapore (ap-southeast-1) model hosts: the public intl DashScope
  * domain and ap-southeast-1 workspace / regional POP hosts. Used to align
@@ -132,8 +143,8 @@ export function isSingaporeModelEndpoint(hostOrUrl: string | undefined): boolean
   const hostname = hostnameOf(hostOrUrl);
   if (!hostname) return false;
   if (hostname === "dashscope-intl.aliyuncs.com") return true;
-  const workspaceMaas = hostname.match(/^[a-z0-9-]+\.([a-z0-9-]+)\.(?:pre-)?maas\.aliyuncs\.com$/i);
-  if (workspaceMaas?.[1] === "ap-southeast-1") return true;
+  const workspaceMaas = hostname.match(workspaceHost);
+  if (workspaceMaas?.[2] === "ap-southeast-1") return true;
   const regionalDashscope = hostname.match(/^([a-z0-9-]+)\.dashscope\.aliyuncs\.com$/i);
   return regionalDashscope?.[1] === "ap-southeast-1";
 }

@@ -1,4 +1,6 @@
 import {
+  localizedHeadline,
+  localizedSuggestion,
   DoctorReason,
   DoctorSection,
   DoctorStatus,
@@ -10,6 +12,7 @@ import {
   type DoctorCheckResult,
   type LocalizedText,
 } from "bailian-cli-core";
+import type { NativeMcpAgent } from "../mcp/agent-config.ts";
 import type { Localize } from "./checks.ts";
 import { emitDoctorReport } from "./emit.ts";
 import { buildDoctorLocalContext, doctorCredentialState } from "./local-context.ts";
@@ -17,10 +20,12 @@ import { doctorRuntimeSources } from "./runtime-sources.ts";
 import {
   aggregateStatus,
   buildAgentMcpCheck,
+  attentionHosts,
   hostState,
   hostSubcheck,
   scanHost,
   summarizeStates,
+  summarizeStatesText,
   worstState,
   type HostScan,
 } from "./hosts.ts";
@@ -31,18 +36,53 @@ const MAX_SAMPLE_HOST_IDS = 8;
 const MAX_DETAIL_HOSTS = 3;
 const MAX_LISTED_HOSTS = 12;
 
-/** Hosts that move the aggregate away from pass (same rule as {@link hostState}). */
-function attentionHosts(scans: HostScan[]): HostScan[] {
-  return scans
-    .filter((scan) => {
-      const status = hostState(scan);
-      return status === DoctorStatus.Fail || status === DoctorStatus.Warn;
-    })
-    .sort((left, right) => {
-      const leftBroken = left.entries.some((entry) => entry.state === "broken_link") ? 0 : 1;
-      const rightBroken = right.entries.some((entry) => entry.state === "broken_link") ? 0 : 1;
-      return leftBroken - rightBroken || left.target.id.localeCompare(right.target.id);
-    });
+const MCP_AGENT_BY_HOST: Readonly<Record<string, NativeMcpAgent>> = {
+  codex: "codex",
+  "claude-code": "claude-code",
+  cursor: "cursor",
+  qoder: "qoder",
+  "qwen-code": "qwen-code",
+  "gemini-cli": "gemini",
+  opencode: "opencode",
+  openclaw: "openclaw",
+  dsh: "deepseek-harness",
+  zcode: "zcode",
+  workbuddy: "workbuddy",
+  pi: "pi",
+};
+
+function hostMcpCheck(
+  identity: Parameters<typeof buildAgentMcpCheck>[0],
+  localize: Localize,
+  hostId: string,
+): DoctorCheckResult {
+  const agent = MCP_AGENT_BY_HOST[hostId];
+  if (agent) return buildAgentMcpCheck(identity, localize, { agent });
+  return {
+    id: "agent.mcp",
+    section: DoctorSection.Access,
+    scope: localize({
+      "en-US": "Managed Bailian MCP registrations in native Agent configs (offline)",
+      "zh-CN": "托管百炼 MCP 在宿主原生配置中的注册（离线）",
+    }),
+    status: DoctorStatus.Unknown,
+    reason: DoctorReason.NotApplicable,
+    ...localizedHeadline(localize, {
+      "en-US": `${hostId}: no MCP configuration adapter`,
+      "zh-CN": `${hostId}：无 MCP 配置适配器`,
+    }),
+    subchecks: [
+      {
+        name: "mcp_registered",
+        status: DoctorStatus.Unknown,
+        reason: DoctorReason.NotApplicable,
+        detail: localize({
+          "en-US": "MCP registration checking is not supported for this host",
+          "zh-CN": "该宿主暂不支持 MCP 注册检查",
+        }),
+      },
+    ],
+  };
 }
 
 function sampleHostIds(scans: HostScan[], limit: number): string {
@@ -157,7 +197,9 @@ export default defineCommand({
     const { identity, settings, localize, flags } = ctx;
     const context = buildDoctorLocalContext(identity, settings, doctorRuntimeSources(ctx));
     const installCommand = formatCommand(identity, "skill init");
-    const mcpCheck = buildAgentMcpCheck(identity, localize);
+    const mcpCheck = flags.host
+      ? hostMcpCheck(identity, localize, String(flags.host))
+      : buildAgentMcpCheck(identity, localize);
 
     if (flags.host) {
       const target = getAgentTargets().find((item) => item.id === flags.host);
@@ -170,7 +212,7 @@ export default defineCommand({
           scope: localize(LABELS.scopeOne),
           status: DoctorStatus.Unknown,
           reason: DoctorReason.NotRun,
-          headline: localize({
+          ...localizedHeadline(localize, {
             "en-US": `host "${String(flags.host)}" is not in the current registry`,
             "zh-CN": `宿主 "${String(flags.host)}" 不在当前注册表内`,
           }),
@@ -187,7 +229,12 @@ export default defineCommand({
       }
       const scan = scanHost(target);
       const status = worstState(scan);
-      const headline = `${target.displayName}: ${summarizeStates(scan, localize)}`;
+      const stateText = summarizeStatesText(scan);
+      const headlineText = {
+        "en-US": `${target.displayName}: ${stateText["en-US"]}`,
+        "zh-CN": `${target.displayName}：${stateText["zh-CN"]}`,
+      };
+      const headline = localize(headlineText);
       const check: DoctorCheckResult = {
         id: `agent.${target.id}`,
         section: DoctorSection.Access,
@@ -195,17 +242,23 @@ export default defineCommand({
         status,
         reason: null,
         headline,
+        headlineI18n: headlineText,
         evidence: [
           `${localize({ "en-US": "skills dir", "zh-CN": "技能目录" })} ${target.skillsDir}`,
           headline,
         ],
       };
       if (status !== DoctorStatus.Pass) {
-        check.suggestion = localize(
-          scan.entries.some((entry) => entry.state === "broken_link")
-            ? LABELS.fixBroken
-            : LABELS.fixAll,
-        ).replace("{command}", installCommand);
+        Object.assign(
+          check,
+          localizedSuggestion(
+            localize,
+            scan.entries.some((entry) => entry.state === "broken_link")
+              ? LABELS.fixBroken
+              : LABELS.fixAll,
+            (value) => value.replace("{command}", installCommand),
+          ),
+        );
       }
       const report = buildDoctorReport({
         command: "doctor agent",
@@ -224,20 +277,29 @@ export default defineCommand({
     const attention = attentionHosts(scans);
     const status = aggregateStatus(scans);
     const linkCount = scans.reduce((total, scan) => total + scan.entries.length, 0);
-    const inventory = localize({
+    const inventoryText = {
       "en-US": `${scans.length} host(s) · ${linkCount} link(s)`,
       "zh-CN": `${scans.length} 个宿主 · ${linkCount} 个软链`,
-    });
-    const headline =
-      attention.length === 0
-        ? localize({
-            "en-US": `${inventory} · all clear`,
-            "zh-CN": `${inventory} · 全部正常`,
-          })
-        : localize({
-            "en-US": `${inventory} · ${broken.length} with broken links · ${attention.length} need attention`,
-            "zh-CN": `${inventory} · 断链宿主 ${broken.length} · 需处理 ${attention.length}`,
-          });
+    };
+    // Derived from the aggregate status rather than from `attention` alone: "nothing
+    // is installed anywhere" is a warning whose attention list is empty, and calling
+    // that "all clear" would print a green sentence on a yellow row.
+    const headlineText =
+      status === DoctorStatus.Pass
+        ? {
+            "en-US": `${inventoryText["en-US"]} · all clear`,
+            "zh-CN": `${inventoryText["zh-CN"]} · 全部正常`,
+          }
+        : attention.length === 0
+          ? {
+              "en-US": `${inventoryText["en-US"]} · no bailian skill installed anywhere`,
+              "zh-CN": `${inventoryText["zh-CN"]} · 均未安装 bailian 技能`,
+            }
+          : {
+              "en-US": `${inventoryText["en-US"]} · ${broken.length} with broken links · ${attention.length} need attention`,
+              "zh-CN": `${inventoryText["zh-CN"]} · 断链宿主 ${broken.length} · 需处理 ${attention.length}`,
+            };
+    const headline = localize(headlineText);
     const linksCheck: DoctorCheckResult = {
       id: "agent.links",
       section: DoctorSection.Access,
@@ -245,6 +307,7 @@ export default defineCommand({
       status,
       reason: null,
       headline,
+      headlineI18n: headlineText,
       evidence: attention.length === 0 ? [headline] : attentionEvidence(attention, localize),
       structured: {
         hosts: scans.length,
@@ -255,9 +318,14 @@ export default defineCommand({
       subchecks: scans.map((scan) => hostSubcheck(scan, localize)),
     };
     if (status !== DoctorStatus.Pass) {
-      linksCheck.suggestion = localize(
-        broken.length > 0 ? LABELS.fixBroken : LABELS.fixAll,
-      ).replace("{command}", installCommand);
+      Object.assign(
+        linksCheck,
+        localizedSuggestion(
+          localize,
+          broken.length > 0 ? LABELS.fixBroken : LABELS.fixAll,
+          (value) => value.replace("{command}", installCommand),
+        ),
+      );
     }
 
     const report = buildDoctorReport({

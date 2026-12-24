@@ -4,7 +4,10 @@ import {
   DoctorStatus,
   buildDoctorReport,
   computeDoctorCompletion,
+  doctorChecks,
   doctorReportExitCode,
+  localizedHeadline,
+  localizedSuggestion,
   summarizeDoctorChecks,
   type DoctorCheckResult,
 } from "../src/index.ts";
@@ -118,5 +121,48 @@ describe("doctor report contract", () => {
     expect(report.findings.map((item) => item.id)).toEqual(["account.team_plan"]);
     expect(report.summary.counts.pass).toBe(1);
     expect(Date.parse(report.generatedAt)).not.toBeNaN();
+  });
+
+  test("conclusions and next steps retain independent locale sources", () => {
+    const localize = (text: string | { "en-US": string; "zh-CN": string }) =>
+      typeof text === "string" ? text : text["zh-CN"];
+    const row: DoctorCheckResult = {
+      id: "identity",
+      scope: "scope",
+      status: DoctorStatus.Warn,
+      reason: null,
+      ...localizedHeadline(localize, { "en-US": "English headline", "zh-CN": "中文结论" }),
+      ...localizedSuggestion(localize, { "en-US": "English action", "zh-CN": "中文建议" }),
+    };
+    const report = buildDoctorReport({ command: "doctor", mode: "offline", checks: [row] });
+    expect(report.findings[0]?.conclusion).toEqual({
+      "en-US": "English headline",
+      "zh-CN": "中文结论",
+    });
+    expect(report.findings[0]?.nextSteps[0]?.action).toEqual({
+      "en-US": "English action",
+      "zh-CN": "中文建议",
+    });
+    expect(doctorChecks(report)[0]).toMatchObject({
+      headlineI18n: row.headlineI18n,
+      suggestionI18n: row.suggestionI18n,
+    });
+  });
+
+  test("an explicit diagnostic window is preserved in the report envelope", () => {
+    const window = {
+      start: Date.parse("2026-12-01T00:00:00.000Z"),
+      end: Date.parse("2026-12-08T00:00:00.000Z"),
+      timezone: "UTC",
+      source: "default",
+    } as const;
+    const report = buildDoctorReport({
+      command: "doctor account",
+      mode: "online",
+      generatedAt: "2026-12-08T00:00:00.000Z",
+      window,
+      checks: [],
+    });
+    expect(report.window).toEqual(window);
   });
 });

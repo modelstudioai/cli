@@ -14,6 +14,7 @@ import {
   autoStep,
   buildTelemetryFilters,
   ensureTelemetryRegionSupported,
+  getTelemetryServiceStatus,
   resolveTimeRange,
 } from "../src/commands/shared/telemetry.ts";
 import {
@@ -126,6 +127,17 @@ function assertScopedRequests() {
   for (const request of businessRequests)
     expect(request.Data.cornerstoneParam.switchAgent, request.Api).toBe(mappedAgent);
 }
+
+describe("telemetry service status normalization", () => {
+  test("a non-boolean openStatus remains unknown instead of becoming false", async () => {
+    const client = {
+      console: vi.fn().mockResolvedValue({ data: { openStatus: "true", instanceStatus: "Ready" } }),
+    } as unknown as Client;
+    const status = await getTelemetryServiceStatus(client, "ModelLog");
+    expect(status.openStatus).toBeUndefined();
+    expect(status.instanceStatus).toBe("Ready");
+  });
+});
 
 describe("遥测命令的空间身份与默认 JSON", () => {
   afterEach(() => {
@@ -266,6 +278,40 @@ describe("遥测命令的空间身份与默认 JSON", () => {
     expect(requests.some((request) => request.Api.includes("createTelemetrySlr"))).toBe(false);
   });
 
+  test.each([
+    ["missing", undefined],
+    ["null", null],
+    ["string", "true"],
+  ] as const)(
+    "monitor delivery enable does not submit activation when openStatus is %s",
+    async (_label, openStatus) => {
+      for (const noWait of [false, true]) {
+        mockTelemetryGateway((request) => {
+          if (request.Api.includes("getTelemetryServiceStatus"))
+            return { openStatus, instanceStatus: "NotExist" };
+          if (request.Api.includes("getTelemetryGroupStatus")) return [];
+          if (request.Api.includes("getTelemetrySlrStatus")) return { result: true };
+          return { result: true };
+        });
+        await expect(
+          runTelemetry(
+            telemetryCommands["monitor delivery enable"],
+            makeTelemetryContext({}, { noWait }),
+          ),
+        ).rejects.toMatchObject({
+          exitCode: 1,
+          message: expect.stringContaining("Could not determine whether the CMS service is open"),
+        });
+        expect(
+          requests.some((request) =>
+            /initCmsService|initTelemetryStoreInstance|enableTelemetryGroup/.test(request.Api),
+          ),
+        ).toBe(false);
+        expect(stdoutChunks).toEqual([]);
+      }
+    },
+  );
+
   test("推理详情列表和原始内容回捞均使用目标身份", async () => {
     mockTelemetryGateway((request) =>
       request.Api.endsWith("getModelOriginLog")
@@ -369,6 +415,43 @@ describe("遥测命令的空间身份与默认 JSON", () => {
       assertScopedRequests();
     },
   );
+
+  test("log status 保留未知 SLS 与服务状态且不引导开通", async () => {
+    mockTelemetryGateway((request) => {
+      if (request.Api.includes("getTelemetrySlrStatus")) return { result: null };
+      if (request.Api.includes("getTelemetryServiceStatus")) return { instanceStatus: "Ready" };
+      if (request.Api.includes("getTelemetryGroupStatus"))
+        return [{ workspaceId, telemetryStatus: "disable" }];
+      return {};
+    });
+    const settings = buildSettings({ flags: { output: "text" }, file: {}, env: {} });
+    const stdout = await runTelemetry(
+      telemetryCommands["log status"],
+      makeTelemetryContext(settings),
+    );
+    expect(stdout).toMatch(/SLS Authorization \(SLR\)\s+Unknown/);
+    expect(stdout).toMatch(/Audit Log \(service\)\s+Unknown/);
+    expect(stdout).toMatch(/Inference Log \(service\)\s+Unknown/);
+    expect(stdout).not.toContain("log audit enable");
+    expect(stdout).not.toContain("log inference enable");
+  });
+
+  test("monitor delivery status 不把未知服务状态展示为关闭或引导开通", async () => {
+    mockTelemetryGateway((request) => {
+      if (request.Api.includes("getTelemetrySlrStatus")) return { result: true };
+      if (request.Api.includes("getTelemetryServiceStatus")) return { instanceStatus: "Ready" };
+      if (request.Api.includes("getTelemetryGroupStatus"))
+        return [{ workspaceId, telemetryStatus: "disable" }];
+      return {};
+    });
+    const settings = buildSettings({ flags: { output: "text" }, file: {}, env: {} });
+    const stdout = await runTelemetry(
+      telemetryCommands["monitor delivery status"],
+      makeTelemetryContext(settings),
+    );
+    expect(stdout).toMatch(/Service Open\s+Unknown/);
+    expect(stdout).not.toContain("monitor delivery enable");
+  });
 
   test("未指定空间时保留原身份且不额外查询空间列表", async () => {
     mockTelemetryGateway(() => ({ callCount: 0 }));

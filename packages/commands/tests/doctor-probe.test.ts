@@ -1,16 +1,16 @@
-import { readdirSync } from "node:fs";
 import {
   chmodSync,
   mkdtempSync,
   mkdirSync,
   realpathSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { describe, expect, test } from "vite-plus/test";
+import { machine, tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { describe, expect, test, vi } from "vite-plus/test";
 import {
   BailianError,
   DoctorReason,
@@ -25,6 +25,8 @@ import {
   errorText,
   implicatesCredential,
   overallProbeKind,
+  probeModelCatalog,
+  probeOnce,
   redactSecrets,
   type ProbeAttempt,
 } from "../src/commands/doctor/probe.ts";
@@ -43,8 +45,15 @@ import {
   compatVerdict,
   executableArchitectures,
   scanPathHits,
+  checkCompat,
+  checkVersion,
 } from "../src/commands/doctor/checks.ts";
 import { serverCountLabel } from "../src/commands/doctor/counting.ts";
+
+vi.mock("node:os", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:os")>();
+  return { ...actual, machine: vi.fn(actual.machine) };
+});
 
 describe("probe failure classification", () => {
   test("a transport failure is never an auth rejection", () => {
@@ -99,6 +108,47 @@ describe("probe failure classification", () => {
     ).toBe("permission");
   });
 
+  test("an operation-deny code is not proof of a dead credential", () => {
+    // `UnauthorizedOperation` names an ACL refusal, not a rejected identity, and
+    // the auth list is matched before the permission list. Matching the bare word
+    // turned a pure permission denial into a red row and exit code 1.
+    for (const httpStatus of [200, 403] as const) {
+      expect(
+        classifyProbeError(
+          new BailianError("operation is not authorized", ExitCode.GENERAL, undefined, {
+            api: { httpStatus, apiCode: "UnauthorizedOperation" },
+          }),
+        ),
+      ).toBe("permission");
+    }
+    expect(
+      classifyProbeError(
+        new BailianError("denied", ExitCode.GENERAL, undefined, {
+          api: { httpStatus: 200, apiCode: "AccessDenied.Unauthorized" },
+        }),
+      ),
+    ).toBe("permission");
+    // A credential-specific rejection still names itself.
+    expect(
+      classifyProbeError(
+        new BailianError("invalid", ExitCode.GENERAL, undefined, {
+          api: { httpStatus: 200, apiCode: "InvalidAccessKeyId" },
+        }),
+      ),
+    ).toBe("auth");
+  });
+
+  test("only complete known api codes classify as auth or permission", () => {
+    const authLike = new BailianError("server message", ExitCode.GENERAL, undefined, {
+      api: { httpStatus: 400, apiCode: "TokenExpiredButServiceIsHealthy" },
+    });
+    const permissionLike = new BailianError("server message", ExitCode.GENERAL, undefined, {
+      api: { httpStatus: 400, apiCode: "ForbiddenWithoutMoreContext" },
+    });
+    expect(classifyProbeError(authLike)).toBe("server");
+    expect(classifyProbeError(permissionLike)).toBe("server");
+  });
+
   test("TimeoutError from AbortSignal.timeout is classified as timeout", () => {
     const timedOut = new DOMException("The operation was aborted due to timeout", "TimeoutError");
     expect(classifyProbeError(timedOut)).toBe("timeout");
@@ -119,6 +169,19 @@ describe("probe failure classification", () => {
     ).not.toContain(secret);
     expect(redactSecrets(`Authorization: Bearer ${secret}`, [secret])).not.toContain(secret);
     expect(redactSecrets("Signature=abcDEF123", [])).toContain("[REDACTED]");
+  });
+
+  test("errorText keeps request context after a long server message", () => {
+    const message = "server detail ".repeat(100);
+    const text = errorText(
+      new BailianError(message, ExitCode.GENERAL, undefined, {
+        api: { httpStatus: 503, apiCode: "ServiceUnavailable", requestId: "req-123" },
+      }),
+    );
+    expect(text.startsWith(message)).toBe(true);
+    expect(text).toContain("HTTP 503");
+    expect(text).toContain("code=ServiceUnavailable");
+    expect(text).toContain("request_id=req-123");
   });
 
   test("any other server answer stays the server's own error", () => {
@@ -146,6 +209,77 @@ describe("probe failure classification", () => {
   });
 });
 
+describe("probe response validation", () => {
+  test("a resolved but uninterpretable catalog response is not a pass", async () => {
+    const requestJson = vi.fn(async () => ({}));
+    const result = await probeModelCatalog({ requestJson } as never);
+    expect(result.ok).toBe(false);
+    expect(result.attempts).toHaveLength(1);
+    expect(requestJson).toHaveBeenCalledTimes(1);
+  });
+
+  test("the selected catalog endpoint must return a catalog, never model limits", async () => {
+    const requestJson = vi.fn().mockResolvedValue({ data: [] });
+    const compatible = await probeModelCatalog(
+      { baseUrl: "https://dashscope.aliyuncs.com", requestJson } as never,
+      [],
+      "token-plan",
+    );
+    expect(compatible).toMatchObject({ ok: true, probe: "compatible models" });
+    expect(requestJson).toHaveBeenCalledWith({ path: "/compatible-mode/v1/models" });
+
+    requestJson.mockReset().mockResolvedValue({ output: { models: [] } });
+    const ordinary = await probeModelCatalog(
+      { baseUrl: "https://dashscope-intl.aliyuncs.com", requestJson } as never,
+      [],
+      "ordinary",
+    );
+    expect(ordinary).toMatchObject({ ok: true, probe: "model catalog" });
+    expect(requestJson).toHaveBeenCalledWith({ path: "/api/v1/models?page_no=1&page_size=1" });
+
+    requestJson.mockReset().mockResolvedValue({ output: { quotas: [] } });
+    const limitsOnly = await probeModelCatalog(
+      { baseUrl: "https://dashscope-intl.aliyuncs.com", requestJson } as never,
+      [],
+      "ordinary",
+    );
+    expect(limitsOnly.ok).toBe(false);
+    expect(requestJson).toHaveBeenCalledTimes(1);
+  });
+
+  test("workspace MaaS uses the compatible catalog regardless of key prefix", async () => {
+    const requestJson = vi.fn().mockResolvedValue({ data: [] });
+    const result = await probeModelCatalog(
+      {
+        baseUrl: "https://workspace.cn-beijing.maas.aliyuncs.com/v1",
+        requestJson,
+      } as never,
+      [],
+      "ordinary",
+    );
+    expect(result.ok).toBe(true);
+    expect(requestJson).toHaveBeenCalledWith({ path: "/compatible-mode/v1/models" });
+  });
+
+  test("probeOnce requires an explicit response verdict", async () => {
+    const rejected = await probeOnce(
+      "catalog",
+      async () => ({}),
+      () => false,
+    );
+    expect(rejected.ok).toBe(false);
+    expect(rejected.kind).toBe("unknown");
+    const accepted = await probeOnce(
+      "catalog",
+      async () => ({ list: [] }),
+      (value) => {
+        return Boolean(value && typeof value === "object" && "list" in value);
+      },
+    );
+    expect(accepted.ok).toBe(true);
+  });
+});
+
 describe("version comparison", () => {
   test("a prerelease is older than its own release", () => {
     // Without this, `2.19.0-rc.1` compares equal to `2.19.0` and a genuinely
@@ -155,6 +289,13 @@ describe("version comparison", () => {
     expect(compareSemver("v2.18.2", "2.18.2")).toBe(0);
     expect(compareSemver("2.18.2+build.9", "2.18.2")).toBe(0);
     expect(compareSemver("2.18.10", "2.18.9")).toBe(1);
+    expect(compareSemver("2.19.0-rc.2", "2.19.0-rc.10")).toBe(-1);
+    expect(compareSemver("2.19.0-rc.10", "2.19.0-rc.2")).toBe(1);
+    expect(compareSemver("2.19.0-rc.1", "2.19.0-rc.beta")).toBe(-1);
+    expect(compareSemver("2.19.0-rc.beta", "2.19.0-rc.1")).toBe(1);
+    expect(compareSemver("2.19.0-alpha", "2.19.0-alpha.1")).toBe(-1);
+    expect(compareSemver("2.19.0-alpha.1", "2.19.0-alpha")).toBe(1);
+    expect(compareSemver("2.19.0+one", "2.19.0+two")).toBe(0);
   });
 });
 
@@ -251,8 +392,89 @@ describe("host link legality", () => {
       expect(inspectEntry(join(dir.hostDir, "bailian-empty-foreign"), dir.canonical)).toBe(
         "missing_manifest",
       );
+      const directoryManifest = join(dir.canonical, "bailian-directory-manifest");
+      mkdirSync(join(directoryManifest, "SKILL.md"), { recursive: true });
+      symlinkSync(directoryManifest, join(dir.hostDir, "bailian-directory-manifest"), "dir");
+      expect(inspectEntry(join(dir.hostDir, "bailian-directory-manifest"), dir.canonical)).toBe(
+        "missing_manifest",
+      );
     } finally {
       dir.cleanup();
+    }
+  });
+
+  // Permission modes only bite for an unprivileged non-Windows process: root ignores
+  // the mode bits and Windows needs ACLs, so the case would assert nothing there.
+  const permissionCase =
+    process.platform === "win32" || process.getuid?.() === 0 ? test.skip : test;
+
+  permissionCase("a blocked link target is unreadable, never an invented broken link", () => {
+    // existsSync turns EACCES into false, so a skill whose target sits under a
+    // directory this process may not traverse was reported as a broken link, which
+    // fails the row and the exit code on a machine where nothing is broken.
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-sealed-")));
+    const sealed = join(root, "sealed");
+    const hidden = join(sealed, "bailian-cli");
+    const link = join(root, "bailian-sealed");
+    try {
+      mkdirSync(hidden, { recursive: true });
+      writeFileSync(join(hidden, "SKILL.md"), "# ok\n", "utf8");
+      symlinkSync(hidden, link, "dir");
+      chmodSync(sealed, 0o000);
+      expect(inspectEntry(link, join(root, "canonical"))).toBe("unreadable");
+    } finally {
+      chmodSync(sealed, 0o755);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  permissionCase("the sealed target is genuinely present, so absence was the bug", () => {
+    // Proves the case above exercises the permission path rather than a link that
+    // was broken all along: open the directory and the same entry reads as installed.
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-opened-")));
+    const sealed = join(root, "sealed");
+    const hidden = join(sealed, "bailian-cli");
+    const canonical = join(root, "canonical");
+    const link = join(root, "bailian-opened");
+    try {
+      mkdirSync(hidden, { recursive: true });
+      writeFileSync(join(hidden, "SKILL.md"), "# ok\n", "utf8");
+      mkdirSync(canonical, { recursive: true });
+      symlinkSync(hidden, link, "dir");
+      chmodSync(sealed, 0o000);
+      expect(inspectEntry(link, canonical)).toBe("unreadable");
+      chmodSync(sealed, 0o755);
+      expect(inspectEntry(link, canonical)).toBe("foreign_link");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  permissionCase("a blocked SKILL.md is unreadable, and a true gap stays missing", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-manifest-")));
+    const canonical = join(root, "canonical");
+    const managed = join(canonical, "bailian-cli");
+    const link = join(root, "host", "bailian-cli");
+    try {
+      mkdirSync(managed, { recursive: true });
+      writeFileSync(join(managed, "SKILL.md"), "# ok\n", "utf8");
+      mkdirSync(join(root, "host"), { recursive: true });
+      symlinkSync(managed, link, "dir");
+      expect(inspectEntry(link, canonical)).toBe("installed");
+      chmodSync(managed, 0o000);
+      expect(inspectEntry(link, canonical)).toBe("unreadable");
+      chmodSync(managed, 0o755);
+      // Removing the manifest returns a real missing_manifest, so the new branch did
+      // not swallow the verdict it was meant to keep.
+      rmSync(join(managed, "SKILL.md"));
+      expect(inspectEntry(link, canonical)).toBe("missing_manifest");
+    } finally {
+      try {
+        chmodSync(managed, 0o755);
+      } catch {
+        /* already open */
+      }
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -401,7 +623,63 @@ describe("executable header parsing", () => {
       head.writeUInt32BE(0x00000007, 48);
       head.writeUInt32BE(0x0000000c, 68);
     });
-    expect(executableArchitectures(wide)).toEqual(["arm64", "x64", "x64", "arm64"]);
+    // The last two are the 32-bit ids, and they keep their own names: 0x7 is i386
+    // and 0xc is ARM, not the 64-bit x64 / arm64 the map used to hand out.
+    expect(executableArchitectures(wide)).toEqual(["arm64", "x64", "ia32", "arm"]);
+  });
+
+  test("a 32-bit payload is not named as its 64-bit architecture", () => {
+    // Reporting CPU_TYPE_X86 as `x64` made a 32-only binary look like a match on a
+    // 64-bit host, so the wrong channel payload passed the check silently.
+    const i386 = binaryOf((head) => {
+      head.writeUInt32LE(0xfeedfacf, 0);
+      head.writeUInt32LE(0x00000007, 4);
+    });
+    expect(executableArchitectures(i386)).toEqual(["ia32"]);
+    expect(binaryArchVerdict(executableArchitectures(i386), "x64")).toBe("mismatch");
+    const arm32 = binaryOf((head) => {
+      head.writeUInt32LE(0xfeedfacf, 0);
+      head.writeUInt32LE(0x0000000c, 4);
+    });
+    expect(executableArchitectures(arm32)).toEqual(["arm"]);
+    expect(binaryArchVerdict(executableArchitectures(arm32), "arm64")).toBe("mismatch");
+    // The 64-bit ids keep matching, so this is not a blanket failure.
+    const x64 = binaryOf((head) => {
+      head.writeUInt32LE(0xfeedfacf, 0);
+      head.writeUInt32LE(0x01000007, 4);
+    });
+    expect(binaryArchVerdict(executableArchitectures(x64), "x64")).toBe("matched");
+  });
+
+  test("an unreadable architecture id yields no verdict, not a failed match", () => {
+    // An invented label (`unknown-mach-o-12`) can never equal process.arch, so a
+    // readable header with an unfamiliar cpu type was reported as a definite
+    // mismatch and failed the whole check. Not knowing is not knowing it is wrong.
+    const powerpc = binaryOf((head) => {
+      head.writeUInt32LE(0xfeedfacf, 0);
+      head.writeUInt32LE(0x00000012, 4);
+    });
+    expect(executableArchitectures(powerpc)).toBeUndefined();
+    expect(binaryArchVerdict(executableArchitectures(powerpc), "arm64")).toBe("unreadable");
+    const unknownElf = binaryOf((head) => {
+      head[0] = 0x7f;
+      head.write("ELF", 1, "latin1");
+      head.writeUInt16LE(0x22, 18); // EM_IPPAARCH, not a channel we ship
+    });
+    expect(executableArchitectures(unknownElf)).toBeUndefined();
+  });
+
+  test("a fat table of only unknown ids yields no verdict", () => {
+    // Silently dropping the unrecognised entries must not leave an empty list,
+    // which would otherwise read as "carries no architecture we know about" and
+    // still be judged against the host.
+    const unknownFat = binaryOf((head) => {
+      head.writeUInt32LE(0xbebafeca, 0);
+      head.writeUInt32BE(2, 4);
+      head.writeUInt32BE(0x00000012, 8);
+      head.writeUInt32BE(0x00000018, 28);
+    });
+    expect(executableArchitectures(unknownFat)).toBeUndefined();
   });
 
   test("a header claiming more arches than the file holds does not read past it", () => {
@@ -414,15 +692,101 @@ describe("executable header parsing", () => {
     expect(executableArchitectures(lying)).toEqual(["arm64"]);
   });
 
-  test("the architecture verdict distinguishes mismatch from unreadable", () => {
-    expect(binaryArchVerdict(["arm64"], "arm64")).toBe("matched");
-    expect(binaryArchVerdict(["x64"], "arm64")).toBe("mismatch");
-    expect(binaryArchVerdict(["x64", "arm64"], "arm64")).toBe("matched");
-    expect(binaryArchVerdict(undefined, "arm64")).toBe("unreadable");
+  test("the architecture verdict normalizes OS machine names and preserves unknowns", () => {
+    for (const [machineName, nodeArch] of [
+      ["x86_64", "x64"],
+      ["AMD64", "x64"],
+      ["aarch64", "arm64"],
+      ["ARM64", "arm64"],
+      ["i686", "ia32"],
+    ] as const) {
+      expect(binaryArchVerdict([nodeArch], machineName)).toBe("matched");
+      expect(binaryArchVerdict([nodeArch === "x64" ? "arm64" : "x64"], machineName)).toBe(
+        "mismatch",
+      );
+    }
+    expect(binaryArchVerdict(["x64"], "riscv64")).toBe("unreadable");
+    expect(binaryArchVerdict(undefined, "x86_64")).toBe("unreadable");
   });
 });
 
 describe("compat top-level verdict", () => {
+  const localizeZh = (text: LocalizedText): string =>
+    typeof text === "string" ? text : text["zh-CN"];
+
+  test("version keeps a bilingual headline for live report consumers", () => {
+    const expected = "2.18.2 (npm)";
+    expect(checkVersion(BLANK_IDENTITY, BLANK_CONTEXT, localizeEn)).toMatchObject({
+      headline: expected,
+      headlineI18n: { "en-US": expected, "zh-CN": expected },
+    });
+  });
+
+  test("a supported runtime keeps a bilingual compat headline", () => {
+    const expected = `${process.platform} ${process.arch} · Node ${process.versions.node}`;
+    expect(checkCompat(BLANK_IDENTITY, BLANK_CONTEXT, localizeEn)).toMatchObject({
+      status: DoctorStatus.Pass,
+      headline: expected,
+      headlineI18n: { "en-US": expected, "zh-CN": expected },
+    });
+  });
+
+  test("an unsupported Node version keeps the failure headline bilingual", () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process.versions, "node")!;
+    Object.defineProperty(process.versions, "node", { ...descriptor, value: "18.16.0" });
+    try {
+      const expected = `${process.platform} ${process.arch} · Node 18.16.0 (< 18.17.0)`;
+      expect(checkCompat(BLANK_IDENTITY, BLANK_CONTEXT, localizeZh)).toMatchObject({
+        status: DoctorStatus.Fail,
+        headline: expected,
+        headlineI18n: { "en-US": expected, "zh-CN": expected },
+      });
+    } finally {
+      Object.defineProperty(process.versions, "node", descriptor);
+    }
+  });
+
+  test.runIf(executableArchitectures(process.execPath) !== undefined)(
+    "an architecture mismatch never mixes localized detail into the English headline",
+    () => {
+      const actualHost = machine();
+      const mismatchedHost = (actualHost === "x64" ? "arm64" : "x64") as ReturnType<typeof machine>;
+      vi.mocked(machine).mockReturnValue(mismatchedHost);
+      try {
+        const report = checkCompat(
+          BLANK_IDENTITY,
+          { ...BLANK_CONTEXT, installMethod: "binary" },
+          localizeZh,
+        );
+        expect(report.status).toBe(DoctorStatus.Fail);
+        expect(report.headline).toContain(mismatchedHost);
+        expect(report.headlineI18n?.["zh-CN"]).toBe(report.headline);
+        expect(report.headlineI18n?.["en-US"]).toContain("executable carries");
+        expect(report.headlineI18n?.["en-US"]).not.toContain("可执行文件");
+        expect(report.subchecks?.[0]).not.toHaveProperty("detailI18n");
+      } finally {
+        vi.mocked(machine).mockReturnValue(actualHost);
+      }
+    },
+  );
+
+  test("the host architecture comes from the OS rather than the Node ABI", () => {
+    const actualHost = machine();
+    const simulatedHost = "riscv64" as ReturnType<typeof machine>;
+    vi.mocked(machine).mockReturnValue(simulatedHost);
+    try {
+      const report = checkCompat(
+        BLANK_IDENTITY,
+        { ...BLANK_CONTEXT, installMethod: "binary" },
+        localizeEn,
+      );
+      expect(report.status).toBe(DoctorStatus.Unknown);
+      expect(report.subchecks?.[0]?.detail).toContain(`host architecture ${simulatedHost}`);
+    } finally {
+      vi.mocked(machine).mockReturnValue(actualHost);
+    }
+  });
+
   test("a red architecture subcheck reaches the exit code", () => {
     // The whole point: the report must not look red while behaving green.
     expect(
@@ -547,6 +911,59 @@ describe("PATH sweep", () => {
       }
     },
   );
+
+  test.runIf(process.platform !== "win32")(
+    "POSIX PATH hits must be executable regular files",
+    async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-posix-path-")));
+      const executableDir = join(root, "executable");
+      const plainDir = join(root, "plain");
+      const directoryDir = join(root, "directory");
+      mkdirSync(executableDir);
+      mkdirSync(plainDir);
+      mkdirSync(join(directoryDir, "bl"), { recursive: true });
+      const executable = join(executableDir, "bl");
+      writeFileSync(executable, "#!/bin/sh\n");
+      chmodSync(executable, 0o755);
+      const plain = join(plainDir, "bl");
+      writeFileSync(plain, "not executable\n");
+      chmodSync(plain, 0o644);
+      const savedPath = process.env.PATH;
+      try {
+        process.env.PATH = [plainDir, directoryDir, executableDir].join(delimiter);
+        const scan = await scanPathHits(["bl"]);
+        expect(scan.hits).toEqual([executable]);
+        expect(scan.skipped).toEqual([]);
+      } finally {
+        process.env.PATH = savedPath;
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test("Windows PATH candidates follow PATHEXT order", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-win-path-")));
+    const cmd = join(root, "BL.CMD");
+    const exe = join(root, "BL.EXE");
+    writeFileSync(cmd, "@echo off\n");
+    writeFileSync(exe, "binary\n");
+    const savedPath = process.env.PATH;
+    const savedPathext = process.env.PATHEXT;
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
+    try {
+      Object.defineProperty(process, "platform", { value: "win32" });
+      process.env.PATH = root;
+      process.env.PATHEXT = ".CMD;.EXE";
+      const scan = await scanPathHits(["bl"]);
+      expect(scan.hits.map((hit) => hit.toLowerCase())).toEqual([cmd.toLowerCase()]);
+    } finally {
+      if (platformDescriptor) Object.defineProperty(process, "platform", platformDescriptor);
+      process.env.PATH = savedPath;
+      if (savedPathext === undefined) delete process.env.PATHEXT;
+      else process.env.PATHEXT = savedPathext;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   test("a dead PATH entry is silently tolerated", async () => {
     const savedPath = process.env.PATH;

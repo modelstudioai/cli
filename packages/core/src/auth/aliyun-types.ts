@@ -61,7 +61,11 @@ export interface OpenApiCredentialProvider {
    * STS / save — used by doctor-style peeks even when the provider is the
    * bound OpenAPI wrapper that otherwise resolves identity first.
    */
-  peekConsoleCredential(
+  /**
+   * Optional: a provider written before this method existed must keep compiling.
+   * A missing implementation means "no cached session to peek", never a crash.
+   */
+  peekConsoleCredential?(
     target: Omit<ConsoleCredential, "token" | "source">,
   ): Promise<ConsoleCredential | undefined>;
   saveConsoleCredential(

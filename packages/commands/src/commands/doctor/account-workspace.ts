@@ -12,7 +12,7 @@ import {
   workspaceSwitchAgent,
   type ConsoleWorkspaceInfo,
 } from "../shared/workspace.ts";
-import { serverCountLabel } from "./counting.ts";
+import { serverCountLabelText } from "./counting.ts";
 
 type Surface = Pick<CommandContext, "client" | "settings" | "identity" | "localize">;
 type Finding = Omit<DoctorCheckResult, "id" | "section" | "scope">;
@@ -70,13 +70,16 @@ export async function readAccountWorkspace({
   }
   const visible = match && !malformed ? true : complete && !malformed ? false : null;
   const incomplete = malformed || (target ? visible === null : !seen.size && !complete);
-  const label = serverCountLabel(total, seen.size, localize);
-  const headline = target
-    ? localize({
+  const labelText = serverCountLabelText(total, seen.size);
+  const labelEn = typeof labelText === "string" ? labelText : labelText["en-US"];
+  const labelZh = typeof labelText === "string" ? labelText : labelText["zh-CN"];
+  const headlineText = target
+    ? {
         "en-US": `Target ${target}: ${visible === true ? "visible" : visible === false ? "not visible" : "visibility unverified"}`,
         "zh-CN": `目标空间 ${target}：${visible === true ? "可见" : visible === false ? "不可见" : "可见性未核验"}`,
-      })
-    : localize({ "en-US": `${label} workspace(s) visible`, "zh-CN": `可见空间 ${label} 个` });
+      }
+    : { "en-US": `${labelEn} workspace(s) visible`, "zh-CN": `可见空间 ${labelZh} 个` };
+  const headline = localize(headlineText);
   return {
     switchAgent: match && complete && !malformed ? workspaceSwitchAgent(match) : undefined,
     finding: {
@@ -87,6 +90,7 @@ export async function readAccountWorkspace({
           : DoctorStatus.Pass,
       reason: incomplete ? DoctorReason.Inconclusive : null,
       headline,
+      headlineI18n: headlineText,
       evidence: [
         localize({
           "en-US": `Console site: ${site}; region: ${region}; rows read: ${seen.size}`,

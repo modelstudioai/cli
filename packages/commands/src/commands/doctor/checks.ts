@@ -1,8 +1,14 @@
 import { closeSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
-import { readdir as readdirAsync } from "node:fs/promises";
-import { delimiter, dirname, join, resolve } from "node:path";
-import { homedir } from "node:os";
 import {
+  readdir as readdirAsync,
+  realpath as realpathAsync,
+  stat as statAsync,
+} from "node:fs/promises";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { homedir, machine } from "node:os";
+import {
+  localizedHeadline,
+  localizedSuggestion,
   DoctorReason,
   DoctorSection,
   DoctorStatus,
@@ -18,9 +24,9 @@ import type { DoctorLocalContext } from "./local-context.ts";
 import {
   aggregateStatus,
   buildAgentMcpCheck,
+  attentionHosts,
   hostSubcheck,
   scanHost,
-  worstState,
 } from "./hosts.ts";
 
 export type Localize = (text: LocalizedText) => string;
@@ -34,36 +40,28 @@ const MIN_NODE_VERSION = "18.17.0";
 /** Sample host ids named in the compact `agent` evidence line. */
 const MAX_AGENT_SAMPLE_IDS = 3;
 
-function parseSemverParts(version: string): number[] {
-  return version
-    .replace(/^v/, "")
-    .split("-")[0]!
-    .split("+")[0]!
-    .split(".")
-    .map((part) => Number.parseInt(part, 10) || 0);
+interface SemVer {
+  core: [number, number, number];
+  prerelease: (string | number)[];
 }
 
-/**
- * True for a `-rc.1` style prerelease.
- *
- * `+build.9` is deliberately excluded: semver treats build metadata as equal,
- * so calling it a prerelease would rank `2.18.2+build.9` below `2.18.2`.
- */
-function isPrerelease(version: string): boolean {
-  return version.replace(/^v/, "").includes("-");
+function parseSemver(version: string): SemVer | undefined {
+  const match = version
+    .trim()
+    .match(/^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/);
+  if (!match) return undefined;
+  const prerelease = match[4]?.split(".").map((part) => (/^\d+$/.test(part) ? Number(part) : part));
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: prerelease ?? [],
+  };
 }
 
-/** Return true when `current` satisfies `>= required` for a simple x.y.z pair. */
+/** Return true when `current` satisfies `>= required` for a complete x.y.z version. */
 export function satisfiesMinVersion(current: string, required: string): boolean {
-  const left = parseSemverParts(current);
-  const right = parseSemverParts(required);
-  for (let index = 0; index < 3; index++) {
-    const lower = left[index] ?? 0;
-    const floor = right[index] ?? 0;
-    if (lower > floor) return true;
-    if (lower < floor) return false;
-  }
-  return true;
+  const left = parseSemver(current);
+  const right = parseSemver(required);
+  return Boolean(left && right && compareSemver(current, required) >= 0);
 }
 
 /** Abbreviate the home directory to `~` so long paths fit one terminal line. */
@@ -76,20 +74,33 @@ export function shortenPath(path: string): string {
   return path;
 }
 
-/** -1 / 0 / 1 for a simple x.y.z pair. */
+/** SemVer precedence, including numeric prerelease identifiers and build metadata. */
 export function compareSemver(left: string, right: string): number {
-  const leftParts = parseSemverParts(left);
-  const rightParts = parseSemverParts(right);
+  const leftVersion = parseSemver(left);
+  const rightVersion = parseSemver(right);
+  if (!leftVersion || !rightVersion) return 0;
   for (let index = 0; index < 3; index++) {
-    const lower = leftParts[index] ?? 0;
-    const upper = rightParts[index] ?? 0;
+    const lower = leftVersion.core[index]!;
+    const upper = rightVersion.core[index]!;
     if (lower > upper) return 1;
     if (lower < upper) return -1;
   }
-  // Same x.y.z: a release outranks its own prerelease, otherwise `2.19.0-rc.1`
-  // would look like an equal copy and hide a genuinely newer install.
-  if (isPrerelease(left) && !isPrerelease(right)) return -1;
-  if (!isPrerelease(left) && isPrerelease(right)) return 1;
+  if (leftVersion.prerelease.length === 0 || rightVersion.prerelease.length === 0) {
+    if (leftVersion.prerelease.length === rightVersion.prerelease.length) return 0;
+    return leftVersion.prerelease.length === 0 ? 1 : -1;
+  }
+  const length = Math.max(leftVersion.prerelease.length, rightVersion.prerelease.length);
+  for (let index = 0; index < length; index++) {
+    const lower = leftVersion.prerelease[index];
+    const upper = rightVersion.prerelease[index];
+    if (lower === undefined) return -1;
+    if (upper === undefined) return 1;
+    if (lower === upper) continue;
+    if (typeof lower === "number" && typeof upper === "number") return lower > upper ? 1 : -1;
+    if (typeof lower === "number") return -1;
+    if (typeof upper === "number") return 1;
+    return lower > upper ? 1 : -1;
+  }
   return 0;
 }
 
@@ -126,34 +137,51 @@ export function versionOwnedByPathHit(hit: string, npmPackage: string): string |
 }
 
 type DirRead = { entries: string[] } | { missing: true } | { stalled: true };
+type CandidateRead = { target: string } | { missing: true } | { stalled: true };
 
-/**
- * One directory read, bounded so a stalled mount cannot hang the report.
- *
- * The three outcomes are kept apart on purpose. A PATH entry that does not
- * exist is routine — people carry dead entries around for years — and must
- * never turn into a warning. An entry that timed out or could not be opened is
- * a real blind spot: reporting it is the only way the reader knows the
- * multi-install answer is incomplete.
- */
+/** One directory read, bounded so a stalled mount cannot hang the report. */
 async function readDirBounded(dir: string, timeoutMs: number): Promise<DirRead> {
-  // Both branches resolve. A rejected loser in Promise.race is an unhandled
-  // rejection, and Node's default mode turns that into a crash — a stalled
-  // directory must degrade the report, not kill it.
-  const listing: Promise<DirRead> = readdirAsync(dir).then(
-    (entries) => ({ entries }),
-    (error: unknown) => {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return { missing: true };
-      return { stalled: true };
-    },
-  );
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      listing,
+      readdirAsync(dir).then((entries) => ({ entries })),
       new Promise<DirRead>((resolvePromise) => {
-        timer = setTimeout(() => resolvePromise({ stalled: true }), timeoutMs);
+        timer = setTimeout(() => resolvePromise({ stalled: true }), Math.max(1, timeoutMs));
+      }),
+    ]);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return { missing: true };
+    return { stalled: true };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Resolve one PATH candidate without blocking the event loop on filesystem I/O. */
+async function executableTargetBounded(path: string, timeoutMs: number): Promise<CandidateRead> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const operation = async (): Promise<CandidateRead> => {
+    try {
+      const stat = await statAsync(path);
+      if (!stat.isFile()) return { missing: true };
+      if (process.platform !== "win32" && (stat.mode & 0o111) === 0) return { missing: true };
+      try {
+        return { target: await realpathAsync(path) };
+      } catch {
+        return { target: path };
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return { missing: true };
+      return { stalled: true };
+    }
+  };
+  try {
+    return await Promise.race([
+      operation(),
+      new Promise<CandidateRead>((resolvePromise) => {
+        timer = setTimeout(() => resolvePromise({ stalled: true }), Math.max(1, timeoutMs));
       }),
     ]);
   } finally {
@@ -174,16 +202,21 @@ export interface PathScanResult {
   unexamined: string[];
 }
 
-/**
- * Distinct installs of `binNames` found on PATH, deduped by resolved target so
- * the `bl` / `bailian` aliases of a single package count once. Returns the first
- * PATH location seen for each unique target.
- *
- * Each directory read is bounded by a deadline: a PATH entry sitting on a
- * sleeping network mount must not turn an offline checkup into an indefinite
- * hang, and silently dropping it would hide the gap. Skipped entries are
- * returned so the report can say what it did not look at.
- */
+const WINDOWS_PATHEXT = [
+  ".COM",
+  ".EXE",
+  ".BAT",
+  ".CMD",
+  ".VBS",
+  ".VBE",
+  ".JS",
+  ".JSE",
+  ".WSF",
+  ".WSH",
+  ".MSC",
+];
+
+/** Distinct executable installs of `binNames` found on PATH. */
 export async function scanPathHits(
   binNames: string[],
   perDirTimeoutMs = 250,
@@ -192,15 +225,18 @@ export async function scanPathHits(
   const pathValue = process.env.PATH ?? process.env.Path ?? "";
   if (!pathValue) return { hits: [], skipped: [], unexamined: [] };
   const dirSet = pathValue.split(delimiter).filter((entry) => entry.length > 0);
-  const exeExtensions = process.platform === "win32" ? [".exe", ".cmd", ".ps1", ""] : [""];
+  const windows = process.platform === "win32";
+  const configuredPathext = process.env.PATHEXT?.split(";")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const exeExtensions = windows
+    ? [...(configuredPathext?.length ? configuredPathext : WINDOWS_PATHEXT), ""]
+    : [""];
   const seenTargets = new Map<string, string>();
   const skipped: string[] = [];
   const unexamined: string[] = [];
-  // A per-directory deadline still allows N slow directories to add up: 68 PATH
-  // entries at 250ms each is a 17-second "offline" check. The sweep gets one
-  // overall budget as well, and everything after it is declared unexamined.
   const deadline = Date.now() + totalBudgetMs;
-  for (const dir of dirSet) {
+  directoryLoop: for (const dir of dirSet) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
       unexamined.push(dir);
@@ -211,20 +247,34 @@ export async function scanPathHits(
       if ("stalled" in read) skipped.push(dir);
       continue;
     }
-    const lowered = new Set(read.entries.map((name) => name.toLowerCase()));
+    const exactNames = new Set(read.entries);
+    const lowerNames = windows
+      ? new Set(read.entries.map((name) => name.toLowerCase()))
+      : undefined;
     for (const bin of binNames) {
       for (const extension of exeExtensions) {
         const candidateName = `${bin}${extension}`;
-        if (lowered.has(candidateName.toLowerCase())) {
-          const candidate = join(dir, candidateName);
-          let target = candidate;
-          try {
-            target = realpathSync(candidate);
-          } catch {
-            /* keep the lexical path when the target cannot be resolved */
-          }
-          if (!seenTargets.has(target)) seenTargets.set(target, candidate);
+        const listed = windows
+          ? lowerNames!.has(candidateName.toLowerCase())
+          : exactNames.has(candidateName) || process.platform === "darwin";
+        if (!listed) continue;
+        const candidateRemaining = deadline - Date.now();
+        if (candidateRemaining <= 0) {
+          unexamined.push(dir);
+          continue directoryLoop;
         }
+        const resolved = await executableTargetBounded(
+          join(dir, candidateName),
+          Math.min(perDirTimeoutMs, candidateRemaining),
+        );
+        if ("stalled" in resolved) {
+          if (!skipped.includes(dir)) skipped.push(dir);
+          continue;
+        }
+        if ("missing" in resolved) continue;
+        if (!seenTargets.has(resolved.target))
+          seenTargets.set(resolved.target, join(dir, candidateName));
+        break;
       }
     }
   }
@@ -236,16 +286,50 @@ const PATH_SCOPE: LocalizedText = {
   "zh-CN": "当前执行程序、安装方式与 PATH 多份安装",
 };
 
-/** Mach-O / ELF / PE machine ids mapped onto the Node `process.arch` names. */
+/**
+ * Mach-O / ELF / PE machine ids mapped onto Node `process.arch` names.
+ *
+ * Only a name Node can actually report may appear here, because the whole check
+ * is `arches.includes(process.arch)`. A 32-bit id must not borrow the 64-bit
+ * name: `CPU_TYPE_X86` (0x7) is 32-bit i386 and `CPU_TYPE_ARM` (0xc) is 32-bit
+ * ARM, so mapping them to `x64` / `arm64` made a 32-bit payload on a 64-bit host
+ * read as a match — a silent green light on the wrong binary. The 64-bit Mach-O
+ * ids carry the `0x0100_0000` ABI flag, which is why 0x01000007 and 0x0100000c
+ * are the x64 / arm64 ones. Ids keep their own honest names (`ia32`, `arm`) so a
+ * genuinely 32-bit runtime still matches, and an unlisted id yields no verdict
+ * below rather than an invented architecture string that could only mismatch.
+ */
 const MACH_O_CPUS: Record<number, string> = {
-  0x00000007: "x64",
-  0x01000007: "x64",
-  0x0000000c: "arm64",
-  0x0100000c: "arm64",
+  0x00000007: "ia32", // CPU_TYPE_X86, 32-bit
+  0x01000007: "x64", // CPU_TYPE_X86 with the 64-bit ABI flag
+  0x0000000c: "arm", // CPU_TYPE_ARM, 32-bit
+  0x0100000c: "arm64", // CPU_TYPE_ARM with the 64-bit ABI flag
   0x0100000e: "arm64", // arm64e, close enough for a channel match
 };
-const ELF_MACHINES: Record<number, string> = { 0x3e: "x64", 0xb7: "arm64" };
-const PE_MACHINES: Record<number, string> = { 0x8664: "x64", 0xaa64: "arm64" };
+const ELF_MACHINES: Record<number, string> = {
+  0x03: "ia32", // EM_386
+  0x28: "arm", // EM_ARM, 32-bit
+  0x3e: "x64", // EM_X86_64
+  0xb7: "arm64", // EM_AARCH64
+};
+const PE_MACHINES: Record<number, string> = {
+  0x014c: "ia32", // IMAGE_FILE_MACHINE_I386
+  0x01c0: "arm", // IMAGE_FILE_MACHINE_ARM
+  0x8664: "x64",
+  0xaa64: "arm64",
+};
+
+/**
+ * An architecture we can name, or none at all.
+ *
+ * Inventing a label (`unknown-mach-o-18`) was worse than saying nothing: it can
+ * never equal `process.arch`, so an unfamiliar but perfectly readable header was
+ * judged a definite mismatch and failed the check. Not knowing is `undefined`,
+ * which the caller reports as no verdict.
+ */
+function namedArch(name: string | undefined): string[] | undefined {
+  return name ? [name] : undefined;
+}
 
 /**
  * Architecture(s) a native executable carries, read from its header.
@@ -267,11 +351,11 @@ export function executableArchitectures(path: string): string[] | undefined {
     const magic = head.readUInt32LE(0);
     if (magic === 0xfeedfacf || magic === 0xfeedface) {
       const cpu = head.readUInt32LE(4);
-      return [MACH_O_CPUS[cpu] ?? `unknown-mach-o-${cpu}`];
+      return namedArch(MACH_O_CPUS[cpu]);
     }
     if (magic === 0xcffaedfe || magic === 0xcefaedfe) {
       const cpu = head.readUInt32BE(4);
-      return [MACH_O_CPUS[cpu] ?? `unknown-mach-o-${cpu}`];
+      return namedArch(MACH_O_CPUS[cpu]);
     }
     if (magic === 0xbebafeca || magic === 0xcafebabe) {
       // A fat header is always written big-endian, so the raw bytes CA FE BA BE
@@ -288,13 +372,14 @@ export function executableArchitectures(path: string): string[] | undefined {
       for (let index = 0; index < entries; index++) {
         const offset = 8 + index * 20;
         const cpu = readCount(offset);
-        arches.push(MACH_O_CPUS[cpu] ?? `unknown-fat-${cpu}`);
+        const name = MACH_O_CPUS[cpu];
+        if (name) arches.push(name);
       }
       return arches.length > 0 ? arches : undefined;
     }
     if (head[0] === 0x7f && head.toString("latin1", 1, 4) === "ELF") {
       const machine = head.readUInt16LE(18);
-      return [ELF_MACHINES[machine] ?? `unknown-elf-${machine}`];
+      return namedArch(ELF_MACHINES[machine]);
     }
     if (head.toString("latin1", 0, 2) === "MZ" && read >= 64) {
       const peOffset = head.readUInt32LE(0x3c);
@@ -303,7 +388,7 @@ export function executableArchitectures(path: string): string[] | undefined {
         const peRead = readSync(handle, pe, 0, 6, peOffset);
         if (peRead === 6 && pe.toString("latin1", 0, 4) === "PE\0\0") {
           const machine = pe.readUInt16LE(4);
-          return [PE_MACHINES[machine] ?? `unknown-pe-${machine}`];
+          return namedArch(PE_MACHINES[machine]);
         }
       }
       return undefined;
@@ -348,11 +433,25 @@ export function compatVerdict(subcheck: DoctorSubcheck): {
  * binary: `undefined` means the header could not be read, which is never
  * evidence of health.
  */
+const NODE_ARCH_BY_MACHINE: Readonly<Record<string, string>> = {
+  x86_64: "x64",
+  amd64: "x64",
+  x64: "x64",
+  i386: "ia32",
+  i486: "ia32",
+  i586: "ia32",
+  i686: "ia32",
+  x86: "ia32",
+  aarch64: "arm64",
+  arm64: "arm64",
+};
+
 export function binaryArchVerdict(
   arches: string[] | undefined,
-  hostArch: string,
+  machineName: string,
 ): "matched" | "mismatch" | "unreadable" {
-  if (arches === undefined) return "unreadable";
+  const hostArch = NODE_ARCH_BY_MACHINE[machineName.toLowerCase()];
+  if (arches === undefined || hostArch === undefined) return "unreadable";
   return arches.includes(hostArch) ? "matched" : "mismatch";
 }
 
@@ -368,39 +467,53 @@ export function binaryArchVerdict(
 function buildBinaryArchSubcheck(
   installMethod: DoctorLocalContext["installMethod"],
   localize: Localize,
-): DoctorSubcheck {
+  machineName = machine(),
+): DoctorSubcheck & { detailI18n: { "en-US": string; "zh-CN": string } } {
   if (installMethod !== "binary") {
+    const detailI18n = {
+      "en-US": `channel ${installMethod} ships no platform executable to match`,
+      "zh-CN": `${installMethod} 渠道不含平台可执行文件，无架构可匹配`,
+    };
     return {
       name: "binary_arch_match",
       status: DoctorStatus.Unknown,
       reason: DoctorReason.NotApplicable,
-      detail: localize({
-        "en-US": `channel ${installMethod} ships no platform executable to match`,
-        "zh-CN": `${installMethod} 渠道不含平台可执行文件，无架构可匹配`,
-      }),
+      detail: localize(detailI18n),
+      detailI18n,
     };
   }
   const arches = executableArchitectures(process.execPath);
-  const verdict = binaryArchVerdict(arches, process.arch);
+  const verdict = binaryArchVerdict(arches, machineName);
   if (arches === undefined || verdict === "unreadable") {
+    const hostKnown = NODE_ARCH_BY_MACHINE[machineName.toLowerCase()] !== undefined;
+    // A readable header with an unfamiliar id is not evidence of health.
+    const detailI18n = hostKnown
+      ? {
+          "en-US": `no architecture could be read from the executable header at ${shortenPath(process.execPath)}`,
+          "zh-CN": `未能从 ${shortenPath(process.execPath)} 的可执行文件头读出架构标识`,
+        }
+      : {
+          "en-US": `host architecture ${machineName} is not recognized; executable compatibility was not verified`,
+          "zh-CN": `无法识别本机架构 ${machineName}，未核验可执行文件兼容性`,
+        };
     return {
       name: "binary_arch_match",
       status: DoctorStatus.Unknown,
       reason: DoctorReason.Inconclusive,
-      detail: localize({
-        "en-US": `could not read an executable header from ${shortenPath(process.execPath)}`,
-        "zh-CN": `无法从 ${shortenPath(process.execPath)} 读出可执行文件头`,
-      }),
+      detail: localize(detailI18n),
+      detailI18n,
     };
   }
+  const detailI18n = {
+    "en-US": `executable carries ${arches.join(", ")}; host is ${machineName}`,
+    "zh-CN": `可执行文件含 ${arches.join(", ")}，本机为 ${machineName}`,
+  };
   return {
     name: "binary_arch_match",
     status: verdict === "matched" ? DoctorStatus.Pass : DoctorStatus.Fail,
     reason: null,
-    detail: localize({
-      "en-US": `executable carries ${arches.join(", ")}; host is ${process.arch}`,
-      "zh-CN": `可执行文件含 ${arches.join(", ")}，本机为 ${process.arch}`,
-    }),
+    detail: localize(detailI18n),
+    detailI18n,
   };
 }
 
@@ -412,11 +525,18 @@ export async function checkPath(
 ): Promise<DoctorCheckResult> {
   const entry = process.argv[1] ? resolve(process.argv[1]) : process.execPath;
   const shortEntry = shortenPath(entry);
-  const headline = localize({
+  const headlineText = {
     "en-US": `${shortEntry} · ${context.installMethod}`,
     "zh-CN": `${shortEntry} · ${context.installMethod}`,
-  });
-  const base = { id: "path", section: DoctorSection.Install, scope: localize(PATH_SCOPE) };
+  };
+  const headline = localize(headlineText);
+  const base = {
+    id: "path",
+    section: DoctorSection.Install,
+    scope: localize(PATH_SCOPE),
+    headline,
+    headlineI18n: headlineText,
+  };
   const scan = await scanPathHits([identity.binName, "bailian"]);
   const uniqueHits = scan.hits;
   // A blind PATH entry means the multi-install answer is incomplete, and an
@@ -455,7 +575,7 @@ export async function checkPath(
         ...blind,
         localize({ "en-US": `running ${shortEntry}`, "zh-CN": `当前运行 ${shortEntry}` }),
       ],
-      suggestion: localize({
+      ...localizedSuggestion(localize, {
         "en-US":
           "The PATH sweep was incomplete (stalled or unreadable directories, or the time budget ran out), so an install sitting in one of them is invisible. Fix access, or shorten PATH, then re-run.",
         "zh-CN":
@@ -478,7 +598,7 @@ export async function checkPath(
           "zh-CN": `PATH 上未找到 ${identity.binName}，当前运行 ${shortEntry}`,
         }),
       ],
-      suggestion: localize({
+      ...localizedSuggestion(localize, {
         "en-US":
           "This looks like a source or ad-hoc run; install the package so PATH and updates resolve.",
         "zh-CN": "这像是在源码或临时方式下运行；请安装发布包，PATH 与升级才会命中。",
@@ -526,7 +646,7 @@ export async function checkPath(
           "zh-CN": `PATH 上存在更新副本：${detail}`,
         }),
       ],
-      suggestion: localize({
+      ...localizedSuggestion(localize, {
         "en-US": `The running copy is older than another PATH hit. Remove the stale copy or fix PATH order, then re-run ${formatCommand(identity, "doctor")} to confirm.`,
         "zh-CN": `本次执行的副本旧于 PATH 上的另一份。请删除旧副本或调整 PATH 顺序，再重跑 ${formatCommand(identity, "doctor")} 确认。`,
       }),
@@ -566,15 +686,18 @@ export async function checkPath(
             }),
         ...(blind ?? []),
       ],
-      suggestion: runningIsOnPath
-        ? localize({
-            "en-US": `Multiple \`${identity.binName}\` binaries are on PATH; ensure the intended one wins (PATH order or remove the stale copy), then re-run doctor.`,
-            "zh-CN": `PATH 上存在多份 \`${identity.binName}\`，请确认命中的是预期副本（调整 PATH 顺序或删除旧副本），再重跑 doctor。`,
-          })
-        : localize({
-            "en-US": `The copy you are reading is not the copy a shell would run. Compare ${shortEntry} with ${detail}.`,
-            "zh-CN": `这份报告和终端实际会跑的不是同一份 bl：${shortEntry} 对比 ${detail}。`,
-          }),
+      ...localizedSuggestion(
+        localize,
+        runningIsOnPath
+          ? {
+              "en-US": `Multiple \`${identity.binName}\` binaries are on PATH; ensure the intended one wins (PATH order or remove the stale copy), then re-run doctor.`,
+              "zh-CN": `PATH 上存在多份 \`${identity.binName}\`，请确认命中的是预期副本（调整 PATH 顺序或删除旧副本），再重跑 doctor。`,
+            }
+          : {
+              "en-US": `The copy you are reading is not the copy a shell would run. Compare ${shortEntry} with ${detail}.`,
+              "zh-CN": `这份报告和终端实际会跑的不是同一份 bl：${shortEntry} 对比 ${detail}。`,
+            },
+      ),
     };
   }
 
@@ -594,7 +717,7 @@ export async function checkPath(
     ...(blind
       ? {
           status: DoctorStatus.Warn,
-          suggestion: localize({
+          ...localizedSuggestion(localize, {
             "en-US":
               "A PATH entry could not be read, so a duplicate install sitting there would be invisible. Check the stalled or permission-denied directory.",
             "zh-CN": "有 PATH 目录读不到，其中的重复安装会被漏掉。请检查卡住或无权限的那个目录。",
@@ -620,6 +743,10 @@ export function checkVersion(
     status: DoctorStatus.Pass,
     reason: null,
     headline: `${identity.version} (${context.installMethod})`,
+    headlineI18n: {
+      "en-US": `${identity.version} (${context.installMethod})`,
+      "zh-CN": `${identity.version} (${context.installMethod})`,
+    },
     evidence: [`${identity.version} (${context.installMethod})`],
   };
 }
@@ -632,7 +759,10 @@ export function checkCompat(
 ): DoctorCheckResult {
   const nodeOk = satisfiesMinVersion(process.versions.node, MIN_NODE_VERSION);
   const platform = `${process.platform} ${process.arch}`;
-  const binaryArchSubcheck = buildBinaryArchSubcheck(context.installMethod, localize);
+  const { detailI18n: binaryArchDetailI18n, ...binaryArchSubcheck } = buildBinaryArchSubcheck(
+    context.installMethod,
+    localize,
+  );
   const scope = localize({
     "en-US": "OS, architecture, and Node runtime vs the install channel's requirement",
     "zh-CN": "系统、架构与 Node 运行时是否满足安装渠道要求",
@@ -646,6 +776,10 @@ export function checkCompat(
       status: DoctorStatus.Fail,
       reason: null,
       headline,
+      headlineI18n: {
+        "en-US": `${platform} · Node ${process.versions.node} (< ${MIN_NODE_VERSION})`,
+        "zh-CN": `${platform} · Node ${process.versions.node} (< ${MIN_NODE_VERSION})`,
+      },
       // Headline already carries os/node; keep one actionable fact for text/JSON.
       evidence: [
         localize({
@@ -653,7 +787,7 @@ export function checkCompat(
           "zh-CN": `Node ${process.versions.node} 低于要求 ${MIN_NODE_VERSION}`,
         }),
       ],
-      suggestion: localize({
+      ...localizedSuggestion(localize, {
         "en-US": `Upgrade Node to >=${MIN_NODE_VERSION}.`,
         "zh-CN": `请将 Node 升级到 >=${MIN_NODE_VERSION}。`,
       }),
@@ -661,10 +795,17 @@ export function checkCompat(
     };
   }
   const verdict = compatVerdict(binaryArchSubcheck);
-  const headline =
+  const headlineText =
     verdict.status === DoctorStatus.Fail
-      ? `${platform} · ${binaryArchSubcheck.detail ?? "architecture mismatch"}`
-      : `${platform} · Node ${process.versions.node}`;
+      ? {
+          "en-US": `${platform} · ${binaryArchDetailI18n["en-US"]}`,
+          "zh-CN": `${platform} · ${binaryArchDetailI18n["zh-CN"]}`,
+        }
+      : {
+          "en-US": `${platform} · Node ${process.versions.node}`,
+          "zh-CN": `${platform} · Node ${process.versions.node}`,
+        };
+  const headline = localize(headlineText);
   return {
     id: "compat",
     section: DoctorSection.Install,
@@ -672,6 +813,7 @@ export function checkCompat(
     status: verdict.status,
     reason: verdict.reason,
     headline,
+    headlineI18n: headlineText,
     // Pass/warn text shows headline only; JSON keeps the same compact fact list.
     evidence:
       verdict.status === DoctorStatus.Pass
@@ -686,7 +828,7 @@ export function checkCompat(
     subchecks: [binaryArchSubcheck],
     ...(verdict.status === DoctorStatus.Fail
       ? {
-          suggestion: localize({
+          ...localizedSuggestion(localize, {
             "en-US":
               "Reinstall the package built for this platform and architecture, then re-run doctor.",
             "zh-CN": "请按当前平台与架构重装对应的包，再重跑 doctor。",
@@ -709,31 +851,79 @@ export function checkConfig(
     "en-US": "Active profile, config file, and credential/base-URL source overrides",
     "zh-CN": "生效 Profile、配置文件与凭证/Base URL 的来源与覆盖关系",
   });
-  const headline = localize({
+  const headlineText = {
     "en-US": `profile ${context.profileName} · key=${keySource} url=${baseUrlSource} · ${shortConfigPath}`,
     "zh-CN": `Profile ${context.profileName} · Key=${keySource} URL=${baseUrlSource} · ${shortConfigPath}`,
-  });
+  };
+  const headline = localize(headlineText);
+  if (context.configFileState === "unreadable") {
+    return {
+      id: "config",
+      section: DoctorSection.Environment,
+      scope,
+      status: DoctorStatus.Warn,
+      reason: null,
+      ...localizedHeadline(localize, {
+        "en-US": `profile ${context.profileName} · config file unreadable · ${shortConfigPath}`,
+        "zh-CN": `Profile ${context.profileName} · 配置文件不可读 · ${shortConfigPath}`,
+      }),
+      evidence: [
+        localize({
+          "en-US":
+            "The config file could not be read; runtime values may have fallen back to defaults",
+          "zh-CN": "配置文件无法读取；运行时配置可能已回退到默认值",
+        }),
+      ],
+      ...localizedSuggestion(localize, {
+        "en-US": `Check read permissions for ${shortConfigPath}, then re-run doctor.`,
+        "zh-CN": `请检查 ${shortConfigPath} 的读取权限，再重跑 doctor。`,
+      }),
+    };
+  }
   if (context.configFileState === "corrupted") {
-    const corruptHeadline = localize({
-      "en-US": `profile ${context.profileName} · config file corrupted · ${shortConfigPath}`,
-      "zh-CN": `Profile ${context.profileName} · 配置文件已损坏 · ${shortConfigPath}`,
-    });
     return {
       id: "config",
       section: DoctorSection.Environment,
       scope,
       status: DoctorStatus.Fail,
       reason: null,
-      headline: corruptHeadline,
+      ...localizedHeadline(localize, {
+        "en-US": `profile ${context.profileName} · config file corrupted · ${shortConfigPath}`,
+        "zh-CN": `Profile ${context.profileName} · 配置文件已损坏 · ${shortConfigPath}`,
+      }),
       evidence: [
         localize({
           "en-US": "JSON parse failed; runtime fell back to defaults",
           "zh-CN": "JSON 解析失败；运行时已回退到默认配置",
         }),
       ],
-      suggestion: localize({
+      ...localizedSuggestion(localize, {
         "en-US": `Fix or recreate ${shortConfigPath}, then re-run doctor.`,
         "zh-CN": `请修复或重建 ${shortConfigPath}，再重跑 doctor。`,
+      }),
+    };
+  }
+  if (context.configFileState === "environment_mismatch") {
+    return {
+      id: "config",
+      section: DoctorSection.Environment,
+      scope,
+      status: DoctorStatus.Fail,
+      reason: null,
+      ...localizedHeadline(localize, {
+        "en-US": `profile ${context.profileName} · config environment mismatch · ${shortConfigPath}`,
+        "zh-CN": `Profile ${context.profileName} · 配置控制面环境不匹配 · ${shortConfigPath}`,
+      }),
+      evidence: [
+        localize({
+          "en-US":
+            "Config file belongs to a different control-plane environment; runtime ignored it and used defaults",
+          "zh-CN": "配置文件属于另一控制面环境；运行时已忽略该文件并使用默认配置",
+        }),
+      ],
+      ...localizedSuggestion(localize, {
+        "en-US": `Fix or recreate ${shortConfigPath} so it matches the selected control-plane environment, then re-run doctor.`,
+        "zh-CN": `请修复或重建 ${shortConfigPath}，使其与当前控制面环境一致，再重跑 doctor。`,
       }),
     };
   }
@@ -745,13 +935,14 @@ export function checkConfig(
       status: DoctorStatus.Warn,
       reason: null,
       headline,
+      headlineI18n: headlineText,
       evidence: [
         localize({
           "en-US": `api-key from ${keySource}; base-url from ${baseUrlSource}`,
           "zh-CN": `api-key 来自 ${keySource}；base-url 来自 ${baseUrlSource}`,
         }),
       ],
-      suggestion: localize({
+      ...localizedSuggestion(localize, {
         "en-US":
           "API key and base URL resolve from different sources and may not match; verify with config show.",
         "zh-CN": "API Key 与 Base URL 来源不同、可能不匹配；请用 config show 核对预期来源。",
@@ -765,6 +956,7 @@ export function checkConfig(
     status: DoctorStatus.Pass,
     reason: null,
     headline,
+    headlineI18n: headlineText,
     evidence: [headline],
   };
 }
@@ -812,7 +1004,8 @@ export function checkIdentity(
   });
 
   if (configured.length === 0) {
-    const empty = localize({ "en-US": "no credentials configured", "zh-CN": "未配置任何凭证" });
+    const emptyText = { "en-US": "no credentials configured", "zh-CN": "未配置任何凭证" };
+    const empty = localize(emptyText);
     return {
       id: "identity",
       section: DoctorSection.Credentials,
@@ -820,18 +1013,20 @@ export function checkIdentity(
       status: DoctorStatus.Warn,
       reason: null,
       headline: empty,
+      headlineI18n: emptyText,
       evidence: [empty],
-      suggestion: localize({
+      ...localizedSuggestion(localize, {
         "en-US": `Configure credentials with ${formatCommand(identity, "auth login")} to enable platform-side checks.`,
         "zh-CN": `运行 ${formatCommand(identity, "auth login")} 配置凭证，才能进行平台侧检查。`,
       }),
       subchecks: [serverVerify],
     };
   }
-  const headline = localize({
+  const headlineText = {
     "en-US": `local · ${parts.join(" · ")}`,
     "zh-CN": `本地 · ${parts.join(" · ")}`,
-  });
+  };
+  const headline = localize(headlineText);
   return {
     id: "identity",
     section: DoctorSection.Credentials,
@@ -839,9 +1034,10 @@ export function checkIdentity(
     status: DoctorStatus.Pass,
     reason: null,
     headline,
+    headlineI18n: headlineText,
     evidence: [headline],
     structured: { configured },
-    suggestion: localize({
+    ...localizedSuggestion(localize, {
       "en-US": `To confirm the credentials actually work, run ${formatCommand(identity, "doctor auth")}.`,
       "zh-CN": `要确认凭证可用，请运行 ${formatCommand(identity, "doctor auth")}。`,
     }),
@@ -873,27 +1069,34 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
   const status = aggregateStatus(scans);
 
   // Bare doctor only names a few problem hosts; full per-host detail is doctor agent.
-  const attention = scans.filter(
-    (scan) => scan.dirState !== "absent" && worstState(scan) !== DoctorStatus.Pass,
-  );
+  // Same rule as `doctor agent` and as the per-host subchecks: a directory that merely
+  // exists is not a host needing attention, so this count and the top-level status can
+  // never describe the same machine differently.
+  const attention = attentionHosts(scans);
   const sampleIds = attention
     .slice(0, MAX_AGENT_SAMPLE_IDS)
     .map((scan) => scan.target.id)
     .join(", ");
-  const inventory = localize({
+  const inventoryText = {
     "en-US": `${canonical.length} skill(s) · ${scans.length} host(s) · ${linkCount} link(s)`,
     "zh-CN": `${canonical.length} 个技能 · ${scans.length} 个宿主 · ${linkCount} 个软链`,
-  });
-  const headline =
+  };
+  const headlineText =
     attention.length > 0
-      ? localize({
-          "en-US": `${inventory} · ${attention.length} host(s) need attention`,
-          "zh-CN": `${inventory} · ${attention.length} 个宿主需处理`,
-        })
-      : localize({
-          "en-US": `${canonical.length} skill(s) installed · ${scans.length} host(s), ${linkCount} link(s)`,
-          "zh-CN": `已安装 ${canonical.length} 个技能 · ${scans.length} 个宿主，${linkCount} 个软链`,
-        });
+      ? {
+          "en-US": `${inventoryText["en-US"]} · ${attention.length} host(s) need attention`,
+          "zh-CN": `${inventoryText["zh-CN"]} · ${attention.length} 个宿主需处理`,
+        }
+      : status !== DoctorStatus.Pass
+        ? {
+            "en-US": `${inventoryText["en-US"]} · no bailian skill installed anywhere`,
+            "zh-CN": `${inventoryText["zh-CN"]} · 均未安装 bailian 技能`,
+          }
+        : {
+            "en-US": `${canonical.length} skill(s) installed · ${scans.length} host(s), ${linkCount} link(s)`,
+            "zh-CN": `已安装 ${canonical.length} 个技能 · ${scans.length} 个宿主，${linkCount} 个软链`,
+          };
+  const headline = localize(headlineText);
   const evidence =
     attention.length === 0
       ? [headline]
@@ -915,6 +1118,7 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
     status,
     reason: null,
     headline,
+    headlineI18n: headlineText,
     evidence,
     subchecks: scans.map((scan) => hostSubcheck(scan, localize)),
     structured: {

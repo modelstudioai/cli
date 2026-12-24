@@ -683,6 +683,8 @@ export function connectedMcpPaths(
   home: string,
   serverCodes: Set<string>,
   onUnreadable: (path: string) => void,
+  onMatch?: (record: ManagedRegistration) => void,
+  agentFilter?: NativeMcpAgent,
 ) {
   type PathsByAgent = Partial<Record<NativeMcpAgent, string[]>>;
   const connections = new Map<string, PathsByAgent>();
@@ -695,8 +697,12 @@ export function connectedMcpPaths(
     return connections;
   }
   const records = Object.values(manifest.registrations).filter(
-    (record) => record && serverCodes.has(record.serverCode),
+    (record) =>
+      record &&
+      serverCodes.has(record.serverCode) &&
+      (!agentFilter || record.agent === agentFilter),
   );
+  const matchedRecords = new Set<ManagedRegistration>();
   for (const agent of MCP_AGENT_IDS) {
     const managed = records.filter((record) => record.agent === agent);
     if (!managed.length) continue;
@@ -740,6 +746,10 @@ export function connectedMcpPaths(
         const paths = connections.get(record.serverCode) ?? {};
         (paths[agent] ??= []).push(path);
         connections.set(record.serverCode, paths);
+        if (!matchedRecords.has(record)) {
+          matchedRecords.add(record);
+          onMatch?.(record);
+        }
       }
     }
   }
@@ -752,6 +762,8 @@ export interface ConnectedMcpInventory {
   managedCount: number;
   /** Fingerprint-matched server codes. */
   matchedCount: number;
+  /** Managed records with at least one matching native entry. */
+  matchedRegistrationCount: number;
   /** Distinct agents with at least one matched registration. */
   agents: NativeMcpAgent[];
   /** Matched server codes, sorted. */
@@ -764,9 +776,9 @@ export interface ConnectedMcpInventory {
   manifest: string;
   /**
    * `empty` — no managed records;
-   * `matched` — at least one native fingerprint still matches;
+   * `matched` — every managed record matches a native config;
    * `stale` — managed records exist but none match native configs;
-   * `unreadable` — manifest could not be parsed.
+   * `unreadable` — manifest or a native config could not be read.
    */
   status: "empty" | "matched" | "stale" | "unreadable";
 }
@@ -776,7 +788,11 @@ export interface ConnectedMcpInventory {
  * still matches the stored fingerprint — same join rule as {@link connectedMcpPaths},
  * without needing a cloud MCP list first.
  */
-export function inventoryConnectedMcp(configDir: string, home: string): ConnectedMcpInventory {
+export function inventoryConnectedMcp(
+  configDir: string,
+  home: string,
+  agentFilter?: NativeMcpAgent,
+): ConnectedMcpInventory {
   const manifest = manifestPath(configDir);
   const unreadable: string[] = [];
   let parsed: RegistrationManifest;
@@ -786,6 +802,7 @@ export function inventoryConnectedMcp(configDir: string, home: string): Connecte
     return {
       managedCount: 0,
       matchedCount: 0,
+      matchedRegistrationCount: 0,
       agents: [],
       serverCodes: [],
       pathsByServer: new Map(),
@@ -795,12 +812,14 @@ export function inventoryConnectedMcp(configDir: string, home: string): Connecte
     };
   }
   const records = Object.values(parsed.registrations).filter(
-    (record): record is ManagedRegistration => Boolean(record?.serverCode && record.agent),
+    (record): record is ManagedRegistration =>
+      Boolean(record?.serverCode && record.agent) && (!agentFilter || record.agent === agentFilter),
   );
   if (records.length === 0) {
     return {
       managedCount: 0,
       matchedCount: 0,
+      matchedRegistrationCount: 0,
       agents: [],
       serverCodes: [],
       pathsByServer: new Map(),
@@ -810,9 +829,17 @@ export function inventoryConnectedMcp(configDir: string, home: string): Connecte
     };
   }
   const codes = new Set(records.map((record) => record.serverCode));
-  const pathsByServer = connectedMcpPaths(configDir, home, codes, (path) => {
-    if (!unreadable.includes(path)) unreadable.push(path);
-  });
+  const matchedRecords = new Set<ManagedRegistration>();
+  const pathsByServer = connectedMcpPaths(
+    configDir,
+    home,
+    codes,
+    (path) => {
+      if (!unreadable.includes(path)) unreadable.push(path);
+    },
+    (record) => matchedRecords.add(record),
+    agentFilter,
+  );
   const serverCodes = [...pathsByServer.keys()].sort();
   const agentSet = new Set<NativeMcpAgent>();
   for (const paths of pathsByServer.values()) {
@@ -822,12 +849,17 @@ export function inventoryConnectedMcp(configDir: string, home: string): Connecte
   return {
     managedCount: records.length,
     matchedCount: serverCodes.length,
+    matchedRegistrationCount: matchedRecords.size,
     agents,
     serverCodes,
     pathsByServer,
     unreadable,
     manifest,
-    status: serverCodes.length > 0 ? "matched" : "stale",
+    status: unreadable.length
+      ? "unreadable"
+      : matchedRecords.size === records.length
+        ? "matched"
+        : "stale",
   };
 }
 

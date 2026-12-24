@@ -16,7 +16,7 @@ import { CONFIG_FILE_KEYS, parseConfigFile, type ConfigFile, type Settings } fro
 import { ensureConfigDir, getConfigPath, isPreConfigPath } from "./paths.ts";
 import type { PreControlPlane } from "./control-plane.ts";
 import { detectOutputFormat } from "../output/formatter.ts";
-import { BailianError } from "../errors/base.ts";
+import { BailianError, UsageError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import type { SourceFlags } from "../types/command.ts";
 import { validateTimeout } from "./validation.ts";
@@ -61,21 +61,24 @@ export function normalizeConfigName(name?: unknown): string | undefined {
   return name;
 }
 
-function configEnvironmentMismatch(path: string): BailianError {
-  return new BailianError(
-    `Config file does not match the selected control-plane environment: ${path}. / 配置文件与当前控制面环境不匹配：${path}。`,
-    ExitCode.USAGE,
-  );
+export class ConfigEnvironmentMismatchError extends UsageError {
+  constructor(path: string) {
+    super(
+      `Config file does not match the selected control-plane environment: ${path}. / 配置文件与当前控制面环境不匹配：${path}。`,
+    );
+    this.name = "ConfigEnvironmentMismatchError";
+  }
+}
+
+export function configEnvironmentMatches(raw: unknown, path: string): boolean {
+  if (isPreConfigPath(path)) {
+    return isConfigBlock(raw) && raw[CONTROL_ENVIRONMENT_KEY] === "pre";
+  }
+  return !isConfigBlock(raw) || !Object.hasOwn(raw, CONTROL_ENVIRONMENT_KEY);
 }
 
 function assertConfigEnvironment(raw: unknown, path: string): void {
-  if (isPreConfigPath(path)) {
-    if (!isConfigBlock(raw) || raw[CONTROL_ENVIRONMENT_KEY] !== "pre") {
-      throw configEnvironmentMismatch(path);
-    }
-  } else if (isConfigBlock(raw) && Object.hasOwn(raw, CONTROL_ENVIRONMENT_KEY)) {
-    throw configEnvironmentMismatch(path);
-  }
+  if (!configEnvironmentMatches(raw, path)) throw new ConfigEnvironmentMismatchError(path);
 }
 
 /** 读完整配置原始对象（不经过 `parseConfigFile` 过滤），保留其他命名配置 block。 */
@@ -91,7 +94,7 @@ function readRawConfigObject(
       return isPreConfigPath(path) ? { [CONTROL_ENVIRONMENT_KEY]: "pre" } : {};
     }
     if (!(error instanceof SyntaxError)) throw error;
-    if (isPreConfigPath(path)) throw configEnvironmentMismatch(path);
+    if (isPreConfigPath(path)) throw new ConfigEnvironmentMismatchError(path);
     onWarning?.({
       code: "CONFIG_CORRUPTED",
       message: {

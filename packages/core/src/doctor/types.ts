@@ -295,12 +295,16 @@ export interface Finding {
   section?: DoctorSectionName;
   /** One-line checkup digest. */
   headline?: string;
+  /** Source text for locale-independent report consumers. */
+  headlineI18n?: BilingualText;
   /** Redacted checkup observations. */
   evidence?: string[];
   /** Machine-readable checkup evidence. */
   structured?: Record<string, unknown>;
   /** Localized next step for a checkup finding. */
   suggestion?: string;
+  /** Source text for locale-independent report consumers. */
+  suggestionI18n?: BilingualText;
   subchecks?: DoctorSubcheck[];
 }
 

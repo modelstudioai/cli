@@ -1,5 +1,6 @@
-import { describe, expect, test } from "vite-plus/test";
-import type { LocalizedText } from "bailian-cli-core";
+import { describe, expect, test, vi } from "vite-plus/test";
+import { DoctorStatus, type LocalizedText } from "bailian-cli-core";
+import { readModelLimits } from "../src/commands/doctor/account-model.ts";
 import {
   describeDelivery,
   describePersonalSubscription,
@@ -12,6 +13,40 @@ import {
 
 const zh = (text: LocalizedText) => (typeof text === "string" ? text : text["zh-CN"]);
 const en = (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]);
+
+describe("model limit scope", () => {
+  test("workspace filtering happens after account limits are split out", async () => {
+    const requestJson = vi.fn(async () => ({
+      output: {
+        quotas: [
+          {
+            model: "qwen-fixture",
+            workspaceId: "workspace-other",
+            modelLimit: { requestLimit: 100, requestLimitPeriod: 60 },
+            workspaceLimit: { requestLimit: 10, requestLimitPeriod: 60 },
+          },
+          {
+            model: "qwen-fixture",
+            modelLimit: { requestLimit: 200, requestLimitPeriod: 60 },
+          },
+        ],
+      },
+    }));
+    const finding = await readModelLimits(
+      {
+        client: { hasCredential: () => false, requestJson },
+        settings: { workspaceId: "workspace-target" },
+        localize: en,
+      } as never,
+      "qwen-fixture",
+    );
+    expect(finding.status).toBe(DoctorStatus.Pass);
+    expect(finding.structured?.limits).toEqual([
+      expect.objectContaining({ scope: "account", requests: 100, workspace: "workspace-other" }),
+      expect.objectContaining({ scope: "account", requests: 200, workspace: null }),
+    ]);
+  });
+});
 
 describe("账号诊断展示", () => {
   test("个人订阅 VALID 保留规格与剩余天数", () => {
@@ -108,7 +143,7 @@ describe("账号诊断展示", () => {
     (openStatus, instanceStatus, deliverySwitch, authorized, detail, status) => {
       expect(
         describeDelivery({ openStatus, instanceStatus }, deliverySwitch, authorized, zh),
-      ).toEqual({ detail, status, reason: status === "unknown" ? "inconclusive" : null });
+      ).toMatchObject({ detail, status, reason: status === "unknown" ? "inconclusive" : null });
     },
   );
   test("英文回退仍显示英文投递状态", () => {

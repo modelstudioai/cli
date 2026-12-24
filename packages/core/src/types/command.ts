@@ -456,6 +456,14 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   /** Inject a lazy signing provider from the selected control profile, without requiring a login. */
   optionalOpenApi?: boolean;
   /**
+   * Read-only diagnostic intent: the runtime may only sign with a credential the
+   * user already holds (static AK/SK, or an OAuth STS that is still live in the
+   * session cache). A stale OAuth session is never refreshed and no STS is minted
+   * for the run, so the command cannot write credentials or spend a token exchange.
+   * Set by `bl doctor account`; see docs/agents/doctor-change.md §D.
+   */
+  readOnlyCredentials?: boolean;
+  /**
    * Runtime-classified operation risk and its user-facing consequence message.
    * Omit for normal commands.
    * High-risk commands must return from `run` on `settings.dryRun` before any

@@ -263,7 +263,7 @@ export const TELEMETRY_SERVICE_STATUS_API =
 export type TelemetryInstanceStatus = "NotExist" | "NotReady" | "Ready";
 
 export interface TelemetryServiceStatus {
-  openStatus: boolean;
+  openStatus?: boolean;
   instanceStatus?: TelemetryInstanceStatus;
   openServiceUrl?: string;
   instanceInfo?: {
@@ -285,6 +285,7 @@ export async function getTelemetryServiceStatus(
     ...(workspaceId ? { workspaceId } : {}),
     serviceType,
   });
+  if (typeof resp.openStatus !== "boolean") resp.openStatus = undefined;
   return resp as unknown as TelemetryServiceStatus;
 }
 

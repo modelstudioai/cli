@@ -203,7 +203,8 @@ export class Client {
     try {
       const unresolved = resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
       const target = provider.resolveConsoleTarget(unresolved, "console");
-      return await provider.peekConsoleCredential(target);
+      // A provider predating this method simply has no cache to peek.
+      return await provider.peekConsoleCredential?.(target);
     } catch {
       return undefined;
     }

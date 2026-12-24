@@ -285,13 +285,18 @@ export const authStage: Middleware = async (ctx, next) => {
     controlSources === sources
       ? settings.recoveryConfigName
       : resolveRecoveryConfigName(controlSources);
-  const createProvider = (controlSources: ResolutionSources) =>
+  const createProvider = (
+    controlSources: ResolutionSources,
+    /** Read-only diagnostics may not mint or refresh anything. */
+    options: { cachedOnly?: boolean } = {},
+  ) =>
     createOpenApiCredentialProvider(controlSources, {
       identity: ctx.identity,
       timeout: settings.timeout,
       debug,
       onAuthExchange,
       dryRun: settings.dryRun,
+      ...options,
       recoveryHint: ctx.hasCommand?.("auth")
         ? aliyunRecoveryHint(
             formatCommand(ctx.identity),
@@ -326,7 +331,11 @@ export const authStage: Middleware = async (ctx, next) => {
   };
   // Required and optional Console calls use the same target and provider.
   // The model credential and its Profile remain independent of this selection.
-  const consoleDependencies = (control: ResolutionSources) => {
+  const consoleDependencies = (
+    control: ResolutionSources,
+    /** Read-only diagnostics may mint nothing: no lazy Console credential, no exchange. */
+    options: { readOnly?: boolean } = {},
+  ) => {
     const oauth = activeConsoleOAuth(control.file, control.preControlPlane?.consoleGateway);
     const consoleSettings = {
       ...settings,
@@ -349,7 +358,7 @@ export const authStage: Middleware = async (ctx, next) => {
         site: consoleSettings.consoleSite,
       });
     }
-    const provider = createProvider(control);
+    const provider = createProvider(control, { cachedOnly: options.readOnly === true });
     let consoleCred: ConsoleCredential | undefined;
     try {
       consoleCred = resolveConsole(control, { includeLegacyToken: true });
@@ -371,7 +380,11 @@ export const authStage: Middleware = async (ctx, next) => {
       consoleCred,
       openApiProvider: provider,
       consoleAccountSources: control,
-      resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
+      // A read-only diagnostic reports the missing session instead of exchanging a
+      // Console token behind the user's back (docs/agents/doctor-change.md §D).
+      ...(options.readOnly
+        ? {}
+        : { resolveConsoleOpenApiCredential: () => provider.getCredential("console") }),
     };
   };
   const apiTarget = selectApiKeyTarget(ctx);
@@ -490,9 +503,17 @@ export const authStage: Middleware = async (ctx, next) => {
     // In pre-release mode never fall back from an unavailable Console source to
     // the model Profile, even when that Profile has valid Console credentials.
     const controlSources = settings.preControlPlane ? ctx.controlSources : sources;
+    // A diagnostic must never pay for a credential it is only probing: under
+    // `readOnlyCredentials` the signing provider may use static AK/SK or an
+    // already-cached OAuth STS, but must not refresh tokens, exchange STS, or
+    // write configuration (docs/agents/doctor-change.md §D). Business commands
+    // keep the ordinary provider.
+    const readOnlySigning = command.readOnlyCredentials === true;
     const signingProvider =
       command.optionalOpenApi && controlSources
-        ? bindOpenApiConsoleCredentials(createProvider(controlSources))
+        ? bindOpenApiConsoleCredentials(
+            createProvider(controlSources, { cachedOnly: readOnlySigning }),
+          )
         : undefined;
     const apiClientDeps = {
       ...base,
@@ -510,7 +531,7 @@ export const authStage: Middleware = async (ctx, next) => {
       try {
         ctx.client = new Client({
           ...apiClientDeps,
-          ...consoleDependencies(controlSources),
+          ...consoleDependencies(controlSources, { readOnly: readOnlySigning }),
           ...(signingProvider ? { openApiProvider: signingProvider } : {}),
         });
       } catch {

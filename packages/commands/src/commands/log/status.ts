@@ -19,7 +19,7 @@ export const LOG_SERVICE_TYPES = {
 } as const;
 
 export interface LogServiceStatus {
-  slrAuthorized: boolean;
+  slrAuthorized: boolean | null;
   audit: TelemetryServiceStatus;
   inference: TelemetryServiceStatus;
   /** Delivery switch per kind: true = on, false = off, null = never configured. */
@@ -41,12 +41,14 @@ export async function fetchLogServiceStatus(
     getLogSwitch(client, "audit", workspaceId),
     getLogSwitch(client, "inference", workspaceId),
   ]);
-  const slrAuthorized = unwrapConsolePrimitive<boolean>(slrRaw) === true;
+  const slrValue = unwrapConsolePrimitive<boolean>(slrRaw);
+  const slrAuthorized = typeof slrValue === "boolean" ? slrValue : null;
 
   return { slrAuthorized, audit, inference, auditSwitch, inferenceSwitch };
 }
 
 function statusText(status: TelemetryServiceStatus): string {
+  if (status.openStatus === undefined) return "Unknown";
   if (!status.openStatus) return "Not activated";
   return status.instanceStatus ?? "-";
 }
@@ -105,7 +107,14 @@ export default defineTelemetryCommand({
 
       const color = ansi(process.stdout);
       const rows: [string, string][] = [
-        ["SLS Authorization (SLR)", status.slrAuthorized ? "Authorized" : "Not authorized"],
+        [
+          "SLS Authorization (SLR)",
+          status.slrAuthorized === null
+            ? "Unknown"
+            : status.slrAuthorized
+              ? "Authorized"
+              : "Not authorized",
+        ],
         ["Audit Log (service)", statusText(status.audit)],
         ["Audit Log (switch)", switchText(status.auditSwitch)],
         ["Inference Log (service)", statusText(status.inference)],
@@ -119,13 +128,16 @@ export default defineTelemetryCommand({
         textChunks.push(`${color.bold(padEnd(label, maxLabel + 2))}${value}\n`);
       }
 
-      if (status.auditSwitch !== true) {
+      const auditKnown = status.slrAuthorized !== null && status.audit.openStatus !== undefined;
+      const inferenceKnown =
+        status.slrAuthorized !== null && status.inference.openStatus !== undefined;
+      if (auditKnown && status.auditSwitch !== true) {
         textChunks.push(
           color.dim(
             `\nRun \`${formatCommand(identity, "log audit enable")}\` to enable audit log delivery.`,
           ),
         );
-      } else if (status.inferenceSwitch !== true) {
+      } else if (auditKnown && inferenceKnown && status.inferenceSwitch !== true) {
         textChunks.push(
           color.dim(
             `\nRun \`${formatCommand(identity, "log inference enable")}\` to enable inference log delivery.`,
