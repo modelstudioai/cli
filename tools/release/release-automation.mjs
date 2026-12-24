@@ -367,6 +367,25 @@ function readCapabilityAssetDescriptor(descriptor, size) {
   return buffer.toString("utf8");
 }
 
+function assertCapabilityAssetIdentity(path, root, descriptor) {
+  const absolutePath = resolve(path);
+  let current;
+  try {
+    current = openCapabilityAssetFile(absolutePath, root, constants.O_RDONLY);
+  } catch {
+    throw new Error("Capability asset changed after formatting: " + absolutePath);
+  }
+  try {
+    const stats = fstatSync(descriptor);
+    const currentStats = fstatSync(current.descriptor);
+    if (stats.dev !== currentStats.dev || stats.ino !== currentStats.ino) {
+      throw new Error("Capability asset changed after formatting: " + absolutePath);
+    }
+  } finally {
+    closeSync(current.descriptor);
+  }
+}
+
 export function writeCapabilityAssetFile(path, content, root = process.cwd(), expectedBefore) {
   const absolutePath = resolve(path);
   const { descriptor } = openCapabilityAssetFile(absolutePath, root, constants.O_RDWR);
@@ -384,11 +403,13 @@ export function writeCapabilityAssetFile(path, content, root = process.cwd(), ex
     }
     if (before !== expectedBefore)
       throw new Error("Capability asset changed before formatting: " + absolutePath);
-    if (before === content) return;
-    ftruncateSync(descriptor, 0);
-    writeFileSync(descriptor, content);
-    if (fstatSync(descriptor).size !== Buffer.byteLength(content))
-      throw new Error("Capability asset changed after formatting: " + absolutePath);
+    if (before !== content) {
+      ftruncateSync(descriptor, 0);
+      writeFileSync(descriptor, content);
+      if (fstatSync(descriptor).size !== Buffer.byteLength(content))
+        throw new Error("Capability asset changed after formatting: " + absolutePath);
+    }
+    assertCapabilityAssetIdentity(absolutePath, root, descriptor);
   } finally {
     closeSync(descriptor);
   }

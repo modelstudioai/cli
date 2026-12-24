@@ -1518,7 +1518,7 @@ test("capability asset updates reject a parent symlink swap during validation", 
   }
 });
 
-test("capability asset updates stay on the opened file after a parent symlink swap", async () => {
+test("capability asset updates reject a parent symlink swap after opening", async () => {
   const { writeCapabilityAssetFile } = await import("./release-automation.mjs");
   const dir = fs.mkdtempSync(join(tmpdir(), "cli-capability-asset-open-race-"));
   const root = join(dir, "workspace");
@@ -1544,12 +1544,79 @@ test("capability asset updates stay on the opened file after a parent symlink sw
   };
   syncBuiltinESMExports();
   try {
-    writeCapabilityAssetFile(asset, "formatted\n", root, "original\n");
+    expect(() => writeCapabilityAssetFile(asset, "formatted\n", root, "original\n")).toThrow(
+      /Capability asset changed after formatting/,
+    );
     expect(swapped).toBe(true);
     expect(fs.readFileSync(savedAsset, "utf8")).toBe("formatted\n");
     expect(fs.readFileSync(outsideAsset, "utf8")).toBe("outside\n");
   } finally {
     fs.readSync = originalReadSync;
+    syncBuiltinESMExports();
+    fs.rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("capability asset updates reject a same-path file replacement after opening", async () => {
+  const { writeCapabilityAssetFile } = await import("./release-automation.mjs");
+  const dir = fs.mkdtempSync(join(tmpdir(), "cli-capability-asset-replace-race-"));
+  const root = join(dir, "workspace");
+  const asset = join(root, "asset.md");
+  const savedAsset = join(root, "asset.saved.md");
+  fs.mkdirSync(root);
+  fs.writeFileSync(asset, "original\n");
+  const originalReadSync = fs.readSync;
+  let swapped = false;
+  fs.readSync = function (descriptor, ...args) {
+    if (!swapped) {
+      swapped = true;
+      fs.renameSync(asset, savedAsset);
+      fs.writeFileSync(asset, "replacement\n");
+    }
+    return originalReadSync.call(this, descriptor, ...args);
+  };
+  syncBuiltinESMExports();
+  try {
+    expect(() => writeCapabilityAssetFile(asset, "formatted\n", root, "original\n")).toThrow(
+      /Capability asset changed after formatting/,
+    );
+    expect(swapped).toBe(true);
+    expect(fs.readFileSync(savedAsset, "utf8")).toBe("formatted\n");
+    expect(fs.readFileSync(asset, "utf8")).toBe("replacement\n");
+  } finally {
+    fs.readSync = originalReadSync;
+    syncBuiltinESMExports();
+    fs.rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("capability asset updates reject replacements during post-write path validation", async () => {
+  const { writeCapabilityAssetFile } = await import("./release-automation.mjs");
+  const dir = fs.mkdtempSync(join(tmpdir(), "cli-capability-asset-post-check-race-"));
+  const root = join(dir, "workspace");
+  const asset = join(root, "asset.md");
+  const savedAsset = join(root, "asset.saved.md");
+  fs.mkdirSync(root);
+  fs.writeFileSync(asset, "original\n");
+  const originalRealpathSync = fs.realpathSync;
+  let assetRealpathCalls = 0;
+  fs.realpathSync = function (path, ...args) {
+    if (path === asset && ++assetRealpathCalls === 3) {
+      fs.renameSync(asset, savedAsset);
+      fs.writeFileSync(asset, "replacement\n");
+    }
+    return originalRealpathSync.call(this, path, ...args);
+  };
+  syncBuiltinESMExports();
+  try {
+    expect(() => writeCapabilityAssetFile(asset, "formatted\n", root, "original\n")).toThrow(
+      /Capability asset changed after formatting/,
+    );
+    expect(assetRealpathCalls).toBeGreaterThanOrEqual(3);
+    expect(fs.readFileSync(savedAsset, "utf8")).toBe("formatted\n");
+    expect(fs.readFileSync(asset, "utf8")).toBe("replacement\n");
+  } finally {
+    fs.realpathSync = originalRealpathSync;
     syncBuiltinESMExports();
     fs.rmSync(dir, { force: true, recursive: true });
   }
