@@ -19,6 +19,7 @@ import { ExitCode } from "../errors/codes.ts";
 import { isModelApiKey } from "../utils/token.ts";
 import { withFileLock } from "../utils/file-lock.ts";
 import { createOpenApiCredentialProvider, sameConsoleProfile } from "./openapi-provider.ts";
+import type { OpenApiCredentialProvider } from "./aliyun-types.ts";
 import { resolveConsole, resolveOpenApi, resolveModelConnectionProvenance } from "./resolver.ts";
 import { reportAuthExchange, retryAuthExchange, type AuthExchangeReporter } from "./exchange.ts";
 
@@ -44,6 +45,7 @@ function hasConnectionOverride(sources: ResolutionSources): boolean {
 export interface ModelAccessOptions {
   identity: Identity;
   settings: Settings;
+  createProvider?: (sources: ResolutionSources) => OpenApiCredentialProvider;
   localize: CommandContext["localize"];
   onAuthExchange?: AuthExchangeReporter;
   consoleRecoveryHint?: string;
@@ -84,11 +86,13 @@ async function prepareModelConsole(
   const path = sources.configPath ?? getConfigPath();
   const workspaceId = resolveWorkspaceId(sources);
   const scope = telemetryConsoleScope(file);
-  const provider = createOpenApiCredentialProvider(sources, {
-    identity,
-    timeout: settings.timeout,
-    onAuthExchange: options.onAuthExchange,
-  });
+  const provider =
+    options.createProvider?.(sources) ??
+    createOpenApiCredentialProvider(sources, {
+      identity,
+      timeout: settings.timeout,
+      onAuthExchange: options.onAuthExchange,
+    });
   const client = new Client({
     identity,
     settings: {

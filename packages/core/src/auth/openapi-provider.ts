@@ -292,7 +292,13 @@ export function bindOpenApiConsoleCredentials(
 
 export function createOpenApiCredentialProvider(
   sources: ResolutionSources,
-  deps: AliyunOAuthDeps & { onAuthExchange?: AuthExchangeReporter; dryRun?: boolean },
+  deps: AliyunOAuthDeps & {
+    onAuthExchange?: AuthExchangeReporter;
+    dryRun?: boolean;
+    withRefreshSignal?: <Result>(
+      refresh: (signal: AbortSignal) => Promise<Result>,
+    ) => Promise<Result>;
+  },
   options: { store?: OAuthSecretStore; directory?: string } = {},
 ): OpenApiCredentialProvider {
   const boundSources: ResolutionSources = {
@@ -351,6 +357,56 @@ export function createOpenApiCredentialProvider(
   const save = async (profile: AliyunOAuthProfile, session: AliyunOAuthSession) => {
     await getStore().write(profile.session_ref, JSON.stringify(session));
     sessions.set(profile.session_ref, session);
+  };
+  // Each provider belongs to one invocation. A second worker must not retry
+  // a failed refresh, but it may adopt credentials rotated by another process.
+  let failedRefresh: { token: string; error: unknown } | undefined;
+  const refreshSession = async (
+    profile: AliyunOAuthProfile,
+    previous: AliyunOAuthSession,
+    purpose: Purpose,
+    signal?: AbortSignal,
+  ): Promise<AliyunOAuthSession> => {
+    if (failedRefresh?.token === previous.refreshToken) throw failedRefresh.error;
+    signal?.throwIfAborted();
+    await save(profile, { ...previous, refreshPending: true });
+    if (signal?.aborted) {
+      await save(profile, previous);
+      signal.throwIfAborted();
+    }
+    let tokens;
+    try {
+      tokens = await refreshAliyunTokens(profile, previous.refreshToken, { ...deps, signal });
+    } catch (error) {
+      failedRefresh = { token: previous.refreshToken, error };
+      if (!(error instanceof BailianError) || error.api?.apiCode !== "invalid_grant") throw error;
+      // Retire a definitively rejected RT. Keep the service response as the primary error.
+      await save(profile, { ...previous, refreshToken: "", refreshPending: false }).catch(() => {});
+      if (!error.hint && deps.recoveryHint)
+        throw new BailianError(error.message, error.exitCode, deps.recoveryHint, {
+          api: error.api,
+          cause: error.cause,
+        });
+      throw error;
+    }
+    const rotated = { ...previous, ...tokens, refreshPending: false, sts: undefined };
+    try {
+      await save(profile, rotated);
+    } catch {
+      // A local retry must persist the same response, never request another rotation.
+      assertReference(profile, purpose);
+      try {
+        await save(profile, rotated);
+      } catch (error) {
+        failedRefresh = { token: previous.refreshToken, error };
+        // rename may have succeeded before fsync failed. Never overwrite a persisted successor.
+        const current = parseOAuthSession(await getStore().read(profile.session_ref));
+        if (current.refreshPending && current.refreshToken === previous.refreshToken)
+          await save(profile, { ...current, refreshToken: "" }).catch(() => {});
+        throw error;
+      }
+    }
+    return rotated;
   };
   const validateTarget = (profile: AliyunOAuthProfile, target: ConsoleTarget) => {
     const gateway = pre ? requirePreConsoleGateway(pre, target) : profile.console_gateway;
@@ -437,45 +493,30 @@ export function createOpenApiCredentialProvider(
           let session = parseOAuthSession(await getStore().read(profile.session_ref));
           assertOAuthConfiguration(profile, session);
           sessions.set(profile.session_ref, session);
-          if (session.refreshPending)
+          const cutoff = now() + 30_000;
+          // An interrupted refresh can be resumed only from the expired session read
+          // under this lock. Never trust an inconsistent cache or a retired token.
+          if (
+            session.refreshPending &&
+            (!session.refreshToken || (session.sts && session.sts.expiresAt > cutoff))
+          )
             throw new CredentialError(
               "aliyun-refresh-uncertain",
               "The previous OAuth refresh did not finish safely; sign in again. / 上次 OAuth 刷新未安全完成，请重新登录。",
             );
-          if (!session.sts || session.sts.expiresAt <= now() + 30_000) {
-            if (session.accessTokenExpiresAt <= now() + 30_000) {
+          if (!session.sts || session.sts.expiresAt <= cutoff) {
+            if (session.refreshPending || session.accessTokenExpiresAt <= cutoff) {
               if (!session.refreshToken)
                 throw new CredentialError(
                   "missing-aliyun-session",
                   "No OAuth refresh token is available. / 没有可用的 OAuth 刷新令牌。",
                 );
-              deps.signal?.throwIfAborted();
-              await save(profile, { ...session, refreshPending: true });
-              if (deps.signal?.aborted) {
-                // Cancellation happened before sending the refresh request.
-                await save(profile, session);
-                deps.signal.throwIfAborted();
-              }
-              let tokens;
-              try {
-                tokens = await refreshAliyunTokens(profile, session.refreshToken, deps);
-              } catch (error) {
-                if (error instanceof BailianError && !error.hint && deps.recoveryHint)
-                  throw new BailianError(error.message, error.exitCode, deps.recoveryHint, {
-                    api: error.api,
-                    cause: error.cause,
-                  });
-                throw error;
-              }
-              session = { ...session, ...tokens, refreshPending: false, sts: undefined };
-              // A rotated RT must be durable before any dependent business request.
-              try {
-                await save(profile, session);
-              } catch {
-                // Retry the local commit while holding the session lock, using the same response.
-                assertReference(profile, purpose);
-                await save(profile, session);
-              }
+              const previous = session;
+              const rotate = (signal?: AbortSignal) =>
+                refreshSession(profile, previous, purpose, signal);
+              session = deps.withRefreshSignal
+                ? await deps.withRefreshSignal(rotate)
+                : await rotate(deps.signal);
             }
             session = {
               ...session,
