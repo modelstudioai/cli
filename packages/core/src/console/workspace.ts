@@ -36,6 +36,7 @@ export async function listConsoleWorkspaces(client: Client): Promise<ConsoleWork
     const result = await client.console<Record<string, unknown>>(
       LIST_MY_WORKSPACES_API,
       workspaceListRequest(pageNo),
+      { readOnly: true },
     );
     const response = unwrapConsoleResponse(result);
     const record =

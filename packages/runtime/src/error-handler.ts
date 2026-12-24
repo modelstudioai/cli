@@ -150,7 +150,7 @@ export function errorHint(
       case "aliyun-oauth-session":
       case "missing-aliyun-session":
       case "aliyun-refresh-uncertain":
-        return options.hasCommand?.("auth")
+        return options.hasCommand?.("auth login")
           ? aliyunRecoveryHint(commandPrefix, configName, localize)
           : localize({
               "en-US": "Use the CLI that manages this profile to sign in to Aliyun again.",

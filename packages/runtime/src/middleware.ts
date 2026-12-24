@@ -65,6 +65,9 @@ import { runPreparedCommand } from "./preparation.ts";
  */
 export interface RunContext {
   hasCommand?: (path: string) => boolean;
+  withRefreshSignal?: <Result>(
+    refresh: (signal: AbortSignal) => Promise<Result>,
+  ) => Promise<Result>;
   commandPath?: (command: AnyCommand) => string[] | undefined;
   prepared?: unknown;
   /** 静态产品身份(binName/version/npmPackage/clientName)。 */
@@ -288,11 +291,12 @@ export const authStage: Middleware = async (ctx, next) => {
   const createProvider = (controlSources: ResolutionSources) =>
     createOpenApiCredentialProvider(controlSources, {
       identity: ctx.identity,
+      withRefreshSignal: ctx.withRefreshSignal,
       timeout: settings.timeout,
       debug,
       onAuthExchange,
       dryRun: settings.dryRun,
-      recoveryHint: ctx.hasCommand?.("auth")
+      recoveryHint: ctx.hasCommand?.("auth login")
         ? aliyunRecoveryHint(
             formatCommand(ctx.identity),
             controlRecoveryConfigName(controlSources),
@@ -308,7 +312,7 @@ export const authStage: Middleware = async (ctx, next) => {
     consoleRecoveryHint(
       formatCommand(ctx.identity),
       controlRecoveryConfigName(controlSources),
-      Boolean(controlSources.file.aliyun_oauth?.console_enabled && ctx.hasCommand?.("auth")),
+      Boolean(controlSources.file.aliyun_oauth?.console_enabled && ctx.hasCommand?.("auth login")),
       ctx.localize,
     );
   const base = {
@@ -420,6 +424,7 @@ export const authStage: Middleware = async (ctx, next) => {
     const modelOptions = {
       localize: ctx.localize,
       identity: ctx.identity,
+      createProvider,
       settings,
       onAuthExchange,
       consoleRecoveryHint: controlRecoveryHint(apiSources),
