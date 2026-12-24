@@ -82,7 +82,7 @@ T1 固定 tip（现状，不在 protocol 另定一套）：
 ```sh
 # 清单数据行：Capability rows（能力域列含 skill 链接）；id 后允许一个或多个空白；排除表头与 Full-pull 展示名映射
 rg -N '^\| [a-z][a-z0-9-]*[[:space:]]+\| .+\| \[' skills/bailian-protocol/references/guides/capability-list.md | wc -l
-# 期望 47；抽查 id 唯一：
+# 期望 50；抽查 id 唯一：
 # rg -N '^\| [a-z][a-z0-9-]*[[:space:]]+\| .+\| \[' skills/bailian-protocol/references/guides/capability-list.md \
 #   | awk -F'|' '{print $2}' | awk '{$1=$1;print}' | sort | uniq -d
 
