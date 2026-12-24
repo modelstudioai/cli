@@ -104,7 +104,8 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 1. 在 **Publish** 选择「beta 版」，在 `channel` 填写 npm 标签。
    - **`bailian-cli`**：npm 发到该 tag；二进制同时刷新 CDN `sync-release.json`（与 tag 名无关）。本机验证：`BAILIAN_CHANNEL=sync-release`。
    - **`knowledge-studio-cli` 和两个 dsh 插件**：随上述流程发布 npm，七包使用同一个临时 beta 版本。
-2. CI 自动：生成 `0.0.0-beta-<sha7>-<YYYYMMDDHHMM>`（UTC 到分钟；同 commit 同分钟重跑复用同号 Release 的已发布字节）→ 临时 bump → 自检 →（bailian-cli）**Bun 编二进制 + GH prerelease 草稿 + OSS 镜像** → 草稿公开 → **npm 发到 dist-tag** → 覆盖 CDN `sync-release.json` → 还原 package.json
+2. CI 校验所选分支七个包版本一致，生成 `<分支版本>-beta.<GITHUB_RUN_NUMBER>`，例如 `2.27.0-beta.358`。同一个 Publish 工作流中，每次新发起发布都有独立编号，分支和 npm 标签共用该序列。本地 `--dry-run` 缺少编号时用 `1` 预览。
+   - 临时写入七包版本 → 自检 →（bailian-cli）**Bun 编二进制 + GH prerelease 草稿 + OSS 镜像** → 草稿公开 → **npm 发到 dist-tag** → 覆盖 CDN `sync-release.json` → 还原 package.json。
 3. 对应脚本：`tools/release/publish-channel.mjs`
 
 ### Agent 候选的稳定版基准
@@ -126,7 +127,7 @@ GitHub 滚动 prerelease `channel-sync-release` 已退役（immutable releases �
 - 普通 PR 和 main CI 在安装依赖前检查根目录和 `packages/cli/` 下的 `README.md`、`README.zh.md`。两份语言版本各自逐字节一致，发布构建保留相同检查。
 - 仅当原交付在构建发布包这一步失败、尚未上传或占用版本时，先合入修复，再由有仓库写权限的用户在更新后的 main 按原发布方式发起新请求，留空 `channel` 和 `repair`。流程核对唯一运行、任务和产物记录、台账与已发布基线后重新生成候选，照常执行 CI 和审批。证据不全时停止。保留原失败记录，不要重跑原构建。
 - 已登记的正式版交付失败后保留原始运行和产物。在 **Publish** 选当前 main 和「正式版」，留空 `channel`，仅这时填写 `repair`，按[恢复手册](../../tools/release/migration/OPERATIONS.md)补缺，不要重新运行构建、切换到 beta 版 或覆盖已发布资产。
-- beta 版沿用原流程。同版本已公开且资产齐全时按 SHA256SUMS 和 GitHub 摘要校验并复用。已公开但资产缺失时停止，草稿才能重建。新运行的 UTC 时间可能产生不同的 beta 版本。
+- beta 版在来源提交仍是分支最新提交时可重跑原任务，版本号保持不变。所有分支共用 CDN 指针，如果已有编号更大的 beta 发布标签，旧任务会停止，请重新发起 Publish。归属记录绑定提交和 `GITHUB_RUN_ID`，若已有 npm 包或 Git 发布标签但归属缺失或不符则停止。已公开且资产齐全时按 SHA256SUMS 和 GitHub 摘要校验并复用，只补发缺失的 npm 包。已公开但资产缺失时停止，草稿才能重建。
 - `latest` 或 CDN 状态不确定时先核对所有目标，不凭返回码重试写入。
 
 ## 自检（`tools/release/check.mjs`）

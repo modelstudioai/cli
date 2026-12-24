@@ -64,6 +64,14 @@ function fixture() {
 test("official release, complete assets, seven registry tips, ancestry and both CDN pointers agree", async () => {
   expect(await fixture().run()).toEqual({ version, sha });
 });
+test("numbered beta releases, claims and npm versions do not advance the stable baseline", async () => {
+  const state = fixture();
+  const beta = "2.23.0-beta.358";
+  state.releases.push({ tag_name: "v" + beta, prerelease: true });
+  state.tags.push({ name: "v" + beta }, { name: "release-ownership/" + beta });
+  for (const data of state.data.values()) data.versions[beta] = { version: beta };
+  expect(await state.run()).toEqual({ version, sha });
+});
 test.each([
   ["draft", (f) => (f.release.draft = true)],
   ["prerelease", (f) => (f.release.prerelease = true)],

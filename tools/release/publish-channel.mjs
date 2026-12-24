@@ -5,7 +5,6 @@ import { parseArgs } from "util";
 import { checkManualWindow } from "./migration/repository-ledger.mjs";
 import { claimRelease } from "./migration/ownership.mjs";
 import { runCheck } from "./check.mjs";
-import { headSha7, utcDateStamp } from "./lib/git.mjs";
 import { npmViewExists, pnpmPublish } from "./lib/npm.mjs";
 import {
   ALL_PACKAGES,
@@ -13,7 +12,7 @@ import {
   readPackageJson,
   writePackageJson,
 } from "./lib/packages.mjs";
-import { assertChannel } from "./lib/validate.mjs";
+import { assertChannel, loadAndValidatePackages } from "./lib/validate.mjs";
 import { finalizeRollingPointers, releaseBinaryArtifacts } from "./lib/binary-release.mjs";
 
 function log(msg = "") {
@@ -56,9 +55,14 @@ function restoreOriginals() {
 
 try {
   step("compute channel version");
-  const sha = headSha7();
-  const stamp = utcDateStamp(); // YYYYMMDDHHMM (UTC)
-  const betaVersion = `0.0.0-beta-${sha}-${stamp}`;
+  const { cliJson } = loadAndValidatePackages({ packages });
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(cliJson.version)) {
+    throw new Error("Expected a stable source version, got " + cliJson.version);
+  }
+  // A re-run keeps its number. Only local previews may use a placeholder.
+  const runNumber = process.env.GITHUB_RUN_NUMBER ?? (dryRun ? "1" : "");
+  if (!/^[1-9]\d*$/.test(runNumber)) throw new Error("Expected a positive GITHUB_RUN_NUMBER");
+  const betaVersion = `${cliJson.version}-beta.${runNumber}`;
   log(`channel=${channel}  version=${betaVersion}`);
 
   step("temporarily bump package.json (not committed)");
@@ -84,6 +88,8 @@ try {
       source: process.env.GITHUB_SHA,
       owner: "manual",
       digest: null,
+      runId: process.env.GITHUB_RUN_ID,
+      requireExisting: [...published.values()].some(Boolean),
     });
   }
 
