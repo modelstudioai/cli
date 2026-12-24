@@ -9,6 +9,7 @@ import { permissionText, parseMode, targetOf } from "../v3/permissions.ts";
 import { StateStore } from "../store/state-store.ts";
 import { usageForHome } from "../v3/runtime.ts";
 import { pctxEntry } from "../v3/meter.ts";
+import { startupProfile, recallStats, recordSkip } from "../v3/recall.ts";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -83,7 +84,20 @@ function parseArgv(argv: string[]): ParsedArgs {
     if (token.startsWith("--")) {
       const eq = token.indexOf("=");
       const key = eq >= 0 ? token.slice(2, eq) : token.slice(2);
-      if (eq >= 0) {
+      if (positionals[0] === "query" && ["cloud", "no-cloud", "local"].includes(key)) {
+        if (
+          eq >= 0 ||
+          key in flags ||
+          /^(?:true|false|null|0|1)$/iu.test(argv[i + 1] ?? "") ||
+          (positionals.length > 1 && argv[i + 1] && !argv[i + 1].startsWith("-"))
+        )
+          throw new ContextError(
+            "INVALID_INPUT",
+            "Use bare query switches / 查询开关不接受参数",
+            400,
+          );
+        flags[key] = true;
+      } else if (eq >= 0) {
         const val = token.slice(eq + 1);
         appendFlag(flags, key, val, multiFlags.has(key));
       } else {
@@ -332,7 +346,8 @@ Usage:
   pctx logs clean [--keep-days <n>] [--all] [--dry-run] [--json]
   pctx clean [--keep-days <n>] [--all] [--dry-run] [--json]
   pctx profile [--scope <default|private>] [--host <profile>] [--local] [--json]
-  pctx query <text> [--mode <memories|chunks|hybrid>] [--scope <default|private>] [--top-k <n>] [--as-of <iso>] [--local] [--json]
+  pctx query <text> [--mode <memories|chunks|hybrid>] [--scope <default|private>] [--top-k <n>] [--as-of <iso>] [--cloud | --no-cloud | --local] [--json]
+    Sends short queries to authorized cloud stores by default. 默认发送简短检索词到已授权云端，--no-cloud 或 --local 仅本地。
   pctx expand <id...> [--scope <default|private>] [--local] [--json]
   pctx traverse <path_or_id> [--depth <n>] [--local] [--json]
   pctx skill use <id> [--local] [--json]
@@ -353,6 +368,7 @@ Usage:
   pctx archive plan <file.md|file.txt> (--allow-model | --as knowledge|memory) [--self] [--json]
   pctx archive approve <plan> <file> [--knowledge] [--memory] [--profile] [--json]
   pctx archive status [plan] [--json]
+  pctx archive recover <plan> <file> [--approve <ticket>] [--json]  Preview / 预览失败文件恢复
   Archive commands require manual approval / 文件分流需手动授权。--allow-model 将文件发送给 Plus 和 Decision，--self 确认本人陈述。审批另行提交。
   pctx usage summary|list|show [id] [--kind all|model|knowledge|memory] [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--tz Asia/Shanghai] [--model name] [--purpose split|route|synthesis|privacy] [--limit n] [--snapshot id] [--cursor id] [--json]
     [--view operation|command|attempt|decision] [--operation name] [--source name] [--command pctx.kb.sync]
@@ -369,7 +385,9 @@ Usage:
   pctx connect skill [--dir <path>] | pctx connect mcp  安装技能或输出配置 / skill or MCP config
   pctx disconnect <host>  停止新增采集，保留历史 / keep history
   pctx agents [doctor|repair] [host]  检查或修复 / inspect or repair
-  pctx permissions --host <host> [--mode local|search|manual|auto] [--chat on|off] [--documents on|off] [--inherit]
+  pctx permissions --host <host> [--mode local|search|manual|auto] [--chat on|off] [--documents on|off] [--recall off|local|smart|parallel] [--results 5 --tokens 1500 --minutes 15 --localMs 300 --cloudMs 1500] [--inherit]
+    Smart searches locally then online. Parallel runs both together. Authorized hooks send short extracted topics even on local hits.
+    智能模式先查本地再查云端，并行模式同时检索。获准时即使本地命中也会发送精简主题词。
   pctx hook <agy-session-start|agy-stop|codex-session-start|claude-session-start|stop> [--host <profile>] [--home <dir>]
   pctx connectors install <claude|cursor|codex|agy|desktop> [--global|-g] [--dir <path>] [--type <skill|mcp|all>] [--json]
 
@@ -510,7 +528,7 @@ function formatBootstrapContextBlock(data: ProfileResponse, connector?: "codex")
     data.active.trim(),
     `Recent Interests: ${interestsLine}`,
     `Available Skills: ${skillsLine}`,
-    'Tip: Use `pctx query "<topic>" --json` for historical recall and `pctx curate "<summary>" --detach` to persist key learnings.',
+    'Tip: Use `pctx query "<topic>" --json` for authorized cloud recall (--no-cloud for local only) and `pctx curate "<summary>" --detach` to persist key learnings.',
     connector ? articleLearningPolicy(connector) : "",
     "</pctx_bootstrap>",
   ]
@@ -529,6 +547,43 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
   const home = strFlag(parsed.flags, "home");
   // When `--debug` is set for a single CLI invocation, execute in-process so live diagnostics stream directly to stderr
   const forceLocal = boolFlag(parsed.flags, "local") || debugMode;
+  const cloud = !forceLocal && !boolFlag(parsed.flags, "no-cloud");
+  if (
+    command === "query" &&
+    (["cloud", "no-cloud", "local"].some(
+      (key) => key in parsed.flags && parsed.flags[key] !== true,
+    ) ||
+      Object.keys(parsed.flags).some(
+        (key) =>
+          ![
+            "cloud",
+            "no-cloud",
+            "local",
+            "mode",
+            "scope",
+            "host",
+            "top-k",
+            "as-of",
+            "q",
+            "home",
+            "bl-config",
+            "json",
+            "debug",
+            "help",
+            "h",
+            "version",
+            "v",
+          ].includes(key),
+      ) ||
+      (parsed.flags.cloud && !cloud) ||
+      (parsed.flags.local && parsed.flags["no-cloud"]) ||
+      ["host", "q", "top-k", "as-of"].some(
+        (key) => key in parsed.flags && !strFlag(parsed.flags, key)?.trim(),
+      ) ||
+      ("mode" in parsed.flags &&
+        !["memories", "chunks", "hybrid"].includes(String(parsed.flags.mode))))
+  )
+    throw new ContextError("INVALID_INPUT", "Invalid query switches / 查询开关无效或冲突", 400);
   const blConfigPath = strFlag(parsed.flags, "bl-config");
 
   if (boolFlag(parsed.flags, "version") || boolFlag(parsed.flags, "v")) {
@@ -596,25 +651,50 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
             flag("binding") ?? "",
             flag("event") ?? "",
             (await hookInput()) ?? {},
+            process.cwd(),
+            true,
           );
-          if (result?.bootstrap) {
+          if (result?.bootstrap || result?.request) {
             const bundle = hooks.createBundle?.(dir) ?? createRuntimeBundle({ home: dir });
             try {
-              const additionalContext = formatBootstrapContextBlock(
-                await bundle.engine.profile({ host, scope: "default" }),
-              );
-              response =
-                host === "antigravity"
-                  ? { injectSteps: [{ systemMessage: { systemMessage: additionalContext } }] }
-                  : host === "cursor"
-                    ? { additional_context: additionalContext }
-                    : { hookSpecificOutput: { hookEventName: flag("event"), additionalContext } };
+              const additionalContext = [
+                result.bootstrap
+                  ? startupProfile(
+                      (await bundle.engine.profile({ host, scope: "default", localOnly: true }))
+                        .profile,
+                      cfg,
+                    )
+                  : "",
+                result.request
+                  ? (
+                      await pctxEntry("hook", () =>
+                        bundle.engine.projectRecall?.({
+                          ...result.request!,
+                          localOnly: forceLocal,
+                        }),
+                      )
+                    )?.block
+                  : undefined,
+              ]
+                .filter(Boolean)
+                .join("\n");
+              if (additionalContext)
+                response =
+                  host === "antigravity"
+                    ? { injectSteps: [{ systemMessage: { systemMessage: additionalContext } }] }
+                    : host === "cursor"
+                      ? { additional_context: additionalContext }
+                      : { hookSpecificOutput: { hookEventName: flag("event"), additionalContext } };
             } finally {
               if (!hooks.createBundle) bundle.archive?.close();
             }
           }
         } catch {
-          /* Host operations must remain available. */
+          try {
+            recordSkip(catalog, canonical(flag("host") ?? ""), "error");
+          } catch {
+            /* Fail open for the host. */
+          }
         }
         process.stdout.write(JSON.stringify(response) + "\n");
       } else if (command === "permissions") {
@@ -622,7 +702,21 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           restPos.length ||
           Object.keys(parsed.flags).some(
             (key) =>
-              !["home", "json", "mode", "host", "chat", "documents", "inherit"].includes(key),
+              ![
+                "home",
+                "json",
+                "mode",
+                "host",
+                "chat",
+                "documents",
+                "recall",
+                "results",
+                "tokens",
+                "minutes",
+                "localMs",
+                "cloudMs",
+                "inherit",
+              ].includes(key),
           )
         )
           throw Error("Invalid flags / 参数无效");
@@ -1009,7 +1103,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     if (
       command === "curate"
         ? !access.chat || (access.mode !== "auto" && !forceLocal)
-        : access.mode === "local" && !(command === "query" && forceLocal)
+        : access.mode === "local" && command !== "query"
     )
       throw new ContextError("SCOPE_DENIED", "Host policy denies this action / 宿主权限不足", 403);
   }
@@ -1268,6 +1362,16 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           "请指定历史文件或钉钉时间窗，个人记忆需 --self",
           400,
         );
+    } else if (
+      sub === "recover" &&
+      first &&
+      second &&
+      restPos.length === 3 &&
+      !forceLocal &&
+      valid(["approve"]) &&
+      (!("approve" in parsed.flags) || typeof parsed.flags.approve === "string")
+    ) {
+      result = await manual.recover(first, second, strFlag(parsed.flags, "approve"));
     } else if (
       sub === "plan" &&
       first &&
@@ -1766,6 +1870,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
                     ...result,
                     status: info.status,
                     diagnostics: info.diagnostics,
+                    recallStats: live.v3.detail ? recallStats(store, host) : undefined,
                     connected,
                     revision: version(),
                   };
@@ -1863,7 +1968,8 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           if (
             (name === "context_deliver" && !access.documents) ||
             (name === "context_curate" && (!access.chat || access.mode !== "auto")) ||
-            (access.mode === "local" && !["context_bootstrap", "context_skill_use"].includes(name))
+            (access.mode === "local" &&
+              !["context_bootstrap", "context_skill_use", "context_recall"].includes(name))
           )
             throw Error("Denied by host policy / 宿主权限不足");
           if (!["context_deliver", "context_forget"].includes(name)) {
@@ -1872,12 +1978,20 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
           } else if (name === "context_forget") args.scope = "default";
         }
       : undefined;
-    await runMcpStdio(engine, pkg.version, guard);
+    if (host) engine.managedProject = process.cwd();
+    await runMcpStdio(engine, pkg.version, (name, args) => {
+      guard?.(name, args);
+      if (forceLocal && name === "context_recall") {
+        if (args.cloud !== undefined && args.cloud !== false)
+          throw new ContextError("INVALID_INPUT", "Local server only / 服务仅限本地", 400);
+        args.cloud = false;
+      }
+    });
     return 0;
   }
 
   // Prefer routing through the running Daemon for this exact home (preserves T0/expandCache & SequentialQueue!)
-  const { client: daemonClient } = forceLocal
+  const { client: daemonClient, health: daemonHealth } = forceLocal
     ? { client: undefined }
     : await resolveMatchingDaemon(homeDir, cfg.daemon.host, cfg.daemon.port, 300);
 
@@ -1925,24 +2039,32 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     const topK = topKRaw ? Number(topKRaw) : undefined;
     const asOf = strFlag(parsed.flags, "as-of");
 
-    const data = daemonClient
-      ? await daemonClient.request<QueryResponse>("POST", "/v1/query", {
-          query: queryText,
-          mode,
-          scope,
-          host: hostProfile,
-          topK,
-          asOf,
-        })
-      : await engine.query({
-          localOnly: !!cfg.v3 && forceLocal,
-          query: queryText,
-          mode,
-          scope,
-          host: hostProfile,
-          topK,
-          asOf,
-        });
+    if (
+      hostProfile &&
+      [...hosts, "claude-code", "agy"].includes(hostProfile) &&
+      bundle.archive?.store.get("hostInstall", canonical(hostProfile))
+    )
+      engine.managedProject = process.cwd();
+    const data =
+      daemonClient && daemonHealth?.queryCloud === true && !engine.managedProject
+        ? await daemonClient.request<QueryResponse>("POST", "/v1/query", {
+            cloud,
+            query: queryText,
+            mode,
+            scope,
+            host: hostProfile,
+            topK,
+            asOf,
+          })
+        : await engine.query({
+            cloud,
+            query: queryText,
+            mode,
+            scope,
+            host: hostProfile,
+            topK,
+            asOf,
+          });
     const lines = data.items.map((item, idx) => {
       const body = item.content ?? item.preview ?? item.skill?.description ?? "";
       return `${idx + 1}. [${item.origin}/${item.kind}] ${item.title} (id=${item.id}, score=${item.score}${item.expandable ? ", expandable" : ""})\n   ${body}`;
@@ -1950,7 +2072,7 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
     writeOut(
       data,
       asJson,
-      `[${data.tier}] ${data.items.length} hits (${data.latencyMs}ms, ~${data.approxTokens} tokens)\n` +
+      `[${data.tier}] cloud=${JSON.stringify(data.cloud ?? "unknown")}  ${data.items.length} hits (${data.latencyMs}ms, ~${data.approxTokens} tokens)\n` +
         (lines.join("\n") || "(no hits)"),
     );
     return 0;
@@ -2054,6 +2176,12 @@ async function executeCli(argv: string[], hooks: CliRuntimeHooks): Promise<numbe
       | undefined;
     const detach = boolFlag(parsed.flags, "detach");
     const verifiedSelf = boolFlag(parsed.flags, "self") && !hostProfile;
+    if (
+      hostProfile &&
+      [...hosts, "claude-code", "agy"].includes(hostProfile) &&
+      bundle.archive?.store.get("hostInstall", canonical(hostProfile))
+    )
+      engine.managedProject = process.cwd();
 
     if (daemonClient) {
       const data = await daemonClient.request<CurateResponse | { accepted: boolean }>(

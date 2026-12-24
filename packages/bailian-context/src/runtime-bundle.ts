@@ -10,6 +10,8 @@ import {
 } from "./adapters/bailian/index.ts";
 import { HeuristicLlmProvider, type LlmProvider } from "./adapters/llm/index.ts";
 import { LocalContext } from "./v3/local-context.ts";
+import { prepareRecall } from "./v3/recall.ts";
+import { recordMaterial, readMaterials } from "./v3/recall-material.ts";
 import { ContextEngine, CronScheduler, DreamEngine, GovernanceEngine } from "./engine/index.ts";
 import { PluginHost, type ContextSourcePlugin } from "./plugins/index.ts";
 import { ContextError } from "./shared/index.ts";
@@ -261,6 +263,59 @@ export function createRuntimeBundle(options: RuntimeBundleOptions = {}): Runtime
       ? new ManualArchive(archive, bridge, engine)
       : undefined;
   if (bridge && archive) bridge.attach(archive, meter, manual);
+  if (archive && writable)
+    engine.bindMaterial = (...args) => recordMaterial(archive.store, engine, ...args);
+  if (archive) {
+    engine.requiresProject = (host) =>
+      !!archive.store.get("hostInstall", host) || !!archive.store.get("legacyDenied", host);
+    engine.queryAllowed = (host, text) => {
+      const config = engine.getConfig();
+      if (
+        !writable ||
+        !archive.registry.scopeValid() ||
+        automation(config) === "local" ||
+        archive.store.containsDwsCopy(text)
+      )
+        return false;
+      if (!host || host === "desktop" || host === "cli") return true;
+      const permission = hostPolicy(archive.store, host, config);
+      const grant = access(archive.store, agentSource(host));
+      return (
+        permission.chat &&
+        permission.mode !== "local" &&
+        permission.strategy !== "local" &&
+        grant.sync &&
+        !grant.private &&
+        config.controls?.daily !== "local"
+      );
+    };
+  }
+  if (archive && writable)
+    engine.projectRecall = async (request) => {
+      const live = () => engine.getConfig();
+      const config = live();
+      if (!archive.registry.scopeValid()) throw Error("Identity changed / 身份已变化");
+      return prepareRecall(archive.store, config, request, {
+        live,
+        extras: (project, proofs) => [
+          ...(archive.cloudDream?.projectReferences(request.host, project, proofs) ?? []),
+          ...readMaterials(archive.store, engine, request.host, request.cwd),
+          ...(engine.localContext?.active() ?? [])
+            .filter(
+              (row) =>
+                !config.bailian.memory.profileEnabled ||
+                !["profile", "interest"].includes(row.kind),
+            )
+            .map((row) => ({
+              text: row.value,
+              source: row.kind,
+              score: 0,
+              ref: "pctx-ref-" + row.id,
+            })),
+        ],
+        cloud: (proofs) => engine.projectCloud?.(proofs, request.host),
+      }).execute();
+    };
   // Provisioning is a closed workflow. Its transport is never given to plugins or legacy writers.
   const initializeCloud: RuntimeBundle["initializeCloud"] = (request) => {
     const initTransport = meter.bind(

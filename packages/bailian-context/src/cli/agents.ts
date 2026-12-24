@@ -92,7 +92,12 @@ class Plan {
       const previous =
         owned &&
         before !== undefined &&
-        digest(before) === "40a0c3e31a635ab12ef3f160c244eb242d53b64fff39cc44af398dffbe53f837";
+        [
+          "c0547ce8f5a6d789302733c3ca392907a8cd28c6a3009d1687f533cc5b4dfa0f",
+          "40a0c3e31a635ab12ef3f160c244eb242d53b64fff39cc44af398dffbe53f837",
+          "234e91cb381a728ac6605ebce266b8eb7ebfe5465ab6758532e9e74eda5a3b19",
+          "1d233b615e008927386fc0e6ae53185ee44b5615b663df3223902d961a6098d7",
+        ].includes(digest(before));
       if (before !== undefined && before !== PCTX_SKILL_MD && !previous) {
         if (remove) return before;
         throw Error("Existing skill / 已有同名 Skill");

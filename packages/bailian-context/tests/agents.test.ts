@@ -70,6 +70,7 @@ it.each(hosts)("installs %s, dispatches bound events and revokes stale hooks", (
   expect(send(start, { cwd: dir })).toBeUndefined();
   expect(send(stop)).toBeUndefined();
   expect(send(start)?.bootstrap).toBe(true);
+
   const project = realpathSync(mkdtempSync(join(tmpdir(), "project-")));
   clean.push(() => rmSync(project, { recursive: true, force: true }));
   cfg.documents = { agent: "auto", attachments: "local", since: 0 };
@@ -308,6 +309,44 @@ it("keeps shared Skill fallback host-bound and caps private scope overrides", ()
   );
 });
 
+it.each(hosts)("recalls same project once for %s and respects recall off", (host) => {
+  const { store, home, cfg } = fixture();
+  manage(store, home, "connect", [host]);
+  const { token } = store.require<{ token: string }>("hostInstall", host);
+  const send = (event: string, text?: string) =>
+    receive(
+      store,
+      cfg,
+      host,
+      token,
+      event,
+      {
+        cwd: home,
+        session_id: "session-123",
+        conversation_id: "session-123",
+        conversationId: "session-123",
+        hook_event_name: event,
+        hookEventName: event,
+        prompt: text,
+        lastUserInput: text,
+        generation_id: "generation-" + text?.length,
+      },
+      home,
+    );
+  send(host === "cursor" ? "sessionStart" : "SessionStart");
+  const promptEvent =
+    host === "antigravity"
+      ? "PreInvocation"
+      : host === "cursor"
+        ? "beforeSubmitPrompt"
+        : "UserPromptSubmit";
+  const prompt = (text: string) => send(promptEvent, text);
+  prompt("Atlas 默认使用单列导出");
+  expect(prompt("Atlas 上次的导出规则是什么")?.recall).toContain("单列导出");
+  expect(prompt("Atlas 导出报错")?.recall).toBeUndefined();
+  policy(store, host, cfg, { recall: "off" });
+  expect(prompt("Atlas 历史规则")?.recall).toBeUndefined();
+});
 it("preflights all destinations and preserves third-party hooks", () => {
   const { home, store } = fixture();
   mkdirSync(join(home, ".cursor"));

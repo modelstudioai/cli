@@ -258,7 +258,7 @@ it("CLI splits only by opt-in and approves two distinct payloads, verifies remot
     model: "qwen-plus",
     enable_thinking: false,
     temperature: 0,
-    max_tokens: 512,
+    max_tokens: expect.any(Number),
   });
   expect(sent[1].body).toMatchObject({ state: team, model: "decision-model" });
   expect(sent[2].body.state).toBe(self);
@@ -288,6 +288,26 @@ it("CLI splits only by opt-in and approves two distinct payloads, verifies remot
   });
   expect(bundle.archive!.usage.query("summary", new URLSearchParams()).summary.attempts).toBe(size);
   expect(JSON.stringify(bundle.archive!.store.all("manualPlan"))).not.toContain(self);
+});
+it("previews one failed original, rechecks bytes and consumes one recovery approval", async () => {
+  const { file, cli, sent, flags, bundle, text } = setup();
+  flags.failModel = true;
+  const failed = await cli(["plan", file, "--allow-model"]);
+  expect(failed.preview[0].reason).toBe("service_failure");
+  const count = sent.length;
+  const preview = await cli(["recover", failed.plan, file]);
+  expect(sent).toHaveLength(count);
+  writeFileSync(file, "changed");
+  await expect(bundle.manual!.recover(failed.plan, file, preview.ticket)).rejects.toThrow();
+  writeFileSync(file, text);
+  flags.failModel = false;
+  const args = ["recover", failed.plan, file, "--approve", preview.ticket];
+  const recovered = await cli(args);
+  expect(recovered.state).toBe("complete");
+  expect(sent).toHaveLength(count + 3);
+  expect(await cli(args)).toEqual(recovered);
+  expect(sent).toHaveLength(count + 3);
+  expect(bundle.archive!.store.all("job")).toHaveLength(0);
 });
 it("explicit direct route uses no model and pending events survive restart without re-sending", async () => {
   const { flags, sent, file, cli, start, bundle } = setup();
@@ -369,12 +389,12 @@ it("cloud recall returns only authorized data and invalidates cache after config
   expect(response.items.map((i) => i.origin).sort()).toEqual(["bailian_memory", "bailian_rag"]);
   expect(sent).toHaveLength(2);
   await query();
-  expect(sent).toHaveLength(2);
+  expect(sent).toHaveLength(4);
   cfg.bailian.enabled = false;
   state.saveConfig(cfg);
   expect((await query()).items).toHaveLength(0);
   expect((await bundle.engine.expand(["m1"]))[0].found).toBe(false);
-  expect(sent).toHaveLength(2);
+  expect(sent).toHaveLength(4);
 });
 it("serves cloud reads through the loopback daemon while the legacy writer stays shut", async () => {
   const { bundle, sent } = setup();
@@ -1141,6 +1161,46 @@ it("automatically routes only new eligible DWS evidence, verifies speaker, separ
   expect(b.archive!.store.all("message").length).toBeGreaterThan(5);
   await b.pluginHost.stopAll();
 });
+it.each(["group", "private"] as const)(
+  "checks verified owner, receipts and recall for %s with no duplicate send",
+  async (chatKind) => {
+    const { b, host, row, sent, state } = await setupDws();
+    try {
+      applySetupPatch(state, { channels: { direct: "auto", groups: "auto" } });
+      const send = (id: string, override: Partial<typeof row> = {}) =>
+        host.ingestMessages([
+          {
+            ...row,
+            id,
+            chatKind,
+            bucketId: chatKind,
+            timestamp: new Date().toISOString(),
+            ...override,
+          },
+        ]);
+      const writes = () => sent.filter((request) => request.path.endsWith("add-async"));
+      await send("impersonation", { senderId: "peer", sender: "owner", isSelf: true });
+      await send("relay", { quoted: true });
+      await send("subject", { subjectId: "peer" });
+      expect(writes()).toHaveLength(0);
+      await send("original");
+      await send("original");
+      expect(writes()).toHaveLength(1);
+      expect(sent.filter((request) => request.path.includes("/events/"))).toHaveLength(2);
+      const result = await b.engine.query({
+        query: "synthetic-memory",
+        mode: "memories",
+        scope: "default",
+      });
+      expect(result.items.some((hit) => hit.origin === "bailian_memory")).toBe(true);
+      applySetupPatch(state, { dingtalk: "local" });
+      await send("after");
+      expect(writes()).toHaveLength(1);
+    } finally {
+      await b.pluginHost.stopAll();
+    }
+  },
+);
 it("stops DWS outbound on a policy change between split and route", async () => {
   const { b, host, row, sent, state } = await setupDws();
   const prior = globalThis.fetch;

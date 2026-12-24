@@ -56,8 +56,7 @@
     }
   },
   retrieval: {
-    t1MinScore: 2.5,
-    t1ScoreGap: 0.8,
+    // 旧 t1MinScore 和 t1ScoreGap 兼容读取，不影响云端检索。
     rrfK: 60,
     defaultTopK: 8,
     shortContentMaxChars: 240
@@ -188,9 +187,9 @@
 ### 2.3 4 级渐进检索漏斗（`handleQuery`）
 
 1. **Scope 硬校验**：按 `hostProfile` 计算允许的 `Scope[]`，请求越权直接裁剪或拒绝。
-2. **脏群即时补齐**：若已启用插件存在 `dirty` 桶，带 `2000ms` 超时尝试定向拉取最新消息，超时自动降级继续检索。
-3. **Tier 0（内存 LRU 缓存）**：Key = `hash(query, allowedScopes, mode, asOf, indexVersion)`，命中直接返回（`~0ms`）。
-4. **Tier 1（本地 BM25 短路）**：当 `mode !== "chunks"` 且本地 Top1 分数 `>= t1MinScore` 且 `top1 - top2 >= t1ScoreGap`（或仅 1 条高分命中），直接返回（0 远端、0 LLM）。
+2. 主动查询默认发送简短检索词到授权云库，`cloud: false` 或 CLI `--no-cloud`（兼容 `--local`）只查本地，不补拉插件数据。自动 Hook 的 smart 模式先本机后云端，parallel 同时检索，均在授权范围内发送从当前问题提取的精简主题词，可复用有效结果。local 仅本机，off 关闭自动召回。
+3. **Tier 0（内存 LRU 缓存）** 仅复用本地结果，主动查询不复用已完成的云结果。
+4. **Tier 1（本地 BM25）** 高分命中也保留当次授权的云查询。
 5. **Tier 2（多源并行 + 算法 RRF 融合）**：
    - `memories` 模式：Local + 百炼 Memory v2
    - `chunks` 模式：Local 文档卡 + 百炼 Knowledge RAG
@@ -224,7 +223,7 @@
 | `GET/POST /v1/setup`         | 查看脱敏配置状态或更新鉴权与云端资源 ID（需 `x-pctx-token`）                               |
 | `POST /v1/cloud/init`        | Body: `{ type?: "all" \| "memory" \| "knowledge", prefix?, dryRun? }`（需 `x-pctx-token`） |
 | `GET /v1/profile`            | Query: `scope`, `host` → 返回 L0 + L1 + `interests` + 极薄能力/Skill 目录                  |
-| `POST /v1/query`             | Body: `{ query, mode?, scope?, host?, topK?, asOf? }` → 返回 `{ tier, items, traceId }`    |
+| `POST /v1/query`             | Body: `{ query, cloud?: boolean, mode?, scope?, host?, topK?, asOf? }` → 返回 `{ tier, items, traceId, cloud }`    |
 | `POST /v1/expand`            | Body: `{ ids: string[], host? }` → 返回完整展开内容                                        |
 | `GET /v1/traverse`           | Query: `path`, `depth?` → 返回双链邻域                                                     |
 | `GET /v1/skills/:id`         | 返回整篇 Skill 正文                                                                        |

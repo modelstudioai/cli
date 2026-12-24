@@ -1,3 +1,4 @@
+import { searchLeg } from "../engine/query-cloud.ts";
 import { budgetTransport, BudgetDenied } from "./budget.ts";
 import { directoryReader } from "./catalog-read.ts";
 import { NativeMemory } from "./native-memory.ts";
@@ -24,7 +25,10 @@ import {
 import type { ContextEngine, StashedFullItem } from "../engine/index.ts";
 import { ContextError, type PctxConfig } from "../shared/index.ts";
 import type { ManualArchive } from "./manual.ts";
-import { keyOf } from "./store.ts";
+import { keyOf, digest } from "./store.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { Item } from "./recall.ts";
+import type { Evidence } from "./registry.ts";
 import { access, agentSource, classify } from "./source-policy.ts";
 import { policy as hostPolicy } from "./host-policy.ts";
 import { unsafeText, archiveRestriction, matchesSensitive, credentialRisk } from "./privacy.ts";
@@ -57,6 +61,7 @@ export function manualBridge(
   if (!workspaceId || !/^[a-z0-9][a-z0-9-]{0,62}$/u.test(workspaceId)) return;
   const target = targetOf(initial);
   const mode = automation(initial);
+  const recallLimit = new AsyncLocalStorage<{ until: number; valid: () => boolean }>();
   let dream: CloudDream | undefined;
   let bound: Archive | undefined;
   const origin = new URL(memoryEndpoint(workspaceId, "/")).origin;
@@ -100,7 +105,13 @@ export function manualBridge(
       )
         throw denied();
       try {
-        const result = await raw.requestJson<T>({ ...req, observe: observeSend });
+        const limit = recallLimit.getStore();
+        if (limit && (!limit.valid() || Date.now() >= limit.until)) throw denied();
+        const result = await raw.requestJson<T>({
+          ...req,
+          observe: observeSend,
+          ...(limit ? { timeoutMs: Math.max(1, limit.until - Date.now()) } : {}),
+        });
         check();
         if (
           !result ||
@@ -523,6 +534,139 @@ export function manualBridge(
         });
       };
       engine.allowCloudHit = visible;
+      engine.projectCloud = (proofs, host) => {
+        if (!current() || !apiKey()) return;
+        const store = archive.store;
+        const identity = keyOf(apiKey(), target);
+        const permission = hostPolicy(store, host, engine.getConfig());
+        // A remote id alone never grants access. Resolve only references whose
+        // complete lineage terminates in verified project inputs.
+        function eligible() {
+          const rows = new Map<string, Item>();
+          const refs = store.all<Reference>("ref");
+          for (const ref of refs) {
+            if (
+              ref.target !== target ||
+              !ref.evidence.length ||
+              refs.filter((other) => other.kind === ref.kind && other.remote === ref.remote)
+                .length !== 1
+            )
+              continue;
+            const parent = store.get<{ evidence: string }>("hostOrigin", ref.source);
+            const dream = store.get<{ notes: string[]; documents?: string[] }>(
+              "dreamOrigin",
+              ref.source,
+            );
+            const original = parent && proofs.get(parent.evidence);
+            if (
+              !original &&
+              (!dream?.notes.length ||
+                dream.documents?.length ||
+                !dream.notes.every((note) => {
+                  const entry = store.get<{
+                    host?: string;
+                    evidence?: string;
+                    confirmation?: string;
+                  }>("dreamNote", note);
+                  return (
+                    entry?.host === host &&
+                    !entry.confirmation &&
+                    entry.evidence &&
+                    proofs.has(entry.evidence)
+                  );
+                }))
+            )
+              continue;
+            if (
+              !archive.gateway?.visible(ref) ||
+              (ref.kind === "memory" && !archive.native?.allows(ref.key))
+            )
+              continue;
+            try {
+              const items = ref.evidence.map((key) => {
+                const proof = store.require<Evidence>("evidence", key);
+                const revision = archive.registry.verify(proof, ["read", "query", "search"]);
+                if (revision.source !== ref.source || revision.version !== ref.version)
+                  throw denied();
+                if (original && digest(original) === revision.hash) {
+                  const excerpt = Array.from(original)
+                    .slice(...proof.span)
+                    .join("");
+                  if (digest(excerpt) === proof.hash) return excerpt;
+                }
+                if (dream) {
+                  const claims = store.require<string[]>("dreamClaims", ref.key);
+                  const summary = [
+                    "# Dream 知识归纳",
+                    ...claims.map((claim) => "- " + claim),
+                    "依据 " + dream.notes.map((note) => note.slice(0, 12)).join("、"),
+                  ].join("\n");
+                  if (digest(summary) === proof.hash) return claims.join("\n");
+                }
+                throw denied();
+              });
+              rows.set(keyOf(ref.kind, ref.remote), {
+                ref: "pctx-ref-" + keyOf(ref),
+                source: ref.kind,
+                text: items.join("\n"),
+                score: 2,
+              });
+            } catch {
+              continue;
+            }
+          }
+          return rows;
+        }
+        const rows = eligible();
+        // Receipts govern which hits can be returned, not whether a search is authorized.
+        const version = keyOf(identity, [...rows]);
+        const valid = () =>
+          current() &&
+          archive.registry.scopeValid() &&
+          keyOf(keyOf(apiKey(), target), [...eligible()]) === version;
+        return {
+          version,
+          valid,
+          resolve: (refs) => [...rows.values()].filter((item) => refs.includes(item.ref)),
+          search: (term, queryMode, status) =>
+            recallLimit.run({ until: Date.now() + permission.limits.cloudMs, valid }, async () => {
+              const timeout = Math.max(1, permission.limits.cloudMs - 10);
+              const batches = await Promise.all([
+                searchLeg(
+                  status,
+                  "memory",
+                  queryMode !== "chunks" && memory.libraryId && memory.userId && memory.obsProjectId
+                    ? () => mem.searchMemory(term, ["default"], permission.limits.results)
+                    : undefined,
+                  timeout,
+                ),
+                searchLeg(
+                  status,
+                  "knowledge",
+                  queryMode !== "memories" && knowledge.indexId && knowledge.agentId
+                    ? () => kb.searchKnowledge(term, ["default"], permission.limits.results)
+                    : undefined,
+                  timeout,
+                ),
+              ]);
+
+              return batches.flat().flatMap((hit) => {
+                if (
+                  hit.scope !== "default" ||
+                  hit.superseded_by ||
+                  hit.valid_until ||
+                  (hit.valid_from && !(Date.parse(hit.valid_from) <= store.now()))
+                )
+                  return [];
+                const item =
+                  hit.origin === "bailian_memory"
+                    ? rows.get(keyOf("memory", hit.id))
+                    : rows.get(keyOf("knowledge", hit.source?.replace(/^bailian:kb:/u, "")));
+                return item && hit.fullContent.includes(item.text) ? [item] : [];
+              });
+            }),
+        };
+      };
       archive.directory = directoryReader(
         readTransport,
         () => {
@@ -548,7 +692,12 @@ export function manualBridge(
       );
       engine.setCloudProviders({
         cloudMemory: {
-          isConfigured: () => current() && mem.isConfigured() && !!memory.libraryId,
+          isConfigured: () =>
+            current() &&
+            archive.registry.scopeValid() &&
+            !!apiKey() &&
+            mem.isConfigured() &&
+            !!memory.libraryId,
           searchMemory: async (q, scopes, k) => {
             if (!scopes.includes("default") || unsafeText(q, engine.getConfig())) return [];
             const hits = await mem.searchMemory(q, ["default"], k);
@@ -586,7 +735,12 @@ export function manualBridge(
           },
         },
         cloudKnowledge: {
-          isConfigured: () => current() && kb.isConfigured() && !!knowledge.indexId,
+          isConfigured: () =>
+            current() &&
+            archive.registry.scopeValid() &&
+            !!apiKey() &&
+            kb.isConfigured() &&
+            !!knowledge.indexId,
           searchKnowledge: async (q, scopes, k) =>
             scopes.includes("default") && !unsafeText(q, engine.getConfig())
               ? (await kb.searchKnowledge(q, ["default"], k)).filter(visible)

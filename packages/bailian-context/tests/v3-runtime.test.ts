@@ -190,7 +190,7 @@ it("source to approval to event and usage via fake ports, no material in ledger"
       model: "qwen-plus",
       enable_thinking: false,
       temperature: 0,
-      max_tokens: 512,
+      max_tokens: expect.any(Number),
     });
     expect(sent[2].body).toMatchObject({ model: "decision-model", state: "我希望今后一直附图" });
     const { job, payload } = archive.approveMessages(

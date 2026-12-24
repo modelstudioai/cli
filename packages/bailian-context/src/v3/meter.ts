@@ -4,7 +4,7 @@ import { Catalog, id } from "./store.ts";
 import { UsageLedger, pctxWriter, type UsageEvent } from "./usage.ts";
 import { withOutbound } from "./ports.ts";
 
-type Entry = "cli" | "daemon" | "web" | "mcp" | "dws" | "dream" | "sdk";
+type Entry = "cli" | "daemon" | "web" | "mcp" | "dws" | "dream" | "sdk" | "hook";
 type Context = { entry: Entry; traceId: string; command?: string; invocation?: string };
 const owner = new AsyncLocalStorage<Context>();
 /** Only installed at trusted pctx entry points. No request header or argv value grants ownership. */

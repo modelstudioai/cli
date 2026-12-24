@@ -97,6 +97,7 @@ const eventSchema = z
     model: tag.optional(),
     requested: tag.optional(),
     purpose: tag.optional(),
+    reasons: z.array(tag).max(32).optional(),
     command: tag.optional(),
     invocation: tag.optional(),
 
@@ -278,6 +279,40 @@ export class UsageLedger {
       yield eventSchema.parse(JSON.parse(String(row.body)));
     }
   }
+  private funnel() {
+    const count = (kind: string, condition = "1") =>
+      Number(
+        this.store.db
+          .prepare("SELECT COUNT(*) AS count FROM records WHERE kind=? AND " + condition)
+          .get(kind)?.count ?? 0,
+      );
+    const reasons = this.store.db
+      .prepare(
+        "SELECT json_extract(value,'$.reason') AS reason,count(*) AS total FROM records WHERE kind IN ('decision','hostFiltered') GROUP BY 1 ORDER BY 2 DESC",
+      )
+      .all()
+      .map((row) => ({
+        reason:
+          typeof row.reason === "string" &&
+          /^[a-z_]{1,48}$/u.test(row.reason) &&
+          row.reason !== "inference_or_validation"
+            ? row.reason
+            : "unknown",
+        count: Number(row.total),
+      }));
+    return {
+      collected: count("hostMessage") + count("message"),
+      filtered: count("hostFiltered"),
+      runs: count("run"),
+      facts: count("candidate"),
+      routed: count("decision", "json_extract(value,'$.choice') IS NOT NULL"),
+      candidates: count("decision", "json_extract(value,'$.gate')='candidate'"),
+      attempted: count("job", "json_extract(value,'$.attempts')>0"),
+      done: count("job", "json_extract(value,'$.state')='done'"),
+      review: count("decision", "json_extract(value,'$.gate')='review'"),
+      reasons,
+    };
+  }
   query(mode: "summary" | "list" | "show", input: URLSearchParams, span?: string) {
     const auth = this.access();
     if (!auth.aggregate || (mode !== "summary" && !auth.detail)) return bad(403);
@@ -458,6 +493,7 @@ export class UsageLedger {
               parent: row.parent,
               kind: row.kind,
               operation: row.operation,
+              reasons: row.reasons,
               attempts: row.attempts.length,
               status: row.status,
             }))
@@ -507,6 +543,7 @@ export class UsageLedger {
       window: { start: snap.start, end: snap.end, tz: snap.tz },
       nextCursor,
       matched,
+      funnel: mode === "summary" && auth.detail ? this.funnel() : undefined,
       summary,
       groups,
       trace,

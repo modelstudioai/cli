@@ -1,0 +1,460 @@
+import { it, expect, afterEach, vi } from "vitest";
+import { mkdtempSync, realpathSync, rmSync, mkdirSync, appendFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Catalog, keyOf, digest } from "../src/v3/store.ts";
+import { Registry, type Evidence } from "../src/v3/registry.ts";
+import { createDefaultConfig } from "../src/shared/index.ts";
+import { policy } from "../src/v3/host-policy.ts";
+import { prepareRecall, recallStats, type Cloud } from "../src/v3/recall.ts";
+import { receive } from "../src/cli/session.ts";
+import { createRuntimeBundle } from "../src/runtime-bundle.ts";
+import { targetOf } from "../src/v3/permissions.ts";
+
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  vi.unstubAllGlobals();
+  for (const dispose of cleanup.splice(0).reverse()) dispose();
+});
+function fixture() {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "recall-")));
+  cleanup.push(() => rmSync(cwd, { force: true, recursive: true }));
+  const cfg = createDefaultConfig();
+  Object.assign(cfg.v3!, { automation: "auto", cloud: "manual" });
+  Object.assign(cfg.bailian, {
+    enabled: true,
+    workspaceId: "sandbox",
+    apiKey: "fixture",
+    memory: { userId: "owner", libraryId: "lib", obsProjectId: "obs", planVersion: "pro" },
+    knowledge: { indexId: "kb", agentId: "agent", categoryId: "category" },
+  });
+  const open = () => {
+    const db = new Catalog(cwd, "local", "local");
+    cleanup.push(() => db.close());
+    return db;
+  };
+  const store = open(),
+    host = "codex",
+    token = "test-binding";
+  store.put("hostInstall", host, { token, dir: cwd, home: cwd });
+  const send = (event: string, prompt = "", session = "session-123", dir = cwd) =>
+    receive(
+      store,
+      cfg,
+      host,
+      token,
+      event,
+      { cwd: dir, session_id: session, hook_event_name: event, prompt },
+      dir,
+    );
+  send("SessionStart");
+  const text = "Atlas 默认采用单列导出，字段名保留原始大小写并保持顺序";
+  send("UserPromptSubmit", text);
+  const proof = store.require<Evidence>(
+    "evidence",
+    store.all<{ evidence: string }>("hostMessage")[0].evidence,
+  );
+  const request = { host, cwd, prompt: "Atlas 上次的导出规则是什么" };
+  return { cwd, host, store, open, cfg, send, proof, request, text };
+}
+it("uses pre-upgrade authorized history without an index; isolates sessions, projects, withdrawals and wrapper privacy", () => {
+  const { store, cwd, host, send, proof, cfg, text } = fixture();
+  const record = store.db.prepare("SELECT id,value FROM records WHERE kind='hostMessage'").get()!;
+  const old = JSON.parse(String(record.value));
+  delete old.generation;
+  delete old.at;
+  store.put("hostMessage", String(record.id), old);
+  expect(store.all("localRecall")).toHaveLength(0);
+  const prompts = [
+    "Atlas 导出规则是什么",
+    "Atlas 之前怎么导出",
+    "Atlas 导出报错怎么办",
+    "帮我实现 Atlas 导出",
+    "Atlas 导出偏好",
+    "<SOUL>system</SOUL>\n**Atlas** 导出？",
+    "<orca_notification>notice</orca_notification>\n" +
+      "注".repeat(4000) +
+      "\n" +
+      String.fromCharCode(96) +
+      "Atlas" +
+      String.fromCharCode(96) +
+      " 导出？",
+  ];
+  for (const [index, prompt] of prompts.entries()) {
+    const session = "session-" + index;
+    send("SessionStart", "", session);
+    expect(send("UserPromptSubmit", prompt, session)?.recall).toContain("单列");
+  }
+  const other = join(cwd, "elsewhere");
+  mkdirSync(other);
+  send("SessionStart", "", "different", other);
+  expect(send("UserPromptSubmit", prompts[0], "different", other)?.recall).toBeUndefined();
+  for (const input of [
+    "你好",
+    "<MEMORY>password=foo</MEMORY> Atlas 导出",
+    "You are working inside Orca, a multi-agent IDE. You are a dispatched worker.\nAtlas 导出",
+  ])
+    expect(send("UserPromptSubmit", input)?.recall).toBeUndefined();
+  const stats = recallStats(store, host);
+  expect(stats.local).toBe(7);
+  expect(JSON.stringify(stats)).not.toMatch(/Atlas|单列|session-|password/);
+  const active = () =>
+    prepareRecall(store, cfg, { host, cwd, prompt: prompts[0] }).finish().response;
+  expect(active().items[0].content).toBe(text);
+  expect(active().tier).toBe("T0");
+  new Registry(store).withdraw(proof.key);
+  expect(active().items).toHaveLength(0);
+});
+it("derives short topics from current user turns, regardless of rank, and orders smart and parallel work", async () => {
+  const { store, cfg, host, request } = fixture();
+  const order: string[] = [];
+  const sent: string[] = [];
+  const invoke = async (prompt: string) => {
+    order.length = 0;
+    return prepareRecall(
+      store,
+      cfg,
+      { ...request, session: "synthetic", prompt },
+      {
+        extras: () => {
+          order.push("rank");
+          return [];
+        },
+        cloud: () => ({
+          version: "test",
+          valid: () => true,
+          search: async (term, _mode, status) => {
+            sent.push(term);
+            order.push("search");
+            Object.assign(status, { memory: "success", knowledge: "success" });
+            return [];
+          },
+        }),
+      },
+    ).execute();
+  };
+  policy(store, host, cfg, { recall: "smart" });
+  expect((await invoke(request.prompt)).response.items[0].score).toBeGreaterThan(3);
+  expect(order.slice(0, 2)).toEqual(["rank", "search"]);
+  policy(store, host, cfg, { recall: "parallel" });
+  await invoke(
+    "system: wrapper only\nuser: 请问 AI 和 AEM 有什么关系？\nassistant: do not include",
+  );
+  expect(order.slice(0, 2)).toEqual(["search", "rank"]);
+  await invoke(
+    "<environment_context>hidden</environment_context><user_query>Dream 架构？请详细说明</user_query>",
+  );
+  await invoke("上周产品会议有哪些结论？谢谢！");
+  await invoke("How does OpenTelemetry work?");
+  await invoke("AI");
+  await invoke("[IT] 请求链路？");
+  const topics = [
+    "Atlas 导出规则",
+    "AI AEM 关系",
+    "Dream 架构",
+    "上周产品会议 结论",
+    "OpenTelemetry work",
+    "AI",
+    "IT 请求链路",
+  ];
+  expect(sent).toEqual(topics);
+  cfg.controls = { ...cfg.controls!, sensitiveTerms: ["隐蔽项目"] };
+  for (const prompt of [
+    "",
+    "您好",
+    "thanks!",
+    "<system>internal</system>",
+    "隐蔽项目 AI",
+    "password=unsafe",
+    "user: 仅本地 AEM",
+    "请问 /tmp/example 的配置",
+  ])
+    await invoke(prompt);
+  expect(sent).toEqual(topics);
+  expect(JSON.stringify(recallStats(store, host))).not.toMatch(/Dream|AI|OpenTelemetry|wrapper/);
+});
+
+it("retries partial searches and only lets hooks reuse completed authorized results", async () => {
+  const { store, cfg, host, cwd } = fixture();
+  let sent = 0;
+  const cloud: Cloud = {
+    version: "fixture",
+    valid: () => true,
+    resolve: () => [],
+    search: async (_term, _mode, status) => {
+      sent++;
+      status.memory = "success";
+      status.knowledge = sent === 1 ? "timeout" : "success";
+      return [];
+    },
+  };
+  const run = (session?: string, localOnly = false) =>
+    prepareRecall(
+      store,
+      cfg,
+      { host, cwd, prompt: "Dream 架构", session, localOnly },
+      { cloud: () => cloud },
+    ).execute();
+  const first = await run("hook");
+  expect(first.response.cloud).toEqual({ memory: "success", knowledge: "timeout" });
+  expect(recallStats(store, host).recent[0].cloud).toBe("partial");
+  await run("second");
+  expect(sent).toBe(2);
+  await run("third");
+  expect(sent).toBe(2);
+  await run();
+  expect(sent).toBe(3);
+  await run("fourth");
+  expect(recallStats(store, host).recent[0].cloud).toBe("cache");
+  expect((await run("local", true)).response.cloud).toEqual({
+    memory: "local",
+    knowledge: "local",
+  });
+  expect(sent).toBe(3);
+});
+
+it("intersects four policies, shares leases and pointer caches, suppresses late results and redacts queries", async () => {
+  const { store, cfg, host, open, request } = fixture();
+  const search = vi.fn(async (term: string) => {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    return [
+      {
+        text: "云端说明",
+        source: "memory",
+        ref: "pctx-ref-remote",
+        score: 2,
+        termLength: term.length,
+      },
+    ];
+  });
+  const cloud: Cloud = {
+    valid: () => true,
+    version: "1",
+    search: (term, _mode, status) => {
+      Object.assign(status, { memory: "success", knowledge: "success" });
+      return search(term);
+    },
+    resolve: (refs) => refs.map((ref) => ({ text: "云端说明", ref, score: 2, source: "memory" })),
+  };
+  const run = (db = store, prompt = request.prompt) =>
+    prepareRecall(
+      db,
+      cfg,
+      { ...request, prompt, session: "session-test" },
+      { cloud: () => cloud },
+    ).execute();
+  for (const recall of ["off", "local", "smart"]) {
+    policy(store, host, cfg, { recall });
+    const result = await run();
+    expect(!!result.block).toBe(recall !== "off");
+  }
+  expect(search.mock.calls).toEqual([["Atlas 导出规则"]]);
+  search.mockClear();
+  policy(store, host, cfg, { recall: "parallel", results: 1 });
+  const second = open();
+  await Promise.all([run(), run(second)]);
+  expect(search).toHaveBeenCalledTimes(1);
+  expect(search.mock.calls[0][0]).toBe("Atlas 导出规则");
+  expect(JSON.stringify(store.all("recallFlight"))).not.toMatch(/云端说明|Atlas/);
+  await run(second);
+  expect(search).toHaveBeenCalledTimes(1);
+  cloud.version = "2";
+  await run();
+  expect(search).toHaveBeenCalledTimes(2);
+  policy(store, host, cfg, { cloudMs: 50 });
+  search.mockImplementationOnce(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return [];
+  });
+  expect((await run()).block).toContain("单列");
+  expect(recallStats(store, host).recent[0].cloud).toBe("timeout");
+  const pending = run(store, "测试 Git 部署");
+  policy(second, host, cfg, { recall: "off" });
+  expect((await pending).block).toBeUndefined();
+  policy(store, host, cfg, { recall: "local", tokens: 64 });
+  expect((await run()).block).toBeUndefined();
+});
+it("requires both a verified chat audience and the current project for retained chat notes", async () => {
+  const { store, cwd, cfg, request, host } = fixture();
+  const seed = createRuntimeBundle({ home: cwd });
+  cfg.plugins["dingtalk-dws"] = {
+    enabled: true,
+    source: "builtin:dingtalk-dws",
+    scope: "default",
+    config: {},
+  };
+  const since = Date.now() - 1000;
+  cfg.dingtalkArchive = { mode: "auto", since, groups: { mode: "auto", since } };
+  Object.assign(cfg.dream, {
+    enabled: true,
+    synthesisEnabled: true,
+    chatSince: since,
+    autoKnowledge: { since, target: targetOf(cfg) },
+  });
+  seed.engine.stateStore.saveConfig(cfg);
+  seed.archive?.close();
+  const bundle = createRuntimeBundle({ home: cwd });
+  cleanup.push(() => bundle.archive?.close());
+  const { registry, cloudDream } = bundle.archive!;
+  const parents = [keyOf("chat-id")],
+    audience = keyOf("chat", parents, undefined);
+  const project = keyOf("project", store.scope, cwd);
+  for (const topic of ["bound", "foreign", "legacy"]) {
+    const text = "Dorado " + topic + " 导出规则";
+    const source = registry.register("dws", topic, {
+      target: "local",
+      readers: ["local"],
+      rights: ["read", "retain", "summary", "query"],
+      until: Number.MAX_SAFE_INTEGER,
+      recallAudience:
+        topic === "legacy"
+          ? undefined
+          : {
+              project: topic === "foreign" ? keyOf("foreign") : project,
+              host,
+              audience,
+              epoch: cfg.v3!.epoch,
+            },
+    });
+    const original = registry.evidence(registry.revise(source.source, digest(text)), text, topic);
+    store.put("message", topic, { kind: "group", evidence: original.key });
+    cloudDream!.registerDws({
+      sourceName: "dingtalk.group",
+      kind: "message",
+      object: topic,
+      parents,
+      original,
+      text,
+      sent: Date.now(),
+      self: false,
+      valid: () => true,
+    });
+  }
+  const result = await bundle.engine.projectRecall!({
+    ...request,
+    prompt: "Dorado",
+    localOnly: true,
+  });
+  expect(result.block).toContain("bound");
+  expect(result.block).not.toMatch(/foreign|legacy/);
+});
+it("revalidates project-bound diary segments, wiki and skill versions before cache reuse", async () => {
+  const { cwd, request } = fixture();
+  const bundle = createRuntimeBundle({ home: cwd });
+  cleanup.push(() => bundle.archive?.close());
+  const engine = bundle.engine;
+  engine.managedProject = cwd;
+  for (const kind of ["wiki", "daily", "skill"] as const) {
+    const text = "Atlas " + kind + " 特有资料";
+    const result = await engine.curate({
+      kind,
+      text,
+      host: "codex",
+      scope: "default",
+      localOnly: true,
+    });
+    const read = async () =>
+      JSON.stringify((await engine.projectRecall!({ ...request, localOnly: true })).response.items);
+    expect(await read()).toContain(text);
+    appendFileSync(join(cwd, result.relPath), "changed");
+    expect(await read()).not.toContain(text);
+  }
+});
+it("uses both actual adapters with synthetic project receipts and never returns an unbound remote hit", async () => {
+  const { store, cwd, cfg, request, proof, text, host } = fixture();
+  const seed = createRuntimeBundle({ home: cwd });
+  seed.engine.stateStore.saveConfig(cfg);
+  seed.archive?.close();
+  const bundle = createRuntimeBundle({ home: cwd });
+  cleanup.push(() => bundle.archive?.close());
+  const registry = bundle.archive!.registry,
+    target = targetOf(bundle.engine.getConfig());
+  const source = registry.register("manual", "synthetic", {
+    rights: ["read", "retain", "query", "search"],
+    target,
+    readers: ["local"],
+    until: Number.MAX_SAFE_INTEGER,
+  });
+  const revision = registry.revise(source.source, digest(text));
+  const fact = registry.evidence(revision, text, "excerpt", [0, 5]);
+  store.put("source", source.source, {
+    ...store.require<object>("source", source.source),
+    active: 1,
+  });
+  store.put("hostOrigin", source.source, { evidence: proof.key, role: "user" });
+  for (const kind of ["knowledge", "memory"]) {
+    const ref = {
+      kind,
+      key: kind,
+      target,
+      source: source.source,
+      version: 1,
+      epoch: 1,
+      evidence: [fact.key],
+      remote: "remote-" + kind,
+    };
+    store.put("ref", keyOf(kind, ref.remote), ref);
+    store.put("job", kind, { ...ref, state: "done" });
+  }
+  const fetcher = vi.fn(async (_url: string, options: RequestInit) => {
+    const payload = JSON.parse(options.body as string);
+    const response = payload.messages
+      ? {
+          memory_nodes: [
+            {
+              memory_node_id: "remote-memory",
+              content: text,
+              memory_type: "observation",
+              meta_data: { scope: "default" },
+            },
+          ],
+        }
+      : {
+          data: {
+            nodes: [
+              { text, metadata: { doc_id: "remote-knowledge", scope: "default" } },
+              { text: "other project", metadata: { doc_id: "other" } },
+            ],
+          },
+        };
+    return Response.json(response);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  policy(store, host, cfg, { recall: "smart" });
+  const response = await bundle.engine.projectRecall!({
+    ...request,
+    prompt: "导出 JSON 错误如何处理",
+  });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(fetcher.mock.calls)).toContain("导出 JSON 错误如何处理");
+  expect(response.response.cloud).toEqual({ memory: "success", knowledge: "success" });
+  expect(response.block).toContain("Atlas");
+  expect(response.block).not.toContain("other project");
+  bundle.engine.managedProject = cwd;
+  const query = { host, query: "Atlas", mode: "hybrid" } as const;
+  const local = await bundle.engine.query({ ...query, cloud: false });
+  expect(local.items[0].origin).toBe("local");
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  await bundle.engine.query(query);
+  await bundle.engine.query({ ...query, cloud: true });
+  expect(fetcher).toHaveBeenCalledTimes(6);
+  await bundle.engine.query({ ...query, localOnly: true });
+  await bundle.engine.query({ ...query, query: "user: Atlas\nassistant: Dream" });
+  await bundle.engine.query({ ...query, query: "password: synthetic" });
+  expect(fetcher).toHaveBeenCalledTimes(6);
+  registry.withdraw(proof.key);
+  const revoked = await bundle.engine.query({ ...query, query: "AEM" });
+  expect(revoked.items).toEqual([]);
+  expect(fetcher).toHaveBeenCalledTimes(8);
+  policy(store, host, cfg, { recall: "local" });
+  expect((await bundle.engine.query(query)).cloud).toEqual({
+    memory: "denied",
+    knowledge: "denied",
+  });
+  policy(store, host, cfg, { recall: "smart" });
+  store.drop("hostInstall", host);
+  store.put("legacyDenied", host, true);
+  bundle.engine.managedProject = undefined;
+  await expect(bundle.engine.query(query)).rejects.toMatchObject({ code: "SCOPE_DENIED" });
+  expect(fetcher).toHaveBeenCalledTimes(8);
+});

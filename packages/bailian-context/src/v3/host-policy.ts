@@ -8,7 +8,16 @@ import { archiveRestriction, externalChatReference } from "./privacy.ts";
 import type { Archive } from "./runtime.ts";
 import type { ManualArchive } from "./manual.ts";
 import type { Evidence } from "./registry.ts";
-type Policy = { mode?: string; chat?: string; documents?: string };
+export const recallRanges = {
+  results: [5, 1, 20],
+  tokens: [1500, 64, 6000],
+  minutes: [15, 1, 60],
+  localMs: [300, 10, 2000],
+  cloudMs: [1500, 50, 5000],
+} as const;
+type Policy = { mode?: string; chat?: string; documents?: string; recall?: string } & Partial<
+  Record<keyof typeof recallRanges, number>
+>;
 
 export function policy(
   store: Catalog,
@@ -20,7 +29,11 @@ export function policy(
   let value = store.get<Policy>("hostPolicy", host) ?? {};
   const previous = { ...value };
   if (flags.inherit) {
-    if (["mode", "chat", "documents"].some((key) => key in flags))
+    if (
+      ["mode", "chat", "documents", "recall", ...Object.keys(recallRanges)].some(
+        (key) => key in flags,
+      )
+    )
       throw Error("Conflicting flags / 参数冲突");
     value = {};
     if (!preview && Object.keys(previous).length) {
@@ -30,17 +43,38 @@ export function policy(
     }
   }
   if ("mode" in flags) value.mode = parseMode(flags.mode);
-  for (const key of ["chat", "documents"] as const)
+  for (const key of ["chat", "documents", "recall"] as const)
     if (key in flags) {
       const setting = flags[key];
+      if (
+        key === "recall" &&
+        typeof setting === "string" &&
+        ["smart", "parallel", "local"].includes(setting)
+      ) {
+        value.recall = setting;
+        continue;
+      }
       if (setting !== "on" && setting !== "off") throw Error("Expected on/off / 请选择 on 或 off");
       value[key] = setting;
     }
-  if (
-    !preview &&
-    !isDeepStrictEqual(value, previous) &&
-    ["mode", "chat", "documents"].some((key) => key in flags)
-  ) {
+  const limits = {} as Record<keyof typeof recallRanges, number>;
+  for (const key of Object.keys(recallRanges) as (keyof typeof recallRanges)[]) {
+    const [fallback, min, max] = recallRanges[key];
+    if (key in flags) {
+      const input = flags[key];
+      const number = typeof input === "string" && /^\d+$/u.test(input) ? Number(input) : input;
+      if (
+        typeof number !== "number" ||
+        !Number.isSafeInteger(number) ||
+        number < min ||
+        number > max
+      )
+        throw Error("Invalid recall limit / 召回上限无效");
+      value[key] = number;
+    }
+    limits[key] = value[key] ?? fallback;
+  }
+  if (!preview && !isDeepStrictEqual(value, previous) && !flags.inherit) {
     store.put("hostRevision", host, randomUUID());
     store.put("hostPolicy", host, value);
     if (flags.chat === "off") store.put("hostGeneration", host, randomUUID());
@@ -56,6 +90,20 @@ export function policy(
     );
   return {
     override: value,
+    limits,
+    strategy:
+      !allowed ||
+      value.chat === "off" ||
+      value.recall === "off" ||
+      !access(store, agentSource(host)).collect
+        ? "off"
+        : mode === "local" ||
+            value.recall === "local" ||
+            value.recall === "on" ||
+            !access(store, agentSource(host)).sync ||
+            cfg.controls?.daily === "local"
+          ? "local"
+          : (value.recall ?? "smart"),
     mode,
     chat: allowed && value.chat !== "off" && access(store, agentSource(host)).collect,
     documents:
@@ -100,7 +148,9 @@ export function hostGrant(
     ...(night ? [cfg.dream.autoKnowledge] : []),
     ...(accessPolicy.generation ? [accessPolicy.generation] : []),
     store.get("hostGeneration", host),
-    access.override,
+    Object.fromEntries(
+      Object.entries(access.override).filter(([key]) => !(key in recallRanges) && key !== "recall"),
+    ),
     targetOf(cfg),
     cfg.v3?.epoch,
     night ? undefined : cfg.controls,

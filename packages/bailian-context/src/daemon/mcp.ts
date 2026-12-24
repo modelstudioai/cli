@@ -1,3 +1,4 @@
+import { queryCloud } from "../engine/query-cloud.ts";
 import { createInterface } from "node:readline";
 import { pctxEntry } from "../v3/meter.ts";
 import { ContextError, type QueryMode, type Scope } from "../shared/index.ts";
@@ -46,12 +47,17 @@ export const MCP_TOOLS = [
   {
     name: "context_recall",
     description:
-      "Progressive memory & knowledge retrieval (Tier 0 cache -> Tier 1 local BM25 -> Tier 2 multi-source RRF). Short facts return directly; skills and long notes return compact previews + IDs.",
+      "Active recall sends a short safe query to authorized cloud stores by default. Set cloud=false for local only. Never submit a transcript. Short facts return directly; skills and long notes return compact previews + IDs.",
     inputSchema: {
       type: "object",
       required: ["query"],
       properties: {
         query: { type: "string" },
+        cloud: {
+          type: "boolean",
+          default: true,
+          description: "Send query to authorized cloud stores / 发送检索词至已授权云端",
+        },
         mode: { type: "string", enum: ["memories", "chunks", "hybrid"], default: "memories" },
         scope: { type: "string", enum: ["default", "private"] },
         host: { type: "string" },
@@ -237,6 +243,7 @@ async function dispatchMcpTool(
       return engine.profile({ host, scope });
     case "context_recall":
       return engine.query({
+        cloud: queryCloud(args),
         query: typeof args["query"] === "string" ? args["query"] : "",
         mode: typeof args["mode"] === "string" ? (args["mode"] as QueryMode) : "memories",
         scope,

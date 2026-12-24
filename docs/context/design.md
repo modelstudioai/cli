@@ -316,12 +316,12 @@ sequenceDiagram
 
     Note over Agent,BFF: 阶段 B：任务中按需查询 (mode: memories / chunks / hybrid)
     Agent->>BFF: query "..." (默认过滤 valid_until != null)
-    BFF->>BFF: Tier 0: 查内存 LRU 缓存 (~0ms)
-    alt Tier 0 未命中
-        BFF->>Local: Tier 1: 本地 MiniSearch BM25 (<50ms)
-        alt 高置信度且分差明显 (非 chunks 模式)
-            BFF-->>Agent: 短路直出本地结果 (0 LLM / 0 远端)
-        else 进入 Tier 2 多源并行
+    BFF->>BFF: 检查 cloud 开关、权限、范围和安全策略
+    alt 仅本地或不允许外发
+        BFF->>Local: Tier 0/1 本地缓存与 BM25
+        BFF-->>Agent: 返回本地结果和状态
+    else 默认或显式云检索
+        opt 按库授权并已就绪
             par 并行查询 (按 mode 与 Scope 路由)
                 BFF->>Local: 本地 BM25 + 双链
                 BFF->>Cloud: 百炼 Memory v2 / 百炼知识库
@@ -505,7 +505,7 @@ stateDiagram-v2
 | **云端初始化** | `cloud init [--type all\|memory\|knowledge] [--dry-run]` | `POST /v1/cloud/init`    | —                         | 幂等发现或自动创建云端记忆库套件与知识库+检索服务套件，不绑定 DSH                                             |
 | **守护进程**   | `serve [--foreground]` / `stop` / `restart` / `status`   | `GET /health`            | —                         | `serve` 默认后台守护常驻（日志入 `cache/daemon.log`，`--foreground` 前台）；`stop` 校验身份并等待队列优雅排空 |
 | **冷启动预热** | `profile [--scope]`                                      | `GET /v1/profile`        | `context_bootstrap`       | 返回 L0 画像 + L1 态势 + 关注焦点 + 极薄目录（先补齐脏群）                                                    |
-| **渐进检索**   | `query "<q>" [--mode] [--as-of]`                         | `POST /v1/query`         | `context_recall`          | `mode`: `memories \| chunks \| hybrid`；`asOf`: 时间点回溯                                                    |
+| **渐进检索**   | `query "<q>" [--mode] [--as-of] [--cloud | --no-cloud]`                         | `POST /v1/query`         | `context_recall`          | `mode`: `memories \| chunks \| hybrid`；`asOf`: 时间点回溯                                                    |
 | **精准展开**   | `expand <id...>` / `traverse <path>`                     | `POST /v1/expand`        | `context_expand`          | 优先命中 BFF 10m 内存缓存；支持双链与插件 `resolvePointer`                                                    |
 | **加载 Skill** | `skill use <id>`                                         | `GET /v1/skills/:id`     | `context_skill_use`       | 整篇加载 Skill 正文（绝不切片）                                                                               |
 | **沉淀写入**   | `curate "<text>" [-f file] [--detach]`                   | `POST /v1/curate`        | `context_curate`          | 支持 `--detach` 异步脱钩入队与源码路径绑定                                                                    |

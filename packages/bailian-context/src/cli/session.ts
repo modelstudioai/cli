@@ -9,8 +9,10 @@ import {
 } from "node:fs";
 import { basename, join, relative, isAbsolute, sep, resolve } from "node:path";
 import { Catalog, keyOf, digest } from "../v3/store.ts";
-import { externalChatReference, hardRestriction } from "../v3/privacy.ts";
+import { externalChatReference, hardRestriction, unsafeText } from "../v3/privacy.ts";
 import { Registry } from "../v3/registry.ts";
+import { prepareRecall, logRecall, recordSkip, type Request } from "../v3/recall.ts";
+import { originalTurn } from "../v3/origin.ts";
 import { recordDocument } from "../v3/originals.ts";
 import type { PctxConfig } from "../shared/index.ts";
 import { agentSource, access, scopeId, pathScopes, rememberObject } from "../v3/source-policy.ts";
@@ -385,7 +387,7 @@ function tail(
               )
                 continue;
               const fragments = content.map((part) => part.text);
-              if (fragments.length > 1 && injected(fragments.join("\n"))) continue;
+              if (fragments.length > 1 && injected(originalTurn(fragments.join("\n")))) continue;
               body = fragments.join("");
             } else if (
               event &&
@@ -400,7 +402,7 @@ function tail(
             } else continue;
             if (
               typeof body !== "string" ||
-              injected(body) ||
+              injected(originalTurn(body)) ||
               hardRestriction(body) ||
               externalChatReference(body) ||
               knownCopy(body)
@@ -509,6 +511,7 @@ export function receive(
   event: string,
   input: Data,
   working = process.cwd(),
+  deferRecall = false,
 ) {
   return store.atomic(() => {
     const install = store.get<Install>("hostInstall", host);
@@ -535,6 +538,11 @@ export function receive(
       input.parent_tool_use_id ||
       input.agentId ||
       input.isSidechain ||
+      input.is_sidechain ||
+      input.parent_thread_id ||
+      input.subagent ||
+      input.source === "subagent" ||
+      (typeof input.source === "object" && input.source !== null && "subagent" in input.source) ||
       input.is_meta ||
       input.isMeta ||
       (input.rootConversationId && input.rootConversationId !== id) ||
@@ -564,7 +572,9 @@ export function receive(
     const key = keyOf(host, binding, id, cfg.v3?.epoch, store.get("hostGeneration", host));
     const prior = store.get<Session>("hostSession", key);
     if ((!prior && !start) || (prior && prior.cwd !== cwd)) return;
+    const submit = ["beforeSubmitPrompt", "UserPromptSubmit", "PreInvocation"].includes(event);
     if (input.private || input.scope === "private" || cfg.scopes.default === "private") {
+      if (submit) recordSkip(store, host, "privacy");
       store.drop("hostSession", key);
       return;
     }
@@ -585,6 +595,12 @@ export function receive(
       ...permissions,
       chat: permissions.chat && limits.collect && !(host === "codex" && limits.private),
     };
+    const canRecall = accessHost.chat && !limits.private && permissions.override.recall !== "off";
+    const project = keyOf("project", store.scope, realpathSync(cwd));
+    let recall: string | undefined;
+    let request: Request | undefined;
+    if (submit && (!canRecall || citedBlock(input)))
+      recordSkip(store, host, !canRecall ? "denied" : "privacy");
     const codex = host === "codex";
     if (codex) {
       if (prior && session.logGeneration !== limits.generation) {
@@ -605,22 +621,30 @@ export function receive(
     }
     function save(
       role: string,
-      text: unknown,
+      raw: unknown,
       version: string,
       stream = "log",
       turnId?: string,
       messageId?: string,
     ) {
+      if (!accessHost.chat || typeof raw !== "string" || raw.length > 64000 || hardRestriction(raw))
+        return;
+      const text = originalTurn(raw);
       if (
-        !accessHost.chat ||
-        typeof text !== "string" ||
-        text.length > 64000 ||
-        hardRestriction(text) ||
-        /<(?:system|developer|environment_context|instructions|tool_result|pctx_bootstrap)|^# AGENTS.md/iu.test(
-          text,
-        )
+        (text !== raw && (unsafeText(raw, cfg) || externalChatReference(raw))) ||
+        /pctx-ref-|<pctx_recall/i.test(text) ||
+        store.get("recallEcho", keyOf(key, text.trim()))
       )
         return;
+      if (
+        !text.trim() ||
+        /<(?:system|developer|instructions|tool_result|environment_context|pctx_bootstrap)|^# AGENTS.md/iu.test(
+          text,
+        )
+      ) {
+        store.put("hostFiltered", keyOf(key, version), { reason: "automation" });
+        return;
+      }
       const scopedTurn = codex && turnId ? keyOf(key, role, turnId) : undefined;
       if (scopedTurn) {
         const priorVersion = store.get<string>("codexTurn", scopedTurn);
@@ -671,7 +695,9 @@ export function receive(
         self: role === "assistant" ? "other" : "unknown",
       });
       store.put("hostMessage", object, {
-        project: keyOf("project", store.scope, realpathSync(cwd)),
+        at: store.now(),
+        generation: limits.generation,
+        project,
         parents,
         host,
         id,
@@ -756,6 +782,11 @@ export function receive(
           session.generation = typeof turn === "string" ? turn : undefined;
           session.answered = false;
           session.prompt = marker;
+          if (canRecall && event !== "Stop") {
+            request = { host, cwd, session: key, parents, prompt, marker };
+            if (!deferRecall)
+              recall = prepareRecall(store, cfg, { ...request, marker: undefined }).finish().block;
+          }
           save("user", prompt, marker, "event", session.generation);
           delete session.proposal;
         }
@@ -900,6 +931,10 @@ export function receive(
     }
     store.put("hostSession", key, session);
     store.put("hostHealth", host, status);
-    return { bootstrap: start && !prior && cfg.scopes.default === "default", status };
+    const bootstrap = canRecall && start && !prior && cfg.scopes.default === "default";
+    if (bootstrap) logRecall(store, "startup_profile", true);
+    if (submit && canRecall && !request && !citedBlock(input))
+      recordSkip(store, host, "no_question");
+    return { bootstrap, recall, status, request };
   });
 }

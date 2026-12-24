@@ -84,7 +84,15 @@ function equivalentClaim(claim: string) {
     .replace(/必须采用|须使用|必须使用/gu, "必须使用")
     .replace(/缺省情况下|默认情况下/gu, "默认情况下");
 }
+import { originalTurn, templateKey } from "./origin.ts";
 function transientClaim(claim: string) {
+  if (
+    originalTurn(claim) !== claim ||
+    /^(?:当前进度|本轮执行|本次运行|截至今日|已过期|仅本次|本次临时|worker_done\b|CI run #)/iu.test(
+      claim.trim(),
+    )
+  )
+    return true;
   return (
     /(?:任务(?:号|编号)?\s*[#：:]?\s*\d+|测试(?:全部)?通过|部署完成|已部署|流水线(?:成功|完成)|进度\s*\d+%|本次已|今天已|tests? passed|deployment completed)/iu.test(
       claim,
@@ -277,7 +285,12 @@ export class CloudDream {
         evidence: string;
         role: string;
       }>("hostMessage", object);
-      if (!row || row.role !== (item.confirmation ? "assistant" : "user") || at < since) {
+      if (
+        !row ||
+        originalTurn(row.text) !== row.text ||
+        row.role !== (item.confirmation ? "assistant" : "user") ||
+        at < since
+      ) {
         if (run) this.noteReason(run, "before_discovery_invalid_origin");
         if (!preview) this.store.drop("dreamHostQueue", object);
         continue;
@@ -466,6 +479,75 @@ export class CloudDream {
     } catch {
       return;
     }
+  }
+  projectReferences(host: string, project: string, proofs: ReadonlySet<string>) {
+    const grant = this.policy()?.grant;
+    const results: import("./recall.ts").Item[] = [];
+    if (!grant) return results;
+    const cfg = this.engine.getConfig();
+    const allowed = new Set<string>();
+    for (const note of this.store.all<Note>("dreamNote")) {
+      if (note.grant !== grant || !note.evidence || note.confirmation || note.state === "excluded")
+        continue;
+      if (note.journal === "agent" && note.host === host && proofs.has(note.evidence)) {
+        allowed.add(note.key);
+        continue;
+      }
+      if (note.journal !== "dws" || !note.audience) continue;
+      const proof = this.store.get<Evidence>("evidence", note.evidence);
+      if (!proof) continue;
+      const audience = this.store.get<Source>("source", proof.source)?.recallAudience;
+      if (
+        !audience ||
+        audience.project !== project ||
+        audience.host !== host ||
+        audience.epoch !== cfg.v3?.epoch ||
+        audience.audience !== note.audience
+      )
+        continue;
+      try {
+        this.archive.registry.verify(proof, ["read", "retain", "summary", "query"]);
+        const text = this.read(note);
+        if (!text || proof.hash !== digest(text)) continue;
+        allowed.add(note.key);
+        results.push({ text, source: "dws", ref: "pctx-ref-" + proof.key, score: 0 });
+      } catch {
+        continue;
+      }
+    }
+    for (const ref of this.store.all<import("./gateway.ts").Reference>("ref")) {
+      if (ref.kind !== "knowledge" || ref.target !== this.target) continue;
+      const origin = this.store.get<Origin>("dreamOrigin", ref.source);
+      if (
+        !origin?.notes.length ||
+        origin.documents?.length ||
+        !origin.notes.every((note) => allowed.has(note))
+      )
+        continue;
+      try {
+        if (!this.archive.gateway?.visible(ref)) continue;
+        const output = this.store.require<{ evidence: string }>("dreamOutput", ref.key);
+        const proof = this.store.require<Evidence>("evidence", output.evidence);
+        if (proof.source !== ref.source || !ref.evidence.includes(proof.key)) continue;
+        this.archive.registry.verify(proof, ["query", "read", "retain"]);
+        const claims = this.store.require<string[]>("dreamClaims", ref.key);
+        const body = [
+          "# Dream 知识归纳",
+          ...claims.map((claim) => "- " + claim),
+          "依据 " + origin.notes.map((note) => note.slice(0, 12)).join("、"),
+        ].join("\n");
+        if (digest(body) === proof.hash)
+          results.push({
+            text: claims.join("\n"),
+            ref: "pctx-ref-" + proof.key,
+            source: "dream",
+            score: 0,
+          });
+      } catch {
+        continue;
+      }
+    }
+    return results;
   }
   checkUpload(source: string) {
     if (
@@ -753,6 +835,26 @@ export class CloudDream {
           continue;
         }
         const text = this.read(note);
+        if (
+          text &&
+          (originalTurn(text) !== text ||
+            !text.split(/[。；;\n]/u).some((line) => {
+              const part = line.replace(/^【[^】]+】/u, "").trim();
+              return (
+                part && !transientClaim(part) && !this.store.get("generatedKnowledge", digest(part))
+              );
+            }))
+        ) {
+          if (run) {
+            this.noteReason(run, "transient");
+            this.store.put("dreamNote", note.key, {
+              ...note,
+              state: "excluded",
+              reason: "transient",
+            });
+          }
+          continue;
+        }
         if (!text || personalSignal.test(text) || this.store.get("generatedKnowledge", note.hash)) {
           if (run) {
             const reason = text ? "derived_or_personal" : "invalid_grant_or_revision";
@@ -1357,6 +1459,10 @@ export class CloudDream {
       const useful = answer.result.conclusions.filter(
         (item) =>
           !transientClaim(item.claim) &&
+          new Set(item.evidence.map((index) => templateKey(inputs[index].text))).size >= 2 &&
+          new Set(
+            item.evidence.map((index) => inputs[index].note.evidence ?? inputs[index].note.segment),
+          ).size >= 2 &&
           item.evidence.filter((index) =>
             material[index].text.split(/[。；;\n]/u).some((part) => {
               const content = part.replace(/^【[^】]+】/u, "").trim();

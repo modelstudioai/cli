@@ -1,3 +1,5 @@
+import { queryCloud, cloudState, searchLeg, type QueryCloud } from "./query-cloud.ts";
+import { safeQuery } from "../v3/recall.ts";
 import { archiveRestriction, excludedFromArchive } from "../v3/privacy.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -81,6 +83,7 @@ export interface ProfileResponse {
 }
 
 export interface QueryRequest {
+  cloud?: boolean;
   localOnly?: boolean;
   query: string;
   mode?: QueryMode;
@@ -91,6 +94,7 @@ export interface QueryRequest {
 }
 
 export interface QueryResponse {
+  cloud?: QueryCloud;
   traceId: string;
   tier: "T0" | "T1" | "T2";
   mode: QueryMode;
@@ -149,6 +153,24 @@ export interface ContextEngineDeps {
 
 export class ContextEngine {
   localContext?: import("../v3/local-context.ts").LocalContext;
+  projectRecall?: (
+    request: import("../v3/recall.ts").Request,
+  ) => Promise<{ block?: string; response: QueryResponse }>;
+  managedProject?: string;
+  requiresProject?: (host: string) => boolean;
+  queryAllowed?: (host: string | undefined, text: string) => boolean;
+  bindMaterial?: (
+    host: string,
+    cwd: string,
+    file: string,
+    id: string,
+    kind: string,
+    text: string,
+  ) => void;
+  projectCloud?: (
+    proofs: Map<string, string>,
+    host: string,
+  ) => import("../v3/recall.ts").Cloud | undefined;
   recordWiki?: (text: string, unchanged: () => boolean, host?: string) => Promise<void>;
   declareDocument?: (object: string, final: boolean, taskEnded: boolean) => unknown;
   previewForget?: (query: string, scope?: Scope) => Promise<unknown>;
@@ -162,7 +184,7 @@ export class ContextEngine {
   ) => Promise<void>;
   allowCloudHit?: (item: Pick<StashedFullItem, "id" | "origin" | "source" | "scope">) => boolean;
   recordCacheHit?: (kind: "memory" | "knowledge") => void;
-  private readonly cacheLegs = new WeakMap<QueryResponse, ("memory" | "knowledge")[]>();
+
   readonly stateStore: StateStore;
   readonly mdStore: MarkdownStore;
   readonly sidecar: SidecarStore;
@@ -261,12 +283,14 @@ export class ContextEngine {
     return { count: docs.length, version: this.index.version };
   }
 
-  async profile(options: { scope?: Scope; host?: string } = {}): Promise<ProfileResponse> {
+  async profile(
+    options: { scope?: Scope; host?: string; localOnly?: boolean } = {},
+  ): Promise<ProfileResponse> {
     const start = Date.now();
     const cfg = this.getConfig();
     const scopes = resolveAllowedScopes(cfg, options.host, options.scope);
 
-    if (this.dirtyFlusher) {
+    if (!options.localOnly && this.dirtyFlusher) {
       await this.dirtyFlusher.flushDirtyWithTimeout(scopes, 2000).catch((err: unknown) => {
         this.logger.warn({
           module: "plugin",
@@ -341,7 +365,8 @@ export class ContextEngine {
 
   async query(req: QueryRequest): Promise<QueryResponse> {
     const start = Date.now();
-    const queryText = req.query.trim();
+    const requested = queryCloud(req);
+    const queryText = typeof req.query === "string" ? req.query.trim() : "";
     if (!queryText) {
       throw new ContextError("INVALID_INPUT", "Query string must not be empty.", 400);
     }
@@ -349,9 +374,46 @@ export class ContextEngine {
     const cfg = this.getConfig();
     const scopes = resolveAllowedScopes(cfg, req.host, req.scope);
     const mode: QueryMode = req.mode ?? "memories";
+    const host =
+      req.host === "claude-code" ? "claude" : req.host === "agy" ? "antigravity" : req.host;
+    if (
+      host &&
+      this.requiresProject?.(host) &&
+      (!this.managedProject || !this.projectRecall || !scopes.includes("default"))
+    )
+      throw new ContextError("SCOPE_DENIED", "Project binding required / 需要项目绑定", 403);
+    if (this.projectRecall && this.managedProject && host && scopes.includes("default")) {
+      return (
+        await this.projectRecall({
+          host,
+          cwd: this.managedProject,
+          prompt: queryText,
+          cloud: requested,
+          mode,
+          topK: req.topK,
+        })
+      ).response;
+    }
     const topK = req.topK ?? cfg.retrieval.defaultTopK;
 
-    if (this.dirtyFlusher) {
+    const allowed =
+      requested &&
+      (req.scope ?? cfg.scopes.default) !== "private" &&
+      scopes.includes("default") &&
+      safeQuery(queryText, cfg) &&
+      (this.queryAllowed?.(host, queryText) ?? true);
+    const memReady =
+      allowed &&
+      mode !== "chunks" &&
+      !!this.cloudMemory &&
+      (this.cloudMemory.isConfigured?.() ?? true);
+    const kbReady =
+      allowed &&
+      mode !== "memories" &&
+      !!this.cloudKnowledge &&
+      (this.cloudKnowledge.isConfigured?.() ?? true);
+    const status = cloudState(mode, !requested ? "local" : !allowed ? "denied" : "unavailable");
+    if (allowed && this.dirtyFlusher) {
       const flushed = await this.dirtyFlusher
         .flushDirtyWithTimeout(scopes, 2000)
         .catch((err: unknown) => {
@@ -367,11 +429,21 @@ export class ContextEngine {
       }
     }
 
+    if (
+      allowed &&
+      (JSON.stringify(cfg) !== JSON.stringify(this.getConfig()) ||
+        this.queryAllowed?.(host, queryText) === false ||
+        (host && this.requiresProject?.(host)))
+    )
+      throw new ContextError("SCOPE_DENIED", "Query permissions changed / 查询权限已变化", 403);
+
     // Tier 0: Exact/normalized in-memory LRU cache
     const cacheKey = sha256Text(
       JSON.stringify({
         q: queryText.toLowerCase(),
-        localOnly: req.localOnly === true,
+        host: req.host,
+        identity: cfg.v3 && [cfg.v3.tenant, cfg.v3.principal, cfg.v3.epoch, cfg.v3.automation],
+        status,
         requestedScope: req.scope ?? cfg.scopes.default,
         scopes,
         mode,
@@ -380,13 +452,8 @@ export class ContextEngine {
         v: this.index.version,
       }),
     );
-    const cached = this.queryCache.get(cacheKey);
-    if (
-      cached &&
-      (!this.allowCloudHit ||
-        cached.items.every((item) => item.origin === "local" || this.allowCloudHit!(item)))
-    ) {
-      for (const kind of this.cacheLegs.get(cached) ?? []) this.recordCacheHit?.(kind);
+    const cached = !memReady && !kbReady && this.queryCache.get(cacheKey);
+    if (cached) {
       const traceId = randomUUID();
       const response: QueryResponse = {
         ...cached,
@@ -421,24 +488,7 @@ export class ContextEngine {
       this.localDocToCandidate(hit.doc, hit.score, hit.inlinks, hit.outlinks),
     );
 
-    const top1 = localRawHits[0]?.score ?? 0;
-    const top2 = localRawHits[1]?.score ?? 0;
-    const hasHighConfLocal =
-      mode !== "chunks" &&
-      localRawHits.length > 0 &&
-      top1 >= cfg.retrieval.t1MinScore &&
-      (localRawHits.length === 1 || top1 - top2 >= cfg.retrieval.t1ScoreGap);
-
-    const memReady = Boolean(this.cloudMemory && (this.cloudMemory.isConfigured?.() ?? true));
-    const kbReady = Boolean(this.cloudKnowledge && (this.cloudKnowledge.isConfigured?.() ?? true));
-    const hasCloudSource = (mode !== "chunks" && memReady) || (mode !== "memories" && kbReady);
-
-    if (
-      req.localOnly ||
-      hasHighConfLocal ||
-      !hasCloudSource ||
-      (this.allowCloudHit && (req.scope ?? cfg.scopes.default) === "private")
-    ) {
+    if (!memReady && !kbReady) {
       const sliced = localCandidates.slice(0, topK);
       const compact = cropCandidatesForLlm(
         sliced,
@@ -450,6 +500,7 @@ export class ContextEngine {
       const response: QueryResponse = {
         traceId,
         tier: "T1",
+        cloud: status,
         mode,
         scopes,
         items: compact,
@@ -467,49 +518,60 @@ export class ContextEngine {
       lists.push(localCandidates);
     }
 
-    const [memResult, ragResult] = await Promise.allSettled([
-      mode !== "chunks" && memReady && this.cloudMemory
-        ? this.cloudMemory.searchMemory(queryText, scopes, topK)
-        : Promise.resolve([]),
-      mode !== "memories" && kbReady && this.cloudKnowledge
-        ? this.cloudKnowledge.searchKnowledge(queryText, scopes, topK)
-        : Promise.resolve([]),
+    const cloudScopes: Scope[] = !cfg.v3 && cfg.bailian.syncPrivate ? scopes : ["default"];
+    const batches = await Promise.all([
+      searchLeg(
+        status,
+        "memory",
+        memReady ? () => this.cloudMemory!.searchMemory(queryText, cloudScopes, topK) : undefined,
+        5000,
+      ),
+      searchLeg(
+        status,
+        "knowledge",
+        kbReady
+          ? () => this.cloudKnowledge!.searchKnowledge(queryText, cloudScopes, topK)
+          : undefined,
+        5000,
+      ),
     ]);
-
-    if (memResult.status === "fulfilled") {
-      if (memResult.value.length > 0) {
-        lists.push(memResult.value);
-      }
-    } else {
-      const reason =
-        memResult.reason instanceof Error ? memResult.reason.message : String(memResult.reason);
-      this.logger.warn({
-        module: "engine",
-        event: "query.t2_memory_degraded",
-        message: `Bailian Memory leg degraded during T2 query (falling back to remaining sources): ${reason}`,
-        meta: { mode, scopes, queryLength: queryText.length },
-      });
+    for (const [kind, state] of Object.entries(status)) {
+      if (state === "timeout" || state === "error" || state === "denied")
+        this.logger.warn({
+          module: "engine",
+          event: `query.t2_${kind}_degraded`,
+          message: `Cloud search degraded / 云检索降级 (${kind}, ${state})`,
+        });
     }
-
-    if (ragResult.status === "fulfilled") {
-      if (ragResult.value.length > 0) {
-        lists.push(ragResult.value);
-      }
+    if (
+      JSON.stringify(cfg) !== JSON.stringify(this.getConfig()) ||
+      this.queryAllowed?.(host, queryText) === false ||
+      (host && this.requiresProject?.(host))
+    ) {
+      Object.assign(status, cloudState(mode, "denied"));
+      lists.length = 0;
     } else {
-      const reason =
-        ragResult.reason instanceof Error ? ragResult.reason.message : String(ragResult.reason);
-      this.logger.warn({
-        module: "engine",
-        event: "query.t2_knowledge_degraded",
-        message: `Bailian Knowledge leg degraded during T2 query (falling back to remaining sources): ${reason}`,
-        meta: { mode, scopes, queryLength: queryText.length },
-      });
+      for (const batch of batches)
+        lists.push(
+          batch.filter(
+            (hit) =>
+              cloudScopes.includes(hit.scope) &&
+              !hit.superseded_by &&
+              !hit.valid_until &&
+              (!hit.valid_from || Date.parse(hit.valid_from) <= Date.now()) &&
+              (!this.allowCloudHit || hit.source === "pctx-v3:approved" || this.allowCloudHit(hit)),
+          ),
+        );
     }
-
-    const fused = filterBiTemporalCandidates(rrfFuse(lists, cfg.retrieval.rrfK), req.asOf).slice(
-      0,
-      topK,
-    );
+    const seen = new Set<string>();
+    const fused = filterBiTemporalCandidates(rrfFuse(lists, cfg.retrieval.rrfK), req.asOf)
+      .filter((item) => {
+        const key = item.fullContent.trim();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, topK);
     const compact = cropCandidatesForLlm(
       fused,
       this.expandCache,
@@ -520,6 +582,7 @@ export class ContextEngine {
     const response: QueryResponse = {
       traceId,
       tier: "T2",
+      cloud: status,
       mode,
       scopes,
       items: compact,
@@ -527,11 +590,6 @@ export class ContextEngine {
       latencyMs: Date.now() - start,
     };
 
-    const legs: ("memory" | "knowledge")[] = [];
-    if (mode !== "chunks" && memReady && memResult.status === "fulfilled") legs.push("memory");
-    if (mode !== "memories" && kbReady && ragResult.status === "fulfilled") legs.push("knowledge");
-    this.cacheLegs.set(response, legs);
-    this.queryCache.set(cacheKey, response);
     this.recordRetrievalSidecars(response, queryText, req.host);
     return response;
   }
@@ -800,6 +858,18 @@ export class ContextEngine {
         }
       }
 
+      if (
+        this.managedProject &&
+        req.host &&
+        targetScope === "default" &&
+        !req.source &&
+        !req.links?.length &&
+        !archiveRestriction(text)
+      ) {
+        const host =
+          req.host === "claude-code" ? "claude" : req.host === "agy" ? "antigravity" : req.host;
+        this.bindMaterial?.(host, this.managedProject, relPath, id, kind, text);
+      }
       this.reindex();
       this.safeRecordTrace({
         traceId: randomUUID(),

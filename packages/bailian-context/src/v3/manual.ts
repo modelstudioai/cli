@@ -84,7 +84,13 @@ function input(file: string, home: string, limit: number) {
     return invalid("Sensitive or empty input / 空内容、私密数据或疑似凭据，已阻止发送");
   return { file: keyOf(path), hash: digest(text), text };
 }
-type Options = { self?: boolean; model?: boolean; as?: "knowledge" | "memory" };
+type Options = {
+  self?: boolean;
+  model?: boolean;
+  as?: "knowledge" | "memory";
+  origin?: Evidence;
+  recovery?: string;
+};
 type Bridge = { target: string; check(): void };
 
 /** File plans are read-only. Eligible new curate entries may use an explicit automatic policy. */
@@ -116,6 +122,99 @@ export class ManualArchive {
       .map((e) => e.key)
       .sort()[0];
     return key ? "pctx-ref-" + key.slice(0, 24) : undefined;
+  }
+  async recover(id: string, path: string, approval?: string) {
+    this.bridge.check();
+    const plan = this.getPlan(id);
+    const failed = plan.decisions[0];
+    const refusal = () =>
+      invalid("Ineligible or changed recovery / 原版、权限或失败状态不符合恢复条件");
+    if (
+      plan.decisions.length !== 1 ||
+      failed.gate !== "review" ||
+      ![
+        "inference_or_validation",
+        "split_parse",
+        "split_structure",
+        "unverified_span",
+        "lost_context",
+        "split_truncated",
+        "service_failure",
+        "context_overflow",
+      ].includes(failed.reason)
+    )
+      return refusal();
+    const proof = this.evidence(failed.evidence);
+    const self = proof.self === "self";
+    const parents = pathScopes(this.store, "manual", path);
+    const limits = access(this.store, "manual", parents);
+    const read = () => input(path, this.engine.stateStore.paths.home, 8192);
+    const check = () => {
+      const current = access(this.store, "manual", parents);
+      const file = read();
+      this.archive.registry.verify(proof, ["read", "retain", "split", "route"]);
+      return (
+        current.collect &&
+        current.sync &&
+        !current.private &&
+        current.version === limits.version &&
+        current.generation === limits.generation &&
+        file.file === plan.file &&
+        file.hash === plan.hash &&
+        proof.hash === plan.hash &&
+        proof.source === plan.source &&
+        proof.version === plan.version &&
+        proof.segment === keyOf("manual", "infer", self) &&
+        !this.store.get("dwsLink", plan.source) &&
+        !this.store.get("hostOrigin", plan.source) &&
+        !this.store.all<Job>("job", plan.source).some((job) => job.version === plan.version)
+      );
+    };
+    if (!check()) return refusal();
+    const key = keyOf("recover", proof.key, plan.target);
+    const scope = keyOf(
+      key,
+      limits.version,
+      limits.generation,
+      plan.id,
+      this.engine.getConfig().bailian.memory.rules,
+    );
+    const previous = this.store.get<{ plan?: string }>("recoveryClaim", key);
+    if (previous) return { state: previous.plan ? "complete" : "review", plan: previous.plan };
+    if (!approval) {
+      const ticket = newToken();
+      this.store.put("recoveryTicket", ticket, { scope, until: this.store.now() + 300000 });
+      return { ticket, reason: failed.reason, version: proof.version, self, delivery: false };
+    }
+    this.store.atomic(() => {
+      const ticket = this.store.get<{ scope: string; until: number }>("recoveryTicket", approval);
+      if (
+        !ticket ||
+        ticket.scope !== scope ||
+        ticket.until <= this.store.now() ||
+        !check() ||
+        this.store.get("recoveryClaim", key)
+      )
+        return refusal();
+      this.store.drop("recoveryTicket", approval);
+      this.store.put("recoveryClaim", key, {});
+    });
+    const { file, text, hash } = read();
+    if (hash !== plan.hash || !check()) return refusal();
+    const decision = await classify(
+      this.archive,
+      this.engine.getConfig(),
+      { source: "manual", object: file, parents },
+      text,
+      check,
+    );
+    if (!decision.allow || !decision.valid() || !check()) return refusal();
+    const result = await dwsGuard.run(
+      () => decision.valid() && check(),
+      () => this.prepare(file, text, hash, { model: true, self, recovery: key }),
+    );
+    this.store.put("recoveryClaim", key, { plan: result.plan });
+    return { state: "complete", plan: result.plan };
   }
   async plan(path: string, opts: Options) {
     this.bridge.check();
@@ -169,9 +268,18 @@ export class ManualArchive {
     if (!available.knowledge && !(self && available.memory)) return;
     const hash = digest(text);
     if (this.store.get("generatedKnowledge", hash)) return;
+    const host = material.source.startsWith("agents.")
+      ? this.store.get<{ evidence: string }>("hostMessage", material.object)
+      : undefined;
+    const origin = host ? this.evidence(host.evidence) : undefined;
+    if (material.source.startsWith("agents.")) {
+      if (origin && origin.hash !== hash) return;
+      if (origin) this.archive.registry.verify(origin, ["read", "retain", "publish"]);
+      self = origin?.self === "self" && !!origin.speaker && origin.speaker === origin.subject;
+    }
     const file = keyOf("daily", hash);
     const proposal = await dwsGuard.run(valid, () =>
-      this.prepare(file, text, hash, { model: true, self }),
+      this.prepare(file, text, hash, { model: true, self, origin }),
     );
     const p = this.getPlan(proposal.plan);
     if (!valid() || automation(this.engine.getConfig()) !== "auto") return;
@@ -381,7 +489,8 @@ export class ManualArchive {
       input.self &&
       original.self === "self" &&
       !!original.speaker &&
-      /(?:^|[，。；\s,;])(?:我|本人)/u.test(text) &&
+      (!original.subject || original.subject === original.speaker) &&
+      /(?:^|[，。；\s,;])(?:我(?!们)|本人|I\s|My\s)/iu.test(text) &&
       !/(转述|代拟|他说|她说|同事说|[“”「」"])/u.test(text);
     const r = resources(cfg);
     if (!r.knowledge && !(r.memory && self)) return;
@@ -455,13 +564,21 @@ export class ManualArchive {
       dws?.kind === "message" ? dws.original.key : "1",
     );
     const rule = opts.model ? "infer" : opts.as === "memory" ? "remember" : "formal";
-    const actor = dws?.original.speaker ?? keyOf(target, this.store.principal);
+    const origin = opts.origin ?? dws?.original;
+    const actor = origin?.speaker ?? keyOf(target, this.store.principal);
+    if (opts.origin)
+      this.store.put("hostOrigin", source, {
+        evidence: opts.origin.key,
+        role: opts.origin.speaker,
+      });
     const evidence = registry.evidence(
       rev,
       text,
-      keyOf("manual", rule, !!opts.self),
+      keyOf("manual", rule, !!opts.self, ...(opts.recovery ? [opts.recovery] : [])),
       undefined,
-      opts.self ? { speaker: actor, subject: actor, self: "self" } : { self: "unknown" },
+      opts.self
+        ? { speaker: actor, subject: actor, self: "self" }
+        : { speaker: origin?.speaker, self: origin?.self === "other" ? "other" : "unknown" },
     );
     if (opts.self && rule !== "formal") this.archive.native?.noteInterest(evidence, text);
     const verify = dwsGuard.getStore();

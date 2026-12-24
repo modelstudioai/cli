@@ -252,7 +252,8 @@ Community plugins can be registered via `pctx plugin add <id> <npm-pkg-or-esm-pa
 
 手动模式执行 pctx permissions --mode manual。使用当前百炼空间和已关联的库。pctx archive status 查看任务，pctx permissions 查看配置状态。
 
-- `pctx query "检索词" --mode hybrid --scope default` 优先查本地，需要时发送检索词到 Memory 和知识库。仅本地查询加 `--local`。private 查询不出网。
+- `pctx query "检索词" --mode hybrid --scope default` 默认或加 `--cloud` 时，每次都向获准的 Memory 和知识库发送简短检索词，再合并本地结果。请勿输入整段会话。需要仅本地时加 `--no-cloud`（兼容 `--local`）。private 查询不出网。MCP `context_recall`、HTTP 和 SDK 使用布尔值 `cloud`，省略等于 true。详见[查询权限和各库状态](docs/recall-processing.md)。
+- 自动召回用 `pctx permissions --host codex --recall smart` 设置。smart 先查本机再查云端，parallel 同时查两端。两者在授权范围内从当前问题提取简短主题词，即使本地命中也会查云，可复用有效结果。仅本机用 local，关闭自动召回用 off。
 - `pctx archive plan note.md --allow-model --self` 明确允许将选定文件发给 Plus 拆分，将通过校验的陈述逐条交给 Decision 判断，可能产生费用。仅本人陈述使用 `--self`。输出将显示原文范围和建议，尚未写库。明确用途可改用 `--as knowledge` 或 `--as memory --self`，不调用两个模型。
 - 核对预览后执行 `pctx archive approve PLAN note.md --knowledge` 或 `--memory`。两个选项可一起使用，各自批准该库所有 candidate 片段。A 为知识摘录，附检索核验标记。B 为本人原话，用 messages 提交抽取。review 和 skip 不发送。文件改动、目标变更或计划超过 15 分钟时需重新生成。
 - `pctx archive status PLAN` 查看任务。pending 等待后续核验，done 表示已核验，empty 表示抽取完成但无节点，unknown 需核对结果，不能直接重发。守护进程独立检查已批准任务的回执。用 `pctx usage summary` 查看 pctx 调用统计。

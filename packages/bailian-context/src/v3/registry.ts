@@ -16,6 +16,8 @@ export type Right =
   | "summary";
 export type Origin = "agent" | "dws" | "daily" | "manual";
 export interface Grant {
+  /** Optional intersection supplied by a trusted source adapter, never parsed from text. */
+  recallAudience?: { project: string; host: string; audience: string; epoch: number };
   rights: Right[];
   until: number;
   target: string;

@@ -1156,6 +1156,8 @@ const humanStatus = (value) =>
   })[value] || value;
 const operationName = (value) =>
   ({
+    startup_profile:"启动画像",
+    automatic_local:"自动召回",
     "doc.list": "读取知识库目录",
     "profile.get": "读取云画像",
     "node.show": "核验记忆节点",
@@ -1188,7 +1190,7 @@ function usageDetail(payload) {
       attempt.retryOf ? "重试" : attempt.pollFor ? "轮询" : "请求",
       humanStatus(attempt.status),
       attempt.ms == null ? "" : attempt.ms + " ms",
-      item.kind === "model" ? "Token " + (attempt.tokens?.total ?? "未知") : "",
+      item.kind === "model" ? "Token " + (attempt.tokens?.total ?? "未知") +" · 输入 "+(attempt.tokens?.input??"未知")+" · 输出 "+(attempt.tokens?.output??"未知")+" · 结束 "+(attempt.finish??"未知") : "",
     ]
       .filter(Boolean)
       .join(" · "),
@@ -1197,6 +1199,7 @@ function usageDetail(payload) {
     operationName(item.operation) + " · " + humanStatus(item.status),
     "追踪编号  " + item.traceId,
     "来源  " + sourceName(item.source) + (item.cache ? " · 命中缓存" : ""),
+    ...(item.reasons?.length?["处理原因  "+item.reasons.join(" · ")]:[]),
     ...attempts,
     "",
     "关联操作",
@@ -1207,7 +1210,7 @@ function usageDetail(payload) {
         humanStatus(row.status) +
         " · " +
         row.attempts +
-        " 次发送",
+        " 次发送"+(row.reasons?.length?" · "+row.reasons.join(" · "):""),
     ),
   ].join("\n");
 }
@@ -1360,6 +1363,9 @@ const sourceName = (value) =>
     web: "本机 Web",
     mcp: "MCP 工具",
     agent: "智能体",
+    "agent.assistant":"宿主助手",
+    "agent.user":"宿主输入（未证实本人）",
+    hook:"宿主 Hook",
     daemon: "后台服务",
     engine: "本地引擎",
     dws: "钉钉",
@@ -1750,6 +1756,7 @@ function saved(name) {
   );
 }
 const names = {
+  smart:"智能（先本机后云端）",parallel:"本机云端并行",
   manual: "手动批准",
   auto: "自动",
   local: "仅本机",
@@ -1767,8 +1774,7 @@ const extraFields = {
   enabled: "定时归纳",
   cloud: "归纳写入知识库",
   defaultTopK: "返回条数",
-  t1MinScore: "本机最低分",
-  t1ScoreGap: "最低分差",
+
 };
 function choose(name, label, choices) {
   return (
@@ -1830,21 +1836,9 @@ function fillSettings() {
     choose("cloud", "允许归纳写入知识库", ["false", "true"]) +
     "<p>云归纳独立于日记即时分流。关闭后不再自动写入，重新开启从新授权时间起生效。</p>";
   byId("retrieval").innerHTML =
-    ["defaultTopK", "t1MinScore", "t1ScoreGap"]
-      .map(
-        (key, index) =>
-          '<label class="control">' +
-          extraFields[key] +
-          '<input name="' +
-          key +
-          '" required type="number" ' +
-          (!index ? 'min="1" max="50"' : 'min="0" max="1000" step="any"') +
-          ' value="' +
-          esc(permState[key]) +
-          '"></label>',
-      )
-      .join("") +
-    "<p>返回条数限制检索结果数量，最低分和分差用于判断本机命中是否足够。</p>" +
+    '<label class="control">返回条数<input name="defaultTopK" required type="number" min="1" max="50" value="' +
+    esc(permState.defaultTopK) +
+    '"></label><p>主动查询默认向获准的云库发送检索词。本机相关度只影响排序，不控制云检索。</p>' +
     jump("打开检索调试", 2, 7);
   perm("form").elements.mode.value = permState.mode;
   preview();
@@ -2093,7 +2087,7 @@ function hostPanel() {
   const target=byId("host-access"),select=byId("host");
   let serial=0;
   function summary(data){
-    return names[data.mode]+" · 对话"+names[data.chat]+" · 文档"+names[data.documents];
+    return names[data.mode]+" · 对话"+names[data.chat]+" · 文档"+names[data.documents]+" · 召回"+(names[data.strategy]||"未知");
   }
   async function inspect(){
     const host=select.value, serialNow=++serial;
@@ -2112,14 +2106,16 @@ function hostPanel() {
         target.innerHTML+="<details id='codex-diagnostics'"+(diag.unresolved?" open":"")+"><summary>逐会话诊断 · "+diag.sessions.length+" 个会话 · "+diag.unresolved+" 项未恢复</summary><p>按最近事件更新，非实时探测。升级前事件无逐会话详情。</p>"+diag.sessions.map(row=>"<p>"+esc(row.session)+" · "+when(row.updatedAt)+" · Hook："+label(row.hook)+" · 转录："+label(row.transcript)+(row.failure?" · "+label(row.failure)+" "+when(row.failedAt)+(row.recoveredAt?" · 已恢复 "+when(row.recoveredAt):" · 待验证"):"")+"</p>").join("")+"</details>";
       }
       target.innerHTML+="<p>"+(Object.keys(data.override).length?"自定义":"继承全局")+" · 生效上限 "+summary(data)+"</p>";
+      target.innerHTML+="<p>智能模式先查本机再查云端，并行模式同时检索。两者都会从当前问题提取简短主题词发往获准的云库，即使本机已有匹配。有效缓存可复用。仅本机和关闭模式不会自动外发检索词。</p>";
       const patch={};
       const actions=document.createElement("div");
-      for(const [key,label,values] of [["chat","对话采集",["on","off"]],["documents","文档归档",["on","off"]],["mode","自动化",["local","search","manual","auto"]]]){
+      const labels={chat:"对话",documents:"文档",mode:"模式",recall:"自动召回",results:"条数",tokens:"估算 token",minutes:"缓存分钟",localMs:"本地毫秒",cloudMs:"云端毫秒"};
+      for(const [key,label,values] of [["chat","对话采集",["on","off"]],["documents","文档归档",["on","off"]],["mode","自动化",["local","search","manual","auto"]],["recall","自动召回",["off","local","smart","parallel"]]]){
         const field=document.createElement("label");
         field.textContent=label+" ";
         const input=document.createElement("select");
         input.id="host-"+key;
-        const initial=data.override[key];
+        const initial=key==="recall"&&data.override[key]==="on"?"local":data.override[key];
         if(!initial)input.add(new Option("继承",""));
         for(const value of values)input.add(new Option(names[value],value));
         input.value=initial||"";
@@ -2131,6 +2127,16 @@ function hostPanel() {
         field.append(input);
         target.append(field," ");
       }
+      for(const [key,value] of Object.entries(data.limits||{})){
+        const field=document.createElement("label"),input=document.createElement("input");
+        field.textContent=labels[key]+" ";
+        input.type="number";input.value=value;input.id="host-"+key;input.style.width="6em";
+        input.onchange=()=>{
+          if(input.valueAsNumber===value)delete patch[key];else patch[key]=input.valueAsNumber;
+          save.disabled=!Object.keys(patch).length;
+        };
+        field.append(input);target.append(field," ");
+      }
       async function submit(flags){
         const request={host,flags,revision:data.revision};
         const current=++serial;
@@ -2138,7 +2144,7 @@ function hostPanel() {
         try{
           const after=await postLocal("hosts",{...request,preview:true});
           if(current!==serial)return;
-          if(confirm(select.selectedOptions[0].text+" · "+(flags.inherit?"恢复继承":Object.entries(flags).map(([key,value])=>({chat:"对话",documents:"文档",mode:"模式"})[key]+names[value]).join("、"))+"\n生效上限："+summary(data)+" → "+summary(after)+"\n下一次事件起生效。确认保存？"))
+          if(confirm(select.selectedOptions[0].text+" · "+(flags.inherit?"恢复继承":Object.entries(flags).map(([key,value])=>labels[key]+(names[value]||value)).join("、"))+"\n生效上限："+summary(data)+" → "+summary(after)+"\n下一次事件起生效。确认保存？"))
             await postLocal("hosts",request);
           if(current===serial)inspect();
         }catch{if(current===serial)target.textContent="保存未确认，策略或接入可能已变化，请重新读取。";}
@@ -2147,6 +2153,13 @@ function hostPanel() {
       save.textContent="预览并保存";save.disabled=true;save.onclick=()=>submit({...patch});
       inherit.textContent="恢复继承";inherit.disabled=!Object.keys(data.override).length;inherit.onclick=()=>submit({inherit:true});
       actions.append(save,inherit);target.append(actions);
+      const stats=data.recallStats;
+      if(stats){
+        const reasons={no_question:"无问题",inapplicable:"不适用",privacy:"隐私",denied:"无权",no_authorized_candidates:"无可授权候选",no_candidates:"无候选",no_match:"无匹配",reuse:"复用",limit:"上限",timeout:"超时",error:"异常",history:"历史追问",preference:"偏好",task:"新任务",error_hit:"错误复现"};
+        const panel=document.createElement("section");
+        panel.innerHTML="<h4>召回效果 · 最近 "+stats.total+" 次（最多 500 次）</h4><p>自动 "+stats.automatic+" · 主动 "+(stats.total-stats.automatic)+" · 跳过 "+(stats.total-stats.searched)+" · 实际检索 "+stats.searched+" · 本地命中 "+stats.local+"/"+stats.searched+" · 云检索 "+stats.cloud+" · 缓存 "+stats.cached+" · 无返回 "+stats.empty+"</p><p>Hook 返回约 "+stats.tokens+" token · 宿主实际注入和引用未知。启动画像及物理请求见用量。</p><details><summary>最近 20 次召回</summary>"+stats.recent.map(row=>"<p>"+esc(new Date(row.at).toLocaleString())+" · "+(row.channel==="automatic"?"自动":"主动")+" · "+esc(reasons[row.reason]||"未知")+" · 候选 "+row.candidates+" · 本地 "+row.local+" · 云端 "+esc(({none:"未查",cache:"复用",denied:"无权",requested:"查询",partial:"部分可用",unavailable:"未就绪",privacy:"隐私或无安全主题",error:"异常",timeout:"超时"})[row.cloud]||"未知")+(row.cached?" · 缓存":"")+" · 返回 "+row.returned+" 条 · "+row.tokens+" token</p>").join("")+"</details>";
+        target.append(panel);
+      }
     }catch{if(serialNow===serial)target.textContent="宿主权限不可用，请重新读取。";}
   }
   select.onchange=inspect;

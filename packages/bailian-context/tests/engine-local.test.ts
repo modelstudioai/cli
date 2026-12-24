@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ContextEngine, SequentialQueue } from "../src/engine/index.ts";
 
 describe("ContextEngine & SequentialQueue (Phase 1 local loop)", () => {
@@ -14,6 +14,63 @@ describe("ContextEngine & SequentialQueue (Phase 1 local loop)", () => {
 
   afterEach(() => {
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+
+  it("isolates active search switches, redacts failures and keeps local matches on partial timeout", async () => {
+    const home = mkdtempSync(join(tmpdir(), "pctx-legs-"));
+    dirs.push(home);
+    const flush = vi.fn(async () => 0);
+    const memory = vi.fn(async () => [
+      {
+        id: "remote",
+        origin: "bailian_memory" as const,
+        scope: "default" as const,
+        title: "AEM",
+        kind: "observation" as const,
+        fullContent: "remote fact",
+        summary: "",
+        score: 1,
+      },
+    ]);
+    const knowledge = vi.fn(async (): Promise<never[]> => {
+      throw Error("sensitive service response");
+    });
+    const engine = new ContextEngine({
+      home,
+      cloudMemory: { searchMemory: memory },
+      cloudKnowledge: { searchKnowledge: knowledge },
+      dirtyFlusher: { flushDirtyWithTimeout: flush },
+    });
+    await engine.curate({ kind: "wiki", title: "AEM", text: "AEM local decision" });
+    const query = { query: "AEM", mode: "hybrid" } as const;
+    for (const options of [{ cloud: "false" }, { cloud: null }, { localOnly: true, cloud: true }])
+      await expect(engine.query({ ...query, ...options } as typeof query)).rejects.toThrow();
+    await engine.query({ ...query, cloud: false });
+    expect(flush).not.toHaveBeenCalled();
+    expect(memory).not.toHaveBeenCalled();
+    expect(knowledge).not.toHaveBeenCalled();
+    const first = await engine.query(query);
+    expect(first.cloud).toEqual({ memory: "success", knowledge: "error" });
+    expect(first.items.map((item) => item.origin)).toEqual(["local", "bailian_memory"]);
+    expect(JSON.stringify(first)).not.toContain("sensitive");
+    expect(
+      (await engine.query({ ...query, cloud: false })).items.map((item) => item.origin),
+    ).toEqual(["local"]);
+    expect(memory).toHaveBeenCalledTimes(1);
+    knowledge.mockImplementationOnce(() => new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      const pending = engine.query({ ...query, cloud: true });
+      await vi.advanceTimersByTimeAsync(5001);
+      const result = await pending;
+      expect(result.cloud).toEqual({ memory: "success", knowledge: "timeout" });
+      expect(result.items).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(memory).toHaveBeenCalledTimes(2);
+    expect(knowledge).toHaveBeenCalledTimes(2);
+    expect(flush).toHaveBeenCalledTimes(2);
   });
 
   it("serializes concurrent writes and deduplicates identical jobKeys", async () => {

@@ -1,3 +1,4 @@
+import { BudgetDenied } from "./budget.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { PctxConfig } from "../shared/index.ts";
 import { ContextError } from "../shared/errors.ts";
@@ -100,6 +101,7 @@ export class Archive {
   readonly delivery?: Delivery;
   readonly vault?: Vault;
   private readonly context = new AsyncLocalStorage<{
+    origin?: string;
     traceId: string;
     source: string;
     parent: string;
@@ -127,7 +129,7 @@ export class Archive {
           id: id(),
           traceId: ctx?.traceId ?? id(),
           parent: ctx?.parent,
-          source: ctx?.source ?? (purpose === "privacy" ? "privacy" : "dream"),
+          source: ctx?.origin ?? ctx?.source ?? (purpose === "privacy" ? "privacy" : "dream"),
           operation: purpose,
           purpose,
           requested: purpose === "route" ? "decision-model" : "qwen-plus",
@@ -140,6 +142,12 @@ export class Archive {
           attempts: [],
         };
         try {
+          if (
+            (purpose === "split" || purpose === "route") &&
+            dwsGuard.getStore() &&
+            !dwsGuard.getStore()?.()
+          )
+            throw Error("evidence_or_permission");
           const response = await withOutbound(event, () => sender(purpose, body), this.store.now);
           event.status =
             response.result === undefined ||
@@ -158,7 +166,18 @@ export class Archive {
             throw new ContextError("LLM_ERROR", "Model output truncated / 模型输出截断", 422, {
               finish: "length",
             });
+          if (purpose === "split" && response.finish === "length") throw Error("split_truncated");
           return response.result;
+        } catch (error) {
+          if (
+            purpose === "synthesis" ||
+            purpose === "privacy" ||
+            error instanceof BudgetDenied ||
+            (error instanceof Error &&
+              ["split_truncated", "evidence_or_permission"].includes(error.message))
+          )
+            throw error;
+          throw Error("service_failure");
         } finally {
           if (event.attempts.length) this.usage.record(event, pctxWriter);
           else if (event.status === "success") this.usage.gaps++;
@@ -357,14 +376,20 @@ export class Archive {
       traceId: span.traceId,
     });
     const startedAt = this.store.now();
-    const result = await this.context.run(span, () => this.router.evaluate(item, text, rule));
+    const role = this.store.get<{ role?: string }>("hostOrigin", item.source)?.role;
+    const origin =
+      role === "assistant" ? "agent.assistant" : role === "user" ? "agent.user" : source;
+    const result = await this.context.run({ ...span, origin }, () =>
+      this.router.evaluate(item, text, rule),
+    );
     for (const candidate of result)
       this.store.put("evidenceTrace", candidate.evidence, span.traceId);
     this.usage.record(
       {
         id: span.parent,
         traceId: span.traceId,
-        source,
+        source: origin,
+        reasons: [...new Set(result.map((decision) => decision.reason))],
         startedAt,
         operation: rule,
         kind: "decision",

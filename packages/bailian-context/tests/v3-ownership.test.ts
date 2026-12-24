@@ -69,6 +69,15 @@ it("16 CLI proxy and MCP record only the executor, Web and CLI usage queries nev
     "content-type": "application/json",
   };
   try {
+    for (const flags of [
+      ["--cloud", "--local"],
+      ["--no-cloud", "--cloud"],
+      ["--cloud=false"],
+      ["--cloud", "false"],
+      ["--no-cluod"],
+    ])
+      await expect(runCli(["query", "synthetic", ...flags, "--home", home], hooks)).rejects.toThrow();
+    expect(sent).not.toHaveBeenCalled();
     await runCli(["query", "synthetic", "--mode", "hybrid", "--home", home, "--json"], hooks);
     expect(sent).toHaveBeenCalledTimes(2);
     expect(list("source=daemon").summary).toMatchObject({ calls: 2, attempts: 2 });
@@ -204,12 +213,12 @@ it("17 safe retry after restart is one logical operation with two attempts", asy
     restored.close();
   }
 });
-it("16 cached recall records just the fulfilled service legs and no extra sends", async () => {
+it("16 repeated active recall meters each actual search without cached legs", async () => {
   const { bundle, list, sent } = setup();
   const query = () =>
     pctxEntry("sdk", () => bundle.engine.query({ query: "example", mode: "hybrid" }));
   expect((await query()).tier).toBe("T2");
-  expect((await query()).tier).toBe("T0");
-  expect(list().summary).toMatchObject({ calls: 4, attempts: 2, cache: 2 });
-  expect(sent).toHaveBeenCalledTimes(2);
+  expect((await query()).tier).toBe("T2");
+  expect(list().summary).toMatchObject({ calls: 4, attempts: 4, cache: 0 });
+  expect(sent).toHaveBeenCalledTimes(4);
 });

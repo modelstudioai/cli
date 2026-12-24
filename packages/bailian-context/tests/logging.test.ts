@@ -96,7 +96,9 @@ describe("structured diagnostic logs, secret redaction, T2 silent-degradation wa
     const memWarn = allEngineWarns.find((l) => l.event === "query.t2_memory_degraded");
     expect(memWarn).toBeDefined();
     expect(memWarn?.message).not.toContain("sk-secretkey99999999");
-    expect(memWarn?.message).toContain("sk-[REDACTED]");
+    expect(memWarn?.message).toContain("memory, error");
+    expect(memWarn?.message).not.toContain("invalid");
+    expect(res.cloud).toEqual({ knowledge: "timeout" });
   });
 
   it("captures Bailian HTTP status & request_id in FetchBailianTransport and supports --debug live stderr", async () => {

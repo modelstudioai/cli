@@ -1,3 +1,4 @@
+import { queryCloud } from "../engine/query-cloud.ts";
 import { records, scopesForReview, settings as sourceSettings } from "../v3/source-policy.ts";
 import { preferences } from "./preferences.ts";
 import { historyReader } from "./history.ts";
@@ -336,6 +337,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
         pid: process.pid,
         version,
         homeHash,
+        queryCloud: true,
         uptimeMs: Date.now() - startedAt,
         indexVersion: engine.index.version,
         docCount: engine.index.size,
@@ -558,6 +560,12 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
             mode: z.enum(["manual", "local", "search", "auto"]).optional(),
             chat: z.enum(["on", "off"]).optional(),
             documents: z.enum(["on", "off"]).optional(),
+            recall: z.enum(["off", "local", "smart", "parallel"]).optional(),
+            results: z.number().int().min(1).max(20).optional(),
+            tokens: z.number().int().min(64).max(6000).optional(),
+            minutes: z.number().int().min(1).max(60).optional(),
+            localMs: z.number().int().min(10).max(2000).optional(),
+            cloudMs: z.number().int().min(50).max(5000).optional(),
             inherit: z.literal(true).optional(),
           }),
         })
@@ -677,6 +685,7 @@ export async function startDaemonServer(options: DaemonServerOptions): Promise<R
     if (method === "POST" && pathname === "/v1/query") {
       const body = await readJsonBody(req);
       const data = await engine.query({
+        cloud: queryCloud(body),
         query: typeof body["query"] === "string" ? body["query"] : "",
         mode: typeof body["mode"] === "string" ? (body["mode"] as QueryMode) : "memories",
         scope: typeof body["scope"] === "string" ? (body["scope"] as Scope) : undefined,

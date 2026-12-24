@@ -70,7 +70,14 @@ export function identify(row: Row, profile: string | undefined, ownOpen?: string
   return {
     senderId: fromSelf ? owner : open ? "open:" + open : user,
     isSelf: fromSelf,
-    quoted: !!row.replyTo || !!row.quotedMessage || row.quoted === true || row.isQuoted === true,
+    quoted:
+      !!row.replyTo ||
+      !!row.quotedMessage ||
+      row.quoted === true ||
+      row.isQuoted === true ||
+      !!row.forwardedMessage ||
+      row.isForwarded === true ||
+      !!row.quoteId,
     withdrawn: row.withdrawn === true || row.isWithdrawn === true || row.recalled === true,
     externalShare: typeof row.canShareExternally === "boolean" ? row.canShareExternally : undefined,
   };

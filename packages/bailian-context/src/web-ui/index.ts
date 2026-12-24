@@ -135,7 +135,7 @@ ${style}</style>
     <div class="card">
       <div class="row">
         <input id="q-input" type="text" placeholder="输入测试查询，观察 Tier 0/1/2 命中与裁剪..." />
-        <select id="query-mode" aria-label="检索策略"><option value="local">本机索引</option><option value="memories">记忆 · 可能联网</option><option value="chunks">知识 · 可能联网</option><option value="hybrid">混合 · 可能联网</option></select><button class="btn primary" id="q-run">调试检索</button>
+        <select id="query-mode" aria-label="检索策略"><option value="local">本机索引</option><option value="memories">记忆 · 可能联网</option><option value="chunks">知识 · 可能联网</option><option value="hybrid">混合 · 可能联网</option></select><label><input type="checkbox" id="query-cloud" checked disabled> 云端检索（发送检索词）</label><button class="btn primary" id="q-run">调试检索</button>
       </div>
       <pre id="q-result" style="display:none;margin-top:10px;"></pre>
     </div>
@@ -167,6 +167,7 @@ ${style}</style>
         <label>用途 <select name="purpose"><option value="">全部</option><option>split</option><option>route</option><option>synthesis</option><option>privacy</option></select></label>
         <button class="btn primary">查询</button>
       </form></details>
+      <section id="pipeline" style="line-height:1.8;overflow-wrap:anywhere"></section>
       <p id="usage-stats" role="status"></p>
       <div style="overflow:auto"><table><thead><tr><th>时间</th><th>操作</th><th>来源</th><th>模型</th><th>状态</th><th>发送</th><th>已知 token</th><th>详情</th></tr></thead><tbody id="usage-rows"></tbody></table></div>
       <button class="btn" disabled id="usage-prev">上一页</button> <button id="usage-next" class="btn" disabled>下一页</button>
@@ -317,14 +318,16 @@ document.getElementById("reload-plugins").onclick = async () => {
   if(!(await apiFetch("/v1/plugins/reload", { method: "POST" })).ok)return alert("重载失败");
   await refreshPlugins();
 };
+document.getElementById("query-mode").onchange=()=>{byId("query-cloud").disabled=byId("query-mode").value==="local";};
 document.getElementById("q-run").onclick = async () => {
   const q = document.getElementById("q-input").value.trim();
   if(!q)return;
   const mode=byId("query-mode").value;
-  if(mode!=="local"&&!confirm("检索可能将查询词发送到百炼，继续？"))return;
+  const cloud=mode!=="local"&&byId("query-cloud").checked;
+  if(cloud&&!confirm("检索可能将查询词发送到百炼，继续？"))return;
   const box=byId("q-result");box.style.display="block";
   try{
-    const result=mode==="local"?await postLocal("local-search",{query:q}):await postLocal("query",{query:q,mode});
+    const result=mode==="local"?await postLocal("local-search",{query:q}):await postLocal("query",{query:q,mode,cloud});
     box.textContent=mode==="local"?result.documents.map(item=>kindName(item.kind)+" · "+item.title).join("\\n")||"未找到本机文档":JSON.stringify(result,null,2);
     if(mode!=="local")refreshHistory();
   }catch{box.textContent="检索失败，请核对参数和权限。"}
@@ -524,6 +527,20 @@ async function usageRefresh(cursor,back=false){
    const overview=await initial.json();
    if(generation!==usageGeneration)return;
    byId("chart").innerHTML=activity(overview);
+   const flow=overview.funnel;
+   const pipeline=byId("pipeline");
+   pipeline.replaceChildren();
+   if(flow){
+     const title=document.createElement("strong");
+     title.textContent="处理漏斗 · 当前身份全部保留记录（独立于用量筛选）";
+     const stages=document.createElement("p");
+     stages.textContent=["会话采集 "+flow.collected,"自动通知过滤 "+flow.filtered,"拆分任务 "+flow.runs,"事实 "+flow.facts,"有选项的决策 "+flow.routed,"候选 "+flow.candidates,"尝试投递的任务 "+flow.attempted,"已完成 "+flow.done,"待复核决策 "+flow.review].join(" · ");
+     const why=document.createElement("details"),label=document.createElement("summary");
+     label.textContent="处理原因与统计口径";
+     const names={split_truncated:"输出截断",split_parse:"JSON 解析失败",split_structure:"结构不符",service_failure:"服务失败",lost_context:"覆盖或上下文不完整",mixed_subject:"主体混合",unverified_span:"引文不匹配",no_facts:"无事实",identity_unknown:"身份不足",unknown:"历史未细分",subject_unconfirmed:"主体未确认",automation:"宿主通知",model:"依据模型",rule:"本地规则",evidence_or_permission:"证据或权限异常",context_overflow:"单句过长"};
+     why.append(label,"按消息、事实、任务分别计数，非转化率。旧记录未区分的原因保留未知。"+flow.reasons.map(row=>(names[row.reason]||row.reason)+" "+row.count).join(" · "));
+     pipeline.append(title,stages,why);
+   }
    if(!overview.detail){
      status.textContent="pctx · 汇总权限 · "+overview.matched+" 项 · "+overview.summary.attempts+" 次发送";
      detail.textContent="当前身份仅可查看汇总。";
@@ -544,7 +561,8 @@ async function usageRefresh(cursor,back=false){
    const stamp=new Date(item.startedAt).toLocaleString("zh-CN",{timeZone:data.window.tz,hour12:false});
    const totals=item.attempts.map(attempt=>attempt.tokens?.total).filter(total=>total!=null);
    const known=totals.length?totals.reduce((sum,total)=>sum+total,0):item.kind==="model"?"未知":"—";
-   for(const value of [stamp,item.command&&data.view==="command"?item.command:operationName(item.operation),sourceName(item.source),item.model||item.requested||"—",humanStatus(item.status),item.attempts.length,known])row.insertCell().textContent=value;
+   const op=item.operation==="search"&&item.source==="archive"&&item.kind==="knowledge"?"入库检索探针":item.operation==="search"&&["cli","web"].includes(item.source)?"主动检索（"+item.source+"）":operationName(item.operation);
+   for(const value of [stamp,item.command&&data.view==="command"?item.command:op,sourceName(item.source),item.model||item.requested||"—",humanStatus(item.status),item.attempts.length,known])row.insertCell().textContent=value;
    const button=document.createElement("button");button.textContent="展开";row.insertCell().append(button);
    button.onclick=async()=>{
     const query=new URLSearchParams({snapshot:data.snapshot,kind:item.kind,view:data.view});

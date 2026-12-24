@@ -13,6 +13,7 @@ export interface DaemonHealth {
   pid: number;
   version: string;
   homeHash?: string;
+  queryCloud?: boolean;
   uptimeMs: number;
   indexVersion: number;
   docCount: number;
