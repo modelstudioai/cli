@@ -1,14 +1,12 @@
 import {
   formatCommand,
-  REGIONS,
-  PRE_INTL_MODEL_STUDIO_HOST,
+  resolveModelStudioHost,
   buildAcsCanonicalQuery,
   type Client,
   type AcsQueryParams,
   type FlagsDef,
   type LocalizedText,
   type ParsedFlags,
-  type Region,
   type Settings,
   BailianError,
   ExitCode,
@@ -61,30 +59,14 @@ export const TOKEN_PLAN_WORKSPACE_FLAG = {
 
 type TokenPlanCommonQueryFlags = ParsedFlags<typeof TOKEN_PLAN_COMMON_QUERY_FLAGS>;
 
-const MODEL_STUDIO_HOSTS: Partial<Record<Region, string>> = {
-  cn: "modelstudio.cn-beijing.aliyuncs.com",
-  intl: "modelstudio.ap-southeast-1.aliyuncs.com",
-};
-
-function resolveRegion(baseUrl: string): Region {
-  for (const [region, url] of Object.entries(REGIONS) as Array<[Region, string]>) {
-    if (baseUrl === url || baseUrl.startsWith(`${url}/`)) return region;
-  }
-  // OAuth login persists the ModelStudio host as the base URL; pre-release
-  // hosts are not REGIONS presets, so recognize the intl site explicitly.
-  const hostname = URL.canParse(baseUrl) ? new URL(baseUrl).hostname : baseUrl;
-  if (
-    hostname === "modelstudio.ap-southeast-1.aliyuncs.com" ||
-    (PRE_INTL_MODEL_STUDIO_HOST !== undefined && hostname === PRE_INTL_MODEL_STUDIO_HOST)
-  )
-    return "intl";
-  return "cn";
-}
-
-/** ModelStudio OpenAPI host for the given DashScope base URL preset. */
-function modelStudioHost(baseUrl: string): string {
-  const region = resolveRegion(baseUrl);
-  return MODEL_STUDIO_HOSTS[region] ?? MODEL_STUDIO_HOSTS.cn!;
+function modelStudioHost(region: string): string {
+  const host = resolveModelStudioHost(region);
+  if (!host)
+    throw new BailianError(
+      "Unsupported Token Plan region. / Token Plan 不支持该地域。",
+      ExitCode.USAGE,
+    );
+  return host;
 }
 
 export interface TokenPlanApiResponse {
@@ -125,7 +107,7 @@ export function prepareTokenPlanRequest(
   queryParams: TokenPlanQueryParams,
 ): { host: string; endpoint: string; queryString: string; queryParams: TokenPlanQueryParams } {
   const queryString = buildAcsCanonicalQuery(queryParams);
-  const host = client.resolveOpenApiHost(modelStudioHost(client.baseUrl));
+  const host = client.resolveOpenApiHost(modelStudioHost(client.controlRegion));
   const endpoint = `https://${host}${path}${queryString ? `?${queryString}` : ""}`;
   return { host, endpoint, queryString, queryParams };
 }
@@ -138,7 +120,7 @@ export async function callTokenPlanApi<T extends TokenPlanApiResponse>(opts: {
   queryParams: TokenPlanQueryParams;
 }): Promise<T> {
   const { client, action, path, method, queryParams } = opts;
-  const host = modelStudioHost(client.baseUrl);
+  const host = modelStudioHost(client.controlRegion);
   return client.openApiQueryJson<T>({
     host,
     path,

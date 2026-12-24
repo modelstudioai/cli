@@ -1,12 +1,10 @@
 import {
-  REGIONS,
   PRE_MODEL_STUDIO_HOST,
   PRE_INTL_MODEL_STUDIO_HOST,
   buildAcsCanonicalQuery,
   type AcsQueryParams,
   type Client,
   type Language,
-  type Region,
   BailianError,
   ExitCode,
 } from "bailian-cli-core";
@@ -35,22 +33,15 @@ export interface ModelStudioOpenApiResponse {
   Data?: unknown;
 }
 
-function resolveDashScopeRegion(baseUrl: string): Region {
-  for (const [region, url] of Object.entries(REGIONS) as Array<[Region, string]>) {
-    if (baseUrl === url || baseUrl.startsWith(`${url}/`)) return region;
-  }
-  return "cn";
-}
-
-/**
- * Resolve ModelStudio OpenAPI region.
- * Priority: explicit override → BAILIAN_MODELSTUDIO_REGION → DashScope base URL preset.
- */
+/** Explicit region, ModelStudio environment, then the shared control-plane region. */
 export function resolveModelStudioRegionId(opts: {
-  baseUrl: string;
+  controlRegion?: string;
   regionOverride?: string;
 }): ModelStudioRegionId {
-  const override = opts.regionOverride?.trim() || process.env.BAILIAN_MODELSTUDIO_REGION?.trim();
+  const override =
+    opts.regionOverride?.trim() ||
+    process.env.BAILIAN_MODELSTUDIO_REGION?.trim() ||
+    opts.controlRegion;
   if (override) {
     if (override === "cn-hangzhou") {
       throw new BailianError(
@@ -65,9 +56,6 @@ export function resolveModelStudioRegionId(opts: {
     );
   }
 
-  const dashScopeRegion = resolveDashScopeRegion(opts.baseUrl);
-  if (dashScopeRegion === "intl") return "ap-southeast-1";
-  if (dashScopeRegion === "us") return "us-east-1";
   return "cn-beijing";
 }
 
@@ -76,10 +64,13 @@ type ModelStudioTarget = { regionId: ModelStudioRegionId; host: string };
 // Resolve through the same OAuth / pre-release routing as Client.openApiJson.
 // Keep the endpoint and the billing region together for every page and section.
 export function resolveModelStudioTarget(
-  client: Pick<Client, "baseUrl" | "resolveOpenApiHost">,
+  client: Pick<Client, "controlRegion" | "resolveOpenApiHost">,
   regionOverride?: string,
 ): ModelStudioTarget {
-  const requested = resolveModelStudioRegionId({ baseUrl: client.baseUrl, regionOverride });
+  const requested = resolveModelStudioRegionId({
+    controlRegion: client.controlRegion,
+    regionOverride,
+  });
   const host = client.resolveOpenApiHost(MODEL_STUDIO_HOSTS[requested]);
   const regionId =
     host === PRE_MODEL_STUDIO_HOST || host === "modelstudio.aliyuncs.com"

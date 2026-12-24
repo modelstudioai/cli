@@ -334,6 +334,7 @@ async function invoke(
   });
   const client = {
     baseUrl: REGIONS.cn,
+    controlRegion: "cn-beijing",
     resolveOpenApiHost: (host: string) => scenario.effectiveHost ?? host,
     console: async (api: string, data: Record<string, unknown>) => {
       calls.push({ api, data: structuredClone(data) });

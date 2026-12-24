@@ -36,13 +36,13 @@ export function resolveModelStudioHost(region: string): string | undefined {
   return MODEL_STUDIO_HOSTS.get(region);
 }
 
-/** Console 目标优先；仅在地域缺省时从已知模型域名推导，不猜测未知站点。 */
+/** Console and OpenAPI share their region independently of model credentials. */
 export function resolveCLIAccessTokenTarget(
   settings: Pick<
     Settings,
     "consoleRegion" | "consoleSite" | "consoleSwitchAgent" | "preControlPlane"
   >,
-  baseUrl: string,
+  _baseUrl?: string,
 ): Omit<ConsoleGatewayTarget, "token"> {
   if (settings.preControlPlane) {
     const site = settings.consoleSite ?? "domestic";
@@ -50,21 +50,7 @@ export function resolveCLIAccessTokenTarget(
     validatePreConsoleScope({ region, site });
     return { region, site, switchAgent: settings.consoleSwitchAgent };
   }
-  let region = settings.consoleRegion;
-  if (!region) {
-    let hostname: string | undefined;
-    try {
-      hostname = new URL(baseUrl).hostname;
-    } catch {
-      // 无法识别的地址统一走下方地域校验。
-    }
-    if (hostname === "dashscope.aliyuncs.com") region = "cn-beijing";
-    else if (hostname === "dashscope-intl.aliyuncs.com") region = "ap-southeast-1";
-    else
-      region = hostname?.match(
-        /^[a-z0-9-]+\.(cn-beijing|ap-southeast-1)\.maas\.aliyuncs\.com$/,
-      )?.[1];
-  }
+  const region = settings.consoleRegion ?? defaultConsoleRegion(settings.consoleSite ?? "domestic");
   if (!region || !MODEL_STUDIO_HOSTS.has(region)) {
     throw new BailianError(
       "Cannot resolve a supported CLI token region. / 无法确定受支持的 CLI token 地域。",

@@ -1,23 +1,20 @@
-import { describe, expect, test } from "vite-plus/test";
-import { PRE_INTL_MODEL_STUDIO_HOST, PRE_MODEL_STUDIO_HOST, type Client } from "bailian-cli-core";
+import { expect, test } from "vite-plus/test";
+import type { Client } from "bailian-cli-core";
 import { prepareTokenPlanRequest } from "../src/commands/token-plan/utils.ts";
 
-function hostForBaseUrl(baseUrl: string): string {
-  const client = {
-    baseUrl,
-    resolveOpenApiHost: (host: string) => host,
-  } as unknown as Client;
-  return prepareTokenPlanRequest(client, "/readonly", {}).host;
-}
-
-describe("token-plan ModelStudio host derivation", () => {
-  test.each([
-    ["https://dashscope.aliyuncs.com", "modelstudio.cn-beijing.aliyuncs.com"],
-    ["https://dashscope-intl.aliyuncs.com", "modelstudio.ap-southeast-1.aliyuncs.com"],
-    ["https://modelstudio.ap-southeast-1.aliyuncs.com", "modelstudio.ap-southeast-1.aliyuncs.com"],
-    [`https://${PRE_MODEL_STUDIO_HOST}`, "modelstudio.cn-beijing.aliyuncs.com"],
-    [`https://${PRE_INTL_MODEL_STUDIO_HOST}`, "modelstudio.ap-southeast-1.aliyuncs.com"],
-  ])("derives the site host from %s", (baseUrl, expectedHost) => {
-    expect(hostForBaseUrl(baseUrl)).toBe(expectedHost);
-  });
-});
+test.each([
+  ["cn-beijing", "https://ws-team.ap-southeast-1.maas.aliyuncs.com"],
+  ["ap-southeast-1", "https://dashscope.aliyuncs.com"],
+])(
+  "Token Plan follows the control region %s regardless of model gateway",
+  (controlRegion, baseUrl) => {
+    const client = {
+      baseUrl,
+      controlRegion,
+      resolveOpenApiHost: (host: string) => host,
+    } as unknown as Client;
+    expect(prepareTokenPlanRequest(client, "/readonly", {}).host).toBe(
+      "modelstudio." + controlRegion + ".aliyuncs.com",
+    );
+  },
+);

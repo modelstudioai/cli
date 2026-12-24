@@ -247,24 +247,22 @@ describe("billing query helpers", () => {
 });
 
 describe("modelstudio openapi helpers", () => {
-  test("resolves region from dashscope base url and override", () => {
-    expect(resolveModelStudioRegionId({ baseUrl: "https://dashscope.aliyuncs.com" })).toBe(
-      "cn-beijing",
-    );
+  test("resolves region from control plane and override", () => {
+    expect(resolveModelStudioRegionId({ controlRegion: "cn-beijing" })).toBe("cn-beijing");
     expect(
       resolveModelStudioRegionId({
-        baseUrl: "https://dashscope-intl.aliyuncs.com",
+        controlRegion: "ap-southeast-1",
       }),
     ).toBe("ap-southeast-1");
     expect(
       resolveModelStudioRegionId({
-        baseUrl: "https://dashscope.aliyuncs.com",
+        controlRegion: "cn-beijing",
         regionOverride: "us-east-1",
       }),
     ).toBe("us-east-1");
     expect(() =>
       resolveModelStudioRegionId({
-        baseUrl: "https://dashscope.aliyuncs.com",
+        controlRegion: "cn-beijing",
         regionOverride: "cn-hangzhou",
       }),
     ).toThrow(/BAILIAN_PRE/);

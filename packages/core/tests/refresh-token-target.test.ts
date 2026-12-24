@@ -41,8 +41,11 @@ test("线上地域与站点独立，显式配置原样返回", () => {
   ).toEqual({ region: "ap-southeast-1", site: "international" });
 });
 
-test("线上缺省地域从已知模型域名推导", () => {
+test("线上地域跟随控制台站点，不继承模型地址", () => {
   expect(resolveCLIAccessTokenTarget({}, "https://dashscope-intl.aliyuncs.com").region).toBe(
+    "cn-beijing",
+  );
+  expect(resolveCLIAccessTokenTarget({ consoleSite: "international" }, BASE_URL).region).toBe(
     "ap-southeast-1",
   );
   expect(resolveCLIAccessTokenTarget({}, BASE_URL).region).toBe("cn-beijing");

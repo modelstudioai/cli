@@ -26,7 +26,11 @@ import {
 } from "./mcp.ts";
 import { SdkMcpAdapter } from "./mcp-sdk.ts";
 import { ConsoleSession } from "./console-session.ts";
-import { anonymousConsoleCall, catalogConsoleSettings } from "../console/gateway.ts";
+import {
+  anonymousConsoleCall,
+  catalogConsoleSettings,
+  defaultConsoleRegion,
+} from "../console/gateway.ts";
 import { getOpenApiCallerIdentity } from "../auth/refresh-token.ts";
 import { debugRequest, debugResponse } from "./diagnostics.ts";
 import { getApiKeyLoginKind } from "../config/profile-presets.ts";
@@ -181,6 +185,11 @@ export class Client {
   /** True when the model base URL came from the built-in default (nothing configured). */
   get baseUrlIsDefault(): boolean {
     return this.deps.baseUrlIsDefault === true;
+  }
+
+  get controlRegion(): string {
+    const { consoleRegion, consoleSite } = this.deps.settings;
+    return consoleRegion || defaultConsoleRegion(consoleSite ?? "domestic");
   }
 
   get modelWorkspaceId(): string | undefined {

@@ -318,9 +318,9 @@ test("explicit environment credentials refresh in memory unless persistence is r
 });
 
 test.each([
-  { baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com", expected: "ap-southeast-1" },
-  { baseUrl: "https://workspace.ap-southeast-1.maas.aliyuncs.com", expected: "ap-southeast-1" },
-  { baseUrl: "https://dashscope-intl.aliyuncs.com/api/v1", expected: "ap-southeast-1" },
+  { baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com", expected: "cn-beijing" },
+  { baseUrl: "https://workspace.ap-southeast-1.maas.aliyuncs.com", expected: "cn-beijing" },
+  { baseUrl: "https://dashscope-intl.aliyuncs.com/api/v1", expected: "cn-beijing" },
   { baseUrl: "https://token-plan.cn-beijing.maas.aliyuncs.com", expected: "cn-beijing" },
   { baseUrl: "https://dashscope.aliyuncs.com", expected: "cn-beijing" },
   {
@@ -358,9 +358,12 @@ test.each([
 );
 
 test.each([
-  { baseUrl: "https://unknown.example.com" },
-  { baseUrl: "https://dashscope-us.aliyuncs.com" },
-  { baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com.evil.test" },
+  { baseUrl: "https://unknown.example.com", consoleRegion: "unsupported-region" },
+  { baseUrl: "https://dashscope-us.aliyuncs.com", consoleRegion: "unsupported-region" },
+  {
+    baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com.evil.test",
+    consoleRegion: "unsupported-region",
+  },
   { baseUrl: "https://dashscope.aliyuncs.com", consoleRegion: "unsupported-region" },
 ])("CLI token 无法解析地域时不请求北京：$baseUrl", async ({ baseUrl, consoleRegion }) => {
   const originalFetch = httpTransport.fetch;
