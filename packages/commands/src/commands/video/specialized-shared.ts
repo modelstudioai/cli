@@ -1,10 +1,8 @@
 import {
   BailianError,
   ExitCode,
-  modelGateway,
   resolveOutputDir,
   ASYNC_FLAG,
-  assertTemporaryUploadSupported,
   imageFileToDataUri,
   isDataUri,
   redactDataUri,
@@ -22,13 +20,6 @@ import { isHttpUrl } from "../shared/translation.ts";
 
 /** Floor aligned with video edit/ref long-running tasks. */
 export const SPECIALIZED_VIDEO_TIMEOUT_FLOOR_SEC = 600;
-
-const BEIJING_ONLY_MESSAGE: LocalizedText = {
-  "en-US":
-    "This model is available only in China (Beijing). Use the Beijing base URL (https://ws-example.cn-beijing.maas.aliyuncs.com) and a Beijing-region API Key.",
-  "zh-CN":
-    "该模型仅支持华北 2（北京）地域。请使用北京地域 base URL（https://ws-example.cn-beijing.maas.aliyuncs.com）和北京地域 API Key。",
-};
 
 export const SPECIALIZED_VIDEO_SHARED_FLAGS = {
   download: {
@@ -58,20 +49,7 @@ export function pendingUploadMarker(localPath: string): string {
 export type PreviewMediaOptions = {
   /** Token Plan local images preview as Data URIs (real path skips temporary upload). */
   inlineLocalImageAsDataUri?: boolean;
-  /** Offline temporary-upload gate matching a real uploadFile call. */
-  temporaryUpload?: { baseUrl: string; apiKey?: string };
 };
-
-/** Build temporary-upload preview options from the active client connection. */
-export function temporaryUploadPreviewOptions(
-  client: Client,
-): PreviewMediaOptions["temporaryUpload"] {
-  return {
-    baseUrl: client.baseUrl,
-    // Sentinel for rejectOfficialTokenPlanKey; avoid exportApiCredential (commands lint).
-    apiKey: client.usesTokenPlanConnection() ? "sk-sp-" : "",
-  };
-}
 
 /** Dry-run media preview without network I/O; redact Data URIs before local-file markers. */
 export function previewMediaUrl(value: string, options?: PreviewMediaOptions): string {
@@ -79,12 +57,6 @@ export function previewMediaUrl(value: string, options?: PreviewMediaOptions): s
   if (isDataUri(value)) return redactDataUri(value);
   if (options?.inlineLocalImageAsDataUri) {
     return redactDataUri(imageFileToDataUri(value));
-  }
-  if (options?.temporaryUpload) {
-    assertTemporaryUploadSupported(
-      options.temporaryUpload.baseUrl,
-      options.temporaryUpload.apiKey ?? "",
-    );
   }
   return pendingUploadMarker(value);
 }
@@ -212,16 +184,6 @@ export async function resolveMediaUrl(
   return client.uploadFile(value, model);
 }
 
-/** Reject known non-Beijing official DashScope hosts before submitting. */
-export function assertBeijingDashScopeEndpoint(
-  endpointUrl: string,
-  localize: (text: LocalizedText) => string,
-): void {
-  const { region } = modelGateway(endpointUrl);
-  if (!region || region === "cn-beijing") return;
-  throw new BailianError(localize(BEIJING_ONLY_MESSAGE), ExitCode.USAGE);
-}
-
 export type SpecializedVideoUrlExtractor = (task: DashScopeTaskResponse) => string | undefined;
 
 export function extractVideoUrlField(task: DashScopeTaskResponse): string | undefined {
@@ -253,21 +215,9 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
   const endpoint = ctx.client.url(options.endpointPath);
 
   if (settings.dryRun) {
-    try {
-      assertBeijingDashScopeEndpoint(endpoint, localize);
-    } catch (error) {
-      if (error instanceof BailianError) {
-        ctx.output.progress({
-          "en-US": `Warning: ${error.message}`,
-          "zh-CN": `警告：${error.message}`,
-        });
-      }
-    }
     ctx.output.result({ endpoint, request: options.previewRequest });
     return;
   }
-
-  assertBeijingDashScopeEndpoint(endpoint, localize);
 
   const liveRequest = await options.resolveLiveRequest();
   const submitted = await ctx.client.requestJson<DashScopeAsyncResponse>({

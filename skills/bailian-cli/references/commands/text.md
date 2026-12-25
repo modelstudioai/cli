@@ -44,14 +44,14 @@ Index: [index.md](index.md)
 | `--enable-thinking [true\|false]`                                                              | boolean | no       | Set thinking/reasoning mode; bare flag means true (model support is service-defined)                  |
 | `--thinking-budget <n>`                                                                        | number  | no       | Max tokens for thinking (default: 4096)                                                               |
 | `--batch`                                                                                      | switch  | no       | Single synchronous Batch Chat request (non-streaming)                                                 |
-| `--prime`                                                                                      | switch  | no       | Use Prime mode with a workspace-scoped endpoint                                                       |
+| `--prime`                                                                                      | switch  | no       | Use Prime mode on the selected endpoint                                                               |
 | `--workspace-id <id>`                                                                          | string  | no       | Workspace ID for the default Prime endpoint (or set BAILIAN_WORKSPACE_ID)                             |
 | `--api-key <key>`                                                                              | string  | no       | API key                                                                                               |
 | `--base-url <url>`                                                                             | string  | no       | API base URL                                                                                          |
 
 #### Notes
 
-- --batch sends one synchronous Batch Chat request, non-streaming even in TTY; cannot combine with --prime, --api responses or --stream. --message/--messages-file supply one request's conversation context, not independent file requests. File inference uses batch create/get/download: create returns a task ID without waiting for completion. --batch overrides DASHSCOPE_BASE_URL and the Profile URL. Use --base-url for a Batch endpoint or proxy. Realtime --base-url, international endpoints and Token Plan are unsupported. No automatic fallback or POST replay.
+- --batch sends one synchronous Batch Chat request, non-streaming even in TTY; cannot combine with --prime, --api responses or --stream. --message/--messages-file supply one request's conversation context, not independent file requests. File inference uses batch create/get/download: create returns a task ID without waiting for completion. Use --base-url to specify the Batch endpoint. Domestic connections default to the Batch host. International and Token Plan connections keep their endpoint. No automatic fallback or POST replay.
 - Batch Chat total request timeout defaults to 300s; --timeout must be 60–3600s.
 - Prime mode requires an explicit model and currently supports only the Chat Completions API.
 - Prime endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise workspace is resolved from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.

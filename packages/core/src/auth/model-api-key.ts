@@ -13,7 +13,7 @@ import { getConfigPath } from "../config/paths.ts";
 import { REGIONS, type ConfigFile, type Identity, type Settings } from "../config/schema.ts";
 import { telemetryConsoleScope } from "../config/telemetry-account.ts";
 import { unwrapConsoleResponse } from "../console/response.ts";
-import { BailianError, UsageError } from "../errors/base.ts";
+import { BailianError } from "../errors/base.ts";
 import { CredentialError } from "../errors/credential.ts";
 import { ExitCode } from "../errors/codes.ts";
 import { isModelApiKey } from "../utils/token.ts";
@@ -219,7 +219,7 @@ export async function resolveModelWorkspaceOrigin(
 /** Missing ordinary model access is provisioned once, in the selected durable Console Profile. */
 export async function ensureModelApiKey(
   sources: ResolutionSources,
-  options: ModelAccessOptions & { requiresWorkspace: () => boolean; useWorkspaceEndpoint: boolean },
+  options: ModelAccessOptions & { useWorkspaceEndpoint: boolean },
 ): Promise<ConfigFile | undefined> {
   const { settings, identity } = options;
   const { configName } = sources;
@@ -241,14 +241,6 @@ export async function ensureModelApiKey(
   const workspaceId = resolveWorkspaceId(sources);
   const initial = modelConsoleProfile(sources);
   if (!initial) return undefined;
-  if (!workspaceId && options.requiresWorkspace())
-    throw new UsageError(
-      options.localize({
-        "en-US":
-          "Workspace ID is required for this model endpoint. Set BAILIAN_WORKSPACE_ID or configure workspace_id.",
-        "zh-CN": "此模型端点需要工作空间 ID。请设置 BAILIAN_WORKSPACE_ID 或配置 workspace_id。",
-      }),
-    );
   const cannotSave = () =>
     new CredentialError(
       "changed-openapi-identity",

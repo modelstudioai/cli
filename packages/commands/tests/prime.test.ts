@@ -5,7 +5,6 @@ import { join } from "node:path";
 import {
   httpTransport,
   Client,
-  ExitCode,
   REGIONS,
   type ApiKeyCredential,
   type LocalizedText,
@@ -168,7 +167,7 @@ describe("Prime video upload origins", () => {
     } as never);
     expect(JSON.parse(stdout)).toEqual({
       task_id: "synthetic-task",
-      base_url: options.baseUrl ?? workspaceOrigin,
+      base_url: baseUrl,
       config: "default",
     });
     expect(stderr).toBe("");
@@ -266,22 +265,13 @@ describe("Prime video upload origins", () => {
     },
   );
 
-  test.each([REGIONS.us, "https://configured-workspace.us-east-1.maas.aliyuncs.com"])(
-    "rejects unsupported local upload origin %s before submitting",
-    async (baseUrl) => {
-      await expect(runVideo({ file: fixturePath }, { baseUrl })).rejects.toMatchObject({
-        exitCode: ExitCode.USAGE,
-        hint: expect.stringContaining("HTTPS media URL"),
-      });
-      expect(fetchMock).not.toHaveBeenCalled();
-    },
-  );
-
-  test("rejects a missing default workspace before making an upload request", async () => {
-    await expect(runVideo({ file: fixturePath })).rejects.toMatchObject({
-      message: expect.stringMatching(/workspace endpoint is required/i),
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
+  test.each([
+    REGIONS.us,
+    "https://configured-workspace.us-east-1.maas.aliyuncs.com",
+    "https://trial.cn-beijing.maas.aliyuncs.com",
+  ])("keeps the selected origin for upload and submission: %s", async (baseUrl) => {
+    await runVideo({ file: fixturePath }, { baseUrl });
+    expectRequestOrigins({ uploadOrigin: baseUrl, submitOrigin: baseUrl });
   });
 
   test("passes an existing media URL through without uploading", async () => {

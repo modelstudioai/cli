@@ -128,7 +128,7 @@ describe("e2e: speech generate help / validation", () => {
     expect(overflow.stderr).toMatch(/@voice2|reference/i);
   });
 
-  test("rejects malicious workspace id and unsupported region via us base-url", async () => {
+  test("rejects malicious workspace id and preserves an explicit US origin", async () => {
     const badWorkspace = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
       "speech",
       "generate",
@@ -154,8 +154,8 @@ describe("e2e: speech generate help / validation", () => {
       "--dry-run",
       "--quiet",
     ]);
-    expect(usBase.exitCode).toBe(2);
-    expect(usBase.stderr).toMatch(/us|美国|not available/i);
+    expect(usBase.exitCode, usBase.stderr).toBe(0);
+    expect(usBase.stdout).toContain("https://dashscope-us.aliyuncs.com/");
   });
 });
 
@@ -252,7 +252,7 @@ describe("e2e: speech generate dry-run / mock HTTP", () => {
     );
   });
 
-  test("default missing workspace → USAGE", async () => {
+  test("preview without a workspace uses trial", async () => {
     const result = await runCommandInProcess(SPEECH_GENERATE_ROUTES, [
       "speech",
       "generate",
@@ -261,8 +261,8 @@ describe("e2e: speech generate dry-run / mock HTTP", () => {
       "--dry-run",
       "--quiet",
     ]);
-    expect(result.exitCode).toBe(2);
-    expect(result.stderr).toMatch(/Workspace ID|工作空间/i);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout).toContain("trial.cn-beijing.maas.aliyuncs.com");
   });
 
   test("dry-run rejects bare PCM Data URI and non-allowlisted local formats", async () => {

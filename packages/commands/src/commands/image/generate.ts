@@ -32,7 +32,6 @@ import { resolveImageSize } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_IMAGE_GENERATE, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
 import {
   isAutoModel,
-  assertAutoMcpAvailable,
   assertMcpCompatible,
   resolveAutoImageSize,
   withAigcMcpSession,
@@ -273,7 +272,6 @@ async function handleAutoMcpMode(
   settings: Settings,
   flags: GenerateFlags,
 ): Promise<void> {
-  assertAutoMcpAvailable(client, localize);
   assertMcpCompatible("imageGen", flags, localize);
 
   const concurrent = getConcurrency(flags);

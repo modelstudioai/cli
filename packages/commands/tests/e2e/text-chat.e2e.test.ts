@@ -383,13 +383,13 @@ describe("e2e: text chat", () => {
     expect(stderr).toMatch(/--prime.*--model/i);
   });
 
-  test("Prime 模式在默认 Base URL 下要求 workspace", async () => {
-    const { stderr, exitCode } = await runIsolatedTextChat(
+  test("Prime 模式预览使用默认 trial 地址", async () => {
+    const { stdout, stderr, exitCode } = await runIsolatedTextChat(
       ["text", "chat", "--prime", "--model", "glm-5.3-prime", "--message", "hello", "--dry-run"],
       EMPTY_MODEL_ENV,
     );
-    expect(exitCode).toBe(2);
-    expect(stderr).toMatch(/workspace endpoint is required/i);
+    expect(exitCode, stderr).toBe(0);
+    expect(stdout).toContain("trial.cn-beijing.maas.aliyuncs.com");
   });
 
   test("Prime 模式拒绝 Responses API", async () => {

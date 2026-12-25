@@ -418,10 +418,6 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   usesFixedModelEndpoint?: (flags: ParsedFlags<F>) => boolean;
   /** Service-specific region for deriving an unconfigured model endpoint. */
   modelRegion?: (flags: ParsedFlags<F>) => string | undefined;
-  /** Prevent provisioning a key when this model route cannot run without a workspace. */
-  requiresModelWorkspace?: (
-    ctx: Pick<CommandContext<F>, "flags" | "settings" | "localize">,
-  ) => boolean;
   /** Opt in to a separate OpenAPI client for live reads. Workspace filters belong to that query.
    * Return false for supplied data to use existing model credentials without control-plane lookups. */
   requiresOpenApi?: (flags: ParsedFlags<F>) => boolean;

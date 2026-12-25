@@ -444,7 +444,6 @@ export const authStage: Middleware = async (ctx, next) => {
       const provisioned = await ensureModelApiKey(apiSources, {
         ...modelOptions,
         useWorkspaceEndpoint: route === "inference",
-        requiresWorkspace: () => command.requiresModelWorkspace?.(ctx) ?? false,
       });
       if (provisioned) {
         apiSources = { ...apiSources, file: provisioned };
@@ -479,21 +478,6 @@ export const authStage: Middleware = async (ctx, next) => {
             cachedOnly: needsOpenApi === false,
           })
         : undefined;
-    if (
-      ctx.provisionModelKey &&
-      cred &&
-      gateway.kind === "legacy" &&
-      command.requiresModelWorkspace?.(ctx)
-    ) {
-      throw new UsageError(
-        ctx.localize({
-          "en-US":
-            "This model needs a workspace endpoint. Set --base-url to the workspace API Host or sign in to Console and specify a workspace ID.",
-          "zh-CN":
-            "该模型需要业务空间专属地址。请用 --base-url 指定业务空间的 API Host，或登录控制台并指定业务空间 ID。",
-        }),
-      );
-    }
     const apiClientDeps = {
       ...base,
       ...(workspaceOrigin ? { baseUrl: workspaceOrigin, baseUrlIsDefault: false } : modelEndpoint),

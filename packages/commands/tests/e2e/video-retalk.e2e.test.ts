@@ -141,7 +141,7 @@ describe("e2e: video retalk", () => {
     expect(body.request?.input?.video_url).toBe(videoUrl);
   });
 
-  test("async+download / download-dir / intl base-url → 2", async () => {
+  test("校验下载参数并保留国际站地址", async () => {
     const asyncDownload = await runCommandInProcess(VIDEO_RETALK_ROUTES, [
       "video",
       "retalk",
@@ -173,6 +173,7 @@ describe("e2e: video retalk", () => {
     expect(dirAsDownload.stderr).toMatch(/regular file|普通文件|directory|目录/i);
 
     const intl = await runCommandInProcess(VIDEO_RETALK_ROUTES, [
+      "--dry-run",
       "video",
       "retalk",
       "--base-url",
@@ -186,8 +187,8 @@ describe("e2e: video retalk", () => {
       "--output",
       "json",
     ]);
-    expect(intl.exitCode).toBe(2);
-    expect(intl.stderr).toMatch(/Beijing|北京/i);
+    expect(intl.exitCode, intl.stderr).toBe(0);
+    expect(intl.stdout).toContain("dashscope-intl.aliyuncs.com");
   });
 
   test("oss:// media accepted in dry-run", async () => {

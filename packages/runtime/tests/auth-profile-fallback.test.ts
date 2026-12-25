@@ -728,25 +728,22 @@ test("Zelda key creation retries one transient failure and shares its cooldown w
   expect(readConfigFile("company-plan").api_key).toBeUndefined();
 });
 
-test.each([undefined, "https://dashscope.aliyuncs.com"])(
-  "a required workspace is checked before any automatic exchange (base URL %s)",
+test.each(["https://trial.cn-beijing.maas.aliyuncs.com", "https://dashscope.aliyuncs.com"])(
+  "an existing key on %s does not require Console provisioning",
   async (base_url) => {
     useTempConfigDir();
-    await writeConfigFile({ access_token: "saved-console-token", base_url }, "company-plan");
+    await writeConfigFile(
+      { api_key: "sk-existing", access_token: "saved-console-token", base_url },
+      "company-plan",
+    );
     const fetch = vi
       .spyOn(httpTransport, "fetch")
       .mockRejectedValue(new Error("unexpected request"));
-    const cmd = defineCommand({
-      auth: "apiKey",
-      description: "workspace only",
-      requiresModelWorkspace: () => true,
-      async run() {},
-    });
-    const ctx = makeContext(["speech", "generate"], { config: "company-plan" }, {}, cmd);
+    const ctx = makeContext(["speech", "generate"], { config: "company-plan" }, {});
     ctx.provisionModelKey = true;
-    await expect(runAuth(ctx)).rejects.toThrow(/workspace ID/i);
+    await runAuth(ctx);
+    expect(ctx.client.baseUrl).toBe(base_url);
     expect(fetch).not.toHaveBeenCalled();
-    expect(readConfigFile("company-plan").api_key).toBeUndefined();
   },
 );
 
@@ -993,34 +990,30 @@ test.each([undefined, "https://dashscope.aliyuncs.com"])(
   },
 );
 
-test.each([false, true])(
-  "Key with a workspace ID resolves locally without probing Console (required=%s)",
-  async (required) => {
-    useTempConfigDir();
-    await writeConfigFile({ api_key: "sk-existing", workspace_id: "ws_wfixture" }, "company-plan");
-    const calls = mockWorkspaceCreation();
-    const ctx = makeContext(
-      ["text", "chat"],
-      { config: "company-plan" },
-      {},
-      defineCommand({
-        description: "fixture",
-        auth: "apiKey",
-        requiresModelWorkspace: () => required,
-        async run() {},
-      }),
-    );
-    ctx.provisionModelKey = true;
-    await runAuth(ctx);
-    expect(ctx.client.exportApiCredential()?.baseUrl).toBe(
-      "https://ws_wfixture.cn-beijing.maas.aliyuncs.com",
-    );
-    expect(calls).toEqual([]);
-  },
-);
+test("Key with a workspace ID resolves locally without probing Console", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ api_key: "sk-existing", workspace_id: "ws_wfixture" }, "company-plan");
+  const calls = mockWorkspaceCreation();
+  const ctx = makeContext(
+    ["text", "chat"],
+    { config: "company-plan" },
+    {},
+    defineCommand({
+      description: "fixture",
+      auth: "apiKey",
+      async run() {},
+    }),
+  );
+  ctx.provisionModelKey = true;
+  await runAuth(ctx);
+  expect(ctx.client.exportApiCredential()?.baseUrl).toBe(
+    "https://ws_wfixture.cn-beijing.maas.aliyuncs.com",
+  );
+  expect(calls).toEqual([]);
+});
 
 test.each([true, false])(
-  "a public URL saved during API-key login cannot serve a workspace-only model (preview %s)",
+  "a saved public URL takes precedence over a workspace ID (preview %s)",
   async (preview) => {
     useTempConfigDir();
     await writeConfigFile(
@@ -1038,13 +1031,13 @@ test.each([true, false])(
       defineCommand({
         description: "fixture",
         auth: "apiKey",
-        requiresModelWorkspace: () => true,
         async run() {},
       }),
     );
     ctx.provisionModelKey = true;
     ctx.settings.dryRun = preview;
-    await expect(runAuth(ctx)).rejects.toThrow(/--base-url/);
+    await runAuth(ctx);
+    expect(ctx.client.baseUrl).toBe("https://dashscope.aliyuncs.com");
   },
 );
 

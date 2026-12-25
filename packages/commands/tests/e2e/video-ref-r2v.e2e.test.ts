@@ -617,7 +617,7 @@ test.each(["happywan", "happywan-prime-us"])(
   },
 );
 
-test("Token Plan dry-run rejects a local ref-video that cannot temporary-upload", async () => {
+test("Token Plan dry-run previews a pending local ref-video upload", async () => {
   const configDir = makeE2eOutputDir("video-r2v-token-plan-local-video");
   const video = join(isolatedDirectory, "local-ref.mp4");
   writeFileSync(video, "synthetic video");
@@ -630,7 +630,7 @@ test("Token Plan dry-run rejects a local ref-video that cannot temporary-upload"
       },
     }),
   );
-  const { stderr, exitCode } = await runCommandInProcess(
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
     VIDEO_ROUTES,
     [
       "video",
@@ -652,7 +652,6 @@ test("Token Plan dry-run rejects a local ref-video that cannot temporary-upload"
       BAILIAN_CONFIG_DIR: configDir,
     },
   );
-  expect(exitCode).toBe(2);
-  expect(stderr).toMatch(/Token Plan/i);
-  expect(stderr).toMatch(/HTTPS media URL/i);
+  expect(exitCode, stderr).toBe(0);
+  expect(stdout).toContain("pending-upload");
 });

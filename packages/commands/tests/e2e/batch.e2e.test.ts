@@ -522,7 +522,7 @@ describe("e2e: Batch（离线服务 fixture，不调用云端）", () => {
     expect(requests).toEqual([]);
   });
   test.each(["https://dashscope.aliyuncs.com", "https://wsv1-demo.cn-beijing.maas.aliyuncs.com"])(
-    "Batch Chat 覆盖继承的实时地址，显式 --base-url 冲突时拒绝：%s",
+    "Batch Chat 保留显式 --base-url，默认使用 Batch 地址：%s",
     async (host) => {
       const args = [
         "text",
@@ -550,7 +550,8 @@ describe("e2e: Batch（离线服务 fixture，不调用云端）", () => {
         [...args, "--base-url", host],
         environment,
       );
-      expect(conflict.exitCode, conflict.stderr).toBe(2);
+      expect(conflict.exitCode, conflict.stderr).toBe(0);
+      expect(conflict.stdout).toContain(host + "/compatible-mode/v1/chat/completions");
       expect(requests).toEqual([]);
     },
   );
@@ -558,13 +559,14 @@ describe("e2e: Batch（离线服务 fixture，不调用云端）", () => {
     "https://dashscope-intl.aliyuncs.com",
     "https://wsv1-demo.ap-southeast-1.maas.aliyuncs.com",
     "https://token-plan.cn-beijing.maas.aliyuncs.com",
-  ])("Batch Chat 拒绝 env/Profile 已知非 Batch 地址：%s", async (host) => {
+  ])("Batch Chat 不把国际站或套餐 Key 发到北京 Batch 地址：%s", async (host) => {
     const args = ["text", "chat", "--batch", "--message", "hello", "--dry-run"];
     const fromEnv = await runCommandInProcess(TEXT_CHAT_ROUTES, args, {
       ...environment,
       DASHSCOPE_BASE_URL: host,
     });
-    expect(fromEnv.exitCode, fromEnv.stderr).toBe(2);
+    expect(fromEnv.exitCode, fromEnv.stderr).toBe(0);
+    expect(fromEnv.stdout).toContain(host);
     await writeFile(
       join(directory, "config.json"),
       JSON.stringify({ language: "en-US", telemetry: false, verify: { base_url: host } }),
@@ -574,7 +576,8 @@ describe("e2e: Batch（离线服务 fixture，不调用云端）", () => {
       [...args, "--config", "verify"],
       environment,
     );
-    expect(profile.exitCode, profile.stderr).toBe(2);
+    expect(profile.exitCode, profile.stderr).toBe(0);
+    expect(profile.stdout).toContain(host);
     const override = await runCommandInProcess(
       TEXT_CHAT_ROUTES,
       [...args, "--config", "verify", "--base-url", "https://batch.dashscope.aliyuncs.com"],

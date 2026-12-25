@@ -1,11 +1,11 @@
-import { requireModelEndpoint, type Client, type FlagsDef } from "bailian-cli-core";
+import type { Client, FlagsDef } from "bailian-cli-core";
 
 export const PRIME_FLAGS = {
   prime: {
     type: "switch",
     description: {
-      "en-US": "Use Prime mode with a workspace-scoped endpoint",
-      "zh-CN": "使用工作空间专属 Endpoint 的 Prime 模式",
+      "en-US": "Use Prime mode on the selected endpoint",
+      "zh-CN": "在所选地址使用 Prime 模式",
     },
   },
   workspaceId: {
@@ -38,5 +38,5 @@ export function resolvePrimeEndpoint(
   ctx: { client: Pick<Client, "baseUrl" | "baseUrlIsDefault"> },
   path: string,
 ): string {
-  return requireModelEndpoint(ctx.client) + path;
+  return ctx.client.baseUrl + path;
 }

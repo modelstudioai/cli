@@ -30,7 +30,6 @@ import { runConcurrent, downloadParallel, getConcurrency } from "bailian-cli-run
 import { VOICE_TTS_PAGE } from "bailian-cli-runtime";
 import {
   isAutoModel,
-  assertAutoMcpAvailable,
   assertMcpCompatible,
   assertMcpTtsVoice,
   withAigcMcpSession,
@@ -597,7 +596,6 @@ async function handleAutoMcpMode(
   settings: Settings,
   flags: SynthesizeFlags,
 ): Promise<void> {
-  assertAutoMcpAvailable(client, localize);
   assertMcpCompatible("tts", flags, localize);
 
   // Same text precedence as REST: --text, else --text-file.

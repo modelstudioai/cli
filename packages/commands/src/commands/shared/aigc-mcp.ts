@@ -201,33 +201,6 @@ export function mcpSingleImageOnlyError(localize: Localize): BailianError {
   return new BailianError(message, ExitCode.USAGE, hint);
 }
 
-// ---- Connection applicability gate ----
-
-/**
- * Reject `auto` mode up front when the effective connection cannot reach the
- * Bailian AIGC MCP servers. Both Token Plan shapes were verified against the
- * live gateways: the token-plan endpoint has no `/api/v1/mcps` route at all
- * (bare 404, empty body) and plan keys (`sk-sp-`) are refused on the standard
- * MCP path (401 InvalidApiKey). Neither server response is self-explanatory,
- * and this applicability fact is authoritative on the client side, so it is
- * raised before any request instead of passing the opaque error through.
- */
-export function assertAutoMcpAvailable(client: Client, localize: Localize): void {
-  if (!client.usesTokenPlanConnection()) return;
-  const message = localize({
-    "en-US":
-      "The current model (auto) routes generation through Bailian MCP, which the Token Plan connection (endpoint or API key) does not provide.",
-    "zh-CN": "当前模型（auto）经百炼 MCP 路由生成，Token Plan 连接（端点或 API Key）不提供该能力。",
-  });
-  const hint = localize({
-    "en-US":
-      "Switch to a config profile with a standard DashScope API key, or pass --model <id> to keep using Token Plan models.",
-    "zh-CN":
-      "请切换到含标准 DashScope API Key 的配置，或传入 --model <id> 继续使用 Token Plan 模型。",
-  });
-  throw new BailianError(message, ExitCode.USAGE, hint);
-}
-
 // ---- MCP input value gates (auto mode) ----
 
 /**

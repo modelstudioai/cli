@@ -13,7 +13,6 @@ import {
   runSpecializedVideoLifecycle,
   SPECIALIZED_VIDEO_SHARED_FLAGS,
   specializedLifecycleFlagError,
-  temporaryUploadPreviewOptions,
 } from "./specialized-shared.ts";
 
 const MODEL = "videoretalk";
@@ -149,14 +148,10 @@ export default defineCommand({
       };
     }
 
-    const temporaryUpload = temporaryUploadPreviewOptions(ctx.client);
     const previewRequest = buildRequest({
-      videoUrl: previewMediaUrl(flags.video, { temporaryUpload }),
-      audioUrl: previewMediaUrl(flags.audio, { temporaryUpload }),
-      refImageUrl:
-        flags.refImage !== undefined
-          ? previewMediaUrl(flags.refImage, { temporaryUpload })
-          : undefined,
+      videoUrl: previewMediaUrl(flags.video),
+      audioUrl: previewMediaUrl(flags.audio),
+      refImageUrl: flags.refImage !== undefined ? previewMediaUrl(flags.refImage) : undefined,
     });
 
     await runSpecializedVideoLifecycle(ctx, {

@@ -1,7 +1,6 @@
 import {
   BailianError,
   ExitCode,
-  modelGateway,
   stripUndefined,
   type Client,
   type Settings,
@@ -63,9 +62,8 @@ export function isVideoEditModel(model: string): boolean {
 
 export const HAPPYWAN_ENDPOINT_NOTE = {
   "en-US":
-    "HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.",
-  "zh-CN":
-    "HappyWan 需要与 API Key 地域一致的业务空间域名（Token Plan 支持标准版 happywan）。旧版 DashScope 公共域名不支持该模型。请传入 --base-url；北京地域未配置 base URL 时，也可设置 BAILIAN_WORKSPACE_ID。",
+    "HappyWan uses the selected model base URL. Check the endpoint and model region if the service rejects the request.",
+  "zh-CN": "HappyWan 使用当前模型服务地址。若服务端拒绝请求，请核对地址和模型地域。",
 };
 
 export const VIDEO_TASK_ENDPOINT_NOTE = {
@@ -78,20 +76,6 @@ export const VIDEO_TASK_ENDPOINT_NOTE = {
 /** Standard HappyWan plus regional Prime IDs (e.g. happywan-prime-us). */
 export function isHappyWanVideoModel(model: string): boolean {
   return /^happywan(?:-prime(?:-[a-z0-9]+)?)?$/i.test(model);
-}
-
-export function isHappyWanPrimeModel(model: string): boolean {
-  return /^happywan-prime(?:-[a-z0-9]+)?$/i.test(model);
-}
-
-/** Regional HappyWan IDs that must run on a fixed MaaS cloud region. */
-const HAPPYWAN_MODEL_REGIONS: Readonly<Record<string, string>> = {
-  "happywan-prime-us": "us-east-1",
-};
-
-/** Required `*.{region}.maas.aliyuncs.com` region for a HappyWan model, if any. */
-export function requiredHappyWanRegion(model: string): string | undefined {
-  return HAPPYWAN_MODEL_REGIONS[model.toLowerCase()];
 }
 
 /** Profile / settings default for t2v vs i2v (excludes explicit --model). */
@@ -177,61 +161,6 @@ export function resolveVideoModel(
     return profileDefault;
   }
   return usesTokenPlan ? LEGACY_VIDEO_MODEL : HAPPYWAN_VIDEO_MODEL;
-}
-
-/** Resolve and check HappyWan's endpoint before uploading media or creating a task. */
-export function happyWanClient(
-  client: Client,
-  localize: Localize,
-  options: { model: string; workspaceId?: string },
-): Client {
-  const gateway = modelGateway(client.baseUrl);
-  // Token Plan supports standard happywan; keep blocking shared DashScope and Prime.
-  if (gateway.kind === "legacy") {
-    throw new BailianError(
-      localize({
-        "en-US": "The old shared DashScope base URL does not support HappyWan.",
-        "zh-CN": "旧版 DashScope 公共 base URL 不支持 HappyWan。",
-      }),
-      ExitCode.USAGE,
-      localize({
-        "en-US": `Use the new workspace endpoint for the API key's region via --base-url https://<workspace-id>.<region>.maas.aliyuncs.com, or keep the current endpoint with --model ${LEGACY_VIDEO_MODEL}.`,
-        "zh-CN": `请通过 --base-url https://<workspace-id>.<region>.maas.aliyuncs.com 指定与 API Key 地域一致的新业务空间域名，或使用 --model ${LEGACY_VIDEO_MODEL} 继续调用当前域名。`,
-      }),
-    );
-  }
-  if (client.usesTokenPlanEndpoint() && isHappyWanPrimeModel(options.model)) {
-    throw new BailianError(
-      localize({
-        "en-US": "The Token Plan base URL does not support HappyWan Prime.",
-        "zh-CN": "Token Plan 的 base URL 不支持 HappyWan Prime。",
-      }),
-      ExitCode.USAGE,
-      localize({
-        "en-US": `Use --model ${HAPPYWAN_VIDEO_MODEL} on Token Plan, or a workspace endpoint via --base-url for Prime models.`,
-        "zh-CN": `Token Plan 请使用 --model ${HAPPYWAN_VIDEO_MODEL}；Prime 型号请通过 --base-url 使用业务空间域名。`,
-      }),
-    );
-  }
-  const requiredRegion = requiredHappyWanRegion(options.model);
-  if (requiredRegion) {
-    const cloudRegion = gateway.region;
-    // Only gate known workspace MaaS hosts; custom proxies stay user-owned.
-    if (cloudRegion && cloudRegion !== requiredRegion) {
-      throw new BailianError(
-        localize({
-          "en-US": `Model ${options.model} requires the ${requiredRegion} workspace endpoint.`,
-          "zh-CN": `模型 ${options.model} 需要 ${requiredRegion} 业务空间域名。`,
-        }),
-        ExitCode.USAGE,
-        localize({
-          "en-US": `Pass --base-url https://<workspace-id>.${requiredRegion}.maas.aliyuncs.com. BAILIAN_WORKSPACE_ID alone defaults to cn-beijing and cannot select this region.`,
-          "zh-CN": `请传入 --base-url https://<workspace-id>.${requiredRegion}.maas.aliyuncs.com。仅设置 BAILIAN_WORKSPACE_ID 时默认解析为 cn-beijing，无法选择该地域。`,
-        }),
-      );
-    }
-  }
-  return client;
 }
 
 export function videoAsyncResult(taskIds: string[], client?: Client) {

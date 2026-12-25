@@ -40,6 +40,27 @@ interface McpPreview {
 }
 
 describe("e2e: aigc auto → mcp", () => {
+  test.each(["trial", "token-plan"])(
+    "image generate auto uses %s for MCP without a preflight gate",
+    async (gateway) => {
+      const baseUrl = "https://" + gateway + ".cn-beijing.maas.aliyuncs.com";
+      const { stdout, stderr, exitCode } = await runCommandE2e(AUTO_ROUTES, [
+        "image",
+        "generate",
+        "--model",
+        "auto",
+        "--prompt",
+        "cat",
+        "--base-url",
+        baseUrl,
+        "--dry-run",
+        "--output",
+        "json",
+      ]);
+      expect(exitCode, stderr).toBe(0);
+      expect(parseStdoutJson<McpPreview>(stdout).url).toContain(baseUrl + "/api/v1/mcps/");
+    },
+  );
   test("image generate auto dry-run 预览走 TextGenerateImage/bailian_image_gen", async () => {
     const { stdout, stderr, exitCode } = await runCommandE2e(AUTO_ROUTES, [
       "image",

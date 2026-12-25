@@ -36,7 +36,6 @@ import {
 import { poll } from "bailian-cli-runtime";
 import {
   isAutoModel,
-  assertAutoMcpAvailable,
   assertMcpCompatible,
   withAigcMcpSession,
   resolveAutoAsrInput,
@@ -344,7 +343,6 @@ async function handleAutoMcpMode(
   flags: RecognizeFlags,
   rawUrls: string[],
 ): Promise<void> {
-  assertAutoMcpAvailable(client, localize);
   assertMcpCompatible("asr", flags, localize);
 
   if (rawUrls.length === 0) {

@@ -490,7 +490,7 @@ test("Token Plan Profile auto with --seed falls back to wan3.0-video without MCP
   expect(data.request?.mode).not.toBe("mcp");
 });
 
-test("Token Plan rejects HappyWan Prime", async () => {
+test("Token Plan forwards HappyWan Prime to its configured endpoint", async () => {
   const configDir = makeE2eOutputDir("video-t2v-token-plan-happywan-prime");
   writeFileSync(
     join(configDir, "config.json"),
@@ -501,7 +501,7 @@ test("Token Plan rejects HappyWan Prime", async () => {
       },
     }),
   );
-  const { stderr, exitCode } = await runCommandInProcess(
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
     VIDEO_ROUTES,
     [
       "video",
@@ -521,8 +521,8 @@ test("Token Plan rejects HappyWan Prime", async () => {
       BAILIAN_CONFIG_DIR: configDir,
     },
   );
-  expect(exitCode).toBe(2);
-  expect(stderr).toMatch(/Token Plan base URL does not support HappyWan Prime/i);
+  expect(exitCode, stderr).toBe(0);
+  expect(stdout).toContain("token-plan.cn-beijing.maas.aliyuncs.com");
 });
 
 test.each([
@@ -594,7 +594,7 @@ test("HappyWan dry-run with a local image does not upload", async () => {
   expect(data.request?.input?.media?.[0]?.url).toBe(`<local-file:${image};pending-upload>`);
 });
 
-test("happywan-prime-us rejects a derived Beijing workspace before upload", async () => {
+test("happywan-prime-us preserves the selected gateway", async () => {
   const { stdout, stderr, exitCode } = await runCommandInProcess(
     VIDEO_ROUTES,
     [
@@ -610,9 +610,8 @@ test("happywan-prime-us rejects a derived Beijing workspace before upload", asyn
     ],
     { ...EMPTY_MODEL_ENV, BAILIAN_WORKSPACE_ID: "ws_test", DASHSCOPE_API_KEY: "test-key" },
   );
-  expect(exitCode, stderr).toBe(2);
-  expect(stdout).toBe("");
-  expect(stderr).toContain("us-east-1");
+  expect(exitCode, stderr).toBe(0);
+  expect(stdout).toContain("ws_test.cn-beijing.maas.aliyuncs.com");
 });
 
 test("happywan-prime-us accepts an explicit us-east-1 workspace base URL", async () => {
@@ -641,10 +640,10 @@ test("happywan-prime-us accepts an explicit us-east-1 workspace base URL", async
   });
 });
 
-test("us-east-1 dry-run rejects a local first-frame that cannot temporary-upload", async () => {
+test("us-east-1 previews local first-frame upload", async () => {
   const image = join(isolatedDirectory, "us-east-local.png");
   writeFileSync(image, "synthetic image");
-  const { stderr, exitCode } = await runCommandInProcess(
+  const { stdout, stderr, exitCode } = await runCommandInProcess(
     VIDEO_ROUTES,
     [
       "video",
@@ -663,9 +662,8 @@ test("us-east-1 dry-run rejects a local first-frame that cannot temporary-upload
     ],
     { ...EMPTY_MODEL_ENV, DASHSCOPE_API_KEY: "test-key" },
   );
-  expect(exitCode).toBe(2);
-  expect(stderr).toMatch(/us-east-1|temporary upload/i);
-  expect(stderr).toMatch(/HTTPS media URL/i);
+  expect(exitCode, stderr).toBe(0);
+  expect(stdout).toContain("pending-upload");
 });
 
 test("Token Plan dry-run still accepts a local image via Data URI", async () => {
@@ -746,7 +744,7 @@ test.each([
     language: "zh-CN",
   },
 ])(
-  "$command rejects the shared endpoint before uploading any media",
+  "$command returns upload errors from the selected gateway without retrying",
   async ({ command, baseUrl, flags, env, language }) => {
     writeFileSync(
       join(isolatedDirectory, "config.json"),
@@ -756,7 +754,9 @@ test.each([
     writeFileSync(image, "synthetic image");
     const fetchMock = vi
       .spyOn(httpTransport, "fetch")
-      .mockRejectedValue(new Error("Unexpected request"));
+      .mockResolvedValue(
+        Response.json({ code: "Forbidden", message: "Policy refused" }, { status: 403 }),
+      );
     const result = await runCommandInProcess(
       VIDEO_ROUTES,
       ["video", command, "--image", image, "--prompt", "test", "--output", "json", ...flags],
@@ -767,23 +767,12 @@ test.each([
         ...env,
       },
     );
-    expect(result.exitCode, result.stderr).toBe(2);
-    expect(result.stdout).toBe("");
-    const diagnostics = result.stderr
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    expect(diagnostics.at(-1).error).toMatchObject({
-      code: 2,
-      message:
-        language === "zh-CN"
-          ? "旧版 DashScope 公共 base URL 不支持 HappyWan。"
-          : "The old shared DashScope base URL does not support HappyWan.",
-      hint: expect.stringMatching(
-        /--base-url https:\/\/<workspace-id>\.<region>\.maas\.aliyuncs\.com.*--model wan3\.0-video/,
-      ),
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.stderr).toContain("Policy refused");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const sent = fetchMock.mock.calls[0]![0];
+    const expected = baseUrl ?? env.DASHSCOPE_BASE_URL ?? "https://dashscope.aliyuncs.com";
+    expect(new URL(sent instanceof Request ? sent.url : String(sent)).origin).toBe(expected);
   },
 );
 

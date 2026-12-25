@@ -1,7 +1,6 @@
 import {
   defineCommand,
   videoGeneratePath,
-  requireModelEndpoint,
   image2videoPath,
   taskPath,
   type DashScopeVideoRequest,
@@ -33,7 +32,6 @@ import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailia
 import { PRIME_FLAGS, validatePrimeFlags } from "../shared/prime.ts";
 import {
   isAutoModel,
-  assertAutoMcpAvailable,
   assertMcpCompatible,
   withAigcMcpSession,
   resolveAutoImageInput,
@@ -43,7 +41,6 @@ import {
 
 import {
   HAPPYWAN_ENDPOINT_NOTE,
-  happyWanClient,
   happyWanDurationError,
   isHappyWanVideoModel,
   resolveVideoModel,
@@ -52,7 +49,7 @@ import {
   videoProfileDefault,
   VIDEO_TASK_ENDPOINT_NOTE,
 } from "./model-defaults.ts";
-import { previewMediaUrl, temporaryUploadPreviewOptions } from "./specialized-shared.ts";
+import { previewMediaUrl } from "./specialized-shared.ts";
 
 export default defineCommand({
   description: {
@@ -60,11 +57,6 @@ export default defineCommand({
     "zh-CN": "根据文本或图片生成视频（happywan / wan3.0-video / happyhorse-1.1-i2v）",
   },
   auth: "apiKey",
-  requiresModelWorkspace: ({ flags, settings, localize }) =>
-    flags.prime ||
-    isHappyWanVideoModel(
-      resolveVideoModel(flags.model, videoProfileDefault(flags, settings), flags, false, localize),
-    ),
   usageArgs: "--prompt <text> [--image <url>] [flags]",
   flags: {
     model: {
@@ -251,7 +243,6 @@ export default defineCommand({
     // auto model → official AIGC MCP (VideoGenerate); specific models keep the REST path.
     // resolveVideoModel runs first so Profile `auto` + legacy flags fall back to wan3.0-video.
     if (isAutoModel(model)) {
-      assertAutoMcpAvailable(ctx.client, ctx.localize);
       const imageInput = flags.image;
       assertMcpCompatible(
         imageInput !== undefined ? "videoImageToVideo" : "videoTextToVideo",
@@ -352,8 +343,7 @@ export default defineCommand({
       );
     }
 
-    if (flags.prime) requireModelEndpoint(ctx.client);
-    const client = happyWan ? happyWanClient(ctx.client, ctx.localize, { model }) : ctx.client;
+    const client = ctx.client;
 
     // Wan 3.x and HappyWan use media[] for keyframes; legacy kf2v uses flat fields.
     const isWan30 = /^wan3\./i.test(model);
@@ -419,15 +409,10 @@ export default defineCommand({
     // Dry-run must not upload; Token Plan images preview as redacted Data URIs.
     if (settings.dryRun) {
       const inlineLocalImageAsDataUri = client.usesTokenPlanEndpoint();
-      const temporaryUpload = temporaryUploadPreviewOptions(client);
       const { requestPath, body } = buildGenerateBody(
-        imageUrl
-          ? previewMediaUrl(imageUrl, { inlineLocalImageAsDataUri, temporaryUpload })
-          : undefined,
-        lastFrameUrl
-          ? previewMediaUrl(lastFrameUrl, { inlineLocalImageAsDataUri, temporaryUpload })
-          : undefined,
-        fileUrl ? previewMediaUrl(fileUrl, { temporaryUpload }) : undefined,
+        imageUrl ? previewMediaUrl(imageUrl, { inlineLocalImageAsDataUri }) : undefined,
+        lastFrameUrl ? previewMediaUrl(lastFrameUrl, { inlineLocalImageAsDataUri }) : undefined,
+        fileUrl ? previewMediaUrl(fileUrl) : undefined,
       );
       const previewBody: DashScopeVideoRequest = {
         ...body,

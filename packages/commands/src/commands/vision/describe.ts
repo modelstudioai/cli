@@ -108,31 +108,6 @@ function exceedsDataUriBudget(imagePath: string): boolean {
 }
 
 /**
- * The native multimodal-generation route is a plain DashScope capability. Both
- * Token Plan shapes (token-plan endpoint and `sk-sp-` key) were verified unable
- * to serve it, so the boundary is raised locally with an actionable hint rather
- * than passing through an opaque server error. Checked before dry-run: a preview
- * of a request that can never succeed would advertise the capability.
- */
-function assertNativeOcrAvailable(isTokenPlan: boolean, localize: Localize): void {
-  if (!isTokenPlan) return;
-  throw new BailianError(
-    localize({
-      "en-US":
-        "Built-in OCR tasks require the native DashScope multimodal-generation API, which a Token Plan connection (endpoint or API key) does not provide.",
-      "zh-CN":
-        "内置 OCR 任务需要 DashScope 原生多模态接口，Token Plan 连接（端点或 API Key）不提供该能力。",
-    }),
-    ExitCode.USAGE,
-    localize({
-      "en-US":
-        "Run the image description without --ocr-task on this profile, or switch to a config profile with a standard DashScope API key.",
-      "zh-CN": "该配置下去掉 --ocr-task 走图像描述，或切换到含标准 DashScope API Key 的配置。",
-    }),
-  );
-}
-
-/**
  * OCR input contract: an http(s) URL, an in-budget data URI, an already-resolved
  * `oss://` URL, or a local regular file. `isLocalFile` reports false for a
  * missing path, so without this check a typo would be forwarded verbatim as if it
@@ -408,9 +383,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Built-in OCR tasks take a single image only, reject --video, and need a standard DashScope connection (not Token Plan). Output length is capped per model (qwen-vl-ocr up to 4096 tokens), so long tables or documents can be truncated; the CLI warns when the service reports length truncation.",
+        "Built-in OCR tasks take a single image only and reject --video. Output length is capped per model (qwen-vl-ocr up to 4096 tokens), so long tables or documents can be truncated; the CLI warns when the service reports length truncation.",
       "zh-CN":
-        "内置 OCR 任务仅支持单张图片，不接受 --video，且需普通 DashScope 连接（不支持 Token Plan）。输出长度按型号封顶（qwen-vl-ocr 最大 4096 Token），长表格或文档可能被截断；服务端判定截断时 CLI 会告警。",
+        "内置 OCR 任务仅支持单张图片，不接受 --video。输出长度按型号封顶（qwen-vl-ocr 最大 4096 Token），长表格或文档可能被截断；服务端判定截断时 CLI 会告警。",
     },
     {
       "en-US":
@@ -506,12 +481,6 @@ export default defineCommand({
     const prompt = flags.prompt || defaultPrompt;
 
     const format = settings.output;
-
-    // Checked before dry-run so a Token Plan connection never previews a request
-    // that cannot succeed.
-    if (ocrTask !== undefined) {
-      assertNativeOcrAvailable(ctx.client.usesTokenPlanConnection(), ctx.localize);
-    }
 
     // An empty --prompt counts as unset, the same way the compatible path below
     // treats it (`flags.prompt || defaultPrompt`). Otherwise a shell variable that

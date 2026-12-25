@@ -361,13 +361,7 @@ export class Client {
     }
   }
 
-  /**
-   * True when the effective model-domain connection is a Token Plan one: either
-   * the token-plan endpoint or a plan key (`sk-sp-`). Both shapes are verified
-   * unable to reach Bailian MCP (the plan gateway has no `/api/v1/mcps` route —
-   * bare 404 — and plan keys get 401 InvalidApiKey on the standard MCP path),
-   * so callers routing through MCP (AIGC `auto` mode) reject up front.
-   */
+  /** Identifies plan routing without predicting service availability. */
   usesTokenPlanConnection(): boolean {
     return (
       this.usesTokenPlanEndpoint() ||

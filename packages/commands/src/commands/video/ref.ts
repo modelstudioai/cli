@@ -21,7 +21,6 @@ import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailia
 
 import {
   HAPPYWAN_ENDPOINT_NOTE,
-  happyWanClient,
   happyWanDurationError,
   isHappyWanVideoModel,
   resolveVideoModel,
@@ -30,7 +29,7 @@ import {
   VIDEO_DURATION_DESCRIPTION,
   VIDEO_TASK_ENDPOINT_NOTE,
 } from "./model-defaults.ts";
-import { previewMediaUrl, temporaryUploadPreviewOptions } from "./specialized-shared.ts";
+import { previewMediaUrl } from "./specialized-shared.ts";
 
 export default defineCommand({
   description: {
@@ -39,10 +38,6 @@ export default defineCommand({
     "zh-CN": "参考生视频（happywan / wan3.0-video / happyhorse-1.1-r2v）：支持多主体、多镜头和语音",
   },
   auth: "apiKey",
-  requiresModelWorkspace: ({ flags, settings, localize }) =>
-    isHappyWanVideoModel(
-      resolveVideoModel(flags.model, settings.defaultReferenceToVideoModel, flags, false, localize),
-    ),
   usageArgs: "--prompt <text> --image <url>... [--ref-video <url>...] [flags]",
   flags: {
     model: {
@@ -240,7 +235,7 @@ export default defineCommand({
         throw new BailianError(ctx.localize(durationError), ExitCode.USAGE);
       }
     }
-    const client = happyWan ? happyWanClient(ctx.client, ctx.localize, { model }) : ctx.client;
+    const client = ctx.client;
 
     // HappyWan and Wan 3.x emit voice as standalone reference_audio entries (referenced as Audio 1, Audio 2 in prompt);
     // other models (wan2.7-r2v / happyhorse-1.1-r2v, etc.) keep the legacy reference_voice field attached to each asset.
@@ -301,10 +296,9 @@ export default defineCommand({
     // Dry-run must not upload; Token Plan images preview as redacted Data URIs.
     if (settings.dryRun) {
       const inlineLocalImageAsDataUri = client.usesTokenPlanEndpoint();
-      const temporaryUpload = temporaryUploadPreviewOptions(client);
       const media = await resolveMedia(
-        async (source) => previewMediaUrl(source, { inlineLocalImageAsDataUri, temporaryUpload }),
-        async (source) => previewMediaUrl(source, { temporaryUpload }),
+        async (source) => previewMediaUrl(source, { inlineLocalImageAsDataUri }),
+        async (source) => previewMediaUrl(source),
       );
       const body: DashScopeVideoRefRequest = {
         model,

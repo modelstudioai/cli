@@ -177,8 +177,10 @@ describe("Batch 请求接缝", () => {
     "https://dashscope-intl.aliyuncs.com",
     "https://dashscope-us.aliyuncs.com",
     "https://token-plan.cn-beijing.maas.aliyuncs.com",
-  ])("显式已知非 Batch 地址拒绝：%s", (baseUrl) => {
-    expect(() => resolveBatchChatEndpoint(client(baseUrl))).toThrow(/Batch/);
+  ])("显式地址优先：%s", (baseUrl) => {
+    expect(resolveBatchChatEndpoint(client(baseUrl))).toBe(
+      baseUrl + "/compatible-mode/v1/chat/completions",
+    );
   });
   test("国内默认切 Batch，显式 Batch/custom 保留", () => {
     expect(resolveBatchChatEndpoint(client("https://dashscope.aliyuncs.com", true))).toBe(
@@ -201,8 +203,8 @@ describe("Batch 请求接缝", () => {
     expect(service.url("/chat", () => "https://default.example.test")).toBe(workspace + "/chat");
   });
   test("默认国际站不能被 Batch 默认地址遮蔽", () => {
-    expect(() =>
-      resolveBatchChatEndpoint(client("https://dashscope-intl.aliyuncs.com", true)),
-    ).toThrow(/international|国际站/);
+    expect(resolveBatchChatEndpoint(client("https://dashscope-intl.aliyuncs.com", true))).toBe(
+      "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+    );
   });
 });

@@ -535,7 +535,7 @@ describe("e2e: vision ocr task routing", () => {
     expect(stderr).not.toContain("AAAA");
   });
 
-  test("Token Plan 连接下 OCR 模式即使命令 dry-run 也拒绝", async () => {
+  test("Token Plan 连接下 OCR 使用已选端点", async () => {
     const ocr = await runCommandInProcess(VISION_ROUTES, [
       "vision",
       "describe",
@@ -549,10 +549,8 @@ describe("e2e: vision ocr task routing", () => {
       "--output",
       "json",
     ]);
-    expect(ocr.exitCode, ocr.stderr).toBe(2);
-    // A preview of an impossible request would advertise the capability.
-    expect(ocr.stdout).toBe("");
-    expect(ocr.stderr).toContain("Token Plan");
+    expect(ocr.exitCode, ocr.stderr).toBe(0);
+    expect(ocr.stdout).toContain("token-plan.cn-beijing.maas.aliyuncs.com");
 
     const plain = await runCommandInProcess(VISION_ROUTES, [
       "vision",

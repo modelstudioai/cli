@@ -42,7 +42,7 @@ Index: [index.md](index.md)
 - Without --ocr-task, --dry-run prints an input summary rather than the wire body: min_pixels / max_pixels appear at the top of that summary, while the actual request attaches them to the image content item next to type and image_url. With --ocr-task the previewed body is the real request.
 - The qwen-vl-ocr default applies only when --ocr-task is set; without it the model, request path and output stay exactly as before.
 - Pixel bounds are model-specific (qwen3.5-ocr and qwen-vl-ocr-2025-11-20 start at 3072, qwen-vl-ocr at 3136, qwen3-vl-plus at 65536) and are not checked locally; the service reports out-of-range values.
-- Built-in OCR tasks take a single image only, reject --video, and need a standard DashScope connection (not Token Plan). Output length is capped per model (qwen-vl-ocr up to 4096 tokens), so long tables or documents can be truncated; the CLI warns when the service reports length truncation.
+- Built-in OCR tasks take a single image only and reject --video. Output length is capped per model (qwen-vl-ocr up to 4096 tokens), so long tables or documents can be truncated; the CLI warns when the service reports length truncation.
 - Not supported in this release: enable_rotate, custom extraction schema (ocr_options.task_config.result_schema), multi-turn OCR and PDF input.
 - OCR results often contain personal data (identity documents, invoices). Keep the JSON out of project logs and fixtures, and never run live tests against real credentials or identity documents.
 

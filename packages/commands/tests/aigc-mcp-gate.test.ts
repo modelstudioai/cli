@@ -1,8 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
-import { BailianError, ExitCode, type Client } from "bailian-cli-core";
+import { BailianError, ExitCode } from "bailian-cli-core";
 import {
   AUTO_MODEL,
-  assertAutoMcpAvailable,
   assertMcpCompatible,
   assertMcpTtsVoice,
   isAutoModel,
@@ -149,31 +148,6 @@ describe("error message builders", () => {
     expect(singleImageError).toBeInstanceOf(BailianError);
     expect(singleImageError.exitCode).toBe(ExitCode.USAGE);
     expect(singleImageError.message).toContain("single image");
-  });
-});
-
-describe("assertAutoMcpAvailable rejects Token Plan connections", () => {
-  /** Minimal Client stub: only the accessor the applicability gate reads. */
-  function stubClient(tokenPlanConnection: boolean): Client {
-    return {
-      usesTokenPlanConnection: () => tokenPlanConnection,
-    } as unknown as Client;
-  }
-
-  test("Token Plan connection throws USAGE with an actionable hint (en-US)", () => {
-    const error = captureUsage(() => assertAutoMcpAvailable(stubClient(true), enUS));
-    expect(error.message).toContain("Token Plan");
-    expect(error.hint).toContain("--model");
-  });
-
-  test("zh-CN localization mentions Token Plan and the model fallback", () => {
-    const error = captureUsage(() => assertAutoMcpAvailable(stubClient(true), zhCN));
-    expect(error.message).toContain("Token Plan");
-    expect(error.hint).toContain("Token Plan 模型");
-  });
-
-  test("non-Token-Plan connection passes", () => {
-    expect(() => assertAutoMcpAvailable(stubClient(false), enUS)).not.toThrow();
   });
 });
 

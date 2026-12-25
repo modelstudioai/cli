@@ -11,48 +11,8 @@ import { basename, extname } from "path";
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import { trackingHeaders, type TrackingIdentity } from "../client/headers.ts";
-import { getApiKeyLoginKind } from "../config/profile-presets.ts";
-import { modelGateway, resolveGatewayOrigin } from "../config/model-gateway.ts";
+import { resolveGatewayOrigin } from "../config/model-gateway.ts";
 import { normalizeModelBaseUrl } from "../config/model-base-url.ts";
-
-const SUPPORTED_UPLOAD_REGIONS = ["cn-beijing", "ap-southeast-1"] as const;
-
-function unsupportedTemporaryUpload(target: string): BailianError {
-  return new BailianError(
-    `Local-file temporary upload is supported only in ${SUPPORTED_UPLOAD_REGIONS.join(", ")}; "${target}" is not supported.`,
-    ExitCode.USAGE,
-    "Use a reachable HTTPS media URL instead.",
-  );
-}
-
-/** Reject Token Plan keys only after the endpoint is recognized as official. */
-function rejectOfficialTokenPlanKey(apiKey: string): void {
-  if (getApiKeyLoginKind(apiKey) === "token-plan") {
-    throw unsupportedTemporaryUpload("Token Plan");
-  }
-}
-
-/** Keep supported official origins; reject known unsupported official regions. Custom proxies skip key-prefix checks. */
-function resolveUploadBaseUrl(baseUrl: string, apiKey: string): string {
-  const normalizedBaseUrl = normalizeModelBaseUrl(baseUrl);
-  const { kind, region } = modelGateway(normalizedBaseUrl);
-  if (kind === "custom") return normalizedBaseUrl;
-  if (kind === "token-plan") throw unsupportedTemporaryUpload("Token Plan");
-  if (!SUPPORTED_UPLOAD_REGIONS.some((supported) => supported === region))
-    throw unsupportedTemporaryUpload(
-      kind === "legacy" ? new URL(normalizedBaseUrl).hostname : (region ?? normalizedBaseUrl),
-    );
-  rejectOfficialTokenPlanKey(apiKey);
-  return normalizedBaseUrl;
-}
-
-/**
- * Offline check for temporary OSS upload support (dry-run / preflight).
- * Throws the same USAGE error a real upload would before contacting the network.
- */
-export function assertTemporaryUploadSupported(baseUrl: string, apiKey = ""): void {
-  resolveUploadBaseUrl(baseUrl, apiKey);
-}
 
 interface UploadPolicy {
   upload_host: string;
@@ -85,7 +45,7 @@ async function getUploadPolicy(
   baseUrl: string,
   signal?: AbortSignal,
 ): Promise<UploadPolicy> {
-  const uploadApi = `${resolveUploadBaseUrl(baseUrl, apiKey)}/api/v1/uploads`;
+  const uploadApi = `${normalizeModelBaseUrl(baseUrl)}/api/v1/uploads`;
   const url = `${uploadApi}?action=getPolicy&model=${encodeURIComponent(model)}`;
   const policySignal = combineWithTimeout(15_000, signal);
   const res = await httpTransport

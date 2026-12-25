@@ -383,21 +383,26 @@ test("apiKey 凭证:flag > env > file,source 字段随之;无 key 抛 AUTH", () 
   expect(() => resolveApiKey(src({}))).toThrow(/No API key/);
 });
 
-test.each(["cn-beijing", "ap-southeast-1", "cn-hongkong"])(
-  "legacy keys only use trial in their own region (%s)",
-  (region) => {
-    const sources = src({ file: { api_key: "sk-saved", console_region: region } });
-    expect(resolveApiKey(sources).baseUrl).toBe("https://trial." + region + ".maas.aliyuncs.com");
-  },
-);
+test.each([
+  "cn-beijing",
+  "ap-southeast-1",
+  "cn-hongkong",
+  "us-east-1",
+  "eu-central-1",
+  "ap-northeast-1",
+])("legacy keys only use trial in their own region (%s)", (region) => {
+  const sources = src({ file: { api_key: "sk-saved", console_region: region } });
+  expect(resolveApiKey(sources).baseUrl).toBe("https://trial." + region + ".maas.aliyuncs.com");
+});
 
-test("a region without trial does not block control credentials or pick a different region", () => {
+test("trial uses the control region until a workspace is configured", () => {
   const sources = src({
     file: { api_key: "sk-saved", access_token: "console-token", console_region: "us-east-1" },
   });
-  expect(optionalModelBaseUrlState(sources).baseUrl).toBe("");
+  expect(optionalModelBaseUrlState(sources).baseUrl).toBe(
+    "https://trial.us-east-1.maas.aliyuncs.com",
+  );
   expect(resolveConsole(sources).region).toBe("us-east-1");
-  expect(() => resolveApiKey(sources)).toThrow(/--base-url/);
   sources.file.workspace_id = "ws-us";
   expect(resolveApiKey(sources).baseUrl).toBe("https://ws-us.us-east-1.maas.aliyuncs.com");
 });

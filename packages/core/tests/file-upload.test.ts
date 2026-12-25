@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { Client } from "../src/client/client.ts";
 import { REGIONS, type Settings } from "../src/config/schema.ts";
 import { ExitCode } from "../src/errors/codes.ts";
-import { assertTemporaryUploadSupported, resolveFileUrl, uploadFile } from "../src/files/upload.ts";
+import { resolveFileUrl, uploadFile } from "../src/files/upload.ts";
 
 const identity = {
   binName: "test-cli",
@@ -116,52 +116,14 @@ describe("regional temporary file uploads", () => {
   });
 
   test.each([
-    [REGIONS.us, "dashscope-us.aliyuncs.com"],
-    ["https://ws-example.us-east-1.maas.aliyuncs.com", "us-east-1"],
-    ["https://ws-example.cn-shanghai.maas.aliyuncs.com", "cn-shanghai"],
-    ["https://token-plan.cn-beijing.maas.aliyuncs.com", "Token Plan"],
-  ])("rejects unsupported local uploads for %s", async (baseUrl, target) => {
-    expect(() => assertTemporaryUploadSupported(baseUrl)).toThrow(
-      expect.objectContaining({
-        exitCode: ExitCode.USAGE,
-        message: expect.stringContaining(target),
-        hint: expect.stringContaining("HTTPS media URL"),
-      }),
-    );
-    await expect(makeClient(baseUrl).uploadFile(fixturePath, "wan3.0-video")).rejects.toMatchObject(
-      {
-        exitCode: ExitCode.USAGE,
-        message: expect.stringContaining(target),
-        hint: expect.stringContaining("HTTPS media URL"),
-      },
-    );
-    expect(fetchMock).not.toHaveBeenCalled();
+    REGIONS.us,
+    "https://trial.cn-hongkong.maas.aliyuncs.com",
+    "https://ws-example.us-east-1.maas.aliyuncs.com",
+    "https://token-plan.cn-beijing.maas.aliyuncs.com",
+  ])("requests an upload policy on the selected origin %s", async (origin) => {
+    await makeClient(origin, "sk-sp-synthetic-plan-key").uploadFile(fixturePath, "wan3.0-video");
+    expectSuccessfulUpload(origin, "sk-sp-synthetic-plan-key");
   });
-
-  test("assertTemporaryUploadSupported allows cn-beijing and custom proxies", () => {
-    expect(() =>
-      assertTemporaryUploadSupported("https://ws-example.cn-beijing.maas.aliyuncs.com"),
-    ).not.toThrow();
-    expect(() => assertTemporaryUploadSupported("https://proxy.example.test")).not.toThrow();
-  });
-
-  test.each([
-    REGIONS.cn,
-    REGIONS.intl,
-    "https://ws-example.cn-beijing.maas.aliyuncs.com",
-    "https://ws-example.ap-southeast-1.maas.aliyuncs.com",
-  ])(
-    "rejects Token Plan keys on official endpoint %s before requesting a policy",
-    async (baseUrl) => {
-      await expect(
-        makeClient(baseUrl, "sk-sp-synthetic-plan-key").uploadFile(fixturePath, "wan3.0-video"),
-      ).rejects.toMatchObject({
-        exitCode: ExitCode.USAGE,
-        message: expect.stringContaining("Token Plan"),
-      });
-      expect(fetchMock).not.toHaveBeenCalled();
-    },
-  );
 
   test("lets a Token Plan key reach an explicit custom proxy", async () => {
     const proxy = "https://proxy.example.test";

@@ -8,8 +8,6 @@ import {
   defineCommand,
   ExitCode,
   redactDataUri,
-  modelGateway,
-  requireModelEndpoint,
   resolveOutputDir,
   speechSynthesizePath,
   type AudioGenerationReference,
@@ -176,37 +174,6 @@ const GENERATE_FLAGS = {
 } satisfies FlagsDef;
 type GenerateFlags = ParsedFlags<typeof GENERATE_FLAGS>;
 
-function assertSupportedAudioEndpoint(
-  endpoint: string,
-  localize: (text: { "en-US": string; "zh-CN": string }) => string,
-): void {
-  const { region } = modelGateway(endpoint);
-  if (region && region !== "cn-beijing" && region !== "ap-southeast-1") {
-    throw new BailianError(
-      localize({
-        "en-US": `Audio generation is not available in region ${region}.`,
-        "zh-CN": `音频生成在 ${region} 地域不可用。`,
-      }),
-      ExitCode.USAGE,
-      localize({
-        "en-US":
-          "Use Beijing or Singapore (cn-beijing / ap-southeast-1), or an explicit supported --base-url.",
-        "zh-CN":
-          "请使用北京或新加坡（cn-beijing / ap-southeast-1），或显式指定受支持的 --base-url。",
-      }),
-    );
-  }
-}
-
-function resolveGenerateEndpoint(ctx: {
-  client: { baseUrl: string; baseUrlIsDefault?: boolean };
-  localize: (text: { "en-US": string; "zh-CN": string }) => string;
-}): string {
-  const endpoint = requireModelEndpoint(ctx.client) + speechSynthesizePath();
-  assertSupportedAudioEndpoint(endpoint, ctx.localize);
-  return endpoint;
-}
-
 function assertSupportedReferenceDataUri(dataUri: string): void {
   const mimeMatch = /^data:audio\/([^;,]+)/i.exec(dataUri);
   if (!mimeMatch) {
@@ -316,7 +283,6 @@ export default defineCommand({
     "zh-CN": "根据文本提示生成播客/对白等音频内容",
   },
   auth: "apiKey",
-  requiresModelWorkspace: () => true,
   usageArgs: "--text-prompt <text> [--audio <url-or-path>] [flags]",
   flags: GENERATE_FLAGS,
   notes: [
@@ -327,10 +293,8 @@ export default defineCommand({
         "与 `speech synthesize` 不同，本命令使用 text_prompt/references，不接受系统音色或复刻 voice ID。",
     },
     {
-      "en-US":
-        "Default endpoint is Beijing MaaS and needs a workspace ID. For Singapore or other hosts, set --base-url / DASHSCOPE_BASE_URL / Profile base_url explicitly (for example https://<ws>.ap-southeast-1.maas.aliyuncs.com); that override does not require workspace.",
-      "zh-CN":
-        "默认 Endpoint 为北京 MaaS，需要 Workspace ID。新加坡或其他 Endpoint 请通过 --base-url / DASHSCOPE_BASE_URL / Profile base_url 显式指定（例如 https://<ws>.ap-southeast-1.maas.aliyuncs.com）；显式覆盖时不必提供 workspace。",
+      "en-US": "Requests use the current model endpoint. Override it with --base-url.",
+      "zh-CN": "使用当前模型服务地址，可通过 --base-url 指定其他地址。",
     },
   ],
   exampleArgs: [
@@ -406,7 +370,7 @@ export default defineCommand({
     const format = (flags.format ?? "wav") as "wav" | "mp3" | "pcm";
     const dryRun = settings.dryRun === true;
 
-    const endpoint = resolveGenerateEndpoint(ctx);
+    const endpoint = ctx.client.url(speechSynthesizePath());
 
     const rawAudios = flags.audio ?? [];
     const references = rawAudios.map((source) => buildReference(source, { encodeLocal: !dryRun }));

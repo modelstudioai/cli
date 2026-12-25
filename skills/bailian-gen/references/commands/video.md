@@ -131,7 +131,7 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 | `--seed <n>`                | number  | no       | Random seed for reproducible generation                                                                              |
 | `--download <path>`         | string  | no       | Save video to file on completion                                                                                     |
 | `--file <url-or-path>`      | string  | no       | Reference file URL or local path for file-to-video (wan3.0-video only; mutually exclusive with --image/--last-frame) |
-| `--prime`                   | switch  | no       | Use Prime mode with a workspace-scoped endpoint                                                                      |
+| `--prime`                   | switch  | no       | Use Prime mode on the selected endpoint                                                                              |
 | `--workspace-id <id>`       | string  | no       | Workspace ID for the default Prime endpoint (or set BAILIAN_WORKSPACE_ID)                                            |
 | `--async`                   | switch  | no       | Return async task id without waiting                                                                                 |
 | `--concurrent <n>`          | number  | no       | Run N parallel requests (default: 1)                                                                                 |
@@ -145,7 +145,7 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 - Without an explicit --model, --file, --negative-prompt, --prompt-extend and --seed select wan3.0-video when the Profile default is unset, HappyWan, or auto; other Profile defaults keep their configured model. A Profile default of auto therefore falls back to wan3.0-video for those legacy flags instead of entering MCP.
 - Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45.
 - Prime mode requires an explicit model.
-- HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
+- HappyWan uses the selected model base URL. Check the endpoint and model region if the service rejects the request.
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
 - Prime endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise workspace is resolved from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.
 
@@ -211,7 +211,7 @@ bl video generate --prime --workspace-id <id> --model wan3.0-video-prime --promp
 
 - Without an explicit --model, --prompt-extend and --seed select wan3.0-video when the Profile default is unset, HappyWan, or auto; other Profile defaults keep their configured model.
 - Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45. --image-voice / --video-voice pair by position and must not exceed the matching media count.
-- HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
+- HappyWan uses the selected model base URL. Check the endpoint and model region if the service rejects the request.
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
 
 #### Examples
