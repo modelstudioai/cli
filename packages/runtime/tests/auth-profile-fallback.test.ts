@@ -42,7 +42,7 @@ function useTempConfigDir(): void {
 
 function makeContext(
   path: string[],
-  flags?: Partial<SourceFlags> | undefined,
+  flags?: Partial<SourceFlags>,
   env: NodeJS.ProcessEnv = {},
   command: AnyCommand = defineCommand({
     description: "test command",
@@ -564,14 +564,42 @@ test("authStage fallback 后鉴权失败或 dry-run 时仍提供降级反馈", a
   expect(dryRun.output).toContain('command "text chat"');
 });
 
+function defaultWorkspaceResponse() {
+  const list = [
+    { workspaceId: "ws-other", tenantId: 98, defaultAgent: false },
+    { workspaceId: "ws-default", tenantId: 12345, defaultAgent: true, endpoint: workspaceHost },
+  ];
+  return Response.json({ data: { success: true, data: { list, total: list.length } } });
+}
+
+test.each([false, true])(
+  "no uniquely marked default prevents creation (duplicates=%s)",
+  async (duplicate) => {
+    useTempConfigDir();
+    await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
+    const calls = mockWorkspaceCreation({ duplicate, marked: duplicate });
+    const ctx = makeContext(["text", "chat"], undefined, { DO_NOT_TRACK: "1" });
+    ctx.provisionModelKey = true;
+    await expect(runAuth(ctx)).rejects.toThrow(/default workspace/);
+    expect(calls).toEqual(["listMyWorkSpaces"]);
+    expect(readConfigFile("company-plan").api_key).toBeUndefined();
+  },
+);
+
 test("missing ordinary key is created through Zelda once for concurrent model calls", async () => {
   useTempConfigDir();
   await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
   const create = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
     const request = new URL(input instanceof Request ? input.url : input);
+    if (request.searchParams.get("api")?.endsWith(".listMyWorkSpaces"))
+      return defaultWorkspaceResponse();
     if (request.searchParams.get("api")?.endsWith(".loginInfo")) {
       return Response.json({ data: { success: true } });
     }
+    expect(
+      JSON.parse(new URLSearchParams(init?.body as string).get("params")!).Data.cornerstoneParam
+        .switchAgent,
+    ).toBe(12345);
     expect(request.searchParams.get("api")).toBe(
       "zeldaEasy.bailian-dash-workspace.api-key.createApiKey4AgentV4",
     );
@@ -582,7 +610,7 @@ test("missing ordinary key is created through Zelda once for concurrent model ca
         DataV2: {
           data: {
             success: true,
-            data: { key: "sk-fixture-model-key" },
+            data: { key: "sk-fixture-model-key", workspace_id: "ws-default" },
           },
         },
       },
@@ -600,10 +628,8 @@ test("missing ordinary key is created through Zelda once for concurrent model ca
   ).toHaveLength(1);
   expect(first.client.exportApiCredential()?.token).toBe("sk-fixture-model-key");
   expect(second.client.exportApiCredential()?.token).toBe("sk-fixture-model-key");
-  expect(first.client.baseUrlIsDefault).toBe(true);
-  expect(
-    first.client.withDefaultBaseUrl(() => "https://fixture.cn-beijing.maas.aliyuncs.com").baseUrl,
-  ).toBe("https://fixture.cn-beijing.maas.aliyuncs.com");
+  expect(first.client.baseUrl).toBe("https://" + workspaceHost);
+  expect(second.client.baseUrl).toBe(first.client.baseUrl);
   expect(readConfigFile("company-plan")).toMatchObject({
     api_key: "sk-fixture-model-key",
     access_token: "saved-console-token",
@@ -739,9 +765,10 @@ test("a host without provisioning enabled cannot implicitly provision a model ke
 test("Zelda key creation retries one transient failure and shares its cooldown with later invocations", async () => {
   useTempConfigDir();
   await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
-  const create = vi
-    .spyOn(httpTransport, "fetch")
-    .mockRejectedValue(new TypeError("connection lost"));
+  const create = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+    if (String(input).includes("listMyWorkSpaces")) return defaultWorkspaceResponse();
+    throw new TypeError("connection lost");
+  });
   const invoke = () => {
     const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
     ctx.provisionModelKey = true;
@@ -749,7 +776,9 @@ test("Zelda key creation retries one transient failure and shares its cooldown w
   };
   await expect(invoke()).rejects.toThrow("connection lost");
   await expect(invoke()).rejects.toThrow(/cooldown|retry in/i);
-  expect(create).toHaveBeenCalledTimes(2);
+  expect(
+    create.mock.calls.filter(([input]) => String(input).includes("createApiKey4AgentV4")),
+  ).toHaveLength(2);
   expect(readConfigFile("company-plan").api_key).toBeUndefined();
 });
 
@@ -777,6 +806,7 @@ function mockWorkspaceCreation(
     endpoint?: string;
     returnedId?: string;
     key?: string;
+    marked?: boolean;
     duplicate?: boolean;
     renewTarget?: boolean;
   } = {},
@@ -785,6 +815,7 @@ function mockWorkspaceCreation(
   const workspace = {
     workspaceId: "ws_wfixture",
     tenantId: "12345",
+    defaultAgent: options.marked ?? false,
     endpoint: options.endpoint ?? workspaceHost,
   };
   vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
@@ -1089,8 +1120,10 @@ test.each([
     await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
     const create = vi
       .spyOn(httpTransport, "fetch")
-      .mockImplementation(async () =>
-        nestedZeldaFailure({ errorCode, errorMsg: "limit reached" }, retryAfter),
+      .mockImplementation(async (input) =>
+        String(input).includes("listMyWorkSpaces")
+          ? defaultWorkspaceResponse()
+          : nestedZeldaFailure({ errorCode, errorMsg: "limit reached" }, retryAfter),
       );
     const invoke = () => {
       const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
@@ -1101,9 +1134,13 @@ test.each([
       message: expect.stringContaining("limit reached"),
       api: { apiCode: errorCode, requestId: "fixture-request" },
     });
-    expect(create).toHaveBeenCalledTimes(attempts);
+    expect(
+      create.mock.calls.filter(([input]) => String(input).includes("createApiKey4AgentV4")),
+    ).toHaveLength(attempts);
     await expect(invoke()).rejects.toThrow(/cooldown|retry in/i);
-    expect(create).toHaveBeenCalledTimes(attempts);
+    expect(
+      create.mock.calls.filter(([input]) => String(input).includes("createApiKey4AgentV4")),
+    ).toHaveLength(attempts);
     expect(readConfigFile("company-plan").api_key).toBeUndefined();
   },
 );
@@ -1113,14 +1150,19 @@ test("nested throttling can recover on the single allowed retry", async () => {
   await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
   const create = vi
     .spyOn(httpTransport, "fetch")
+    .mockResolvedValueOnce(defaultWorkspaceResponse())
     .mockResolvedValueOnce(nestedZeldaFailure({ code: "Throttling.User" }))
     .mockResolvedValueOnce(
-      Response.json({ data: { success: true, data: { key: "sk-fixture-retry" } } }),
+      Response.json({
+        data: { success: true, data: { key: "sk-fixture-retry", workspace_id: "ws-default" } },
+      }),
     );
   const ctx = makeContext(["text", "chat"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
   ctx.provisionModelKey = true;
   await runAuth(ctx);
-  expect(create).toHaveBeenCalledTimes(2);
+  expect(
+    create.mock.calls.filter(([input]) => String(input).includes("createApiKey4AgentV4")),
+  ).toHaveLength(2);
   expect(readConfigFile("company-plan").api_key).toBe("sk-fixture-retry");
 });
 
@@ -1129,6 +1171,7 @@ test("Zelda rate limiting retries within the same invocation and saves the ordin
   await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
   const create = vi
     .spyOn(httpTransport, "fetch")
+    .mockResolvedValueOnce(defaultWorkspaceResponse())
     .mockResolvedValueOnce(new Response("rate limited", { status: 429 }))
     .mockResolvedValueOnce(
       Response.json({
@@ -1137,7 +1180,7 @@ test("Zelda rate limiting retries within the same invocation and saves the ordin
           DataV2: {
             data: {
               success: true,
-              data: { key: "sk-fixture-retry" },
+              data: { key: "sk-fixture-retry", workspace_id: "ws-default" },
             },
           },
         },
@@ -1149,7 +1192,9 @@ test("Zelda rate limiting retries within the same invocation and saves the ordin
     return runAuth(ctx);
   };
   await invoke();
-  expect(create).toHaveBeenCalledTimes(2);
+  expect(
+    create.mock.calls.filter(([input]) => String(input).includes("createApiKey4AgentV4")),
+  ).toHaveLength(2);
   expect(readConfigFile("company-plan").api_key).toBe("sk-fixture-retry");
 });
 
@@ -1160,6 +1205,7 @@ test.each(["outer", "nested"])(
     await writeConfigFile(
       {
         access_token: "old-console-token",
+        console_switch_agent: 12345,
         access_key_id: "fixture-ak",
         access_key_secret: "fixture-sk",
       },
@@ -1172,6 +1218,8 @@ test.each(["outer", "nested"])(
         calls.push("exchange");
         return Response.json({ cliAccessToken: "fresh-console-token" });
       }
+      if (request.searchParams.get("api")?.endsWith(".listMyWorkSpaces"))
+        return defaultWorkspaceResponse();
       expect(request.searchParams.get("api")).toContain("createApiKey4AgentV4");
       const authorization = new Headers(init?.headers).get("authorization");
       calls.push(authorization ?? "");
@@ -1185,7 +1233,12 @@ test.each(["outer", "nested"])(
       return Response.json({
         data: {
           success: true,
-          DataV2: { data: { success: true, data: { key: "sk-fixture-renewed" } } },
+          DataV2: {
+            data: {
+              success: true,
+              data: { key: "sk-fixture-renewed", workspace_id: "ws-default" },
+            },
+          },
         },
       });
     });
@@ -1255,6 +1308,8 @@ test.each(["manual", "automatic"])(
     ctx.provisionModelKey = true;
     vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
       const url = new URL(input instanceof Request ? input.url : input);
+      if (url.searchParams.get("api")?.endsWith(".listMyWorkSpaces"))
+        return defaultWorkspaceResponse();
       expect(url.searchParams.get("api")).toContain("createApiKey4AgentV4");
       await writeConfigFile(
         {
@@ -1270,7 +1325,9 @@ test.each(["manual", "automatic"])(
         },
         "company-plan",
       );
-      return Response.json({ data: { success: true, data: { key: "sk-fixture-created" } } });
+      return Response.json({
+        data: { success: true, data: { key: "sk-fixture-created", workspace_id: "ws-default" } },
+      });
     });
     if (change === "manual") {
       await expect(runAuth(ctx)).rejects.toMatchObject({ reason: "changed-openapi-identity" });
@@ -1311,15 +1368,22 @@ test.each(
     if (phase === "waiting") await replaceProfile();
     const requests = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
       const request = new URL(input instanceof Request ? input.url : input);
+      if (request.searchParams.get("api")?.endsWith(".listMyWorkSpaces"))
+        return defaultWorkspaceResponse();
       await replaceProfile();
       if (request.searchParams.get("api")?.endsWith(".loginInfo"))
         return Response.json({ data: { success: true } });
       return Response.json({
-        data: { success: true, DataV2: { data: { success: true, data: { key: "sk-created" } } } },
+        data: {
+          success: true,
+          DataV2: {
+            data: { success: true, data: { key: "sk-created", workspace_id: "ws-default" } },
+          },
+        },
       });
     });
     await expect(runAuth(ctx)).rejects.toMatchObject({ reason: "changed-openapi-identity" });
-    expect(requests).toHaveBeenCalledTimes(phase === "waiting" ? 0 : 1);
+    expect(requests).toHaveBeenCalledTimes(phase === "waiting" ? 0 : 2);
     expect(readConfigFile("company-plan")).toMatchObject({
       access_token: expectedToken,
       api_key: "sk-other-account",

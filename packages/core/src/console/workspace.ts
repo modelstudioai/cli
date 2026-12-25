@@ -91,12 +91,22 @@ function workspaceMismatchHint(detail: {
 /** workspaceId 是资源标识，tenantId 是同一空间的 Console switchAgent；只覆盖本次请求。 */
 export async function resolveConsoleWorkspace(
   ctx: Pick<CommandContext, "client" | "settings" | "localize">,
-): Promise<{ switchAgent: number; endpoint: unknown } | undefined> {
+): Promise<{ workspaceId: string; switchAgent: number; endpoint: unknown }> {
   const workspaceId = ctx.settings.workspaceId;
-  if (!workspaceId) return undefined;
   const workspaces = await listConsoleWorkspaces(ctx.client);
-  const matches = workspaces.filter((workspace) => workspace.workspaceId === workspaceId);
-  if (matches.length !== 1) {
+  const matches = workspaces.filter((workspace) =>
+    workspaceId ? workspace.workspaceId === workspaceId : workspace.defaultAgent === true,
+  );
+  if (!workspaceId && matches.length !== 1)
+    throw new BailianError(
+      ctx.localize({
+        "en-US":
+          "Cannot identify a unique default workspace. Set BAILIAN_WORKSPACE_ID to create a model API Key.",
+        "zh-CN": "未找到唯一的默认工作空间。请设置 BAILIAN_WORKSPACE_ID 后再创建模型 API Key。",
+      }),
+      ExitCode.GENERAL,
+    );
+  if (workspaceId && matches.length !== 1) {
     throw new BailianError(
       ctx.localize({
         "en-US":
@@ -128,7 +138,7 @@ export async function resolveConsoleWorkspace(
       }),
     );
   }
-  return { switchAgent, endpoint: matches[0].endpoint };
+  return { workspaceId: matches[0].workspaceId, switchAgent, endpoint: matches[0].endpoint };
 }
 
 /**
@@ -145,8 +155,8 @@ export function defineWorkspaceConsoleCommand<F extends FlagsDef>(
     async run(ctx) {
       if (ctx.settings.dryRun) return spec.run(ctx);
       checkRegion?.(ctx.settings);
+      if (!ctx.settings.workspaceId) return spec.run(ctx);
       const target = await resolveConsoleWorkspace(ctx);
-      if (!target) return spec.run(ctx);
       return spec.run({ ...ctx, client: ctx.client.withConsoleSwitchAgent(target.switchAgent) });
     },
   };

@@ -122,12 +122,12 @@ async function prepareModelConsole(
     localize: options.localize,
   });
 
-  const workspaceOrigin = target && workspaceEndpointOrigin(target.endpoint, scope.region);
+  const workspaceOrigin = workspaceEndpointOrigin(target.endpoint, scope.region);
   if (
-    target &&
-    ((useWorkspaceEndpoint && !workspaceOrigin) ||
-      !workspaceId ||
-      !/^[a-zA-Z0-9_-]+$/.test(workspaceId))
+    (useWorkspaceEndpoint && !workspaceOrigin) ||
+    typeof target.workspaceId !== "string" ||
+    !/^[a-zA-Z0-9_-]+$/.test(target.workspaceId) ||
+    /^(trial|token-plan)$/i.test(target.workspaceId)
   )
     throw new BailianError(
       options.localize({
@@ -182,7 +182,8 @@ export async function ensureModelApiKey(
     // A concurrent caller may already have saved a key for the same target.
     if (
       current._model_key_origin?.origin !== initial.origin ||
-      current._model_key_origin.workspaceId !== workspaceId
+      !current._model_key_origin.workspaceId ||
+      (workspaceId && current._model_key_origin.workspaceId !== workspaceId)
     )
       throw cannotSave();
     return current;
@@ -202,7 +203,7 @@ export async function ensureModelApiKey(
         selected,
         options.useWorkspaceEndpoint,
       );
-      const creator = target ? client.withConsoleSwitchAgent(target.switchAgent) : client;
+      const creator = client.withConsoleSwitchAgent(target.switchAgent);
       let existing: ConfigFile | undefined;
       const beforeSend = async () => {
         existing = checkProfile(readConfigFile(configName, path));
@@ -218,11 +219,7 @@ export async function ensureModelApiKey(
               path,
               configName,
               kind: "model-api-key",
-              scope: [
-                origin,
-                prepared.sessionRef ?? prepared.token,
-                target?.switchAgent ?? prepared.switchAgent,
-              ],
+              scope: [origin, prepared.sessionRef ?? prepared.token, target.switchAgent],
               timeout: settings.timeout,
             },
             () =>
@@ -242,7 +239,7 @@ export async function ensureModelApiKey(
         if (existing) return existing;
         throw error;
       }
-      if (workspaceId && result?.workspace_id !== workspaceId)
+      if (result?.workspace_id !== target.workspaceId)
         throw new BailianError(
           options.localize({
             "en-US":
@@ -270,9 +267,7 @@ export async function ensureModelApiKey(
             _model_key_origin: {
               origin,
               binding: modelKeyOriginBinding(apiKey),
-              workspaceId:
-                workspaceId ??
-                (typeof result?.workspace_id === "string" ? result.workspace_id : undefined),
+              workspaceId: target.workspaceId,
               workspaceOrigin,
             },
           };
