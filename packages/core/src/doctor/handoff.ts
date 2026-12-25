@@ -21,6 +21,9 @@ const RELATED_SKILLS: Record<DoctorCommandPath, string[]> = {
   "doctor.model": ["bailian-api-health", "bailian-eol-check", "bailian-model-recommend"],
   "doctor.endpoint": ["bailian-finetune", "bailian-api-health"],
   "doctor.export": ["bailian-api-health"],
+  "doctor.auth": ["bailian-api-health"],
+  "doctor.agent": ["bailian-api-health"],
+  "doctor.account": ["bailian-cost-check", "bailian-api-health"],
 };
 
 export function buildHandoff(

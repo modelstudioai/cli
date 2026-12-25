@@ -19,10 +19,13 @@ export type DoctorCommandPath =
   | "doctor.error"
   | "doctor.model"
   | "doctor.endpoint"
-  | "doctor.export";
+  | "doctor.export"
+  | "doctor.auth"
+  | "doctor.agent"
+  | "doctor.account";
 
-/** Offline fast path (no credential, no network) vs agent plan-and-execute. */
-export type InputMode = "offline" | "agent";
+/** Offline fast path (no credential, no network) vs agent plan-and-execute vs online check probes. */
+export type InputMode = "offline" | "agent" | "online";
 
 export type DoctorLocale = "en-US" | "zh-CN";
 
@@ -236,6 +239,7 @@ export type DoctorReasonCode =
   | "timeout"
   | "no_data"
   | "unverified"
+  | "inconclusive"
   | null;
 
 export interface Citation {
@@ -255,6 +259,27 @@ export interface NextStep {
   risk?: "read" | "write-user-exec";
 }
 
+/** Grouping used by checkup renderers; finding labels stay flat. */
+export type DoctorSectionName =
+  | "install"
+  | "environment"
+  | "credentials"
+  | "access"
+  | "account"
+  | "resource";
+
+/** A finer-grained observation attached to a checkup finding. */
+export interface DoctorSubcheck {
+  /** Stable, human-authored sub-key such as `claude-code.skill_link`. */
+  name: string;
+  status: FindingStatus;
+  reason?: Exclude<DoctorReasonCode, null> | null;
+  detail?: string;
+}
+
+/** How much of the intended checkup produced verdicts. */
+export type DoctorCompletionLevel = "complete" | "partial" | "none";
+
 export interface Finding {
   label: string;
   status: FindingStatus;
@@ -263,6 +288,26 @@ export interface Finding {
   evidenceRefs: string[];
   citationRefs: string[];
   nextSteps: NextStep[];
+  /** Stable checkup id (e.g. `identity`, `account.team_plan`). */
+  id?: string;
+  /** Localized description of what a checkup finding covers. */
+  scope?: string;
+  section?: DoctorSectionName;
+  /** One-line checkup digest. */
+  headline?: string;
+  /** Source text for locale-independent report consumers. */
+  headlineI18n?: BilingualText;
+  /** Redacted checkup observations. */
+  evidence?: string[];
+  /** Machine-readable checkup evidence. */
+  structured?: Record<string, unknown>;
+  /** Localized next step for a checkup finding. */
+  suggestion?: string;
+  /** Source text for locale-independent report consumers. */
+  suggestionI18n?: BilingualText;
+  /** Whether following the suggestion changes local or remote state. */
+  suggestionRisk?: NextStep["risk"];
+  subchecks?: DoctorSubcheck[];
 }
 
 // ── Trajectory ───────────────────────────────────────────────────────────────
@@ -351,6 +396,10 @@ export interface DoctorReport {
   summary: ReportSummary;
   handoff: HandoffInfo;
   degradations: Degradation[];
+  /** Checkup completion; present on reports built from checkup findings. */
+  completion?: DoctorCompletionLevel;
+  /** Redacted checkup target context (profile, masked account id, workspace id, …). */
+  target?: Record<string, unknown>;
 }
 
 // ── Export ───────────────────────────────────────────────────────────────────

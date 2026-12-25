@@ -9,6 +9,7 @@ import {
   BailianError,
   ExitCode,
   LIST_MY_WORKSPACES_API,
+  type ConsoleWorkspaceInfo,
   type Command,
   type CommandContext,
   type FlagsDef,
@@ -80,6 +81,17 @@ export {
   listConsoleWorkspaces,
   type ConsoleWorkspaceInfo,
 } from "bailian-cli-core";
+
+export function workspaceSwitchAgent(workspace: ConsoleWorkspaceInfo): number | undefined {
+  const tenantId = workspace.tenantId;
+  const value =
+    typeof tenantId === "number"
+      ? tenantId
+      : typeof tenantId === "string" && /^\d+$/.test(tenantId)
+        ? Number(tenantId)
+        : NaN;
+  return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
 
 /** dry-run 仅展示解析计划，不联网，也不把配置中的旧身份当成解析结果。 */
 export function consoleWorkspaceIdentityPreview(settings: Pick<Settings, "workspaceId">) {

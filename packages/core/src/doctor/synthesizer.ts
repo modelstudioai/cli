@@ -27,6 +27,7 @@ const REASON_CODES: readonly Exclude<DoctorReasonCode, null>[] = [
   "timeout",
   "no_data",
   "unverified",
+  "inconclusive",
 ];
 
 /** Map a tool status to the finding reason code used when it cannot conclude. */

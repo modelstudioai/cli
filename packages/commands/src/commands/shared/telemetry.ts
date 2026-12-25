@@ -264,7 +264,7 @@ export const TELEMETRY_SERVICE_STATUS_API =
 export type TelemetryInstanceStatus = "NotExist" | "NotReady" | "Ready";
 
 export interface TelemetryServiceStatus {
-  openStatus: boolean;
+  openStatus?: boolean;
   instanceStatus?: TelemetryInstanceStatus;
   openServiceUrl?: string;
   instanceInfo?: {
@@ -286,6 +286,7 @@ export async function getTelemetryServiceStatus(
     ...(workspaceId ? { workspaceId } : {}),
     serviceType,
   });
+  if (typeof resp.openStatus !== "boolean") resp.openStatus = undefined;
   return resp as unknown as TelemetryServiceStatus;
 }
 
@@ -328,15 +329,24 @@ export const SLR_STATUS_API = "zeldaEasy.bailian-telemetry.activate.getTelemetry
 
 export type TelemetrySlrType = "Log" | "Xtrace" | "Cms";
 
+export async function readSlrState(
+  client: Client,
+  slrType: TelemetrySlrType,
+  workspaceId?: string,
+): Promise<boolean | null> {
+  const raw = await client.console(SLR_STATUS_API, {
+    reqDTO: { ...(workspaceId ? { workspaceId } : {}), slrType },
+  });
+  const value = raw === null || raw === undefined ? null : unwrapConsolePrimitive<unknown>(raw);
+  return typeof value === "boolean" ? value : null;
+}
+
 export async function getTelemetrySlrAuthorized(
   client: Client,
   slrType: TelemetrySlrType,
   workspaceId?: string,
 ): Promise<boolean> {
-  const raw = await client.console(SLR_STATUS_API, {
-    reqDTO: { ...(workspaceId ? { workspaceId } : {}), slrType },
-  });
-  return unwrapConsolePrimitive<boolean>(raw) === true;
+  return (await readSlrState(client, slrType, workspaceId)) === true;
 }
 
 /**
@@ -351,16 +361,29 @@ export async function requireTelemetrySlrAuthorized(
   workspaceId: string | undefined,
   localize: (text: LocalizedText) => string,
 ): Promise<void> {
-  if (await getTelemetrySlrAuthorized(client, slrType, workspaceId)) return;
+  const authorized = await readSlrState(client, slrType, workspaceId);
+  if (authorized === true) return;
   throw new BailianError(
     localize({
-      "en-US": "The service-linked role (SLR) required for telemetry delivery is not authorized.",
-      "zh-CN": "遥测投递所需的服务关联角色（SLR）尚未授权。",
+      "en-US":
+        authorized === null
+          ? "The service-linked role (SLR) authorization state could not be verified."
+          : "The service-linked role (SLR) required for telemetry delivery is not authorized.",
+      "zh-CN":
+        authorized === null
+          ? "无法核验遥测投递所需服务关联角色（SLR）的授权状态。"
+          : "遥测投递所需的服务关联角色（SLR）尚未授权。",
     }),
     ExitCode.AUTH,
     localize({
-      "en-US": `The CLI does not create service-linked roles automatically. Follow ${MODEL_TELEMETRY_DOC} to authorize the role in the console, then retry.`,
-      "zh-CN": `CLI 不会自动创建服务关联角色。请参照 ${MODEL_TELEMETRY_DOC} 在控制台完成授权后重试。`,
+      "en-US":
+        authorized === null
+          ? `Verify the role state in the console and retry. See ${MODEL_TELEMETRY_DOC} for the authorization workflow.`
+          : `The CLI does not create service-linked roles automatically. Follow ${MODEL_TELEMETRY_DOC} to authorize the role in the console, then retry.`,
+      "zh-CN":
+        authorized === null
+          ? `请在控制台核实角色状态后重试。授权流程见 ${MODEL_TELEMETRY_DOC}。`
+          : `CLI 不会自动创建服务关联角色。请参照 ${MODEL_TELEMETRY_DOC} 在控制台完成授权后重试。`,
     }),
   );
 }

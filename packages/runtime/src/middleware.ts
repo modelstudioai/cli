@@ -288,25 +288,33 @@ export const authStage: Middleware = async (ctx, next) => {
     controlSources === sources
       ? settings.recoveryConfigName
       : resolveRecoveryConfigName(controlSources);
-  const createProvider = (controlSources: ResolutionSources) =>
-    createOpenApiCredentialProvider(controlSources, {
-      identity: ctx.identity,
-      withRefreshSignal: ctx.withRefreshSignal,
-      timeout: settings.timeout,
-      debug,
-      onAuthExchange,
-      dryRun: settings.dryRun,
-      recoveryHint: ctx.hasCommand?.("auth login")
-        ? aliyunRecoveryHint(
-            formatCommand(ctx.identity),
-            controlRecoveryConfigName(controlSources),
-            ctx.localize,
-          )
-        : ctx.localize({
-            "en-US": "Use the CLI that manages this profile to sign in to Aliyun again.",
-            "zh-CN": "请使用管理此配置的 CLI 重新登录阿里云。",
-          }),
-    });
+  const createProvider = (
+    controlSources: ResolutionSources,
+    /** Read-only diagnostics may not mint or refresh anything. */
+    options: { cachedOnly?: boolean } = {},
+  ) =>
+    createOpenApiCredentialProvider(
+      controlSources,
+      {
+        identity: ctx.identity,
+        withRefreshSignal: ctx.withRefreshSignal,
+        timeout: settings.timeout,
+        debug,
+        onAuthExchange,
+        dryRun: settings.dryRun,
+        recoveryHint: ctx.hasCommand?.("auth login")
+          ? aliyunRecoveryHint(
+              formatCommand(ctx.identity),
+              controlRecoveryConfigName(controlSources),
+              ctx.localize,
+            )
+          : ctx.localize({
+              "en-US": "Use the CLI that manages this profile to sign in to Aliyun again.",
+              "zh-CN": "请使用管理此配置的 CLI 重新登录阿里云。",
+            }),
+      },
+      options,
+    );
   // Console credentials do not fall back; keep the selected control profile pin.
   const controlRecoveryHint = (controlSources: ResolutionSources) =>
     consoleRecoveryHint(
@@ -330,7 +338,11 @@ export const authStage: Middleware = async (ctx, next) => {
   };
   // Required and optional Console calls use the same target and provider.
   // The model credential and its Profile remain independent of this selection.
-  const consoleDependencies = (control: ResolutionSources) => {
+  const consoleDependencies = (
+    control: ResolutionSources,
+    /** Read-only diagnostics may mint nothing: no lazy Console credential, no exchange. */
+    options: { readOnly?: boolean } = {},
+  ) => {
     const oauth = activeConsoleOAuth(control.file, control.preControlPlane?.consoleGateway);
     const consoleSettings = {
       ...settings,
@@ -353,7 +365,7 @@ export const authStage: Middleware = async (ctx, next) => {
         site: consoleSettings.consoleSite,
       });
     }
-    const provider = createProvider(control);
+    const provider = createProvider(control, { cachedOnly: options.readOnly === true });
     let consoleCred: ConsoleCredential | undefined;
     try {
       consoleCred = resolveConsole(control, { includeLegacyToken: true });
@@ -375,7 +387,11 @@ export const authStage: Middleware = async (ctx, next) => {
       consoleCred,
       openApiProvider: provider,
       consoleAccountSources: control,
-      resolveConsoleOpenApiCredential: () => provider.getCredential("console"),
+      // A read-only diagnostic reports the missing session instead of exchanging a
+      // Console token behind the user's back (docs/agents/doctor-change.md §D).
+      ...(options.readOnly
+        ? { consoleReadOnly: true }
+        : { resolveConsoleOpenApiCredential: () => provider.getCredential("console") }),
     };
   };
   const apiTarget = selectApiKeyTarget(ctx);
@@ -492,6 +508,21 @@ export const authStage: Middleware = async (ctx, next) => {
         );
       }
     }
+    // In pre-release mode never fall back from an unavailable Console source to
+    // the model Profile, even when that Profile has valid Console credentials.
+    const controlSources = settings.preControlPlane ? ctx.controlSources : sources;
+    // A diagnostic must never pay for a credential it is only probing: under
+    // `readOnlyCredentials` the signing provider may use static AK/SK or an
+    // already-cached OAuth STS, but must not refresh tokens, exchange STS, or
+    // write configuration (docs/agents/doctor-change.md §D). Business commands
+    // keep the ordinary provider.
+    const readOnlySigning = command.readOnlyCredentials === true;
+    const signingProvider =
+      command.optionalOpenApi && controlSources
+        ? bindOpenApiConsoleCredentials(
+            createProvider(controlSources, { cachedOnly: readOnlySigning }),
+          )
+        : undefined;
     const apiClientDeps = {
       ...base,
       ...(workspaceOrigin ? { baseUrl: workspaceOrigin, baseUrlIsDefault: false } : modelEndpoint),
@@ -499,14 +530,18 @@ export const authStage: Middleware = async (ctx, next) => {
       modelWorkspaceId: workspaceId,
       modelConfigName: apiSources.configName ?? "default",
       baseUrlFromFlag: provenance.baseUrlSource === "flag",
+      ...(signingProvider
+        ? { openApiProvider: signingProvider, openApiAccountSources: controlSources }
+        : {}),
     };
     ctx.client = new Client(apiClientDeps);
-    // In pre-release mode never fall back from an unavailable Console source to
-    // the model Profile, even when that Profile has valid Console credentials.
-    const controlSources = settings.preControlPlane ? ctx.controlSources : sources;
     if (command.optionalConsole && controlSources) {
       try {
-        ctx.client = new Client({ ...apiClientDeps, ...consoleDependencies(controlSources) });
+        ctx.client = new Client({
+          ...apiClientDeps,
+          ...consoleDependencies(controlSources, { readOnly: readOnlySigning }),
+          ...(signingProvider ? { openApiProvider: signingProvider } : {}),
+        });
       } catch {
         if (settings.preControlPlane) {
           ctx.output.warning({
@@ -521,7 +556,10 @@ export const authStage: Middleware = async (ctx, next) => {
     }
     if (cred && !command.prepare) maybeShowStatusBar(settings, cred.token, cred, ctx.output);
   } else if (command.auth === "console") {
-    ctx.client = new Client({ ...base, ...consoleDependencies(sources) });
+    ctx.client = new Client({
+      ...base,
+      ...consoleDependencies(sources, { readOnly: command.readOnlyCredentials === true }),
+    });
   } else if (command.auth === "openapi") {
     // A token alone would otherwise be ignored and could select a different account.
     const { accessKeyId, accessKeySecret, securityToken } = sources.flags;
@@ -574,6 +612,9 @@ export const authStage: Middleware = async (ctx, next) => {
 
 /** Record command execution (start / success / failure) around the command. */
 export const telemetryStage: Middleware = (ctx, next) => {
+  // Offline diagnostics must not emit a beacon. Dry-run still tracks — the
+  // event carries `dryRun: true` so Agent planning volume stays measurable.
+  if (ctx.command.offline) return next();
   const isLogin = ctx.path.length === 2 && ctx.path[0] === "auth" && ctx.path[1] === "login";
   return trackCommandExecution(
     {
@@ -626,8 +667,13 @@ export const telemetryStage: Middleware = (ctx, next) => {
  * if `next()` throws, the notice is skipped (no update nag on failure).
  */
 export const versionCheckStage: Middleware = async (ctx, next) => {
-  // Planning and explicitly disabled update checks must not trigger background writes.
-  if (ctx.command.prepare || process.env.NO_UPDATE_NOTIFIER === "1") {
+  // Planning, dry-run, and explicitly disabled update checks must not trigger background writes.
+  if (
+    ctx.command.prepare ||
+    ctx.command.offline ||
+    ctx.settings.dryRun ||
+    process.env.NO_UPDATE_NOTIFIER === "1"
+  ) {
     await next();
     return;
   }

@@ -1,7 +1,62 @@
 import { defineCommand, unwrapResponse } from "bailian-cli-core";
 import { renderQuotaBox, readNumber, type QuotaSection } from "./quota-box.ts";
 
-const TOKEN_PLAN_USAGE_API = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";
+export const TOKEN_PLAN_USAGE_API = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";
+/** Personal Token Plan subscription status / expiry (Console). */
+export const TOKEN_PLAN_SUBSCRIPTION_API =
+  "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/subscription";
+
+export interface TokenPlanSubscription {
+  instanceCode?: string;
+  specCode?: string;
+  remainingDays?: number;
+  startTime?: number;
+  endTime?: number;
+  autoRenewFlag?: boolean;
+  status?: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** Parse the personal subscription payload after Console unwrap. */
+export function readTokenPlanSubscription(response: unknown): TokenPlanSubscription | undefined {
+  const root = asRecord(response);
+  if (!root) return undefined;
+  const readTime = (value: unknown): number | undefined => {
+    const numeric = typeof value === "string" && /^-?\d+$/.test(value) ? Number(value) : value;
+    return typeof numeric === "number" && Number.isFinite(numeric) ? numeric : undefined;
+  };
+  const readDays = (value: unknown): number | undefined => {
+    const numeric = typeof value === "string" && /^-?\d+$/.test(value) ? Number(value) : value;
+    return typeof numeric === "number" && Number.isSafeInteger(numeric) ? numeric : undefined;
+  };
+  const status =
+    typeof root.status === "string" && root.status.trim() ? root.status.trim() : undefined;
+  const instanceCode =
+    typeof root.instanceCode === "string" && root.instanceCode.trim()
+      ? root.instanceCode.trim()
+      : undefined;
+  const specCode =
+    typeof root.specCode === "string" && root.specCode.trim() ? root.specCode.trim() : undefined;
+  const autoRenewFlag = typeof root.autoRenewFlag === "boolean" ? root.autoRenewFlag : undefined;
+  const remainingDays = readDays(root.remainingDays);
+  const startTime = readTime(root.startTime);
+  const endTime = readTime(root.endTime);
+  const subscription: TokenPlanSubscription = {
+    ...(instanceCode ? { instanceCode } : {}),
+    ...(specCode ? { specCode } : {}),
+    ...(remainingDays !== undefined ? { remainingDays } : {}),
+    ...(startTime !== undefined ? { startTime } : {}),
+    ...(endTime !== undefined ? { endTime } : {}),
+    ...(autoRenewFlag !== undefined ? { autoRenewFlag } : {}),
+    ...(status ? { status } : {}),
+  };
+  return Object.keys(subscription).length > 0 ? subscription : undefined;
+}
 
 /** Quota window fields look like per5HourPercentage / per1WeekResetTime / per1MonthPercentage. */
 const WINDOW_FIELD_PATTERN = /^per(\d+)(Hour|Day|Week|Month)(Percentage|ResetTime)$/;
@@ -11,7 +66,7 @@ const DEFAULT_WINDOW_KEY = "per1Month";
 
 const UNIT_HOURS: Record<string, number> = { Hour: 1, Day: 24, Week: 24 * 7, Month: 24 * 30 };
 
-interface TokenPlanWindow {
+export interface TokenPlanWindow {
   /** Field prefix, e.g. per1Month. */
   key: string;
   count: number;
@@ -27,7 +82,7 @@ interface TokenPlanWindow {
 type TokenPlanUsage = Record<string, number | boolean>;
 
 /** Discover windows from the per* fields actually present, so metering changes don't break parsing. */
-function readWindows(response: Record<string, unknown>): TokenPlanWindow[] {
+export function readTokenPlanWindows(response: Record<string, unknown>): TokenPlanWindow[] {
   const windows = new Map<string, TokenPlanWindow>();
   for (const [field, value] of Object.entries(response)) {
     const match = WINDOW_FIELD_PATTERN.exec(field);
@@ -96,7 +151,7 @@ export default defineCommand({
     }
 
     const result = await ctx.client.console(TOKEN_PLAN_USAGE_API, {}, { readOnly: true });
-    const windows = readWindows(unwrapResponse(result as Record<string, unknown>));
+    const windows = readTokenPlanWindows(unwrapResponse(result as Record<string, unknown>));
 
     ctx.output.result(
       toJson(windows),

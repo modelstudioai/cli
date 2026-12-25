@@ -17,3 +17,4 @@ export * from "./grounding.ts";
 export * from "./report.ts";
 export * from "./handoff.ts";
 export * from "./orchestrator.ts";
+export * from "./check-report.ts";

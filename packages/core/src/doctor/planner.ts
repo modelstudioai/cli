@@ -176,6 +176,9 @@ export function buildToolMenu(request: DoctorRequest, window: ResolvedWindow): M
       break;
     }
     case "doctor.export":
+    case "doctor.auth":
+    case "doctor.agent":
+    case "doctor.account":
       break;
   }
   return menu;

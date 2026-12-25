@@ -1,5 +1,6 @@
 import {
-  formatCommand,
+  commandTargetArgs,
+  formatCommandArgs,
   UsageError,
   unwrapResponse,
   type Client,
@@ -220,7 +221,12 @@ export async function ensureAlertReady(
   await ensureTelemetryReady(client, {
     serviceType: "ModelMonitor",
     workspaceId,
-    enableCommand: `${formatCommand(commandPrefix, "monitor delivery enable")}`,
+    enableCommand: formatCommandArgs(
+      commandPrefix,
+      "monitor delivery enable",
+      commandTargetArgs(settings, { console: true }),
+      process.platform,
+    ),
     requireInstance: false,
   });
 }

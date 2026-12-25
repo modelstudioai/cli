@@ -13,7 +13,12 @@ import {
   type MockInstance,
 } from "vite-plus/test";
 import type { AliyunOAuthDeps } from "../src/auth/aliyun-oauth.ts";
-import type { AliyunOAuthProfile, AliyunOAuthSession } from "../src/auth/aliyun-types.ts";
+import type {
+  AliyunOAuthProfile,
+  AliyunOAuthSession,
+  OpenApiCredentialProvider,
+} from "../src/auth/aliyun-types.ts";
+import type { OpenApiCredential } from "../src/auth/types.ts";
 import {
   bindOpenApiConsoleCredentials,
   consoleCredentialKey,
@@ -647,6 +652,348 @@ describe("OAuth STS lifecycle, durable rotation and single-flight", () => {
     expect(instance.store.write).not.toHaveBeenCalled();
     expect(transport).not.toHaveBeenCalled();
     expect(await configText()).toBe(before);
+  });
+
+  describe("signing state probes", () => {
+    test("static credentials are ready without storage or transport", async () => {
+      const instance = await setup({
+        file: {},
+        flags: {
+          accessKeyId: "fixture-static-id",
+          accessKeySecret: "fixture-static-secret",
+        },
+      });
+      await expect(instance.provider.probeSigningState()).resolves.toBe("ready");
+      await expect(instance.provider.probeSigningSnapshot()).resolves.toMatchObject({
+        state: "ready",
+        credential: { source: "flag", accessKeyId: "fixture-static-id" },
+      });
+      expect(instance.store.read).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test("a client with only static credentials reports them as ready", async () => {
+      const instance = await setup();
+      const credential: OpenApiCredential = {
+        accessKeyId: "fixture-static-id",
+        accessKeySecret: "fixture-static-secret",
+        source: "flag",
+      };
+      const client = new Client({
+        identity: deps.identity,
+        baseUrl: "https://model.example.test",
+        settings: buildSettings(instance.sources),
+        openApiCred: credential,
+      });
+      await expect(client.probeSigningSnapshot()).resolves.toEqual({
+        state: "ready",
+        credential,
+      });
+      await expect(client.peekCachedOpenApiCredential()).resolves.toEqual(credential);
+      expect(instance.store.read).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test("a client without OpenAPI sources reports absence", async () => {
+      const instance = await setup();
+      const client = new Client({
+        identity: deps.identity,
+        baseUrl: "https://model.example.test",
+        settings: buildSettings(instance.sources),
+      });
+      await expect(client.probeSigningSnapshot()).resolves.toEqual({ state: "absent" });
+      await expect(client.peekCachedOpenApiCredential()).resolves.toBeUndefined();
+    });
+
+    test("a provider takes precedence over conflicting static credentials for probes and peeks", async () => {
+      const instance = await setup();
+      const probeSigningSnapshot = vi.fn(async () => ({ state: "indeterminate" as const }));
+      const peekCachedOpenApiCredential = vi.fn(async () => undefined);
+      const getCredential = vi.fn(async () => {
+        throw new Error("must not mint credentials");
+      });
+      const provider: OpenApiCredentialProvider = {
+        ...instance.provider,
+        getCredential,
+        probeSigningSnapshot,
+        peekCachedOpenApiCredential,
+      };
+      const client = new Client({
+        identity: deps.identity,
+        baseUrl: "https://model.example.test",
+        settings: buildSettings(instance.sources),
+        openApiProvider: provider,
+        openApiCred: {
+          accessKeyId: "fixture-static-id",
+          accessKeySecret: "fixture-static-secret",
+          source: "flag",
+        },
+      });
+      await expect(client.probeSigningSnapshot()).resolves.toEqual({ state: "indeterminate" });
+      await expect(client.probeSigningState()).resolves.toBe("indeterminate");
+      await expect(client.peekCachedOpenApiCredential()).resolves.toBeUndefined();
+      expect(probeSigningSnapshot).toHaveBeenCalledTimes(2);
+      expect(peekCachedOpenApiCredential).toHaveBeenCalledOnce();
+      expect(getCredential).not.toHaveBeenCalled();
+      expect(instance.store.read).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test("a warm reusable STS is ready without refresh or persistence", async () => {
+      const instance = await setup({ oauthSession: session({ sts: sts() }) });
+      await instance.provider.getCredential();
+      instance.store.read.mockClear();
+      await expect(instance.provider.probeSigningState()).resolves.toBe("ready");
+      expect(instance.store.read).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ["expired STS", "absent"],
+      ["empty cache", "absent"],
+      ["pending refresh", "indeterminate"],
+      ["fingerprint mismatch", "indeterminate"],
+      ["corrupt cache", "indeterminate"],
+    ] as const)("%s is classified as %s", async (scenario, expected) => {
+      const instance = await setup({ oauthSession: session({ sts: sts() }) });
+      if (scenario === "expired STS") {
+        instance.values.set(REFERENCE, JSON.stringify(session({ sts: sts(NOW - 1) })));
+      } else if (scenario === "empty cache") {
+        instance.values.clear();
+      } else if (scenario === "pending refresh") {
+        instance.values.set(
+          REFERENCE,
+          JSON.stringify(session({ sts: sts(), refreshPending: true })),
+        );
+      } else if (scenario === "fingerprint mismatch") {
+        instance.values.set(
+          REFERENCE,
+          JSON.stringify(session({ sts: sts(), configurationFingerprint: "wrong" })),
+        );
+      } else {
+        instance.values.set(REFERENCE, "not json");
+      }
+      const before = await configText();
+      await expect(instance.provider.probeSigningState()).resolves.toBe(expected);
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+      expect(await configText()).toBe(before);
+    });
+
+    test.each([
+      ["missing pair", {}, "absent"],
+      ["only AK ID", { accessKeyId: "fixture-static-id" }, "indeterminate"],
+      ["only AK secret", { accessKeySecret: "fixture-static-secret" }, "indeterminate"],
+    ] as const)("static %s is %s", async (_label, flags, expected) => {
+      const instance = await setup({ file: {}, flags });
+      await expect(instance.provider.probeSigningState()).resolves.toBe(expected);
+      await expect(instance.provider.probeSigningSnapshot()).resolves.toMatchObject({
+        state: expected,
+      });
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ["state only", "state", "ready", { state: "ready" }],
+      ["snapshot only", "snapshot", "indeterminate", { state: "indeterminate" }],
+      [
+        "peek only",
+        "peek",
+        "ready",
+        {
+          state: "ready",
+          credential: {
+            accessKeyId: "fixture-static-id",
+            accessKeySecret: "fixture-static-secret",
+            source: "flag",
+          },
+        },
+      ],
+      ["none", "none", "indeterminate", { state: "indeterminate" }],
+      ["throws", "throws", "indeterminate", { state: "indeterminate" }],
+    ] as const)(
+      "%s providers are read once without recursion",
+      async (_label, mode, _state, expected) => {
+        const instance = await setup({
+          file: {},
+          flags: {
+            accessKeyId: "fixture-static-id",
+            accessKeySecret: "fixture-static-secret",
+          },
+        });
+        const getCredential = vi.fn(async () => {
+          throw new Error("must not mint credentials");
+        });
+        const probeSigningState = vi.fn(async () => "ready" as const);
+        const probeSigningSnapshot = vi.fn(async () => ({
+          state: "indeterminate" as const,
+        }));
+        const peekCachedOpenApiCredential = vi.fn(async (): Promise<OpenApiCredential> => ({
+          accessKeyId: "fixture-static-id",
+          accessKeySecret: "fixture-static-secret",
+          source: "flag",
+        }));
+        const provider: OpenApiCredentialProvider = {
+          ...instance.provider,
+          getCredential,
+          probeSigningState: mode === "state" || mode === "throws" ? probeSigningState : undefined,
+          probeSigningSnapshot:
+            mode === "snapshot" || mode === "throws" ? probeSigningSnapshot : undefined,
+          peekCachedOpenApiCredential:
+            mode === "peek" || mode === "throws" ? peekCachedOpenApiCredential : undefined,
+        };
+        if (mode === "throws") {
+          probeSigningSnapshot.mockRejectedValueOnce(new Error("probe failed"));
+          probeSigningState.mockRejectedValueOnce(new Error("probe failed"));
+          peekCachedOpenApiCredential.mockRejectedValueOnce(new Error("probe failed"));
+        }
+        for (const surface of [provider, bindOpenApiConsoleCredentials(provider)]) {
+          const client = new Client({
+            identity: deps.identity,
+            baseUrl: "https://model.example.test",
+            settings: buildSettings(instance.sources),
+            openApiProvider: surface,
+          });
+          await expect(client.probeSigningSnapshot()).resolves.toEqual(expected);
+          await expect(client.probeSigningState()).resolves.toBe(expected.state);
+        }
+        expect(getCredential).not.toHaveBeenCalled();
+        expect(instance.store.read).not.toHaveBeenCalled();
+        expect(instance.store.write).not.toHaveBeenCalled();
+        expect(transport).not.toHaveBeenCalled();
+        if (mode === "state") {
+          expect(probeSigningState).toHaveBeenCalledTimes(4);
+          expect(probeSigningSnapshot).not.toHaveBeenCalled();
+        } else if (mode === "snapshot") {
+          expect(probeSigningSnapshot).toHaveBeenCalledTimes(4);
+          expect(probeSigningState).not.toHaveBeenCalled();
+        } else if (mode === "peek") {
+          expect(peekCachedOpenApiCredential).toHaveBeenCalledTimes(4);
+        } else if (mode === "throws") {
+          expect(probeSigningSnapshot).toHaveBeenCalledTimes(4);
+          expect(probeSigningState).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    test("a storage read failure is indeterminate rather than absent", async () => {
+      const instance = await setup();
+      instance.store.read.mockRejectedValueOnce(new Error("permission denied"));
+      await expect(instance.provider.probeSigningState()).resolves.toBe("indeterminate");
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test("a selected OAuth profile without a cached session is absent", async () => {
+      const instance = await setup();
+      instance.values.clear();
+      await expect(instance.provider.probeSigningState()).resolves.toBe("absent");
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("cachedOnly (read-only diagnostics such as bl doctor)", () => {
+    test("an expired access token is never refreshed, while a stored STS is signed from cache", async () => {
+      // The provider's in-memory map is empty on the first call of a run, so the
+      // cache must be read from the store. Reading a session file is not an
+      // exchange: a probe may use it, and may not touch the network or persist.
+      const instance = await setup({
+        oauthSession: session({ accessTokenExpiresAt: NOW - 1, sts: sts() }),
+      });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+        cachedOnly: true,
+      });
+      const before = await configText();
+      expect(await provider.getCredential()).toMatchObject({ ...sts(), method: "aliyun-oauth" });
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(await configText()).toBe(before);
+    });
+
+    test("cached signer peeks never refresh, exchange, or persist", async () => {
+      const instance = await setup({
+        oauthSession: session({ accessTokenExpiresAt: NOW - 1, sts: sts() }),
+      });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+      });
+      const before = await configText();
+      expect(await provider.peekCachedOpenApiCredential?.()).toMatchObject({
+        ...sts(),
+        method: "aliyun-oauth",
+      });
+      expect(await provider.peekCachedOpenApiCredential?.()).toMatchObject({
+        ...sts(),
+        method: "aliyun-oauth",
+      });
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(await configText()).toBe(before);
+    });
+
+    test.each([
+      ["expired STS", session({ sts: sts(NOW + 30_000) })],
+      ["missing STS", session({ sts: undefined })],
+      ["pending refresh", session({ refreshPending: true, sts: sts() })],
+    ] as const)("cached signer peek returns unavailable for %s", async (_label, cached) => {
+      const instance = await setup({ oauthSession: cached });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+      });
+      expect(await provider.peekCachedOpenApiCredential?.()).toBeUndefined();
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+    });
+
+    test("cached signer peek accepts static AK/SK without persistence", async () => {
+      const instance = await setup({
+        file: { access_key_id: "fixture-static-id", access_key_secret: "fixture-static-secret" },
+      });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+      });
+      expect(await provider.peekCachedOpenApiCredential?.()).toMatchObject({
+        accessKeyId: "fixture-static-id",
+      });
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+    });
+
+    test("a session without usable STS reports a missing session instead of exchanging one", async () => {
+      const instance = await setup({ oauthSession: session({ sts: undefined }) });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+        cachedOnly: true,
+      });
+      await expect(provider.getCredential()).rejects.toThrow(CredentialError);
+      expect(transport).not.toHaveBeenCalled();
+      expect(instance.store.write).not.toHaveBeenCalled();
+    });
+
+    test("static AK/SK still signs, because no exchange is involved", async () => {
+      const instance = await setup({
+        file: { access_key_id: "fixture-static-id", access_key_secret: "fixture-static-secret" },
+      });
+      const provider = createOpenApiCredentialProvider(instance.sources, deps, {
+        store: instance.store,
+        directory: isolation.configDir,
+        cachedOnly: true,
+      });
+      expect(await provider.getCredential()).toMatchObject({ accessKeyId: "fixture-static-id" });
+      expect(transport).not.toHaveBeenCalled();
+    });
   });
 
   test.each([30_001, 30_000, 29_999])(

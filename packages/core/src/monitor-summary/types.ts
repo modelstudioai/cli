@@ -156,16 +156,16 @@ export interface CatalogEntry {
 }
 
 export interface LogStatusSummary {
-  slrAuthorized: boolean;
-  auditServiceOpen: boolean;
-  inferenceServiceOpen: boolean;
+  slrAuthorized: boolean | null;
+  auditServiceOpen: boolean | undefined;
+  inferenceServiceOpen: boolean | undefined;
   auditSwitch: boolean | null;
   inferenceSwitch: boolean | null;
 }
 
 export interface DeliveryStatusSummary {
-  cmsSlrAuthorized: boolean;
-  serviceOpen: boolean;
+  cmsSlrAuthorized: boolean | null;
+  serviceOpen: boolean | undefined;
   deliverySwitch: boolean | null;
 }
 

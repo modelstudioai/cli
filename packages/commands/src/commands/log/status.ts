@@ -1,4 +1,10 @@
-import { formatCommand } from "bailian-cli-core";
+import {
+  commandTargetArgs,
+  formatCommandArgs,
+  type CommandTargetSettings,
+  type Identity,
+  type LocalizedText,
+} from "bailian-cli-core";
 import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
 import {
   defineTelemetryCommand,
@@ -9,6 +15,7 @@ import {
   unwrapConsolePrimitive,
   type TelemetryServiceStatus,
 } from "../shared/telemetry.ts";
+import { deliveryStep, deliveryStepText, type DeliveryStep } from "../shared/delivery-step.ts";
 import { getLogSwitch } from "./shared.ts";
 
 const SLR_STATUS_API = "zeldaEasy.bailian-telemetry.activate.getTelemetrySlrStatus";
@@ -19,7 +26,7 @@ export const LOG_SERVICE_TYPES = {
 } as const;
 
 export interface LogServiceStatus {
-  slrAuthorized: boolean;
+  slrAuthorized: boolean | null;
   audit: TelemetryServiceStatus;
   inference: TelemetryServiceStatus;
   /** Delivery switch per kind: true = on, false = off, null = never configured. */
@@ -41,12 +48,61 @@ export async function fetchLogServiceStatus(
     getLogSwitch(client, "audit", workspaceId),
     getLogSwitch(client, "inference", workspaceId),
   ]);
-  const slrAuthorized = unwrapConsolePrimitive<boolean>(slrRaw) === true;
+  const slrValue = unwrapConsolePrimitive<boolean>(slrRaw);
+  const slrAuthorized = typeof slrValue === "boolean" ? slrValue : null;
 
   return { slrAuthorized, audit, inference, auditSwitch, inferenceSwitch };
 }
 
+export function logNext(status: LogServiceStatus): {
+  target: "audit" | "inference";
+  step: DeliveryStep;
+} {
+  const step = deliveryStep(status.slrAuthorized, status.audit, status.auditSwitch);
+  if (step !== "ready") return { target: "audit", step };
+  return {
+    target: "inference",
+    step: deliveryStep(status.slrAuthorized, status.inference, status.inferenceSwitch),
+  };
+}
+
+export function logSuggestionText(
+  status: LogServiceStatus,
+  identity: Pick<Identity, "binName" | "commandInvocation">,
+  context: CommandTargetSettings & { platform?: NodeJS.Platform } = {},
+): LocalizedText | undefined {
+  const next = logNext(status);
+  if (next.step === "ready") return undefined;
+  const actionable = next.step === "provision" || next.step === "enable_switch";
+  const platform = context.platform ?? process.platform;
+  const commandPath = actionable ? `log ${next.target} enable` : "log status";
+  const command = formatCommandArgs(
+    identity,
+    commandPath,
+    commandTargetArgs(context, { console: true }),
+    platform,
+  );
+  if (next.step === "activate") {
+    const target = next.target === "audit" ? "audit" : "inference";
+    return {
+      "en-US": `Activate the ${target} log service in the Bailian console, then run \`${command}\` to verify its state.`,
+      "zh-CN": `请在百炼控制台开通${target === "audit" ? "审计" : "推理"}日志服务，然后运行 \`${command}\` 查看状态。`,
+    };
+  }
+  const commandText = actionable
+    ? {
+        "en-US": `Run \`${command}\` to enable ${next.target} log delivery.`,
+        "zh-CN": `请运行 \`${command}\` 开启${next.target === "audit" ? "审计" : "推理"}日志投递。`,
+      }
+    : {
+        "en-US": `Run \`${command}\` to check the current state.`,
+        "zh-CN": `请运行 \`${command}\` 查看当前状态。`,
+      };
+  return deliveryStepText(next.step, commandText);
+}
+
 function statusText(status: TelemetryServiceStatus): string {
+  if (status.openStatus === undefined) return "Unknown";
   if (!status.openStatus) return "Not activated";
   return status.instanceStatus ?? "-";
 }
@@ -73,7 +129,7 @@ export default defineTelemetryCommand({
     },
   ],
   async run(ctx) {
-    const { settings, identity } = ctx;
+    const { settings, identity, localize } = ctx;
     const format = settings.output;
 
     if (settings.dryRun) {
@@ -105,7 +161,14 @@ export default defineTelemetryCommand({
 
       const color = ansi(process.stdout);
       const rows: [string, string][] = [
-        ["SLS Authorization (SLR)", status.slrAuthorized ? "Authorized" : "Not authorized"],
+        [
+          "SLS Authorization (SLR)",
+          status.slrAuthorized === null
+            ? "Unknown"
+            : status.slrAuthorized
+              ? "Authorized"
+              : "Not authorized",
+        ],
         ["Audit Log (service)", statusText(status.audit)],
         ["Audit Log (switch)", switchText(status.auditSwitch)],
         ["Inference Log (service)", statusText(status.inference)],
@@ -119,19 +182,8 @@ export default defineTelemetryCommand({
         textChunks.push(`${color.bold(padEnd(label, maxLabel + 2))}${value}\n`);
       }
 
-      if (status.auditSwitch !== true) {
-        textChunks.push(
-          color.dim(
-            `\nRun \`${formatCommand(identity, "log audit enable")}\` to enable audit log delivery.`,
-          ),
-        );
-      } else if (status.inferenceSwitch !== true) {
-        textChunks.push(
-          color.dim(
-            `\nRun \`${formatCommand(identity, "log inference enable")}\` to enable inference log delivery.`,
-          ),
-        );
-      }
+      const suggestion = logSuggestionText(status, identity, settings);
+      if (suggestion) textChunks.push(color.dim(`\n${localize(suggestion)}`));
 
       text = textChunks.join("").replace(/\n$/, "");
     }

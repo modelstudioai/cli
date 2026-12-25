@@ -36,11 +36,7 @@ export default defineTelemetryCommand({
     };
 
     if (!ctx.settings.dryRun) {
-      await requireAuditLogEnabled(
-        ctx.client,
-        ctx.settings.workspaceId,
-        formatCommand(ctx.identity),
-      );
+      await requireAuditLogEnabled(ctx.client, ctx.settings, formatCommand(ctx.identity));
     }
 
     await enableLogDelivery(enableContext, "inference", LOG_SERVICE_TYPES.inference);

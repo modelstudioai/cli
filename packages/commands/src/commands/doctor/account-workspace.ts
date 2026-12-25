@@ -1,0 +1,173 @@
+import {
+  DoctorReason,
+  DoctorStatus,
+  formatCommand,
+  unwrapConsoleResponse,
+  type CommandContext,
+  type DoctorCheckResult,
+} from "bailian-cli-core";
+import {
+  LIST_MY_WORKSPACES_API,
+  workspaceListRequest,
+  workspaceSwitchAgent,
+  type ConsoleWorkspaceInfo,
+} from "../shared/workspace.ts";
+import { serverCountLabelText } from "./counting.ts";
+
+type Surface = Pick<CommandContext, "client" | "settings" | "identity" | "localize">;
+type Finding = Omit<DoctorCheckResult, "id" | "section" | "scope">;
+
+export function inspectConsoleWorkspacePage(raw: unknown): {
+  rows: ConsoleWorkspaceInfo[];
+  total?: number;
+  /** No usable row although the server states a positive total. */
+  emptyButReported: boolean;
+  malformed: boolean;
+} {
+  const response = unwrapConsoleResponse(raw) as { list?: unknown; total?: unknown } | null;
+  if (!response || !Array.isArray(response.list)) {
+    return { rows: [], emptyButReported: false, malformed: true };
+  }
+  const rows: ConsoleWorkspaceInfo[] = [];
+  const seen = new Set<string>();
+  let malformed = false;
+  for (const row of response.list) {
+    if (
+      typeof row?.workspaceId !== "string" ||
+      !row.workspaceId.trim() ||
+      seen.has(row.workspaceId)
+    ) {
+      malformed = true;
+      continue;
+    }
+    seen.add(row.workspaceId);
+    rows.push(row);
+  }
+  let total: number | undefined;
+  if (response.total !== undefined) {
+    const reported =
+      typeof response.total === "string" && /^\d+$/.test(response.total)
+        ? Number(response.total)
+        : response.total;
+    if (typeof reported === "number" && Number.isSafeInteger(reported) && reported >= 0) {
+      total = reported;
+      if (seen.size > total) malformed = true;
+    } else {
+      malformed = true;
+    }
+  }
+  return {
+    rows,
+    total,
+    emptyButReported: rows.length === 0 && total !== undefined && total > 0,
+    malformed,
+  };
+}
+
+/** With no target only sample the first page. Never infer absence from a partial list. */
+export async function readAccountWorkspace({
+  client,
+  settings,
+  identity,
+  localize,
+}: Surface): Promise<{ finding: Finding; switchAgent?: number }> {
+  const { region, site } = client.consoleTarget;
+  const target = settings.workspaceId;
+  const seen = new Set<string>();
+  let primary: string | undefined;
+  let match: ConsoleWorkspaceInfo | undefined;
+  let total: number | undefined;
+  let complete = false;
+  let malformed = false;
+  for (let page = 1; page <= (target ? 10 : 1); page++) {
+    const inspected = inspectConsoleWorkspacePage(
+      await client.console<Record<string, unknown>>(
+        LIST_MY_WORKSPACES_API,
+        workspaceListRequest(page),
+      ),
+    );
+    if (inspected.total !== undefined) {
+      if (total !== undefined && total !== inspected.total) {
+        malformed = true;
+        break;
+      }
+      total = inspected.total;
+    }
+    for (const row of inspected.rows) {
+      if (seen.has(row.workspaceId)) {
+        malformed = true;
+        break;
+      }
+      seen.add(row.workspaceId);
+      if (row.defaultAgent) primary = row.workspaceId;
+      if (row.workspaceId === target) match = row;
+    }
+    malformed ||= inspected.malformed;
+    // An empty first page next to a positive total contradicts itself; treating it
+    // as "this account has no workspaces" would turn a bad payload into a real answer.
+    if (page === 1 && inspected.emptyButReported) malformed = true;
+    if (total !== undefined && seen.size > total) malformed = true;
+    if (malformed) break;
+    complete = total !== undefined && seen.size === total;
+    if (complete || inspected.rows.length === 0 || total === undefined) break;
+  }
+  const visible = match && !malformed ? true : complete && !malformed ? false : null;
+  const incomplete = malformed || (target ? visible === null : !seen.size && !complete);
+  const safeTotal = malformed ? undefined : total;
+  const labelText = serverCountLabelText(safeTotal, seen.size);
+  const labelEn = typeof labelText === "string" ? labelText : labelText["en-US"];
+  const labelZh = typeof labelText === "string" ? labelText : labelText["zh-CN"];
+  const headlineText = target
+    ? {
+        "en-US": `Target ${target}: ${visible === true ? "visible" : visible === false ? "not visible" : "visibility unverified"}`,
+        "zh-CN": `目标空间 ${target}：${visible === true ? "可见" : visible === false ? "不可见" : "可见性未核验"}`,
+      }
+    : { "en-US": `${labelEn} workspace(s) visible`, "zh-CN": `可见空间 ${labelZh} 个` };
+  const headline = localize(headlineText);
+  return {
+    switchAgent: match && complete && !malformed ? workspaceSwitchAgent(match) : undefined,
+    finding: {
+      status: incomplete
+        ? DoctorStatus.Unknown
+        : (target && !visible) || total === 0
+          ? DoctorStatus.Warn
+          : DoctorStatus.Pass,
+      reason: incomplete ? DoctorReason.Inconclusive : null,
+      headline,
+      headlineI18n: headlineText,
+      evidence: [
+        localize({
+          "en-US": `Console site: ${site}; region: ${region}; rows read: ${seen.size}`,
+          "zh-CN": `控制台站点：${site}；地域：${region}；读取空间数：${seen.size}`,
+        }),
+        ...(primary
+          ? [
+              localize({
+                "en-US": `Default workspace: ${primary}`,
+                "zh-CN": `默认空间：${primary}`,
+              }),
+            ]
+          : []),
+        ...(malformed
+          ? [
+              localize({
+                "en-US":
+                  "Workspace page data was incomplete or contradictory; the exact total and target visibility were not inferred",
+                "zh-CN": "工作空间分页数据不完整或相互矛盾，未据此推断精确总数或目标可见性",
+              }),
+            ]
+          : []),
+      ],
+      structured: {
+        site,
+        region,
+        total: safeTotal ?? null,
+        page_rows: seen.size,
+        complete: complete && !malformed,
+        ...(target ? { target, visible } : {}),
+      },
+      suggestion: formatCommand(identity, "workspace list"),
+      suggestionRisk: "read",
+    },
+  };
+}

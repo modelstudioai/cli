@@ -1,9 +1,10 @@
 import { CredentialError } from "bailian-cli-core";
-import { formatCommand } from "bailian-cli-core";
+import { formatCommand, quoteShellArgument } from "bailian-cli-core";
 import {
   BailianError,
   ExitCode,
   isSandboxNetworkDenialCode,
+  openApiTimestampHint,
   type LocalizedText,
 } from "bailian-cli-core";
 import type { OutputReporter } from "./output/reporter.ts";
@@ -50,7 +51,8 @@ const english: Localize = (text) => (typeof text === "string" ? text : text["en-
  * so following the hint does not hit the wrong credentials/billing config.
  */
 function recoveryCommand(commandPrefix: string, args: string, configName?: string): string {
-  const withConfig = configName ? `${args} --config ${configName}` : args;
+  const pinned = configName ? quoteShellArgument(configName, process.platform) : undefined;
+  const withConfig = pinned ? `${args} --config ${pinned}` : args;
   return formatCommand(commandPrefix, withConfig);
 }
 
@@ -139,6 +141,11 @@ export function errorHint(
 ): string | undefined {
   const configName = options.configName;
   let hint = error.hint;
+  const timestampHint = openApiTimestampHint(error);
+  if (timestampHint) {
+    const recovery = localize(timestampHint);
+    return hint && !hint.includes(recovery) ? `${hint}\n${recovery}` : hint || recovery;
+  }
   if (error instanceof CredentialError) {
     switch (error.reason) {
       case "changed-openapi-identity":

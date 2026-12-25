@@ -12,6 +12,8 @@ export {
   parseConfigFile,
 } from "./schema.ts";
 export {
+  ConfigEnvironmentMismatchError,
+  configEnvironmentMatches,
   normalizeConfigName,
   readConfigFile,
   writeConfigFile,
@@ -53,6 +55,7 @@ export {
   isNonBeijingDashScopeEndpoint,
   isBeijingWorkspaceEndpoint,
   isSingaporeModelEndpoint,
+  modelCatalogPath,
   type OrdinaryWorkspaceRegion,
   type DomesticWorkspaceRegion,
   type ApiKeyEndpointKind as ModelEndpointKind,

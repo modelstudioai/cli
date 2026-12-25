@@ -34,6 +34,10 @@ describe("isSingaporeModelEndpoint", () => {
     expect(isSingaporeModelEndpoint("https://ws-vxxx.ap-southeast-1.pre-maas.aliyuncs.com")).toBe(
       true,
     );
+    expect(isSingaporeModelEndpoint("https://ws_vxxx.ap-southeast-1.maas.aliyuncs.com")).toBe(true);
+    expect(isSingaporeModelEndpoint("https://ws_vxxx.ap-southeast-1.pre-maas.aliyuncs.com")).toBe(
+      true,
+    );
     expect(isSingaporeModelEndpoint("https://ap-southeast-1.dashscope.aliyuncs.com")).toBe(true);
   });
 
@@ -42,6 +46,7 @@ describe("isSingaporeModelEndpoint", () => {
     expect(isSingaporeModelEndpoint("https://dashscope-us.aliyuncs.com")).toBe(false);
     expect(isSingaporeModelEndpoint("https://cn-hongkong.dashscope.aliyuncs.com")).toBe(false);
     expect(isSingaporeModelEndpoint("https://ws-vxxx.us-east-1.maas.aliyuncs.com")).toBe(false);
+    expect(isSingaporeModelEndpoint("https://ws_vxxx.cn-beijing.maas.aliyuncs.com")).toBe(false);
     expect(isSingaporeModelEndpoint("https://proxy.example.test")).toBe(false);
     expect(isSingaporeModelEndpoint(undefined)).toBe(false);
     expect(isSingaporeModelEndpoint("")).toBe(false);

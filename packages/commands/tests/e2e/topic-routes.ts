@@ -354,11 +354,6 @@ export const ADVISOR_ROUTES: E2eRouteExports = {
   "advisor recommend": "advisorRecommend",
 };
 
-export const DOCTOR_ROUTES: E2eRouteExports = {
-  "doctor ask": "doctorAsk",
-  "doctor export": "doctorExport",
-};
-
 export const MODEL_ROUTES: E2eRouteExports = {
   "model list": "modelList",
   "model search": "modelSearch",
@@ -905,4 +900,13 @@ export const MANAGED_AGENT_MEMORY_ROUTES: E2eRouteExports = {
   "managed-agent memory-store versions redact": "managedAgentMemoryVersionRedact",
   "managed-agent session create": "managedAgentSessionCreate",
   "managed-agent session run": "managedAgentSessionRun",
+};
+
+export const DOCTOR_ROUTES: E2eRouteExports = {
+  doctor: "doctor",
+  "doctor account": "doctorAccount",
+  "doctor agent": "doctorAgent",
+  "doctor auth": "doctorAuth",
+  "doctor ask": "doctorAsk",
+  "doctor export": "doctorExport",
 };

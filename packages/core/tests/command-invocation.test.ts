@@ -4,6 +4,7 @@ import {
   BailianError,
   commandRef,
   formatCommand,
+  quoteShellArgument,
   renderCommandText,
   resolveApiKey,
   resolveConsole,
@@ -98,6 +99,21 @@ test("only explicit command references are expanded, preserving surrounding text
   expect(
     renderCommandText(`First ${commandRef("auth login")}; then ${commandRef("auth status")}`, "bl"),
   ).toBe("First bl auth login; then bl auth status");
+});
+
+test.each([
+  ["linux", "ws-123", "ws-123"],
+  ["linux", "space name'; echo injected", "'space name'\\''; echo injected'"],
+  ["linux", "", '""'],
+  ["win32", "ws-123", "ws-123"],
+  // Windows has one quoting that both cmd.exe and PowerShell read literally, so an
+  // unsafe value becomes a placeholder instead of a string one shell would expand.
+  ["win32", "space name", "<value>"],
+  ["win32", 'a"b&c', "<value>"],
+  ["win32", "%USERPROFILE%", "<value>"],
+  ["win32", "", '""'],
+] as const)("shell quoting on %s renders %j as %j", (platform, value, expected) => {
+  expect(quoteShellArgument(value, platform)).toBe(expected);
 });
 
 test("plain errors preserve literal text without a rendering protocol", () => {

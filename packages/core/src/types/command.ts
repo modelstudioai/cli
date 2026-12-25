@@ -271,11 +271,16 @@ export function credentialFlagDefs(cmd: {
   /** Account-wide Console operations do not accept a workspace filter. */
   consoleScope?: "account";
   optionalConsole?: boolean;
+  optionalOpenApi?: boolean;
   requiresOpenApi?: AnyCommand["requiresOpenApi"];
 }): FlagsDef {
   if (cmd.auth === "apiKey") {
     if (cmd.requiresOpenApi) return { ...MODEL_AUTH_FLAGS, ...OPENAPI_AUTH_FLAGS };
-    return cmd.optionalConsole ? { ...MODEL_AUTH_FLAGS, ...CONSOLE_AUTH_FLAGS } : MODEL_AUTH_FLAGS;
+    return {
+      ...MODEL_AUTH_FLAGS,
+      ...(cmd.optionalConsole ? CONSOLE_AUTH_FLAGS : {}),
+      ...(cmd.optionalOpenApi ? OPENAPI_AUTH_FLAGS : {}),
+    };
   }
   if (cmd.auth === "console")
     return cmd.consoleScope === "account" ? ACCOUNT_CONSOLE_FLAGS : CONSOLE_AUTH_FLAGS;
@@ -410,6 +415,14 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
   /** Account-wide Console operations do not accept a workspace filter. */
   consoleScope?: "account";
   /**
+   * Declares the command performs no implicit side effects: no background
+   * update-check / auto-update, and no telemetry emission (its own explicit
+   * requests are unaffected). The runtime uses this to keep diagnostics (e.g.
+   * `doctor`) runnable under a read-only HOME and no network without a stray
+   * update probe or beacon. It does NOT change auth resolution or output.
+   */
+  offline?: boolean;
+  /**
    * Capability key used for Profile API-key selection (see
    * `selectApiKeyResolutionSources`). Defaults to the command path joined with
    * ".". Commands whose network target switches with a flag supply a resolver
@@ -440,6 +453,16 @@ export interface Command<F extends FlagsDef = FlagsDef, Prepared = undefined> {
    * visible so the precheck target can be selected explicitly.
    */
   optionalConsole?: boolean;
+  /** Inject a lazy signing provider from the selected control profile, without requiring a login. */
+  optionalOpenApi?: boolean;
+  /**
+   * Read-only diagnostic intent: the runtime may only sign with a credential the
+   * user already holds (static AK/SK, or an OAuth STS that is still live in the
+   * session cache). A stale OAuth session is never refreshed and no STS is minted
+   * for the run, so the command cannot write credentials or spend a token exchange.
+   * Set by `bl doctor account`; see docs/agents/doctor-change.md §D.
+   */
+  readOnlyCredentials?: boolean;
   /**
    * Runtime-classified operation risk and its user-facing consequence message.
    * Omit for normal commands.
