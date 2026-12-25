@@ -87,14 +87,14 @@ const PLAN_FLAGS: Record<DeployPricePlan, readonly string[]> = {
 
 /**
  * ptu keeps its short name on purpose; the ambiguity against
- * `deploy create --plan ptu` (which targets the console's ptu_v2 reservation
+ * `deploy text create --plan ptu` (which targets the console's ptu_v2 reservation
  * chain) is resolved by an explicit mapping hint in every result.
  */
 const PLAN_MAPPING_HINT: LocalizedText = {
   "en-US":
-    "Pricing plan \"ptu\" is the console's reserved-throughput v1 unit price (postpaid by capacity). `deploy create --plan ptu` targets the console's ptu_v2 reservation chain instead — confirm the quoted scope matches the capability you plan to deploy.",
+    "Pricing plan \"ptu\" is the console's reserved-throughput v1 unit price (postpaid by capacity). `deploy text create --plan ptu` targets the console's ptu_v2 reservation chain instead — confirm the quoted scope matches the capability you plan to deploy.",
   "zh-CN":
-    '询价方案 "ptu" 指控制台预置吞吐 v1 的按容量后付费单价；`deploy create --plan ptu` 对应的是控制台 ptu_v2 预留链路——请确认询价口径与准备部署的能力一致。',
+    '询价方案 "ptu" 指控制台预置吞吐 v1 的按容量后付费单价；`deploy text create --plan ptu` 对应的是控制台 ptu_v2 预留链路——请确认询价口径与准备部署的能力一致。',
 };
 
 const GENERAL_BILLING_RULE: LocalizedText = {
@@ -117,8 +117,8 @@ const MU_CR_PAY_RULE: LocalizedText = {
 
 const MU_CREATE_NOTE: LocalizedText = {
   "en-US":
-    "`deploy create --plan mu` currently declares POST_PAY as the only supported billing value.",
-  "zh-CN": "`deploy create --plan mu` 目前仅声明支持 POST_PAY 计费。",
+    "`deploy audio create --plan mu` currently declares POST_PAY as the only supported billing value.",
+  "zh-CN": "`deploy audio create --plan mu` 目前仅声明支持 POST_PAY 计费。",
 };
 
 const PTU_PREPAID_RULE: LocalizedText = {
@@ -169,9 +169,9 @@ const FLAGS = {
     choices: ["lora", "cu", "ptu", "ptu-v2", "mu", "tpm-mu"] as const,
     description: {
       "en-US":
-        'Pricing plan, required (no auto-pick): lora | cu | ptu | ptu-v2 | mu | tpm-mu. "ptu" = console reserved-throughput v1; "ptu-v2" = console ptu_v2 (the chain `deploy create --plan ptu` targets).',
+        'Pricing plan, required (no auto-pick): lora | cu | ptu | ptu-v2 | mu | tpm-mu. "ptu" = console reserved-throughput v1; "ptu-v2" = console ptu_v2 (the chain `deploy text create --plan ptu` targets).',
       "zh-CN":
-        '计费方案（必填，不自动选择）：lora | cu | ptu | ptu-v2 | mu | tpm-mu。"ptu" 指控制台预置吞吐 v1；"ptu-v2" 指控制台 ptu_v2（即 `deploy create --plan ptu` 对应的链路）。',
+        '计费方案（必填，不自动选择）：lora | cu | ptu | ptu-v2 | mu | tpm-mu。"ptu" 指控制台预置吞吐 v1；"ptu-v2" 指控制台 ptu_v2（即 `deploy text create --plan ptu` 对应的链路）。',
     },
   },
   billing: {
@@ -427,9 +427,9 @@ export default defineConsoleReadCommand({
   notes: [
     {
       "en-US":
-        'Quotes mirror the console dedicated-deployment form: plan details, service sites and quota constraints come from listSupportDeployedModel. "ptu" here is the console\'s reserved-throughput v1 (postpaid by capacity); "ptu-v2" is the console ptu_v2 order quote targeted by `deploy create --plan ptu`.',
+        'Quotes mirror the console dedicated-deployment form: plan details, service sites and quota constraints come from listSupportDeployedModel. "ptu" here is the console\'s reserved-throughput v1 (postpaid by capacity); "ptu-v2" is the console ptu_v2 order quote targeted by `deploy text create --plan ptu`.',
       "zh-CN":
-        '询价对齐控制台专属部署创建页：方案档位、服务地域与额度约束均来自 listSupportDeployedModel。"ptu" 指控制台预置吞吐 v1（按容量后付费单价）；"ptu-v2" 指控制台 ptu_v2 订单询价，即 `deploy create --plan ptu` 对应的链路。',
+        '询价对齐控制台专属部署创建页：方案档位、服务地域与额度约束均来自 listSupportDeployedModel。"ptu" 指控制台预置吞吐 v1（按容量后付费单价）；"ptu-v2" 指控制台 ptu_v2 订单询价，即 `deploy text create --plan ptu` 对应的链路。',
     },
     {
       "en-US":

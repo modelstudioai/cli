@@ -135,16 +135,19 @@ bl knowledge create --name <text> --description <text> (--doc-id <id> | --catego
 
 **参数**
 
-| 参数                        | 类型   | 必填 | 说明                                                     |
-| --------------------------- | ------ | ---- | -------------------------------------------------------- |
-| `--name <text>`             | string | 是   | 知识库名称（1-20 字符，工作区内唯一）                    |
-| `--description <text>`      | string | 是   | 知识库装了什么内容、给谁用（1-500 字符）                 |
-| `--doc-id <id>`             | array  | 否¹  | 数据中心文件 ID（可重复）；与 `--category-id` 互斥       |
-| `--category-id <id>`        | array  | 否¹  | 按分类导入该分类下所有文件（可重复）；与 `--doc-id` 互斥 |
-| `--embedding-model <name>`  | string | 否   | 向量模型名称（默认：`text-embedding-v4`）                |
-| `--chunk-size <n>`          | number | 否   | 切片大小，字符数（默认：600，建议 300-800）              |
-| `--wait`                    | switch | 否   | 轮询初始导入任务直到终态                                 |
-| `--poll-interval <seconds>` | number | 否   | 轮询间隔秒数（默认：5）                                  |
+| 参数                                  | 类型   | 必填 | 说明                                                                        |
+| ------------------------------------- | ------ | ---- | --------------------------------------------------------------------------- |
+| `--name <text>`                       | string | 是   | 知识库名称（1-20 字符，工作区内唯一）                                       |
+| `--description <text>`                | string | 是   | 知识库装了什么内容、给谁用（1-500 字符）                                    |
+| `--doc-id <id>`                       | array  | 否¹  | 数据中心文件 ID（可重复）；与 `--category-id` 互斥                          |
+| `--category-id <id>`                  | array  | 否¹  | 按分类导入该分类下所有文件（可重复）；与 `--doc-id` 互斥                    |
+| `--embedding-model <name>`            | string | 否   | 普通文档默认 `text-embedding-v4`，音视频或视觉理解默认 `qwen3-vl-embedding` |
+| `--knowledge-type <type>`             | string | 否   | `document` 或 `multimedia`，详见[音视频知识库](#音视频知识库)               |
+| `--knowledge-scene <scene>`           | string | 否   | 须同时传入 `--knowledge-type`，音视频场景固定为 `basic_multimedia_qa`       |
+| `--multimodal-embedding-model <name>` | string | 否   | 音视频或视觉理解场景下与 `--embedding-model` 二选一                         |
+| `--chunk-size <n>`                    | number | 否   | 切片大小，字符数（默认：600，建议 300-800）                                 |
+| `--wait`                              | switch | 否   | 轮询初始导入任务直到终态                                                    |
+| `--poll-interval <seconds>`           | number | 否   | 轮询间隔秒数（默认：5）                                                     |
 
 > ¹ `--doc-id` 和 `--category-id` 二选一，必须提供其一。
 

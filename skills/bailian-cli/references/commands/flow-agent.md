@@ -3,6 +3,8 @@
 > Auto-generated from `packages/cli/src/commands.ts`. Do not edit by hand.
 > Regenerate: `pnpm --filter bailian-cli run generate:reference`.
 
+[Apps and workflow drafts](../guides/workflow-canvas.md)
+
 Index: [index.md](index.md)
 
 ## Commands in this group
@@ -130,7 +132,7 @@ bl flow-agent copy --app-id abc123
 #### Notes
 
 - Agent creation uses the app-control 2.0 API with a default config (model auto, dialog_round 3). --config-json/--config-file shallow-merges over the default config; --model overrides config.model.
-- Workflow creation creates an empty draft canvas; edit it with `app workflow save` and publish with `app workflow publish`.
+- Workflow creation creates an empty draft canvas; edit it with `flow-agent workflow save` and publish with `flow-agent workflow publish`.
 
 #### Examples
 
@@ -176,7 +178,7 @@ bl flow-agent create --name "My agent" --config-file ./agent-config.json
 
 #### Notes
 
-- Deletion is irreversible. Run `app list` or `app get` first to confirm the app ID.
+- Deletion is irreversible. Run `flow-agent list` or `flow-agent get` first to confirm the app ID.
 
 #### Examples
 
@@ -213,7 +215,7 @@ bl flow-agent delete --app-id abc123 --yes
 
 #### Notes
 
-- Agent details come from app-control 2.0; workflow details from app-data. For the workflow canvas config use `app workflow get`.
+- Agent details come from app-control 2.0; workflow details from app-data. For the workflow canvas config use `flow-agent workflow get`.
 
 #### Examples
 
@@ -262,7 +264,7 @@ bl flow-agent list
 ```
 
 ```bash
-bl flow-agent list --name customer service
+bl flow-agent list --name "customer service"
 ```
 
 ```bash
@@ -299,7 +301,7 @@ bl flow-agent list --output json
 
 #### Notes
 
-- Publishes the current agent draft via app-control 2.0. To publish a workflow, use `app workflow publish`.
+- Publishes the current agent draft via app-control 2.0. To publish a workflow, use `flow-agent workflow publish`.
 
 #### Examples
 
@@ -341,7 +343,7 @@ bl flow-agent publish --app-id abc123 --description "Release v2"
 #### Notes
 
 - Reads the current draft first, then merges: current config -> --config-json/--config-file (shallow) -> --model/--instructions. Only changed fields are sent. Requires a console token even for --dry-run (read-only planning).
-- Agent updates use app-control 2.0. Workflow updates only change metadata (name/description/icon); edit the canvas with `app workflow save`.
+- Agent updates use app-control 2.0. Workflow updates only change metadata (name/description/icon); edit the canvas with `flow-agent workflow save`.
 
 #### Examples
 
@@ -467,7 +469,7 @@ bl flow-agent workflow get --app-id abc123 --flow-version 3
 ```
 
 ```bash
-bl flow-agent workflow get --app-id abc123 --output-file ./canvas.json
+bl flow-agent workflow get --app-id abc123 --output-file ./canvas.json --output json
 ```
 
 ### `bl flow-agent workflow publish`
@@ -533,18 +535,14 @@ bl flow-agent workflow publish --app-id abc123 --trigger-list '[]'
 
 #### Notes
 
-- The canvas config is a whole-document replacement of the draft. Export it first with `app workflow get --output-file`, edit, then save. Without --flow-version the current version is read from the server (requires a console token, also for --dry-run).
+- Saving replaces the entire draft. Export it with `flow-agent workflow get --app-id <id> --output-file <path> --output json` and pass the returned version as --flow-version when saving to detect concurrent edits. Omitting --flow-version reads the latest version from the server and requires Console credentials even for --dry-run.
 
 #### Examples
 
 ```bash
-bl flow-agent workflow save --app-id abc123 --config-file ./canvas.json
-```
-
-```bash
-bl flow-agent workflow save --app-id abc123 --config-json '{"nodes":[],"edges":[]}'
-```
-
-```bash
 bl flow-agent workflow save --app-id abc123 --config-file ./canvas.json --flow-version 5
+```
+
+```bash
+bl flow-agent workflow save --app-id abc123 --config-json '{"nodes":[],"edges":[]}' --flow-version 5 --dry-run
 ```

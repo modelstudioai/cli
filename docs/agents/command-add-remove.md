@@ -17,7 +17,7 @@
     ↓ packages/commands/src/index.ts export { default as knowledgeSearch }
 产品入口:
   packages/cli/src/commands.ts  "knowledge search": knowledgeSearch  ↔ bl knowledge search
-  packages/kscli/src/main.ts    "search": knowledgeSearch             ↔ kscli search
+  packages/kscli/src/commands.ts "search": knowledgeSearch             ↔ kscli search
 ```
 
 常见路径形态:
@@ -41,22 +41,22 @@ packages/commands/src/commands/<...>.ts
 packages/commands/src/index.ts
   export { default as xxxCommand } from "./commands/...ts"
         ↓
-┌──────────────────────────────┬──────────────────────────────┐
-│ packages/cli/src/commands.ts │ packages/kscli/src/main.ts   │
-│ { "text chat": textChat }    │ { "search": knowledge... } │
-└──────────────┬───────────────┴──────────────┬───────────────┘
+┌──────────────────────────────┬────────────────────────────────┐
+│ packages/cli/src/commands.ts │ packages/kscli/src/commands.ts │
+│ { "text chat": textChat }    │ { "search": knowledgeSearch }  │
+└──────────────┬───────────────┴──────────────┬─────────────────┘
                ↓                              ↓
         createCli(commands, identity)  →  runtime registry/help/middleware
                ↓
-        tools/generate-reference.ts reads packages/cli/src/commands.ts
+        tools/generate-reference.ts 按归属生成手册，知识库读取两个入口
 ```
 
 - **`packages/commands/src/commands/<...>.ts`**:命令实现;`usageArgs` / `exampleArgs` 只写参数片段,不写 `bl` / `kscli` 前缀
 - **`packages/commands/src/index.ts`**:导出命令实现;新增命令必须在这里 re-export
 - **`packages/cli/src/commands.ts`**:`bl` 产品命令 map;新增/删除/重命名 `bl` 命令必须改这里
-- **`packages/kscli/src/main.ts`**:`kscli` 产品命令 map;只有该入口需要暴露/变更时才改
+- **`packages/kscli/src/commands.ts`**:`kscli` 产品命令 map;只有该入口需要暴露/变更时才改
 - **`packages/runtime/src/registry.ts`**:通用 registry,从传入 map 建树;不要在这里登记业务命令
-- **`tools/generate-reference.ts`**:pre-commit / `pnpm run sync:skill-assets` 时读 `packages/cli/src/commands.ts`,按 `GROUP_OWNER_SKILL` 归属表分流写到各 `skills/<skill>/references/commands/index.md` + `<一级命令>.md`。未显式归属的一级组默认进 `bailian-cli`。各目录**纳入 git**,勿手改。新增一级命令组若应归领域 skill,记得改归属表。
+- **`tools/generate-reference.ts`** 按 `GROUP_OWNER_SKILL` 和 `ownerSkillForCommand` 分配命令。新增命令组或跨领域迁移时核对[归属与生成](skill-change.md#c-归属与生成)。
 
 已删除/勿再引用:旧的 `packages/cli/src/commands/catalog.ts`、旧的 `packages/cli/src/commands/index.ts` catalog re-export、`packages/cli/src/registry.ts`、`skipDefaultApiKeySetup`、`ensureApiKey` 启动拦截、`config/export-schema.ts`。
 
@@ -89,15 +89,13 @@ packages/commands/src/index.ts
 
 - [ ] `packages/cli/src/commands.ts`:按需增删 `import` 与 `commands` map key
 - [ ] 新 map key 就是 `bl` 下的命令路径;重命名时全仓 grep 旧路径字符串
-- [ ] 如果 `kscli` 入口也要暴露/移除该能力,同步 `packages/kscli/src/main.ts`
+- [ ] 如果 `kscli` 入口也要暴露/移除该能力,同步 `packages/kscli/src/commands.ts`
 - [ ] 不要在 `packages/runtime/src/registry.ts` 或 `create-cli.ts` 里写业务命令表
 
 ### C. 文档层
 
-- [ ] 运行 `pnpm run sync:skill-assets`(或正常 `git commit` 走 pre-commit),刷新各 `skills/<skill>/references/commands/` 与 `SKILL.md` 的 `metadata.version` 并提交
+- [ ] 按[功能开发时同步维护 Skill](skill-change.md#功能开发时同步维护)，核对新旧任务入口和命令归属。
 - [ ] `README.md` / `README.zh.md`:Quick Start、命令一览、认证说明(用户向,与 help 对齐)
-- [ ] 相关 `skills/<skill>/SKILL.md`:若安装说明或能力边界有变,同步更新;新命令组按 `tools/generate-reference.ts` 的 `GROUP_OWNER_SKILL` 和 `ownerSkillForCommand` 规则归属，添加或删除手册时同步调整入口的直接链接
-- [ ] **拥有方** skill 的「When to use which command」(或等价路由表)补上新意图;hub `bailian-cli` 仅加/改 hand-off 行,**不要**把领域子命令与默认模型抄进 hub 表(约定见 [skill-change.md](skill-change.md))
 
 ### D. 测试层
 

@@ -29,7 +29,9 @@ describe("resolveWorkspaceId", () => {
       expect.unreachable("should throw");
     } catch (error) {
       expect((error as { exitCode: number }).exitCode).toBe(ExitCode.USAGE);
-      expect((error as { hint?: string }).hint).toMatch(/kscli config set workspace_id/);
+      expect((error as { hint?: string }).hint).toMatch(
+        /kscli config set --key workspace_id --value <id>/,
+      );
     }
   });
 });

@@ -44,9 +44,11 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - 命中国际站官方模型地址，或未显式配置模型地址且生效 Profile 的站点或地域为国际站时，上述命令在自动建 Key 或发起业务请求前返回 `USAGE`。不得自动回退到北京。
 - `mcp tools` 和 `mcp call` 走 MCP 协议。国内站沿用模型地址，保留自定义上游，国际站须显式指定 `--url`。该端点会收到 API Key。`mcp disconnect` 仅操作本地注册，可离线执行。
 
-### 可选 console 副凭证
+### Console 作用域与可选副凭证
 
-`auth: "apiKey"` 的命令可用 `optionalConsole: true` 声明 best-effort console 副凭证(例:`cmodel import` 提交前用 console 目录预检基础模型)。runtime 在注入 apiCred 后尽力 `resolveConsole`;解析失败静默跳过,**不得**让 apiKey 主流程失败。此类命令的 help 会额外展示 console 域 flag(`--console-region` / `--console-site` / `--console-switch-agent`),命令捕获 `client.console` 的 AUTH 错误后降级并 warning。纯 console 请求仍必须声明 `auth: "console"`。
+- 必须使用 Console 的命令声明 `auth: "console"`。默认支持工作空间，账号级命令声明 `consoleScope: "account"`，不暴露 `--workspace-id`。共用参数由 `packages/core/src/types/command.ts` 的 `credentialFlagDefs` 提供。
+- 以 `apiKey` 或 `openapi` 为主、仅在辅助步骤使用 Console 的命令可声明 `optionalConsole: true`。例如 `cmodel import` 用 Console 目录预检基础模型。副凭证不可用时按命令约定降级，不能因此阻断主流程。
+- 若部分执行模式还必须使用 OpenAPI，通过 `requiresOpenApi` 明确条件。例如 `usage analyze` 和 `billing analyze` 从线上取数需要 OpenAPI，读取本地 `--input` 时跳过这项要求。
 
 ### 一次命令内的凭证与工作空间
 
@@ -190,7 +192,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
   - `globalFlags` 与 `ownFlags` 分流正确
 - [ ] `packages/runtime/src/middleware.ts:authStage`:
   - 根据 `command.auth` 解析 credential 并注入 `ctx.client`
-  - `optionalConsole` 只做 best-effort 副注入;console 解析失败不得影响 apiKey 主流程
+  - `optionalConsole` 仅用于可选副凭证。Console 解析失败不得影响 API Key 或 OpenAPI 主流程
   - `settings.dryRun` 下是否允许缺 credential 的策略明确
 - [ ] `packages/runtime/src/error-handler.ts`:
   - AUTH hint 增强使用 `binName`,不要硬编码 `bl`
@@ -214,7 +216,7 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 ### D. 用户面文档
 
 - [ ] `README.md` / `README.zh.md` "Authentication" 段落
-- [ ] 各 `skills/<skill>/references/commands/` 通过 `pnpm run sync:skill-assets` 重建
+- [ ] 按[功能开发时同步维护 Skill](skill-change.md#功能开发时同步维护)，核对共享协议、安装指南和领域命令的凭证要求。
 
 ### E. 测试
 

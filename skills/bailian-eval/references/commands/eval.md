@@ -3,6 +3,8 @@
 > Auto-generated from `packages/cli/src/commands.ts`. Do not edit by hand.
 > Regenerate: `pnpm --filter bailian-cli run generate:reference`.
 
+[Evaluation workflow](../guides/evaluation-workflow.md) · [Graders](../guides/custom-grader.md) · [Reports](../guides/report-comparison.md) · [Annotation](../guides/human-annotation.md)
+
 Index: [index.md](index.md)
 
 ## Commands in this group

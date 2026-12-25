@@ -10,7 +10,7 @@ Sources: [integration overview](https://docs.agent.bailian.aliyun.com/zh/parse/i
 - Workspace resolution: `--workspace-id` → `BAILIAN_WORKSPACE_ID` → profile `workspace_id`.
 - Default origin: `https://<workspace-id>.cn-beijing.maas.aliyuncs.com`; prefix: `/api/v2/apps/parse-x`.
 - An explicit `--base-url`, `DASHSCOPE_BASE_URL`, or profile `base_url` overrides the origin. The shared CLI resolver discards any URL path. Workspace origins under `cn-beijing.pre-maas.aliyuncs.com` select `/api/v2/apps/pre-parse-x`. Use the environment assigned to your workspace.
-- The integration overview still labels production rollout as pending. Actual availability depends on the workspace/environment; service errors pass through unchanged.
+- Availability depends on the workspace and environment. Service errors pass through unchanged.
 - Both submit commands accept `--file-url` with an accessible HTTP(S) URL or a local path such as `./document.pdf`. ParseX rejects `oss://`. Use `--oss-config-file` for output only.
 - Only local uploads require Console access (`bl auth login --oauth`). The CLI uploads to Console OSS, sends the download URL to the configured ParseX endpoint and leaves the file in OSS. `--dry-run` skips the upload.
 
@@ -141,4 +141,4 @@ Offline tests exercise the real CLI parser, auth middleware and HTTP client agai
 pnpm exec vp test packages/commands/tests/e2e/parsex.e2e.test.ts
 ```
 
-The live parse/extract chain in the same file is opt-in: set `DASHSCOPE_API_KEY`, `BAILIAN_WORKSPACE_ID` and `BAILIAN_E2E_PARSEX_FILE_URL` (an accessible PDF URL). It submits real jobs and may incur normal service charges. Offline fixture success alone is not evidence of service acceptance.
+The live parse/extract chain in the same file is opt-in: set `BAILIAN_E2E=1`, `DASHSCOPE_API_KEY`, `BAILIAN_WORKSPACE_ID` and `BAILIAN_E2E_PARSEX_FILE_URL` (an accessible PDF URL). It submits real jobs and may incur normal service charges. Offline fixture success alone is not evidence of service acceptance.

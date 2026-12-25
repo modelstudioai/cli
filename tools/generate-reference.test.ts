@@ -79,7 +79,7 @@ test("usage and billing own model usage, billing and benefits while plan usage s
     }
     expect(domainIndex).toContain("`bl billing trend`");
     expect(domainIndex).toContain("`bl benefit free-tier free-quota-only`");
-    expect(hubIndex).toContain("`bl quota list`");
+    expect(hubIndex).not.toContain("`bl quota list`");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -111,6 +111,40 @@ test.each([
     expect(await readdir(hub)).not.toContain("obsolete.md");
     expect(await readdir(join(references, "commands"))).not.toContain("orphan.md");
     expect(await readFile(guide, "utf8")).toBe("Keep this guide");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("move domain manuals out of the hub and retain only subscription usage there", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "skill-domain-routing-"));
+  try {
+    const commandsDir = (skill: string) => join(directory, skill, "references", "commands");
+    const hub = commandsDir("bailian-cli");
+    const owners = {
+      "bailian-eval": ["eval"],
+      "bailian-ops": ["monitor", "log", "alert", "doctor", "ticket", "quota"],
+      "bailian-finetune": ["cmodel"],
+    };
+    await mkdir(hub, { recursive: true });
+    for (const group of Object.values(owners).flat()) {
+      await writeFile(join(hub, `${group}.md`), generatedStub);
+    }
+    writeReference(directory);
+    const hubIndex = await readFile(join(hub, "index.md"), "utf8");
+    for (const [skill, groups] of Object.entries(owners)) {
+      for (const group of groups) {
+        const file = group + ".md";
+        expect(await readdir(hub)).not.toContain(file);
+        expect(hubIndex).not.toContain("](" + file + ")");
+        expect(await readFile(join(commandsDir(skill), "index.md"), "utf8")).toContain(
+          "](" + file + ")",
+        );
+        expect(await readFile(join(commandsDir(skill), file), "utf8")).toContain("bl " + group);
+      }
+    }
+    expect(hubIndex).toContain("`bl usage coding-plan`");
+    expect(hubIndex).toContain("`bl token-plan harness-quota`");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

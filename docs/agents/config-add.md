@@ -47,19 +47,19 @@ config 文件     ─┘
 - [ ] `packages/core/src/types/command.ts:GLOBAL_FLAGS`
 - [ ] `packages/runtime/src/registry.ts` 会**自动**从 `GLOBAL_FLAGS` 生成 root help;`tools/generate-reference.ts` 会生成 `references/commands/index.md` 的全局 flag 段
 - [ ] flag 的 type 标注(`switch` / `boolean` / `number` / `array` / `string`),让 `packages/runtime/src/args.ts` 正确解析
-- [ ] 改完全局 flag 后跑 `pnpm --filter bailian-cli run generate:reference`
 
 ### D. 命令使用方
 
 - [ ] 用到新字段的命令文件直接读 `ctx.settings.xxx`,不要重复解析 env/config
 - [ ] 配置展示 / 修改命令同步:
   - `packages/commands/src/commands/config/show.ts` 显示新字段
-  - `packages/commands/src/commands/config/set.ts` 的 `VALID_KEYS` / `KEY_ALIASES` / description 允许 set
+  - 可通过 `config set` 修改时，更新 `packages/commands/src/commands/config/shared.ts` 的 `VALID_KEYS`、必要的 `KEY_ALIASES` 和校验逻辑，并同步 `set.ts` 中的参数说明
   - `packages/commands/src/commands/config/shared.ts` 的 `UI_BOOLEAN_KEYS` 登记布尔 key，让 Config UI 渲染为开关
   - `packages/commands/src/commands/config/ui.ts` / `ui-html.ts` 能按原类型往返数组字段,不能把 `[]` 保存成字段缺失
 
 ### E. 文档
 
+- [ ] 按[功能开发时同步维护 Skill](skill-change.md#功能开发时同步维护)，核对全局参数和配置来源优先级。
 - [ ] `README.md` / `README.zh.md` 的 env var 表格
 
 ### F. 测试
@@ -72,14 +72,16 @@ config 文件     ─┘
 ## 完成后自查
 
 ```sh
-# 三个来源都试一遍
-pnpm -F bailian-cli exec tsx src/main.ts config show --output json | grep <new-field>
-XXX=value pnpm -F bailian-cli exec tsx src/main.ts config show --output json | grep <new-field>
-pnpm -F bailian-cli exec tsx src/main.ts config show --xxx value --output json | grep <new-field>
+# 查看当前 Profile 和配置文件路径。通过配置解析测试或实际使用该字段的命令核对来源优先级。
+pnpm -F bailian-cli exec tsx src/main.ts config show --output json
 
-# 写到文件(会改用户 HOME,必要时先用临时 HOME)
-pnpm -F bailian-cli exec tsx src/main.ts config set --key <key> --value <value>
-cat ~/.bailian/config.json
+# 在临时配置目录中验证非敏感字段的写入与回读
+(
+  BAILIAN_CONFIG_DIR="$(mktemp -d)" || exit 1
+  export BAILIAN_CONFIG_DIR
+  pnpm -F bailian-cli exec tsx src/main.ts config set --key <key> --value <value>
+  pnpm -F bailian-cli exec tsx src/main.ts config show --output json
+)
 ```
 
 ## 常见漏点

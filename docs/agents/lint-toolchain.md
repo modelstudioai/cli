@@ -43,7 +43,7 @@
 
 - [ ] `.vite-hooks/pre-commit` 改动后,`pnpm install` 重新软链(走 `prepare: vp config`)
 - [ ] 增加 hook 时,确认在干净 clone 后能自动激活
-- [ ] pre-commit 会跑 `pnpm run sync:skill-assets`(`generate:reference` 含格式化 + `sync:skill-version`,直接读源码、无需先 build)并 `git add` skill 资产,最后 `vp staged`
+- [ ] pre-commit 运行 `pnpm run sync:skill-assets`，自动暂存 Skill 入口和生成的命令手册，再运行 `vp staged`。手写指南、模板和脚本由开发者自行暂存，详见[归属与生成](skill-change.md#c-归属与生成)。
 
 ### F. CI / 发版工具
 

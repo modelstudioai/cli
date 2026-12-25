@@ -3,6 +3,8 @@
 > Auto-generated from `packages/cli/src/commands.ts`. Do not edit by hand.
 > Regenerate: `pnpm --filter bailian-cli run generate:reference`.
 
+[Trace a request](../guides/trace-analysis.md)
+
 Index: [index.md](index.md)
 
 ## Commands in this group
@@ -40,7 +42,7 @@ Index: [index.md](index.md)
 | Flag                           | Type   | Required | Description                                              |
 | ------------------------------ | ------ | -------- | -------------------------------------------------------- |
 | `--hours <hours>`              | number | no       | Hours to look back (default: 1)                          |
-| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch); overrides --days     |
+| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch). Overrides --hours.   |
 | `--end-time <time>`            | string | no       | Range end (ISO date or ms epoch); default: now           |
 | `--model <model>`              | string | no       | Model name(s), comma-separated                           |
 | `--api-key-id <id>`            | string | no       | API key ID(s), comma-separated                           |
@@ -165,7 +167,7 @@ bl log audit enable --output json
 | Flag                           | Type   | Required | Description                                              |
 | ------------------------------ | ------ | -------- | -------------------------------------------------------- |
 | `--hours <hours>`              | number | no       | Hours to look back (default window: 15 days)             |
-| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch); overrides --days     |
+| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch). Overrides --hours.   |
 | `--end-time <time>`            | string | no       | Range end (ISO date or ms epoch); default: now           |
 | `--request-id <id>`            | string | yes      | Model request ID (from `log audit list`)                 |
 | `--model <model>`              | string | no       | Model name (narrows the search)                          |
@@ -212,7 +214,7 @@ bl log audit get --request-id 6f6b2f1e-xxxx-xxxx-xxxx-xxxxxxxxxxxx --output json
 | Flag                              | Type   | Required | Description                                                                    |
 | --------------------------------- | ------ | -------- | ------------------------------------------------------------------------------ |
 | `--hours <hours>`                 | number | no       | Hours to look back (default: 1)                                                |
-| `--start-time <time>`             | string | no       | Range start (ISO date or ms epoch); overrides --days                           |
+| `--start-time <time>`             | string | no       | Range start (ISO date or ms epoch). Overrides --hours.                         |
 | `--end-time <time>`               | string | no       | Range end (ISO date or ms epoch); default: now                                 |
 | `--model <model>`                 | string | no       | Model name(s), comma-separated                                                 |
 | `--api-key-id <id>`               | string | no       | API key ID(s), comma-separated                                                 |
@@ -276,7 +278,7 @@ bl log audit list --output json
 | Flag                           | Type   | Required | Description                                              |
 | ------------------------------ | ------ | -------- | -------------------------------------------------------- |
 | `--hours <hours>`              | number | no       | Hours to look back (default: 1)                          |
-| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch); overrides --days     |
+| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch). Overrides --hours.   |
 | `--end-time <time>`            | string | no       | Range end (ISO date or ms epoch); default: now           |
 | `--model <model>`              | string | no       | Model name(s), comma-separated                           |
 | `--api-key-id <id>`            | string | no       | API key ID(s), comma-separated                           |
@@ -402,7 +404,7 @@ bl log inference enable --output json
 | Flag                           | Type   | Required | Description                                              |
 | ------------------------------ | ------ | -------- | -------------------------------------------------------- |
 | `--hours <hours>`              | number | no       | Hours to look back (default window: 15 days)             |
-| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch); overrides --days     |
+| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch). Overrides --hours.   |
 | `--end-time <time>`            | string | no       | Range end (ISO date or ms epoch); default: now           |
 | `--request-id <id>`            | string | yes      | Model request ID (from `log inference list`)             |
 | `--model <model>`              | string | no       | Model name (narrows the search)                          |
@@ -445,7 +447,7 @@ bl log inference get --request-id 6f6b2f1e-xxxx-xxxx-xxxx-xxxxxxxxxxxx --output 
 | Flag                              | Type   | Required | Description                                                                    |
 | --------------------------------- | ------ | -------- | ------------------------------------------------------------------------------ |
 | `--hours <hours>`                 | number | no       | Hours to look back (default: 1)                                                |
-| `--start-time <time>`             | string | no       | Range start (ISO date or ms epoch); overrides --days                           |
+| `--start-time <time>`             | string | no       | Range start (ISO date or ms epoch). Overrides --hours.                         |
 | `--end-time <time>`               | string | no       | Range end (ISO date or ms epoch); default: now                                 |
 | `--model <model>`                 | string | no       | Model name (the inference log API accepts a single model)                      |
 | `--api-key-id <id>`               | string | no       | API key ID (the inference log API accepts a single ID)                         |
@@ -534,8 +536,8 @@ bl log status --output json
 
 | Flag                           | Type   | Required | Description                                              |
 | ------------------------------ | ------ | -------- | -------------------------------------------------------- |
-| `--hours <hours>`              | number | no       | Hours to look back (default: 1)                          |
-| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch); overrides --days     |
+| `--hours <hours>`              | number | no       | Hours to look back (default: 24)                         |
+| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch). Overrides --hours.   |
 | `--end-time <time>`            | string | no       | Range end (ISO date or ms epoch); default: now           |
 | `--trace-id <id>`              | string | yes      | Trace ID (from `log trace list`)                         |
 | `--resource-id <id>`           | string | no       | Model name or app ID (narrows the search)                |
@@ -577,7 +579,7 @@ bl log trace get --trace-id 0a1b2c3d4e5f --output json
 | Flag                           | Type   | Required | Description                                              |
 | ------------------------------ | ------ | -------- | -------------------------------------------------------- |
 | `--hours <hours>`              | number | no       | Hours to look back (default: 1)                          |
-| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch); overrides --days     |
+| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch). Overrides --hours.   |
 | `--end-time <time>`            | string | no       | Range end (ISO date or ms epoch); default: now           |
 | `--resource-id <id>`           | string | yes      | Model name or app ID to query traces for                 |
 | `--resource-type <model\|app>` | string | no       | Resource type: model, app (default: model)               |
@@ -621,7 +623,7 @@ bl log trace list --resource-id 123456 --resource-type app --output json
 | Flag                           | Type   | Required | Description                                               |
 | ------------------------------ | ------ | -------- | --------------------------------------------------------- |
 | `--hours <hours>`              | number | no       | Hours to look back (default: 1)                           |
-| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch); overrides --days      |
+| `--start-time <time>`          | string | no       | Range start (ISO date or ms epoch). Overrides --hours.    |
 | `--end-time <time>`            | string | no       | Range end (ISO date or ms epoch); default: now            |
 | `--resource-id <id>`           | string | no       | Model name(s) or app ID(s), comma-separated; omit for all |
 | `--resource-type <model\|app>` | string | no       | Resource type: model, app (default: model)                |

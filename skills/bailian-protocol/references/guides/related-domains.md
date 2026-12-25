@@ -12,6 +12,8 @@ Domain-level **prefer pools** of list `id`s so host agents do not scan the full 
 
 | domain skill          | prefer (ordered list `id`s)                                         | notes                                                                                          |
 | --------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| bailian-eval          | dataset, finetune-sft, deploy                                       | evaluation → refine dataset or deploy                                                          |
+| bailian-ops           | observability, quota, doctor, ticket                                | diagnose → inspect limits or escalate                                                          |
 | bailian-finetune      | deploy, deploy-router, finetune-opd, observability                  | training → serve / distill / observe                                                           |
 | bailian-gen           | video-generate, image-edit, speech-synthesize, batch, managed-agent | also may pick other same-domain gen `id`s when workflow-adjacent; do not pad outside this pool |
 | bailian-knowledge     | search-web, managed-agent, memory                                   | RAG / corpus → search, agent, personal memory                                                  |

@@ -376,7 +376,7 @@ const previews = [
       billing: "post",
       params: { model: deployModelId, plan: "ptu", billing: "post", capacity: 2 },
       planMapping:
-        "Pricing plan \"ptu\" is the console's reserved-throughput v1 unit price (postpaid by capacity). `deploy create --plan ptu` targets the console's ptu_v2 reservation chain instead — confirm the quoted scope matches the capability you plan to deploy.",
+        "Pricing plan \"ptu\" is the console's reserved-throughput v1 unit price (postpaid by capacity). `deploy text create --plan ptu` targets the console's ptu_v2 reservation chain instead — confirm the quoted scope matches the capability you plan to deploy.",
       queries: [
         {
           api: deployPriceModelApi,

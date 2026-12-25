@@ -67,6 +67,13 @@ For first interactive **Console** or **OpenAPI** commands, prefer **OAuth**. OAu
 | Console       | `bl auth login --console` or `... --console-site international`                                                                                                                                                                                              | Compatible; may create an ordinary API Key                          |
 | OpenAPI AK/SK | Prefer OAuth (`bl auth login --oauth`) for Token Plan management; or setup guide `bl auth login --open-api` (or `--no-browser`); if you already have keys: `bl auth login --open-api --access-key-id <id> --access-key-secret <secret>`; or Alibaba env vars | Token Plan management / OpenAPI signing (OAuth STS or static AK/SK) |
 
+Choose credentials by subcommand, even within the same command group.
+
+- Console credentials apply to `flow-agent list`, `workspace list`, `console call`, `usage token-plan`, `usage coding-plan`, `quota check` and `quota history`.
+- `quota list`, `quota update` and `quota delete` use an API Key.
+- `usage overview`, `usage models`, `usage trend`, `usage breakdown` and `usage dimensions` use OpenAPI credentials (OAuth STS or AK/SK).
+- `usage analyze` uses an API Key for a paid Chat request. Live usage queries also require OpenAPI credentials. Supplying `--input` skips the live queries but still sends the analysis request.
+
 ```bash
 bl auth status
 bl auth login --oauth
@@ -198,7 +205,7 @@ The usual priority applies to this profile too: per-command `--api-key` / `--bas
 
 ### Console site selection
 
-OAuth login, compatible console browser login, and console-gateway commands (`app list`, `usage *`, `quota *`, `workspace list`, `console call`) target one of two Bailian consoles:
+The selected console site applies to OAuth login, compatible console browser login and Console commands.
 
 Prefer `bl auth login --oauth`. Compatible `bl auth login --console` may create an **ordinary** API Key. Token Plan and other subscription plans cannot use `--console` or OAuth for model consumption; run `bl auth login --api-key <key>` instead.
 
@@ -214,7 +221,7 @@ Use `bl auth login --oauth` for the China site. Add `--console-site internationa
 1. **`console_site` in `~/.bailian/config.json`** — use it; no need to ask again.
 2. **User explicitly says** 国际站 / 全球站 / international / `modelstudio.console.alibabacloud.com` → `international`.
 3. **User explicitly says** 国内站 / 中国站 / domestic / `bailian.console.aliyun.com` → `domestic`.
-4. **Infer from DashScope endpoint** (`base_url` or `DASHSCOPE_BASE_URL` from `bl config show`):
+4. **Infer from the effective DashScope endpoint** (explicit `--base-url` first, otherwise use `DASHSCOPE_BASE_URL` when `bl config show --output json` reports `active.base_url` as `env`, or `base_url` for the selected Profile):
    - `https://dashscope-intl.aliyuncs.com` → `international`
    - `https://dashscope.aliyuncs.com` or `https://dashscope-us.aliyuncs.com` → `domestic`
 5. **Still unclear** — ask the user which console they use; do not assume domestic.

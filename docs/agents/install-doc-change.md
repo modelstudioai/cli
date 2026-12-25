@@ -30,7 +30,7 @@
 ## 完成后自查
 
 ```sh
-pnpm -F bailian-cli test -- tests/install-doc.test.ts
+vp test packages/cli/tests/install-doc.test.ts
 cmp -s INSTALL.md ../bailian-cli-static-resources/public/install.txt
 curl -L -s "https://bailian.aliyun.com/cli/install.md?verify=$(date +%s)"
 ```

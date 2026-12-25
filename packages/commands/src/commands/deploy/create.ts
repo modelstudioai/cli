@@ -44,8 +44,9 @@ const CREATE_FLAGS = {
     type: "string",
     valueHint: "<plan>",
     description: {
-      "en-US": "Billing plan: lora (default, Token-billed) | ptu (throughput reservation) | mu",
-      "zh-CN": "计费方案：lora（默认，按 Token 计费）| ptu（吞吐预留）| mu",
+      "en-US": "Plan: lora (text/image default) | ptu (reserved throughput) | mu (audio default)",
+      "zh-CN":
+        "计费方案：lora（文本和图像默认，按 Token 计费）| ptu（吞吐预留）| mu（语音默认，按模型单元计费）",
     },
   },
   deploySpec: {
