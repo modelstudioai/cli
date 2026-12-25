@@ -217,19 +217,21 @@ export class Client {
 
   /** Read a reusable signer without refreshing, exchanging or persisting credentials. */
   async peekCachedOpenApiCredential(): Promise<OpenApiCredential | undefined> {
-    if (this.deps.openApiCred) return this.deps.openApiCred;
-    try {
-      return await this.deps.openApiProvider?.peekCachedOpenApiCredential?.();
-    } catch {
-      return undefined;
+    if (this.deps.openApiProvider) {
+      try {
+        return await this.deps.openApiProvider.peekCachedOpenApiCredential?.();
+      } catch {
+        return undefined;
+      }
     }
+    return this.deps.openApiCred;
   }
 
   /** Read-only signing availability; unreadable or conflicting state is not absence. */
   async probeSigningSnapshot(): Promise<SigningProbe> {
+    if (this.deps.openApiProvider) return readSigningProbe(this.deps.openApiProvider);
     if (this.deps.openApiCred) return { state: "ready", credential: this.deps.openApiCred };
-    if (!this.deps.openApiProvider) return { state: "absent" };
-    return readSigningProbe(this.deps.openApiProvider);
+    return { state: "absent" };
   }
 
   async probeSigningState(): Promise<SigningState> {

@@ -137,13 +137,11 @@ export async function scanPathHitsInProcess(
       const entries = await readdir(directory);
       const exact = new Set(entries);
       const byName = new Map(entries.map((name) => [name.toLowerCase(), name]));
-      directoryLoop: for (const bin of request.binNames) {
-        let timedOut = false;
+      bins: for (const bin of request.binNames) {
         for (const extension of extensions) {
           if (Date.now() >= dirDeadline) {
             result.unexamined.push(directory);
-            timedOut = true;
-            break;
+            break bins;
           }
           const candidate = windows
             ? byName.get(`${bin}${extension}`.toLowerCase())
@@ -160,7 +158,6 @@ export async function scanPathHitsInProcess(
           }
           break;
         }
-        if (timedOut) continue directoryLoop;
       }
       progress(directory);
     } catch (error) {
@@ -184,7 +181,7 @@ export async function scanPathHitsInProcess(
   try {
     result.runningTarget = await realpath(request.entry);
   } catch {
-    result.runningTarget = request.entry;
+    // Keep the target unknown when the entry cannot be resolved.
   }
   for (const hit of result.hits) {
     const version = await packageVersion(hit, request.npmPackage);

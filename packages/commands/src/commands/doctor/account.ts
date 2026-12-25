@@ -877,7 +877,12 @@ async function checkModelLimits(
       }),
     };
   const quotas = response.output.quotas;
-  const count = serverCountLabelText(response.output?.total, quotas.length);
+  const rawTotal: unknown = response.output?.total;
+  const parsedTotal = countValue(rawTotal);
+  const inconsistent =
+    rawTotal != null && (parsedTotal === undefined || parsedTotal < quotas.length);
+  const safeTotal = inconsistent ? undefined : parsedTotal;
+  const count = serverCountLabelText(safeTotal, quotas.length);
   const total = localize(count);
   const countEn = typeof count === "string" ? count : count["en-US"];
   const countZh = typeof count === "string" ? count : count["zh-CN"];
@@ -885,8 +890,8 @@ async function checkModelLimits(
     ...new Set(quotas.map((quota) => quota.workspace_id).filter((value) => Boolean(value))),
   ];
   return {
-    status: DoctorStatus.Pass,
-    reason: null,
+    status: inconsistent ? DoctorStatus.Unknown : DoctorStatus.Pass,
+    reason: inconsistent ? DoctorReason.Inconclusive : null,
     ...localizedHeadline(localize, {
       "en-US": `${countEn} limit row(s) visible to this key`,
       "zh-CN": `当前 Key 可见限流记录 ${countZh} 条`,
@@ -897,11 +902,20 @@ async function checkModelLimits(
         `, ` +
         localize({ "en-US": "server total", "zh-CN": "服务端 total" }) +
         ` ${total}`,
+      ...(inconsistent
+        ? [
+            localize({
+              "en-US":
+                "The server total is invalid or smaller than the returned rows; only the lower bound is shown.",
+              "zh-CN": "服务端总数无效或小于已返回条数，仅展示本页下限。",
+            }),
+          ]
+        : []),
       ...(workspaces.length > 0
         ? [`${localize({ "en-US": "workspace", "zh-CN": "工作空间" })} ${workspaces.join(", ")}`]
         : []),
     ],
-    structured: { total: response.output?.total, workspaces },
+    structured: { total: safeTotal ?? null, rows_read: quotas.length, workspaces },
     suggestion: formatCommand(identity, "quota list --model <model>"),
   };
 }

@@ -998,28 +998,76 @@ test.each([
   },
 );
 
-test.each([undefined, 0, 5])(
+test.each([
+  ["missing", undefined, 1, "at least 1", "至少 1", "pass", null],
+  ["valid zero", 0, 0, "0", "0", "pass", 0],
+  ["valid positive", 5, 1, "5", "5", "pass", 5],
+] as const)(
   "model-limit headline stays bilingual when server total is %s",
-  async (total) => {
+  async (_label, total, rows, countEn, countZh, status, structuredTotal) => {
     vi.spyOn(httpTransport, "fetch").mockImplementation(async () =>
-      Response.json({ output: { total, quotas: [{ model: "fixture" }] } }),
+      Response.json({
+        output: {
+          total,
+          quotas: Array.from({ length: rows }, (_unused, index) => ({ model: `fixture-${index}` })),
+        },
+      }),
     );
     const args = ["--api-key", "fixture-key"];
     const english = await report(args, { language: "en-US" });
     const chinese = await report(args, { language: "zh-CN" });
-    const expected =
-      total === undefined
-        ? {
-            "en-US": "at least 1 limit row(s) visible to this key",
-            "zh-CN": "当前 Key 可见限流记录 至少 1 条",
-          }
-        : {
-            "en-US": `${total} limit row(s) visible to this key`,
-            "zh-CN": `当前 Key 可见限流记录 ${total} 条`,
-          };
+    const expected = {
+      "en-US": `${countEn} limit row(s) visible to this key`,
+      "zh-CN": `当前 Key 可见限流记录 ${countZh} 条`,
+    };
     expect(english.model_limits.headlineI18n).toEqual(expected);
     expect(chinese.model_limits.headlineI18n).toEqual(expected);
     expect(english.model_limits.headline).toBe(expected["en-US"]);
     expect(chinese.model_limits.headline).toBe(expected["zh-CN"]);
+    expect(english.model_limits.status).toBe(status);
+    expect(chinese.model_limits.status).toBe(status);
+    expect(english.model_limits.structured).toMatchObject({
+      total: structuredTotal,
+      rows_read: rows,
+    });
+    expect(chinese.model_limits.structured).toMatchObject({
+      total: structuredTotal,
+      rows_read: rows,
+    });
+  },
+);
+
+test.each([
+  ["zero with returned rows", 0, 1],
+  ["negative with returned rows", -1, 1],
+  ["invalid with returned rows", "invalid", 1],
+  ["smaller than returned rows", 1, 2],
+] as const)(
+  "model-limit total %s is inconclusive instead of an exact count",
+  async (_label, total, rows) => {
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async () =>
+      Response.json({
+        output: {
+          total,
+          quotas: Array.from({ length: rows }, (_unused, index) => ({ model: `fixture-${index}` })),
+        },
+      }),
+    );
+    const args = ["--api-key", "fixture-key"];
+    const english = await report(args, { language: "en-US" });
+    const chinese = await report(args, { language: "zh-CN" });
+    const expected = {
+      "en-US": `at least ${rows} limit row(s) visible to this key`,
+      "zh-CN": `当前 Key 可见限流记录 至少 ${rows} 条`,
+    };
+    expect(english.model_limits.headlineI18n).toEqual(expected);
+    expect(chinese.model_limits.headlineI18n).toEqual(expected);
+    for (const row of [english.model_limits, chinese.model_limits]) {
+      expect(row.status).toBe("unknown");
+      expect(row.reason).toBe("inconclusive");
+      expect(row.structured).toMatchObject({ total: null, rows_read: rows });
+    }
+    expect(english.model_limits.evidence?.join(" ")).toContain("only the lower bound");
+    expect(chinese.model_limits.evidence?.join(" ")).toContain("仅展示本页下限");
   },
 );

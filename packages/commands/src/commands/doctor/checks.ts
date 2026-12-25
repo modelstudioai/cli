@@ -422,13 +422,13 @@ export async function checkPath(
         ...(blind ?? []),
         localize({
           "en-US":
-            "The PATH scan stopped before identifying the running executable; duplicate installs cannot be confirmed.",
-          "zh-CN": "PATH 扫描在确认当前运行文件前中止，无法确认是否存在重复安装。",
+            "The running executable could not be resolved; duplicate installs cannot be confirmed.",
+          "zh-CN": "未能解析当前运行文件，无法确认是否存在重复安装。",
         }),
       ],
       ...localizedSuggestion(localize, {
-        "en-US": "Check slow PATH entries and retry.",
-        "zh-CN": "请检查响应缓慢的 PATH 目录后重试。",
+        "en-US": "Check PATH access and the running executable, then retry.",
+        "zh-CN": "请检查 PATH 访问和当前运行文件后重试。",
       }),
     };
   }
