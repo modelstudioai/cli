@@ -244,7 +244,7 @@ bl parsex extract submit --workspace-id <workspace-id> --parsed-file-biz-id <par
 bl parsex extract result --workspace-id <workspace-id> --biz-id <extract-biz-id> --follow --output json
 ```
 
-Use an ordinary API key and a workspace with ParseX access. Submission returns `data.biz_id` immediately; `result --follow` waits for completion. `schema.json` contains a JSON Schema object, for example `{"type":"object","properties":{"title":{"type":"string"}}}`. Inputs are accessible HTTP(S) URLs; extraction also accepts a retained document parsing task. See the [ParseX command guide](docs/parsex.md) for processing options, result slices, OSS credentials, dry-run and polling behavior.
+Use an ordinary API key and a workspace with ParseX access. Submission returns `data.biz_id` immediately; `result --follow` waits for completion. `schema.json` contains a JSON Schema object, for example `{"type":"object","properties":{"title":{"type":"string"}}}`. `--file-url` accepts HTTP(S) URLs and local paths. Local uploads use Console OSS and require Console access (`bl auth login --oauth`). Extraction also accepts a retained document parsing task. See the [ParseX command guide](docs/parsex.md) for processing options, result slices, OSS credentials, dry-run and polling behavior.
 
 ## Batch Inference
 
