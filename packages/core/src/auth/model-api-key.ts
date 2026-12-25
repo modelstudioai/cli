@@ -54,7 +54,7 @@ function modelConsoleProfile(sources: ResolutionSources) {
   const { region } = telemetryConsoleScope(file);
   const origin =
     region === "cn-beijing" ? REGIONS.cn : region === "ap-southeast-1" ? REGIONS.intl : undefined;
-  if (!origin || (file.base_url && file.base_url !== origin)) return undefined;
+  if (!origin || file.base_url || file.api_key) return undefined;
   const oauth = file.aliyun_oauth?.console_enabled ? file.aliyun_oauth : undefined;
   const token = file.access_token?.trim();
   if (!oauth && !token) {
@@ -75,7 +75,6 @@ async function prepareModelConsole(
   sources: ResolutionSources,
   options: ModelAccessOptions,
   selected: NonNullable<ReturnType<typeof modelConsoleProfile>>,
-  useWorkspaceEndpoint = true,
 ) {
   const { file, configName } = sources;
   const { settings, identity } = options;
@@ -124,7 +123,7 @@ async function prepareModelConsole(
 
   const workspaceOrigin = workspaceEndpointOrigin(target.endpoint, scope.region);
   if (
-    (useWorkspaceEndpoint && !workspaceOrigin) ||
+    !workspaceOrigin ||
     typeof target.workspaceId !== "string" ||
     !/^[a-zA-Z0-9_-]+$/.test(target.workspaceId) ||
     /^(trial|token-plan)$/i.test(target.workspaceId)
@@ -142,7 +141,7 @@ async function prepareModelConsole(
 /** Missing ordinary model access is provisioned once, in the selected durable Console Profile. */
 export async function ensureModelApiKey(
   sources: ResolutionSources,
-  options: ModelAccessOptions & { useWorkspaceEndpoint: boolean },
+  options: ModelAccessOptions,
 ): Promise<ConfigFile | undefined> {
   const { settings, identity } = options;
   const { configName } = sources;
@@ -173,15 +172,19 @@ export async function ensureModelApiKey(
   // can legitimately use different tokens after automatic renewal.
   const checkProfile = (current: ConfigFile) => {
     if (
-      current.base_url !== sources.file.base_url ||
       current.workspace_id !== sources.file.workspace_id ||
       !sameConsoleProfile(sources.file, current, true)
     )
       throw cannotSave();
-    if (!current.api_key?.trim()) return undefined;
+    if (!current.api_key?.trim()) {
+      if (current.base_url) throw cannotSave();
+      return undefined;
+    }
     // A concurrent caller may already have saved a key for the same target.
     if (
       current._model_key_origin?.origin !== initial.origin ||
+      !current.base_url ||
+      current.base_url !== current._model_key_origin.workspaceOrigin ||
       !current._model_key_origin.workspaceId ||
       (workspaceId && current._model_key_origin.workspaceId !== workspaceId)
     )
@@ -201,7 +204,6 @@ export async function ensureModelApiKey(
         reusableSources(file),
         options,
         selected,
-        options.useWorkspaceEndpoint,
       );
       const creator = client.withConsoleSwitchAgent(target.switchAgent);
       let existing: ConfigFile | undefined;
@@ -263,6 +265,7 @@ export async function ensureModelApiKey(
           saved = {
             ...current,
             api_key: apiKey,
+            base_url: workspaceOrigin,
             _model_key_request: undefined,
             _model_key_origin: {
               origin,

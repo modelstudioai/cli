@@ -199,9 +199,9 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Model API Key: the first model command can create an ordinary key when the Profile lacks one. Import an ordinary key with --api-key and --base-url. Token Plan keys (sk-sp-) can omit --base-url. Token Plan subscription keys are for calling models, not for seat/member management.",
+        "When neither a model API key nor a base URL is set, the first model command can create an ordinary key and save it with its workspace endpoint. Import an ordinary key with --api-key and --base-url. Token Plan keys (sk-sp-) can omit --base-url. Token Plan subscription keys are for calling models, not for seat/member management.",
       "zh-CN":
-        "模型 API Key：Profile 缺少 Key 时，首次调用模型可创建普通 Key。导入普通 Key 须同时传入 --api-key 和 --base-url。Token Plan（sk-sp-）可省略地址。Token Plan 订阅 Key 只用于调模型，不用于席位/成员管理。",
+        "未配置 API Key 和 Base URL 时，首次调用模型可自动创建普通 API Key，并将它与工作空间地址一起保存。导入普通 Key 须同时传入 --api-key 和 --base-url。Token Plan（sk-sp-）可省略地址。Token Plan 订阅 Key 只用于调模型，不用于席位/成员管理。",
     },
     {
       "en-US":

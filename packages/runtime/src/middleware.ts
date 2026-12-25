@@ -387,11 +387,9 @@ export const authStage: Middleware = async (ctx, next) => {
         openApiAccountSources: control,
       });
     }
-    const route = resolveApiKeyRoute(
-      capability,
-      ctx.flags,
-      command.usesFixedModelEndpoint?.(ctx.flags),
-    );
+    // Only MCP uses --url as the recipient of a Key. Never provision one for that destination.
+    const externalMcp = capability.split(".")[0] === "mcp" && Boolean(ctx.flags.url);
+    const fixedTarget = externalMcp || command.usesFixedModelEndpoint?.(ctx.flags);
     let apiSources = selection.sources;
     if (selection.fallbackFrom) {
       writeApiKeyFallbackNotice(ctx, selection.fallbackFrom);
@@ -412,10 +410,7 @@ export const authStage: Middleware = async (ctx, next) => {
     let missingKey: CredentialError | undefined;
     const requireCredential = !settings.dryRun || Boolean(command.prepare);
     try {
-      cred = resolveApiKey(
-        apiSources,
-        route === "external" || Boolean(command.usesFixedModelEndpoint?.(ctx.flags)),
-      );
+      cred = resolveApiKey(apiSources, fixedTarget);
     } catch (err) {
       const missing = err instanceof CredentialError && err.reason === "missing-api-key";
       if (
@@ -423,7 +418,7 @@ export const authStage: Middleware = async (ctx, next) => {
         apiKeyRequirement === true &&
         ctx.provisionModelKey &&
         needsOpenApi !== false &&
-        route !== "external"
+        !externalMcp
       ) {
         missingKey = err;
       } else if (requireCredential && !(missing && apiKeyRequirement === "optional")) {
@@ -439,16 +434,10 @@ export const authStage: Middleware = async (ctx, next) => {
       writeModelConnectionMismatchNotice(ctx, provenance.apiKeySource, provenance.baseUrlSource);
     }
     if (missingKey) {
-      const provisioned = await ensureModelApiKey(apiSources, {
-        ...modelOptions,
-        useWorkspaceEndpoint: route === "inference",
-      });
+      const provisioned = await ensureModelApiKey(apiSources, modelOptions);
       if (provisioned) {
         apiSources = { ...apiSources, file: provisioned };
-        cred = resolveApiKey(
-          apiSources,
-          route === "external" || Boolean(command.usesFixedModelEndpoint?.(ctx.flags)),
-        );
+        cred = resolveApiKey(apiSources, fixedTarget);
       } else if (requireCredential) throw missingKey;
     }
     const modelEndpoint = resolveModelBaseUrlState(apiSources);
@@ -696,30 +685,3 @@ export const confirmationStage: Middleware = async (ctx, next) => {
 export const runCommandStage: Middleware = async (ctx) => {
   await runPreparedCommand(ctx);
 };
-
-/** A Key can be shared by services without overriding their own hosts.
- * Use the effective capability, e.g. model-backed search resolves to text.chat.
- * Only MCP uses --url as the recipient of the Key (speech uses it for input). */
-function resolveApiKeyRoute(
-  capability: string,
-  flags: RunContext["flags"],
-  fixed = false,
-): "external" | "service" | "inference" {
-  const [service, , subcommand] = capability.split(".");
-  if (service === "mcp" && flags.url) return "external";
-  if (fixed) return "service";
-  switch (service) {
-    case "text":
-    case "vision":
-    case "embedding":
-    case "rerank":
-    case "omni":
-    case "image":
-    case "video":
-      return "inference";
-    case "speech":
-      return subcommand ? "service" : "inference";
-    default:
-      return "service";
-  }
-}

@@ -193,6 +193,12 @@ export function makeAuthStore(
           }
           const next = existing as ConfigFile;
           if (patch.api_key) {
+            if (
+              patch.base_url === undefined &&
+              current._model_key_origin?.workspaceOrigin === current.base_url &&
+              patch.api_key !== current.api_key
+            )
+              delete next.base_url;
             delete next._model_key_request;
             delete next._model_key_origin;
           }

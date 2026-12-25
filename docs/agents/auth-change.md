@@ -117,11 +117,11 @@ defineCommand({ auth }) → runtime/authStage → ctx.client → command.run(ctx
 - `packages/core/src/client/console-session.ts` 集中管理 Console 凭证、换票、重试、并发协调及落盘；`Client.console()` 委托给该内部模块，对外调用方式不变。
 - `resolveCLIAccessTokenTarget()` 使用控制台地域，未设置时按控制台站点取默认值。Console 和 AK/SK 在同一 Profile 共用地域和空间。模型地址不参与控制面地域选择。
 - 登录 OAuth 时保留可用的独立 Console Token、目标和 UID。登录 Console 时保留 OAuth 的可用状态。业务请求、建 Key 和 `auth status` 均优先使用可用的 Console Token。缺失、过期或已被拒绝时使用同一套兑换规则。保留显式凭据的优先级，在当前 Profile 内优先使用可用的 OAuth，OAuth 不可用时再用静态 AK/SK。无需匹配旧 Token 的签发账号，也不要求用户确认。需要指定账号时请显式选择 Profile。
-- bl 内置命令只要必须使用普通 API Key 就统一尝试自动建 Key，无需登记命令名单。可选 Key、本地操作、命令扩展包和 MCP 自定义接收地址不触发创建。已有 Key 时直接使用显式地址、该 Key 绑定的地址或本地配置的工作空间和地域，不调用 Console 查询地址。预发、静态 dry-run、Token Plan 和自定义服务地址不自动创建。
-- 工作空间列表按 `total` 翻页。建 Key 按目标空间的 `tenantId` 选择身份，校验服务返回的专属地址和地域。独立服务不依赖推理地址的有效性。
-- 已保存的公共地址继续使用，失效后透传服务端错误。缺少地址和空间时，命令行或环境变量注入的普通 Key 需补齐地址。存量 Profile 缺少地址和空间时，仅拼接当前地域的 trial 地址。网关能力由服务端判断，CLI 不根据地域、网关类型或业务命令提前拒绝。禁止跨地域、跨网关重试。工作空间和订阅地址均不把 trial 当作空间 ID。
+- bl 内置命令需要普通 API Key，且 Key 与地址都未配置时才尝试自动创建。已有地址时提示补充 Key。可选 Key、本地操作、命令扩展包和 MCP 自定义接收地址不触发创建。已有 Key 时直接使用显式地址、该 Key 绑定的地址或本地配置的工作空间和地域，不调用 Console 查询地址。预发、静态 dry-run、Token Plan 和自定义服务地址不自动创建。
+- 工作空间列表按 `total` 翻页。建 Key 按目标空间的 `tenantId` 选择身份，校验服务返回的专属地址和地域。所有入口在建 Key 前都要求专属地址有效。
+- 已保存的公共地址继续使用，失效后透传服务端错误。命令行或环境变量注入的普通 Key 需在同一来源补齐地址。存量 Profile 缺少地址和空间时，仅拼接当前地域的 trial 地址。网关能力由服务端判断，CLI 不根据地域、网关类型或业务命令提前拒绝。禁止跨地域、跨网关重试。工作空间和订阅地址均不把 trial 当作空间 ID。
 - 同步 Batch 对话优先使用显式指定的地址。国际站和 Token Plan 使用当前地址，国内默认使用 Batch 专用地址。静态预览不联网查询。
-- 自动建 Key 时只为本次创建设置 `switchAgent`，不改默认身份。校验目标空间及官方端点后，向 `createApiKey4AgentV4` 发送 `Data.reqDTO`，核对响应中的 `workspace_id` 后保存。未指定空间时，仅自动建 Key 会查询唯一的默认空间（`defaultAgent === true`）。无匹配或多个匹配时提示指定空间，不创建 Key。
+- 自动建 Key 时只为本次创建设置 `switchAgent`，不改默认身份。校验目标空间及官方端点后，向 `createApiKey4AgentV4` 发送 `Data.reqDTO`，核对响应中的 `workspace_id` 后，将 `api_key`、`base_url` 及空间绑定记录一次写入，不覆盖控制台的 `workspace_id`。未指定空间时，仅自动建 Key 会查询唯一的默认空间（`defaultAgent === true`）。无匹配或多个匹配时提示指定空间，不创建 Key。
 - 查询工作空间和创建 Key 时复用有效的 OAuth Console Token，仅切换空间不会触发重新兑换。自动续期或 UID 查询失败均不阻止保存 Key。单次命令开始后，若用户改动所选 Profile 的凭据或目标，停止本轮兑换或自动建 Key。等待锁、发出建 Key 请求和写回结果时均检查，避免使用另一个账号的 Key。自动建 Key 期间若用户手动配置了 Key，保留用户配置并停止本次调用。只有同一目标下由并发命令自动创建、来源记录与 Key 匹配时才复用。
 - 同一 Client 共享在途换票。跨进程在同一把兑换锁内回读、按需签发和保存，只复用签名身份、目标作用域一致且未被拒绝或过期的 Token。显式 `--console-switch-agent` 不修改 Profile 默认值。同一套静态 AK/SK 并发更新默认 Token 时，代理换票独立完成，不复用或覆盖新签发的默认 Token。环境变量和 flag 提供的临时签名凭证换得的 Token 不落盘。
 - OAuth 登录保存授权码兑换所得的会话，首次业务调用再按需获取 STS 和 Console Token。新 Token 在业务请求前保存。标准错误流提示兑换来源（OAuth、AK/SK、STS 或 Console Token），不打印凭证内容。OAuth 退出或切换导致保存中止时，停止本次命令，不提示已保存。账号 UID 依照遥测开关单独查询，失败不影响业务。收到结构化 `NotLogined`（包括 HTTP 401/403）时记录本次被拒的 Token，原请求不重放，下次命令再准备凭证。

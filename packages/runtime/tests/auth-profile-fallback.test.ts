@@ -629,14 +629,15 @@ test("missing ordinary key is created through Zelda once for concurrent model ca
   expect(second.client.baseUrl).toBe(first.client.baseUrl);
   expect(readConfigFile("company-plan")).toMatchObject({
     api_key: "sk-fixture-model-key",
+    base_url: "https://" + workspaceHost,
     access_token: "saved-console-token",
     _model_key_origin: { origin: "https://dashscope.aliyuncs.com" },
   });
 });
 
 const workspaceHost = "server-assigned-02.cn-beijing.maas.aliyuncs.com";
-test.each(["", workspaceHost])(
-  "built-in services use the same registered or derived workspace origin (%s)",
+test.each(["", "trial.cn-beijing.maas.aliyuncs.com", workspaceHost])(
+  "built-in services require a valid endpoint before creating a Key (%s)",
   async (endpoint) => {
     useTempConfigDir();
     await writeConfigFile(
@@ -647,10 +648,18 @@ test.each(["", workspaceHost])(
     for (let run = 0; run < 2; run++) {
       const ctx = makeContext(["mcp", "call"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
       ctx.provisionModelKey = true;
+      if (endpoint !== workspaceHost) {
+        await expect(runAuth(ctx)).rejects.toThrow(/Invalid workspace endpoint/);
+        expect(calls).toEqual(["listMyWorkSpaces"]);
+        const saved = readConfigFile("company-plan");
+        expect(saved.api_key).toBeUndefined();
+        expect(saved.base_url).toBeUndefined();
+        return;
+      }
       await runAuth(ctx);
       expect(ctx.client.exportApiCredential()?.token).toBe("sk-test.part-2.fixture");
       expect(ctx.client.url("/api", () => "https://service.example.test")).toBe(
-        "https://" + (endpoint || "ws_wfixture.cn-beijing.maas.aliyuncs.com") + "/api",
+        "https://" + endpoint + "/api",
       );
     }
     expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4"]);
@@ -862,7 +871,7 @@ test.each([
   ["domestic", "cn-beijing", "https://dashscope.aliyuncs.com"],
   ["international", "ap-southeast-1", "https://dashscope-intl.aliyuncs.com"],
 ] as const)(
-  "workspace key creation honors a configured %s base URL until it is unset",
+  "a saved %s URL alone cannot trigger creation until it is unset",
   async (site, region, baseUrl) => {
     useTempConfigDir();
     const profile = "company-plan";
@@ -890,16 +899,39 @@ test.each([
       expect(ctx.client.exportApiCredential()?.token).toBe("sk-test.part-2.fixture");
       return ctx.client.url("/api/v1/test");
     };
-    expect(await invoke()).toBe(baseUrl + "/api/v1/test");
-    expect(await invoke()).toBe(baseUrl + "/api/v1/test");
-    expect(await invoke({ workspaceId: "ws-other" })).toBe(baseUrl + "/api/v1/test");
+    await expect(invoke()).rejects.toMatchObject({ reason: "missing-api-key" });
     expect(readConfigFile(profile).base_url).toBe(baseUrl);
-    expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4"]);
+    expect(calls).toEqual([]);
     await config.unset(["base_url"]);
-    expect(await invoke()).toBe("https://ws_wfixture." + region + ".maas.aliyuncs.com/api/v1/test");
+    const createdUrl = "https://" + endpoint;
+    expect(await invoke()).toBe(createdUrl + "/api/v1/test");
+    expect(readConfigFile(profile)).toMatchObject({
+      base_url: createdUrl,
+      api_key: "sk-test.part-2.fixture",
+    });
+    expect(await invoke()).toBe(createdUrl + "/api/v1/test");
     expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4"]);
   },
 );
+
+test("replacing an automatic Key alone does not retain its paired endpoint", async () => {
+  useTempConfigDir();
+  const config = "company-plan";
+  await writeConfigFile(
+    { access_token: "saved-console-token", workspace_id: "ws_wfixture" },
+    config,
+  );
+  mockWorkspaceCreation();
+  const context = makeContext(["text", "chat"], { config }, { DO_NOT_TRACK: "1" });
+  context.provisionModelKey = true;
+  await runAuth(context);
+  expect(readConfigFile(config).base_url).toBe("https://" + workspaceHost);
+  await context.authStore.login({ api_key: "sk-replacement" });
+  const saved = readConfigFile(config);
+  expect(saved.api_key).toBe("sk-replacement");
+  expect(saved.base_url).toBeUndefined();
+  expect(saved._model_key_origin).toBeUndefined();
+});
 
 test.each(["flag", "env", "profile"])(
   "workspace from %s scopes creation and reuses the V4 key and official endpoint",
@@ -1385,7 +1417,7 @@ test.each(
   async ({ phase, change }) => {
     useTempConfigDir();
     const base_url = "https://dashscope.aliyuncs.com";
-    await writeConfigFile({ access_token: "account-a", base_url }, "company-plan");
+    await writeConfigFile({ access_token: "account-a" }, "company-plan");
     const ctx = makeContext(
       ["text", "chat"],
       { config: "company-plan" },

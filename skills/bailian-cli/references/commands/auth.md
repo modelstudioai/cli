@@ -79,7 +79,7 @@ bl auth generate-access-token --access-key-id LTAIxxxxx --access-key-secret xxxx
 
 - Pick a login mode for your scenario. These are alternatives, not ordered setup steps.
 - Interactive Console or OpenAPI: prefer --oauth. It obtains a console session and temporary STS on demand — no permanent AccessKey required.
-- Model API Key: the first model command can create an ordinary key when the Profile lacks one. Import an ordinary key with --api-key and --base-url. Token Plan keys (sk-sp-) can omit --base-url. Token Plan subscription keys are for calling models, not for seat/member management.
+- When neither a model API key nor a base URL is set, the first model command can create an ordinary key and save it with its workspace endpoint. Import an ordinary key with --api-key and --base-url. Token Plan keys (sk-sp-) can omit --base-url. Token Plan subscription keys are for calling models, not for seat/member management.
 - Already have AK/SK, or prefer that path: use --open-api (or env/flags). No need to switch to OAuth.
 - --console is a compatible browser login when the user asks for it or OAuth is unavailable.
 - Auth labels on commands mean which credential the command needs at runtime, not how you log in. Having credentials does not mean full permissions.

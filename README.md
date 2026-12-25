@@ -291,7 +291,7 @@ Aliyun OAuth credentials are stored as **plaintext** in a separate `oauth/<sessi
 
 A Profile can hold an API key, a Console login and OAuth together. Signing in with OAuth preserves a usable Console token. Console requests reuse that token first. If it is missing or known to be invalid, the CLI tries OAuth and then a saved AccessKey pair.
 
-Console capability commands (model list, flow-agent list, workspace, account usage and quota, rate-limit increases, direct console calls) can use this browser login or Aliyun OAuth above. Outside pre-release, the first built-in command that requires an ordinary API key creates and saves an ordinary API key through the Console gateway when the selected Profile lacks a key and has a saved OAuth session, Console login, or long-term AccessKey pair. An existing key or explicit connection override takes precedence. Token Plan and other subscription plans cannot use `--console` for inference; use the API Key login below.
+Console capability commands (model list, flow-agent list, workspace, account usage and quota, rate-limit increases, direct console calls) can use this browser login or Aliyun OAuth above. Outside pre-release, the first built-in command that requires an ordinary API key creates and saves an ordinary API key through the Console gateway when the selected Profile has neither a key nor a base URL and has a saved OAuth session, Console login, or long-term AccessKey pair. An existing key or explicit connection override takes precedence. Token Plan and other subscription plans cannot use `--console` for inference; use the API Key login below.
 
 ```bash
 bl auth login --console
@@ -317,9 +317,9 @@ Input must be one raw token (up to 64 KiB), not JSON or `Bearer ...`; interactiv
 
 ### API Key
 
-Built-in commands use an existing API key first. If a required ordinary API key is missing, they can use the current Profile’s Console session, OAuth, or static AK/SK to create a regular API key. The CLI saves the key to that Profile and reports the change. Switching workspaces keeps the existing key, so check that it can access the target workspace.
+Built-in commands use an existing API key first. If neither an API key nor a base URL is configured, they can use the current Profile’s Console session, OAuth, or static AK/SK to create a regular API key. The CLI saves the key and workspace endpoint together in that Profile. If only a base URL is configured, supply its matching key. Switching workspaces keeps the existing key, so check that it can access the target workspace.
 
-For automatic creation, the CLI checks `--workspace-id` (where supported), then `BAILIAN_WORKSPACE_ID`, then the Profile’s `workspace_id`. It creates the key in the selected workspace. For real-time inference, an explicitly configured `base_url` takes precedence over the workspace endpoint, including on the first request. Creation stops if the workspace cannot be resolved. Without a workspace ID, the CLI selects the only workspace marked as default. If there is no unique default, specify the workspace before creating a key. A dry run never creates a key.
+For automatic creation, the CLI checks `--workspace-id` (where supported), then `BAILIAN_WORKSPACE_ID`, then the Profile’s `workspace_id`. The CLI verifies the selected workspace’s endpoint before creating a key. A missing or invalid endpoint stops creation. Without a workspace ID, the CLI selects the only workspace marked as default. If there is no unique default, specify the workspace before creating a key. A dry run never creates a key.
 
 **Cloud Skills and MCP.** Use your workspace endpoint for these services. The CLI sends requests to the configured host and returns service errors directly.
 
