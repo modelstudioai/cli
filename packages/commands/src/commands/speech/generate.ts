@@ -294,15 +294,15 @@ export default defineCommand({
   exampleArgs: [
     {
       "en-US":
-        '--workspace-id <id> --text-prompt "Generate a short podcast about city nightscapes." --dry-run --output json',
+        '--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --text-prompt "Generate a short podcast about city nightscapes." --dry-run --output json',
       "zh-CN":
-        '--workspace-id <id> --text-prompt "生成两位主持人讨论城市夜景的短播客。" --dry-run --output json',
+        '--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --text-prompt "生成两位主持人讨论城市夜景的短播客。" --dry-run --output json',
     },
     {
       "en-US":
-        '--workspace-id <id> --text-prompt "Introduce today\'s weather with @voice1." --audio ./reference.wav --out-dir ./audio',
+        '--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --text-prompt "Introduce today\'s weather with @voice1." --audio ./reference.wav --out-dir ./audio',
       "zh-CN":
-        '--workspace-id <id> --text-prompt "用 @voice1 的声音介绍今天的天气。" --audio ./reference.wav --out-dir ./audio',
+        '--base-url https://ws-example.cn-beijing.maas.aliyuncs.com --text-prompt "用 @voice1 的声音介绍今天的天气。" --audio ./reference.wav --out-dir ./audio',
     },
   ],
   validate: (flags: GenerateFlags) => {

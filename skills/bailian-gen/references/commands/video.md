@@ -147,7 +147,7 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 - Prime mode requires an explicit model.
 - HappyWan uses the selected model base URL. Check the endpoint and model region if the service rejects the request.
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
-- Prime endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise workspace is resolved from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.
+- Prime uses the current model endpoint. Use --base-url to select a different endpoint.
 
 #### Examples
 
@@ -172,7 +172,7 @@ bl video generate --prompt "A cat playing with a ball" --watermark false
 ```
 
 ```bash
-bl video generate --prime --workspace-id <id> --model wan3.0-video-prime --prompt "Ocean waves at sunset"
+bl video generate --prime --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --model wan3.0-video-prime --prompt "Ocean waves at sunset"
 ```
 
 ### `bl video ref`

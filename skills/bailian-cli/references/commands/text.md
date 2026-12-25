@@ -54,7 +54,7 @@ Index: [index.md](index.md)
 - --batch sends one synchronous Batch Chat request, non-streaming even in TTY; cannot combine with --prime, --api responses or --stream. --message/--messages-file supply one request's conversation context, not independent file requests. File inference uses batch create/get/download: create returns a task ID without waiting for completion. Use --base-url to specify the Batch endpoint. Domestic connections default to the Batch host. International and Token Plan connections keep their endpoint. No automatic fallback or POST replay.
 - Batch Chat total request timeout defaults to 300s; --timeout must be 60–3600s.
 - Prime mode requires an explicit model and currently supports only the Chat Completions API.
-- Prime endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise workspace is resolved from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.
+- Prime uses the current model endpoint. Use --base-url to select a different endpoint.
 - --enable-search maps to Chat Completions enable_search and requires a model with built-in web search; whitelisted models (qwen4-max, qwen3.8-max) enable it by default unless --enable-search false is passed. Responses: use --builtin-tool web_search or --tool '{"type":"web_search"}'.
 - --builtin-tool enables Responses tools (web_search, web_extractor, code_interpreter, web_search_image, image_search). Chat only maps web_search→enable_search and code_interpreter→enable_code_interpreter (forced streaming; conflicts with --no-stream). --builtin-tool web_extractor auto-adds web_search; the --tool path does not auto-add companions—bare --tool {"type":"web_extractor"} requires an explicit web_search (or use --builtin-tool web_extractor). Responses code_interpreter does not require streaming. When --enable-thinking is omitted, Responses web_extractor/code_interpreter and Chat code_interpreter default enable_thinking=true (billable reasoning tokens); pass --enable-thinking false to opt out where the API allows. image_search requires --image (or messages-file input_image) and --api responses. Tool call details appear only in non-streaming --output json (streaming JSON returns { content } only): in a TTY use --no-stream --output json for structured results such as image_search_call. web_search_image / image_search can be slow—raise --timeout; keep streaming only when you want progressive text rather than the full tool payload. Image shortest side must be >10px (service-enforced). Token Plan connections are unverified for these tools.
 - For dedicated Qwen-MT text translation, use `text translate` instead of this chat entry.
@@ -122,7 +122,7 @@ bl text chat --enable-search true --message "Latest news about Alibaba Cloud"
 ```
 
 ```bash
-bl text chat --prime --workspace-id <id> --model glm-5.3-prime --message "Explain this code"
+bl text chat --prime --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --model glm-5.3-prime --message "Explain this code"
 ```
 
 ### `bl text translate`

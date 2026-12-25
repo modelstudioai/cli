@@ -67,11 +67,11 @@ Index: [index.md](index.md)
 #### Examples
 
 ```bash
-bl speech generate --workspace-id <id> --text-prompt "Generate a short podcast about city nightscapes." --dry-run --output json
+bl speech generate --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --text-prompt "Generate a short podcast about city nightscapes." --dry-run --output json
 ```
 
 ```bash
-bl speech generate --workspace-id <id> --text-prompt "Introduce today's weather with @voice1." --audio ./reference.wav --out-dir ./audio
+bl speech generate --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --text-prompt "Introduce today's weather with @voice1." --audio ./reference.wav --out-dir ./audio
 ```
 
 ### `bl speech recognize`

@@ -243,8 +243,10 @@ export default defineCommand({
       "zh-CN": '--enable-search true --message "阿里云最新新闻"',
     },
     {
-      "en-US": '--prime --workspace-id <id> --model glm-5.3-prime --message "Explain this code"',
-      "zh-CN": '--prime --workspace-id <id> --model glm-5.3-prime --message "解释这段代码"',
+      "en-US":
+        '--prime --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --model glm-5.3-prime --message "Explain this code"',
+      "zh-CN":
+        '--prime --base-url https://ws-example.cn-beijing.maas.aliyuncs.com --model glm-5.3-prime --message "解释这段代码"',
     },
   ],
   notes: [
@@ -265,9 +267,8 @@ export default defineCommand({
     },
     {
       "en-US":
-        "Prime endpoint: configured --base-url, DASHSCOPE_BASE_URL, or profile base_url takes precedence; otherwise workspace is resolved from --workspace-id, BAILIAN_WORKSPACE_ID, then config workspace_id.",
-      "zh-CN":
-        "Prime Endpoint：已配置的 --base-url、DASHSCOPE_BASE_URL 或 Profile base_url 优先；否则按 --workspace-id、BAILIAN_WORKSPACE_ID、配置项 workspace_id 解析工作空间。",
+        "Prime uses the current model endpoint. Use --base-url to select a different endpoint.",
+      "zh-CN": "Prime 使用当前模型服务地址，可通过 --base-url 指定其他地址。",
     },
     {
       "en-US":
