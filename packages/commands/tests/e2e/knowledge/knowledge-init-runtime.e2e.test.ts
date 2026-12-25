@@ -111,7 +111,12 @@ test("confirmed init uses the full runtime and reuses the same resources on a se
   expect(payload.cleanup).toContainEqual({
     bin: "bl",
     path: ["knowledge", "delete"],
-    args: ["--index-id", "index-test", "--workspace-id", "ws-test"],
+    args: [
+      "--index-id",
+      "index-test",
+      "--base-url",
+      "https://ws-test.cn-beijing.maas.aliyuncs.com",
+    ],
   });
   expect(JSON.parse(await readFile(context.stateFile, "utf8"))).toMatchObject({
     phase: "verified",

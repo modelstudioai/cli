@@ -35,6 +35,7 @@ async function fixture() {
     command.prepare!({
       flags,
       client: {
+        modelWorkspaceId: flags.workspaceId,
         baseUrl: "https://" + flags.workspaceId + ".cn-beijing.maas.aliyuncs.com",
         requestJson,
       },

@@ -6,9 +6,7 @@ import {
   type SecurityOverview,
   type SecurityToggle,
 } from "bailian-cli-core";
-import { resolveWorkspaceId, WORKSPACE_FLAG } from "../knowledge/shared.ts";
-
-export { resolveWorkspaceId, WORKSPACE_FLAG };
+export { WORKSPACE_FLAG } from "../shared/workspace.ts";
 
 export function resolveSecurityHost(ctx: { client: { baseUrl: string } }): string {
   return ctx.client.baseUrl;

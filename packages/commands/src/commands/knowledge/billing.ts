@@ -42,28 +42,30 @@ export function writeKnowledgeBillingNotice(context: NoticeContext): void {
 
 /** Emit immediately after creation, before any fallible follow-up such as waiting for import. */
 export function reportCreatedKnowledgeBase(
-  context: NoticeContext & Partial<Pick<CommandContext, "identity" | "commandPath">>,
-  workspaceId: string,
+  context: NoticeContext &
+    Pick<CommandContext, "client"> &
+    Partial<Pick<CommandContext, "identity" | "commandPath">>,
   indexId: string,
 ) {
+  const { baseUrl, modelWorkspaceId: workspaceId } = context.client;
   const path = context.commandPath?.(deleteIndex);
   const command =
     path && context.identity
       ? buildCommandInvocation(context.identity, path, [
           "--index-id",
           indexId,
-          "--workspace-id",
-          workspaceId,
+          "--base-url",
+          baseUrl,
         ])
       : undefined;
   const resource = {
     indexId,
-    workspaceId,
+    ...(workspaceId ? { workspaceId } : {}),
     created: true,
     cleanup: {
       action: "delete-knowledge-base",
       indexId,
-      workspaceId,
+      ...(workspaceId ? { workspaceId } : {}),
       requiresConfirmation: true,
       ...(command ? { command } : {}),
     },

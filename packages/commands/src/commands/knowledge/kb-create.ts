@@ -14,7 +14,6 @@ import {
   reportCreatedKnowledgeBase,
 } from "./billing.ts";
 import {
-  resolveWorkspaceId,
   WORKSPACE_FLAG,
   failedImportDocs,
   importJobFailureMessage,
@@ -237,7 +236,6 @@ export default defineCommand({
   },
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = resolveWorkspaceId(ctx);
     const format = settings.output;
 
     // Fixed values, not exposed as flags in this version: structureType unstructured, sinkType BUILT_IN.
@@ -290,7 +288,7 @@ export default defineCommand({
     const response = await createKnowledgeIndex(ctx.client, body);
     const pipelineId = response.data?.pipelineId;
     const ingestionId = response.data?.ingestionId;
-    const resources = pipelineId ? [reportCreatedKnowledgeBase(ctx, workspaceId, pipelineId)] : [];
+    const resources = pipelineId ? [reportCreatedKnowledgeBase(ctx, pipelineId)] : [];
 
     let finalStatus: string | undefined;
     if (flags.wait && pipelineId && ingestionId) {

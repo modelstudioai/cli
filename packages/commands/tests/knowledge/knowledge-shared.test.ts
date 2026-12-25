@@ -2,34 +2,27 @@ import { describe, expect, test } from "vite-plus/test";
 import { ExitCode } from "bailian-cli-core";
 import { resolveWorkspaceId, truncateLine } from "../../src/commands/knowledge/shared.ts";
 
-const identity = { binName: "kscli" };
-
 describe("resolveWorkspaceId", () => {
-  test("flag 优先于 settings", () => {
-    const workspaceId = resolveWorkspaceId({
-      flags: { workspaceId: "ws_flag" },
-      settings: { workspaceId: "ws_cfg" },
-      identity,
-    });
-    expect(workspaceId).toBe("ws_flag");
+  function context(modelWorkspaceId?: string) {
+    return {
+      client: { modelWorkspaceId },
+      localize: (text: { "en-US": string }) => text["en-US"],
+    } as unknown as Parameters<typeof resolveWorkspaceId>[0];
+  }
+
+  test("uses the workspace selected for this model endpoint", () => {
+    expect(resolveWorkspaceId(context("ws-model"))).toBe("ws-model");
   });
 
-  test("无 flag 时回退 settings (env/config 已并入 settings)", () => {
-    const workspaceId = resolveWorkspaceId({
-      flags: {},
-      settings: { workspaceId: "ws_cfg" },
-      identity,
-    });
-    expect(workspaceId).toBe("ws_cfg");
-  });
-
-  test("均缺失时抛 USAGE 且 hint 含 binName", () => {
+  test("a missing checkpoint identity suggests the workspace endpoint first", () => {
     try {
-      resolveWorkspaceId({ flags: {}, settings: {}, identity });
+      resolveWorkspaceId(context());
       expect.unreachable("should throw");
     } catch (error) {
-      expect((error as { exitCode: number }).exitCode).toBe(ExitCode.USAGE);
-      expect((error as { hint?: string }).hint).toMatch(/kscli config set workspace_id/);
+      expect(error).toMatchObject({
+        exitCode: ExitCode.USAGE,
+        hint: expect.stringMatching(/--base-url.*--workspace-id/),
+      });
     }
   });
 });

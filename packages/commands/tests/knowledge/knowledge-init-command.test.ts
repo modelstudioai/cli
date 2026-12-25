@@ -43,7 +43,11 @@ function fixture(binName = "kscli") {
   const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   const context = {
-    flags: { workspaceId: "ws-test" },
+    flags: {},
+    client: {
+      baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+      modelWorkspaceId: "ws-test",
+    },
     settings: { output: "json", quiet: true, timeout: 1 },
     output: createOutputReporter({ settings: { output: "json", quiet: true, verbose: false } })
       .output,
@@ -102,7 +106,12 @@ test.each(invocations)(
       {
         bin,
         path: [...prefix, ...(binName === "kscli" ? ["kb", "delete"] : ["knowledge", "delete"])],
-        args: ["--index-id", "index-1", "--workspace-id", "ws-test"],
+        args: [
+          "--index-id",
+          "index-1",
+          "--base-url",
+          "https://ws-test.cn-beijing.maas.aliyuncs.com",
+        ],
       },
     ]);
     expect(output.nextSearch.bin).toBe(bin);
@@ -180,16 +189,16 @@ test("hosted text renders the same executable cleanup and search as JSON, with q
   await runCommand(context);
   const text = stdout.mock.calls.map(([chunk]) => chunk).join("");
   expect(text.split("\n")).toContain(
-    "aliyun bl knowledge service delete --agent-id agent-1 --workspace-id ws-test",
+    "aliyun bl knowledge service delete --agent-id agent-1 --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
   );
   expect(text.split("\n")).toContain(
-    "aliyun bl knowledge delete --index-id 'index space;$(literal)' --workspace-id ws-test",
+    "aliyun bl knowledge delete --index-id 'index space;$(literal)' --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
   );
   expect(text.split("\n")).toContain(
-    "aliyun bl knowledge file delete --file-id file-1 --workspace-id ws-test",
+    "aliyun bl knowledge file delete --file-id file-1 --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
   );
   expect(text.split("\n")).toContain(
-    "aliyun bl knowledge search --agent-id agent-1 --agent-version beta --workspace-id ws-test --query 'What is RAG?'",
+    "aliyun bl knowledge search --agent-id agent-1 --agent-version beta --base-url https://ws-test.cn-beijing.maas.aliyuncs.com --query 'What is RAG?'",
   );
   expect(text).not.toContain("aliyun bl bl");
 });

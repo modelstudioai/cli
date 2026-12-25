@@ -2,7 +2,7 @@ import { UsageError, type FlagsDef } from "bailian-cli-core";
 
 // The memory API is served on the per-workspace host, so every memory command
 // carries the workspace scope (shared with the knowledge commands).
-export { resolveWorkspaceId, WORKSPACE_FLAG } from "../shared/workspace.ts";
+export { WORKSPACE_FLAG } from "../shared/workspace.ts";
 
 export const MEMORY_WORKSPACE_NOTE = {
   "en-US": "Memory requests use the current endpoint. Use --base-url to override it.",

@@ -49,9 +49,8 @@ const INIT_FLAGS = {
 } satisfies FlagsDef;
 
 function cleanupAction(
-  context: Pick<CommandContext, "identity" | "commandPath">,
+  context: Pick<CommandContext, "identity" | "commandPath" | "client">,
   resource: InitResource,
-  workspaceId: string,
 ): ExecutableCommand[] {
   if (!resource.created) return [];
   const command =
@@ -72,8 +71,8 @@ function cleanupAction(
         buildCommandInvocation(context.identity, path, [
           flag,
           resource.id,
-          "--workspace-id",
-          workspaceId,
+          "--base-url",
+          context.client.baseUrl,
         ]),
       ]
     : [];
@@ -165,7 +164,7 @@ export default defineCommand<typeof INIT_FLAGS, InitPrepared>({
       prepared: context.prepared,
       pollInterval: context.flags.pollInterval ?? 5,
       report: (resource) => {
-        const cleanup = cleanupAction(context, resource, workspaceId);
+        const cleanup = cleanupAction(context, resource);
         const message =
           resource.kind === "knowledge-base"
             ? context.localize({
@@ -189,7 +188,7 @@ export default defineCommand<typeof INIT_FLAGS, InitPrepared>({
           ["service", "knowledge-base", "file"].indexOf(left.kind) -
           ["service", "knowledge-base", "file"].indexOf(right.kind),
       )
-      .flatMap((resource) => cleanupAction(context, resource, workspaceId));
+      .flatMap((resource) => cleanupAction(context, resource));
     const searchPath = context.commandPath?.(search);
     const nextSearch = searchPath
       ? buildCommandInvocation(context.identity, searchPath, [
@@ -197,8 +196,8 @@ export default defineCommand<typeof INIT_FLAGS, InitPrepared>({
           result.agentId,
           "--agent-version",
           "beta",
-          "--workspace-id",
-          workspaceId,
+          "--base-url",
+          context.client.baseUrl,
           "--query",
           context.localize({ "en-US": "What is RAG?", "zh-CN": "什么是 RAG？" }),
         ])

@@ -14,7 +14,6 @@ import {
   PROJECT_ID_FLAG,
   WORKSPACE_FLAG,
   checkMemoryScopeLengths,
-  resolveWorkspaceId,
 } from "./shared.ts";
 import { pollMemoryEvents } from "./poll-event.ts";
 import { collectFiles } from "./sync/files.ts";
@@ -90,14 +89,14 @@ export function memorySyncForPlatform(_platform: NodeJS.Platform) {
     },
     async run(ctx) {
       const { flags, settings } = ctx;
-      const workspaceId = resolveWorkspaceId(ctx);
+      const workspaceId = ctx.client.modelWorkspaceId;
       const extract = flags.extract ?? false;
       const selected = await collectFiles({
         path: flags.file ?? flags.dir!,
         directory: flags.dir !== undefined,
       });
       const target = {
-        workspace_id: workspaceId,
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
         user_id: flags.userId,
         library_id: flags.libraryId,
         project_id: flags.projectId,

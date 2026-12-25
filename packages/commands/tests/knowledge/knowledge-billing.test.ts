@@ -48,7 +48,11 @@ function fixture(
     output: createOutputReporter({ settings }).output,
     localize: (text: LocalizedText) =>
       typeof text === "string" ? text : text[options.locale ?? "en-US"],
-    client: { baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com", requestJson },
+    client: {
+      baseUrl: "https://ws-test.cn-beijing.maas.aliyuncs.com",
+      modelWorkspaceId: "ws-test",
+      requestJson,
+    },
   } as unknown as Parameters<typeof create.run>[0];
   return { context, requestJson, stdout, stderr };
 }
@@ -90,6 +94,25 @@ test("success preserves server response and adds billing resources without pollu
     resources: [{ indexId: "idx-billed", created: true }],
     notices: [{ code: "KNOWLEDGE_BILLING" }],
   });
+  expect(stderr.join("")).toContain("KNOWLEDGE_BILLING");
+});
+
+test("a proxy without a workspace ID preserves the creation notice and the exact cleanup endpoint", async () => {
+  const { context, stdout, stderr } = fixture();
+  context.flags.workspaceId = undefined;
+  const baseUrl = "https://proxy.example.test";
+  Object.assign(context.client, { baseUrl, modelWorkspaceId: undefined });
+  context.identity = { binName: "bl", version: "test", npmPackage: "test", clientName: "test" };
+  context.commandPath = () => ["knowledge", "delete"];
+  await create.run(context);
+  const [resource] = JSON.parse(stdout.join("")).resources;
+  expect(resource).not.toHaveProperty("workspaceId");
+  expect(resource.cleanup.command.args).toEqual([
+    "--index-id",
+    "idx-billed",
+    "--base-url",
+    baseUrl,
+  ]);
   expect(stderr.join("")).toContain("KNOWLEDGE_BILLING");
 });
 
@@ -139,7 +162,12 @@ test.each([
     expect(record.warning.details.resource.cleanup.command).toEqual({
       bin: commandInvocation?.bin ?? binName,
       path: [...(commandInvocation?.path ?? []), ...path],
-      args: ["--index-id", "idx-billed", "--workspace-id", "ws-test"],
+      args: [
+        "--index-id",
+        "idx-billed",
+        "--base-url",
+        "https://ws-test.cn-beijing.maas.aliyuncs.com",
+      ],
     });
     expect(JSON.stringify(record.warning.details.resource.cleanup.command)).not.toContain("--yes");
   },
@@ -154,18 +182,18 @@ test("human cleanup instructions quote IDs safely and do not guess a missing rou
     clientName: "test",
   };
   context.commandPath = () => ["kb", "delete"];
-  const resource = reportCreatedKnowledgeBase(context, "ws space", "idx'quoted");
+  const resource = reportCreatedKnowledgeBase(context, "idx'quoted");
   expect(resource.cleanup.command?.args).toEqual([
     "--index-id",
     "idx'quoted",
-    "--workspace-id",
-    "ws space",
+    "--base-url",
+    "https://ws-test.cn-beijing.maas.aliyuncs.com",
   ]);
   expect(stderr.join("")).toContain(
-    "custom-cli kb delete --index-id 'idx'\\''quoted' --workspace-id 'ws space'",
+    "custom-cli kb delete --index-id 'idx'\\''quoted' --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
   );
   context.commandPath = () => undefined;
-  expect(reportCreatedKnowledgeBase(context, "ws", "idx").cleanup.command).toBeUndefined();
+  expect(reportCreatedKnowledgeBase(context, "idx").cleanup.command).toBeUndefined();
 });
 
 test("host cleanup text and structured command use the same executable invocation", () => {
@@ -178,14 +206,19 @@ test("host cleanup text and structured command use the same executable invocatio
     clientName: "test",
   };
   context.commandPath = () => ["knowledge", "delete"];
-  const resource = reportCreatedKnowledgeBase(context, "ws space", "idx'quoted");
+  const resource = reportCreatedKnowledgeBase(context, "idx'quoted");
   expect(resource.cleanup.command).toEqual({
     bin: "aliyun",
     path: ["bl", "knowledge", "delete"],
-    args: ["--index-id", "idx'quoted", "--workspace-id", "ws space"],
+    args: [
+      "--index-id",
+      "idx'quoted",
+      "--base-url",
+      "https://ws-test.cn-beijing.maas.aliyuncs.com",
+    ],
   });
   expect(resource.cleanup.requiresConfirmation).toBe(true);
   expect(stderr.join("")).toContain(
-    "aliyun bl knowledge delete --index-id 'idx'\\''quoted' --workspace-id 'ws space'",
+    "aliyun bl knowledge delete --index-id 'idx'\\''quoted' --base-url https://ws-test.cn-beijing.maas.aliyuncs.com",
   );
 });

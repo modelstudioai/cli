@@ -71,8 +71,8 @@ test("explicit file and directory sync select only the requested project's memor
           ...command,
           flag,
           path,
-          "--workspace-id",
-          "offline",
+          "--base-url",
+          "https://ws-offline.cn-beijing.maas.aliyuncs.com",
           "--user-id",
           "example",
           "--dry-run",
@@ -86,6 +86,7 @@ test("explicit file and directory sync select only the requested project's memor
         summary: { planned_adds: number; attempted_adds: number };
         items: { request: { custom_content: string } }[];
       }>(result.stdout);
+      expect(body).toMatchObject({ target: { workspace_id: "ws-offline" } });
       expect(body.summary).toEqual({ planned_adds: 1, attempted_adds: 0 });
       expect(body.items.map((item) => item.request.custom_content)).toEqual([marker]);
     }
@@ -101,8 +102,8 @@ test("parse extraction options and preview a native path without credentials", a
     await writeFile(path, "\uFEFF保留此偏好。\r\n第二行");
     const args = [
       ...command,
-      "--workspace-id",
-      "offline",
+      "--base-url",
+      "https://trial.cn-beijing.maas.aliyuncs.com",
       "--user-id",
       "example",
       "--file",
@@ -124,6 +125,7 @@ test("parse extraction options and preview a native path without credentials", a
         items: { request: unknown }[];
         summary: unknown;
       }>(result.stdout);
+      expect(body).not.toHaveProperty("target.workspace_id");
       expect(body.extract).toBe(extract);
       expect(body.summary).toEqual({ planned_adds: 1, attempted_adds: 0 });
       expect(body.items[0].request).toEqual({

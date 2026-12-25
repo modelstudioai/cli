@@ -2,7 +2,6 @@
 import {
   classifyModelHost,
   classifyWorkspaceRegion,
-  formatCommand,
   BailianError,
   ExitCode,
   LIST_MY_WORKSPACES_API,
@@ -47,29 +46,23 @@ export function workspaceApiSite(
   return host;
 }
 
-/** Three-level fallback: flag > BAILIAN_WORKSPACE_ID env > config (env/config are merged into settings); missing → USAGE. */
-export function resolveWorkspaceId(ctx: {
-  flags: { workspaceId?: string };
-  settings: { workspaceId?: string };
-  identity: { binName: string };
-  client?: Pick<CommandContext["client"], "modelWorkspaceId">;
-  localize?: CommandContext["localize"];
-}): string {
-  const workspaceId =
-    ctx.client?.modelWorkspaceId || ctx.flags.workspaceId || ctx.settings.workspaceId;
-  if (!workspaceId) {
-    const configCommand = formatCommand(ctx.identity, "config set workspace_id <id>");
-    const hint = {
-      "en-US": `Pass --workspace-id, set BAILIAN_WORKSPACE_ID env, or configure: ${configCommand}`,
-      "zh-CN": `传入 --workspace-id、设置 BAILIAN_WORKSPACE_ID 环境变量，或运行 ${configCommand}。`,
-    };
+/** Resumable workflows use the resolved workspace as part of their checkpoint identity. */
+export function resolveWorkspaceId(ctx: Pick<CommandContext, "client" | "localize">): string {
+  const workspaceId = ctx.client.modelWorkspaceId;
+  if (!workspaceId)
     throw new BailianError(
-      ctx.localize?.({ "en-US": "Workspace ID is required.", "zh-CN": "请指定工作空间 ID。" }) ??
-        "Workspace ID is required.",
+      ctx.localize({
+        "en-US": "A workspace ID is required to track local progress.",
+        "zh-CN": "记录本地进度需要工作空间 ID。",
+      }),
       ExitCode.USAGE,
-      ctx.localize?.(hint) ?? hint["en-US"],
+      ctx.localize({
+        "en-US":
+          "Pass the workspace endpoint with --base-url. For a proxy, specify the resource workspace with --workspace-id.",
+        "zh-CN":
+          "请用 --base-url 指定工作空间专属地址。使用代理时，请通过 --workspace-id 指定资源所属的工作空间。",
+      }),
     );
-  }
   return workspaceId;
 }
 
