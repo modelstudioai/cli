@@ -1,11 +1,12 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { Client } from "bailian-cli-core";
+import type { LocalizedText } from "bailian-cli-core";
 import {
   deliveryEnableCommand,
   deliveryStep,
   deliveryStepText,
 } from "../src/commands/shared/delivery-step.ts";
-import { readSlrState } from "../src/commands/shared/telemetry.ts";
+import { readSlrState, requireTelemetrySlrAuthorized } from "../src/commands/shared/telemetry.ts";
 import { logNext, logSuggestionText, type LogServiceStatus } from "../src/commands/log/status.ts";
 
 const ready = { openStatus: true, instanceStatus: "Ready" } as const;
@@ -77,6 +78,32 @@ describe("nullable SLR reads", () => {
   });
 });
 
+describe("SLR authorization enforcement", () => {
+  const localize = (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]);
+
+  test("an authorized role passes without extra calls", async () => {
+    const consoleRequest = vi.fn(async () => true);
+    const client = { console: consoleRequest } as unknown as Client;
+    await expect(
+      requireTelemetrySlrAuthorized(client, "Log", "workspace-a", localize),
+    ).resolves.toBeUndefined();
+    expect(consoleRequest).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    [false, "not authorized"],
+    [null, "could not be verified"],
+    ["true", "could not be verified"],
+  ] as const)("SLR %j asks to %s without mutating the account", async (payload, message) => {
+    const consoleRequest = vi.fn(async () => payload);
+    const client = { console: consoleRequest } as unknown as Client;
+    await expect(
+      requireTelemetrySlrAuthorized(client, "Xtrace", "workspace-a", localize),
+    ).rejects.toThrow(message);
+    expect(consoleRequest).toHaveBeenCalledOnce();
+  });
+});
+
 describe("log delivery ordering", () => {
   function status(overrides: Partial<LogServiceStatus> = {}): LogServiceStatus {
     return {
@@ -140,6 +167,19 @@ describe("log delivery ordering", () => {
       "en-US": expect.stringContaining("bl log status"),
     });
     expect(JSON.stringify(suggestion)).not.toContain(" enable");
+  });
+
+  test.each([
+    ["audit", { audit: { openStatus: false }, auditSwitch: true }],
+    ["audit", { audit: { openStatus: false }, auditSwitch: false }],
+    ["inference", { inference: { openStatus: false }, inferenceSwitch: true }],
+    ["inference", { inference: { openStatus: false }, inferenceSwitch: false }],
+  ] as const)("closed %s service suggests status, never enable", (target, overrides) => {
+    const suggestion = logSuggestionText(status(overrides), { binName: "bl" });
+    const text = JSON.stringify(suggestion);
+    expect(text).toContain("bl log status");
+    expect(text).not.toContain(`log ${target} enable`);
+    expect(text).not.toMatch(/historical|历史数据/);
   });
 
   test("a ready delivery has no suggestion", () => {

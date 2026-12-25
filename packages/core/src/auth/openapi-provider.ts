@@ -35,6 +35,7 @@ import type {
   AliyunOAuthProfile,
   AliyunOAuthSession,
   OpenApiCredentialProvider,
+  SigningProbe,
 } from "./aliyun-types.ts";
 import type { ConsoleCredential, OpenApiCredential } from "./types.ts";
 
@@ -241,6 +242,20 @@ export function parseOAuthSession(raw: string | undefined): AliyunOAuthSession {
   return session;
 }
 
+export async function readSigningProbe(provider: OpenApiCredentialProvider): Promise<SigningProbe> {
+  try {
+    if (provider.probeSigningSnapshot) return await provider.probeSigningSnapshot();
+    if (provider.probeSigningState) return { state: await provider.probeSigningState() };
+    if (provider.peekCachedOpenApiCredential) {
+      const credential = await provider.peekCachedOpenApiCredential();
+      return credential ? { state: "ready", credential } : { state: "absent" };
+    }
+  } catch {
+    return { state: "indeterminate" };
+  }
+  return { state: "indeterminate" };
+}
+
 export function bindOpenApiConsoleCredentials(
   provider: OpenApiCredentialProvider,
 ): OpenApiCredentialProvider {
@@ -298,10 +313,10 @@ export function bindOpenApiConsoleCredentials(
       return provider.peekCachedOpenApiCredential?.();
     },
     async probeSigningState() {
-      return provider.probeSigningState?.() ?? "absent";
+      return (await readSigningProbe(provider)).state;
     },
     async probeSigningSnapshot() {
-      return provider.probeSigningSnapshot?.() ?? { state: "absent" };
+      return readSigningProbe(provider);
     },
   };
 }
@@ -418,7 +433,12 @@ export function createOpenApiCredentialProvider(
       try {
         return { state: "ready", credential: staticCredential(current) };
       } catch (error) {
-        return { state: error instanceof CredentialError ? "absent" : "indeterminate" };
+        return {
+          state:
+            error instanceof CredentialError && error.reason === "missing-openapi-pair"
+              ? "absent"
+              : "indeterminate",
+        };
       }
     }
     try {

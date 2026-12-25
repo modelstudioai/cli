@@ -385,6 +385,49 @@ describe("遥测命令的空间身份与默认 JSON", () => {
   );
 
   test.each([
+    ["monitor delivery enable", null],
+    ["log audit enable", null],
+    ["log inference enable", null],
+    ["monitor delivery enable", "true"],
+    ["log audit enable", "true"],
+    ["log inference enable", "true"],
+  ] as const)("%s stops when SLR state is %j", async (path, slrState) => {
+    mockTelemetryGateway((request) => {
+      if (request.Api.includes("getTelemetrySlrStatus")) return { result: slrState };
+      if (request.Api.includes("getTelemetryServiceStatus"))
+        return { openStatus: true, instanceStatus: "Ready" };
+      if (request.Api.includes("getTelemetryGroupStatus")) {
+        const telemetryType = request.Data.reqDTO?.telemetryType;
+        return {
+          list: [
+            {
+              workspaceId,
+              telemetryType,
+              telemetryStatus: telemetryType === "AuditLog" ? "enable" : "disable",
+            },
+          ],
+        };
+      }
+      return { result: true };
+    });
+    await expect(
+      runTelemetry(telemetryCommands[path], makeTelemetryContext({}, { noWait: true })),
+    ).rejects.toMatchObject({
+      exitCode: 3,
+      message: expect.stringContaining("could not be verified"),
+      hint: expect.stringContaining(MODEL_TELEMETRY_DOC),
+    });
+    assertScopedRequests();
+    expect(requests.some((request) => request.Api.includes("createTelemetrySlr"))).toBe(false);
+    expect(
+      requests.some((request) =>
+        /initCmsService|initTelemetryStoreInstance|enableTelemetryGroup/.test(request.Api),
+      ),
+    ).toBe(false);
+    expect(stdoutChunks).toEqual([]);
+  });
+
+  test.each([
     "alert list",
     "alert delete",
     "monitor overview",

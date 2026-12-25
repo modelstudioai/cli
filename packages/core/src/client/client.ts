@@ -19,6 +19,7 @@ import type {
 import { BailianError } from "../errors/base.ts";
 import { ExitCode } from "../errors/codes.ts";
 import { CredentialError } from "../errors/credential.ts";
+import { readSigningProbe } from "../auth/openapi-provider.ts";
 import { resolveCLIAccessTokenTarget } from "../auth/refresh-token.ts";
 import { request, requestJson, type HttpDeps, type RequestOpts } from "./http.ts";
 import { buildAcsCanonicalQuery, signAcsRequest, type AcsQueryParams } from "./acs.ts";
@@ -228,14 +229,7 @@ export class Client {
   async probeSigningSnapshot(): Promise<SigningProbe> {
     if (this.deps.openApiCred) return { state: "ready", credential: this.deps.openApiCred };
     if (!this.deps.openApiProvider) return { state: "absent" };
-    try {
-      if (this.deps.openApiProvider.probeSigningSnapshot)
-        return await this.deps.openApiProvider.probeSigningSnapshot();
-      const state = await this.probeSigningState();
-      return { state };
-    } catch {
-      return { state: "indeterminate" };
-    }
+    return readSigningProbe(this.deps.openApiProvider);
   }
 
   async probeSigningState(): Promise<SigningState> {

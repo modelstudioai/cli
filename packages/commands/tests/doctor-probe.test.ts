@@ -48,6 +48,7 @@ import {
   checkCompat,
   checkVersion,
 } from "../src/commands/doctor/checks.ts";
+import { scanPathHitsInProcess } from "../src/commands/doctor/path-scan.ts";
 import { serverCountLabel } from "../src/commands/doctor/counting.ts";
 
 vi.mock("node:os", async (importOriginal) => {
@@ -997,26 +998,26 @@ describe("PATH sweep", () => {
 
   test("Windows PATH candidates follow PATHEXT order", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "bl-doctor-win-path-")));
-    const cmd = join(root, "bl.CMD");
-    const exe = join(root, "bl.EXE");
-    writeFileSync(cmd, "@echo off\n");
-    writeFileSync(exe, "binary\n");
-    chmodSync(cmd, 0o755);
-    chmodSync(exe, 0o755);
-    const savedPath = process.env.PATH;
-    const savedPathext = process.env.PATHEXT;
-    const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
     try {
-      Object.defineProperty(process, "platform", { value: "win32" });
-      process.env.PATH = root;
-      process.env.PATHEXT = ".CMD;.EXE";
-      const scan = await scanPathHits(["bl"]);
+      const cmd = join(root, "bl.CMD");
+      const exe = join(root, "bl.EXE");
+      writeFileSync(cmd, "@echo off\n");
+      writeFileSync(exe, "binary\n");
+      const scan = await scanPathHitsInProcess(
+        {
+          path: root,
+          pathext: ".CMD;.EXE",
+          platform: "win32",
+          binNames: ["bl"],
+          entry: process.execPath,
+          npmPackage: "bailian-cli",
+          perDirTimeoutMs: 250,
+          totalBudgetMs: 2000,
+        },
+        () => {},
+      );
       expect(scan.hits).toEqual([cmd]);
     } finally {
-      if (platformDescriptor) Object.defineProperty(process, "platform", platformDescriptor);
-      process.env.PATH = savedPath;
-      if (savedPathext === undefined) delete process.env.PATHEXT;
-      else process.env.PATHEXT = savedPathext;
       rmSync(root, { recursive: true, force: true });
     }
   });

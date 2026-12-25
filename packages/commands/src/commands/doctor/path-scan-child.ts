@@ -10,15 +10,21 @@ import {
   type PathScanResult,
 } from "./path-scan.ts";
 
-function fallbackResult(request: PathScanRequest, completed: Set<string>): PathScanResult {
+function fallbackResult(
+  request: PathScanRequest,
+  completed: Set<string>,
+  snapshot?: PathScanResult,
+): PathScanResult {
   return {
-    hits: [],
-    skipped: [],
-    unexamined: request.path
-      .split(request.platform === "win32" ? ";" : ":")
-      .filter((path) => path && !completed.has(path)),
+    hits: snapshot?.hits ?? [],
+    skipped: snapshot?.skipped ?? [],
+    unexamined:
+      snapshot?.unexamined ??
+      request.path
+        .split(request.platform === "win32" ? ";" : ":")
+        .filter((path) => path && !completed.has(path)),
     versions: {},
-    targets: {},
+    targets: snapshot?.targets ?? {},
     versionsComplete: false,
   };
 }
@@ -39,6 +45,8 @@ export function supervisePathScan(
     }
     let done = false;
     const completed = new Set<string>();
+    let snapshot: PathScanResult | undefined;
+    const incomplete = () => fallbackResult(request, completed, snapshot);
     const finish = (result: PathScanResult) => {
       if (done) return;
       done = true;
@@ -57,13 +65,10 @@ export function supervisePathScan(
       child.unref();
       resolve(result);
     };
-    const timer = setTimeout(
-      () => finish(fallbackResult(request, completed)),
-      Math.max(0, timeoutMs),
-    );
+    const timer = setTimeout(() => finish(incomplete()), Math.max(0, timeoutMs));
     timer.unref();
-    child.on("error", () => finish(fallbackResult(request, completed)));
-    child.once("exit", () => finish(fallbackResult(request, completed)));
+    child.on("error", () => finish(incomplete()));
+    child.once("exit", () => finish(incomplete()));
     child.on("message", (value: unknown) => {
       if (done) return;
       try {
@@ -72,10 +77,14 @@ export function supervisePathScan(
           completed.add(message.path);
           return;
         }
+        if (message?.type === "enumeration") {
+          snapshot = decodePathScanResult(message.result);
+          return;
+        }
         if (message?.type !== "result") throw new TypeError("Invalid PATH scan message");
         finish(decodePathScanResult(message.result));
       } catch {
-        finish(fallbackResult(request, completed));
+        finish(incomplete());
       }
     });
     const onAbort = () => finish(fallbackResult(request, new Set()));
@@ -85,7 +94,7 @@ export function supervisePathScan(
       return;
     }
     child.send(request, (error) => {
-      if (error) finish(fallbackResult(request, completed));
+      if (error) finish(incomplete());
     });
   });
 }

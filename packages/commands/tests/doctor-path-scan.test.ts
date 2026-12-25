@@ -22,6 +22,7 @@ import { scanPathHitsInProcess, type PathScanRequest } from "../src/commands/doc
 
 const roots: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -94,21 +95,64 @@ describe("PATH scan supervisor", () => {
     expect(child.unref).toHaveBeenCalledOnce();
   });
 
-  test("a timeout keeps completed directories distinct and kills the child", async () => {
-    const child = fakeChild();
-    const pending = supervisePathScan(startChild(child), request("/one:/two:/three"), 10);
-    child.emit("message", { type: "directory", path: "/one" });
-    await expect(pending).resolves.toEqual({
-      hits: [],
-      skipped: [],
-      unexamined: ["/two", "/three"],
-      versions: {},
-      targets: {},
-      versionsComplete: false,
-    });
-    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
-    expect(child.unref).toHaveBeenCalledOnce();
-  });
+  test.each([
+    ["linux", ":"],
+    ["win32", ";"],
+  ] as const)(
+    "a timeout keeps completed directories distinct on %s",
+    async (platform, delimiter) => {
+      const child = fakeChild();
+      const directories = ["/one", "/two", "/three"];
+      const pending = supervisePathScan(
+        startChild(child),
+        request(directories.join(delimiter), { platform }),
+        10,
+      );
+      child.emit("message", { type: "directory", path: "/one" });
+      await expect(pending).resolves.toEqual({
+        hits: [],
+        skipped: [],
+        unexamined: ["/two", "/three"],
+        versions: {},
+        targets: {},
+        versionsComplete: false,
+      });
+      expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+      expect(child.unref).toHaveBeenCalledOnce();
+    },
+  );
+
+  test.each(["exit", "timeout"] as const)(
+    "%s after enumeration preserves verified hits but withholds duplicate conclusions",
+    async (ending) => {
+      const child = fakeChild();
+      const pending = supervisePathScan(
+        startChild(child),
+        request("/fixture"),
+        ending === "timeout" ? 10 : 1000,
+      );
+      child.emit("message", {
+        type: "enumeration",
+        result: {
+          hits: ["/fixture/bl"],
+          skipped: [],
+          unexamined: [],
+          versions: {},
+          targets: { "/fixture/bl": "/real/bl" },
+          versionsComplete: false,
+        },
+      });
+      if (ending === "exit") child.emit("exit", 1);
+      await expect(pending).resolves.toEqual({
+        hits: ["/fixture/bl"],
+        skipped: [],
+        unexamined: [],
+        versions: {},
+        targets: { "/fixture/bl": "/real/bl" },
+        versionsComplete: false,
+      });
+    },
+  );
 
   test("child errors and exits produce conservative results", async () => {
     for (const event of ["error", "exit"] as const) {
@@ -290,6 +334,81 @@ describe("PATH scan worker integration", () => {
     expect(result.versions).toEqual({ [executable]: "9.8.7" });
     expect(result.versionsComplete).toBe(true);
   });
+
+  test.each(["directory", "broken link"] as const)(
+    "Windows tries later PATHEXT candidates after a %s",
+    async (kind) => {
+      const root = fixtureRoot();
+      const first = join(root, "BL.CMD");
+      if (kind === "directory") mkdirSync(first);
+      else symlinkSync(join(root, "missing"), first);
+      const second = join(root, "bl.EXE");
+      writeFileSync(second, "binary\n");
+      const result = await scanPathHitsInProcess(
+        request(root, { platform: "win32", pathext: ".CMD;.EXE" }),
+        () => {},
+      );
+      expect(result.hits).toEqual([second]);
+      expect(result.skipped).toEqual([]);
+    },
+  );
+
+  test.each(["stat", "access", "realpath"] as const)(
+    "an unexpected %s I/O error marks only its directory incomplete",
+    async (operation) => {
+      const root = fixtureRoot();
+      const badDirectory = join(root, "bad");
+      const goodDirectory = join(root, "good");
+      mkdirSync(badDirectory);
+      mkdirSync(goodDirectory);
+      const badHit = join(badDirectory, "bl");
+      const goodHit = join(goodDirectory, "bl");
+      writeFileSync(badHit, "#!/bin/sh\n");
+      writeFileSync(goodHit, "#!/bin/sh\n");
+      chmodSync(badHit, 0o755);
+      chmodSync(goodHit, 0o755);
+      vi.doMock("node:fs/promises", async (importOriginal) => {
+        const actual = await importOriginal<typeof import("node:fs/promises")>();
+        return {
+          ...actual,
+          [operation]: vi.fn(async (path: string | URL | Buffer) => {
+            if (String(path) === badHit) {
+              throw Object.assign(new Error("I/O failure"), { code: "EIO" });
+            }
+            if (operation === "stat") return actual.stat(path);
+            if (operation === "access") return actual.access(path);
+            return actual.realpath(path);
+          }),
+        };
+      });
+      vi.resetModules();
+      try {
+        const { scanPathHitsInProcess: scanWithError } =
+          await import("../src/commands/doctor/path-scan.ts");
+        const result = await scanWithError(request(`${badDirectory}:${goodDirectory}`), () => {});
+        expect(result.hits).toEqual([goodHit]);
+        expect(result.skipped).toEqual([badDirectory]);
+        expect(result.unexamined).toEqual([]);
+      } finally {
+        vi.doUnmock("node:fs/promises");
+        vi.resetModules();
+      }
+    },
+  );
+
+  test.runIf(process.platform === "darwin")(
+    "macOS lets the filesystem resolve case-compatible executable names",
+    async () => {
+      const root = fixtureRoot();
+      writeFileSync(join(root, "BL"), "#!/bin/sh\n");
+      chmodSync(join(root, "BL"), 0o755);
+      const result = await scanPathHitsInProcess(
+        request(root, { platform: "darwin", binNames: ["bl"] }),
+        () => {},
+      );
+      expect(result.hits).toEqual([join(root, "bl")]);
+    },
+  );
 
   test("the in-process scanner uses the requested Windows PATHEXT order", async () => {
     const root = fixtureRoot();

@@ -361,7 +361,7 @@ export async function requireTelemetrySlrAuthorized(
   workspaceId: string | undefined,
   localize: (text: LocalizedText) => string,
 ): Promise<void> {
-  const authorized = await getTelemetrySlrAuthorized(client, slrType, workspaceId);
+  const authorized = await readSlrState(client, slrType, workspaceId);
   if (authorized === true) return;
   throw new BailianError(
     localize({

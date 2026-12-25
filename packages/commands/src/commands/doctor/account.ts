@@ -54,7 +54,7 @@ import {
 import { fetchLogServiceStatus, logSuggestionText } from "../log/status.ts";
 import { callTokenPlanApi } from "../token-plan/utils.ts";
 import type { GetSubscriptionSeatDetailsResponse } from "../token-plan/types.ts";
-import { serverCountLabel } from "./counting.ts";
+import { serverCountLabel, serverCountLabelText } from "./counting.ts";
 import type { Localize } from "./checks.ts";
 import { emitDoctorReport } from "./emit.ts";
 import { classifyProbeError, errorText } from "./probe.ts";
@@ -288,6 +288,20 @@ function skippedOpenApi(
   };
 }
 
+function unverifiedOpenApi(field: AccountField, localize: Localize): DoctorCheckResult {
+  return {
+    id: field.id,
+    section: DoctorSection.Account,
+    scope: localize(field.scope),
+    status: DoctorStatus.Unknown,
+    reason: DoctorReason.Inconclusive,
+    ...localizedHeadline(localize, {
+      "en-US": "signing configuration could not be verified; team plan was not queried",
+      "zh-CN": "无法核实签名配置，未查询团队套餐",
+    }),
+  };
+}
+
 /** Telemetry-backed fields only exist in a subset of console regions. */
 function telemetryRegionSkip(
   field: AccountField,
@@ -471,12 +485,19 @@ async function checkFreeTier(
    * the service did not state a size, and printing "20/20" there would read as
    * "the whole catalog" — the exact claim this field exists to withhold.
    */
-  const sampleEvidence = sampled
-    ? catalogTotal === null
-      ? localize({
+  const unknownSize =
+    reportedTotal === null
+      ? {
           "en-US": " (catalog sample; total not reported)",
           "zh-CN": "（目录抽样，总数未披露）",
-        })
+        }
+      : {
+          "en-US": " (catalog sample; model count not confirmed)",
+          "zh-CN": "（目录抽样，模型总数未确认）",
+        };
+  const sampleEvidence = sampled
+    ? catalogTotal === null
+      ? localize(unknownSize)
       : localize({
           "en-US": ` of ${catalogTotal} (catalog sample)`,
           "zh-CN": ` / ${catalogTotal}（目录抽样）`,
@@ -484,12 +505,16 @@ async function checkFreeTier(
     : "";
   const sampleHeadlineEn = sampled
     ? catalogTotal === null
-      ? ` (sampled ${models.length}, catalog size unknown)`
+      ? reportedTotal === null
+        ? ` (sampled ${models.length}, catalog size unknown)`
+        : ` (sampled ${models.length}, model count not confirmed)`
       : ` (sample ${models.length}/${catalogTotal})`
     : "";
   const sampleHeadlineZh = sampled
     ? catalogTotal === null
-      ? `（抽样 ${models.length} 个，目录总数未知）`
+      ? reportedTotal === null
+        ? `（抽样 ${models.length} 个，目录总数未知）`
+        : `（抽样 ${models.length} 个，模型总数未确认）`
       : `（抽样 ${models.length}/${catalogTotal}）`
     : "";
   const evidence = [
@@ -852,7 +877,10 @@ async function checkModelLimits(
       }),
     };
   const quotas = response.output.quotas;
-  const total = serverCountLabel(response.output?.total, quotas.length, localize);
+  const count = serverCountLabelText(response.output?.total, quotas.length);
+  const total = localize(count);
+  const countEn = typeof count === "string" ? count : count["en-US"];
+  const countZh = typeof count === "string" ? count : count["zh-CN"];
   const workspaces = [
     ...new Set(quotas.map((quota) => quota.workspace_id).filter((value) => Boolean(value))),
   ];
@@ -860,8 +888,8 @@ async function checkModelLimits(
     status: DoctorStatus.Pass,
     reason: null,
     ...localizedHeadline(localize, {
-      "en-US": `${total} limit row(s) visible to this key`,
-      "zh-CN": `当前 Key 可见限流记录 ${total} 条`,
+      "en-US": `${countEn} limit row(s) visible to this key`,
+      "zh-CN": `当前 Key 可见限流记录 ${countZh} 条`,
     }),
     evidence: [
       localize({ "en-US": "rows read", "zh-CN": "本页读取" }) +
@@ -1308,8 +1336,10 @@ export default defineCommand({
           : skippedConsole(fieldOf("account.personal_subscription"), localize, identity, {
               openApiConfigured: canOpenApi,
             }),
-      "account.team_plan": async () =>
-        canOpenApi
+      "account.team_plan": async () => {
+        if (signingProbe.state === "indeterminate")
+          return unverifiedOpenApi(fieldOf("account.team_plan"), localize);
+        return canOpenApi
           ? fieldResult(
               fieldOf("account.team_plan"),
               localize,
@@ -1323,7 +1353,8 @@ export default defineCommand({
                 ...withSecrets,
               },
             )
-          : skippedOpenApi(fieldOf("account.team_plan"), localize, identity),
+          : skippedOpenApi(fieldOf("account.team_plan"), localize, identity);
+      },
       "account.recent_usage": async () =>
         telemetry(
           "account.recent_usage",

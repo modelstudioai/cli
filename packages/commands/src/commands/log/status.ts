@@ -66,9 +66,15 @@ export function logSuggestionText(
 ): LocalizedText | undefined {
   const next = logNext(status);
   if (next.step === "ready") return undefined;
-  const actionable =
-    next.step === "activate" || next.step === "provision" || next.step === "enable_switch";
+  const actionable = next.step === "provision" || next.step === "enable_switch";
   const command = formatCommand(identity, actionable ? `log ${next.target} enable` : "log status");
+  if (next.step === "activate") {
+    const target = next.target === "audit" ? "audit" : "inference";
+    return {
+      "en-US": `Activate the ${target} log service in the Bailian console, then run \`${command}\` to verify its state.`,
+      "zh-CN": `请在百炼控制台开通${target === "audit" ? "审计" : "推理"}日志服务，然后运行 \`${command}\` 查看状态。`,
+    };
+  }
   const commandText = actionable
     ? {
         "en-US": `Run \`${command}\` to enable ${next.target} log delivery.`,

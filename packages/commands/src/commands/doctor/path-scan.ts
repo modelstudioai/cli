@@ -24,6 +24,7 @@ export interface PathScanResult {
 
 export type PathScanMessage =
   | { type: "directory"; path: string }
+  | { type: "enumeration"; result: PathScanResult }
   | { type: "result"; result: PathScanResult };
 
 const WINDOWS_PATHEXT = [
@@ -73,20 +74,40 @@ async function executableTarget(path: string, platform: NodeJS.Platform): Promis
   try {
     const info = await stat(path);
     if (!info.isFile()) return null;
-    if (platform !== "win32") await access(path, constants.X_OK);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return null;
+    throw error;
+  }
+  if (platform !== "win32") {
     try {
-      return await realpath(path);
-    } catch {
-      return path;
+      await access(path, constants.X_OK);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (
+        code === "EACCES" ||
+        code === "EPERM" ||
+        code === "ENOENT" ||
+        code === "ENOTDIR" ||
+        code === "ELOOP"
+      )
+        return null;
+      throw error;
     }
-  } catch {
-    return null;
+  }
+  try {
+    return await realpath(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return null;
+    throw error;
   }
 }
 
 export async function scanPathHitsInProcess(
   request: PathScanRequest,
   progress: (path: string) => void,
+  onEnumeration?: (result: PathScanResult) => void,
 ): Promise<PathScanResult> {
   const directories = request.path.split(request.platform === "win32" ? ";" : ":").filter(Boolean);
   const result: PathScanResult = {
@@ -117,29 +138,29 @@ export async function scanPathHitsInProcess(
       const exact = new Set(entries);
       const byName = new Map(entries.map((name) => [name.toLowerCase(), name]));
       directoryLoop: for (const bin of request.binNames) {
+        let timedOut = false;
         for (const extension of extensions) {
           if (Date.now() >= dirDeadline) {
             result.unexamined.push(directory);
-            progress(directory);
-            continue directoryLoop;
+            timedOut = true;
+            break;
           }
           const candidate = windows
             ? byName.get(`${bin}${extension}`.toLowerCase())
             : `${bin}${extension}`;
-          if (candidate === undefined || !(windows || exact.has(candidate))) continue;
-          try {
-            const hit = join(directory, candidate);
-            const target = await executableTarget(hit, request.platform);
-            if (target && !seen.has(target)) {
-              seen.add(target);
-              result.hits.push(hit);
-              result.targets[hit] = target;
-            }
-            break;
-          } catch {
-            if (!result.skipped.includes(directory)) result.skipped.push(directory);
+          if (candidate === undefined) continue;
+          if (!windows && request.platform !== "darwin" && !exact.has(candidate)) continue;
+          const hit = join(directory, candidate);
+          const target = await executableTarget(hit, request.platform);
+          if (target === null) continue;
+          if (!seen.has(target)) {
+            seen.add(target);
+            result.hits.push(hit);
+            result.targets[hit] = target;
           }
+          break;
         }
+        if (timedOut) continue directoryLoop;
       }
       progress(directory);
     } catch (error) {
@@ -152,6 +173,14 @@ export async function scanPathHitsInProcess(
       progress(directory);
     }
   }
+  onEnumeration?.({
+    hits: [...result.hits],
+    skipped: [...result.skipped],
+    unexamined: [...result.unexamined],
+    versions: {},
+    targets: { ...result.targets },
+    versionsComplete: false,
+  });
   try {
     result.runningTarget = await realpath(request.entry);
   } catch {

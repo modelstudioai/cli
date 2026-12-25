@@ -13,7 +13,12 @@ import {
   type MockInstance,
 } from "vite-plus/test";
 import type { AliyunOAuthDeps } from "../src/auth/aliyun-oauth.ts";
-import type { AliyunOAuthProfile, AliyunOAuthSession } from "../src/auth/aliyun-types.ts";
+import type {
+  AliyunOAuthProfile,
+  AliyunOAuthSession,
+  OpenApiCredentialProvider,
+} from "../src/auth/aliyun-types.ts";
+import type { OpenApiCredential } from "../src/auth/types.ts";
 import {
   bindOpenApiConsoleCredentials,
   consoleCredentialKey,
@@ -709,6 +714,103 @@ describe("OAuth STS lifecycle, durable rotation and single-flight", () => {
       expect(transport).not.toHaveBeenCalled();
       expect(await configText()).toBe(before);
     });
+
+    test.each([
+      ["missing pair", {}, "absent"],
+      ["only AK ID", { accessKeyId: "fixture-static-id" }, "indeterminate"],
+      ["only AK secret", { accessKeySecret: "fixture-static-secret" }, "indeterminate"],
+    ] as const)("static %s is %s", async (_label, flags, expected) => {
+      const instance = await setup({ file: {}, flags });
+      await expect(instance.provider.probeSigningState()).resolves.toBe(expected);
+      await expect(instance.provider.probeSigningSnapshot()).resolves.toMatchObject({
+        state: expected,
+      });
+      expect(instance.store.write).not.toHaveBeenCalled();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ["state only", "state", "ready", { state: "ready" }],
+      ["snapshot only", "snapshot", "indeterminate", { state: "indeterminate" }],
+      [
+        "peek only",
+        "peek",
+        "ready",
+        {
+          state: "ready",
+          credential: {
+            accessKeyId: "fixture-static-id",
+            accessKeySecret: "fixture-static-secret",
+            source: "flag",
+          },
+        },
+      ],
+      ["none", "none", "indeterminate", { state: "indeterminate" }],
+      ["throws", "throws", "indeterminate", { state: "indeterminate" }],
+    ] as const)(
+      "%s providers are read once without recursion",
+      async (_label, mode, _state, expected) => {
+        const instance = await setup({
+          file: {},
+          flags: {
+            accessKeyId: "fixture-static-id",
+            accessKeySecret: "fixture-static-secret",
+          },
+        });
+        const getCredential = vi.fn(async () => {
+          throw new Error("must not mint credentials");
+        });
+        const probeSigningState = vi.fn(async () => "ready" as const);
+        const probeSigningSnapshot = vi.fn(async () => ({
+          state: "indeterminate" as const,
+        }));
+        const peekCachedOpenApiCredential = vi.fn(async (): Promise<OpenApiCredential> => ({
+          accessKeyId: "fixture-static-id",
+          accessKeySecret: "fixture-static-secret",
+          source: "flag",
+        }));
+        const provider: OpenApiCredentialProvider = {
+          ...instance.provider,
+          getCredential,
+          probeSigningState: mode === "state" || mode === "throws" ? probeSigningState : undefined,
+          probeSigningSnapshot:
+            mode === "snapshot" || mode === "throws" ? probeSigningSnapshot : undefined,
+          peekCachedOpenApiCredential:
+            mode === "peek" || mode === "throws" ? peekCachedOpenApiCredential : undefined,
+        };
+        if (mode === "throws") {
+          probeSigningSnapshot.mockRejectedValueOnce(new Error("probe failed"));
+          probeSigningState.mockRejectedValueOnce(new Error("probe failed"));
+          peekCachedOpenApiCredential.mockRejectedValueOnce(new Error("probe failed"));
+        }
+        for (const surface of [provider, bindOpenApiConsoleCredentials(provider)]) {
+          const client = new Client({
+            identity: deps.identity,
+            baseUrl: "https://model.example.test",
+            settings: buildSettings(instance.sources),
+            openApiProvider: surface,
+          });
+          await expect(client.probeSigningSnapshot()).resolves.toEqual(expected);
+          await expect(client.probeSigningState()).resolves.toBe(expected.state);
+        }
+        expect(getCredential).not.toHaveBeenCalled();
+        expect(instance.store.read).not.toHaveBeenCalled();
+        expect(instance.store.write).not.toHaveBeenCalled();
+        expect(transport).not.toHaveBeenCalled();
+        if (mode === "state") {
+          expect(probeSigningState).toHaveBeenCalledTimes(4);
+          expect(probeSigningSnapshot).not.toHaveBeenCalled();
+        } else if (mode === "snapshot") {
+          expect(probeSigningSnapshot).toHaveBeenCalledTimes(4);
+          expect(probeSigningState).not.toHaveBeenCalled();
+        } else if (mode === "peek") {
+          expect(peekCachedOpenApiCredential).toHaveBeenCalledTimes(4);
+        } else if (mode === "throws") {
+          expect(probeSigningSnapshot).toHaveBeenCalledTimes(4);
+          expect(probeSigningState).not.toHaveBeenCalled();
+        }
+      },
+    );
 
     test("a storage read failure is indeterminate rather than absent", async () => {
       const instance = await setup();

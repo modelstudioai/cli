@@ -31,12 +31,18 @@ export function runPathScanWorker(): void {
       process.exit(2);
     }
     const request = value;
-    const send = (message: unknown) => {
-      if (process.connected) process.send?.(message, () => process.exit(0));
+    const send = (message: unknown, exit = true) => {
+      if (!process.connected) return;
+      if (exit) process.send?.(message, () => process.exit(0));
+      else process.send?.(message);
     };
-    void scanPathHitsInProcess(request, (path) => {
-      if (process.connected) process.send?.({ type: "directory", path });
-    }).then(
+    void scanPathHitsInProcess(
+      request,
+      (path) => {
+        if (process.connected) process.send?.({ type: "directory", path });
+      },
+      (result) => send({ type: "enumeration", result }, false),
+    ).then(
       (result) => send({ type: "result", result }),
       () =>
         send({

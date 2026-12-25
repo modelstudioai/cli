@@ -391,6 +391,48 @@ export async function checkPath(
             : []),
         ]
       : undefined;
+  if (uniqueHits.length === 0 && !scan.versionsComplete) {
+    return {
+      ...base,
+      status: DoctorStatus.Warn,
+      reason: null,
+      headline,
+      evidence: [
+        ...(blind ?? []),
+        localize({
+          "en-US": "The PATH scan did not return a complete result.",
+          "zh-CN": "PATH 扫描未返回完整结果，无法确认安装情况。",
+        }),
+      ],
+      ...localizedSuggestion(localize, {
+        "en-US": "Check slow PATH entries and retry.",
+        "zh-CN": "请检查响应缓慢的 PATH 目录后重试。",
+      }),
+    };
+  }
+
+  if (uniqueHits.length > 0 && scan.runningTarget === undefined) {
+    return {
+      ...base,
+      status: DoctorStatus.Warn,
+      reason: null,
+      headline,
+      evidence: [
+        ...uniqueHits.map((hit) => shortenPath(hit)),
+        ...(blind ?? []),
+        localize({
+          "en-US":
+            "The PATH scan stopped before identifying the running executable; duplicate installs cannot be confirmed.",
+          "zh-CN": "PATH 扫描在确认当前运行文件前中止，无法确认是否存在重复安装。",
+        }),
+      ],
+      ...localizedSuggestion(localize, {
+        "en-US": "Check slow PATH entries and retry.",
+        "zh-CN": "请检查响应缓慢的 PATH 目录后重试。",
+      }),
+    };
+  }
+
   if (uniqueHits.length === 0 && blind) {
     // Nothing was found *and* nothing could be seen. Telling the user to
     // install the package would be a fabricated conclusion; the honest answer

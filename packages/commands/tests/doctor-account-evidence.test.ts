@@ -374,6 +374,23 @@ test("signed timestamp rejection survives both per-field and team-page aggregati
   }
 });
 
+test("incomplete static signing configuration is inconclusive, not absent", async () => {
+  const fetch = vi.spyOn(httpTransport, "fetch");
+  const rows = await report(
+    ["--model", "fixture", "--api-key", "fixture-key"],
+    { access_key_id: "fixture-id", language: "en-US" },
+    { BAILIAN_ACCESS_KEY_SECRET: undefined, ALIBABA_CLOUD_ACCESS_KEY_SECRET: undefined },
+  );
+  expect(rows.model_limits).toMatchObject({
+    status: "unknown",
+    reason: "inconclusive",
+    structured: { planned_source: null, limits: [] },
+  });
+  expect(rows.team_plan).toMatchObject({ status: "unknown", reason: "inconclusive" });
+  expect(rows.team_plan.headline).toContain("signing configuration could not be verified");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 test.each([undefined, "space-a"])(
   "explicit model key reaches the model domain; account limits dedupe across workspaces (workspace=%s)",
   async (workspaceId) => {
@@ -922,3 +939,87 @@ test("an unstated catalog total is reported as unknown, not as the page length",
   expect(rows.free_tier.headline).toMatch(/catalog size unknown|总数未知/);
   expect(rows.free_tier.headline).not.toMatch(/20\/20/);
 });
+
+test.each([
+  ["grouped total", 80, true],
+  ["total smaller than rows read", 3, false],
+] as const)(
+  "a %s is preserved without becoming a model denominator",
+  async (_label, total, grouped) => {
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (url) => {
+      const api = requestUrl(url).searchParams.get("api") ?? "";
+      if (api.includes("listFoundationModels")) {
+        const models = Array.from({ length: 20 }, (_unused, index) => ({
+          model: `fixture-model-${index + 1}`,
+        }));
+        return Response.json({
+          data: {
+            DataV2: {
+              data: {
+                data: { total, list: grouped ? [{ items: models }] : models },
+              },
+            },
+          },
+        });
+      }
+      if (api.endsWith("queryFreeTierQuota")) {
+        return Response.json({
+          data: {
+            data: {
+              freeTierQuotas: [
+                {
+                  model: "fixture-model-1",
+                  quotaStatus: "VALID",
+                  quotaInitTotal: 10,
+                  quotaTotal: 4,
+                  quotaValidityPeriod: Date.now() + 60_000,
+                },
+              ],
+            },
+          },
+        });
+      }
+      if (api.endsWith("queryFreeTierOnlyStatus"))
+        return Response.json({ data: { data: { freeTierOnlyStatuses: [] } } });
+      return Response.json({}, { status: 403 });
+    });
+    const rows = await report([], { access_token: "fixture-console", language: "en-US" });
+    expect(rows.free_tier.structured).toMatchObject({
+      catalog: null,
+      catalog_reported_total: total,
+      catalog_queried: 20,
+      sampled: true,
+    });
+    expect(rows.free_tier.headline).toContain("model count not confirmed");
+    expect(rows.free_tier.headline).not.toContain("total not reported");
+    expect(rows.free_tier.headline).not.toContain("catalog size unknown");
+    expect(rows.free_tier.headline).not.toMatch(/20\/80|20\/3/);
+    expect(rows.free_tier.evidence?.join(" ")).toContain("model count not confirmed");
+  },
+);
+
+test.each([undefined, 0, 5])(
+  "model-limit headline stays bilingual when server total is %s",
+  async (total) => {
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async () =>
+      Response.json({ output: { total, quotas: [{ model: "fixture" }] } }),
+    );
+    const args = ["--api-key", "fixture-key"];
+    const english = await report(args, { language: "en-US" });
+    const chinese = await report(args, { language: "zh-CN" });
+    const expected =
+      total === undefined
+        ? {
+            "en-US": "at least 1 limit row(s) visible to this key",
+            "zh-CN": "当前 Key 可见限流记录 至少 1 条",
+          }
+        : {
+            "en-US": `${total} limit row(s) visible to this key`,
+            "zh-CN": `当前 Key 可见限流记录 ${total} 条`,
+          };
+    expect(english.model_limits.headlineI18n).toEqual(expected);
+    expect(chinese.model_limits.headlineI18n).toEqual(expected);
+    expect(english.model_limits.headline).toBe(expected["en-US"]);
+    expect(chinese.model_limits.headline).toBe(expected["zh-CN"]);
+  },
+);
