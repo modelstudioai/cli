@@ -319,9 +319,9 @@ Input must be one raw token (up to 64 KiB), not JSON or `Bearer ...`; interactiv
 
 Built-in commands use an existing API key first. If a required ordinary API key is missing, they can use the current Profile’s Console session, OAuth, or static AK/SK to create a regular API key. The CLI saves the key to that Profile and reports the change. Switching workspaces keeps the existing key, so check that it can access the target workspace.
 
-For automatic creation, the CLI checks `--workspace-id` (where supported), then `BAILIAN_WORKSPACE_ID`, then the Profile’s `workspace_id`. It creates the key in the selected workspace. For real-time inference, an explicitly configured `base_url` takes precedence over the workspace endpoint, including on the first request. Creation stops if the workspace cannot be resolved. Without a workspace ID, the CLI uses the current Console workspace unless the command requires a dedicated endpoint, in which case it prompts for a workspace first. A dry run never creates a key.
+For automatic creation, the CLI checks `--workspace-id` (where supported), then `BAILIAN_WORKSPACE_ID`, then the Profile’s `workspace_id`. It creates the key in the selected workspace. For real-time inference, an explicitly configured `base_url` takes precedence over the workspace endpoint, including on the first request. Creation stops if the workspace cannot be resolved. Without a workspace ID, the CLI selects the only workspace marked as default. If there is no unique default, specify the workspace before creating a key. A dry run never creates a key.
 
-**China (Beijing).** Cloud Skills, MCP management (including `bl mcp connect`) and `bl mcp tool` require a Beijing workspace endpoint. Supply it at login or let the CLI derive it from the selected workspace when no URL is configured. Replace any saved public gateway URL with the workspace endpoint. Custom proxies stay in effect.
+**Cloud Skills and MCP.** Use your workspace endpoint for these services. The CLI sends requests to the configured host and returns service errors directly.
 
 Search the cloud Skill catalog with a Bailian API key, for example `bl skill search --keyword pdf --type official`. Pass a returned `skill_code` to `bl skill get --code <skill_code>` to see the latest version and local installation paths. Omit `--type` to include private skills in your workspace. `skill get` also reads MCP server codes from the latest package’s `mcp-config.json` by default. Use `--with-mcp false` to skip the package download.
 
@@ -329,11 +329,11 @@ Install a search result with `bl skill add --code <skill_code> --agent cursor --
 
 In China, `bl skill list` combines results from the Skill OpenAPI (`store`) and the public OSS registry (`oss`) by default. `bl skill search` defaults to the cloud.
 
-`bl skill update` and `bl skill update --all` both update installed skills in the selected scope, first from the cloud and then from OSS. Cloud updates require an API key for the Beijing workspace. If only OSS skills are installed in that scope, no key is needed.
+`bl skill update` and `bl skill update --all` both update installed skills in the selected scope, first from the cloud and then from OSS. Cloud updates require an API key. If only OSS skills are installed in that scope, no key is needed.
 
 To limit `list` or `update` to one source, use `--source store` or `--code <skill_code>` for the cloud, and `--source oss` or `--name <name>` for OSS. `bl skill update --name all` updates only installed OSS skills.
 
-**International sites.** The Skill OpenAPI is currently unavailable. By default, `bl skill list`, `bl skill search`, `bl skill update` and `bl skill update --all` use only the public OSS registry without an API key. Requests for `--source store`, `--type private` or a cloud `--code` fail with guidance on using OSS. You can still run `bl skill remove --code <skill_code>` offline.
+**International sites.** Skill commands use the public OSS registry by default. Explicit `--source store`, `--type private` or a cloud `--code` sends requests to the configured service. You can run `bl skill remove --code <skill_code>` offline.
 
 `bl skill list` shows separate rows for same-name skills from different sources and tracks installation status by agent. The default JSON output identifies each catalog row by `source` (`store` or `oss`). The combined list reports each untracked directory once as `local`. It keeps `registry` for the cloud URL and adds `registries.store` and `registries.oss` for both URLs. When present, `updatedAt` is the OSS index timestamp. Use `bl skill list --status installed,outdated --output text` for a table with a `SOURCE` column.
 
@@ -341,11 +341,11 @@ On any site, browse OSS with `bl skill list --source oss` or `bl skill search --
 
 Skill commands check unpinned installations from the selected sources and report available updates on stderr. The check reuses catalog reads and caches revisions for 24 hours. Removal uses the cache offline. By default, `bl skill update` prints a text table with each agent’s status, reason and installation path. Check `REASON` and `INSTALLED_PATH` to locate link conflicts. For structured results in scripts, pass `--output json`.
 
-In China, Skill installation activates inactive MCP dependencies by default, which may incur charges. Use `--dry-run` to preview the activation plan. On international sites, `bl skill add --name <name>` and `bl skill add --all` install OSS skills but skip MCP setup with a warning. Pass `--with-mcp false` to skip setup without this warning.
+Installing a Skill configures its declared MCP dependencies by default. Activation may incur charges. Preview the plan with `--dry-run` or skip setup with `--with-mcp false`.
 
 By default, `bl skill init`, `bl skill add` and `bl skill update` install each skill under `~/.bailian/skills` and link it into every coding agent they detect. To keep skills in `~/.bailian/skills` only, run `bl config set --key skill_fanout --value false`; an explicit `--agent <id>` still installs into that agent.
 
-**MCP routing.** With an official international model URL, or an international Profile and no configured model URL, the CLI rejects MCP management and `bl mcp tool` commands before sending a request. In these cases, direct MCP sessions (`bl mcp tools` and `bl mcp call`) require `--url <endpoint>`. Use only a trusted endpoint because it receives your API key. In Beijing, both commands default to the model base URL.
+**MCP routing.** MCP requests use the current model base URL. Override the session endpoint for `bl mcp tools` and `bl mcp call` with `--url <endpoint>`. Use only a trusted endpoint because it receives your API key.
 
 Use an ordinary Bailian API key to list activated MCP servers (`bl mcp list`), inspect server details and tools (`bl mcp get --server <code>`), and manage custom servers (`bl mcp create`, `update`, `delete`). Use `--dry-run` to preview changes. Deleting a custom server requires `bl mcp delete --server <code> --yes`.
 

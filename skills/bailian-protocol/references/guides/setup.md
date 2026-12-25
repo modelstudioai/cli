@@ -58,12 +58,12 @@ For the exact command-to-auth mapping, read the owning skill's `references/comma
 
 Recommended login order: **OAuth → API Key → Console (compatible) → OpenAPI AK/SK**.
 
-For first interactive **Console** or **OpenAPI** commands, prefer **OAuth**. OAuth obtains a Console session and derives temporary **STS** credentials for OpenAPI request signing, so you do not need a long-lived AccessKey upfront. **API Key** commands still need a suitable API Key; a **Token Plan** subscription API Key is for **model consumption**, not every Token Plan operation (seat/member/key management uses OpenAPI / OAuth). Command auth domains describe runtime needs, not the login method. Having credentials does not imply full business permissions.
+For first interactive **Console** or **OpenAPI** commands, prefer **OAuth**. OAuth saves the authorization first and obtains Console and temporary **STS** credentials on demand, so you do not need a long-lived AccessKey upfront. **API Key** commands still need a suitable API Key; a **Token Plan** subscription API Key is for **model consumption**, not every Token Plan operation (seat/member/key management uses OpenAPI / OAuth). Command auth domains describe runtime needs, not the login method. Having credentials does not imply full business permissions.
 
 | Auth          | How                                                                                                                                                                                                                                                          | Used by                                                             |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
 | Aliyun OAuth  | `bl auth login --oauth` or `... --console-site international`                                                                                                                                                                                                | Recommended; Console session + OpenAPI STS (covers both domains)    |
-| API key       | `bl auth login --api-key <key>`                                                                                                                                                                                                                              | Model commands; Token Plan **consumption** keys                     |
+| API key       | `bl auth login --api-key <key> --base-url <workspace-url>`                                                                                                                                                                                                   | Model commands; Token Plan **consumption** keys                     |
 | Console       | `bl auth login --console` or `... --console-site international`                                                                                                                                                                                              | Compatible; may create an ordinary API Key                          |
 | OpenAPI AK/SK | Prefer OAuth (`bl auth login --oauth`) for Token Plan management; or setup guide `bl auth login --open-api` (or `--no-browser`); if you already have keys: `bl auth login --open-api --access-key-id <id> --access-key-secret <secret>`; or Alibaba env vars | Token Plan management / OpenAPI signing (OAuth STS or static AK/SK) |
 
@@ -125,15 +125,15 @@ bl image generate --prompt "A cat"
 bl video generate --prompt "A horse running through a field"
 ```
 
-Ordinary API Keys use the same command:
+Ordinary API Keys require the matching workspace endpoint:
 
 ```bash
-bl auth login --api-key <key>
+bl auth login --api-key <key> --base-url <workspace-url>
 ```
 
 ### API Key capability fallback
 
-A named Profile can limit the API Key commands it supports through `api_key_capabilities`.
+An explicit `--config` pins the selected Profile for this command. The CLI reports each automatic credential exchange and its source on stderr. Without `--config`, the active Profile can limit the API Key commands it supports through `api_key_capabilities`.
 
 - Supported commands use the selected Profile's API Key configuration.
 - Unsupported commands read `api_key` and `base_url` from `default`; other settings remain on the
@@ -200,7 +200,7 @@ The usual priority applies to this profile too: per-command `--api-key` / `--bas
 
 OAuth login, compatible console browser login, and console-gateway commands (`app list`, `usage *`, `quota *`, `workspace list`, `console call`) target one of two Bailian consoles:
 
-Prefer `bl auth login --oauth`. Compatible `bl auth login --console` may create an **ordinary** API Key. Token Plan and other subscription plans cannot use `--console` or OAuth for model consumption; run `bl auth login --api-key <key>` instead.
+Prefer `bl auth login --oauth`. Compatible `bl auth login --console` may create an **ordinary** API Key. Token Plan and other subscription plans cannot use `--console` or OAuth for model consumption; run `bl auth login --api-key <key> --base-url <workspace-url>` instead.
 
 | Site              | Value           | Login URL                                      |
 | ----------------- | --------------- | ---------------------------------------------- |
@@ -214,10 +214,7 @@ Use `bl auth login --oauth` for the China site. Add `--console-site internationa
 1. **`console_site` in `~/.bailian/config.json`** — use it; no need to ask again.
 2. **User explicitly says** 国际站 / 全球站 / international / `modelstudio.console.alibabacloud.com` → `international`.
 3. **User explicitly says** 国内站 / 中国站 / domestic / `bailian.console.aliyun.com` → `domestic`.
-4. **Infer from DashScope endpoint** (`base_url` or `DASHSCOPE_BASE_URL` from `bl config show`):
-   - `https://dashscope-intl.aliyuncs.com` → `international`
-   - `https://dashscope.aliyuncs.com` or `https://dashscope-us.aliyuncs.com` → `domestic`
-5. **Still unclear** — ask the user which console they use; do not assume domestic.
+4. **Still unclear** — ask the user which console they use; do not assume domestic.
 
 ```bash
 bl auth login --oauth
@@ -264,13 +261,13 @@ with local config AK/SK retains the existing save-after-success behavior.
 
 ---
 
-## DashScope endpoint
+## Model endpoint
 
-Default: `https://dashscope.aliyuncs.com` (China). Override with any of:
+Pair an ordinary API Key with the workspace API Host `https://{workspace_id}.{region}.maas.aliyuncs.com`. Use `--base-url` for a single command, or set `DASHSCOPE_BASE_URL` with `DASHSCOPE_API_KEY` in scripts. Keep `--workspace-id` for operations that select a resource.
 
-- `--base-url https://dashscope-us.aliyuncs.com` (per command)
-- `bl config set --key base_url --value https://dashscope-us.aliyuncs.com` (US, persisted)
-- `DASHSCOPE_BASE_URL=https://dashscope-intl.aliyuncs.com` (international, env)
+Existing saved addresses stay in effect. A saved ordinary key without an address or a workspace uses the same region’s trial host. Service errors are returned directly. Do not retry against another gateway or Profile without an explicit request.
+
+When creating a key, the CLI selects the specified workspace or the single workspace marked as default. If that choice is ambiguous, set `BAILIAN_WORKSPACE_ID` first.
 
 ---
 

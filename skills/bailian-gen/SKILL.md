@@ -61,7 +61,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-g
 
 HappyWan endpoint by channel:
 
-- **Ordinary API Key**: use a workspace Maas `--base-url` in the key's region (or unset base URL + Beijing `BAILIAN_WORKSPACE_ID`). The CLI rejects old shared DashScope hosts before upload/submit. To keep the old host, pass `--model wan3.0-video`.
+- **Ordinary API Key** — Use a workspace `--base-url` in the key’s region. The CLI uses the selected gateway for upload and submission. The service checks availability.
 - **Token Plan**: keep the Token Plan base URL. Omitting `--model`:
   - **New login preset**: Token Plan login materializes `default_*_video_model=happywan` for t2v / i2v / r2v — that is the usual HappyWan path.
   - **Existing Profile**: `bl skill` / CLI upgrades do not rewrite already-saved defaults; whatever is in the Profile (`happywan`, `happyhorse-1.1-*`, custom IDs, …) stays in effect.

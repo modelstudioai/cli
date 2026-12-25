@@ -80,7 +80,7 @@ which bl   # Windows: where.exe bl
 
 1. 执行 `bl auth status --output json`，判断是否已配置所需凭证。
 2. 若未配置，在**用户本机终端**执行 `bl auth login --oauth`（国际站执行 `bl auth login --oauth --console-site international`）。
-3. 已有普通 API Key，或使用 Token Plan 等订阅计划时，执行 `bl auth login --api-key <API_KEY>`。
+3. 已有普通 API Key 时，使用同一工作空间的 API Host 执行 `bl auth login --api-key <API_KEY> --base-url <WORKSPACE_URL>`。Token Plan 订阅 Key 使用 `bl auth login --api-key <sk-sp-KEY>`，可省略地址。
 4. 登录成功后执行 `bl auth status --output json` 确认；汇报时只使用 masked 字段，**禁止**回显完整凭据。
 5. SSH / 容器 / CI 等无浏览器或无人值守场景，见下方「无浏览器环境鉴权」。
 

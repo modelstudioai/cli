@@ -318,9 +318,9 @@ bl auth login --console --token-stdin --console-site international --console-reg
 
 内置命令优先使用已有的 API Key。命令必须使用普通 API Key 且缺少 Key 时，CLI 可用当前 Profile 的 Console 登录态、OAuth 或静态 AK/SK 自动创建普通 API Key，保存到该 Profile 并提示。切换工作空间不会自动替换已有的 Key，跨空间使用时请确认 Key 有权访问目标空间。
 
-自动创建时，CLI 依次读取命令支持的 `--workspace-id`、环境变量 `BAILIAN_WORKSPACE_ID` 和 Profile 的 `workspace_id`。指定空间后，CLI 在该空间创建 Key。实时推理从首次请求起就优先使用显式配置的 `base_url`，未指定时使用该空间的官方推理地址。无法确定目标空间时停止创建。未指定空间时使用当前 Console 空间，要求专属端点的命令会先提示配置空间。`--dry-run` 不会建 Key。
+自动创建时，CLI 依次读取命令支持的 `--workspace-id`、环境变量 `BAILIAN_WORKSPACE_ID` 和 Profile 的 `workspace_id`。指定空间后，CLI 在该空间创建 Key。实时推理从首次请求起就优先使用显式配置的 `base_url`，未指定时使用该空间的官方推理地址。无法确定目标空间时停止创建。未指定空间时，CLI 选择唯一标记为默认的空间。如果没有唯一默认空间，需先指定空间。`--dry-run` 不会建 Key。
 
-**国内站（北京）** 的云端 Skill、MCP 服务管理（含 `bl mcp connect`）和 `bl mcp tool` 子命令需要北京工作空间专属地址。可在登录时直接传入地址。未配置地址时，CLI 用所选空间生成地址。已保存旧公共地址的用户需改填专属地址。自定义代理保持不变。
+**云端 Skill 和 MCP** 建议使用工作空间专属地址。CLI 沿用已配置的地址，服务端拒绝请求时直接返回错误。
 
 使用百炼 API Key 查询云端 Skill，例如 `bl skill search --keyword pdf --type official`。用结果中的 `skill_code` 执行 `bl skill get --code <skill_code>`，可查看最新版本及本地安装路径。省略 `--type` 会同时检索官方 Skill 和当前工作空间的私有 Skill。`skill get` 默认读取最新版本包中 `mcp-config.json` 声明的 MCP 服务编码。只需元数据时，加 `--with-mcp false` 可跳过下载。
 
@@ -328,11 +328,11 @@ bl auth login --console --token-stdin --console-site international --console-reg
 
 国内站的 `bl skill list` 默认合并 Skill OpenAPI（`store`）和公开 OSS Registry（`oss`）的查询结果。`bl skill search` 默认搜索云端目录。
 
-`bl skill update` 和 `bl skill update --all` 都会更新所选范围内已安装的 Skill，先更新云端 Skill，再更新 OSS Skill。更新云端 Skill 需要北京工作空间的 API Key。所选范围内只安装了 OSS Skill 时，无需 API Key。
+`bl skill update` 和 `bl skill update --all` 都会更新所选范围内已安装的 Skill，先更新云端 Skill，再更新 OSS Skill。更新云端 Skill 需要 API Key。所选范围内只安装了 OSS Skill 时，无需 API Key。
 
 要限定 `list` 或 `update` 的来源，可用 `--source store` 或 `--code <skill_code>` 选择云端，用 `--source oss` 或 `--name <name>` 选择 OSS。`bl skill update --name all` 只更新已安装的 OSS Skill。
 
-**国际站** 暂不支持 Skill OpenAPI。`bl skill list`、`bl skill search`、`bl skill update` 和 `bl skill update --all` 默认只使用公开 OSS Registry，无需 API Key。指定 `--source store`、`--type private` 或用 `--code` 访问云端时，CLI 会报错并提示如何使用 OSS。仍可用 `bl skill remove --code <skill_code>` 离线卸载。
+**国际站** 默认从公开 OSS 目录读取 Skill，无需 API Key。显式指定 `--source store`、`--type private` 或云端 `--code` 时，CLI 向当前服务地址发起请求。`bl skill remove --code <skill_code>` 可离线卸载。
 
 `bl skill list` 按来源分行列出同名 Skill，分别显示各 Agent 的安装状态。默认输出 JSON，目录记录的 `source` 为 `store` 或 `oss`。合并列表中，没有安装记录的本地目录标记为 `local`，每个路径只列一次。`registry` 保留云端地址，新增的 `registries.store` 和 `registries.oss` 分别给出两个目录的地址。`updatedAt` 如有返回，表示 OSS 索引的更新时间。用 `bl skill list --status installed,outdated --output text` 可在表格的 `SOURCE` 列查看来源。
 
@@ -340,11 +340,11 @@ bl auth login --console --token-stdin --console-site international --console-reg
 
 运行 Skill 命令时，CLI 会检查所选来源中未固定版本的已安装项，并在 stderr 提示可用更新。检查会复用本次目录查询，版本信息缓存 24 小时，卸载时只读有效缓存。`bl skill update` 默认以文本表格列出各 Agent 的状态、原因和安装路径。遇到链接冲突时，查看 `REASON` 和 `INSTALLED_PATH` 即可定位路径。脚本可用 `--output json` 获取结构化报告。
 
-国内站安装 Skill 时默认开通包内声明且尚未启用的 MCP 依赖，可能产生费用。使用 `--dry-run` 可预览开通计划。国际站执行 `bl skill add --name <name>` 或 `bl skill add --all` 时，CLI 会安装 OSS Skill，跳过 MCP 自动配置并发出警告。加 `--with-mcp false` 可跳过配置且不显示此警告。
+安装 Skill 时默认配置包内声明的 MCP 依赖，开通服务可能产生费用。使用 `--dry-run` 预览，或加 `--with-mcp false` 跳过配置。
 
 默认情况下，`bl skill init`、`bl skill add` 和 `bl skill update` 会把 Skill 安装到 `~/.bailian/skills`，并链接到检测到的每个编程 Agent。如果只想保留在 `~/.bailian/skills`，执行 `bl config set --key skill_fanout --value false`；显式指定 `--agent <id>` 时仍会安装到该 Agent。
 
-**MCP 路由** 取决于模型地址和 Profile。若使用国际站官方模型地址，或未配置模型地址且 Profile 属于国际站，MCP 管理命令和 `bl mcp tool` 子命令会在发送请求前报错。在这两种情况下，`bl mcp tools` 和 `bl mcp call` 须通过 `--url <endpoint>` 指定 MCP 会话端点。该端点会收到 API Key，请仅使用可信地址。国内站这两个命令默认使用模型 Base URL。
+**MCP 路由** 默认使用当前模型 Base URL。`bl mcp tools` 和 `bl mcp call` 可用 `--url <endpoint>` 指定 MCP 会话端点。该端点会收到 API Key，请仅使用可信地址。
 
 使用百炼普通 API Key 即可列出已启用的 MCP 服务（`bl mcp list`）、查看服务详情和工具（`bl mcp get --server <code>`），以及管理自定义服务（`bl mcp create`、`update`、`delete`）。可用 `--dry-run` 预览变更。删除自定义服务须执行 `bl mcp delete --server <code> --yes`。
 
