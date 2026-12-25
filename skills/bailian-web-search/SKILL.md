@@ -37,20 +37,17 @@ Token Plan keys do not authorize Bailian MCP search — never route them to `bl 
 
 ## Routing workflow
 
-### Step 1 — Identify the active model identity
+### Step 1 — Check the connection for the requested mode
 
-Wrap with Call attribution (`BAILIAN_SKILL_NAME=bailian-cli`). No auth needed:
+Use the same Profile as the search request. Wrap this read-only command with `BAILIAN_SKILL_NAME=bailian-cli`. Keep credentials masked.
 
 ```bash
 bl config show --output json
 ```
 
-Treat the connection as **Token Plan** when **either** condition holds — this mirrors the CLI's own endpoint detection (`usesTokenPlanEndpoint`), so routing stays consistent with command behavior:
-
-- `config` (active profile name) is `token-plan`, **or**
-- the hostname of `base_url` matches `token-plan.<region>.maas.aliyuncs.com` (e.g. `https://token-plan.cn-beijing.maas.aliyuncs.com`).
-
-Do not rely on the profile name alone: users can create additional Token Plan profiles under custom names, and only the Base URL host check catches those. Anything else → **default** identity.
+1. Check the effective endpoint. An explicit `--base-url` wins. Otherwise, when `active.base_url` is `env`, read `DASHSCOPE_BASE_URL` from the JSON. In other cases use `base_url`.
+2. Check [API Key capability fallback](../bailian-protocol/references/guides/setup.md#api-key-capability-fallback). Model mode uses `text.chat` and MCP mode uses `search.web`. Without key or endpoint overrides, a named Profile whose `api_key_capabilities` excludes the requested capability falls back to `default`. Check that Profile with `bl config show --config default --output json` and respect the authorized account scope.
+3. A Token Plan endpoint (`token-plan.<region>.maas.aliyuncs.com` or its `pre-maas` variant) or a known subscription key rules out MCP on that connection. A Profile name alone cannot establish key type. If uncertain, use model mode for general searches. For MCP-only requests, clarify the authorized connection before sending the query.
 
 ### Step 2 — Route by mode and identity
 
@@ -58,10 +55,10 @@ Do not rely on the profile name alone: users can create additional Token Plan pr
 | --------------------------------------------- | ------------------------------------- | --------------------------------------------------- |
 | Any identity (default)                        | Model mode: `bl search web --query …` | CLI default; the model answers with `enable_search` |
 | Regular key + user explicitly wants MCP/pages | `bl search web --mode mcp --query …`  | Requires the WebSearch MCP activated for that key   |
-| Token Plan + user asks for MCP                | Explain, stay on model mode           | Token Plan keys cannot authorize Bailian MCP search |
+| Token Plan + user asks for MCP                | Explain the limit, offer model mode   | Token Plan keys cannot authorize Bailian MCP search |
 | `--mode mcp` run (eligible fail)              | Model mode, exactly once              | Fallback — only for the failure classes below       |
 
-**User override:** if the user names a specific path or command, follow it **except** under Token Plan identity: do not call `bl search web --mode mcp` even if the user asks for MCP — explain that Token Plan keys cannot authorize Bailian MCP search, then use the default model mode (or ask once whether to switch profile / key).
+If the user requires MCP or a pages list, a model answer cannot satisfy that requirement. Explain any connection limitation and obtain permission before changing the requested output or account.
 
 ### Model path (default for every identity)
 
@@ -97,7 +94,7 @@ bl search web --mode mcp --query "阿里云百炼最新功能"
 
 ### Fallback (MCP → model, exactly once)
 
-**Do not** fall back on every non-zero exit. Fall back **only** when a `bl search web --mode mcp` run fails for one of these classes (match stderr / message):
+When a model answer meets the requested output and is authorized, fall back **only** when a `bl search web --mode mcp` run fails for one of these classes (match stderr / message):
 
 - **auth / permission** — key not valid for the MCP service (e.g. Token Plan key misrouted to `--mode mcp`),
 - **MCP not activated** — `MCP request failed: 404` with `未开通` / `MCP不存在` / `MCP_IS_INVALID` (CLI may append an activation hint),
@@ -114,7 +111,7 @@ Fallback discipline:
 ## Quick examples
 
 ```bash
-# Step 1: identify the active model identity
+# Step 1: check the effective connection for the requested mode
 bl config show --output json
 
 # Default (any identity, including Token Plan): model mode

@@ -227,7 +227,7 @@ bl monitor metrics --metric model_call_duration --agg p99 --model qwen3.6-plus -
 ```
 
 ```bash
-bl monitor metrics --metric model_call_count,model_call_failed_count --step 300 --start-time 2026-08-01
+bl monitor metrics --metric model_call_count,model_call_failed_count --step 3600 --days 1
 ```
 
 ```bash

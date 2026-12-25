@@ -221,7 +221,7 @@ Use `bl auth login --oauth` for the China site. Add `--console-site internationa
 1. **`console_site` in `~/.bailian/config.json`** — use it; no need to ask again.
 2. **User explicitly says** 国际站 / 全球站 / international / `modelstudio.console.alibabacloud.com` → `international`.
 3. **User explicitly says** 国内站 / 中国站 / domestic / `bailian.console.aliyun.com` → `domestic`.
-4. **Infer from DashScope endpoint** (`base_url` or `DASHSCOPE_BASE_URL` from `bl config show`):
+4. **Infer from the effective DashScope endpoint** (explicit `--base-url` first, otherwise use `DASHSCOPE_BASE_URL` when `bl config show --output json` reports `active.base_url` as `env`, or `base_url` for the selected Profile):
    - `https://dashscope-intl.aliyuncs.com` → `international`
    - `https://dashscope.aliyuncs.com` or `https://dashscope-us.aliyuncs.com` → `domestic`
 5. **Still unclear** — ask the user which console they use; do not assume domestic.

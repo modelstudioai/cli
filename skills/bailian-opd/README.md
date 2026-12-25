@@ -34,9 +34,9 @@ rollout training, SFT/DPO/CPT fine-tuning, or deployment — those belong to the
 
 ## Prerequisites
 
-- `bl` (bailian-cli) installed and up to date; `node` >= 18.
+- Install the current `bl` (bailian-cli). The npm CLI requires Node.js >= 18.17.0.
 - Two logins: `bl auth login --api-key` (data/params/create) and
-  `bl auth login --console` (OPD feature probe).
+  `bl auth login --oauth` (Console session for the OPD feature probe).
 - OPD is invite-only; supported student/teacher pairs are published in the
   official OPD docs ("模型与训练单元" section).
 

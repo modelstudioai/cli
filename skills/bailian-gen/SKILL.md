@@ -131,7 +131,9 @@ bl video generate --prompt "Sunset on the beach" --download sunset.mp4
 bl vision describe --image ./photo.jpg --prompt "图里有什么？"
 bl vision describe --video ./clip.mp4 --prompt "总结视频内容"
 bl omni --message "Describe the video content" --video ./demo.mp4 --text-only
-bl speech synthesize --text "Hello, welcome to Bailian" --out hello.mp3
+# Choose a voice ID from the selected model's list and set VOICE.
+bl speech synthesize --list-voices
+bl speech synthesize --text "Hello, welcome to Bailian" --voice "$VOICE" --out hello.mp3
 bl speech recognize --url ./meeting.wav --model qwen-audio-3.0-asr-flash-filetrans \
   --vocabulary '{"奋斗者":4}' --context "奋斗者号"
 VOCAB=$(bl speech vocabulary create --model fun-asr --prefix demo --words '{"奋斗者":4}' --output json | jq -r '.output.vocabulary_id')
@@ -171,7 +173,7 @@ Intent detection (`tongyi-intent-detect-v3`) is a `bl text chat` capability, not
 
 ## Video post-processing
 
-`bl video *` produces short clips (~2–10s). Use **ffmpeg** for concatenation, audio mixing, or long-form assembly: [`references/guides/video-postprocessing.md`](references/guides/video-postprocessing.md).
+Check [video duration limits](references/commands/video.md) for the selected command and model before splitting a request. Use **ffmpeg** for concatenation, audio mixing, or long-form assembly: [`references/guides/video-postprocessing.md`](references/guides/video-postprocessing.md).
 
 ## Summarize what you did
 

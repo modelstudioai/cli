@@ -134,7 +134,8 @@ export default defineCommand({
     {
       "en-US":
         '--index-id idx-xxx --chunk-id chunk-xxx --doc-id file-xxx --content "corrected text"',
-      "zh-CN": '--index-id idx-xxx --chunk-id chunk-xxx --doc-id file-xxx --content "修正后的文本"',
+      "zh-CN":
+        '--index-id idx-xxx --chunk-id chunk-xxx --doc-id file-xxx --content "这是修正后的完整知识库分块文本"',
     },
     "--index-id idx-xxx --chunk-id chunk-xxx --doc-id file-xxx --exclude",
   ],

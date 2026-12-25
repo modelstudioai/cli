@@ -39,6 +39,8 @@ packages/core/src/client/          # HTTP client / endpoints / console gateway
 
 ### Skill 与命令手册
 
+**功能开发者负责同步维护相关 Skill。** 新增、修改或下线功能时，在同一个 PR 中核对并更新受影响的 Skill 入口、手写指南和命令手册。只改内部实现且不影响用法时，无需改文档。具体步骤见 [Skill 维护清单](docs/agents/skill-change.md)。
+
 `bl skill init` 安装 registry 中全部 `bailian-*`，包括共享协议 `bailian-protocol`。业务 Skill 执行前先读共享协议。安装器不强制 `companions`。入口 `bailian-cli` 负责路由，领域命令由所属 Skill 说明。
 
 - `skills/bailian-*/SKILL.md` 写触发条件、选用规则和按任务直达手册或指南的相对链接。仅 `metadata.version` 由工具同步。
@@ -145,6 +147,8 @@ CLI 只为「自己能权威解释的错误」发出语义化信号,服务端的
 新增或修改用户可见的 CLI 文案时必须同时提供 `en-US` / `zh-CN`;runtime 公共文案遵循同一规则,服务端错误仍按第 3 节原样透传。命令文案的具体检查项见 [command-add-remove.md](docs/agents/command-add-remove.md)。
 
 ## 完成改动后的快速验证
+
+提交前，功能开发者按用户任务从 Skill 入口找到对应指南和手册，对照当前命令确认示例、默认值和操作前提仍然正确。
 
 新增或修改任何 `**/tests/**` 用例（含 `tests/output`）前，必须读取[测试维护规范](docs/agents/cli-e2e-tests.md)。测试通过之外，还必须检查执行成本：按测试目标选择执行层，说明必要的子进程覆盖，并对新增/扩展套件提供耗时记录；性能优化必须提供同条件前后对比，不能靠删除必要覆盖或增加跳过项提速。具体执行方式、隔离与验收清单统一在该文档维护。
 

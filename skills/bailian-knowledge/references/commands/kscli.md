@@ -202,7 +202,7 @@ Response is returned as SSE stream events. Event lifecycle: tool_calling → too
 
 Auth: uses DashScope API Key (Bearer token). Get yours from the console API Key page.
 
-`--workspace-id` can be set via BAILIAN_WORKSPACE_ID env or `kscli config set workspace_id <id>`.
+Pass `--workspace-id`, set BAILIAN_WORKSPACE_ID or run `kscli config set --key workspace_id --value <id>`.
 
 Multi-turn: use --message "user:..." and --message "assistant:..." to pass conversation history.
 
@@ -1622,7 +1622,7 @@ Retrieval scope and strategy (multi-index weighting, routing, reranking, etc.) a
 
 Auth: uses DashScope API Key (Bearer token). Get yours from the console API Key page.
 
-`--workspace-id` can be set via BAILIAN_WORKSPACE_ID env or `kscli config set workspace_id <id>`.
+Pass `--workspace-id`, set BAILIAN_WORKSPACE_ID or run `kscli config set --key workspace_id --value <id>`.
 
 `--agent-version beta` calls the draft config for debugging before it is deployed.
 

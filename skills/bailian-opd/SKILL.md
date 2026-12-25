@@ -56,17 +56,17 @@ consent — it does not re-implement gates or guess flags.
 Bundled scripts already carry the protocol `script` attribution
 (`BAILIAN_CALLER_TYPE=script`, `BAILIAN_CALLER_NAME` from `--caller-name`).
 For inline `bl` commands the agent runs itself, use the protocol `agent`
-template, e.g.:
+template. Substitute the current host and the version from this Skill’s metadata.
 
 ```bash
-BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-opd BAILIAN_SKILL_VERSION=2.10.2 bl finetune opd authorize --authorize --yes
+BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-opd BAILIAN_SKILL_VERSION=<metadata.version> bl finetune opd authorize --dry-run
 ```
 
 ## Prerequisites
 
-- `bl` installed and up to date (protocol version pre-flight); `node` >= 18 on PATH.
+- `bl` installed and up to date (protocol version pre-flight); `node` >= 18.17.0 on PATH for the npm CLI.
 - **Two logins**: API key (`bl auth login --api-key`) for data/params/create, and
-  Console (`bl auth login --console`) for the OPD feature authorize probe.
+  a Console session (prefer `bl auth login --oauth`) for the OPD feature authorize probe.
 - OPD is invite-only (邀测): the account whitelist must be enabled. Published
   student/teacher pairs and sizing: the official OPD docs "模型与训练单元"
   section (the CLI warns on unpublished pairs).
@@ -75,7 +75,7 @@ BAILIAN_CALLER_TYPE=agent BAILIAN_CALLER_NAME=codex BAILIAN_SKILL_NAME=bailian-o
 
 ### 0. Protocol pre-flight
 
-Run the protocol version pre-flight; check `node --version` (>= 18) and
+Run the protocol version pre-flight; check `node --version` (>= 18.17.0 for the npm CLI) and
 `bl auth status`. Missing Console login blocks only the authorize stage — the
 preflight report still surfaces everything else.
 
@@ -125,7 +125,7 @@ pure distillation; `rollout_extra.solution` passes through untouched. Data size:
 Run `opd-preflight.mjs` (read-only; aggregates all stages in one pass). Present
 the report. Blocked stages → follow their `remediation`:
 
-- Console login missing → `bl auth login --console`.
+- Console login missing → prefer `bl auth login --oauth`. The compatible `bl auth login --console` flow may create an ordinary API Key.
 - Service roles `REQUIRES_USER_ACTION` → surface the manual authorization links
   verbatim; the CLI never creates roles.
 - `business-enabled: MISSING` → **only after explicit user confirmation**, run
@@ -208,7 +208,7 @@ Prefer (ids): `finetune-sft` → `finetune-rl` → `deploy` → `deploy-router` 
 | Signal                                                                                   | Meaning                                                                                                                             | Action                                                                                                                  |
 | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | exit 2                                                                                   | usage / local guard (missing MTU fields, bad charge_type, TP ≠ GPUs/node, 0 training steps, mini-batch too large, schema violation) | fix inputs; nothing was uploaded or created                                                                             |
-| exit 3                                                                                   | auth missing                                                                                                                        | `bl auth login --api-key` / `--console`                                                                                 |
+| exit 3                                                                                   | auth missing                                                                                                                        | `bl auth login --api-key` / `--oauth`                                                                                   |
 | exit 5                                                                                   | poll timeout                                                                                                                        | job still alive; resume waiting                                                                                         |
 | exit 6                                                                                   | network                                                                                                                             | retry the read-only step; never blind-retry create                                                                      |
 | exit 7                                                                                   | `requires_confirmation`                                                                                                             | normal control flow — obtain consent, then `--yes`/`--confirmed`                                                        |

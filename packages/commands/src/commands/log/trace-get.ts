@@ -46,6 +46,13 @@ export default defineTelemetryCommand({
   usageArgs: "--trace-id <id> [flags]",
   flags: {
     ...TELEMETRY_LOG_TIME_FLAGS,
+    hours: {
+      ...TELEMETRY_LOG_TIME_FLAGS.hours,
+      description: {
+        "en-US": "Hours to look back (default: 24)",
+        "zh-CN": "向前查询的小时数（默认：24）",
+      },
+    },
     traceId: {
       type: "string",
       valueHint: "<id>",

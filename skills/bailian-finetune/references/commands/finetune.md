@@ -222,7 +222,7 @@ bl finetune capability --training-type sft --quiet
 
 #### Notes
 
-- `model_name` (shown for SUCCEEDED checkpoints) is the direct input for `deploy create --model-name`.
+- Pass the `model_name` of a SUCCEEDED checkpoint to `--model-name` on `deploy text create`, `deploy audio create` or `deploy image create` according to the model type.
 - Checkpoints expire ~15 days after creation; `expire_time` shows the deadline. Export or deploy before expiry.
 - The Checkpoint API is available in cn-beijing and Singapore (ap-southeast-1); the request follows the profile endpoint's region (Beijing dashscope.aliyuncs.com / Singapore dashscope-intl.aliyuncs.com). Use an API key from the same region.
 
