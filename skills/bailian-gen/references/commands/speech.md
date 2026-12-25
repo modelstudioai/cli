@@ -43,7 +43,7 @@ Index: [index.md](index.md)
 | `--text-prompt <text>`  | string  | yes      | Audio generation prompt (up to 3000 characters)                                                                                           |
 | `--audio <url-or-path>` | array   | no       | Reference audio URL, local file, or Data URI (repeatable, up to 3; WAV/MP3/OGG Opus only). Referenced in order as @voice1/@voice2/@voice3 |
 | `--model <model>`       | string  | no       | Model id (default: qwen-audio-3.1-tts-next)                                                                                               |
-| `--workspace-id <id>`   | string  | no       | Workspace ID for the default MaaS endpoint (or set BAILIAN_WORKSPACE_ID)                                                                  |
+| `--workspace-id <id>`   | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                                  |
 | `--format <fmt>`        | string  | no       | Output format: wav / mp3 / pcm (default: wav)                                                                                             |
 | `--sample-rate <hz>`    | number  | no       | Sample rate: 8000 / 16000 / 24000 / 44100 / 48000                                                                                         |
 | `--channels <n>`        | number  | no       | Channels: 1 or 2                                                                                                                          |

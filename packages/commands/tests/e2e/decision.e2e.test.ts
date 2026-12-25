@@ -53,6 +53,8 @@ describe("e2e: decision", () => {
     expect(stderr).toMatch(/--request-file/);
     expect(stderr).toMatch(/--questions-file/);
     expect(stderr).toMatch(/--workspace-id/);
+    expect(stderr).toMatch(/deprecated|废弃/i);
+    expect(stderr).toMatch(/--base-url/);
     expect(stderr).toMatch(/--region/);
   });
 

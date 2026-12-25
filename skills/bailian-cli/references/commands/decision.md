@@ -32,7 +32,7 @@ Index: [index.md](index.md)
 | `--questions <json>`                    | string | no       | Question table JSON, keyed by question ID                                                |
 | `--questions-file <path>`               | string | no       | Read the question table from a JSON file ({...} or {"questions":{...}})                  |
 | `--request-file <path>`                 | string | no       | Full request JSON {state, questions}; label/target are stripped                          |
-| `--workspace-id <id>`                   | string | no       | Workspace ID for the endpoint host (or set BAILIAN_WORKSPACE_ID)                         |
+| `--workspace-id <id>`                   | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
 | `--region <cn-beijing\|ap-southeast-1>` | string | no       | Endpoint region: cn-beijing, ap-southeast-1 (default: cn-beijing)                        |
 | `--api-key <key>`                       | string | no       | API key                                                                                  |
 | `--base-url <url>`                      | string | no       | API base URL                                                                             |
@@ -47,7 +47,7 @@ Index: [index.md](index.md)
 #### Examples
 
 ```bash
-bl decision --workspace-id <id> --state "Is this review asking for a refund?" --questions '{"refund":{"type":"noul","instructions":"Asking for a refund?"}}'
+bl decision --base-url https://<workspace>.cn-beijing.maas.aliyuncs.com --state "Is this review asking for a refund?" --questions '{"refund":{"type":"noul","instructions":"Asking for a refund?"}}'
 ```
 
 ```bash

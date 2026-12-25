@@ -45,7 +45,7 @@ Index: [index.md](index.md)
 | `--thinking-budget <n>`                                                                        | number  | no       | Max tokens for thinking (default: 4096)                                                               |
 | `--batch`                                                                                      | switch  | no       | Single synchronous Batch Chat request (non-streaming)                                                 |
 | `--prime`                                                                                      | switch  | no       | Use Prime mode on the selected endpoint                                                               |
-| `--workspace-id <id>`                                                                          | string  | no       | Workspace ID for the default Prime endpoint (or set BAILIAN_WORKSPACE_ID)                             |
+| `--workspace-id <id>`                                                                          | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.              |
 | `--api-key <key>`                                                                              | string  | no       | API key                                                                                               |
 | `--base-url <url>`                                                                             | string  | no       | API base URL                                                                                          |
 

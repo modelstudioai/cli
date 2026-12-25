@@ -62,13 +62,13 @@ Index: [index.md](index.md)
 | `--wait <seconds>`              | number | no       | Polling budget in seconds before giving up (default: 120); 0 prints the event ID and returns right after submission        |
 | `--project-id <id>`             | array  | no       | Memory fragment rule ID (repeatable for messages/search; custom content accepts one)                                       |
 | `--library-id <id>`             | string | no       | Memory library ID (default: the account's default library)                                                                 |
-| `--workspace-id <id>`           | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                                                            |
+| `--workspace-id <id>`           | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                                   |
 | `--api-key <key>`               | string | no       | API key                                                                                                                    |
 | `--base-url <url>`              | string | no       | API base URL                                                                                                               |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 - When --content is set, the server ignores --messages. Custom content accepts one --project-id; messages accept up to five.
 - The command submits an async extraction task, then polls it internally until every task reaches a terminal state (budget: --wait, default 120s). One call can add, update or delete several memory nodes at once.
 - On timeout the extraction may still finish in the background; check results later with `memory list` / `memory search` / `memory profile get`.
@@ -111,18 +111,18 @@ bl memory add --user-id user1 --content "Attended WAIC" --wait 0
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--node-id <id>`      | string | yes      | Memory node ID (required)                                       |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)      |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--yes`               | switch | no       | Confirm this high-risk operation                                |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--node-id <id>`      | string | yes      | Memory node ID (required)                                                                |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--yes`               | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 - This deletes only the selected memory node. It does not delete extracted user profile values or the profile schema.
 - Deleted nodes may remain readable with status=delete. Run `memory list` first to confirm the node ID.
 
@@ -148,17 +148,17 @@ bl memory delete --node-id node_xxx --yes
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--library-id <id>`   | string | yes      | Memory library ID (required)                                    |
-| `--entity-id <id>`    | string | yes      | Entity ID                                                       |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--library-id <id>`   | string | yes      | Memory library ID (required)                                                             |
+| `--entity-id <id>`    | string | yes      | Entity ID                                                                                |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 
 #### Examples
 
@@ -177,20 +177,20 @@ bl memory entity get --library-id lib_xxx --entity-id user_xxx
 
 #### Flags
 
-| Flag                   | Type   | Required | Description                                                     |
-| ---------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--workspace-id <id>`  | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--library-id <id>`    | string | no       | Memory library ID (default: the account's default library)      |
-| `--page <n>`           | number | no       | Page number (1–2000)                                            |
-| `--page-size <n>`      | number | no       | Results per page (1–100)                                        |
-| `--keyword <text>`     | string | no       | Match part of the entity ID                                     |
-| `--entity-type <user>` | string | no       | Entity type (user)                                              |
-| `--api-key <key>`      | string | no       | API key                                                         |
-| `--base-url <url>`     | string | no       | API base URL                                                    |
+| Flag                   | Type   | Required | Description                                                                              |
+| ---------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`  | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--library-id <id>`    | string | no       | Memory library ID (default: the account's default library)                               |
+| `--page <n>`           | number | no       | Page number (1–2000)                                                                     |
+| `--page-size <n>`      | number | no       | Results per page (1–100)                                                                 |
+| `--keyword <text>`     | string | no       | Match part of the entity ID                                                              |
+| `--entity-type <user>` | string | no       | Entity type (user)                                                                       |
+| `--api-key <key>`      | string | no       | API key                                                                                  |
+| `--base-url <url>`     | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 
 #### Examples
 
@@ -209,17 +209,17 @@ bl memory entity list --library-id lib_xxx --page 2 --page-size 10
 
 #### Flags
 
-| Flag                   | Type   | Required | Description                                                         |
-| ---------------------- | ------ | -------- | ------------------------------------------------------------------- |
-| `--workspace-id <id>`  | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)     |
-| `--name <name>`        | string | yes      | Name (1–32 characters)                                              |
-| `--description <text>` | string | no       | Optional, recommended: describe the business purpose and data scope |
-| `--api-key <key>`      | string | no       | API key                                                             |
-| `--base-url <url>`     | string | no       | API base URL                                                        |
+| Flag                   | Type   | Required | Description                                                                              |
+| ---------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`  | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--name <name>`        | string | yes      | Name (1–32 characters)                                                                   |
+| `--description <text>` | string | no       | Optional, recommended: describe the business purpose and data scope                      |
+| `--api-key <key>`      | string | no       | API key                                                                                  |
+| `--base-url <url>`     | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 
 #### Examples
 
@@ -238,17 +238,17 @@ bl memory library create --name travel --description "Travel assistant passenger
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--library-id <id>`   | string | yes      | Memory library ID (required)                                    |
-| `--statistics`        | switch | no       | Include node, entity and profile counts                         |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--library-id <id>`   | string | yes      | Memory library ID (required)                                                             |
+| `--statistics`        | switch | no       | Include node, entity and profile counts                                                  |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 
 #### Examples
 
@@ -267,18 +267,18 @@ bl memory library get --library-id lib_xxx --statistics
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--page <n>`          | number | no       | Page number (1–2000)                                            |
-| `--page-size <n>`     | number | no       | Results per page (1–100)                                        |
-| `--keyword <text>`    | string | no       | Match library name, ID or description                           |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--page <n>`          | number | no       | Page number (1–2000)                                                                     |
+| `--page-size <n>`     | number | no       | Results per page (1–100)                                                                 |
+| `--keyword <text>`    | string | no       | Match library name, ID or description                                                    |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 
 #### Examples
 
@@ -297,18 +297,18 @@ bl memory library list --page 2 --page-size 10
 
 #### Flags
 
-| Flag                   | Type   | Required | Description                                                     |
-| ---------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--workspace-id <id>`  | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--library-id <id>`    | string | yes      | Memory library ID (required)                                    |
-| `--description <text>` | string | no       | Omit to keep the description, pass an empty string to clear it  |
-| `--name <name>`        | string | no       | Name (1–32 characters)                                          |
-| `--api-key <key>`      | string | no       | API key                                                         |
-| `--base-url <url>`     | string | no       | API base URL                                                    |
+| Flag                   | Type   | Required | Description                                                                              |
+| ---------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`  | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--library-id <id>`    | string | yes      | Memory library ID (required)                                                             |
+| `--description <text>` | string | no       | Omit to keep the description, pass an empty string to clear it                           |
+| `--name <name>`        | string | no       | Name (1–32 characters)                                                                   |
+| `--api-key <key>`      | string | no       | API key                                                                                  |
+| `--base-url <url>`     | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 
 #### Examples
 
@@ -327,20 +327,20 @@ bl memory library update --library-id lib_xxx --name travel_v2
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--user-id <id>`      | string | yes      | Memory entity ID that owns the memory (required)                |
-| `--page-size <n>`     | number | no       | Results per page (default: 10)                                  |
-| `--page <n>`          | number | no       | Page number (default: 1)                                        |
-| `--project-id <id>`   | string | no       | Memory fragment rule ID (default: the library's default rule)   |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)      |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--user-id <id>`      | string | yes      | Memory entity ID that owns the memory (required)                                         |
+| `--page-size <n>`     | number | no       | Results per page (default: 10)                                                           |
+| `--page <n>`          | number | no       | Page number (default: 1)                                                                 |
+| `--project-id <id>`   | string | no       | Memory fragment rule ID (default: the library's default rule)                            |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 - Without --project-id, only the default rule is listed; other observation and skill projects require their project ID.
 
 #### Examples
@@ -368,16 +368,16 @@ bl memory list --user-id user1 --library-id lib_xxx --output json
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--node-id <id>`      | string | yes      | Memory node ID (required)                                       |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--node-id <id>`      | string | yes      | Memory node ID (required)                                                                |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 - Useful after `memory list` / `memory search`, and to check whether a node is a skill memory before `memory update`.
 
 #### Examples
@@ -401,21 +401,21 @@ bl memory node show --node-id node_xxx --output json
 
 #### Flags
 
-| Flag                                       | Type   | Required | Description                                                                      |
-| ------------------------------------------ | ------ | -------- | -------------------------------------------------------------------------------- |
-| `--name <name>`                            | string | yes      | Schema name (required)                                                           |
-| `--description <text>`                     | string | no       | Schema description                                                               |
-| `--attributes <json>`                      | string | yes      | Attributes JSON array: [{"name":"age","description":"age","default_value":"18"}] |
-| `--plan-version <pro\|lite>`               | string | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently       |
-| `--extract-scene <efficient\|intelligent>` | string | no       | Extraction scene: efficient or intelligent (creation default: efficient)         |
-| `--library-id <id>`                        | string | no       | Memory library ID (default: the account's default library)                       |
-| `--workspace-id <id>`                      | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                  |
-| `--api-key <key>`                          | string | no       | API key                                                                          |
-| `--base-url <url>`                         | string | no       | API base URL                                                                     |
+| Flag                                       | Type   | Required | Description                                                                              |
+| ------------------------------------------ | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--name <name>`                            | string | yes      | Schema name (required)                                                                   |
+| `--description <text>`                     | string | no       | Schema description                                                                       |
+| `--attributes <json>`                      | string | yes      | Attributes JSON array: [{"name":"age","description":"age","default_value":"18"}]         |
+| `--plan-version <pro\|lite>`               | string | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently               |
+| `--extract-scene <efficient\|intelligent>` | string | no       | Extraction scene: efficient or intelligent (creation default: efficient)                 |
+| `--library-id <id>`                        | string | no       | Memory library ID (default: the account's default library)                               |
+| `--workspace-id <id>`                      | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--api-key <key>`                          | string | no       | API key                                                                                  |
+| `--base-url <url>`                         | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 - Each attribute needs a name; description and default_value are optional. --plan-version picks the extraction tier (pro / lite) and is billed differently.
 
 #### Examples
@@ -443,18 +443,18 @@ bl memory profile create --name "user_basic" --attributes '[{"name":"age"}]' --p
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--schema-id <id>`    | string | yes      | Profile schema ID (required)                                    |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)      |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--yes`               | switch | no       | Confirm this high-risk operation                                |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--schema-id <id>`    | string | yes      | Profile schema ID (required)                                                             |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--yes`               | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 - Irreversible — the schema and its attribute definitions are permanently removed. Profiles already extracted for this schema become unreachable.
 
 #### Examples
@@ -479,18 +479,18 @@ bl memory profile delete --schema-id schema_xxx --yes
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--schema-id <id>`    | string | yes      | Profile schema ID (required)                                    |
-| `--user-id <id>`      | string | yes      | Memory entity ID that owns the profile (required)               |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)      |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--schema-id <id>`    | string | yes      | Profile schema ID (required)                                                             |
+| `--user-id <id>`      | string | yes      | Memory entity ID that owns the profile (required)                                        |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 - Values are extracted only when `memory add --profile-schema` used the same schema ID; otherwise every attribute comes back empty. Use `memory profile show` for the schema definition itself.
 
 #### Examples
@@ -510,18 +510,18 @@ bl memory profile get --schema-id schema_xxx --user-id user1 --workspace-id ws_x
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--page-size <n>`     | number | no       | Results per page (default: 10)                                  |
-| `--page <n>`          | number | no       | Page number (default: 1)                                        |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)      |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--page-size <n>`     | number | no       | Results per page (default: 10)                                                           |
+| `--page <n>`          | number | no       | Page number (default: 1)                                                                 |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 
 #### Examples
 
@@ -548,17 +548,17 @@ bl memory profile list --library-id lib_xxx --output json
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--schema-id <id>`    | string | yes      | Profile schema ID (required)                                    |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)      |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--schema-id <id>`    | string | yes      | Profile schema ID (required)                                                             |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 - The attribute_id values returned here are the handles `memory profile update --attributes-operations` needs for update / delete operations.
 
 #### Examples
@@ -582,22 +582,22 @@ bl memory profile show --schema-id schema_xxx --output json
 
 #### Flags
 
-| Flag                                       | Type   | Required | Description                                                                |
-| ------------------------------------------ | ------ | -------- | -------------------------------------------------------------------------- |
-| `--schema-id <id>`                         | string | yes      | Profile schema ID (required)                                               |
-| `--name <name>`                            | string | no       | New schema name                                                            |
-| `--description <text>`                     | string | no       | New schema description                                                     |
-| `--attributes-operations <json>`           | string | no       | Attribute operations JSON array: [{"op":"add","name":"plan"}]              |
-| `--plan-version <pro\|lite>`               | string | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently |
-| `--extract-scene <efficient\|intelligent>` | string | no       | Extraction scene: efficient or intelligent (creation default: efficient)   |
-| `--library-id <id>`                        | string | no       | Memory library ID (default: the account's default library)                 |
-| `--workspace-id <id>`                      | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)            |
-| `--api-key <key>`                          | string | no       | API key                                                                    |
-| `--base-url <url>`                         | string | no       | API base URL                                                               |
+| Flag                                       | Type   | Required | Description                                                                              |
+| ------------------------------------------ | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--schema-id <id>`                         | string | yes      | Profile schema ID (required)                                                             |
+| `--name <name>`                            | string | no       | New schema name                                                                          |
+| `--description <text>`                     | string | no       | New schema description                                                                   |
+| `--attributes-operations <json>`           | string | no       | Attribute operations JSON array: [{"op":"add","name":"plan"}]                            |
+| `--plan-version <pro\|lite>`               | string | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently               |
+| `--extract-scene <efficient\|intelligent>` | string | no       | Extraction scene: efficient or intelligent (creation default: efficient)                 |
+| `--library-id <id>`                        | string | no       | Memory library ID (default: the account's default library)                               |
+| `--workspace-id <id>`                      | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--api-key <key>`                          | string | no       | API key                                                                                  |
+| `--base-url <url>`                         | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 - Attribute operations change the shared schema, not one user's profile values. An explicit delete operation removes an attribute definition; inspect the schema and use --dry-run before applying it.
 - Each operation needs "op": add (requires name), update / delete (require attribute_id). Run `memory profile show` first to get attribute IDs.
 
@@ -622,26 +622,26 @@ bl memory profile update --schema-id schema_xxx --attributes-operations '[{"op":
 
 #### Flags
 
-| Flag                                       | Type    | Required | Description                                                                   |
-| ------------------------------------------ | ------- | -------- | ----------------------------------------------------------------------------- |
-| `--workspace-id <id>`                      | string  | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)               |
-| `--library-id <id>`                        | string  | no       | Memory library ID (default: the account's default library)                    |
-| `--name <name>`                            | string  | yes      | Name (1–32 characters)                                                        |
-| `--description <text>`                     | string  | no       | Optional, recommended: describe the inputs and facts to extract               |
-| `--plan-version <pro\|lite>`               | string  | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently    |
-| `--extract-scene <efficient\|intelligent>` | string  | no       | Extraction scene: efficient or intelligent (creation default: efficient)      |
-| `--support-multi-modal <true\|false>`      | boolean | no       | Enable multimodal observation extraction (pro, intelligent)                   |
-| `--custom-instruction <text>`              | string  | no       | Instruction for custom extraction. Pass an empty string to clear it on update |
-| `--expired-in-days <days>`                 | number  | no       | Expiration in days (1–180, or -1 for never)                                   |
-| `--auto-refresh <true\|false>`             | boolean | no       | Refresh expiration when a memory is recalled                                  |
-| `--instruction-type <default\|custom>`     | string  | no       | Extraction instruction mode                                                   |
-| `--memory-type <observation\|skill>`       | string  | no       | Memory type: observation or skill                                             |
-| `--api-key <key>`                          | string  | no       | API key                                                                       |
-| `--base-url <url>`                         | string  | no       | API base URL                                                                  |
+| Flag                                       | Type    | Required | Description                                                                              |
+| ------------------------------------------ | ------- | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`                      | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--library-id <id>`                        | string  | no       | Memory library ID (default: the account's default library)                               |
+| `--name <name>`                            | string  | yes      | Name (1–32 characters)                                                                   |
+| `--description <text>`                     | string  | no       | Optional, recommended: describe the inputs and facts to extract                          |
+| `--plan-version <pro\|lite>`               | string  | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently               |
+| `--extract-scene <efficient\|intelligent>` | string  | no       | Extraction scene: efficient or intelligent (creation default: efficient)                 |
+| `--support-multi-modal <true\|false>`      | boolean | no       | Enable multimodal observation extraction (pro, intelligent)                              |
+| `--custom-instruction <text>`              | string  | no       | Instruction for custom extraction. Pass an empty string to clear it on update            |
+| `--expired-in-days <days>`                 | number  | no       | Expiration in days (1–180, or -1 for never)                                              |
+| `--auto-refresh <true\|false>`             | boolean | no       | Refresh expiration when a memory is recalled                                             |
+| `--instruction-type <default\|custom>`     | string  | no       | Extraction instruction mode                                                              |
+| `--memory-type <observation\|skill>`       | string  | no       | Memory type: observation or skill                                                        |
+| `--api-key <key>`                          | string  | no       | API key                                                                                  |
+| `--base-url <url>`                         | string  | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 
 #### Examples
 
@@ -664,18 +664,18 @@ bl memory rule create --library-id lib_xxx --name preferences --description "Ext
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--library-id <id>`   | string | yes      | Memory library ID (required)                                    |
-| `--project-id <id>`   | string | yes      | Extraction rule ID (required)                                   |
-| `--yes`               | switch | no       | Confirm this high-risk operation                                |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--library-id <id>`   | string | yes      | Memory library ID (required)                                                             |
+| `--project-id <id>`   | string | yes      | Extraction rule ID (required)                                                            |
+| `--yes`               | switch | no       | Confirm this high-risk operation                                                         |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 - Permanently delete this extraction project and its deletable memory nodes.
 
 #### Examples
@@ -696,17 +696,17 @@ bl memory rule delete --library-id lib_xxx --project-id project_xxx --yes
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)      |
-| `--project-id <id>`   | string | yes      | Extraction rule ID (required)                                   |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--library-id <id>`   | string | no       | Memory library ID (default: the account's default library)                               |
+| `--project-id <id>`   | string | yes      | Extraction rule ID (required)                                                            |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 
 #### Examples
 
@@ -725,19 +725,19 @@ bl memory rule get --library-id lib_xxx --project-id project_xxx
 
 #### Flags
 
-| Flag                                 | Type   | Required | Description                                                     |
-| ------------------------------------ | ------ | -------- | --------------------------------------------------------------- |
-| `--workspace-id <id>`                | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--library-id <id>`                  | string | no       | Memory library ID (default: the account's default library)      |
-| `--page <n>`                         | number | no       | Page number (1–2000)                                            |
-| `--page-size <n>`                    | number | no       | Results per page (1–100)                                        |
-| `--memory-type <observation\|skill>` | string | no       | Memory type: observation or skill                               |
-| `--api-key <key>`                    | string | no       | API key                                                         |
-| `--base-url <url>`                   | string | no       | API base URL                                                    |
+| Flag                                 | Type   | Required | Description                                                                              |
+| ------------------------------------ | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`                | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--library-id <id>`                  | string | no       | Memory library ID (default: the account's default library)                               |
+| `--page <n>`                         | number | no       | Page number (1–2000)                                                                     |
+| `--page-size <n>`                    | number | no       | Results per page (1–100)                                                                 |
+| `--memory-type <observation\|skill>` | string | no       | Memory type: observation or skill                                                        |
+| `--api-key <key>`                    | string | no       | API key                                                                                  |
+| `--base-url <url>`                   | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 
 #### Examples
 
@@ -756,26 +756,26 @@ bl memory rule list --library-id lib_xxx --page 2 --page-size 10
 
 #### Flags
 
-| Flag                                       | Type    | Required | Description                                                                   |
-| ------------------------------------------ | ------- | -------- | ----------------------------------------------------------------------------- |
-| `--workspace-id <id>`                      | string  | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)               |
-| `--library-id <id>`                        | string  | no       | Memory library ID (default: the account's default library)                    |
-| `--project-id <id>`                        | string  | yes      | Extraction rule ID (required)                                                 |
-| `--name <name>`                            | string  | no       | Name (1–32 characters)                                                        |
-| `--description <text>`                     | string  | no       | Omit to keep the description, pass an empty string to clear it                |
-| `--plan-version <pro\|lite>`               | string  | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently    |
-| `--extract-scene <efficient\|intelligent>` | string  | no       | Extraction scene: efficient or intelligent (creation default: efficient)      |
-| `--support-multi-modal <true\|false>`      | boolean | no       | Enable multimodal observation extraction (pro, intelligent)                   |
-| `--custom-instruction <text>`              | string  | no       | Instruction for custom extraction. Pass an empty string to clear it on update |
-| `--expired-in-days <days>`                 | number  | no       | Expiration in days (1–180, or -1 for never)                                   |
-| `--auto-refresh <true\|false>`             | boolean | no       | Refresh expiration when a memory is recalled                                  |
-| `--instruction-type <default\|custom\|>`   | string  | no       | Extraction instruction mode                                                   |
-| `--api-key <key>`                          | string  | no       | API key                                                                       |
-| `--base-url <url>`                         | string  | no       | API base URL                                                                  |
+| Flag                                       | Type    | Required | Description                                                                              |
+| ------------------------------------------ | ------- | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`                      | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--library-id <id>`                        | string  | no       | Memory library ID (default: the account's default library)                               |
+| `--project-id <id>`                        | string  | yes      | Extraction rule ID (required)                                                            |
+| `--name <name>`                            | string  | no       | Name (1–32 characters)                                                                   |
+| `--description <text>`                     | string  | no       | Omit to keep the description, pass an empty string to clear it                           |
+| `--plan-version <pro\|lite>`               | string  | no       | Strategy version: pro (rerank on) or lite (rerank off); billed differently               |
+| `--extract-scene <efficient\|intelligent>` | string  | no       | Extraction scene: efficient or intelligent (creation default: efficient)                 |
+| `--support-multi-modal <true\|false>`      | boolean | no       | Enable multimodal observation extraction (pro, intelligent)                              |
+| `--custom-instruction <text>`              | string  | no       | Instruction for custom extraction. Pass an empty string to clear it on update            |
+| `--expired-in-days <days>`                 | number  | no       | Expiration in days (1–180, or -1 for never)                                              |
+| `--auto-refresh <true\|false>`             | boolean | no       | Refresh expiration when a memory is recalled                                             |
+| `--instruction-type <default\|custom\|>`   | string  | no       | Extraction instruction mode                                                              |
+| `--api-key <key>`                          | string  | no       | API key                                                                                  |
+| `--base-url <url>`                         | string  | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 
 #### Examples
 
@@ -807,13 +807,13 @@ bl memory rule update --library-id lib_xxx --project-id project_xxx --auto-refre
 | `--project-id <id>`                   | array  | no       | Deprecated alias for --project-ids (repeatable); cannot be combined with --project-ids               |
 | `--plan-version <pro\|lite>`          | string | no       | Search strategy, pro (rerank on) or lite (rerank off), case-insensitive. Billing varies by strategy. |
 | `--library-id <id>`                   | string | no       | Memory library ID (default: the account's default library)                                           |
-| `--workspace-id <id>`                 | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                                      |
+| `--workspace-id <id>`                 | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.             |
 | `--api-key <key>`                     | string | no       | API key                                                                                              |
 | `--base-url <url>`                    | string | no       | API base URL                                                                                         |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 - Use --plan-version pro or lite to select the search strategy. When omitted, the server defaults to pro. Plans are billed differently.
 - Without --memory-types the server searches observation memories only; pass --memory-types skill (or both types) to include skill memories.
 - Account-level rate limits: add 120 QPM, search 300 QPM, 3000 QPM across all memory APIs. On HTTP 429 back off and leave at least 1s between calls.
@@ -847,16 +847,16 @@ bl memory search --user-id user1 --query "meeting summary" --memory-types skill 
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--node-id <id>`      | string | yes      | Skill memory node ID (required)                                 |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--node-id <id>`      | string | yes      | Skill memory node ID (required)                                                          |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 - Returns skill body content without frontmatter; JSON also includes skill_name, skill_description and skill_tags. Find node IDs with `memory search --memory-types skill`.
 
 #### Examples
@@ -888,7 +888,7 @@ bl memory skill export --node-id node_xxx --output json
 | `--extract [true\|false]` | boolean | no       | Store source text directly by default. Pass --extract to have the service extract facts. |
 | `--project-id <id>`       | string  | no       | Memory fragment rule ID (default: the library's default rule)                            |
 | `--library-id <id>`       | string  | no       | Memory library ID (default: the account's default library)                               |
-| `--workspace-id <id>`     | string  | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)                          |
+| `--workspace-id <id>`     | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
 | `--api-key <key>`         | string  | no       | API key                                                                                  |
 | `--base-url <url>`        | string  | no       | API base URL                                                                             |
 
@@ -921,22 +921,22 @@ bl memory sync --file "topics/project notes.md" --user-id demo --extract false -
 
 #### Flags
 
-| Flag                         | Type   | Required | Description                                                              |
-| ---------------------------- | ------ | -------- | ------------------------------------------------------------------------ |
-| `--node-id <id>`             | string | yes      | Memory node ID (required)                                                |
-| `--content <text>`           | string | yes      | New content for the memory node, max 512 characters (required)           |
-| `--meta-data <json>`         | string | no       | Custom metadata JSON object, merged incrementally: {"key":"value"}       |
-| `--skill-name <name>`        | string | no       | Skill name (skill memory; requires --skill-description and --skill-tags) |
-| `--skill-description <text>` | string | no       | Skill description (skill memory; requires --skill-name and --skill-tags) |
-| `--skill-tags <tag>`         | array  | no       | Skill tag (repeatable; requires --skill-name and --skill-description)    |
-| `--library-id <id>`          | string | no       | Memory library ID (default: the account's default library)               |
-| `--workspace-id <id>`        | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)          |
-| `--api-key <key>`            | string | no       | API key                                                                  |
-| `--base-url <url>`           | string | no       | API base URL                                                             |
+| Flag                         | Type   | Required | Description                                                                              |
+| ---------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--node-id <id>`             | string | yes      | Memory node ID (required)                                                                |
+| `--content <text>`           | string | yes      | New content for the memory node, max 512 characters (required)                           |
+| `--meta-data <json>`         | string | no       | Custom metadata JSON object, merged incrementally: {"key":"value"}                       |
+| `--skill-name <name>`        | string | no       | Skill name (skill memory; requires --skill-description and --skill-tags)                 |
+| `--skill-description <text>` | string | no       | Skill description (skill memory; requires --skill-name and --skill-tags)                 |
+| `--skill-tags <tag>`         | array  | no       | Skill tag (repeatable; requires --skill-name and --skill-description)                    |
+| `--library-id <id>`          | string | no       | Memory library ID (default: the account's default library)                               |
+| `--workspace-id <id>`        | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--api-key <key>`            | string | no       | API key                                                                                  |
+| `--base-url <url>`           | string | no       | API base URL                                                                             |
 
 #### Notes
 
-- The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.
+- Memory requests use the current endpoint. Use --base-url to override it.
 - --content replaces the node content in full; --meta-data merges incrementally.
 - When the target node is a skill memory, the server requires the skill triple (--skill-name / --skill-description / --skill-tags); use `memory node show` to check the node type first.
 

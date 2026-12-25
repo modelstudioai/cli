@@ -26,15 +26,15 @@ Index: [index.md](index.md)
 
 #### Flags
 
-| Flag                      | Type   | Required | Description                                                     |
-| ------------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--workspace-id <id>`     | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--tool <toolRef>`        | string | yes      | Tool reference returned by discovery                            |
-| `--instance <instanceId>` | string | yes      | Selected authorized connector instance                          |
-| `--trace-id <id>`         | string | no       | Trace ID from connector discovery                               |
-| `--json <object>`         | string | yes      | JSON object matching the selected tool schema                   |
-| `--api-key <key>`         | string | no       | API key                                                         |
-| `--base-url <url>`        | string | no       | API base URL                                                    |
+| Flag                      | Type   | Required | Description                                                                              |
+| ------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`     | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--tool <toolRef>`        | string | yes      | Tool reference returned by discovery                                                     |
+| `--instance <instanceId>` | string | yes      | Selected authorized connector instance                                                   |
+| `--trace-id <id>`         | string | no       | Trace ID from connector discovery                                                        |
+| `--json <object>`         | string | yes      | JSON object matching the selected tool schema                                            |
+| `--api-key <key>`         | string | no       | API key                                                                                  |
+| `--base-url <url>`        | string | no       | API base URL                                                                             |
 
 #### Examples
 
@@ -53,14 +53,14 @@ bl connector call --tool <toolRef> --instance <instanceId> --json '{}' --dry-run
 
 #### Flags
 
-| Flag                      | Type   | Required | Description                                                     |
-| ------------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--workspace-id <id>`     | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--tool <toolRef>`        | string | yes      | Tool reference returned by discovery                            |
-| `--instance <instanceId>` | string | yes      | Selected authorized connector instance                          |
-| `--trace-id <id>`         | string | no       | Trace ID from connector discovery                               |
-| `--api-key <key>`         | string | no       | API key                                                         |
-| `--base-url <url>`        | string | no       | API base URL                                                    |
+| Flag                      | Type   | Required | Description                                                                              |
+| ------------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>`     | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--tool <toolRef>`        | string | yes      | Tool reference returned by discovery                                                     |
+| `--instance <instanceId>` | string | yes      | Selected authorized connector instance                                                   |
+| `--trace-id <id>`         | string | no       | Trace ID from connector discovery                                                        |
+| `--api-key <key>`         | string | no       | API key                                                                                  |
+| `--base-url <url>`        | string | no       | API base URL                                                                             |
 
 #### Examples
 
@@ -79,12 +79,12 @@ bl connector schema --tool <toolRef> --instance <instanceId> --output json
 
 #### Flags
 
-| Flag                  | Type   | Required | Description                                                     |
-| --------------------- | ------ | -------- | --------------------------------------------------------------- |
-| `--workspace-id <id>` | string | no       | Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID) |
-| `--query <text>`      | string | yes      | Describe the task and any preferred app or account              |
-| `--api-key <key>`     | string | no       | API key                                                         |
-| `--base-url <url>`    | string | no       | API base URL                                                    |
+| Flag                  | Type   | Required | Description                                                                              |
+| --------------------- | ------ | -------- | ---------------------------------------------------------------------------------------- |
+| `--workspace-id <id>` | string | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway. |
+| `--query <text>`      | string | yes      | Describe the task and any preferred app or account                                       |
+| `--api-key <key>`     | string | no       | API key                                                                                  |
+| `--base-url <url>`    | string | no       | API base URL                                                                             |
 
 #### Examples
 

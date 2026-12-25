@@ -1,3 +1,4 @@
+import { WORKSPACE_FLAG } from "./workspace.ts";
 import type { Client, FlagsDef } from "bailian-cli-core";
 
 export const PRIME_FLAGS = {
@@ -8,14 +9,7 @@ export const PRIME_FLAGS = {
       "zh-CN": "在所选地址使用 Prime 模式",
     },
   },
-  workspaceId: {
-    type: "string",
-    valueHint: "<id>",
-    description: {
-      "en-US": "Workspace ID for the default Prime endpoint (or set BAILIAN_WORKSPACE_ID)",
-      "zh-CN": "默认 Prime Endpoint 使用的 Workspace ID（也可设置 BAILIAN_WORKSPACE_ID）",
-    },
-  },
+  ...WORKSPACE_FLAG,
 } satisfies FlagsDef;
 
 interface PrimeFlags {

@@ -4,12 +4,9 @@ import { UsageError, type FlagsDef } from "bailian-cli-core";
 // carries the workspace scope (shared with the knowledge commands).
 export { resolveWorkspaceId, WORKSPACE_FLAG } from "../shared/workspace.ts";
 
-/** Shared help note: the workspace scope is required because it selects the API host. */
 export const MEMORY_WORKSPACE_NOTE = {
-  "en-US":
-    "The memory API lives on a workspace-specific host, so --workspace-id is required; it can also come from BAILIAN_WORKSPACE_ID or the workspace_id config field.",
-  "zh-CN":
-    "记忆 API 部署在 workspace 专属域名上，因此 --workspace-id 必填；也可通过 BAILIAN_WORKSPACE_ID 环境变量或 workspace_id 配置项提供。",
+  "en-US": "Memory requests use the current endpoint. Use --base-url to override it.",
+  "zh-CN": "记忆库请求沿用当前服务地址，可通过 --base-url 指定其他地址。",
 };
 
 /**

@@ -15,10 +15,8 @@ import {
 export { WORKSPACE_FLAG } from "../shared/workspace.ts";
 
 export const PARSEX_NOTE = {
-  "en-US":
-    "Uses a workspace-specific ParseX API and an ordinary API key. Set --workspace-id, BAILIAN_WORKSPACE_ID or workspace_id in the profile. --base-url overrides the origin (the CLI discards its path). Service availability depends on the workspace and rollout.",
-  "zh-CN":
-    "使用业务空间专属 ParseX API 和普通 API Key。通过 --workspace-id、BAILIAN_WORKSPACE_ID 或 Profile 的 workspace_id 指定空间。--base-url 覆盖源站（CLI 会忽略路径）。服务可用性取决于业务空间和发布进度。",
+  "en-US": "ParseX uses the current endpoint. Set --base-url to override it.",
+  "zh-CN": "ParseX 沿用当前服务地址，可通过 --base-url 指定其他地址。",
 };
 export const SUBMIT_NOTE = {
   "en-US":

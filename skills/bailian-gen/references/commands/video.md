@@ -132,7 +132,7 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 | `--download <path>`         | string  | no       | Save video to file on completion                                                                                     |
 | `--file <url-or-path>`      | string  | no       | Reference file URL or local path for file-to-video (wan3.0-video only; mutually exclusive with --image/--last-frame) |
 | `--prime`                   | switch  | no       | Use Prime mode on the selected endpoint                                                                              |
-| `--workspace-id <id>`       | string  | no       | Workspace ID for the default Prime endpoint (or set BAILIAN_WORKSPACE_ID)                                            |
+| `--workspace-id <id>`       | string  | no       | Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.                             |
 | `--async`                   | switch  | no       | Return async task id without waiting                                                                                 |
 | `--concurrent <n>`          | number  | no       | Run N parallel requests (default: 1)                                                                                 |
 | `--poll-interval <seconds>` | number  | no       | Polling interval when waiting (default: 5)                                                                           |

@@ -1,7 +1,4 @@
-// Workspace scope shared by every command whose API lives on a per-workspace
-// host (knowledge admin plane, knowledge search/chat, memory). The console
-// credential scope does not apply to these, so the workspace is a per-command
-// flag instead.
+// Resource IDs remain supported. Only endpoint selection via this flag is deprecated.
 import {
   classifyModelHost,
   classifyWorkspaceRegion,
@@ -20,8 +17,10 @@ export const WORKSPACE_FLAG = {
     type: "string",
     valueHint: "<id>",
     description: {
-      "en-US": "Workspace ID for API endpoint URL (or set BAILIAN_WORKSPACE_ID)",
-      "zh-CN": "API Endpoint URL 使用的 Workspace ID（也可设置 BAILIAN_WORKSPACE_ID）",
+      "en-US":
+        "Workspace ID. Deprecated for endpoint selection only. Use --base-url to set the gateway.",
+      "zh-CN":
+        "工作空间 ID。仅用于选择网关的用法已废弃，请改用 --base-url。业务资源仍可指定空间 ID。",
     },
   },
 } satisfies FlagsDef;

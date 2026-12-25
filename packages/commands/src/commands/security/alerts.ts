@@ -121,10 +121,8 @@ export default defineCommand({
       "zh-CN": "筛选、分页与排序参数走 query string；枚举类 flag 在发起请求前校验。",
     },
     {
-      "en-US":
-        "AgentStudio host: derived from --workspace-id by default; point --base-url / DASHSCOPE_BASE_URL (or `auth login --base-url`) at a workspace or pre-release origin such as https://<workspace-id>.cn-beijing.maas.aliyuncs.com/api/v1/agentstudio to override it, and --workspace-id is then not required.",
-      "zh-CN":
-        "AgentStudio 域名：默认由 --workspace-id 推导；将 --base-url / DASHSCOPE_BASE_URL（或 `auth login --base-url`）指向某个 workspace 或预发源（例如 https://<workspace-id>.cn-beijing.maas.aliyuncs.com/api/v1/agentstudio）即可覆盖，此时无需 --workspace-id。",
+      "en-US": "AgentStudio uses the current endpoint. Set --base-url to override it.",
+      "zh-CN": "AgentStudio 沿用当前服务地址，可通过 --base-url 指定其他地址。",
     },
   ],
   exampleArgs: [

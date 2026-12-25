@@ -8,16 +8,7 @@ import {
   type LocalizedText,
 } from "bailian-cli-core";
 
-export const WORKSPACE_FLAG = {
-  workspaceId: {
-    type: "string",
-    valueHint: "<id>",
-    description: {
-      "en-US": "Workspace ID for the default Sandbox endpoint; optional with a configured base URL",
-      "zh-CN": "默认 Sandbox Endpoint 的 Workspace ID；已配置 Base URL 时可省略",
-    },
-  },
-} satisfies FlagsDef;
+export { WORKSPACE_FLAG } from "../shared/workspace.ts";
 
 export const BODY_FLAG = {
   body: {
@@ -74,10 +65,8 @@ export const SANDBOX_NOTES: LocalizedText[] = [
       "Base URL 优先级：--base-url > DASHSCOPE_BASE_URL > 登录/Profile 的 base_url。CLI 取其 origin 并追加 /api/v1/agentstudio/sandbox；未配置时使用工作空间的 cn-beijing Endpoint。",
   },
   {
-    "en-US":
-      "Without a configured base URL, workspace is required: --workspace-id > BAILIAN_WORKSPACE_ID > config workspace_id.",
-    "zh-CN":
-      "未配置 Base URL 时必须提供 Workspace：--workspace-id > BAILIAN_WORKSPACE_ID > 配置项 workspace_id。",
+    "en-US": "The service checks whether this endpoint supports Sandbox.",
+    "zh-CN": "当前地址能否访问沙箱由服务端判断。",
   },
   {
     "en-US":

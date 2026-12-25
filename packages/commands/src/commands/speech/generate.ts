@@ -1,3 +1,4 @@
+import { WORKSPACE_FLAG } from "../shared/workspace.ts";
 import { existsSync, statSync } from "fs";
 import { basename, extname, join } from "path";
 import { randomBytes } from "crypto";
@@ -67,14 +68,7 @@ const GENERATE_FLAGS = {
       "zh-CN": `模型 ID（默认：${DEFAULT_MODEL}）`,
     },
   },
-  workspaceId: {
-    type: "string",
-    valueHint: "<id>",
-    description: {
-      "en-US": "Workspace ID for the default MaaS endpoint (or set BAILIAN_WORKSPACE_ID)",
-      "zh-CN": "默认 MaaS Endpoint 使用的 Workspace ID（也可设置 BAILIAN_WORKSPACE_ID）",
-    },
-  },
+  ...WORKSPACE_FLAG,
   format: {
     type: "string",
     valueHint: "<fmt>",

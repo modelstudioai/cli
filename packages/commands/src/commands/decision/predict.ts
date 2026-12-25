@@ -1,3 +1,4 @@
+import { WORKSPACE_FLAG } from "../shared/workspace.ts";
 import {
   defineCommand,
   DECISION_REGIONS,
@@ -75,14 +76,7 @@ export default defineCommand({
         "zh-CN": "完整请求 JSON {state, questions}；自动去掉 label/target",
       },
     },
-    workspaceId: {
-      type: "string",
-      valueHint: "<id>",
-      description: {
-        "en-US": "Workspace ID for the endpoint host (or set BAILIAN_WORKSPACE_ID)",
-        "zh-CN": "用于拼接请求域名的 Workspace ID（也可设置 BAILIAN_WORKSPACE_ID）",
-      },
-    },
+    ...WORKSPACE_FLAG,
     region: {
       type: "string",
       valueHint: "<region>",
@@ -96,9 +90,9 @@ export default defineCommand({
   exampleArgs: [
     {
       "en-US":
-        '--workspace-id <id> --state "Is this review asking for a refund?" --questions \'{"refund":{"type":"noul","instructions":"Asking for a refund?"}}\'',
+        '--base-url https://<workspace>.cn-beijing.maas.aliyuncs.com --state "Is this review asking for a refund?" --questions \'{"refund":{"type":"noul","instructions":"Asking for a refund?"}}\'',
       "zh-CN":
-        '--workspace-id <id> --state "这段评论是否在索要退款？" --questions \'{"refund":{"type":"noul","instructions":"是否在索要退款？"}}\'',
+        '--base-url https://<workspace>.cn-beijing.maas.aliyuncs.com --state "这段评论是否在索要退款？" --questions \'{"refund":{"type":"noul","instructions":"是否在索要退款？"}}\'',
     },
     "--state-file ticket.json --questions-file workload.json",
     "--request-file sample.json --model decision-model-preview",
