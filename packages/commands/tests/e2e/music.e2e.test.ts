@@ -108,39 +108,45 @@ test("music uses profile watermark and honors explicit overrides on every submis
   }
 });
 
-test("music rejects international Console profiles before automatic key creation", async ({
-  onTestFinished,
-}) => {
-  const directory = mkdtempSync(join(tmpdir(), "bl-music-region-"));
-  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
-  const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("Unexpected request"));
-  onTestFinished(() => fetch.mockRestore());
-  const config = JSON.stringify({
-    console_region: "ap-southeast-1",
-    access_token: "offline-console-token",
-    workspace_id: "ws-demo",
-    telemetry: false,
-  });
-  const file = join(directory, "config.json");
-  writeFileSync(file, config);
-  const env = { BAILIAN_CONFIG_DIR: directory, DASHSCOPE_API_KEY: "", DASHSCOPE_BASE_URL: "" };
-  for (const command of commands) {
-    const result = await runCommandInProcess(MUSIC_ROUTES, command, env, {
-      modelKeyProvisioning: true,
+test.for([
+  { console_region: "ap-southeast-1" },
+  { console_region: "cn-beijing", base_url: "https://dashscope.aliyuncs.com" },
+])(
+  "music rejects incompatible Console profiles before automatic key creation %j",
+  async (profile, { onTestFinished }) => {
+    const directory = mkdtempSync(join(tmpdir(), "bl-music-region-"));
+    onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+    const fetch = vi
+      .spyOn(httpTransport, "fetch")
+      .mockRejectedValue(new Error("Unexpected request"));
+    onTestFinished(() => fetch.mockRestore());
+    const config = JSON.stringify({
+      ...profile,
+      access_token: "offline-console-token",
+      workspace_id: "ws-demo",
+      telemetry: false,
     });
-    expect(result.exitCode, result.stderr).toBe(2);
-    expect(result.stderr).toContain("HappyShrimp");
-  }
-  const explicit = await runCommandInProcess(
-    MUSIC_ROUTES,
-    [...generate, ...preview, "--api-key", "sk-test"],
-    env,
-    { modelKeyProvisioning: true },
-  );
-  expect(explicit.exitCode, explicit.stderr).toBe(0);
-  expect(fetch).not.toHaveBeenCalled();
-  expect(readFileSync(file, "utf8")).toBe(config);
-});
+    const file = join(directory, "config.json");
+    writeFileSync(file, config);
+    const env = { BAILIAN_CONFIG_DIR: directory, DASHSCOPE_API_KEY: "", DASHSCOPE_BASE_URL: "" };
+    for (const command of commands) {
+      const result = await runCommandInProcess(MUSIC_ROUTES, command, env, {
+        modelKeyProvisioning: true,
+      });
+      expect(result.exitCode, result.stderr).toBe(2);
+      expect(result.stderr).toContain("--base-url");
+    }
+    const explicit = await runCommandInProcess(
+      MUSIC_ROUTES,
+      [...generate, ...preview, "--api-key", "sk-test"],
+      env,
+      { modelKeyProvisioning: true },
+    );
+    expect(explicit.exitCode, explicit.stderr).toBe(0);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(readFileSync(file, "utf8")).toBe(config);
+  },
+);
 
 test.each([
   "https://dashscope.aliyuncs.com",
