@@ -219,7 +219,7 @@ NO_COLOR=1 bl config show --output text
 
 ## Local files (mandatory)
 
-Any command that accepts a **file URL** also accepts a **local path**. The CLI uploads to DashScope temporary storage (`oss://`, 48h) automatically.
+Many media commands upload local files to DashScope temporary storage (`oss://`, 48h). ParseX uses Console OSS for `--file-url ./document.pdf` and rejects `oss://`.
 
 ```bash
 bl image edit --image ./photo.png --prompt "Add sunset"
@@ -229,7 +229,7 @@ bl speech recognize --url ./meeting.wav
 bl vision describe --image ./screenshot.png
 ```
 
-**Rule:** If the user gives a local file, pass the path directly. Do not ask them to upload or host a URL.
+Pass supported local paths directly. If ParseX lacks Console access, suggest `bl auth login --oauth` or an accessible HTTP(S) URL.
 
 ## Respond in the user's language
 

@@ -2,7 +2,8 @@ import { mkdtemp, writeFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { httpTransport } from "bailian-cli-core";
 import { createCli } from "bailian-cli-runtime";
 import { runInProcess } from "e2e/in-process";
 import { buildIsolatedCliEnv } from "e2e/isolation";
@@ -125,6 +126,10 @@ beforeEach(async () => {
     DASHSCOPE_API_KEY: "",
     DASHSCOPE_BASE_URL: "",
     BAILIAN_WORKSPACE_ID: "",
+    BAILIAN_ACCESS_KEY_ID: undefined,
+    BAILIAN_ACCESS_KEY_SECRET: undefined,
+    ALIBABA_CLOUD_ACCESS_KEY_ID: undefined,
+    ALIBABA_CLOUD_ACCESS_KEY_SECRET: undefined,
     HTTP_PROXY: "",
     HTTPS_PROXY: "",
     http_proxy: "",
@@ -133,6 +138,7 @@ beforeEach(async () => {
   };
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await rm(directory, { recursive: true, force: true });
@@ -149,7 +155,62 @@ function dry(args: string[], env = environment) {
     PARSEX_ROUTES,
     ["parsex", ...args, "--dry-run", "--output", "json"],
     env,
+    { cwd: directory },
   );
+}
+
+function submit(operation: string, ...args: string[]) {
+  return runCommandInProcess(
+    PARSEX_ROUTES,
+    ["parsex", operation, "submit", ...args, "--base-url", baseUrl, "--output", "json"],
+    { ...environment, BAILIAN_WORKSPACE_ID: "ws-test", DASHSCOPE_API_KEY: "fixture-api-key" },
+    { cwd: directory },
+  );
+}
+
+const localPdf = "my document.pdf";
+const localSource = ["--file-url", localPdf];
+const signed = "https://download.example.test/file.pdf?Signature=test-secret%2Bvalue";
+
+// Exercise the real Console and OSS transports up to fetch. ParseX still uses the loopback server.
+async function mockLocalUpload(downloadUrl = signed) {
+  const config = { language: "en-US", telemetry: false, access_token: "fixture-console" };
+  await writeFile(join(directory, "config.json"), JSON.stringify(config));
+  await writeFile(join(directory, localPdf), "local contents");
+  const calls: string[] = [];
+  let fileKey: unknown;
+  const fetch = httpTransport.fetch;
+  vi.spyOn(httpTransport, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.origin === baseUrl) return fetch(input, init);
+    expect(init?.method).toBe("POST");
+    const authorization = new Headers(init?.headers).get("Authorization");
+    if (url.origin === "https://upload.example.test") {
+      calls.push("upload");
+      expect(authorization).toBeNull();
+      const form = init?.body as FormData;
+      fileKey = form.get("key");
+      expect(fileKey).toMatch(/^prefix\/parsex\/\d+-mydocument\.pdf$/);
+      expect(await (form.get("file") as Blob).text()).toBe("local contents");
+      return new Response("");
+    }
+    expect(url.pathname).toBe("/cli/api.json");
+    expect(authorization).toBe("Bearer fixture-console");
+    if (typeof init?.body !== "string") throw new Error("Expected a Console form body");
+    const { Api, Data } = JSON.parse(new URLSearchParams(init.body).get("params")!);
+    expect(url.searchParams.get("api")).toBe(Api);
+    calls.push(Api);
+    const reply = (data: unknown) => Response.json({ data: { DataV2: { data: { data } } } });
+    if (Api === "zeldaEasy.bailian-dash-workspace.space.listMyWorkSpaces")
+      return reply({ total: 1, list: [{ workspaceId: "ws-test", tenantId: 123 }] });
+    expect(Data.cornerstoneParam.switchAgent).toBe(123);
+    if (Api === "zeldaEasy.bmp.ossRpcService.getOssPostPolicy")
+      return reply({ host: "//upload.example.test", dir: "prefix/", policy: "fixture-policy" });
+    expect(Api).toBe("zeldaEasy.bmp.ossRpcService.download");
+    expect(Data.fileKey).toBe(fileKey);
+    return reply({ url: downloadUrl });
+  });
+  return calls;
 }
 
 describe("e2e: ParseX (offline HTTP fixture)", () => {
@@ -158,6 +219,11 @@ describe("e2e: ParseX (offline HTTP fixture)", () => {
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.stderr).toContain("--workspace-id");
     expect(result.stderr).toContain("--oss-config-file");
+    if (path.endsWith("submit")) {
+      expect(result.stderr).toContain("--console-site");
+      expect(result.stderr).toContain("<url-or-path>");
+      expect(result.stderr).toContain("HTTP(S)");
+    }
     if (path === "parsex extract result") expect(result.stderr).not.toContain("--step-size");
   });
   test.each(["en-US", "zh-CN"])("%s localized help", async (language) => {
@@ -186,7 +252,10 @@ describe("e2e: ParseX (offline HTTP fixture)", () => {
       "--config-id",
       "config",
     ],
-    ["parse", "submit", "--file-url", "./local.pdf"],
+    ["parse", "submit", "--file-url", "."],
+    ["parse", "submit", "--file-url", "oss://bucket/local.pdf"],
+    ["parse", "submit", "--file-url", "file:///tmp/local.pdf"],
+    ["parse", "submit", "--file-url", "https://user:pass@example.com/local.pdf"],
     [
       "parse",
       "submit",
@@ -218,6 +287,91 @@ describe("e2e: ParseX (offline HTTP fixture)", () => {
     const result = await dry([...args, "--workspace-id", "ws-example"]);
     expect(result.exitCode, result.stderr).toBe(2);
     expect(requests).toEqual([]);
+  });
+  test("local input checks and preview work without Console or network access", async () => {
+    const guard = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("Unexpected HTTP"));
+    const args = ["parse", "submit", ...localSource, "--workspace-id", "ws-test"];
+    expect((await dry(args)).exitCode).toBe(1);
+    await writeFile(join(directory, localPdf), "local contents");
+    const before = await readdir(directory);
+    const preview = await dry(args);
+    expect(preview.exitCode, preview.stderr).toBe(0);
+    expect(parseStdoutJson(preview.stdout)).toMatchObject({
+      endpoint: "https://ws-test.cn-beijing.maas.aliyuncs.com/api/v2/apps/parse-x/parse/submit",
+      request: { file_url: "<local-file:pending-console-upload>", file_name: localPdf },
+    });
+    expect(await readdir(directory)).toEqual(before);
+    const invalid = await submit("extract", ...localSource, "--schema-file", localPdf);
+    expect(invalid.exitCode).toBe(2);
+    const missing = await submit("parse", ...localSource);
+    expect(missing.exitCode, missing.stderr).toBe(3);
+    expect(missing.stderr).toContain("auth login --oauth");
+    expect(guard).not.toHaveBeenCalled();
+  });
+  test.each([
+    {
+      operation: "parse",
+      args: ["--output-file-format", "markdown"],
+      body: { file_name: localPdf, output: { output_file_format: ["markdown"] } },
+    },
+    {
+      operation: "extract",
+      args: ["--schema-file", "schema.json", "--file-name-extension", "pdf"],
+      body: {
+        file_name_extension: "pdf",
+        processing: { extract_processing_config: { extract_schema: schema } },
+      },
+    },
+  ])("$operation uploads in the selected workspace", async ({ operation, args, body }) => {
+    const calls = await mockLocalUpload();
+    const result = await submit(operation, ...localSource, ...args, "--verbose");
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(calls).toEqual([
+      "zeldaEasy.bailian-dash-workspace.space.listMyWorkSpaces",
+      "zeldaEasy.bmp.ossRpcService.getOssPostPolicy",
+      "upload",
+      "zeldaEasy.bmp.ossRpcService.download",
+    ]);
+    expect(requests).toEqual([
+      {
+        path: `/api/v2/apps/parse-x/${operation}/submit`,
+        method: "POST",
+        auth: "Bearer fixture-api-key",
+        body: { file_url: signed, ...body },
+      },
+    ]);
+    expect(parseStdoutJson(result.stdout)).toMatchObject({ data: { biz_id: "biz-fixture" } });
+    expect(result.stdout + result.stderr).not.toMatch(
+      /test-secret|fixture-console|fixture-policy|fixture-api-key/,
+    );
+  });
+  test("an invalid Console download URL stops before submission", async () => {
+    const calls = await mockLocalUpload("https://user:secret@download.example.test/doc.pdf");
+    const result = await submit("parse", ...localSource);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("Invalid Console download URL");
+    expect(result.stderr).not.toContain("secret");
+    expect(calls).toHaveLength(4);
+    expect(requests).toEqual([]);
+  });
+  test("URLs and retained tasks skip Console even when a Console session exists", async () => {
+    const calls = await mockLocalUpload();
+    const url = "https://example.test/input.pdf?Signature=existing";
+    const parse = await submit("parse", "--file-url", url);
+    const extract = await submit(
+      "extract",
+      "--parsed-file-biz-id",
+      "biz-fixture",
+      "--config-id",
+      "saved",
+    );
+    expect(parse.exitCode, parse.stderr).toBe(0);
+    expect(extract.exitCode, extract.stderr).toBe(0);
+    expect(calls).toEqual([]);
+    expect(requests.map((request) => request.body)).toEqual([
+      { file_url: url },
+      { parsed_file_biz_id: "biz-fixture", config_id: "saved" },
+    ]);
   });
   test("dry-run resolves workspace precedence and origin overrides without credentials", async () => {
     const args = ["parse", "result", "--biz-id", "biz"];
