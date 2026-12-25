@@ -63,20 +63,20 @@ Commands declaring `preparation: "read-only"` may authenticate and read remote r
 业务路由（**软 hand-off**：按 skill **名**路由；已安装则 Read 其 `SKILL.md`，未安装则用 `bl <cmd> --help`，或提示整包安装
 `bl skill init`）：
 
-| Intent                                                     | Skill                       | Fallback                                                    |
-| ---------------------------------------------------------- | --------------------------- | ----------------------------------------------------------- |
-| 生图 / 生视频 / 语音 / 图片理解 / 视频理解 / omni / vision | `bailian-gen`               | `bl image\|video\|speech\|omni\|vision --help`              |
-| 精调 / 训练和评测数据集 / 部署 / 自定义模型导入            | `bailian-finetune`          | `bl dataset\|finetune\|deploy\|cmodel --help`               |
-| OPD 蒸馏端到端工作流（授权→校验→确认→提交→监控）           | `bailian-opd`               | `bl finetune opd --help`                                    |
-| agents.yaml IaC                                            | `bailian-managed-agent`     | `bl managed-agent --help`                                   |
-| 百炼 Sandbox 实例 / 模版生命周期                           | `bailian-sandbox`           | `bl sandbox --help`                                         |
-| 联网搜索 / web search（模型路由 + 兜底）                   | `bailian-web-search`        | `bl search web --help`                                      |
-| 个人长期记忆 / 百炼记忆资源                                | `bailian-memory`            | `bl memory --help`（未启用不自动上传）                      |
-| 个人历史资料辅助任务 / 资料接入与知识库管理                | `bailian-knowledge`         | `bl knowledge --help`                                       |
-| 模型用量 / 费用账单 / 免费额度与用完即停                   | `bailian-usage-and-billing` | `bl usage --help`, `bl billing --help`, `bl benefit --help` |
-| 模型评测、评分器、报告、标注与榜单                         | `bailian-eval`              | `bl eval --help`                                            |
-| 监控、日志、告警、限流配额、诊断和工单                     | `bailian-ops`               | `bl monitor --help` 或对应命令组的 `--help`                 |
-| 应用 / 套餐额度 / 鉴权配置等资源                           | `bailian-cli`               | `bl flow-agent\|auth\|config --help`                        |
+| Intent                                                            | Skill                       | Fallback                                                    |
+| ----------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------- |
+| 生图 / 生视频 / 音乐 / 语音 / 图片理解 / 视频理解 / omni / vision | `bailian-gen`               | `bl image\|video\|music\|speech\|omni\|vision --help`       |
+| 精调 / 训练和评测数据集 / 部署 / 自定义模型导入                   | `bailian-finetune`          | `bl dataset\|finetune\|deploy\|cmodel --help`               |
+| OPD 蒸馏端到端工作流（授权→校验→确认→提交→监控）                  | `bailian-opd`               | `bl finetune opd --help`                                    |
+| agents.yaml IaC                                                   | `bailian-managed-agent`     | `bl managed-agent --help`                                   |
+| 百炼 Sandbox 实例 / 模版生命周期                                  | `bailian-sandbox`           | `bl sandbox --help`                                         |
+| 联网搜索 / web search（模型路由 + 兜底）                          | `bailian-web-search`        | `bl search web --help`                                      |
+| 个人长期记忆 / 百炼记忆资源                                       | `bailian-memory`            | `bl memory --help`（未启用不自动上传）                      |
+| 个人历史资料辅助任务 / 资料接入与知识库管理                       | `bailian-knowledge`         | `bl knowledge --help`                                       |
+| 模型用量 / 费用账单 / 免费额度与用完即停                          | `bailian-usage-and-billing` | `bl usage --help`, `bl billing --help`, `bl benefit --help` |
+| 模型评测、评分器、报告、标注与榜单                                | `bailian-eval`              | `bl eval --help`                                            |
+| 监控、日志、告警、限流配额、诊断和工单                            | `bailian-ops`               | `bl monitor --help` 或对应命令组的 `--help`                 |
+| 应用 / 套餐额度 / 鉴权配置等资源                                  | `bailian-cli`               | `bl flow-agent\|auth\|config --help`                        |
 
 **共享协议** vs **软 hand-off**：
 
@@ -163,7 +163,7 @@ Reuse the same four-variable shape on every later **inline agent** `bl`, but cha
 | dataset, finetune, deploy, cmodel                                        | `bailian-finetune`                     |
 | knowledge                                                                | `bailian-knowledge`                    |
 | auth, config, text, app, `usage token-plan`, `usage coding-plan`         | `bailian-cli`                          |
-| image / video / speech / vision / omni                                   | `bailian-gen`                          |
+| image / video / music / speech / vision / omni                           | `bailian-gen`                          |
 | Other domain commands                                                    | The `bailian-*` skill currently in use |
 
 `BAILIAN_SKILL_VERSION`: replace `<metadata.version>` with the owning skill's `SKILL.md` frontmatter `metadata.version` (do not paste the placeholder literally). The family currently shares one version across skills.

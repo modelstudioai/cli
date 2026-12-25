@@ -6,6 +6,11 @@ import {
   ExitCode,
 } from "bailian-cli-core";
 import { downloadFile, formatBytes } from "bailian-cli-runtime";
+import {
+  videoActivationNote,
+  onModelError,
+  taskActivationHint,
+} from "../shared/model-activation.ts";
 import { VIDEO_TASK_ENDPOINT_NOTE } from "./model-defaults.ts";
 
 export default defineCommand({
@@ -33,7 +38,7 @@ export default defineCommand({
     "--task-id 3b256896-xxxx --out video.mp4",
     "--task-id 3b256896-xxxx --out video.mp4 --quiet",
   ],
-  notes: [VIDEO_TASK_ENDPOINT_NOTE],
+  notes: [VIDEO_TASK_ENDPOINT_NOTE, videoActivationNote],
   async run(ctx) {
     const { settings, flags } = ctx;
     const taskId = flags.taskId;
@@ -46,12 +51,25 @@ export default defineCommand({
     }
 
     // Get task info to find the video URL.
-    const taskInfo = await ctx.client.requestJson<DashScopeTaskResponse>({
-      path: taskPath(taskId),
-    });
+    const taskInfo = await ctx.client
+      .requestJson<DashScopeTaskResponse>({
+        path: taskPath(taskId),
+      })
+      .catch(onModelError(ctx.localize));
 
     if (taskInfo.output.task_status !== "SUCCEEDED") {
       const status = taskInfo.output.task_status;
+      const hint = taskActivationHint(ctx.localize, taskInfo.output);
+      if (hint) {
+        throw new BailianError(
+          taskInfo.output.message || taskInfo.output.code || status,
+          ExitCode.GENERAL,
+          hint,
+          {
+            api: { apiCode: taskInfo.output.code, requestId: taskInfo.request_id },
+          },
+        );
+      }
       const detail = taskInfo.output.message || taskInfo.output.code;
       const message = detail
         ? `Task is not complete (status: ${status}): ${detail}`

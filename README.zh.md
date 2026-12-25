@@ -22,7 +22,7 @@ _专为 AI Agent 打造，每个命令均可作为结构化工具调用。_
 
 ## 功能特性
 
-- **模型生成** — 文本、图像、视频、语音全模态生成，支持编辑与参考生成
+- **模型生成** — 文本、图像、视频、音乐、语音生成，支持编辑与参考生成
 - **向量与重排序** — 创建文本/多模态向量（`bl embedding create`）与候选文档打分排序（`bl rerank`）
 - **素材理解** — 图像、文档、音频、长视频的解析与问答
 - **应用编排** — 调用百炼已发布的 Managed Agent、智能体和工作流，接入知识库、记忆库、联网搜索与 MCP 工具；并可在命令行创建/更新/发布/复制/删除智能体与工作流、编辑工作流画布
@@ -128,6 +128,20 @@ irm https://bailian.aliyun.com/cli/install.ps1 | iex
 | 了解 Bailian CLI | “介绍一下 Bailian CLI 能帮我完成哪些任务，并根据我的需求推荐使用方式。”                 |
 
 > 更多案例与使用场景：[阿里云百炼 CLI 官方主页](https://bailian.console.aliyun.com/cli?spm=a2ty07.github)
+
+### 音乐生成
+
+在[模型开通管理](https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage)单独开通 [HappyShrimp 2.0](https://help.aliyun.com/zh/model-studio/happyshrimp-music-generation-api-reference) 后，使用北京业务空间的 API Key 和专属域名。可用 `--base-url` 指定该域名。默认等待并保存 MP3。使用 `--lyrics` 自填歌词。参考创作和编辑都需要提供音频，可按顺序重复传入 `--audio`，最多三条已获授权的 MP3/WAV。
+
+```bash
+export DASHSCOPE_BASE_URL="https://<workspace-id>.cn-beijing.maas.aliyuncs.com"
+bl music generate --prompt "安静的纯音乐" --async
+bl music task get --task-id "<task-id>" --download song.wav
+bl music ref --audio ./demo.wav --prompt "参考音频1的节奏创作一首新曲"
+bl music edit --audio ./demo.wav --prompt "把音频1改编为钢琴与弦乐合奏"
+```
+
+提交后使用同一业务空间查询。任务未完成时重复查询即可，重新提交会创建新的计费任务。下载链接有效期为 24 小时。
 
 ### 体验知识库
 

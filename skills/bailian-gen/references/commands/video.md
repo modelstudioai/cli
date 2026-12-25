@@ -40,6 +40,7 @@ Index: [index.md](index.md)
 #### Notes
 
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
+- Wan and Happy models require separate activation on the China site. Open Model Service Management: https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage
 
 #### Examples
 
@@ -85,6 +86,7 @@ bl video download --task-id 3b256896-xxxx --out video.mp4 --quiet
 
 #### Notes
 
+- Wan and Happy models require separate activation on the China site. Open Model Service Management: https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage
 - Only compatible edit models are accepted (happyhorse-1.0-video-edit, wan2.7-videoedit). Use video generate / video ref for HappyWan or Wan generation models.
 
 #### Examples
@@ -141,6 +143,7 @@ bl video edit --video https://example.com/input.mp4 --prompt "Put clothes on the
 
 #### Notes
 
+- Wan and Happy models require separate activation on the China site. Open Model Service Management: https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage
 - Explicit --model auto routes to the official Bailian MCP with a reduced parameter set; MCP-incompatible flags (such as --seed / --file / --negative-prompt / --prompt-extend) fail fast with a usage error and do not fall back to REST.
 - Without an explicit --model, --file, --negative-prompt, --prompt-extend and --seed select wan3.0-video when the Profile default is unset, HappyWan, or auto; other Profile defaults keep their configured model. A Profile default of auto therefore falls back to wan3.0-video for those legacy flags instead of entering MCP.
 - Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45.
@@ -209,6 +212,7 @@ bl video generate --prime --workspace-id <id> --model wan3.0-video-prime --promp
 
 #### Notes
 
+- Wan and Happy models require separate activation on the China site. Open Model Service Management: https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage
 - Without an explicit --model, --prompt-extend and --seed select wan3.0-video when the Profile default is unset, HappyWan, or auto; other Profile defaults keep their configured model.
 - Omitting --duration uses the model API default (HappyWan smart duration), not a fixed 5s. HappyWan --duration must be an integer: -1 or 2–45. --image-voice / --video-voice pair by position and must not exceed the matching media count.
 - HappyWan requires a workspace endpoint in the API key's region (Token Plan allows standard happywan). The old shared DashScope endpoint does not support it. Pass --base-url, or set BAILIAN_WORKSPACE_ID for Beijing when no base URL is configured.
@@ -333,6 +337,7 @@ bl video style --video https://example.com/clip.mp4 --style 4 --fps 15 --min-len
 #### Notes
 
 - For HappyWan or Prime async tasks, pass the returned base_url as --base-url and config as --config. Reuse any API key override from the submission.
+- Wan and Happy models require separate activation on the China site. Open Model Service Management: https://bailian.console.aliyun.com/cn-beijing/settings/model-service-manage
 
 #### Examples
 

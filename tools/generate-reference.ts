@@ -59,6 +59,7 @@ const GROUP_OWNER_SKILL: Readonly<Record<string, string>> = {
   // bailian-gen — media generation / A/V understanding
   image: "bailian-gen",
   video: "bailian-gen",
+  music: "bailian-gen",
   speech: "bailian-gen",
   omni: "bailian-gen",
   vision: "bailian-gen",

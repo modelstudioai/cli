@@ -1,10 +1,8 @@
 import {
   defineCommand,
   videoGeneratePath,
-  taskPath,
   type DashScopeVideoRefRequest,
   type DashScopeAsyncResponse,
-  type DashScopeTaskResponse,
   resolveOutputDir,
   BailianError,
   ExitCode,
@@ -14,7 +12,8 @@ import {
   CONCURRENT_FLAG,
   redactDataUri,
 } from "bailian-cli-core";
-import { poll } from "bailian-cli-runtime";
+import { pollDashScopeTask } from "../shared/dashscope-task.ts";
+import { onModelError, videoActivationNote } from "../shared/model-activation.ts";
 import { downloadFile, formatBytes } from "bailian-cli-runtime";
 import { runConcurrent, getConcurrency } from "bailian-cli-runtime";
 import { BOOL_FLAG_PROMPT_EXTEND_API_DEFAULT, BOOL_FLAG_WATERMARK } from "bailian-cli-runtime";
@@ -201,6 +200,7 @@ export default defineCommand({
     );
   },
   notes: [
+    videoActivationNote,
     {
       "en-US":
         "Without an explicit --model, --prompt-extend and --seed select wan3.0-video when the Profile default is unset, HappyWan, or auto; other Profile defaults keep their configured model.",
@@ -373,7 +373,7 @@ export default defineCommand({
           async: true,
         }),
       "tasks",
-    );
+    ).catch(onModelError(ctx.localize, model));
 
     const taskIds = responses.map((response) => response.output.task_id);
 
@@ -395,21 +395,11 @@ export default defineCommand({
 
     const results = await Promise.all(
       taskIds.map((taskId) =>
-        poll<DashScopeTaskResponse>(client, {
-          output: ctx.output,
-          url: client.url(taskPath(taskId)),
-          intervalSec: pollInterval,
-          timeoutSec: refTimeout,
-          isComplete: (data) => (data as DashScopeTaskResponse).output.task_status === "SUCCEEDED",
-          isFailed: (data) => (data as DashScopeTaskResponse).output.task_status === "FAILED",
-          getStatus: (data) => (data as DashScopeTaskResponse).output.task_status,
-          getErrorMessage: (data) => {
-            const output = (data as DashScopeTaskResponse).output;
-            return output.message || output.code || undefined;
-          },
+        pollDashScopeTask({ ...ctx, client, settings: { timeout: refTimeout } }, taskId, {
+          pollInterval,
         }),
       ),
-    );
+    ).catch(onModelError(ctx.localize, model));
 
     const videos: Array<{ taskId: string; videoUrl: string }> = [];
     for (let resultIndex = 0; resultIndex < results.length; resultIndex++) {

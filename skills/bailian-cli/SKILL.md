@@ -23,16 +23,16 @@ description: >-
 
 ### 模型调用
 
-| 用户意图                                            | 命令或领域 Skill                     | 命令手册                                                                                | 场景指南                                              |
-| --------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| 文本对话、多轮消息、内置工具                        | `bl text chat`                       | [text](references/commands/text.md#bl-text-chat)                                        | —                                                     |
-| 意图识别与多轮补槽                                  | `bl text chat`                       | [text](references/commands/text.md#bl-text-chat)                                        | [意图与槽位](references/guides/intent-detection.md)   |
-| PDF 阅读、版面解析、字段抽取与引用                  | `bl text chat` 或 `bl parsex`        | [text](references/commands/text.md) · [parsex](references/commands/parsex.md)           | [选择模型或 ParseX](references/guides/pdf-parsing.md) |
-| 结构化输出、字段约束、分类与评分                    | `bl text chat` 或 `bl decision`      | [text](references/commands/text.md) · [decision](references/commands/decision.md)       | [结构化输出](references/guides/structured-output.md)  |
-| 文件批任务或单次同步 Batch                          | `bl batch` 或 `bl text chat --batch` | [batch](references/commands/batch.md) · [text](references/commands/text.md)             | [批量推理](references/guides/batch-inference.md)      |
-| 文本翻译 Qwen-MT                                    | `bl text translate`                  | [text](references/commands/text.md#bl-text-translate)                                   | 目标语言用英文全名                                    |
-| 单独生成向量或重排序                                | `bl embedding create`、`bl rerank`   | [embedding](references/commands/embedding.md) · [rerank](references/commands/rerank.md) | 知识库检索转 `bailian-knowledge`                      |
-| 图像、视频、语音、全模态、视觉理解、图片或 PDF 翻译 | `bailian-gen`                        | —                                                                                       | —                                                     |
+| 用户意图                                                  | 命令或领域 Skill                     | 命令手册                                                                                | 场景指南                                              |
+| --------------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| 文本对话、多轮消息、内置工具                              | `bl text chat`                       | [text](references/commands/text.md#bl-text-chat)                                        | —                                                     |
+| 意图识别与多轮补槽                                        | `bl text chat`                       | [text](references/commands/text.md#bl-text-chat)                                        | [意图与槽位](references/guides/intent-detection.md)   |
+| PDF 阅读、版面解析、字段抽取与引用                        | `bl text chat` 或 `bl parsex`        | [text](references/commands/text.md) · [parsex](references/commands/parsex.md)           | [选择模型或 ParseX](references/guides/pdf-parsing.md) |
+| 结构化输出、字段约束、分类与评分                          | `bl text chat` 或 `bl decision`      | [text](references/commands/text.md) · [decision](references/commands/decision.md)       | [结构化输出](references/guides/structured-output.md)  |
+| 文件批任务或单次同步 Batch                                | `bl batch` 或 `bl text chat --batch` | [batch](references/commands/batch.md) · [text](references/commands/text.md)             | [批量推理](references/guides/batch-inference.md)      |
+| 文本翻译 Qwen-MT                                          | `bl text translate`                  | [text](references/commands/text.md#bl-text-translate)                                   | 目标语言用英文全名                                    |
+| 单独生成向量或重排序                                      | `bl embedding create`、`bl rerank`   | [embedding](references/commands/embedding.md) · [rerank](references/commands/rerank.md) | 知识库检索转 `bailian-knowledge`                      |
+| 图像、视频、音乐、语音、全模态、视觉理解、图片或 PDF 翻译 | `bailian-gen`                        | —                                                                                       | —                                                     |
 
 ### 模型训练与部署
 
