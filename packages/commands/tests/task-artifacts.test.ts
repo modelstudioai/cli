@@ -81,6 +81,33 @@ test("mixed task public indexes match grouped URLs and video URL mapping", () =>
     "https://cdn.example/clip.mp4",
   ]);
   expect(taskVideoUrls(output)).toEqual(["https://cdn.example/clip.mp4"]);
+  expect(
+    taskVideoUrls({
+      task_id: "task-mixed-index",
+      task_status: "SUCCEEDED",
+      results: [{ url: "https://cdn.example/result.webp" }, { url: "https://cdn.example/ok.png" }],
+    }),
+  ).toEqual([]);
+  expect(
+    taskVideoUrls({
+      task_id: "task-mixed-results",
+      task_status: "SUCCEEDED",
+      results: [
+        { url: "https://cdn.example/clip.mp4?Signature=signed" },
+        { url: "https://cdn.example/poster.jpg" },
+        { url: "https://cdn.example/notes.pdf" },
+        { url: "https://cdn.example/clip.mp4?Signature=signed" },
+        { url: "https://cdn.example/second.webm" },
+      ],
+    }),
+  ).toEqual(["https://cdn.example/clip.mp4?Signature=signed", "https://cdn.example/second.webm"]);
+  expect(
+    taskVideoUrls({
+      task_id: "task-suffixless",
+      task_status: "SUCCEEDED",
+      video_url: "https://cdn.example/raw-video",
+    }),
+  ).toEqual(["https://cdn.example/raw-video"]);
   const videoIndex = groups.find(
     (group) => group.artifact.url === "https://cdn.example/clip.mp4",
   )?.index;

@@ -46,6 +46,8 @@ export interface PublishAncestorIdentity {
   ino: number;
   /** Directory segments below the ancestor that did not exist at capture time. */
   missing: string[];
+  /** Identities of directories created for this destination after preflight. */
+  created?: Array<{ segment: string; dev: number; ino: number }>;
 }
 
 /** Destination identity captured at preflight and rechecked at publish. */
@@ -88,14 +90,13 @@ export class PublishFileError extends BailianError {
     exitCode: ExitCode,
     stage: PublishFailureStage,
     hint?: string,
-    options?: { cause?: unknown },
+    options?: { cause?: unknown; api?: BailianError["api"]; rawResponse?: string },
   ) {
-    super(
-      message,
-      exitCode,
-      hint,
-      options?.cause !== undefined ? { cause: options.cause } : undefined,
-    );
+    super(message, exitCode, hint, {
+      ...(options?.cause !== undefined ? { cause: options.cause } : {}),
+      ...(options?.api ? { api: options.api } : {}),
+      ...(options?.rawResponse !== undefined ? { rawResponse: options.rawResponse } : {}),
+    });
     this.name = "PublishFileError";
     this.stage = stage;
   }
@@ -386,6 +387,10 @@ function assertAncestorIdentity(ancestor: PublishAncestorIdentity, destPath: str
       throw error;
     }
     if (entry.isSymbolicLink() || !entry.isDirectory()) throwDestChanged(destPath);
+    const pinned = ancestor.created?.find((item) => item.segment === segment);
+    if (pinned && (entry.dev !== pinned.dev || entry.ino !== pinned.ino)) {
+      throwDestChanged(destPath);
+    }
     cursor = next;
   }
 }
@@ -394,6 +399,8 @@ function assertAncestorIdentity(ancestor: PublishAncestorIdentity, destPath: str
 function materializeAncestor(ancestor: PublishAncestorIdentity, destPath: string): string {
   assertAncestorIdentity(ancestor, destPath);
   let cursor = ancestor.real;
+  const previous = ancestor.created ?? [];
+  const created: Array<{ segment: string; dev: number; ino: number }> = [];
   for (const segment of ancestor.missing) {
     const next = join(cursor, segment);
     try {
@@ -403,8 +410,14 @@ function materializeAncestor(ancestor: PublishAncestorIdentity, destPath: string
     }
     const entry = lstatSync(next);
     if (entry.isSymbolicLink() || !entry.isDirectory()) throwDestChanged(destPath);
+    const pinned = previous.find((item) => item.segment === segment);
+    if (pinned && (entry.dev !== pinned.dev || entry.ino !== pinned.ino)) {
+      throwDestChanged(destPath);
+    }
+    created.push(pinned ?? { segment, dev: entry.dev, ino: entry.ino });
     cursor = next;
   }
+  ancestor.created = created;
   assertAncestorIdentity(ancestor, destPath);
   return cursor;
 }
@@ -423,9 +436,21 @@ export function deriveDestIdentity(
   const relative = relativeSegments(ancestor.lexical, parent);
   if (!relative) throwDestChanged(destPath);
   const derived: PublishAncestorIdentity = {
-    ...ancestor,
+    lexical: ancestor.lexical,
+    real: ancestor.real,
+    dev: ancestor.dev,
+    ino: ancestor.ino,
     missing: relative,
   };
+  // Keep created-directory pins on the ledger ancestor so later files reuse them.
+  Object.defineProperty(derived, "created", {
+    configurable: true,
+    enumerable: true,
+    get: () => ancestor.created,
+    set: (created: PublishAncestorIdentity["created"]) => {
+      ancestor.created = created;
+    },
+  });
   const parentReal = join(derived.real, ...derived.missing);
   return {
     path: join(parentReal, basename(safePath)),
@@ -601,11 +626,33 @@ export function preflightPublishDirectory(directory: string): PublishAncestorIde
 }
 
 function assertSafeDirectoryPath(directory: string): string {
-  const trimmed = endsWithPathSeparator(directory) ? directory.slice(0, -1) : directory;
-  return assertSafeDestPath(join(trimmed || directory, ".bailian-dir-probe")).replace(
-    /[/\\]\.bailian-dir-probe$/,
-    "",
-  );
+  let trimmed = directory;
+  while (trimmed.length > 1 && endsWithPathSeparator(trimmed)) {
+    const withoutSep = trimmed.slice(0, -1);
+    if (withoutSep.length === 0 || /^[A-Za-z]:$/.test(withoutSep)) break;
+    trimmed = withoutSep;
+  }
+  const absolute = lexicalAbsolute(trimmed);
+  let { cursor, parts } = walkParts(absolute);
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index]!;
+    if (part === ".") {
+      if (index === parts.length - 1) {
+        throw new PublishFileError(
+          `Download destination must not end with a "." segment / 目标路径不能以 "." 段结尾: ${directory}`,
+          ExitCode.USAGE,
+          "publish",
+        );
+      }
+      continue;
+    }
+    if (part === "..") {
+      cursor = dirname(directoryForTraversal(cursor, directory));
+      continue;
+    }
+    cursor = join(cursor, part);
+  }
+  return cursor;
 }
 
 /**
@@ -617,7 +664,15 @@ function reverifyPublishTarget(
   clobber: boolean,
   enforceFileIdentity: boolean,
 ): ResolvedPublishTarget {
-  const current = resolvePublishTarget(destPath);
+  let current: ResolvedPublishTarget;
+  try {
+    current = resolvePublishTarget(destPath);
+  } catch (error) {
+    if (error instanceof PublishFileError && error.exitCode === ExitCode.USAGE) {
+      throwDestChanged(destPath);
+    }
+    throw error;
+  }
   if (!clobber && current.existed) {
     // Publish-time race: delivery item failure (exit 1), not pre-check USAGE(2).
     throw alreadyExistsError(current.path, ExitCode.GENERAL);
@@ -784,10 +839,14 @@ function preferIndependentPipelineError(error: unknown, independent: unknown): u
   return independent;
 }
 
-function wrapPipelineError(error: unknown, sourceKind: PublishSource["kind"]): never {
+function wrapPipelineError(
+  error: unknown,
+  sourceKind: PublishSource["kind"],
+  writeFailed: boolean,
+): never {
   if (error instanceof PublishFileError) throw error;
   // Disk write failures during transfer are publish-stage, even for URL sources.
-  if (isLocalFsError(error)) {
+  if (writeFailed || isLocalFsError(error)) {
     const wrapped = new PublishFileError(
       error instanceof Error ? error.message : String(error),
       ExitCode.GENERAL,
@@ -795,7 +854,8 @@ function wrapPipelineError(error: unknown, sourceKind: PublishSource["kind"]): n
       undefined,
       { cause: error },
     );
-    Object.assign(wrapped, { code: (error as NodeJS.ErrnoException).code });
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (typeof code === "string") Object.assign(wrapped, { code });
     throw wrapped;
   }
   if (sourceKind !== "url") throw error;
@@ -851,6 +911,43 @@ interface TempArtifacts {
 
 function sameInode(left: Stats, right: Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
+}
+
+/** Record a newly created temp directory only when the path is a real directory. */
+function captureTempDirectory(tempDir: string): Stats {
+  const entry = lstatSync(tempDir);
+  if (entry.isSymbolicLink() || !entry.isDirectory()) {
+    throw new PublishFileError(
+      `Download temporary directory changed during transfer / 传输期间临时目录发生变化: ${tempDir}`,
+      ExitCode.GENERAL,
+      "publish",
+    );
+  }
+  return entry;
+}
+
+function assertTempDirectoryIdentity(temp: TempArtifacts): void {
+  if (!temp.dirStat) return;
+  const current = captureTempDirectory(temp.tempDir);
+  if (!sameInode(current, temp.dirStat)) {
+    throw new PublishFileError(
+      `Download temporary directory changed during transfer / 传输期间临时目录发生变化: ${temp.tempDir}`,
+      ExitCode.GENERAL,
+      "publish",
+    );
+  }
+}
+
+function readDescriptorStat(descriptor: number): Stats {
+  try {
+    return fstatSync(descriptor);
+  } catch (firstError) {
+    try {
+      return fstatSync(descriptor);
+    } catch {
+      throw firstError;
+    }
+  }
 }
 
 /** Remove only the temporary directory and file created for this transfer. */
@@ -1038,6 +1135,8 @@ interface ResolvedByteSource {
   showProgress: boolean;
   /** Stop the source without waiting for cancellation to settle. */
   cancel: (reason?: unknown) => void;
+  /** Drop the outer abort listener when the source is never consumed. */
+  release: () => void;
 }
 
 function abortReason(signal: AbortSignal): unknown {
@@ -1072,14 +1171,49 @@ async function resolveByteSource(
 ): Promise<ResolvedByteSource> {
   const stop = new AbortController();
   const onOuterAbort = () => stop.abort(opts.signal?.reason);
-  if (opts.signal?.aborted) onOuterAbort();
-  else opts.signal?.addEventListener("abort", onOuterAbort, { once: true });
+  let listenerAttached = false;
+  const release = () => {
+    if (!listenerAttached) return;
+    listenerAttached = false;
+    opts.signal?.removeEventListener("abort", onOuterAbort);
+  };
+  const attachOuterAbort = () => {
+    if (opts.signal?.aborted) onOuterAbort();
+    else if (opts.signal) {
+      opts.signal.addEventListener("abort", onOuterAbort, { once: true });
+      listenerAttached = true;
+    }
+  };
+
+  if (source.kind === "bytes") {
+    const data = source.data;
+    return {
+      byteSource: (async function* () {
+        yield data;
+      })(),
+      expectedLength: opts.requireComplete ? data.byteLength : undefined,
+      progressLength: undefined,
+      showProgress: false,
+      cancel: (reason?: unknown) => {
+        if (!stop.signal.aborted) stop.abort(reason);
+      },
+      release,
+    };
+  }
+
+  attachOuterAbort();
 
   if (source.kind === "url") {
-    const opened = await readUrlStream(source.url, {
-      signal: opts.signal,
-      requireComplete: opts.requireComplete,
-    });
+    let opened: Awaited<ReturnType<typeof readUrlStream>>;
+    try {
+      opened = await readUrlStream(source.url, {
+        signal: opts.signal,
+        requireComplete: opts.requireComplete,
+      });
+    } catch (error) {
+      release();
+      throw error;
+    }
     const reader = opened.stream.getReader();
     let cancelStarted = false;
     const cancel = (reason?: unknown) => {
@@ -1097,7 +1231,7 @@ async function resolveByteSource(
           yield value;
         }
       } finally {
-        opts.signal?.removeEventListener("abort", onOuterAbort);
+        release();
         cancel(stop.signal.reason);
         try {
           reader.releaseLock();
@@ -1112,20 +1246,7 @@ async function resolveByteSource(
       progressLength: opened.progressLength,
       showProgress: true,
       cancel,
-    };
-  }
-  if (source.kind === "bytes") {
-    const data = source.data;
-    return {
-      byteSource: (async function* () {
-        yield data;
-      })(),
-      expectedLength: opts.requireComplete ? data.byteLength : undefined,
-      progressLength: undefined,
-      showProgress: false,
-      cancel: (reason?: unknown) => {
-        if (!stop.signal.aborted) stop.abort(reason);
-      },
+      release,
     };
   }
   const stream = source.stream;
@@ -1171,7 +1292,7 @@ async function resolveByteSource(
         yield next.value as Uint8Array;
       }
     } finally {
-      opts.signal?.removeEventListener("abort", onOuterAbort);
+      release();
       cancel(stop.signal.reason);
     }
   })();
@@ -1181,6 +1302,7 @@ async function resolveByteSource(
     progressLength: undefined,
     showProgress: false,
     cancel,
+    release,
   };
 }
 
@@ -1207,7 +1329,7 @@ async function publishFileOnce(
   const tempPath = temp.tempPath;
   try {
     mkdirSync(temp.tempDir, { mode: 0o700 });
-    temp.dirStat = lstatSync(temp.tempDir);
+    temp.dirStat = captureTempDirectory(temp.tempDir);
   } catch (error) {
     cleanupTempArtifacts(temp);
     wrapMainFsError(error);
@@ -1238,13 +1360,14 @@ async function publishFileOnce(
     }
   };
   try {
+    assertTempDirectoryIdentity(temp);
     descriptor = openSync(tempPath, "wx", createMode);
     descriptorOpen = true;
-    createdStat = fstatSync(descriptor);
+    createdStat = readDescriptorStat(descriptor);
     temp.fileStat = createdStat;
     const noFollow = "O_NOFOLLOW" in fsConstants ? fsConstants.O_NOFOLLOW : 0;
     ownedDescriptor = openSync(tempPath, fsConstants.O_WRONLY | noFollow);
-    const opened = fstatSync(ownedDescriptor);
+    const opened = readDescriptorStat(ownedDescriptor);
     if (!sameInode(opened, createdStat)) {
       throw new PublishFileError(
         `Download temporary file changed during transfer / 传输期间临时文件发生变化: ${tempPath}`,
@@ -1253,15 +1376,7 @@ async function publishFileOnce(
       );
     }
   } catch (error) {
-    // Only adopt payload.part when this run opened it and fstat failed.
-    if (!temp.fileStat && descriptorOpen) {
-      try {
-        const created = lstatSync(tempPath);
-        if (created.isFile() && !created.isSymbolicLink()) temp.fileStat = created;
-      } catch {
-        // Best-effort identity so cleanup can still remove the temp file.
-      }
-    }
+    // Identity comes only from a successful descriptor fstat. Do not adopt the path.
     closeOwnedDescriptor();
     closeDescriptor();
     cleanupTempArtifacts(temp);
@@ -1270,6 +1385,7 @@ async function publishFileOnce(
   let received = 0;
   let publishTarget = target;
   let cancelSource: ((reason?: unknown) => void) | undefined;
+  let releaseSource: (() => void) | undefined;
   let stopOutput: (() => Promise<void>) | undefined;
 
   try {
@@ -1279,6 +1395,7 @@ async function publishFileOnce(
       quiet: options.quiet,
     });
     cancelSource = resolved.cancel;
+    releaseSource = resolved.release;
     const progress =
       resolved.showProgress &&
       resolved.progressLength !== undefined &&
@@ -1299,12 +1416,14 @@ async function publishFileOnce(
       closeOwnedDescriptor();
     };
     let independentFailure: unknown;
+    let writeFailed = false;
     const rememberIndependent = (error: unknown) => {
       if (independentFailure === undefined && error != null && !isAbortLikeError(error)) {
         independentFailure = error;
       }
     };
     const stopSource = (error: unknown) => {
+      writeFailed = true;
       rememberIndependent(error);
       resolved.cancel(error);
     };
@@ -1354,6 +1473,7 @@ async function publishFileOnce(
       wrapPipelineError(
         preferIndependentPipelineError(error, independentFailure),
         options.source.kind,
+        writeFailed,
       );
     } finally {
       output.off("error", stopSource);
@@ -1399,12 +1519,14 @@ async function publishFileOnce(
     cleanupTempArtifacts(temp);
   } catch (error) {
     cancelSource?.(error);
+    releaseSource?.();
     if (stopOutput) await stopOutput();
     closeOwnedDescriptor();
     closeDescriptor();
     cleanupTempArtifacts(temp);
     throw error;
   }
+  releaseSource?.();
 
   return { size: received, path: publishTarget.path };
 }
@@ -1423,6 +1545,14 @@ export async function publishFile(
   try {
     target = resolvePublishTarget(options.destPath);
   } catch (error) {
+    // After preflight, a dest that is no longer a regular file is a race, not USAGE.
+    if (
+      options.expectedDest &&
+      error instanceof PublishFileError &&
+      error.exitCode === ExitCode.USAGE
+    ) {
+      throwDestChanged(options.destPath);
+    }
     wrapMainFsError(error);
   }
   const expectedDest = options.expectedDest;

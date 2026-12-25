@@ -14,7 +14,7 @@ import {
   type LocalizedText,
 } from "bailian-cli-core";
 
-import { publishFile } from "bailian-cli-runtime";
+import { publishFile, throwAsPublishDownloadError } from "bailian-cli-runtime";
 import {
   allocateDestPaths,
   FORCE_FLAG,
@@ -22,7 +22,6 @@ import {
   ledgerDestIdentity,
   preflightDeliveryDirectory,
   preflightDestPaths,
-  throwIfInterrupted,
   withDeliveryBudget,
 } from "../shared/delivery.ts";
 import { decodeStrictBase64 } from "../shared/strict-base64.ts";
@@ -186,15 +185,20 @@ function omniAudioFailure(
   error: unknown,
   localize: (message: LocalizedText) => string,
 ): BailianError {
-  const message = error instanceof Error ? error.message : String(error);
+  let classified: unknown = error;
+  try {
+    throwAsPublishDownloadError(error);
+  } catch (mapped) {
+    classified = mapped;
+  }
+  const message = classified instanceof Error ? classified.message : String(classified);
   const exitCode =
-    error instanceof BailianError
-      ? error.exitCode
-      : error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")
+    classified instanceof BailianError
+      ? classified.exitCode
+      : classified instanceof Error &&
+          (classified.name === "AbortError" || classified.name === "TimeoutError")
         ? ExitCode.TIMEOUT
-        : error instanceof TypeError && error.message === "fetch failed"
-          ? ExitCode.NETWORK
-          : ExitCode.GENERAL;
+        : ExitCode.GENERAL;
   return new BailianError(
     localize({
       "en-US": `${message} The text content was returned; the audio was not saved.`,
@@ -205,19 +209,27 @@ function omniAudioFailure(
       "en-US": "The inline audio cannot be recovered later. Run the command again to generate it.",
       "zh-CN": "内联音频无法稍后补取。请重新运行该命令以生成音频。",
     }),
-    error instanceof BailianError
-      ? { cause: error, api: error.api, rawResponse: error.rawResponse }
-      : { cause: error },
+    classified instanceof BailianError
+      ? {
+          cause: classified,
+          api: classified.api ?? (error instanceof BailianError ? error.api : undefined),
+          rawResponse:
+            classified.rawResponse ??
+            (error instanceof BailianError ? error.rawResponse : undefined),
+        }
+      : { cause: classified },
   );
 }
 
 /** Timeout / Ctrl-C after the stream must keep the budget error, not a --force save hint. */
 function isDeliveryAbortError(error: unknown, signal: AbortSignal): boolean {
-  if (signal.aborted) return true;
   if (error instanceof BailianError) {
     return error.exitCode === ExitCode.TIMEOUT || error.exitCode === ExitCode.INTERRUPTED;
   }
-  return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+  if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
+    return signal.aborted || error.name === "TimeoutError";
+  }
+  return false;
 }
 
 export default defineCommand({
@@ -762,7 +774,14 @@ export default defineCommand({
       }
       ctx.output.result(result, streamText ? { text: "" } : undefined);
 
-      throwIfInterrupted(budget);
+      if (budget.interrupted) {
+        const interrupt = budget.interruptError();
+        throw saveError
+          ? new BailianError(interrupt.message, interrupt.exitCode, interrupt.hint, {
+              cause: saveError,
+            })
+          : interrupt;
+      }
       if (deliveryAbort !== undefined) {
         const reason = budget.signal.aborted ? budget.signal.reason : deliveryAbort;
         throw reason instanceof Error ? reason : deliveryAbort;

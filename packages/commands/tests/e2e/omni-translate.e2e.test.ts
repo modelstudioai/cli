@@ -670,7 +670,7 @@ describe("e2e: omni translate loopback", () => {
     },
   ] as const)(
     "Success=true keeps input suffix when FileType=document ($name)",
-    async ({ inputUrl, outPath, contentType, fileBytes, savedSuffix }) => {
+    async ({ name, inputUrl, outPath, contentType, fileBytes, savedSuffix }) => {
       const { origin } = await startServer((request, response) => {
         const url = new URL(request.url ?? "/", "http://127.0.0.1");
         if (request.method === "POST") {
@@ -738,6 +738,35 @@ describe("e2e: omni translate loopback", () => {
         "json",
       ]);
       expect(exitCode, stderr).toBe(0);
+      const textOutDir = makeE2eOutputDir(`omni-translate-text-${name}`);
+      tempDirs.push(textOutDir);
+      const textResult = await runCommandInProcess(OMNI_TRANSLATE_ROUTES, [
+        "omni",
+        "translate",
+        "--base-url",
+        origin,
+        "--api-key",
+        "sk-test",
+        "--file",
+        inputUrl,
+        "--target-lang",
+        "en",
+        "--poll-interval",
+        "0.05",
+        "--timeout",
+        "10",
+        "--out-dir",
+        textOutDir,
+        "--output",
+        "text",
+      ]);
+      expect(textResult.exitCode, textResult.stderr).toBe(0);
+      const textLines = textResult.stdout.trim().split("\n");
+      expect(textLines[0]).toBe(`translated_file_url: ${origin}${outPath}`);
+      expect(textLines[1]?.startsWith("saved: ")).toBe(true);
+      expect(textLines).toContain("file_type: document");
+      expect(textLines).toContain("request_id: req-ok");
+      expect(textResult.stdout).not.toMatch(/^task_id:/m);
       const body = parseStdoutJson<{
         task_id?: string;
         translated_file_url?: string;

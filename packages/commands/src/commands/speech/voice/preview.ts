@@ -174,14 +174,32 @@ export default defineCommand({
         ],
         output: {
           result: (data) => {
-            const artifacts = (data as { artifacts?: Array<{ status?: string }> }).artifacts;
+            const artifacts = (
+              data as {
+                artifacts?: Array<{
+                  status?: string;
+                  stage?: string;
+                  error?: { message?: string; hint?: string };
+                  recovery?: { hint?: string };
+                }>;
+              }
+            ).artifacts;
             const savedOk = artifacts?.every((artifact) => artifact.status === "saved") === true;
+            const failed = artifacts?.find((artifact) => artifact.status !== "saved");
+            const failureText = [
+              `voice_id: ${resolvedVoiceId}`,
+              failed?.stage ? `stage: ${failed.stage}` : undefined,
+              failed?.error?.message,
+              failed?.error?.hint ?? failed?.recovery?.hint,
+            ]
+              .filter((line): line is string => Boolean(line))
+              .join("\n");
             ctx.output.result(data, {
               text:
                 settings.output === "text"
                   ? savedOk
                     ? `voice_id: ${resolvedVoiceId}\nsaved: ${savedPath}`
-                    : `voice_id: ${resolvedVoiceId}`
+                    : failureText
                   : undefined,
             });
           },

@@ -354,7 +354,7 @@ export function preflightDestPaths(
 
 /**
  * Request-time check that auto-named outputs can be written under out-dir / default
- * modality directory (F3a). Uses a probe path; does not create a real artifact.
+ * modality directory (F3a). Does not create a real artifact.
  */
 export function preflightDeliveryDirectory(
   settings: Settings,
@@ -365,10 +365,6 @@ export function preflightDeliveryDirectory(
     settings,
     options.outDir ? { flagDir: options.outDir } : { subDir: options.subDir },
   );
-  preflightDestPaths([join(directory, ".bailian-write-check")], {
-    force: true,
-    localize: options.localize,
-  });
   try {
     rememberLedgerDirectory(ledger, directory, preflightPublishDirectory(directory));
   } catch (error) {
@@ -399,6 +395,8 @@ export function remapInterruptedArtifacts(artifacts: ArtifactRecord[]): Artifact
       error: {
         message: "Delivery interrupted. / 交付已中断。",
         code: ExitCode.INTERRUPTED,
+        ...(item.error?.request_id ? { request_id: item.error.request_id } : {}),
+        ...(item.error?.api_code ? { api_code: item.error.api_code } : {}),
       },
       recovery: item.recovery,
     };
@@ -683,11 +681,29 @@ export interface UrlArtifactInput {
 
 /** ArtifactSpec for a remote URL saved to destPath. */
 export function urlArtifactSpec(input: UrlArtifactInput): ArtifactSpec {
+  if (!isPresentArtifactUrl(input.url)) {
+    return {
+      index: input.index,
+      destPath: "",
+      ...(input.format ? { format: input.format } : {}),
+      ...(input.taskId ? { task_id: input.taskId } : {}),
+      ...(input.baseUrl ? { base_url: input.baseUrl } : {}),
+      ...(input.config ? { config: input.config } : {}),
+      priorFailure: {
+        stage: "poll",
+        error: {
+          message: "Artifact URL is missing. / 产物 URL 缺失。",
+          code: ExitCode.GENERAL,
+        },
+        recovery: { kind: "none" },
+      },
+    };
+  }
   return {
     index: input.index,
     destPath: input.destPath,
     clobber: input.force === true,
-    source: { kind: "url", url: input.url },
+    source: { kind: "url", url: input.url.trim() },
     ...(input.format ? { format: input.format } : {}),
     ...(input.taskId ? { task_id: input.taskId } : {}),
     ...(input.baseUrl ? { base_url: input.baseUrl } : {}),
@@ -747,6 +763,11 @@ export interface UrlOnlyItem {
   interruptedStage?: ArtifactStage;
 }
 
+/** True when a remote artifact URL is a non-empty string. */
+export function isPresentArtifactUrl(url: unknown): url is string {
+  return typeof url === "string" && url.trim().length > 0;
+}
+
 /** Report remote URLs without writing files (`--no-download`). */
 export function reportUrlOnlyResult(options: {
   items: UrlOnlyItem[];
@@ -755,6 +776,22 @@ export function reportUrlOnlyResult(options: {
   legacy?: (artifacts: ArtifactRecord[]) => Record<string, unknown>;
 }): SaveArtifactsResult {
   const artifacts: ArtifactRecord[] = options.items.map((item) => {
+    if (!item.priorFailure && !item.priorInterrupted && !isPresentArtifactUrl(item.url)) {
+      return {
+        index: item.index,
+        status: "failed",
+        stage: "poll",
+        error: {
+          message: "Artifact URL is missing. / 产物 URL 缺失。",
+          code: ExitCode.GENERAL,
+        },
+        ...(item.format ? { format: item.format } : {}),
+        ...(item.task_id ? { task_id: item.task_id } : {}),
+        ...(item.base_url ? { base_url: item.base_url } : {}),
+        ...(item.config ? { config: item.config } : {}),
+        recovery: { kind: "none" },
+      };
+    }
     if (item.priorFailure) {
       return {
         index: item.index,

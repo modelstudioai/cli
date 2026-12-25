@@ -123,6 +123,8 @@ export type ConnectBailianMcpOptions = {
    * (default `bailian-cli`). AIGC "auto"-mode MCP calls pass `bailian-cli-call`.
    */
   serviceSource?: string;
+  /** Cancels the MCP handshake and underlying HTTP requests. */
+  signal?: AbortSignal;
 };
 
 /**
@@ -133,7 +135,9 @@ export type ConnectBailianMcpOptions = {
 export async function connectBailianMcpWithFallback(
   options: ConnectBailianMcpOptions,
 ): Promise<{ client: McpConnectedClient & Pick<SdkMcpAdapter, "listToolsPage">; url: string }> {
-  const { deps, authToken, httpUrl, sseUrl, serverCode, urlOverride, serviceSource } = options;
+  const { deps, authToken, httpUrl, sseUrl, serverCode, urlOverride, serviceSource, signal } =
+    options;
+  signal?.throwIfAborted();
 
   if (urlOverride) {
     const httpClient = new SdkMcpAdapter({
@@ -142,11 +146,14 @@ export async function connectBailianMcpWithFallback(
       authToken,
       transport: "streamable",
       serviceSource,
+      signal,
     });
     try {
       await httpClient.initialize();
       return { client: httpClient, url: urlOverride };
     } catch (error) {
+      httpClient.close();
+      if (signal?.aborted) throw signal.reason ?? error;
       if (!isUrlOverrideSseFallbackCandidate(error)) {
         throw error;
       }
@@ -158,12 +165,14 @@ export async function connectBailianMcpWithFallback(
       authToken,
       transport: "sse",
       serviceSource,
+      signal,
     });
     try {
       await sseClient.initialize();
       return { client: sseClient, url: urlOverride };
     } catch (error) {
       sseClient.close();
+      if (signal?.aborted) throw signal.reason ?? error;
       throw error;
     }
   }
@@ -174,11 +183,14 @@ export async function connectBailianMcpWithFallback(
     authToken,
     transport: "streamable",
     serviceSource,
+    signal,
   });
   try {
     await httpClient.initialize();
     return { client: httpClient, url: httpUrl };
   } catch (error) {
+    httpClient.close();
+    if (signal?.aborted) throw signal.reason ?? error;
     if (!isStreamableHttpUnsupported(error) || serverCode === "WebSearch") {
       throw error;
     }
@@ -190,12 +202,14 @@ export async function connectBailianMcpWithFallback(
     authToken,
     transport: "sse",
     serviceSource,
+    signal,
   });
   try {
     await sseClient.initialize();
     return { client: sseClient, url: sseUrl };
   } catch (error) {
     sseClient.close();
+    if (signal?.aborted) throw signal.reason ?? error;
     throw error;
   }
 }

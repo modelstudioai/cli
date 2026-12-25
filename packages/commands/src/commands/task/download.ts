@@ -25,13 +25,19 @@ import {
 import {
   artifactFormatFromUrl,
   groupTaskArtifactUrls,
+  isOmniTranslationFailure,
   type TaskArtifactUrl,
 } from "../shared/task-artifacts.ts";
-import { terminalTaskFailure } from "../shared/dashscope-task.ts";
+import {
+  taskApiCode,
+  taskOutputMessage,
+  taskRequestId,
+  terminalTaskFailure,
+} from "../shared/dashscope-task.ts";
 import type { ArtifactSpec } from "../shared/save-artifacts.ts";
 import { VIDEO_TASK_ENDPOINT_NOTE } from "../video/model-defaults.ts";
 
-type IndexedTaskArtifact = TaskArtifactUrl & { index: number };
+type IndexedTaskArtifact = TaskArtifactUrl & { index: number; originalCount: number };
 
 const DOWNLOAD_FLAGS = {
   taskId: {
@@ -162,7 +168,9 @@ export default defineCommand({
         ...(ctx.client.modelConfigName ? { config: ctx.client.modelConfigName } : {}),
       };
       if (flags.url) {
-        artifacts = [{ url: flags.url, format: artifactFormatFromUrl(flags.url), index: 0 }];
+        artifacts = [
+          { url: flags.url, format: artifactFormatFromUrl(flags.url), index: 0, originalCount: 1 },
+        ];
       } else {
         let failureItem:
           | {
@@ -235,45 +243,57 @@ export default defineCommand({
         return;
       }
 
-      let destPaths: string[];
+      const destPaths: string[] = [];
+      const planFailures = new Map<number, unknown>();
+      const nameForArtifact = (artifact: IndexedTaskArtifact) => {
+        const format = artifact.format ?? "bin";
+        const prefix = taskId ? `${taskId}` : "artifact";
+        return artifact.originalCount > 1
+          ? `${prefix}_${artifact.index}.${format}`
+          : `${prefix}.${format}`;
+      };
       try {
         if (!flags.out && !flags.outDir) {
-          const seenSubDirs = new Set<string>();
+          const failedDirs = new Map<string, unknown>();
+          const checkedDirs = new Set<string>();
+          const taken = new Set<string>();
           for (const artifact of artifacts) {
             const subDir = inferSubDir(artifact.format);
-            if (seenSubDirs.has(subDir)) continue;
-            seenSubDirs.add(subDir);
-            preflightDeliveryDirectory(settings, { subDir, localize, ledger });
+            if (!checkedDirs.has(subDir)) {
+              checkedDirs.add(subDir);
+              try {
+                preflightDeliveryDirectory(settings, { subDir, localize, ledger });
+              } catch (error) {
+                failedDirs.set(subDir, error);
+              }
+            }
+            const dirError = failedDirs.get(subDir);
+            if (dirError !== undefined) {
+              planFailures.set(artifact.index, dirError);
+              destPaths.push("");
+              continue;
+            }
+            destPaths.push(
+              allocateDestPaths({
+                count: 1,
+                settings,
+                subDir,
+                taken,
+                nameForIndex: () => nameForArtifact(artifact),
+              })[0]!,
+            );
           }
-          destPaths = artifacts.map((artifact) => {
-            const format = artifact.format ?? "bin";
-            const prefix = taskId ? `${taskId}` : "artifact";
-            return allocateDestPaths({
-              count: 1,
-              settings,
-              subDir: inferSubDir(artifact.format),
-              nameForIndex: () =>
-                artifacts.length > 1
-                  ? `${prefix}_${artifact.index}.${format}`
-                  : `${prefix}.${format}`,
-            })[0]!;
-          });
         } else {
-          destPaths = allocateDestPaths({
-            count: artifacts.length,
-            explicitOut: flags.out,
-            outDir: flags.outDir,
-            settings,
-            subDir: inferSubDir(artifacts[0]?.format),
-            nameForIndex: (destIndex) => {
-              const artifact = artifacts[destIndex]!;
-              const format = artifact.format ?? "bin";
-              const prefix = taskId ? `${taskId}` : "artifact";
-              return artifacts.length > 1
-                ? `${prefix}_${artifact.index}.${format}`
-                : `${prefix}.${format}`;
-            },
-          });
+          destPaths.push(
+            ...allocateDestPaths({
+              count: artifacts.length,
+              explicitOut: flags.out,
+              outDir: flags.outDir,
+              settings,
+              subDir: inferSubDir(artifacts[0]?.format),
+              nameForIndex: (destIndex) => nameForArtifact(artifacts[destIndex]!),
+            }),
+          );
         }
       } catch (error) {
         await deliverArtifacts({
@@ -307,8 +327,24 @@ export default defineCommand({
         return;
       }
 
-      const items: ArtifactSpec[] = artifacts.map((artifact, destIndex) =>
-        urlArtifactSpec({
+      const items: ArtifactSpec[] = artifacts.map((artifact, destIndex) => {
+        const planError = planFailures.get(artifact.index);
+        if (planError !== undefined) {
+          return planFailureSpecs(
+            [
+              {
+                index: artifact.index,
+                url: artifact.url,
+                format: artifact.format,
+                taskId,
+                baseUrl: ctx.client.baseUrl,
+                config: ctx.client.modelConfigName,
+              },
+            ],
+            planError,
+          )[0]!;
+        }
+        return urlArtifactSpec({
           index: artifact.index,
           destPath: destPaths[destIndex]!,
           url: artifact.url,
@@ -328,8 +364,8 @@ export default defineCommand({
                 },
               }
             : {}),
-        }),
-      );
+        });
+      });
 
       await deliverArtifacts({
         ledger,
@@ -385,7 +421,7 @@ function taskDownloadSpecs(
       };
     }
     const message =
-      serverOutputMessage(taskInfo.output) ??
+      taskOutputMessage(taskInfo.output) ??
       localize({
         "en-US": `Task is not complete (status: ${status}).`,
         "zh-CN": `任务尚未完成（状态：${status}）。`,
@@ -408,7 +444,7 @@ function taskDownloadSpecs(
 
   // qwen-mt-uni can report SUCCEEDED while the business call failed.
   // Validate translation by artifact source so mixed video/image URLs stay recoverable.
-  const translationFailed = isOmniBusinessFailure(taskInfo.output);
+  const translationFailed = isOmniTranslationFailure(taskInfo.output);
   const groups = groupTaskArtifactUrls(taskInfo.output, translationFailed);
   const artifacts: IndexedTaskArtifact[] = groups
     .filter((group) => !group.failedTranslationOnly)
@@ -416,6 +452,7 @@ function taskDownloadSpecs(
       url: group.artifact.url,
       ...(group.artifact.format ? { format: group.artifact.format } : {}),
       index: group.index,
+      originalCount: groups.length,
     }));
   if (groups.length === 0 && translationFailed) {
     return {
@@ -468,6 +505,7 @@ function taskDownloadSpecs(
           url: selected.artifact.url,
           ...(selected.artifact.format ? { format: selected.artifact.format } : {}),
           index: selected.index,
+          originalCount: groups.length,
         },
       ],
     };
@@ -481,37 +519,26 @@ function taskDownloadSpecs(
   return { artifacts };
 }
 
-/** Prefer the server Message/message; callers fall back to local copy when both are absent. */
-function serverOutputMessage(output: DashScopeTaskResponse["output"]): string | undefined {
-  const text = output.Message || output.message;
-  if (text === undefined || text === "") return undefined;
-  return String(text);
-}
-
 function omniTranslationFailure(
   taskInfo: DashScopeTaskResponse,
   localize: Localize,
 ): ArtifactSpec["priorFailure"] {
   const message =
-    serverOutputMessage(taskInfo.output) ??
+    taskOutputMessage(taskInfo.output) ??
     localize({
       "en-US": "Translation business call failed.",
       "zh-CN": "翻译业务调用失败。",
     });
+  const apiCode = taskApiCode(taskInfo.output);
+  const requestId = taskRequestId(taskInfo);
   return {
     stage: "poll",
     error: {
       message,
       code: ExitCode.GENERAL,
-      ...(taskInfo.output.Code !== undefined ? { api_code: String(taskInfo.output.Code) } : {}),
-      ...(taskInfo.request_id ? { request_id: taskInfo.request_id } : {}),
+      ...(apiCode ? { api_code: apiCode } : {}),
+      ...(requestId ? { request_id: requestId } : {}),
     },
     recovery: { kind: "none" },
   };
-}
-
-/** Omni tasks expose Success / Data.TranslatedFileUrl; other async tasks omit both. */
-function isOmniBusinessFailure(output: DashScopeTaskResponse["output"]): boolean {
-  if (output.Success === undefined) return Boolean(output.Data?.TranslatedFileUrl);
-  return output.Success !== true;
 }

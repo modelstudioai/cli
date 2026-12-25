@@ -5,7 +5,6 @@ import {
   type Client,
   type DashScopeImageRequest,
   type DashScopeImageSyncResponse,
-  type DashScopeAsyncResponse,
   type FlagsDef,
   type ParsedFlags,
   type Settings,
@@ -53,9 +52,11 @@ import {
   pollImageTask,
   prepareImageDelivery,
   syncImageUrls,
+  validateImageDeliveryPrefix,
   type ImageDeliveryPlan,
   type ImageOutcome,
 } from "./deliver-shared.ts";
+import { requireSubmittedTaskId, submitImageTask } from "../shared/dashscope-task.ts";
 
 const EDIT_FLAGS = {
   image: {
@@ -267,6 +268,13 @@ export default defineCommand({
         imagesPerRequest: flags.n ?? 1,
       });
     // Validate destination before any upload or generation request (dry-run writes nothing).
+    if (settings.dryRun && !flags.async) {
+      validateImageDeliveryPrefix({
+        flags,
+        localize: ctx.localize,
+        defaultPrefix: defaultImagePrefix("edited", prompt),
+      });
+    }
     const earlyPlan = flags.async || settings.dryRun ? undefined : planDelivery();
 
     const model = resolvedModel || "qwen-image-3.0";
@@ -501,6 +509,11 @@ async function handleAutoMcpMode(
 
   const concurrent = getConcurrency(flags);
   if (settings.dryRun) {
+    validateImageDeliveryPrefix({
+      flags,
+      localize,
+      defaultPrefix: defaultImagePrefix("edited", flags.prompt),
+    });
     const previewArgs = buildImageEditArgs({
       imageUrl: source,
       prompt: flags.prompt,
@@ -626,19 +639,19 @@ async function handleAsyncSubmit(
   const submissions = await submitSettled(
     options.concurrent,
     commandOutput,
-    () =>
-      client.requestJson<DashScopeAsyncResponse>({
+    async () => {
+      return submitImageTask(client, {
         path,
-        method: "POST",
         body,
-        async: true,
         signal: budget.signal,
-      }),
+        localize,
+      });
+    },
     "tasks",
   );
   const taskIds = submissions
     .filter((entry) => entry.ok)
-    .map((entry) => entry.value.output.task_id);
+    .map((entry) => requireSubmittedTaskId(entry.value, localize));
   if (taskIds.length > 0) commandOutput.result({ task_ids: taskIds });
   // Interrupt wins over settle failures.
   throwIfInterrupted(budget);
@@ -665,20 +678,20 @@ async function handleAsyncWait(
   const pipeline = startPipelinedSubmits(
     options.concurrent,
     commandOutput,
-    () =>
-      client.requestJson<DashScopeAsyncResponse>({
+    async () => {
+      return submitImageTask(client, {
         path,
-        method: "POST",
         body,
-        async: true,
         signal: budget.signal,
-      }),
+        localize,
+      });
+    },
     (response) =>
       pollImageTask({
         client,
         output: commandOutput,
         localize,
-        taskId: response.output.task_id,
+        taskId: requireSubmittedTaskId(response, localize),
         pollInterval: options.pollInterval,
         budget,
       }),

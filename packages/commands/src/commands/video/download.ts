@@ -12,7 +12,7 @@ import {
 import type { ArtifactSpec } from "../shared/save-artifacts.ts";
 import { terminalTaskFailure } from "../shared/dashscope-task.ts";
 import { taskVideoUrls, VIDEO_TASK_ENDPOINT_NOTE } from "./model-defaults.ts";
-import { taskArtifactIndexForUrl } from "../shared/task-artifacts.ts";
+import { taskArtifactIndexMap } from "../shared/task-artifacts.ts";
 
 export default defineCommand({
   description: {
@@ -160,6 +160,7 @@ function downloadSpecs(
   }
 
   const urls = taskVideoUrls(taskInfo.output);
+  const indexes = taskArtifactIndexMap(taskInfo.output);
   if (urls.length === 0) {
     return [
       {
@@ -182,7 +183,7 @@ function downloadSpecs(
     const failure = multipleArtifactsForSingleOut(urls.length, localize);
     return urls.map((url) => ({
       ...baseSpec,
-      index: taskArtifactIndexForUrl(taskInfo.output, url) ?? 0,
+      index: indexes.get(url) ?? 0,
       source: { kind: "url", url },
       ...failure,
     }));
@@ -190,7 +191,7 @@ function downloadSpecs(
   return [
     {
       ...baseSpec,
-      index: taskArtifactIndexForUrl(taskInfo.output, urls[0]!) ?? 0,
+      index: indexes.get(urls[0]!) ?? 0,
       source: { kind: "url", url: urls[0]! },
     },
   ];

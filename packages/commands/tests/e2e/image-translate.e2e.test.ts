@@ -319,6 +319,74 @@ describe("e2e: image translate", () => {
     expect(readFileSync(body.saved!).equals(jpgBytes)).toBe(true);
   });
 
+  test("wait success text keeps the baseline field order", async () => {
+    const jpgBytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const { origin } = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (request.method === "POST") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: { task_id: "task-image-mt-text", task_status: "PENDING" },
+            request_id: "req-text",
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/v1/tasks/task-image-mt-text") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            output: {
+              task_id: "task-image-mt-text",
+              task_status: "SUCCEEDED",
+              image_url: `${origin}/translated.jpg`,
+              message: "No text detected for translation",
+            },
+            request_id: "req-text",
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/translated.jpg") {
+        response.writeHead(200, { "content-type": "image/jpeg" });
+        response.end(jpgBytes);
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    const outDir = makeE2eOutputDir("image-translate-text");
+    tempDirs.push(outDir);
+    const { stdout, stderr, exitCode } = await runCommandInProcess(IMAGE_TRANSLATE_ROUTES, [
+      "image",
+      "translate",
+      "--base-url",
+      origin,
+      "--api-key",
+      "sk-test",
+      "--image",
+      "https://example.com/poster.png",
+      "--target-lang",
+      "en",
+      "--poll-interval",
+      "0.05",
+      "--timeout",
+      "10",
+      "--out-dir",
+      outDir,
+      "--output",
+      "text",
+    ]);
+    expect(exitCode, stderr).toBe(0);
+    const lines = stdout.trim().split("\n");
+    expect(lines[0]).toBe(`image_url: ${origin}/translated.jpg`);
+    expect(lines[1]?.startsWith("saved: ")).toBe(true);
+    expect(lines).toContain("message: No text detected for translation");
+    expect(lines).toContain("request_id: req-text");
+    expect(stdout).not.toMatch(/^task_id:/m);
+  });
+
   test("wait --no-download returns the URL and writes no file", async () => {
     const jpgBytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
     let downloadHits = 0;

@@ -5,7 +5,6 @@ import {
   stripUndefined,
   workspaceMaaSBaseUrl,
   type Client,
-  type DashScopeTaskResponse,
   type Settings,
   type LocalizedText,
 } from "bailian-cli-core";
@@ -243,21 +242,7 @@ export function happyWanClient(
   return resolved;
 }
 
-/** Top-level video fields with output_video_url before video_url. */
-export function orderedVideoFields(
-  output: DashScopeTaskResponse["output"],
-): Array<string | undefined> {
-  return [output.output_video_url, output.video_url];
-}
-
-/** All distinct video URLs on a task snapshot, with output_video_url first (O7). */
-export function taskVideoUrls(output: DashScopeTaskResponse["output"]): string[] {
-  const urls = [
-    ...orderedVideoFields(output),
-    ...(output.results ?? []).map((result) => result.url),
-  ].filter((url): url is string => typeof url === "string" && url.length > 0);
-  return [...new Set(urls)];
-}
+export { orderedVideoFields, taskVideoUrls } from "../shared/task-artifacts.ts";
 
 export function videoAsyncResult(taskIds: string[], client?: Client) {
   return stripUndefined({

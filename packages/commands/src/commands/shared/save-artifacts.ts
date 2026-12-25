@@ -219,7 +219,9 @@ function errorMessage(error: unknown): ArtifactError {
 
 function failureStage(error: unknown): ArtifactStage {
   if (error instanceof PublishFileError) return error.stage;
-  if (error instanceof Error && error.name === "TimeoutError") return "download";
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+    return "download";
+  }
   return "publish";
 }
 
@@ -362,8 +364,9 @@ export function deliverySummaryError(result: SaveArtifactsResult): BailianError 
   for (const code of FAILURE_EXIT_PRIORITY) {
     if (failed.some((item) => item.error?.code === code)) {
       if (code === ExitCode.USAGE) {
+        const usage = failed.find((item) => item.error?.code === ExitCode.USAGE);
         return new BailianError(
-          "Delivery destination conflict. / 交付目标路径冲突。",
+          usage?.error?.message ?? "Delivery usage error. / 交付用法错误。",
           ExitCode.USAGE,
         );
       }

@@ -45,7 +45,7 @@ import {
   type DeliveryFlagInput,
 } from "../shared/delivery.ts";
 import { pollDashScopeTask } from "../shared/dashscope-task.ts";
-import { taskArtifactIndexForUrl } from "../shared/task-artifacts.ts";
+import { taskArtifactIndexMap } from "../shared/task-artifacts.ts";
 import { deliverVideosPipelined, type VideoTaskOutcome } from "./deliver-shared.ts";
 import {
   isAutoModel,
@@ -367,7 +367,16 @@ export default defineCommand({
       });
 
       const pollInterval = flags.pollInterval ?? 5;
-      const budget = withDeliveryBudget({ timeoutSec: settings.timeout, localize: ctx.localize });
+      const budget = withDeliveryBudget({
+        timeoutSec: settings.timeout,
+        localize: ctx.localize,
+        timeoutHint: {
+          "en-US":
+            "Increase --timeout. This auto-model channel cannot fetch results later by generic task query. If a video URL was already returned, re-download it with task download --url; otherwise retry only after the current run ends.",
+          "zh-CN":
+            "请加大 --timeout。该自动模型渠道不能稍后凭通用任务查询取回结果。若已返回视频 URL，可用 task download --url 重新下载；否则请等本次运行结束后再重试。",
+        },
+      });
       try {
         // One shared MCP session: submit N task(s), then poll+save each as it finishes.
         await withAigcMcpSession(
@@ -660,11 +669,12 @@ export default defineCommand({
               { pollInterval, signal: budget.signal },
             );
             const urls = taskVideoUrls(result.output);
+            const indexes = taskArtifactIndexMap(result.output);
             return {
               kind: "videos",
               taskId,
               urls,
-              indexes: urls.map((url) => taskArtifactIndexForUrl(result.output, url) ?? 0),
+              indexes: urls.map((url) => indexes.get(url) ?? 0),
             };
           } catch (error) {
             return { kind: "failed", stage: "poll", taskId, error };

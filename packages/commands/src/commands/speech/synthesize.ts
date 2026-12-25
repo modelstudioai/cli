@@ -41,6 +41,7 @@ import {
   withAigcMcpSession,
   type Localize,
 } from "../shared/aigc-mcp.ts";
+import { modelStreamEventFailure } from "../shared/model-stream.ts";
 import {
   FORCE_FLAG,
   NO_DOWNLOAD_FLAG,
@@ -1079,30 +1080,179 @@ async function handleNonStreamMode(
   }
 }
 
+function streamPayloadHasAudio(payload: Record<string, unknown>): boolean {
+  const output = payload.output;
+  const audio =
+    output && typeof output === "object" ? (output as { audio?: unknown }).audio : undefined;
+  const audioRecord = audio && typeof audio === "object" ? (audio as Record<string, unknown>) : {};
+  return (
+    (typeof audioRecord.data === "string" && audioRecord.data.length > 0) ||
+    (typeof audioRecord.url === "string" && audioRecord.url.trim().length > 0)
+  );
+}
+
+/** Extract TTS stream failures, including nested error objects and non-success codes. */
+function streamEventFailure(
+  event: { event?: string; data: string },
+  payload?: Record<string, unknown>,
+) {
+  const shared = modelStreamEventFailure(event, payload);
+  if (shared) {
+    if (!shared.message || shared.message === "Stream reported an error event.") {
+      return {
+        ...shared,
+        message: event.data || "Audio stream reported an error event.",
+      };
+    }
+    return shared;
+  }
+  if (!payload) return undefined;
+  const messageValue = payload.message;
+  const message = typeof messageValue === "string" ? messageValue.trim() : "";
+  if (message.length > 0 && !streamPayloadHasAudio(payload)) {
+    const requestId = typeof payload.request_id === "string" ? payload.request_id : undefined;
+    return {
+      message,
+      ...(requestId ? { requestId } : {}),
+      rawResponse: event.data,
+    };
+  }
+  return undefined;
+}
+
+/** Write raw audio bytes and wait for the write callback / drain / write errors. */
+function writeStdoutBytes(buffer: Buffer, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let callbackDone = false;
+    let drained = false;
+    const cleanup = () => {
+      process.stdout.off("drain", onDrain);
+      process.stdout.off("error", onError);
+      process.stdout.off("close", onClose);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const succeed = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    const maybeSucceed = () => {
+      if (callbackDone && drained) succeed();
+    };
+    const onDrain = () => {
+      drained = true;
+      maybeSucceed();
+    };
+    const onError = (error: Error) => fail(error);
+    const onClose = () => fail(new Error("stdout closed during audio write"));
+    const onAbort = () => fail(signal?.reason ?? new Error("The operation was aborted."));
+    if (signal?.aborted) {
+      fail(signal.reason ?? new Error("The operation was aborted."));
+      return;
+    }
+    process.stdout.once("error", onError);
+    process.stdout.once("close", onClose);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const flushed = process.stdout.write(buffer, (error) => {
+        if (error) {
+          fail(error);
+          return;
+        }
+        callbackDone = true;
+        maybeSucceed();
+      });
+      if (flushed) drained = true;
+      else process.stdout.once("drain", onDrain);
+      maybeSucceed();
+    } catch (error) {
+      fail(error);
+    }
+  });
+}
+
 /** Decoded audio chunks from the SSE stream; reports the full URL on `stop`. */
 async function* streamAudioChunks(
   response: Response,
   onStop: (audioUrl: string | undefined) => void,
 ): AsyncGenerator<Buffer> {
+  let stopped = false;
   for await (const event of parseSSE(response)) {
-    if (!event.data || event.data === "[DONE]") continue;
+    if (!event.data && event.event !== "error") continue;
 
-    let chunk: DashScopeTTSStreamChunk;
-    try {
-      chunk = JSON.parse(event.data) as DashScopeTTSStreamChunk;
-    } catch (error) {
-      throw new PublishFileError(
-        "Audio stream contained a malformed data frame. / 音频流包含损坏的数据帧。",
-        ExitCode.GENERAL,
-        "download",
-        undefined,
-        { cause: error },
-      );
+    let payload: Record<string, unknown> | undefined;
+    if (event.data && event.data !== "[DONE]") {
+      try {
+        const parsed = JSON.parse(event.data) as unknown;
+        payload =
+          parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : undefined;
+        if (!payload) {
+          throw new PublishFileError(
+            "Audio stream contained a malformed data frame. / 音频流包含损坏的数据帧。",
+            ExitCode.GENERAL,
+            "download",
+          );
+        }
+      } catch (error) {
+        if (error instanceof PublishFileError) throw error;
+        if (event.event === "error") {
+          throw new PublishFileError(
+            event.data || "Audio stream reported an error event. / 音频流报告了错误事件。",
+            ExitCode.GENERAL,
+            "download",
+            undefined,
+            { cause: error, rawResponse: event.data },
+          );
+        }
+        throw new PublishFileError(
+          "Audio stream contained a malformed data frame. / 音频流包含损坏的数据帧。",
+          ExitCode.GENERAL,
+          "download",
+          undefined,
+          { cause: error },
+        );
+      }
     }
+
+    const businessError = streamEventFailure(event, payload);
+    if (businessError) {
+      throw new PublishFileError(businessError.message, ExitCode.GENERAL, "download", undefined, {
+        api: {
+          ...(businessError.apiCode ? { apiCode: businessError.apiCode } : {}),
+          ...(businessError.requestId ? { requestId: businessError.requestId } : {}),
+        },
+        rawResponse: businessError.rawResponse,
+      });
+    }
+    if (event.data === "[DONE]") {
+      if (!stopped) {
+        throw new PublishFileError(
+          "Audio stream ended before completion. / 音频流在完成前结束。",
+          ExitCode.GENERAL,
+          "download",
+        );
+      }
+      return;
+    }
+    if (!payload) continue;
+    const chunk = payload as unknown as DashScopeTTSStreamChunk;
 
     const audioData = chunk.output?.audio?.data;
     const stoppedNow = chunk.output?.finish_reason === "stop";
-    if (stoppedNow) onStop(chunk.output?.audio?.url);
+    if (stoppedNow) {
+      stopped = true;
+      onStop(chunk.output?.audio?.url);
+    }
     if (audioData) yield decodeStrictBase64(audioData);
     if (stoppedNow) return;
   }
@@ -1157,12 +1307,16 @@ async function handleStreamMode(
     timeoutHint: SYNTHESIZE_NO_TASK_TIMEOUT_HINT,
   });
   try {
+    const streamAbort = new AbortController();
+    const onBudgetAbort = () => streamAbort.abort(budget.signal.reason);
+    if (budget.signal.aborted) onBudgetAbort();
+    else budget.signal.addEventListener("abort", onBudgetAbort, { once: true });
     const res = await client.request({
       path: speechSynthesizePath(),
       method: "POST",
       body,
       stream: true,
-      signal: budget.signal,
+      signal: streamAbort.signal,
       headers: {
         Accept: "text/event-stream",
         "X-DashScope-SSE": "enable",
@@ -1185,10 +1339,6 @@ async function handleStreamMode(
       if (audioUrl) {
         artifact.url = audioUrl;
         artifact.recovery = { kind: "url" };
-        commandOutput.info({
-          "en-US": `\nFull audio URL: ${audioUrl}`,
-          "zh-CN": `\n完整音频 URL：${audioUrl}`,
-        });
       }
     });
 
@@ -1198,9 +1348,10 @@ async function handleStreamMode(
         try {
           for await (const buffer of chunks) {
             received += buffer.byteLength;
-            process.stdout.write(buffer);
+            await writeStdoutBytes(buffer, streamAbort.signal);
           }
         } catch (error) {
+          if (!streamAbort.signal.aborted) streamAbort.abort();
           if (budget.signal.aborted) throw budget.signal.reason;
           throwAsPublishDownloadError(error);
         }
@@ -1227,24 +1378,33 @@ async function handleStreamMode(
         kind: "stream",
         stream: Readable.from(completeAudioStream(chunks, () => stopped)),
       };
-      await deliverArtifacts({
-        items: [artifact],
-        ledger: delivery.ledger,
-        output: commandOutput,
-        quiet: quietDownloads(settings),
-        budget,
-        legacy: () => ({
-          saved: outPath,
-          ...(lastAudioUrl ? { audio_url: lastAudioUrl } : {}),
-          model: body.model,
-          voice: body.input.voice,
-        }),
-      });
+      try {
+        await deliverArtifacts({
+          items: [artifact],
+          ledger: delivery.ledger,
+          output: commandOutput,
+          quiet: quietDownloads(settings),
+          budget,
+          legacy: () => ({
+            saved: outPath,
+            ...(lastAudioUrl ? { audio_url: lastAudioUrl } : {}),
+            model: body.model,
+            voice: body.input.voice,
+          }),
+        });
+      } catch (error) {
+        if (!streamAbort.signal.aborted) streamAbort.abort();
+        throw error;
+      }
       bodyConsumed = true;
       commandOutput.info({ "en-US": `Saved: ${outPath}`, "zh-CN": `已保存：${outPath}` });
     } finally {
-      // Cancel unread body without waiting; cancel errors must not replace the original failure.
-      if (!bodyConsumed) void res.body?.cancel().catch(() => {});
+      budget.signal.removeEventListener("abort", onBudgetAbort);
+      // Abort the request so a locked SSE reader cannot keep the connection open.
+      if (!bodyConsumed) {
+        if (!streamAbort.signal.aborted) streamAbort.abort();
+        void res.body?.cancel().catch(() => {});
+      }
     }
   } finally {
     budget.release();

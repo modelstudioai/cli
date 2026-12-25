@@ -1,5 +1,4 @@
 import type { DashScopeTaskResponse } from "bailian-cli-core";
-import { orderedVideoFields } from "../video/model-defaults.ts";
 import { mapTranslationFileType } from "./translation.ts";
 
 export type TaskArtifactSource =
@@ -16,6 +15,8 @@ export interface TaskArtifactUrl {
   /** Internal source of this occurrence. Public task output omits it. */
   source?: TaskArtifactSource;
 }
+
+const VIDEO_RESULT_FORMATS = new Set(["mp4", "mov", "webm", "m4v", "avi", "mkv"]);
 
 function pushOccurrence(
   items: TaskArtifactUrl[],
@@ -41,6 +42,37 @@ function formatFromUrl(url: string | undefined): string | undefined {
   if (dot < 0 || dot === base.length - 1) return undefined;
   const ext = base.slice(dot + 1).toLowerCase();
   return /^[a-z0-9]{1,8}$/.test(ext) ? ext : undefined;
+}
+
+/** Top-level video fields with output_video_url before video_url. */
+export function orderedVideoFields(
+  output: DashScopeTaskResponse["output"],
+): Array<string | undefined> {
+  return [output.output_video_url, output.video_url];
+}
+
+/** True when a results[] URL is a known video suffix, or has no suffix to contradict video. */
+export function isVideoResultUrl(url: string): boolean {
+  const format = formatFromUrl(url);
+  if (!format) return true;
+  return VIDEO_RESULT_FORMATS.has(format);
+}
+
+/** All distinct video URLs on a task snapshot, with output_video_url first (O7). */
+export function taskVideoUrls(output: DashScopeTaskResponse["output"]): string[] {
+  const urls = [
+    ...orderedVideoFields(output),
+    ...(output.results ?? [])
+      .map((result) => result.url)
+      .filter((url): url is string => typeof url === "string" && isVideoResultUrl(url)),
+  ].filter((url): url is string => typeof url === "string" && url.length > 0);
+  return [...new Set(urls)];
+}
+
+/** Omni SUCCEEDED tasks fail when Success is missing or not true. */
+export function isOmniTranslationFailure(output: DashScopeTaskResponse["output"]): boolean {
+  if (output.Success === undefined) return Boolean(output.Data?.TranslatedFileUrl);
+  return output.Success !== true;
 }
 
 /** Collect every artifact URL occurrence from a DashScope task snapshot, with its source. */
@@ -116,7 +148,7 @@ export function groupTaskArtifactUrls(
 export function publicTaskArtifactUrls(
   output: DashScopeTaskResponse["output"],
 ): Array<{ url: string; format?: string }> {
-  return groupTaskArtifactUrls(output, false).map((group) => {
+  return groupTaskArtifactUrls(output, isOmniTranslationFailure(output)).map((group) => {
     const { url, format } = group.artifact;
     return format ? { url, format } : { url };
   });
@@ -127,13 +159,24 @@ export function artifactFormatFromUrl(url: string, fallback = "bin"): string {
   return formatFromUrl(url) ?? fallback;
 }
 
+/** Build a URL-to-original-index map once for a task snapshot. */
+export function taskArtifactIndexMap(
+  output: DashScopeTaskResponse["output"],
+  translationFailed = isOmniTranslationFailure(output),
+): Map<string, number> {
+  return new Map(
+    groupTaskArtifactUrls(output, translationFailed).map((group) => [
+      group.artifact.url,
+      group.index,
+    ]),
+  );
+}
+
 /** Original mixed-list index for a URL, using the shared grouping order. */
 export function taskArtifactIndexForUrl(
   output: DashScopeTaskResponse["output"],
   url: string,
-  translationFailed = false,
+  translationFailed = isOmniTranslationFailure(output),
 ): number | undefined {
-  return groupTaskArtifactUrls(output, translationFailed).find(
-    (group) => group.artifact.url === url,
-  )?.index;
+  return taskArtifactIndexMap(output, translationFailed).get(url);
 }

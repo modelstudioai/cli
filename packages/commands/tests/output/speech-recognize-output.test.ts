@@ -1,13 +1,34 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { spawn } from "child_process";
 import { fileURLToPath } from "node:url";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { buildSettings, Client, type LocalizedText } from "bailian-cli-core";
+import { buildSettings, Client, ExitCode, type LocalizedText } from "bailian-cli-core";
 import { createOutputReporter } from "bailian-cli-runtime";
 import recognize from "../../src/commands/speech/recognize.ts";
+
+const publishFault = vi.hoisted(() => ({ enabled: false }));
+
+vi.mock("bailian-cli-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("bailian-cli-runtime")>();
+  return {
+    ...actual,
+    publishFile: async (options: Parameters<typeof actual.publishFile>[0]) => {
+      if (publishFault.enabled) {
+        const error = new actual.PublishFileError(
+          "injected ENOSPC: no space left on device",
+          ExitCode.GENERAL,
+          "publish",
+        );
+        Object.assign(error, { code: "ENOSPC" });
+        throw error;
+      }
+      return actual.publishFile(options);
+    },
+  };
+});
 
 let directory: string;
 let server: Server;
@@ -21,7 +42,6 @@ let taskOutput: Record<string, unknown>;
 let documents: Record<string, Record<string, unknown>>;
 let failure: "none" | "submit" | "download";
 let occupyOutAfterPreflight: string | undefined;
-let makeOutputDirReadOnly = false;
 const audioUrl = "https://example.com/audio.wav";
 const flags = { url: [audioUrl], model: "fun-asr" };
 const displays = (["text", "json"] as const).flatMap((format) =>
@@ -36,7 +56,7 @@ beforeEach(async () => {
   pendingFirst = false;
   failure = "none";
   occupyOutAfterPreflight = undefined;
-  makeOutputDirReadOnly = false;
+  publishFault.enabled = false;
   syncResponse = {
     output: { text: "Hello\n" },
     request_id: "sync-request",
@@ -72,7 +92,6 @@ beforeEach(async () => {
       sse: request.headers["x-dashscope-sse"] as string | undefined,
     });
     if (occupyOutAfterPreflight) writeFileSync(occupyOutAfterPreflight, "occupied\n");
-    if (makeOutputDirReadOnly) chmodSync(directory, 0o555);
     if (failure === "submit") {
       response.writeHead(429).end(
         JSON.stringify({
@@ -117,7 +136,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
-  chmodSync(directory, 0o755);
+  publishFault.enabled = false;
   rmSync(directory, { recursive: true, force: true });
 });
 
@@ -599,19 +618,17 @@ test("a destination occupied after preflight is not clobbered", async () => {
 
 test("a write failure after a successful recognize request does not report saved", async () => {
   const destination = join(directory, "blocked.json");
-  makeOutputDirReadOnly = true;
-  try {
-    const result = await invoke(
-      { ...flags, model: "fun-asr-flash", out: destination },
-      { format: "text", quiet: true },
-    );
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr).not.toContain("Full result saved to:");
-    expect(existsSync(destination)).toBe(false);
-    expect(requests).toHaveLength(1);
-  } finally {
-    chmodSync(directory, 0o755);
-  }
+  publishFault.enabled = true;
+  const result = await invoke(
+    { ...flags, model: "fun-asr-flash", out: destination },
+    { format: "text", quiet: true },
+  );
+  publishFault.enabled = false;
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr).not.toContain("Full result saved to:");
+  expect(`${result.stdout}\n${result.stderr}`).toMatch(/ENOSPC|injected/);
+  expect(existsSync(destination)).toBe(false);
+  expect(requests).toHaveLength(1);
 });
 
 test("sync existing --out without --force emits no result", async () => {

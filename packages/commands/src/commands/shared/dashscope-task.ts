@@ -4,22 +4,69 @@ import {
   taskPath,
   type Client,
   type CommandOutput,
+  type DashScopeAsyncResponse,
   type DashScopeTaskResponse,
   type LocalizedText,
   type Settings,
 } from "bailian-cli-core";
 import { poll } from "bailian-cli-runtime";
 
-function taskApiCode(output: DashScopeTaskResponse["output"]): string | undefined {
+export function taskApiCode(output: DashScopeTaskResponse["output"]): string | undefined {
   if (output.Code !== undefined) return String(output.Code);
-  return output.code;
+  if (output.code !== undefined) return String(output.code);
+  return undefined;
 }
 
-function taskRequestId(data: DashScopeTaskResponse): string | undefined {
+export function taskRequestId(data: DashScopeTaskResponse): string | undefined {
   return data.output.RequestId || data.request_id;
 }
 
-function serverTaskMessage(output: DashScopeTaskResponse["output"]): string | undefined {
+/** Mark a business-level task failure as terminal for recovery reporting. */
+export function markUnrecoverableTaskFailure(error: BailianError): BailianError {
+  terminalTaskFailures.add(error);
+  return error;
+}
+
+/** Require a submitted async response to carry a non-empty task_id. */
+export function requireSubmittedTaskId(
+  response: { output?: { task_id?: unknown } } | undefined,
+  localize: (text: LocalizedText) => string,
+): string {
+  const taskId = response?.output?.task_id;
+  if (typeof taskId !== "string" || taskId.trim().length === 0) {
+    throw new BailianError(
+      localize({
+        "en-US": "Task submission succeeded but output.task_id is missing.",
+        "zh-CN": "任务提交成功但缺少 output.task_id。",
+      }),
+      ExitCode.GENERAL,
+    );
+  }
+  return taskId.trim();
+}
+
+/** Submit one async image task and return only a response with a verified task_id. */
+export async function submitImageTask(
+  client: Client,
+  options: {
+    path: string;
+    body: unknown;
+    signal?: AbortSignal;
+    localize: (text: LocalizedText) => string;
+  },
+): Promise<DashScopeAsyncResponse> {
+  const response = await client.requestJson<DashScopeAsyncResponse>({
+    path: options.path,
+    method: "POST",
+    body: options.body,
+    async: true,
+    signal: options.signal,
+  });
+  requireSubmittedTaskId(response, options.localize);
+  return response;
+}
+
+export function taskOutputMessage(output: DashScopeTaskResponse["output"]): string | undefined {
   const text = output.Message || output.message;
   if (text === undefined || text === "") return undefined;
   return String(text);
@@ -47,7 +94,7 @@ export function terminalTaskFailure(
   const status = data.output.task_status;
   if (status !== "FAILED" && status !== "CANCELED" && status !== "UNKNOWN") return undefined;
   const message =
-    serverTaskMessage(data.output) ??
+    taskOutputMessage(data.output) ??
     localize(
       status === "FAILED"
         ? { "en-US": "Task failed.", "zh-CN": "任务失败。" }
@@ -76,7 +123,14 @@ function isExternalInterrupt(error: unknown, signal?: AbortSignal): boolean {
   const reason = signal.reason;
   if (reason instanceof BailianError && reason.exitCode === ExitCode.TIMEOUT) return false;
   if (reason instanceof Error && reason.name === "TimeoutError") return false;
-  return true;
+  if (error === reason) return true;
+  if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
+    return true;
+  }
+  if (error instanceof BailianError && error.cause !== undefined) {
+    return isExternalInterrupt(error.cause, signal);
+  }
+  return false;
 }
 
 /**

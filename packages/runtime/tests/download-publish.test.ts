@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   chmodSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -14,6 +15,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { getEventListeners } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -51,6 +53,9 @@ const injection = vi.hoisted(() => ({
   linkErrorCode: undefined as string | undefined,
   unlinkErrorCode: undefined as string | undefined,
   fstatErrorCode: undefined as string | undefined,
+  fstatFailuresRemaining: undefined as number | undefined,
+  tempDirFault: undefined as "file" | "swap-ino" | undefined,
+  tempDirLstatCount: 0,
   plantExistingTemp: false,
   openDescriptors: 0,
   tempDescriptors: new Set<number>(),
@@ -107,12 +112,39 @@ vi.mock("fs", async (importOriginal) => {
     }) as typeof actual.unlinkSync,
     fstatSync: ((descriptor: number, options?: unknown) => {
       if (injection.fstatErrorCode !== undefined) {
-        throw Object.assign(new Error(`injected fstat ${injection.fstatErrorCode}`), {
-          code: injection.fstatErrorCode,
-        });
+        const remaining = injection.fstatFailuresRemaining;
+        if (remaining === undefined || remaining > 0) {
+          if (remaining !== undefined) injection.fstatFailuresRemaining = remaining - 1;
+          throw Object.assign(new Error(`injected fstat ${injection.fstatErrorCode}`), {
+            code: injection.fstatErrorCode,
+          });
+        }
       }
       return actual.fstatSync(descriptor, options as never);
     }) as typeof actual.fstatSync,
+    lstatSync: ((path: string, options?: unknown) => {
+      const stats = actual.lstatSync(path, options as never);
+      if (
+        injection.tempDirFault &&
+        String(path).includes(".download-") &&
+        String(path).endsWith(".d")
+      ) {
+        injection.tempDirLstatCount += 1;
+        if (injection.tempDirFault === "file") {
+          return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, {
+            isDirectory: () => false,
+            isFile: () => true,
+            isSymbolicLink: () => false,
+          });
+        }
+        if (injection.tempDirLstatCount > 1) {
+          return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, {
+            ino: stats.ino + 1,
+          });
+        }
+      }
+      return stats;
+    }) as typeof actual.lstatSync,
     openSync: ((...args: Parameters<typeof actual.openSync>) => {
       if (
         injection.plantExistingTemp &&
@@ -130,12 +162,15 @@ vi.mock("fs", async (importOriginal) => {
       return descriptor;
     }) as typeof actual.openSync,
     closeSync: ((descriptor: number) => {
+      const result = actual.closeSync(descriptor);
       injection.tempDescriptors.delete(descriptor);
-      return actual.closeSync(descriptor);
+      return result;
     }) as typeof actual.closeSync,
     close: ((descriptor: number, callback: (error: NodeJS.ErrnoException | null) => void) => {
-      injection.tempDescriptors.delete(descriptor);
-      return actual.close(descriptor, callback);
+      return actual.close(descriptor, (error) => {
+        if (!error) injection.tempDescriptors.delete(descriptor);
+        callback(error);
+      });
     }) as typeof actual.close,
     createWriteStream: ((
       path: string,
@@ -192,6 +227,9 @@ beforeEach(() => {
   injection.linkErrorCode = undefined;
   injection.unlinkErrorCode = undefined;
   injection.fstatErrorCode = undefined;
+  injection.fstatFailuresRemaining = undefined;
+  injection.tempDirFault = undefined;
+  injection.tempDirLstatCount = 0;
   injection.plantExistingTemp = false;
   injection.openDescriptors = 0;
   injection.tempDescriptors = new Set<number>();
@@ -210,6 +248,18 @@ afterEach(() => {
   vi.restoreAllMocks();
   rmSync(directory, { recursive: true, force: true });
 });
+
+/** Drop descriptors that closed through paths the fs mock cannot observe. */
+function remainingOpenTempDescriptors(): number[] {
+  for (const descriptor of injection.tempDescriptors) {
+    try {
+      fstatSync(descriptor);
+    } catch {
+      injection.tempDescriptors.delete(descriptor);
+    }
+  }
+  return [...injection.tempDescriptors];
+}
 
 test.each(["EPERM", "EEXIST", "EXDEV", "EIO"])(
   "replacement failure (%s) leaves the existing file and cleans up the download",
@@ -956,7 +1006,20 @@ test("HTTP non-2xx and USAGE are not retried", async () => {
 });
 
 test("abort during NETWORK retry backoff does not continue fetching", async () => {
-  sleepMock.enabled = false;
+  sleepMock.enabled = true;
+  let backoffStarted = false;
+  sleepMock.impl = async (_ms?: number, signal?: AbortSignal) => {
+    backoffStarted = true;
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, 1000);
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason ?? new Error("aborted"));
+      };
+      if (signal?.aborted) onAbort();
+      else signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  };
   const targetPath = join(directory, "abort-backoff.wav");
   const controller = new AbortController();
   const fetchSpy = vi.spyOn(httpTransport, "fetch").mockRejectedValue(
@@ -972,14 +1035,19 @@ test("abort during NETWORK retry backoff does not continue fetching", async () =
     quiet: true,
     signal: controller.signal,
   });
-  queueMicrotask(() => controller.abort(new BailianError("Interrupted.", ExitCode.INTERRUPTED)));
+  const deadline = Date.now() + 2000;
+  while (!backoffStarted && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  expect(backoffStarted).toBe(true);
+  controller.abort(new BailianError("Interrupted.", ExitCode.INTERRUPTED));
 
   await expect(pending).rejects.toSatisfy((error: unknown) => {
     expect(error).toBeInstanceOf(BailianError);
     expect((error as BailianError).exitCode).toBe(ExitCode.INTERRUPTED);
     return true;
   });
-  expect(fetchSpy.mock.calls.length).toBeLessThan(3);
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
 });
 
 test("rejects .. traversal through a regular file", async () => {
@@ -1035,6 +1103,34 @@ test("force publish refuses a retargeted symlink destination", async () => {
 
   expect(readFileSync(firstPath, "utf-8")).toBe("aaa");
   expect(readFileSync(secondPath, "utf-8")).toBe("bbb");
+});
+
+test("publish with expected identity reports dest-changed when the path becomes a directory", async () => {
+  const destPath = join(directory, "became-dir.bin");
+  writeFileSync(destPath, "original-dest");
+  const expectedDest = preflightPublishDest(destPath, { clobber: true });
+
+  unlinkSync(destPath);
+  mkdirSync(destPath);
+  writeFileSync(join(destPath, "keep.txt"), "keep");
+
+  await expect(
+    publishFile({
+      destPath,
+      expectedDest,
+      source: { kind: "bytes", data: Buffer.from("new-payload") },
+      clobber: true,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    expect((error as PublishFileError).message).toMatch(/changed during transfer/);
+    return true;
+  });
+
+  expect(lstatSync(destPath).isDirectory()).toBe(true);
+  expect(readFileSync(join(destPath, "keep.txt"), "utf-8")).toBe("keep");
 });
 
 test("force publish refuses a same-path regular file replaced after preflight", async () => {
@@ -1637,8 +1733,6 @@ test("repeated publish failures do not leak file descriptors", async () => {
   const destPath = join(directory, "fd-leak.bin");
   writeFileSync(destPath, "old");
   chmodSync(destPath, 0o600);
-  const countFds = () => readdirSync("/dev/fd").length;
-  const before = countFds();
   for (let attempt = 0; attempt < 12; attempt += 1) {
     injection.publishErrorCode = "EIO";
     await expect(
@@ -1649,9 +1743,17 @@ test("repeated publish failures do not leak file descriptors", async () => {
         quiet: true,
       }),
     ).rejects.toThrow();
+    const stillOpen = [...injection.tempDescriptors].filter((descriptor) => {
+      try {
+        fstatSync(descriptor);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    expect(stillOpen).toEqual([]);
   }
   injection.publishErrorCode = undefined;
-  expect(countFds()).toBeLessThanOrEqual(before + 2);
 });
 
 test("wx open failure does not adopt or delete a pre-existing payload.part", async () => {
@@ -1753,8 +1855,6 @@ test("incomplete response settles while body cancel stays pending", async () => 
 
 test("publish closes the temp descriptor when reading its status fails", async () => {
   const destPath = join(directory, "fstat-fail.bin");
-  const countFds = () => readdirSync("/dev/fd").length;
-  const before = countFds();
   injection.fstatErrorCode = "EIO";
   await expect(
     publishFile({
@@ -1769,9 +1869,178 @@ test("publish closes the temp descriptor when reading its status fails", async (
     return true;
   });
   injection.fstatErrorCode = undefined;
-  expect(countFds()).toBeLessThanOrEqual(before + 1);
+  expect(injection.openDescriptors).toBeGreaterThan(0);
+  expect(injection.tempDescriptors.size).toBe(0);
+  expect(readdirSync(directory)).toContain("take.wav");
+  expect(readdirSync(directory)).not.toContain("fstat-fail.bin");
+  const leftover = readdirSync(directory).filter((name) => name.startsWith(".download-"));
+  expect(leftover.length).toBeGreaterThan(0);
+});
+
+test("a single fstat failure is retried and the temp file is cleaned up", async () => {
+  const destPath = join(directory, "fstat-retry.bin");
+  injection.fstatErrorCode = "EIO";
+  injection.fstatFailuresRemaining = 1;
+  await publishFile({
+    destPath,
+    source: { kind: "bytes", data: Buffer.from("retried") },
+    clobber: false,
+    quiet: true,
+  });
+  expect(readFileSync(destPath, "utf8")).toBe("retried");
+  expect(remainingOpenTempDescriptors()).toEqual([]);
+  expect(injection.tempDescriptors.size).toBe(0);
   expect(readdirSync(directory).some((name) => name.startsWith(".download-"))).toBe(false);
-  expect(readdirSync(directory)).toEqual(["take.wav"]);
+});
+
+test("a non-directory temp path is rejected before the payload is opened", async () => {
+  const destPath = join(directory, "temp-dir-file.bin");
+  injection.tempDirFault = "file";
+  await expect(
+    publishFile({
+      destPath,
+      source: { kind: "bytes", data: Buffer.from("new") },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).message).toMatch(
+      /temporary directory changed|临时目录发生变化/,
+    );
+    return true;
+  });
+  expect(injection.openDescriptors).toBe(0);
+  expect(readdirSync(directory)).not.toContain("temp-dir-file.bin");
+});
+
+test("a swapped temp directory identity is rejected before the payload is opened", async () => {
+  const destPath = join(directory, "temp-dir-swap.bin");
+  injection.tempDirFault = "swap-ino";
+  await expect(
+    publishFile({
+      destPath,
+      source: { kind: "bytes", data: Buffer.from("new") },
+      clobber: false,
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).message).toMatch(
+      /temporary directory changed|临时目录发生变化/,
+    );
+    return true;
+  });
+  expect(injection.openDescriptors).toBe(0);
+  expect(readdirSync(directory)).not.toContain("temp-dir-swap.bin");
+});
+
+test("publishFile releases abort listeners after bytes, open failure, retry, and write failure", async () => {
+  const controller = new AbortController();
+  const baseline = getEventListeners(controller.signal, "abort").length;
+
+  await publishFile({
+    destPath: join(directory, "listener-bytes.bin"),
+    source: { kind: "bytes", data: Buffer.from("payload") },
+    quiet: true,
+    signal: controller.signal,
+  });
+  expect(getEventListeners(controller.signal, "abort")).toHaveLength(baseline);
+
+  const openFailSpy = vi.spyOn(httpTransport, "fetch").mockRejectedValue(
+    new TypeError("fetch failed", {
+      cause: Object.assign(new Error("offline"), { code: "ECONNREFUSED" }),
+    }),
+  );
+  await expect(
+    publishFile({
+      destPath: join(directory, "listener-open-fail.bin"),
+      source: { kind: "url", url: "https://example.invalid/file" },
+      quiet: true,
+      signal: controller.signal,
+    }),
+  ).rejects.toBeInstanceOf(PublishFileError);
+  expect(getEventListeners(controller.signal, "abort")).toHaveLength(baseline);
+  openFailSpy.mockRestore();
+
+  const fetchSpy = vi.spyOn(httpTransport, "fetch");
+  fetchSpy
+    .mockRejectedValueOnce(
+      new TypeError("fetch failed", {
+        cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }),
+      }),
+    )
+    .mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(streamController) {
+            streamController.enqueue(new TextEncoder().encode("retry-ok"));
+            streamController.close();
+          },
+        }),
+        { headers: { "content-length": "8" } },
+      ),
+    );
+  await publishFile({
+    destPath: join(directory, "listener-retry.bin"),
+    source: { kind: "url", url: "https://example.invalid/file" },
+    quiet: true,
+    signal: controller.signal,
+  });
+  expect(readFileSync(join(directory, "listener-retry.bin"), "utf8")).toBe("retry-ok");
+  expect(getEventListeners(controller.signal, "abort")).toHaveLength(baseline);
+
+  injection.writeCallbackErrorCode = "ENOSPC";
+  await expect(
+    publishFile({
+      destPath: join(directory, "listener-write-fail.bin"),
+      source: { kind: "bytes", data: Buffer.from("payload") },
+      quiet: true,
+      signal: controller.signal,
+    }),
+  ).rejects.toBeInstanceOf(PublishFileError);
+  expect(getEventListeners(controller.signal, "abort")).toHaveLength(baseline);
+});
+
+test("read ETIMEDOUT retries while write ETIMEDOUT stays a publish failure", async () => {
+  const readPath = join(directory, "read-timeout.bin");
+  const fetchSpy = vi
+    .spyOn(httpTransport, "fetch")
+    .mockRejectedValue(Object.assign(new Error("read timed out"), { code: "ETIMEDOUT" }));
+  await expect(
+    publishFile({
+      destPath: readPath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("download");
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.NETWORK);
+    return true;
+  });
+  expect(fetchSpy.mock.calls.length).toBeGreaterThan(1);
+
+  fetchSpy.mockRestore();
+  serveBody("payload");
+  const writePath = join(directory, "write-timeout.bin");
+  injection.writeCallbackErrorCode = "ETIMEDOUT";
+  const writeFetch = vi.spyOn(httpTransport, "fetch");
+  await expect(
+    publishFile({
+      destPath: writePath,
+      source: { kind: "url", url: "https://example.invalid/file" },
+      quiet: true,
+    }),
+  ).rejects.toSatisfy((error: unknown) => {
+    expect(error).toBeInstanceOf(PublishFileError);
+    expect((error as PublishFileError).stage).toBe("publish");
+    expect((error as PublishFileError).exitCode).toBe(ExitCode.GENERAL);
+    expect((error as PublishFileError).message).toMatch(/ETIMEDOUT|injected write/);
+    return true;
+  });
+  expect(writeFetch).toHaveBeenCalledTimes(1);
+  expect(readdirSync(directory)).not.toContain("write-timeout.bin");
 });
 
 test("raw filesystem failures during publish carry the general exit code", async () => {

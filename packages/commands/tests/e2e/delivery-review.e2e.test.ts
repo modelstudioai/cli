@@ -148,7 +148,7 @@ describe("delivery review contracts", () => {
     expect(artifactsOf(result.stdout)[0]?.status).toBe("failed");
   });
 
-  test.each([
+  const forceReplaceEntries = [
     {
       name: "image edit",
       args: [
@@ -311,96 +311,217 @@ describe("delivery review contracts", () => {
         "0.01",
       ],
     },
-  ])("$name --force does not overwrite a destination replaced after preflight", async (entry) => {
-    const outDir = join(directory, "out");
-    mkdirSync(outDir);
-    const destination = join(outDir, entry.file);
-    writeFileSync(destination, "original");
-    let replaced = false;
-    const swap = () => {
-      if (replaced) return;
-      replaced = true;
-      replaceFile(destination);
-    };
-    handler = (request, response) => {
-      const path = request.url ?? "/";
-      if (path.startsWith("/files/")) {
+  ];
+  test.each(forceReplaceEntries)(
+    "$name --force does not overwrite a destination replaced after preflight",
+    async (entry) => {
+      const outDir = join(directory, "out");
+      mkdirSync(outDir);
+      const destination = join(outDir, entry.file);
+      writeFileSync(destination, "original");
+      let replaced = false;
+      const swap = () => {
+        if (replaced) return;
+        replaced = true;
+        replaceFile(destination);
+      };
+      handler = (request, response) => {
+        const path = request.url ?? "/";
+        if (path.startsWith("/files/")) {
+          swap();
+          bytes(response);
+          return;
+        }
         swap();
-        bytes(response);
-        return;
-      }
-      swap();
-      if (path.includes("/chat/completions")) {
-        response.writeHead(200, { "content-type": "text/event-stream" });
-        response.end(
-          [
-            `data: ${JSON.stringify({ choices: [{ delta: { content: "ok", audio: { data: "AQID" } }, finish_reason: "stop" }] })}`,
-            "",
-            "data: [DONE]",
-            "",
-          ].join("\n"),
-        );
-        return;
-      }
-      if (path.includes("/tasks/")) {
+        if (path.includes("/chat/completions")) {
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          response.end(
+            [
+              `data: ${JSON.stringify({ choices: [{ delta: { content: "ok", audio: { data: "AQID" } }, finish_reason: "stop" }] })}`,
+              "",
+              "data: [DONE]",
+              "",
+            ].join("\n"),
+          );
+          return;
+        }
+        if (path.includes("/tasks/")) {
+          json(response, {
+            output:
+              entry.name === "task download"
+                ? {
+                    task_id: "task-1",
+                    task_status: "SUCCEEDED",
+                    video_url: `${origin}/files/a.mp4`,
+                  }
+                : {
+                    task_id: "task-1",
+                    task_status: "SUCCEEDED",
+                    video_url: `${origin}/files/a.mp4`,
+                    image_url: `${origin}/files/a.png`,
+                    Success: true,
+                    Data: { TranslatedFileUrl: `${origin}/files/a.pdf` },
+                    results: [
+                      { url: `${origin}/files/a.mp4`, translation_url: `${origin}/files/a.json` },
+                    ],
+                  },
+            request_id: "req-1",
+          });
+          return;
+        }
+        if (path.includes("customization")) {
+          json(response, {
+            output: {
+              voice_id: "voice-1",
+              status: "OK",
+              resource_link: `${origin}/files/ref.wav`,
+              preview_audio: { data: "AQID", response_format: "wav" },
+            },
+            request_id: "req-1",
+          });
+          return;
+        }
+        if (path.includes("tts") || path.includes("SpeechSynthesizer")) {
+          json(response, {
+            output: { audio: { url: `${origin}/files/a.mp3` }, text: "ok" },
+            request_id: "req-1",
+          });
+          return;
+        }
+        if (path.includes("multimodal-generation") && entry.name === "speech recognize") {
+          json(response, { output: { text: "hello" }, request_id: "req-1" });
+          return;
+        }
+        if (request.method === "POST" && request.headers["x-dashscope-async"] === "enable") {
+          json(response, {
+            output: { task_id: "task-1", task_status: "PENDING" },
+            request_id: "req-1",
+          });
+          return;
+        }
         json(response, {
           output: {
-            task_id: "task-1",
-            task_status: "SUCCEEDED",
-            video_url: `${origin}/files/a.mp4`,
-            image_url: `${origin}/files/a.png`,
-            Success: true,
-            Data: { TranslatedFileUrl: `${origin}/files/a.pdf` },
-            results: [{ url: `${origin}/files/a.mp4`, translation_url: `${origin}/files/a.json` }],
+            choices: [{ message: { content: [{ image: `${origin}/files/a.png` }] } }],
           },
           request_id: "req-1",
         });
-        return;
+      };
+      const result = await run([...entry.args, ...entry.flags(outDir)]);
+      expect(replaced, `${result.stdout}\n${result.stderr}\n${requests.join("\n")}`).toBe(true);
+      expect(readFileSync(destination, "utf8"), `${result.stdout}\n${result.stderr}`).toBe(
+        "replacement",
+      );
+      expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(1);
+      expect(result.exitCode).not.toBe(2);
+      const combined = `${result.stdout}\n${result.stderr}`;
+      expect(combined).toMatch(
+        /Download destination changed during transfer|传输期间目标路径发生变化/,
+      );
+      if (result.stdout.trim().startsWith("{")) {
+        const artifact = artifactsOf(result.stdout)[0] as
+          | { stage?: string; error?: { message?: string } }
+          | undefined;
+        if (artifact) {
+          expect(artifact.stage).toBe("publish");
+          expect(`${artifact.error?.message ?? ""}\n${result.stderr}`).toMatch(
+            /Download destination changed during transfer|传输期间目标路径发生变化/,
+          );
+        }
       }
-      if (path.includes("customization")) {
+    },
+  );
+
+  test.each(forceReplaceEntries)(
+    "$name --force succeeds when the destination is unchanged",
+    async (entry) => {
+      const outDir = join(directory, "out-ok");
+      mkdirSync(outDir);
+      const destination = join(outDir, entry.file);
+      writeFileSync(destination, "original");
+      handler = (request, response) => {
+        const path = request.url ?? "/";
+        if (path.startsWith("/files/")) {
+          bytes(response);
+          return;
+        }
+        if (path.includes("/chat/completions")) {
+          response.writeHead(200, { "content-type": "text/event-stream" });
+          response.end(
+            [
+              `data: ${JSON.stringify({ choices: [{ delta: { content: "ok", audio: { data: "AQID" } }, finish_reason: "stop" }] })}`,
+              "",
+              "data: [DONE]",
+              "",
+            ].join("\n"),
+          );
+          return;
+        }
+        if (path.includes("/tasks/")) {
+          json(response, {
+            output:
+              entry.name === "task download"
+                ? {
+                    task_id: "task-1",
+                    task_status: "SUCCEEDED",
+                    video_url: `${origin}/files/a.mp4`,
+                  }
+                : {
+                    task_id: "task-1",
+                    task_status: "SUCCEEDED",
+                    video_url: `${origin}/files/a.mp4`,
+                    image_url: `${origin}/files/a.png`,
+                    Success: true,
+                    Data: { TranslatedFileUrl: `${origin}/files/a.pdf` },
+                    results: [
+                      { url: `${origin}/files/a.mp4`, translation_url: `${origin}/files/a.json` },
+                    ],
+                  },
+            request_id: "req-1",
+          });
+          return;
+        }
+        if (path.includes("customization")) {
+          json(response, {
+            output: {
+              voice_id: "voice-1",
+              status: "OK",
+              resource_link: `${origin}/files/ref.wav`,
+              preview_audio: { data: "AQID", response_format: "wav" },
+            },
+            request_id: "req-1",
+          });
+          return;
+        }
+        if (path.includes("tts") || path.includes("SpeechSynthesizer")) {
+          json(response, {
+            output: { audio: { url: `${origin}/files/a.mp3` }, text: "ok" },
+            request_id: "req-1",
+          });
+          return;
+        }
+        if (path.includes("multimodal-generation") && entry.name === "speech recognize") {
+          json(response, { output: { text: "hello" }, request_id: "req-1" });
+          return;
+        }
+        if (request.method === "POST" && request.headers["x-dashscope-async"] === "enable") {
+          json(response, {
+            output: { task_id: "task-1", task_status: "PENDING" },
+            request_id: "req-1",
+          });
+          return;
+        }
         json(response, {
           output: {
-            voice_id: "voice-1",
-            status: "OK",
-            resource_link: `${origin}/files/ref.wav`,
-            preview_audio: { data: "AQID", response_format: "wav" },
+            choices: [{ message: { content: [{ image: `${origin}/files/a.png` }] } }],
           },
           request_id: "req-1",
         });
-        return;
-      }
-      if (path.includes("tts") || path.includes("SpeechSynthesizer")) {
-        json(response, {
-          output: { audio: { url: `${origin}/files/a.mp3` }, text: "ok" },
-          request_id: "req-1",
-        });
-        return;
-      }
-      if (path.includes("multimodal-generation") && entry.name === "speech recognize") {
-        json(response, { output: { text: "hello" }, request_id: "req-1" });
-        return;
-      }
-      if (request.method === "POST" && request.headers["x-dashscope-async"] === "enable") {
-        json(response, {
-          output: { task_id: "task-1", task_status: "PENDING" },
-          request_id: "req-1",
-        });
-        return;
-      }
-      json(response, {
-        output: {
-          choices: [{ message: { content: [{ image: `${origin}/files/a.png` }] } }],
-        },
-        request_id: "req-1",
-      });
-    };
-    const result = await run([...entry.args, ...entry.flags(outDir)]);
-    expect(replaced, `${result.stdout}\n${result.stderr}\n${requests.join("\n")}`).toBe(true);
-    expect(readFileSync(destination, "utf8"), `${result.stdout}\n${result.stderr}`).toBe(
-      "replacement",
-    );
-    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).not.toBe(0);
-  });
+      };
+      const result = await run([...entry.args, ...entry.flags(outDir)]);
+      expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+      expect(readFileSync(destination, "utf8")).not.toBe("original");
+    },
+  );
 
   test("an output directory replaced after preflight is not written", async () => {
     const outDir = join(directory, "images");
@@ -536,20 +657,22 @@ describe("delivery review contracts", () => {
     writeFileSync(second, "two");
     let uploads = 0;
     let siblingClosed = false;
+    let releaseFirst: (() => void) | undefined;
+    const secondReady = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
     handler = (request, response) => {
       if (request.url?.startsWith("/api/v1/uploads")) {
         uploads += 1;
         if (uploads === 1) {
-          setTimeout(() => {
+          void secondReady.then(() => {
             json(response, { code: "UploadDenied", message: "upload denied" }, 400);
-          }, 50);
+          });
           return;
         }
-        request.on("close", () => {
-          siblingClosed = true;
-        });
+        releaseFirst?.();
         response.on("close", () => {
-          siblingClosed = true;
+          if (!response.writableFinished) siblingClosed = true;
         });
         return;
       }
@@ -571,6 +694,10 @@ describe("delivery review contracts", () => {
     ]);
     expect(result.exitCode, `${result.stdout}\n${result.stderr}`).not.toBe(0);
     expect(uploads).toBe(2);
+    const deadline = Date.now() + 2000;
+    while (!siblingClosed && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
     expect(siblingClosed).toBe(true);
     expect(`${result.stdout}\n${result.stderr}`).toMatch(/upload denied/);
   });
@@ -1452,7 +1579,11 @@ describe("task recovery contracts", () => {
           task_id: "task-1",
           task_status: "SUCCEEDED",
           image_url: `${origin}/files/poster.jpg`,
-          results: [{ url: `${origin}/files/clip.mp4` }],
+          results: [
+            { url: `${origin}/files/clip.mp4?Signature=signed` },
+            { url: `${origin}/files/poster-result.jpg` },
+            { url: `${origin}/files/notes.pdf` },
+          ],
         },
         request_id: "req-1",
       });
@@ -1466,9 +1597,100 @@ describe("task recovery contracts", () => {
       path?: string;
     };
     expect(artifact?.index).toBe(1);
-    expect(artifact?.url).toBe(`${origin}/files/clip.mp4`);
+    expect(artifact?.url).toBe(`${origin}/files/clip.mp4?Signature=signed`);
     expect(readFileSync(destination, "utf8")).toBe("clip");
     expect(requests.some((entry) => entry.includes("poster.jpg"))).toBe(false);
+    expect(requests.some((entry) => entry.includes("poster-result.jpg"))).toBe(false);
+    expect(requests.some((entry) => entry.includes("notes.pdf"))).toBe(false);
+  });
+
+  test("speech voice preview text reports the failure stage without claiming saved", async () => {
+    handler = (request, response) => {
+      if (request.url?.startsWith("/files/")) {
+        response.writeHead(503).end("unavailable");
+        return;
+      }
+      json(response, {
+        output: {
+          voice_id: "voice-1",
+          status: "OK",
+          resource_link: `${origin}/files/ref.wav`,
+        },
+        request_id: "req-1",
+      });
+    };
+    const destination = join(directory, "preview.wav");
+    const result = await runCommandInProcess(
+      ROUTES,
+      [
+        "speech",
+        "voice",
+        "preview",
+        "--id",
+        "voice-1",
+        "--out",
+        destination,
+        "--api-key",
+        "sk-test",
+        "--base-url",
+        origin,
+        "--output",
+        "text",
+      ],
+      ENV,
+      { cwd: directory },
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toContain("voice_id: voice-1");
+    expect(result.stdout).toMatch(/stage: download|stage: publish/);
+    expect(result.stdout).not.toContain("saved:");
+    expect(existsSync(destination)).toBe(false);
+  });
+
+  test("speech voice preview text distinguishes a local write failure", async () => {
+    const parent = join(directory, "preview-parent");
+    mkdirSync(parent);
+    const destination = join(parent, "preview.wav");
+    handler = (request, response) => {
+      if (request.url?.startsWith("/files/")) {
+        rmSync(parent, { recursive: true, force: true });
+        writeFileSync(parent, "blocked");
+        bytes(response, "wav");
+        return;
+      }
+      json(response, {
+        output: {
+          voice_id: "voice-1",
+          status: "OK",
+          resource_link: `${origin}/files/ref.wav`,
+        },
+        request_id: "req-1",
+      });
+    };
+    const result = await runCommandInProcess(
+      ROUTES,
+      [
+        "speech",
+        "voice",
+        "preview",
+        "--id",
+        "voice-1",
+        "--out",
+        destination,
+        "--api-key",
+        "sk-test",
+        "--base-url",
+        origin,
+        "--output",
+        "text",
+      ],
+      ENV,
+      { cwd: directory },
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toContain("voice_id: voice-1");
+    expect(result.stdout).toMatch(/stage: publish|ENOTDIR|changed|不可/i);
+    expect(result.stdout).not.toContain("saved:");
   });
 
   test.each([

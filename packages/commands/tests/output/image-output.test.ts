@@ -22,7 +22,9 @@ let scenario:
   | "empty"
   | "download-error"
   | "slow-peer"
-  | "hung-submit";
+  | "hung-submit"
+  | "missing-task-id"
+  | "all-missing-task-id";
 let requests: Array<{ method: string; path: string; body: unknown; async: boolean }>;
 let legacyResults: boolean;
 let asyncImageShape:
@@ -92,6 +94,13 @@ beforeEach(async () => {
             request_id: "request-test",
           }),
         );
+        return;
+      }
+      if (
+        asynchronous &&
+        (scenario === "all-missing-task-id" || (scenario === "missing-task-id" && submission === 2))
+      ) {
+        response.end(JSON.stringify({ output: {}, request_id: `request-${submission}` }));
         return;
       }
       response.end(
@@ -837,5 +846,52 @@ for (const entry of commands) {
     expect(artifacts[0]).toMatchObject({ status: "failed", stage: "poll" });
     expect(JSON.stringify(artifacts[0]?.error)).toMatch(/CANCELED/);
     expect(downloads).toBe(0);
+  });
+
+  test.each(["wait", "url-only", "async"] as const)(
+    `${entry.name} keeps a valid task ID when a peer submit omits task_id (%s)`,
+    async (mode) => {
+      scenario = "missing-task-id";
+      const flags = {
+        ...flagsFor(entry.name, mode === "async" ? "async" : "wait", 2),
+        ...(mode === "url-only"
+          ? { noDownload: true, outDir: undefined, outPrefix: undefined, force: undefined }
+          : {}),
+      };
+      const result = await invoke(entry.command, flags, { format: "json", quiet: true });
+      expect(result.exitCode).not.toBe(0);
+      expect(`${result.stdout}\n${result.stderr}`).toMatch(/task-1|task_ids/);
+      if (mode === "async") {
+        expect(result.stdout).toContain("task-1");
+        expect(submissions).toBe(2);
+        return;
+      }
+      const body = JSON.parse(result.stdout) as {
+        artifacts?: Array<{ status?: string; task_id?: string }>;
+        task_id?: string;
+        task_ids?: string[];
+      };
+      const visibleIds = [
+        body.task_id,
+        ...(body.task_ids ?? []),
+        ...(body.artifacts ?? []).map((artifact) => artifact.task_id),
+      ].filter((taskId): taskId is string => typeof taskId === "string" && taskId.length > 0);
+      expect(visibleIds).toContain("task-1");
+      expect(body.artifacts?.some((artifact) => artifact.status === "failed")).toBe(true);
+      expect(
+        body.artifacts?.filter((artifact) => artifact.status !== "failed").length,
+      ).toBeGreaterThan(0);
+    },
+  );
+
+  test(`${entry.name} all missing task IDs fail without reporting billed IDs`, async () => {
+    scenario = "all-missing-task-id";
+    const result = await invoke(entry.command, flagsFor(entry.name, "async", 2), {
+      format: "json",
+      quiet: true,
+    });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stdout).not.toMatch(/task-/);
+    expect(`${result.stdout}\n${result.stderr}`).toMatch(/task_id is missing|缺少 output.task_id/);
   });
 }

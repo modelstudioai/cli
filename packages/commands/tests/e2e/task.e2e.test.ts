@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import * as delivery from "../../src/commands/shared/delivery.ts";
 import {
@@ -989,9 +989,23 @@ describe("e2e: task get / task download", () => {
       saved?: string[];
       artifacts?: Array<{ path?: string; format?: string }>;
     }>(stdout);
-    const paths = body.artifacts?.map((artifact) => artifact.path) ?? body.saved ?? [];
-    expect(paths.some((path) => path?.includes("/videos/"))).toBe(true);
-    expect(paths.some((path) => path?.includes("/images/"))).toBe(true);
+    const artifacts = body.artifacts ?? [];
+    expect(
+      artifacts.some(
+        (artifact) =>
+          artifact.path &&
+          basename(dirname(artifact.path)) === "videos" &&
+          artifact.format === "mp4",
+      ),
+    ).toBe(true);
+    expect(
+      artifacts.some(
+        (artifact) =>
+          artifact.path &&
+          basename(dirname(artifact.path)) === "images" &&
+          artifact.format === "jpg",
+      ),
+    ).toBe(true);
   });
 
   test("task download includes base_url when the task query fails", async () => {

@@ -47,7 +47,14 @@ const OUTPUT_EXTENSION_BY_MODALITY: Record<string, string> = {
 export function mapTranslationFileType(fileType: string | undefined): string | undefined {
   if (!fileType) return undefined;
   const key = fileType.toLowerCase();
-  return OUTPUT_EXTENSION_BY_FILE_TYPE[key] || OUTPUT_EXTENSION_BY_MODALITY[key];
+  const fromFileType = Object.hasOwn(OUTPUT_EXTENSION_BY_FILE_TYPE, key)
+    ? OUTPUT_EXTENSION_BY_FILE_TYPE[key]
+    : undefined;
+  if (typeof fromFileType === "string") return fromFileType;
+  const fromModality = Object.hasOwn(OUTPUT_EXTENSION_BY_MODALITY, key)
+    ? OUTPUT_EXTENSION_BY_MODALITY[key]
+    : undefined;
+  return typeof fromModality === "string" ? fromModality : undefined;
 }
 
 /** Resolve a translated file extension from input, format hint, then FileType. */
@@ -58,16 +65,24 @@ export function resolveOutputExtension(
 ): string {
   // Prefer input format: API FileType is a modality (document/image/audio), not a suffix.
   if (inputExtension) {
-    const mapped = OUTPUT_EXTENSION_BY_INPUT[inputExtension];
-    if (mapped) return mapped;
+    const mapped = Object.hasOwn(OUTPUT_EXTENSION_BY_INPUT, inputExtension)
+      ? OUTPUT_EXTENSION_BY_INPUT[inputExtension]
+      : undefined;
+    if (typeof mapped === "string") return mapped;
   }
   if (formatHint) {
     const hint = formatHint.toLowerCase();
     const mapped =
-      OUTPUT_EXTENSION_BY_INPUT[hint] ||
-      OUTPUT_EXTENSION_BY_FILE_TYPE[hint] ||
-      OUTPUT_EXTENSION_BY_MODALITY[hint];
-    if (mapped) return mapped;
+      (Object.hasOwn(OUTPUT_EXTENSION_BY_INPUT, hint)
+        ? OUTPUT_EXTENSION_BY_INPUT[hint]
+        : undefined) ||
+      (Object.hasOwn(OUTPUT_EXTENSION_BY_FILE_TYPE, hint)
+        ? OUTPUT_EXTENSION_BY_FILE_TYPE[hint]
+        : undefined) ||
+      (Object.hasOwn(OUTPUT_EXTENSION_BY_MODALITY, hint)
+        ? OUTPUT_EXTENSION_BY_MODALITY[hint]
+        : undefined);
+    if (typeof mapped === "string") return mapped;
   }
   return mapTranslationFileType(fileType) ?? "bin";
 }

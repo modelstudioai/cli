@@ -371,7 +371,7 @@ export async function withAigcMcpSession<T>(
     // Race connect against the delivery budget so Ctrl-C / deadline are not stuck
     // on the MCP handshake (which otherwise uses a separate settings.timeout).
     const pending = client
-      .connectBailianMcp(serverCode, undefined, MCP_CALL_SERVICE)
+      .connectBailianMcp(serverCode, undefined, MCP_CALL_SERVICE, { signal })
       .then((result) => {
         if (signal?.aborted) {
           result.client.close?.();

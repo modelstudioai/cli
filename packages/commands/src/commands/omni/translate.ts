@@ -13,7 +13,13 @@ import {
 import { existsSync, statSync } from "fs";
 import { extname } from "path";
 import { randomBytes } from "crypto";
-import { pollDashScopeTask } from "../shared/dashscope-task.ts";
+import {
+  markUnrecoverableTaskFailure,
+  pollDashScopeTask,
+  taskApiCode,
+  taskOutputMessage,
+  taskRequestId,
+} from "../shared/dashscope-task.ts";
 import {
   FORCE_FLAG,
   NO_DOWNLOAD_FLAG,
@@ -158,6 +164,20 @@ const TRANSLATE_FLAGS = {
 function pathExtension(source: string): string {
   const pathPart = source.split("?")[0]?.split("#")[0] ?? source;
   return extname(pathPart).slice(1).toLowerCase();
+}
+
+/** Keep success text fields, but do not claim saved after a delivery failure. */
+function translationTextResult(data: unknown, successLines: string[]): string {
+  const artifacts = (
+    data as { artifacts?: Array<{ status?: string; error?: { message?: string } }> }
+  ).artifacts;
+  if (artifacts?.every((artifact) => artifact.status === "saved") === true) {
+    return successLines.filter((line) => line.length > 0).join("\n");
+  }
+  const failed = artifacts?.find((artifact) => artifact.status !== "saved");
+  return [successLines[0], failed?.error?.message]
+    .filter((line): line is string => Boolean(line))
+    .join("\n");
 }
 
 function assertFileInput(
@@ -454,13 +474,16 @@ export default defineCommand({
             extraCheck: (data) => {
               // SUCCEEDED is terminal: missing / non-true Success is a business failure.
               if (data.output.Success !== true) {
-                const message = data.output.Message || "Translation business call failed.";
-                throw new BailianError(String(message), ExitCode.GENERAL, undefined, {
-                  api: {
-                    apiCode: data.output.Code !== undefined ? String(data.output.Code) : undefined,
-                    requestId: data.output.RequestId || data.request_id,
-                  },
-                });
+                const message =
+                  taskOutputMessage(data.output) ?? "Translation business call failed.";
+                throw markUnrecoverableTaskFailure(
+                  new BailianError(String(message), ExitCode.GENERAL, undefined, {
+                    api: {
+                      apiCode: taskApiCode(data.output),
+                      requestId: taskRequestId(data),
+                    },
+                  }),
+                );
               }
             },
           },
@@ -483,7 +506,10 @@ export default defineCommand({
         return;
       }
 
-      const translatedUrl = taskResponse.output.Data?.TranslatedFileUrl;
+      const translatedUrl =
+        typeof taskResponse.output.Data?.TranslatedFileUrl === "string"
+          ? taskResponse.output.Data.TranslatedFileUrl.trim()
+          : "";
       const extension = resolveOutputExtension(
         taskResponse.output.Data?.FileType,
         inputInfo.extension,
@@ -498,6 +524,7 @@ export default defineCommand({
               "zh-CN": "任务成功但缺少 output.Data.TranslatedFileUrl。",
             }),
             code: ExitCode.GENERAL,
+            ...(taskRequestId(taskResponse) ? { request_id: taskRequestId(taskResponse) } : {}),
           },
         };
         if (noDownload) {
@@ -569,7 +596,22 @@ export default defineCommand({
             taskId,
           }),
         ],
-        output: ctx.output,
+        output: {
+          result: (data) =>
+            ctx.output.result(data, {
+              text:
+                settings.output === "text"
+                  ? translationTextResult(data, [
+                      `translated_file_url: ${translatedUrl}`,
+                      `saved: ${destPath}`,
+                      taskResponse.output.Data?.FileType
+                        ? `file_type: ${taskResponse.output.Data.FileType}`
+                        : "",
+                      taskResponse.request_id ? `request_id: ${taskResponse.request_id}` : "",
+                    ])
+                  : undefined,
+            }),
+        },
         quiet: settings.quiet || settings.output === "json",
         budget,
         legacy: () => ({

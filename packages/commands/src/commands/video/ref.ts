@@ -30,7 +30,7 @@ import {
   withDeliveryBudget,
 } from "../shared/delivery.ts";
 import { pollDashScopeTask } from "../shared/dashscope-task.ts";
-import { taskArtifactIndexForUrl } from "../shared/task-artifacts.ts";
+import { taskArtifactIndexMap } from "../shared/task-artifacts.ts";
 import { deliverVideosPipelined, type VideoTaskOutcome } from "./deliver-shared.ts";
 import {
   HAPPYWAN_ENDPOINT_NOTE,
@@ -488,11 +488,12 @@ export default defineCommand({
               { pollInterval, signal: budget.signal },
             );
             const urls = taskVideoUrls(result.output);
+            const indexes = taskArtifactIndexMap(result.output);
             return {
               kind: "videos",
               taskId,
               urls,
-              indexes: urls.map((url) => taskArtifactIndexForUrl(result.output, url) ?? 0),
+              indexes: urls.map((url) => indexes.get(url) ?? 0),
             };
           } catch (error) {
             return { kind: "failed", stage: "poll", taskId, error };

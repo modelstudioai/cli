@@ -12,7 +12,7 @@ import {
 } from "bailian-cli-core";
 import { existsSync, statSync } from "fs";
 import { randomBytes } from "crypto";
-import { pollDashScopeTask } from "../shared/dashscope-task.ts";
+import { pollDashScopeTask, taskRequestId } from "../shared/dashscope-task.ts";
 import {
   FORCE_FLAG,
   NO_DOWNLOAD_FLAG,
@@ -127,6 +127,20 @@ function isChineseOrEnglish(lang: string): boolean {
     normalized === "en-gb" ||
     normalized === "english"
   );
+}
+
+/** Keep success text fields, but do not claim saved after a delivery failure. */
+function translationTextResult(data: unknown, successLines: string[]): string {
+  const artifacts = (
+    data as { artifacts?: Array<{ status?: string; error?: { message?: string } }> }
+  ).artifacts;
+  if (artifacts?.every((artifact) => artifact.status === "saved") === true) {
+    return successLines.filter((line) => line.length > 0).join("\n");
+  }
+  const failed = artifacts?.find((artifact) => artifact.status !== "saved");
+  return [successLines[0], failed?.error?.message]
+    .filter((line): line is string => Boolean(line))
+    .join("\n");
 }
 
 function assertImageInput(image: string, localize: (text: LocalizedText) => string): void {
@@ -395,7 +409,10 @@ export default defineCommand({
         return;
       }
 
-      const imageResultUrl = taskResponse.output.image_url;
+      const imageResultUrl =
+        typeof taskResponse.output.image_url === "string"
+          ? taskResponse.output.image_url.trim()
+          : "";
       if (!imageResultUrl) {
         const missing = {
           index: 0,
@@ -409,6 +426,7 @@ export default defineCommand({
                 "zh-CN": "任务成功但缺少 output.image_url。",
               }),
               code: ExitCode.GENERAL,
+              ...(taskRequestId(taskResponse) ? { request_id: taskRequestId(taskResponse) } : {}),
             },
           },
         };
@@ -480,7 +498,20 @@ export default defineCommand({
             taskId,
           }),
         ],
-        output: ctx.output,
+        output: {
+          result: (data) =>
+            ctx.output.result(data, {
+              text:
+                settings.output === "text"
+                  ? translationTextResult(data, [
+                      `image_url: ${imageResultUrl}`,
+                      `saved: ${destPath}`,
+                      taskResponse.output.message ? `message: ${taskResponse.output.message}` : "",
+                      taskResponse.request_id ? `request_id: ${taskResponse.request_id}` : "",
+                    ])
+                  : undefined,
+            }),
+        },
         quiet: settings.quiet || settings.output === "json",
         budget,
         legacy: () => ({

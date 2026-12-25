@@ -18,7 +18,7 @@ import { abortableSleep } from "bailian-cli-runtime";
 import { dirname } from "path";
 import { accessSync, constants, existsSync, lstatSync, statSync } from "fs";
 import { pollDashScopeTask } from "../shared/dashscope-task.ts";
-import { orderedVideoFields } from "./model-defaults.ts";
+import { taskVideoUrls } from "../shared/task-artifacts.ts";
 import {
   FORCE_FLAG,
   NO_DOWNLOAD_FLAG,
@@ -39,7 +39,7 @@ import {
   withDeliveryBudget,
 } from "../shared/delivery.ts";
 import { isHttpUrl } from "../shared/translation.ts";
-import { taskArtifactIndexForUrl } from "../shared/task-artifacts.ts";
+import { taskArtifactIndexMap } from "../shared/task-artifacts.ts";
 
 /** Floor aligned with video edit/ref long-running tasks. */
 export const SPECIALIZED_VIDEO_TIMEOUT_FLOOR_SEC = 600;
@@ -281,16 +281,8 @@ export function assertBeijingDashScopeEndpoint(
 
 export type SpecializedVideoUrlExtractor = (task: DashScopeTaskResponse) => string[];
 
-function pushUniqueUrl(urls: string[], url: string | undefined): void {
-  if (typeof url !== "string" || url.length === 0) return;
-  if (!urls.includes(url)) urls.push(url);
-}
-
 export function extractVideoUrlField(task: DashScopeTaskResponse): string[] {
-  const urls: string[] = [];
-  for (const url of orderedVideoFields(task.output)) pushUniqueUrl(urls, url);
-  for (const result of task.output.results ?? []) pushUniqueUrl(urls, result.url);
-  return urls;
+  return taskVideoUrls(task.output);
 }
 
 export function extractStyleOutputVideoUrl(task: DashScopeTaskResponse): string[] {
@@ -429,9 +421,8 @@ export async function runSpecializedVideoLifecycle<F extends FlagsDef>(
     }
 
     const videoUrls = options.extractVideoUrl(taskResponse);
-    const mixedIndexes = videoUrls.map(
-      (url, ordinal) => taskArtifactIndexForUrl(taskResponse.output, url) ?? ordinal,
-    );
+    const artifactIndexes = taskArtifactIndexMap(taskResponse.output);
+    const mixedIndexes = videoUrls.map((url, ordinal) => artifactIndexes.get(url) ?? ordinal);
     const recovery = {
       kind: "task_get" as const,
       hint: localize({

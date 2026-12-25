@@ -29,6 +29,7 @@ import {
   preflightDestPaths,
   reportDeliveryResult,
   reportUrlOnlyResult,
+  safeArtifactFileName,
   safeOutPrefix,
   urlArtifactSpec,
   validateDeliveryFlags,
@@ -532,7 +533,7 @@ export default defineCommand({
     const noDownload = flags.noDownload === true;
     const explicitPrefix = (flags.outPrefix?.trim().length ?? 0) > 0;
     const force = flags.force === true;
-    const fileName = `${prefix}.${format}`;
+    const fileName = safeArtifactFileName(`${prefix}.${format}`);
     let destPath = "";
     const ledger = createDestinationLedger();
     if (!noDownload) {
@@ -598,7 +599,11 @@ export default defineCommand({
               destPath: "",
               priorFailure: {
                 stage: "generate",
-                error: { message: missingUrlMessage, code: ExitCode.GENERAL },
+                error: {
+                  message: missingUrlMessage,
+                  code: ExitCode.GENERAL,
+                  ...(requestId ? { request_id: requestId } : {}),
+                },
                 recovery: { kind: "none", hint: missingUrlHint },
               },
             },
@@ -607,6 +612,11 @@ export default defineCommand({
           signal: budget.signal,
           concurrency: 1,
         });
+        if (requestId) {
+          for (const artifact of saved.artifacts) {
+            if (artifact.error && !artifact.error.request_id) artifact.error.request_id = requestId;
+          }
+        }
         try {
           reportDeliveryResult({
             artifacts: saved.artifacts,
@@ -675,6 +685,11 @@ export default defineCommand({
         signal: budget.signal,
         concurrency: 1,
       });
+      if (requestId) {
+        for (const artifact of saved.artifacts) {
+          if (artifact.error && !artifact.error.request_id) artifact.error.request_id = requestId;
+        }
+      }
 
       const failed = saved.artifacts.find((artifact) => artifact.status === "failed");
       const savedOk = saved.artifacts.every((artifact) => artifact.status === "saved");

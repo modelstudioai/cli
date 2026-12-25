@@ -21,6 +21,7 @@ import {
   priorOutcomeFromError,
   reportDeliveryResult,
   reportUrlOnlyResult,
+  safeArtifactFileName,
   safeOutPrefix,
   urlArtifactSpec,
   type DeliveryBudget,
@@ -64,6 +65,26 @@ export interface ImageDeliveryPlan {
   imagesPerRequest?: number;
   /** Preflight identities for this command run. */
   ledger: DestinationLedger;
+}
+
+/** Validate --out-prefix and delivery flags without touching the filesystem. */
+export function validateImageDeliveryPrefix(options: {
+  flags: { outDir?: string; outPrefix?: string; force?: boolean; noDownload?: boolean };
+  localize: Localize;
+  defaultPrefix: () => string;
+}): string {
+  assertDeliveryFlags(
+    {
+      outDir: options.flags.outDir,
+      force: options.flags.force,
+      noDownload: options.flags.noDownload,
+    },
+    options.localize,
+  );
+  return safeOutPrefix(options.flags.outPrefix, {
+    fallback: options.defaultPrefix,
+    localize: options.localize,
+  });
 }
 
 /**
@@ -132,7 +153,9 @@ function imageDestPaths(count: number, plan: ImageDeliveryPlan, settings: Settin
       settings,
       plan.outDir ? { flagDir: plan.outDir } : { subDir: IMAGE_SUB_DIR },
     );
-    return Array.from({ length: count }, (_entry, index) => join(directory, nameForIndex(index)));
+    return Array.from({ length: count }, (_entry, index) =>
+      join(directory, safeArtifactFileName(nameForIndex(index))),
+    );
   }
   return allocateDestPaths({
     count,
@@ -153,8 +176,8 @@ function extraImageDestPath(
   const preferred =
     plan.force && plan.explicitPrefix
       ? nextIndex === 0
-        ? `${plan.prefix}.png`
-        : `${plan.prefix}_${String(nextIndex + 1).padStart(3, "0")}.png`
+        ? safeArtifactFileName(`${plan.prefix}.png`)
+        : safeArtifactFileName(`${plan.prefix}_${String(nextIndex + 1).padStart(3, "0")}.png`)
       : `${plan.prefix}.png`;
   return allocateDestPaths({
     count: 1,
