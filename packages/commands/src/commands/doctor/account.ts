@@ -8,6 +8,7 @@ import {
   defineCommand,
   fetchModelList,
   formatCommand,
+  quoteShellArgument,
   modelsLimitsPath,
   openApiTimestampHint,
   resolveDiagnosticWindow,
@@ -19,6 +20,7 @@ import {
   type LocalizedText,
   type ResolvedWindow,
 } from "bailian-cli-core";
+import { deliveryStep, type DeliveryStep } from "../shared/delivery-step.ts";
 import { buildQuery } from "../shared/params.ts";
 import { readAccountIdentity } from "./account-identity.ts";
 import { readAccountWorkspace } from "./account-workspace.ts";
@@ -51,7 +53,7 @@ import {
   describeDelivery,
   deliverySuggestionText,
 } from "./account-display.ts";
-import { fetchLogServiceStatus, logSuggestionText } from "../log/status.ts";
+import { fetchLogServiceStatus, logNext, logSuggestionText } from "../log/status.ts";
 import { callTokenPlanApi } from "../token-plan/utils.ts";
 import type { GetSubscriptionSeatDetailsResponse } from "../token-plan/types.ts";
 import { serverCountLabel, serverCountLabelText } from "./counting.ts";
@@ -156,6 +158,16 @@ interface FieldVerdict {
   headlineI18n?: DoctorCheckResult["headlineI18n"];
   suggestion?: string;
   suggestionI18n?: DoctorCheckResult["suggestionI18n"];
+  suggestionRisk?: DoctorCheckResult["suggestionRisk"];
+}
+
+function deliverySuggestionRisk(step: DeliveryStep): DoctorCheckResult["suggestionRisk"] {
+  return step === "authorize" ||
+    step === "activate" ||
+    step === "provision" ||
+    step === "enable_switch"
+    ? "write-user-exec"
+    : "read";
 }
 
 /**
@@ -183,6 +195,7 @@ function queryVerdict(
         "zh-CN": "请求时间戳被拒绝",
       }),
       ...localizedSuggestion(localize, recovery),
+      suggestionRisk: "write-user-exec",
     };
   }
   const kind = classifyProbeError(error);
@@ -203,6 +216,7 @@ function queryVerdict(
             },
       ),
       suggestion: formatCommand(identity, "doctor auth"),
+      suggestionRisk: "read",
     };
   }
   if (kind === "timeout") {
@@ -251,8 +265,9 @@ function skippedConsole(
       localize,
       options.openApiConfigured
         ? {
-            "en-US": "AK/SK configured; Console session was not exchanged for this check",
-            "zh-CN": "已配置 AK/SK；本次检查未换取控制台会话",
+            "en-US":
+              "OpenAPI credentials configured; Console session was not exchanged for this check",
+            "zh-CN": "已配置 OpenAPI 凭证；本次检查未换取控制台会话",
           }
         : {
             "en-US": "needs a console session (not configured)",
@@ -260,11 +275,17 @@ function skippedConsole(
           },
     ),
     ...(options.openApiConfigured
-      ? localizedSuggestion(localize, {
-          "en-US": `Doctor stays read-only and does not mint a Console token. Use ${formatCommand(identity, "auth login --console")} or a Console command when you need a session.`,
-          "zh-CN": `doctor 保持只读、不会代为换取控制台令牌。需要会话时请运行 ${formatCommand(identity, "auth login --console")} 或任意控制台命令。`,
-        })
-      : { suggestion: formatCommand(identity, "doctor auth --type console") }),
+      ? {
+          ...localizedSuggestion(localize, {
+            "en-US": `Doctor stays read-only and does not mint a Console token. Use ${formatCommand(identity, "auth login --console")} or a Console command when you need a session.`,
+            "zh-CN": `doctor 保持只读、不会代为换取控制台令牌。需要会话时请运行 ${formatCommand(identity, "auth login --console")} 或任意控制台命令。`,
+          }),
+          suggestionRisk: "write-user-exec" as const,
+        }
+      : {
+          suggestion: formatCommand(identity, "doctor auth --type console"),
+          suggestionRisk: "read",
+        }),
   };
 }
 
@@ -285,6 +306,7 @@ function skippedOpenApi(
       "zh-CN": "需要 OpenAPI 凭证（AK/SK 或可复用 OAuth STS，当前不可用）",
     }),
     suggestion: formatCommand(identity, "doctor auth --type openapi"),
+    suggestionRisk: "read",
   };
 }
 
@@ -354,6 +376,7 @@ async function fieldResult(
       evidence,
       ...(verdict.suggestion ? { suggestion: verdict.suggestion } : {}),
       ...(verdict.suggestionI18n ? { suggestionI18n: verdict.suggestionI18n } : {}),
+      ...(verdict.suggestionRisk ? { suggestionRisk: verdict.suggestionRisk } : {}),
     };
   }
 }
@@ -554,9 +577,9 @@ async function checkFreeTier(
       }),
       evidence,
       structured: {
-        active: active.length,
-        exhausted: exhausted.length,
-        expired: expiredCount,
+        active: null,
+        exhausted: null,
+        expired: null,
         catalog: catalogTotal,
         catalog_reported_total: reportedTotal,
         catalog_queried: models.length,
@@ -566,6 +589,7 @@ async function checkFreeTier(
         sample: [],
       },
       suggestion: formatCommand(identity, "usage free"),
+      suggestionRisk: "read",
     };
   }
   const stops = new Map<string, boolean>();
@@ -653,6 +677,7 @@ async function checkFreeTier(
       },
     ],
     suggestion: failure?.suggestion ?? formatCommand(identity, "usage free"),
+    suggestionRisk: failure?.suggestionRisk ?? "read",
   };
 }
 
@@ -666,6 +691,7 @@ async function checkPersonalUsage(
   return {
     ...describePlanUsage(readTokenPlanWindows(unwrapResponse(raw)), localize),
     suggestion: formatCommand(identity, "usage token-plan"),
+    suggestionRisk: "read",
   };
 }
 
@@ -682,6 +708,7 @@ async function checkPersonalSubscription(
       localize,
     ),
     suggestion: formatCommand(identity, "usage token-plan"),
+    suggestionRisk: "read",
   };
 }
 
@@ -744,6 +771,8 @@ async function checkTeamPlan(
     )
       return { name, status: DoctorStatus.Unknown, reason: DoctorReason.NoData, detail: label };
     const total = countValue(page.value.Data?.Total);
+    const contradictoryTotal = total !== undefined && total < items.length;
+    const safeTotal = contradictoryTotal ? undefined : total;
     const rows = items.map((item) => ({
       ...(seats ? { expires_at: item.EndTime ?? null } : {}),
       status: item.Status ?? null,
@@ -755,7 +784,7 @@ async function checkTeamPlan(
         total: equity.CycleTotalValue ?? null,
       })),
     }));
-    structured[name] = { total, page_rows: items.length, rows };
+    structured[name] = { total: safeTotal ?? null, page_rows: items.length, rows };
     /**
      * Whether every row on this page states its assignment. Rows that fall back to
      * `AccountId` still answer "assigned?", so they do not count as a gap.
@@ -766,7 +795,7 @@ async function checkTeamPlan(
       return status === "ASSIGNED" || status === "UNASSIGNED" || Boolean(item.AccountId);
     });
     if (seats) {
-      structured.total = total;
+      structured.total = safeTotal ?? null;
       structured.page_rows = items.length;
       const assignedOnPage = items.filter((item) => {
         const status =
@@ -780,10 +809,18 @@ async function checkTeamPlan(
     }
     evidence.push(
       localize({
-        "en-US": `${label}: ${items.length} on page 1; total ${serverCountLabel(total, items.length, localize)}`,
-        "zh-CN": `${label}：首页 ${items.length} 项，总数 ${serverCountLabel(total, items.length, localize)}`,
+        "en-US": `${label}: ${items.length} on page 1; total ${serverCountLabel(safeTotal, items.length, localize)}`,
+        "zh-CN": `${label}：首页 ${items.length} 项，总数 ${serverCountLabel(safeTotal, items.length, localize)}`,
       }),
     );
+    if (contradictoryTotal) {
+      evidence.push(
+        localize({
+          "en-US": `${label}: the server total is smaller than the ${items.length} returned rows; the exact total was withheld.`,
+          "zh-CN": `${label}：服务端总数小于已返回的 ${items.length} 条，未展示精确总数。`,
+        }),
+      );
+    }
     for (const row of rows.slice(0, 3)) {
       const remaining = row.equities
         .map((equity) => `${equity.type ?? "?"} ${equity.remaining ?? "?"}/${equity.total ?? "?"}`)
@@ -799,6 +836,7 @@ async function checkTeamPlan(
     // "we could not read this", and a row that reports itself complete while one of
     // its own fields is unknown contradicts the report contract.
     const incomplete =
+      contradictoryTotal ||
       (!items.length && total !== 0) ||
       (seats && !assignmentStated) ||
       rows.some(
@@ -828,7 +866,10 @@ async function checkTeamPlan(
     structured,
     subchecks,
     ...(recovery
-      ? localizedSuggestion(localize, recovery)
+      ? {
+          ...localizedSuggestion(localize, recovery),
+          suggestionRisk: "write-user-exec" as const,
+        }
       : {
           suggestion: formatCommand(
             identity,
@@ -839,6 +880,7 @@ async function checkTeamPlan(
               ? "doctor auth --type openapi"
               : "token-plan list-seats",
           ),
+          suggestionRisk: "read" as const,
         }),
   };
 }
@@ -859,6 +901,7 @@ async function checkModelLimits(
         "zh-CN": "未配置模型 API Key",
       }),
       suggestion: formatCommand(identity, "doctor auth --type api-key"),
+      suggestionRisk: "read",
     };
   }
   interface LimitsResponse {
@@ -917,6 +960,7 @@ async function checkModelLimits(
     ],
     structured: { total: safeTotal ?? null, rows_read: quotas.length, workspaces },
     suggestion: formatCommand(identity, "quota list --model <model>"),
+    suggestionRisk: "read",
   };
 }
 
@@ -945,6 +989,7 @@ async function checkRecentUsage(
         "zh-CN": "用量报表仍在生成中",
       }),
       suggestion: formatCommand(identity, "usage summary"),
+      suggestionRisk: "read",
     };
   }
   if (
@@ -960,6 +1005,7 @@ async function checkRecentUsage(
         "zh-CN": "遥测接口未返回汇总数据",
       }),
       suggestion: formatCommand(identity, "usage summary"),
+      suggestionRisk: "read",
     };
   }
   const evidence = (overview.usages ?? [])
@@ -984,6 +1030,7 @@ async function checkRecentUsage(
       success: overview.callSuccessCount,
     },
     suggestion: formatCommand(identity, "usage summary"),
+    suggestionRisk: "read",
   };
 }
 
@@ -1055,7 +1102,11 @@ async function checkLogDelivery(
     typeof prerequisiteText === "string" ? prerequisiteText : prerequisiteText["en-US"];
   const prerequisiteZh =
     typeof prerequisiteText === "string" ? prerequisiteText : prerequisiteText["zh-CN"];
-  const suggestion = logSuggestionText(status, identity);
+  const suggestion = logSuggestionText(status, identity, {
+    workspaceId: ctx.settings.workspaceId,
+    configName: ctx.settings.configName,
+  });
+  const next = logNext(status);
   return {
     status: topStatus,
     reason: topReason,
@@ -1080,7 +1131,12 @@ async function checkLogDelivery(
       audit_prerequisite_met: auditStateKnown ? auditReady : null,
       audit_prerequisite_verified: auditStateKnown,
     },
-    ...(suggestion ? localizedSuggestion(localize, suggestion) : {}),
+    ...(suggestion
+      ? {
+          ...localizedSuggestion(localize, suggestion),
+          suggestionRisk: deliverySuggestionRisk(next.step),
+        }
+      : {}),
   };
 }
 
@@ -1115,6 +1171,16 @@ async function checkMonitorDelivery(
   const authorization = localize(authorizationText);
   const status = slrAuthorized === null ? DoctorStatus.Unknown : delivery.status;
   const reason = slrAuthorized === null ? DoctorReason.Inconclusive : delivery.reason;
+  const statusCommand = formatCommand(
+    identity,
+    [
+      "monitor delivery status",
+      ...(workspaceId ? ["--workspace-id", quoteShellArgument(workspaceId, process.platform)] : []),
+      ...(ctx.settings.configName && ctx.settings.configName !== "default"
+        ? ["--config", quoteShellArgument(ctx.settings.configName, process.platform)]
+        : []),
+    ].join(" "),
+  );
   return {
     status,
     reason,
@@ -1131,12 +1197,10 @@ async function checkMonitorDelivery(
     },
     ...localizedSuggestion(
       localize,
-      deliverySuggestionText(
-        slrAuthorized,
-        serviceStatus,
-        deliverySwitch,
-        formatCommand(identity, "monitor delivery status"),
-      ),
+      deliverySuggestionText(slrAuthorized, serviceStatus, deliverySwitch, statusCommand),
+    ),
+    suggestionRisk: deliverySuggestionRisk(
+      deliveryStep(slrAuthorized, serviceStatus, deliverySwitch),
     ),
   };
 }
@@ -1249,6 +1313,25 @@ export default defineCommand({
       ) => ReturnType<typeof checkLogDelivery>,
     ) => {
       const field = fieldOf(id);
+      let region: string | undefined;
+      if (consoleSurface) {
+        try {
+          region = consoleSurface.client.consoleTarget.region;
+        } catch {
+          return skippedConsole(field, localize, identity, { openApiConfigured: canOpenApi });
+        }
+      } else {
+        region = settings.consoleRegion;
+        if (region === undefined) {
+          try {
+            region = ctx.client.consoleTarget.region;
+          } catch {
+            return skippedConsole(field, localize, identity, { openApiConfigured: canOpenApi });
+          }
+        }
+      }
+      if (!(TELEMETRY_SUPPORTED_REGIONS as readonly string[]).includes(region))
+        return telemetryRegionSkip(field, localize, region);
       if (!consoleSurface)
         return skippedConsole(field, localize, identity, { openApiConfigured: canOpenApi });
       return fieldResult(
@@ -1256,11 +1339,23 @@ export default defineCommand({
         localize,
         identity,
         async () => {
-          const { region } = consoleSurface.client.consoleTarget;
-          if (!(TELEMETRY_SUPPORTED_REGIONS as readonly string[]).includes(region))
-            return telemetryRegionSkip(field, localize, region);
           if (!settings.workspaceId) return read(consoleSurface, localize, identity, queryWindow);
-          const { switchAgent } = await workspace();
+          let switchAgent: number | undefined;
+          try {
+            ({ switchAgent } = await workspace());
+          } catch (error) {
+            return {
+              status: DoctorStatus.Unknown,
+              reason: DoctorReason.NotRun,
+              ...localizedHeadline(localize, {
+                "en-US": "Target workspace identity could not be resolved; no telemetry query sent",
+                "zh-CN": "无法确定目标空间查询身份，未发送遥测请求",
+              }),
+              evidence: [errorText(error, secrets)],
+              suggestion: formatCommand(identity, "workspace list"),
+              suggestionRisk: "read",
+            };
+          }
           if (switchAgent === undefined)
             return {
               status: DoctorStatus.Unknown,
@@ -1270,6 +1365,7 @@ export default defineCommand({
                 "zh-CN": "未确定目标空间查询身份，未发送遥测请求",
               }),
               suggestion: formatCommand(identity, "workspace list"),
+              suggestionRisk: "read",
             };
           scopedClient ??= consoleSurface.client.withConsoleSwitchAgent(switchAgent);
           return read({ ...consoleSurface, client: scopedClient }, localize, identity, queryWindow);

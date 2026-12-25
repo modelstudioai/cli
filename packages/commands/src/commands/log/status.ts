@@ -1,4 +1,9 @@
-import { formatCommand, type Identity, type LocalizedText } from "bailian-cli-core";
+import {
+  formatCommand,
+  quoteShellArgument,
+  type Identity,
+  type LocalizedText,
+} from "bailian-cli-core";
 import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
 import {
   defineTelemetryCommand,
@@ -63,11 +68,24 @@ export function logNext(status: LogServiceStatus): {
 export function logSuggestionText(
   status: LogServiceStatus,
   identity: Pick<Identity, "binName" | "commandInvocation">,
+  context: { workspaceId?: string; configName?: string; platform?: NodeJS.Platform } = {},
 ): LocalizedText | undefined {
   const next = logNext(status);
   if (next.step === "ready") return undefined;
   const actionable = next.step === "provision" || next.step === "enable_switch";
-  const command = formatCommand(identity, actionable ? `log ${next.target} enable` : "log status");
+  const platform = context.platform ?? process.platform;
+  const selectors = [
+    ...(context.workspaceId
+      ? ["--workspace-id", quoteShellArgument(context.workspaceId, platform)]
+      : []),
+    ...(context.configName && context.configName !== "default"
+      ? ["--config", quoteShellArgument(context.configName, platform)]
+      : []),
+  ];
+  const command = formatCommand(
+    identity,
+    [actionable ? `log ${next.target} enable` : "log status", ...selectors].join(" "),
+  );
   if (next.step === "activate") {
     const target = next.target === "audit" ? "audit" : "inference";
     return {
@@ -168,7 +186,10 @@ export default defineTelemetryCommand({
         textChunks.push(`${color.bold(padEnd(label, maxLabel + 2))}${value}\n`);
       }
 
-      const suggestion = logSuggestionText(status, identity);
+      const suggestion = logSuggestionText(status, identity, {
+        workspaceId: settings.workspaceId,
+        configName: settings.configName,
+      });
       if (suggestion) textChunks.push(color.dim(`\n${localize(suggestion)}`));
 
       text = textChunks.join("").replace(/\n$/, "");

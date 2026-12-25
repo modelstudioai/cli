@@ -133,19 +133,21 @@ describe("doctor report contract", () => {
       reason: null,
       ...localizedHeadline(localize, { "en-US": "English headline", "zh-CN": "中文结论" }),
       ...localizedSuggestion(localize, { "en-US": "English action", "zh-CN": "中文建议" }),
+      suggestionRisk: "write-user-exec",
     };
     const report = buildDoctorReport({ command: "doctor", mode: "offline", checks: [row] });
     expect(report.findings[0]?.conclusion).toEqual({
       "en-US": "English headline",
       "zh-CN": "中文结论",
     });
-    expect(report.findings[0]?.nextSteps[0]?.action).toEqual({
-      "en-US": "English action",
-      "zh-CN": "中文建议",
+    expect(report.findings[0]?.nextSteps[0]).toEqual({
+      action: { "en-US": "English action", "zh-CN": "中文建议" },
+      risk: "write-user-exec",
     });
     expect(doctorChecks(report)[0]).toMatchObject({
       headlineI18n: row.headlineI18n,
       suggestionI18n: row.suggestionI18n,
+      suggestionRisk: "write-user-exec",
     });
   });
 

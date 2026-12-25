@@ -57,6 +57,7 @@ describe("incomplete PATH reports", () => {
     vi.mocked(scanPathHits).mockResolvedValue(result);
     const report = await checkPath(identity, context, localize);
     expect(report.status).toBe(DoctorStatus.Warn);
+    expect(report.suggestionRisk).not.toBe("write-user-exec");
     const text = JSON.stringify(report);
     expect(text).toMatch(/complete result|incomplete|duplicate installs cannot be confirmed/i);
     expect(text).not.toMatch(

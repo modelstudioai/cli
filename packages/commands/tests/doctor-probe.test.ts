@@ -113,7 +113,7 @@ describe("probe failure classification", () => {
     // `UnauthorizedOperation` names an ACL refusal, not a rejected identity, and
     // the auth list is matched before the permission list. Matching the bare word
     // turned a pure permission denial into a red row and exit code 1.
-    for (const httpStatus of [200, 403] as const) {
+    for (const httpStatus of [200, 401, 403] as const) {
       expect(
         classifyProbeError(
           new BailianError("operation is not authorized", ExitCode.GENERAL, undefined, {
@@ -178,6 +178,22 @@ describe("probe failure classification", () => {
     ).not.toContain(secret);
     expect(redactSecrets(`Authorization: Bearer ${secret}`, [secret])).not.toContain(secret);
     expect(redactSecrets("Signature=abcDEF123", [])).toContain("[REDACTED]");
+  });
+
+  test("URL credentials, query values, and fragments are redacted without losing context", () => {
+    const redacted = redactSecrets(
+      "request to https://user:password@example.test/v1/resource?token=secret-value&page=2#access_token=fragment-value failed (HTTP 401).",
+    );
+    expect(redacted).toContain("https://[REDACTED]@example.test/v1/resource");
+    expect(redacted).toContain("token=[REDACTED]&page=[REDACTED]");
+    expect(redacted).toContain("#[REDACTED]");
+    expect(redacted).toContain("(HTTP 401).");
+    expect(redacted).not.toMatch(/user:password|secret-value|fragment-value/);
+    expect(redactSecrets("https://[invalid")).toContain("[REDACTED URL]");
+    const bareQuery = redactSecrets("request to https://example.test/v1?secret-value failed");
+    expect(bareQuery).toContain("https://example.test/v1?[REDACTED]");
+    expect(bareQuery).not.toContain("secret-value");
+    expect(redactSecrets("https://example.test/v1/resource-path")).toContain("/v1/resource-path");
   });
 
   test("errorText keeps request context after a long server message", () => {

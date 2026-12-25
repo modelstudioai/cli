@@ -150,8 +150,11 @@ export async function readModelLimits(
         return [{ scope, workspace: scope === "account" ? null : workspaceId, ...spec }];
       });
     });
+  const unknownWorkspace = expandedRows.some(
+    (row) => row.scope === "workspace" && row.workspace === null,
+  );
   const rowsByKey = new Map<string, (typeof expandedRows)[number]>();
-  for (const row of expandedRows) {
+  for (const [index, row] of expandedRows.entries()) {
     const key = JSON.stringify([
       row.scope,
       // Account limits repeat on workspace rows; their identity is the limit itself.
@@ -161,11 +164,13 @@ export async function readModelLimits(
       row.usage,
       row.usage_period_seconds,
       row.usage_unit,
+      ...(row.scope === "workspace" && row.workspace === null ? [index] : []),
     ]);
     if (!rowsByKey.has(key)) rowsByKey.set(key, row);
   }
   const rows = [...rowsByKey.values()];
   const verified =
+    !unknownWorkspace &&
     rows.length > 0 &&
     rows.every(
       (row) =>
@@ -174,11 +179,25 @@ export async function readModelLimits(
     );
   return {
     status: verified ? DoctorStatus.Pass : DoctorStatus.Unknown,
-    reason: verified ? null : rows.length ? DoctorReason.Inconclusive : DoctorReason.NoData,
-    ...localizedHeadline(localize, {
-      "en-US": `${model}: ${rows.length} scoped rate limits on this page`,
-      "zh-CN": `${model}：本页 ${rows.length} 项分范围限额`,
-    }),
+    reason: verified
+      ? null
+      : unknownWorkspace
+        ? DoctorReason.Inconclusive
+        : rows.length
+          ? DoctorReason.Inconclusive
+          : DoctorReason.NoData,
+    ...localizedHeadline(
+      localize,
+      unknownWorkspace
+        ? {
+            "en-US": `${model}: workspace identity missing; scoped rate limits are inconclusive`,
+            "zh-CN": `${model}：缺少空间身份，分范围限额无法核验`,
+          }
+        : {
+            "en-US": `${model}: ${rows.length} scoped rate limits on this page`,
+            "zh-CN": `${model}：本页 ${rows.length} 项分范围限额`,
+          },
+    ),
     structured: {
       model,
       source: route === "openapi" ? "ListModelLimits" : "models/limits",

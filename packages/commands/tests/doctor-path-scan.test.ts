@@ -264,6 +264,34 @@ describe("PATH scan worker integration", () => {
     }
   });
 
+  test.runIf(process.platform !== "win32")(
+    "an empty top-level PATH scans the current directory in the real child",
+    async () => {
+      const root = fixtureRoot();
+      const executable = join(root, "bl");
+      writeFileSync(executable, "#!/bin/sh\nexit 99\n");
+      chmodSync(executable, 0o755);
+      const savedPath = process.env.PATH;
+      const previousDirectory = process.cwd();
+      try {
+        process.chdir(root);
+        process.env.PATH = "";
+        const result = await scanPathHits(["bl"], 250, 2000, undefined, executable);
+        expect(result).toMatchObject({
+          hits: [join(".", "bl")],
+          skipped: [],
+          unexamined: [],
+          targets: { [join(".", "bl")]: realpathSync(executable) },
+          versionsComplete: true,
+        });
+      } finally {
+        process.chdir(previousDirectory);
+        if (savedPath === undefined) delete process.env.PATH;
+        else process.env.PATH = savedPath;
+      }
+    },
+  );
+
   test.runIf(process.platform !== "win32" && process.getuid?.() !== 0)(
     "an unreadable directory is skipped by the real child",
     async () => {
@@ -313,6 +341,89 @@ describe("PATH scan worker integration", () => {
       expect(result.skipped).toEqual([]);
     },
   );
+
+  test("POSIX empty PATH entries scan the current directory", async () => {
+    const root = fixtureRoot();
+    const executable = join(root, "bl");
+    writeFileSync(executable, "#!/bin/sh\n");
+    chmodSync(executable, 0o755);
+    const previousDirectory = process.cwd();
+    try {
+      process.chdir(root);
+      const result = await scanPathHitsInProcess(
+        request(`:${delimiter}`, { entry: executable }),
+        () => {},
+      );
+      expect(result.hits).toEqual([join(".", "bl")]);
+      expect(result.targets[join(".", "bl")]).toBe(realpathSync(executable));
+    } finally {
+      process.chdir(previousDirectory);
+    }
+  });
+
+  test.each([
+    [".CMD", '"%~dp0\\node_modules\\bailian-cli\\dist\\index.js" %*\r\n'],
+    [".PS1", '& "$PSScriptRoot\\node_modules\\bailian-cli\\dist\\index.js" @args\r\n'],
+  ] as const)(
+    "Windows %s launchers resolve to the JS entry of the same installation",
+    async (extension, source) => {
+      const root = fixtureRoot();
+      const packageRoot = join(root, "node_modules", "bailian-cli");
+      const distDir = join(packageRoot, "dist");
+      mkdirSync(distDir, { recursive: true });
+      writeFileSync(
+        join(packageRoot, "package.json"),
+        JSON.stringify({ name: "bailian-cli", version: "9.8.7" }),
+      );
+      const entry = join(distDir, "index.js");
+      writeFileSync(entry, "console.log('fixture');\n");
+      const launcher = join(root, `bl${extension}`);
+      writeFileSync(launcher, source);
+      const result = await scanPathHitsInProcess(
+        request(root, { platform: "win32", pathext: ".CMD;.PS1", entry }),
+        () => {},
+      );
+      expect(result.hits).toEqual([launcher]);
+      expect(result.targets[launcher]).toBe(realpathSync(entry));
+      expect(result.versions[launcher]).toBe("9.8.7");
+    },
+  );
+
+  test("an unreadable Windows launcher remains a hit without a resolved JS target", async () => {
+    const root = fixtureRoot();
+    const launcher = join(root, "BL.CMD");
+    writeFileSync(launcher, '"%~dp0\\node_modules\\bailian-cli\\dist\\index.js" %*\r\n');
+    let launcherReads = 0;
+    vi.doMock("node:fs/promises", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("node:fs/promises")>();
+      return {
+        ...actual,
+        readFile: vi.fn(async (path: string | URL | Buffer) => {
+          if (String(path) === launcher) {
+            launcherReads += 1;
+            throw Object.assign(new Error("unreadable launcher"), { code: "EACCES" });
+          }
+          return actual.readFile(path, "utf8");
+        }),
+      };
+    });
+    vi.resetModules();
+    try {
+      const { scanPathHitsInProcess: scanWindows } =
+        await import("../src/commands/doctor/path-scan.ts");
+      const result = await scanWindows(
+        request(root, { platform: "win32", pathext: ".CMD" }),
+        () => {},
+      );
+      expect(result.hits).toEqual([launcher]);
+      expect(result.targets[launcher]).toBe(realpathSync(launcher));
+      expect(result.skipped).toEqual([]);
+      expect(launcherReads).toBe(1);
+    } finally {
+      vi.doUnmock("node:fs/promises");
+      vi.resetModules();
+    }
+  });
 
   test("package ownership walks past unrelated manifests without running the hit", async () => {
     const root = fixtureRoot();
@@ -370,14 +481,17 @@ describe("PATH scan worker integration", () => {
     async (kind) => {
       const root = fixtureRoot();
       const first = join(root, "BL.CMD");
+      let missingCandidateStats = 0;
       if (kind === "directory") mkdirSync(first);
       else {
+        writeFileSync(first, "@echo off\r\n");
         vi.doMock("node:fs/promises", async (importOriginal) => {
           const actual = await importOriginal<typeof import("node:fs/promises")>();
           return {
             ...actual,
             stat: vi.fn(async (path: string | URL | Buffer) => {
               if (String(path) === first) {
+                missingCandidateStats += 1;
                 throw Object.assign(new Error("missing candidate"), { code: "ENOENT" });
               }
               return actual.stat(path);
@@ -397,6 +511,7 @@ describe("PATH scan worker integration", () => {
         );
         expect(result.hits).toEqual([second]);
         expect(result.skipped).toEqual([]);
+        expect(missingCandidateStats).toBe(kind === "missing candidate" ? 1 : 0);
       } finally {
         vi.doUnmock("node:fs/promises");
         vi.resetModules();

@@ -22,7 +22,11 @@ function fallbackResult(
       snapshot?.unexamined ??
       request.path
         .split(request.platform === "win32" ? ";" : ":")
-        .filter((path) => path && !completed.has(path)),
+        .map((directory) => (request.platform === "win32" ? directory : directory || "."))
+        .filter(
+          (directory) =>
+            (request.platform !== "win32" || directory.length > 0) && !completed.has(directory),
+        ),
     versions: {},
     targets: snapshot?.targets ?? {},
     versionsComplete: false,
@@ -123,7 +127,7 @@ export async function scanPathHits(
     totalBudgetMs,
   };
   const allUnexamined = () => fallbackResult(request, new Set());
-  if (!path)
+  if (!path && process.platform === "win32")
     return {
       hits: [],
       skipped: [],

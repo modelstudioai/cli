@@ -1,5 +1,5 @@
 import { constants, access, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 export interface PathScanRequest {
   path: string;
@@ -70,6 +70,29 @@ async function packageVersion(hit: string, npmPackage: string): Promise<string |
   return undefined;
 }
 
+async function windowsLauncherTarget(path: string): Promise<string | undefined> {
+  try {
+    const source = await readFile(path, "utf8");
+    const match = source.match(
+      /(?:%dp0%|%~dp0|\$basedir|\$PSScriptRoot)[\\/]([^"'\r\n]+\.(?:js|mjs|cjs))/i,
+    );
+    if (!match) return undefined;
+    const target = resolve(dirname(path), match[1]!.replaceAll("\\", "/"));
+    return (await stat(target)).isFile() ? await realpath(target) : undefined;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (
+      code === "ENOENT" ||
+      code === "ENOTDIR" ||
+      code === "ELOOP" ||
+      code === "EACCES" ||
+      code === "EPERM"
+    )
+      return undefined;
+    throw error;
+  }
+}
+
 async function executableTarget(path: string, platform: NodeJS.Platform): Promise<string | null> {
   try {
     const info = await stat(path);
@@ -95,13 +118,18 @@ async function executableTarget(path: string, platform: NodeJS.Platform): Promis
       throw error;
     }
   }
+  let resolved: string;
   try {
-    return await realpath(path);
+    resolved = await realpath(path);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return null;
     throw error;
   }
+  if (platform === "win32" && /\.(?:cmd|bat|ps1)$/i.test(path)) {
+    return (await windowsLauncherTarget(path)) ?? resolved;
+  }
+  return resolved;
 }
 
 export async function scanPathHitsInProcess(
@@ -109,7 +137,10 @@ export async function scanPathHitsInProcess(
   progress: (path: string) => void,
   onEnumeration?: (result: PathScanResult) => void,
 ): Promise<PathScanResult> {
-  const directories = request.path.split(request.platform === "win32" ? ";" : ":").filter(Boolean);
+  const directories = request.path
+    .split(request.platform === "win32" ? ";" : ":")
+    .map((directory) => (request.platform === "win32" ? directory : directory || "."))
+    .filter((directory) => request.platform !== "win32" || directory.length > 0);
   const result: PathScanResult = {
     hits: [],
     skipped: [],
@@ -184,7 +215,7 @@ export async function scanPathHitsInProcess(
     // Keep the target unknown when the entry cannot be resolved.
   }
   for (const hit of result.hits) {
-    const version = await packageVersion(hit, request.npmPackage);
+    const version = await packageVersion(result.targets[hit] ?? hit, request.npmPackage);
     if (version) result.versions[hit] = version;
   }
   return result;

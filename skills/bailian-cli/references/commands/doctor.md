@@ -193,7 +193,7 @@ bl doctor ask --message "InvalidApiKey" --output json
 #### Notes
 
 - Touches the network: probes are read-only and non-billable (model list / one workspace page). It never refreshes tokens or writes configuration.
-- OpenAPI AK/SK has no safe probe wired yet, so it is reported as not verified rather than assumed valid.
+- OpenAPI credentials have no safe probe wired yet, so they are reported as not verified rather than assumed valid.
 
 #### Examples
 

@@ -65,6 +65,7 @@ async function context(
   env: NodeJS.ProcessEnv = {},
   flags: ResolutionSources["flags"] = {},
   prepared = false,
+  readOnlyCredentials = false,
 ) {
   await writeConfigFile({ ...file }, "selected");
   const sources: ResolutionSources = { file, env, flags, configName: "selected" };
@@ -76,6 +77,7 @@ async function context(
     localize: (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]),
     command: {
       auth: "console",
+      ...(readOnlyCredentials ? { readOnlyCredentials: true } : {}),
       ...(prepared
         ? { prepare: async () => ({ data: undefined, preview: {}, risk: null, notices: [] }) }
         : {}),
@@ -676,6 +678,24 @@ test("static dry-run and read-only auth snapshot never exchange tokens", async (
     expect(describeAuthState(ctx.sources)).toMatchObject({ openapi: { source: "env" } });
     expect(describeAuthState(ctx.sources).console).toBeUndefined();
     expect(requests.calls).toHaveLength(0);
+  });
+});
+
+test("read-only Console commands cannot exchange or persist a token", async () => {
+  await withIsolatedHome(async () => {
+    const ctx = await context(
+      invalidated({ access_token: "expired-token" }),
+      hostCredentials,
+      {},
+      false,
+      true,
+    );
+    const requests = backend();
+    await expect(
+      authStage(ctx, () => ctx.client.console("test.api", {}).then(() => {})),
+    ).rejects.toBeInstanceOf(CredentialError);
+    expect(requests.calls).toHaveLength(0);
+    expect(readConfigFile("selected").access_token).toBe("expired-token");
   });
 });
 

@@ -9,7 +9,6 @@ import {
   formatCommand,
   getApiKeyLoginKind,
   maskToken,
-  unwrapConsoleResponse,
   type CommandContext,
   type ConsoleCredential,
   type DoctorCheckResult,
@@ -32,6 +31,7 @@ import {
   type DoctorLocalContext,
 } from "./local-context.ts";
 import { doctorRuntimeSources } from "./runtime-sources.ts";
+import { inspectConsoleWorkspacePage } from "./account-workspace.ts";
 
 type ProbeSurface = Pick<CommandContext, "client" | "identity" | "localize" | "settings">;
 
@@ -58,20 +58,21 @@ interface KindVerdict {
 function verdictForKind(
   kind: ProbeFailureKind,
   localize: Localize,
-  host: string,
+  host: LocalizedText | string,
   options: {
     localIsVerdict?: boolean;
     localMeaning?: LocalizedText;
   } = {},
 ): KindVerdict {
   const { localIsVerdict = true } = options;
+  const hostText = typeof host === "string" ? { "en-US": host, "zh-CN": host } : host;
   if (kind === "auth") {
     return {
       status: DoctorStatus.Fail,
       reason: null,
       ...localizedHeadline(localize, {
-        "en-US": `rejected by ${host}`,
-        "zh-CN": `${host} 明确拒绝该凭证`,
+        "en-US": `rejected by ${hostText["en-US"]}`,
+        "zh-CN": `${hostText["zh-CN"]} 明确拒绝该凭证`,
       }),
     };
   }
@@ -80,8 +81,8 @@ function verdictForKind(
       status: DoctorStatus.Unknown,
       reason: DoctorReason.NoPermission,
       ...localizedHeadline(localize, {
-        "en-US": `not verified: ${host} denied this read-only probe (credential may still be valid)`,
-        "zh-CN": `未能核验：${host} 拒绝了本次只读探针（凭证本身未必失效）`,
+        "en-US": `not verified: ${hostText["en-US"]} denied this read-only probe (credential may still be valid)`,
+        "zh-CN": `未能核验：${hostText["zh-CN"]} 拒绝了本次只读探针（凭证本身未必失效）`,
       }),
     };
   }
@@ -135,8 +136,8 @@ function verdictForKind(
       status: DoctorStatus.Unknown,
       reason: DoctorReason.Inconclusive,
       ...localizedHeadline(localize, {
-        "en-US": `${host} answered with an error; credential validity is undetermined`,
-        "zh-CN": `${host} 返回了错误，凭证有效性未判定`,
+        "en-US": `${hostText["en-US"]} answered with an error; credential validity is undetermined`,
+        "zh-CN": `${hostText["zh-CN"]} 返回了错误，凭证有效性未判定`,
       }),
     };
   }
@@ -211,6 +212,7 @@ async function checkApiKeyOnline(
         }),
       ],
       suggestion: formatCommand(identity, "auth login --api-key <key>"),
+      suggestionRisk: "write-user-exec",
     };
   }
 
@@ -273,6 +275,7 @@ async function checkApiKeyOnline(
               "zh-CN": "请先检查代理、DNS 与可达性，再重跑本检查；此时不要动 Key。",
             },
     ),
+    suggestionRisk: implicatesCredential(kind) ? "write-user-exec" : "read",
   };
 }
 
@@ -298,13 +301,9 @@ async function probeStoredConsoleToken(
     "console",
     () => readOnly.console(LIST_MY_WORKSPACES_API, workspaceListRequest(1)),
     (raw) => {
-      const unwrapped = unwrapConsoleResponse(raw);
-      const page =
-        unwrapped !== null && typeof unwrapped === "object" && !Array.isArray(unwrapped)
-          ? (unwrapped as { list?: unknown })
-          : undefined;
-      if (!page || !Array.isArray(page.list)) return false;
-      workspaceRows = page.list.length;
+      const page = inspectConsoleWorkspacePage(raw);
+      if (page.malformed) return false;
+      workspaceRows = page.rows.length;
       return true;
     },
     secrets,
@@ -362,8 +361,9 @@ async function checkConsoleOnline(
           localize,
           openApiReady
             ? {
-                "en-US": "AK/SK configured; Console session was not exchanged for this check",
-                "zh-CN": "已配置 AK/SK；本次检查未换取控制台会话",
+                "en-US":
+                  "OpenAPI credentials configured; Console session was not exchanged for this check",
+                "zh-CN": "已配置 OpenAPI 凭证；本次检查未换取控制台会话",
               }
             : { "en-US": "no console credential", "zh-CN": "未配置控制台凭证" },
         ),
@@ -373,6 +373,7 @@ async function checkConsoleOnline(
               "zh-CN": `doctor 保持只读、不会代为换取控制台令牌。需要会话时请运行 ${formatCommand(identity, "auth login --console")} 或任意控制台命令。`,
             })
           : { suggestion: formatCommand(identity, "auth login --console") }),
+        suggestionRisk: "write-user-exec",
       };
     }
     // OAuth is in scope, but there is no cached console token to probe without
@@ -395,6 +396,7 @@ async function checkConsoleOnline(
         "en-US": `Run a Console command or ${formatCommand(identity, "auth login --oauth")} to obtain a session, then re-run doctor auth; doctor never refreshes tokens.`,
         "zh-CN": `请先运行控制台命令或 ${formatCommand(identity, "auth login --oauth")} 取得会话，再重跑 doctor auth；doctor 不会刷新令牌。`,
       }),
+      suggestionRisk: "write-user-exec",
     };
   }
 
@@ -434,6 +436,7 @@ async function checkConsoleOnline(
         }),
       ],
       ...localizedSuggestion(localize, reauthSuggestionText),
+      suggestionRisk: "write-user-exec",
     };
   }
 
@@ -461,7 +464,7 @@ async function checkConsoleOnline(
       },
     };
   }
-  const verdict = verdictForKind(probed.kind, localize, localize(CONSOLE_LABEL), {
+  const verdict = verdictForKind(probed.kind, localize, CONSOLE_LABEL, {
     localIsVerdict: true,
     localMeaning: {
       "en-US": "console session is not usable locally (signed out or expired)",
@@ -479,22 +482,30 @@ async function checkConsoleOnline(
       localize,
       probed.recovery
         ? probed.recovery
-        : implicatesCredential(probed.kind)
-          ? via === "oauth-cache"
-            ? {
-                "en-US": `Sign in again with ${formatCommand(identity, "auth login --oauth")}.`,
-                "zh-CN": `请重新登录：${formatCommand(identity, "auth login --oauth")}。`,
-              }
-            : {
-                "en-US": `Sign in again with ${formatCommand(identity, "auth login --console")}.`,
-                "zh-CN": `请重新登录：${formatCommand(identity, "auth login --console")}。`,
-              }
-          : {
+        : probed.kind === "permission"
+          ? {
               "en-US":
-                "This run could not ask the gateway; retry once, or check proxy and network.",
-              "zh-CN": "本次未能向网关求证；请重试一次，或检查代理与网络。",
-            },
+                "Check that this identity has permission to read workspace information; a permission denial does not invalidate the credential.",
+              "zh-CN": "请确认该身份有权读取工作空间信息；权限拒绝不代表凭证失效。",
+            }
+          : implicatesCredential(probed.kind)
+            ? via === "oauth-cache"
+              ? {
+                  "en-US": `Sign in again with ${formatCommand(identity, "auth login --oauth")}.`,
+                  "zh-CN": `请重新登录：${formatCommand(identity, "auth login --oauth")}。`,
+                }
+              : {
+                  "en-US": `Sign in again with ${formatCommand(identity, "auth login --console")}.`,
+                  "zh-CN": `请重新登录：${formatCommand(identity, "auth login --console")}。`,
+                }
+            : {
+                "en-US":
+                  "This run could not ask the gateway; retry once, or check proxy and network.",
+                "zh-CN": "本次未能向网关求证；请重试一次，或检查代理与网络。",
+              },
     ),
+    suggestionRisk:
+      probed.recovery || implicatesCredential(probed.kind) ? "write-user-exec" : "read",
   };
 }
 
@@ -504,7 +515,7 @@ const CONSOLE_LABEL: LocalizedText = {
 };
 
 /**
- * `auth.openapi` — presence only. There is no zero-side-effect AK/SK probe
+ * `auth.openapi` — presence only. There is no zero-side-effect signing probe
  * wired in yet (it needs an agreed read-only OpenAPI action and the permission
  * profile it requires), so the verdict stays honestly `not_run`.
  */
@@ -514,8 +525,8 @@ function checkOpenApiPresence(
   localize: Localize,
 ): DoctorCheckResult {
   const scope = localize({
-    "en-US": "OpenAPI AK/SK presence; server-side validity is not probed yet",
-    "zh-CN": "OpenAPI AK/SK 是否配置；服务端有效性暂未探测",
+    "en-US": "OpenAPI credentials presence; server-side validity is not probed yet",
+    "zh-CN": "OpenAPI 凭证是否配置；服务端有效性暂未探测",
   });
   const base = { id: "auth.openapi", section: DoctorSection.Credentials, scope };
   const credential = context.auth.openapi;
@@ -535,8 +546,8 @@ function checkOpenApiPresence(
         }),
         evidence: [
           localize({
-            "en-US": "mode oauth · no static AK/SK resolved for this report",
-            "zh-CN": "mode oauth · 本报告未解析到静态 AK/SK",
+            "en-US": "mode oauth · no cached OpenAPI credential resolved for this report",
+            "zh-CN": "mode oauth · 本报告未解析到缓存的 OpenAPI 凭证",
           }),
         ],
         ...localizedSuggestion(localize, {
@@ -544,6 +555,7 @@ function checkOpenApiPresence(
             "OAuth availability locally is not the same as a verified signing session. Use an OpenAPI command when you need a live check.",
           "zh-CN": "本地启用 OAuth 不等于已核验签名会话。需要实时核验时请运行实际的 OpenAPI 命令。",
         }),
+        suggestionRisk: "read",
       };
     }
     return {
@@ -555,6 +567,7 @@ function checkOpenApiPresence(
         "zh-CN": "未配置 OpenAPI AccessKey",
       }),
       suggestion: formatCommand(identity, "auth login --open-api"),
+      suggestionRisk: "write-user-exec",
     };
   }
 
@@ -589,6 +602,7 @@ function checkOpenApiPresence(
               "zh-CN": `请用 ${formatCommand(identity, "auth login --open-api")} 重新保存 AccessKey（静态 AK/SK 不会自动续期）。`,
             },
       ),
+      suggestionRisk: "write-user-exec",
     };
   }
 
@@ -608,10 +622,11 @@ function checkOpenApiPresence(
     ],
     ...localizedSuggestion(localize, {
       "en-US":
-        "Verify AK/SK through the OpenAPI command you actually need (for example connector or managed-agent calls).",
+        "Verify these OpenAPI credentials through the command you actually need (for example connector or managed-agent calls).",
       "zh-CN":
-        "请通过实际需要使用的 OpenAPI 命令核验 AK/SK（例如 connector 或 managed-agent 相关调用）。",
+        "请通过实际需要使用的 OpenAPI 命令核验这些凭证（例如 connector 或 managed-agent 相关调用）。",
     }),
+    suggestionRisk: "read",
   };
 }
 
@@ -670,8 +685,8 @@ export default defineCommand({
     },
     {
       "en-US":
-        "OpenAPI AK/SK has no safe probe wired yet, so it is reported as not verified rather than assumed valid.",
-      "zh-CN": "OpenAPI AK/SK 暂未接入安全探针，因此标记为未核验，而不是默认有效。",
+        "OpenAPI credentials have no safe probe wired yet, so they are reported as not verified rather than assumed valid.",
+      "zh-CN": "OpenAPI 凭证暂未接入安全探针，因此标记为未核验，而不是默认有效。",
     },
   ],
   async run(ctx) {

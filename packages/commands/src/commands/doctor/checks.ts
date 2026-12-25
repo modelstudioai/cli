@@ -22,6 +22,7 @@ export type { PathScanResult } from "./path-scan.ts";
 import {
   aggregateStatus,
   agentRepairSummary,
+  agentRepairSummaryRisk,
   buildAgentMcpCheck,
   attentionHosts,
   hostSubcheck,
@@ -408,6 +409,7 @@ export async function checkPath(
         "en-US": "Check slow PATH entries and retry.",
         "zh-CN": "请检查响应缓慢的 PATH 目录后重试。",
       }),
+      suggestionRisk: "read",
     };
   }
 
@@ -430,6 +432,7 @@ export async function checkPath(
         "en-US": "Check PATH access and the running executable, then retry.",
         "zh-CN": "请检查 PATH 访问和当前运行文件后重试。",
       }),
+      suggestionRisk: "read",
     };
   }
 
@@ -452,6 +455,7 @@ export async function checkPath(
         "zh-CN":
           "PATH 扫描不完整（目录无权限，或条目间的预算耗尽），其中一个目录里的安装就看不见。请修复访问或精简 PATH，再重跑。",
       }),
+      suggestionRisk: "read",
     };
   }
 
@@ -568,6 +572,7 @@ export async function checkPath(
               "zh-CN": `这份报告和终端实际会跑的不是同一份 bl：${shortEntry} 对比 ${detail}。`,
             },
       ),
+      suggestionRisk: runningIsOnPath ? "write-user-exec" : "read",
     };
   }
 
@@ -773,8 +778,9 @@ export function checkConfig(
       }),
       evidence: [
         localize({
-          "en-US": "JSON parse failed; runtime fell back to defaults",
-          "zh-CN": "JSON 解析失败；运行时已回退到默认配置",
+          "en-US":
+            "Config is not valid JSON or its root is not an object; runtime fell back to defaults",
+          "zh-CN": "配置不是有效的 JSON，或根节点不是对象；运行时已回退到默认配置",
         }),
       ],
       ...localizedSuggestion(localize, {
@@ -937,7 +943,15 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
     scan.entries.some((entry) => entry.state === "broken_link"),
   );
 
-  const linkCount = scans.reduce((total, scan) => total + scan.entries.length, 0);
+  const entryCount = scans.reduce((total, scan) => total + scan.entries.length, 0);
+  const linkCount = scans.reduce(
+    (total, scan) =>
+      total +
+      scan.entries.filter((entry) =>
+        ["installed", "foreign_link", "broken_link"].includes(entry.state),
+      ).length,
+    0,
+  );
   const scope = localize({
     "en-US": "Per-host skill links and host config readability",
     "zh-CN": "逐宿主技能软链与宿主目录可读性",
@@ -954,8 +968,8 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
     .map((scan) => scan.target.id)
     .join(", ");
   const inventoryText = {
-    "en-US": `${canonical.length} skill(s) · ${scans.length} host(s) · ${linkCount} link(s)`,
-    "zh-CN": `${canonical.length} 个技能 · ${scans.length} 个宿主 · ${linkCount} 个软链`,
+    "en-US": `${canonical.length} skill(s) · ${scans.length} host(s) · ${entryCount} entry/entries (${linkCount} known link(s))`,
+    "zh-CN": `${canonical.length} 个技能 · ${scans.length} 个宿主 · ${entryCount} 个条目（已知软链 ${linkCount} 个）`,
   };
   const headlineText =
     attention.length > 0
@@ -974,8 +988,8 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
               "zh-CN": `${inventoryText["zh-CN"]} · 均未安装 bailian 技能`,
             }
         : {
-            "en-US": `${canonical.length} skill(s) installed · ${scans.length} host(s), ${linkCount} link(s)`,
-            "zh-CN": `已安装 ${canonical.length} 个技能 · ${scans.length} 个宿主，${linkCount} 个软链`,
+            "en-US": `${canonical.length} skill(s) installed · ${scans.length} host(s), ${entryCount} entry/entries (${linkCount} known link(s))`,
+            "zh-CN": `已安装 ${canonical.length} 个技能 · ${scans.length} 个宿主，${entryCount} 个条目（已知软链 ${linkCount} 个）`,
           };
   const headline = localize(headlineText);
   const evidence =
@@ -1006,6 +1020,7 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
       canonical_skills: canonical.length,
       hosts: scans.length,
       links: linkCount,
+      entries: entryCount,
       attention_hosts: attention.length,
       broken_hosts: broken.length,
     },
@@ -1018,6 +1033,7 @@ export function checkAgent(identity: Identity, localize: Localize): DoctorCheckR
         agentRepairSummary(scans, formatCommand(identity, "skill init")),
       ),
     );
+    check.suggestionRisk = agentRepairSummaryRisk(scans);
   }
   return check;
 }

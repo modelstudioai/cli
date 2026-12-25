@@ -63,6 +63,7 @@ export function doctorCredentialState(
 export function inspectConfigFileState(path: string): DoctorLocalContext["configFileState"] {
   try {
     const raw = JSON.parse(readFileSync(path, "utf-8")) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "corrupted";
     return configEnvironmentMatches(raw, path) ? "ok" : "environment_mismatch";
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;

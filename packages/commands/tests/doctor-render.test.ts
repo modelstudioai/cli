@@ -124,8 +124,16 @@ test("structured-output hints preserve safe filters and shell-quote values", () 
       },
     } as never,
     "doctor agent",
+    "linux",
   );
   expect(command).toBe("bl doctor agent --output json --host 'a b'\\''c'");
+  expect(
+    structuredOutputCommand(
+      { identity: { binName: "bl" }, flags: { host: "a b" }, settings: {} } as never,
+      "doctor agent",
+      "win32",
+    ),
+  ).toBe('bl doctor agent --output json --host "a b"');
 });
 
 test("structured-output hints keep command-specific filters and dry-run", () => {
@@ -136,11 +144,13 @@ test("structured-output hints keep command-specific filters and dry-run", () => 
       workspaceId: "ws 1",
       consoleRegion: "cn-beijing",
       consoleSite: "domestic",
+      consoleSwitchAgent: 22,
+      configName: "team profile",
       dryRun: true,
     },
   } as never;
   expect(structuredOutputCommand(context, "doctor account")).toBe(
-    "bl doctor account --output json --model fixture --workspace-id 'ws 1' --console-region cn-beijing --console-site domestic --dry-run",
+    "bl doctor account --output json --model fixture --workspace-id 'ws 1' --console-region cn-beijing --console-site domestic --console-switch-agent 22 --config 'team profile' --dry-run",
   );
   expect(structuredOutputCommand(context, "doctor auth")).toContain("--type console");
   expect(structuredOutputCommand(context, "doctor auth")).toContain("--dry-run");
@@ -412,6 +422,7 @@ test("terminal sanitises subcheck details and hints without changing JSON eviden
   const escape = String.fromCharCode(27);
   const detail = `remote${escape}[31m detail`;
   const hint = `follow${escape}[2J up`;
+  const longHint = `cp /${"nested-directory/".repeat(20)}source.json /tmp/destination.json`;
   const report = buildDoctorReport({
     command: "doctor",
     mode: "offline",
@@ -439,9 +450,10 @@ test("terminal sanitises subcheck details and hints without changing JSON eviden
     meta: META,
     colorize: plain,
     width: WIDTH,
-    hints: [hint],
+    hints: [hint, longHint],
   });
   expect(rendered).not.toContain(escape);
+  expect(rendered).toContain(longHint);
   expect(report.findings[0]?.subchecks?.[0]?.detail).toBe(detail);
 });
 

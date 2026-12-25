@@ -2,6 +2,7 @@ import {
   detectOutputFormat,
   doctorReportExitCode,
   formatCommand,
+  quoteShellArgument,
   type CommandContext,
   type DoctorReport,
 } from "bailian-cli-core";
@@ -10,15 +11,18 @@ import { renderDoctorText } from "./render.ts";
 
 type EmitSurface = Pick<CommandContext, "identity" | "settings" | "flags" | "localize" | "output">;
 
-function quoteHintValue(value: unknown): string | undefined {
+function quoteHintValue(value: unknown, platform: NodeJS.Platform): string | undefined {
   if (typeof value !== "string" && typeof value !== "number") return undefined;
   const text = String(value);
   if (!text) return undefined;
-  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(text)) return text;
-  return `'${text.replaceAll("'", "'\\''")}'`;
+  return quoteShellArgument(text, platform);
 }
 
-export function structuredOutputCommand(ctx: EmitSurface, commandPath: string): string {
+export function structuredOutputCommand(
+  ctx: EmitSurface,
+  commandPath: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
   const args = [commandPath, "--output", "json"];
   const account = commandPath === "doctor account";
   const agent = commandPath === "doctor agent";
@@ -30,9 +34,15 @@ export function structuredOutputCommand(ctx: EmitSurface, commandPath: string): 
     ...(account || auth ? [["--workspace-id", ctx.settings.workspaceId] as const] : []),
     ...(account || auth ? [["--console-region", ctx.settings.consoleRegion] as const] : []),
     ...(account || auth ? [["--console-site", ctx.settings.consoleSite] as const] : []),
+    ...(account || auth
+      ? [["--console-switch-agent", ctx.settings.consoleSwitchAgent] as const]
+      : []),
+    ...(account || (auth && ctx.settings.configName !== "default")
+      ? [["--config", ctx.settings.configName] as const]
+      : []),
   ];
   for (const [flag, raw] of filters) {
-    const value = quoteHintValue(raw);
+    const value = quoteHintValue(raw, platform);
     if (value) args.push(flag, value);
   }
   if (ctx.settings.dryRun) args.push("--dry-run");

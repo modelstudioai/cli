@@ -36,6 +36,7 @@
 - [ ] 缺数不补零；传输失败不推断凭证无效；服务端错误原文透传（见 [error-hint-change.md](error-hint-change.md)）
 - [ ] 有顶层 `fail` 才退出 `1`，否则 `0`；`exit 0` ≠ 全部通过
 - [ ] 用户可见文案同时提供 `en-US` / `zh-CN`；证据与测试不得带凭证、签名、会话内容
+- [ ] 建议操作携带 `suggestionRisk`（`read` / `write-user-exec`），生产端、报告转换与 `Finding.nextSteps` 全程保留；登录、安装、开通、授权、重连等操作不得标成只读
 
 ### B. 实现落点
 
@@ -58,6 +59,7 @@
 - [ ] `auth.openapi`：无约定零副作用探针前不要假装 pass；OAuth 托管且无静态 AK/SK 用 `not_applicable`，勿做成「你没配好」的 `not_run` 缺口
 - [ ] doctor 不为探测去 mint / 刷新 STS
   - enforced in code: both online entries (`bl doctor account`, `bl doctor auth`) declare `readOnlyCredentials: true`, so the runtime installs a `cachedOnly` provider (static AK/SK or an already-cached OAuth STS only; no refresh, no exchange, no config write)
+  - Console commands with `readOnlyCredentials` additionally disable lazy token exchange in `consoleDependencies`; a rejected cached token must fail locally without a token-generation request or config write
   - under `BAILIAN_PRE` the control plane never borrows the model Profile's Console / OpenAPI / OAuth credentials. When the pre Profile itself cannot be read the runtime hands over no control sources and injects no Console client, and `buildDoctorLocalContext` reports that plane as **empty** — crediting the model Profile there would claim a production session the run does not hold. For `doctor account`, an unavailable optional pre control plane also removes an inherited production workspace unless `--workspace-id` is explicit; a readable pre workspace is still adopted
   - doctor-family commands remain available when the selected pre config is corrupted or its `control_environment` does not match; bare `doctor` reports the config as `fail`, while ordinary commands still reject it with a usage error. Doctor recovery must use the typed `ConfigEnvironmentMismatchError` and `configEnvironmentMatches`, never message matching or another environment's config as fallback
   - `credentials.console` answers _what this run holds_, never _what a probe proved_: `resolved` only for a session actually held (static token, or an OAuth `consoleTokens` cache hit found by peeking). An AK/SK that could mint one, or an OAuth profile that merely claims Console, is not a session. Both online entries pass the peek result, so `--type` cannot make the envelope disagree with the rows; the offline entries (`doctor`, `doctor agent`) have no session question and keep the local reading. A held session whose response cannot be interpreted stays `resolved` while the row is `unknown`

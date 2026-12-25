@@ -305,6 +305,8 @@ export interface Finding {
   suggestion?: string;
   /** Source text for locale-independent report consumers. */
   suggestionI18n?: BilingualText;
+  /** Whether following the suggestion changes local or remote state. */
+  suggestionRisk?: NextStep["risk"];
   subchecks?: DoctorSubcheck[];
 }
 

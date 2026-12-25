@@ -390,7 +390,7 @@ export const authStage: Middleware = async (ctx, next) => {
       // A read-only diagnostic reports the missing session instead of exchanging a
       // Console token behind the user's back (docs/agents/doctor-change.md §D).
       ...(options.readOnly
-        ? {}
+        ? { consoleReadOnly: true }
         : { resolveConsoleOpenApiCredential: () => provider.getCredential("console") }),
     };
   };
@@ -556,7 +556,10 @@ export const authStage: Middleware = async (ctx, next) => {
     }
     if (cred && !command.prepare) maybeShowStatusBar(settings, cred.token, cred, ctx.output);
   } else if (command.auth === "console") {
-    ctx.client = new Client({ ...base, ...consoleDependencies(sources) });
+    ctx.client = new Client({
+      ...base,
+      ...consoleDependencies(sources, { readOnly: command.readOnlyCredentials === true }),
+    });
   } else if (command.auth === "openapi") {
     // A token alone would otherwise be ignored and could select a different account.
     const { accessKeyId, accessKeySecret, securityToken } = sources.flags;

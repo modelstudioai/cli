@@ -536,7 +536,7 @@ export function renderDoctorText(report: DoctorReport, options: RenderOptions): 
 
   if (options.hints && options.hints.length > 0) {
     rows.push("");
-    for (const hint of options.hints) rows.push(colorize(displayText(hint), "dim"));
+    for (const hint of options.hints) rows.push(colorize(sanitizeTerminalText(hint), "dim"));
   }
   return rows.join("\n");
 }

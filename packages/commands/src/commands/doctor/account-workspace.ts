@@ -17,6 +17,46 @@ import { serverCountLabelText } from "./counting.ts";
 type Surface = Pick<CommandContext, "client" | "settings" | "identity" | "localize">;
 type Finding = Omit<DoctorCheckResult, "id" | "section" | "scope">;
 
+export function inspectConsoleWorkspacePage(raw: unknown): {
+  rows: ConsoleWorkspaceInfo[];
+  total?: number;
+  malformed: boolean;
+} {
+  const response = unwrapConsoleResponse(raw) as { list?: unknown; total?: unknown } | null;
+  if (!response || !Array.isArray(response.list)) {
+    return { rows: [], malformed: true };
+  }
+  const rows: ConsoleWorkspaceInfo[] = [];
+  const seen = new Set<string>();
+  let malformed = false;
+  for (const row of response.list) {
+    if (
+      typeof row?.workspaceId !== "string" ||
+      !row.workspaceId.trim() ||
+      seen.has(row.workspaceId)
+    ) {
+      malformed = true;
+      continue;
+    }
+    seen.add(row.workspaceId);
+    rows.push(row);
+  }
+  let total: number | undefined;
+  if (response.total !== undefined) {
+    const reported =
+      typeof response.total === "string" && /^\d+$/.test(response.total)
+        ? Number(response.total)
+        : response.total;
+    if (typeof reported === "number" && Number.isSafeInteger(reported) && reported >= 0) {
+      total = reported;
+      if (seen.size > total) malformed = true;
+    } else {
+      malformed = true;
+    }
+  }
+  return { rows, total, malformed };
+}
+
 /** With no target only sample the first page. Never infer absence from a partial list. */
 export async function readAccountWorkspace({
   client,
@@ -33,29 +73,21 @@ export async function readAccountWorkspace({
   let complete = false;
   let malformed = false;
   for (let page = 1; page <= (target ? 10 : 1); page++) {
-    const response = unwrapConsoleResponse(
+    const inspected = inspectConsoleWorkspacePage(
       await client.console<Record<string, unknown>>(
         LIST_MY_WORKSPACES_API,
         workspaceListRequest(page),
       ),
-    ) as { list?: ConsoleWorkspaceInfo[]; total?: unknown } | null;
-    if (!Array.isArray(response?.list)) {
-      malformed = true;
-      break;
-    }
-    const reported =
-      typeof response.total === "string" && /^\d+$/.test(response.total)
-        ? Number(response.total)
-        : response.total;
-    if (typeof reported === "number" && Number.isSafeInteger(reported) && reported >= 0) {
-      if (total !== undefined && total !== reported) {
+    );
+    if (inspected.total !== undefined) {
+      if (total !== undefined && total !== inspected.total) {
         malformed = true;
         break;
       }
-      total = reported;
+      total = inspected.total;
     }
-    for (const row of response.list) {
-      if (typeof row?.workspaceId !== "string" || !row.workspaceId || seen.has(row.workspaceId)) {
+    for (const row of inspected.rows) {
+      if (seen.has(row.workspaceId)) {
         malformed = true;
         break;
       }
@@ -63,14 +95,16 @@ export async function readAccountWorkspace({
       if (row.defaultAgent) primary = row.workspaceId;
       if (row.workspaceId === target) match = row;
     }
+    malformed ||= inspected.malformed;
     if (total !== undefined && seen.size > total) malformed = true;
     if (malformed) break;
     complete = total !== undefined && seen.size === total;
-    if (complete || response.list.length === 0 || total === undefined) break;
+    if (complete || inspected.rows.length === 0 || total === undefined) break;
   }
   const visible = match && !malformed ? true : complete && !malformed ? false : null;
   const incomplete = malformed || (target ? visible === null : !seen.size && !complete);
-  const labelText = serverCountLabelText(total, seen.size);
+  const safeTotal = malformed ? undefined : total;
+  const labelText = serverCountLabelText(safeTotal, seen.size);
   const labelEn = typeof labelText === "string" ? labelText : labelText["en-US"];
   const labelZh = typeof labelText === "string" ? labelText : labelText["zh-CN"];
   const headlineText = target
@@ -104,16 +138,26 @@ export async function readAccountWorkspace({
               }),
             ]
           : []),
+        ...(malformed
+          ? [
+              localize({
+                "en-US":
+                  "Workspace page data was incomplete or contradictory; the exact total and target visibility were not inferred",
+                "zh-CN": "工作空间分页数据不完整或相互矛盾，未据此推断精确总数或目标可见性",
+              }),
+            ]
+          : []),
       ],
       structured: {
         site,
         region,
-        total,
+        total: safeTotal ?? null,
         page_rows: seen.size,
-        complete,
+        complete: complete && !malformed,
         ...(target ? { target, visible } : {}),
       },
       suggestion: formatCommand(identity, "workspace list"),
+      suggestionRisk: "read",
     },
   };
 }

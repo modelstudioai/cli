@@ -122,6 +122,8 @@ export interface DoctorCheckResult {
   suggestion?: string;
   /** Both locale variants when the command layer still has the source text. */
   suggestionI18n?: Finding["suggestionI18n"];
+  /** Whether following the suggestion changes local or remote state. */
+  suggestionRisk?: Finding["suggestionRisk"];
   subchecks?: DoctorSubcheck[];
 }
 
@@ -240,7 +242,12 @@ function findingOf(check: DoctorCheckResult, evidenceId: string | undefined): Fi
     evidenceRefs: evidenceId ? [evidenceId] : [],
     citationRefs: [],
     nextSteps: check.suggestion
-      ? [{ action: check.suggestionI18n ?? bilingual(check.suggestion) }]
+      ? [
+          {
+            action: check.suggestionI18n ?? bilingual(check.suggestion),
+            ...(check.suggestionRisk ? { risk: check.suggestionRisk } : {}),
+          },
+        ]
       : [],
     id: check.id,
     scope: check.scope,
@@ -251,6 +258,7 @@ function findingOf(check: DoctorCheckResult, evidenceId: string | undefined): Fi
     ...(check.structured ? { structured: check.structured } : {}),
     ...(check.suggestion !== undefined ? { suggestion: check.suggestion } : {}),
     ...(check.suggestionI18n ? { suggestionI18n: check.suggestionI18n } : {}),
+    ...(check.suggestionRisk ? { suggestionRisk: check.suggestionRisk } : {}),
     ...(check.subchecks ? { subchecks: check.subchecks } : {}),
   };
 }
@@ -269,6 +277,7 @@ export function doctorChecks(report: DoctorReport): DoctorCheckResult[] {
     ...(finding.structured ? { structured: finding.structured } : {}),
     ...(finding.suggestion !== undefined ? { suggestion: finding.suggestion } : {}),
     ...(finding.suggestionI18n ? { suggestionI18n: finding.suggestionI18n } : {}),
+    ...(finding.suggestionRisk ? { suggestionRisk: finding.suggestionRisk } : {}),
     ...(finding.subchecks ? { subchecks: finding.subchecks } : {}),
   }));
 }

@@ -8,6 +8,7 @@ export { sanitizeDiagnosticDetails } from "./diagnostics.ts";
 export {
   commandRef,
   formatCommand,
+  quoteShellArgument,
   type CommandFormatter,
   renderCommandText,
   buildCommandInvocation,

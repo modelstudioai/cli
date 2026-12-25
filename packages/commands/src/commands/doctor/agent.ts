@@ -19,7 +19,9 @@ import { buildDoctorLocalContext, doctorCredentialState } from "./local-context.
 import { doctorRuntimeSources } from "./runtime-sources.ts";
 import {
   aggregateStatus,
+  agentRepairRisk,
   agentRepairSummary,
+  agentRepairSummaryRisk,
   agentRepairText,
   buildAgentMcpCheck,
   attentionHosts,
@@ -201,7 +203,7 @@ export default defineCommand({
         // `validate` should have caught this. Reaching it means the registry
         // changed under us, so report the gap instead of throwing on `!`.
         const missing = {
-          id: `agent.${String(flags.host)}`,
+          id: "agent.links",
           section: DoctorSection.Access,
           scope: localize(LABELS.scopeOne),
           status: DoctorStatus.Unknown,
@@ -230,7 +232,7 @@ export default defineCommand({
       };
       const headline = localize(headlineText);
       const check: DoctorCheckResult = {
-        id: `agent.${target.id}`,
+        id: "agent.links",
         section: DoctorSection.Access,
         scope: localize(LABELS.scopeOne),
         status,
@@ -244,6 +246,7 @@ export default defineCommand({
       };
       if (status !== DoctorStatus.Pass) {
         Object.assign(check, localizedSuggestion(localize, agentRepairText(scan, installCommand)));
+        check.suggestionRisk = agentRepairRisk(scan);
       }
       const report = buildDoctorReport({
         command: "doctor agent",
@@ -261,10 +264,18 @@ export default defineCommand({
     const broken = scans.filter((scan) => hostState(scan) === DoctorStatus.Fail);
     const attention = attentionHosts(scans);
     const status = aggregateStatus(scans);
-    const linkCount = scans.reduce((total, scan) => total + scan.entries.length, 0);
+    const entryCount = scans.reduce((total, scan) => total + scan.entries.length, 0);
+    const linkCount = scans.reduce(
+      (total, scan) =>
+        total +
+        scan.entries.filter((entry) =>
+          ["installed", "foreign_link", "broken_link"].includes(entry.state),
+        ).length,
+      0,
+    );
     const inventoryText = {
-      "en-US": `${scans.length} host(s) · ${linkCount} link(s)`,
-      "zh-CN": `${scans.length} 个宿主 · ${linkCount} 个软链`,
+      "en-US": `${scans.length} host(s) · ${entryCount} entry/entries (${linkCount} known link(s))`,
+      "zh-CN": `${scans.length} 个宿主 · ${entryCount} 个条目（已知软链 ${linkCount} 个）`,
     };
     // Derived from the aggregate status rather than from `attention` alone: "nothing
     // is installed anywhere" is a warning whose attention list is empty, and calling
@@ -297,6 +308,7 @@ export default defineCommand({
       structured: {
         hosts: scans.length,
         links: linkCount,
+        entries: entryCount,
         attention_hosts: attention.length,
         broken_hosts: broken.length,
       },
@@ -307,6 +319,7 @@ export default defineCommand({
         linksCheck,
         localizedSuggestion(localize, agentRepairSummary(scans, installCommand)),
       );
+      linksCheck.suggestionRisk = agentRepairSummaryRisk(scans);
     }
 
     const report = buildDoctorReport({

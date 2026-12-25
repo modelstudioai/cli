@@ -7,7 +7,11 @@ import {
   deliveryStepText,
 } from "../src/commands/shared/delivery-step.ts";
 import { readSlrState, requireTelemetrySlrAuthorized } from "../src/commands/shared/telemetry.ts";
-import { logNext, logSuggestionText, type LogServiceStatus } from "../src/commands/log/status.ts";
+import logStatusCommand, {
+  logNext,
+  logSuggestionText,
+  type LogServiceStatus,
+} from "../src/commands/log/status.ts";
 
 const ready = { openStatus: true, instanceStatus: "Ready" } as const;
 
@@ -180,6 +184,82 @@ describe("log delivery ordering", () => {
     expect(text).toContain("bl log status");
     expect(text).not.toContain(`log ${target} enable`);
     expect(text).not.toMatch(/historical|历史数据/);
+  });
+
+  test("suggestions preserve the selected workspace and profile with shell-safe quoting", () => {
+    const suggestion: LocalizedText | undefined = logSuggestionText(
+      status({ auditSwitch: false }),
+      { binName: "bl" },
+      {
+        workspaceId: "space name'; echo injected",
+        configName: "team's profile",
+        platform: "linux",
+      },
+    );
+    expect(suggestion).toMatchObject({
+      "en-US": expect.stringContaining(
+        "--workspace-id 'space name'\\''; echo injected' --config 'team'\\''s profile'",
+      ),
+      "zh-CN": expect.stringContaining("--workspace-id 'space name'\\''; echo injected'"),
+    });
+  });
+
+  test("Windows suggestions quote workspace and profile values", () => {
+    const suggestion = logSuggestionText(
+      status({ audit: {} }),
+      { binName: "bl" },
+      { workspaceId: "space name", configName: "team profile", platform: "win32" },
+    );
+    expect(suggestion).toMatchObject({
+      "en-US": expect.stringContaining(
+        'bl log status --workspace-id "space name" --config "team profile"',
+      ),
+    });
+  });
+
+  test("the log status command preserves its selected workspace and profile", async () => {
+    const result = vi.fn();
+    const localize = (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]);
+    const client = {
+      console: vi.fn(async (api: string, request: { reqDTO: { workspaceId: string } }) => {
+        if (api.endsWith("listMyWorkSpaces"))
+          return {
+            list: [{ workspaceId: "space name", tenantId: 22 }],
+            total: 1,
+          };
+        if (api.endsWith("getTelemetrySlrStatus")) return { data: { result: true } };
+        if (api.endsWith("getTelemetryServiceStatus"))
+          return { data: { openStatus: true, instanceStatus: "Ready" } };
+        if (api.endsWith("getTelemetryGroupStatus"))
+          return {
+            data: [{ workspaceId: request.reqDTO.workspaceId, telemetryStatus: "disable" }],
+          };
+        throw new Error(`unexpected request: ${api}`);
+      }),
+      withConsoleSwitchAgent() {
+        return this;
+      },
+    } as unknown as Client;
+    await logStatusCommand.run!({
+      client,
+      identity: { binName: "bl" },
+      localize,
+      settings: {
+        consoleRegion: "cn-beijing",
+        output: "text",
+        workspaceId: "space name",
+        configName: "team profile",
+      },
+      output: { result },
+    } as never);
+    expect(result).toHaveBeenCalledWith(
+      expect.any(Object),
+      expect.objectContaining({
+        text: expect.stringContaining(
+          `bl log audit enable --workspace-id 'space name' --config 'team profile'`,
+        ),
+      }),
+    );
   });
 
   test("a ready delivery has no suggestion", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { CommandContext, LocalizedText, ResolvedWindow } from "bailian-cli-core";
-import { readModelSamples } from "../src/commands/doctor/account-model.ts";
+import { readModelLimits, readModelSamples } from "../src/commands/doctor/account-model.ts";
 
 const localize = (text: LocalizedText) => (typeof text === "string" ? text : text["en-US"]);
 
@@ -28,6 +28,79 @@ function surfaceWithPoints(
   } as unknown as Parameters<typeof readModelSamples>[0]["client"];
   return { client, settings: {}, localize } as Parameters<typeof readModelSamples>[0];
 }
+
+describe("model limit identity", () => {
+  test("identical limits from different unknown workspaces are not collapsed", async () => {
+    const client = {
+      requestJson: async () => ({
+        output: {
+          quotas: [
+            { model: "fixture", workspaceLimit: { requestLimit: 5, requestLimitPeriod: 60 } },
+            { model: "fixture", workspaceLimit: { requestLimit: 5, requestLimitPeriod: 60 } },
+          ],
+        },
+      }),
+    } as unknown as Parameters<typeof readModelLimits>[0]["client"];
+    const finding = await readModelLimits(
+      { client, settings: {}, localize } as Parameters<typeof readModelLimits>[0],
+      "fixture",
+      "apiKey",
+    );
+    expect(finding.structured?.limits).toEqual([
+      expect.objectContaining({ scope: "workspace", workspace: null, requests: 5 }),
+      expect.objectContaining({ scope: "workspace", workspace: null, requests: 5 }),
+    ]);
+  });
+
+  test("an unknown site never turns a planned source into an actual one", async () => {
+    const finding = await readModelLimits(
+      {
+        client: { baseUrl: "https://example.invalid/v1" },
+        settings: {},
+        localize,
+      } as unknown as Parameters<typeof readModelLimits>[0],
+      "fixture",
+      "openapi",
+    );
+    expect(finding).toMatchObject({
+      status: "unknown",
+      reason: "inconclusive",
+      structured: { planned_source: "ListModelLimits", limits: [] },
+    });
+    expect(finding.structured).not.toHaveProperty("source");
+  });
+
+  test("workspace rows without identity stay distinct and inconclusive", async () => {
+    const client = {
+      requestJson: async () => ({
+        output: {
+          quotas: [
+            {
+              model: "fixture",
+              workspaceLimit: { requestLimit: 5, requestLimitPeriod: 60 },
+            },
+            {
+              model: "fixture",
+              workspaceLimit: { requestLimit: 7, requestLimitPeriod: 60 },
+            },
+          ],
+        },
+      }),
+    } as unknown as Parameters<typeof readModelLimits>[0]["client"];
+    const finding = await readModelLimits(
+      { client, settings: {}, localize } as Parameters<typeof readModelLimits>[0],
+      "fixture",
+      "apiKey",
+    );
+    expect(finding.status).toBe("unknown");
+    expect(finding.reason).toBe("inconclusive");
+    expect(finding.headline).toContain("workspace identity missing");
+    expect(finding.structured?.limits).toEqual([
+      expect.objectContaining({ scope: "workspace", workspace: null, requests: 5 }),
+      expect.objectContaining({ scope: "workspace", workspace: null, requests: 7 }),
+    ]);
+  });
+});
 
 describe("minute sampling verdict", () => {
   test("a non-finite value is not a sample", async () => {

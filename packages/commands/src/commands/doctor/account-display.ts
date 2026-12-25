@@ -52,15 +52,8 @@ export function describePersonalSubscription(
   const status = subscription.status;
   const endTime = subscription.endTime;
   const remainingDays = subscription.remainingDays;
-  const expiredByTime = endTime !== undefined && endTime <= nowMs;
-  /**
-   * The day count is a whole-day floor, so a plan that ends later today legitimately
-   * reports 0 remaining while still being valid. It may only decide expiry when the
-   * precise end time is absent; treating the coarse field as an override turns an
-   * in-date subscription into a false "expired" warning on its last day.
-   */
-  const expiredByDays = endTime === undefined && remainingDays !== undefined && remainingDays <= 0;
-  const expired = expiredByTime || expiredByDays;
+  // remainingDays is a whole-day floor: zero can still mean "expires later today".
+  const expired = endTime !== undefined && endTime <= nowMs;
   const knownValid = status === "VALID";
   const evidence = [
     ...(status ? [localize({ "en-US": `status ${status}`, "zh-CN": `状态 ${status}` })] : []),
@@ -135,6 +128,19 @@ export function describePersonalSubscription(
           ? `Personal subscription status ${status} is not a verified enum`
           : "Personal subscription status missing",
         "zh-CN": status ? `个人订阅状态 ${status} 不在已核验枚举内` : "个人订阅状态缺失",
+      }),
+      evidence,
+      structured,
+    };
+  }
+  if (remainingDays !== undefined && remainingDays < 0) {
+    return {
+      status: DoctorStatus.Unknown,
+      reason: DoctorReason.Inconclusive,
+      ...localizedHeadline(localize, {
+        "en-US":
+          "Personal subscription evidence is contradictory: VALID with negative remaining days",
+        "zh-CN": "个人订阅证据矛盾：状态为 VALID，但剩余天数为负",
       }),
       evidence,
       structured,

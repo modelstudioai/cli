@@ -161,9 +161,10 @@ export function classifyProbeError(error: unknown): ProbeFailureKind {
     const apiCode = typeof rawApiCode === "string" ? rawApiCode.trim().toLowerCase() : "";
     // A rejected timestamp (even HTTP 403) is not evidence of a bad credential.
     if (openApiTimestampHint(error)) return "server";
-    if (status === 401) return "auth";
     if (AUTH_API_CODES.has(apiCode)) return "auth";
-    if (status === 403 || PERMISSION_API_CODES.has(apiCode)) return "permission";
+    if (PERMISSION_API_CODES.has(apiCode)) return "permission";
+    if (status === 401) return "auth";
+    if (status === 403) return "permission";
     // Any other HTTP/business answer is the server's own error: we report that
     // it answered, not what it meant.
     if (typeof status === "number") return "server";
@@ -200,7 +201,30 @@ export function overallProbeKind(attempts: ProbeAttempt[]): ProbeFailureKind {
   return "unknown";
 }
 
-/** Replace known secrets and Bearer/signature blobs before evidence is stored. */
+function redactUrlSecrets(urlText: string): string {
+  const trailing = urlText.match(/[),.;!?}\]]+$/)?.[0] ?? "";
+  const candidate = trailing ? urlText.slice(0, -trailing.length) : urlText;
+  try {
+    const url = new URL(candidate);
+    const credentials = url.username || url.password ? "[REDACTED]@" : "";
+    const search = url.search
+      ? `?${url.search
+          .slice(1)
+          .split("&")
+          .map((part) => {
+            const separator = part.indexOf("=");
+            return separator < 0 ? "[REDACTED]" : `${part.slice(0, separator)}=[REDACTED]`;
+          })
+          .join("&")}`
+      : "";
+    const hash = url.hash ? "#[REDACTED]" : "";
+    return `${url.protocol}//${credentials}${url.host}${url.pathname}${search}${hash}${trailing}`;
+  } catch {
+    return `[REDACTED URL]${trailing}`;
+  }
+}
+
+/** Replace known secrets and URL credentials before evidence is stored. */
 export function redactSecrets(text: string, secrets: readonly string[] = []): string {
   let result = text;
   for (const secret of secrets) {
@@ -209,6 +233,7 @@ export function redactSecrets(text: string, secrets: readonly string[] = []): st
     result = result.replaceAll(value, maskToken(value));
   }
   return result
+    .replace(/\bhttps?:\/\/[^\s<>"'`]+/gi, redactUrlSecrets)
     .replace(/\bBearer\s+[A-Za-z0-9._\-+=/]+/gi, "Bearer [REDACTED]")
     .replace(/\bSignature[=:][^\s,;]+/gi, "Signature=[REDACTED]");
 }

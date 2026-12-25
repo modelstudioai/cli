@@ -35,6 +35,17 @@ export function formatCommand(invocation: Invocation, arguments_ = ""): string {
   return arguments_ ? `${prefix} ${arguments_}` : prefix;
 }
 
+/** Quote one user-supplied argument for a human-facing shell command. */
+export function quoteShellArgument(value: string, platform: NodeJS.Platform): string {
+  if (!value) return '""';
+  if (platform === "win32") {
+    if (!/[\s"&<>()@^|]/.test(value)) return value;
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) return value;
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 /** Reference used only in fixed CLI metadata, before the invocation is known. */
 export function commandRef(arguments_ = ""): string {
   return formatCommand(COMMAND_PREFIX, arguments_);

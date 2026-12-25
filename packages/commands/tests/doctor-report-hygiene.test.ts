@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
 import {
   BailianError,
+  buildDoctorReport,
   DoctorStatus,
   ExitCode,
   type Identity,
@@ -9,17 +12,22 @@ import {
   type ResolutionSources,
   type Settings,
 } from "bailian-cli-core";
+import { withIsolatedHomeSync } from "e2e/isolation";
 import {
   buildDoctorLocalContext,
   doctorCredentialState,
   inspectConfigFileState,
 } from "../src/commands/doctor/local-context.ts";
 import type { DoctorLocalContext } from "../src/commands/doctor/local-context.ts";
-import { checkConfig } from "../src/commands/doctor/checks.ts";
+import { checkAgent, checkConfig } from "../src/commands/doctor/checks.ts";
 import { errorText } from "../src/commands/doctor/probe.ts";
 import { sanitizeTerminalText } from "../src/commands/doctor/render.ts";
 import {
   aggregateStatus,
+  agentRepairRisk,
+  agentRepairSummary,
+  agentRepairSummaryRisk,
+  agentRepairText,
   attentionHosts,
   hostState,
   hostSubcheck,
@@ -178,6 +186,28 @@ describe("pre-release credential isolation", () => {
 });
 
 describe("config readability", () => {
+  test.each([
+    ["null", null],
+    ["array", []],
+    ["string", "config"],
+    ["number", 1],
+    ["boolean", true],
+  ])("a %s config root is corrupted rather than valid", (_label, root) => {
+    withIsolatedHomeSync((_home, configDir) => {
+      const configPath = join(configDir, "config.json");
+      writeFileSync(configPath, JSON.stringify(root));
+      expect(inspectConfigFileState(configPath)).toBe("corrupted");
+    });
+  });
+
+  test("an object config root remains valid", () => {
+    withIsolatedHomeSync((_home, configDir) => {
+      const configPath = join(configDir, "config.json");
+      writeFileSync(configPath, JSON.stringify({ language: "en-US" }));
+      expect(inspectConfigFileState(configPath)).toBe("ok");
+    });
+  });
+
   test("an unreadable config path degrades the config check without throwing", () => {
     const state = inspectConfigFileState(tmpdir());
     expect(state).toBe("unreadable");
@@ -274,8 +304,7 @@ describe("delivery advice", () => {
 describe("subscription expiry evidence", () => {
   test("a zero day floor does not override a precise future end time", () => {
     const nowMs = 1_700_000_000_000;
-    // remainingDays is a whole-day floor, so a plan ending later today legitimately
-    // reports 0 while still being valid. Only without an end time may it decide.
+    // remainingDays is a whole-day floor; without an exact end time it cannot prove expiry.
     const valid = describePersonalSubscription(
       readTokenPlanSubscription({ status: "VALID", remainingDays: 0, endTime: nowMs + 3_600_000 }),
       en,
@@ -287,12 +316,54 @@ describe("subscription expiry evidence", () => {
       en,
       nowMs,
     );
-    expect(noEndTime.status).toBe(DoctorStatus.Warn);
-    expect(noEndTime.headline).toMatch(/expired/i);
+    expect(noEndTime.status).toBe(DoctorStatus.Pass);
+    expect(noEndTime.headline).not.toMatch(/expired/i);
+  });
+
+  test("negative remaining days contradict VALID and never pass", () => {
+    const finding = describePersonalSubscription(
+      readTokenPlanSubscription({ status: "VALID", remainingDays: -1 }),
+      en,
+      1_700_000_000_000,
+    );
+    expect(finding.status).toBe(DoctorStatus.Unknown);
+    expect(finding.reason).toBe("inconclusive");
+    expect(finding.headline).toMatch(/contradictory/i);
   });
 });
 
 describe("host sweep scope", () => {
+  test("agent repair advice keeps both translations through report conversion", () => {
+    withIsolatedHomeSync((home) => {
+      const skillDir = join(home, ".codex", "skills", "bailian-cli");
+      mkdirSync(skillDir, { recursive: true });
+      for (const language of ["en-US", "zh-CN"] as const) {
+        const check = checkAgent(IDENTITY, (text) =>
+          typeof text === "string" ? text : text[language],
+        );
+        expect(check.suggestionI18n).toMatchObject({
+          "en-US": expect.stringContaining("incomplete skill installations"),
+          "zh-CN": expect.stringContaining("不完整的技能安装"),
+        });
+        const report = buildDoctorReport({
+          command: "doctor",
+          mode: "offline",
+          checks: [check],
+          generatedAt: "2026-12-24T10:00:00.000Z",
+        });
+        expect(report.findings[0]?.nextSteps).toEqual([
+          {
+            action: {
+              "en-US": expect.stringContaining("bl skill init"),
+              "zh-CN": expect.stringContaining("bl skill init"),
+            },
+            risk: "write-user-exec",
+          },
+        ]);
+      }
+    });
+  });
+
   test("an existing directory holding no managed skill is out of scope", () => {
     // The installer links only into hosts the user chose, so a directory that merely
     // exists says nothing about a fault. "Nothing is installed anywhere" is still a
@@ -309,6 +380,28 @@ describe("host sweep scope", () => {
   test("an unreadable directory is still a warning", () => {
     expect(hostState(hostScan({ dirState: "unreadable" }))).toBe(DoctorStatus.Warn);
     expect(aggregateStatus([hostScan({ dirState: "unreadable" })])).toBe(DoctorStatus.Warn);
+  });
+
+  test("repair risk follows the action in the advice", () => {
+    const unreadable = hostScan({ target: { id: "blocked" }, dirState: "unreadable" });
+    const untouched = hostScan({ target: { id: "untouched" }, dirState: "populated" });
+    const incomplete = hostScan({
+      target: { id: "incomplete" },
+      entries: [{ name: "bailian-cli", state: "missing_manifest" }],
+    });
+    const broken = hostScan({
+      target: { id: "broken" },
+      entries: [{ name: "bailian-cli", state: "broken_link" }],
+    });
+
+    expect(agentRepairRisk(unreadable)).toBe("read");
+    expect(agentRepairRisk(untouched)).toBe("write-user-exec");
+    expect(agentRepairRisk(incomplete)).toBe("write-user-exec");
+    expect(agentRepairRisk(broken)).toBe("write-user-exec");
+    expect(agentRepairSummaryRisk([unreadable, untouched])).toBe("read");
+    expect(agentRepairSummaryRisk([unreadable, incomplete])).toBe("write-user-exec");
+    expect(agentRepairSummaryRisk([unreadable, broken])).toBe("write-user-exec");
+    expect(agentRepairSummaryRisk([untouched])).toBe("write-user-exec");
   });
 
   test("per-host subchecks follow the sweep rule, not the strict one", () => {
@@ -370,5 +463,25 @@ describe("host sweep scope", () => {
     // single host is at fault, and the attention list correctly stays empty.
     expect(aggregateStatus([untouched])).toBe(DoctorStatus.Warn);
     expect(attentionHosts([untouched])).toEqual([]);
+  });
+
+  test("healthy foreign-managed links are not named as repairs", () => {
+    const foreign = hostScan({
+      target: { id: "foreign" },
+      entries: [{ name: "bailian-cli", state: "foreign_link" }],
+    });
+    const broken = hostScan({
+      target: { id: "broken" },
+      entries: [{ name: "bailian-cli", state: "broken_link" }],
+    });
+    const incomplete = hostScan({
+      target: { id: "incomplete" },
+      entries: [{ name: "bailian-cli", state: "missing_manifest" }],
+    });
+    const summary = agentRepairSummary([foreign, broken, incomplete], "bl skill init");
+    expect(summary["en-US"]).toContain("broken");
+    expect(summary["en-US"]).toContain("incomplete");
+    expect(summary["en-US"]).not.toContain("foreign");
+    expect(agentRepairText(foreign, "bl skill init")["en-US"]).not.toContain("incomplete");
   });
 });

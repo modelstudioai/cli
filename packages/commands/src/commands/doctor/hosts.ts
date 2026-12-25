@@ -268,7 +268,7 @@ export function agentRepairText(scan: HostScan, installCommand: string): Bilingu
       "zh-CN": `断链说明公共安装目录被移动或删除，请重跑 ${installCommand} 重新建立链接。`,
     };
   }
-  if (scan.entries.some((entry) => entry.state !== "installed" && entry.state !== "copy")) {
+  if (scan.entries.some((entry) => WARN_STATES.includes(entry.state))) {
     return {
       "en-US": `This host has an incomplete skill installation; re-run ${installCommand} to repair it.`,
       "zh-CN": `该宿主的技能安装不完整，请重跑 ${installCommand} 修复。`,
@@ -278,6 +278,22 @@ export function agentRepairText(scan: HostScan, installCommand: string): Bilingu
     "en-US": `Install or repair the skill fan-out with ${installCommand}.`,
     "zh-CN": `请用 ${installCommand} 安装或修复技能分发。`,
   };
+}
+
+export function agentRepairRisk(scan: HostScan): "read" | "write-user-exec" {
+  return scan.dirState === "unreadable" ? "read" : "write-user-exec";
+}
+
+export function agentRepairSummaryRisk(scans: HostScan[]): "read" | "write-user-exec" {
+  const hasRepair = scans.some(
+    (scan) =>
+      scan.dirState !== "unreadable" &&
+      scan.entries.some(
+        (entry) => entry.state === "broken_link" || WARN_STATES.includes(entry.state),
+      ),
+  );
+  const hasUnreadable = scans.some((scan) => scan.dirState === "unreadable");
+  return hasRepair || !hasUnreadable ? "write-user-exec" : "read";
 }
 
 export function agentRepairSummary(scans: HostScan[], installCommand: string): BilingualText {
@@ -290,7 +306,7 @@ export function agentRepairSummary(scans: HostScan[], installCommand: string): B
     (scan) =>
       scan.dirState !== "unreadable" &&
       !broken.includes(scan) &&
-      scan.entries.some((entry) => entry.state !== "installed" && entry.state !== "copy"),
+      scan.entries.some((entry) => WARN_STATES.includes(entry.state)),
   );
   const parts: BilingualText[] = [];
   const ids = (items: HostScan[]) => items.map((scan) => scan.target.id).join(", ");
@@ -456,8 +472,12 @@ export function observeMcp(
       status: DoctorStatus.Pass,
       reason: null,
       detail: localize({
-        "en-US": "no managed Bailian MCP registrations on this machine",
-        "zh-CN": "本机无托管的百炼 MCP 注册",
+        "en-US": options.agent
+          ? `no managed Bailian MCP registrations for ${options.agent}`
+          : "no managed Bailian MCP registrations on this machine",
+        "zh-CN": options.agent
+          ? `${options.agent} 无托管的百炼 MCP 注册`
+          : "本机无托管的百炼 MCP 注册",
       }),
     };
   } else if (inventory.status === "stale") {
@@ -549,6 +569,7 @@ export function buildAgentMcpCheck(
         "zh-CN": `请用 ${listCommand} 查看，必要时再用 ${connectCommand} 重新连接。`,
       }),
     );
+    check.suggestionRisk = "write-user-exec";
   }
   return check;
 }

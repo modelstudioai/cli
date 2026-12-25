@@ -1,9 +1,18 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { withIsolatedHome } from "e2e/isolation";
-import { connectMcpAgents, inventoryConnectedMcp } from "../src/commands/mcp/agent-config.ts";
+import {
+  connectMcpAgents,
+  inventoryConnectedMcp,
+  manifestPath,
+} from "../src/commands/mcp/agent-config.ts";
 import { observeMcp } from "../src/commands/doctor/hosts.ts";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, readFileSync: vi.fn(actual.readFileSync) };
+});
 
 test("inventoryConnectedMcp reports empty when there is no manifest", async () => {
   await withIsolatedHome(async (_home, configDir) => {
@@ -35,6 +44,26 @@ test("observeMcp marks registration pass when empty and keeps connectivity not_r
     expect(observed.subchecks[0]).toMatchObject({ status: "pass", reason: null });
     expect(observed.subchecks[1]).toMatchObject({ status: "unknown", reason: "not_run" });
     expect(observed.subchecks[1]?.detail).toMatch(/mcp tools --server/i);
+  });
+});
+
+test("agent-scoped empty MCP inventory does not claim a machine-wide scan", async () => {
+  await withIsolatedHome(async (home, configDir) => {
+    const identity = { binName: "bl", version: "0.0.0", clientName: "test", npmPackage: "test" };
+    const english = observeMcp(
+      identity,
+      (text) => (typeof text === "string" ? text : text["en-US"]),
+      { configDir, home, agent: "cursor" },
+    );
+    expect(english.registeredDetail).toContain("cursor");
+    expect(english.registeredDetail).not.toMatch(/on this machine/i);
+    const chinese = observeMcp(
+      identity,
+      (text) => (typeof text === "string" ? text : text["zh-CN"]),
+      { configDir, home, agent: "cursor" },
+    );
+    expect(chinese.registeredDetail).toContain("cursor");
+    expect(chinese.registeredDetail).not.toContain("本机");
   });
 });
 
@@ -123,6 +152,38 @@ test("partial stale registrations stay warnings and can be scoped to one agent",
       managedCount: 1,
       matchedRegistrationCount: 0,
     });
+  });
+});
+
+test("inventoryConnectedMcp joins every record against one manifest snapshot", async () => {
+  await withIsolatedHome(async (home, configDir) => {
+    connectMcpAgents({
+      agents: ["cursor"],
+      spec: {
+        name: "atlasmcp",
+        serverCode: "atlasmcp",
+        transport: "streamable-http",
+        endpoint: "https://example.invalid/mcp",
+        headers: {},
+      },
+      cliVersion: "0.0.0",
+      home,
+      configDir,
+    });
+    const manifest = manifestPath(configDir);
+    vi.mocked(readFileSync).mockClear();
+    const inventory = inventoryConnectedMcp(configDir, home);
+    expect(
+      vi.mocked(readFileSync).mock.calls.filter(([path]) => String(path) === manifest),
+    ).toHaveLength(1);
+    expect(inventory).toMatchObject({
+      status: "matched",
+      managedCount: 1,
+      matchedCount: 1,
+      matchedRegistrationCount: 1,
+      serverCodes: ["atlasmcp"],
+    });
+    expect(inventory.matchedRegistrationCount).toBeLessThanOrEqual(inventory.managedCount);
   });
 });
 

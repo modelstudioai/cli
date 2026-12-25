@@ -36,7 +36,10 @@ interface DoctorJson {
     reasonCode?: string | null;
     section?: string;
     headline?: string;
+    headlineI18n?: { "en-US": string; "zh-CN": string };
     suggestion?: string;
+    suggestionRisk?: string;
+    nextSteps?: { risk?: string }[];
     evidence?: string[];
     structured?: Record<string, unknown>;
     subchecks?: {
@@ -667,6 +670,7 @@ describe("e2e: doctor", () => {
     for (const check of report.findings) {
       expect(check.status).toBe("unknown");
       expect(check.reasonCode).toBe("not_run");
+      expect(check.nextSteps).toEqual([expect.objectContaining({ risk: "write-user-exec" })]);
     }
     expectVerdictReasonConsistency(report);
   });
@@ -752,6 +756,7 @@ describe("e2e: doctor", () => {
         expect(exitCode, stderr).toBe(0);
         const report = parseStdoutJson<DoctorJson>(stdout);
         expect(report.target).toMatchObject({ host });
+        expect(report.findings.map((check) => check.id)).toEqual(["agent.links", "agent.mcp"]);
         expect(report.findings.find((check) => check.id === "agent.mcp")?.status).toBe(expected);
       }
     });
@@ -911,9 +916,41 @@ describe("e2e: doctor", () => {
     }
   });
 
+  test("Console 权限拒绝保留双语结论，且只建议检查权限", async () => {
+    vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.searchParams.get("api")?.includes("listMyWorkSpaces"))
+        return Response.json({}, { status: 403 });
+      throw new Error(`unexpected request: ${url.href}`);
+    });
+    const run = await runDoctorAuthWithConfig({
+      access_token: "doctor-e2e-permission-token",
+      console_region: "cn-beijing",
+      console_site: "domestic",
+    });
+    expect(run.exitCode, run.stderr).toBe(0);
+    const report = parseStdoutJson<DoctorJson>(run.stdout);
+    const consoleRow = report.findings.find((check) => check.id === "auth.console")!;
+    expect(consoleRow.status).toBe("unknown");
+    expect(consoleRow.reasonCode).toBe("no_permission");
+    expect(consoleRow.headlineI18n).toEqual({
+      "en-US": expect.stringContaining("the console gateway denied"),
+      "zh-CN": expect.stringContaining("控制台网关 拒绝"),
+    });
+    expect(consoleRow.headlineI18n?.["en-US"]).not.toContain("控制台网关");
+    expect(consoleRow.headlineI18n?.["zh-CN"]).not.toContain("the console gateway");
+    expect(consoleRow.suggestion).toContain("permission to read workspace information");
+    expect(consoleRow.suggestion).not.toMatch(/proxy|DNS|network|代理|网络/);
+    expect(consoleRow.suggestionRisk).toBe("read");
+  });
+
   test("doctor auth uses the Token Plan catalog path selected by the key", async () => {
     const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-token-plan-"));
-    const fetch = vi.spyOn(httpTransport, "fetch").mockResolvedValue(Response.json({ data: [] }));
+    const fetch = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname.endsWith("/compatible-mode/v1/models")) return Response.json({ data: [] });
+      throw new Error(`unexpected request: ${url.href}`);
+    });
     try {
       const { stdout, stderr, exitCode } = await runCommandInProcess(
         DOCTOR_ROUTES,
@@ -949,6 +986,31 @@ describe("e2e: doctor", () => {
       (c) => c.id === "agent.links",
     )!;
     expect(deepLinks.status).toBe(bareAgent.status);
+  });
+
+  test("本地技能副本计入条目数，但不冒充软链数量", async () => {
+    await withIsolatedHome(async (home, configDir) => {
+      const canonical = join(configDir, "skills", "bailian-copy");
+      const copied = join(home, ".claude", "skills", "bailian-copy");
+      mkdirSync(canonical, { recursive: true });
+      mkdirSync(copied, { recursive: true });
+      writeFileSync(join(canonical, "SKILL.md"), "# canonical\n", "utf8");
+      writeFileSync(join(copied, "SKILL.md"), "# copied\n", "utf8");
+      const run = await runCommandInProcess(
+        DOCTOR_ROUTES,
+        ["doctor", "agent", "--output", "json"],
+        {
+          HOME: home,
+          USERPROFILE: home,
+          BAILIAN_CONFIG_DIR: configDir,
+        },
+      );
+      expect(run.exitCode, run.stderr).toBe(0);
+      const report = parseStdoutJson<DoctorJson>(run.stdout);
+      const links = report.findings.find((check) => check.id === "agent.links")!;
+      expect(links.structured).toMatchObject({ entries: 1, links: 0 });
+      expect(links.headline).toContain("1 entry/entries (0 known link(s))");
+    });
   });
 
   test("OAuth 托管且无缓存会话时标未能核验，绝不报 pass", async () => {
@@ -1019,6 +1081,28 @@ describe("e2e: doctor", () => {
     }
   });
 
+  test("OAuth 托管的 OpenAPI 凭证不得被描述成静态 AK/SK", async () => {
+    const configDir = mkdtempSync(join(tmpdir(), "bl-doctor-oauth-openapi-"));
+    writeFileSync(join(configDir, "config.json"), oauthProfileConfig(), "utf8");
+    const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("unexpected query"));
+    try {
+      const run = await runCommandInProcess(
+        DOCTOR_ROUTES,
+        ["doctor", "auth", "--type", "openapi", "--output", "json"],
+        doctorEnv(configDir),
+      );
+      expect(run.exitCode, run.stderr).toBe(0);
+      const report = parseStdoutJson<DoctorJson>(run.stdout);
+      const openApiRow = report.findings.find((check) => check.id === "auth.openapi")!;
+      expect(openApiRow).toMatchObject({ status: "unknown", reasonCode: "not_applicable" });
+      expect(JSON.stringify(openApiRow)).toMatch(/no cached OpenAPI credential/);
+      expect(JSON.stringify(openApiRow)).not.toMatch(/AK\/SK/);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
   test("控制台探针必须读回工作空间列表，否则不得报会话有效", async () => {
     // unwrapConsoleResponse only proves the gateway envelope was not a failure. A
     // successful answer that carries no workspace list says nothing about whether
@@ -1028,7 +1112,7 @@ describe("e2e: doctor", () => {
         "api",
       );
       if (api?.includes("listMyWorkSpaces")) return consolePage({ total: 1 });
-      return Response.json({}, { status: 500 });
+      throw new Error(`unexpected request: ${api}`);
     });
     const run = await runDoctorAuthWithConfig({
       access_token: "doctor-e2e-listless-token",
@@ -1056,6 +1140,34 @@ describe("e2e: doctor", () => {
     ).toBe(true);
   });
 
+  test.each([
+    ["duplicate ids", { list: [{ workspaceId: "same" }, { workspaceId: "same" }], total: 2 }],
+    ["missing id", { list: [{}], total: 1 }],
+    ["blank id", { list: [{ workspaceId: "   " }], total: 1 }],
+    ["total below rows", { list: [{ workspaceId: "one" }, { workspaceId: "two" }], total: 1 }],
+    ["invalid total", { list: [{ workspaceId: "one" }], total: -1 }],
+  ])("malformed workspace pages cannot prove a Console session: %s", async (_label, page) => {
+    const fetch = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
+      const api = new URL(input instanceof Request ? input.url : String(input)).searchParams.get(
+        "api",
+      );
+      if (api?.includes("listMyWorkSpaces")) return consolePage(page);
+      throw new Error(`unexpected request: ${api}`);
+    });
+    const run = await runDoctorAuthWithConfig({
+      access_token: "doctor-e2e-malformed-page-token",
+      console_region: "cn-beijing",
+      console_site: "domestic",
+    });
+    expect(run.exitCode, run.stderr).toBe(0);
+    const report = parseStdoutJson<DoctorJson>(run.stdout);
+    expect(report.findings.find((check) => check.id === "auth.console")).toMatchObject({
+      status: "unknown",
+      reasonCode: "inconclusive",
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   test("读回工作空间列表时控制台探针通过，并记录行数", async () => {
     // The counterpart of the listless case: a well-formed page — even an empty one,
     // which is a legitimate answer for a fresh account — proves the session.
@@ -1065,7 +1177,7 @@ describe("e2e: doctor", () => {
       );
       if (api?.includes("listMyWorkSpaces"))
         return consolePage({ list: [{ workspaceId: "ws-doctor-e2e" }], total: 1 });
-      return Response.json({}, { status: 500 });
+      throw new Error(`unexpected request: ${api}`);
     });
     const run = await runDoctorAuthWithConfig({
       access_token: "doctor-e2e-valid-token",
@@ -1085,9 +1197,9 @@ describe("e2e: doctor", () => {
     expect(report.credentials.console).toBe("resolved");
   });
 
-  test("仅有 AK/SK 时信封不得声称持有控制台会话", async () => {
+  test("仅有 OpenAPI 凭证时信封不得声称持有控制台会话", async () => {
     // The contradiction this locks out: `auth.console` honestly says not_run because
-    // doctor never exchanges a session, while the envelope still read AK/SK presence
+    // doctor never exchanges a session, while the envelope still read OpenAPI presence
     // as a resolved Console credential.
     const fetch = vi.spyOn(httpTransport, "fetch").mockRejectedValue(new Error("unexpected query"));
     const run = await runDoctorAuthWithConfig({
@@ -1100,6 +1212,8 @@ describe("e2e: doctor", () => {
     const consoleRow = report.findings.find((check) => check.id === "auth.console")!;
     expect(consoleRow.status).toBe("unknown");
     expect(consoleRow.reasonCode).toBe("not_run");
+    expect(consoleRow.headline).toContain("OpenAPI credentials configured");
+    expect(JSON.stringify(consoleRow.headlineI18n)).not.toMatch(/AK\/SK/);
     expect(report.credentials.apiKey).toBe("resolved");
     expect(report.credentials.console).toBe("missing");
     // An offline presence answer must not have cost a request.
