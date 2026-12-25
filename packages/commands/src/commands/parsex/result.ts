@@ -125,7 +125,7 @@ export function createResultCommand(operation: ParsexOperation) {
     },
     async run(ctx) {
       const { flags, settings } = ctx;
-      const baseUrl = resolveParsexBaseUrl(ctx);
+      const baseUrl = resolveParsexBaseUrl(ctx, flags.workspaceId);
       const endpoint = parsexEndpoint(baseUrl, operation, "result");
       const ossConfig = await readOssConfig(flags.ossConfigFile, false);
       const body: ParsexResultRequest = {
