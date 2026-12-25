@@ -715,7 +715,8 @@ test("API Key capability 白名单支持任意命名 Profile，并只替换 fall
       "company-plan",
     );
 
-    const selectedSources = { ...buildSources({ config: "company-plan" }), env: {} };
+    await activateConfigProfile("company-plan");
+    const selectedSources = { ...buildSources({}), env: {} };
     const supported = selectApiKeyResolutionSources(selectedSources, "image.generate");
     expect(supported).toMatchObject({ sources: { configName: "company-plan" } });
     expect(supported.sources.file.api_key).toBe("sk-company-plan");
@@ -743,8 +744,9 @@ test("API Key capability policy 缺失时保持原 Profile，空白名单对任�
     expect(ordinary.fallbackFrom).toBeUndefined();
     expect(ordinary.sources.file.api_key).toBe("sk-ordinary");
 
+    await activateConfigProfile("closed-plan");
     const closed = selectApiKeyResolutionSources(
-      { ...buildSources({ config: "closed-plan" }), env: {} },
+      { ...buildSources({}), env: {} },
       "speech.synthesize",
     );
     expect(closed.fallbackFrom).toBe("closed-plan");
@@ -797,7 +799,8 @@ test("token-plan 显式空 capability 白名单启用全量 fallback", async () 
   await inTempConfigDir(async () => {
     await writeConfigFile({ api_key: "sk-default" });
     await writeConfigFile({ api_key: "sk-token-plan", api_key_capabilities: [] }, "token-plan");
-    const selectedSources = { ...buildSources({ config: "token-plan" }), env: {} };
+    await activateConfigProfile("token-plan");
+    const selectedSources = { ...buildSources({}), env: {} };
 
     const fallback = selectApiKeyResolutionSources(selectedSources, "video.generate");
     expect(fallback.fallbackFrom).toBe("token-plan");

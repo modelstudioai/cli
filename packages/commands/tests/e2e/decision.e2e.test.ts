@@ -87,16 +87,18 @@ describe("e2e: decision", () => {
     expect(stderr).toMatch(/criteria/);
   });
 
-  test("默认 Base URL 下要求 workspace", async () => {
-    const { stderr, exitCode } = await runIsolatedDecision([
+  test("未设置空间或地址时预览当前地域的 trial", async () => {
+    const { stdout, stderr, exitCode } = await runIsolatedDecision([
       "--state",
       "x",
       "--questions",
       REFUND_QUESTIONS,
       "--dry-run",
     ]);
-    expect(exitCode).toBe(2);
-    expect(stderr).toMatch(/Workspace ID/i);
+    expect(exitCode, stderr).toBe(0);
+    expect(parseStdoutJson<DryRunOutput>(stdout).endpoint).toContain(
+      "https://trial.cn-beijing.maas.aliyuncs.com/",
+    );
   });
 
   test("dry-run 输出 workspace Endpoint 与请求体", async () => {

@@ -766,7 +766,8 @@ test("Zelda key creation retries one transient failure and shares its cooldown w
   useTempConfigDir();
   await writeConfigFile({ access_token: "saved-console-token" }, "company-plan");
   const create = vi.spyOn(httpTransport, "fetch").mockImplementation(async (input) => {
-    if (String(input).includes("listMyWorkSpaces")) return defaultWorkspaceResponse();
+    if ((input instanceof Request ? input.url : input.toString()).includes("listMyWorkSpaces"))
+      return defaultWorkspaceResponse();
     throw new TypeError("connection lost");
   });
   const invoke = () => {
@@ -777,7 +778,9 @@ test("Zelda key creation retries one transient failure and shares its cooldown w
   await expect(invoke()).rejects.toThrow("connection lost");
   await expect(invoke()).rejects.toThrow(/cooldown|retry in/i);
   expect(
-    create.mock.calls.filter(([input]) => String(input).includes("createApiKey4AgentV4")),
+    create.mock.calls.filter(([input]) =>
+      (input instanceof Request ? input.url : input.toString()).includes("createApiKey4AgentV4"),
+    ),
   ).toHaveLength(2);
   expect(readConfigFile("company-plan").api_key).toBeUndefined();
 });
@@ -1121,7 +1124,7 @@ test.each([
     const create = vi
       .spyOn(httpTransport, "fetch")
       .mockImplementation(async (input) =>
-        String(input).includes("listMyWorkSpaces")
+        (input instanceof Request ? input.url : input.toString()).includes("listMyWorkSpaces")
           ? defaultWorkspaceResponse()
           : nestedZeldaFailure({ errorCode, errorMsg: "limit reached" }, retryAfter),
       );
@@ -1135,11 +1138,15 @@ test.each([
       api: { apiCode: errorCode, requestId: "fixture-request" },
     });
     expect(
-      create.mock.calls.filter(([input]) => String(input).includes("createApiKey4AgentV4")),
+      create.mock.calls.filter(([input]) =>
+        (input instanceof Request ? input.url : input.toString()).includes("createApiKey4AgentV4"),
+      ),
     ).toHaveLength(attempts);
     await expect(invoke()).rejects.toThrow(/cooldown|retry in/i);
     expect(
-      create.mock.calls.filter(([input]) => String(input).includes("createApiKey4AgentV4")),
+      create.mock.calls.filter(([input]) =>
+        (input instanceof Request ? input.url : input.toString()).includes("createApiKey4AgentV4"),
+      ),
     ).toHaveLength(attempts);
     expect(readConfigFile("company-plan").api_key).toBeUndefined();
   },
@@ -1161,7 +1168,9 @@ test("nested throttling can recover on the single allowed retry", async () => {
   ctx.provisionModelKey = true;
   await runAuth(ctx);
   expect(
-    create.mock.calls.filter(([input]) => String(input).includes("createApiKey4AgentV4")),
+    create.mock.calls.filter(([input]) =>
+      (input instanceof Request ? input.url : input.toString()).includes("createApiKey4AgentV4"),
+    ),
   ).toHaveLength(2);
   expect(readConfigFile("company-plan").api_key).toBe("sk-fixture-retry");
 });
@@ -1193,7 +1202,9 @@ test("Zelda rate limiting retries within the same invocation and saves the ordin
   };
   await invoke();
   expect(
-    create.mock.calls.filter(([input]) => String(input).includes("createApiKey4AgentV4")),
+    create.mock.calls.filter(([input]) =>
+      (input instanceof Request ? input.url : input.toString()).includes("createApiKey4AgentV4"),
+    ),
   ).toHaveLength(2);
   expect(readConfigFile("company-plan").api_key).toBe("sk-fixture-retry");
 });

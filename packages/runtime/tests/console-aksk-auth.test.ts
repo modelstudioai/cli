@@ -1399,6 +1399,7 @@ test.each(
                 list: [
                   {
                     workspaceId: "ws-test",
+                    defaultAgent: true,
                     tenantId: 222,
                     endpoint: "https://ws-test.cn-beijing.maas.aliyuncs.com",
                   },
@@ -1408,7 +1409,7 @@ test.each(
             },
           });
         }
-        expect(data.cornerstoneParam.switchAgent).toBe(scoped ? 222 : undefined);
+        expect(data.cornerstoneParam.switchAgent).toBe(222);
         expect(data.reqDTO).toEqual({
           description: identity.binName + " CLI",
           authSetModel: { authSetMode: "All" },
@@ -1483,7 +1484,7 @@ test.each(
       expect(result.exitCode, result.stderr).toBe(0);
       expect(calls).toEqual([
         ...(method === "console" ? [] : ["exchange"]),
-        ...(scoped ? ["list"] : []),
+        "list",
         "create",
         "dash",
         "dash",
