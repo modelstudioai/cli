@@ -34,6 +34,12 @@ export interface ConsoleCredential {
   source: CredentialSource;
 }
 
+/** A read-only look at the Console session cache; `indeterminate` is not absence. */
+export type ConsoleCredentialPeek =
+  | { state: "ready"; credential: ConsoleCredential }
+  | { state: "absent" }
+  | { state: "indeterminate"; message: string };
+
 /** Credential for Alibaba Cloud OpenAPI calls signed with AK/SK. */
 export interface OpenApiCredential {
   method?: "aliyun-oauth";

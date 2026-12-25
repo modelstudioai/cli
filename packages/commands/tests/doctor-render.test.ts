@@ -133,10 +133,10 @@ test("structured-output hints preserve safe filters and shell-quote values", () 
       "doctor agent",
       "win32",
     ),
-  ).toBe('bl doctor agent --output json --host "a b"');
+  ).toBe("bl doctor agent --output json --host <value>");
 });
 
-test("structured-output hints keep command-specific filters and dry-run", () => {
+test("structured-output hints keep filters, the active profile and dry-run", () => {
   const context = {
     identity: { binName: "bl" },
     flags: { host: "ignored", model: "fixture", type: "console" },
@@ -154,7 +154,17 @@ test("structured-output hints keep command-specific filters and dry-run", () => 
   );
   expect(structuredOutputCommand(context, "doctor auth")).toContain("--type console");
   expect(structuredOutputCommand(context, "doctor auth")).toContain("--dry-run");
-  expect(structuredOutputCommand(context, "doctor")).toBe("bl doctor --output json --dry-run");
+  // A non-default profile must survive into the hint even for the plain command,
+  // otherwise the re-run reads a different config than the report described.
+  expect(structuredOutputCommand(context, "doctor")).toBe(
+    "bl doctor --output json --config 'team profile' --dry-run",
+  );
+  expect(
+    structuredOutputCommand(
+      { identity: { binName: "bl" }, flags: {}, settings: { configName: "default" } } as never,
+      "doctor",
+    ),
+  ).toBe("bl doctor --output json");
 });
 
 test("rendering follows the requested locale for bilingual report sources", () => {
@@ -340,6 +350,100 @@ test("wrapping a suggestion keeps the sentence intact and invents no spaces", ()
   const original = sampleReport().findings[0]!.suggestion!;
   expect(joined.replace(/\s/g, "")).toBe(original.replace(/\s/g, ""));
   expect(joined).not.toBe(first.trim());
+});
+
+/** Render one failing check whose advice embeds a command, at a narrow width. */
+function renderAdvice(suggestion: string, language: Language, width = 48): string[] {
+  const report = buildDoctorReport({
+    command: "doctor",
+    mode: "offline",
+    checks: [
+      {
+        id: "identity",
+        section: DoctorSection.Credentials,
+        scope: "identity",
+        status: DoctorStatus.Fail,
+        reason: null,
+        headline: "fixture",
+        suggestion,
+      },
+    ],
+  });
+  return renderDoctorText(report, {
+    localize: localizeFor(language),
+    meta: META,
+    colorize: plain,
+    width,
+    binName: "bl",
+  }).split("\n");
+}
+
+/** The advice block (fix row plus its continuation rows) re-joined, locale-aware gutter. */
+function adviceText(lines: string[]): string {
+  const start = lines.findIndex((line) => /^ {6}(Fix|修复|Next|下一步):/.test(line));
+  const first = lines[start]!;
+  let joined = first.slice(first.indexOf(":") + 1).trim();
+  for (let index = start + 1; index < lines.length; index++) {
+    const line = lines[index]!;
+    if (!/^ {11,}\S/.test(line)) break;
+    joined += line.trim();
+  }
+  return joined;
+}
+
+/** A line holding nothing but the command: it survived wrapping whole and unabridged. */
+function standaloneCommandLine(lines: string[], command: string): string | undefined {
+  return lines.find((line) => line.trim() === command);
+}
+
+test("an advice command is never split, elided, or left half-pasted", () => {
+  const command = "bl doctor auth --type console";
+  const zh = renderAdvice(
+    `请确认配置目录可读后重跑 ${command}。doctor 不会重写会话缓存。`,
+    "zh-CN",
+  );
+  expect(standaloneCommandLine(zh, command)).toBeDefined();
+  expect(adviceText(zh).replace(/\s/g, "")).toBe(
+    `请确认配置目录可读后重跑${command}。doctor不会重写会话缓存。`.replace(/\s/g, ""),
+  );
+  const en = renderAdvice(
+    `Check that the config directory is readable, then re-run ${command}. Doctor never rewrites the session cache.`,
+    "en-US",
+  );
+  expect(standaloneCommandLine(en, command)).toBeDefined();
+  // The sentence period stays outside the copyable run, and no character is lost.
+  expect(adviceText(en).replace(/\s/g, "")).toBe(
+    `Check that the config directory is readable, then re-run ${command}. Doctor never rewrites the session cache.`.replace(
+      /\s/g,
+      "",
+    ),
+  );
+});
+
+test("prose after an advice command is not glued into the copyable run", () => {
+  const lines = renderAdvice(
+    "Doctor stays read-only and does not mint a Console token. Use bl auth login --console or a Console command when you need a session.",
+    "en-US",
+  );
+  expect(standaloneCommandLine(lines, "bl auth login --console")).toBeDefined();
+  expect(lines.join("\n")).not.toContain("--console or");
+  const confirm = renderAdvice(
+    "The running copy is older than another PATH hit. Remove the stale copy or fix PATH order, then re-run bl doctor to confirm the winner.",
+    "en-US",
+  );
+  expect(standaloneCommandLine(confirm, "bl doctor")).toBeDefined();
+  expect(confirm.join("\n")).not.toContain("bl doctor to");
+});
+
+test("quoted arguments and placeholders stay attached to their flag", () => {
+  const lines = renderAdvice(
+    "Re-select a valid key with bl auth login --api-key <key>, then run bl doctor --config 'team profile' to verify that profile only.",
+    "en-US",
+  );
+  expect(standaloneCommandLine(lines, "bl auth login --api-key <key>")).toBeDefined();
+  expect(standaloneCommandLine(lines, "bl doctor --config 'team profile'")).toBeDefined();
+  expect(lines.join("\n")).not.toContain("<key>, then");
+  expect(lines.join("\n")).not.toContain("'team profile' to");
 });
 
 test("not-verified footer lists subcheck gaps and skips body-duplicated top-level ids", () => {

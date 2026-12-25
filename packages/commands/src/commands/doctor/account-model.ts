@@ -36,9 +36,11 @@ function limitSpec(value: unknown) {
   };
 }
 
+/** A blank or whitespace-only id is a missing id, not a distinct workspace. */
 function rowWorkspaceId(row: RecordValue): string | null {
   const value = row.workspaceId ?? row.workspace_id;
-  return typeof value === "string" ? value : null;
+  if (typeof value !== "string") return null;
+  return value.trim() || null;
 }
 
 /**

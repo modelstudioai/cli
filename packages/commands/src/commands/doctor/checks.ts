@@ -478,14 +478,33 @@ export async function checkPath(
           "This looks like a source or ad-hoc run; install the package so PATH and updates resolve.",
         "zh-CN": "这像是在源码或临时方式下运行；请安装发布包，PATH 与升级才会命中。",
       }),
+      suggestionRisk: "write-user-exec",
     };
   }
 
+  // A hit whose target could not be resolved is neither this run nor a confirmed
+  // duplicate. Counting it either way would state a fact the scan does not have.
+  const unresolvedHits = uniqueHits.filter((hit) => scan.targets[hit] === undefined);
+  const resolvedHits = uniqueHits.filter((hit) => scan.targets[hit] !== undefined);
   const runningReal = scan.runningTarget ?? entry;
-  const resolvedOthers = uniqueHits.map((hit) => (scan.targets[hit] ?? hit) !== runningReal);
-  const otherHits = uniqueHits.filter((_, index) => resolvedOthers[index]);
+  const otherHits = resolvedHits.filter((hit) => scan.targets[hit] !== runningReal);
+  const runningIsOnPath = resolvedHits.length > otherHits.length;
+  // With unreadable entries or unknown targets the sweep cannot say where the
+  // shell would land, so "this run is not on PATH" stays unproven.
+  const sweepBlind =
+    unresolvedHits.length > 0 || scan.skipped.length > 0 || scan.unexamined.length > 0;
   const otherVersions = otherHits.map((hit) => ({ path: hit, version: scan.versions[hit] }));
+  const unknownTargetNote =
+    unresolvedHits.length > 0
+      ? [
+          localize({
+            "en-US": `${unresolvedHits.length} PATH hit(s) could not be resolved to a target and are not counted as duplicates: ${unresolvedHits.map((hit) => shortenPath(hit)).join(", ")}`,
+            "zh-CN": `${unresolvedHits.length} 个 PATH 命中无法解析真实目标，未计入重复副本：${unresolvedHits.map((hit) => shortenPath(hit)).join(", ")}`,
+          }),
+        ]
+      : [];
   const versionGaps = [
+    ...unknownTargetNote,
     ...(blind ?? []),
     ...(!scan.versionsComplete
       ? [
@@ -524,6 +543,7 @@ export async function checkPath(
         "en-US": `The running copy is older than another PATH hit. Remove the stale copy or fix PATH order, then re-run ${formatCommand(identity, "doctor")} to confirm.`,
         "zh-CN": `本次执行的副本旧于 PATH 上的另一份。请删除旧副本或调整 PATH 顺序，再重跑 ${formatCommand(identity, "doctor")} 确认。`,
       }),
+      suggestionRisk: "write-user-exec",
     };
   }
 
@@ -535,10 +555,11 @@ export async function checkPath(
       })
       .join(", ");
     // When the running copy is one of the PATH hits this is a plain
-    // multi-install situation. When it is not, the shell and this report are
-    // looking at two different copies — which is exactly the "I fixed it and
-    // nothing changed" trap, so it has to be said out loud.
-    const runningIsOnPath = uniqueHits.length > otherHits.length;
+    // multi-install situation. When it is not *and* the sweep was complete, the
+    // shell and this report are looking at two different copies — exactly the
+    // "I fixed it and nothing changed" trap, so it has to be said out loud. An
+    // incomplete sweep cannot support that claim, so the wording stays bounded.
+    const canLocateRun = runningIsOnPath || !sweepBlind;
     return {
       ...base,
       status: DoctorStatus.Warn,
@@ -554,10 +575,15 @@ export async function checkPath(
               "en-US": `${uniqueHits.length} installs on PATH: ${detail}`,
               "zh-CN": `PATH 上有 ${uniqueHits.length} 份安装：${detail}`,
             })
-          : localize({
-              "en-US": `this run is not on PATH (source or ad-hoc); PATH resolves to: ${detail}`,
-              "zh-CN": `本次执行的副本不在 PATH 上（源码或临时运行）；PATH 实际命中的是：${detail}`,
-            }),
+          : canLocateRun
+            ? localize({
+                "en-US": `this run is not on PATH (source or ad-hoc); PATH resolves to: ${detail}`,
+                "zh-CN": `本次执行的副本不在 PATH 上（源码或临时运行）；PATH 实际命中的是：${detail}`,
+              })
+            : localize({
+                "en-US": `PATH resolves to: ${detail}; the sweep was incomplete, so this run may still sit in an entry that was not checked`,
+                "zh-CN": `PATH 实际命中：${detail}；本次扫描不完整，当前副本仍可能位于未检查的 PATH 条目`,
+              }),
         ...versionGaps,
       ],
       ...localizedSuggestion(
@@ -567,10 +593,15 @@ export async function checkPath(
               "en-US": `Multiple \`${identity.binName}\` binaries are on PATH; ensure the intended one wins (PATH order or remove the stale copy), then re-run doctor.`,
               "zh-CN": `PATH 上存在多份 \`${identity.binName}\`，请确认命中的是预期副本（调整 PATH 顺序或删除旧副本），再重跑 doctor。`,
             }
-          : {
-              "en-US": `The copy you are reading is not the copy a shell would run. Compare ${shortEntry} with ${detail}.`,
-              "zh-CN": `这份报告和终端实际会跑的不是同一份 bl：${shortEntry} 对比 ${detail}。`,
-            },
+          : canLocateRun
+            ? {
+                "en-US": `The copy you are reading is not the copy a shell would run. Compare ${shortEntry} with ${detail}.`,
+                "zh-CN": `这份报告和终端实际会跑的不是同一份 bl：${shortEntry} 对比 ${detail}。`,
+              }
+            : {
+                "en-US": `Make the PATH sweep complete first (fix unreadable entries, shorten PATH), then re-run doctor to compare ${shortEntry} with ${detail}.`,
+                "zh-CN": `请先让 PATH 扫描完整（修复无权限条目、精简 PATH），再重跑 doctor 对比 ${shortEntry} 与 ${detail}。`,
+              },
       ),
       suggestionRisk: runningIsOnPath ? "write-user-exec" : "read",
     };
@@ -597,18 +628,31 @@ export async function checkPath(
               "A PATH entry could not be read, so a duplicate install sitting there would be invisible. Check the unreadable directory.",
             "zh-CN": "有 PATH 目录读不到，其中的重复安装会被漏掉。请检查无权限访问的那个目录。",
           }),
+          suggestionRisk: "read" as const,
         }
-      : !scan.versionsComplete
+      : unresolvedHits.length > 0
         ? {
             status: DoctorStatus.Warn,
             ...localizedSuggestion(localize, {
               "en-US":
-                "The time budget expired before PATH package versions were fully checked, so a newer duplicate cannot be ruled out. Shorten PATH and re-run doctor.",
+                "A PATH hit could not be resolved to its real target, so a duplicate behind it cannot be ruled out. Check that entry's permissions, then re-run doctor.",
               "zh-CN":
-                "超时预算耗尽，PATH 副本的包版本未能完整检查，因此无法排除更新副本。请精简 PATH 后重跑 doctor。",
+                "有 PATH 命中无法解析真实目标，其背后的重复副本无法排除。请检查该条目的访问权限后重跑 doctor。",
             }),
+            suggestionRisk: "read" as const,
           }
-        : {}),
+        : !scan.versionsComplete
+          ? {
+              status: DoctorStatus.Warn,
+              ...localizedSuggestion(localize, {
+                "en-US":
+                  "The time budget expired before PATH package versions were fully checked, so a newer duplicate cannot be ruled out. Shorten PATH and re-run doctor.",
+                "zh-CN":
+                  "超时预算耗尽，PATH 副本的包版本未能完整检查，因此无法排除更新副本。请精简 PATH 后重跑 doctor。",
+              }),
+              suggestionRisk: "write-user-exec" as const,
+            }
+          : {}),
   };
 }
 
@@ -676,6 +720,7 @@ export function checkCompat(
         "en-US": `Upgrade Node to >=${MIN_NODE_VERSION}.`,
         "zh-CN": `请将 Node 升级到 >=${MIN_NODE_VERSION}。`,
       }),
+      suggestionRisk: "write-user-exec",
       subchecks: [binaryArchSubcheck],
     };
   }
@@ -718,6 +763,7 @@ export function checkCompat(
               "Reinstall the package built for this platform and architecture, then re-run doctor.",
             "zh-CN": "请按当前平台与架构重装对应的包，再重跑 doctor。",
           }),
+          suggestionRisk: "write-user-exec",
         }
       : {}),
   };
@@ -763,6 +809,7 @@ export function checkConfig(
         "en-US": `Check read permissions for ${shortConfigPath}, then re-run doctor.`,
         "zh-CN": `请检查 ${shortConfigPath} 的读取权限，再重跑 doctor。`,
       }),
+      suggestionRisk: "read",
     };
   }
   if (context.configFileState === "corrupted") {
@@ -787,6 +834,7 @@ export function checkConfig(
         "en-US": `Fix or recreate ${shortConfigPath}, then re-run doctor.`,
         "zh-CN": `请修复或重建 ${shortConfigPath}，再重跑 doctor。`,
       }),
+      suggestionRisk: "write-user-exec",
     };
   }
   if (context.configFileState === "environment_mismatch") {
@@ -811,6 +859,7 @@ export function checkConfig(
         "en-US": `Fix or recreate ${shortConfigPath} so it matches the selected control-plane environment, then re-run doctor.`,
         "zh-CN": `请修复或重建 ${shortConfigPath}，使其与当前控制面环境一致，再重跑 doctor。`,
       }),
+      suggestionRisk: "write-user-exec",
     };
   }
   if (context.connectionMismatch) {
@@ -833,6 +882,7 @@ export function checkConfig(
           "API key and base URL resolve from different sources and may not match; verify with config show.",
         "zh-CN": "API Key 与 Base URL 来源不同、可能不匹配；请用 config show 核对预期来源。",
       }),
+      suggestionRisk: "read",
     };
   }
   return {
@@ -905,6 +955,7 @@ export function checkIdentity(
         "en-US": `Configure credentials with ${formatCommand(identity, "auth login")} to enable platform-side checks.`,
         "zh-CN": `运行 ${formatCommand(identity, "auth login")} 配置凭证，才能进行平台侧检查。`,
       }),
+      suggestionRisk: "write-user-exec",
       subchecks: [serverVerify],
     };
   }
@@ -927,6 +978,7 @@ export function checkIdentity(
       "en-US": `To confirm the credentials actually work, run ${formatCommand(identity, "doctor auth")}.`,
       "zh-CN": `要确认凭证可用，请运行 ${formatCommand(identity, "doctor auth")}。`,
     }),
+    suggestionRisk: "read",
     subchecks: [serverVerify],
   };
 }

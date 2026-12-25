@@ -1,8 +1,8 @@
 import {
+  commandTargetArgs,
   detectOutputFormat,
   doctorReportExitCode,
-  formatCommand,
-  quoteShellArgument,
+  formatCommandArgs,
   type CommandContext,
   type DoctorReport,
 } from "bailian-cli-core";
@@ -11,42 +11,35 @@ import { renderDoctorText } from "./render.ts";
 
 type EmitSurface = Pick<CommandContext, "identity" | "settings" | "flags" | "localize" | "output">;
 
-function quoteHintValue(value: unknown, platform: NodeJS.Platform): string | undefined {
-  if (typeof value !== "string" && typeof value !== "number") return undefined;
-  const text = String(value);
-  if (!text) return undefined;
-  return quoteShellArgument(text, platform);
+function filterArgumentValues(commandPath: string, ctx: EmitSurface): string[] {
+  const filters: Record<string, readonly [string, unknown]> = {
+    "doctor agent": ["--host", ctx.flags.host],
+    "doctor account": ["--model", ctx.flags.model],
+    "doctor auth": ["--type", ctx.flags.type],
+  };
+  const filter = filters[commandPath];
+  if (!filter) return [];
+  const [flag, raw] = filter;
+  if (typeof raw !== "string" && typeof raw !== "number") return [];
+  const value = String(raw);
+  return value ? [flag, value] : [];
 }
 
+/**
+ * Re-run command for one report. Every flag the current run resolved is
+ * repeated, so the structured output describes the same target as the text one:
+ * a route filter, the Console target, and the active config profile.
+ */
 export function structuredOutputCommand(
   ctx: EmitSurface,
   commandPath: string,
   platform: NodeJS.Platform = process.platform,
 ): string {
-  const args = [commandPath, "--output", "json"];
-  const account = commandPath === "doctor account";
-  const agent = commandPath === "doctor agent";
-  const auth = commandPath === "doctor auth";
-  const filters: ReadonlyArray<readonly [string, unknown]> = [
-    ...(agent ? [["--host", ctx.flags.host] as const] : []),
-    ...(account ? [["--model", ctx.flags.model] as const] : []),
-    ...(auth ? [["--type", ctx.flags.type] as const] : []),
-    ...(account || auth ? [["--workspace-id", ctx.settings.workspaceId] as const] : []),
-    ...(account || auth ? [["--console-region", ctx.settings.consoleRegion] as const] : []),
-    ...(account || auth ? [["--console-site", ctx.settings.consoleSite] as const] : []),
-    ...(account || auth
-      ? [["--console-switch-agent", ctx.settings.consoleSwitchAgent] as const]
-      : []),
-    ...(account || (auth && ctx.settings.configName !== "default")
-      ? [["--config", ctx.settings.configName] as const]
-      : []),
-  ];
-  for (const [flag, raw] of filters) {
-    const value = quoteHintValue(raw, platform);
-    if (value) args.push(flag, value);
-  }
+  const consoleRoute = commandPath === "doctor account" || commandPath === "doctor auth";
+  const args = ["--output", "json", ...filterArgumentValues(commandPath, ctx)];
+  args.push(...commandTargetArgs(ctx.settings, { console: consoleRoute }));
   if (ctx.settings.dryRun) args.push("--dry-run");
-  return formatCommand(ctx.identity, args.join(" "));
+  return formatCommandArgs(ctx.identity, commandPath, args, platform);
 }
 
 /**
@@ -89,6 +82,7 @@ export function emitDoctorReport(
       colorize: (value, tone) => styles[tone](value),
       width: process.stdout.columns,
       hints,
+      binName: ctx.identity.binName,
     }),
   });
   process.exitCode = doctorReportExitCode(report);

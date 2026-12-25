@@ -1,4 +1,10 @@
-import { formatCommand, type LocalizedText } from "bailian-cli-core";
+import {
+  commandTargetArgs,
+  formatCommandArgs,
+  type CommandTargetSettings,
+  type Identity,
+  type LocalizedText,
+} from "bailian-cli-core";
 import { ansi, displayWidth, padEnd } from "bailian-cli-runtime";
 import { formatDateTime } from "../shared/format.ts";
 import { deliveryEnableCommand, deliveryStep, deliveryStepText } from "../shared/delivery-step.ts";
@@ -21,7 +27,8 @@ function renderStatus(
   cmsSlrAuthorized: boolean | null,
   status: TelemetryServiceStatus,
   deliverySwitch: boolean | null,
-  commandPrefix: string,
+  identity: Pick<Identity, "binName" | "commandInvocation">,
+  target: CommandTargetSettings,
   localize: (text: LocalizedText) => string,
 ): string {
   const textChunks: string[] = [];
@@ -61,7 +68,12 @@ function renderStatus(
   const step = deliveryStep(cmsSlrAuthorized, status, deliverySwitch);
   const enableCommand = deliveryEnableCommand(
     step,
-    formatCommand(commandPrefix, "monitor delivery enable"),
+    formatCommandArgs(
+      identity,
+      "monitor delivery enable",
+      commandTargetArgs(target, { console: true }),
+      process.platform,
+    ),
   );
   if (enableCommand) {
     const commandText = {
@@ -118,8 +130,20 @@ export default defineTelemetryCommand({
       const textChunks: string[] = [];
 
       textChunks.push(
-        renderStatus(cmsSlrAuthorized, status, deliverySwitch, formatCommand(identity), localize) +
-          "\n",
+        renderStatus(
+          cmsSlrAuthorized,
+          status,
+          deliverySwitch,
+          identity,
+          {
+            workspaceId: settings.workspaceId,
+            consoleRegion: settings.consoleRegion,
+            consoleSite: settings.consoleSite,
+            consoleSwitchAgent: settings.consoleSwitchAgent,
+            configName: settings.configName,
+          },
+          localize,
+        ) + "\n",
       );
 
       text = textChunks.join("").replace(/\n$/, "");

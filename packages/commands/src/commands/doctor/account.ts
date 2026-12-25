@@ -5,10 +5,11 @@ import {
   DoctorSection,
   DoctorStatus,
   buildDoctorReport,
+  commandTargetArgs,
   defineCommand,
   fetchModelList,
   formatCommand,
-  quoteShellArgument,
+  formatCommandArgs,
   modelsLimitsPath,
   openApiTimestampHint,
   resolveDiagnosticWindow,
@@ -59,7 +60,7 @@ import type { GetSubscriptionSeatDetailsResponse } from "../token-plan/types.ts"
 import { serverCountLabel, serverCountLabelText } from "./counting.ts";
 import type { Localize } from "./checks.ts";
 import { emitDoctorReport } from "./emit.ts";
-import { classifyProbeError, errorText } from "./probe.ts";
+import { classifyProbeError, errorText, redactSecrets } from "./probe.ts";
 import { buildDoctorLocalContext, doctorCredentialState } from "./local-context.ts";
 import { doctorRuntimeSources } from "./runtime-sources.ts";
 
@@ -253,8 +254,32 @@ function skippedConsole(
   field: AccountField,
   localize: Localize,
   identity: Identity,
-  options: { openApiConfigured?: boolean } = {},
+  options: { openApiConfigured?: boolean; cacheUnreadable?: string } = {},
 ): DoctorCheckResult {
+  if (options.cacheUnreadable) {
+    return {
+      id: field.id,
+      section: DoctorSection.Account,
+      scope: localize(field.scope),
+      status: DoctorStatus.Unknown,
+      reason: DoctorReason.Inconclusive,
+      ...localizedHeadline(localize, {
+        "en-US": "console session cache could not be read",
+        "zh-CN": "控制台会话缓存无法读取",
+      }),
+      evidence: [
+        localize({
+          "en-US": `cache read failed: ${options.cacheUnreadable}`,
+          "zh-CN": `缓存读取失败：${options.cacheUnreadable}`,
+        }),
+      ],
+      ...localizedSuggestion(localize, {
+        "en-US": `Check that the config directory is readable, then re-run ${formatCommand(identity, "doctor auth --type console")}. Doctor never rewrites the session cache.`,
+        "zh-CN": `请确认配置目录可读后重跑 ${formatCommand(identity, "doctor auth --type console")}。doctor 不会重写会话缓存。`,
+      }),
+      suggestionRisk: "read" as const,
+    };
+  }
   return {
     id: field.id,
     section: DoctorSection.Account,
@@ -355,7 +380,16 @@ async function fieldResult(
   localize: Localize,
   identity: Identity,
   read: () => Promise<Omit<DoctorCheckResult, "id" | "section" | "scope">>,
-  options: { localMeaning?: LocalizedText; secrets?: readonly string[] } = {},
+  options: {
+    localMeaning?: LocalizedText;
+    secrets?: readonly string[];
+    /**
+     * Field context decided before the request (e.g. which auth domain was
+     * selected). Kept on the failure result so a caller can still tell "the API-key
+     * domain was asked and refused" from "nothing was decided".
+     */
+    planned?: Record<string, unknown>;
+  } = {},
 ): Promise<DoctorCheckResult> {
   const base = {
     id: field.id,
@@ -374,6 +408,7 @@ async function fieldResult(
       headline: verdict.headline,
       ...(verdict.headlineI18n ? { headlineI18n: verdict.headlineI18n } : {}),
       evidence,
+      ...(options.planned ? { structured: options.planned } : {}),
       ...(verdict.suggestion ? { suggestion: verdict.suggestion } : {}),
       ...(verdict.suggestionI18n ? { suggestionI18n: verdict.suggestionI18n } : {}),
       ...(verdict.suggestionRisk ? { suggestionRisk: verdict.suggestionRisk } : {}),
@@ -410,6 +445,21 @@ function countValue(value: unknown): number | undefined {
     : undefined;
 }
 
+/**
+ * A quota amount the platform really stated: a finite non-negative number.
+ * Anything else (null, text, an object, a negative) is unknown, because printing
+ * it would put a server-side type error into the report as if it were a balance.
+ */
+function amountValue(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/** A millisecond epoch we can render as a date; a bogus timestamp is unknown. */
+function timestampValue(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
+  return Number.isFinite(new Date(value).getTime()) ? value : null;
+}
+
 /** One catalog page only — bare `doctor account` must not page the full model list. */
 const FREE_TIER_CATALOG_QUERY_LIMIT = 20;
 
@@ -433,7 +483,12 @@ async function checkFreeTier(
   let sampled: boolean;
   if (target) {
     models = [target];
-    catalogTotal = 1;
+    // A pinned model is not a catalog measurement. Reporting `catalog: 1` would
+    // claim the catalog holds exactly one model, which the caller can read as
+    // "this key sees nothing else". `catalog_queried: 1` with `catalog: null`
+    // plus `sampled: false` is the honest shape, and it is unambiguous because
+    // the paged branch always sets `sampled` when the size stays unknown.
+    catalogTotal = null;
     reportedTotal = null;
     sampled = false;
   } else {
@@ -770,21 +825,33 @@ async function checkTeamPlan(
       )
     )
       return { name, status: DoctorStatus.Unknown, reason: DoctorReason.NoData, detail: label };
-    const total = countValue(page.value.Data?.Total);
+    const rawTotal: unknown = page.value.Data?.Total;
+    const total = countValue(rawTotal);
     const contradictoryTotal = total !== undefined && total < items.length;
-    const safeTotal = contradictoryTotal ? undefined : total;
+    /**
+     * A stated-but-unusable total is a malformed field, not silence. Reporting it as
+     * "the endpoint gave no total" would hide a server that answered with garbage, so
+     * the raw value stays in the evidence and the row is never a clean Pass.
+     */
+    const invalidTotal = total === undefined && rawTotal !== undefined && rawTotal !== null;
+    const safeTotal = contradictoryTotal || invalidTotal ? undefined : total;
     const rows = items.map((item) => ({
-      ...(seats ? { expires_at: item.EndTime ?? null } : {}),
+      ...(seats ? { expires_at: timestampValue(item.EndTime) } : {}),
       status: item.Status ?? null,
       equities: (item.EquityList ?? []).map((equity) => ({
-        type: equity.EquityType,
-        start: equity.CycleStartTime,
-        end: equity.CycleEndTime,
-        remaining: equity.CycleSurplusValue ?? null,
-        total: equity.CycleTotalValue ?? null,
+        type: typeof equity.EquityType === "string" ? equity.EquityType : null,
+        start: timestampValue(equity.CycleStartTime),
+        end: timestampValue(equity.CycleEndTime),
+        remaining: amountValue(equity.CycleSurplusValue),
+        total: amountValue(equity.CycleTotalValue),
       })),
     }));
-    structured[name] = { total: safeTotal ?? null, page_rows: items.length, rows };
+    structured[name] = {
+      total: safeTotal ?? null,
+      total_field_invalid: invalidTotal,
+      page_rows: items.length,
+      rows,
+    };
     /**
      * Whether every row on this page states its assignment. Rows that fall back to
      * `AccountId` still answer "assigned?", so they do not count as a gap.
@@ -796,6 +863,7 @@ async function checkTeamPlan(
     });
     if (seats) {
       structured.total = safeTotal ?? null;
+      structured.total_field_invalid = invalidTotal;
       structured.page_rows = items.length;
       const assignedOnPage = items.filter((item) => {
         const status =
@@ -821,6 +889,22 @@ async function checkTeamPlan(
         }),
       );
     }
+    if (invalidTotal) {
+      // Keep what the server actually sent, short and redacted, so the reader can
+      // tell "no total field" from "a total field we could not read". Containers are
+      // described by type only: dumping them could paste a nested payload into a report.
+      const scalar =
+        typeof rawTotal === "string" ||
+        typeof rawTotal === "number" ||
+        typeof rawTotal === "boolean";
+      const rawText = redactSecrets(scalar ? String(rawTotal) : typeof rawTotal, secrets);
+      evidence.push(
+        localize({
+          "en-US": `${label}: the server total field is not a usable count (${rawText.slice(0, 60)}); the exact total was withheld.`,
+          "zh-CN": `${label}：服务端总数字段不是可用计数（${rawText.slice(0, 60)}），未展示精确总数。`,
+        }),
+      );
+    }
     for (const row of rows.slice(0, 3)) {
       const remaining = row.equities
         .map((equity) => `${equity.type ?? "?"} ${equity.remaining ?? "?"}/${equity.total ?? "?"}`)
@@ -837,6 +921,7 @@ async function checkTeamPlan(
     // its own fields is unknown contradicts the report contract.
     const incomplete =
       contradictoryTotal ||
+      invalidTotal ||
       (!items.length && total !== 0) ||
       (seats && !assignmentStated) ||
       rows.some(
@@ -922,9 +1007,20 @@ async function checkModelLimits(
   const quotas = response.output.quotas;
   const rawTotal: unknown = response.output?.total;
   const parsedTotal = countValue(rawTotal);
-  const inconsistent =
+  const malformedTotal =
     rawTotal != null && (parsedTotal === undefined || parsedTotal < quotas.length);
-  const safeTotal = inconsistent ? undefined : parsedTotal;
+  /** A row that never names a model cannot be attributed, so it is not usable evidence. */
+  const unnamedRows = quotas.some(
+    (quota) => typeof quota?.model !== "string" || quota.model.trim() === "",
+  );
+  /**
+   * The first page is empty while the server claims a positive total. `page_size: 1`
+   * means one row is enough, so this shape is inconsistent rather than "no limits":
+   * reporting it as a clean count would hide a payload we cannot read.
+   */
+  const emptyPageWithTotal = quotas.length === 0 && parsedTotal !== undefined && parsedTotal > 0;
+  const inconsistent = malformedTotal || unnamedRows || emptyPageWithTotal;
+  const safeTotal = malformedTotal ? undefined : parsedTotal;
   const count = serverCountLabelText(safeTotal, quotas.length);
   const total = localize(count);
   const countEn = typeof count === "string" ? count : count["en-US"];
@@ -954,11 +1050,36 @@ async function checkModelLimits(
             }),
           ]
         : []),
+      ...(emptyPageWithTotal
+        ? [
+            localize({
+              "en-US":
+                "The first page returned no rows although the server reports a positive total; the page shape is inconsistent.",
+              "zh-CN": "服务端 total 为正但首页无记录，分页结构不一致。",
+            }),
+          ]
+        : []),
+      ...(unnamedRows
+        ? [
+            localize({
+              "en-US":
+                "At least one limit row carries no model id, so the visible rows cannot all be attributed to a model.",
+              "zh-CN": "至少一条限流记录缺少模型标识，无法全部归属到具体模型。",
+            }),
+          ]
+        : []),
       ...(workspaces.length > 0
         ? [`${localize({ "en-US": "workspace", "zh-CN": "工作空间" })} ${workspaces.join(", ")}`]
         : []),
     ],
-    structured: { total: safeTotal ?? null, rows_read: quotas.length, workspaces },
+    structured: {
+      total: safeTotal ?? null,
+      rows_read: quotas.length,
+      unnamed_rows: quotas.filter(
+        (quota) => typeof quota?.model !== "string" || quota.model.trim() === "",
+      ).length,
+      workspaces,
+    },
     suggestion: formatCommand(identity, "quota list --model <model>"),
     suggestionRisk: "read",
   };
@@ -1102,10 +1223,7 @@ async function checkLogDelivery(
     typeof prerequisiteText === "string" ? prerequisiteText : prerequisiteText["en-US"];
   const prerequisiteZh =
     typeof prerequisiteText === "string" ? prerequisiteText : prerequisiteText["zh-CN"];
-  const suggestion = logSuggestionText(status, identity, {
-    workspaceId: ctx.settings.workspaceId,
-    configName: ctx.settings.configName,
-  });
+  const suggestion = logSuggestionText(status, identity, ctx.settings);
   const next = logNext(status);
   return {
     status: topStatus,
@@ -1171,15 +1289,11 @@ async function checkMonitorDelivery(
   const authorization = localize(authorizationText);
   const status = slrAuthorized === null ? DoctorStatus.Unknown : delivery.status;
   const reason = slrAuthorized === null ? DoctorReason.Inconclusive : delivery.reason;
-  const statusCommand = formatCommand(
+  const statusCommand = formatCommandArgs(
     identity,
-    [
-      "monitor delivery status",
-      ...(workspaceId ? ["--workspace-id", quoteShellArgument(workspaceId, process.platform)] : []),
-      ...(ctx.settings.configName && ctx.settings.configName !== "default"
-        ? ["--config", quoteShellArgument(ctx.settings.configName, process.platform)]
-        : []),
-    ].join(" "),
+    "monitor delivery status",
+    commandTargetArgs(ctx.settings, { console: true }),
+    process.platform,
   );
   return {
     status,
@@ -1273,7 +1387,15 @@ export default defineCommand({
     // redaction list describe the credentials this run actually holds.
     const localContext = buildDoctorLocalContext(identity, settings, doctorRuntimeSources(ctx));
     // Peek only — never treat "can mint via AK/SK" as an available Console session.
-    const consoleCredential = await ctx.client.peekCachedConsoleCredential();
+    // An unreadable cache is its own answer, not "signed out".
+    const consolePeek = await ctx.client.peekConsoleCredential();
+    const consoleCredential = consolePeek.state === "ready" ? consolePeek.credential : undefined;
+    const consoleCacheMessage =
+      consolePeek.state === "indeterminate" ? consolePeek.message : undefined;
+    const consoleSkipOptions = {
+      openApiConfigured: canOpenApi,
+      cacheUnreadable: consoleCacheMessage,
+    };
     const consoleSurface: ProbeSurface | undefined = consoleCredential
       ? { ...ctx, client: ctx.client.withReadOnlyConsole(consoleCredential) }
       : undefined;
@@ -1318,7 +1440,7 @@ export default defineCommand({
         try {
           region = consoleSurface.client.consoleTarget.region;
         } catch {
-          return skippedConsole(field, localize, identity, { openApiConfigured: canOpenApi });
+          return skippedConsole(field, localize, identity, consoleSkipOptions);
         }
       } else {
         region = settings.consoleRegion;
@@ -1326,14 +1448,13 @@ export default defineCommand({
           try {
             region = ctx.client.consoleTarget.region;
           } catch {
-            return skippedConsole(field, localize, identity, { openApiConfigured: canOpenApi });
+            return skippedConsole(field, localize, identity, consoleSkipOptions);
           }
         }
       }
       if (!(TELEMETRY_SUPPORTED_REGIONS as readonly string[]).includes(region))
         return telemetryRegionSkip(field, localize, region);
-      if (!consoleSurface)
-        return skippedConsole(field, localize, identity, { openApiConfigured: canOpenApi });
+      if (!consoleSurface) return skippedConsole(field, localize, identity, consoleSkipOptions);
       return fieldResult(
         field,
         localize,
@@ -1384,20 +1505,31 @@ export default defineCommand({
               () => readAccountIdentity(consoleSurface),
               withSecrets,
             )
-          : skippedConsole(fieldOf("account.identity"), localize, identity, {
-              openApiConfigured: canOpenApi,
-            }),
-      "account.model_limits": async () =>
-        fieldResult(
+          : skippedConsole(fieldOf("account.identity"), localize, identity, consoleSkipOptions),
+      "account.model_limits": async () => {
+        if (!model) {
+          return fieldResult(
+            fieldOf("account.model_limits"),
+            localize,
+            identity,
+            () => checkModelLimits(ctx, localize, identity, hasApiKey),
+            withSecrets,
+          );
+        }
+        // Decide the auth domain before the request so a failing call still reports
+        // which domain was asked; otherwise the row only says "it failed".
+        const domain = limitRoute(signingProbe.state, hasApiKey);
+        return fieldResult(
           fieldOf("account.model_limits"),
           localize,
           identity,
-          () =>
-            model
-              ? readModelLimits(ctx, model, limitRoute(signingProbe.state, hasApiKey))
-              : checkModelLimits(ctx, localize, identity, hasApiKey),
-          withSecrets,
-        ),
+          () => readModelLimits(ctx, model, domain),
+          {
+            ...withSecrets,
+            planned: { model, attempted_domain: domain, limits: [] },
+          },
+        );
+      },
       "account.workspace": async () =>
         consoleSurface
           ? fieldResult(
@@ -1407,9 +1539,7 @@ export default defineCommand({
               async () => (await workspace()).finding,
               withSecrets,
             )
-          : skippedConsole(fieldOf("account.workspace"), localize, identity, {
-              openApiConfigured: canOpenApi,
-            }),
+          : skippedConsole(fieldOf("account.workspace"), localize, identity, consoleSkipOptions),
       "account.free_tier": async () =>
         consoleSurface
           ? fieldResult(
@@ -1419,9 +1549,7 @@ export default defineCommand({
               () => checkFreeTier(consoleSurface, localize, identity, model, secrets),
               withSecrets,
             )
-          : skippedConsole(fieldOf("account.free_tier"), localize, identity, {
-              openApiConfigured: canOpenApi,
-            }),
+          : skippedConsole(fieldOf("account.free_tier"), localize, identity, consoleSkipOptions),
       "account.personal_usage": async () =>
         consoleSurface
           ? fieldResult(
@@ -1431,9 +1559,12 @@ export default defineCommand({
               () => checkPersonalUsage(consoleSurface, localize, identity),
               withSecrets,
             )
-          : skippedConsole(fieldOf("account.personal_usage"), localize, identity, {
-              openApiConfigured: canOpenApi,
-            }),
+          : skippedConsole(
+              fieldOf("account.personal_usage"),
+              localize,
+              identity,
+              consoleSkipOptions,
+            ),
       "account.personal_subscription": async () =>
         consoleSurface
           ? fieldResult(
@@ -1443,9 +1574,12 @@ export default defineCommand({
               () => checkPersonalSubscription(consoleSurface, localize, identity),
               withSecrets,
             )
-          : skippedConsole(fieldOf("account.personal_subscription"), localize, identity, {
-              openApiConfigured: canOpenApi,
-            }),
+          : skippedConsole(
+              fieldOf("account.personal_subscription"),
+              localize,
+              identity,
+              consoleSkipOptions,
+            ),
       "account.team_plan": async () => {
         if (signingProbe.state === "indeterminate")
           return unverifiedOpenApi(fieldOf("account.team_plan"), localize);

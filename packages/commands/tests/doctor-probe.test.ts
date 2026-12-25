@@ -180,20 +180,21 @@ describe("probe failure classification", () => {
     expect(redactSecrets("Signature=abcDEF123", [])).toContain("[REDACTED]");
   });
 
-  test("URL credentials, query values, and fragments are redacted without losing context", () => {
+  test("a URL in service text keeps its origin and nothing below it", () => {
     const redacted = redactSecrets(
       "request to https://user:password@example.test/v1/resource?token=secret-value&page=2#access_token=fragment-value failed (HTTP 401).",
     );
-    expect(redacted).toContain("https://[REDACTED]@example.test/v1/resource");
-    expect(redacted).toContain("token=[REDACTED]&page=[REDACTED]");
-    expect(redacted).toContain("#[REDACTED]");
+    expect(redacted).toContain("https://example.test");
     expect(redacted).toContain("(HTTP 401).");
-    expect(redacted).not.toMatch(/user:password|secret-value|fragment-value/);
+    // A path can itself carry a signed segment, so it is dropped rather than filtered.
+    expect(redacted).not.toMatch(
+      /user:password|secret-value|fragment-value|resource|token=|page=|access_token/,
+    );
     expect(redactSecrets("https://[invalid")).toContain("[REDACTED URL]");
-    const bareQuery = redactSecrets("request to https://example.test/v1?secret-value failed");
-    expect(bareQuery).toContain("https://example.test/v1?[REDACTED]");
-    expect(bareQuery).not.toContain("secret-value");
-    expect(redactSecrets("https://example.test/v1/resource-path")).toContain("/v1/resource-path");
+    // The sentence mark stays outside the origin instead of becoming part of it.
+    const trailing = redactSecrets("see https://example.test/v1/download?sig=x.");
+    expect(trailing).toContain("https://example.test.");
+    expect(trailing).not.toMatch(/sig=x|\/v1\//);
   });
 
   test("errorText keeps request context after a long server message", () => {

@@ -99,4 +99,43 @@ describe("incomplete PATH reports", () => {
     expect(JSON.stringify(report)).toContain("no bl found on PATH");
     expect(JSON.stringify(report)).toContain("install the package");
   });
+
+  test("a hit whose target is unknown is not counted as a duplicate install", async () => {
+    vi.mocked(scanPathHits).mockResolvedValue(
+      scan({
+        hits: ["/one/bl", "/two/bl"],
+        // The second hit is an unreadable Windows launcher stub: its real target
+        // stayed unknown, so it cannot be compared against the running copy.
+        targets: { "/one/bl": "/real/one/bl" },
+        runningTarget: "/real/one/bl",
+      }),
+    );
+    const report = await checkPath(identity, context, localize);
+    const text = JSON.stringify(report);
+    expect(report.status).toBe(DoctorStatus.Warn);
+    expect(report.suggestionRisk).toBe("read");
+    expect(text).toContain("1 PATH hit(s) could not be resolved");
+    expect(text).not.toContain("2 installs on PATH");
+    expect(text).not.toMatch(/Multiple .* binaries|Remove the stale copy/);
+  });
+
+  test("an incomplete sweep stops short of naming the copy a shell would run", async () => {
+    vi.mocked(scanPathHits).mockResolvedValue(
+      scan({
+        hits: ["/one/bl", "/two/bl"],
+        targets: { "/one/bl": "/real/one/bl", "/two/bl": "/real/two/bl" },
+        runningTarget: "/opt/other/bl",
+        unexamined: ["/slow-mount"],
+      }),
+    );
+    const text = JSON.stringify(await checkPath(identity, context, localize));
+    // Both copies are still named, but the count is not presented as the whole
+    // PATH picture while an entry went unchecked.
+    expect(text).toContain("PATH resolves to:");
+    expect(text).not.toContain("installs on PATH");
+    expect(text).toContain("the sweep was incomplete");
+    expect(text).toContain("Make the PATH sweep complete first");
+    expect(text).not.toMatch(/not on PATH \(source or ad-hoc\)/);
+    expect(text).not.toMatch(/not the copy a shell would run/);
+  });
 });

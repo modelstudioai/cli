@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { Client, httpTransport, type Settings } from "../src/index.ts";
+import type { OpenApiCredentialProvider } from "../src/auth/aliyun-types.ts";
+import { Client, CredentialError, httpTransport, type Settings } from "../src/index.ts";
 
 const identity = {
   binName: "bl",
@@ -41,7 +42,7 @@ test("consoleReadOnly client never calls GenerateCLIAccessToken when session is 
   expect(fetch).not.toHaveBeenCalled();
 });
 
-test("peekCachedConsoleCredential uses peekConsoleCredential and never getCredential", async () => {
+test("peekConsoleCredential uses peekConsoleCredential and never getCredential", async () => {
   const getCredential = vi.fn(async () => {
     throw new Error("peek must not resolve OpenAPI credentials");
   });
@@ -71,11 +72,83 @@ test("peekCachedConsoleCredential uses peekConsoleCredential and never getCreden
     },
   });
 
-  await expect(client.peekCachedConsoleCredential()).resolves.toMatchObject({
-    token: "cached-console",
+  await expect(client.peekConsoleCredential()).resolves.toEqual({
+    state: "ready",
+    credential: expect.objectContaining({ token: "cached-console" }),
   });
   expect(peekConsoleCredential).toHaveBeenCalledOnce();
   expect(getCredential).not.toHaveBeenCalled();
+});
+
+test("peekConsoleCredential reports unreadable cache as indeterminate, not absent", async () => {
+  const getCredential = vi.fn(async () => {
+    throw new Error("an unreadable cache must not be resolved");
+  });
+  const client = new Client({
+    identity,
+    settings,
+    baseUrl: "https://dashscope.aliyuncs.com",
+    openApiProvider: {
+      getCredential,
+      assertAvailable: () => undefined,
+      resolveHost: (host: string) => host,
+      resolveConsoleTarget: (target) => target,
+      getConsoleCredential: async () => {
+        throw new Error("an unreadable cache must not be resolved");
+      },
+      saveConsoleCredential: async () => {
+        throw new Error("an unreadable cache must not be saved");
+      },
+      peekConsoleCredential: async () => {
+        throw new Error("cache unreadable: EACCES");
+      },
+    },
+  });
+
+  const peek = await client.peekConsoleCredential();
+  expect(peek.state).toBe("indeterminate");
+  if (peek.state !== "indeterminate") throw new Error("expected indeterminate");
+  expect(peek.message).toContain("EACCES");
+  expect(getCredential).not.toHaveBeenCalled();
+});
+
+test("peekConsoleCredential reports a missing session record as absent, not unreadable", async () => {
+  const provider: OpenApiCredentialProvider = {
+    getCredential: async () => {
+      throw new Error("peek must not resolve credentials");
+    },
+    assertAvailable: () => undefined,
+    resolveHost: (host: string) => host,
+    resolveConsoleTarget: (target) => target,
+    getConsoleCredential: async () => {
+      throw new Error("peek must not resolve a Console session");
+    },
+    saveConsoleCredential: async () => {
+      throw new Error("peek must not persist a Console session");
+    },
+    peekConsoleCredential: async () => {
+      throw new CredentialError("missing-aliyun-session", "The Aliyun OAuth session is missing.");
+    },
+  };
+  // The session record itself says there is nothing cached, which is a known
+  // answer; only a read that never completed is indeterminate.
+  const absentSession = new Client({
+    identity,
+    settings,
+    baseUrl: "https://dashscope.aliyuncs.com",
+    openApiProvider: provider,
+  });
+  await expect(absentSession.peekConsoleCredential()).resolves.toEqual({ state: "absent" });
+
+  // An endpoint with no supported Console token region has no cache any command
+  // could use either.
+  const unsupportedTarget = new Client({
+    identity,
+    settings: { ...settings, consoleRegion: undefined },
+    baseUrl: "https://gateway.example.invalid",
+    openApiProvider: provider,
+  });
+  await expect(unsupportedTarget.peekConsoleCredential()).resolves.toEqual({ state: "absent" });
 });
 
 test("withReadOnlyConsole does not mint after NotLogined", async () => {

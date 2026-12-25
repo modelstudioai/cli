@@ -7,6 +7,7 @@ import {
   buildDoctorReport,
   DoctorStatus,
   ExitCode,
+  type DoctorCheckResult,
   type Identity,
   type LocalizedText,
   type ResolutionSources,
@@ -19,7 +20,7 @@ import {
   inspectConfigFileState,
 } from "../src/commands/doctor/local-context.ts";
 import type { DoctorLocalContext } from "../src/commands/doctor/local-context.ts";
-import { checkAgent, checkConfig } from "../src/commands/doctor/checks.ts";
+import { checkAgent, checkConfig, checkIdentity } from "../src/commands/doctor/checks.ts";
 import { errorText } from "../src/commands/doctor/probe.ts";
 import { sanitizeTerminalText } from "../src/commands/doctor/render.ts";
 import {
@@ -222,6 +223,53 @@ describe("config readability", () => {
     const check = checkConfig(IDENTITY, context, en);
     expect(check.status).toBe(DoctorStatus.Warn);
     expect(check.headline).toMatch(/unreadable|不可读/i);
+  });
+
+  test("every advice branch states its repair risk", () => {
+    // An unlabelled suggestion reaches JSON as no risk at all, so an agent reading
+    // the report cannot tell a read-only tip from an instruction to change files.
+    const riskOf = (check: DoctorCheckResult) =>
+      buildDoctorReport({
+        command: "doctor",
+        mode: "offline",
+        checks: [check],
+        generatedAt: "2026-12-24T10:00:00.000Z",
+      }).findings[0]?.nextSteps[0]?.risk;
+    const contextOf = (overrides: Record<string, unknown>) =>
+      ({
+        installMethod: "npm",
+        profileName: "default",
+        configFileState: "ok",
+        configPath: join(tmpdir(), "bailian-hygiene-config.json"),
+        provenance: {},
+        connectionMismatch: false,
+        auth: {},
+        ...overrides,
+      }) as unknown as DoctorLocalContext;
+
+    expect(riskOf(checkConfig(IDENTITY, contextOf({ configFileState: "unreadable" }), en))).toBe(
+      "read",
+    );
+    expect(riskOf(checkConfig(IDENTITY, contextOf({ configFileState: "corrupted" }), en))).toBe(
+      "write-user-exec",
+    );
+    expect(
+      riskOf(checkConfig(IDENTITY, contextOf({ configFileState: "environment_mismatch" }), en)),
+    ).toBe("write-user-exec");
+    expect(
+      riskOf(
+        checkConfig(
+          IDENTITY,
+          contextOf({
+            connectionMismatch: true,
+            provenance: { apiKeySource: "env", baseUrlSource: "config" },
+          }),
+          en,
+        ),
+      ),
+    ).toBe("read");
+    // Nothing configured: the advice is to sign in, which writes credentials.
+    expect(riskOf(checkIdentity(IDENTITY, contextOf({ auth: {} }), en))).toBe("write-user-exec");
   });
 });
 

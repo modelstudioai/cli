@@ -204,16 +204,16 @@ describe("log delivery ordering", () => {
     });
   });
 
-  test("Windows suggestions quote workspace and profile values", () => {
+  test("Windows suggestions do not hand back a value either shell would expand", () => {
     const suggestion = logSuggestionText(
       status({ audit: {} }),
       { binName: "bl" },
       { workspaceId: "space name", configName: "team profile", platform: "win32" },
     );
+    // cmd.exe and PowerShell need different quoting, and a copied command that
+    // silently breaks is worse than one that names its own gap.
     expect(suggestion).toMatchObject({
-      "en-US": expect.stringContaining(
-        'bl log status --workspace-id "space name" --config "team profile"',
-      ),
+      "en-US": expect.stringContaining("bl log status --workspace-id <value> --config <value>"),
     });
   });
 
@@ -256,7 +256,9 @@ describe("log delivery ordering", () => {
       expect.any(Object),
       expect.objectContaining({
         text: expect.stringContaining(
-          `bl log audit enable --workspace-id 'space name' --config 'team profile'`,
+          // The Console target is repeated so the suggested command lands on the
+          // same region this report described, even when a flag overrode it.
+          `bl log audit enable --workspace-id 'space name' --console-region cn-beijing --config 'team profile'`,
         ),
       }),
     );

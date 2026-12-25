@@ -201,24 +201,19 @@ export function overallProbeKind(attempts: ProbeAttempt[]): ProbeFailureKind {
   return "unknown";
 }
 
+/**
+ * Keep only the host identity of a URL found inside a service message.
+ * A path can itself carry a secret (signed task paths, workspace-qualified
+ * routes), a query carries tokens, and a fragment carries keys — the console
+ * origin alone tells the reader which endpoint was reached. Same rule as the
+ * account target view, which reports origin only for the same reason.
+ */
 function redactUrlSecrets(urlText: string): string {
   const trailing = urlText.match(/[),.;!?}\]]+$/)?.[0] ?? "";
   const candidate = trailing ? urlText.slice(0, -trailing.length) : urlText;
   try {
     const url = new URL(candidate);
-    const credentials = url.username || url.password ? "[REDACTED]@" : "";
-    const search = url.search
-      ? `?${url.search
-          .slice(1)
-          .split("&")
-          .map((part) => {
-            const separator = part.indexOf("=");
-            return separator < 0 ? "[REDACTED]" : `${part.slice(0, separator)}=[REDACTED]`;
-          })
-          .join("&")}`
-      : "";
-    const hash = url.hash ? "#[REDACTED]" : "";
-    return `${url.protocol}//${credentials}${url.host}${url.pathname}${search}${hash}${trailing}`;
+    return `${url.protocol}//${url.host}${trailing}`;
   } catch {
     return `[REDACTED URL]${trailing}`;
   }
@@ -304,12 +299,31 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
+/**
+ * A catalog row is only evidence of a working endpoint if it names a model.
+ * Either identifier field counts because the two catalog families differ, and
+ * a row with neither is malformed rather than "empty but reachable".
+ */
+function namesModel(row: unknown): boolean {
+  if (!isRecord(row)) return false;
+  const id = row.id ?? row.model;
+  return typeof id === "string" && id.trim().length > 0;
+}
+
+/**
+ * Rows must be shaped like models, not merely be an array: `data: [null]` or
+ * `models: [{}]` is a malformed page, and accepting it would report the catalog
+ * as reachable when the reader got nothing.
+ */
 function acceptsCompatibleModels(value: unknown): boolean {
-  return Array.isArray(value) || (isRecord(value) && Array.isArray(value.data));
+  const rows = Array.isArray(value) ? value : isRecord(value) ? value.data : undefined;
+  return Array.isArray(rows) && rows.every(namesModel);
 }
 
 function acceptsNativeModels(value: unknown): boolean {
-  return isRecord(value) && isRecord(value.output) && Array.isArray(value.output.models);
+  if (!isRecord(value) || !isRecord(value.output)) return false;
+  const rows = value.output.models;
+  return Array.isArray(rows) && rows.every(namesModel);
 }
 
 /** Select exactly the catalog endpoint used by API-key login validation. */

@@ -265,9 +265,14 @@ async function checkApiKeyOnline(
           }
         : kind === "permission"
           ? {
+              // A read-only probe that was refused only says this call is not
+              // allowed. Advising a real model call would push the user into a
+              // billable request while the row still claims a read-only risk, so
+              // the advice stays on the permission side.
               "en-US":
-                "This probe was unauthorized for the key; try a model call you know works before rotating credentials.",
-              "zh-CN": "本次探针无权执行；请先用已知可用的模型调用核验，再考虑更换凭证。",
+                "The credential was accepted but this read was denied; check the key's model and workspace permissions in the console before rotating it.",
+              "zh-CN":
+                "凭证已被接受但本次读取被拒绝；请先在控制台确认该 Key 的模型与工作空间权限，再考虑更换凭证。",
             }
           : {
               "en-US":
@@ -317,18 +322,28 @@ function expiredAt(expiresAt: number | undefined): boolean {
 }
 
 /**
- * Resolve a Console credential for doctor without minting one.
- * Static config first; OAuth peeks the session `consoleTokens` cache only.
+ * Resolve a Console credential for doctor without minting one. The client is
+ * what the probe actually sends with, so its injected session wins; the local
+ * config snapshot is only a fallback when the client has none.
  */
 async function resolveConsoleCredentialForProbe(
   ctx: ProbeSurface,
   context: DoctorLocalContext,
-): Promise<{ credential?: ConsoleCredential; via: "static" | "oauth-cache" | "none" }> {
+): Promise<{
+  credential?: ConsoleCredential;
+  via: "static" | "oauth-cache" | "none";
+  /** Set when the cache could not be read — that is not the same as "no session". */
+  cacheUnreadable?: string;
+}> {
+  const peek = await ctx.client.peekConsoleCredential();
+  if (peek.state === "ready") {
+    return {
+      credential: peek.credential,
+      via: peek.credential.method === "aliyun-oauth" ? "oauth-cache" : "static",
+    };
+  }
+  if (peek.state === "indeterminate") return { via: "none", cacheUnreadable: peek.message };
   if (context.auth.console) return { credential: context.auth.console, via: "static" };
-  if (!context.auth.aliyunOAuth?.console_enabled) return { via: "none" };
-  const cached = await ctx.client.peekCachedConsoleCredential();
-  // peek may also return an injected static cred; treat OAuth path as cache.
-  if (cached) return { credential: cached, via: "oauth-cache" };
   return { via: "none" };
 }
 
@@ -351,6 +366,28 @@ async function checkConsoleOnline(
   const { credential, via } = consoleResolution;
 
   if (!credential) {
+    if (consoleResolution.cacheUnreadable) {
+      return {
+        ...base,
+        status: DoctorStatus.Unknown,
+        reason: DoctorReason.Inconclusive,
+        ...localizedHeadline(localize, {
+          "en-US": "console session cache could not be read",
+          "zh-CN": "控制台会话缓存无法读取",
+        }),
+        evidence: [
+          localize({
+            "en-US": `cache read failed: ${consoleResolution.cacheUnreadable}`,
+            "zh-CN": `缓存读取失败：${consoleResolution.cacheUnreadable}`,
+          }),
+        ],
+        ...localizedSuggestion(localize, {
+          "en-US": `Check that the config directory is readable, then re-run ${formatCommand(identity, "doctor auth")}. Doctor never rewrites the session cache.`,
+          "zh-CN": `请确认配置目录可读后重跑 ${formatCommand(identity, "doctor auth")}。doctor 不会重写会话缓存。`,
+        }),
+        suggestionRisk: "read",
+      };
+    }
     if (!oauthManaged) {
       const openApiReady = Boolean(context.auth.openapi);
       return {

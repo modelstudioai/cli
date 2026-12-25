@@ -416,9 +416,140 @@ describe("PATH scan worker integration", () => {
         () => {},
       );
       expect(result.hits).toEqual([launcher]);
-      expect(result.targets[launcher]).toBe(realpathSync(launcher));
+      // The target stays absent instead of falling back to the stub path: a target
+      // the scan never read must not take part in duplicate detection.
+      expect(result.targets).toEqual({});
       expect(result.skipped).toEqual([]);
       expect(launcherReads).toBe(1);
+    } finally {
+      vi.doUnmock("node:fs/promises");
+      vi.resetModules();
+    }
+  });
+
+  test("a Windows launcher above the read limit keeps an unknown target", async () => {
+    const root = fixtureRoot();
+    const launcher = join(root, "BL.CMD");
+    writeFileSync(launcher, `${"@echo rem\r\n".repeat(900)}"%~dp0\\dist\\index.js" %*\r\n`);
+    let launcherReads = 0;
+    vi.doMock("node:fs/promises", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("node:fs/promises")>();
+      return {
+        ...actual,
+        readFile: vi.fn(async (path: string | URL | Buffer) => {
+          if (String(path) === launcher) launcherReads += 1;
+          return actual.readFile(path, "utf8");
+        }),
+      };
+    });
+    vi.resetModules();
+    try {
+      const { scanPathHitsInProcess: scanWindows } =
+        await import("../src/commands/doctor/path-scan.ts");
+      const result = await scanWindows(
+        request(root, { platform: "win32", pathext: ".CMD" }),
+        () => {},
+      );
+      expect(result.hits).toEqual([launcher]);
+      expect(result.targets).toEqual({});
+      // A multi-megabyte stub is never slurped whole just to look for a path.
+      expect(launcherReads).toBe(0);
+    } finally {
+      vi.doUnmock("node:fs/promises");
+      vi.resetModules();
+    }
+  });
+
+  test("progress arrives after each directory so a later block keeps earlier hits", async () => {
+    const first = fixtureRoot();
+    const second = fixtureRoot();
+    const hit = join(first, "bl");
+    writeFileSync(hit, "#!/bin/sh\n");
+    chmodSync(hit, 0o755);
+    vi.doMock("node:fs/promises", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("node:fs/promises")>();
+      return {
+        ...actual,
+        readdir: vi.fn(async (path: string | URL | Buffer) => {
+          if (String(path) === second) return new Promise<string[]>(() => {});
+          return actual.readdir(path);
+        }),
+      };
+    });
+    vi.resetModules();
+    const snapshots: Array<{ hits: string[]; unexamined: string[] }> = [];
+    try {
+      const { scanPathHitsInProcess: scanBlocked } =
+        await import("../src/commands/doctor/path-scan.ts");
+      const result = await scanBlocked(
+        request([first, second].join(delimiter), { totalBudgetMs: 150 }),
+        () => {},
+        (partial) => snapshots.push({ hits: partial.hits, unexamined: partial.unexamined }),
+      );
+      // The parent keeps the last snapshot, so the found copy must already be in it.
+      expect(snapshots.map((snapshot) => snapshot.hits)).toEqual([[hit], [hit], [hit]]);
+      expect(result.unexamined).toEqual([second]);
+    } finally {
+      vi.doUnmock("node:fs/promises");
+      vi.resetModules();
+    }
+  });
+
+  test("a hung entry resolution cannot drop the PATH evidence", async () => {
+    const root = fixtureRoot();
+    const hit = join(root, "bl");
+    writeFileSync(hit, "#!/bin/sh\n");
+    chmodSync(hit, 0o755);
+    vi.doMock("node:fs/promises", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("node:fs/promises")>();
+      return {
+        ...actual,
+        realpath: vi.fn(async (path: string | URL | Buffer) => {
+          if (String(path) === process.execPath) return new Promise<string>(() => {});
+          return actual.realpath(path);
+        }),
+      };
+    });
+    vi.resetModules();
+    try {
+      const { scanPathHitsInProcess: scanHung } =
+        await import("../src/commands/doctor/path-scan.ts");
+      const result = await scanHung(request(root, { totalBudgetMs: 60 }), () => {});
+      expect(result.hits).toEqual([hit]);
+      expect(result.runningTarget).toBeUndefined();
+    } finally {
+      vi.doUnmock("node:fs/promises");
+      vi.resetModules();
+    }
+  });
+
+  test("a hung manifest read leaves versions incomplete", async () => {
+    const root = fixtureRoot();
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ name: "bailian-cli", version: "9.8.7" }),
+    );
+    const hit = join(root, "bl");
+    writeFileSync(hit, "#!/bin/sh\n");
+    chmodSync(hit, 0o755);
+    vi.doMock("node:fs/promises", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("node:fs/promises")>();
+      return {
+        ...actual,
+        readFile: vi.fn(async (path: string | URL | Buffer) => {
+          if (String(path).endsWith("package.json")) return new Promise<string>(() => {});
+          return actual.readFile(path, "utf8");
+        }),
+      };
+    });
+    vi.resetModules();
+    try {
+      const { scanPathHitsInProcess: scanHung } =
+        await import("../src/commands/doctor/path-scan.ts");
+      const result = await scanHung(request(root, { totalBudgetMs: 80 }), () => {});
+      expect(result.hits).toEqual([hit]);
+      expect(result.versions).toEqual({});
+      expect(result.versionsComplete).toBe(false);
     } finally {
       vi.doUnmock("node:fs/promises");
       vi.resetModules();

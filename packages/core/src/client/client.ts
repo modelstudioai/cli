@@ -10,7 +10,12 @@ import {
   rewriteUrlForPre,
   validatePreConsoleScope,
 } from "../config/control-plane.ts";
-import type { ApiKeyCredential, ConsoleCredential, OpenApiCredential } from "../auth/types.ts";
+import type {
+  ApiKeyCredential,
+  ConsoleCredential,
+  ConsoleCredentialPeek,
+  OpenApiCredential,
+} from "../auth/types.ts";
 import type {
   OpenApiCredentialProvider,
   SigningProbe,
@@ -200,18 +205,35 @@ export class Client {
    * {@link OpenApiCredentialProvider.peekConsoleCredential} (never
    * getCredential / refresh / STS / save) — safe even when the provider is the
    * bound OpenAPI wrapper used by `auth: "openapi"` commands.
+   *
+   * `indeterminate` means the cache itself could not be read, which is not
+   * the same claim as `absent`. A configuration without a supported Console
+   * target, or a provider that reports no usable session record, is `absent`:
+   * nothing is cached to read, so no command could hold a Console session here.
    */
-  async peekCachedConsoleCredential(): Promise<ConsoleCredential | undefined> {
-    if (this.deps.consoleCred) return this.deps.consoleCred;
+  async peekConsoleCredential(): Promise<ConsoleCredentialPeek> {
+    if (this.deps.consoleCred) return { state: "ready", credential: this.deps.consoleCred };
     const provider = this.deps.openApiProvider;
-    if (!provider) return undefined;
+    if (!provider) return { state: "absent" };
+    let unresolved: ReturnType<typeof resolveCLIAccessTokenTarget>;
     try {
-      const unresolved = resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
+      unresolved = resolveCLIAccessTokenTarget(this.deps.settings, this.deps.baseUrl);
+    } catch {
+      return { state: "absent" };
+    }
+    try {
       const target = provider.resolveConsoleTarget(unresolved, "console");
       // A provider predating this method simply has no cache to peek.
-      return await provider.peekConsoleCredential?.(target);
-    } catch {
-      return undefined;
+      const cached = await provider.peekConsoleCredential?.(target);
+      return cached ? { state: "ready", credential: cached } : { state: "absent" };
+    } catch (error) {
+      if (error instanceof CredentialError && error.reason === "missing-aliyun-session") {
+        return { state: "absent" };
+      }
+      return {
+        state: "indeterminate",
+        message: error instanceof Error ? error.message : String(error),
+      };
     }
   }
 

@@ -35,15 +35,71 @@ export function formatCommand(invocation: Invocation, arguments_ = ""): string {
   return arguments_ ? `${prefix} ${arguments_}` : prefix;
 }
 
-/** Quote one user-supplied argument for a human-facing shell command. */
+/** Characters every shell treats literally in an argument position. */
+const PLAIN_ARGUMENT = /^[A-Za-z0-9_./:@%+=,-]+$/;
+/** cmd.exe expands `%VAR%` and PowerShell splats `@name`, so Windows keeps a narrower set. */
+const PLAIN_WINDOWS_ARGUMENT = /^[A-Za-z0-9_.-]+$/;
+const UNSAFE_VALUE_PLACEHOLDER = "<value>";
+
+/**
+ * Quote one user-supplied argument for a human-facing shell command. Windows
+ * has no quoting that both cmd.exe and PowerShell read literally, so a value
+ * outside the plain set is shown as a placeholder rather than as something a
+ * shell may expand.
+ */
 export function quoteShellArgument(value: string, platform: NodeJS.Platform): string {
   if (!value) return '""';
-  if (platform === "win32") {
-    if (!/[\s"&<>()@^|]/.test(value)) return value;
-    return `"${value.replace(/"/g, '""')}"`;
-  }
-  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) return value;
+  const plain = platform === "win32" ? PLAIN_WINDOWS_ARGUMENT : PLAIN_ARGUMENT;
+  if (plain.test(value)) return value;
+  if (platform === "win32") return UNSAFE_VALUE_PLACEHOLDER;
   return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+/** Flags that pin the target a suggested command should act on. */
+export interface CommandTargetSettings {
+  workspaceId?: string;
+  consoleRegion?: string;
+  consoleSite?: "domestic" | "international";
+  consoleSwitchAgent?: number;
+  configName?: string;
+}
+
+/**
+ * Raw `--flag value` pairs for the Console target and config profile the
+ * current run resolved. Repeating a value that came from the config file is
+ * harmless; omitting one that came from a flag would aim the suggested command
+ * at the default target instead of the one the report describes.
+ */
+export function commandTargetArgs(
+  settings: CommandTargetSettings,
+  options: { console?: boolean } = {},
+): string[] {
+  const args: string[] = [];
+  if (options.console) {
+    if (settings.workspaceId) args.push("--workspace-id", settings.workspaceId);
+    if (settings.consoleRegion) args.push("--console-region", settings.consoleRegion);
+    if (settings.consoleSite) args.push("--console-site", settings.consoleSite);
+    if (settings.consoleSwitchAgent)
+      args.push("--console-switch-agent", String(settings.consoleSwitchAgent));
+  }
+  if (settings.configName && settings.configName !== "default")
+    args.push("--config", settings.configName);
+  return args;
+}
+
+/**
+ * Format a complete instruction: a fixed command path plus the argument values
+ * to repeat. Only the values go through shell quoting — the path is CLI-owned
+ * text and must survive verbatim.
+ */
+export function formatCommandArgs(
+  invocation: Invocation,
+  commandPath: string,
+  args: readonly string[],
+  platform: NodeJS.Platform,
+): string {
+  const quoted = args.map((argument) => quoteShellArgument(argument, platform)).join(" ");
+  return formatCommand(invocation, quoted ? `${commandPath} ${quoted}` : commandPath);
 }
 
 /** Reference used only in fixed CLI metadata, before the invocation is known. */

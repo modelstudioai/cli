@@ -42,6 +42,35 @@ const WINDOWS_PATHEXT = [
 ];
 
 const MANIFEST_LIMIT = 64 * 1024;
+/** A launcher stub is a few hundred bytes; anything larger is not worth reading. */
+const LAUNCHER_SCRIPT_LIMIT = 8 * 1024;
+
+/** Thrown when one filesystem step runs past the scan deadline for its directory. */
+class ScanDeadlineExceeded extends Error {}
+
+/**
+ * Bound one filesystem step so a slow or hung directory (network mount, huge
+ * folder) cannot consume the whole scan budget. A late settlement of the raced
+ * operation is still handled here, so it never surfaces as an unhandled
+ * rejection.
+ */
+async function withinDeadline<T>(deadline: number, operation: () => Promise<T>): Promise<T> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new ScanDeadlineExceeded();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise<T>((settle, reject) => {
+      timer = setTimeout(() => reject(new ScanDeadlineExceeded()), remaining);
+      operation().then(settle, reject);
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function isMissingPathError(code: string | undefined): boolean {
+  return code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP";
+}
 
 async function packageVersion(hit: string, npmPackage: string): Promise<string | undefined> {
   let directory = dirname(hit);
@@ -70,64 +99,72 @@ async function packageVersion(hit: string, npmPackage: string): Promise<string |
   return undefined;
 }
 
-async function windowsLauncherTarget(path: string): Promise<string | undefined> {
+/**
+ * Resolve what a Windows launcher stub actually runs. `undefined` means the
+ * target is unknown — including when the script is too large to read or runs
+ * past the deadline. It must not fall back to the stub path: that would put the
+ * launcher itself into the target map and let two different copies of the stub
+ * look like the same install, or like a copy that is not the running one.
+ */
+async function windowsLauncherTarget(path: string, deadline: number): Promise<string | undefined> {
   try {
-    const source = await readFile(path, "utf8");
+    const info = await withinDeadline(deadline, () => stat(path));
+    if (!info.isFile() || info.size > LAUNCHER_SCRIPT_LIMIT) return undefined;
+    const source = await withinDeadline(deadline, () => readFile(path, "utf8"));
     const match = source.match(
       /(?:%dp0%|%~dp0|\$basedir|\$PSScriptRoot)[\\/]([^"'\r\n]+\.(?:js|mjs|cjs))/i,
     );
     if (!match) return undefined;
     const target = resolve(dirname(path), match[1]!.replaceAll("\\", "/"));
-    return (await stat(target)).isFile() ? await realpath(target) : undefined;
+    if (!(await withinDeadline(deadline, () => stat(target))).isFile()) return undefined;
+    return await withinDeadline(deadline, () => realpath(target));
   } catch (error) {
+    if (error instanceof ScanDeadlineExceeded) throw error;
     const code = (error as NodeJS.ErrnoException).code;
-    if (
-      code === "ENOENT" ||
-      code === "ENOTDIR" ||
-      code === "ELOOP" ||
-      code === "EACCES" ||
-      code === "EPERM"
-    )
-      return undefined;
+    if (isMissingPathError(code) || code === "EACCES" || code === "EPERM") return undefined;
     throw error;
   }
 }
 
-async function executableTarget(path: string, platform: NodeJS.Platform): Promise<string | null> {
+/**
+ * `null` = not a usable copy; a string = its real target; `undefined` = present
+ * and executable but with an unknown target, which still counts as a PATH hit.
+ */
+async function executableTarget(
+  path: string,
+  platform: NodeJS.Platform,
+  deadline: number,
+): Promise<string | null | undefined> {
   try {
-    const info = await stat(path);
+    const info = await withinDeadline(deadline, () => stat(path));
     if (!info.isFile()) return null;
   } catch (error) {
+    if (error instanceof ScanDeadlineExceeded) throw error;
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return null;
+    if (isMissingPathError(code)) return null;
     throw error;
   }
   if (platform !== "win32") {
     try {
-      await access(path, constants.X_OK);
+      await withinDeadline(deadline, () => access(path, constants.X_OK));
     } catch (error) {
+      if (error instanceof ScanDeadlineExceeded) throw error;
       const code = (error as NodeJS.ErrnoException).code;
-      if (
-        code === "EACCES" ||
-        code === "EPERM" ||
-        code === "ENOENT" ||
-        code === "ENOTDIR" ||
-        code === "ELOOP"
-      )
-        return null;
+      if (isMissingPathError(code) || code === "EACCES" || code === "EPERM") return null;
       throw error;
     }
   }
   let resolved: string;
   try {
-    resolved = await realpath(path);
+    resolved = await withinDeadline(deadline, () => realpath(path));
   } catch (error) {
+    if (error instanceof ScanDeadlineExceeded) throw error;
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return null;
+    if (isMissingPathError(code)) return null;
     throw error;
   }
   if (platform === "win32" && /\.(?:cmd|bat|ps1)$/i.test(path)) {
-    return (await windowsLauncherTarget(path)) ?? resolved;
+    return await windowsLauncherTarget(path, deadline);
   }
   return resolved;
 }
@@ -157,6 +194,14 @@ export async function scanPathHitsInProcess(
   const extensions = windows ? [...(configured?.length ? configured : WINDOWS_PATHEXT), ""] : [""];
   const seen = new Set<string>();
   const deadline = Date.now() + request.totalBudgetMs;
+  const snapshot = (): PathScanResult => ({
+    hits: [...result.hits],
+    skipped: [...result.skipped],
+    unexamined: [...result.unexamined],
+    versions: {},
+    targets: { ...result.targets },
+    versionsComplete: false,
+  });
   for (const directory of directories) {
     const remaining = deadline - Date.now();
     const dirDeadline = Math.min(deadline, Date.now() + request.perDirTimeoutMs);
@@ -165,7 +210,7 @@ export async function scanPathHitsInProcess(
       continue;
     }
     try {
-      const entries = await readdir(directory);
+      const entries = await withinDeadline(dirDeadline, () => readdir(directory));
       const exact = new Set(entries);
       const byName = new Map(entries.map((name) => [name.toLowerCase(), name]));
       bins: for (const bin of request.binNames) {
@@ -180,43 +225,56 @@ export async function scanPathHitsInProcess(
           if (candidate === undefined) continue;
           if (!windows && request.platform !== "darwin" && !exact.has(candidate)) continue;
           const hit = join(directory, candidate);
-          const target = await executableTarget(hit, request.platform);
+          const target = await executableTarget(hit, request.platform, dirDeadline);
           if (target === null) continue;
-          if (!seen.has(target)) {
-            seen.add(target);
+          // An unresolved target still counts as a copy on PATH; it just cannot
+          // be compared against other copies.
+          const dedupeKey = target ?? `path-hit:${hit}`;
+          if (!seen.has(dedupeKey)) {
+            seen.add(dedupeKey);
             result.hits.push(hit);
-            result.targets[hit] = target;
+            if (target) result.targets[hit] = target;
           }
           break;
         }
       }
       progress(directory);
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") {
-        // Stale PATH entries are normal.
+      if (error instanceof ScanDeadlineExceeded) {
+        // Partial reads are never reported as a clean directory.
+        result.unexamined.push(directory);
       } else {
-        result.skipped.push(directory);
+        const code = (error as NodeJS.ErrnoException).code;
+        if (isMissingPathError(code)) {
+          // Stale PATH entries are normal.
+        } else {
+          result.skipped.push(directory);
+        }
       }
       progress(directory);
     }
+    // Send progress after every directory: a parent-side timeout then keeps the
+    // hits found so far instead of losing the whole scan.
+    onEnumeration?.(snapshot());
   }
-  onEnumeration?.({
-    hits: [...result.hits],
-    skipped: [...result.skipped],
-    unexamined: [...result.unexamined],
-    versions: {},
-    targets: { ...result.targets },
-    versionsComplete: false,
-  });
+  onEnumeration?.(snapshot());
   try {
-    result.runningTarget = await realpath(request.entry);
+    result.runningTarget = await withinDeadline(deadline, () => realpath(request.entry));
   } catch {
     // Keep the target unknown when the entry cannot be resolved.
   }
   for (const hit of result.hits) {
-    const version = await packageVersion(result.targets[hit] ?? hit, request.npmPackage);
-    if (version) result.versions[hit] = version;
+    try {
+      const version = await withinDeadline(deadline, () =>
+        packageVersion(result.targets[hit] ?? hit, request.npmPackage),
+      );
+      if (version) result.versions[hit] = version;
+    } catch (error) {
+      if (!(error instanceof ScanDeadlineExceeded)) throw error;
+      // Versions are decoration; report them as incomplete instead of failing the scan.
+      result.versionsComplete = false;
+      break;
+    }
   }
   return result;
 }

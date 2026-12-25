@@ -1,4 +1,6 @@
 import {
+  commandTargetArgs,
+  formatCommandArgs,
   formatCommand,
   BailianError,
   ExitCode,
@@ -266,19 +268,28 @@ export async function getLogSwitch(
  */
 export async function requireAuditLogEnabled(
   client: Client,
-  workspaceId: string | undefined,
+  settings: Settings,
   commandPrefix: string,
 ): Promise<void> {
+  const workspaceId = settings.workspaceId;
   let auditSwitch = await getLogSwitch(client, "audit", workspaceId);
   for (let attempt = 0; attempt < 3 && auditSwitch !== true; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
     auditSwitch = await getLogSwitch(client, "audit", workspaceId);
   }
   if (auditSwitch === true) return;
+  const targetArgs = commandTargetArgs(settings, { console: true });
+  const auditEnable = formatCommandArgs(
+    commandPrefix,
+    "log audit enable",
+    targetArgs,
+    process.platform,
+  );
+  const logStatus = formatCommandArgs(commandPrefix, "log status", targetArgs, process.platform);
   throw new BailianError(
     "Model audit log is not enabled yet.",
     ExitCode.USAGE,
-    `Inference log delivery requires the audit log. Run \`${formatCommand(commandPrefix, "log audit enable")}\` first, then check \`${formatCommand(commandPrefix, "log status")}\`.`,
+    `Inference log delivery requires the audit log. Run \`${auditEnable}\` first, then check \`${logStatus}\`.`,
   );
 }
 

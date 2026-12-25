@@ -138,6 +138,11 @@ export interface RenderOptions {
   width?: number;
   /** Pre-formatted follow-up command hints (bin name resolved by the caller). */
   hints?: string[];
+  /**
+   * Product binary name, used to recognise a copyable command inside prose so
+   * wrapping keeps it whole. Omitting it only loses that glue, never correctness.
+   */
+  binName?: string;
 }
 
 /** Middle-elide `text` to `maxWidth` display columns so a fact never wraps. */
@@ -207,6 +212,139 @@ interface TextAtom {
   /** True when the source had a space before this atom, so wrapping never invents one. */
   spaced: boolean;
   width: number;
+  /**
+   * A copyable command glued into one atom: it may overflow the line, but it must
+   * never be split or elided, because a pasted half-command fails in the shell.
+   */
+  keepWhole?: boolean;
+}
+
+const FLAG_ATOM = /^-{1,2}[A-Za-z0-9]/;
+const PLAIN_WORD = /^[a-z][a-z0-9_+-]*$/;
+const COMMAND_SYNTAX = /[<>=/@%+.,[\]{}|~]/;
+/** Command paths in this CLI are at most three words deep (`managed-agent session get`). */
+const MAX_COMMAND_WORDS = 3;
+/** A clause mark is prose, never part of the command, so it ends the run. */
+const CLAUSE_PUNCTUATION = /[.,;:!?"']+$/;
+/**
+ * Words that can follow a command in English prose ("re-run bl doctor to confirm").
+ * None of them is a subcommand name or an argument value in any generated advice
+ * string, so stopping here cannot cut a real command short; command-shaped verbs
+ * that the product map does use (`run`, `use`, `get`, `check`, `set`) stay allowed.
+ */
+const PROSE_CONNECTIVES = new Set([
+  "a",
+  "an",
+  "and",
+  "are",
+  "as",
+  "at",
+  "before",
+  "but",
+  "by",
+  "for",
+  "from",
+  "how",
+  "if",
+  "in",
+  "is",
+  "it",
+  "its",
+  "no",
+  "not",
+  "of",
+  "on",
+  "or",
+  "our",
+  "please",
+  "so",
+  "that",
+  "the",
+  "then",
+  "this",
+  "to",
+  "when",
+  "which",
+  "will",
+  "with",
+  "you",
+  "your",
+]);
+
+/**
+ * Glue a suggested command into a single unbreakable atom.
+ *
+ * Doctor advice embeds commands in prose ("run bl workspace list to check"), and the
+ * greedy wrapper would happily break between the subcommand and its flags — the user
+ * then copies half a command. The run starts at the bin name and continues over flags,
+ * their values, placeholders, quoted arguments and up to {@link MAX_COMMAND_WORDS}
+ * subcommand words. Sentence punctuation is left outside the run, and English
+ * connectives end it, so the glued text is always exactly the pasteable command. The
+ * bin name never starts a run when it is quoted as a word (`` `bl` binaries on PATH ``),
+ * because that atom carries the backticks.
+ */
+function joinCommandRuns(atoms: TextAtom[], binName: string): TextAtom[] {
+  const merged: TextAtom[] = [];
+  for (let index = 0; index < atoms.length; index++) {
+    const atom = atoms[index]!;
+    if (atom.text !== binName) {
+      merged.push(atom);
+      continue;
+    }
+    let text = atom.text;
+    let width = atom.width;
+    let words = 0;
+    let afterFlag = false;
+    let cursor = index + 1;
+    let clauseTail: TextAtom | null = null;
+    for (; cursor < atoms.length; cursor++) {
+      const next = atoms[cursor]!;
+      if (!next.spaced) break;
+      const token = next.text.replace(CLAUSE_PUNCTUATION, "");
+      if (!token) break;
+      const isFlag = FLAG_ATOM.test(token);
+      const quoted = /^['"]/.test(token);
+      const plain = PLAIN_WORD.test(token);
+      const allowed =
+        !PROSE_CONNECTIVES.has(token) &&
+        (isFlag ||
+          quoted ||
+          afterFlag ||
+          (plain && words < MAX_COMMAND_WORDS) ||
+          (!plain && COMMAND_SYNTAX.test(token)));
+      if (!allowed) break;
+      text = `${text} ${token}`;
+      width += 1 + displayWidth(token);
+      if (plain) words += 1;
+      // A flag keeps exactly the following token as its value, whatever it looks like.
+      afterFlag = isFlag;
+      if (token !== next.text) {
+        clauseTail = {
+          text: next.text.slice(token.length),
+          spaced: false,
+          width: next.width - displayWidth(token),
+        };
+        break;
+      }
+      // An opening quote without a closing one means the value was split by a space.
+      if (quoted && !/['"]$/.test(token)) {
+        const closer = atoms[cursor + 1];
+        if (!closer || !closer.spaced || !/['"]$/.test(closer.text)) break;
+        cursor += 1;
+        text = `${text} ${closer.text}`;
+        width += 1 + closer.width;
+        afterFlag = false;
+      }
+    }
+    if (cursor === index + 1) {
+      merged.push(atom);
+      continue;
+    }
+    merged.push({ text, spaced: atom.spaced, width, keepWhole: true });
+    if (clauseTail) merged.push(clauseTail);
+    index = clauseTail ? cursor : cursor - 1;
+  }
+  return merged;
 }
 
 /**
@@ -216,7 +354,7 @@ interface TextAtom {
  * whether the source actually had a space before each atom so wrapping never
  * invents the spaces CJK typography does not use.
  */
-function splitAtoms(text: string): TextAtom[] {
+function splitAtoms(text: string, binName?: string): TextAtom[] {
   const atoms: TextAtom[] = [];
   const emit = (value: string, spaced: boolean) => {
     atoms.push({ text: value, spaced, width: displayWidth(value) });
@@ -247,21 +385,23 @@ function splitAtoms(text: string): TextAtom[] {
     pendingSpace = false;
   }
   flushBuffer();
-  return atoms;
+  return binName ? joinCommandRuns(atoms, binName) : atoms;
 }
 
 /**
  * Greedy display-width wrap. Prose (a fix suggestion, a long evidence line) is
  * more useful wrapped than truncated, because the actionable half of a sentence
- * is usually at the end. An atom too long for one line is elided, never split.
+ * is usually at the end. An atom too long for one line is elided, never split —
+ * except a command run, which keeps every character and takes its own over-wide
+ * line, because an elided or split command cannot be pasted back.
  */
-function wrapText(text: string, maxWidth: number): string[] {
+function wrapText(text: string, maxWidth: number, binName?: string): string[] {
   if (maxWidth <= 1) return text.split("\n");
   return text.split("\n").flatMap((paragraph) => {
     const lines: string[] = [];
     let line = "";
     let lineWidth = 0;
-    for (const atom of splitAtoms(paragraph)) {
+    for (const atom of splitAtoms(paragraph, binName)) {
       const joiner = lineWidth > 0 && atom.spaced ? " " : "";
       const needed = atom.width + joiner.length;
       if (lineWidth + needed <= maxWidth) {
@@ -270,6 +410,12 @@ function wrapText(text: string, maxWidth: number): string[] {
         continue;
       }
       if (line) lines.push(line);
+      if (atom.keepWhole) {
+        lines.push(atom.text);
+        line = "";
+        lineWidth = 0;
+        continue;
+      }
       if (atom.width <= maxWidth) {
         line = atom.text;
         lineWidth = atom.width;
@@ -338,7 +484,7 @@ function suggestionRows(
   budget: number,
 ): string[] {
   if (!check.suggestion || check.status === DoctorStatus.Pass) return [];
-  const { colorize, localize } = options;
+  const { colorize, localize, binName } = options;
   const indent = " ".repeat(DETAIL_INDENT);
   const isVerdict = check.status === DoctorStatus.Warn || check.status === DoctorStatus.Fail;
   const label = `${localize(isVerdict ? LABELS.fix : LABELS.nextStep)}:`;
@@ -347,6 +493,7 @@ function suggestionRows(
   const suggestionLines = wrapText(
     displayText(check.suggestionI18n ? localize(check.suggestionI18n) : check.suggestion),
     Math.max(budget - gutterWidth, 12),
+    binName,
   );
   return suggestionLines.map((line, index) => {
     const gutter = index === 0 ? painted : " ".repeat(gutterWidth);
@@ -356,7 +503,7 @@ function suggestionRows(
 
 /** Indented evidence under a check. */
 function detailRows(check: DoctorCheckResult, options: RenderOptions, budget: number): string[] {
-  const { localize } = options;
+  const { localize, binName } = options;
   const indent = " ".repeat(DETAIL_INDENT);
   const rows: string[] = [];
   // Pass rows keep the headline as the only body line; evidence stays in JSON.
@@ -364,7 +511,8 @@ function detailRows(check: DoctorCheckResult, options: RenderOptions, budget: nu
     const headline = check.headlineI18n ? localize(check.headlineI18n) : (check.headline ?? "");
     for (const fact of check.evidence ?? []) {
       if (fact === headline) continue;
-      for (const line of wrapText(displayText(fact), budget)) rows.push(`${indent}${line}`);
+      for (const line of wrapText(displayText(fact), budget, binName))
+        rows.push(`${indent}${line}`);
     }
   }
   rows.push(...suggestionRows(check, options, budget));
@@ -526,7 +674,7 @@ export function renderDoctorText(report: DoctorReport, options: RenderOptions): 
         continue;
       }
       const gap = width - displayWidth(head) - 3;
-      const chunks = wrapText(displayText(entry.detail), Math.max(gap, 12));
+      const chunks = wrapText(displayText(entry.detail), Math.max(gap, 12), options.binName);
       rows.push(`${head} \u2014 ${chunks[0]}`);
       for (const chunk of chunks.slice(1)) rows.push(`    ${chunk}`);
     }

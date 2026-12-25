@@ -20,11 +20,13 @@ type Finding = Omit<DoctorCheckResult, "id" | "section" | "scope">;
 export function inspectConsoleWorkspacePage(raw: unknown): {
   rows: ConsoleWorkspaceInfo[];
   total?: number;
+  /** No usable row although the server states a positive total. */
+  emptyButReported: boolean;
   malformed: boolean;
 } {
   const response = unwrapConsoleResponse(raw) as { list?: unknown; total?: unknown } | null;
   if (!response || !Array.isArray(response.list)) {
-    return { rows: [], malformed: true };
+    return { rows: [], emptyButReported: false, malformed: true };
   }
   const rows: ConsoleWorkspaceInfo[] = [];
   const seen = new Set<string>();
@@ -54,7 +56,12 @@ export function inspectConsoleWorkspacePage(raw: unknown): {
       malformed = true;
     }
   }
-  return { rows, total, malformed };
+  return {
+    rows,
+    total,
+    emptyButReported: rows.length === 0 && total !== undefined && total > 0,
+    malformed,
+  };
 }
 
 /** With no target only sample the first page. Never infer absence from a partial list. */
@@ -96,6 +103,9 @@ export async function readAccountWorkspace({
       if (row.workspaceId === target) match = row;
     }
     malformed ||= inspected.malformed;
+    // An empty first page next to a positive total contradicts itself; treating it
+    // as "this account has no workspaces" would turn a bad payload into a real answer.
+    if (page === 1 && inspected.emptyButReported) malformed = true;
     if (total !== undefined && seen.size > total) malformed = true;
     if (malformed) break;
     complete = total !== undefined && seen.size === total;

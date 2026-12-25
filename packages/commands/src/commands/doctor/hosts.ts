@@ -1,14 +1,6 @@
-import {
-  accessSync,
-  constants,
-  lstatSync,
-  readlinkSync,
-  readdirSync,
-  realpathSync,
-  statSync,
-} from "node:fs";
+import { accessSync, constants, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { join, sep } from "node:path";
 import {
   DoctorReason,
   DoctorSection,
@@ -115,15 +107,20 @@ export function inspectEntry(path: string, canonicalRoot = getSkillsDir()): Entr
   try {
     const stat = lstatSync(path);
     if (stat.isSymbolicLink()) {
-      const linkTarget = resolve(dirname(path), readlinkSync(path));
-      const targetPresent = existsOrUnknown(linkTarget);
+      // Ask the filesystem about the link instead of only its spelled-out target:
+      // when a parent directory of the target is itself a symlink, the lexical path
+      // does not exist even though the link resolves fine, and the old check called
+      // that a broken link.
+      const targetPresent = existsOrUnknown(path);
       if (targetPresent === undefined) return "unreadable";
       if (!targetPresent) return "broken_link";
-      let realTarget = linkTarget;
+      let realTarget: string;
       try {
-        realTarget = realpathSync(linkTarget);
+        realTarget = realpathSync(path);
       } catch {
-        /* keep the lexical target when it cannot be resolved */
+        // The link exists but its canonical target cannot be resolved, so the
+        // managed-vs-foreign decision is unknown rather than guessed lexically.
+        return "unreadable";
       }
       // Same rule the installer uses to decide "managed by bl", so the two
       // can never disagree — including Windows, where the comparison is
@@ -255,20 +252,46 @@ const NO_SKILL_WORD: BilingualText = {
   "zh-CN": "该宿主未安装 bailian 技能",
 };
 
+/**
+ * The one advice precedence shared by the per-host text, its risk label and the
+ * combined summary, so the three cannot disagree about the same host.
+ *
+ * `blocked` is read-only advice by definition: nothing was proven about the install,
+ * only that this process could not look.
+ */
+type RepairKind = "blocked" | "broken" | "incomplete" | "none";
+
+function repairKind(scan: HostScan): RepairKind {
+  if (scan.dirState === "unreadable") return "blocked";
+  if (scan.entries.some((entry) => entry.state === "broken_link")) return "broken";
+  if (scan.entries.some((entry) => entry.state === "missing_manifest")) return "incomplete";
+  // A single entry that could not be read is a permissions question. Sending the user
+  // to reinstall instead would overwrite files the check never saw.
+  if (scan.entries.some((entry) => entry.state === "unreadable")) return "blocked";
+  return "none";
+}
+
 export function agentRepairText(scan: HostScan, installCommand: string): BilingualText {
-  if (scan.dirState === "unreadable") {
-    return {
-      "en-US": "Check directory read and traversal permissions, then retry.",
-      "zh-CN": "请检查技能目录的读取权限及父目录的访问权限，再复查。",
-    };
+  const kind = repairKind(scan);
+  if (kind === "blocked") {
+    return scan.dirState === "unreadable"
+      ? {
+          "en-US": "Check directory read and traversal permissions, then retry.",
+          "zh-CN": "请检查技能目录的读取权限及父目录的访问权限，再复查。",
+        }
+      : {
+          "en-US":
+            "One skill entry could not be read; check its permissions, then re-run this check before reinstalling.",
+          "zh-CN": "有技能条目无法读取，请先检查其权限并重跑本检查，不要直接重装。",
+        };
   }
-  if (scan.entries.some((entry) => entry.state === "broken_link")) {
+  if (kind === "broken") {
     return {
       "en-US": `A broken link means the shared install dir was moved or deleted; re-run ${installCommand} to relink.`,
       "zh-CN": `断链说明公共安装目录被移动或删除，请重跑 ${installCommand} 重新建立链接。`,
     };
   }
-  if (scan.entries.some((entry) => WARN_STATES.includes(entry.state))) {
+  if (kind === "incomplete") {
     return {
       "en-US": `This host has an incomplete skill installation; re-run ${installCommand} to repair it.`,
       "zh-CN": `该宿主的技能安装不完整，请重跑 ${installCommand} 修复。`,
@@ -281,39 +304,27 @@ export function agentRepairText(scan: HostScan, installCommand: string): Bilingu
 }
 
 export function agentRepairRisk(scan: HostScan): "read" | "write-user-exec" {
-  return scan.dirState === "unreadable" ? "read" : "write-user-exec";
+  return repairKind(scan) === "blocked" ? "read" : "write-user-exec";
 }
 
 export function agentRepairSummaryRisk(scans: HostScan[]): "read" | "write-user-exec" {
-  const hasRepair = scans.some(
-    (scan) =>
-      scan.dirState !== "unreadable" &&
-      scan.entries.some(
-        (entry) => entry.state === "broken_link" || WARN_STATES.includes(entry.state),
-      ),
-  );
-  const hasUnreadable = scans.some((scan) => scan.dirState === "unreadable");
-  return hasRepair || !hasUnreadable ? "write-user-exec" : "read";
+  const kinds = scans.map((scan) => repairKind(scan));
+  const needsWrite = kinds.some((kind) => kind === "broken" || kind === "incomplete");
+  // Hosts with nothing to repair never force a write: an untouched directory is out of
+  // scope, and a blocked one only asks for a permissions check.
+  return needsWrite || !kinds.includes("blocked") ? "write-user-exec" : "read";
 }
 
 export function agentRepairSummary(scans: HostScan[], installCommand: string): BilingualText {
-  const unreadable = scans.filter((scan) => scan.dirState === "unreadable");
-  const broken = scans.filter(
-    (scan) =>
-      scan.dirState !== "unreadable" && scan.entries.some((entry) => entry.state === "broken_link"),
-  );
-  const incomplete = scans.filter(
-    (scan) =>
-      scan.dirState !== "unreadable" &&
-      !broken.includes(scan) &&
-      scan.entries.some((entry) => WARN_STATES.includes(entry.state)),
-  );
+  const blocked = scans.filter((scan) => repairKind(scan) === "blocked");
+  const broken = scans.filter((scan) => repairKind(scan) === "broken");
+  const incomplete = scans.filter((scan) => repairKind(scan) === "incomplete");
   const parts: BilingualText[] = [];
   const ids = (items: HostScan[]) => items.map((scan) => scan.target.id).join(", ");
-  if (unreadable.length > 0)
+  if (blocked.length > 0)
     parts.push({
-      "en-US": `${ids(unreadable)}: check directory read and traversal permissions, then retry.`,
-      "zh-CN": `${ids(unreadable)}：请检查技能目录的读取权限及父目录的访问权限，再复查。`,
+      "en-US": `${ids(blocked)}: check read and traversal permissions, then retry.`,
+      "zh-CN": `${ids(blocked)}：请检查技能目录与条目的读取权限及父目录的访问权限，再复查。`,
     });
   if (broken.length > 0)
     parts.push({
