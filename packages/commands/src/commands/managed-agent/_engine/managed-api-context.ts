@@ -1,33 +1,14 @@
 import { createManagedApiContext, resolveBailianApiBaseUrl, UserError } from "@openagentpack/sdk";
-import { BailianError, type Client, ExitCode, modelGateway, UsageError } from "bailian-cli-core";
+import { BailianError, type Client, ExitCode } from "bailian-cli-core";
 import { type HostContext, installSdkTransport } from "./transport.ts";
 
 export interface ManagedApiHost extends HostContext {
   client: Client;
-  flags: { workspaceId?: string };
 }
 
-function workspaceEndpointOverride(baseUrl: string, workspaceId?: string) {
-  const endpointWorkspaceId = modelGateway(baseUrl).workspaceId;
-  if (endpointWorkspaceId && workspaceId && endpointWorkspaceId !== workspaceId.toLowerCase()) {
-    throw new UsageError(
-      "The AgentStudio Base URL does not match the workspace ID. / AgentStudio Base URL 与工作空间 ID 不一致。",
-      "Pass a matching --base-url and --workspace-id, or select a matching Profile. / 请传入同一工作空间的 --base-url 和 --workspace-id，或选择匹配的 Profile。",
-    );
-  }
-  return baseUrl;
-}
-
-/** Resolve the CLI connection without loading project files or credentials. */
-export function resolveManagedApiBaseUrl(
-  host: ManagedApiHost,
-  { workspaceScoped = false } = {},
-): string {
-  const configuredBaseUrl = host.client.baseUrl;
-  const workspaceId = host.flags.workspaceId ?? host.client.modelWorkspaceId;
-  const baseUrl = workspaceScoped
-    ? workspaceEndpointOverride(configuredBaseUrl, workspaceId)
-    : configuredBaseUrl;
+/** Use the same resolved endpoint and workspace as the other model commands. */
+export function resolveManagedApiBaseUrl(host: ManagedApiHost): string {
+  const baseUrl = host.client.baseUrl;
   try {
     return resolveBailianApiBaseUrl({ baseUrl });
   } catch (error) {
@@ -57,7 +38,7 @@ export function buildManagedApiContext(host: ManagedApiHost, baseUrl?: string) {
       bailian: {
         api_key: credential.token,
         base_url: endpoint,
-        workspace_id: host.flags.workspaceId ?? host.client.modelWorkspaceId,
+        workspace_id: host.client.modelWorkspaceId,
       },
     },
   });

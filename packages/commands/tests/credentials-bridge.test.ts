@@ -61,7 +61,11 @@ const identity: Identity = {
   clientName: "bailian-cli",
 };
 
-function makeHost(options: { apiCred?: ApiKeyCredential; workspaceId?: string }): CredentialHost {
+function makeHost(options: {
+  apiCred?: ApiKeyCredential;
+  workspaceId?: string;
+  modelWorkspaceId?: string;
+}): CredentialHost {
   const settings = { workspaceId: options.workspaceId } as Settings;
   return {
     settings,
@@ -70,6 +74,7 @@ function makeHost(options: { apiCred?: ApiKeyCredential; workspaceId?: string })
       settings,
       baseUrl: options.apiCred?.baseUrl ?? "https://dashscope.aliyuncs.com",
       apiCred: options.apiCred,
+      modelWorkspaceId: options.modelWorkspaceId ?? options.workspaceId,
     }),
   };
 }
@@ -80,6 +85,19 @@ function bailianCred(
 ): ApiKeyCredential {
   return { token, baseUrl, source: "config" };
 }
+
+test("inject: a resolved model endpoint takes precedence over the Console workspace", () => {
+  const providers = { bailian: { api_key: "", base_url: "", workspace_id: "" } };
+  injectProviderCredentials(
+    providers,
+    makeHost({
+      apiCred: bailianCred("sk-model", "https://ws-model.cn-beijing.maas.aliyuncs.com"),
+      workspaceId: "ws-console",
+      modelWorkspaceId: "ws-model",
+    }),
+  );
+  expect(providers.bailian.workspace_id).toBe("ws-model");
+});
 
 test("inject:bailian api_key 无条件覆盖(含 yaml 字面量),base_url 空则拼 agentstudio 后缀", () => {
   const providers = { bailian: { api_key: "literal-from-yaml", base_url: "" } };

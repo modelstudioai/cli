@@ -905,6 +905,28 @@ describe("e2e: finetune rl/opd offline contracts", () => {
     expect(stderr).toMatch(/base-model/i);
   });
 
+  test("opd params uses the endpoint workspace instead of the Console workspace", async () => {
+    const result = await runCommandInProcess(
+      FINETUNE_ROUTES,
+      [
+        "finetune",
+        "opd",
+        "params",
+        "--base-model",
+        "qwen3.5-9b",
+        ...DUMMY_KEY,
+        "--base-url",
+        "https://ws-model.cn-beijing.maas.aliyuncs.com",
+        "--dry-run",
+        "--output",
+        "json",
+      ],
+      { BAILIAN_WORKSPACE_ID: "ws-console" },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(parseStdoutJson(result.stdout)).toMatchObject({ workspace_id: "ws-model" });
+  });
+
   test("opd params dry-run previews the pg_opd query without network", async () => {
     const { stdout, stderr, exitCode } = await runCommandInProcess(FINETUNE_ROUTES, [
       "finetune",

@@ -737,9 +737,17 @@ test("workspace routing respects the selected region, binding, and saved explici
     workspaceOrigin: "https://registered.ap-southeast-1.maas.aliyuncs.com",
   };
   expect(resolveModelBaseUrl(src({ file }))).toBe(file._model_key_origin.workspaceOrigin);
-  expect(resolveModelBaseUrl(src({ file, flags: { workspaceId: "ws-two" } }))).toBe(
-    "https://ws-two.ap-southeast-1.maas.aliyuncs.com",
-  );
+  expect(
+    resolveModelBaseUrlState(src({ file, env: { BAILIAN_WORKSPACE_ID: "ws-two" } })),
+  ).toMatchObject({
+    baseUrl: file._model_key_origin.workspaceOrigin,
+    modelWorkspaceId: "ws-one",
+  });
+  const baseUrl = "https://ws-two.ap-southeast-1.maas.aliyuncs.com";
+  expect(resolveModelBaseUrlState(src({ file, flags: { baseUrl } }))).toMatchObject({
+    baseUrl,
+    modelWorkspaceId: "ws-two",
+  });
   file.base_url = "https://dashscope.aliyuncs.com";
   expect(resolveModelBaseUrl(src({ file }))).toBe(file.base_url);
 });

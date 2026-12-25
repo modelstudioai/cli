@@ -77,7 +77,7 @@ export default defineCommand({
   ],
   async run(ctx) {
     const { settings, flags } = ctx;
-    const workspaceId = flags.workspaceId ?? settings.workspaceId;
+    const workspaceId = ctx.client.modelWorkspaceId;
 
     if (settings.dryRun) {
       const preview = {

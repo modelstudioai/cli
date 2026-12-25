@@ -231,7 +231,7 @@ async function runUsageQuery<Request extends UsageSummaryRequest | UsageTrendReq
   renderText: (result: Response) => string,
 ): Promise<void> {
   const textOutput = host.settings.output === "text";
-  const baseUrl = resolveManagedApiBaseUrl(host, { workspaceScoped: true });
+  const baseUrl = resolveManagedApiBaseUrl(host);
   if (host.settings.dryRun) {
     const preview = {
       operation,

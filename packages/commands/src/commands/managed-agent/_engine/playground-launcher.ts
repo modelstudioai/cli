@@ -328,9 +328,9 @@ function buildPlaygroundEnvironment(
   environment.BAILIAN_BASE_URL = baseUrl.endsWith("/api/v1/agentstudio")
     ? baseUrl
     : `${baseUrl}/api/v1/agentstudio`;
-  if (options.settings.workspaceId) {
-    environment.BAILIAN_WORKSPACE_ID = options.settings.workspaceId;
-  }
+  const workspaceId = options.client.modelWorkspaceId;
+  if (workspaceId) environment.BAILIAN_WORKSPACE_ID = workspaceId;
+  else delete environment.BAILIAN_WORKSPACE_ID;
   return environment;
 }
 

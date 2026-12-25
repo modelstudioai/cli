@@ -65,7 +65,7 @@ export function isModelConnectionSourceMismatch(provenance: ModelConnectionProve
 export function resolveModelBaseUrlState(
   sources: ResolutionSources,
   fallback?: string,
-): { baseUrl: string; baseUrlIsDefault: boolean } {
+): { baseUrl: string; baseUrlIsDefault: boolean; modelWorkspaceId?: string } {
   const { flags, env, file } = sources;
   const configuredBaseUrl =
     flags.baseUrl?.trim() || env.DASHSCOPE_BASE_URL?.trim() || file.base_url;
@@ -75,9 +75,9 @@ export function resolveModelBaseUrlState(
     key && getApiKeyLoginKind(key) === "token-plan"
       ? getModelProfilePreset("token-plan")
       : undefined;
-  const workspaceId =
-    flags.workspaceId || env.BAILIAN_WORKSPACE_ID || bound?.workspaceId || file.workspace_id;
-  const registered = bound?.workspaceId === workspaceId ? bound?.workspaceOrigin : undefined;
+  const requestedId = flags.workspaceId || env.BAILIAN_WORKSPACE_ID || file.workspace_id;
+  const workspaceId = bound?.workspaceId || requestedId;
+  const registered = bound?.workspaceOrigin;
   const oauth = activeConsoleOAuth(file, sources.preControlPlane?.consoleGateway);
   const region =
     (bound && modelGateway(bound.origin).region) ||
@@ -90,7 +90,14 @@ export function resolveModelBaseUrlState(
     workspaceId,
     region,
   });
+  // The Console-assigned hostname can differ from the logical workspace ID.
+  // A different explicit endpoint must never inherit the old Key's binding.
+  const modelWorkspaceId =
+    (registered === baseUrl && bound?.workspaceId) ||
+    modelGateway(baseUrl).workspaceId ||
+    requestedId;
   return {
+    modelWorkspaceId,
     baseUrl: sources.preControlPlane ? rewriteUrlForPre(baseUrl) : baseUrl,
     baseUrlIsDefault: !configuredBaseUrl && !registered && !workspaceId && !plan,
   };

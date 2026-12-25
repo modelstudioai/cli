@@ -965,6 +965,33 @@ test.each([
   expect(readConfigFile("company-plan").api_key).toBeUndefined();
 });
 
+test("a bound workspace stays with its endpoint until --base-url selects a different workspace", async () => {
+  useTempConfigDir();
+  const config = "company-plan";
+  await writeConfigFile(
+    { access_token: "saved-console-token", workspace_id: "ws_wfixture" },
+    config,
+  );
+  const calls = mockWorkspaceCreation();
+  const invoke = async (baseUrl?: string, workspace?: string) => {
+    const context = makeContext(
+      ["text", "chat"],
+      { config, baseUrl },
+      { DO_NOT_TRACK: "1", BAILIAN_WORKSPACE_ID: workspace },
+    );
+    context.provisionModelKey = true;
+    await runAuth(context);
+    return { origin: context.client.baseUrl, workspace: context.client.modelWorkspaceId };
+  };
+  const expected = { origin: "https://" + workspaceHost, workspace: "ws_wfixture" };
+  expect(await invoke()).toEqual(expected);
+  expect(await invoke(undefined, "ws-other")).toEqual(expected);
+  const override = "https://ws-next.us-east-1.maas.aliyuncs.com";
+  expect(await invoke(override, "ws-other")).toEqual({ origin: override, workspace: "ws-next" });
+  expect(await invoke()).toEqual(expected);
+  expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4"]);
+});
+
 test("the saved workspace endpoint does not override another Key, workspace or custom URL", async () => {
   useTempConfigDir();
   await writeConfigFile(

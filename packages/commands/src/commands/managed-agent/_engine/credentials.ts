@@ -134,8 +134,9 @@ export function injectProviderCredentials(
       ? origin
       : `${origin}${AGENTSTUDIO_API_PATH}`;
   }
-  if ("workspace_id" in block && !block.workspace_id && host.settings.workspaceId) {
-    block.workspace_id = host.settings.workspaceId;
+  const workspaceId = host.client.modelWorkspaceId;
+  if ("workspace_id" in block && !block.workspace_id && workspaceId) {
+    block.workspace_id = workspaceId;
   }
 }
 

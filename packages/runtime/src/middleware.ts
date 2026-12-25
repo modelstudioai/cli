@@ -20,7 +20,6 @@ import {
   CredentialError,
   UsageError,
   activeConsoleOAuth,
-  modelGateway,
   formatCommand,
   Client,
   createRequestSignals,
@@ -40,7 +39,6 @@ import {
   resolveRecoveryConfigName,
   resolveTelemetryAccountUid,
   resolveTelemetrySite,
-  resolveWorkspaceId,
   selectApiKeyResolutionSources,
   trackCommandExecution,
 } from "bailian-cli-core";
@@ -254,7 +252,7 @@ function selectApiKeyTarget(ctx: RunContext) {
     localize: ctx.localize,
     output: ctx.output,
     ...endpoint,
-    workspaceId: resolveWorkspaceId(effective),
+    workspaceId: endpoint.modelWorkspaceId,
     consoleRegion: oauth?.console_region ?? effective.file.console_region,
     consoleSite: oauth ? (oauth.console_site ?? "domestic") : effective.file.console_site,
   });
@@ -454,13 +452,8 @@ export const authStage: Middleware = async (ctx, next) => {
       } else if (requireCredential) throw missingKey;
     }
     const modelEndpoint = resolveModelBaseUrlState(apiSources);
-    const gateway = modelGateway(modelEndpoint.baseUrl);
-    const binding =
-      cred?.source === "config" && !provenance.baseUrlSource
-        ? apiSources.file._model_key_origin
-        : undefined;
     const requestedWorkspace = command.requiresOpenApi ? undefined : apiSources.flags.workspaceId;
-    const boundWorkspace = binding?.workspaceId || gateway.workspaceId;
+    const boundWorkspace = modelEndpoint.modelWorkspaceId;
     if (
       boundWorkspace &&
       requestedWorkspace &&
@@ -470,12 +463,10 @@ export const authStage: Middleware = async (ctx, next) => {
         "The workspace ID conflicts with the model endpoint. Select a matching --config. / 工作空间 ID 和模型地址不一致，请用 --config 选择匹配的配置。",
       );
     }
-    const workspaceId = boundWorkspace || resolveWorkspaceId(apiSources);
     const apiClientDeps = {
       ...base,
       ...modelEndpoint,
       apiCred: cred,
-      modelWorkspaceId: workspaceId,
       modelConfigName: apiSources.configName ?? "default",
       baseUrlFromFlag: provenance.baseUrlSource === "flag",
     };
