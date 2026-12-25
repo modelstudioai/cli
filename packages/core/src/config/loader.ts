@@ -323,7 +323,7 @@ export interface ApiKeyResolutionSourceSelection {
 
 /**
  * Select the file-backed API-key source for a command capability. Only a
- * persisted Profile capability list enables fallback. An explicit flag or
+ * persisted active Profile capability list enables fallback. An explicit --config or
  * environment API connection override bypasses it entirely.
  */
 export function selectApiKeyResolutionSources(
@@ -331,6 +331,7 @@ export function selectApiKeyResolutionSources(
   capability: string,
 ): ApiKeyResolutionSourceSelection {
   if (
+    sources.flags.config !== undefined ||
     sources.flags.apiKey ||
     sources.flags.baseUrl ||
     sources.env.DASHSCOPE_API_KEY?.trim() ||

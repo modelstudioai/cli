@@ -66,4 +66,4 @@ export {
   validateConsoleAccessToken,
 } from "./refresh-token.ts";
 
-export { ensureModelApiKey, resolveModelWorkspaceOrigin } from "./model-api-key.ts";
+export { ensureModelApiKey } from "./model-api-key.ts";

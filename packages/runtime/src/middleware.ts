@@ -27,7 +27,6 @@ import {
   DEFAULT_LANGUAGE,
   defaultConsoleRegion,
   ensureModelApiKey,
-  resolveModelWorkspaceOrigin,
   isModelConnectionSourceMismatch,
   resolveApiKey,
   resolveConsole,
@@ -471,17 +470,10 @@ export const authStage: Middleware = async (ctx, next) => {
       );
     }
     const workspaceId = boundWorkspace || resolveWorkspaceId(apiSources);
-    const workspaceOrigin =
-      !binding && ctx.provisionModelKey && cred && route === "inference"
-        ? await resolveModelWorkspaceOrigin(apiSources, {
-            ...modelOptions,
-            cachedOnly: needsOpenApi === false,
-          })
-        : undefined;
     const apiClientDeps = {
       ...base,
-      ...(workspaceOrigin ? { baseUrl: workspaceOrigin, baseUrlIsDefault: false } : modelEndpoint),
-      apiCred: cred && workspaceOrigin ? { ...cred, baseUrl: workspaceOrigin } : cred,
+      ...modelEndpoint,
+      apiCred: cred,
       modelWorkspaceId: workspaceId,
       modelConfigName: apiSources.configName ?? "default",
       baseUrlFromFlag: provenance.baseUrlSource === "flag",

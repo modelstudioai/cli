@@ -42,7 +42,7 @@ function useTempConfigDir(): void {
 
 function makeContext(
   path: string[],
-  flags: Partial<SourceFlags> = { config: "company-plan" },
+  flags?: Partial<SourceFlags> | undefined,
   env: NodeJS.ProcessEnv = {},
   command: AnyCommand = defineCommand({
     description: "test command",
@@ -50,7 +50,9 @@ function makeContext(
     async run() {},
   }),
 ): RunContext {
-  const sources = buildSources(flags);
+  // Without --config, simulate an active company-plan Profile.
+  const sources = buildSources(flags ?? { config: "company-plan" });
+  if (!flags) sources.flags = {};
   sources.env = env;
   const settings = { ...buildSettings(sources), quiet: true };
   return {
@@ -166,6 +168,28 @@ async function captureStderr(operation: () => Promise<void>): Promise<{
   }
 }
 
+test("explicit --config never borrows another Profile or provisions its Key", async () => {
+  useTempConfigDir();
+  await writeConfigFile({ api_key: "sk-other", base_url: "https://other.example.com" });
+  await writeConfigFile(
+    {
+      api_key: "sk-pinned",
+      base_url: "https://trial.cn-beijing.maas.aliyuncs.com",
+      api_key_capabilities: ["text.chat"],
+    },
+    "company-plan",
+  );
+  const ctx = makeContext(["mcp", "list"], { config: "company-plan" });
+  ctx.provisionModelKey = true;
+  const calls = mockWorkspaceCreation();
+  await runAuth(ctx);
+  expect(calls).toEqual([]);
+  expect(ctx.client.exportApiCredential()).toMatchObject({
+    token: "sk-pinned",
+    baseUrl: "https://trial.cn-beijing.maas.aliyuncs.com",
+  });
+});
+
 test("authStage 为不支持的 capability 注入 default API Key，同时保留所选 Profile settings", async () => {
   useTempConfigDir();
   await writeConfigFile({ api_key: "sk-default", base_url: "https://default.example.com" });
@@ -258,6 +282,7 @@ test("authStage 按命令 authCapability 选 capability:model 模式保留 token
   });
 
   const mcpContext = makeContext(["search", "web"], { config: "token-plan" }, {}, command);
+  mcpContext.sources.flags = {}; // active_config, no explicit --config
   mcpContext.flags = { mode: "mcp" };
   await runAuth(mcpContext);
   expect(mcpContext.client.exportApiCredential()).toMatchObject({
@@ -617,7 +642,7 @@ test("capability fallback provisions only the effective default Profile", async 
     "company-plan",
   );
   const calls = mockWorkspaceCreation();
-  const ctx = makeContext(["text", "translate"], { config: "company-plan" }, { DO_NOT_TRACK: "1" });
+  const ctx = makeContext(["text", "translate"], undefined, { DO_NOT_TRACK: "1" });
   ctx.provisionModelKey = true;
   await runAuth(ctx);
   expect(ctx.client.exportApiCredential()).toMatchObject({
@@ -840,8 +865,8 @@ test.each([
     expect(readConfigFile(profile).base_url).toBe(baseUrl);
     expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4"]);
     await config.unset(["base_url"]);
-    expect(await invoke()).toBe("https://" + endpoint + "/api/v1/test");
-    expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4", "listMyWorkSpaces"]);
+    expect(await invoke()).toBe("https://ws_wfixture." + region + ".maas.aliyuncs.com/api/v1/test");
+    expect(calls).toEqual(["listMyWorkSpaces", "createApiKey4AgentV4"]);
   },
 );
 
@@ -961,7 +986,7 @@ test.each(["custom-url", "dry-run", "pre-release"])(
 );
 
 test.each([undefined, "https://dashscope.aliyuncs.com"])(
-  "manual Key respects a saved host and only discovers a missing origin (saved default=%s)",
+  "manual Key resolves locally without accessing Console (saved default=%s)",
   async (base_url) => {
     useTempConfigDir();
     await writeConfigFile(
@@ -983,10 +1008,10 @@ test.each([undefined, "https://dashscope.aliyuncs.com"])(
       await runAuth(ctx);
       expect(ctx.client.exportApiCredential()).toMatchObject({
         token: "sk-existing",
-        baseUrl: base_url ?? "https://" + workspaceHost,
+        baseUrl: base_url ?? "https://ws_wfixture.cn-beijing.maas.aliyuncs.com",
       });
     }
-    expect(calls).toEqual(base_url ? [] : ["listMyWorkSpaces"]);
+    expect(calls).toEqual([]);
   },
 );
 

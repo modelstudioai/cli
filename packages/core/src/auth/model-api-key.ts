@@ -1,6 +1,5 @@
 import { modelKeyOriginBinding, workspaceEndpointOrigin } from "../config/model-base-url.ts";
 import { Client } from "../client/client.ts";
-import { getApiKeyLoginKind } from "../config/profile-presets.ts";
 import type { CommandContext } from "../types/command.ts";
 import { resolveConsoleWorkspace } from "../console/workspace.ts";
 import {
@@ -19,7 +18,7 @@ import { ExitCode } from "../errors/codes.ts";
 import { isModelApiKey } from "../utils/token.ts";
 import { withFileLock } from "../utils/file-lock.ts";
 import { createOpenApiCredentialProvider, sameConsoleProfile } from "./openapi-provider.ts";
-import { resolveConsole, resolveOpenApi, resolveModelConnectionProvenance } from "./resolver.ts";
+import { resolveConsole, resolveOpenApi } from "./resolver.ts";
 import { reportAuthExchange, retryAuthExchange, type AuthExchangeReporter } from "./exchange.ts";
 
 const CREATE_ORDINARY_API_KEY = "zeldaEasy.bailian-dash-workspace.api-key.createApiKey4AgentV4";
@@ -138,82 +137,6 @@ async function prepareModelConsole(
       ExitCode.GENERAL,
     );
   return { client, prepared, target, workspaceOrigin };
-}
-
-export type WorkspaceConnection = {
-  workspaceId: string;
-  workspaceOrigin: string;
-  origin: typeof REGIONS.cn | typeof REGIONS.intl;
-};
-
-/** Login can validate against this address without saving anything until the key succeeds. */
-export async function lookupModelWorkspace(
-  sources: ResolutionSources,
-  options: ModelAccessOptions,
-): Promise<WorkspaceConnection | undefined> {
-  const workspaceId = resolveWorkspaceId(sources);
-  if (
-    !workspaceId ||
-    options.settings.dryRun ||
-    options.settings.preControlPlane ||
-    sources.preControlPlane ||
-    sources.configName === "token-plan"
-  )
-    return undefined;
-  const selected = modelConsoleProfile(sources);
-  if (!selected) return undefined;
-  const { workspaceOrigin } = await prepareModelConsole(sources, options, selected);
-  if (!workspaceOrigin) return undefined;
-  return { workspaceId, workspaceOrigin, origin: selected.origin };
-}
-
-/** A cached origin belongs to one Profile Key and workspace. Never write an injected Key. */
-export async function resolveModelWorkspaceOrigin(
-  sources: ResolutionSources,
-  options: ModelAccessOptions & { cachedOnly?: boolean },
-): Promise<string | undefined> {
-  const { file, configName } = sources;
-  const apiKey = file.api_key;
-  const workspaceId = resolveWorkspaceId(sources);
-  const { apiKeySource, baseUrlSource } = resolveModelConnectionProvenance(sources);
-  if (
-    !workspaceId ||
-    apiKeySource !== "config" ||
-    !apiKey ||
-    getApiKeyLoginKind(apiKey) !== "ordinary" ||
-    (baseUrlSource && baseUrlSource !== "config")
-  )
-    return undefined;
-  const saved = file._model_key_origin;
-  if (file.base_url) return undefined;
-  if (saved?.workspaceId === workspaceId && saved.workspaceOrigin) return saved.workspaceOrigin;
-  if (options.cachedOnly) return undefined;
-  const connection = await lookupModelWorkspace(sources, options);
-  if (!connection) return undefined;
-  await mutateConfigFile(
-    (current) => {
-      if (
-        current.api_key !== file.api_key ||
-        current.workspace_id !== file.workspace_id ||
-        current.base_url !== file.base_url ||
-        !sameConsoleProfile(file, current, true)
-      )
-        throw new CredentialError(
-          "changed-openapi-identity",
-          "The Profile changed during workspace lookup. / 查询工作空间期间 Profile 已变更。",
-        );
-      return {
-        ...current,
-        _model_key_origin: {
-          ...connection,
-          binding: modelKeyOriginBinding(apiKey),
-        },
-      };
-    },
-    configName,
-    { path: sources.configPath ?? getConfigPath() },
-  );
-  return connection.workspaceOrigin;
 }
 
 /** Missing ordinary model access is provisioned once, in the selected durable Console Profile. */
