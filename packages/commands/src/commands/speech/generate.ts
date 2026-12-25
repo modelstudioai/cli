@@ -510,49 +510,82 @@ export default defineCommand({
     });
     const destPath = join(destDir, `${prefix}.${format}`);
 
-    const response = await ctx.client.requestJson<AudioGenerationResponse>({
-      path: endpoint,
-      method: "POST",
-      body: request,
-    });
+    const controller = new AbortController();
+    const timeout = setTimeout(
+      () =>
+        controller.abort(
+          new BailianError(
+            ctx.localize({
+              "en-US": `Audio generation timed out after ${settings.timeout}s.`,
+              "zh-CN": `音频生成在 ${settings.timeout} 秒后超时。`,
+            }),
+            ExitCode.TIMEOUT,
+          ),
+        ),
+      settings.timeout * 1000,
+    );
 
-    const audioUrl = response.output?.audio?.url?.trim();
-    if (!audioUrl) {
-      throw new BailianError(
-        ctx.localize({
-          "en-US": "Audio generation response did not include output.audio.url.",
-          "zh-CN": "音频生成响应未包含 output.audio.url。",
-        }),
-        ExitCode.GENERAL,
-        ctx.localize({
-          "en-US":
-            "This mode returns a download URL (audio.data is empty). Do not retry automatically.",
-          "zh-CN": "此模式返回下载 URL（audio.data 为空）。请勿自动重试。",
-        }),
-      );
-    }
-
+    let response: AudioGenerationResponse;
+    let audioUrl: string | undefined;
     try {
-      await downloadFile(audioUrl, destPath, {
-        quiet: settings.quiet || settings.output === "json",
-      });
-    } catch (error) {
-      const originalMessage = error instanceof Error ? error.message : String(error);
-      const exitCode = error instanceof BailianError ? error.exitCode : ExitCode.GENERAL;
-      const requestId = response.request_id?.trim();
-      // Keep the signed URL in hint only — telemetry records message / api.requestId, not hint.
-      throw new BailianError(
-        requestId ? `${originalMessage} request_id=${requestId}` : originalMessage,
-        exitCode,
-        ctx.localize({
-          "en-US": `Audio was generated successfully. Re-download from: ${audioUrl}; do not regenerate.`,
-          "zh-CN": `音频已生成成功。请从以下地址重新下载，勿重新生成：${audioUrl}`,
-        }),
-        {
-          cause: error,
-          ...(requestId ? { api: { requestId } } : {}),
-        },
-      );
+      try {
+        response = await ctx.client.requestJson<AudioGenerationResponse>({
+          path: endpoint,
+          method: "POST",
+          body: request,
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (controller.signal.aborted) {
+          throw controller.signal.reason;
+        }
+        throw error;
+      }
+
+      audioUrl = response.output?.audio?.url?.trim();
+      if (!audioUrl) {
+        throw new BailianError(
+          ctx.localize({
+            "en-US": "Audio generation response did not include output.audio.url.",
+            "zh-CN": "音频生成响应未包含 output.audio.url。",
+          }),
+          ExitCode.GENERAL,
+          ctx.localize({
+            "en-US":
+              "This mode returns a download URL (audio.data is empty). Do not retry automatically.",
+            "zh-CN": "此模式返回下载 URL（audio.data 为空）。请勿自动重试。",
+          }),
+        );
+      }
+
+      try {
+        await downloadFile(audioUrl, destPath, {
+          quiet: settings.quiet || settings.output === "json",
+          signal: controller.signal,
+        });
+      } catch (error) {
+        const downloadError = controller.signal.aborted ? controller.signal.reason : error;
+        const originalMessage =
+          downloadError instanceof Error ? downloadError.message : String(downloadError);
+        const exitCode =
+          downloadError instanceof BailianError ? downloadError.exitCode : ExitCode.GENERAL;
+        const requestId = response.request_id?.trim();
+        // Keep the signed URL in hint only — telemetry records message / api.requestId, not hint.
+        throw new BailianError(
+          requestId ? `${originalMessage} request_id=${requestId}` : originalMessage,
+          exitCode,
+          ctx.localize({
+            "en-US": `Audio was generated successfully. Re-download from: ${audioUrl}; do not regenerate.`,
+            "zh-CN": `音频已生成成功。请从以下地址重新下载，勿重新生成：${audioUrl}`,
+          }),
+          {
+            cause: downloadError,
+            ...(requestId ? { api: { requestId } } : {}),
+          },
+        );
+      }
+    } finally {
+      clearTimeout(timeout);
     }
 
     const result = {
